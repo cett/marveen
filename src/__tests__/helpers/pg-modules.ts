@@ -55,6 +55,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/token-usage-sums.test.ts',
   'src/__tests__/token-shadow-totals.test.ts',
   'src/__tests__/task-run-history-tokens.test.ts',
+  'src/__tests__/heartbeat-db-readers.test.ts',
   'src/__tests__/api-tokens-tx-handle.test.ts',
   'src/__tests__/db-config-cache.test.ts',
   'src/__tests__/db-model-profile-map-cache.test.ts',

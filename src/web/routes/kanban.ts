@@ -16,6 +16,9 @@ import {
   getHeartbeatKanbanSummary,
   countNewHotMemories,
   countPlannedKanbanCards,
+  countTaskRunsSince,
+  getDatabaseSizeBytes,
+  dbxDialect,
   writeAgentAuditLog, createKanbanSubtasks,
   type KanbanCard,
   type KanbanAuditActor,
@@ -232,10 +235,15 @@ type HeartbeatSummaryCard = {
   assignee?: string | null; updated_at?: number | null;
 }
 
+/** The window of `counts.task_runs_1h` (one hour, in milliseconds like task_runs.ts). */
+export const HEARTBEAT_TASK_RUNS_WINDOW_MS = 60 * 60 * 1000
+
 export function buildHeartbeatSummaryResponse(
   summary: { urgent: HeartbeatSummaryCard[]; in_progress: HeartbeatSummaryCard[]; waiting: HeartbeatSummaryCard[] },
   newHotMemories1h: number,
   plannedCount: number,
+  taskRuns1h: Record<string, number>,
+  system: { backend: 'sqlite' | 'pg'; dbSizeBytes: number | null },
 ) {
   const trunc = (t: string) =>
     t.length > HEARTBEAT_SUMMARY_TITLE_MAX ? t.slice(0, HEARTBEAT_SUMMARY_TITLE_MAX) + '…' : t
@@ -260,6 +268,15 @@ export function buildHeartbeatSummaryResponse(
       // heartbeat agent copies a number instead of running (and rewriting)
       // a query -- see HEARTBEAT_NEW_HOT_MEMORIES_SQL in db.ts.
       new_hot_memories_1h: newHotMemories1h,
+      // Runs per status in the last hour, computed here for the same reason (the agent copies, never queries). Scope: the
+      // same as the other counts of this endpoint, no tenant filter. A status with no run is absent from the object.
+      task_runs_1h: taskRuns1h,
+    },
+    // The database this instance runs on (PostgreSQL or SQLite) and its size. Right after counts, so a truncated read keeps
+    // it. db_size_mb is null when the size could not be read: the agent writes "nincs adat", never 0.
+    system: {
+      backend: system.backend,
+      db_size_mb: system.dbSizeBytes === null ? null : Math.round((system.dbSizeBytes / (1024 * 1024)) * 10) / 10,
     },
     urgent: summary.urgent.map(slim),
     waiting: waitingRecent.map(slim),
@@ -365,7 +382,15 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   // few -- while counts.* always carries the FULL totals. The list is for
   // naming items; the numbers ONLY ever come from counts.
   if (path === '/api/kanban/heartbeat-summary' && method === 'GET') {
-    json(res, buildHeartbeatSummaryResponse(await getHeartbeatKanbanSummary(), await countNewHotMemories(MAIN_AGENT_ID), await countPlannedKanbanCards()))
+    let dbSizeBytes: number | null
+    try { dbSizeBytes = await getDatabaseSizeBytes() } catch { dbSizeBytes = null }
+    json(res, buildHeartbeatSummaryResponse(
+      await getHeartbeatKanbanSummary(),
+      await countNewHotMemories(MAIN_AGENT_ID),
+      await countPlannedKanbanCards(),
+      await countTaskRunsSince(Date.now() - HEARTBEAT_TASK_RUNS_WINDOW_MS),
+      { backend: dbxDialect() === 'pg' ? 'pg' : 'sqlite', dbSizeBytes },
+    ))
     return true
   }
 

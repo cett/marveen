@@ -352,8 +352,26 @@ describe('ensureHeartbeatWorkerCwd materialises Keychain JSON (live, darwin only
 // depend on the measured party's reading stamina. Three properties pinned:
 // counts-first ordering, server-side truncation, capped list with FULL totals.
 describe('buildHeartbeatSummaryResponse (pure)', () => {
+  // The server-side inputs the route passes: the runs of the hour per status, and the backend with its size in bytes.
+  const TR = { succeeded: 4, giveup: 1 }
+  const SYS = { backend: 'sqlite' as const, dbSizeBytes: 1024 * 1024 * 12.34 }
+
+  it('system comes right after counts, and counts.task_runs_1h carries the per-status runs of the hour', () => {
+    const r = buildHeartbeatSummaryResponse(bigSummary(), 2, 305, TR, SYS)
+    expect(Object.keys(r)).toEqual(['counts', 'system', 'urgent', 'waiting', 'waiting_shown'])
+    expect(r.counts.task_runs_1h).toEqual({ succeeded: 4, giveup: 1 })
+    expect(r.system).toEqual({ backend: 'sqlite', db_size_mb: 12.3 })
+  })
+
+  it('db_size_mb is null when the size could not be read, and the PG backend is named as such', () => {
+    const unread = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, {}, { backend: 'pg', dbSizeBytes: null })
+    expect(unread.system).toEqual({ backend: 'pg', db_size_mb: null })
+    const pg = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, {}, { backend: 'pg', dbSizeBytes: 551.6 * 1024 * 1024 })
+    expect(pg.system).toEqual({ backend: 'pg', db_size_mb: 551.6 })
+  })
+
   it('counts is the FIRST serialized key, so truncated reads lose lists, never numbers', () => {
-    const json = JSON.stringify(buildHeartbeatSummaryResponse(bigSummary(), 2, 305))
+    const json = JSON.stringify(buildHeartbeatSummaryResponse(bigSummary(), 2, 305, TR, SYS))
     expect(json.startsWith('{"counts":')).toBe(true)
     // The whole counts object must fit well inside any sane read window: the
     // first 200 bytes carry every number even if 99% of the payload is lost.
@@ -366,31 +384,31 @@ describe('buildHeartbeatSummaryResponse (pure)', () => {
   })
 
   it('counts.waiting is the FULL total, never the capped list length (the 2026-08-04 lesson in endpoint form)', () => {
-    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305)
+    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305, TR, SYS)
     expect(r.counts.waiting).toBe(280)
     expect(r.waiting.length).toBe(HEARTBEAT_SUMMARY_WAITING_CAP)
     expect(r.waiting_shown).toBe(HEARTBEAT_SUMMARY_WAITING_CAP)
   })
 
   it('the waiting list carries the most recently UPDATED cards', () => {
-    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305)
+    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305, TR, SYS)
     // Fixture updated_at grows with the index, so the newest ids are the highest.
     expect(r.waiting[0].id).toBe('W279')
     expect(r.waiting[HEARTBEAT_SUMMARY_WAITING_CAP - 1].id).toBe(`W${280 - HEARTBEAT_SUMMARY_WAITING_CAP}`)
   })
 
   it('every title is truncated server-side; short titles pass through untouched', () => {
-    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305)
+    const r = buildHeartbeatSummaryResponse(bigSummary(), 0, 305, TR, SYS)
     for (const c of [...r.urgent, ...r.waiting]) {
       expect(c.title.length).toBeLessThanOrEqual(HEARTBEAT_SUMMARY_TITLE_MAX + 1) // +1 for the ellipsis
     }
     const small = buildHeartbeatSummaryResponse(
-      { urgent: [card('A', 'rövid cím', 'waiting', 1)], in_progress: [], waiting: [] }, 0, 0)
+      { urgent: [card('A', 'rövid cím', 'waiting', 1)], in_progress: [], waiting: [] }, 0, 0, TR, SYS)
     expect(small.urgent[0].title).toBe('rövid cím')
   })
 
   it('the payload with 280 huge-titled cards stays small enough to never truncate in practice', () => {
-    const json = JSON.stringify(buildHeartbeatSummaryResponse(bigSummary(), 0, 305))
+    const json = JSON.stringify(buildHeartbeatSummaryResponse(bigSummary(), 0, 305, TR, SYS))
     // Pre-fix this was ~4.2MB with these fixtures (280 x 15KB); the cap+trunc
     // must keep it in the low KB range.
     expect(json.length).toBeLessThan(10_000)

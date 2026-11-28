@@ -418,20 +418,26 @@ export async function renameArtifact(id: string, title: string): Promise<boolean
 
 export interface ArtifactStats {
   artifact_count: number
-  /** Number of rows in vec_artifacts (ANN index). -1 when sqlite-vec is unavailable. */
+  /**
+   * Number of rows in vec_artifacts (the sqlite-vec ANN index). -1 when there is no such table: sqlite-vec is unavailable
+   * (SQLite), or the backend is PostgreSQL, which keeps its vectors in pgvector and has no vec_artifacts relation. A PG
+   * install never sends the vec query, so it logs no error per call.
+   */
   vec_count: number
-  /** True when vec_count exceeds the rebuild-consideration threshold. */
+  /** True when vec_count exceeds the rebuild-consideration threshold. Always false when vec_count is -1. */
   vec_rebuild_suggested: boolean
 }
 
 export async function getArtifactStats(): Promise<ArtifactStats> {
   const { c: artifact_count } = (await dbx.get('SELECT COUNT(*) as c FROM artifacts')) as { c: number }
   let vec_count = -1
-  try {
-    const row = await dbx.get<{ c: number }>('SELECT COUNT(*) as c FROM vec_artifacts')
-    if (row) vec_count = row.c
-  } catch {
-    // sqlite-vec extension unavailable -- graceful no-op
+  if (dbxDialect() !== 'pg') {
+    try {
+      const row = await dbx.get<{ c: number }>('SELECT COUNT(*) as c FROM vec_artifacts')
+      if (row) vec_count = row.c
+    } catch {
+      // sqlite-vec extension unavailable -- graceful no-op
+    }
   }
   return {
     artifact_count,
