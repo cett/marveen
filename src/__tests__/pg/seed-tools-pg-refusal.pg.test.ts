@@ -72,8 +72,13 @@ describe('the seed tools on PostgreSQL, through the runner', () => {
     // the failure the direct form ends in is not what this exit 0 hides
     expect(r.stderr).not.toContain('ConfigSnapshotMissingError')
     expect(r.stderr).not.toContain('not for a PostgreSQL install')
-    // the runner's snapshot read is over and the process has exited: nothing of the application role is left
-    const open = Number((await db.pool.query('SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])).rows[0].n)
+    // the runner's snapshot read is over and the process has exited: nothing of the application role is left IN THIS TEST'S
+    // DATABASE. pg_stat_activity is cluster-wide: the count is scoped to the database of this file (the test cluster is shared
+    // with the other PG files of the same run, which hold application-role connections of their own in their own databases).
+    const open = Number((await db.pool.query(
+      'SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND datname = current_database() AND pid <> pg_backend_pid()',
+      [PG_TEST_APP_ROLE],
+    )).rows[0].n)
     expect(open).toBe(0)
   }, 180_000)
 })

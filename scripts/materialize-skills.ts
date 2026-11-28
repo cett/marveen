@@ -22,7 +22,8 @@
  * and the skills of a PostgreSQL install are in the database already. `--dry-run` is a filesystem scan and keeps working.
  *
  * Usage:
- *   npx tsx scripts/materialize-skills.ts [--dry-run]
+ *   npx tsx scripts/with-config.ts materialize-skills [--dry-run]
+ * (the runner form; run directly, the script works on SQLite only and ends in a config-snapshot error on PostgreSQL)
  */
 import './lib/log-to-stderr.js'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'

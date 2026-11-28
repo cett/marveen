@@ -109,7 +109,8 @@ async function run(...argv: string[]) {
 async function appConnections(db: PgTestDb): Promise<number> {
   let n = -1
   for (let i = 0; i < 40; i++) {
-    n = Number((await db.pool.query('SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])).rows[0].n)
+    // scoped to this test's own database: pg_stat_activity is cluster-wide and other PG files of the run hold connections too
+    n = Number((await db.pool.query('SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND datname = current_database() AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])).rows[0].n)
     if (n === 0) return 0
     await new Promise((r) => setTimeout(r, 50))
   }
@@ -220,6 +221,32 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     await run('--check')
     await run('--force')
     expect(vi.mocked(applyPgMigrations)).not.toHaveBeenCalled()
+  }, 120_000)
+
+  it('even with MARVEEN_PG_MIGRATE_URL set (the owner URL), the run neither migrates nor reads the owner credential, and passes on the application role', async () => {
+    const db = await freshDb()
+    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
+    // the red side: a boot that does NOT say `migrateUrl: ''` reads the variable and runs the schema step
+    await bootPgBackend({})
+    expect(vi.mocked(applyPgMigrations)).toHaveBeenCalledTimes(1)
+    await closePgBackend()
+    vi.mocked(applyPgMigrations).mockClear()
+
+    // the green side: the CLI boots with `migrateUrl: ''`, whatever the environment holds
+    const check = await run('--check')
+    expect(check.code).toBe(1) // the files are missing: the run itself works (gap listing), it is not a boot failure
+    expect(check.stderr).not.toMatch(/^Error: /m)
+    state.killSwitch = false
+    const force = await run('--force')
+    expect(force.code, force.stderr).toBe(0)
+    expect(force.stdout).toContain('SQL skills table: 3 row(s) total.\n')
+    expect(vi.mocked(applyPgMigrations)).not.toHaveBeenCalled()
+    // the owner URL (and its password) reaches no stream
+    const password = new URL(db.ownerUrl).password
+    for (const text of [check.stdout, check.stderr, force.stdout, force.stderr]) {
+      expect(text).not.toContain(db.ownerUrl)
+      if (password !== '') expect(text).not.toContain(password)
+    }
   }, 120_000)
 
   it('a database that cannot be reached is exit 1 with one Error line, never a throw', async () => {
