@@ -80,9 +80,11 @@ const GAP_LABELS: Record<SkillFileGapItem['kind'], string> = {
  *
  * One rule on every backend: the ids of the global skills and of the default tenant are printed; the items of any other
  * tenant are only counted ("N item(s) of other tenants (not listed)"), with no id, no agent and no tenant name. On SQLite
- * everything belongs to the default tenant or is global, so the listing is what it always was. On PostgreSQL the run reads
- * across tenants as the system job, and a skill id of one tenant is that tenant's data: the count tells the operator that
- * the run is incomplete, the dashboard (per tenant) tells which skills. The exit code and the total are unchanged.
+ * the listing of global and default-tenant items is unchanged; the items of a non-default tenant, if there are any, were
+ * named before and are counted now. On PostgreSQL the run reads across tenants as the system job, and a skill id of one
+ * tenant is that tenant's data: the count tells the operator that the run is incomplete, the dashboard (per tenant) tells
+ * which skills. The exit code and the total are unchanged. This bounds the GAP LISTS only: the write path's log
+ * (`--force`, `--dry-run`) still names every skill, agent and path it writes or would write.
  */
 async function reportGaps(io: CliIo): Promise<number> {
   const items = await findSkillFileGapItems()
