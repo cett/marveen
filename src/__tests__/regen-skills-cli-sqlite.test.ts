@@ -101,8 +101,9 @@ describe('regen-skills on SQLite: the old script\'s lines and exit codes', () =>
     expect(r.code).toBe(1)
     expect(r.stderr).toContain(`  SKILL.md missing: ${ALPHA}\n`)
     expect(r.stderr).toContain(`  companion file missing: ${ALPHA}:scripts/run.sh\n`)
-    expect(r.stderr).toContain('  tenant copy missing: tenant-a-skill@agent-a\n')
-    expect(r.stderr).toContain('  tenant copy missing: tenant-b-skill@agent-b\n')
+    // one rule on every backend: the items of tenants other than the default one are counted, not named
+    expect(r.stderr).toContain('  2 item(s) of other tenants (not listed)\n')
+    for (const secret of ['tenant-a', 'tenant-b', 'agent-a', 'agent-b']) expect(r.stderr, secret).not.toContain(secret)
     expect(r.stdout).toBe('\n4 item(s) in the DB are missing on disk. Run without --check (add --force if SKILL_SQL_REGEN=0).\n')
     expect(existsSync(alphaMd())).toBe(false) // --check writes nothing
 

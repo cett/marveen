@@ -152,11 +152,27 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     expect(r.code).toBe(1)
     expect(r.stderr).toContain(`  SKILL.md missing: ${ALPHA}\n`)
     expect(r.stderr).toContain(`  companion file missing: ${ALPHA}:scripts/run.sh\n`)
-    expect(r.stderr).toContain('  tenant copy missing: tenant-a-skill@agent-a\n')
-    expect(r.stderr).toContain('  tenant copy missing: tenant-b-skill@agent-b\n')
+    // the items of other tenants are COUNTED, never named: no skill id, no agent, no tenant name on the owner's terminal
+    expect(r.stderr).toContain('  2 item(s) of other tenants (not listed)\n')
+    for (const secret of ['tenant-a', 'tenant-b', 'agent-a', 'agent-b']) expect(r.stderr, secret).not.toContain(secret)
+    expect(r.stdout).not.toMatch(/tenant-[ab]|agent-[ab]/)
     expect(r.stdout).toBe('\n4 item(s) in the DB are missing on disk. Run without --check (add --force if SKILL_SQL_REGEN=0).\n')
     expect(existsSync(alphaMd())).toBe(false)
     expect(await appConnections(db)).toBe(0) // the pool is ended on the exit-1 path too
+  }, 120_000)
+
+  it('the default tenant\'s items are named (its id is the owner\'s own), the other tenants\' are only counted: one rule', async () => {
+    const db = await freshDb()
+    await db.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global) VALUES ('default-skill', 'default-skill', 'x', 'default', 0)")
+    await db.pool.query("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('default', 'agent-c', 1)")
+    mkdirSync(join(state.root, 'project', 'agents', 'agent-c'), { recursive: true })
+    const r = await run('--check')
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain(`  SKILL.md missing: ${ALPHA}\n`) // global
+    expect(r.stderr).toContain('  tenant copy missing: default-skill@agent-c\n') // default tenant
+    expect(r.stderr).toContain('  2 item(s) of other tenants (not listed)\n')
+    expect(r.stderr).not.toMatch(/tenant-[ab]|agent-[ab]/)
+    expect(r.stdout).toContain('5 item(s) in the DB are missing on disk') // the total counts every item
   }, 120_000)
 
   it('--force writes the files of both tenants and the fleet skill (the inner skill-regen context nests in the job); a second --check exits 0', async () => {

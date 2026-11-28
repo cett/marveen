@@ -950,30 +950,48 @@ export interface SkillFileGaps {
  */
 async function findSkillFileGapsImpl(): Promise<SkillFileGaps> {
   const gaps: SkillFileGaps = { skillFiles: [], companionFiles: [], tenantCopies: [] }
+  for (const item of await findSkillFileGapItemsImpl()) {
+    if (item.kind === 'skill') gaps.skillFiles.push(item.label)
+    else if (item.kind === 'companion') gaps.companionFiles.push(item.label)
+    else gaps.tenantCopies.push(item.label)
+  }
+  return gaps
+}
+
+/** One missing file, with the tenant that owns the skill (`fleet` for a global skill): the CLI decides what it may print. */
+export interface SkillFileGapItem {
+  kind: 'skill' | 'companion' | 'tenant'
+  /** The same label the string lists carry: the skill id, "<id>:<rel path>" or "<id>@<agent>". */
+  label: string
+  tenantId: string
+}
+
+async function findSkillFileGapItemsImpl(): Promise<SkillFileGapItem[]> {
+  const items: SkillFileGapItem[] = []
   let rows: SkillRow[]
-  try { rows = await liveSkills() } catch { return gaps }
-  const missingCompanions = async (id: string, skillDir: string) => {
-    for (const f of await safeListSkillFiles(id)) {
+  try { rows = await liveSkills() } catch { return items }
+  const missingCompanions = async (row: SkillRow, skillDir: string) => {
+    for (const f of await safeListSkillFiles(row.id)) {
       const t = companionTarget(skillDir, f.rel_path)
-      if (!t || !existsSync(t)) gaps.companionFiles.push(`${id}:${f.rel_path}`)
+      if (!t || !existsSync(t)) items.push({ kind: 'companion', label: `${row.id}:${f.rel_path}`, tenantId: row.tenant_id })
     }
   }
   for (const row of rows) {
     if (row.tenant_id === 'fleet') {
       const p = resolveSkillPath(row.id)
       if (!p) continue
-      if (!existsSync(p)) gaps.skillFiles.push(row.id)
-      await missingCompanions(row.id, dirOfSkillMd(p))
+      if (!existsSync(p)) items.push({ kind: 'skill', label: row.id, tenantId: row.tenant_id })
+      await missingCompanions(row, dirOfSkillMd(p))
       continue
     }
     for (const agentId of await tenantSkillRecipients(row)) {
       const p = tenantSkillPath(agentId, row.id)
       if (!p) continue
-      if (!existsSync(p)) gaps.tenantCopies.push(`${row.id}@${agentId}`)
-      await missingCompanions(row.id, dirOfSkillMd(p))
+      if (!existsSync(p)) items.push({ kind: 'tenant', label: `${row.id}@${agentId}`, tenantId: row.tenant_id })
+      await missingCompanions(row, dirOfSkillMd(p))
     }
   }
-  return gaps
+  return items
 }
 
 /**
@@ -989,6 +1007,7 @@ export const importCompanionFilesOfDir = asRegenSystem(importCompanionFilesOfDir
 export const importSkillCompanionFilesFromDisk = asRegenSystem(importSkillCompanionFilesFromDiskImpl)
 export const findMissingSkillFiles = asRegenSystem(findMissingSkillFilesImpl)
 export const findSkillFileGaps = asRegenSystem(findSkillFileGapsImpl)
+export const findSkillFileGapItems = asRegenSystem(findSkillFileGapItemsImpl)
 
 // The exported entry points: the Locked functions above, one at a time.
 export const regenSkillFilesFromSQL = serialized(regenSkillFilesFromSQLLocked)

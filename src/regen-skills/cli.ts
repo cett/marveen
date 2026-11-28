@@ -34,7 +34,7 @@ import { resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
 import { initDatabase, countSkills } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
-import { regenSkillFilesFromSQL, findSkillFileGaps } from '../web/skill-regen.js'
+import { regenSkillFilesFromSQL, findSkillFileGapItems, type SkillFileGapItem } from '../web/skill-regen.js'
 
 /** The output of one run. The script passes the process streams; a test passes its own. */
 export interface CliIo {
@@ -66,20 +66,36 @@ interface Flags {
 
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** Lists what the database has and the disk has not, one line per item on stderr; returns how many. */
+/** The tenants whose missing items are named on the owner's terminal: the global skills (`fleet`) and the default tenant. */
+const LISTED_TENANTS: ReadonlySet<string> = new Set(['fleet', 'default'])
+
+const GAP_LABELS: Record<SkillFileGapItem['kind'], string> = {
+  skill: 'SKILL.md missing',
+  companion: 'companion file missing',
+  tenant: 'tenant copy missing',
+}
+
+/**
+ * Lists what the database has and the disk has not, one line per item on stderr; returns how many, ALL of them.
+ *
+ * One rule on every backend: the ids of the global skills and of the default tenant are printed; the items of any other
+ * tenant are only counted ("N item(s) of other tenants (not listed)"), with no id, no agent and no tenant name. On SQLite
+ * everything belongs to the default tenant or is global, so the listing is what it always was. On PostgreSQL the run reads
+ * across tenants as the system job, and a skill id of one tenant is that tenant's data: the count tells the operator that
+ * the run is incomplete, the dashboard (per tenant) tells which skills. The exit code and the total are unchanged.
+ */
 async function reportGaps(io: CliIo): Promise<number> {
-  const gaps = await findSkillFileGaps()
-  const groups: Array<[string, string[]]> = [
-    ['SKILL.md missing', gaps.skillFiles],
-    ['companion file missing', gaps.companionFiles],
-    ['tenant copy missing', gaps.tenantCopies],
-  ]
-  let n = 0
-  for (const [label, list] of groups) {
-    n += list.length
-    for (const item of list) io.stderr(`  ${label}: ${item}\n`)
+  const items = await findSkillFileGapItems()
+  let hidden = 0
+  // grouped as the old script printed them: every missing SKILL.md, then the companion files, then the tenant copies
+  for (const kind of ['skill', 'companion', 'tenant'] as const) {
+    for (const item of items.filter((i) => i.kind === kind)) {
+      if (LISTED_TENANTS.has(item.tenantId)) io.stderr(`  ${GAP_LABELS[kind]}: ${item.label}\n`)
+      else hidden++
+    }
   }
-  return n
+  if (hidden > 0) io.stderr(`  ${hidden} item(s) of other tenants (not listed)\n`)
+  return items.length
 }
 
 async function command(f: Flags, io: CliIo, backend: 'sqlite' | 'pg'): Promise<void> {
