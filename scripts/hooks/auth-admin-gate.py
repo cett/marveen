@@ -1497,7 +1497,8 @@ _STDIN_PATH = re.compile(r'^/(?:dev/(?:stdin|fd/0+)|proc/(?:self|thread-self|[0-
 
 
 def _is_stdin_word(text):
-    return text in _STDIN_SCRIPT_WORDS or bool(_STDIN_PATH.match(os.path.normpath(text)))
+    # POSIX keeps exactly two leading slashes in normpath (`//dev/stdin`): collapse any run of them first
+    return text in _STDIN_SCRIPT_WORDS or bool(_STDIN_PATH.match(os.path.normpath(re.sub(r'^/+', '/', text))))
 
 
 def _procsub_bodies(seg):
@@ -2081,9 +2082,44 @@ _TMUX_VALUE_FLAGS = ('-t', '-c', '-F', '-n', '-x', '-y', '-e', '-s', '-N', '-f',
 
 
 def _handle_tmux(args, state, depth):
+    # `a \; b`: the tmux command separator (`;` once the shell has taken the backslash or the quotes off) starts another command
+    # of its own, so every part is read, not only the first
+    parts = [[]]
+    for a in args:
+        t = a.text
+        if t == ';':
+            parts.append([])
+        elif t.endswith(';') and len(t) > 1:
+            parts[-1].append(Word(t[:-1], a.dyn, None, a.quoted, a.assign))
+            parts.append([])
+        else:
+            parts[-1].append(a)
+    if len(parts) > 1:
+        _charge(state, sum(len(a.text) + 1 for a in args))
+    for part in parts:
+        _handle_tmux_part(part, state, depth)
+    for a in args:           # a word with spaces may itself be a tmux command line (`set-hook -g x 'run-shell "..."'`)
+        first = a.text.split(None, 1)
+        if len(first) > 1 and _tmux_is_run_cmd(first[0]):
+            _charge(state, len(a.text) + 1)
+            check_command('tmux ' + a.text, state, depth + 1)
+
+
+# the commands that run, or keep to run later, a command text; the others are no concern. tmux accepts the unique prefix of a
+# command name, so a word counts when it is the start (3 characters or more) of one of the long names
+_TMUX_RUN_CMDS = _TMUX_CMDS + ('set-hook', 'bind-key', 'bind', 'command-prompt', 'confirm-before', 'confirm', 'display-menu', 'menu',
+                               'set-option', 'set', 'set-window-option', 'setw', 'set-buffer', 'setb', 'paste-buffer', 'pasteb',
+                               'source-file', 'source')
+
+
+def _tmux_is_run_cmd(text):
+    return text in _TMUX_RUN_CMDS or (len(text) >= 3 and any(c.startswith(text) for c in _TMUX_RUN_CMDS if len(c) > 5))
+
+
+def _handle_tmux_part(args, state, depth):
     # the global flags of tmux itself (`-L sock`, `-f file`) take a value: the command word is read both ways
     for sub in _command_candidates(args):
-        if sub.text not in _TMUX_CMDS:
+        if not _tmux_is_run_cmd(sub.text):
             continue
         _charge(state, len(args) + 1)
         after = _args_after(args, sub)
@@ -3179,6 +3215,8 @@ def check_words(words, seg, state, depth):
         check_command(joined, state, depth + 1)
         return
     if name in ('source', '.'):
+        if args and args[0].text == '--':         # `source -- FILE`: the option separator is no script word
+            args = args[1:]
         if args and args[0].text == _PROCSUB:       # source <(echo "npm run x"): the printed text is the script
             for t in _procsub_texts(seg or Seg(), state):
                 check_shell_script(t, state, depth)
