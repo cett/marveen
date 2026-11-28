@@ -11,6 +11,19 @@ import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
 
+// The two privileged reads are spied: a caller without the privilege must not run either of them.
+const spies = vi.hoisted(() => ({
+  countTaskRunsSince: vi.fn(async () => ({ fired: 3 })),
+  getDatabaseSizeBytes: vi.fn(async () => 12 * 1024 * 1024),
+}))
+vi.mock('../db/tasks.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db/tasks.js')>()),
+  countTaskRunsSince: spies.countTaskRunsSince,
+}))
+vi.mock('../db/agents.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db/agents.js')>()),
+  getDatabaseSizeBytes: spies.getDatabaseSizeBytes,
+}))
 vi.mock('../web/agent-process.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-process.js')>()),
   isAgentRunning: () => true,
@@ -55,6 +68,7 @@ const OLD_COUNT_KEYS = ['urgent', 'in_progress', 'waiting', 'planned', 'new_hot_
 const OLD_TOP_KEYS = ['counts', 'urgent', 'waiting', 'waiting_shown']
 
 beforeEach(async () => {
+  vi.clearAllMocks()
   initDatabase(':memory:')
   await insertApiToken({ tokenHash: sha('tok-admin'), name: 'admin', role: 'admin', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: null })
   await insertApiToken({ tokenHash: sha('tok-heartbeat'), name: 'fleet:heartbeat', role: 'fleet_agent', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: 'heartbeat' })
@@ -84,6 +98,17 @@ describe('heartbeat-summary: who gets the privileged fields', () => {
     expect(Object.keys(r.body)).toEqual(OLD_TOP_KEYS)
     expect(Object.keys(r.body.counts as object)).toEqual(OLD_COUNT_KEYS)
     expect(JSON.stringify(r.body)).not.toMatch(/task_runs_1h|"system"|db_size_mb/)
+  })
+
+  it('a non-privileged caller runs neither the task-run count nor the size read; the admin runs each once', async () => {
+    await callAs(await tokenAuth('tok-alpha'), PATH)
+    await callAs({ kind: 'session', user: 'u-agent', role: 'agent', tenantId: 'acme' }, PATH)
+    expect(spies.countTaskRunsSince).not.toHaveBeenCalled()
+    expect(spies.getDatabaseSizeBytes).not.toHaveBeenCalled()
+    const admin = await callAs(await tokenAuth('tok-admin'), PATH)
+    expect(spies.countTaskRunsSince).toHaveBeenCalledTimes(1)
+    expect(spies.getDatabaseSizeBytes).toHaveBeenCalledTimes(1)
+    expect(admin.body.counts).toMatchObject({ task_runs_1h: { fired: 3 } })
   })
 
   it('a tenant user with kanban:read gets the old shape too', async () => {

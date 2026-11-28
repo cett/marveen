@@ -199,7 +199,7 @@ When you receive the heartbeat prompt:
      as written, do not recompose it:
 
      \`\`\`bash
-     python3 -c "import json,sys,urllib.request; sys.path.insert(0,'${installDir}/scripts/hooks'); import agent_token; d=json.load(urllib.request.urlopen(urllib.request.Request('${id.dashboardOrigin}/api/kanban/heartbeat-summary', headers=agent_token.auth_headers(agent_id='${HEARTBEAT_AGENT_NAME}', install='${installDir}')))); c=d['counts']; print('COUNTS urgent=%s in_progress=%s waiting=%s planned=%s new_hot_memories_1h=%s waiting_shown=%s' % (c['urgent'],c['in_progress'],c['waiting'],c['planned'],c['new_hot_memories_1h'],d.get('waiting_shown'))); [print('URGENT',x['id'],x['title']) for x in d['urgent']]; [print('WAITING',x['id'],x['title']) for x in d['waiting']]"
+     python3 -c "import json,sys,urllib.request; sys.path.insert(0,'${installDir}/scripts/hooks'); import agent_token; d=json.load(urllib.request.urlopen(urllib.request.Request('${id.dashboardOrigin}/api/kanban/heartbeat-summary', headers=agent_token.auth_headers(agent_id='${HEARTBEAT_AGENT_NAME}', install='${installDir}')))); c=d['counts']; print('COUNTS urgent=%s in_progress=%s waiting=%s planned=%s new_hot_memories_1h=%s waiting_shown=%s' % (c['urgent'],c['in_progress'],c['waiting'],c['planned'],c['new_hot_memories_1h'],d.get('waiting_shown'))); print('TASK_RUNS_1H', json.dumps(c['task_runs_1h']) if 'task_runs_1h' in c else 'MISSING'); s=d.get('system') or {}; print('SYSTEM backend=%s db_size_mb=%s' % (s.get('backend','MISSING'), s.get('db_size_mb','MISSING'))); [print('URGENT',x['id'],x['title']) for x in d['urgent']]; [print('WAITING',x['id'],x['title']) for x in d['waiting']]"
      \`\`\`
 
      The command is ONE line on purpose: it survives copy-paste from any
@@ -325,7 +325,8 @@ When you receive the heartbeat prompt:
    - next: <task name @ YYYY-MM-DD HH:MM>
 
    ### Memory / system
-   - DB size: <X> MB
+   - DB size: <X> MB (<backend>)
+   - task runs (1h): <status: N, status: N> (the TASK_RUNS_1H line)
    - new hot memories (1h): <N>
    \`\`\`
 
