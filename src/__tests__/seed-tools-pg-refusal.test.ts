@@ -6,7 +6,10 @@
 //     write.
 // The proof that nothing was opened: the URL names a port nobody listens on, so a connection attempt (or the raw import error
 // the SQLite entry guard used to throw at the operator) would show on stderr or change the exit code. On SQLite both tools run
-// as before. The cells through scripts/with-config.ts on a reachable PostgreSQL are in src/__tests__/pg/seed-tools-pg-refusal.pg.test.ts.
+// as before. The cells through scripts/with-config.ts on a reachable PostgreSQL, the only supported form there, are in
+// src/__tests__/pg/seed-tools-pg-refusal.pg.test.ts: that file also holds the POSITIVE dry-run cell (exit 0 and the dry-run
+// output). A direct run of materialize-skills --dry-run on PostgreSQL is not supported (the config import needs the
+// snapshot the runner loads) and is deliberately not asserted here: "no refusal text" would also be green on a raw error.
 //
 // Neutral fixtures only (agent-x). The store and the home are throwaway directories.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -86,12 +89,6 @@ describe('on SQLite both tools are unchanged', () => {
     const r = tool('materialize-skills', ['--dry-run'])
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toMatch(/^Found \d+ file-based skill\(s\)\.\n\[dry-run\] Would seed \(INSERT OR IGNORE\):\n/)
-  }, 150_000)
-
-  it('materialize-skills --dry-run still works when MARVEEN_PG_URL is set (a filesystem scan: it is not refused)', () => {
-    // direct run on PostgreSQL needs the config snapshot (the runner loads it); the refusal must not be what stops a dry run
-    const r = tool('materialize-skills', ['--dry-run'], NOBODY_LISTENS)
-    expect(r.stderr).not.toContain('not for a PostgreSQL install')
   }, 150_000)
 
   it('materialize-skills (a real run) seeds an empty throw-away store and exits 0', () => {

@@ -444,8 +444,9 @@ The skills database is the source of truth; the `SKILL.md` files and their `scri
 
 ```bash
 # 0. SQLite installs only. Files that exist on disk but not in the DB yet (e.g. a newer file restore): insert-if-absent, never overwrites a row
-#    (on a PostgreSQL install this command refuses with exit 1: the skills are in the database)
-npx tsx scripts/materialize-skills.ts
+#    (on a PostgreSQL install a real run refuses with exit 1: the skills are in the database; `--dry-run` is only supported through
+#    the runner, and running the script directly on PostgreSQL is not supported: it ends in a config-snapshot error)
+npx tsx scripts/with-config.ts materialize-skills
 
 # 1. List what the DB has but the disk lacks (skills, companion files, tenant copies); exit 1 if anything
 npx tsx scripts/regen-skills.ts --check

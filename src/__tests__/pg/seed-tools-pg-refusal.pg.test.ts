@@ -69,6 +69,9 @@ describe('the seed tools on PostgreSQL, through the runner', () => {
     const r = await runner('materialize-skills', ['--dry-run'])
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toMatch(/^Found \d+ file-based skill\(s\)\.\n\[dry-run\] Would seed \(INSERT OR IGNORE\):\n/)
+    // the failure the direct form ends in is not what this exit 0 hides
+    expect(r.stderr).not.toContain('ConfigSnapshotMissingError')
+    expect(r.stderr).not.toContain('not for a PostgreSQL install')
     // the runner's snapshot read is over and the process has exited: nothing of the application role is left
     const open = Number((await db.pool.query('SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])).rows[0].n)
     expect(open).toBe(0)

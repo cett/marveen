@@ -445,8 +445,9 @@ A forrás a készség-adatbázis; a `~/.claude/skills/` és `agents/*/.claude/sk
 
 ```bash
 # 0. Csak SQLite telepítésen. Lemezen lévő, de még nem DB-beli fájlok (pl. újabb fájl-visszaállítás): insert-if-absent, sort sosem ír felül
-#    (PostgreSQL telepítésen ez a parancs 1-es kilépési kóddal elutasít: a skillek az adatbázisban vannak)
-npx tsx scripts/materialize-skills.ts
+#    (PostgreSQL telepítésen a valódi futás 1-es kilépési kóddal elutasít: a skillek az adatbázisban vannak; a `--dry-run` csak a runneren
+#    át támogatott, a script közvetlen futtatása PostgreSQL-en nem támogatott: config-snapshot hibával áll le)
+npx tsx scripts/with-config.ts materialize-skills
 
 # 1. Ami a DB-ben van, de a lemezről hiányzik (skill, kísérő fájl, tenant-másolat); hiány esetén exit 1
 npx tsx scripts/regen-skills.ts --check
