@@ -14,11 +14,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const h = vi.hoisted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const fs = require('node:fs') as typeof import('node:fs')
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('node:path') as typeof import('node:path')
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const os = require('node:os') as typeof import('node:os')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'regen-skills-cli-sqlite-'))
   // the store of this file: set before any module reads it (paths.ts reads it at import)
