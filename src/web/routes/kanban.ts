@@ -24,6 +24,7 @@ import {
   type KanbanAuditActor,
 } from '../../db.js'
 import { isKanbanIdTaken } from '../../db/kanban-id-taken.js'
+import { HEARTBEAT_AGENT_NAME } from '../heartbeat-principal.js'
 import { MAX_ASSIGNEE_LENGTH, refuseBodyAssignee, refuseForeignAssignee, refuseSubtaskAssignees, tenantBreakdownAssignees } from './kanban-assignee-tenant.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, PROJECT_ROOT, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS } from '../../config.js'
@@ -238,12 +239,30 @@ type HeartbeatSummaryCard = {
 /** The window of `counts.task_runs_1h` (one hour, in milliseconds like task_runs.ts). */
 export const HEARTBEAT_TASK_RUNS_WINDOW_MS = 60 * 60 * 1000
 
+/**
+ * The two fields only a privileged caller gets: the runs of the hour per status, and the database (backend and size). A
+ * caller without the privilege gets the SAME response as before these fields existed: the keys are absent, not 0 or null.
+ */
+export type HeartbeatSummaryPrivileged = {
+  taskRuns1h: Record<string, number>
+  system: { backend: 'sqlite' | 'pg'; dbSizeBytes: number | null }
+}
+
+/**
+ * Who may see the privileged fields: an admin, or the heartbeat agent's own fleet token (its server-side identity, from the
+ * credential: ctx.tokenAgentId, never the self-declared X-Agent-Id). Every other fleet agent and every tenant user gets the
+ * old shape. Role and identity are read from the auth gate's result (agents/<id>/.agent-token is a fleet_agent token,
+ * src/agent-tokens.ts; the heartbeat agent is not the main agent, so its role is fleet_agent).
+ */
+export function mayReadHeartbeatSystem(ctx: Pick<RouteContext, 'role' | 'tokenAgentId'>): boolean {
+  return ctx.role === 'admin' || (ctx.role === 'fleet_agent' && ctx.tokenAgentId === HEARTBEAT_AGENT_NAME)
+}
+
 export function buildHeartbeatSummaryResponse(
   summary: { urgent: HeartbeatSummaryCard[]; in_progress: HeartbeatSummaryCard[]; waiting: HeartbeatSummaryCard[] },
   newHotMemories1h: number,
   plannedCount: number,
-  taskRuns1h: Record<string, number>,
-  system: { backend: 'sqlite' | 'pg'; dbSizeBytes: number | null },
+  privileged: HeartbeatSummaryPrivileged | null,
 ) {
   const trunc = (t: string) =>
     t.length > HEARTBEAT_SUMMARY_TITLE_MAX ? t.slice(0, HEARTBEAT_SUMMARY_TITLE_MAX) + '…' : t
@@ -268,16 +287,21 @@ export function buildHeartbeatSummaryResponse(
       // heartbeat agent copies a number instead of running (and rewriting)
       // a query -- see HEARTBEAT_NEW_HOT_MEMORIES_SQL in db.ts.
       new_hot_memories_1h: newHotMemories1h,
-      // Runs per status in the last hour, computed here for the same reason (the agent copies, never queries). Scope: the
-      // same as the other counts of this endpoint, no tenant filter. A status with no run is absent from the object.
-      task_runs_1h: taskRuns1h,
+      // Privileged callers only (see mayReadHeartbeatSystem). Runs per status in the last hour, computed here for the same
+      // reason (the agent copies, never queries). Scope: the same as the other counts of this endpoint, no tenant filter.
+      // A status with no run is absent from the object.
+      ...(privileged ? { task_runs_1h: privileged.taskRuns1h } : {}),
     },
-    // The database this instance runs on (PostgreSQL or SQLite) and its size. Right after counts, so a truncated read keeps
-    // it. db_size_mb is null when the size could not be read: the agent writes "nincs adat", never 0.
-    system: {
-      backend: system.backend,
-      db_size_mb: system.dbSizeBytes === null ? null : Math.round((system.dbSizeBytes / (1024 * 1024)) * 10) / 10,
-    },
+    // Privileged callers only. The database this instance runs on (PostgreSQL or SQLite) and its size; right after counts,
+    // so a truncated read keeps it. db_size_mb is null when the size could not be read: the agent writes "nincs adat".
+    ...(privileged ? {
+      system: {
+        backend: privileged.system.backend,
+        db_size_mb: privileged.system.dbSizeBytes === null
+          ? null
+          : Math.round((privileged.system.dbSizeBytes / (1024 * 1024)) * 10) / 10,
+      },
+    } : {}),
     urgent: summary.urgent.map(slim),
     waiting: waitingRecent.map(slim),
     waiting_shown: Math.min(summary.waiting.length, HEARTBEAT_SUMMARY_WAITING_CAP),
@@ -382,14 +406,22 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   // few -- while counts.* always carries the FULL totals. The list is for
   // naming items; the numbers ONLY ever come from counts.
   if (path === '/api/kanban/heartbeat-summary' && method === 'GET') {
-    let dbSizeBytes: number | null
-    try { dbSizeBytes = await getDatabaseSizeBytes() } catch { dbSizeBytes = null }
+    // The privileged fields are read only for a caller that may see them (admin, or the heartbeat agent's own token):
+    // every other caller gets the old shape and no query for them runs.
+    let privileged: HeartbeatSummaryPrivileged | null = null
+    if (mayReadHeartbeatSystem(ctx)) {
+      let dbSizeBytes: number | null
+      try { dbSizeBytes = await getDatabaseSizeBytes() } catch { dbSizeBytes = null }
+      privileged = {
+        taskRuns1h: await countTaskRunsSince(Date.now() - HEARTBEAT_TASK_RUNS_WINDOW_MS),
+        system: { backend: dbxDialect() === 'pg' ? 'pg' : 'sqlite', dbSizeBytes },
+      }
+    }
     json(res, buildHeartbeatSummaryResponse(
       await getHeartbeatKanbanSummary(),
       await countNewHotMemories(MAIN_AGENT_ID),
       await countPlannedKanbanCards(),
-      await countTaskRunsSince(Date.now() - HEARTBEAT_TASK_RUNS_WINDOW_MS),
-      { backend: dbxDialect() === 'pg' ? 'pg' : 'sqlite', dbSizeBytes },
+      privileged,
     ))
     return true
   }
