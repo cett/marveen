@@ -108,11 +108,16 @@ export async function countNewHotMemories(agentId: string): Promise<number> {
  * PostgreSQL: the server's own measure of the current database (no table is read, so no row-level security applies).
  * SQLite: the size of the live file, as the heartbeat has always read it. On a PostgreSQL install the file in the store is
  * the frozen pre-cutover copy, so it is never read there. Throws when the file is missing (the caller decides the fallback).
+ * PostgreSQL: a failed read gives null, never 0: an unknown size must not read as an empty database.
  */
-export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, DB_FILENAME)): Promise<number> {
+export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, DB_FILENAME)): Promise<number | null> {
   if (dbxDialect() === 'pg') {
-    const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
-    return Number(row?.n ?? 0)
+    try {
+      const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
+      return row?.n === undefined || row.n === null ? null : Number(row.n)
+    } catch {
+      return null
+    }
   }
   return statSync(sqlitePath).size
 }

@@ -293,7 +293,9 @@ async function collectKanban(): Promise<HeartbeatData['kanban']> {
 // the frozen SQLite file in the store. A failed read keeps the old zero-and-no-warning answer.
 async function collectSystem(): Promise<SystemInfo> {
   try {
-    return systemInfoFromSize(dbxDialect() === 'pg' ? 'pg' : 'sqlite', await getDatabaseSizeBytes())
+    const size = await getDatabaseSizeBytes()
+    if (size === null) return { dbSizeMB: 0, dbWarning: false }
+    return systemInfoFromSize(dbxDialect() === 'pg' ? 'pg' : 'sqlite', size)
   } catch {
     return { dbSizeMB: 0, dbWarning: false }
   }

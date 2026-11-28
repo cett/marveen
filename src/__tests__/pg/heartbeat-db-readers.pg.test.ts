@@ -46,7 +46,7 @@ describe('the database size on PostgreSQL is the server\'s own number', () => {
       const after = await getDbSize()
       expect(after).toBe(before)
       expect(after).not.toBe(150 * MB)
-      expect(systemInfoFromSize('pg', after).dbWarning).toBe(false)
+      expect(systemInfoFromSize('pg', after ?? 0).dbWarning).toBe(false)
     } finally {
       // the planted file belongs to this process's throwaway store only (vitest.pg.config.ts); it is not the checkout's
       writeFileSync(planted, '')
