@@ -13,8 +13,8 @@ import type { RouteContext } from '../web/routes/types.js'
 
 // The two privileged reads are spied: a caller without the privilege must not run either of them.
 const spies = vi.hoisted(() => ({
-  countTaskRunsSince: vi.fn(async () => ({ fired: 3 })),
-  getDatabaseSizeBytes: vi.fn(async () => 12 * 1024 * 1024),
+  countTaskRunsSince: vi.fn(() => Promise.resolve({ fired: 3 })),
+  getDatabaseSizeBytes: vi.fn(() => Promise.resolve(12 * 1024 * 1024)),
 }))
 vi.mock('../db/tasks.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../db/tasks.js')>()),
