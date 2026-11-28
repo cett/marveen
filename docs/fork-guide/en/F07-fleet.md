@@ -276,7 +276,7 @@ Scheduled tasks are file-based: each task is a directory containing a `SKILL.md`
 - `heartbeat` -- only notifies when something important or urgent is detected
 - `command` -- runs a shell command directly (no agent session, no prompt); see "Command tasks" below
 
-`tenantId` names the tenant that owns the task. Every write of the mirror records it, and a `task-config.json` without one (an old file, or a seed that does not name a tenant) is filed under `default` when an empty schedules table is seeded from the files (`seedSchedulesFromFilesIfEmpty`, `scripts/migrate-schedules-to-db.ts`), so a reseed can never produce a task without a tenant.
+`tenantId` names the tenant that owns the task. Every write of the mirror records it, and a `task-config.json` without one (an old file, or a seed that does not name a tenant) is filed under `default` when an empty schedules table is seeded from the files (`seedSchedulesFromFilesIfEmpty`, run at every boot), so a reseed can never produce a task without a tenant.
 
 The database row is the source of truth for `enabled`; `task-config.json` is only a mirror of it. The scheduler pulls a drifted `enabled` in the file back to the database value at startup and then once an hour (database to file only, never the other way round). Only that key is rewritten, every other key keeps its value, `SKILL.md` is not touched, and a missing or unparseable file is skipped (the mirror is never created by the sync). Each correction is logged as a warning that names the tasks.
 

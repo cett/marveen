@@ -22,8 +22,6 @@ const SCRIPTS = [
   'budget-alert-check',
   'claude-plan-rotate-check',
   'materialize-skills',
-  'migrate-legacy-store-docs',
-  'migrate-schedules-to-db',
   'migrate-sqlite-to-pg',
   'regen-skills',
   'eval/recall-eval',

@@ -64,9 +64,10 @@ describe('the script runner (scripts/with-config.ts), as a child process', () =>
   }, 120_000)
 
   // the argv contract: the script sees its own path as argv[1] (its entry guard runs) and its own arguments from argv[2]
-  it('(d) argv[1] is the script: an entry-guarded script runs its body through the runner (guard output appears)', () => {
-    const { output } = run('', ['migrate-legacy-store-docs'])
-    expect(output).toContain('legacy .md files found')
+  it('(d) the script runs its own body through the runner: install-seed-tenant without its arguments prints its own usage and exits 2', () => {
+    const { status, output } = run('', ['install-seed-tenant'])
+    expect(output).toContain('Usage: install-seed-tenant')
+    expect(status).toBe(2)
   }, 120_000)
 
   it('(e) the script gets its own arguments, not the runner name: a script that dispatches on argv[2] is not refused as usage', () => {
