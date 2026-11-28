@@ -25,6 +25,7 @@ import {
 } from '../../db.js'
 import { isKanbanIdTaken } from '../../db/kanban-id-taken.js'
 import { HEARTBEAT_AGENT_NAME } from '../heartbeat-principal.js'
+import { dbWarnMB, judgeDbSize } from '../../heartbeat-db-threshold.js'
 import { MAX_ASSIGNEE_LENGTH, refuseBodyAssignee, refuseForeignAssignee, refuseSubtaskAssignees, tenantBreakdownAssignees } from './kanban-assignee-tenant.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, PROJECT_ROOT, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS } from '../../config.js'
@@ -299,7 +300,12 @@ export function buildHeartbeatSummaryResponse(
         backend: privileged.system.backend,
         db_size_mb: privileged.system.dbSizeBytes === null
           ? null
-          : Math.round((privileged.system.dbSizeBytes / (1024 * 1024)) * 10) / 10,
+          : judgeDbSize(privileged.system.backend, privileged.system.dbSizeBytes).sizeMB,
+        // The same judgement the heartbeat makes (one threshold, heartbeat-db-threshold.ts); null when the size is unknown.
+        db_warning: privileged.system.dbSizeBytes === null
+          ? null
+          : judgeDbSize(privileged.system.backend, privileged.system.dbSizeBytes).dbWarning,
+        warn_mb: dbWarnMB(privileged.system.backend),
       },
     } : {}),
     urgent: summary.urgent.map(slim),

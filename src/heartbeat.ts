@@ -11,6 +11,7 @@ import {
 import { getHeartbeatKanbanSummary, getActiveScheduledTaskCount, getDatabaseSizeBytes, dbxDialect } from './db.js'
 import { getCalendarEvents, type CalendarEvent } from './google-api.js'
 import { runAgent } from './agent.js'
+import { HEARTBEAT_DB_WARN_MB_SQLITE, judgeDbSize } from './heartbeat-db-threshold.js'
 import { notifyTelegram } from './notify.js'
 import { logger } from './logger.js'
 import { wrapUntrusted, UNTRUSTED_PREAMBLE } from './prompt-safety.js'
@@ -231,19 +232,12 @@ interface SystemInfo {
   warnMB?: number
 }
 
-/** The DB-size warning threshold of the SQLite install, in MB (unchanged since the first heartbeat). */
-export const HEARTBEAT_DB_WARN_MB_SQLITE = 100
-/**
- * The PostgreSQL threshold: 4x the live database size at the cutover (551.6 MiB on 2026-11-28), rounded up to a GiB, so
- * 3 GiB. It protects against disk and backup growth. The frozen SQLite file never feeds it (see getDatabaseSizeBytes).
- */
-export const HEARTBEAT_DB_WARN_MB_PG = 3 * 1024
+export { HEARTBEAT_DB_WARN_MB_SQLITE, HEARTBEAT_DB_WARN_MB_PG } from './heartbeat-db-threshold.js'
 
 /** The size (bytes) judged against the threshold of the backend. Pure, exported for tests. */
 export function systemInfoFromSize(backend: 'sqlite' | 'pg', sizeBytes: number): SystemInfo {
-  const sizeMB = sizeBytes / (1024 * 1024)
-  const warnMB = backend === 'pg' ? HEARTBEAT_DB_WARN_MB_PG : HEARTBEAT_DB_WARN_MB_SQLITE
-  return { dbSizeMB: Math.round(sizeMB * 10) / 10, dbWarning: sizeMB > warnMB, warnMB }
+  const j = judgeDbSize(backend, sizeBytes)
+  return { dbSizeMB: j.sizeMB, dbWarning: j.dbWarning, warnMB: j.warnMB }
 }
 
 interface HeartbeatData {

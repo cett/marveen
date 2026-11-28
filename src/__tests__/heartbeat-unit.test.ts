@@ -362,14 +362,14 @@ describe('buildHeartbeatSummaryResponse (pure)', () => {
     const r = buildHeartbeatSummaryResponse(bigSummary(), 2, 305, PRIV)
     expect(Object.keys(r)).toEqual(['counts', 'system', 'urgent', 'waiting', 'waiting_shown'])
     expect(r.counts.task_runs_1h).toEqual({ succeeded: 4, giveup: 1 })
-    expect(r.system).toEqual({ backend: 'sqlite', db_size_mb: 12.3 })
+    expect(r.system).toMatchObject({ backend: 'sqlite', db_size_mb: 12.3, db_warning: false, warn_mb: 100 })
   })
 
   it('db_size_mb is null when the size could not be read, and the PG backend is named as such', () => {
     const unread = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend: 'pg', dbSizeBytes: null } })
-    expect(unread.system).toEqual({ backend: 'pg', db_size_mb: null })
+    expect(unread.system).toMatchObject({ backend: 'pg', db_size_mb: null, db_warning: null })
     const pg = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend: 'pg', dbSizeBytes: 551.6 * 1024 * 1024 } })
-    expect(pg.system).toEqual({ backend: 'pg', db_size_mb: 551.6 })
+    expect(pg.system).toMatchObject({ backend: 'pg', db_size_mb: 551.6, db_warning: false, warn_mb: 3072 })
   })
 
   it('a caller without the privilege gets the old shape: the keys are absent, not 0 or null', () => {
@@ -386,6 +386,20 @@ describe('buildHeartbeatSummaryResponse (pure)', () => {
     expect(mayReadHeartbeatSystem({ role: 'fleet_agent', tokenAgentId: undefined })).toBe(false)
     expect(mayReadHeartbeatSystem({ role: 'agent', tokenAgentId: 'heartbeat' })).toBe(false)
     expect(mayReadHeartbeatSystem({ role: 'viewer', tokenAgentId: undefined })).toBe(false)
+  })
+
+  it('the privileged system block carries db_warning and warn_mb from the one threshold; null size gives db_warning null', () => {
+    const MB = 1024 * 1024
+    const at = (bytes: number | null, backend: 'sqlite' | 'pg') =>
+      buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend, dbSizeBytes: bytes } }).system
+    // PostgreSQL: exactly 3 GiB is not a warning, one byte above it is
+    expect(at(3 * 1024 * MB, 'pg')).toEqual({ backend: 'pg', db_size_mb: 3072, db_warning: false, warn_mb: 3072 })
+    expect(at(3 * 1024 * MB + 1, 'pg')).toMatchObject({ db_warning: true, warn_mb: 3072 })
+    // SQLite keeps 100 MB
+    expect(at(100 * MB, 'sqlite')).toMatchObject({ db_warning: false, warn_mb: 100 })
+    expect(at(100 * MB + 1, 'sqlite')).toMatchObject({ db_warning: true, warn_mb: 100 })
+    // unknown size: no judgement, but the threshold of the backend is still named
+    expect(at(null, 'pg')).toEqual({ backend: 'pg', db_size_mb: null, db_warning: null, warn_mb: 3072 })
   })
 
   it('counts is the FIRST serialized key, so truncated reads lose lists, never numbers', () => {

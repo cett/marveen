@@ -62,14 +62,14 @@ describe('the Kanban one-liner prints what the agent is told to report', () => {
   it('a privileged payload prints the task-run counts and the system block', async () => {
     const r = await runWith({
       counts: { ...COUNTS, task_runs_1h: { fired: 3, giveup: 1 } },
-      system: { backend: 'pg', db_size_mb: 551.6 },
+      system: { backend: 'pg', db_size_mb: 551.6, db_warning: false, warn_mb: 3072 },
       urgent: [CARD], waiting: [], waiting_shown: 0,
     })
     expect(r.stderr).toBe('')
     expect(r.status).toBe(0)
     expect(r.stdout).toContain('COUNTS urgent=1 in_progress=2 waiting=280 planned=305 new_hot_memories_1h=4')
     expect(r.stdout).toContain('TASK_RUNS_1H {"fired": 3, "giveup": 1}')
-    expect(r.stdout).toContain('SYSTEM backend=pg db_size_mb=551.6')
+    expect(r.stdout).toContain('SYSTEM backend=pg db_size_mb=551.6 db_warning=False warn_mb=3072')
     expect(r.stdout).toContain('URGENT U1 urgent card')
   })
 

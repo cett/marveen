@@ -233,9 +233,11 @@ describe('no unfalsifiable warnings metric (HBWARN807)', () => {
     // never as a metric the agent is told to emit. Proxy: no "warning" line
     // appears inside a ```-fenced report template block.
     const fences = out.split('```')
-    // odd indices are inside fenced blocks
+    // odd indices are inside fenced blocks. The one allowed line is the DB-size WARNING, a measurement tied to the server's
+    // db_warning flag (the SYSTEM line), not a metric of warning entries.
     for (let i = 1; i < fences.length; i += 2) {
-      expect(fences[i].toLowerCase()).not.toContain('warning')
+      const withoutDbWarning = fences[i].toLowerCase().replace(/- warning: db size above <warn_mb> mb[^\n]*/g, '').replace(/db_warning/g, '')
+      expect(withoutDbWarning).not.toContain('warning')
     }
   })
 })
