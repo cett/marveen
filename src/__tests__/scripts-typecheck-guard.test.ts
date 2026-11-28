@@ -34,18 +34,25 @@ function relativeSpecifiers(text: string): string[] {
 
 /** Does the file (a path under ROOT) import src/db or src/db/... by a relative specifier, resolved from the file's own folder? */
 function importsTheDbLayer(rel: string): boolean {
-  const dir = dirname(join(ROOT, rel))
+  return textImportsTheDbLayer(readFileSync(join(ROOT, rel), 'utf8'), dirname(join(ROOT, rel)))
+}
+
+/** The same, on a source text and the absolute folder it lives in (so a cell can feed it a string). */
+function textImportsTheDbLayer(text: string, dir: string): boolean {
   const dbRoot = join(ROOT, 'src', 'db')
-  return relativeSpecifiers(readFileSync(join(ROOT, rel), 'utf8')).some((spec) => {
+  return relativeSpecifiers(text).some((spec) => {
     const target = resolve(dir, spec).replace(/\.js$/, '')
     return target === dbRoot || target.startsWith(dbRoot + '/')
   })
 }
 
-/** The src modules a script loads by a dynamic `import('../src/...')`: the body of a thin entry (src/<x>/cli.ts). */
+/**
+ * The body of a thin entry: the src/<x>/cli.ts a script loads by a dynamic `import('../src/<x>/cli.js')` (the call may span
+ * several lines). Only that shape is a thin entry; a dynamic import of any other src module (`../src/web/x.js`) is not.
+ */
 function dynamicSrcTargets(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(/import\s*\(\s*['"](\.\.\/src\/[^'"]+?)(?:\.js)?['"]\s*\)/g)) out.push(`${m[1]!.replace(/^\.\.\//, '')}.ts`)
+  for (const m of text.matchAll(/import\s*\(\s*['"]\.\.\/(src\/[A-Za-z0-9_-]+\/cli)\.js['"]\s*\)/g)) out.push(`${m[1]!}.ts`)
   return out
 }
 
@@ -111,8 +118,22 @@ describe('scripts that import the database layer are type-checked', () => {
   it('a thin entry is followed one hop into the src module it loads; a module without the db is not a db module', () => {
     expect(dynamicSrcTargets("const { run } = await import('../src/agent-tokens/cli.js')")).toEqual(['src/agent-tokens/cli.ts'])
     expect(dynamicSrcTargets("import { run } from '../src/agent-tokens/cli.js'")).toEqual([]) // a static import is read on its own
+    // the call may span several lines
+    expect(dynamicSrcTargets("const { run } = await import(\n  '../src/regen-skills/cli.js'\n)")).toEqual(['src/regen-skills/cli.ts'])
+    // negative: a dynamic import of another src module is NOT a thin entry
+    expect(dynamicSrcTargets("const { x } = await import('../src/web/skill-regen.js')")).toEqual([])
+    expect(dynamicSrcTargets("const { x } = await import('../src/web/deep/cli.js')")).toEqual([]) // one level of folder only: src/<x>/cli
+    expect(dynamicSrcTargets("const { x } = await import('../src/cli-helpers/other.js')")).toEqual([])
     expect(importsTheDbLayer('src/agent-tokens/cli.ts')).toBe(true)
     expect(importsTheDbLayer('src/regen-skills/cli.ts')).toBe(true)
     expect(importsTheDbLayer('src/logger.ts')).toBe(false)
+    // the db layer as a script and as a src module reaches it (specifiers resolved from the file's own folder), static AND dynamic
+    const scriptsDir = join(ROOT, 'scripts')
+    expect(textImportsTheDbLayer("import { x } from '../src/db.js'", scriptsDir)).toBe(true)
+    expect(textImportsTheDbLayer("const { x } = await import('../src/db.js')", scriptsDir)).toBe(true)
+    expect(textImportsTheDbLayer("const { x } = await import(\n  '../src/db/pg-boot.js'\n)", scriptsDir)).toBe(true)
+    expect(textImportsTheDbLayer("import { x } from '../db.js'", join(ROOT, 'src', 'regen-skills'))).toBe(true)
+    expect(textImportsTheDbLayer("const { x } = await import('../src/dbx-like.js')", scriptsDir)).toBe(false)
+    expect(textImportsTheDbLayer("const { x } = await import('../src/web/skill-regen.js')", scriptsDir)).toBe(false)
   })
 })
