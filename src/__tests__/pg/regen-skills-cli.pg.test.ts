@@ -249,6 +249,17 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     }
   }, 120_000)
 
+  it('a MARVEEN_PG_MIGRATE_URL that cannot be reached is never used: --dry-run exits 0, no migration, no connection to it', async () => {
+    await freshDb()
+    // a host that never resolves (the .invalid TLD is reserved): any attempt to connect with it would fail the boot
+    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', 'postgres://owner-role@db.invalid:5432/marveen')
+    state.killSwitch = false
+    const r = await run('--dry-run')
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stderr).not.toContain('db.invalid')
+    expect(vi.mocked(applyPgMigrations)).not.toHaveBeenCalled()
+  }, 120_000)
+
   it('a database that cannot be reached is exit 1 with one Error line, never a throw', async () => {
     vi.stubEnv('MARVEEN_PG_URL', 'postgres://marveen_app@127.0.0.1:1/marveen') // nothing listens on port 1
     const r = await run('--check')
