@@ -150,8 +150,9 @@ export async function countTaskRunsBetween(fromTs: number, toTs?: number, tenant
 
 /**
  * Runs per status since `sinceMs` (epoch MILLISECONDS, like task_runs.ts), for the heartbeat summary's `counts.task_runs_1h`.
- * Scope: install-wide, every tenant (the caller's context decides which rows it sees). The endpoint serves it to privileged
- * callers only, so it is not tenant-scoped the way the kanban and memory counts are.
+ * Scope: no tenant filter in the SQL. The rows are the ones the caller's context may see: every tenant on SQLite, and on
+ * PostgreSQL the rows row-level security allows (task_runs is class B, so the heartbeat's own tenant only). The endpoint
+ * serves it to privileged callers only.
  * A status with no runs in the window is absent from the object, so the caller reads "absent" as "none", never as a value.
  */
 export async function countTaskRunsSince(sinceMs: number): Promise<Record<string, number>> {

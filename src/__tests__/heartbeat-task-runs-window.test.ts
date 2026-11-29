@@ -61,12 +61,14 @@ function insertRun(tsMs: number, status: string): void {
   getDb().prepare("INSERT INTO task_runs (name, agent, ts, status, tenant_id) VALUES ('task-a', 'agent-a', ?, ?, 'default')").run(tsMs, status)
 }
 
-// Margins of 30 and 90 minutes around the one-hour edge: a slow machine must not turn a boundary cell flaky.
+// The edge is pinned with runs 55 and 65 minutes old: 10 minutes of margin each side (a slow machine stays clear of it), and a
+// mutant window of 45 minutes turns the 55-minute run out and the cell red. Runs at 5 minutes and 90 minutes frame the pair.
 describe('counts.task_runs_1h is the one-hour window, measured through the route', () => {
-  it('the runs inside the hour are counted, the run outside it is not', async () => {
+  it('the runs inside the hour are counted, the runs outside it are not', async () => {
     const now = Date.now()
     insertRun(now - 5 * MIN, 'fired')
-    insertRun(now - 30 * MIN, 'fired')
+    insertRun(now - 55 * MIN, 'fired')
+    insertRun(now - 65 * MIN, 'fired')
     insertRun(now - 90 * MIN, 'fired')
     const r = await callAs(await tokenAuth('tok-admin'), PATH)
     expect(r.status).toBe(200)

@@ -10,6 +10,7 @@ import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { MAIN_AGENT_ID } from '../config.js'
 
 vi.mock('../web/agent-process.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-process.js')>()),
@@ -72,6 +73,10 @@ beforeEach(async () => {
   insertCard('card-acme', ACME_TITLE, 'acme', 'waiting', 'urgent')
   insertCard('card-acme-progress', 'acme in progress', 'acme', 'in_progress', 'normal')
   insertCard('card-default-progress', 'default in progress', 'default', 'in_progress', 'normal')
+  // a fresh hot memory of the main agent in the default tenant only: a tenant-scoped caller must count 0 of it
+  getDb().prepare(
+    "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, tenant_id) VALUES ('c', 'default hot fresh', 'semantic', ?, ?, ?, 'hot', 'default')",
+  ).run(NOW(), NOW(), MAIN_AGENT_ID)
   insertCard('card-default', DEFAULT_TITLE, 'default', 'waiting', 'urgent')
   insertCard('card-default-planned', 'planned default card', 'default', 'planned', 'normal')
 })
@@ -85,6 +90,8 @@ describe('heartbeat-summary is tenant-scoped', () => {
     expect(r.body.counts.urgent).toBe(1)
     expect(r.body.counts.waiting).toBe(1)
     expect(r.body.counts.in_progress).toBe(1)
+    // the default tenant's fresh hot memory is not counted for the acme caller: 0, not 1
+    expect(r.body.counts.new_hot_memories_1h).toBe(0)
     expect(r.body.urgent.map((c: { id: string }) => c.id)).toEqual(['card-acme'])
     expect(r.raw).toContain(ACME_TITLE)
     expect(r.raw).not.toContain(DEFAULT_TITLE)
@@ -100,6 +107,7 @@ describe('heartbeat-summary is tenant-scoped', () => {
     const r = await callAs(await tokenAuth('tok-admin'), PATH)
     expect(r.body.counts.urgent).toBe(2)
     expect(r.body.counts.planned).toBe(1)
+    expect(r.body.counts.new_hot_memories_1h).toBe(1)
   })
 
   it('an admin with ?tenant=acme sees that tenant only', async () => {
@@ -111,6 +119,7 @@ describe('heartbeat-summary is tenant-scoped', () => {
   it('the heartbeat agent\'s own token sees its tenant (default) and still gets the privileged fields', async () => {
     const r = await callAs(await tokenAuth('tok-heartbeat'), PATH)
     expect(r.body.counts.urgent).toBe(1)
+    expect(r.body.counts.new_hot_memories_1h).toBe(1)
     expect(r.raw).toContain(DEFAULT_TITLE)
     expect(r.raw).not.toContain(ACME_TITLE)
     expect(r.body.counts).toHaveProperty('task_runs_1h')
