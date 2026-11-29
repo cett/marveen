@@ -107,7 +107,8 @@ function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
     // The helper lives just above the step in the script; the slice starts at
     // the step marker, so carry it in explicitly.
     sliceShellFn(MACOS, 'resolve_service_node'),
-    stepBlock(MACOS, 'npm-install', 'configuration'),
+    // ends where the PostgreSQL step begins (it sits between the build and the configuration, and is not this test's subject)
+    stepBlock(MACOS, 'npm-install', 'postgresql'),
     'echo REACHED_THE_END',
   ].join('\n')
 
