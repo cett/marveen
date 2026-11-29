@@ -120,6 +120,11 @@ git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_VCFG="$(change vitest.config.ts)"
 cell true "pg: a change to the default vitest config runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_VCFG"
 
+# the watchdog hook is read as text by a PORTED test: a change to it must reach the PG module run
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+HEAD_PG_WATCHDOG="$(change scripts/hooks/context-watchdog.py)"
+cell true "pg: a change to the context-watchdog hook (read by a PORTED test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_WATCHDOG"
+
 cell false "pg: docs only is skipped" pg "$BASE_SHA" "$HEAD_DOCS"
 
 cell true "pg: the ci-full label runs it on a docs-only change" pg "$BASE_SHA" "$HEAD_DOCS" CI_FULL_LABEL=1
