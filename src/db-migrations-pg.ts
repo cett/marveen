@@ -6,8 +6,8 @@ import type pg from 'pg'
 import { logger } from './logger.js'
 
 // The PostgreSQL migration runner: the numbered files of src/migrations-pg/ applied in order, each in ONE
-// transaction together with its schema_version row, under a session advisory lock. Nothing in the production start-up
-// calls it (the dashboard stays on SQLite until the backend switch); the PG tests and the adapter work build on it.
+// transaction together with its schema_version row, under a session advisory lock. The production boot calls it on a
+// PostgreSQL install (src/db/pg-boot.ts); a SQLite install does not, and the PG tests build on it too.
 //
 // Rules, each one with a cell in the PG test:
 //   - a file is applied once: the second run changes nothing;

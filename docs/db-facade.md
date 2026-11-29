@@ -322,11 +322,11 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
 - **A failed fleet import can leave empty parent directories.** The staging step tracks only the deepest directory it
   created (`trackedMkdir`), so after a failed import the missing parent directories above it may remain, empty. In
   practice this is harmless: `~/.claude` always exists, and an empty directory changes no behaviour.
-- **The unique-violation helper knows only SQLite.** Creating a dashboard user twice in parallel answers 409 for the
+- **The unique-violation helper covers both backends.** Creating a dashboard user twice in parallel answers 409 for the
   second request (`isUniqueViolationOn(err, 'dashboard_users.username')` in `admin-b2b.ts` and `auth.ts`), and only
   the first user becomes the global admin (one statement). The helper (`src/web/unique-violation.ts`) recognises
-  `SQLITE_CONSTRAINT_UNIQUE` only; on PostgreSQL the same error is SQLSTATE 23505, the check would not match and the
-  second request would answer 500 again. Phase 2 item B8.
+  `SQLITE_CONSTRAINT_UNIQUE` on SQLite and SQLSTATE 23505 on PostgreSQL, checking the column in both cases.
+  Phase 2 item B8.
 - **`PUT /api/import/sources/:id`** (`import-memories.ts`; not the fleet import) answers 500 when a concurrent request
   deletes the row between the read after `denySourceAccess` (`(await getImportSource(id))!`) and the write (an old
   window that was kept, not widened by the facade; on PostgreSQL it is wider).
@@ -510,9 +510,9 @@ must report. Nothing in `src/` uses PostgreSQL yet; the facade has one working b
 
 ## The PostgreSQL adapter
 
-`createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. Nothing in the production start-up imports
-it: `dbx` stays the SQLite facade, the adapter is reached through the tests and `createPgDbx` only. The backend switch
-comes with the first module that is ported to the PostgreSQL dialect. What is different, and why:
+`createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. The production boot reaches it on a PostgreSQL
+install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and leaves
+it on the SQLite facade otherwise. What is different, and why:
 
 | | SQLite facade | PostgreSQL adapter |
 |---|---|---|

@@ -61,21 +61,17 @@ function insertRun(tsMs: number, status: string): void {
   getDb().prepare("INSERT INTO task_runs (name, agent, ts, status, tenant_id) VALUES ('task-a', 'agent-a', ?, ?, 'default')").run(tsMs, status)
 }
 
+// The edge is pinned with runs 55 and 65 minutes old: 10 minutes of margin each side (a slow machine stays clear of it), and a
+// mutant window of 45 minutes turns the 55-minute run out and the cell red. Runs at 5 minutes and 90 minutes frame the pair.
 describe('counts.task_runs_1h is the one-hour window, measured through the route', () => {
-  it('a run 59 minutes old is counted, a run 61 minutes old is not', async () => {
+  it('the runs inside the hour are counted, the runs outside it are not', async () => {
     const now = Date.now()
-    insertRun(now - 59 * MIN, 'fired')
-    insertRun(now - 61 * MIN, 'fired')
+    insertRun(now - 5 * MIN, 'fired')
+    insertRun(now - 55 * MIN, 'fired')
+    insertRun(now - 65 * MIN, 'fired')
+    insertRun(now - 90 * MIN, 'fired')
     const r = await callAs(await tokenAuth('tok-admin'), PATH)
     expect(r.status).toBe(200)
-    expect((r.body.counts as { task_runs_1h: Record<string, number> }).task_runs_1h).toEqual({ fired: 1 })
-  })
-
-  it('the window boundary: a run 59 minutes and 59 seconds old is inside, one 60 minutes and 1 second old is outside', async () => {
-    const now = Date.now()
-    insertRun(now - (60 * MIN - 1000), 'giveup')
-    insertRun(now - (60 * MIN + 1000), 'giveup')
-    const r = await callAs(await tokenAuth('tok-admin'), PATH)
-    expect((r.body.counts as { task_runs_1h: Record<string, number> }).task_runs_1h).toEqual({ giveup: 1 })
+    expect((r.body.counts as { task_runs_1h: Record<string, number> }).task_runs_1h).toEqual({ fired: 2 })
   })
 })

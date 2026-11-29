@@ -639,5 +639,7 @@ Schedule (a command task, Sunday 03:45, 15 minutes after the old SQLite drill's 
 }
 ```
 
-The SQLite `weekly-restore-drill` task stays disabled: on a PostgreSQL install `restore-drill.sh` answers `NOT APPLICABLE`
-(exit 3) on purpose, and the new task replaces it. Run it by hand first: `bash scripts/pg-restore-drill.sh`.
+The SQLite `weekly-restore-drill` seed is enabled by default. On a PostgreSQL install `restore-drill.sh` answers `NOT APPLICABLE`
+(exit 3) on purpose, and the weekly task alerts on that exit until the task is disabled on the install. The new PostgreSQL
+drill (`docs/pg-provisioning.md`, "The weekly restore drill") replaces it. Run the new one by hand first:
+`bash scripts/pg-restore-drill.sh`.

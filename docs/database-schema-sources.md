@@ -26,8 +26,9 @@ coordinator, together with a copy of the `agent_messages` DDL that had already d
 ## The PostgreSQL baseline
 
 `src/migrations-pg/0001_baseline.sql` is the PostgreSQL end state of the chain above, cut at `schema_version` 95
-(94 files; the cut point is the highest version the SQLite chain had when the port started). Nothing reads it at
-runtime: the dashboard stays on SQLite, only the PG test harness builds a database from it. It was generated from
+(94 files; the cut point is the highest version the SQLite chain had when the port started). On a PostgreSQL install the
+boot reads it through the PG migration runner (`src/db-migrations-pg.ts`); on a SQLite install nothing reads it, and the
+PG test harness builds its databases from it. It was generated from
 an empty database after `applyMigrations()`, not written by hand, and its header lists the type map and what it
 leaves out.
 
@@ -78,4 +79,4 @@ server needed) fails a new SQLite migration that has none.
 - A file runs inside a transaction, so `CREATE INDEX CONCURRENTLY`, `VACUUM`, `ALTER SYSTEM` and `CREATE DATABASE` cannot
   be in one; such a step is run by hand before the file that needs it, and the file says so in a comment.
 
-Nothing in the production start-up calls the runner yet; the PG tests and the adapter work build on it.
+The production boot calls the runner on a PostgreSQL install (`src/db/pg-boot.ts`); a SQLite install does not call it.

@@ -4,7 +4,8 @@
 # RULE: before ANY system modification (schema change,
 # feature deploy, config edit that the live service reads), snapshot the
 # critical mutable state first. Code is already safe in git; this captures the
-# state git does NOT track: the SQLite DB, the vault, and runtime config.
+# state git does NOT track: the vault and runtime config, and the SQLite DB on a SQLite install (on a PostgreSQL install the
+# database is not captured here: the newest nightly dump is the restore point, and the script says so).
 #
 # Rolling retention: keep the newest $KEEP snapshots, prune the rest.
 # Usage: scripts/pre-modify-backup.sh [label]
