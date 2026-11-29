@@ -403,6 +403,28 @@ describe('POST /api/blackboard -- cross-tenant write guard', () => {
     expect(mockUpsertBlackboard).not.toHaveBeenCalled()
   })
 
+  for (const identityEnforced of [false, true]) {
+    it(`${identityEnforced ? 'enforce' : 'shadow'}: a fleet-agent token posting for ANOTHER agent of its own tenant is 403 before any tenant lookup or write`, async () => {
+      // the old tenant guard answered "same tenant: fine" here; the route's own identity guard comes first now
+      mockResolveAgentTenant.mockReturnValue('tenant-a')
+      mockResolveAgentTenant.mockClear()
+      mockBlackboardRowExistsForAgent.mockClear()
+      mockWriteAgentAuditLog.mockClear()
+      const { ctx, out } = makeCtx(
+        'POST', '/api/blackboard',
+        { agent_id: 'agent-b', summary: 'forged' },
+        { role: 'fleet_agent', tokenAgentId: 'agent-a', tenantId: 'tenant-a', identityEnforced },
+      )
+      await tryHandleBlackboard(ctx)
+      mockResolveAgentTenant.mockReturnValue('default')
+      expect(out.status).toBe(403)
+      expect(mockResolveAgentTenant).not.toHaveBeenCalled()
+      expect(mockBlackboardRowExistsForAgent).not.toHaveBeenCalled()
+      expect(mockUpsertBlackboard).not.toHaveBeenCalled()
+      expect(mockWriteAgentAuditLog).not.toHaveBeenCalled()
+    })
+  }
+
   it('a fleet-agent token without an agent is not "own row" of anybody', async () => {
     mockResolveAgentTenant.mockReturnValue('_multi_')
     const { ctx, out } = makeCtx(

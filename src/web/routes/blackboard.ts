@@ -2,7 +2,7 @@ import { listBlackboardRows, getBlackboardRowById, blackboardRowExistsForAgent, 
 import { postOwnBlackboardRow } from '../blackboard-own-row.js'
 import { logger } from '../../logger.js'
 import { readBody, json } from '../http-helpers.js'
-import { callerMayActAs } from '../fleet-agent-identity.js'
+import { denyForeignAgent } from '../fleet-agent-identity.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
 import { withBlackboardLock } from '../blackboard-lock.js'
 import type { RouteContext } from './types.js'
@@ -205,6 +205,11 @@ export async function tryHandleBlackboard(ctx: RouteContext): Promise<boolean> {
     const agent_id = String(body.agent_id ?? '').trim()
     const summary = String(body.summary ?? '').trim()
     if (!agent_id) { json(res, { error: 'required', field: 'agent_id', hint: 'agent_id required' }, 400); return true }
+    // A fleet agent's token names ONE agent: a post for any other agent id is a 403 before anything is read or written (no
+    // tenant lookup, no privilege), in every TOKEN_IDENTITY_MODE: this is the route's own guard, not the gate's. Under
+    // row-level security the tenant guard below could not tell a shared agent's row from nothing (it sees only the caller's
+    // tenant), so it must never be the check for a fleet agent. Admin, tenant-user and other principals are untouched.
+    if (denyForeignAgent(ctx, agent_id)) return true
     if (!summary) { json(res, { error: 'required', field: 'summary', hint: 'summary required' }, 400); return true }
     if (summary.length > 500) { json(res, { error: 'limit_exceeded', field: 'summary', hint: 'summary max 500 chars' }, 400); return true }
     const status = body.status ? String(body.status) : 'active'
@@ -219,7 +224,7 @@ export async function tryHandleBlackboard(ctx: RouteContext): Promise<boolean> {
     // never equals a real ctx.tenantId. The one exception is a fleet agent's own
     // row: its token names the agent, and the gate has already required a fresh
     // tenant context for a shared one, so a shared agent can post its own state.
-    const ownRowOfFleetAgent = ctx.role === 'fleet_agent' && callerMayActAs(ctx, agent_id)
+    const ownRowOfFleetAgent = ctx.role === 'fleet_agent' // denyForeignAgent above: a fleet_agent that got here named its own agent
     if (ctx.role !== 'admin' && !ownRowOfFleetAgent) {
       const expectedTenant = await resolveAgentTenant(agent_id)
       const callerTenant = ctx.tenantId ?? 'default'

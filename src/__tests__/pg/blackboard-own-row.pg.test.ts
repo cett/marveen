@@ -30,14 +30,14 @@ async function bootedDb(): Promise<PgTestDb> {
   await db.pool.query(`INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES
     ('tenant-t1', 'agent-a', 1), ('tenant-t2', 'agent-a', 1),
     ('tenant-t1', 'agent-b', 1), ('tenant-t2', 'agent-b', 1),
-    ('tenant-t1', 'agent-c', 1)`)
+    ('tenant-t1', 'agent-c', 1), ('tenant-t1', 'agent-e', 1)`)
   await bootPgBackend({ url: db.appUrl })
   return db
 }
 
 interface Answer { status: number; body: { ok?: boolean; error?: string; row?: { agent_id: string; tenant_id: string; status: string; summary: string } } | undefined }
 
-function routeCtx(body: unknown, role: string, tokenAgentId: string | undefined, tenantId: string | undefined): { ctx: RouteContext; out: Answer } {
+function routeCtx(body: unknown, role: string, tokenAgentId: string | undefined, tenantId: string | undefined, identityEnforced = false): { ctx: RouteContext; out: Answer } {
   const req = new EventEmitter() as unknown as RouteContext['req']
   Object.assign(req, { method: 'POST', headers: {}, destroy: () => {} })
   setImmediate(() => { (req as unknown as EventEmitter).emit('data', Buffer.from(JSON.stringify(body))); (req as unknown as EventEmitter).emit('end') })
@@ -51,13 +51,16 @@ function routeCtx(body: unknown, role: string, tokenAgentId: string | undefined,
     },
   } as unknown as RouteContext['res']
   const url = new URL('http://localhost:3420/api/blackboard')
-  return { ctx: { req, res, path: url.pathname, method: 'POST', url, role, tokenAgentId, tenantId } as unknown as RouteContext, out }
+  return { ctx: { req, res, path: url.pathname, method: 'POST', url, role, tokenAgentId, tenantId, identityEnforced } as unknown as RouteContext, out }
 }
 
-/** The route as the web server runs it: the request opener gives the agent context of the token's tenant. */
-async function post(body: unknown, agent: string, tenantId: string): Promise<Answer> {
-  const { ctx, out } = routeCtx(body, 'fleet_agent', agent, tenantId)
-  await runAsRequest({ authenticated: true, role: 'fleet_agent', agentId: agent, tenantId }, () => tryHandleBlackboard(ctx))
+/**
+ * The route as the web server runs it: the request opener gives the agent context of the token's tenant. `enforced` is the
+ * route context's TOKEN_IDENTITY_MODE flag (shadow = false, enforce = true); `trace` is the request's trace.
+ */
+async function post(body: unknown, agent: string, tenantId: string, opts: { enforced?: boolean; trace?: { traceId: string; spanId: string } } = {}): Promise<Answer> {
+  const { ctx, out } = routeCtx(body, 'fleet_agent', agent, tenantId, opts.enforced ?? false)
+  await runAsRequest({ authenticated: true, role: 'fleet_agent', agentId: agent, tenantId, trace: opts.trace }, () => tryHandleBlackboard(ctx))
   return out
 }
 
@@ -110,23 +113,49 @@ describe('a shared agent (two tenants) posts its own row with its own token', ()
 })
 
 describe('the authorization decides before the privilege', () => {
-  it('a token of agent-a posting for the shared agent-b is refused (not the 200 of the own-row path) and nothing is written (row, history, audit unchanged)', async () => {
-    const db = await bootedDb()
-    await runAs.system('test-seed', () => upsertBlackboard('agent-b', { status: 'done', summary: 'b state' }))
-    const before = { rows: await rows(db), history: await history(db), audit: await audit(db) }
-    const answer = await post({ agent_id: 'agent-b', status: 'active', summary: 'forged' }, 'agent-a', 'tenant-t1')
-    // Not the own-row path, so no privilege: the tenant guard sees agent-b as the tenant-t1 agent in this context and lets the
-    // request on, and the write then runs as the agent's own context, which cannot see the `_multi_` row (the old fail-closed
-    // answer, an HTTP 500, unchanged by the job). The identity gate of the web server (TOKEN_IDENTITY_MODE) is what answers 403
-    // before the route in enforce mode; the cell pins what the ROUTE does without it.
-    expect(answer.status).not.toBe(200)
-    expect({ rows: await rows(db), history: await history(db), audit: await audit(db) }).toEqual(before)
-  })
+  // The route's own guard (denyForeignAgent) answers 403 for a fleet_agent token naming another agent, whatever the TOKEN_IDENTITY_MODE
+  // flag of the route context says: the cells run both modes. Without the guard the tenant check below it lets a foreign post
+  // through under row-level security (a shared agent's row is invisible to the caller's tenant context, so the check could not
+  // see it), and a forged row could be inserted for an agent that has none.
+  for (const enforced of [false, true]) {
+    const mode = enforced ? 'enforce' : 'shadow'
 
-  it('a token naming agent-a that posts a row for an agent that does not exist yet is 403 too (the agent id is the token\'s, not the body\'s)', async () => {
+    it(`${mode}: a token of agent-a posting for the shared agent-b (which HAS a row) is 403 and nothing is written (row, history, audit unchanged)`, async () => {
+      const db = await bootedDb()
+      await runAs.system('test-seed', () => upsertBlackboard('agent-b', { status: 'done', summary: 'b state' }))
+      const before = { rows: await rows(db), history: await history(db), audit: await audit(db) }
+      expect((await post({ agent_id: 'agent-b', status: 'active', summary: 'forged' }, 'agent-a', 'tenant-t1', { enforced })).status).toBe(403)
+      expect({ rows: await rows(db), history: await history(db), audit: await audit(db) }).toEqual(before)
+    })
+
+    it(`${mode}: a token of agent-a posting for an agent that has NO row (shared agent-b, a one-tenant agent of the same tenant, an unknown id) is 403 and no row appears`, async () => {
+      const db = await bootedDb()
+      for (const foreign of ['agent-b', 'agent-e', 'agent-new']) {
+        const answer = await post({ agent_id: foreign, status: 'active', summary: 'forged' }, 'agent-a', 'tenant-t1', { enforced })
+        expect(answer.status, foreign).toBe(403)
+      }
+      expect(await rows(db)).toEqual([])
+      expect(await history(db)).toEqual([])
+      expect(await audit(db)).toEqual([])
+    })
+
+    it(`${mode}: a one-tenant agent posting for another agent of ITS tenant is 403 too (the old tenant guard let this through)`, async () => {
+      const db = await bootedDb()
+      await runAs.system('test-seed', () => upsertBlackboard('agent-e', { status: 'done', summary: 'e state' }))
+      const answer = await post({ agent_id: 'agent-e', status: 'active', summary: 'forged' }, 'agent-c', 'tenant-t1', { enforced })
+      expect(answer.status).toBe(403)
+      expect(await rows(db)).toEqual([{ agent_id: 'agent-e', tenant_id: 'tenant-t1', status: 'done', summary: 'e state' }])
+    })
+  }
+})
+
+describe('the trace of the request', () => {
+  it('the audit row of an own-row post carries the trace id and span id of the request that posted (the job inherits the trace)', async () => {
     const db = await bootedDb()
-    expect((await post({ agent_id: 'agent-new', status: 'active', summary: 'forged' }, 'agent-a', 'tenant-t1')).status).toBe(403)
-    expect(await rows(db)).toEqual([])
+    const trace = { traceId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', spanId: 'bbbbbbbbbbbbbbbb' }
+    expect((await post({ agent_id: 'agent-a', status: 'active', summary: 'traced' }, 'agent-a', 'tenant-t1', { trace })).status).toBe(200)
+    const audited = (await db.pool.query("SELECT trace_id, span_id FROM agent_audit_log WHERE entity = 'blackboard'")).rows
+    expect(audited).toEqual([{ trace_id: trace.traceId, span_id: trace.spanId }])
   })
 })
 
@@ -145,11 +174,11 @@ describe('other agents and other callers are unchanged', () => {
     ])
   })
 
-  it('the admin path is the old one: an admin token posts for a shared agent, the row is `_multi_`, the audit row keeps the tenant the agent resolves to', async () => {
+  it('the admin path is the old one: an admin token posts for a shared agent, the row is `_multi_`, and the audit row is stamped by the old write-tenant rule (NULL: a shared agent with no fresh tenant context), not by the own-row rule', async () => {
     const db = await bootedDb()
     const answer = await postAsAdmin({ agent_id: 'agent-a', status: 'active', summary: 'by admin' })
     expect(answer.status).toBe(200)
     expect(await rows(db)).toEqual([{ agent_id: 'agent-a', tenant_id: '_multi_', status: 'active', summary: 'by admin' }])
-    expect((await audit(db)).map((a) => a.action)).toEqual(['create'])
+    expect(await audit(db)).toEqual([{ agent_id: 'agent-a', action: 'create', tenant_id: null }])
   })
 })

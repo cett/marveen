@@ -21,7 +21,7 @@
 //     deactivation runs in the privileged job too; it is keyed on the same agent id (the token's), nothing else is reached.
 //   - the AUDIT row is stamped with the tenant of the request's context (the caller passes it), NOT with `_multi_` and not with the
 //     tenant the row has: an audit row whose tenant is not the context's is exactly the hook_audit_log refusal (42501) of a shared agent.
-import { systemJob } from '../db/background-jobs.js'
+import { runAs } from '../db/context.js'
 import { upsertBlackboard, blackboardRowExistsForAgent, writeAgentAuditLog, type BlackboardRow } from '../db.js'
 
 /** The fields a post may carry; the same shape upsertBlackboard takes. */
@@ -39,22 +39,26 @@ export interface OwnBlackboardPost {
  * `contextTenantId` is the tenant of the request's context (the audit row's tenant). Returns the row as written. An audit failure
  * never fails the post (as before); a failure of the write itself propagates, so the route answers 500 as it always did.
  */
-export const postOwnBlackboardRow = systemJob('blackboard-own-row', async (
+export function postOwnBlackboardRow(
   agentId: string,
   contextTenantId: string,
   data: OwnBlackboardPost,
-): Promise<BlackboardRow> => {
-  const hadExisting = await blackboardRowExistsForAgent(agentId)
-  const row = await upsertBlackboard(agentId, data)
-  try {
-    await writeAgentAuditLog({
-      agent_id: agentId,
-      entity: 'blackboard',
-      action: hadExisting ? 'update' : 'create',
-      entity_id: row.id,
-      detail: { status: data.status ?? 'active', task_ref: data.task_ref ?? null },
-      tenant_id: contextTenantId,
-    })
-  } catch { /* audit failure must not abort the write */ }
-  return row
-})
+): Promise<BlackboardRow> {
+  // `runAs.system` with the DEFAULT options, not `systemJob` (which opens the context with inheritTrace: false): this is part of
+  // the request, not a background job started by a timer, so the audit row keeps the trace of the request that posted.
+  return runAs.system('blackboard-own-row', async () => {
+    const hadExisting = await blackboardRowExistsForAgent(agentId)
+    const row = await upsertBlackboard(agentId, data)
+    try {
+      await writeAgentAuditLog({
+        agent_id: agentId,
+        entity: 'blackboard',
+        action: hadExisting ? 'update' : 'create',
+        entity_id: row.id,
+        detail: { status: data.status ?? 'active', task_ref: data.task_ref ?? null },
+        tenant_id: contextTenantId,
+      })
+    } catch { /* audit failure must not abort the write */ }
+    return row
+  })
+}
