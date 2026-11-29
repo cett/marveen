@@ -208,7 +208,7 @@ describe('wiring contract: the number flows endpoint -> agent, never agent -> qu
     // HBKANBANDRIFT819 moved the response shape into the pure builder; the
     // protected property is unchanged: the hot count is computed with the
     // MAIN agent's id and flows into the served response.
-    expect(handler).toMatch(/buildHeartbeatSummaryResponse\([\s\S]*countNewHotMemories\(MAIN_AGENT_ID\)/)
+    expect(handler).toMatch(/buildHeartbeatSummaryResponse\([\s\S]*countNewHotMemories\(MAIN_AGENT_ID, effectiveTenantId\)/)
     // And the builder puts it under counts (the copy-surface the scaffold names).
     const bStart = KANBAN_LOCAL.indexOf('export function buildHeartbeatSummaryResponse')
     expect(bStart).toBeGreaterThanOrEqual(0)
@@ -455,7 +455,7 @@ describe('wiring: the endpoint serves the pure builder, the scaffold forbids cou
     expect(handler).toMatch(/buildHeartbeatSummaryResponse\(/)
     // planned must come from its sanctioned server-side counter, or the agent
     // manufactures it again (planned: 0 vs real 305, 2026-08-19 17:00).
-    expect(handler).toMatch(/countPlannedKanbanCards\(\)/)
+    expect(handler).toMatch(/countPlannedKanbanCards\(effectiveTenantId\)/)
   })
 
   it('the scaffold says numbers come from counts.* only and names the drift incident', () => {
