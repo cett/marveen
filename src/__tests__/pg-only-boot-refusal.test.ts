@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { symlinkSync } from 'node:fs'
+import { existsSync, symlinkSync } from 'node:fs'
 import Database from 'better-sqlite3'
 
 const ROOT = join(__dirname, '..', '..')
@@ -199,6 +199,14 @@ describe('the operator CLIs and scripts: the same rule, one named exemption', ()
     vi.stubEnv('MARVEEN_STORE_DIR', `${installStore}/`)
     mod = await load()
     expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+    // a case-folded spelling is the same directory on a case-insensitive file system (macOS default), where realpathSync keeps the
+    // spelling it was given: the comparison is by device+inode, not by string. Only where the file system folds case.
+    const upper = join(ROOT, 'STORE')
+    if (existsSync(upper) && statSync(upper).ino === statSync(installStore).ino) {
+      vi.stubEnv('MARVEEN_STORE_DIR', upper)
+      mod = await load()
+      expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+    }
     // a store of its own (a scratch directory, or one that does not exist yet) stays exempt
     vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'does-not-exist-yet'))
     mod = await load()

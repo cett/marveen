@@ -204,7 +204,7 @@ export function assertPgOnlyEntry(entry: string): void {
 /**
  * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, install-seed-tenant, ...), with
  * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set to a directory that is NOT the install's store, by
- * realpath) is a throw-away or isolated store, which is how the CLI test suites run a verb on SQLite. The install's own store
+ * device and inode) is a throw-away or isolated store, which is how the CLI test suites run a verb on SQLite. The install's own store
  * is never exempt, whether the variable is unset or points at it.
  */
 export function assertPgOnlyCliEntry(entry: string): void {
@@ -219,10 +219,22 @@ export function assertPgOnlyCliEntry(entry: string): void {
 function namesOwnStore(): boolean {
   const named = process.env['MARVEEN_STORE_DIR']
   if (named === undefined || named === '') return false
-  const real = (p: string): string => {
-    try { return realpathSync(p) } catch { return resolve(p) }
+  const installStore = join(PROJECT_ROOT, 'store')
+  // Same directory = same device and inode. A path comparison is not enough: on a case-insensitive file system
+  // (the default on macOS) realpathSync keeps the spelling it was given, so `<install>/STORE` and `<install>/store` differ as
+  // strings and are one directory. dev+ino does not care how the path is spelled, linked or cased.
+  try {
+    const a = statSync(named)
+    const b = statSync(installStore)
+    return !(a.dev === b.dev && a.ino === b.ino)
+  } catch {
+    // one of them does not exist (yet): a store that is not there cannot be the install's existing store; compare the native
+    // real paths as the best remaining evidence
+    const real = (p: string): string => {
+      try { return realpathSync.native(p) } catch { return resolve(p) }
+    }
+    return real(named) !== real(installStore)
   }
-  return real(named) !== real(join(PROJECT_ROOT, 'store'))
 }
 
 /** The exit code a refusal error carries (a deliberate refusal), or `undefined` for any other error (a crash). */
