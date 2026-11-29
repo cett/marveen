@@ -328,6 +328,29 @@ NEW_VERSION=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 NEW_VERSION_FULL=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
 BUILT_COMMIT_FILE="$INSTALL_DIR/dist/.built-commit"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# POSTGRESQL-ONLY GATE. This build refuses to boot without a PostgreSQL URL (src/db/pg/url.ts, exit 78), so an install that
+# is still on SQLite must not be moved onto it: the running service would be replaced by a build that cannot start. The gate
+# sits here on purpose: after the pull (the preflight script is the one of the NEW tree) and before the dependency install,
+# the build and the restart, so nothing but the source tree has changed yet and the rollback is one reset to the old commit.
+# The SQLite file is only looked at (scripts/pg-preflight.sh never opens it): it is byte-identical after a stop.
+#
+# What this does NOT cover: an update.sh older than this gate runs its own old code through the pull (bash keeps reading the
+# old file), so it never reaches this block; the net for that run is the boot refusal itself (exit 78, no write, no new file).
+RESULT_PHASE="pg-preflight"
+if [ -f "$INSTALL_DIR/scripts/pg-preflight.sh" ]; then
+  if ! bash "$INSTALL_DIR/scripts/pg-preflight.sh" "$INSTALL_DIR"; then
+    echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, a rendszer a korabbi verzion marad (${OLD_VERSION})."
+    if [ -n "$OLD_VERSION_FULL" ] && [ "$OLD_VERSION_FULL" != "$NEW_VERSION_FULL" ]; then
+      git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
+    fi
+    RESULT_STATUS="rolled-back"
+    RESULT_MSG="A frissites leallt: az uj verzio csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). Nem valtozott semmi, a rendszer a korabbi verzion (${OLD_VERSION}) maradt. Teendo: docs/pg-provisioning.md, majd docs/pg-copy.md, azutan a MARVEEN_PG_URL beallitasa."
+    restore_stash_before_exit
+    exit 7
+  fi
+fi
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UNIT MAINTENANCE -- and its position in this file is the fix, not a detail.
@@ -403,9 +426,38 @@ migrate_channels_restart() {
   return 0
 }
 
+# Dashboard-unit refusal exit (Linux only). A PostgreSQL-only build refuses to boot without a URL and exits 78 on purpose
+# (EX_CONFIG). Under Restart=on-failure that would crash-loop every 5 seconds, so the unit must not restart on 78. The installer
+# template carries the line for new installs; this adds it to the units installed before. Idempotent: only a dashboard unit
+# without the line is touched, and the line goes right after its Restart= line.
+migrate_dashboard_refusal_exit() {
+  units_dir="${1:-$HOME/.config/systemd/user}"
+  [ -d "$units_dir" ] || return 0
+  _patched=0
+  for dash_unit in "$units_dir/"*-dashboard.service; do
+    [ -f "$dash_unit" ] || continue
+    grep -q '^RestartPreventExitStatus=' "$dash_unit" && continue
+    if grep -q '^Restart=' "$dash_unit"; then
+      if sed -i.marveen-bak '/^Restart=/a\
+RestartPreventExitStatus=78' "$dash_unit" 2>/dev/null; then
+        rm -f "${dash_unit}.marveen-bak"
+        _patched=1
+        echo -e "  Dashboard-unit javitva (RestartPreventExitStatus=78): $(basename "$dash_unit")"
+      else
+        echo -e "  FIGYELEM: a dashboard-unit nem volt irhato: $dash_unit"
+      fi
+    fi
+  done
+  if [ "$_patched" = "1" ]; then
+    systemctl --user daemon-reload 2>/dev/null || true
+  fi
+  return 0
+}
+
 run_unit_maintenance() {
   repair_morning_timer "$@"
   migrate_channels_restart "$@"
+  migrate_dashboard_refusal_exit "$@"
   return 0
 }
 run_unit_maintenance
