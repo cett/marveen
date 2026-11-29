@@ -19,9 +19,8 @@
 //     audit row of that agent and the availability read of resolveAgentTenant. No RLS policy is touched.
 //   - the AUDIT row is stamped with the tenant of the request's context (the caller passes it), NOT with `_multi_` and not with the
 //     tenant the row has: an audit row whose tenant is not the context's is exactly the hook_audit_log refusal (42501) of a shared agent.
-import { systemJob } from './background-jobs.js'
-import { upsertBlackboard, blackboardRowExistsForAgent, type BlackboardRow } from './agents.js'
-import { writeAgentAuditLog } from './audit.js'
+import { systemJob } from '../db/background-jobs.js'
+import { upsertBlackboard, blackboardRowExistsForAgent, writeAgentAuditLog, type BlackboardRow } from '../db.js'
 
 /** The fields a post may carry; the same shape upsertBlackboard takes. */
 export interface OwnBlackboardPost {

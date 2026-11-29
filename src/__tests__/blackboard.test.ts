@@ -356,6 +356,40 @@ describe('POST /api/blackboard -- cross-tenant write guard', () => {
     expect(mockUpsertBlackboard).toHaveBeenCalledOnce()
   })
 
+  it('the own-row post files its audit row with the tenant of the request context (not `_multi_`) and the action from the existence check', async () => {
+    mockResolveAgentTenant.mockReturnValue('_multi_')
+    mockBlackboardRowExistsForAgent.mockReturnValueOnce(true)
+    mockWriteAgentAuditLog.mockClear()
+    mockUpsertBlackboard.mockReturnValueOnce({ ...ROW_A, agent_id: 'shared-agent' })
+    const { ctx, out } = makeCtx(
+      'POST', '/api/blackboard',
+      { agent_id: 'shared-agent', summary: 'ok', status: 'done', task_ref: 'task-9' },
+      { role: 'fleet_agent', tokenAgentId: 'shared-agent', tenantId: 'tenant-a' },
+    )
+    await tryHandleBlackboard(ctx)
+    mockResolveAgentTenant.mockReturnValue('default')
+    expect(out.status).toBe(200)
+    expect(mockUpsertBlackboard).toHaveBeenLastCalledWith('shared-agent', expect.objectContaining({ summary: 'ok', status: 'done', task_ref: 'task-9' }))
+    expect(mockWriteAgentAuditLog).toHaveBeenCalledOnce()
+    expect(mockWriteAgentAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      agent_id: 'shared-agent', entity: 'blackboard', action: 'update', tenant_id: 'tenant-a', detail: { status: 'done', task_ref: 'task-9' },
+    }))
+  })
+
+  it('the own-row post of an agent with a first row is a `create`, and a failing audit write does not fail the post', async () => {
+    mockBlackboardRowExistsForAgent.mockReturnValueOnce(false)
+    mockWriteAgentAuditLog.mockClear()
+    mockWriteAgentAuditLog.mockImplementationOnce(() => { throw new Error('audit down') })
+    const { ctx, out } = makeCtx(
+      'POST', '/api/blackboard',
+      { agent_id: 'agent-a', summary: 'ok' },
+      { role: 'fleet_agent', tokenAgentId: 'agent-a', tenantId: 'tenant-a' },
+    )
+    await tryHandleBlackboard(ctx)
+    expect(out.status).toBe(200)
+    expect(mockWriteAgentAuditLog).toHaveBeenCalledWith(expect.objectContaining({ agent_id: 'agent-a', action: 'create', tenant_id: 'tenant-a' }))
+  })
+
   it('a fleet-agent token still cannot post the row of a shared agent that is not its own', async () => {
     mockResolveAgentTenant.mockReturnValue('_multi_')
     const { ctx, out } = makeCtx(

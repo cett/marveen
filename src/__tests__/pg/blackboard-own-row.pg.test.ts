@@ -11,7 +11,7 @@ import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
 import { runAs } from '../../db/context.js'
 import { runAsRequest } from '../../db/background-jobs.js'
-import { upsertBlackboard } from '../../db/agents.js'
+import { upsertBlackboard } from '../../db.js'
 import { tryHandleBlackboard } from '../../web/routes/blackboard.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
