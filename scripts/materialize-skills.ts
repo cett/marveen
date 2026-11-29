@@ -29,7 +29,7 @@ import './lib/log-to-stderr.js'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { resolvePgUrl } from '../src/db/pg/url.js'
+import { assertPgOnlyCliEntry, refusalExitCode, resolvePgUrl } from '../src/db/pg/url.js'
 
 const dryRun = process.argv.includes('--dry-run')
 
@@ -38,6 +38,15 @@ const dryRun = process.argv.includes('--dry-run')
 if (!dryRun && resolvePgUrl() !== undefined) {
   process.stderr.write('materialize-skills: not for a PostgreSQL install: the skills are in the database\n')
   process.exit(1)
+}
+// PostgreSQL-only build: no URL refuses too, before the database module is imported (a named MARVEEN_STORE_DIR is exempt).
+if (!dryRun) {
+  try {
+    assertPgOnlyCliEntry('materialize-skills')
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`)
+    process.exit(refusalExitCode(err) ?? 1)
+  }
 }
 
 const { initDatabase, seedSkillIfAbsent, countSkills } = await import('../src/db.js')

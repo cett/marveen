@@ -1,6 +1,8 @@
 // Where the production PostgreSQL connection URL comes from (phase 3, step 6c-1).
 //
-// `MARVEEN_PG_URL` is the single switch of the backend: present = PostgreSQL, absent = SQLite, exactly as before.
+// `MARVEEN_PG_URL` is the single switch of the backend: present = PostgreSQL. Absent = the install entry points REFUSE (this
+// build is PostgreSQL-only, see assertPgOnlyEntry below); the synchronous SQLite code that remains serves the copy tool and
+// the tests, never an install.
 // It is read BEFORE config.ts needs it and never from `system_config` (a database setting cannot name the database
 // that holds it). Precedence, the same shape as config.ts's cfg() without its database layer, FIRST NON-EMPTY wins:
 //   1. the secret mount (/run/secrets/MARVEEN_PG_URL), so the password stays out of .env,
@@ -11,7 +13,7 @@
 //
 // This file is a leaf on purpose (env.ts and secret-resolver.ts only): db/connection.ts imports it for the SQLite
 // entry guard below, and connection.ts must stay acyclic (it never imports a domain module).
-import { statSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { STORE_DIR } from '../../paths.js'
 import { readEnvFile } from '../../env.js'
@@ -87,6 +89,8 @@ export function resolvePgMigrateUrl(): string | undefined {
 
 /** Thrown by a SQLite-only entry point when the install is configured for PostgreSQL. */
 export class SqliteEntryRefusedError extends Error {
+  /** EX_CONFIG: "refused on purpose", so a unit can tell it from a crash (see PG_ONLY_EXIT_CODE). */
+  readonly exitCode = 78
   /**
    * `unreadable`: the marker says PostgreSQL, but this process cannot read the URL (a child of the scrubbed process).
    * `marker`: the store holds the PostgreSQL install marker (store/.pg-installed, P-E): the install is PostgreSQL whatever
@@ -122,6 +126,95 @@ export function assertSqliteEntryAllowed(entry: string): void {
   // decision D3: the store marker of a PostgreSQL install refuses the SQLite entry even when every configuration layer is gone.
   // An unreadable marker counts as present (doubt is PostgreSQL, as in the hooks).
   if (pgInstallMarkerPresent()) throw new SqliteEntryRefusedError(entry, 'marker')
+}
+
+/**
+ * The exit code of a deliberate boot refusal (EX_CONFIG from sysexits.h). The Linux units list it in
+ * `RestartPreventExitStatus`, so a refused boot does not crash-loop; launchd has no such key (see docs/pg-provisioning.md).
+ */
+export const PG_ONLY_EXIT_CODE = 78
+
+/** The file name of the SQLite install database. Kept here, not imported from db/connection.ts, so this module stays a leaf. */
+const SQLITE_DB_FILENAME = 'claudeclaw.db'
+
+/** The last build that can run an install on SQLite: the refusal names it so "stay on SQLite" has a target. */
+export const LAST_SQLITE_BUILD_REF = 'last-sqlite-build'
+
+/**
+ * What the refusal may say about an existing SQLite file: where it is, how big, when it changed. NEVER its content, and the
+ * facts come from `lstat`, which opens nothing (an open would create the -wal/-shm side files).
+ */
+export interface SqliteFileFacts {
+  path: string
+  sizeBytes: number | undefined
+  mtimeIso: string | undefined
+}
+
+/** `undefined` = no file. A file that exists but cannot be stat'ed counts as present, with no size or date: doubt is "an install is here". */
+export function sqliteInstallFileFacts(storeDir: string): SqliteFileFacts | undefined {
+  const path = join(storeDir, SQLITE_DB_FILENAME)
+  try {
+    const st = lstatSync(path)
+    return { path, sizeBytes: st.size, mtimeIso: st.mtime.toISOString() }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    return { path, sizeBytes: undefined, mtimeIso: undefined }
+  }
+}
+
+/**
+ * Thrown when an install entry point starts with no PostgreSQL URL: this build does not create or open a SQLite install.
+ * Nothing was changed when it is thrown: the check runs before any database is touched.
+ */
+export class PgOnlyRefusedError extends Error {
+  readonly exitCode = PG_ONLY_EXIT_CODE
+  /** `sqlite-install`: the store holds the SQLite file of an install that must migrate. `no-url`: nothing in the store, the URL is simply not set. */
+  readonly reason: 'sqlite-install' | 'no-url'
+
+  constructor(entry: string, file: SqliteFileFacts | undefined) {
+    const pointer =
+      `Provision PostgreSQL (docs/pg-provisioning.md), copy the data (docs/pg-copy.md), set ${PG_URL_KEY} ` +
+      '(secret mount, environment or the 0600 .env of the install), then start again.'
+    const loop = 'A supervisor that restarts this process will keep refusing until the URL is set; that loop is expected.'
+    super(
+      file !== undefined
+        ? `${entry}: this build is PostgreSQL-only, and ${PG_URL_KEY} is not set. The store holds a SQLite install ` +
+          `(${file.path}, ${file.sizeBytes === undefined ? 'size unreadable' : `${file.sizeBytes} bytes`}` +
+          `${file.mtimeIso === undefined ? '' : `, modified ${file.mtimeIso}`}). Nothing was changed: the file was not opened, ` +
+          `renamed or written. ${pointer} To stay on SQLite, stay on the build tagged ${LAST_SQLITE_BUILD_REF}. ${loop}`
+        : `${entry}: this build is PostgreSQL-only, and ${PG_URL_KEY} is not set. No database was created. ${pointer} ${loop}`,
+    )
+    this.name = 'PgOnlyRefusedError'
+    this.reason = file !== undefined ? 'sqlite-install' : 'no-url'
+  }
+}
+
+/**
+ * The boot rule of a PostgreSQL-only build, decided BEFORE any database is touched: a PostgreSQL URL resolvable = proceed.
+ * No URL = refuse, always. The marker of a PostgreSQL install and the configured-but-unreadable flag refuse with the guard's
+ * own wording (assertSqliteEntryAllowed); otherwise the refusal names what the store holds (an unmarked SQLite file, or
+ * nothing). The checks are `stat`s: no file is opened, created, renamed or written, so no -wal/-shm appears either.
+ */
+export function assertPgOnlyEntry(entry: string): void {
+  if (resolvePgUrl() !== undefined) return
+  assertSqliteEntryAllowed(entry)
+  throw new PgOnlyRefusedError(entry, sqliteInstallFileFacts(STORE_DIR))
+}
+
+/**
+ * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, install-seed-tenant, ...), with
+ * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set) is a throw-away or isolated store, which is how the
+ * CLI test suites run a verb on SQLite. The install's own store (the variable unset) is never exempt.
+ */
+export function assertPgOnlyCliEntry(entry: string): void {
+  const named = process.env['MARVEEN_STORE_DIR']
+  if (named !== undefined && named !== '') return
+  assertPgOnlyEntry(entry)
+}
+
+/** The exit code a refusal error carries (a deliberate refusal), or `undefined` for any other error (a crash). */
+export function refusalExitCode(err: unknown): number | undefined {
+  return err instanceof PgOnlyRefusedError || err instanceof SqliteEntryRefusedError ? err.exitCode : undefined
 }
 
 function pgInstallMarkerPresent(): boolean {

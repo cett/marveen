@@ -21,6 +21,7 @@ import { runSigtermFlushes } from './web/sigterm-flush.js'
 import { startBootMarker } from './web/boot-marker.js'
 import { closePgBackend, backfillEmbeddings, closeDatabase } from './db.js'
 import { bootProcessDatabase } from './process-db-boot.js'
+import { refusalExitCode } from './db/pg/url.js'
 import { flushLedgerSpool } from './conversation-ledger-spool.js'
 import { backfillWorkspaceDocs } from './db/workspace.js'
 import { runDecaySweep, runDailyDigest } from './memory.js'
@@ -711,6 +712,7 @@ main().catch((err) => {
   // otherwise a clean SIGTERM plus a concurrent unrelated async rejection
   // would report crash when the operator expected 0.
   logger.error({ err }, 'Vegzetes hiba')
-  if (!shuttingDown) exitCode = 1
+  // 78 = refused on purpose (PostgreSQL-only build, no URL): the unit does not restart it; anything else is a crash, 1
+  if (!shuttingDown) exitCode = refusalExitCode(err) ?? 1
   shutdown()
 })

@@ -341,15 +341,12 @@ describe('initDatabaseAsync', () => {
     expect(readdirSync(storeDir)).toEqual([])
   })
 
-  it('without a URL it is the unchanged SQLite boot, and the pg driver is never loaded', async () => {
+  it('without a URL it refuses (PostgreSQL-only build), creates no SQLite file, and the pg driver is never loaded', async () => {
     vi.doMock('pg', () => { pgLoaded = true; return { default: {} } })
-    const { db, facade, boot } = await load()
-    expect(await db.initDatabaseAsync()).toBe('sqlite')
-    expect(facade.dbxDialect()).toBe('sqlite')
+    const { db } = await load()
+    await expect(db.initDatabaseAsync()).rejects.toMatchObject({ name: 'PgOnlyRefusedError', exitCode: 78 })
     expect(pgLoaded).toBe(false)
-    expect(readdirSync(storeDir)).toContain('claudeclaw.db')
-    await boot.closePgBackend()
-    db.closeDatabase()
+    expect(readdirSync(storeDir)).toEqual([])
   })
 })
 

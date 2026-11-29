@@ -73,7 +73,7 @@ import { loadModelProfileMapCache } from './model-profile-map-cache.js'
 import { loadAgentSettingsCache } from './agent-settings-cache.js'
 import { resolveAgentOwningTenantIdSync } from './agents.js'
 import { bootPgBackend } from './pg-boot.js'
-import { resolvePgUrl } from './pg/url.js'
+import { assertPgOnlyEntry } from './pg/url.js'
 import { logger } from '../logger.js'
 
 /**
@@ -82,10 +82,9 @@ import { logger } from '../logger.js'
  * otherwise. Resolves to the backend that was booted. See db/pg-boot.ts for the steps and what the PG path skips.
  */
 export async function initDatabaseAsync(): Promise<'sqlite' | 'pg'> {
-  if (resolvePgUrl() === undefined) {
-    initDatabase()
-    return 'sqlite'
-  }
+  // PostgreSQL-only build: no URL = refuse (before any file is looked at for writing), never a silent SQLite install. The
+  // process bootstrap (src/index.ts) refuses first; this is the same rule for any other caller of the boot.
+  assertPgOnlyEntry('initDatabaseAsync()')
   // the real process boot is the only caller that writes the install marker (P-E, opt-in: see PgBootOptions)
   await bootPgBackend({ writeInstallMarker: true })
   // The two importers of the sync chain that still matter on PostgreSQL (6c-2). Both are idempotent: the cost budgets

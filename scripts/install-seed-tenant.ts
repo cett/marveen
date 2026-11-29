@@ -21,7 +21,7 @@
 // exit of this command as not fatal.
 
 import './lib/log-to-stderr.js'
-import { resolvePgUrl } from '../src/db/pg/url.js'
+import { assertPgOnlyCliEntry, refusalExitCode, resolvePgUrl } from '../src/db/pg/url.js'
 
 function arg(name: string): string | undefined {
   const idx = process.argv.indexOf(`--${name}`)
@@ -46,6 +46,13 @@ async function main(): Promise<void> {
       "install-seed-tenant: not for a PostgreSQL install: the tenant's main agent is set in the dashboard (admin tenants)\n",
     )
     process.exit(1)
+  }
+  // PostgreSQL-only build: no URL refuses too, before the database module is imported (a named MARVEEN_STORE_DIR is exempt).
+  try {
+    assertPgOnlyCliEntry('install-seed-tenant')
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`)
+    process.exit(refusalExitCode(err) ?? 1)
   }
   const { initDatabase, getTenant, updateTenant } = await import('../src/db.js')
   initDatabase()

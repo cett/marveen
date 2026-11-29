@@ -15,7 +15,7 @@
 // failure alike. An alert that did not reach the channel is a failed run too (exit 1): the next run retries it, and the
 // budget-plafon-monitor agent (a heartbeat task) reads the non-zero exit and reports it.
 import { logger } from '../logger.js'
-import { resolvePgUrl } from '../db/pg/url.js'
+import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
 import { initDatabase } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
@@ -37,6 +37,8 @@ export async function runBudgetAlertJob(nowMs: number = Date.now()): Promise<Bud
       // migrateUrl '' = none, whatever the environment says (see channel-coordinator/boot.ts)
       await bootPgBackend({ migrateUrl: '' })
     } else {
+      // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR)
+      assertPgOnlyCliEntry('budget-alert-job')
       initDatabase()
     }
     const { statuses, undelivered } = await systemJob('budget-alert-check', () => runBudgetAlertCheck(nowMs))()
