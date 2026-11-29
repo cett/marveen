@@ -1,4 +1,5 @@
 import { listBlackboardRows, getBlackboardRowById, blackboardRowExistsForAgent, getLastOutboundMessageTimes, getLastBlackboardChangeTimes, updateBlackboardRowById, blackboardRowInScope, insertBlackboardHistory, listBlackboardHistory, resolveAgentTenant, upsertBlackboard, writeAgentAuditLog, deactivatePlanForAgent, listActivePlansForAgents, type BlackboardRow, type BlackboardWriteScope, type ActivePlanForAgent } from '../../db.js'
+import { postOwnBlackboardRow } from '../../db/blackboard-own-row.js'
 import { logger } from '../../logger.js'
 import { readBody, json } from '../http-helpers.js'
 import { callerMayActAs } from '../fleet-agent-identity.js'
@@ -230,6 +231,16 @@ export async function tryHandleBlackboard(ctx: RouteContext): Promise<boolean> {
     try {
       // Under the agent's blackboard lock, like the other check-then-write sequences on its row (message
       // assignment, the done write of a scheduled run).
+      if (ownRowOfFleetAgent && ctx.tokenAgentId) {
+        // A fleet agent posting its own row: the authorization above has decided (token agent == body agent). The write, the
+        // history entry and the audit row run in ONE named system job (a shared agent's `_multi_` row is invisible to its
+        // own tenant context under row-level security: see src/db/blackboard-own-row.ts). The agent id handed over is the
+        // TOKEN's, and the audit row carries the tenant of the request context.
+        const row = await withBlackboardLock(ctx.tokenAgentId, () => postOwnBlackboardRow(
+          ctx.tokenAgentId!, ctx.tenantId ?? 'default', { task_ref, status, summary, blocked_by, blocked_reason, resolved_by }))
+        json(res, { ok: true, row })
+        return true
+      }
       const { hadExisting, row } = await withBlackboardLock(agent_id, async () => ({
         hadExisting: await blackboardRowExistsForAgent(agent_id),
         row: await upsertBlackboard(agent_id, { task_ref, status, summary, blocked_by, blocked_reason, resolved_by }),
