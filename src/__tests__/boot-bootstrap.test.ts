@@ -32,10 +32,20 @@ beforeEach(() => {
 })
 
 describe('the bootstrap (src/index.ts) on the process boot', () => {
-  it('an install on SQLite imports the application and reads no snapshot', async () => {
+  it('with no URL (PostgreSQL-only build) the bootstrap refuses with exit 78: the application is never imported and no snapshot is read', async () => {
     vi.stubEnv('MARVEEN_PG_URL', '')
-    await import('../index.js')
-    expect(calls.order).toEqual(['main'])
+    vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => { throw new Error(`exit:${code}`) }) as never)
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await expect(import('../index.js')).rejects.toThrow('exit:78')
+      expect(exit).toHaveBeenCalledWith(78)
+      expect(String(err.mock.calls[0]?.[0])).toContain('this build is PostgreSQL-only')
+    } finally {
+      exit.mockRestore()
+      err.mockRestore()
+    }
+    expect(calls.order).toEqual([])
     const snapshot = await import('../config-snapshot.js')
     expect(snapshot.getConfigSnapshot()).toBeUndefined()
   })
