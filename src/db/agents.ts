@@ -111,7 +111,20 @@ export async function getHeartbeatKanbanSummary(tenantId: string | null = null):
 export const HEARTBEAT_NEW_HOT_MEMORIES_SQL =
   "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > unixepoch() - 3600"
 
+/**
+ * The PostgreSQL form of the same count. unixepoch() is SQLite-only, so on PostgreSQL the one-hour cutoff is computed here
+ * and passed as the parameter (the SQLite statement above stays as shipped: its own test runs it on a fixture DB).
+ */
+export const HEARTBEAT_NEW_HOT_MEMORIES_PG_SQL =
+  "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > ?"
+
 export async function countNewHotMemories(agentId: string, tenantId: string | null = null): Promise<number> {
+  if (dbxDialect() === 'pg') {
+    const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_PG_SQL, tenantId)
+    const cutoff = Math.floor(Date.now() / 1000) - 3600
+    const row = await dbx.get<{ n: number }>(scoped.sql, agentId, cutoff, ...scoped.params)
+    return row?.n ?? 0
+  }
   const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_SQL, tenantId)
   const row = await dbx.get<{ n: number }>(scoped.sql, agentId, ...scoped.params)
   return row?.n ?? 0
