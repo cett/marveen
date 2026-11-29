@@ -49,7 +49,7 @@ describe('the seed tools on PostgreSQL, through the runner', () => {
     const before = await tenantMainAgent()
     const r = await runner('install-seed-tenant', ['--main-agent-id', 'agent-x'])
     expect(r.status, r.stderr).toBe(1)
-    expect(r.stderr).toContain("install-seed-tenant: not for a PostgreSQL install: the tenant's main agent is set in the dashboard (admin tenants)\n")
+    expect(r.stderr).toContain("install-seed-tenant: not for a PostgreSQL install: the default tenant's main agent follows MAIN_AGENT_ID of the .env\n")
     expect(r.stdout).toBe('')
     expect(await tenantMainAgent()).toBe(before)
     expect(before).not.toBe('agent-x')

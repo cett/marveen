@@ -812,8 +812,6 @@ if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
 
-read -rp "$(_t prompt_tenant_display_name)" TENANT_DISPLAY_NAME
-
 # Product / system brand. Per Szabi's decision the installer does NOT prompt for
 # a brand -- the product is always named after the main agent. BRAND_NAME and
 # SERVICE_ID remain as fields (config.ts keeps the env support as a dormant
@@ -861,6 +859,17 @@ mkdir -p "$INSTALL_DIR/store"
 mkdir -p "$INSTALL_DIR/agents"
 ok "Konyvtarak letrehozva"
 
+INSTALL_STEP="postgresql"
+# PostgreSQL (required): this build runs on PostgreSQL only. The URLs are collected and the server is probed BEFORE anything is
+# written, so an unreachable or unprovisioned database stops the install here (resumable: run it again) instead of leaving a
+# service that refuses to boot. See scripts/pg-installer-step.sh and docs/pg-provisioning.md.
+# shellcheck source=scripts/pg-installer-step.sh
+. "$INSTALL_DIR/scripts/pg-installer-step.sh"
+if ! pg_installer_collect "$INSTALL_DIR"; then
+  echo -e "  ${RED}✗${NC} PostgreSQL: a telepites leall (a kovetkezo futas innen folytatja). / PostgreSQL: the install stops here (the next run resumes from this step)."
+  exit 1
+fi
+
 INSTALL_STEP="configuration"
 # .env letrehozasa
 echo ""
@@ -895,6 +904,7 @@ if [ -n "${CLAUDE_AUTH_ENV_LINE:-}" ]; then
   echo "$CLAUDE_AUTH_ENV_LINE" >> "$INSTALL_DIR/.env"
 fi
 chmod 600 "$INSTALL_DIR/.env"
+pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be sikertelen."
 # Fleet setup-token file: per-agent config-dir isolation and the credentials
 # guard are BOTH gated on store/.claude-oauth-token; without it every
 # sub-agent silently falls back to the shared rotating
@@ -909,22 +919,9 @@ if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -E
 fi
 ok ".env letrehozva (chmod 600)"
 
-# Seed the default tenant's main_agent_id (+ optional display_name) so the
-# Agents screen shows the right tenant-main-agent badge from first boot,
-# instead of NULL until an operator sets it by hand (part of the zero-install
-# work). Runs the DB migrations itself (tsx -> initDatabase()), so it also doubles
-# as the install's DB bootstrap; the dashboard's own initDatabase() on first
-# systemd boot re-runs the same idempotent migrations regardless. Non-fatal:
-# a failure here does not abort the install, it can be fixed later via the
-# Tenants admin screen.
-echo -e "  $(_t tenant_seed_running)"
-if (cd "$INSTALL_DIR" && npx --no-install tsx scripts/install-seed-tenant.ts \
-      --main-agent-id "$MAIN_AGENT_ID" \
-      ${TENANT_DISPLAY_NAME:+--display-name "$TENANT_DISPLAY_NAME"}); then
-  ok "$(_t tenant_seed_done)"
-else
-  echo -e "  ${ORANGE}$(_t tenant_seed_failed)${NC}"
-fi
+# The installer seeds no tenant: scripts/install-seed-tenant.ts served the retired SQLite install and refuses on PostgreSQL.
+# On a fresh PostgreSQL install tenants.main_agent_id of the default tenant is NULL (nothing here or in the admin routes sets it) and the app uses MAIN_AGENT_ID of the .env above; the display name
+# of a tenant is changed in the dashboard (admin tenants). The installer no longer asks for a display name it could not store.
 
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Until now nothing verified that the AGENTS will actually be able to log in.
@@ -1471,6 +1468,10 @@ ExecStartPre=$INSTALL_DIR/scripts/ensure-native-modules.sh
 ExecStart=$NODE_PATH $INSTALL_DIR/dist/index.js
 Restart=on-failure
 RestartSec=5
+# Exit 78 (EX_CONFIG) is a refusal on purpose: this build is PostgreSQL-only and MARVEEN_PG_URL is not set (see
+# docs/pg-provisioning.md). Restarting cannot fix that, so the unit stays stopped instead of crash-looping; set the URL, then
+# start the unit. The OnFailure notifier below still reports the stop.
+RestartPreventExitStatus=78
 # Raise the file-descriptor limit: the dashboard makes many tmux subprocess
 # calls + holds MCP/SSE connections; the default soft limit (often 1024, or 256
 # under launchd on macOS) is exhausted once enough agents are active -> EMFILE,

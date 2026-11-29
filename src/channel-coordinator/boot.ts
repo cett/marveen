@@ -3,8 +3,8 @@
 // The coordinator is its own launchd unit and only backfills inbound events, so it opens a connection and checks the schema and
 // does nothing else: no importers, no file retirements, no cache loads that are not its own (see the PostgreSQL branch below).
 //
-//   SQLite      initProcessDatabase(): the file, the pragmas, the migration runner (the same as the dashboard's, so a
-//               coordinator-first boot cannot drift from the schema the dashboard expects).
+//   no URL      refuses (assertPgOnlyEntry): this build is PostgreSQL-only, the SQLite file is never opened or created here.
+//               initProcessDatabase() stays in db/connection.ts for the tests and the copy tool, not for an install.
 //   PostgreSQL  bootPgBackend({ migrateUrl: '' }): the serving pool on the application role, the role and extension preflights,
 //               and a CHECK that the schema is current. NEVER a migration: the dashboard owns the schema, and a coordinator
 //               that starts before it on a database that is behind refuses to boot with the step named, it does not create
@@ -13,9 +13,9 @@
 //
 // The URL is resolved the way the dashboard resolves it (secret mount, process environment, the install's .env: db/pg/url.ts);
 // the bootstrap (channel-coordinator.ts) has already moved it out of process.env. Nothing here reads or logs it.
-import { resolvePgUrl } from '../db/pg/url.js'
+import { assertPgOnlyEntry } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
-import { closeDatabase, initProcessDatabase } from '../db/connection.js'
+import { closeDatabase } from '../db/connection.js'
 
 export type CoordinatorBackend = 'sqlite' | 'pg'
 
@@ -24,14 +24,11 @@ let booted: CoordinatorBackend | null = null
 /** Boots the database of this process. Throws (PgBootError names the step) instead of running on the wrong database. */
 export async function bootCoordinatorDb(): Promise<CoordinatorBackend> {
   if (booted !== null) return booted
-  if (resolvePgUrl() !== undefined) {
-    // migrateUrl '' = none, whatever the environment says (see the header)
-    await bootPgBackend({ migrateUrl: '' })
-    booted = 'pg'
-  } else {
-    initProcessDatabase()
-    booted = 'sqlite'
-  }
+  // PostgreSQL-only build: no URL = refuse (PgOnlyRefusedError, exit 78 at the entry), never the SQLite file.
+  assertPgOnlyEntry('channel coordinator boot')
+  // migrateUrl '' = none, whatever the environment says (see the header)
+  await bootPgBackend({ migrateUrl: '' })
+  booted = 'pg'
   return booted
 }
 

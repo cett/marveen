@@ -27,7 +27,7 @@
 // The script loads the config snapshot before it imports this module (config.ts reads it at import). A failure is never
 // thrown to the caller: it is printed, and the exit code says what happened: 0 ok, 1 failed, 2 usage.
 import { logger } from '../logger.js'
-import { resolvePgUrl } from '../db/pg/url.js'
+import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
 import { initDatabase, createDashboardUser, getDashboardUser, listDashboardUsers, deleteDashboardUser, updateDashboardUserPassword, logConfigChange } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
@@ -266,7 +266,11 @@ export async function runDashboardUserCli(argv: string[], io: CliIo = processIo)
     const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
     try {
       if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
-      else initDatabase()
+      else {
+        // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR, a throw-away store)
+        assertPgOnlyCliEntry('dashboard-user')
+        initDatabase()
+      }
       await systemJob('dashboard-user-cli', () => command(argv, io, backend))()
       return 0
     } finally {

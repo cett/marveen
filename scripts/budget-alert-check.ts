@@ -8,6 +8,10 @@
 // evaluation+notify pass inside the system job `budget-alert-check`, ends the pool and exits. The logic lives in
 // src/costops/budget-alert*.ts (unit-tested) and the boot, the job and the exit code in src/costops/budget-alert-job.ts.
 import './lib/log-to-stderr.js'
-import { runBudgetAlertCli } from '../src/costops/budget-alert-job.js'
+import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
+
+// PostgreSQL-only build: with no URL the refusal comes BEFORE the job (and so config.ts) is imported, so nothing is opened.
+exitUnlessPgOnlyCliEntryAllowed('budget-alert-check')
+const { runBudgetAlertCli } = await import('../src/costops/budget-alert-job.js')
 
 process.exitCode = await runBudgetAlertCli()

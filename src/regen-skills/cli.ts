@@ -30,7 +30,7 @@
 // is never thrown to the caller: it is printed, and the exit code says what happened.
 import { logger } from '../logger.js'
 import { SKILL_SQL_REGEN } from '../config.js'
-import { resolvePgUrl } from '../db/pg/url.js'
+import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
 import { initDatabase, countSkills } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
@@ -156,7 +156,11 @@ export async function runRegenSkillsCli(argv: string[], io: CliIo = processIo): 
     const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
     try {
       if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
-      else initDatabase()
+      else {
+        // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR, a throw-away store)
+        assertPgOnlyCliEntry('regen-skills')
+        initDatabase()
+      }
       await systemJob('regen-skills-cli', () => command(flags, io, backend))()
       return 0
     } finally {

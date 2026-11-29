@@ -7,6 +7,20 @@
 //
 // A failed snapshot read throws here, before main.ts is imported: the process exits non-zero and nothing else starts.
 import { ensureConfigSnapshot } from './config-bootstrap.js'
+import { assertPgOnlyEntry, capturePgCredentials, refusalExitCode } from './db/pg/url.js'
+
+// This build is PostgreSQL-only: with no URL the process refuses HERE, before config.ts (which would open an existing SQLite
+// file read-only and so can create its -wal/-shm side files) and before any database exists. Exit 78 = refused on purpose;
+// the Linux units list it in RestartPreventExitStatus. stderr, not the logger: the logger imports config.ts.
+capturePgCredentials()
+try {
+  assertPgOnlyEntry('dashboard boot')
+} catch (err) {
+  const code = refusalExitCode(err)
+  if (code === undefined) throw err
+  process.stderr.write(`${(err as Error).message}\n`)
+  process.exit(code)
+}
 
 await ensureConfigSnapshot()
 await import('./main.js')

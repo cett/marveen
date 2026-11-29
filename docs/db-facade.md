@@ -290,8 +290,10 @@ drown it. It is NOT enabled; the four async rules stay the lint guard.
 ## Accepted divergences between the two engines
 
 A behavior that differs on purpose, decided, with a cell on each engine that pins today's behavior (a change of either side
-turns a cell red, so it is a decision and not a surprise). SQLite goes away at the cutover; PostgreSQL is the target and the
-better behavior wins where they differ.
+turns a cell red, so it is a decision and not a surprise). SQLite goes away: the fork is PostgreSQL-only (a decision, not an
+intent; no install entry point creates or opens a SQLite install any more, see `docs/pg-provisioning.md`, "Upgrading an install
+that is still on SQLite"), and the synchronous SQLite code stays only for the copy tool and the tests until it is removed.
+PostgreSQL is the target and the better behavior wins where they differ.
 
 - **The username unique rule folds non-ASCII letters on PostgreSQL only.** SQLite: `dashboard_users.username` is
   `UNIQUE COLLATE NOCASE`, which folds ASCII letters only, so `Émile` and `émile` are two users. PostgreSQL: the
