@@ -13,7 +13,7 @@
 //
 // A failure propagates to the caller, which exits non-zero with the error on stderr. The pool is ended on success and on
 // failure alike. An alert that did not reach the channel is a failed run too (exit 1): the next run retries it, and the
-// scheduler's failure threshold sees it.
+// budget-plafon-monitor agent (a heartbeat task) reads the non-zero exit and reports it.
 import { logger } from '../logger.js'
 import { resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
@@ -63,7 +63,9 @@ export async function runBudgetAlertCli(nowMs: number = Date.now()): Promise<0 |
   try {
     const result = await runBudgetAlertJob(nowMs)
     if (result.undelivered.length > 0) {
-      process.stderr.write(`budget-alert-check: ${result.undelivered.length} alert(s) not delivered, the next run retries\n`)
+      process.stderr.write(
+        `budget-alert-check: ${result.undelivered.length} alert(s) not delivered, the next run retries: ${result.undelivered.join(', ')}\n`,
+      )
       return 1
     }
     return 0

@@ -239,11 +239,14 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
     expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
-    expect(stderr.mock.calls.some((c) => String(c[0]).includes('1 alert(s) not delivered, the next run retries'))).toBe(true)
+    expect(stderr.mock.calls.some((c) => String(c[0]).includes('1 alert(s) not delivered, the next run retries: global-monthly'))).toBe(true)
     stderr.mockRestore()
+    expect(notify).toHaveBeenCalledTimes(1)
 
+    // the second run must SEND again: a cooldown set by the failed first run would make it quiet and still exit 0
     notify.mockResolvedValueOnce(true)
     expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
+    expect(notify).toHaveBeenCalledTimes(2)
   })
 
   it('the script run returns 0 on a clean PostgreSQL run, and a warning in it notifies once', async () => {
