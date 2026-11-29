@@ -340,12 +340,18 @@ BUILT_COMMIT_FILE="$INSTALL_DIR/dist/.built-commit"
 RESULT_PHASE="pg-preflight"
 if [ -f "$INSTALL_DIR/scripts/pg-preflight.sh" ]; then
   if ! bash "$INSTALL_DIR/scripts/pg-preflight.sh" "$INSTALL_DIR"; then
-    echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, a rendszer a korabbi verzion marad (${OLD_VERSION})."
     if [ -n "$OLD_VERSION_FULL" ] && [ "$OLD_VERSION_FULL" != "$NEW_VERSION_FULL" ]; then
+      # the pull moved HEAD: put the source back on the commit the running service was built from
       git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
+      echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, a forras visszaall a korabbi verziora (${OLD_VERSION})."
+      RESULT_STATUS="rolled-back"
+      RESULT_MSG="A frissites leallt: az uj verzio csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). A forras visszaallt a korabbi verziora (${OLD_VERSION}), semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md, majd docs/pg-copy.md, azutan a MARVEEN_PG_URL beallitasa."
+    else
+      # nothing was pulled (HEAD was already on this commit): there is no older version to go back to, and none is claimed
+      echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, semmi nem fordul le es nem indul ujra (a verzio: ${NEW_VERSION})."
+      RESULT_STATUS="failed"
+      RESULT_MSG="A frissites leallt: ez a verzio (${NEW_VERSION}) csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). Nem volt mit visszaallitani: a forras mar ezen a commiton volt, semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md, majd docs/pg-copy.md, azutan a MARVEEN_PG_URL beallitasa."
     fi
-    RESULT_STATUS="rolled-back"
-    RESULT_MSG="A frissites leallt: az uj verzio csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). Nem valtozott semmi, a rendszer a korabbi verzion (${OLD_VERSION}) maradt. Teendo: docs/pg-provisioning.md, majd docs/pg-copy.md, azutan a MARVEEN_PG_URL beallitasa."
     restore_stash_before_exit
     exit 7
   fi

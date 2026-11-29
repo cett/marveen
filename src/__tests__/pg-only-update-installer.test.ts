@@ -197,6 +197,12 @@ describe('update.sh: the PostgreSQL-only gate', () => {
     expect(git(install, 'rev-parse', 'HEAD')).toBe(c2)
     expect(existsSync(join(install, 'scripts', 'pg-preflight.sh'))).toBe(true)
     expect(sha(db)).toBe(sum)
+    // no reset happened, so the report must not claim an older version it went back to
+    const res = lastResult(install)
+    expect(res.status).toBe('failed')
+    expect(res.message).toContain('Nem volt mit visszaallitani')
+    expect(res.message).not.toMatch(/visszaallt a korabbi|korabbi verzion/)
+    expect(r.stdout + r.stderr).not.toMatch(/visszaall a korabbi/)
   })
 
   it('no URL and no SQLite file is stopped as well (the build could not boot)', () => {

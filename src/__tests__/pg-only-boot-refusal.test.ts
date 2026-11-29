@@ -17,6 +17,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { symlinkSync } from 'node:fs'
+import Database from 'better-sqlite3'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -93,6 +95,24 @@ describe('initDatabaseAsync: the four-row boot table', () => {
     expect(listing().filter((f) => f.endsWith('-wal') || f.endsWith('-shm'))).toEqual([])
   })
 
+  it('row 3 on a REAL WAL-mode database with data: refused, byte-identical, and neither -wal nor -shm appears (an open would create them)', async () => {
+    const real = new Database(dbFile())
+    real.pragma('journal_mode = WAL')
+    real.exec('CREATE TABLE t (v TEXT); INSERT INTO t VALUES (\'row-a\')')
+    real.close()
+    const before = { sum: sha(dbFile()), files: listing() }
+    expect(before.files.filter((f) => f.endsWith('-wal') || f.endsWith('-shm'))).toEqual([])
+    const { db } = await load()
+    await expect(db.initDatabaseAsync()).rejects.toMatchObject({ name: 'PgOnlyRefusedError', reason: 'sqlite-install' })
+    expect(sha(dbFile())).toBe(before.sum)
+    expect(listing()).toEqual(before.files)
+    // the data is still readable afterwards, and was not migrated (no schema_version table appeared)
+    const after = new Database(dbFile(), { readonly: true })
+    expect(after.prepare('SELECT v FROM t').all()).toEqual([{ v: 'row-a' }])
+    expect(after.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'schema_version'").get()).toEqual({ n: 0 })
+    after.close()
+  })
+
   it('row 4: no URL and no file refuses with "not set" and creates nothing', async () => {
     const { db } = await load()
     const err = await db.initDatabaseAsync().then(() => undefined, (e: unknown) => e as Error & { reason?: string; exitCode?: number })
@@ -164,6 +184,27 @@ describe('the operator CLIs and scripts: the same rule, one named exemption', ()
     expect(() => url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
   })
 
+  it('the exemption is by realpath: the install\'s own store is never exempt, however the variable names it', async () => {
+    // the install's store (PROJECT_ROOT/store), named directly, and through a symlink: both refuse (lstat only, nothing is opened)
+    const installStore = join(ROOT, 'store')
+    vi.stubEnv('MARVEEN_STORE_DIR', installStore)
+    let mod = await load()
+    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+    const link = join(root, 'store-link')
+    symlinkSync(installStore, link)
+    vi.stubEnv('MARVEEN_STORE_DIR', link)
+    mod = await load()
+    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+    // a trailing slash is the same directory too
+    vi.stubEnv('MARVEEN_STORE_DIR', `${installStore}/`)
+    mod = await load()
+    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+    // a store of its own (a scratch directory, or one that does not exist yet) stays exempt
+    vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'does-not-exist-yet'))
+    mod = await load()
+    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
+  })
+
   it('a URL makes the rule pass for the CLI too', async () => {
     vi.stubEnv('MARVEEN_STORE_DIR', '')
     vi.stubEnv('MARVEEN_PG_URL', URL_A)
@@ -217,5 +258,42 @@ describe.each([
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
     expect(r.stderr).toContain('MARVEEN_PG_URL is not set')
     expect(listing()).toEqual([])
+  })
+})
+
+describe('the operator CLIs refuse before their body (and so config.ts) is imported', () => {
+  const WRAPPERS: Array<[string, string, string]> = [
+    ['scripts/agent-tokens.ts', "exitUnlessPgOnlyCliEntryAllowed('agent-tokens')", "import('../src/agent-tokens/cli.js')"],
+    ['scripts/dashboard-user.ts', "exitUnlessPgOnlyCliEntryAllowed('dashboard-user')", "import('../src/dashboard-user/cli.js')"],
+    ['scripts/regen-skills.ts', "exitUnlessPgOnlyCliEntryAllowed('regen-skills')", "import('../src/regen-skills/cli.js')"],
+    ['scripts/budget-alert-check.ts', "exitUnlessPgOnlyCliEntryAllowed('budget-alert-check')", "import('../src/costops/budget-alert-job.js')"],
+  ]
+
+  it.each(WRAPPERS)('%s calls the guard before the dynamic import of its body, and has no static import of the body', (file, guard, body) => {
+    const src = readFileSync(join(ROOT, file), 'utf-8')
+    const g = src.indexOf(guard)
+    const b = src.indexOf(body)
+    expect(g, `${file} guard`).toBeGreaterThan(-1)
+    expect(b, `${file} body import`).toBeGreaterThan(-1)
+    expect(g).toBeLessThan(b)
+    // a static import is hoisted above any guard: the body must come in through await import() only
+    expect(src).not.toMatch(/^import .*(agent-tokens|dashboard-user|regen-skills|budget-alert-job)\/?c?l?i?\.js'/m)
+  })
+
+  it('a real CLI run on the install\'s own store, with no URL, exits 78 with the refusal on stderr (agent-tokens list)', () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, MARVEEN_PG_CONFIGURED: '' }
+    delete env['MARVEEN_PG_URL']
+    delete env['MARVEEN_STORE_DIR']
+    const r = spawnSync(TSX, ['scripts/agent-tokens.ts', 'list'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 60_000 })
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
+    expect(r.stderr).toMatch(/PostgreSQL-only|PostgreSQL install marker/)
+    expect(r.stdout).toBe('')
+  })
+
+  it('the same run with MARVEEN_STORE_DIR pointing at the install\'s own store is refused too (no exemption by naming it)', () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, MARVEEN_PG_CONFIGURED: '', MARVEEN_STORE_DIR: join(ROOT, 'store') }
+    delete env['MARVEEN_PG_URL']
+    const r = spawnSync(TSX, ['scripts/agent-tokens.ts', 'list'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 60_000 })
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
   })
 })

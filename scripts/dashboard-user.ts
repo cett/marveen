@@ -21,7 +21,10 @@
 // Passwords are read interactively (twice, muted) or from stdin with --password-stdin for automation.
 import './lib/log-to-stderr.js'
 import { ensureConfigSnapshot } from '../src/config-bootstrap.js'
+import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
 
+// PostgreSQL-only build: with no URL the refusal comes BEFORE the body (and so config.ts) is imported, so nothing is opened.
+exitUnlessPgOnlyCliEntryAllowed('dashboard-user')
 try {
   await ensureConfigSnapshot()
 } catch (err) {

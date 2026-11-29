@@ -920,7 +920,7 @@ fi
 ok ".env letrehozva (chmod 600)"
 
 # The installer seeds no tenant: scripts/install-seed-tenant.ts served the retired SQLite install and refuses on PostgreSQL.
-# The default tenant's main agent follows MAIN_AGENT_ID of the .env above (tenants.main_agent_id stays unset); the display name
+# On a fresh PostgreSQL install tenants.main_agent_id of the default tenant is NULL (nothing here or in the admin routes sets it) and the app uses MAIN_AGENT_ID of the .env above; the display name
 # of a tenant is changed in the dashboard (admin tenants). The installer no longer asks for a display name it could not store.
 
 # ── Fail-closed auth gate ────────────────────────────────────────────────────

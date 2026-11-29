@@ -13,9 +13,9 @@
 //
 // This file is a leaf on purpose (env.ts and secret-resolver.ts only): db/connection.ts imports it for the SQLite
 // entry guard below, and connection.ts must stay acyclic (it never imports a domain module).
-import { lstatSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { STORE_DIR } from '../../paths.js'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { PROJECT_ROOT, STORE_DIR } from '../../paths.js'
 import { readEnvFile } from '../../env.js'
 
 /** The PostgreSQL install marker's file name (store/.pg-installed, P-E). Kept here, not imported, so this module stays a leaf. */
@@ -203,13 +203,26 @@ export function assertPgOnlyEntry(entry: string): void {
 
 /**
  * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, install-seed-tenant, ...), with
- * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set) is a throw-away or isolated store, which is how the
- * CLI test suites run a verb on SQLite. The install's own store (the variable unset) is never exempt.
+ * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set to a directory that is NOT the install's store, by
+ * realpath) is a throw-away or isolated store, which is how the CLI test suites run a verb on SQLite. The install's own store
+ * is never exempt, whether the variable is unset or points at it.
  */
 export function assertPgOnlyCliEntry(entry: string): void {
+  if (!namesOwnStore()) assertPgOnlyEntry(entry)
+}
+
+/**
+ * `MARVEEN_STORE_DIR` names a store of the caller's own: set, and NOT the install's store. Compared by realpath, so setting the
+ * variable to `<install>/store` (or a symlink to it) is no way round the rule: it is the install's store whatever it is called.
+ * A path that cannot be resolved (it does not exist yet) is compared as given, made absolute.
+ */
+function namesOwnStore(): boolean {
   const named = process.env['MARVEEN_STORE_DIR']
-  if (named !== undefined && named !== '') return
-  assertPgOnlyEntry(entry)
+  if (named === undefined || named === '') return false
+  const real = (p: string): string => {
+    try { return realpathSync(p) } catch { return resolve(p) }
+  }
+  return real(named) !== real(join(PROJECT_ROOT, 'store'))
 }
 
 /** The exit code a refusal error carries (a deliberate refusal), or `undefined` for any other error (a crash). */
