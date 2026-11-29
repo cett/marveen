@@ -444,8 +444,10 @@ A `doctor.sh` az "Agent tokens" szakaszában ugyanezt az ellenőrzést futtatja.
 A forrás a készség-adatbázis; a `~/.claude/skills/` és `agents/*/.claude/skills/` alatti `SKILL.md` fájlok és a `scripts/`, `references/` kísérőik az ebből generált cache (az archívum a `.claude/skills` mappát is tartalmazza, teljes visszaállításnál ezek is visszajönnek). Ha az adatbázis fájlok nélkül lett visszaállítva, vagy a fájlok régebbiek az adatbázisnál:
 
 ```bash
-# 0. Lemezen lévő, de még nem DB-beli fájlok (pl. újabb fájl-visszaállítás): insert-if-absent, sort sosem ír felül
-npx tsx scripts/materialize-skills.ts
+# 0. Csak SQLite telepítésen. Lemezen lévő, de még nem DB-beli fájlok (pl. újabb fájl-visszaállítás): insert-if-absent, sort sosem ír felül
+#    (PostgreSQL telepítésen a valódi futás 1-es kilépési kóddal elutasít: a skillek az adatbázisban vannak; a `--dry-run` csak a runneren
+#    át támogatott, a script közvetlen futtatása PostgreSQL-en nem támogatott: config-snapshot hibával áll le)
+npx tsx scripts/with-config.ts materialize-skills
 
 # 1. Ami a DB-ben van, de a lemezről hiányzik (skill, kísérő fájl, tenant-másolat); hiány esetén exit 1
 npx tsx scripts/regen-skills.ts --check
@@ -454,7 +456,7 @@ npx tsx scripts/regen-skills.ts --check
 npx tsx scripts/regen-skills.ts --force
 ```
 
-A dashboard minden indulásnál ugyanezt teszi, hacsak `SKILL_SQL_REGEN=0`; kikapcsolt kapcsolónál egy `Skills exist in the DB but their files are missing` figyelmeztetést naplóz. A DB-sortól eltérő fájl a sorból áll vissza (figyelmeztetéssel), tehát egy kézzel szerkesztett, de a DB-be sosem jutott fájl felülíródik: ha számít, előbb mentsd el.
+Az 1. és 2. lépés (`regen-skills`) SQLite-on és PostgreSQL-en is fut. PostgreSQL-en a parancs az alkalmazás-szerepkörrel kapcsolódik a `MARVEEN_PG_URL`-ből (nincs migráció, nincs tulajdonosi hitelesítő adat), minden tenant skilljeit számolja és olvassa, csak fájlt ír, adatbázissort nem, a hiánylistáiban csak a globális skillek és az alapértelmezett tenant tételeit nevezi meg (a többi tenant tételeit csak számolja: `N item(s) of other tenants (not listed)`; hogy melyek, azt a dashboard mutatja tenantonként), és az első stderr-sora kiírja a backendet és hogy hány skillt látott (az a futás gyanús, amelyik kevesebbet látott, mint amennyi az adatbázisban van). Az `install-seed-tenant.ts` és a `materialize-skills.ts` SQLite-telepítési eszköz: PostgreSQL telepítésen egy sort írnak és 1-gyel lépnek ki (a tenant fő ágensét a dashboardon, az admin tenants képernyőn kell beállítani). A dashboard a 2. lépéssel megegyezőt teszi minden indulásnál, hacsak `SKILL_SQL_REGEN=0`; kikapcsolt kapcsolónál egy `Skills exist in the DB but their files are missing` figyelmeztetést naplóz. A DB-sortól eltérő fájl a sorból áll vissza (figyelmeztetéssel), tehát egy kézzel szerkesztett, de a DB-be sosem jutott fájl felülíródik: ha számít, előbb mentsd el.
 
 A futó ágens-sessionök induláskor töltik be a skilleket, ezért utána indítsd újra őket (a ciklus az alágenseket fedi; a fő ágenst ugyanígy a `POST /api/agents/<MAIN_AGENT_ID>/restart` indítja újra, ami a channels szolgáltatáson át megy):
 

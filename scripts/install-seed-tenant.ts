@@ -13,9 +13,15 @@
 // overwritten to the current values, never merged.
 //
 //   tsx scripts/install-seed-tenant.ts --main-agent-id <id> [--display-name <name>]
+//
+// SQLite installs only. On a PostgreSQL install (MARVEEN_PG_URL set) it refuses, before it opens or imports anything: the
+// tenant's main agent drives sender routing, the tenant channel bindings and the starter pack, so it is an authorization
+// input, and a command an agent session could run to re-point it is not offered. The PostgreSQL row arrives with
+// migrate-sqlite-to-pg, and the operator changes it in the dashboard (admin tenants). The install scripts treat a non-zero
+// exit of this command as not fatal.
 
 import './lib/log-to-stderr.js'
-import { initDatabase, getTenant, updateTenant } from '../src/db.js'
+import { resolvePgUrl } from '../src/db/pg/url.js'
 
 function arg(name: string): string | undefined {
   const idx = process.argv.indexOf(`--${name}`)
@@ -33,6 +39,15 @@ async function main(): Promise<void> {
   if (!mainAgentId) usage()
   const displayName = arg('display-name')?.trim()
 
+  // The refusal comes before the first import of the database module (on PostgreSQL that import needs the config snapshot
+  // and would throw a raw error at the operator) and before any connection is made.
+  if (resolvePgUrl() !== undefined) {
+    process.stderr.write(
+      "install-seed-tenant: not for a PostgreSQL install: the tenant's main agent is set in the dashboard (admin tenants)\n",
+    )
+    process.exit(1)
+  }
+  const { initDatabase, getTenant, updateTenant } = await import('../src/db.js')
   initDatabase()
 
   const existing = await getTenant('default')
