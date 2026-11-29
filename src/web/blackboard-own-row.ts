@@ -17,6 +17,8 @@
 //   - the agent id is a PARAMETER of the job and the route passes the TOKEN's agent id, never a value read from the body.
 //   - the statements are the ones the request ran before: the row of that agent (fleet_blackboard), its history entry, the
 //     audit row of that agent and the availability read of resolveAgentTenant. No RLS policy is touched.
+//   - upsertBlackboard calls deactivatePlanForAgent (src/db/agents.ts) after a `done` post that changed the row, so that plan-binding
+//     deactivation runs in the privileged job too; it is keyed on the same agent id (the token's), nothing else is reached.
 //   - the AUDIT row is stamped with the tenant of the request's context (the caller passes it), NOT with `_multi_` and not with the
 //     tenant the row has: an audit row whose tenant is not the context's is exactly the hook_audit_log refusal (42501) of a shared agent.
 import { systemJob } from '../db/background-jobs.js'
