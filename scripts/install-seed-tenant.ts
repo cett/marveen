@@ -17,8 +17,8 @@
 // SQLite installs only. On a PostgreSQL install (MARVEEN_PG_URL set) it refuses, before it opens or imports anything: the
 // tenant's main agent drives sender routing, the tenant channel bindings and the starter pack, so it is an authorization
 // input, and a command an agent session could run to re-point it is not offered. The PostgreSQL row arrives with
-// migrate-sqlite-to-pg, and the operator changes it in the dashboard (admin tenants). The install scripts treat a non-zero
-// exit of this command as not fatal.
+// migrate-sqlite-to-pg; without it the column stays unset and the app uses MAIN_AGENT_ID of the .env. The installers no longer
+// call this script (this build is PostgreSQL-only), and without a PostgreSQL URL it refuses too (exit 78).
 
 import './lib/log-to-stderr.js'
 import { assertPgOnlyCliEntry, refusalExitCode, resolvePgUrl } from '../src/db/pg/url.js'
@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   // and would throw a raw error at the operator) and before any connection is made.
   if (resolvePgUrl() !== undefined) {
     process.stderr.write(
-      "install-seed-tenant: not for a PostgreSQL install: the tenant's main agent is set in the dashboard (admin tenants)\n",
+      "install-seed-tenant: not for a PostgreSQL install: the default tenant's main agent follows MAIN_AGENT_ID of the .env\n",
     )
     process.exit(1)
   }

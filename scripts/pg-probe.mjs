@@ -4,7 +4,8 @@
 // from a command-line argument, so the password stays out of `ps`.
 //
 // stdout, one line, machine-readable; the exit code says the same:
-//   OK                          exit 0   connected, vector and unaccent are installed
+//   OK schema | OK no-schema    exit 0   connected, vector and unaccent are installed; the second word says whether the
+//                                        database has been migrated (schema_version exists) or is still empty
 //   BAD_URL <reason>            exit 2   not a postgres:// or postgresql:// URL with a host and a database name
 //   UNREACHABLE <code>          exit 10  the connection failed (code = the driver's error code, e.g. ECONNREFUSED, 28P01)
 //   NOT_READY <missing,...>     exit 11  connected, but an extension is missing (docs/pg-provisioning.md, step 3)
@@ -43,9 +44,13 @@ try {
   const res = await client.query("SELECT extname FROM pg_extension WHERE extname IN ('vector', 'unaccent')")
   const have = new Set(res.rows.map((r) => r.extname))
   const missing = ['vector', 'unaccent'].filter((e) => !have.has(e))
+  // Is there a schema yet? schema_version is the table the baseline migration creates (src/migrations-pg/0001_baseline.sql);
+  // to_regclass needs no privilege on the table. Without it nothing has migrated, so the first boot needs the owner URL.
+  const schema = await client.query("SELECT to_regclass('public.schema_version') IS NOT NULL AS present")
+  const hasSchema = schema.rows[0]?.present === true
   await client.end()
   if (missing.length > 0) finish(`NOT_READY ${missing.join(',')}`, 11)
-  finish('OK', 0)
+  finish(hasSchema ? 'OK schema' : 'OK no-schema', 0)
 } catch (err) {
   try { await client.end() } catch { /* already down */ }
   finish(`UNREACHABLE ${(err && err.code) || 'error'}`, 10)

@@ -19,6 +19,7 @@
 
 _PG_STEP_URL=""
 _PG_STEP_OWNER_URL=""
+_PGS_SCHEMA=""
 
 _pgs_t() { # _pgs_t <hu> <en>
   if [ "${MARVEEN_LANG:-hu}" = "en" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
@@ -98,6 +99,8 @@ _pgs_get_one() {
 
     if _pgs_probe "$dir" "$value"; then
       eval "$result=\$value"
+      # "OK schema" | "OK no-schema": has the database been migrated yet (read by pg_installer_collect for the serving URL)
+      _PGS_SCHEMA="${_PGS_PROBE_OUT#OK }"
       return 0
     fi
     case "$_PGS_PROBE_RC" in
@@ -126,14 +129,23 @@ pg_installer_collect() {
   echo "  $(_pgs_t 'PostgreSQL (kotelezo): ez a verzio csak PostgreSQL-lel fut.' 'PostgreSQL (required): this build runs on PostgreSQL only.')"
   _PG_STEP_URL=""
   _PG_STEP_OWNER_URL=""
+  _PGS_SCHEMA=""
   _pgs_get_one "$dir" \
     'Kiszolgalo URL (MARVEEN_PG_URL, a bevitel rejtett): ' \
     'Serving URL (MARVEEN_PG_URL, input hidden): ' \
     MARVEEN_PG_URL 1 _PG_STEP_URL || return 1
+  # The serving role never changes the schema. A database that has none yet (nothing migrated) can only be started with the
+  # owner URL: without it the first boot has no schema to check and refuses, over and over. So the owner URL is REQUIRED then,
+  # and optional (Enter skips) only when the schema exists.
+  local schema_state="$_PGS_SCHEMA" owner_mode=2
+  if [ "$schema_state" != "schema" ]; then
+    owner_mode=1
+    echo "  $(_pgs_t 'Az adatbazisban meg nincs sema: a tulajdonos URL kotelezo (az elso inditas azzal migral).' 'The database has no schema yet: the owner URL is required (the first start migrates with it).')"
+  fi
   _pgs_get_one "$dir" \
     'Tulajdonos URL az elso migraciohoz (MARVEEN_PG_MIGRATE_URL, rejtett bevitel, Enter = kihagy, ha a sema mar kesz): ' \
     'Owner URL for the first migration run (MARVEEN_PG_MIGRATE_URL, input hidden, Enter skips if the schema exists): ' \
-    MARVEEN_PG_MIGRATE_URL 2 _PG_STEP_OWNER_URL || return 1
+    MARVEEN_PG_MIGRATE_URL "$owner_mode" _PG_STEP_OWNER_URL || return 1
   echo "  $(_pgs_t 'PostgreSQL elerheto es kesz.' 'PostgreSQL is reachable and ready.')"
   return 0
 }

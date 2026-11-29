@@ -363,6 +363,72 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
     expect(existsSync(join(d, '.env'))).toBe(false)
   })
 
+  describe('an empty database needs the owner URL (the first boot has no schema to check without it)', () => {
+    // A stand-in probe, so the cells decide the shell logic without a server: the URL text says what the "server" answers.
+    function fakeProbeInstall(): string {
+      const d = join(tmp, 'inst-fake')
+      mkdirSync(join(d, 'scripts'), { recursive: true })
+      writeFileSync(join(d, 'scripts/pg-probe.mjs'), [
+        "const u = process.env[process.argv[2]] ?? ''",
+        "if (u.includes('no-schema')) { console.log('OK no-schema'); process.exit(0) }",
+        "if (u.includes('with-schema')) { console.log('OK schema'); process.exit(0) }",
+        "console.log('UNREACHABLE x'); process.exit(10)",
+      ].join('\n'))
+      return d
+    }
+    const serving = (kind: 'no-schema' | 'with-schema') => `postgresql://user-a:secret-a@host-${kind}:5432/db-a`
+    const owner = 'postgresql://owner-a:owner-secret-a@host-with-schema:5432/db-a'
+    const run = (d: string, env: NodeJS.ProcessEnv) =>
+      step('pg_installer_collect "' + d + '"; echo "rc=$?"; [ -n "$_PG_STEP_OWNER_URL" ] && echo owner-collected || echo owner-empty', env, d)
+
+    it('no schema and no owner URL: the install stops, says why, and collects nothing', () => {
+      const d = fakeProbeInstall()
+      const r = run(d, { MARVEEN_PG_URL: serving('no-schema') })
+      expect(r.stdout).toContain('rc=1')
+      expect(r.stdout).toContain('has no schema yet')
+      expect(r.stdout).toContain('owner URL is required')
+      expect(r.stdout).toContain('MARVEEN_PG_MIGRATE_URL')
+      expect(r.stdout).toContain('owner-empty')
+      expect(r.stdout + r.stderr).not.toContain('secret-a')
+    })
+
+    it('no schema and an owner URL: the step passes and keeps the owner URL', () => {
+      const d = fakeProbeInstall()
+      const r = run(d, { MARVEEN_PG_URL: serving('no-schema'), MARVEEN_PG_MIGRATE_URL: owner })
+      expect(r.stdout).toContain('rc=0')
+      expect(r.stdout).toContain('owner-collected')
+    })
+
+    it('a migrated database and no owner URL: the step passes (the owner URL is optional then)', () => {
+      const d = fakeProbeInstall()
+      const r = run(d, { MARVEEN_PG_URL: serving('with-schema') })
+      expect(r.stdout).toContain('rc=0')
+      expect(r.stdout).not.toContain('has no schema yet')
+      expect(r.stdout).toContain('owner-empty')
+    })
+
+    it('the real probe asks for the table the baseline migration creates, in the schema the serving role reads', () => {
+      const probe = readFileSync(join(ROOT, 'scripts/pg-probe.mjs'), 'utf-8')
+      expect(probe).toContain("to_regclass('public.schema_version')")
+      expect(probe).toMatch(/'OK schema'/)
+      expect(probe).toMatch(/'OK no-schema'/)
+      expect(readFileSync(join(ROOT, 'src/migrations-pg/0001_baseline.sql'), 'utf-8')).toMatch(/CREATE TABLE (IF NOT EXISTS )?schema_version/)
+    })
+  })
+
+  it('the installers no longer ask for a tenant display name they cannot store, and say nothing false about the main agent', () => {
+    for (const f of ['install-linux.sh', 'install-macos.sh', 'install-lang.sh']) {
+      const src = readFileSync(join(ROOT, f), 'utf-8')
+      expect(src, f).not.toContain('TENANT_DISPLAY_NAME')
+      expect(src, f).not.toContain('prompt_tenant_display_name')
+      expect(src, f).not.toContain('tenant_seed_')
+      expect(src, f).not.toMatch(/main agent is set in the dashboard/)
+    }
+    const seed = readFileSync(join(ROOT, 'scripts/install-seed-tenant.ts'), 'utf-8')
+    expect(seed).not.toMatch(/main agent is set in the dashboard/)
+    expect(seed).toContain('MAIN_AGENT_ID of the .env')
+  })
+
   it('reads a URL from an earlier .env, so a rerun of the installer does not ask again (the probe then decides)', () => {
     const d = installDir()
     writeFileSync(join(d, '.env'), `MARVEEN_PG_URL=${dead}\n`)

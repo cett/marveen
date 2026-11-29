@@ -42,7 +42,7 @@ describe('on a PostgreSQL install both tools refuse, and open nothing', () => {
   it('install-seed-tenant: one line naming the dashboard, exit 1, nothing on stdout, no connection attempt', () => {
     const r = tool('install-seed-tenant', ['--main-agent-id', 'agent-x'], NOBODY_LISTENS)
     expect(r.status, r.stderr).toBe(1)
-    expect(r.stderr).toBe("install-seed-tenant: not for a PostgreSQL install: the tenant's main agent is set in the dashboard (admin tenants)\n")
+    expect(r.stderr).toBe("install-seed-tenant: not for a PostgreSQL install: the default tenant's main agent follows MAIN_AGENT_ID of the .env\n")
     expect(r.stdout).toBe('')
   }, 150_000)
 

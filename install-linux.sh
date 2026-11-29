@@ -812,8 +812,6 @@ if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
 
-read -rp "$(_t prompt_tenant_display_name)" TENANT_DISPLAY_NAME
-
 # Product / system brand. Per Szabi's decision the installer does NOT prompt for
 # a brand -- the product is always named after the main agent. BRAND_NAME and
 # SERVICE_ID remain as fields (config.ts keeps the env support as a dormant
@@ -921,8 +919,9 @@ if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -E
 fi
 ok ".env letrehozva (chmod 600)"
 
-# The default tenant's main agent is set in the dashboard (admin tenants): scripts/install-seed-tenant.ts served the retired
-# SQLite install and refuses on PostgreSQL, so the installer no longer calls it.
+# The installer seeds no tenant: scripts/install-seed-tenant.ts served the retired SQLite install and refuses on PostgreSQL.
+# The default tenant's main agent follows MAIN_AGENT_ID of the .env above (tenants.main_agent_id stays unset); the display name
+# of a tenant is changed in the dashboard (admin tenants). The installer no longer asks for a display name it could not store.
 
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Until now nothing verified that the AGENTS will actually be able to log in.

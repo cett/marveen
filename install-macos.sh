@@ -712,8 +712,6 @@ if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
 
-read -rp "$(_t prompt_tenant_display_name)" TENANT_DISPLAY_NAME
-
 # Product / system brand. Per Szabi's decision the installer does NOT prompt for
 # a brand -- the product is always named after the main agent. BRAND_NAME and
 # SERVICE_ID remain as fields (config.ts keeps the env support as a dormant
@@ -856,8 +854,9 @@ echo -e "  ${GREEN}✓${NC} $(_t macos.env_created)"
 mkdir -p "$INSTALL_DIR/store"
 mkdir -p "$INSTALL_DIR/agents"
 
-# The default tenant's main agent is set in the dashboard (admin tenants): scripts/install-seed-tenant.ts served the retired
-# SQLite install and refuses on PostgreSQL, so the installer no longer calls it.
+# The installer seeds no tenant: scripts/install-seed-tenant.ts served the retired SQLite install and refuses on PostgreSQL.
+# The default tenant's main agent follows MAIN_AGENT_ID of the .env above (tenants.main_agent_id stays unset); the display name
+# of a tenant is changed in the dashboard (admin tenants). The installer no longer asks for a display name it could not store.
 
 # Persist the service-side credential captured in the auth step. Both sinks are
 # needed: .env is what channels.sh exports for the MAIN agent, and the fleet
