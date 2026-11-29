@@ -289,7 +289,7 @@ export function buildHeartbeatSummaryResponse(
       // a query -- see HEARTBEAT_NEW_HOT_MEMORIES_SQL in db.ts.
       new_hot_memories_1h: newHotMemories1h,
       // Privileged callers only (see mayReadHeartbeatSystem). Runs per status in the last hour, computed here for the same
-      // reason (the agent copies, never queries). Scope: the same as the other counts of this endpoint, no tenant filter.
+      // reason (the agent copies, never queries). Scope: install-wide (every tenant), privileged callers only: not tenant-scoped.
       // A status with no run is absent from the object.
       ...(privileged ? { task_runs_1h: privileged.taskRuns1h } : {}),
     },
@@ -414,19 +414,26 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   if (path === '/api/kanban/heartbeat-summary' && method === 'GET') {
     // The privileged fields are read only for a caller that may see them (admin, or the heartbeat agent's own token):
     // every other caller gets the old shape and no query for them runs.
+    // The kanban and memory counts and lists are scoped to the caller's tenant (effectiveTenantId: an admin with no
+    // ?tenant= sees every tenant, as before). The task-run counts and the system block are install-wide and privileged.
     let privileged: HeartbeatSummaryPrivileged | null = null
     if (mayReadHeartbeatSystem(ctx)) {
       let dbSizeBytes: number | null
-      try { dbSizeBytes = await getDatabaseSizeBytes() } catch { dbSizeBytes = null }
+      try {
+        dbSizeBytes = await getDatabaseSizeBytes()
+      } catch (err) {
+        logger.warn({ err }, 'heartbeat-summary: database size read failed, reported as nincs adat')
+        dbSizeBytes = null
+      }
       privileged = {
         taskRuns1h: await countTaskRunsSince(Date.now() - HEARTBEAT_TASK_RUNS_WINDOW_MS),
         system: { backend: dbxDialect() === 'pg' ? 'pg' : 'sqlite', dbSizeBytes },
       }
     }
     json(res, buildHeartbeatSummaryResponse(
-      await getHeartbeatKanbanSummary(),
-      await countNewHotMemories(MAIN_AGENT_ID),
-      await countPlannedKanbanCards(),
+      await getHeartbeatKanbanSummary(effectiveTenantId),
+      await countNewHotMemories(MAIN_AGENT_ID, effectiveTenantId),
+      await countPlannedKanbanCards(effectiveTenantId),
       privileged,
     ))
     return true

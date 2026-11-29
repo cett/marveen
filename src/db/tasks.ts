@@ -150,7 +150,8 @@ export async function countTaskRunsBetween(fromTs: number, toTs?: number, tenant
 
 /**
  * Runs per status since `sinceMs` (epoch MILLISECONDS, like task_runs.ts), for the heartbeat summary's `counts.task_runs_1h`.
- * Scope: no tenant filter, the same as the other counts of that endpoint (the caller's context decides which rows it sees).
+ * Scope: install-wide, every tenant (the caller's context decides which rows it sees). The endpoint serves it to privileged
+ * callers only, so it is not tenant-scoped the way the kanban and memory counts are.
  * A status with no runs in the window is absent from the object, so the caller reads "absent" as "none", never as a value.
  */
 export async function countTaskRunsSince(sinceMs: number): Promise<Record<string, number>> {

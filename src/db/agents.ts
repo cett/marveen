@@ -62,15 +62,28 @@ export const HEARTBEAT_WAITING_SQL =
 export const HEARTBEAT_PLANNED_COUNT_SQL =
   "SELECT COUNT(*) AS n FROM kanban_cards WHERE archived_at IS NULL AND status = 'planned'"
 
-export async function countPlannedKanbanCards(): Promise<number> {
-  const row = await dbx.get<{ n: number }>(HEARTBEAT_PLANNED_COUNT_SQL)
+/**
+ * The tenant scope of a heartbeat statement. `null` is the unscoped read (an admin with no ?tenant=): every tenant, as
+ * before. A tenant id adds `AND tenant_id = ?`, so a tenant-scoped caller sees only its own rows.
+ */
+export function heartbeatScope(sql: string, tenantId: string | null): { sql: string; params: string[] } {
+  return tenantId === null ? { sql, params: [] } : { sql: `${sql} AND tenant_id = ?`, params: [tenantId] }
+}
+
+export async function countPlannedKanbanCards(tenantId: string | null = null): Promise<number> {
+  const scoped = heartbeatScope(HEARTBEAT_PLANNED_COUNT_SQL, tenantId)
+  const row = await dbx.get<{ n: number }>(scoped.sql, ...scoped.params)
   return row?.n ?? 0
 }
 
-export async function getHeartbeatKanbanSummary(): Promise<HeartbeatKanbanSummary> {
-  const urgent = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND priority = 'urgent' AND status != 'done'")
-  const in_progress = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND status = 'in_progress'")
-  const waiting = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND status = 'waiting'")
+export async function getHeartbeatKanbanSummary(tenantId: string | null = null): Promise<HeartbeatKanbanSummary> {
+  const run = <T>(sql: string) => {
+    const scoped = heartbeatScope(sql, tenantId)
+    return dbx.all<T>(scoped.sql, ...scoped.params)
+  }
+  const urgent = await run<KanbanCard>(HEARTBEAT_URGENT_SQL)
+  const in_progress = await run<KanbanCard>(HEARTBEAT_IN_PROGRESS_SQL)
+  const waiting = await run<KanbanCard>(HEARTBEAT_WAITING_SQL)
   return { urgent, in_progress, waiting }
 }
 
@@ -98,8 +111,9 @@ export async function getHeartbeatKanbanSummary(): Promise<HeartbeatKanbanSummar
 export const HEARTBEAT_NEW_HOT_MEMORIES_SQL =
   "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > unixepoch() - 3600"
 
-export async function countNewHotMemories(agentId: string): Promise<number> {
-  const row = await dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, agentId)
+export async function countNewHotMemories(agentId: string, tenantId: string | null = null): Promise<number> {
+  const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_SQL, tenantId)
+  const row = await dbx.get<{ n: number }>(scoped.sql, agentId, ...scoped.params)
   return row?.n ?? 0
 }
 
