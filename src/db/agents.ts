@@ -18,6 +18,7 @@ import { Tenant, getTenantForMainAgent, COMPLETION_REPORT_PREFIX } from './obser
 import { getEffectiveSettingValue } from '../settings-store.js'
 import { assertNoReservedMarker } from '../server-markers.js'
 import { currentTraceColumns } from './context.js'
+import { logger } from '../logger.js'
 
 export interface HeartbeatKanbanSummary {
   urgent: KanbanCard[]
@@ -111,20 +112,9 @@ export async function getHeartbeatKanbanSummary(tenantId: string | null = null):
 export const HEARTBEAT_NEW_HOT_MEMORIES_SQL =
   "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > unixepoch() - 3600"
 
-/**
- * The PostgreSQL form of the same count. unixepoch() is SQLite-only, so on PostgreSQL the one-hour cutoff is computed here
- * and passed as the parameter (the SQLite statement above stays as shipped: its own test runs it on a fixture DB).
- */
-export const HEARTBEAT_NEW_HOT_MEMORIES_PG_SQL =
-  "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > ?"
-
+// The same statement runs on PostgreSQL unchanged: the PostgreSQL baseline defines unixepoch() (0001_baseline.sql), and the
+// cell in src/__tests__/pg/heartbeat-hot-memories-pg.pg.test.ts runs it there.
 export async function countNewHotMemories(agentId: string, tenantId: string | null = null): Promise<number> {
-  if (dbxDialect() === 'pg') {
-    const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_PG_SQL, tenantId)
-    const cutoff = Math.floor(Date.now() / 1000) - 3600
-    const row = await dbx.get<{ n: number }>(scoped.sql, agentId, cutoff, ...scoped.params)
-    return row?.n ?? 0
-  }
   const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_SQL, tenantId)
   const row = await dbx.get<{ n: number }>(scoped.sql, agentId, ...scoped.params)
   return row?.n ?? 0
@@ -142,7 +132,8 @@ export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, 
     try {
       const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
       return row?.n === undefined || row.n === null ? null : Number(row.n)
-    } catch {
+    } catch (err) {
+      logger.warn({ err }, 'database size read failed on PostgreSQL: reported as unknown, never as 0')
       return null
     }
   }
