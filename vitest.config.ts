@@ -1,6 +1,7 @@
 import { defineConfig, configDefaults } from 'vitest/config'
 import { execSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
+import { PORTED } from './src/__tests__/helpers/pg-modules.js'
 
 // Resolve the main working tree root regardless of whether vitest is run from a
 // git worktree in /tmp. `git rev-parse --git-common-dir` always returns the main
@@ -37,7 +38,9 @@ export default defineConfig({
     // 'tools/qa/fixture/**' holds the scanner fixture (tools/qa/check-scanners.mjs reads it as source text, on
     // purpose with a test file whose `expect` is not imported): it is data for the scanners, not a suite, and a
     // full run would pick it up and fail with "expect is not defined".
-    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**', 'tools/codemod/fixture/**', 'src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts'],
+    // PORTED (src/__tests__/helpers/pg-modules.ts): the PostgreSQL module files run only in the PG module run
+    // (npm run test:pg-modules, which needs MARVEEN_PG_TEST_URL), not in the default suite on SQLite.
+    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**', 'tools/codemod/fixture/**', 'src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts', ...PORTED],
     // Default 5 s is too tight for DB-heavy tests in a fully-parallel suite run.
     // Affected tests pass in isolation; the timeout is a concurrency artefact.
     testTimeout: 15000,

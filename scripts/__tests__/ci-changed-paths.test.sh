@@ -111,6 +111,15 @@ git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_CI="$(change .github/workflows/ci.yml)"
 cell true "pg: a change to ci.yml runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_CI"
 
+# S2a: the PORTED files run only in the PG module run, so a source change outside src/db must reach it too
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+HEAD_PG_APPROVALS="$(change src/web/routes/approvals.ts)"
+cell true "pg: a src/web route change (outside src/db) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_APPROVALS"
+
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+HEAD_PG_VCFG="$(change vitest.config.ts)"
+cell true "pg: a change to the default vitest config runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_VCFG"
+
 cell false "pg: docs only is skipped" pg "$BASE_SHA" "$HEAD_DOCS"
 
 cell true "pg: the ci-full label runs it on a docs-only change" pg "$BASE_SHA" "$HEAD_DOCS" CI_FULL_LABEL=1

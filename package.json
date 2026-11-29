@@ -15,7 +15,7 @@
     "agent-tokens": "tsx scripts/with-config.ts agent-tokens",
     "install-seed-tenant": "tsx scripts/with-config.ts install-seed-tenant",
     "budget-alert-check": "tsx scripts/with-config.ts budget-alert-check",
-    "test": "vitest run",
+    "test": "echo 'npm test: the PORTED module files run only in npm run test:pg-modules (needs MARVEEN_PG_TEST_URL)' && vitest run",
     "test:guarded": "python3 scripts/vitest-guard.py -- run",
     "test:pg": "vitest run --config vitest.pg.config.ts",
     "test:pg-modules": "vitest run --config vitest.pg-modules.config.ts",

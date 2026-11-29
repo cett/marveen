@@ -1,7 +1,7 @@
 // The partition of the `useTestDb` test files for the PostgreSQL module run (`npm run test:pg-modules`).
 //
-// Every test file that imports helpers/with-test-db is in exactly ONE list: `PORTED` (it also runs in PG mode,
-// MARVEEN_TEST_DB=pg, next to its SQLite run in the default suite: the double CI) or `EXCLUDED` with a reason code.
+// Every test file that imports helpers/with-test-db is in exactly ONE list: `PORTED` (PostgreSQL only: it runs in PG mode,
+// MARVEEN_TEST_DB=pg, in the PG module run, and the default suite leaves it out) or `EXCLUDED` with a reason code.
 // A new useTestDb file in neither list is a red test (pg-modules-partition.test.ts), so the PG run cannot lose a file
 // without anybody deciding it, and the number of EXCLUDED files may only go down (EXCLUDED_BASELINE, lowered by hand in
 // the commit that ports a module).

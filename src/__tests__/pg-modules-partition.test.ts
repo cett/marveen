@@ -170,8 +170,16 @@ describe('the config of the module run', () => {
     expect(cfg.test.globalSetup).toEqual(['./src/__tests__/pg/global-setup.ts'])
   })
 
-  it('every ported file is a plain *.test.ts, so the default suite runs it on SQLite too (the double CI)', () => {
+  it('every ported file is a plain *.test.ts (the PG module run picks it up by the list)', () => {
     expect(PORTED.filter((f) => !f.endsWith('.test.ts') || f.endsWith('.pg.test.ts'))).toEqual([])
+  })
+
+  // S2a: the default suite (vitest.config.ts) leaves every PORTED file out; it runs only in the PG module run.
+  // read as text (importing the config from here would pull it outside this project's rootDir)
+  it('the default vitest config excludes every PORTED file (the list is spread into its exclude)', () => {
+    const config = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8')
+    expect(config).toMatch(/import \{ PORTED \} from '\.\/src\/__tests__\/helpers\/pg-modules\.js'/)
+    expect(config).toMatch(/exclude: \[[^\]]*\.\.\.PORTED\]/)
   })
 })
 

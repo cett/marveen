@@ -18,8 +18,10 @@
 #     web/** (the i18n and error-message modules), src/__tests__/** (the vitest guard reads the test tree), and the
 #     src/ files named by the ratchets and the static checks (listed below).
 #
-# The `pg` group: src/db/**, src/migrations*/**, src/__tests__/pg/**, src/__tests__/helpers/**, every test file named in
-# the PORTED list of src/__tests__/helpers/pg-modules.ts (parsed here, not copied), vitest.pg*.config.ts, the package
+# The `pg` group: every file under src/ (the PORTED test files now run only in the PG module run, so any source change
+# has to reach it: a change outside src/db would otherwise run no test of its PORTED files anywhere), src/migrations*/**,
+# src/__tests__/pg/**, src/__tests__/helpers/**, every test file named in
+# the PORTED list of src/__tests__/helpers/pg-modules.ts (parsed here, not copied), vitest*.config.ts, the package
 # files, and .github/workflows/ci.yml.
 
 set -u
@@ -69,8 +71,8 @@ in_scripts_group() {
 
 in_pg_group() {
   case "$1" in
-    src/db/*|src/migrations*/*|src/__tests__/pg/*|src/__tests__/helpers/*) return 0 ;;
-    vitest.pg*.config.ts|package.json|package-lock.json|.github/workflows/ci.yml) return 0 ;;
+    src/*) return 0 ;;
+    vitest.config.ts|vitest.pg*.config.ts|package.json|package-lock.json|.github/workflows/ci.yml) return 0 ;;
     # the PostgreSQL restore drill and its test (the test lives under scripts/, outside the PG test directory)
     scripts/pg-restore-drill.sh|scripts/__tests__/pg-restore-drill.pg.test.ts) return 0 ;;
   esac
