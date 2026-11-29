@@ -3,8 +3,7 @@
 // source pin (the bootstrap names the body in a dynamic import, never a static one).
 //  (a) a PostgreSQL URL that refuses the connection: the bootstrap fails at the snapshot step, before the body is imported:
 //      the message names the snapshot step, not ConfigSnapshotMissingError, and the body never reaches its token check;
-//  (b) no PostgreSQL URL: the snapshot step is skipped and the body runs (it reaches its token check, which fails in the
-//      scratch state directory on purpose), so the entry starts as before.
+//  (b) no PostgreSQL URL: the entry refuses (PostgreSQL-only build, exit 78) before the snapshot step and before the body.
 // Privacy: the password is a placeholder; the cells check that it does not reach the output.
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
@@ -53,12 +52,13 @@ describe('the channel coordinator entry, as a child process', () => {
     expect(output).not.toContain(PASSWORD)
   }, 120_000)
 
-  it('(b) no PostgreSQL URL: the snapshot step is skipped and the body runs (it reaches its token check)', () => {
+  it('(b) no PostgreSQL URL (PostgreSQL-only build): the entry refuses with exit 78 before the snapshot step and before the body', () => {
     const { status, output } = runEntry('')
-    expect(status).not.toBe(0)
-    expect(output).toContain('channel-coordinator: crashed')
-    expect(output).toContain('TELEGRAM_BOT_TOKEN not found')
+    expect(status).toBe(78)
+    expect(output).toContain('this build is PostgreSQL-only')
     expect(output).not.toContain('system_config snapshot')
+    // the body never ran: it would have reached its token check
+    expect(output).not.toContain('TELEGRAM_BOT_TOKEN not found')
   }, 120_000)
 
   it('source pin (weak by design): the bootstrap loads the body with a dynamic import and never a static one', () => {
