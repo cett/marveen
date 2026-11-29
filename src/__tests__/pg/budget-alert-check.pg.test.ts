@@ -26,12 +26,13 @@ const { TMP_STORE, notify } = vi.hoisted(() => {
   const root = mkdtempSync(joinPath(tmpdir(), 'budget-alert-pg-'))
   const store = joinPath(root, 'store')
   mkdirp(store, { recursive: true })
-  return { TMP_STORE: store, notify: vi.fn().mockResolvedValue(undefined) }
+  return { TMP_STORE: store, notify: vi.fn().mockResolvedValue(true) }
 })
 
 vi.mock('../../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../paths.js')>()), STORE_DIR: TMP_STORE }))
 vi.mock('../../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../config.js')>()), STORE_DIR: TMP_STORE }))
-vi.mock('../../notify.js', () => ({ notifyChannel: notify }))
+// the alert goes through deliverToChannel (true = delivered, the cooldown is set)
+vi.mock('../../notify.js', () => ({ deliverToChannel: notify, notifyChannel: vi.fn() }))
 vi.mock('../../db-migrations-pg.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../db-migrations-pg.js')>()
   return { ...real, applyPgMigrations: vi.fn(real.applyPgMigrations) }
@@ -131,7 +132,7 @@ describe('under the system job (the wrapper of the job): the check sees the data
     const line = info.mock.calls.find((c) => c[1] === 'budget-alert-check: evaluated')
     // the exact shape, not a subset: the line carries the backend, the count, and per budget only the id, the level and the
     // rounded ratio. A spend, an amount or any other key added to it fails here (no spend and no amount in the line)
-    expect(line?.[0]).toEqual({ backend: 'pg', budgets: 1, results: [{ id: 'global-monthly', level: 'warning', ratio: 0.9 }] })
+    expect(line?.[0]).toEqual({ backend: 'pg', budgets: 1, undelivered: 0, results: [{ id: 'global-monthly', level: 'warning', ratio: 0.9 }] })
     // neither the spend (900) nor the budget amount (1000) is anywhere in the line, whatever the key they sit under
     expect(JSON.stringify(line?.[0])).not.toMatch(/900|1000/)
   })
@@ -144,7 +145,7 @@ describe('without the system job the same data reads as nothing (what a removed 
     await addRaw(db, 'default', 'agent-a', 600, 0)
     await bootPgBackend({ migrateUrl: '' })
 
-    expect(await runBudgetAlertCheck(NOW_MS)).toEqual([])
+    expect((await runBudgetAlertCheck(NOW_MS)).statuses).toEqual([])
     expect(notify).not.toHaveBeenCalled()
     expect(await countRows(db, 'cost_budgets')).toBe(1)
     expect(await runAs.tenant('tenant-t1', () => dbx.all('SELECT id FROM cost_budgets'))).toEqual([])
@@ -228,6 +229,24 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
     expect(error.mock.calls.some((c) => c[1] === 'budget-alert-check failed')).toBe(true)
     expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('an alert that does not reach the channel makes the script run exit 1 with a stderr line, and the next run retries it', async () => {
+    const db = await seededDb()
+    await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })
+    await addRaw(db, 'default', 'agent-a', 1200, 0) // over the limit: a hard alert is due
+    notify.mockResolvedValueOnce(false)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    expect(stderr.mock.calls.some((c) => String(c[0]).includes('1 alert(s) not delivered, the next run retries: global-monthly'))).toBe(true)
+    stderr.mockRestore()
+    expect(notify).toHaveBeenCalledTimes(1)
+
+    // the second run must SEND again: a cooldown set by the failed first run would make it quiet and still exit 0
+    notify.mockResolvedValueOnce(true)
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
+    expect(notify).toHaveBeenCalledTimes(2)
   })
 
   it('the script run returns 0 on a clean PostgreSQL run, and a warning in it notifies once', async () => {

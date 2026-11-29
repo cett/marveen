@@ -12,7 +12,8 @@
 // It carries no amounts and no spend figures.
 //
 // A failure propagates to the caller, which exits non-zero with the error on stderr. The pool is ended on success and on
-// failure alike.
+// failure alike. An alert that did not reach the channel is a failed run too (exit 1): the next run retries it, and the
+// budget-plafon-monitor agent (a heartbeat task) reads the non-zero exit and reports it.
 import { logger } from '../logger.js'
 import { resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
@@ -24,6 +25,8 @@ import type { BudgetStatus } from './budget-alert.js'
 export interface BudgetAlertJobResult {
   backend: 'sqlite' | 'pg'
   statuses: BudgetStatus[]
+  /** Budget ids whose due alert did not reach the channel this run. */
+  undelivered: string[]
 }
 
 /** One evaluation+notify pass on the database of this process. `nowMs` is the clock of the evaluation (tests pass a fixed one). */
@@ -36,28 +39,35 @@ export async function runBudgetAlertJob(nowMs: number = Date.now()): Promise<Bud
     } else {
       initDatabase()
     }
-    const statuses = await systemJob('budget-alert-check', () => runBudgetAlertCheck(nowMs))()
+    const { statuses, undelivered } = await systemJob('budget-alert-check', () => runBudgetAlertCheck(nowMs))()
     logger.info(
       {
         backend,
         budgets: statuses.length,
+        undelivered: undelivered.length,
         results: statuses.map((s) => ({ id: s.budget.id, level: s.level, ratio: Math.round(s.ratio * 100) / 100 })),
       },
       'budget-alert-check: evaluated',
     )
-    return { backend, statuses }
+    return { backend, statuses, undelivered }
   } finally {
     await closePgBackend()
   }
 }
 
 /**
- * The whole run of the script: one pass, the failure logged, and the exit code (0 ok, 1 failed). Never throws: a failed run
- * is a 1 with the error on stderr, so the scheduler sees it.
+ * The whole run of the script: one pass, the failure logged, and the exit code (0 ok, 1 failed or an alert not delivered).
+ * Never throws: a failed run is a 1 with the error on stderr, so the scheduler sees it.
  */
 export async function runBudgetAlertCli(nowMs: number = Date.now()): Promise<0 | 1> {
   try {
-    await runBudgetAlertJob(nowMs)
+    const result = await runBudgetAlertJob(nowMs)
+    if (result.undelivered.length > 0) {
+      process.stderr.write(
+        `budget-alert-check: ${result.undelivered.length} alert(s) not delivered, the next run retries: ${result.undelivered.join(', ')}\n`,
+      )
+      return 1
+    }
     return 0
   } catch (err) {
     logger.error({ err }, 'budget-alert-check failed')
