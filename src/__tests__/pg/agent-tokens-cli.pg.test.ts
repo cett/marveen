@@ -117,11 +117,15 @@ async function seedRow(db: PgTestDb, r: { hash: string; name: string; role: stri
   )
 }
 
-/** The number of connections the application role holds, polled until it settles (the pool ends asynchronously). */
+/**
+ * The number of connections the application role holds, polled until it settles (the pool ends asynchronously). Scoped to this
+ * test's own database: pg_stat_activity is cluster-wide and the application role is one role for every PG file of the run, so an
+ * unscoped count also sees the pools other files (running in parallel) hold, and fails for a connection that is not ours.
+ */
 async function appConnections(db: PgTestDb): Promise<number> {
   let n = -1
   for (let i = 0; i < 40; i++) {
-    n = await countOf(db, 'SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])
+    n = await countOf(db, 'SELECT COUNT(*) AS n FROM pg_stat_activity WHERE usename = $1 AND datname = current_database() AND pid <> pg_backend_pid()', [PG_TEST_APP_ROLE])
     if (n === 0) return 0
     await new Promise((r) => setTimeout(r, 50))
   }
