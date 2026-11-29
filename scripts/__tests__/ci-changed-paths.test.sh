@@ -125,6 +125,14 @@ git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_WATCHDOG="$(change scripts/hooks/context-watchdog.py)"
 cell true "pg: a change to the context-watchdog hook (read by a PORTED test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_WATCHDOG"
 
+# the other inputs that PORTED tests read from outside src/
+for input in scripts/hooks/gate_audit_lib.py scripts/__tests__/gate-audit-lib.test.py docs/user-guide/en/11-settings.md \
+  docs/user-guide/hu/11-beallitasok.md web/lang/en.js web/lang/hu.js; do
+  git -C "$REPO" reset -q --hard "$BASE_SHA"
+  HEAD_PG_INPUT="$(change "$input")"
+  cell true "pg: a change to $input (read by a PORTED test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_INPUT"
+done
+
 cell false "pg: docs only is skipped" pg "$BASE_SHA" "$HEAD_DOCS"
 
 cell true "pg: the ci-full label runs it on a docs-only change" pg "$BASE_SHA" "$HEAD_DOCS" CI_FULL_LABEL=1

@@ -4,8 +4,8 @@ import { dirname, resolve } from 'node:path'
 import { PORTED, listUseTestDbFiles } from './src/__tests__/helpers/pg-modules.ts'
 
 // The PostgreSQL MODULE run: the `useTestDb` test files of the PORTED list (src/__tests__/helpers/pg-modules.ts), in PG
-// mode (MARVEEN_TEST_DB=pg). The same files also run in the default suite on SQLite, so a ported module is green on both
-// backends. They need a throwaway server (MARVEEN_PG_TEST_URL); a missing one fails the run before any test, it does not skip.
+// mode (MARVEEN_TEST_DB=pg). The default suite leaves them out (vitest.config.ts excludes the PORTED list), so this run is
+// their only run. They need a throwaway server (MARVEEN_PG_TEST_URL); a missing one fails the run before any test, it does not skip.
 //
 // MARVEEN_PG_MODULES_ALL=1 runs EVERY useTestDb file instead of the ported list: the first-run / re-measure mode used to
 // decide the order of the waves. The CI step never sets it.

@@ -609,7 +609,7 @@ jobs:
         run: npm run test:pg
 
       - name: PostgreSQL module run (the useTestDb files of the ported list, MARVEEN_TEST_DB=pg)
-        # the same files also run on SQLite in the default suite; the list is src/__tests__/helpers/pg-modules.ts
+        # the PORTED files run only here (the default suite excludes them); the list is src/__tests__/helpers/pg-modules.ts
         run: npm run test:pg-modules
 
       - name: PostgreSQL module run as the app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies)
