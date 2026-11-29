@@ -2,11 +2,14 @@
 // re-export surface and boot orchestration).
 
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { writeAgentAuditLog } from './audit.js'
 import { skipOnPg } from './sqlite-only-guard.js'
 import { deactivatePlanForAgent } from './claude-plans.js'
 import { db } from './connection.js'
-import { dbx, type SqlOps } from './facade.js'
+import { DB_FILENAME, STORE_DIR } from '../config.js'
+import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
 import { getDelegationTenant } from './tenant-channel-bindings.js'
@@ -98,6 +101,20 @@ export const HEARTBEAT_NEW_HOT_MEMORIES_SQL =
 export async function countNewHotMemories(agentId: string): Promise<number> {
   const row = await dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, agentId)
   return row?.n ?? 0
+}
+
+/**
+ * The size of the live database in bytes, for the heartbeat's "DB size" line, its warning and the summary's `system` key.
+ * PostgreSQL: the server's own measure of the current database (no table is read, so no row-level security applies).
+ * SQLite: the size of the live file, as the heartbeat has always read it. On a PostgreSQL install the file in the store is
+ * the frozen pre-cutover copy, so it is never read there. Throws when the file is missing (the caller decides the fallback).
+ */
+export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, DB_FILENAME)): Promise<number> {
+  if (dbxDialect() === 'pg') {
+    const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
+    return Number(row?.n ?? 0)
+  }
+  return statSync(sqlitePath).size
 }
 
 export interface AgentMessage {

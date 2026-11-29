@@ -47,10 +47,10 @@ import {
   DASHBOARD_PUBLIC_URL,
 } from '../config.js'
 import { resolveDashboardOrigin } from './agent-scaffold.js'
+import { HEARTBEAT_AGENT_NAME } from './heartbeat-principal.js'
 import { logger } from '../logger.js'
 import { CHANNEL_PLUGIN_IDS } from './plugin-ids.js'
 
-const HEARTBEAT_AGENT_NAME = 'heartbeat'
 const HEARTBEAT_AGENT_DIR = join(PROJECT_ROOT, 'agents', HEARTBEAT_AGENT_NAME)
 
 // Channel plugins MUST be explicitly disabled in the agent's
@@ -199,7 +199,7 @@ When you receive the heartbeat prompt:
      as written, do not recompose it:
 
      \`\`\`bash
-     python3 -c "import json,sys,urllib.request; sys.path.insert(0,'${installDir}/scripts/hooks'); import agent_token; d=json.load(urllib.request.urlopen(urllib.request.Request('${id.dashboardOrigin}/api/kanban/heartbeat-summary', headers=agent_token.auth_headers(agent_id='${HEARTBEAT_AGENT_NAME}', install='${installDir}')))); c=d['counts']; print('COUNTS urgent=%s in_progress=%s waiting=%s planned=%s new_hot_memories_1h=%s waiting_shown=%s' % (c['urgent'],c['in_progress'],c['waiting'],c['planned'],c['new_hot_memories_1h'],d.get('waiting_shown'))); [print('URGENT',x['id'],x['title']) for x in d['urgent']]; [print('WAITING',x['id'],x['title']) for x in d['waiting']]"
+     python3 -c "import json,sys,urllib.request; sys.path.insert(0,'${installDir}/scripts/hooks'); import agent_token; d=json.load(urllib.request.urlopen(urllib.request.Request('${id.dashboardOrigin}/api/kanban/heartbeat-summary', headers=agent_token.auth_headers(agent_id='${HEARTBEAT_AGENT_NAME}', install='${installDir}')))); c=d['counts']; print('COUNTS urgent=%s in_progress=%s waiting=%s planned=%s new_hot_memories_1h=%s waiting_shown=%s' % (c['urgent'],c['in_progress'],c['waiting'],c['planned'],c['new_hot_memories_1h'],d.get('waiting_shown'))); print('TASK_RUNS_1H', json.dumps(c['task_runs_1h']) if 'task_runs_1h' in c else 'MISSING'); s=d.get('system') or {}; print('SYSTEM backend=%s db_size_mb=%s db_warning=%s warn_mb=%s' % (s.get('backend','MISSING'), s.get('db_size_mb','MISSING'), s.get('db_warning','MISSING'), s.get('warn_mb','MISSING')));[print('URGENT',x['id'],x['title']) for x in d['urgent']]; [print('WAITING',x['id'],x['title']) for x in d['waiting']]"
      \`\`\`
 
      The command is ONE line on purpose: it survives copy-paste from any
@@ -219,7 +219,7 @@ When you receive the heartbeat prompt:
      extraction some other way, and do not hide the error.
 
      It returns exactly what this section may report:
-     \`{"counts":{...}, "urgent":[...], "waiting":[...]}\`, where the
+     \`{"counts":{...}, "system":{...}, "urgent":[...], "waiting":[...]}\`, where the
      lists contain only UNFINISHED cards -- never archived, never
      \`done\`, but \`planned\` included, because "urgent and nobody
      has touched it" is exactly what this line is for. Report the ids
@@ -239,8 +239,10 @@ When you receive the heartbeat prompt:
      you to write the filter yourself, and on 2026-08-04 the 09:00
      report still listed five items of which THREE were \`done\` --
      a rule you must re-apply every hour is not a mechanism. And the
-     old call used \`sqlite3\`, which does not exist on a stock Linux
-     install (exit 127), so on those hosts this step died silently.
+     old call read the database file with a local CLI, which does not
+     exist on a stock Linux install (exit 127), and on a PostgreSQL
+     install that file is a frozen copy: so the numbers were wrong
+     there too. The summary now carries every database number.
 
      If a list comes back EMPTY, write that it is empty. Do not widen
      the query, do not fall back to another status, do not fill the
@@ -256,13 +258,15 @@ When you receive the heartbeat prompt:
        | python3 -c "import json,sys; r=json.load(sys.stdin); print(sum(1 for x in r if x.get('enabled')))"
      \`\`\`
 
-     For what actually ran, query \`task_runs\`. Its \`ts\` column is in
-     MILLISECONDS, so the one-hour cutoff is \`(unixepoch()-3600)*1000\`
-     -- with a seconds comparison every row matches and the count is
-     the whole table:
-     \`sqlite3 ${id.storeDir}/claudeclaw.db "SELECT status, COUNT(*) FROM
-     task_runs WHERE ts > (unixepoch()-3600)*1000 GROUP BY status"\`.
-   - **Memory + system** -- DB file size and new hot memories.
+     For what actually ran, report \`counts.task_runs_1h\` from the SAME
+     \`/api/kanban/heartbeat-summary\` call: an object of status -> number
+     of runs in the last hour (for example \`{"fired": 3, "giveup": 1}\`).
+     A status that is absent from the object had no run in that hour, so
+     write "0" for it only when the object itself is present; if the
+     field is MISSING from the response, write \`task runs (1h): nincs adat
+     (a summary nem adja)\`. Do NOT query the task-run table, and do not
+     compute a cutoff yourself: the server computes the window.
+   - **Memory + system** -- DB size and new hot memories.
      HBWARN807: there is NO warnings metric here on purpose. The old
      bullet asked for "status='warning' entries in the memory log" -- a
      source that DOES NOT EXIST (memories has no status column, the
@@ -293,6 +297,13 @@ When you receive the heartbeat prompt:
      write \`new hot memories (1h): nincs adat (a summary nem adja)\` --
      do not fall back to your own query, and never fill the line with 0.
 
+     DB size: report \`system.db_size_mb\` from that same call, and the
+     backend from \`system.backend\` (\`pg\` or \`sqlite\`). The server
+     measures the database it runs on; the file in the store is not the
+     database on a PostgreSQL install, so never measure a file yourself.
+     If \`system.db_size_mb\` is null or the \`system\` key is missing, write
+     \`DB size: nincs adat\` -- never 0, never a file size you looked up.
+
 2. **Format** the result as a single inter-agent message:
 
    \`\`\`
@@ -314,7 +325,9 @@ When you receive the heartbeat prompt:
    - next: <task name @ YYYY-MM-DD HH:MM>
 
    ### Memory / system
-   - DB size: <X> MB
+   - DB size: <X> MB (<backend>)
+   - WARNING: DB size above <warn_mb> MB -- ONLY when the SYSTEM line says db_warning=True (otherwise write no such line)
+   - task runs (1h): <status: N, status: N> (the TASK_RUNS_1H line)
    - new hot memories (1h): <N>
    \`\`\`
 

@@ -36,9 +36,20 @@ describe('renderHeartbeatClaudeMd', () => {
     expect(out).toContain('"from":"heartbeat"')
   })
 
-  it('uses the supplied store dir (absolute) for the DB', () => {
+  it('names no database file and no database command: the summary endpoint answers every database number', () => {
     const out = renderHeartbeatClaudeMd(ID)
-    expect(out).toContain('/srv/app/store/claudeclaw.db')
+    // A PostgreSQL install keeps a frozen SQLite file in the store; a prompt that reads it reports stale numbers.
+    expect(out).not.toMatch(/sqlite3|claudeclaw\.db|unixepoch|FROM task_runs|FROM memories/)
+    expect(out).not.toContain('/srv/app/store')
+  })
+
+  it('takes the task-run counts and the DB size from the summary, with the missing-field wording for both', () => {
+    const out = renderHeartbeatClaudeMd(ID)
+    expect(out).toContain('counts.task_runs_1h')
+    expect(out).toContain('system.db_size_mb')
+    expect(out).toMatch(/task runs \(1h\): nincs adat\s+\(a summary nem adja\)/)
+    expect(out).toContain('DB size: nincs adat')
+    expect(out).toContain('"system":{...}')
   })
 
   it('reaches the API as the heartbeat agent through the wrapper: no token file, no Bearer header in the prompt', () => {
@@ -137,7 +148,7 @@ describe('renderHeartbeatClaudeMd', () => {
     expect(a).not.toBe(b)
     expect(b).toContain("across Omar's systems")
     expect(b).toContain('"to":"atlas"')
-    expect(b).toContain('/data/store/claudeclaw.db')
+    expect(b).not.toContain('claudeclaw.db')
     expect(b).toContain('DASHBOARD_BASE_URL=http://localhost:9000 bash /data/scripts/agent-api.sh')
   })
 })
@@ -222,9 +233,11 @@ describe('no unfalsifiable warnings metric (HBWARN807)', () => {
     // never as a metric the agent is told to emit. Proxy: no "warning" line
     // appears inside a ```-fenced report template block.
     const fences = out.split('```')
-    // odd indices are inside fenced blocks
+    // odd indices are inside fenced blocks. The one allowed line is the DB-size WARNING, a measurement tied to the server's
+    // db_warning flag (the SYSTEM line), not a metric of warning entries.
     for (let i = 1; i < fences.length; i += 2) {
-      expect(fences[i].toLowerCase()).not.toContain('warning')
+      const withoutDbWarning = fences[i].toLowerCase().replace(/- warning: db size above <warn_mb> mb[^\n]*/g, '').replace(/db_warning/g, '')
+      expect(withoutDbWarning).not.toContain('warning')
     }
   })
 })

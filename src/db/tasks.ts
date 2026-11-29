@@ -148,6 +148,21 @@ export async function countTaskRunsBetween(fromTs: number, toTs?: number, tenant
   return row.c
 }
 
+/**
+ * Runs per status since `sinceMs` (epoch MILLISECONDS, like task_runs.ts), for the heartbeat summary's `counts.task_runs_1h`.
+ * Scope: no tenant filter, the same as the other counts of that endpoint (the caller's context decides which rows it sees).
+ * A status with no runs in the window is absent from the object, so the caller reads "absent" as "none", never as a value.
+ */
+export async function countTaskRunsSince(sinceMs: number): Promise<Record<string, number>> {
+  const rows = await dbx.all<{ status: string; n: number | string }>(
+    'SELECT status, COUNT(*) AS n FROM task_runs WHERE ts > ? GROUP BY status',
+    sinceMs,
+  )
+  const byStatus: Record<string, number> = {}
+  for (const r of rows) byStatus[r.status] = Number(r.n)
+  return byStatus
+}
+
 // The task_runs statuses the dead-letter view lists: a scheduled occurrence that did not run to a normal start.
 // 'fired' / 'fired_late' (it ran) are deliberately absent. 'giveup' and 'lane-busy' never write a task_runs row (they
 // only queue a pending_task_retries row), so they reach the view through the pending half, not through here.

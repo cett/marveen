@@ -4,15 +4,14 @@ import { homedir } from 'node:os'
 import { getEffectiveSettingValue } from './settings-store.js'
 import {
   HEARTBEAT_CALENDAR_ID,
-  STORE_DIR,
-  DB_FILENAME,
   PROJECT_ROOT,
   OWNER_NAME,
   APP_TZ,
 } from './config.js'
-import { getHeartbeatKanbanSummary, getActiveScheduledTaskCount } from './db.js'
+import { getHeartbeatKanbanSummary, getActiveScheduledTaskCount, getDatabaseSizeBytes, dbxDialect } from './db.js'
 import { getCalendarEvents, type CalendarEvent } from './google-api.js'
 import { runAgent } from './agent.js'
+import { HEARTBEAT_DB_WARN_MB_SQLITE, judgeDbSize } from './heartbeat-db-threshold.js'
 import { notifyTelegram } from './notify.js'
 import { logger } from './logger.js'
 import { wrapUntrusted, UNTRUSTED_PREAMBLE } from './prompt-safety.js'
@@ -229,6 +228,16 @@ function lstatSyncSafe(p: string): ReturnType<typeof lstatSync> | null {
 interface SystemInfo {
   dbSizeMB: number
   dbWarning: boolean
+  /** The warning threshold the dbWarning was judged against (MB). Absent in old fixtures: the SQLite threshold. */
+  warnMB?: number
+}
+
+export { HEARTBEAT_DB_WARN_MB_SQLITE, HEARTBEAT_DB_WARN_MB_PG } from './heartbeat-db-threshold.js'
+
+/** The size (bytes) judged against the threshold of the backend. Pure, exported for tests. */
+export function systemInfoFromSize(backend: 'sqlite' | 'pg', sizeBytes: number): SystemInfo {
+  const j = judgeDbSize(backend, sizeBytes)
+  return { dbSizeMB: j.sizeMB, dbWarning: j.dbWarning, warnMB: j.warnMB }
 }
 
 interface HeartbeatData {
@@ -280,11 +289,11 @@ async function collectKanban(): Promise<HeartbeatData['kanban']> {
   }
 }
 
-function collectSystem(): SystemInfo {
+// The database size of the backend this process runs on (getDatabaseSizeBytes): on PostgreSQL the server's own number, never
+// the frozen SQLite file in the store. A failed read keeps the old zero-and-no-warning answer.
+async function collectSystem(): Promise<SystemInfo> {
   try {
-    const dbPath = join(STORE_DIR, DB_FILENAME)
-    const dbSize = statSync(dbPath).size / (1024 * 1024)
-    return { dbSizeMB: Math.round(dbSize * 10) / 10, dbWarning: dbSize > 100 }
+    return systemInfoFromSize(dbxDialect() === 'pg' ? 'pg' : 'sqlite', await getDatabaseSizeBytes())
   } catch {
     return { dbSizeMB: 0, dbWarning: false }
   }
@@ -294,7 +303,7 @@ async function collectData(): Promise<HeartbeatData> {
   const [calendar, kanban, system] = await Promise.all([
     collectCalendar(),
     Promise.resolve(await collectKanban()),
-    Promise.resolve(collectSystem()),
+    collectSystem(),
   ])
   const tasks = await getActiveScheduledTaskCount()
   return { timestamp: new Date(), calendar, kanban, system, tasks }
@@ -401,7 +410,7 @@ function buildAgentPrompt(data: HeartbeatData): string {
 
   // System -- trusted (our own metrics, no external input).
   prompt += `## Rendszer\n`
-  prompt += `- DB meret: ${data.system.dbSizeMB} MB${data.system.dbWarning ? ' WARNING >100MB!' : ''}\n`
+  prompt += `- DB meret: ${data.system.dbSizeMB} MB${data.system.dbWarning ? ` WARNING >${data.system.warnMB ?? HEARTBEAT_DB_WARN_MB_SQLITE}MB!` : ''}\n`
   prompt += `- Aktiv utemezett feladatok: ${data.tasks.count}\n`
   if (data.tasks.nextRun) {
     const nextDate = new Date(data.tasks.nextRun * 1000)
