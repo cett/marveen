@@ -511,7 +511,7 @@ must report. Nothing in `src/` uses PostgreSQL yet; the facade has one working b
 ## The PostgreSQL adapter
 
 `createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. The production boot reaches it on a PostgreSQL
-install: `bootProcessDatabase` (`src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and leaves
+install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and leaves
 it on the SQLite facade otherwise. What is different, and why:
 
 | | SQLite facade | PostgreSQL adapter |
