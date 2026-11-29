@@ -1,7 +1,7 @@
 // listTaskRunHistory estimates the tokens of a run as the sum of the agent's token rows in the run's window. In
 // PostgreSQL sum() of a bigint is numeric, which the driver hands back as a string: the estimate would be a string
 // ("456" + "123" is "456123"), and `total > 0 ? total : null` would hide it. The statement casts the sum, so
-// tokens_est is a number on both backends. Same file on SQLite and in the PG module run (ported list).
+// tokens_est is a number on both backends. In the PG module run only (ported list): the default suite does not run this file.
 import { describe, expect, it } from 'vitest'
 import { useTestDb } from './helpers/with-test-db.js'
 import { listTaskRunHistory } from '../db/tasks.js'
