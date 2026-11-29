@@ -67,8 +67,14 @@ describe('the call sites take the lock', () => {
 
   it('the blackboard post route locks the existence check and the upsert together', () => {
     const text = src('web/routes/blackboard.ts')
-    expect(count(text)).toBe(1)
+    // two branches: the admin and tenant callers (existence check + upsert inline) and a fleet agent's own row (the named job
+    // does the check, the upsert and the audit row, all under the one lock)
+    expect(count(text)).toBe(2)
     expect(text).toMatch(/withBlackboardLock\(agent_id, async \(\) => \(\{\s*hadExisting: await blackboardRowExistsForAgent\(agent_id\),\s*row: await upsertBlackboard\(/)
+    expect(text).toMatch(/withBlackboardLock\(ctx\.tokenAgentId, \(\) => postOwnBlackboardRow\(/)
+    // and the job itself checks and writes in one body (no second lock, no gap between the check and the write)
+    const job = src('web/blackboard-own-row.ts')
+    expect(job).toMatch(/const hadExisting = await blackboardRowExistsForAgent\(agentId\)\s*const row = await upsertBlackboard\(agentId, data\)/)
   })
 
   it('the scheduled run locks its active post and its done write', () => {
