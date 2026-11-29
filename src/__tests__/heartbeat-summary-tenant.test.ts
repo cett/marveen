@@ -125,4 +125,29 @@ describe('heartbeat-summary is tenant-scoped', () => {
     expect(r.body.counts).toHaveProperty('task_runs_1h')
     expect(r.body).toHaveProperty('system')
   })
+
+  // A non-admin caller cannot name another tenant with ?tenant=, in either direction.
+  it('a non-admin caller cannot widen to another tenant with ?tenant=, in either direction', async () => {
+    const defaultUser: AuthResult = { kind: 'session', user: 'u-default-agent', role: 'agent', tenantId: 'default' }
+    const asDefault = await callAs(defaultUser, `${PATH}?tenant=acme`)
+    expect(asDefault.raw).toContain(DEFAULT_TITLE)
+    expect(asDefault.raw).not.toContain(ACME_TITLE)
+    expect(asDefault.body.counts.urgent).toBe(1)
+
+    const asAcme = await callAs(acmeUser, `${PATH}?tenant=default`)
+    expect(asAcme.raw).toContain(ACME_TITLE)
+    expect(asAcme.raw).not.toContain(DEFAULT_TITLE)
+    expect(asAcme.body.counts.urgent).toBe(1)
+  })
+
+  // A non-admin session with no tenant id is scoped to the default tenant, never to every tenant.
+  it('a non-admin caller with a null tenant id is scoped to the default tenant: no acme title or card id in the body', async () => {
+    const noTenant = { kind: 'session', user: 'u-no-tenant', role: 'agent', tenantId: null } as unknown as AuthResult
+    const r = await callAs(noTenant, PATH)
+    expect(r.status).toBe(200)
+    expect(r.body.counts.urgent).toBe(1)
+    expect(r.raw).toContain(DEFAULT_TITLE)
+    expect(r.raw).not.toContain(ACME_TITLE)
+    expect(r.raw).not.toContain('card-acme')
+  })
 })
