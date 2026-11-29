@@ -221,8 +221,9 @@ let backendEpoch = 0
 
 /**
  * Point `dbx` at another implementation (the PostgreSQL adapter, passed in by the caller: this file never imports the
- * driver), or back at SQLite with `null`. For the TEST helper only: nothing in the production start-up calls it, the
- * dashboard stays on SQLite. The switch is not safe while a transaction is open, and `resetDbTestState` puts SQLite back
+ * driver), or back at SQLite with `null`. Called by the tests, and by the production boot on a PostgreSQL install
+ * (`bootProcessDatabase` in src/process-db-boot.ts, via `initDatabaseAsync` to `bootPgBackend` in src/db/pg-boot.ts); a SQLite install never calls it. The switch is not safe while a transaction is open,
+ * and `resetDbTestState` puts SQLite back
  * between tests so a backend never leaks from one test into the next.
  */
 export function useDbxBackend(next: Dbx | null, dialect: DbxDialect = 'pg'): void {

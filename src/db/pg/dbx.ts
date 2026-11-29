@@ -1,7 +1,7 @@
 // The PostgreSQL implementation of the db facade (`Dbx`, see ../facade.ts): `createPgDbx(pool)`.
 //
-// Nothing in the production start-up imports this yet (the dashboard stays on SQLite until the backend switch), it is
-// reachable through the tests and `createPgDbx` only. The differences to the SQLite facade, each with a cell:
+// The production boot switches `dbx` to it on a PostgreSQL install (src/db/pg-boot.ts); a SQLite install never switches to
+// it. The tests reach it through `createPgDbx` too. The differences to the SQLite facade, each with a cell:
 //
 //  - CONNECTIONS. The pool is the concurrency: there is no global transaction lock, two transactions run side by side
 //    on two connections (READ COMMITTED), and a conflicting UPDATE waits for the row. `mode: 'immediate'` means
