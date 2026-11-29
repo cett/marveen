@@ -11,6 +11,7 @@
     "scripts/hooks/tenant-skill-gate.py": "A",
     "scripts/hooks/tenant_context_lib.py": "A",
     "scripts/migrate-main-agent-id.sh": "C",
+    "scripts/pg-preflight.sh": "C",
     "scripts/pre-modify-backup.sh": "C",
     "scripts/start.sh": "C",
     "scripts/systemd/marveen-channels.service": "C",
@@ -61,7 +62,7 @@
     "scripts/hooks/context-watchdog.py": {
       "dialect": {
         "PRAGMA": 1,
-        "rowid": 3
+        "rowid": 1
       },
       "direct": {
         "python sqlite3": 1,
@@ -106,6 +107,12 @@
       "direct": {
         "claudeclaw.db": 1,
         "sqlite3 CLI": 1
+      }
+    },
+    "scripts/pg-preflight.sh": {
+      "dialect": {},
+      "direct": {
+        "claudeclaw.db": 1
       }
     },
     "scripts/pre-modify-backup.sh": {

@@ -51,7 +51,7 @@ The `vector` extension needs its files installed on the server first; `docs/loca
 
 Two keys matter:
 
-- `MARVEEN_PG_URL`: the serving connection (`marveen_app`). Its presence switches the install from SQLite to PostgreSQL.
+- `MARVEEN_PG_URL`: the serving connection (`marveen_app`). It is required: this build runs on PostgreSQL only, and a process that finds no URL refuses to start (see "Upgrading an install").
 - `MARVEEN_PG_MIGRATE_URL`: the owner connection, used only for the schema step. Absent means the boot checks the schema and never changes it.
 
 Each key is resolved through three layers, the first non-empty value wins:
@@ -98,6 +98,22 @@ A refused step ends the process. It never continues on SQLite, because a silent 
 ## Moving the data from SQLite
 
 The data itself comes from the SQLite file, through the copy tool (`check`, `copy`, then the `embeddings` stage). The operator steps, their order and the reports are in `docs/pg-copy.md`. The copy runs against an empty target, before `MARVEEN_PG_URL` is set on the install.
+
+## Upgrading an install that is still on SQLite
+
+This build does not create or open a SQLite install. With no `MARVEEN_PG_URL` (secret mount, process environment, `.env`) the dashboard and the channel coordinator refuse to start, and that is the same for an install that holds `store/claudeclaw.db` and for a fresh machine. The check runs before any database is touched and uses `stat`, never an open: the SQLite file is byte-identical afterwards and no `-wal` or `-shm` file appears. The message says what the store holds (path, size, date, never the content), that nothing was changed, and what to run:
+
+1. Provision PostgreSQL: the steps on this page.
+2. Copy the data: `docs/pg-copy.md` (`check`, `copy`, `embeddings`), on an empty target and before the URL is set on the install.
+3. Set `MARVEEN_PG_URL` (secret mount, environment, or the `0600` `.env`), then start again.
+
+To stay on SQLite for now, stay on the build tagged `last-sqlite-build`; this build will not run on it.
+
+**The exit code.** A refusal on purpose exits with 78 (`EX_CONFIG`), so a unit can tell it from a crash. The Linux dashboard unit has `RestartPreventExitStatus=78` (new installs from the installer; `update.sh` adds it to existing units), so it stays stopped until you set the URL and start it. launchd has no such key: the macOS dashboard and coordinator plists restart after the 30-second `ThrottleInterval`, and the log line says the loop is expected until the URL is set. An existing plist keeps its old throttle until the installer rewrites it.
+
+**`update.sh`.** After the pull and before the dependency install, build and restart, `scripts/pg-preflight.sh` checks the same facts (URL resolvable, or the store marker present) without opening anything. On a SQLite install it stops, puts the source back on the old commit, prints the message and exits 7; the running service never moves to a build that cannot boot, and the SQLite file is untouched. An `update.sh` that is older than this gate runs its own old code through the pull and never reaches the preflight; for that run the boot refusal above is the net (the service stops with exit 78 and the old data is still on disk).
+
+**A fresh install.** The macOS and Linux installers ask for the serving URL and the owner URL (hidden input, or the environment variables `MARVEEN_PG_URL` and `MARVEEN_PG_MIGRATE_URL`), probe the server (reachable, `vector` and `unaccent` installed) and stop with the steps above when it is not ready; the run is resumable. They write the URLs to the `.env` at mode `0600`. They do not install PostgreSQL or pgvector (`docs/local-pgvector.md`) and do not create the roles or the database. Remove the `MARVEEN_PG_MIGRATE_URL` line after the first successful start. The Windows installer fails closed: run the Linux installer inside WSL.
 
 ## After the migration run
 
@@ -174,7 +190,7 @@ The channel coordinator (`dist/channel-coordinator.js`, its own launchd unit) is
 - **The URL** is resolved exactly as the dashboard resolves it (the three layers above). The installer does not copy it anywhere: the state directory `.env` of the coordinator holds the bot token and nothing else, and the launchd plist never holds a URL. Put the URL in the secret mount or the `0600` `.env` of the install and the unit finds it.
 - **The role** is the application role (`MARVEEN_PG_URL`), the same as the dashboard, so row-level security applies. The coordinator has no tenant context: every database call it makes runs as one named system job (`channel-coordinator-ingest`).
 - **It never migrates.** On PostgreSQL the coordinator boots with the migration URL switched off, even when `MARVEEN_PG_MIGRATE_URL` (the owner role) is in the `.env`: it only checks that the schema is current. A coordinator that starts before the dashboard on a database that is behind refuses to boot with the step named in the log, and creates no table. The unit's `KeepAlive` starts it again, so it comes up once the dashboard has migrated.
-- **On SQLite** it opens the same file with the same pragmas and the same migration runner as the dashboard, and nothing else (no WAL truncate, no startup passes).
+- **Without a URL** it refuses to start (exit 78), like the dashboard; it never opens the SQLite file. The code that opened it (`initProcessDatabase()`) stays in `db/connection.ts` for the tests and is not an install entry point.
 - **Who is let in.** The coordinator drops every update whose sender is not in the access list of the native Telegram plugin (`access.json` in `TELEGRAM_STATE_DIR`, default `~/.claude/channels/telegram`: `allowFrom` for a DM, `groups` for a group, `dmPolicy: "disabled"` lets nothing in). The list is read on every batch, so a change applies without a restart, and it is the one list: there is no second one in the database. A dropped update writes nothing, is handed off to nobody, and is not answered: there is NO pairing reply, and the coordinator never writes the file. A missing, unreadable or malformed list lets nothing through (one log line per failure), and it is no verdict on the sender: the update is not settled, so the poll offset does not move, the batch waits with the loop's backoff like at a failed insert (no poison limit applies), and the message is asked for again and passes once the list is readable (a plugin that rewrites the file, or a half-written JSON, delays the owner's message and does not lose it). A sender that is simply not on a readable list is different: the update is settled (not asked for again). The stored events of a sender that is not listed are closed as failed; with an unreadable list they stay pending. EVERY message of a configured group passes, from every member the group's list allows, WITHOUT the mention check the plugin applies (the coordinator cannot judge a mention from a stored row): configure only groups whose every message the main agent may see, the body stays untrusted. If the plugin runs with another `TELEGRAM_STATE_DIR`, give the coordinator unit the same variable.
 - **Tenants.** Every row the coordinator writes belongs to the default tenant: all coordinator rows belong to the default tenant; another tenant's user on the same bot is not handled by this process. `incoming_events` and `poll_offset` have no tenant column; the handoff row in `agent_messages` carries the default tenant as an explicit value.
 - **Cutover and rollback.** The unit can stay loaded across the cutover. Check on the rehearsal copy: the unit starts on PostgreSQL and stays up; an injected update is written to `incoming_events` and handed off; the poll offset advances and survives a restart; the otel gauge counts the event. Rolling back to SQLite is the same binary on the SQLite file, there is no schema difference.
