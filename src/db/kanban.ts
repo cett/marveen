@@ -18,6 +18,10 @@ import { currentTraceColumns } from './context.js'
  * number is the rowid (insertion order, never reused); in PostgreSQL the table has no rowid and the number is the
  * identity column `seq`, which `*` already returns. `alias` qualifies the columns when the table has one.
  */
+export function kanbanSeqColumn(): 'seq' | 'rowid' {
+  return dbxDialect() === 'pg' ? 'seq' : 'rowid'
+}
+
 export function kanbanSelectList(alias?: string): string {
   const q = alias ? `${alias}.` : ''
   return dbxDialect() === 'pg' ? `${q}*` : `${q}rowid AS seq, ${q}*`
@@ -153,7 +157,10 @@ export async function insertKanbanCardRows(card: NewKanbanCard, ops: Dbx | Tx = 
     if (depth > 2) throw new Error('Cannot create card: exceeds max depth of 3 levels')
   }
 
-  const maxRow = (await ops.get('SELECT MAX(sort_order) as m FROM kanban_cards WHERE status = ? AND archived_at IS NULL', status)) as { m: number | null }
+  // The end of the column is the end of the column OF THE CARD'S TENANT: the tenant is the card's own value (a required
+  // one, not the ambient context), or a tenant that opens a card would be placed after another tenant's far larger order.
+  const tenantId = card.tenant_id ?? 'default'
+  const maxRow = (await ops.get('SELECT MAX(sort_order) as m FROM kanban_cards WHERE status = ? AND archived_at IS NULL AND tenant_id = ?', status, tenantId)) as { m: number | null }
   const sortOrder = (maxRow?.m ?? -1) + 1
 
   await ops.tx(async (tx) => {
@@ -161,7 +168,7 @@ export async function insertKanbanCardRows(card: NewKanbanCard, ops: Dbx | Tx = 
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, card.id, card.title, card.description ?? null, status,
       card.assignee ?? null, card.priority ?? 'normal',
       card.project ?? null, card.parent_id ?? null, depth, dueDate, sortOrder, now, now,
-      card.tenant_id ?? 'default',
+      tenantId,
     )
     // A card BORN in a status other than 'planned' gets its opening event row
     // here, because nothing else will ever write one for it: kanban_card_events
@@ -652,7 +659,7 @@ export async function searchKanbanCards(opts: {
   // the running number as text ("#2abc" is not card 2); 4+ characters starting with a hex digit -> an id prefix.
   const seqText = /^#[0-9]/.test(q) ? q.slice(1) : null
   const idPrefix = [...q].length >= 4 && /^[0-9a-fA-F]/.test(q) ? likePrefix(q) : null
-  const seqCol = dbxDialect() === 'pg' ? 'seq' : 'rowid'
+  const seqCol = kanbanSeqColumn()
   let sql = `
     SELECT ${kanbanSelectList()}
     FROM kanban_cards
@@ -746,6 +753,9 @@ export async function deleteKanbanCard(id: string): Promise<boolean> {
   const auditTenant = (await resolveAuditTenants([auditAgent])).get(auditAgent) ?? null
 
   const deleted = await dbx.tx(async (tx) => {
+    // The card's event rows go with it, before the card row: on PostgreSQL the child policy shows a child only through a
+    // visible parent, so an event left behind after the card is gone is invisible to every tenant and stays for ever.
+    await tx.run('DELETE FROM kanban_card_events WHERE card_id = ?', id)
     await tx.run('DELETE FROM kanban_comments WHERE card_id = ?', id)
     await tx.run('DELETE FROM kanban_card_labels WHERE card_id = ?', id)
     const children = (await tx.all('SELECT id FROM kanban_cards WHERE parent_id = ?', id)) as { id: string }[]
@@ -806,27 +816,28 @@ export async function listOtherCardIdsWithProgressEvents(cardId: string, assigne
 // untouched rather than guess). Case-insensitive: breakdown subtask ids are
 // uppercased while createKanbanCard ids stay lowercase.
 export async function getKanbanSeqByIdPrefix(prefix: string): Promise<number | null> {
-  const seqCol = dbxDialect() === 'pg' ? 'seq' : 'rowid'
+  const seqCol = kanbanSeqColumn()
   const rows = (await dbx.all(`SELECT ${seqCol} AS seq FROM kanban_cards WHERE ${eqNoCase('id', '?')} LIMIT 2`, prefix)) as { seq: number }[]
   if (rows.length !== 1) return null
   return rows[0].seq
 }
 
-// Find an active (non-archived) kanban card by exact title match, or
-// undefined when none exists.
-export async function findActiveKanbanCardByTitle(title: string): Promise<KanbanCard | undefined> {
-  return dbx.get<KanbanCard>(`SELECT ${kanbanSelectList()} FROM kanban_cards WHERE title = ? AND archived_at IS NULL LIMIT 1`, title)
+// Find an active (non-archived) kanban card of ONE tenant by exact title match, or undefined when that tenant has none.
+// The tenant is a REQUIRED parameter and a clause of the query (not the ambient tenant of a block, which a session can
+// change): a scheduled task named like a card of another tenant must never find that card.
+export async function findActiveKanbanCardByTitle(title: string, tenantId: string): Promise<KanbanCard | undefined> {
+  return dbx.get<KanbanCard>(`SELECT ${kanbanSelectList()} FROM kanban_cards WHERE title = ? AND tenant_id = ? AND archived_at IS NULL LIMIT 1`, title, tenantId)
 }
 
-// Move the first active kanban card whose title equals `taskName` to the
-// 'waiting' status, appending it at the end of the waiting column.
+// Move the first active kanban card of the tenant whose title equals `taskName` to the
+// 'waiting' status, appending it at the end of the waiting column OF THAT TENANT.
 // Returns the card id when a match was found and updated, null otherwise.
 // Used by the scheduled-task fire-timeout watchdog when alerting about a
-// potentially stuck task.
-export async function markScheduledTaskKanbanWaiting(taskName: string): Promise<string | null> {
-  const card = await findActiveKanbanCardByTitle(taskName)
+// potentially stuck task; `tenantId` is the tenant of the task.
+export async function markScheduledTaskKanbanWaiting(taskName: string, tenantId: string): Promise<string | null> {
+  const card = await findActiveKanbanCardByTitle(taskName, tenantId)
   if (!card) return null
-  const maxResult = (await dbx.get("SELECT MAX(sort_order) as m FROM kanban_cards WHERE status = 'waiting' AND archived_at IS NULL")) as { m: number | null }
+  const maxResult = (await dbx.get("SELECT MAX(sort_order) as m FROM kanban_cards WHERE status = 'waiting' AND tenant_id = ? AND archived_at IS NULL", tenantId)) as { m: number | null }
   const sortOrder = (maxResult.m ?? 0) + 100
   // Compare-and-set on the status that was read: a card the owner moved (to done, say) while the sort order was
   // computed is not dragged back into waiting by the watchdog; the mark then reports "no card".

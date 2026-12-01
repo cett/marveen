@@ -49,25 +49,54 @@ export * from './vector.js'
 export * from './workspace.js'
 export * from './federation.js'
 export * from './import.js'
+export { PgBootError, closePgBackend, type PgBootStep } from './pg-boot.js'
+export { PG_URL_KEY, resolvePgUrl, SqliteEntryRefusedError } from './pg/url.js'
 
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { STORE_DIR, MAIN_AGENT_ID } from '../config.js'
 import { initDatabase as connectionInitDatabase, db } from './connection.js'
 import { backfillImportShadowRows, initVecSupport, migrateExistingEmbeddingsToBLOB } from './vector.js'
-import { replaceClaudePlanRowsSync, activatePlanForAgentSync, type ClaudePlanType } from './claude-plans.js'
+import { replaceClaudePlanRowsSync, activatePlanForAgentSync, replaceClaudePlanRows, activatePlanForAgent, type ClaudePlanType } from './claude-plans.js'
+import { dbx } from './facade.js'
+import { skipRetireOnPg } from './retire-guard.js'
+import { systemJob } from './background-jobs.js'
 import { migrateConfigOverridesToSystemConfig, migrateGroup5StateFromFiles, getSystemConfig, setSystemConfigSync } from './system-config.js'
 import { migrateScheduleLastRunFromFile } from './tasks.js'
 import { importAgentSettingsFromFile, type AgentSettingKey } from './agent-settings.js'
 import { getAgentStateSync, setAgentStateSync, importAgentStateFromFile, type AgentStateKey } from './agent-state.js'
-import { migrateCostBudgetsFromFile } from './cost-budgets.js'
+import { migrateCostBudgetsFromFile, migrateCostBudgetsFromFileAsync } from './cost-budgets.js'
 import { migrateVaultBindingsFromFile } from './vault-bindings.js'
 import { migrateFederationConfigFromFile } from './federation.js'
 import { loadSystemConfigCache } from './config-cache.js'
 import { loadModelProfileMapCache } from './model-profile-map-cache.js'
 import { loadAgentSettingsCache } from './agent-settings-cache.js'
 import { resolveAgentOwningTenantIdSync } from './agents.js'
+import { bootPgBackend } from './pg-boot.js'
+import { assertPgOnlyEntry } from './pg/url.js'
 import { logger } from '../logger.js'
+
+/**
+ * The boot of a real process: the PostgreSQL path when MARVEEN_PG_URL is configured (pool, migrations, preflight, the
+ * three caches; any failing step refuses the boot, there is no SQLite fallback), the unchanged synchronous SQLite chain
+ * otherwise. Resolves to the backend that was booted. See db/pg-boot.ts for the steps and what the PG path skips.
+ */
+export async function initDatabaseAsync(): Promise<'sqlite' | 'pg'> {
+  // PostgreSQL-only build: no URL = refuse (before any file is looked at for writing), never a silent SQLite install. The
+  // process bootstrap (src/index.ts) refuses first; this is the same rule for any other caller of the boot.
+  assertPgOnlyEntry('initDatabaseAsync()')
+  // the real process boot is the only caller that writes the install marker (P-E, opt-in: see PgBootOptions)
+  await bootPgBackend({ writeInstallMarker: true })
+  // The two importers of the sync chain that still matter on PostgreSQL (6c-2). Both are idempotent: the cost budgets
+  // are ON CONFLICT DO NOTHING, the seed leaves a registry that already has rows alone.
+  // The function's own system context: the cost budgets are inserted for the default tenant and the plans seed reads
+  // agent_active_plans (privileged-only); in an empty context the first is refused and the second skips its seed in silence.
+  await systemJob('boot-importers', async () => {
+    await migrateCostBudgetsFromFileAsync()
+    await seedClaudePlansRegistryMirrorAsync()
+  })()
+  return 'pg'
+}
 
 export function initDatabase(dbPathOverride?: string): void {
   connectionInitDatabase(dbPathOverride)
@@ -200,6 +229,7 @@ export function initDatabase(dbPathOverride?: string): void {
 // (via initDatabase()) has guaranteed every value either file held is already
 // imported.
 export function retireScheduleStateFiles(): void {
+  if (skipRetireOnPg('retireScheduleStateFiles')) return
   for (const name of ['schedule-last-run.json', 'schedule-tick-state.json']) {
     const p = join(STORE_DIR, name)
     if (!existsSync(p)) continue
@@ -219,6 +249,7 @@ export function retireScheduleStateFiles(): void {
 // right after migrateAgentSettingsFromFiles() (via initDatabase()) has
 // guaranteed every value all three files held is already imported.
 export function retireAgentSettingsFiles(): void {
+  if (skipRetireOnPg('retireAgentSettingsFiles')) return
   for (const name of ['context-guard.json', 'auto-restart.json', 'context-restart-gate.json']) {
     const p = join(STORE_DIR, name)
     if (!existsSync(p)) continue
@@ -260,6 +291,7 @@ function migrateAgentSettingsFromFiles(): void {
 // migrateAgentStateFromFiles() (via initDatabase()) has guaranteed every
 // value the file held is already imported.
 export function retireAgentStateFiles(): void {
+  if (skipRetireOnPg('retireAgentStateFiles')) return
   const p = join(STORE_DIR, 'context-restart-gate-state.json')
   if (!existsSync(p)) return
   try {
@@ -294,6 +326,7 @@ function migrateAgentStateFromFiles(): void {
 // src/index.ts's real process boot, right after migrateKanbanAuditStateFromFile()
 // (via initDatabase()) has guaranteed the file's value is already imported.
 export function retireKanbanAuditStateFile(): void {
+  if (skipRetireOnPg('retireKanbanAuditStateFile')) return
   const p = join(STORE_DIR, 'kanban-audit-state.json')
   if (!existsSync(p)) return
   try {
@@ -313,6 +346,7 @@ export function retireKanbanAuditStateFile(): void {
 // (nothing else lived in vault-bindings.json), so it is fully retired here
 // rather than left in place with one field routed elsewhere.
 export function retireVaultBindingsFile(): void {
+  if (skipRetireOnPg('retireVaultBindingsFile')) return
   const p = join(STORE_DIR, 'vault-bindings.json')
   if (!existsSync(p)) return
   try {
@@ -332,6 +366,7 @@ export function retireVaultBindingsFile(): void {
 // fully retired here rather than left in place with one field routed
 // elsewhere.
 export function retireFederationConfigFile(): void {
+  if (skipRetireOnPg('retireFederationConfigFile')) return
   const p = join(STORE_DIR, 'federation.json')
   if (!existsSync(p)) return
   try {
@@ -402,59 +437,108 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
 }
 
+type ClaudePlanSeedRow = Parameters<typeof replaceClaudePlanRowsSync>[0][number]
+
+/**
+ * The registry rows of store/claude-plans.json (undefined when the file is absent or does not hold an array). Throws on
+ * a file that does not parse: the seeds log that and skip the registry.
+ */
+function readClaudePlansSeed(dir: string): ClaudePlanSeedRow[] | undefined {
+  const plansPath = join(dir, 'claude-plans.json')
+  if (!existsSync(plansPath)) return undefined
+  const raw = JSON.parse(readFileSync(plansPath, 'utf-8'))
+  if (!Array.isArray(raw)) return undefined
+  const plans: ClaudePlanSeedRow[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const o = entry as Record<string, unknown>
+    if (!isNonEmptyString(o.id) || !isNonEmptyString(o.label) || !isNonEmptyString(o.configDir)) continue
+    if (o.planType !== 'personal' && o.planType !== 'team') continue
+    plans.push({
+      id: o.id, label: o.label, configDir: o.configDir,
+      planType: o.planType as ClaudePlanType,
+      channelsAllowed: o.channelsAllowed === true,
+      expectedOrgType: isNonEmptyString(o.expectedOrgType) ? o.expectedOrgType : undefined,
+      expectedEmail: isNonEmptyString(o.expectedEmail) ? o.expectedEmail : undefined,
+    })
+  }
+  return plans
+}
+
+/**
+ * The [agentId, planId] pairs of store/claude-plans-state.json's activePlanByAgent (none when the file is absent or holds
+ * no map). Throws on a file that does not parse.
+ */
+function readActivePlansSeed(dir: string): [string, string][] {
+  const statePath = join(dir, 'claude-plans-state.json')
+  if (!existsSync(statePath)) return []
+  const raw = JSON.parse(readFileSync(statePath, 'utf-8'))
+  const activePlanByAgent = raw && typeof raw === 'object' ? raw.activePlanByAgent : null
+  if (!activePlanByAgent || typeof activePlanByAgent !== 'object') return []
+  const out: [string, string][] = []
+  for (const [agentId, planId] of Object.entries(activePlanByAgent as Record<string, unknown>)) {
+    if (isNonEmptyString(planId)) out.push([agentId, planId])
+  }
+  return out
+}
+
 function seedClaudePlansRegistryMirror(): void {
   const existingCount = (db.prepare('SELECT COUNT(*) as c FROM claude_plans_registry').get() as { c: number }).c
   if (existingCount === 0) {
-    const plansPath = join(STORE_DIR, 'claude-plans.json')
-    if (existsSync(plansPath)) {
-      try {
-        const raw = JSON.parse(readFileSync(plansPath, 'utf-8'))
-        if (Array.isArray(raw)) {
-          const plans: Parameters<typeof replaceClaudePlanRowsSync>[0] = []
-          for (const entry of raw) {
-            if (!entry || typeof entry !== 'object') continue
-            const o = entry as Record<string, unknown>
-            if (!isNonEmptyString(o.id) || !isNonEmptyString(o.label) || !isNonEmptyString(o.configDir)) continue
-            if (o.planType !== 'personal' && o.planType !== 'team') continue
-            plans.push({
-              id: o.id, label: o.label, configDir: o.configDir,
-              planType: o.planType as ClaudePlanType,
-              channelsAllowed: o.channelsAllowed === true,
-              expectedOrgType: isNonEmptyString(o.expectedOrgType) ? o.expectedOrgType : undefined,
-              expectedEmail: isNonEmptyString(o.expectedEmail) ? o.expectedEmail : undefined,
-            })
-          }
-          replaceClaudePlanRowsSync(plans)
-        }
-      } catch (err) {
-        logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans.json, skipping')
-      }
+    try {
+      const plans = readClaudePlansSeed(STORE_DIR)
+      if (plans) replaceClaudePlanRowsSync(plans)
+    } catch (err) {
+      logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans.json, skipping')
     }
   }
 
   const activeCount = (db.prepare('SELECT COUNT(*) as c FROM agent_active_plans').get() as { c: number }).c
   if (activeCount === 0) {
-    const statePath = join(STORE_DIR, 'claude-plans-state.json')
-    if (existsSync(statePath)) {
-      try {
-        const raw = JSON.parse(readFileSync(statePath, 'utf-8'))
-        const activePlanByAgent = raw && typeof raw === 'object' ? raw.activePlanByAgent : null
-        if (activePlanByAgent && typeof activePlanByAgent === 'object') {
-          for (const [agentId, planId] of Object.entries(activePlanByAgent as Record<string, unknown>)) {
-            if (!isNonEmptyString(planId)) continue
-            // This connection enforces `PRAGMA foreign_keys` (see
-            // db/claude-plans.ts header) -- a plan id in the state file that
-            // no longer exists in the just-seeded registry (removed from
-            // claude-plans.json since the state file was last written) throws
-            // here. Per-entry try/catch so one stale reference cannot abort
-            // the whole seed (and therefore initDatabase()) on upgrade.
-            try { activatePlanForAgentSync(agentId, planId, 'manual') }
-            catch (err) { logger.warn({ err, agentId, planId }, 'claude-plans-registry mirror seed: skipping stale activePlanByAgent entry') }
-          }
-        }
-      } catch (err) {
-        logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans-state.json, skipping')
+    try {
+      for (const [agentId, planId] of readActivePlansSeed(STORE_DIR)) {
+        // This connection enforces `PRAGMA foreign_keys` (see
+        // db/claude-plans.ts header) -- a plan id in the state file that
+        // no longer exists in the just-seeded registry (removed from
+        // claude-plans.json since the state file was last written) throws
+        // here. Per-entry try/catch so one stale reference cannot abort
+        // the whole seed (and therefore initDatabase()) on upgrade.
+        try { activatePlanForAgentSync(agentId, planId, 'manual') }
+        catch (err) { logger.warn({ err, agentId, planId }, 'claude-plans-registry mirror seed: skipping stale activePlanByAgent entry') }
       }
+    } catch (err) {
+      logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans-state.json, skipping')
+    }
+  }
+}
+
+/**
+ * The PostgreSQL counterpart of seedClaudePlansRegistryMirror (phase 3, 6c-2): the same two files, the same guards (a
+ * registry or active-plan table that already has rows is left alone), the same per-entry rule for a stale plan id, on the
+ * async functions of db/claude-plans.ts. `dir` is the directory of the two JSON side-cars (tests pass a throwaway one;
+ * the boot passes the store's).
+ */
+export async function seedClaudePlansRegistryMirrorAsync(dir: string = STORE_DIR): Promise<void> {
+  const existingCount = (await dbx.get<{ c: number }>('SELECT COUNT(*) AS c FROM claude_plans_registry'))!.c
+  if (existingCount === 0) {
+    try {
+      const plans = readClaudePlansSeed(dir)
+      if (plans) await replaceClaudePlanRows(plans)
+    } catch (err) {
+      logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans.json, skipping')
+    }
+  }
+
+  const activeCount = (await dbx.get<{ c: number }>('SELECT COUNT(*) AS c FROM agent_active_plans'))!.c
+  if (activeCount === 0) {
+    try {
+      for (const [agentId, planId] of readActivePlansSeed(dir)) {
+        // A plan id that is no longer in the registry fails the foreign key: that entry is skipped alone, as in the sync seed.
+        try { await activatePlanForAgent(agentId, planId, 'manual') }
+        catch (err) { logger.warn({ err, agentId, planId }, 'claude-plans-registry mirror seed: skipping stale activePlanByAgent entry') }
+      }
+    } catch (err) {
+      logger.warn({ err }, 'claude-plans-registry mirror seed: failed to read/parse claude-plans-state.json, skipping')
     }
   }
 }

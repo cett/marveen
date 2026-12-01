@@ -15,10 +15,12 @@ const { TMP_ROOT, STORE_DIR } = vi.hoisted(() => {
   return { TMP_ROOT: root, STORE_DIR: join(root, 'store') }
 })
 
+vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: STORE_DIR }))
 vi.mock('../config.js', () => ({ PROJECT_ROOT: TMP_ROOT, STORE_DIR, DB_FILENAME: 'claudeclaw.db' }))
 
-const { mockNotifyChannel } = vi.hoisted(() => ({ mockNotifyChannel: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../notify.js', () => ({ notifyChannel: mockNotifyChannel }))
+// The alert goes through deliverToChannel: true = the channel confirmed it (the cooldown is set), false = it did not arrive.
+const { mockNotifyChannel } = vi.hoisted(() => ({ mockNotifyChannel: vi.fn().mockResolvedValue(true) }))
+vi.mock('../notify.js', () => ({ deliverToChannel: mockNotifyChannel, notifyChannel: vi.fn() }))
 
 import { initDatabase, getDb } from '../db.js'
 import { evaluateBudgets, type BudgetStatus } from '../costops/budget-alert.js'
@@ -201,6 +203,51 @@ describe('evaluateBudgets', () => {
   it('returns ok with no usage at all (empty tables)', async () => {
     const [status] = await evaluateBudgets(config([budget({ amount: 1000 })]), NOW_MS)
     expect(status).toMatchObject({ spent: 0, ratio: 0, level: 'ok', blocked: false })
+  })
+})
+
+describe('runBudgetAlertCheck: the cooldown follows the delivery', () => {
+  async function writeConfig(budgets: BudgetEntry[]): Promise<void> {
+    await replaceCostBudgets('default', budgets)
+  }
+  beforeEach(() => {
+    mockNotifyChannel.mockReset()
+    mockNotifyChannel.mockResolvedValue(true)
+  })
+
+  it('a delivered alert sets the cooldown: a second run inside the window does not send again', async () => {
+    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await writeConfig([budget({ amount: 1000 })])
+    const first = await runBudgetAlertCheck(NOW_MS)
+    expect(first.undelivered).toEqual([])
+    await runBudgetAlertCheck(NOW_MS + 60 * 60 * 1000)
+    expect(mockNotifyChannel).toHaveBeenCalledTimes(1)
+  })
+
+  it('an alert that did not arrive sets no cooldown: the next run sends again and reports the id as undelivered', async () => {
+    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await writeConfig([budget({ amount: 1000 })])
+    mockNotifyChannel.mockResolvedValue(false)
+    const first = await runBudgetAlertCheck(NOW_MS)
+    expect(first.undelivered).toEqual(['global-monthly'])
+    expect(existsSync(STATE_PATH) ? JSON.parse(readFileSync(STATE_PATH, 'utf-8'))['global-monthly'] ?? null : null).toBeNull()
+    await runBudgetAlertCheck(NOW_MS + 60 * 1000)
+    expect(mockNotifyChannel).toHaveBeenCalledTimes(2)
+  })
+
+  it('of two budgets, only the delivered one gets a cooldown', async () => {
+    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 2000 })
+    await writeConfig([budget({ id: 'b-ok-channel', name: 'OK-CHANNEL', amount: 1000 }), budget({ id: 'b-no-channel', name: 'NO-CHANNEL', amount: 1000 })])
+    // the delivery answer depends on the message, not on the order the budgets are evaluated in
+    mockNotifyChannel.mockImplementation((text: string) => Promise.resolve(text.includes('OK-CHANNEL')))
+    const result = await runBudgetAlertCheck(NOW_MS)
+    expect(result.undelivered).toEqual(['b-no-channel'])
+    const state = JSON.parse(readFileSync(STATE_PATH, 'utf-8'))
+    expect(state['b-ok-channel'].hard_last_sent).toBe(NOW_MS)
+    expect(state['b-no-channel']).toBeUndefined()
+    // back to the plain delivered channel for the tests that follow in this file
+    mockNotifyChannel.mockReset()
+    mockNotifyChannel.mockResolvedValue(true)
   })
 })
 

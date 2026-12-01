@@ -1,7 +1,7 @@
 // The partition of the `useTestDb` test files for the PostgreSQL module run (`npm run test:pg-modules`).
 //
-// Every test file that imports helpers/with-test-db is in exactly ONE list: `PORTED` (it also runs in PG mode,
-// MARVEEN_TEST_DB=pg, next to its SQLite run in the default suite: the double CI) or `EXCLUDED` with a reason code.
+// Every test file that imports helpers/with-test-db is in exactly ONE list: `PORTED` (PostgreSQL only: it runs in PG mode,
+// MARVEEN_TEST_DB=pg, in the PG module run, and the default suite leaves it out) or `EXCLUDED` with a reason code.
 // A new useTestDb file in neither list is a red test (pg-modules-partition.test.ts), so the PG run cannot lose a file
 // without anybody deciding it, and the number of EXCLUDED files may only go down (EXCLUDED_BASELINE, lowered by hand in
 // the commit that ports a module).
@@ -30,6 +30,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/db-context-route.test.ts',
   'src/__tests__/db-cost-budgets-month.test.ts',
   'src/__tests__/db-dashboard-user-delete-case.test.ts',
+  'src/__tests__/db-login-gateway.test.ts',
   'src/__tests__/db-like-case-vault.test.ts',
   'src/__tests__/db-like-case-sessions.test.ts',
   'src/__tests__/db-like-case-agents.test.ts',
@@ -54,7 +55,10 @@ export const PORTED: readonly string[] = [
   'src/__tests__/token-usage-sums.test.ts',
   'src/__tests__/token-shadow-totals.test.ts',
   'src/__tests__/task-run-history-tokens.test.ts',
+  'src/__tests__/heartbeat-db-readers.test.ts',
   'src/__tests__/api-tokens-tx-handle.test.ts',
+  'src/__tests__/db-config-cache.test.ts',
+  'src/__tests__/db-model-profile-map-cache.test.ts',
   'src/__tests__/db-context.test.ts',
   'src/__tests__/db-read-then-write-transactions.test.ts',
   'src/__tests__/retention-sweep-tx-handle.test.ts',
@@ -67,6 +71,8 @@ export const PORTED: readonly string[] = [
   'src/__tests__/db-overview.test.ts',
   'src/__tests__/import-crawler-run-due.test.ts',
   'src/__tests__/import-crawler-tenant.test.ts',
+  'src/__tests__/import-crawler-tenant-block.test.ts',
+  'src/__tests__/daily-digest-tenant.test.ts',
   'src/__tests__/kanban-tx-handle-audit.test.ts',
   'src/__tests__/memories-content-not-blank.test.ts',
   'src/__tests__/tenant-gate-status-route.test.ts',
@@ -107,6 +113,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/memory-fts.test.ts',
   'src/__tests__/artifacts-fts.test.ts',
   'src/__tests__/workspace-docs-fts-pg.test.ts',
+  'src/__tests__/tx-locks.test.ts',
   'src/__tests__/fts-rank-normalization.test.ts',
   'src/__tests__/workspace-artifact-phrase-w2.test.ts',
   'src/__tests__/workspace-artifact-phrase-w2c.test.ts',
@@ -116,19 +123,34 @@ export const PORTED: readonly string[] = [
   'src/__tests__/tenant-scoped-db.test.ts',
   'src/__tests__/vector-recency-boost.test.ts',
   'src/__tests__/vector-memory-reads.test.ts',
+  'src/__tests__/db-cost-budgets-file-import.test.ts',
+  'src/__tests__/db-claude-plans-seed.test.ts',
+  'src/__tests__/token-bootstrap.test.ts',
+  'src/__tests__/audit-trace-columns.test.ts',
+  'src/__tests__/api-token-enroll-race.test.ts',
+  'src/__tests__/db-cost-budgets-fractional-amount.test.ts',
+  'src/__tests__/kanban-title-lookup-tenant.test.ts',
+  'src/__tests__/kanban-create-sort-tenant.test.ts',
+  'src/__tests__/channel-coordinator-ingest.test.ts',
+  'src/__tests__/team-tenant-view-data.test.ts',
+  'src/__tests__/channel-coordinator-sender-gate.test.ts',
+  'src/__tests__/channel-coordinator-nul-and-drop.test.ts',
+  'src/__tests__/hooks-tenant-route.test.ts',
+  'src/__tests__/hooks-tenant-context-bootstrap.test.ts',
+  'src/__tests__/hooks-watchdog-facts-route.test.ts',
+  'src/__tests__/hooks-gate-audit-route.test.ts',
+  // the real Python hooks against the real routes (PostgreSQL mode is their only data path); expectations pinned, not read back
+  'src/__tests__/hooks-gate-audit-python-real-route.test.ts',
+  'src/__tests__/hooks-tenant-python-real-route.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
 export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
   'src/__tests__/vector-memory-facade.test.ts': 'vec',
-  'src/__tests__/audit-trace-columns.test.ts': 'boot-twin',
-  'src/__tests__/db-config-cache.test.ts': 'sync-cache',
   'src/__tests__/db-facade-backend.test.ts': 'sqlite-only',
   'src/__tests__/db-facade-tx.test.ts': 'sqlite-only',
   'src/__tests__/db-facade.test.ts': 'sqlite-only',
-  'src/__tests__/db-model-profile-map-cache.test.ts': 'sync-cache',
   'src/__tests__/with-test-db.test.ts': 'sqlite-only',
-  'src/__tests__/db-api-tokens-enroll-twin.test.ts': 'raw-db',
   // two cells assert the SQLite planner (EXPLAIN QUERY PLAN) and the SQLite catalog (sqlite_master) of the trace indexes;
   // on PostgreSQL a tiny test table gets a sequential scan whatever the index says, so the same assertion would need a
   // planner switch (enable_seqscan) and would test the switch, not the filter
@@ -136,7 +158,7 @@ export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
 }
 
 /** The number of EXCLUDED files the partition test accepts. It only goes down. */
-export const EXCLUDED_BASELINE = 10
+export const EXCLUDED_BASELINE = 6
 
 /** A file uses useTestDb when it imports the helper AND calls useTestDb( (a file that only imports resetDbTestState or testDbMode does not). */
 const IMPORT = /from\s+['"][^'"]*helpers\/with-test-db(\.js)?['"]/

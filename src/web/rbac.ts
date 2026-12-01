@@ -71,6 +71,10 @@ export const FLEET_AGENT_PERMISSIONS = [
   'skills:write',
   'fleet-config:read',
   'approvals:consume',
+  // /api/hooks/*: the facts and the one own-row write of the tenant gates of the hooks in PG mode (hooks-tenant.ts). The route takes the
+  // agent from the token only; a tenant user never holds these.
+  'hook-gate:read',
+  'hook-gate:write',
   // POST /api/voice/tts. Narrower than the others: the route holds a fleet_agent to its own channel
   // and to the chats the owner adopted for it (channel-credentials.ts), so this permission alone is not "speak as anyone".
   'voice:speak',
@@ -208,11 +212,23 @@ export const ENDPOINT_PERMISSION_TABLE: readonly EndpointPermissionEntry[] = [
   // fallback is also admin:all, so a later broad /api/* entry cannot widen it by accident.
   { method: '*', pathPattern: '/api/rbac/', prefix: true, permission: 'admin:all' },
 
-  // Federation wire endpoints.
+  // Federation: every POST is admin-only EXCEPT the wire endpoint. The default for a POST under the
+  // federation prefix is admin:all (fail closed), so a config route added later is admin-only until
+  // someone names it here on purpose. The tenant 'agent' role holds federation:write, which is what
+  // the prefix row used to grant to every POST: the master switch, the routing mode, adding a peer
+  // (which mints an inbound token), apply (restarts the main agent's channels session), remove and the
+  // manual poll round were all open to it. The one exception is the inbox, which a peer (role agent)
+  // posts a message to; it is matched exactly and listed BEFORE the prefix rows (first match wins).
+  // The per-peer routes with a variable segment (reveal and rotate an inbound token) sit in the regex
+  // table. PUT /api/federation/peers, PATCH and DELETE /api/federation/peers/:id have no row: the
+  // unmapped fallback is admin:all, and a cell pins it (federation-config-rbac.test.ts, which also
+  // measures every POST route of routes/federation.ts against this table).
+  { method: 'POST', pathPattern: '/api/federation/inbox', prefix: false, permission: 'federation:write' },
+  { method: 'POST', pathPattern: '/api/v1/federation/inbox', prefix: false, permission: 'federation:write' },
   { method: 'GET', pathPattern: '/api/federation/', prefix: true, permission: 'federation:read' },
-  { method: 'POST', pathPattern: '/api/federation/', prefix: true, permission: 'federation:write' },
+  { method: 'POST', pathPattern: '/api/federation/', prefix: true, permission: 'admin:all' },
   { method: 'GET', pathPattern: '/api/v1/federation/', prefix: true, permission: 'federation:read' },
-  { method: 'POST', pathPattern: '/api/v1/federation/', prefix: true, permission: 'federation:write' },
+  { method: 'POST', pathPattern: '/api/v1/federation/', prefix: true, permission: 'admin:all' },
 
   // Approvals -- tenant users can read and resolve their own tenant's requests (IDOR-guarded in route).
   { method: 'GET', pathPattern: '/api/approvals', prefix: true, permission: 'approvals:read' },
@@ -250,6 +266,9 @@ export const ENDPOINT_PERMISSION_TABLE: readonly EndpointPermissionEntry[] = [
   // The OTLP exporter status (src/web/routes/otel-export-status.ts), named for the same reason.
   { method: 'GET', pathPattern: '/api/admin/otel-export-status', prefix: false, permission: 'admin:all' },
   { method: 'GET', pathPattern: '/api/v1/admin/otel-export-status', prefix: false, permission: 'admin:all' },
+  // The database backend and the schema state (src/web/routes/pg-runtime-status.ts), named for the same reason.
+  { method: 'GET', pathPattern: '/api/admin/pg-runtime-status', prefix: false, permission: 'admin:all' },
+  { method: 'GET', pathPattern: '/api/v1/admin/pg-runtime-status', prefix: false, permission: 'admin:all' },
   // The sender routing audit counter (src/web/routes/sender-route-audit.ts), named for the same reason.
   { method: 'GET', pathPattern: '/api/admin/sender-route-audit', prefix: false, permission: 'admin:all' },
   { method: 'GET', pathPattern: '/api/v1/admin/sender-route-audit', prefix: false, permission: 'admin:all' },
@@ -276,6 +295,12 @@ export const ENDPOINT_PERMISSION_TABLE: readonly EndpointPermissionEntry[] = [
   { method: 'GET', pathPattern: '/api/daily-log', prefix: true, permission: 'daily-log:read' },
   { method: 'POST', pathPattern: '/api/daily-log', prefix: false, permission: 'daily-log:write' },
   { method: 'POST', pathPattern: '/api/hook-audit', prefix: false, permission: 'telemetry:write' },
+  { method: 'POST', pathPattern: '/api/hooks/tenant-facts', prefix: false, permission: 'hook-gate:read' },
+  { method: 'POST', pathPattern: '/api/hooks/skill-gate', prefix: false, permission: 'hook-gate:read' },
+  { method: 'POST', pathPattern: '/api/hooks/watchdog-facts', prefix: false, permission: 'hook-gate:read' },
+  { method: 'POST', pathPattern: '/api/hooks/watchdog-record', prefix: false, permission: 'hook-gate:write' },
+  { method: 'PUT', pathPattern: '/api/hooks/tenant-context', prefix: false, permission: 'hook-gate:write' },
+  { method: 'POST', pathPattern: '/api/hooks/gate-audit', prefix: false, permission: 'hook-gate:write' },
   { method: 'POST', pathPattern: '/api/spans', prefix: false, permission: 'telemetry:write' },
   { method: 'POST', pathPattern: '/api/skill-usage', prefix: false, permission: 'telemetry:write' },
   { method: 'POST', pathPattern: '/api/tool-log', prefix: false, permission: 'telemetry:write' },
@@ -392,6 +417,11 @@ interface RegexPermissionEntry {
 }
 
 const ENDPOINT_PERMISSION_REGEX_TABLE: readonly RegexPermissionEntry[] = [
+  // A peer's inbound token: GET reveals the secret that admits that remote system into this
+  // server's inbox, POST rotates it. Both sit under the federation prefix rows (GET federation:read,
+  // POST federation:write), which the tenant 'agent' role holds, so this row, checked first, makes
+  // them admin-only for any method. The table's exact rows cannot name a variable peer id.
+  { method: '*', regex: /^\/api\/(v1\/)?federation\/peers\/[^/]+\/(inbound-token|rotate-inbound-token)$/, permission: 'admin:all' },
   // Agent bundles (a whole agent's CLAUDE.md/SOUL.md/MCP config and, with
   // ?secrets=1, its vault secrets). They sit under the GET /api/agents prefix row
   // below, which would make them agents:read for every role; this row, checked

@@ -26,8 +26,10 @@ configuration caches, the `vec0` helpers, the OTel gauge reads). This page says 
    0 turns it off) is logged with the line that opened it. A transaction inside a transaction is a `SAVEPOINT`;
    `dbx.tx(fn, { mode: 'immediate' })` is `BEGIN IMMEDIATE`; the `mode` of a nested transaction is ignored,
    because a savepoint joins the transaction that is already open.
-6. **Run inside a context.** `runAs.system('job-name', fn)`, `runAs.tenant(tenantId, fn)` or
-   `runAs.agent(agentId, tenantId, fn)` around the work that touches the database. For now a call without one
+6. **Run inside a context.** `runAs.system('job-name', fn)`, `runAs.tenant(tenantId, fn)`,
+   `runAs.agent(agentId, tenantId, fn)` or, for the request kinds without a tenant, `runAs.admin(name, fn)`,
+   `runAs.viewer(name, fn)` and `runAs.public(name, fn)` (six roles in all: `system`, `tenant`, `agent`, `admin`, `viewer`,
+   `public`) around the work that touches the database. For now a call without one
    is counted and warned about (`getDbContextStats()`), not refused. A timer created before `runAs` does not
    inherit it: a tick that touches the database opens its own `runAs` (see "Background jobs and the request context").
 7. **No database write per request for a counter.** The facade has no write buffer yet; a per-request counter
@@ -41,13 +43,13 @@ the context only records, and the counter shows what still runs without one.
 - **A job** (timer, file watcher, boot task) opens its own context, because a callback created outside a `runAs`
   does not inherit one. `src/db/background-jobs.ts` is the classification: `BACKGROUND_JOBS` names each job, its file and its
   role (`system`, `agent`, plus `hybrid` and `tenant-loop`, which are one system context until the PostgreSQL step splits
-  them per item). `NOT_DB_TIMER_FILES` lists the files that own an interval or a watcher and never reach a facade call.
+  them per item; a job whose tenant writes and global write share one transaction, the token usage collector, stays `system`). `NOT_DB_TIMER_FILES` lists the files that own an interval or a watcher and never reach a facade call.
   `src/__tests__/db-background-jobs.test.ts` fails when a file with an interval or a watcher is in neither list, when a
   job is not bound under its name in its file, or when a source uses a system job name the registry does not know.
 - **Helpers.** `systemJob(name, fn)` wraps a timer callback; `runAsAgentJob(job, agentId, fn)` runs one agent's turn of an
   agent job as that agent in its tenant (the tenant comes from the resolver set at boot, kept five minutes; the default
   tenant when the lookup fails); `runAsRequest(who, fn)` binds the route dispatch after the auth gate (an agent token as the
-  agent, a tenant caller as the tenant, a global session as `http-admin` only when its role is admin, any other authenticated session without a tenant as `http-global-viewer`, an agent token without a tenant as the agent in the `default` tenant, a caller without a credential as `http-public`).
+  agent, a tenant caller as the tenant, a global session as the `admin` role (`http-admin`) only when its role is admin, any other authenticated session without a tenant as the `viewer` role (`http-global-viewer`), an agent token without a tenant as the agent in the `default` tenant, a caller without a credential as the `public` role (`http-public`).
   The gate itself (auth lookups, RBAC, shadow counters) runs as `http-gate`.
 - **Event callbacks do not carry the context.** A request `end` or a response `close` handler runs outside the context of
   the code that registered it. `readBody` takes the context of its caller and hands it to the body observer
@@ -92,7 +94,6 @@ use the synchronous twins of a migrated module, kept on the raw connection. The 
 | `migrateVaultBindingsFromFile` | `db/vault-bindings.ts` |
 | `importAgentSettingsFromFile` (takes the synchronous `resolveAgentOwningTenantIdSync` callback) | `db/agent-settings.ts` |
 | `resolveAgentOwningTenantIdSync` (the same two lookups as `resolveAgentOwningTenantId` on the raw handle, in the same order: keep the two in step) | `db/agents.ts`, called from `db/index.ts` |
-| `enrollDashboardApiTokenSync` (the file token is enrolled before `startWebServer` listens; it cannot await) | `db/api-tokens.ts`, called from `web/token-bootstrap.ts` |
 | `migrateScheduleLastRunFromFile` (the one-time import of the last-run file; it stays on the raw handle when the module goes async) | `db/tasks.ts` |
 | `migrateFederationConfigFromFile` (the one-time import of the federation file; it writes its row through `setSystemConfigSync`) | `db/federation.ts` |
 | `setSystemConfigSync` (the synchronous write of a `system_config` key for the boot importers) | `db/system-config.ts`, also used by `db/federation.ts` |
@@ -289,8 +290,10 @@ drown it. It is NOT enabled; the four async rules stay the lint guard.
 ## Accepted divergences between the two engines
 
 A behavior that differs on purpose, decided, with a cell on each engine that pins today's behavior (a change of either side
-turns a cell red, so it is a decision and not a surprise). SQLite goes away at the cutover; PostgreSQL is the target and the
-better behavior wins where they differ.
+turns a cell red, so it is a decision and not a surprise). SQLite goes away: the fork is PostgreSQL-only (a decision, not an
+intent; no install entry point creates or opens a SQLite install any more, see `docs/pg-provisioning.md`, "Upgrading an install
+that is still on SQLite"), and the synchronous SQLite code stays only for the copy tool and the tests until it is removed.
+PostgreSQL is the target and the better behavior wins where they differ.
 
 - **The username unique rule folds non-ASCII letters on PostgreSQL only.** SQLite: `dashboard_users.username` is
   `UNIQUE COLLATE NOCASE`, which folds ASCII letters only, so `Émile` and `émile` are two users. PostgreSQL: the
@@ -306,7 +309,7 @@ better behavior wins where they differ.
 
 These are behaviours of the code today, listed so that nobody mistakes them for a promise:
 
-- **The tenant of a request context is a fallback, not the final rule.** A token without a tenant runs as its agent in the `default` tenant (`resolveTenantId`), and a global viewer is the separate job `http-global-viewer`. Which tenants either may read under row-level security is decided in Phase 2 (E6/E7); until then the context only records.
+- **The tenant of a request context is a fallback, not the final rule.** A token without a tenant runs as its agent in the `default` tenant (`resolveTenantId`), and a global viewer is the separate `viewer` role (`http-global-viewer`). Which tenants either may read under row-level security is decided in Phase 2 (E6/E7); until then the context only records.
 - **The fleet import cannot undo a failure after its commit.** Every database write is in the one transaction and a
   failure before it leaves nothing applied (see "The fleet import is two-phase"). What remains: a process killed
   between the commit and the last rename leaves the database applied and some files not; a file that could not be
@@ -321,11 +324,11 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
 - **A failed fleet import can leave empty parent directories.** The staging step tracks only the deepest directory it
   created (`trackedMkdir`), so after a failed import the missing parent directories above it may remain, empty. In
   practice this is harmless: `~/.claude` always exists, and an empty directory changes no behaviour.
-- **The unique-violation helper knows only SQLite.** Creating a dashboard user twice in parallel answers 409 for the
+- **The unique-violation helper covers both backends.** Creating a dashboard user twice in parallel answers 409 for the
   second request (`isUniqueViolationOn(err, 'dashboard_users.username')` in `admin-b2b.ts` and `auth.ts`), and only
   the first user becomes the global admin (one statement). The helper (`src/web/unique-violation.ts`) recognises
-  `SQLITE_CONSTRAINT_UNIQUE` only; on PostgreSQL the same error is SQLSTATE 23505, the check would not match and the
-  second request would answer 500 again. Phase 2 item B8.
+  `SQLITE_CONSTRAINT_UNIQUE` on SQLite and SQLSTATE 23505 on PostgreSQL, checking the column in both cases.
+  Phase 2 item B8.
 - **`PUT /api/import/sources/:id`** (`import-memories.ts`; not the fleet import) answers 500 when a concurrent request
   deletes the row between the read after `denySourceAccess` (`(await getImportSource(id))!`) and the write (an old
   window that was kept, not widened by the facade; on PostgreSQL it is wider).
@@ -471,6 +474,25 @@ The approval transactions keep the modes of the synchronous transactions they re
 the line that decides when another connection or process writes between the read and the write; the lock only
 keeps other facade callers out of the body.
 
+## Row-level security on PostgreSQL: the registry rule
+
+Migration `0009_row_level_security.sql` turns row-level security on, with FORCE, for every table of the schema, and gives
+each table one class in `src/db/pg/rls-registry.ts`: a tenant row (A, or B when the tenant column is nullable), a child
+that follows its parent (C), a shared table that every context reads (D1), a privileged-only table (D2), an append-only
+table (D3), the auth tables (E), and the tenant and skill tables (F). The context a call runs in (`runAs`) decides which
+rows a policy shows; the serving role only ever holds DML rights and is bound by every policy.
+
+**A PostgreSQL migration that creates a table adds, in the same file, its `ENABLE` and `FORCE ROW LEVEL SECURITY` and its
+policy, and, in the same change, its entry in `src/db/pg/rls-registry.ts`.** The completeness cell (`rls-catalog.pg.test.ts`) compares the catalog with the registry in
+both directions and fails on a table with no entry, on a table with no policy, and on a policy that is not permissive. A
+table is never left to a default class: the class is a decision about who may read it. The policy shapes of one table per
+class are pinned through the app role in `rls-policy-shape.pg.test.ts`.
+
+Code that must read across tenants (the skill regen, the write-back qualification of the skill sync) opens a named system
+context for that one read and hands back only what the caller is allowed to know; a policy is never widened for it. A
+name that may be opened from a tenant or agent request without being counted as an escalation is listed in
+`SANCTIONED_ESCALATIONS` (`src/db/context.ts`) with the reason next to it, for the `system` kind only.
+
 ## PostgreSQL test harness
 
 The tests that need a PostgreSQL server are the `src/**/*.pg.test.ts` files. The default `vitest run` excludes them
@@ -490,9 +512,9 @@ must report. Nothing in `src/` uses PostgreSQL yet; the facade has one working b
 
 ## The PostgreSQL adapter
 
-`createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. Nothing in the production start-up imports
-it: `dbx` stays the SQLite facade, the adapter is reached through the tests and `createPgDbx` only. The backend switch
-comes with the first module that is ported to the PostgreSQL dialect. What is different, and why:
+`createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. The production boot reaches it on a PostgreSQL
+install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and leaves
+it on the SQLite facade otherwise. What is different, and why:
 
 | | SQLite facade | PostgreSQL adapter |
 |---|---|---|
@@ -509,9 +531,9 @@ comes with the first module that is ported to the PostgreSQL dialect. What is di
 | A fraction into an `INTEGER` column | stored as a REAL, silently | `22P02` (invalid input syntax for type bigint): the caller rounds before binding (`Math.trunc`, `Math.floor`). PostgreSQL failing loudly is the safe direction |
 | An older build on a newer database | the SQLite runner applies what is above the highest recorded version and does not look back | the PG runner is strict: an applied version whose file is gone is an error, so a build older than the database refuses to start (the rollback of a bad release is a database restore). Tolerating newer versions is a decision of the backend switch, with expand-only migrations across a release |
 
-**The tenant context.** Every transaction starts with one statement that sets four transaction-local settings from
-`currentDbContext()`: `app.tenant_id`, `app.role`, `app.agent_id` and `app.job` (the job name of a `runAs.system`). A
-policy reads them with `current_setting('app.tenant_id', true)`. Without a context all four are the empty string, never a
+**The tenant context.** Every transaction starts with one statement that sets five transaction-local settings from
+`currentDbContext()`: `app.tenant_id`, `app.role` (the role as it is: `system`, `tenant`, `agent`, `admin`, `viewer` or `public`), `app.agent_id`, `app.job` (the name of every named role: `system`, `admin`, `viewer`, `public`; empty for `tenant` and `agent`) and `app.user_id` (the id of the dashboard user of a session-authenticated request, put there by `runAsRequest`; empty for a token, a job and a request without a session, and not carried into a nested `runAs`). A
+policy reads them with `current_setting('app.tenant_id', true)`. Without a context all five are the empty string, never a
 default tenant, so a policy that compares with them finds nothing. The values are taken once, when the transaction
 opens; a `runAs` inside the body does not change them. They are transaction-local on purpose: they end with the
 transaction, so a connection that goes back to the pool carries nothing. The adapter gives a connection back only after
@@ -610,15 +632,15 @@ job); `MARVEEN_PG_MODULES_ALL=1` runs every file instead, to re-measure what is 
 | Code | Files | Meaning |
 |---|---|---|
 | `p2-4-concurrency` | 0 | the test is about SQLite's one-connection concurrency semantics: replaced in P2-4 |
-| `raw-db` | 1 | the test or the module under test still reads the raw SQLite handle |
+| `raw-db` | 0 | the test or the module under test still reads the raw SQLite handle |
 | `vec` | 1 | needs sqlite-vec: Phase 3 |
 | `sqlite-only` | 5 | the subject is the SQLite facade, handle or migration chain itself, or the file asserts the SQLite query planner (an EXPLAIN QUERY PLAN cell) |
 | `unported-sql` | 0 | SQL that has no common text for both dialects yet |
-| `sync-cache` | 2 | the synchronous cache and its loader (they move with the async cache load) |
-| `boot-twin` | 1 | the synchronous boot chain |
+| `sync-cache` | 0 | the synchronous cache and its loader (they move with the async cache load) |
+| `boot-twin` | 0 | the synchronous boot chain |
 | `fts` | 0 | needs FTS5: Phase 3 |
 
-Eighty-four files are ported, 10 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
+108 files are ported, 6 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
 
 ### Moving a test onto the facade
 

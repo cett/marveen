@@ -13,9 +13,12 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { db } from './connection.js'
 import { dbx, dbxDialect, type Dbx, type SqlOps, type Tx } from './facade.js'
+import { advisoryLockKeyed } from './dialect.js'
 import { cacheAfterWrite, cacheAfterWriteAsync, cachedSystemConfig, cachedSystemConfigList, refreshSystemConfigCacheIfLive } from './config-cache.js'
 import { STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
+import { skipRetireOnPg } from './retire-guard.js'
+import { skipOnPg } from './sqlite-only-guard.js'
 
 export interface SystemConfigRow {
   key: string
@@ -65,6 +68,7 @@ export async function setSystemConfig(key: string, value: string, source: string
 // schedule tick stamp with one write. Only db/index.ts calls it (db-boot-sync-twins.test.ts).
 // @boot-sync-twin
 export function setSystemConfigSync(key: string, value: string, source: string = 'db'): void {
+  if (skipOnPg('setSystemConfigSync')) return
   db.prepare(UPSERT_SQL).run(key, value, source)
   cacheAfterWrite(key) // database first, then the cache
 }
@@ -75,6 +79,12 @@ export function setSystemConfigSync(key: string, value: string, source: string =
  * `mutate` turns it into the next value, and the write is part of the same transaction. Two overlapping calls
  * therefore both land: the second sees what the first wrote. The cache follows the commit.
  *
+ * SQLite: the connection's transaction lock is what serialises the calls (`mode: 'immediate'` is the lock taken up
+ * front). PostgreSQL has no such lock (one connection per transaction, READ COMMITTED, `immediate` is ignored), and a
+ * row lock cannot do it either, because the key may have no row yet: the first statement of the body is a
+ * transaction-scoped advisory lock on the key, so a second call for the same key waits for the first to commit and
+ * reads what it wrote. (Only the callers of this function are serialised: a plain `setSystemConfig` is a blind upsert.)
+ *
  * `mutate` runs under the connection's transaction lock: pure code only, no I/O, no awaits. Returning `undefined`
  * leaves the row alone (no write, no `updated_at` bump). Resolves to whether a write happened.
  */
@@ -83,7 +93,9 @@ export async function updateSystemConfig(
   mutate: (current: string | undefined) => string | undefined,
   source: string = 'db',
 ): Promise<boolean> {
+  const lock = advisoryLockKeyed('sysconfig:', key)
   const wrote = await dbx.tx(async (tx) => {
+    if (lock) await tx.run(lock.sql, ...lock.params)
     const row = await tx.get<{ value: string }>('SELECT value FROM system_config WHERE key = ?', key)
     const next = mutate(row?.value)
     if (next === undefined) return false
@@ -158,6 +170,7 @@ export async function deleteSystemConfig(key: string): Promise<void> {
 // sitting in the file -- reading a file that will usually not exist post-S8B
 // is a harmless no-op via the existsSync check below.
 export function migrateConfigOverridesToSystemConfig(): number {
+  if (skipOnPg('migrateConfigOverridesToSystemConfig')) return 0
   const overridesPath = join(STORE_DIR, 'config-overrides.json')
   if (!existsSync(overridesPath)) return 0
 
@@ -245,6 +258,7 @@ function migrateOneGroup5File(filename: string, extract: (parsed: unknown) => Ar
 }
 
 export function migrateGroup5StateFromFiles(): number {
+  if (skipOnPg('migrateGroup5StateFromFiles')) return 0
   let migrated = 0
   migrated += migrateOneGroup5File('model-fallback.json', (parsed) => {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
@@ -280,6 +294,7 @@ export function migrateGroup5StateFromFiles(): number {
 // same shared-worktree-store/-dir test-race reason as retireConfigOverridesFile()
 // above -- called once from src/index.ts's real process boot instead.
 export function retireGroup5StateFiles(): void {
+  if (skipRetireOnPg('retireGroup5StateFiles')) return
   for (const name of ['model-fallback.json', 'agents-desired.json', 'terminal-input.json']) {
     const p = join(STORE_DIR, name)
     if (!existsSync(p)) continue
@@ -293,6 +308,7 @@ export function retireGroup5StateFiles(): void {
 }
 
 export function retireConfigOverridesFile(): void {
+  if (skipRetireOnPg('retireConfigOverridesFile')) return
   const overridesPath = join(STORE_DIR, 'config-overrides.json')
   if (!existsSync(overridesPath)) return
   try {

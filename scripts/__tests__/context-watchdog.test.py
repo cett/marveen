@@ -2,30 +2,45 @@
 """Unit tests for scripts/hooks/context-watchdog.py (context watchdog phases
 2+3).
 
-Covers the pure-logic helpers (context_tokens, latest_usage_event,
-resolve_tenant, build_handoff) directly, and main()'s exit-code + stdout
-contract via subprocess -- always exit 0 (logging-category, fail-open, unlike
-post-tool-injection-gate.py), with a `hookSpecificOutput.additionalContext`
-HANDOFF only once the context-token estimate crosses CONTEXT_PCT_THRESHOLD.
+The hook opens NO database: PostgreSQL is its only data path (the route cells are
+scripts/__tests__/context-watchdog-pg.test.py), and an install that is not on
+PostgreSQL gets a silent no-op. So this file has two halves:
 
-Every test runs against a temp SQLite DB (LEDGER_DB_PATH override, same seam
-ledger_lib.py already exposes) -- the gate threshold (agent_settings row,
-setting_key='context_restart_gate') now lives in that same DB, never the
-real store/claudeclaw.db.
+  - the pure-logic helpers, fed directly (context_tokens, latest_usage_event,
+    _known_agent_cwd, find_turn_start_event, model_call_duration_ms, the three
+    payload builders build_usage / build_turn_span / build_model_span,
+    render_handoff, _hash_handoff_text, _pct_band, decide_emit);
+  - main() as a real subprocess when the install is NOT on PostgreSQL: exit 0,
+    nothing on stdout (no additionalContext injection), nothing on stderr, no
+    network call, and nothing written anywhere (the whole isolated store
+    directory has the same checksum before and after; a pre-made SQLite file at
+    the LEDGER_DB_PATH location is byte-identical afterwards and sqlite3.connect
+    is never reached).
+
+What the SQLite-era cells of this file proved moved to the route boundary: the
+hook-side half (what the hook POSTs) is context-watchdog-pg.test.py, the
+server-side half (the INSERT shape, the ON CONFLICT upserts, the tenant stamping,
+closing the stale turn spans, the audit row, the threshold read) is
+src/__tests__/hooks-watchdog-facts-route.test.ts and
+src/__tests__/pg/hooks-watchdog-facts.pg.test.ts.
 
 Privacy: only neutral fixture data; no real agent names, tokens, or chat IDs.
 """
+import datetime
+import hashlib
 import importlib.util
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
-_HOOKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks")
+# isolated copy of the hooks (empty store, no PG marker): PR 959 test-only isolation, see pg_install_isolation.py
+from pg_install_isolation import isolated_hooks_dir  # noqa: E402
+_HOOKS_DIR = isolated_hooks_dir()
 _HOOK_PATH = os.path.join(_HOOKS_DIR, "context-watchdog.py")
 # Mirrors ledger_lib._install_dir(): two levels up from scripts/hooks/.
 _INSTALL_DIR = os.path.dirname(os.path.dirname(_HOOKS_DIR))
@@ -34,10 +49,10 @@ _spec = importlib.util.spec_from_file_location("context_watchdog", _HOOK_PATH)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(hook)  # type: ignore[union-attr]
 
-MAIN_AGENT = "mainbot-test"
-
 
 def _make_db(path):
+    """A STALE ledger file (the schema the hook read in its SQLite days). The hook must not touch it: the PG cells use it
+    as a contradicting fixture, the not-PG cells as a decoy that would drive an injection if the hook still read it."""
     conn = sqlite3.connect(path)
     conn.executescript(
         """
@@ -278,201 +293,53 @@ class TestKnownAgentCwd(unittest.TestCase):
         self.assertIsNone(hook._known_agent_cwd(None))
 
 
-class TestReadGateThreshold(unittest.TestCase):
-    """_read_gate_threshold() reads the agent_settings row (migration 0058,
-    group 3/8 -- replaces the former store/context-restart-gate.json),
-    falling back to DEFAULT_THRESHOLD_TOKENS on anything but a valid positive
-    number."""
+class TestBuildUsage(unittest.TestCase):
+    """build_usage: the token_usage fields of one transcript line, the `usage` of the watchdog-record route payload.
+    (Ported from the cells that read the row back out of a SQLite token_usage table; the INSERT itself, the upsert and
+    the tenant stamp are the server's: src/__tests__/hooks-watchdog-facts-route.test.ts.)"""
 
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-        self._prev_env = os.environ.get("LEDGER_DB_PATH")
-        os.environ["LEDGER_DB_PATH"] = self.tmp.name
+    TS = int(datetime.datetime(2026, 9, 8, 10, 0, 0, tzinfo=datetime.timezone.utc).timestamp())
 
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-        if self._prev_env is None:
-            os.environ.pop("LEDGER_DB_PATH", None)
-        else:
-            os.environ["LEDGER_DB_PATH"] = self._prev_env
-
-    def _seed(self, agent_id, value):
-        self.conn.execute(
-            "INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
-            "VALUES (?, 'context_restart_gate', ?, 'default', 0)",
-            (agent_id, json.dumps(value)),
-        )
-        self.conn.commit()
-
-    def test_no_row_falls_back_to_default(self):
-        self.assertEqual(hook._read_gate_threshold("agent-x"), hook.DEFAULT_THRESHOLD_TOKENS)
-
-    def test_configured_threshold_is_read(self):
-        self._seed("agent-x", {"enabled": True, "thresholdTokens": 250000})
-        self.assertEqual(hook._read_gate_threshold("agent-x"), 250000)
-
-    def test_row_for_a_different_agent_does_not_leak(self):
-        self._seed("agent-y", {"enabled": True, "thresholdTokens": 250000})
-        self.assertEqual(hook._read_gate_threshold("agent-x"), hook.DEFAULT_THRESHOLD_TOKENS)
-
-    def test_missing_thresholdTokens_key_falls_back_to_default(self):
-        self._seed("agent-x", {"enabled": True})
-        self.assertEqual(hook._read_gate_threshold("agent-x"), hook.DEFAULT_THRESHOLD_TOKENS)
-
-    def test_non_positive_thresholdTokens_falls_back_to_default(self):
-        self._seed("agent-x", {"enabled": True, "thresholdTokens": 0})
-        self.assertEqual(hook._read_gate_threshold("agent-x"), hook.DEFAULT_THRESHOLD_TOKENS)
-
-    def test_corrupt_json_falls_back_to_default(self):
-        self.conn.execute(
-            "INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
-            "VALUES ('agent-x', 'context_restart_gate', 'not-json', 'default', 0)",
-        )
-        self.conn.commit()
-        self.assertEqual(hook._read_gate_threshold("agent-x"), hook.DEFAULT_THRESHOLD_TOKENS)
-
-
-class TestResolveTenant(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def test_no_rows_defaults(self):
-        self.assertEqual(hook.resolve_tenant(self.conn, "agent-x"), "default")
-
-    def test_single_row(self):
-        self.conn.execute("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('acme', 'agent-x', 1)")
-        self.conn.commit()
-        self.assertEqual(hook.resolve_tenant(self.conn, "agent-x"), "acme")
-
-    def test_multiple_rows(self):
-        self.conn.executemany(
-            "INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, 'agent-x', 1)",
-            [("acme",), ("globex",)],
-        )
-        self.conn.commit()
-        self.assertEqual(hook.resolve_tenant(self.conn, "agent-x"), "_multi_")
-
-    def test_disabled_row_ignored(self):
-        self.conn.execute("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('acme', 'agent-x', 0)")
-        self.conn.commit()
-        self.assertEqual(hook.resolve_tenant(self.conn, "agent-x"), "default")
-
-
-class TestResolveWriteTenant(unittest.TestCase):
-    """Mirror of resolveWriteTenant() in src/db/write-tenant.ts: fresh context, else the one served
-    tenant, else NULL for a shared agent."""
-
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def _avail(self, agent, *tenants):
-        self.conn.executemany(
-            "INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)",
-            [(t, agent) for t in tenants],
-        )
-        self.conn.executemany("INSERT OR IGNORE INTO tenants (id) VALUES (?)", [(t,) for t in tenants])
-        self.conn.commit()
-
-    def _context(self, agent, tenant, status="bound", age=0):
-        self.conn.execute(
-            "INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)",
-            (agent, tenant, status, int(time.time()) - age),
-        )
-        self.conn.commit()
-
-    def test_no_agent_is_null(self):
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, None))
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, ""))
-
-    def test_serving_no_tenant_is_default(self):
-        self.assertEqual(hook.resolve_write_tenant(self.conn, "agent-x"), "default")
-
-    def test_single_served_tenant_without_context(self):
-        self._avail("agent-x", "acme")
-        self.assertEqual(hook.resolve_write_tenant(self.conn, "agent-x"), "acme")
-
-    def test_main_agent_counts_as_served(self):
-        self.conn.execute("INSERT INTO tenants (id, main_agent_id) VALUES ('acme', 'agent-x')")
-        self.conn.commit()
-        self.assertEqual(hook.resolve_write_tenant(self.conn, "agent-x"), "acme")
-
-    def test_shared_agent_without_context_is_null(self):
-        self._avail("agent-x", "acme", "globex")
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, "agent-x"))
-
-    def test_shared_agent_takes_the_fresh_context(self):
-        self._avail("agent-x", "acme", "globex")
-        self._context("agent-x", "globex")
-        self.assertEqual(hook.resolve_write_tenant(self.conn, "agent-x"), "globex")
-
-    def test_stale_context_is_not_used(self):
-        self._avail("agent-x", "acme", "globex")
-        self._context("agent-x", "globex", age=10 * 86400)
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, "agent-x"))
-
-    def test_context_of_a_tenant_the_agent_no_longer_serves_is_not_used(self):
-        self._avail("agent-x", "acme", "globex")
-        self._context("agent-x", "initech")
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, "agent-x"))
-
-    def test_unknown_context_falls_back_to_the_served_tenant(self):
-        self._avail("agent-x", "acme")
-        self._context("agent-x", "", status="unknown")
-        self.assertEqual(hook.resolve_write_tenant(self.conn, "agent-x"), "acme")
-
-    def test_missing_tables_are_null_not_an_error(self):
-        self.conn.execute("DROP TABLE tenants")
-        self.conn.commit()
-        self.assertIsNone(hook.resolve_write_tenant(self.conn, "agent-x"))
-
-
-class TestWriteTokenRow(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def test_inserts_row_with_expected_fields(self):
+    def test_carries_every_token_field_the_session_the_model_and_the_tool(self):
         ev = _usage_event(input_tokens=111, output_tokens=22, cache_read=3, cache_creation=4, text="preview text")
-        ok = hook.write_token_row(self.conn, MAIN_AGENT, "sess-1", ev, "Bash")
-        self.assertTrue(ok)
-        row = self.conn.execute(
-            "SELECT agent, session_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
-            "content_preview, tool_name, model FROM token_usage"
-        ).fetchone()
-        self.assertEqual(row, (MAIN_AGENT, "sess-1", 111, 22, 3, 4, "preview text", "Bash", "claude-test-model"))
+        self.assertEqual(hook.build_usage("sess-1", ev, "Bash"), {
+            "session_id": "sess-1", "timestamp": self.TS,
+            "input_tokens": 111, "output_tokens": 22, "cache_read_tokens": 3, "cache_creation_tokens": 4,
+            "model": "claude-test-model", "content_preview": "preview text", "tool_name": "Bash",
+        })
 
-    def test_upsert_does_not_duplicate(self):
-        ev = _usage_event(input_tokens=111, output_tokens=22)
-        hook.write_token_row(self.conn, MAIN_AGENT, "sess-1", ev, "Bash")
-        hook.write_token_row(self.conn, MAIN_AGENT, "sess-1", ev, "Bash")
-        count = self.conn.execute("SELECT COUNT(*) FROM token_usage").fetchone()[0]
-        self.assertEqual(count, 1)
+    def test_names_neither_an_agent_nor_a_tenant(self):
+        # the agent is the token's and the tenants are the server's: a field here would be a client-side claim
+        keys = set(hook.build_usage("sess-1", _usage_event(), "Bash"))
+        self.assertFalse(keys & {"agent", "agent_id", "tenant_id", "tenant"}, keys)
 
-    def test_missing_timestamp_returns_false(self):
+    def test_a_line_without_a_usable_timestamp_gives_none(self):
+        for bad in (None, "", "yesterday"):
+            ev = _usage_event()
+            ev["timestamp"] = bad
+            self.assertIsNone(hook.build_usage("sess-1", ev, "Bash"), bad)
+
+    def test_missing_or_null_usage_fields_are_zero(self):
         ev = _usage_event()
-        ev["timestamp"] = None
-        ok = hook.write_token_row(self.conn, MAIN_AGENT, "sess-1", ev, "Bash")
-        self.assertFalse(ok)
+        ev["message"]["usage"] = {"input_tokens": None, "output_tokens": 7}
+        u = hook.build_usage("sess-1", ev, None)
+        self.assertEqual((u["input_tokens"], u["output_tokens"], u["cache_read_tokens"], u["cache_creation_tokens"]), (0, 7, 0, 0))
+        self.assertIsNone(u["tool_name"])
+
+    def test_the_preview_is_the_first_text_block_capped_at_200(self):
+        ev = _usage_event(text="x" * 500)
+        self.assertEqual(hook.build_usage("sess-1", ev, "Bash")["content_preview"], "x" * 200)
+        ev["message"]["content"] = [{"type": "tool_use", "name": "t"}, {"type": "text", "text": ""}, {"type": "text", "text": "second"}]
+        self.assertEqual(hook.build_usage("sess-1", ev, "Bash")["content_preview"], "second")
+        ev["message"]["content"] = "plain string content"
+        self.assertEqual(hook.build_usage("sess-1", ev, "Bash")["content_preview"], "plain string content")
+
+    def test_no_text_gives_a_null_preview(self):
+        ev = _usage_event()
+        ev["message"]["content"] = [{"type": "tool_use", "name": "t"}]
+        self.assertIsNone(hook.build_usage("sess-1", ev, "Bash")["content_preview"])
+        del ev["message"]["content"]
+        self.assertIsNone(hook.build_usage("sess-1", ev, "Bash")["content_preview"])
 
 
 class TestIsRealUserTurnStart(unittest.TestCase):
@@ -537,6 +404,94 @@ class TestFindTurnStartEvent(unittest.TestCase):
 
     def test_empty_path_returns_none(self):
         self.assertIsNone(hook.find_turn_start_event(""))
+
+
+class TestBuildTurnSpan(unittest.TestCase):
+    """build_turn_span: the agent.turn span of the turn in progress, a `spans` item of the watchdog-record payload.
+    (Ported from the write_agent_turn_span cells; the upsert, the end_ms roll-forward on the table and the exported_at
+    bookkeeping are the server's: src/__tests__/hooks-watchdog-facts-route.test.ts 'a second write refreshes end_ms'.)"""
+
+    def test_is_a_running_root_span_of_the_session_trace_named_by_the_turn_uuid(self):
+        turn_ev = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
+        self.assertEqual(hook.build_turn_span("sess-1", turn_ev, 1700000000000), {
+            "operation": "agent.turn", "trace_id": "sess-1", "span_id": "turn-1", "parent_span_id": None,
+            "start_ms": int(datetime.datetime(2026, 9, 8, 9, 0, 0, tzinfo=datetime.timezone.utc).timestamp()) * 1000,
+            "end_ms": 1700000000000, "status": "running", "attributes": None,
+        })
+
+    def test_the_next_call_rolls_only_end_ms_forward(self):
+        turn_ev = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
+        a = hook.build_turn_span("sess-1", turn_ev, 1000)
+        b = hook.build_turn_span("sess-1", turn_ev, 2000)
+        self.assertEqual((a["end_ms"], b["end_ms"]), (1000, 2000))
+        self.assertEqual({k: v for k, v in a.items() if k != "end_ms"}, {k: v for k, v in b.items() if k != "end_ms"})
+
+    def test_a_turn_event_without_a_uuid_gives_none(self):
+        turn_ev = _user_event()
+        del turn_ev["uuid"]
+        self.assertIsNone(hook.build_turn_span("sess-1", turn_ev, 1000))
+
+    def test_an_unusable_turn_timestamp_starts_the_span_at_the_latest_event(self):
+        turn_ev = _user_event(ts="yesterday")
+        self.assertEqual(hook.build_turn_span("sess-1", turn_ev, 5000)["start_ms"], 5000)
+
+
+class TestBuildModelSpan(unittest.TestCase):
+    """build_model_span: the model.call span of the latest usage line, a `spans` item of the watchdog-record payload.
+    (Ported from the write_model_call_span cells; the tenant stamp and the column fallback were SQL and are the server's.)"""
+
+    TS_MS = int(datetime.datetime(2026, 9, 8, 10, 0, 0, tzinfo=datetime.timezone.utc).timestamp()) * 1000
+
+    def test_is_a_model_call_span_named_by_the_api_message_id(self):
+        ev = _usage_event(input_tokens=10, output_tokens=5, cache_read=1, cache_creation=2)
+        span = hook.build_model_span("sess-1", ev, "turn-1")
+        attrs = json.loads(span.pop("attributes"))
+        self.assertEqual(span, {
+            "operation": "model.call", "trace_id": "sess-1", "span_id": "msg_1", "parent_span_id": "turn-1",
+            "start_ms": self.TS_MS, "end_ms": self.TS_MS, "status": "ok",
+        })
+        self.assertEqual(attrs, {"model": "claude-test-model", "input_tokens": 10, "output_tokens": 5,
+                                 "cache_read_tokens": 1, "cache_creation_tokens": 2})
+
+    def test_without_a_turn_the_span_has_no_parent(self):
+        self.assertIsNone(hook.build_model_span("sess-1", _usage_event(), None)["parent_span_id"])
+
+    def test_without_a_message_id_or_a_usable_timestamp_it_gives_none(self):
+        ev = _usage_event()
+        del ev["message"]["id"]
+        self.assertIsNone(hook.build_model_span("sess-1", ev, None))
+        ev = _usage_event(ts="yesterday")
+        self.assertIsNone(hook.build_model_span("sess-1", ev, None))
+
+    def _span(self, **kw):
+        span = hook.build_model_span("sess-1", _usage_event(), "turn-1", **kw)
+        return span["start_ms"], span["end_ms"], json.loads(span["attributes"])
+
+    def test_a_measured_duration_moves_the_start_back_and_marks_the_span_approximate(self):
+        start, end, attrs = self._span(duration_ms=2500)
+        self.assertEqual(end - start, 2500)
+        self.assertEqual(attrs["marveen.duration.source"], "transcript")
+
+    def test_without_a_duration_the_span_is_as_before_and_unmarked(self):
+        for kw in ({}, {"duration_ms": None}):
+            start, end, attrs = self._span(**kw)
+            self.assertEqual(start, end)
+            self.assertNotIn("marveen.duration.source", attrs)
+
+    def test_a_duration_that_is_not_plausible_is_ignored_not_trusted(self):
+        for bad in (0, -5, hook.DURATION_MAX_MS + 1, True, "3000", 2.5, float("nan")):
+            start, end, attrs = self._span(duration_ms=bad)
+            self.assertEqual(start, end, bad)
+            self.assertNotIn("marveen.duration.source", attrs, bad)
+
+    def test_the_cap_itself_is_accepted(self):
+        start, end, _ = self._span(duration_ms=hook.DURATION_MAX_MS)
+        self.assertEqual(end - start, hook.DURATION_MAX_MS)
+
+    def test_the_span_still_carries_the_token_attributes_next_to_the_marker(self):
+        span = hook.build_model_span("sess-1", _usage_event(input_tokens=10, output_tokens=5), "turn-1", duration_ms=1000)
+        attrs = json.loads(span["attributes"])
+        self.assertEqual((attrs["input_tokens"], attrs["output_tokens"], attrs["model"]), (10, 5, "claude-test-model"))
 
 
 def _tline(uuid, parent, kind, ts, msg_id=None, extra=None):
@@ -668,267 +623,69 @@ class TestModelCallDuration(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 0.5)
 
 
-class TestOtelSpanWrites(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def test_write_model_call_span_inserts_row(self):
-        ev = _usage_event(input_tokens=10, output_tokens=5, cache_read=1, cache_creation=2)
-        span_id = hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", ev, "turn-1")
-        self.assertEqual(span_id, "msg_1")
-        row = self.conn.execute(
-            "SELECT trace_id, span_id, parent_span_id, agent_id, operation, status FROM otel_spans WHERE span_id = ?",
-            (span_id,),
-        ).fetchone()
-        self.assertEqual(row, ("sess-1", "msg_1", "turn-1", MAIN_AGENT, "model.call", "ok"))
-
-    def span_row(self):
-        return self.conn.execute("SELECT start_ms, end_ms, attributes FROM otel_spans WHERE span_id = 'msg_1'").fetchone()
-
-    def test_a_measured_duration_moves_the_start_back_and_marks_the_span_approximate(self):
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1", duration_ms=2500)
-        start, end, attrs = self.span_row()
-        self.assertEqual(end - start, 2500)
-        self.assertEqual(json.loads(attrs)["marveen.duration.source"], "transcript")
-
-    def test_without_a_duration_the_span_is_as_before_and_unmarked(self):
-        for kw in ({}, {"duration_ms": None}):
-            self.conn.execute("DELETE FROM otel_spans")
-            hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1", **kw)
-            start, end, attrs = self.span_row()
-            self.assertEqual(start, end)
-            self.assertNotIn("marveen.duration.source", json.loads(attrs))
-
-    def test_a_duration_that_is_not_plausible_is_ignored_not_trusted(self):
-        for bad in (0, -5, hook.DURATION_MAX_MS + 1, True, "3000", 2.5, float("nan")):
-            self.conn.execute("DELETE FROM otel_spans")
-            hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1", duration_ms=bad)
-            start, end, attrs = self.span_row()
-            self.assertEqual(start, end, bad)
-            self.assertNotIn("marveen.duration.source", json.loads(attrs), bad)
-
-    def test_the_cap_itself_is_accepted(self):
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1", duration_ms=hook.DURATION_MAX_MS)
-        start, end, _ = self.span_row()
-        self.assertEqual(end - start, hook.DURATION_MAX_MS)
-
-    def test_the_span_still_carries_the_token_attributes_next_to_the_marker(self):
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(input_tokens=10, output_tokens=5), "turn-1", duration_ms=1000)
-        attrs = json.loads(self.span_row()[2])
-        self.assertEqual((attrs["input_tokens"], attrs["output_tokens"], attrs["model"]), (10, 5, "claude-test-model"))
-
-    def test_span_is_stamped_with_the_served_tenant(self):
-        self.conn.execute("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('acme', ?, 1)", (MAIN_AGENT,))
-        self.conn.commit()
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1")
-        self.assertEqual(self.conn.execute("SELECT tenant_id FROM otel_spans").fetchone(), ("acme",))
-
-    def test_span_of_a_shared_agent_without_context_is_null(self):
-        self.conn.executemany(
-            "INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)",
-            [("acme", MAIN_AGENT), ("globex", MAIN_AGENT)],
-        )
-        self.conn.commit()
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1")
-        self.assertEqual(self.conn.execute("SELECT tenant_id FROM otel_spans").fetchone(), (None,))
-
-    def test_span_still_lands_before_the_column_exists(self):
-        # The script can be deployed before the dashboard applied the migration that adds tenant_id.
-        self.conn.execute("ALTER TABLE otel_spans DROP COLUMN tenant_id")
-        self.conn.commit()
-        span_id = hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1")
-        self.assertEqual(span_id, "msg_1")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM otel_spans").fetchone(), (1,))
-
-    def test_write_model_call_span_missing_id_returns_none(self):
-        ev = _usage_event()
-        del ev["message"]["id"]
-        self.assertIsNone(hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", ev, None))
-        count = self.conn.execute("SELECT COUNT(*) FROM otel_spans").fetchone()[0]
-        self.assertEqual(count, 0)
-
-    def test_write_agent_turn_span_inserts_running_row(self):
-        turn_ev = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        span_id = hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn_ev, 1700000000000)
-        self.assertEqual(span_id, "turn-1")
-        row = self.conn.execute(
-            "SELECT operation, status, end_ms, parent_span_id FROM otel_spans WHERE span_id = ?", (span_id,)
-        ).fetchone()
-        self.assertEqual(row, ("agent.turn", "running", 1700000000000, None))
-
-    def test_write_agent_turn_span_rolls_end_ms_forward(self):
-        turn_ev = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn_ev, 1000)
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn_ev, 2000)
-        end_ms = self.conn.execute("SELECT end_ms FROM otel_spans WHERE span_id = 'turn-1'").fetchone()[0]
-        self.assertEqual(end_ms, 2000)
-        count = self.conn.execute("SELECT COUNT(*) FROM otel_spans").fetchone()[0]
-        self.assertEqual(count, 1)
-
-    def test_close_stale_turn_spans_closes_other_running_spans_only(self):
-        turn1 = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        turn2 = _user_event(uuid="turn-2", ts="2026-09-08T09:05:00.000Z")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 1000)
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn2, 2000)
-        hook.close_stale_turn_spans(self.conn, "sess-1", keep_span_id="turn-2")
-        rows = dict(self.conn.execute(
-            "SELECT span_id, status FROM otel_spans WHERE operation = 'agent.turn'"
-        ).fetchall())
-        self.assertEqual(rows, {"turn-1": "ok", "turn-2": "running"})
-
-    def _mark_exported(self, span_id):
-        self.conn.execute("UPDATE otel_spans SET exported_at = 5 WHERE span_id = ?", (span_id,))
-        self.conn.commit()
-
-    def _exported_at(self, span_id):
-        return self.conn.execute("SELECT exported_at FROM otel_spans WHERE span_id = ?", (span_id,)).fetchone()[0]
-
-    def test_turn_exported_idle_goes_out_again_when_the_next_turn_closes_it(self):
-        # The push exporter sends a running turn that sat idle; if the session then goes on and the next
-        # turn boundary closes it for real, the closed state must be exported (exported_at cleared).
-        turn1 = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        turn2 = _user_event(uuid="turn-2", ts="2026-09-08T09:05:00.000Z")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 1000)
-        self._mark_exported("turn-1")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn2, 2000)
-        hook.close_stale_turn_spans(self.conn, "sess-1", keep_span_id="turn-2")
-        self.assertIsNone(self._exported_at("turn-1"))
-        self.assertEqual(self.conn.execute("SELECT status FROM otel_spans WHERE span_id='turn-1'").fetchone()[0], "ok")
-
-    def test_close_stale_leaves_exported_at_of_a_span_it_does_not_close(self):
-        turn1 = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        turn2 = _user_event(uuid="turn-2", ts="2026-09-08T09:05:00.000Z")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 1000)
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn2, 2000)
-        hook.close_stale_turn_spans(self.conn, "sess-1", keep_span_id="turn-2")
-        self._mark_exported("turn-1")  # already closed and exported: a second close pass must not re-queue it
-        hook.close_stale_turn_spans(self.conn, "sess-1", keep_span_id="turn-2")
-        self.assertEqual(self._exported_at("turn-1"), 5)
-
-    def test_exported_turn_that_keeps_running_is_queued_again_only_when_end_ms_moves(self):
-        turn1 = _user_event(uuid="turn-1", ts="2026-09-08T09:00:00.000Z")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 1000)
-        self._mark_exported("turn-1")
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 1000)  # same values: no change
-        self.assertEqual(self._exported_at("turn-1"), 5)
-        hook.write_agent_turn_span(self.conn, MAIN_AGENT, "sess-1", turn1, 3000)  # the turn went on
-        self.assertIsNone(self._exported_at("turn-1"))
-
-    def test_model_call_span_rewritten_with_the_same_values_stays_exported(self):
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1")
-        self._mark_exported("msg_1")
-        hook.write_model_call_span(self.conn, MAIN_AGENT, "sess-1", _usage_event(), "turn-1")
-        self.assertEqual(self._exported_at("msg_1"), 5)
+def _facts(own=None, recent=(), cards=(), last_outgoing=None):
+    """The facts dict render_handoff takes (what facts_from_route returns)."""
+    return {"own": own, "recent": list(recent), "cards": list(cards), "last_outgoing": last_outgoing}
 
 
-class TestRecordHandoffAudit(unittest.TestCase):
-    """Audit-trail instrumentation: every HANDOFF firing must land a
-    verdict='handoff' hook_audit_log row."""
-
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def test_inserts_expected_row(self):
-        hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62)
-        row = self.conn.execute(
-            "SELECT agent_id, hook_type, verdict, tool_name, reason, session_id, trigger_source FROM hook_audit_log"
-        ).fetchone()
-        self.assertEqual(row, (MAIN_AGENT, "PostToolUse", "handoff", "Bash", "ctx=62%", "sess-1", "watchdog"))
-
-    def test_row_is_stamped_with_the_served_tenant(self):
-        self.conn.execute("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('acme', ?, 1)", (MAIN_AGENT,))
-        self.conn.commit()
-        hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62)
-        self.assertEqual(self.conn.execute("SELECT tenant_id FROM hook_audit_log").fetchone(), ("acme",))
-
-    def test_row_still_lands_before_the_column_exists(self):
-        self.conn.execute("ALTER TABLE hook_audit_log DROP COLUMN tenant_id")
-        self.conn.commit()
-        hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM hook_audit_log").fetchone(), (1,))
-
-    def test_never_raises_on_a_closed_connection(self):
-        self.conn.close()
-        try:
-            hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62)
-        except Exception as e:  # pragma: no cover -- the point of the test is that this doesn't happen
-            self.fail(f"record_handoff_audit raised: {e!r}")
-        self.conn = sqlite3.connect(self.tmp.name)  # reopen (schema already on disk) so tearDown's close() is valid
+def _own(status="active", summary="doing the thing", task_ref=None):
+    return {"task_ref": task_ref, "status": status, "summary": summary}
 
 
-class TestBuildHandoff(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
+_NOW = datetime.datetime(2026, 11, 29, 10, 0, 0, tzinfo=datetime.timezone.utc)
 
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
+
+class TestRenderHandoff(unittest.TestCase):
+    """render_handoff over a facts dict (ported from the build_handoff cells that seeded a SQLite file: the facts now come
+    from the watchdog-facts route, so the SELECTs, their LIMITs and their per-agent filters are the server's)."""
+
+    def render(self, facts, pct=0.62, tokens=248000, threshold=400000):
+        return hook.render_handoff(facts, pct, tokens, threshold, now=_NOW)
 
     def test_includes_blackboard_kanban_and_pct(self):
-        self.conn.execute(
-            "INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) VALUES "
-            "('b1', ?, 'card-1', 'active', 'doing the thing', 100)", (MAIN_AGENT,)
-        )
-        self.conn.execute(
-            "INSERT INTO kanban_cards (id, title, status, assignee, updated_at, archived_at) VALUES "
-            "('c1', 'Open task', 'in_progress', ?, 100, NULL)", (MAIN_AGENT,)
-        )
-        self.conn.execute(
-            "INSERT INTO agent_messages (from_agent, to_agent, content, created_at) VALUES (?, 'peer', 'next step text', 200)",
-            (MAIN_AGENT,),
-        )
-        self.conn.commit()
-        text = hook.build_handoff(self.conn, MAIN_AGENT, 0.62, 248000, 400000)
-        self.assertIn("CONTEXT-WATCHDOG HANDOFF", text)
-        self.assertIn("doing the thing", text)
-        self.assertIn("Open task", text)
-        self.assertIn("next step text", text)
-        self.assertIn("62%", text)
-        self.assertIn("[/CONTEXT-WATCHDOG HANDOFF]", text)
+        text = self.render(_facts(
+            own=_own(task_ref="card-1"),
+            recent=[{"agent_id": "agent-b", "status": "blocked", "summary": "peer stuck"}],
+            cards=[{"number": 3, "title": "Open task", "status": "in_progress"}],
+            last_outgoing="next step text"))
+        self.assertEqual(text.split("\n"), [
+            "[CONTEXT-WATCHDOG HANDOFF -- 2026-11-29T10:00:00+00:00]",
+            "Aktualis feladat (active): doing the thing [kanban card-1]",
+            hook.HANDOFF_CLOSE_ROW_NOTE,
+            "Blackboard (utolso 3):",
+            "  - agent-b [blocked]: peer stuck",
+            "Nyitott kartyak:",
+            "  - #3 [in_progress]: Open task",
+            "Kovetkezo lepes (utolso kimeno uzenetbol): next step text",
+            "Context hasznalat: 248,000 / 400,000 tokens (62%)",
+            "[/CONTEXT-WATCHDOG HANDOFF]",
+        ])
 
     def test_truncates_to_max_chars(self):
-        long_summary = "x" * 5000
-        self.conn.execute(
-            "INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) VALUES "
-            "('b1', ?, NULL, 'active', ?, 100)", (MAIN_AGENT, long_summary)
-        )
-        self.conn.commit()
-        text = hook.build_handoff(self.conn, MAIN_AGENT, 0.9, 360000, 400000)
+        text = self.render(_facts(recent=[{"agent_id": "agent-b", "status": "active", "summary": "x" * 5000}]), 0.9, 360000)
         self.assertLessEqual(len(text), hook.MAX_HANDOFF_CHARS + len("\n... [truncated]\n[/CONTEXT-WATCHDOG HANDOFF]"))
         self.assertTrue(text.endswith("[/CONTEXT-WATCHDOG HANDOFF]"))
+        self.assertIn("... [truncated]", text)
 
-    def test_empty_db_still_returns_header_and_pct(self):
-        text = hook.build_handoff(self.conn, MAIN_AGENT, 0.6, 240000, 400000)
-        self.assertIn("CONTEXT-WATCHDOG HANDOFF", text)
-        self.assertIn("60%", text)
+    def test_a_long_own_summary_and_a_long_last_message_are_clipped(self):
+        text = self.render(_facts(own=_own(summary="y" * 5000), last_outgoing="z" * 5000))
+        self.assertIn("y" * hook.HANDOFF_SUMMARY_MAX_CHARS, text)
+        self.assertNotIn("y" * (hook.HANDOFF_SUMMARY_MAX_CHARS + 1), text)
+        self.assertIn("z" * 300, text)
+        self.assertNotIn("z" * 301, text)
 
-    def _own_row(self, status, agent=None, summary="doing the thing"):
-        self.conn.execute(
-            "INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) VALUES "
-            "(?, ?, NULL, ?, ?, 100)", ("b-" + status, agent or MAIN_AGENT, status, summary)
-        )
-        self.conn.commit()
+    def test_empty_facts_still_return_header_and_pct(self):
+        text = self.render(_facts(), 0.6, 240000)
+        self.assertEqual(text.split("\n"), [
+            "[CONTEXT-WATCHDOG HANDOFF -- 2026-11-29T10:00:00+00:00]",
+            "Context hasznalat: 240,000 / 400,000 tokens (60%)",
+            "[/CONTEXT-WATCHDOG HANDOFF]",
+        ])
 
     def test_an_open_own_row_comes_with_the_instruction_to_close_it(self):
         for status in ("active", "stale"):
             with self.subTest(status=status):
-                self.conn.execute("DELETE FROM fleet_blackboard")
-                self._own_row(status)
-                text = hook.build_handoff(self.conn, MAIN_AGENT, 0.62, 248000, 400000)
+                text = self.render(_facts(own=_own(status)))
                 self.assertIn("Aktualis feladat (%s): doing the thing" % status, text)
                 self.assertIn(hook.HANDOFF_CLOSE_ROW_NOTE, text)
                 self.assertIn("done", hook.HANDOFF_CLOSE_ROW_NOTE)
@@ -941,31 +698,28 @@ class TestBuildHandoff(unittest.TestCase):
     def test_a_closed_or_missing_own_row_gets_no_instruction(self):
         for status in ("done", "blocked", "assigned"):
             with self.subTest(status=status):
-                self.conn.execute("DELETE FROM fleet_blackboard")
-                self._own_row(status)
-                text = hook.build_handoff(self.conn, MAIN_AGENT, 0.62, 248000, 400000)
+                text = self.render(_facts(own=_own(status)))
                 self.assertIn("Aktualis feladat (%s)" % status, text)
                 self.assertNotIn(hook.HANDOFF_CLOSE_ROW_NOTE, text)
-        self.conn.execute("DELETE FROM fleet_blackboard")
-        self.conn.commit()
-        self.assertNotIn(hook.HANDOFF_CLOSE_ROW_NOTE, hook.build_handoff(self.conn, MAIN_AGENT, 0.6, 240000, 400000))
+        self.assertNotIn(hook.HANDOFF_CLOSE_ROW_NOTE, self.render(_facts(), 0.6, 240000))
 
     def test_another_agents_open_row_is_not_my_instruction(self):
-        self._own_row("active", agent="agent-other")
-        text = hook.build_handoff(self.conn, MAIN_AGENT, 0.6, 240000, 400000)
+        # a peer's row is only ever in `recent`: it is listed, but it is never "my" current task and brings no note
+        text = self.render(_facts(recent=[{"agent_id": "agent-other", "status": "active", "summary": "peer work"}]), 0.6, 240000)
         self.assertNotIn(hook.HANDOFF_CLOSE_ROW_NOTE, text)
         self.assertNotIn("Aktualis feladat", text)
+        self.assertIn("agent-other [active]: peer work", text)
 
     def test_the_instruction_survives_the_size_cap_with_a_long_summary(self):
-        self._own_row("active", summary="x" * 5000)
-        text = hook.build_handoff(self.conn, MAIN_AGENT, 0.9, 360000, 400000)
+        text = self.render(_facts(own=_own("active", summary="x" * 5000)), 0.9, 360000)
         self.assertIn(hook.HANDOFF_CLOSE_ROW_NOTE, text)
         self.assertTrue(text.endswith("[/CONTEXT-WATCHDOG HANDOFF]"))
 
     def test_the_note_does_not_change_between_calls_so_the_dedup_hash_is_stable(self):
-        self._own_row("active")
-        a = hook.build_handoff(self.conn, MAIN_AGENT, 0.62, 248000, 400000)
-        b = hook.build_handoff(self.conn, MAIN_AGENT, 0.64, 256000, 400000)
+        facts = _facts(own=_own("active"))
+        a = self.render(facts, 0.62, 248000)
+        b = self.render(facts, 0.64, 256000)
+        self.assertNotEqual(a, b)
         self.assertEqual(hook._hash_handoff_text(a), hook._hash_handoff_text(b))
         self.assertTrue(len(hook.HANDOFF_CLOSE_ROW_NOTE) < 300)
 
@@ -1024,19 +778,15 @@ class TestPctBand(unittest.TestCase):
         self.assertNotEqual(hook._pct_band(95), hook._pct_band(90))
 
 
-class TestShouldEmitHandoff(unittest.TestCase):
-    """The HANDOFF dedup gate. No new persistent state: reads its own prior
-    'handoff' row back out of hook_audit_log via should_emit_handoff()."""
+class TestDecideEmit(unittest.TestCase):
+    """The HANDOFF dedup gate over the prior row tuple (ts, reason, content_hash) or None (the route's prior_handoff
+    answer). Ported from the should_emit_handoff cells: the SELECT of the prior row, its per-agent and per-session scope
+    and the fail-open on a query error are gone from the hook (the scope is the server's, see
+    src/__tests__/hooks-watchdog-facts-route.test.ts 'prior_handoff'; a FAILED read is now fail-CLOSED, see
+    context-watchdog-pg.test.py test_every_prior_handoff_failure_injects_nothing_it_never_fails_open)."""
 
     def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
         self.calls = []  # tracks how many times build_text was actually invoked
-
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
 
     def _build_text(self, text="HANDOFF BODY"):
         def _fn():
@@ -1044,76 +794,52 @@ class TestShouldEmitHandoff(unittest.TestCase):
             return text
         return _fn
 
-    def _seed_prev(self, session_id="sess-1", pct=0.62, ts=1_000_000, content_hash="aaaaaaaa", agent_id=None):
-        self.conn.execute(
-            "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source) "
-            "VALUES (?, ?, 'PostToolUse', 'handoff', 'Bash', ?, ?, ?, 'watchdog')",
-            (ts, agent_id or MAIN_AGENT, content_hash, f"ctx={round(pct*100)}%", session_id),
-        )
-        self.conn.commit()
+    @staticmethod
+    def _prev(pct=0.62, ts=1_000_000, content_hash="aaaaaaaa"):
+        return (ts, f"ctx={round(pct*100)}%", content_hash)
 
     def test_first_crossing_with_no_prior_row_emits(self):
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.62, 1_000_100, self._build_text()
-        )
-        self.assertTrue(should_emit)
-        # Rule 1 decides without needing the text -- build_text must not run.
+        self.assertEqual(hook.decide_emit(None, 0.62, 1_000_100, self._build_text()), (True, None, None))
+        # Rule 1 decides without needing the text -- build_text must not run (it is a route call).
         self.assertEqual(self.calls, [])
 
     def test_same_band_same_hash_skips(self):
-        self._seed_prev(pct=0.62, ts=1_000_000, content_hash="samehash1")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_050, self._build_text("HANDOFF BODY")
-        )
-        self.assertFalse(should_emit)
+        prev = self._prev(0.62, 1_000_000, hook._hash_handoff_text("HANDOFF BODY"))
+        self.assertEqual(hook.decide_emit(prev, 0.63, 1_000_050, self._build_text("HANDOFF BODY")), (False, None, None))
 
     def test_band_change_emits_even_with_identical_content(self):
-        self._seed_prev(pct=0.68, ts=1_000_000, content_hash=hook._hash_handoff_text("HANDOFF BODY"))
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.71, 1_000_010, self._build_text("HANDOFF BODY")
-        )
-        self.assertTrue(should_emit)
+        prev = self._prev(0.68, 1_000_000, hook._hash_handoff_text("HANDOFF BODY"))
+        self.assertEqual(hook.decide_emit(prev, 0.71, 1_000_010, self._build_text("HANDOFF BODY")), (True, None, None))
         # Rule 2 decides without needing the text.
         self.assertEqual(self.calls, [])
 
     def test_band_drop_back_down_also_emits(self):
         # After a compact/restart pct can fall back into an EARLIER band --
         # rule 2 is a plain band inequality, not just an upward step.
-        self._seed_prev(pct=0.85, ts=1_000_000, content_hash="whatever1")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.61, 1_000_010, self._build_text()
-        )
-        self.assertTrue(should_emit)
+        self.assertTrue(hook.decide_emit(self._prev(0.85, content_hash="whatever1"), 0.61, 1_000_010, self._build_text())[0])
+        self.assertEqual(self.calls, [])
+
+    def test_the_95_band_is_distinct_from_the_rest_of_the_90s(self):
+        self.assertTrue(hook.decide_emit(self._prev(0.93), 0.96, 1_000_010, self._build_text())[0])
 
     def test_five_point_same_band_drop_emits(self):
-        self._seed_prev(pct=0.68, ts=1_000_000, content_hash="whatever2")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_010, self._build_text()
-        )
-        self.assertTrue(should_emit)
+        self.assertTrue(hook.decide_emit(self._prev(0.68, content_hash="whatever2"), 0.63, 1_000_010, self._build_text())[0])
+        self.assertEqual(self.calls, [])
 
     def test_four_point_same_band_drop_does_not_alone_trigger_rule_3(self):
         # <5-point drop, same band, identical content -> falls through to
         # rule 4 and skips (not enough time elapsed either).
-        h = hook._hash_handoff_text("HANDOFF BODY")
-        self._seed_prev(pct=0.68, ts=1_000_000, content_hash=h)
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.65, 1_000_010, self._build_text("HANDOFF BODY")
-        )
-        self.assertFalse(should_emit)
+        prev = self._prev(0.68, 1_000_000, hook._hash_handoff_text("HANDOFF BODY"))
+        self.assertFalse(hook.decide_emit(prev, 0.65, 1_000_010, self._build_text("HANDOFF BODY"))[0])
+        self.assertEqual(self.calls, [1])  # it did reach rule 4
 
     def test_content_changed_but_under_300s_skips(self):
-        self._seed_prev(pct=0.62, ts=1_000_000, content_hash="old-hash1")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_000 + 299, self._build_text("NEW BODY")
-        )
-        self.assertFalse(should_emit)
+        prev = self._prev(0.62, 1_000_000, "old-hash1")
+        self.assertEqual(hook.decide_emit(prev, 0.63, 1_000_000 + 299, self._build_text("NEW BODY")), (False, None, None))
 
     def test_content_changed_and_at_least_300s_emits_with_the_built_text_reused(self):
-        self._seed_prev(pct=0.62, ts=1_000_000, content_hash="old-hash1")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_000 + 300, self._build_text("NEW BODY")
-        )
+        prev = self._prev(0.62, 1_000_000, "old-hash1")
+        should_emit, text, content_hash = hook.decide_emit(prev, 0.63, 1_000_000 + 300, self._build_text("NEW BODY"))
         self.assertTrue(should_emit)
         self.assertEqual(text, "NEW BODY")
         self.assertEqual(content_hash, hook._hash_handoff_text("NEW BODY"))
@@ -1121,385 +847,318 @@ class TestShouldEmitHandoff(unittest.TestCase):
         self.assertEqual(self.calls, [1])
 
     def test_at_or_above_90pct_uses_the_60s_gap_not_300s(self):
-        self._seed_prev(pct=0.91, ts=1_000_000, content_hash="old-hash2")
         # 65s later: would skip under the normal 300s rule, must emit under 90%+'s 60s rule.
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.92, 1_000_065, self._build_text("NEW BODY 2")
-        )
-        self.assertTrue(should_emit)
+        self.assertTrue(hook.decide_emit(self._prev(0.91, content_hash="old-hash2"), 0.92, 1_000_065, self._build_text("NEW BODY 2"))[0])
 
     def test_at_or_above_90pct_under_60s_still_skips(self):
-        self._seed_prev(pct=0.91, ts=1_000_000, content_hash="old-hash3")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.92, 1_000_059, self._build_text("NEW BODY 3")
-        )
-        self.assertFalse(should_emit)
-
-    def test_query_failure_fails_open_and_emits(self):
-        self.conn.close()  # any query against it now raises
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_100, self._build_text()
-        )
-        self.assertTrue(should_emit)
-        self.conn = sqlite3.connect(self.tmp.name)  # reopen so tearDown's close() is valid
-
-    def test_two_sessions_are_independent(self):
-        self._seed_prev(session_id="sess-A", pct=0.62, ts=1_000_000, content_hash="hash-a")
-        # sess-B has no prior row at all -- must be treated as a first crossing.
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-B", 0.63, 1_000_010, self._build_text()
-        )
-        self.assertTrue(should_emit)
-
-    def test_a_skipped_call_writes_no_audit_row(self):
-        # Integration-shaped: mirrors exactly what main() does with the
-        # (should_emit, text, content_hash) result.
-        h = hook._hash_handoff_text("HANDOFF BODY")
-        self._seed_prev(pct=0.62, ts=1_000_000, content_hash=h)
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_010, self._build_text("HANDOFF BODY")
-        )
-        self.assertFalse(should_emit)
-        if should_emit:  # pragma: no cover -- mirrors main()'s guard exactly
-            hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.63, content_hash)
-        count = self.conn.execute(
-            "SELECT COUNT(*) FROM hook_audit_log WHERE session_id = ?", ("sess-1",)
-        ).fetchone()[0]
-        self.assertEqual(count, 1)  # only the seeded prev row -- no new one
+        self.assertFalse(hook.decide_emit(self._prev(0.91, content_hash="old-hash3"), 0.92, 1_000_059, self._build_text("NEW BODY 3"))[0])
 
     def test_identical_hash_skips_even_with_a_long_time_gap(self):
         # Rule 4 is content-changed AND enough time elapsed -- both must
         # hold. A long gap alone must not override an identical hash (this
         # kills a mutant that drops the hash-equality check and gates on
         # elapsed time alone).
-        h = hook._hash_handoff_text("HANDOFF BODY")
-        self._seed_prev(pct=0.62, ts=1_000_000, content_hash=h)
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_000 + 301, self._build_text("HANDOFF BODY")
-        )
-        self.assertFalse(should_emit)
-
-    def test_a_different_agent_id_with_the_same_session_id_is_not_deduped_against(self):
-        # session_id alone is not a safe dedup key -- two fleet agents could
-        # in principle share a session_id, and one agent's prior HANDOFF must
-        # never suppress another agent's first crossing.
-        self._seed_prev(session_id="sess-1", pct=0.62, ts=1_000_000, content_hash="other-agents-hash", agent_id="other-agent")
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_010, self._build_text()
-        )
-        self.assertTrue(should_emit)
+        prev = self._prev(0.62, 1_000_000, hook._hash_handoff_text("HANDOFF BODY"))
+        self.assertEqual(hook.decide_emit(prev, 0.63, 1_000_000 + 301, self._build_text("HANDOFF BODY")), (False, None, None))
 
     def test_unparseable_prior_reason_emits(self):
         # A prior 'handoff' row whose reason doesn't match "ctx=NN%" (should
         # never happen in practice, but the parse is best-effort) must not
-        # crash the gate or silently suppress -- fail open, same as no prior
-        # row at all.
-        self.conn.execute(
-            "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source) "
-            "VALUES (1000000, ?, 'PostToolUse', 'handoff', 'Bash', 'x', 'not-a-pct-format', 'sess-1', 'watchdog')",
-            (MAIN_AGENT,),
-        )
-        self.conn.commit()
-        should_emit, text, content_hash = hook.should_emit_handoff(
-            self.conn, MAIN_AGENT, "sess-1", 0.63, 1_000_010, self._build_text()
-        )
-        self.assertTrue(should_emit)
+        # crash the gate or silently suppress -- same as no prior row at all.
+        for reason in ("not-a-pct-format", "", None):
+            with self.subTest(reason=reason):
+                self.assertEqual(hook.decide_emit((1_000_000, reason, "x"), 0.63, 1_000_010, self._build_text()), (True, None, None))
+        self.assertEqual(self.calls, [])
 
 
-class TestRecordHandoffAuditContentHash(unittest.TestCase):
+# ---------------------------------------------------------------------------------------------------------------------
+# main() when the install is NOT on PostgreSQL: a silent no-op. A real hook subprocess, run from the isolated install
+# root (empty store, no marker), with no MARVEEN_PG_URL anywhere.
+
+NOT_PG_TOKENS_PAST_THE_LINE = 260000   # 65% of the 400000 default threshold: the "past the line" fixture
+NOT_PG_TOKENS_FAR_PAST = 600000        # more than the whole threshold
+CWD_A = os.path.join(_INSTALL_DIR, "agents", "agent-a")
+CWD_B = os.path.join(_INSTALL_DIR, "agents", "agent-b")
+STORE_DIR = os.path.join(_INSTALL_DIR, "store")
+
+# sqlite3.connect raises and leaves a marker: the hook must never reach it (a connect to :memory: changes no byte, so the
+# byte checks alone would not see it).
+POISON = """
+import os, sqlite3
+def _boom(*a, **k):
+    with open(os.environ["POISON_MARK"], "w") as f:
+        f.write("sqlite3.connect")
+    raise RuntimeError("sqlite3.connect reached")
+sqlite3.connect = _boom
+"""
+
+
+def _sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def tree_digest(root):
+    """Everything under `root`: every directory (empty ones too) and the sha256 of every file's bytes, as one dict, so a
+    created, removed, rewritten or appended file, journal or directory shows as a difference (and says which)."""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        out[os.path.relpath(dirpath, root) + "/"] = "dir"
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root)
+            try:
+                out[rel] = _sha(path)
+            except OSError as e:
+                out[rel] = "unreadable:" + type(e).__name__
+    return out
+
+
+class ConnectionCounter:
+    """A listening socket standing in for the dashboard: every connection attempt of the hook lands in its accept queue
+    (the kernel completes the handshake), `pending()` drains and counts them. It never answers."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(32)
+        self.sock.setblocking(False)
+        self.url = "http://127.0.0.1:%d" % self.sock.getsockname()[1]
+        self.seen = 0
+
+    def pending(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except (BlockingIOError, InterruptedError):
+                return self.seen
+            self.seen += 1
+            conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
+class TestTreeDigest(unittest.TestCase):
+    """The checksum the no-op cells rest on has to see every kind of change, or "unchanged" proves nothing."""
+
+    def test_sees_a_new_file_a_rewrite_an_append_a_new_empty_directory_and_a_removal(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a"), "wb") as f:
+                f.write(b"one")
+            base = tree_digest(d)
+            self.assertEqual(tree_digest(d), base)
+            with open(os.path.join(d, "b"), "wb") as f:
+                f.write(b"")
+            self.assertNotEqual(tree_digest(d), base)
+            os.unlink(os.path.join(d, "b"))
+            self.assertEqual(tree_digest(d), base)
+            with open(os.path.join(d, "a"), "ab") as f:
+                f.write(b"x")
+            self.assertNotEqual(tree_digest(d), base)
+            with open(os.path.join(d, "a"), "wb") as f:
+                f.write(b"two")  # same length, other bytes
+            self.assertNotEqual(tree_digest(d), base)
+            with open(os.path.join(d, "a"), "wb") as f:
+                f.write(b"one")
+            self.assertEqual(tree_digest(d), base)
+            os.mkdir(os.path.join(d, "sub"))
+            self.assertNotEqual(tree_digest(d), base)
+            os.rmdir(os.path.join(d, "sub"))
+            os.unlink(os.path.join(d, "a"))
+            self.assertNotEqual(tree_digest(d), base)
+
+
+class TestNotPostgresIsASilentNoop(unittest.TestCase):
+    """The hook on an install that is not on PostgreSQL: exit 0, nothing on stdout (no additionalContext), nothing on
+    stderr, no network call, nothing written anywhere. The mutants that turn these red: any SQLite write, any SQLite read
+    that drives an injection, any stdout injection, any stderr line, any route call on the not-PG branch."""
+
+    @classmethod
+    def setUpClass(cls):
+        # The isolated store as it is before any cell ran. A before/after comparison per cell cannot see a hook that writes
+        # the SAME file on every run (the first run creates it, the later cells then start from it), so every cell also
+        # compares the store, minus its own decoy, with THIS.
+        cls.pristine_store = tree_digest(STORE_DIR)
+
     def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.conn = _make_db(self.tmp.name)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.empty = os.path.join(self.tmp.name, "empty")
+        self.work = os.path.join(self.tmp.name, "work")
+        self.poison_dir = os.path.join(self.tmp.name, "poison")
+        for d in (self.empty, self.work, self.poison_dir):
+            os.mkdir(d)
+        with open(os.path.join(self.poison_dir, "sitecustomize.py"), "w") as f:
+            f.write(POISON)
+        self.poison_mark = os.path.join(self.tmp.name, "poison.mark")
+        self.token_file = os.path.join(self.work, "token")
+        with open(self.token_file, "w") as f:
+            f.write("test-token-agent-a")
+        self.transcript = os.path.join(self.work, "transcript.jsonl")
+        self.counter = ConnectionCounter()
+        self.addCleanup(self.counter.close)
 
-    def tearDown(self):
-        self.conn.close()
-        os.unlink(self.tmp.name)
-
-    def test_content_hash_is_stored_when_given(self):
-        hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62, "deadbeef")
-        row = self.conn.execute("SELECT content_hash FROM hook_audit_log").fetchone()
-        self.assertEqual(row[0], "deadbeef")
-
-    def test_content_hash_defaults_to_null(self):
-        hook.record_handoff_audit(self.conn, MAIN_AGENT, "sess-1", "Bash", 0.62)
-        row = self.conn.execute("SELECT content_hash FROM hook_audit_log").fetchone()
-        self.assertIsNone(row[0])
-
-
-class TestMainSubprocess(unittest.TestCase):
-    """main()'s contract via subprocess: ALWAYS exit 0 (logging-category,
-    fail-open -- see module docstring); a HANDOFF is only emitted on stdout
-    once the pct threshold is crossed."""
-
-    def setUp(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self.tmpdir.name, "test.db")
+        # The decoy at the LEDGER_DB_PATH location, INSIDE the isolated store (so the store checksum covers it). Its
+        # content would drive an injection if the hook still read it: a 1000-token threshold, an open blackboard row,
+        # an open card and a last message for the agent.
+        os.makedirs(STORE_DIR, exist_ok=True)
+        self.db_path = os.path.join(STORE_DIR, "ledger-decoy.db")
+        self.addCleanup(self._remove_decoy)
         conn = _make_db(self.db_path)
-        conn.execute(
-            "INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
-            "VALUES (?, 'context_restart_gate', ?, 'default', 0)",
-            (MAIN_AGENT, json.dumps({"enabled": True, "thresholdTokens": 400000})),
-        )
+        for agent in ("agent-a", "agent-b"):
+            conn.execute("INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
+                         "VALUES (?, 'context_restart_gate', ?, 'default', 0)", (agent, json.dumps({"thresholdTokens": 1000})))
+            conn.execute("INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) "
+                         "VALUES (?, ?, 'card-decoy', 'active', 'decoy work item', 100)", ("b-" + agent, agent))
+        conn.execute("INSERT INTO kanban_cards (id, title, status, assignee, updated_at, archived_at) "
+                     "VALUES ('k1', 'Decoy card', 'in_progress', 'agent-a', 100, NULL)")
+        conn.execute("INSERT INTO agent_messages (from_agent, to_agent, content, created_at) "
+                     "VALUES ('agent-a', 'agent-b', 'decoy next step', 100)")
         conn.commit()
         conn.close()
-        self.transcript_path = os.path.join(self.tmpdir.name, "transcript.jsonl")
+        self.db_sha = _sha(self.db_path)
+        self.db_mtime = os.stat(self.db_path).st_mtime_ns
 
-    def tearDown(self):
-        self.tmpdir.cleanup()
+    def _remove_decoy(self):
+        for name in os.listdir(STORE_DIR):
+            if name.startswith("ledger-decoy"):
+                os.unlink(os.path.join(STORE_DIR, name))
 
-    def _env(self):
-        env = dict(os.environ)
-        env["LEDGER_DB_PATH"] = self.db_path
-        env["MAIN_AGENT_ID"] = MAIN_AGENT
+    def env(self, db_path=None, pg=False):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("MARVEEN_PG") and k not in ("DASHBOARD_BASE_URL", "LEDGER_DB_PATH", "PYTHONPATH")}
+        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
+                   LEDGER_DB_PATH=db_path or self.db_path, DASHBOARD_BASE_URL=self.counter.url,
+                   PYTHONPATH=self.poison_dir, POISON_MARK=self.poison_mark,
+                   # ledger_lib.main_agent_id() prints a one-line stderr notice when it finds neither the variable nor
+                   # an install .env: that is its contract and not the hook's output, so the fixture names the agent
+                   MAIN_AGENT_ID="coord")
+        if pg:
+            env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
         return env
 
-    def _run_hook(self, payload, env=None):
-        r = subprocess.run(
-            [sys.executable, _HOOK_PATH],
-            input=json.dumps(payload) if payload is not None else "",
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=env if env is not None else self._env(),
-        )
-        return r
+    def watched(self):
+        """The three trees the hook could write into: the isolated store, the env dirs, the transcript's own directory."""
+        return {"store": tree_digest(STORE_DIR), "env_dir": tree_digest(self.empty), "work": tree_digest(self.work)}
 
-    def _payload(self, **overrides):
-        base = {
-            "session_id": "sess-1",
-            "tool_name": "Bash",
-            "cwd": _INSTALL_DIR,
-            "transcript_path": self.transcript_path,
-        }
+    def payload(self, **overrides):
+        base = {"session_id": "sess-1", "tool_name": "Bash", "cwd": CWD_A, "transcript_path": self.transcript}
         base.update(overrides)
         return base
 
-    def test_low_usage_writes_row_no_handoff(self):
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=1000, output_tokens=10)])
-        r = self._run_hook(self._payload())
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")
-        conn = sqlite3.connect(self.db_path)
-        count = conn.execute("SELECT COUNT(*) FROM token_usage WHERE agent = ?", (MAIN_AGENT,)).fetchone()[0]
-        conn.close()
-        self.assertEqual(count, 1)
+    def write_transcript(self, tokens=NOT_PG_TOKENS_PAST_THE_LINE, events=None):
+        _write_jsonl(self.transcript, events or [_user_event(), _usage_event(input_tokens=tokens)])
 
-    def test_writes_agent_turn_and_model_call_spans(self):
-        _write_jsonl(self.transcript_path, [
-            _user_event(text="do the thing", ts="2026-09-08T10:00:00.000Z", uuid="turn-a"),
-            _usage_event(ts="2026-09-08T10:00:05.000Z", input_tokens=500, output_tokens=20),
-        ])
-        r = self._run_hook(self._payload())
-        self.assertEqual(r.returncode, 0)
-        conn = sqlite3.connect(self.db_path)
-        turn = conn.execute(
-            "SELECT span_id, parent_span_id, status FROM otel_spans WHERE operation = 'agent.turn'"
-        ).fetchone()
-        model = conn.execute(
-            "SELECT span_id, parent_span_id, trace_id FROM otel_spans WHERE operation = 'model.call'"
-        ).fetchone()
-        conn.close()
-        self.assertEqual(turn, ("turn-a", None, "running"))
-        self.assertEqual(model, ("msg_1", "turn-a", "sess-1"))
+    def run_hook(self, stdin_text, env=None):
+        """The real hook script as a subprocess; returns (process, watched-before, watched-after)."""
+        before = self.watched()
+        p = subprocess.run([sys.executable, _HOOK_PATH], input=stdin_text, capture_output=True, text=True,
+                           timeout=30, env=env or self.env())
+        return p, before, self.watched()
 
-    def test_second_turn_closes_first_turn_span(self):
-        _write_jsonl(self.transcript_path, [
-            _user_event(text="first", ts="2026-09-08T10:00:00.000Z", uuid="turn-a"),
-            _usage_event(ts="2026-09-08T10:00:05.000Z"),
-        ])
-        self._run_hook(self._payload())
-        _write_jsonl(self.transcript_path, [
-            _user_event(text="first", ts="2026-09-08T10:00:00.000Z", uuid="turn-a"),
-            _usage_event(ts="2026-09-08T10:00:05.000Z"),
-            _user_event(text="second", ts="2026-09-08T10:05:00.000Z", uuid="turn-b"),
-            _usage_event(ts="2026-09-08T10:05:05.000Z"),
-        ])
-        self._run_hook(self._payload())
-        conn = sqlite3.connect(self.db_path)
-        rows = dict(conn.execute(
-            "SELECT span_id, status FROM otel_spans WHERE operation = 'agent.turn'"
-        ).fetchall())
-        conn.close()
-        self.assertEqual(rows, {"turn-a": "ok", "turn-b": "running"})
+    def assert_silent_noop(self, p, before, after):
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, "", "the hook injected something: " + p.stdout)
+        self.assertEqual(p.stderr, "")
+        self.assertEqual(self.counter.pending(), 0, "the hook made a network call")
+        self.assertFalse(os.path.exists(self.poison_mark), "sqlite3.connect was reached")
+        self.assertEqual(after, before, "the hook wrote something under the store, the env dir or the transcript dir")
+        self.assertEqual({k: v for k, v in after["store"].items() if k != "ledger-decoy.db"}, self.pristine_store,
+                         "the isolated store is not as it was before the first cell (a file the hook writes on every run)")
+        self.assertEqual(_sha(self.db_path), self.db_sha)
+        self.assertEqual(os.stat(self.db_path).st_mtime_ns, self.db_mtime)
 
-    def test_high_usage_emits_handoff_and_logs_audit_row(self):
-        # 65% of the 400000 threshold configured in setUp.
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000, output_tokens=10)])
-        r = self._run_hook(self._payload())
-        self.assertEqual(r.returncode, 0)
-        out = json.loads(r.stdout.strip())
-        self.assertIn("CONTEXT-WATCHDOG HANDOFF", out["hookSpecificOutput"]["additionalContext"])
-        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PostToolUse")
-        conn = sqlite3.connect(self.db_path)
-        row = conn.execute(
-            "SELECT hook_type, verdict, reason FROM hook_audit_log WHERE agent_id = ?", (MAIN_AGENT,)
-        ).fetchone()
-        conn.close()
-        self.assertEqual(row[0], "PostToolUse")
-        self.assertEqual(row[1], "handoff")
-        self.assertIn("ctx=65%", row[2])
+    def test_the_harness_is_not_a_postgres_install(self):
+        # without this the cells below could be silent for another reason (a PG marker or URL leaking in)
+        p = subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import hook_pg_mode; print(hook_pg_mode.pg_mode())", _HOOKS_DIR],
+            capture_output=True, text=True, timeout=30, env=self.env())
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "False"), p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(STORE_DIR, ".pg-installed")))
 
-    def test_high_usage_emit_stores_the_content_hash_in_the_audit_row(self):
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000, output_tokens=10)])
-        r = self._run_hook(self._payload())
-        self.assertEqual(r.returncode, 0)
-        conn = sqlite3.connect(self.db_path)
-        row = conn.execute(
-            "SELECT content_hash FROM hook_audit_log WHERE agent_id = ? AND verdict = 'handoff'", (MAIN_AGENT,)
-        ).fetchone()
-        conn.close()
-        self.assertIsNotNone(row[0])
-        self.assertEqual(len(row[0]), 8)
+    def test_the_counter_is_not_vacuous_the_same_run_in_pg_mode_does_connect(self):
+        # control: with a PostgreSQL URL the hook goes to the route, so the zero of every other cell means something. The
+        # counter never answers: the hook gives up at its short deadline, exit 0, nothing injected.
+        self.write_transcript()
+        p, _, _ = self.run_hook(json.dumps(self.payload()), env=self.env(pg=True))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), "")
+        self.assertGreaterEqual(self.counter.pending(), 1)
 
-    def test_dedup_across_several_real_hook_invocations_in_the_same_session(self):
-        # Full main() path across a sequence of real subprocess calls in one
-        # session -- unlike TestShouldEmitHandoff (which calls the pure
-        # function directly), this is what actually exercises the "ORDER BY
-        # ts DESC, id DESC" query against 2+ real rows, and would catch a
-        # regression that always emits regardless of the gate's decision.
-        # 60/61/62% all land in the same band with unchanged content (this
-        # fixture's blackboard/kanban/messages tables stay empty throughout,
-        # so build_handoff()'s body -- everything except the stripped
-        # token-count line -- never changes) -- only the first (60%) must
-        # emit. 70% is a band change and must emit again. 71% lands back in
-        # that same (70%) band, still unchanged content, and must skip --
-        # a reversed ORDER BY would instead compare against the stale 60%
-        # row here (both rows tie on `ts`, since all calls happen within the
-        # same wall-clock second, so `id` is what actually breaks the tie)
-        # and wrongly detect a band change, emitting a 3rd time.
-        steps = [
-            (240_000, False),  # 60% of the 400000 threshold -- first crossing, EMITS
-            (244_000, True),   # 61% -- same band, unchanged content, SKIPS
-            (248_000, True),   # 62% -- same band, unchanged content, SKIPS
-            (280_000, False),  # 70% -- band change, EMITS (2nd)
-            (284_000, True),   # 71% -- same band as the 70% emit, SKIPS
-        ]
-        emits = 0
-        for input_tokens, expect_skip in steps:
-            _write_jsonl(self.transcript_path, [_usage_event(input_tokens=input_tokens, output_tokens=10)])
-            r = self._run_hook(self._payload())
-            self.assertEqual(r.returncode, 0)
-            if expect_skip:
-                self.assertEqual(r.stdout.strip(), "")
-            else:
-                self.assertIn("CONTEXT-WATCHDOG HANDOFF", r.stdout)
-                emits += 1
-        self.assertEqual(emits, 2)
-        conn = sqlite3.connect(self.db_path)
-        rows = conn.execute(
-            "SELECT reason FROM hook_audit_log WHERE agent_id = ? AND verdict = 'handoff' ORDER BY id",
-            (MAIN_AGENT,),
-        ).fetchall()
-        conn.close()
-        self.assertEqual(len(rows), 2)
-        self.assertIn("60%", rows[0][0])
-        self.assertIn("70%", rows[1][0])
+    def test_past_the_threshold_exits_zero_with_no_output_no_network_and_nothing_written(self):
+        self.write_transcript()
+        p, before, after = self.run_hook(json.dumps(self.payload()))
+        self.assert_silent_noop(p, before, after)
 
-    def test_cc_subagent_tool_call_writes_row_but_never_emits_handoff(self):
-        # A Claude-Code Agent-tool sub-agent (fork/quarantine-reader/...)
-        # spawned FROM this session shares this session's cwd, so it's only
-        # distinguishable via Claude Code's own "agent_id"/"agent_type"
-        # payload fields (present only on a sub-agent's own tool-call
-        # events). Same 65%-over-threshold usage as
-        # test_high_usage_emits_handoff_and_logs_audit_row above, but this
-        # must NOT leak the parent's HANDOFF state into the sub-agent's
-        # isolated context -- while still counting its real token spend.
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000, output_tokens=10)])
-        r = self._run_hook(self._payload(agent_id="cc-subagent-uuid-1", agent_type="quarantine-reader"))
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")  # no additionalContext injected
-        conn = sqlite3.connect(self.db_path)
-        handoff_row = conn.execute(
-            "SELECT COUNT(*) FROM hook_audit_log WHERE agent_id = ? AND verdict = 'handoff'", (MAIN_AGENT,)
-        ).fetchone()[0]
-        token_count = conn.execute(
-            "SELECT COUNT(*) FROM token_usage WHERE agent = ?", (MAIN_AGENT,)
-        ).fetchone()[0]
-        span_count = conn.execute(
-            "SELECT COUNT(*) FROM otel_spans WHERE agent_id = ? AND operation = 'model.call'", (MAIN_AGENT,)
-        ).fetchone()[0]
-        conn.close()
-        self.assertEqual(handoff_row, 0)
-        self.assertEqual(token_count, 1)  # bookkeeping still runs
-        self.assertEqual(span_count, 1)   # otel bookkeeping still runs too
+    def test_the_decoy_ledger_is_not_read_the_output_is_the_same_without_one(self):
+        # With the decoy (1000-token threshold, an open row, a card, a message) a SQLite read would inject a HANDOFF; the
+        # output is the same as with a LEDGER_DB_PATH that points at nothing at all, and that path stays nothing.
+        self.write_transcript()
+        with_decoy, before, after = self.run_hook(json.dumps(self.payload()))
+        self.assert_silent_noop(with_decoy, before, after)
+        nothing = os.path.join(self.empty, "no", "such", "dir", "ledger.db")
+        without, before, after = self.run_hook(json.dumps(self.payload()), env=self.env(db_path=nothing))
+        self.assertEqual((with_decoy.returncode, with_decoy.stdout, with_decoy.stderr), (without.returncode, without.stdout, without.stderr))
+        self.assertEqual(before, after)
+        self.assertFalse(os.path.exists(os.path.join(self.empty, "no")))
+        self.assertEqual(self.counter.pending(), 0)
 
-    def test_unknown_agent_cwd_is_noop(self):
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000)])
-        r = self._run_hook(self._payload(cwd="/tmp/some/other/worker/home"))
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")
-        conn = sqlite3.connect(self.db_path)
-        count = conn.execute("SELECT COUNT(*) FROM token_usage").fetchone()[0]
-        conn.close()
-        self.assertEqual(count, 0)
+    def test_every_usage_level_and_every_session_shape_is_equally_silent(self):
+        cases = {
+            "below the line": dict(tokens=1000, payload={}),
+            "far past the line": dict(tokens=NOT_PG_TOKENS_FAR_PAST, payload={}),
+            "spawned sub-agent of the session": dict(tokens=NOT_PG_TOKENS_PAST_THE_LINE, payload={"agent_id": "cc-subagent-uuid-1", "agent_type": "general-purpose"}),
+            "a named fleet agent's own dir": dict(tokens=NOT_PG_TOKENS_PAST_THE_LINE, payload={"cwd": CWD_B}),
+            "the main install root": dict(tokens=NOT_PG_TOKENS_PAST_THE_LINE, payload={"cwd": _INSTALL_DIR}),
+            "no tool name": dict(tokens=NOT_PG_TOKENS_PAST_THE_LINE, payload={"tool_name": None}),
+            "two turns, a tool_result between": dict(tokens=None, payload={}, events=[
+                _user_event(uuid="turn-a", ts="2026-09-08T10:00:00.000Z"), _usage_event(ts="2026-09-08T10:00:05.000Z"),
+                _user_event(uuid="turn-b", ts="2026-09-08T10:05:00.000Z"), _tool_result_event(ts="2026-09-08T10:05:03.000Z"),
+                _usage_event(ts="2026-09-08T10:05:05.000Z", input_tokens=NOT_PG_TOKENS_PAST_THE_LINE)]),
+        }
+        for name, c in cases.items():
+            with self.subTest(name):
+                self.write_transcript(c["tokens"] or 0, events=c.get("events"))
+                p, before, after = self.run_hook(json.dumps(self.payload(**c["payload"])))
+                self.assert_silent_noop(p, before, after)
 
-    def test_ephemeral_worker_home_cwd_is_noop(self):
-        # agent-worker.ts's actual worker cwd shape: ~/.{agent}-worker(-fast).
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000)])
-        r = self._run_hook(self._payload(cwd=os.path.expanduser(f"~/.{MAIN_AGENT}-worker")))
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")
-        conn = sqlite3.connect(self.db_path)
-        count = conn.execute("SELECT COUNT(*) FROM token_usage").fetchone()[0]
-        conn.close()
-        self.assertEqual(count, 0)
+    def test_every_gate_and_every_bad_input_still_exits_zero_silently(self):
+        self.write_transcript()
+        nothing_usable = os.path.join(self.work, "no-usage.jsonl")
+        _write_jsonl(nothing_usable, [{"type": "user", "message": {"content": "hi"}}])
+        cases = {
+            "malformed stdin": "not-json",
+            "empty stdin": "",
+            "unknown cwd": json.dumps(self.payload(cwd="/tmp/some/other/worker/home")),
+            "ephemeral worker home": json.dumps(self.payload(cwd=os.path.expanduser("~/.agent-a-worker"))),
+            "empty cwd": json.dumps(self.payload(cwd="")),
+            "no transcript path": json.dumps(self.payload(transcript_path="")),
+            "transcript that does not exist": json.dumps(self.payload(transcript_path=os.path.join(self.work, "missing.jsonl"))),
+            "transcript without a usage line": json.dumps(self.payload(transcript_path=nothing_usable)),
+            "no session id": json.dumps(self.payload(session_id="")),
+            "empty object": "{}",
+        }
+        for name, stdin_text in cases.items():
+            with self.subTest(name):
+                p, before, after = self.run_hook(stdin_text)
+                self.assert_silent_noop(p, before, after)
 
-    def test_subagent_cwd_writes_row_and_can_emit_handoff(self):
-        # cwd = <install>/agents/<subagent-id> -- the shape a sub-agent's own
-        # settings.json runs the hook with (ensureContextWatchdogHook).
-        sub_agent = "subagent-x"
-        conn = sqlite3.connect(self.db_path)
-        conn.execute(
-            "INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
-            "VALUES (?, 'context_restart_gate', ?, 'default', 0)",
-            (sub_agent, json.dumps({"enabled": True, "thresholdTokens": 400000})),
-        )
-        conn.commit()
-        conn.close()
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=260000, output_tokens=10)])
-        cwd = os.path.join(_INSTALL_DIR, "agents", sub_agent)
-        r = self._run_hook(self._payload(cwd=cwd))
-        self.assertEqual(r.returncode, 0)
-        out = json.loads(r.stdout.strip())
-        self.assertIn("CONTEXT-WATCHDOG HANDOFF", out["hookSpecificOutput"]["additionalContext"])
-        conn = sqlite3.connect(self.db_path)
-        row = conn.execute("SELECT agent FROM token_usage").fetchone()
-        conn.close()
-        self.assertEqual(row[0], sub_agent)
+    def test_an_unwritable_ledger_location_is_not_created_or_complained_about(self):
+        self.write_transcript()
+        missing_dir = os.path.join(self.tmp.name, "no", "such", "dir")
+        p, before, after = self.run_hook(json.dumps(self.payload()), env=self.env(db_path=os.path.join(missing_dir, "x.db")))
+        self.assert_silent_noop(p, before, after)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "no")))
 
-    def test_missing_transcript_path_is_noop(self):
-        r = self._run_hook(self._payload(transcript_path=""))
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")
-
-    def test_transcript_with_no_usage_lines_is_noop(self):
-        _write_jsonl(self.transcript_path, [{"type": "user", "message": {"content": "hi"}}])
-        r = self._run_hook(self._payload())
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "")
-
-    def test_invalid_json_stdin_exits_zero(self):
-        r = subprocess.run(
-            [sys.executable, _HOOK_PATH],
-            input="not-json",
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=self._env(),
-        )
-        self.assertEqual(r.returncode, 0)
-
-    def test_empty_stdin_exits_zero(self):
-        r = self._run_hook(None)
-        self.assertEqual(r.returncode, 0)
-
-    def test_unwritable_db_path_still_exits_zero(self):
-        _write_jsonl(self.transcript_path, [_usage_event(input_tokens=1000)])
-        env = self._env()
-        env["LEDGER_DB_PATH"] = os.path.join(self.tmpdir.name, "no", "such", "dir", "x.db")
-        r = self._run_hook(self._payload(), env=env)
-        self.assertEqual(r.returncode, 0)
+    def test_the_hook_source_opens_no_database_and_resolves_no_tenant(self):
+        # a static guard next to the runtime ones above: the imports and the removed helpers stay gone
+        with open(_HOOK_PATH, encoding="utf-8") as f:
+            source = f.read()
+        for needle in ("import sqlite3", "tenant_context_lib", "sqlite3.connect", "def resolve_tenant", "def write_token_row",
+                       "def should_emit_handoff", "def facts_from_sqlite", "def record_handoff_audit"):
+            self.assertNotIn(needle, source, needle)
 
 
 if __name__ == "__main__":

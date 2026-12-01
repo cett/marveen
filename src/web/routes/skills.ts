@@ -11,13 +11,14 @@ import { parseMultipart } from '../multipart.js'
 import { readBody, json, parseObjectBody, requireStringFields, requireBooleanFields, RequestBodyTooLargeError } from '../http-helpers.js'
 import { recordFleetSkillWriteDenied } from '../token-shadow.js'
 import { sanitizeSkillName, shellEscape } from '../sanitize.js'
-import { regenSingleSkillFile, removeGeneratedSkillFile, removeGeneratedCompanionFile } from '../skill-regen.js'
+import { regenSingleSkillFile, removeGeneratedSkillFile, removeGeneratedCompanionFile, resolveSkillPath } from '../skill-regen.js'
 import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractResult } from '../skill-import-quarantine.js'
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath } from '../../skill-files.js'
 import { skillActorFromRoute } from '../skill-actor.js'
 import type { RouteContext } from './types.js'
+import { isGlobalAdmin } from './global-admin.js'
 import {
-  createSkill, getSkill, updateSkill, deleteSkill, seedSkillIfAbsent,
+  createSkill, getSkill, updateSkill, deleteSkill, deleteGlobalSkill, seedSkillIfAbsent,
   listSkillsForTenant, listAllSkills, listLiveSkills,
   grantSkillAccess, revokeSkillAccess, listSkillAccess,
   listSkillFiles, getSkillFile, putSkillFile, deleteSkillFile, countSkillFiles,
@@ -52,6 +53,13 @@ function fileBackedSkillSpec(id: string): { name: string; isGlobal: boolean } | 
     return { name: parts[2], isGlobal: false }
   }
   return null
+}
+
+/** Is the canonical SKILL.md of this skill id on disk? null when the id has no single canonical file (see resolveSkillPath). */
+export function skillFilePresent(id: string): boolean | null {
+  const p = resolveSkillPath(id)
+  if (p === null) return null
+  try { return statSync(p).isFile() } catch { return false }
 }
 
 function parseSkillDescription(content: string): string {
@@ -702,6 +710,14 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       const have = new Set(rows.map(r => r.id))
       rows = [...rows, ...(await listLiveSkills()).filter(r => fleetReadable(r.id, r.tenant_id) && !have.has(r.id))]
     }
+    // The Skills screen lists from here (the rows are the source of truth, the files are the loader's cache). For the ADMIN each
+    // row says whether its canonical SKILL.md is on disk, so the screen can badge "file missing" instead of hiding the row:
+    // true / false for the global/<name> and agent/<agent>/<name> ids, null for an id that has no single canonical file (a tenant
+    // skill is generated per agent). Machine facts: nobody else gets the field.
+    if (isAdmin) {
+      json(res, { skills: rows.map(r => ({ ...r, file_present: skillFilePresent(r.id) })) })
+      return true
+    }
     json(res, { skills: rows })
     return true
   }
@@ -830,8 +846,16 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const companionFiles = await listSkillFiles(id)   // read before the delete removes them
     // Same compare-and-set as the PUT: the delete happens only while the row is live (a revoke can commit between the
     // read above and here); refused = the answer for an id that is not there, and no file is touched.
-    const deleted = await deleteSkill(id, actor, {}, { requireLive: !isAdmin })
-    if (!isAdmin && !deleted) { json(res, { error: 'not_found' }, 404); return true }
+    // A GLOBAL skill row (is_global = 1, id global/<x>) is written by a privileged database context only, and the main-agent
+    // bearer (an admin token of the default tenant) runs in a tenant context. Every authz decision above is already made, by the
+    // same code as before; the global admin deleting a global/<x> row goes through the named system job, which only lifts the
+    // database context for that one transaction (and filters on the tenant of the row read above). Everything else, a tenant
+    // admin included, takes the path it always took (a refusal by the database is a 403 at the request handler, never a 500).
+    const viaGlobalJob = isGlobalAdmin(ctx) && id.startsWith('global/') && existing.is_global === 1
+    const deleted = viaGlobalJob
+      ? await deleteGlobalSkill(id, actor, { tenant_id: existing.tenant_id })
+      : await deleteSkill(id, actor, {}, { requireLive: !isAdmin })
+    if ((viaGlobalJob || !isAdmin) && !deleted) { json(res, { error: 'not_found' }, 404); return true }
     // The file is only a generated cache of the row: drop it too, or the loader
     // keeps serving a skill the DB no longer has (a hand-edited file is kept).
     await removeGeneratedSkillFile(id, existing.content, existing.tenant_id, companionFiles)

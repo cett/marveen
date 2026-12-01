@@ -52,6 +52,15 @@ fi
 
 ARCHIVE="$(cd "$(dirname "${ARCHIVE}")" && pwd)/$(basename "${ARCHIVE}")"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Is the INSTALL (not the archive) on PostgreSQL? Then store/claudeclaw.db is a frozen file and restore_log is not
+# written to it at the end of the run. PG_ARCHIVE below answers a different question (does the ARCHIVE hold a
+# database). Same helper and same fail-closed rule as backup.sh: a missing helper stops the script (set -e).
+# shellcheck source=scripts/pg-configured.sh
+. "${REPO_ROOT}/scripts/pg-configured.sh"
+PG_INSTALL=0
+if pg_configured "${REPO_ROOT}"; then
+  PG_INSTALL=1
+fi
 
 PASS=0
 FAIL=0
@@ -106,6 +115,13 @@ fi
 # grep -q exits on the first hit, the writer gets SIGPIPE, and under pipefail the
 # pipeline reads as "no match" once the listing outgrows the pipe buffer (~64 KB).
 ARCHIVE_LISTING="$(tar -tzf "${ARCHIVE}" 2>/dev/null || true)"
+# An archive taken on a PostgreSQL install says so in MANIFEST.txt (backup.sh): the database is not in it, so the
+# database checks are skipped (said so on screen), and a drill of it is NOT APPLICABLE, never OK.
+MANIFEST_TEXT="$(tar -xzOf "${ARCHIVE}" MANIFEST.txt 2>/dev/null || true)"
+PG_ARCHIVE=0
+if grep -qxF "database: not included (PostgreSQL install)" <<<"${MANIFEST_TEXT}"; then
+  PG_ARCHIVE=1
+fi
 
 # 4. Sentinel files
 echo "[4] Required files present..."
@@ -113,6 +129,10 @@ REQUIRED=(
   "MANIFEST.txt"
   "repo/store/claudeclaw.db"
 )
+if [[ ${PG_ARCHIVE} -eq 1 ]]; then
+  REQUIRED=("MANIFEST.txt")
+  echo "  [SKIP] database not in this archive (PostgreSQL install)"
+fi
 for sentinel in "${REQUIRED[@]}"; do
   if grep -qF "${sentinel}" <<<"${ARCHIVE_LISTING}"; then
     check_pass "${sentinel} present"
@@ -149,6 +169,9 @@ fi
 
 # 5. DB integrity_check
 echo "[5] DB integrity check..."
+if [[ ${PG_ARCHIVE} -eq 1 ]]; then
+  echo "  [SKIP] database not in this archive (PostgreSQL install)"
+else
 TMPDIR_EXTRACT="$(mktemp -d -t verify-restore.XXXXXX)"
 trap 'rm -rf "${TMPDIR_EXTRACT}"' EXIT
 
@@ -183,6 +206,7 @@ else
   check_fail "Could not extract DB from archive"
   INTEGRITY_OK=0
 fi
+fi
 
 # 5a. Row counts. "The database opens and passes integrity_check" is also true of an empty one: a file with no
 # tables, or with every table empty, passes. backup.sh records the row count of every ordinary table in
@@ -196,7 +220,9 @@ db_rowcounts() {
   sqlite3 "${db}" "${sql}"
 }
 echo "[5a] Table and row counts against MANIFEST.txt..."
-if [[ -n "${EXTRACTED_DB:-}" && -f "${EXTRACTED_DB}" ]] && command -v sqlite3 >/dev/null 2>&1; then
+if [[ ${PG_ARCHIVE} -eq 1 ]]; then
+  echo "  [SKIP] database not in this archive (PostgreSQL install)"
+elif [[ -n "${EXTRACTED_DB:-}" && -f "${EXTRACTED_DB}" ]] && command -v sqlite3 >/dev/null 2>&1; then
   ACTUAL_FILE="${TMPDIR_EXTRACT}/actual-rowcounts.tsv"
   MANIFEST_FILE="${TMPDIR_EXTRACT}/manifest-rowcounts.tsv"
   db_rowcounts "${EXTRACTED_DB}" > "${ACTUAL_FILE}" 2>/dev/null || true
@@ -243,11 +269,15 @@ fi
 # token valid again. A warning, not a failure: the archive is healthy, the operator must rotate again.
 echo "[5b] Shared token age..."
 # The comparison runs in the agent-tokens CLI (it opens the extracted copy and the live database), never
-# on the live database from here. Skipped when there is no live database yet (a fresh machine: running
-# the CLI would create one in front of the restore) or no node_modules.
+# on the live database from here. "A live database exists" is the install fact, not the frozen file: on a
+# PostgreSQL install the live database is PostgreSQL (PG_INSTALL, set at the top) and store/claudeclaw.db is
+# a frozen file, so an old SQLite archive verified there is compared with the LIVE PostgreSQL row. On SQLite
+# the file stands in for it (a fresh machine has none: running the CLI would create one in front of the
+# restore). An archive with no database (a PostgreSQL archive) has no extracted copy and stays SKIP. Also
+# skipped without node_modules.
 DB_PATH="${REPO_ROOT}/store/claudeclaw.db"
 SHARED_AGE="unknown"
-if [[ -n "${EXTRACTED_DB:-}" && -f "${EXTRACTED_DB}" && -f "${DB_PATH}" && -d "${REPO_ROOT}/node_modules" ]]; then
+if [[ -n "${EXTRACTED_DB:-}" && -f "${EXTRACTED_DB}" && ( ${PG_INSTALL} -eq 1 || -f "${DB_PATH}" ) && -d "${REPO_ROOT}/node_modules" ]]; then
   SHARED_AGE="$(cd "${REPO_ROOT}" && npm run --silent agent-tokens -- archive-shared-age "${EXTRACTED_DB}" 2>/dev/null | tail -1 || true)"
 fi
 case "${SHARED_AGE}" in
@@ -265,7 +295,10 @@ esac
 
 # --- Summary ---
 echo ""
-if [[ ${FAIL} -eq 0 ]]; then
+if [[ ${FAIL} -eq 0 && ${PG_ARCHIVE} -eq 1 && ${DRILL} -eq 1 ]]; then
+  echo "verify-restore: NOT APPLICABLE -- this archive has no database (PostgreSQL install); a drill of it proves nothing about the live data"
+  EXIT_CODE=3
+elif [[ ${FAIL} -eq 0 ]]; then
   echo "verify-restore: ALL CHECKS PASSED -- archive appears healthy"
   EXIT_CODE=0
 else
@@ -284,9 +317,18 @@ if [[ ${NO_COUNTS:-0} -eq 1 ]]; then
   echo ""
   echo "verify-restore: WARNING -- this archive has no row counts in MANIFEST.txt (it was taken before the counts existed): the tables and rows in it were NOT compared against anything. A passing result only means the files are intact." >&2
 fi
+# A PostgreSQL archive has no database, so "ALL CHECKS PASSED" above says nothing about the data (a drill of it already
+# ends in NOT APPLICABLE, exit 3; this is the plain-mode counterpart).
+if [[ ${PG_ARCHIVE} -eq 1 && ${DRILL} -eq 0 ]]; then
+  echo ""
+  echo "verify-restore: NOTE -- this archive has no database (PostgreSQL install): the database was NOT checked or compared. A passing result only means the files are intact; the data restore point is the PostgreSQL dump." >&2
+fi
 
-# Write to restore_log (best-effort; never abort on failure; DB_PATH is set at step 5b)
-if command -v sqlite3 >/dev/null 2>&1 && [[ -f "${DB_PATH}" ]]; then
+# Write to restore_log (best-effort; never abort on failure; DB_PATH is set at step 5b). Never on a PostgreSQL install:
+# the SQLite file is frozen there, a row in it would be a log nobody reads.
+if [[ ${PG_INSTALL} -eq 1 ]]; then
+  echo "restore_log: not written (PostgreSQL install: the frozen SQLite file is not a log target)"
+elif command -v sqlite3 >/dev/null 2>&1 && [[ -f "${DB_PATH}" ]]; then
   # Compute checksum for the log
   CHECKSUM=""
   if command -v sha256sum >/dev/null 2>&1; then

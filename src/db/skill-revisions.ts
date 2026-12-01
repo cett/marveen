@@ -8,6 +8,7 @@
 // write behaves exactly as before and the trail is the addition.
 import { createHash } from 'node:crypto'
 import { dbx, type SqlOps } from './facade.js'
+import { runAs } from './context.js'
 import { writeAgentAuditLog } from './audit.js'
 import { logger } from '../logger.js'
 import { forUpdate } from './dialect.js'
@@ -17,8 +18,12 @@ import { forUpdate } from './dialect.js'
  * insert) and the idempotence and parent reads see the state the other writers of the same skill have committed. Two writers
  * on one skill otherwise read the same MAX and one of them fails on UNIQUE(skill_id, seq) (a 500). A lock taken outside a
  * transaction is released at once, so every caller passes its transaction handle.
+ *
+ * Exported for the skill writers that DECIDE something from the skill row before they write (the privilege gate of
+ * setSkillContent, updateSkill and putSkillFile in db/tasks.ts): they take it as the FIRST statement of their transaction,
+ * so the decision is made on the row the previous writer committed, not on a snapshot it is about to replace.
  */
-async function lockSkillForRevision(tx: SqlOps, skillId: string): Promise<number> {
+export async function lockSkillForRevision(tx: SqlOps, skillId: string): Promise<number> {
   return (await tx.all(`SELECT id FROM skills WHERE id = ? ${forUpdate()}`, skillId)).length
 }
 
@@ -635,7 +640,13 @@ export interface BaselineResult {
  * a skill that already has a revision is left alone, so a second run writes nothing. A skill that fails is logged and
  * skipped; the others still get theirs and the boot goes on.
  */
-export async function backfillSkillBaselines(): Promise<BaselineResult> {
+export function backfillSkillBaselines(): Promise<BaselineResult> {
+  // A boot step with no request around it: it opens its own system job. An empty context sees no skill under row-level
+  // security, so the listing below would be empty and no skill would ever get its first revision, without an error.
+  return runAs.system('boot-sequence', backfillSkillBaselinesImpl)
+}
+
+async function backfillSkillBaselinesImpl(): Promise<BaselineResult> {
   const out: BaselineResult = { written: 0, errors: 0 }
   const missing = await dbx.all<{ id: string; tenant_id: string }>(
     'SELECT s.id, s.tenant_id FROM skills s WHERE NOT EXISTS (SELECT 1 FROM skill_revisions r WHERE r.skill_id = s.id) ORDER BY s.id')

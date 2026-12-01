@@ -1,9 +1,12 @@
 // Split from the former monolithic src/db.ts (see db/index.ts for the
 // re-export surface and boot orchestration).
 
+import { D2_JOBS, runAs } from './context.js'
 import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { advisoryLockKeyed } from './dialect.js'
+import { writeAgentAuditLog } from './audit.js'
+import { logger } from '../logger.js'
 
 export interface BackgroundTask {
   id: string
@@ -108,8 +111,11 @@ export async function upsertChannelRequest(agent: string, channelId: string, use
   return info.changes > 0
 }
 
+// pending_channel_requests is a D2 table (privileged only). The list is reached from GET /api/agents/:name/channel-requests by
+// any role that reads agents; the front door (routes/agent-tenant-guard.ts) has already answered 404 for an agent the caller's
+// tenant does not serve, so the agent name is the scope and the SELECT, run as a named system job, answers for that one agent.
 export async function listPendingChannelRequests(agent: string): Promise<PendingChannelRequest[]> {
-  return dbx.all<PendingChannelRequest>("SELECT * FROM pending_channel_requests WHERE agent = ? AND status = 'pending' ORDER BY requested_at DESC", agent)
+  return runAs.system(D2_JOBS.listPendingChannelRequests, () => dbx.all<PendingChannelRequest>("SELECT * FROM pending_channel_requests WHERE agent = ? AND status = 'pending' ORDER BY requested_at DESC", agent))
 }
 
 export async function updateChannelRequestStatus(id: number, status: 'approved' | 'denied'): Promise<boolean> {
@@ -255,8 +261,57 @@ export async function updateIdeaWithStatusLog(
   })
 }
 
-export async function deleteIdea(id: string): Promise<boolean> {
-  return (await dbx.run('DELETE FROM idea_box WHERE id = ?', id)).changes > 0
+const IDEA_KEPT_CHILDREN = Symbol('idea delete refused: children kept')
+
+/**
+ * Delete an idea with its comments and its status log, in one transaction, the children first: on PostgreSQL the child
+ * policy hides a row whose idea is gone, so a comment or log row left behind would stay for ever. The last step is one
+ * closing audit row (entity idea, action delete, the title and status the idea had, its tenant). An idea this context
+ * cannot see is not deleted and writes no row. `actor` is the caller's agent id, 'dashboard' when none is given.
+ */
+export async function deleteIdea(id: string, actor?: string): Promise<boolean> {
+  try {
+    return await dbx.tx(async (tx) => {
+      // read first: the row is gone after the delete, and the closing audit row keeps its title and status
+      const idea = await tx.get<{ title: string; status: string; tenant_id: string | null }>(
+        'SELECT title, status, tenant_id FROM idea_box WHERE id = ?', id)
+      if (!idea) return false
+      await tx.run('DELETE FROM idea_comments WHERE idea_id = ?', id)
+      await tx.run('DELETE FROM idea_status_log WHERE idea_id = ?', id)
+      const removed = (await tx.run('DELETE FROM idea_box WHERE id = ?', id)).changes > 0
+      // the parent refused: throw, so the transaction rolls the children back as well
+      if (!removed) throw IDEA_KEPT_CHILDREN
+      await auditIdeaDelete(tx, id, idea, actor ?? 'dashboard')
+      return true
+    })
+  } catch (err) {
+    if (err === IDEA_KEPT_CHILDREN) return false
+    throw err
+  }
+}
+
+/**
+ * The closing audit row, in a savepoint: a failed write is logged and the delete stays, the same as the kanban audit rows
+ * (auditInSavepoint in kanban.ts). The row carries the tenant the idea had, read inside the transaction.
+ */
+async function auditIdeaDelete(
+  tx: Tx,
+  id: string,
+  idea: { title: string; status: string; tenant_id: string | null },
+  actor: string,
+): Promise<void> {
+  try {
+    await tx.tx((sp) => writeAgentAuditLog({
+      agent_id: actor,
+      entity: 'idea',
+      action: 'delete',
+      entity_id: id,
+      detail: { title: idea.title, status: idea.status },
+      tenant_id: idea.tenant_id,
+    }, sp))
+  } catch (err) {
+    logger.warn({ err, entityId: id }, 'ideas: audit write failed, the idea delete stays')
+  }
 }
 
 export async function listIdeaCategories(): Promise<string[]> {

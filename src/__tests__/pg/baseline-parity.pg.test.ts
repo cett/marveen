@@ -31,6 +31,14 @@ beforeAll(async () => {
   db = await createPgTestDb()
   probe = new pg.Client({ connectionString: db.url })
   await probe.connect()
+  // This file is about the schema objects of the baseline against the SQLite chain. The row-level-security policies of 0009
+  // are not part of that comparison, and PostgreSQL refuses a type change of any column a policy names (84 mutants), which
+  // would turn the judged mutants into refused ones. They are dropped in this throwaway clone; the policies have their own
+  // catalog and shape cells (rls-catalog.pg.test.ts).
+  await probe.query(`DO $$ DECLARE r record; BEGIN
+    FOR r IN SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public' LOOP
+      EXECUTE format('DROP POLICY %I ON %I', r.policyname, r.tablename);
+    END LOOP; END $$`)
   sqlite = new Database(':memory:')
   applyMigrations(sqlite)
   const e = await expectedFromSqlite(sqlite, probe)
@@ -55,6 +63,18 @@ afterAll(async () => {
 describe('PG baseline parity with the SQLite chain', () => {
   it('the SQLite side of the comparison is something the model understands', () => {
     expect(problems).toEqual([])
+  })
+
+  // The one column type that differs on purpose (PG_TYPE_EXCEPTIONS, migration 0008): the SQLite column is INTEGER affinity, the
+  // PostgreSQL column holds a REAL amount. Both sides are asserted, so the exception cannot quietly move to another column.
+  it('the one type exception is cost_budgets.amount: double precision on PostgreSQL, bigint in the SQLite model it is compared with', () => {
+    expect(actual.tables.cost_budgets.columns.amount.type).toBe('double precision')
+    expect(expected.tables.cost_budgets.columns.amount.type).toBe('double precision')
+    const typeDiffs = Object.entries(expected.tables).flatMap(([t, m]) =>
+      Object.entries(m.columns)
+        .filter(([c, col]) => actual.tables[t]?.columns[c]?.type !== col.type)
+        .map(([c]) => `${t}.${c}`))
+    expect(typeDiffs).toEqual([])
   })
 
   it('the PostgreSQL baseline equals the SQLite end state, apart from the documented exceptions', () => {

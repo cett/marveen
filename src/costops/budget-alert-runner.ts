@@ -6,6 +6,11 @@
 // gitignored runtime file (store/), not the DB, to match the design's "rare
 // write, easy to debug by hand" choice.
 //
+// Delivery: the cooldown is set only when the channel confirms the message
+// (deliverToChannel returns true). A message that did not arrive (no channel
+// config, or every send failed) sets no cooldown, so the next run tries again,
+// and the budget id is reported back as undelivered.
+//
 // NOTE on block_on_hard: a 'hard' level with budget.block_on_hard === true is
 // surfaced as BudgetStatus.blocked and called out in the notification text,
 // but no enforcement action is taken here. What "blocking" concretely means
@@ -15,7 +20,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
-import { notifyChannel } from '../notify.js'
+import { deliverToChannel } from '../notify.js'
 import { loadCostopsConfig } from './config.js'
 import { evaluateBudgets, type BudgetStatus } from './budget-alert.js'
 
@@ -32,6 +37,12 @@ interface CooldownEntry {
 }
 
 type CooldownState = Record<string, CooldownEntry>
+
+export interface BudgetCheckResult {
+  statuses: BudgetStatus[]
+  /** Budget ids whose alert was due this run and did not reach the channel: no cooldown was set for them. */
+  undelivered: string[]
+}
 
 function loadState(): CooldownState {
   if (!existsSync(STATE_PATH)) return {}
@@ -62,16 +73,17 @@ function formatMessage(status: BudgetStatus): string {
 }
 
 /**
- * Run one budget-alert check: evaluate all budgets, notify for any at
- * warning/hard level whose cooldown has elapsed, persist updated cooldowns.
+ * Run one budget-alert check: evaluate all budgets, deliver the alert for any at warning/hard level whose cooldown has
+ * elapsed, and set the cooldown only for the alerts the channel confirmed. Resolves to the statuses it evaluated (empty when
+ * no budget is configured) and the ids whose alert did not arrive.
  */
-export async function runBudgetAlertCheck(nowMs: number = Date.now()): Promise<void> {
+export async function runBudgetAlertCheck(nowMs: number = Date.now()): Promise<BudgetCheckResult> {
   const { config } = await loadCostopsConfig()
-  if (config.budgets.length === 0) return
+  if (config.budgets.length === 0) return { statuses: [], undelivered: [] }
 
   const statuses = await evaluateBudgets(config, nowMs)
   const state = loadState()
-  let stateChanged = false
+  const undelivered: string[] = []
 
   for (const status of statuses) {
     if (status.level === 'ok') continue
@@ -81,11 +93,17 @@ export async function runBudgetAlertCheck(nowMs: number = Date.now()): Promise<v
     const cooldownElapsed = lastSent === null || nowMs - lastSent >= COOLDOWN_MS[status.level]
     if (!cooldownElapsed) continue
 
-    await notifyChannel(formatMessage(status))
+    const delivered = await deliverToChannel(formatMessage(status))
+    if (!delivered) {
+      undelivered.push(status.budget.id)
+      continue
+    }
     entry[lastSentField] = nowMs
     state[status.budget.id] = entry
-    stateChanged = true
+    // saved now, not after the loop: a throw later in the run (a formatting or channel failure) must not take the cooldown of
+    // a budget that was already delivered with it, or the next run would send that alert a second time
+    saveState(state)
   }
 
-  if (stateChanged) saveState(state)
+  return { statuses, undelivered }
 }

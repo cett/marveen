@@ -7,7 +7,7 @@
  * writes them back to their canonical file locations. Safe to run repeatedly
  * -- atomic writes, skips content-equal files, never touches files not in SQL.
  * This is the post-restore step: after the database is restored, the skill
- * files are rebuilt from it.
+ * files are rebuilt from it. Runs on SQLite and on PostgreSQL.
  *
  * Usage:
  *   npx tsx scripts/regen-skills.ts [--dry-run] [--force] [--check]
@@ -18,65 +18,24 @@
  *               The startup hook honours the same switch.
  *   --check     Write nothing; list the skills / companion files / tenant
  *               copies that are in the DB but missing on disk. Exit 1 if any.
+ *
+ * This file is a thin entry: the body (the boot, the system job, the exit code) is src/regen-skills/cli.ts. The config
+ * snapshot is loaded first, before the body is imported, because config.ts reads it at import on PostgreSQL. When the script
+ * runs through scripts/with-config.ts the runner has loaded it already and this call is a no-op (the load runs once per
+ * process).
  */
 import './lib/log-to-stderr.js'
-import { initDatabase, countSkills } from '../src/db.js'
-import { regenSkillFilesFromSQL, findSkillFileGaps } from '../src/web/skill-regen.js'
-import { SKILL_SQL_REGEN } from '../src/config.js'
+import { ensureConfigSnapshot } from '../src/config-bootstrap.js'
+import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
 
-const dryRun = process.argv.includes('--dry-run')
-const force  = process.argv.includes('--force')
-const check  = process.argv.includes('--check')
-
-// Initialize DB before any queries.
-initDatabase()
-
-async function reportGaps(): Promise<number> {
-  const gaps = await findSkillFileGaps()
-  const groups: Array<[string, string[]]> = [
-    ['SKILL.md missing', gaps.skillFiles],
-    ['companion file missing', gaps.companionFiles],
-    ['tenant copy missing', gaps.tenantCopies],
-  ]
-  let n = 0
-  for (const [label, list] of groups) {
-    n += list.length
-    for (const item of list) console.error(`  ${label}: ${item}`)
-  }
-  return n
-}
-
-if (check) {
-  const n = await reportGaps()
-  console.log(n === 0 ? 'All skills, companion files and tenant copies in the DB are present on disk.' : `\n${n} item(s) in the DB are missing on disk. Run without --check (add --force if SKILL_SQL_REGEN=0).`)
-  process.exit(n === 0 ? 0 : 1)
-}
-
-if (!dryRun && !force && !SKILL_SQL_REGEN) {
-  console.error('SKILL_SQL_REGEN kill-switch is off (SKILL_SQL_REGEN=0). Pass --dry-run for a preview, or --force for a live manual run.')
+// PostgreSQL-only build: with no URL the refusal comes BEFORE the body (and so config.ts) is imported, so nothing is opened.
+exitUnlessPgOnlyCliEntryAllowed('regen-skills')
+try {
+  await ensureConfigSnapshot()
+} catch (err) {
+  // a failed snapshot load is a failed run: one line on stderr, exit 1, no stack for the operator
+  process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
   process.exit(1)
 }
-
-const totalRows = await countSkills()
-console.log(`SQL skills table: ${totalRows} row(s) total.`)
-console.log(dryRun ? '[dry-run] Simulating regen...' : `Running regen (force=${force}, kill-switch=${SKILL_SQL_REGEN})...`)
-
-const result = await regenSkillFilesFromSQL(dryRun, force || SKILL_SQL_REGEN)
-
-console.log(`\nResult: enabled=${result.enabled}, written=${result.written}, skipped=${result.skipped}, errors=${result.errors}`)
-
-if (result.errors > 0) {
-  console.error('Some skills failed to write -- check logs above.')
-  process.exit(1)
-}
-
-if (!dryRun && result.enabled) {
-  const missing = await reportGaps()
-  if (missing > 0) {
-    console.error(`\nWARN: ${missing} item(s) in the DB still have no file on disk (see above).`)
-    process.exit(1)
-  } else {
-    console.log('\nAll skills, companion files and tenant copies verified present on disk.')
-    console.log('Restart the running agents so their sessions load the regenerated skills (see the operations guide, "After a restore").')
-  }
-}
+const { runRegenSkillsCli } = await import('../src/regen-skills/cli.js')
+process.exit(await runRegenSkillsCli(process.argv.slice(2)))

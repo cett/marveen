@@ -2,10 +2,14 @@
 // re-export surface and boot orchestration).
 
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { writeAgentAuditLog } from './audit.js'
+import { skipOnPg } from './sqlite-only-guard.js'
 import { deactivatePlanForAgent } from './claude-plans.js'
 import { db } from './connection.js'
-import { dbx, type SqlOps } from './facade.js'
+import { DB_FILENAME, STORE_DIR } from '../config.js'
+import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
 import { getDelegationTenant } from './tenant-channel-bindings.js'
@@ -14,6 +18,7 @@ import { Tenant, getTenantForMainAgent, COMPLETION_REPORT_PREFIX } from './obser
 import { getEffectiveSettingValue } from '../settings-store.js'
 import { assertNoReservedMarker } from '../server-markers.js'
 import { currentTraceColumns } from './context.js'
+import { logger } from '../logger.js'
 
 export interface HeartbeatKanbanSummary {
   urgent: KanbanCard[]
@@ -58,15 +63,28 @@ export const HEARTBEAT_WAITING_SQL =
 export const HEARTBEAT_PLANNED_COUNT_SQL =
   "SELECT COUNT(*) AS n FROM kanban_cards WHERE archived_at IS NULL AND status = 'planned'"
 
-export async function countPlannedKanbanCards(): Promise<number> {
-  const row = await dbx.get<{ n: number }>(HEARTBEAT_PLANNED_COUNT_SQL)
+/**
+ * The tenant scope of a heartbeat statement. `null` is the unscoped read (an admin with no ?tenant=): every tenant, as
+ * before. A tenant id adds `AND tenant_id = ?`, so a tenant-scoped caller sees only its own rows.
+ */
+export function heartbeatScope(sql: string, tenantId: string | null): { sql: string; params: string[] } {
+  return tenantId === null ? { sql, params: [] } : { sql: `${sql} AND tenant_id = ?`, params: [tenantId] }
+}
+
+export async function countPlannedKanbanCards(tenantId: string | null = null): Promise<number> {
+  const scoped = heartbeatScope(HEARTBEAT_PLANNED_COUNT_SQL, tenantId)
+  const row = await dbx.get<{ n: number }>(scoped.sql, ...scoped.params)
   return row?.n ?? 0
 }
 
-export async function getHeartbeatKanbanSummary(): Promise<HeartbeatKanbanSummary> {
-  const urgent = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND priority = 'urgent' AND status != 'done'")
-  const in_progress = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND status = 'in_progress'")
-  const waiting = await dbx.all<KanbanCard>("SELECT * FROM kanban_cards WHERE archived_at IS NULL AND status = 'waiting'")
+export async function getHeartbeatKanbanSummary(tenantId: string | null = null): Promise<HeartbeatKanbanSummary> {
+  const run = <T>(sql: string) => {
+    const scoped = heartbeatScope(sql, tenantId)
+    return dbx.all<T>(scoped.sql, ...scoped.params)
+  }
+  const urgent = await run<KanbanCard>(HEARTBEAT_URGENT_SQL)
+  const in_progress = await run<KanbanCard>(HEARTBEAT_IN_PROGRESS_SQL)
+  const waiting = await run<KanbanCard>(HEARTBEAT_WAITING_SQL)
   return { urgent, in_progress, waiting }
 }
 
@@ -94,9 +112,32 @@ export async function getHeartbeatKanbanSummary(): Promise<HeartbeatKanbanSummar
 export const HEARTBEAT_NEW_HOT_MEMORIES_SQL =
   "SELECT COUNT(*) AS n FROM memories WHERE agent_id = ? AND category = 'hot' AND created_at > unixepoch() - 3600"
 
-export async function countNewHotMemories(agentId: string): Promise<number> {
-  const row = await dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, agentId)
+// The same statement runs on PostgreSQL unchanged: the PostgreSQL baseline defines unixepoch() (0001_baseline.sql), and the
+// cell in src/__tests__/pg/heartbeat-hot-memories-pg.pg.test.ts runs it there.
+export async function countNewHotMemories(agentId: string, tenantId: string | null = null): Promise<number> {
+  const scoped = heartbeatScope(HEARTBEAT_NEW_HOT_MEMORIES_SQL, tenantId)
+  const row = await dbx.get<{ n: number }>(scoped.sql, agentId, ...scoped.params)
   return row?.n ?? 0
+}
+
+/**
+ * The size of the live database in bytes, for the heartbeat's "DB size" line, its warning and the summary's `system` key.
+ * PostgreSQL: the server's own measure of the current database (no table is read, so no row-level security applies).
+ * SQLite: the size of the live file, as the heartbeat has always read it. On a PostgreSQL install the file in the store is
+ * the frozen pre-cutover copy, so it is never read there. Throws when the file is missing (the caller decides the fallback).
+ * PostgreSQL: a failed read gives null, never 0: an unknown size must not read as an empty database.
+ */
+export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, DB_FILENAME)): Promise<number | null> {
+  if (dbxDialect() === 'pg') {
+    try {
+      const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
+      return row?.n === undefined || row.n === null ? null : Number(row.n)
+    } catch (err) {
+      logger.warn({ err }, 'database size read failed on PostgreSQL: reported as unknown, never as 0')
+      return null
+    }
+  }
+  return statSync(sqlitePath).size
 }
 
 export interface AgentMessage {
@@ -848,6 +889,8 @@ export async function resolveAgentOwningTenantId(agentId: string): Promise<strin
  *  imported row is stamped with the tenant the asynchronous resolver would pick -- keep the two in step. */
 // @boot-sync-twin
 export function resolveAgentOwningTenantIdSync(agentId: string): string {
+  // Not a silent skip: a default tenant here would stamp the imported rows with the wrong owner. Refuse loudly instead.
+  if (skipOnPg('resolveAgentOwningTenantIdSync')) throw new Error('resolveAgentOwningTenantIdSync is SQLite-only: use the async resolver on PostgreSQL')
   const main = db.prepare('SELECT id FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL').get(agentId) as { id: string } | undefined
   if (main) return main.id
   const row = db.prepare('SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1').get(agentId) as { tenant_id: string } | undefined
@@ -873,6 +916,12 @@ export async function getServedTenantIds(agentId: string): Promise<string[]> {
   const primary = await getTenantForMainAgent(agentId)
   const ids = await getTenantsForAgent(agentId)
   return primary && !ids.includes(primary.id) ? [primary.id, ...ids] : ids
+}
+
+/** The one "shared agent" rule: an agent that serves two or more tenants, given the set getServedTenantIds returns. Every
+ *  caller (the conversation ledger, the in-flight turns) uses this, so the threshold lives in one place. */
+export function isSharedServedSet(served: readonly string[]): boolean {
+  return served.length >= 2
 }
 
 // Schedules (SQL-backed, replaces file-based scheduled-tasks-io)

@@ -32,7 +32,7 @@ function call(method: string, path: string): Promise<{ handled: boolean; status:
 describe('GET /api/admin/db-context', () => {
   it('splits the calls into expected, unexpected and anonymous and lists the sites without a context', async () => {
     await runAs.system('rbac-mode-refresh', async () => { await dbx.get('SELECT 1') })
-    await runAs.system('http-public', async () => { await dbx.get('SELECT 2') })
+    await runAs.public('http-public', async () => { await dbx.get('SELECT 2') })
     await dbx.get('SELECT 3')
     const r = await call('GET', '/api/admin/db-context')
     expect(r.handled).toBe(true)
@@ -43,6 +43,13 @@ describe('GET /api/admin/db-context', () => {
     expect(r.body.bootEndedAt === null || typeof r.body.bootEndedAt === 'number').toBe(true)
     expect(typeof r.body.startedAt).toBe('number')
     expect(r.body.registeredJobs).toBeGreaterThan(20)
+    expect(r.body.escalations).toBe(0)
+  })
+
+  it('exposes the escalation counter next to the other counters', async () => {
+    runAs.tenant('tenant-a', () => runAs.system('rbac-mode-refresh', () => 1))
+    const r = await call('GET', '/api/admin/db-context')
+    expect(r.body.escalations).toBe(1)
   })
 
   it('refuses a caller that is not an admin even when the gate let it through (shadow mode)', async () => {

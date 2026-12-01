@@ -1,5 +1,5 @@
-// The containment cell of the memory vector search on PostgreSQL (phase 3, step 6b, c8b): the same fixed corpus and the same
-// hand-computed neighbours as the SQLite file (helpers/vec-fixed-corpus.ts), one tenant, no competing rows. PostgreSQL
+// The containment cell of the memory vector search on PostgreSQL (phase 3, step 6b, c8b): the fixed corpus and the
+// hand-computed neighbours of helpers/vec-fixed-corpus.ts, one tenant, no competing rows. This file is the only run of that corpus. PostgreSQL
 // only: the search is the pgvector filter-first candidate query (L2, ORDER BY distance, id).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPgDbx } from '../../db/pg/index.js'

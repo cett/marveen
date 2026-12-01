@@ -48,6 +48,8 @@ tags:
     description: Idea box
   - name: workspace
     description: Fleet-agent working documents (plans, briefs, reports, notes, binary)
+  - name: hooks
+    description: Facts and the one own-row write the tenant gates of the hooks ask the dashboard in PostgreSQL mode
   - name: artifacts
     description: DB-backed artifact store
   - name: token-usage
@@ -5038,6 +5040,388 @@ paths:
           description: Caller is not a fleet agent
         "413":
           description: Content exceeds size limit
+  /hooks/tenant-facts:
+    post:
+      tags: [hooks]
+      operationId: getHookTenantFacts
+      summary: Facts about the sources of a prompt, for the tenant-context hook
+      description: >
+        Used by the tenant hooks (stdlib Python, no database driver) on a PostgreSQL install. Returns FACTS, never a
+        verdict: the policy (what a binding, a message or a schedule means for the tenant gate) stays in the hook. The
+        agent is the one the bearer token names (an `agent_id` in the body is ignored); a token that names no agent is a 403.
+        A message is returned only when it is addressed to that agent, otherwise it reads as "not found". Fleet-agent or
+        admin token (`hook-gate:read`). Exempt from the missing-tenant-context refusal: a shared agent (two or more
+        tenants) with no fresh context may call this route and the context PUT (the hook uses them to record that
+        context); it still returns only the caller's own rows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sources]
+              properties:
+                sources:
+                  type: array
+                  maxItems: 20
+                  items:
+                    oneOf:
+                      - type: object
+                        required: [kind, channel, external_id]
+                        properties:
+                          kind: { type: string, enum: [channel] }
+                          channel: { type: string, maxLength: 256 }
+                          external_id: { type: string, maxLength: 256 }
+                      - type: object
+                        required: [kind, msg_id]
+                        properties:
+                          kind: { type: string, enum: [message] }
+                          msg_id: { type: integer, minimum: 1 }
+                      - type: object
+                        required: [kind, name]
+                        properties:
+                          kind: { type: string, enum: [scheduled] }
+                          name: { type: string, maxLength: 256 }
+      responses:
+        "200":
+          description: One fact entry per requested source, in order, and the serves flag of every tenant the facts name
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [channel, message, scheduled] }
+                        binding: { type: string, nullable: true, description: "channel: the bound tenant, null when there is none" }
+                        message:
+                          type: object
+                          nullable: true
+                          description: "message: the row, null when it does not exist or is not addressed to the caller"
+                          properties:
+                            to_agent: { type: string }
+                            from_agent: { type: string, nullable: true }
+                            tenant_id: { type: string, nullable: true }
+                        inter_agent_binding: { type: string, nullable: true }
+                        schedule:
+                          type: object
+                          nullable: true
+                          description: "scheduled: the caller's own task, null when it has no such task"
+                          properties:
+                            tenant_id: { type: string, nullable: true }
+                  serves:
+                    type: object
+                    additionalProperties: { type: boolean }
+        "400":
+          description: Invalid sources
+        "403":
+          description: The token names no agent, or the role may not use the hook routes
+  /hooks/tenant-context:
+    put:
+      tags: [hooks]
+      operationId: putHookTenantContext
+      summary: Record the tenant context of the request the calling agent is about to serve
+      description: >
+        The idempotent upsert of the caller's OWN agent_tenant_context row (the agent is the token's; the body names none).
+        The new row replaces the old one. `bound` and `default` carry a tenant, `unknown` and `conflict` carry an empty
+        one. A `default` row must name the default tenant, and a `bound` row a tenant the caller serves now: anything else
+        is a 403 and nothing is written. Fleet-agent or admin token (`hook-gate:write`). Exempt from the
+        missing-tenant-context refusal (a shared agent with no fresh context may call it: this is how the context is
+        recorded); `POST /hooks/skill-gate` is not exempt and answers 403 without a context.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, tenant_id, source]
+              properties:
+                status: { type: string, enum: [bound, default, unknown, conflict] }
+                tenant_id: { type: string, maxLength: 256 }
+                source: { type: string, maxLength: 500 }
+                session_id: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        "400":
+          description: Invalid status, tenant or source
+        "403":
+          description: The token names no agent, or the context names a tenant the caller does not serve
+  /hooks/skill-gate:
+    post:
+      tags: [hooks]
+      operationId: getHookSkillGate
+      summary: The facts the skill gate needs to decide a tool call
+      description: >
+        Returns the caller's recorded tenant context, whether it is still served, and only the tenant skills the targets
+        name (matched by name, or by directory name exactly or case-folded with the `folded` value the hook computed with
+        Python casefold). Never a skill's content, and no tenant but the caller's own: a skill's `tenant_id` is the
+        caller's context tenant when it owns the skill and `*` otherwise, and `granted` is that one tenant or empty.
+        Fleet-agent or admin token (`hook-gate:read`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targets]
+              properties:
+                targets:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [kind, value, folded]
+                    properties:
+                      kind: { type: string, enum: [skill, dir] }
+                      value: { type: string, maxLength: 256 }
+                      folded: { type: string, maxLength: 1024 }
+      responses:
+        "200":
+          description: Context, serves flag and the named skills
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  context:
+                    type: object
+                    nullable: true
+                    properties:
+                      status: { type: string }
+                      tenant_id: { type: string }
+                      source: { type: string }
+                      session_id: { type: string }
+                      updated_at: { type: integer }
+                  serves: { type: boolean }
+                  skills:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        tenant_id: { type: string }
+                        dir: { type: string, nullable: true }
+                        names: { type: array, items: { type: string } }
+                        granted: { type: array, items: { type: string } }
+        "400":
+          description: Invalid targets
+        "403":
+          description: The token names no agent, or the role may not use the hook routes
+  /hooks/gate-audit:
+    post:
+      tags: [hooks]
+      operationId: recordHookGateAudit
+      summary: The audit write of the PreToolUse gates on a PostgreSQL install
+      description: >
+        Used by scripts/hooks/gate_audit_lib.py (stdlib Python, no database driver) on a PostgreSQL install: the decision
+        counts and the deny rows of the seven PreToolUse gates, in ONE request and ONE transaction (a deny row never exists
+        without its count, a partial write is never acknowledged). The agent is the one the bearer token names (an
+        `agent_id` in the body or in an entry is ignored); a token that names no agent is a 403. A row carries the fixed
+        fields only: the gate (a fixed set), the decision, a reason CODE (a fixed set, never free text) and, on a deny row,
+        the session id as the trace id (a `w3c-` value is dropped); there is no field for a command, a path or a recipient.
+        `ts` outside [now - 7 days, now + 60 s] is filed with the server time. The tenant of a row is stamped by the server
+        from the token's agent (a gate process cannot resolve one; NULL for a shared agent with no fresh context). PROTECTION TOUCHED: this route is EXEMPT from the missing-tenant-context refusal
+        (a shared agent with no fresh context may call it), as are tenant-facts and tenant-context; it reads nothing of the
+        tenant and writes only fixed-set audit rows for the caller's own agent id. Fleet-agent or admin token (`hook-gate:write`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                counts:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [gate, decision, reason, n]
+                    properties:
+                      gate: { type: string, enum: [destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate, shell-rescan-guard] }
+                      decision: { type: string, enum: [allow, deny, error] }
+                      reason: { type: string, description: "Empty for allow; one of denied, gate_error, exit_code, input_too_large for deny and error" }
+                      n: { type: integer, minimum: 1, maximum: 10000 }
+                denies:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [gate, reason, ts]
+                    properties:
+                      gate: { type: string, enum: [destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate, shell-rescan-guard] }
+                      reason: { type: string, enum: [denied, gate_error, exit_code, input_too_large] }
+                      ts: { type: integer }
+                      trace_id: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Written (counts and rows, one transaction)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  counts: { type: integer }
+                  denies: { type: integer }
+        "400":
+          description: An invalid entry (nothing is written)
+        "403":
+          description: The token names no agent, or the role may not use the hook routes
+  /hooks/watchdog-facts:
+    post:
+      tags: [hooks]
+      operationId: getHookWatchdogFacts
+      summary: The facts the context watchdog hook reads on a PostgreSQL install
+      description: >
+        Used by the context watchdog hook (stdlib Python, no database driver) on a PostgreSQL install, only once the
+        context is past the watchdog percentage: `want: prior_handoff` (the dedup baseline) and `want: handoff` (the
+        facts the HANDOFF is built from). Returns FACTS, never text: the wording stays in the hook. The agent is the one
+        the bearer token names (an `agent_id` in the body is ignored); a token that names no agent is a 403. Both run in
+        the REQUEST tenant context (row-level security of the caller's tenant), so the latest blackboard rows are the
+        caller's tenant's rows only. `prior_handoff` answers the caller's OWN latest 'handoff' audit row of the session
+        (`{ts, reason, content_hash}`) or `null`; it is not GET /hook-audit, which shows other agents' rows and cannot
+        filter by session. NOT exempt from the missing-tenant-context refusal: a shared agent with no fresh context gets
+        a 403 and the watchdog injects nothing. Fleet-agent or admin token (`hook-gate:read`). The threshold is answered
+        by POST /hooks/watchdog-record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [want]
+              properties:
+                want: { type: string, enum: [handoff, prior_handoff] }
+                session_id: { type: string, minLength: 1, maxLength: 200, description: "want prior_handoff: the session whose latest handoff row is wanted" }
+      responses:
+        "200":
+          description: The facts of the HANDOFF, or the prior handoff row (null when there is none); which of the two follows `want`
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                properties:
+                  ts: { type: integer, description: "want prior_handoff: when the row was written (epoch seconds)" }
+                  reason: { type: string, nullable: true, description: "want prior_handoff: ctx=NN%" }
+                  content_hash: { type: string, nullable: true, description: "want prior_handoff: the stable-content hash of the emitted text" }
+                  own:
+                    type: object
+                    nullable: true
+                    description: "want handoff: the caller's own blackboard row"
+                    properties:
+                      task_ref: { type: string, nullable: true }
+                      status: { type: string }
+                      summary: { type: string, maxLength: 600 }
+                  recent:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      properties:
+                        agent_id: { type: string }
+                        status: { type: string }
+                        summary: { type: string, maxLength: 600 }
+                  cards:
+                    type: array
+                    maxItems: 5
+                    description: "The caller's open cards (in_progress, waiting, not archived); `number` is the number the dashboard shows"
+                    items:
+                      type: object
+                      properties:
+                        number: { type: integer }
+                        title: { type: string, maxLength: 300 }
+                        status: { type: string }
+                  last_outgoing: { type: string, nullable: true, maxLength: 300 }
+        "400":
+          description: Unknown `want` (the retired `threshold` included), or a missing or too long `session_id`
+        "403":
+          description: The token names no agent, the role may not use the hook routes, or a shared agent has no fresh tenant context
+  /hooks/watchdog-record:
+    post:
+      tags: [hooks]
+      operationId: recordHookWatchdog
+      summary: The writes of the context watchdog hook and its threshold, in one request, on a PostgreSQL install
+      description: >
+        Used by the context watchdog hook on every PostToolUse on a PostgreSQL install: the token_usage row, the
+        agent.turn / model.call spans and the stale-turn close of that call, and the restart-gate threshold the hook
+        needs, in ONE round trip (no per-span calls). The agent is the one the bearer token names (any agent or tenant in
+        the body is ignored); a token that names no agent is a 403. The writes run as ONE named system job with fixed
+        statements: the tenant stamps are computed server-side (token_usage with the agent's served-tenant rule, `_multi_`
+        for a shared agent; otel_spans with the write-tenant rule, NULL for a shared agent with no fresh context), never
+        taken from the body. The span upsert refreshes end_ms, status and attributes only, and only for the caller's OWN
+        span (another agent's span id is refused and counted); the stale close touches the caller's own running
+        agent.turn spans of the trace. The threshold is ALWAYS answered (thresholdTokens of the context_restart_gate
+        setting of the caller, read with a fixed agent and key filter): the writes are best-effort telemetry, so an
+        invalid item is dropped and counted (`dropped`) and a failed write is logged at warn, counted and reported as a
+        false flag, never as a failed request. Structural errors (a field of the wrong type, more than four spans) are
+        400. NOT exempt from the missing-tenant-context refusal. Fleet-agent or admin token (`hook-gate:write`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                usage:
+                  type: object
+                  nullable: true
+                  properties:
+                    session_id: { type: string, maxLength: 200 }
+                    timestamp: { type: integer, description: "epoch seconds of the transcript line" }
+                    input_tokens: { type: integer, minimum: 0 }
+                    output_tokens: { type: integer, minimum: 0 }
+                    cache_read_tokens: { type: integer, minimum: 0 }
+                    cache_creation_tokens: { type: integer, minimum: 0 }
+                    model: { type: string, nullable: true, maxLength: 200 }
+                    content_preview: { type: string, nullable: true, maxLength: 200 }
+                    tool_name: { type: string, nullable: true, maxLength: 200 }
+                spans:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    properties:
+                      operation: { type: string, enum: [agent.turn, model.call] }
+                      trace_id: { type: string, maxLength: 200 }
+                      span_id: { type: string, maxLength: 200 }
+                      parent_span_id: { type: string, nullable: true, maxLength: 200 }
+                      start_ms: { type: integer }
+                      end_ms: { type: integer }
+                      status: { type: string, enum: [running, ok, error, timeout] }
+                      attributes: { type: string, nullable: true, maxLength: 4096 }
+                close_stale:
+                  type: object
+                  nullable: true
+                  properties:
+                    trace_id: { type: string, maxLength: 200 }
+                    keep_span_id: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The threshold and what was written
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  threshold_tokens: { type: integer, nullable: true, description: "thresholdTokens of the caller's context_restart_gate setting, null when there is no usable one (the hook decides the default)" }
+                  usage: { type: boolean, description: "the token_usage row was written" }
+                  spans: { type: integer, description: "the spans written" }
+                  dropped: { type: integer, description: "items refused: invalid, a span of another agent, a failed write" }
+        "400":
+          description: A field of the wrong type, or more than four spans
+        "403":
+          description: The token names no agent, the role may not use the hook routes, or a shared agent has no fresh tenant context
   /workspace/{id}:
     get:
       tags: [workspace]

@@ -9,6 +9,7 @@ import { loadOrCreateDashboardToken } from './web/dashboard-auth.js'
 import { loadOrCreateClaimSigningKey } from './web/claim-signature.js'
 import { getRbacMode } from './web/rbac-mode.js'
 import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, type AuthResult } from './web/auth-gate.js'
+import { isTenantContextBootstrapRoute } from './web/tenant-context-bootstrap.js'
 import { sweepExpiredSessions } from './web/auth-sessions.js'
 import { sweepExpiredDeviceKeys } from './web/auth-device-keys.js'
 import { isBlockedCrossOriginWrite, originMatchesServedHost, buildAllowedHosts, isAllowedHost } from './web/csrf-origin.js'
@@ -16,6 +17,8 @@ import { resolveRole, resolveTenantId } from './web/authz.js'
 import { runRbacGate } from './web/rbac-shadow-log.js'
 import { json, isInvalidJsonBodyError } from './web/http-helpers.js'
 import { answerVaultKeyError } from './web/vault-error-response.js'
+import { answerRlsRefusal } from './web/rls-refusal-response.js'
+import { dispatchBehindAdminScopeGuard } from './web/admin-scope-guard.js'
 import { detectLanIp } from './web/network-info.js'
 import { normalizePath, applyDeprecationHeaders } from './web/routes/versioning.js'
 import { instrumentHttpRequest, assignRequestTrace, type HttpTrust } from './otel-http.js'
@@ -62,6 +65,8 @@ import { tryHandleAgentTerminal } from './web/routes/agent-terminal.js'
 import { tryHandleAgentConversation } from './web/routes/agent-conversation.js'
 import { tryHandleAgentTaskState } from './web/routes/agent-taskstate.js'
 import { tryHandleAgentInflightTurn } from './web/routes/agent-inflight-turn.js'
+import { tryHandleHooksTenant } from './web/routes/hooks-tenant.js'
+import { tryHandleHooksGateAudit } from './web/routes/hooks-gate-audit.js'
 import { sweepOrphanTaskStates } from './web/agent-taskstate.js'
 import { tryHandleDailyLog } from './web/routes/daily-log.js'
 import { tryHandleHomoglyphs } from './web/routes/homoglyphs.js'
@@ -111,6 +116,7 @@ import { tryHandleTenantGateStatus } from './web/routes/tenant-gate-status.js'
 import { tryHandleDbContext } from './web/routes/db-context.js'
 import { tryHandleRerankStats } from './web/routes/rerank-stats.js'
 import { tryHandleOtelExportStatus } from './web/routes/otel-export-status.js'
+import { tryHandlePgRuntimeStatus } from './web/routes/pg-runtime-status.js'
 import { tryHandleSenderRouteAudit } from './web/routes/sender-route-audit.js'
 import { startDbContextReport } from './web/db-context-report.js'
 import { tryHandleFleetQ } from './web/routes/fleet-q.js'
@@ -175,6 +181,8 @@ const dispatcher = new RouteDispatcher()
   .add(tryHandleAgentConversation)
   .add(tryHandleAgentTaskState)
   .add(tryHandleAgentInflightTurn)
+  .add(tryHandleHooksTenant)
+  .add(tryHandleHooksGateAudit)
   .add(ctx => tryHandleAgents(ctx, WEB_DIR))
   .add(tryHandleClaudePlans)
   .add(ctx => tryHandleMarveen(ctx, WEB_DIR))
@@ -212,6 +220,7 @@ const dispatcher = new RouteDispatcher()
   .add(tryHandleDbContext)
   .add(tryHandleRerankStats)
   .add(tryHandleOtelExportStatus)
+  .add(tryHandlePgRuntimeStatus)
   .add(tryHandleSenderRouteAudit)
   .add(tryHandleFleetQ)
   .add(tryHandleFleet)
@@ -230,7 +239,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
   warnAboutSystemSenders()
 
   const DASHBOARD_TOKEN = loadOrCreateDashboardToken()
-  bootstrapDashboardToken(DASHBOARD_TOKEN)
+  await runAs.system('dashboard-token-bootstrap', () => bootstrapDashboardToken(DASHBOARD_TOKEN))
   // The key the approval claim answers are signed with: made here when missing so the first claim does not
   // have to. A failure is not fatal for the dashboard; the claim routes answer 503 until it is fixed.
   try { loadOrCreateClaimSigningKey() } catch { logger.error('claim signing key: cannot be loaded or created, approval claims will answer 503') }
@@ -322,8 +331,9 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       return
     }
     // A fleet-agent token of a shared agent with no fresh tenant context: authenticated, but there is
-    // no tenant to act in. Refused here, before the RBAC gate, so it holds in shadow mode too.
-    if (requiresAuth(path, method) && auth.kind === 'token' && auth.tenantContextMissing) {
+    // no tenant to act in. Refused here, before the RBAC gate, so it holds in shadow mode too. The two hook routes that
+    // RECORD that context (tenant-facts, tenant-context PUT) are the one exception: see tenant-context-bootstrap.ts.
+    if (requiresAuth(path, method) && auth.kind === 'token' && auth.tenantContextMissing && !isTenantContextBootstrapRoute(method, path)) {
       logger.warn({ path, method, agent: auth.agentId }, 'fleet agent token refused: no fresh tenant context for a shared agent')
       await recordTenantContextRefusal(req, auth, method, path) // shadow counter: measures only, never throws
       res.writeHead(403, { 'Content-Type': 'application/json' })
@@ -384,7 +394,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       }
 
       // From here the route works for the caller: its tenant, or its agent in that tenant.
-      const dispatched = await runAsRequest({ authenticated: auth.kind !== 'none', role, agentId: role === 'fleet_agent' ? tokenAgentId : undefined, tenantId: tenantId ?? null, trace: requestTrace }, () => dispatcher.dispatch(routeCtx))
+      const dispatched = await runAsRequest({ authenticated: auth.kind !== 'none', role, agentId: role === 'fleet_agent' ? tokenAgentId : undefined, tenantId: tenantId ?? null, userId: auth.kind === 'session' && auth.userId !== undefined ? String(auth.userId) : undefined, trace: requestTrace }, () => dispatchBehindAdminScopeGuard(routeCtx, () => dispatcher.dispatch(routeCtx)))
       if (dispatched) return
 
       res.writeHead(404)
@@ -397,6 +407,8 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       // A vault whose master key cannot be established safely is an operator problem with its own
       // token (503 vault_key_unavailable), not a generic 500 that hides the cause from the client.
       if (answerVaultKeyError(err, res)) return
+      // A write the database refused for the caller's scope (42501) is a 403, not a server fault; logged and counted, not hidden.
+      if (answerRlsRefusal(err, res, method, path)) return
       logger.error({ err }, 'Web szerver hiba')
       json(res, { error: 'internal_error', hint: 'Szerver hiba' }, 500)
     }

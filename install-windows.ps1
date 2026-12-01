@@ -18,6 +18,19 @@ Write-Host ""
 Write-Host "  Windows telepítő (WSL alapú)" -ForegroundColor DarkGray
 Write-Host ""
 
+# FAIL CLOSED: this build runs on PostgreSQL only. This installer has no PostgreSQL step (it clones the repo, builds it and
+# writes the .env with tokens on a `wsl bash -c` command line, which is exactly where a database password must not go), so it
+# would leave an install that refuses to boot. It stops here instead. The supported path on Windows is WSL with the Linux
+# installer, which asks for the PostgreSQL URLs with hidden input and probes the server first.
+Write-Host "  ✗ Ez a verzió csak PostgreSQL-lel fut, és ez a telepítő nem tud PostgreSQL-t beállítani." -ForegroundColor Red
+Write-Host "    This build runs on PostgreSQL only, and this installer cannot set PostgreSQL up." -ForegroundColor Red
+Write-Host ""
+Write-Host "  Windows alatt: nyiss egy WSL terminált, és ott futtasd a Linux telepítőt (install-linux.sh)." -ForegroundColor Yellow
+Write-Host "  On Windows: open a WSL terminal and run the Linux installer (install-linux.sh) there." -ForegroundColor Yellow
+Write-Host "  PostgreSQL: docs/pg-provisioning.md" -ForegroundColor Yellow
+Write-Host ""
+exit 1
+
 # Step 1: Check if WSL is available
 Write-Host "[1/5] WSL ellenőrzés..." -ForegroundColor White
 

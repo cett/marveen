@@ -37,13 +37,13 @@ vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 vi.mock('../web/agent-config.js', () => ({
   AGENTS_BASE_DIR: AGENTS,
   listAgentNames: () => [],
-  invalidateModelProfileMapCache: () => {},
   readFileOr: (p: string, fallback: string) => {
     try { return require('node:fs').readFileSync(p, 'utf-8') } catch { return fallback }
   },
 }))
 vi.mock('../web/dashboard-settings.js', () => ({ getExternalProjectPaths: () => [] }))
 vi.mock('../web/scheduled-tasks-io.js', () => ({ SCHEDULED_TASKS_DIR: TASKS }))
+vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: STORE }))
 vi.mock('../config.js', () => ({
   PROJECT_ROOT: PROJECT,
   STORE_DIR: STORE,

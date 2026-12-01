@@ -17,20 +17,43 @@
  * Global skills:    is_global = true  (visible across the whole fleet)
  * Agent-local:      is_global = false (per-agent, not fleet-wide)
  *
+ * SQLite installs only. On a PostgreSQL install (MARVEEN_PG_URL set) a real run refuses before it opens or imports anything
+ * (exit 1): it would insert skills as the tenant `fleet`, visible to the whole fleet, from files an agent session can write,
+ * and the skills of a PostgreSQL install are in the database already. `--dry-run` is a filesystem scan and keeps working.
+ *
  * Usage:
- *   npx tsx scripts/materialize-skills.ts [--dry-run]
+ *   npx tsx scripts/with-config.ts materialize-skills [--dry-run]
+ * (the runner form; run directly, the script works on SQLite only and ends in a config-snapshot error on PostgreSQL)
  */
 import './lib/log-to-stderr.js'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { initDatabase, seedSkillIfAbsent, countSkills } from '../src/db.js'
-import { readGeneratedHeader } from '../src/skill-header.js'
-import { importSkillCompanionFilesFromDisk } from '../src/web/skill-regen.js'
-import { AGENTS_BASE_DIR, listAgentNames } from '../src/web/agent-config.js'
-import { PROJECT_ROOT, MAIN_AGENT_ID } from '../src/config.js'
+import { assertPgOnlyCliEntry, refusalExitCode, resolvePgUrl } from '../src/db/pg/url.js'
 
 const dryRun = process.argv.includes('--dry-run')
+
+// The refusal comes before the first import of the database module (on PostgreSQL that import needs the config snapshot and
+// would throw a raw error at the operator) and before any connection is made.
+if (!dryRun && resolvePgUrl() !== undefined) {
+  process.stderr.write('materialize-skills: not for a PostgreSQL install: the skills are in the database\n')
+  process.exit(1)
+}
+// PostgreSQL-only build: no URL refuses too, before the database module is imported (a named MARVEEN_STORE_DIR is exempt).
+if (!dryRun) {
+  try {
+    assertPgOnlyCliEntry('materialize-skills')
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`)
+    process.exit(refusalExitCode(err) ?? 1)
+  }
+}
+
+const { initDatabase, seedSkillIfAbsent, countSkills } = await import('../src/db.js')
+const { readGeneratedHeader } = await import('../src/skill-header.js')
+const { importSkillCompanionFilesFromDisk } = await import('../src/web/skill-regen.js')
+const { AGENTS_BASE_DIR, listAgentNames } = await import('../src/web/agent-config.js')
+const { PROJECT_ROOT, MAIN_AGENT_ID } = await import('../src/config.js')
 
 // Initialize DB before any queries (applies migrations if needed).
 if (!dryRun) initDatabase()

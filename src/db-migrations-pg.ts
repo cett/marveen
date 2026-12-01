@@ -6,8 +6,8 @@ import type pg from 'pg'
 import { logger } from './logger.js'
 
 // The PostgreSQL migration runner: the numbered files of src/migrations-pg/ applied in order, each in ONE
-// transaction together with its schema_version row, under a session advisory lock. Nothing in the production start-up
-// calls it (the dashboard stays on SQLite until the backend switch); the PG tests and the adapter work build on it.
+// transaction together with its schema_version row, under a session advisory lock. The production boot calls it on a
+// PostgreSQL install (src/db/pg-boot.ts); a SQLite install does not, and the PG tests build on it too.
 //
 // Rules, each one with a cell in the PG test:
 //   - a file is applied once: the second run changes nothing;
@@ -33,6 +33,12 @@ import { logger } from './logger.js'
 // The pool's statement_timeout does not apply to the file section (a backfill may run for minutes): the runner turns it
 // off for the transaction only, with a transaction-local setting, so it is back on the connection once the file is done.
 //
+// Under row-level security the owner role is bound by the policies too (FORCE, so a mistaken owner connection elsewhere
+// is not a bypass). The runner therefore opens each file's transaction in the `system` context, with the one context
+// statement of the facade (never a second statement that sets an `app.*` value): the file's own writes (a backfill)
+// and the schema_version row, which only a privileged context may write, run as the dashboard itself. The settings are
+// transaction-local, so they go with the COMMIT or ROLLBACK and never stay on a pooled connection.
+//
 // schema_version is the table the baseline (0001) creates, with the shape of the SQLite one (version, applied_at,
 // description, checksum): the schema parity test holds the two together, so the runner does not invent a second
 // shape. It is read before 0001 ran (no table yet means nothing applied) and the runner's own CREATE TABLE IF NOT
@@ -51,6 +57,9 @@ export const DEFAULT_PG_MIGRATION_LOCK_TIMEOUT_MS = 60_000
 
 const LOCK_NOT_AVAILABLE = '55P03'
 
+/** The `app.job` of the runner's transactions: the migration step, run on the owner connection in the `system` context. */
+export const PG_MIGRATION_JOB = 'pg-migration'
+
 const FILE_PATTERN = /^(\d{4,})_(.+)\.sql$/
 
 export interface PgMigrationFile {
@@ -62,6 +71,11 @@ export interface PgMigrationFile {
 }
 
 export interface PgMigrationResult {
+  /** the schema state the check found (absent on the paths that do not classify) */
+  state?: PgSchemaState
+  /** a NEWER database: the highest applied version and the highest version this build ships */
+  newer?: { appliedMax: number; shippedMax: number }
+
   /** The versions this run applied, in order. */
   applied: number[]
   /** How many files were already applied (and unchanged) when the run started. */
@@ -104,9 +118,9 @@ export function loadPgMigrationFiles(dir: string = DEFAULT_PG_MIGRATIONS_DIR): P
   return files
 }
 
-interface AppliedRow { version: number; checksum: string | null }
+export interface AppliedRow { version: number; checksum: string | null }
 
-async function readApplied(client: pg.PoolClient): Promise<Map<number, AppliedRow>> {
+async function readApplied(client: Pick<pg.PoolClient, 'query'>): Promise<Map<number, AppliedRow>> {
   // unqualified on purpose: the table is looked up on the search_path, exactly as the SELECT below and the files read
   // it, so a database whose schema is not `public` is not taken for an empty one
   const have = await client.query<{ t: string | null }>("SELECT to_regclass('schema_version')::text AS t")
@@ -116,22 +130,113 @@ async function readApplied(client: pg.PoolClient): Promise<Map<number, AppliedRo
   return new Map(res.rows.map((r) => [Number(r.version), { version: Number(r.version), checksum: r.checksum }]))
 }
 
-/** Throws unless the applied rows and the files agree (see the rules above). */
-function checkAgainstFiles(files: PgMigrationFile[], applied: Map<number, AppliedRow>): void {
+/**
+ * The four outcomes of the schema check (decided 11-24, the cutover plan's G3):
+ * - CURRENT: every shipped file is applied, nothing else is.
+ * - BEHIND: shipped files are not applied yet, and the database has nothing this build does not ship.
+ * - NEWER: every shipped file is applied, and the database has applied migrations this build does not ship (a rollback
+ *   of the build after a newer migration ran).
+ * - DIVERGED: anything else: a checksum changed, a shipped file is missing below an applied one, or the database has
+ *   unknown migrations AND misses shipped ones. Never overridable.
+ */
+export type PgSchemaState = 'CURRENT' | 'BEHIND' | 'NEWER' | 'DIVERGED'
+
+export interface PgSchemaClassification {
+  state: PgSchemaState
+  /** the refusal text for DIVERGED, and for NEWER (the default refusal) */
+  problem?: string
+  /** applied versions this build does not ship */
+  orphans: number[]
+  /** shipped versions that are not applied */
+  missing: number[]
+  shippedMax: number
+  appliedMax: number
+}
+
+/** Classifies the applied rows against the shipped files. Pure: no database, no throw. */
+export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, AppliedRow>): PgSchemaClassification {
   const byVersion = new Map(files.map((f) => [f.version, f]))
+  const orphans = [...applied.keys()].filter((v) => !byVersion.has(v)).sort((a, b) => a - b)
+  const missing = files.filter((f) => !applied.has(f.version)).map((f) => f.version)
+  const shippedMax = Math.max(0, ...files.map((f) => f.version))
+  const appliedMax = Math.max(0, ...applied.keys())
+  const base = { orphans, missing, shippedMax, appliedMax }
   for (const row of applied.values()) {
     const file = byVersion.get(row.version)
-    if (!file) throw new Error(`PG migration ${row.version} is applied but its file is gone`)
-    if (row.checksum !== file.checksum) {
-      throw new Error(`PG migration ${row.version} (${file.path}) changed after it was applied: a migration is immutable, add a new file instead`)
+    if (file && row.checksum !== file.checksum) {
+      return {
+        ...base,
+        state: 'DIVERGED',
+        problem: `PG migration ${row.version} (${file.path}) changed after it was applied: a migration is immutable, add a new file instead`,
+      }
     }
   }
-  const highestApplied = Math.max(0, ...applied.keys())
-  for (const f of files) {
-    if (!applied.has(f.version) && f.version < highestApplied) {
-      throw new Error(`PG migration ${f.version} (${f.path}) is not applied but ${highestApplied} is: out-of-order migrations are refused`)
+  if (orphans.length > 0 && missing.length > 0) {
+    return {
+      ...base,
+      state: 'DIVERGED',
+      problem: `PG migration ${orphans[orphans.length - 1]} is applied but its file is gone, and shipped migration ${missing[0]} is not applied: ` +
+        'the database and this build disagree; no override applies to that',
     }
   }
+  const outOfOrder = missing.find((v) => v < appliedMax)
+  if (outOfOrder !== undefined) {
+    const f = byVersion.get(outOfOrder)!
+    return {
+      ...base,
+      state: 'DIVERGED',
+      problem: `PG migration ${outOfOrder} (${f.path}) is not applied but ${appliedMax} is: out-of-order migrations are refused`,
+    }
+  }
+  if (orphans.length > 0) {
+    return {
+      ...base,
+      state: 'NEWER',
+      problem: `PG migration ${orphans[orphans.length - 1]} is applied but its file is gone: the database is at migration ${appliedMax}, ` +
+        `this build ships up to ${shippedMax}; run the build that matches the database`,
+    }
+  }
+  return { ...base, state: missing.length > 0 ? 'BEHIND' : 'CURRENT' }
+}
+
+
+/** The result of a NEWER database that the override lets through: nothing applied, the versions named. */
+function newerResult(c: PgSchemaClassification, applied: Map<number, AppliedRow>): PgMigrationResult {
+  return {
+    applied: [],
+    alreadyApplied: applied.size,
+    state: 'NEWER',
+    newer: { appliedMax: c.appliedMax, shippedMax: c.shippedMax },
+  }
+}
+
+/**
+ * The check of a boot that has NO migration URL: reads `schema_version` (a SELECT, so the serving role can do it) and
+ * throws unless every shipped file is applied and the applied rows still agree with the files (the same rules as the
+ * runner). It never writes and never takes the migration lock: a serving role holds no DDL rights, and a schema that is
+ * behind is a deployment that has to run the migrations first, not something this boot may fix. The message says how
+ * many files are missing, never where the database is.
+ */
+export async function assertPgSchemaCurrent(
+  pool: Pick<pg.Pool, 'query'>,
+  opts: { dir?: string; allowNewer?: boolean } = {},
+): Promise<PgMigrationResult> {
+  const files = loadPgMigrationFiles(opts.dir)
+  const applied = await readApplied(pool)
+  const c = classifyPgSchema(files, applied)
+  if (c.state === 'DIVERGED') throw new Error(c.problem)
+  if (c.state === 'NEWER') {
+    if (!opts.allowNewer) throw new Error(c.problem)
+    return newerResult(c, applied)
+  }
+  const missing = files.filter((f) => !applied.has(f.version))
+  if (missing.length > 0) {
+    throw new Error(
+      `the schema is behind: ${missing.length} migration file(s) are not applied (the next is ${missing[0]!.version}), ` +
+        'and this boot has no migration URL to apply them with: run the migrations with the owner role first',
+    )
+  }
+  return { applied: [], alreadyApplied: applied.size }
 }
 
 const ENSURE_SCHEMA_VERSION = `CREATE TABLE IF NOT EXISTS schema_version (
@@ -152,8 +257,15 @@ async function currentTxid(client: pg.PoolClient): Promise<string> {
 }
 
 async function applyOne(client: pg.PoolClient, file: PgMigrationFile): Promise<void> {
+  // Loaded here and not at the top of the module: the facade module pulls in the pg driver, and a SQLite boot imports this
+  // file without ever using it (pg-boot-refusal pins that the driver stays unloaded). A runner call has a pool, so the
+  // driver is there anyway. Before BEGIN, so a failed load is not a rolled-back file.
+  const { PG_SET_CONTEXT_SQL, pgContextValues } = await import('./db/pg/dbx.js')
   await client.query('BEGIN')
   try {
+    // First statement of the transaction: the context (see the header). It comes before the file, the version row and
+    // the table guard, all of which may be policy-bound.
+    await client.query({ text: PG_SET_CONTEXT_SQL, values: pgContextValues({ role: 'system', name: PG_MIGRATION_JOB }) })
     // A file may run longer than the pool's statement_timeout (an index build, a backfill). The setting is local to this
     // transaction, so it goes with the COMMIT or ROLLBACK and never stays on the connection.
     await client.query("SELECT set_config('statement_timeout', '0', true)")
@@ -182,7 +294,10 @@ async function applyOne(client: pg.PoolClient, file: PgMigrationFile): Promise<v
  * Brings the database behind `pool` up to the newest file of `dir`. Takes one connection for the whole run (the
  * advisory lock belongs to the session), and gives it back whatever happens.
  */
-export async function applyPgMigrations(pool: PgMigrationPool, opts: { dir?: string; lockTimeoutMs?: number } = {}): Promise<PgMigrationResult> {
+export async function applyPgMigrations(
+  pool: PgMigrationPool,
+  opts: { dir?: string; lockTimeoutMs?: number; allowNewer?: boolean } = {},
+): Promise<PgMigrationResult> {
   const files = loadPgMigrationFiles(opts.dir)
   const lockTimeoutMs = opts.lockTimeoutMs ?? DEFAULT_PG_MIGRATION_LOCK_TIMEOUT_MS
   if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
@@ -208,7 +323,13 @@ export async function applyPgMigrations(pool: PgMigrationPool, opts: { dir?: str
     try {
       await client.query("SELECT set_config('lock_timeout', $1, false)", [previous])
       const applied = await readApplied(client)
-      checkAgainstFiles(files, applied)
+      const c = classifyPgSchema(files, applied)
+      if (c.state === 'DIVERGED') throw new Error(c.problem)
+      if (c.state === 'NEWER') {
+        // an override that is on starts the process on a newer database WITHOUT running anything: no file, no DDL
+        if (!opts.allowNewer) throw new Error(c.problem)
+        return newerResult(c, applied)
+      }
       const done: number[] = []
       for (const file of files) {
         if (applied.has(file.version)) continue

@@ -5,6 +5,9 @@
 //   runAs.system('heartbeat', () => ...)          a job of the dashboard itself
 //   runAs.tenant('acme', () => ...)               a request of a tenant
 //   runAs.agent('agent-a', 'acme', () => ...)        a request of an agent token
+//   runAs.admin('http-admin', () => ...)          a global admin session (no tenant)
+//   runAs.viewer('http-global-viewer', () => ...) any other authenticated session without a tenant
+//   runAs.public('http-public', () => ...)        a route served without a credential
 //
 // For now the carrier only RECORDS and COUNTS: a call without a context is not refused and nothing is
 // filtered by it (that comes with the PostgreSQL step). Every facade call reads the context; a call without one bumps a counter
@@ -26,14 +29,27 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { logger } from '../logger.js'
 import { captureOrigin } from './tx-lock.js'
 
-export type DbRole = 'system' | 'tenant' | 'agent'
+/**
+ * The vocabulary of `app.role` (the row-level-security policies read it): `system` is a job of the dashboard itself,
+ * `tenant` and `agent` carry a tenant, `admin` is a global admin session, `viewer` any other authenticated session
+ * without a tenant, `public` a caller without a credential. The last three carry a name like `system` does.
+ */
+export type DbRole = 'system' | 'tenant' | 'agent' | 'admin' | 'viewer' | 'public'
+
+/** Every role, for the code that has to account for each of them (the counters). */
+export const DB_ROLES: readonly DbRole[] = ['system', 'tenant', 'agent', 'admin', 'viewer', 'public']
 
 export interface DbContext {
   role: DbRole
-  /** system: the name of the job. */
+  /** system, admin, viewer, public: the name of the job or of the request kind (`http-admin`). */
   name?: string
   tenantId?: string
   agentId?: string
+  /**
+   * The id of the dashboard user of a session-authenticated request (`app.user_id`): what lets a tenant-less viewer reach
+   * its OWN user and session rows. Absent for a token, a job and a request without a session.
+   */
+  userId?: string
   /** The trace of the unit of work (a request, an inter-agent message), set by `withTrace`; see its comment. */
   traceId?: string
   spanId?: string
@@ -46,6 +62,72 @@ export interface DbTrace {
 }
 
 const store = new AsyncLocalStorage<DbContext>()
+
+// Escalations: a `runAs.system|admin` opened while the running context is a `tenant` or an `agent` one. Under row-level
+// security a transaction has ONE role, and a tenant context that climbs to system or admin is the pattern the policies exist
+// to forbid. For now it is only COUNTED, never refused (enforcement comes with the policies). Declared next to the store so
+// it exists before any opener can run.
+let escalations = 0
+
+/** The one sanctioned system context of a request path: the skill regen. `src/web/skill-regen.ts` imports the name; nothing else spells it. */
+export const SKILL_REGEN_JOB = 'skill-regen'
+
+/** The write-back qualification of `src/skill-sync.ts`: does this agent serve the owner tenant or a grantee tenant of a skill. It answers ONE boolean; the grantee list never leaves the context. */
+export const SKILL_GRANTS_JOB = 'skill-grants'
+
+/**
+ * The narrow system contexts that a request or an agent job opens to reach a D2 table (global, privileged only: the policy
+ * gives a tenant, an agent or a viewer context ZERO rows and refuses every write). One name per db function, opened INSIDE the
+ * function, and the function takes the scope the caller decided as a parameter and filters on it in SQL: the system context
+ * only lifts the table policy for that one statement, it never widens what the caller may see. Each is sanctioned for the same
+ * reason as the two above, a table that no tenant context can read by design, so the escalation count would only be noise.
+ * A new name here needs its own reason and its own cell (src/__tests__/pg/rls-d2-request-callers.pg.test.ts).
+ */
+export const D2_JOBS = {
+  insertPendingTaskRetry: 'insert-pending-task-retry',
+  listPendingTaskRetriesForTenant: 'list-pending-task-retries-for-tenant',
+  deletePendingTaskRetryForTenant: 'delete-pending-task-retry-for-tenant',
+  listActivePlansForAgents: 'list-active-plans-for-agents',
+  getActivePlanForAgent: 'get-active-plan-for-agent',
+  activatePlanForAgent: 'activate-plan-for-agent',
+  deactivatePlanForAgent: 'deactivate-plan-for-agent',
+  listPendingChannelRequests: 'list-pending-channel-requests',
+  recordTokenShadow: 'record-token-shadow',
+  // system_config: the durable mirror of one in-flight scheduled task, written from a run-now in the tenant context of its caller
+  persistScheduleInflight: 'persist-schedule-inflight',
+  // system_config: the stored desired run-state of the sub-agents (key agents_desired), changed by a start/stop request of a tenant or an agent token
+  changeDesiredAgents: 'change-desired-agents',
+  // skills + skill_files + skill_revisions of ONE GLOBAL skill (is_global = 1): only a privileged context may write or delete a global
+  // row, and its revision row is refused to any tenant context. The route's authz (a global admin, the id, the row it read) is decided
+  // BEFORE; the db function takes the tenant that row had for the route and filters on it and on is_global in SQL (`deleteGlobalSkill`).
+  deleteGlobalSkill: 'delete-global-skill',
+  // conversation_log, write (`logLedgerTurn`): the row's tenant is NOT the caller's but the tenant of the chat's channel binding, resolved
+  // server-side (NULL for a chat with no binding). A fleet agent token runs in its own tenant context, so a chat bound to another tenant,
+  // or to none, was refused (42501) and the turn was lost. The tenant is derived inside the writer, never taken from the caller, and the
+  // policy is untouched: only the lookup and the one INSERT run in this context.
+  ledgerWrite: 'ledger-write',
+  // conversation_log, read (`recentLedgerTurns`, `openLedgerQuestion`): the policy hides the NULL-tenant rows (an unbound chat) from an agent
+  // context, and whether an agent is shared (serves two or more tenants) is only visible across tenants. Opened by the db function after the
+  // route's authz (registered agent, own token); the statements keep their `agent_id` filter, see conversation-ledger.ts.
+  ledgerRead: 'ledger-read',
+} as const
+
+/**
+ * System contexts that are SUPPOSED to be opened from a tenant or an agent request, by name: the work reads across tenants by
+ * nature, so the count would only be noise. `skill-regen`: every grantee of a skill, the tenants an agent serves. Each entry
+ * is a decision of its own; a new name here needs a reason next to it. The sanction is for `runAs.system` ONLY: an ADMIN
+ * context that carries the same name is still counted, or a label alone would defeat the detector.
+ */
+const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, ...Object.values(D2_JOBS)])
+// `skill-grants` is sanctioned for the same reason as `skill-regen`: the write-back qualification reads every grantee of a
+// skill and the tenants an agent serves, and answers one boolean (`agentQualifies` in src/skill-sync.ts).
+
+/** Counts an escalation when the running context is a tenant or an agent one; every other outer context (none, system, admin, viewer, public) is not one. */
+function noteEscalation(kind: 'system' | 'admin', name: string): void {
+  if (kind === 'system' && SANCTIONED_ESCALATIONS.has(name)) return
+  const outer = store.getStore()?.role
+  if (outer === 'tenant' || outer === 'agent') escalations += 1
+}
 
 function requireId(kind: string, value: string): string {
   if (typeof value !== 'string' || value.length === 0) throw new TypeError(`runAs.${kind}: a non-empty id is required`)
@@ -75,7 +157,20 @@ function withInheritedTrace(ctx: DbContext, opts?: RunAsOptions): DbContext {
 
 export const runAs = {
   system<T>(name: string, fn: () => T, opts?: RunAsOptions): T {
-    return store.run(withInheritedTrace({ role: 'system', name: requireId('system', name) }, opts), fn)
+    const ctx = withInheritedTrace({ role: 'system', name: requireId('system', name) }, opts)
+    noteEscalation('system', name)
+    return store.run(ctx, fn)
+  },
+  admin<T>(name: string, fn: () => T, opts?: RunAsOptions): T {
+    const ctx = withInheritedTrace({ role: 'admin', name: requireId('admin', name) }, opts)
+    noteEscalation('admin', name)
+    return store.run(ctx, fn)
+  },
+  viewer<T>(name: string, fn: () => T, opts?: RunAsOptions): T {
+    return store.run(withInheritedTrace({ role: 'viewer', name: requireId('viewer', name) }, opts), fn)
+  },
+  public<T>(name: string, fn: () => T, opts?: RunAsOptions): T {
+    return store.run(withInheritedTrace({ role: 'public', name: requireId('public', name) }, opts), fn)
   },
   tenant<T>(tenantId: string, fn: () => T, opts?: RunAsOptions): T {
     return store.run(withInheritedTrace({ role: 'tenant', tenantId: requireId('tenant', tenantId) }, opts), fn)
@@ -105,6 +200,17 @@ export function withTrace<T>(trace: DbTrace, fn: () => T): T {
   const spanId = requireId('trace', trace.spanId)
   const current = store.getStore()
   return current === undefined ? fn() : store.run({ ...current, traceId, spanId }, fn)
+}
+
+/**
+ * Runs `fn` in the running context plus the id of the session user (`app.user_id`). Called by `runAsRequest` right after it
+ * opens the context of a session-authenticated request; a nested `runAs` replaces the identity and does NOT carry the user
+ * along (it is another identity). Without a running context there is nothing to attach it to: `fn` runs as it is.
+ */
+export function withUserId<T>(userId: string, fn: () => T): T {
+  const id = requireId('userId', userId)
+  const current = store.getStore()
+  return current === undefined ? fn() : store.run({ ...current, userId: id }, fn)
 }
 
 /** The trace of the running call, or undefined when it carries none (no context, or a context without a trace). */
@@ -191,7 +297,10 @@ let anonymousCalls = 0
 let tenantMismatches = 0
 const callSites = new Map<string, { count: number; boot: boolean }>()
 const jobCalls = new Map<string, number>()
-const roleCalls: Record<DbRole, number> = { system: 0, tenant: 0, agent: 0 }
+const tenantUnresolvedByJob = new Map<string, number>()
+const rlsRefusalsByRoute = new Map<string, number>()
+const adminScopeRefusalsByRoute = new Map<string, number>()
+const roleCalls: Record<DbRole, number> = { system: 0, tenant: 0, agent: 0, admin: 0, viewer: 0, public: 0 }
 
 export interface DbContextSite {
   /** The first stack frame outside src/db. */
@@ -215,12 +324,31 @@ export interface DbContextStats {
   anonymous: number
   /** A route resolved a tenant other than the one its request context carries (see `noteTenantResolved`). */
   tenantMismatches: number
+  /** Agent job ticks skipped because the tenant of the agent could not be resolved (fail closed), by job name. */
+  tenantUnresolved: Record<string, number>
+  /**
+   * Requests the database refused with SQLSTATE 42501 (a row-level policy or a missing privilege) that no route handled and
+   * the request handler answered as 403 instead of 500, by route (`METHOD /api/<area>/<sub>`). A refusal that is answered
+   * is still a defect somewhere (a caller in a context too narrow for its write): this keeps it countable, not hidden.
+   */
+  rlsRefusals: Record<string, number>
+  /**
+   * Requests the admin-scope guard refused BEFORE the route ran (an admin-role caller in a tenant database context on a route that reaches
+   * a privileged-only table, answered 403 admin_session_required), by route. Kept apart from `rlsRefusals`: those are refusals BY the
+   * database, these are refusals the database never saw, and a caller that keeps trying is a caller to fix, not a policy to widen.
+   */
+  adminScopeRefusals: Record<string, number>
+  /**
+   * `runAs.system|admin` opened while the running context was a `tenant` or an `agent` one (a tenant block that climbs to a
+   * wider role). Counted, never refused: enforcement is the policies' job. A job that follows the per-item rule keeps it at 0.
+   */
+  escalations: number
   /** When the process started and when the boot phase ended (ms since the epoch): a measurement window is the difference of two snapshots. */
   startedAt: number
   bootEndedAt: number | null
   /** Calls with a context, by role. */
   byRole: Record<DbRole, number>
-  /** Calls of `runAs.system(name)`, by job name: shows which classified jobs actually touch the db. */
+  /** Calls of `runAs.system|admin|viewer|public(name)`, by name: shows which classified jobs actually touch the db. */
   byJob: Record<string, number>
   /** Where calls without a context came from, most frequent first. Sampled (see SAMPLE_*), so the counts are lower bounds. */
   sites: DbContextSite[]
@@ -248,7 +376,7 @@ export function noteDbCall(): void {
   const ctx = store.getStore()
   if (ctx !== undefined) {
     roleCalls[ctx.role] += 1
-    if (ctx.role === 'system' && ctx.name) {
+    if (ctx.name) {
       bump(jobCalls, ctx.name, MAX_JOBS)
       if (ctx.name === ANONYMOUS_JOB) anonymousCalls += 1
     }
@@ -294,6 +422,24 @@ export function noteTenantResolved(tenantId: string | null): string | null {
   return tenantId
 }
 
+/**
+ * An agent job could not resolve the tenant of its agent and was skipped (fail closed: it does not run as `default`).
+ * Counted by job name, so a resolver that keeps failing shows up in the measurement view instead of only in the log.
+ */
+export function noteTenantUnresolved(job: string): void {
+  bump(tenantUnresolvedByJob, job, MAX_JOBS)
+}
+
+/** A request the database refused with 42501 was answered as 403 (see `DbContextStats.rlsRefusals`). `route` is already coarse, never an id. */
+export function noteRlsRefusal(route: string): void {
+  bump(rlsRefusalsByRoute, route, MAX_JOBS)
+}
+
+/** The admin-scope guard answered 403 admin_session_required (see `DbContextStats.adminScopeRefusals`). `route` is already coarse, never an id. */
+export function noteAdminScopeRefusal(route: string): void {
+  bump(adminScopeRefusalsByRoute, route, MAX_JOBS)
+}
+
 export function getDbContextStats(): DbContextStats {
   const sites = [...callSites.entries()]
     .map(([key, v]) => ({ site: v.boot ? key.slice('boot|'.length) : key, count: v.count, boot: v.boot }))
@@ -305,6 +451,10 @@ export function getDbContextStats(): DbContextStats {
     unexpected: withoutContext - duringBoot,
     anonymous: anonymousCalls,
     tenantMismatches,
+    tenantUnresolved: Object.fromEntries(tenantUnresolvedByJob),
+    rlsRefusals: Object.fromEntries(rlsRefusalsByRoute),
+    adminScopeRefusals: Object.fromEntries(adminScopeRefusalsByRoute),
+    escalations,
     startedAt,
     bootEndedAt,
     byRole: { ...roleCalls },
@@ -325,11 +475,13 @@ export function resetDbContextStats(): void {
   sampledSeen = 0
   anonymousCalls = 0
   tenantMismatches = 0
+  escalations = 0
   callSites.clear()
   jobCalls.clear()
-  roleCalls.system = 0
-  roleCalls.tenant = 0
-  roleCalls.agent = 0
+  tenantUnresolvedByJob.clear()
+  rlsRefusalsByRoute.clear()
+  adminScopeRefusalsByRoute.clear()
+  for (const role of DB_ROLES) roleCalls[role] = 0
   booting = false
 }
 

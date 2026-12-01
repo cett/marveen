@@ -5,67 +5,34 @@ The tenant of a request must come from a database row the source proves, never f
 channel chat -> tenant_channel_bindings, inter-agent frame -> agent_messages row, scheduled task
 -> schedules row. Unidentifiable or conflicting sources fail closed (unknown / conflict).
 Neutral fixtures only (agent-a, tenant-x).
+
+PostgreSQL is the only data path of the hooks. The pure policy (resolve_prompt / resolve_source) is tested in-process over a facts
+object backed by the in-memory model of tenant_route_stub.py (the same four lookups the dashboard route answers); the hook
+itself runs as a REAL subprocess in PostgreSQL mode against a stub of the dashboard routes with the semantics of
+src/web/routes/hooks-tenant.ts. Without PostgreSQL the hook REFUSES the prompt (TestHookNotPostgres): there is no SQLite arm.
 """
-import importlib.util
+import hashlib
 import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
-import tempfile
 import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HOOKS = os.path.join(ROOT, "scripts", "hooks")
+# the hooks come from an isolated install root (a copy with an empty store): a real store marker in this checkout must not
+# decide the PostgreSQL / not-PostgreSQL cells (pg_install_isolation.py, test-only isolation)
+from pg_install_isolation import isolated_hooks_dir  # noqa: E402
+HOOKS = isolated_hooks_dir()
 sys.path.insert(0, HOOKS)
-_spec = importlib.util.spec_from_file_location("tenant_context_lib", os.path.join(HOOKS, "tenant_context_lib.py"))
-tcl = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(tcl)
-
-BINDINGS_DDL = """CREATE TABLE tenant_channel_bindings (agent_id TEXT NOT NULL, channel TEXT NOT NULL,
-  external_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (agent_id, channel, external_id))"""
-MESSAGES_DDL = """CREATE TABLE agent_messages (id INTEGER PRIMARY KEY, from_agent TEXT, to_agent TEXT, tenant_id TEXT)"""
-TENANTS_DDL = """CREATE TABLE tenants (id TEXT PRIMARY KEY, main_agent_id TEXT, disabled_at INTEGER)"""
-AVAIL_DDL = """CREATE TABLE tenant_agent_availability (tenant_id TEXT NOT NULL, agent_id TEXT NOT NULL,
-  enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (tenant_id, agent_id))"""
-SCHEDULES_DDL = """CREATE TABLE schedules (id TEXT PRIMARY KEY, agent TEXT NOT NULL, tenant_id TEXT)"""
+import tenant_context_lib as tcl  # noqa: E402
+from tenant_route_stub import RouteHarness, ModelFacts, TenantModel, FACTS  # noqa: E402
 
 CHAN = '<channel source="plugin:telegram:telegram" chat_id="%s" message_id="1" user="u" ts="2026-01-01T00:00:00Z">\n%s\n</channel>'
 
 
 MIGRATION_0065 = os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")
-
-
-def create_context_table(con):
-    """The table belongs to migration 0065; the hooks never create it, so fixtures apply the migration."""
-    with open(MIGRATION_0065) as f:
-        con.executescript(f.read())
-
-
-def make_db(path):
-    con = sqlite3.connect(path)
-    create_context_table(con)
-    for ddl in (BINDINGS_DDL, MESSAGES_DDL, SCHEDULES_DDL, AVAIL_DDL, TENANTS_DDL):
-        con.execute(ddl)
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','111','tenant-x')")
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','222','tenant-y')")
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','333','default')")
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','inter-agent','partner-bot','tenant-x')")
-    con.execute("INSERT INTO agent_messages VALUES (10,'coord','agent-a','default')")
-    con.execute("INSERT INTO agent_messages VALUES (11,'coord','agent-a','tenant-x')")
-    con.execute("INSERT INTO agent_messages VALUES (12,'coord','agent-b','tenant-x')")   # for another agent
-    con.execute("INSERT INTO agent_messages VALUES (13,'partner-bot','agent-a',NULL)")
-    con.execute("INSERT INTO schedules VALUES ('nightly','agent-a',NULL)")
-    con.execute("INSERT INTO schedules VALUES ('tenant-job','agent-a','tenant-y')")
-    con.execute("INSERT INTO schedules VALUES ('default-job','agent-a','default')")
-    con.execute("INSERT INTO tenants VALUES ('tenant-x','main-x',NULL)")
-    con.execute("INSERT INTO tenants VALUES ('tenant-y',NULL,NULL)")
-    con.execute("INSERT INTO tenant_agent_availability VALUES ('tenant-x','agent-a',1)")
-    con.execute("INSERT INTO tenant_agent_availability VALUES ('tenant-y','agent-a',1)")
-    con.commit()
-    return con
 
 
 def frame(msg_id, wrapped="hello"):
@@ -75,15 +42,11 @@ def frame(msg_id, wrapped="hello"):
 
 class TestResolve(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.con = make_db(os.path.join(self.tmp.name, "t.db"))
-
-    def tearDown(self):
-        self.con.close()
-        self.tmp.cleanup()
+        self.model = TenantModel.fixture()
+        self.facts = ModelFacts(self.model)
 
     def r(self, prompt, agent="agent-a"):
-        st, tenant, _ = tcl.resolve_prompt(self.con, agent, prompt)
+        st, tenant, _ = tcl.resolve_prompt(self.facts, agent, prompt)
         return st, tenant
 
     def test_bound_chat(self):
@@ -106,9 +69,8 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(self.r('<channel chat_id="111">hi</channel>')[0], "unknown")
 
     def test_other_channel_plugin_resolves_by_its_own_name(self):
-        con = self.con
-        con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','slack-channel','C1','tenant-y')")
-        p = '<channel source="plugin:slack-channel:slack" chat_id="C1">hi</channel>'
+        self.model.bindings[("agent-a", "slack-channel", "C1")] = "tenant-y"
+        p ='<channel source="plugin:slack-channel:slack" chat_id="C1">hi</channel>'
         self.assertEqual(self.r(p), ("bound", "tenant-y"))
 
     def test_message_stamped_with_a_tenant(self):
@@ -174,108 +136,167 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(self.r(p)[0], "conflict")
 
     def test_binding_of_an_agent_disabled_for_the_tenant_is_unknown(self):
-        self.con.execute("UPDATE tenant_agent_availability SET enabled=0 WHERE tenant_id='tenant-x'")
+        self.model.availability[("tenant-x", "agent-a")] = 0
         self.assertEqual(self.r(CHAN % ("111", "hi"))[0], "unknown")          # binding
         self.assertEqual(self.r(frame(11))[0], "unknown")                      # tenant-stamped message
         self.assertEqual(self.r(frame(13))[0], "unknown")                      # sender binding
         self.assertEqual(self.r(CHAN % ("222", "hi")), ("bound", "tenant-y"))  # other tenants unaffected
 
     def test_main_agent_of_the_tenant_serves_without_an_availability_row(self):
-        self.con.execute("INSERT INTO tenant_channel_bindings VALUES ('main-x','telegram','444','tenant-x')")
+        self.model.bindings[("main-x", "telegram", "444")] = "tenant-x"
         self.assertEqual(self.r(CHAN % ("444", "hi"), agent="main-x"), ("bound", "tenant-x"))
 
     def test_disabled_tenant_resolves_to_unknown_even_for_its_main_agent(self):
-        self.con.execute("INSERT INTO tenant_channel_bindings VALUES ('main-x','telegram','444','tenant-x')")
-        self.con.execute("UPDATE tenants SET disabled_at=5 WHERE id='tenant-x'")
+        self.model.bindings[("main-x", "telegram", "444")] = "tenant-x"
+        self.model.tenants["tenant-x"]["disabled_at"] = 5
         self.assertEqual(self.r(CHAN % ("444", "hi"), agent="main-x")[0], "unknown")
         self.assertEqual(self.r(CHAN % ("111", "hi"))[0], "unknown")
 
     def test_binding_without_any_availability_row_is_unknown(self):
-        self.con.execute("DELETE FROM tenant_agent_availability WHERE tenant_id='tenant-y'")
+        del self.model.availability[("tenant-y", "agent-a")]
         self.assertEqual(self.r(CHAN % ("222", "hi"))[0], "unknown")
         self.assertEqual(self.r(CHAN % ("333", "hi")), ("default", "default"))  # default needs no membership
 
-    def test_db_errors_are_unknown_not_a_crash(self):
-        con = sqlite3.connect(":memory:")   # none of the tables exist
-        st, tenant, _ = tcl.resolve_prompt(con, "agent-a", CHAN % ("111", "hi"))
-        self.assertEqual((st, tenant), ("default", "default"))   # binding lookup failed -> no binding
-        st, _, _ = tcl.resolve_prompt(con, "agent-a", frame(11))
-        self.assertEqual(st, "unknown")
+    def test_a_failing_fact_lookup_raises_it_is_never_read_as_no_binding(self):
+        # was test_db_errors_are_unknown_not_a_crash, which expected a missing-table lookup to read as "no binding" (default).
+        # The facts object now raises FactsUnavailable for a fact it does not have, and the resolver lets it propagate: the hook
+        # (not the policy) turns that into an unknown / hook-error record (TestHook.test_a_facts_route_failure_...).
+        class Broken(ModelFacts):
+            def binding(self, agent_id, channel, external_id):
+                raise tcl.FactsUnavailable("binding not prefetched")
+
+            def message(self, msg_id):
+                raise tcl.FactsUnavailable("message not prefetched")
+
+        with self.assertRaises(tcl.FactsUnavailable):
+            tcl.resolve_prompt(Broken(self.model), "agent-a", CHAN % ("111", "hi"))
+        with self.assertRaises(tcl.FactsUnavailable):
+            tcl.resolve_prompt(Broken(self.model), "agent-a", frame(11))
+        # the same prompts over the working facts still resolve (the raise above is the facts, not the prompt)
+        self.assertEqual(self.r(CHAN % ("111", "hi")), ("bound", "tenant-x"))
 
 
-class TestHook(unittest.TestCase):
+class TestHook(RouteHarness):
+    """The REAL tenant-context.py in PostgreSQL mode against the stub of the dashboard routes: what it asks, what it records."""
+
+    hooks_dir = HOOKS
+
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.tmp.name, "t.db")
-        make_db(self.db).close()
+        super().setUp()
         self.cwd = os.path.join(ROOT, "agents", "agent-a")
 
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def run_hook(self, prompt, db=None, sid="s1"):
-        env = dict(os.environ, LEDGER_DB_PATH=db or self.db)
-        p = subprocess.run(
-            [sys.executable, os.path.join(HOOKS, "tenant-context.py")],
-            input=json.dumps({"cwd": self.cwd, "prompt": prompt, "session_id": sid}),
-            capture_output=True, text=True, env=env,
-        )
-        return p
+    def prompt(self, prompt, sid="s1", **kw):
+        return self.run_hook("tenant-context.py", {"cwd": self.cwd, "prompt": prompt, "session_id": sid}, **kw)
 
     def ctx(self):
-        con = sqlite3.connect(self.db)
-        try:
-            return tcl.read_context(con, "agent-a")
-        finally:
-            con.close()
+        return self.model.context.get("agent-a")
 
     def test_records_the_tenant_of_each_prompt_and_replaces_the_previous_one(self):
-        self.assertEqual(self.run_hook(CHAN % ("111", "hi")).returncode, 0)
+        self.assertEqual(self.prompt(CHAN % ("111", "hi")).returncode, 0)
         c = self.ctx()
         self.assertEqual((c["status"], c["tenant_id"], c["session_id"]), ("bound", "tenant-x", "s1"))
         self.assertIn("channel:telegram:111", c["source"])
-        self.run_hook(CHAN % ("222", "hi"), sid="s2")
+        self.prompt(CHAN % ("222", "hi"), sid="s2")
         c = self.ctx()
         self.assertEqual((c["status"], c["tenant_id"], c["session_id"]), ("bound", "tenant-y", "s2"))
-        self.run_hook("plain")
+        self.prompt("plain")
         c = self.ctx()
         self.assertEqual((c["status"], c["tenant_id"]), ("default", "default"))
 
     def test_not_json_is_ignored(self):
-        p = subprocess.run([sys.executable, os.path.join(HOOKS, "tenant-context.py")], input="garbage",
-                           capture_output=True, text=True, env=dict(os.environ, LEDGER_DB_PATH=self.db))
+        p = self.run_hook("tenant-context.py", None, raw="garbage")
         self.assertEqual(p.returncode, 0)
         self.assertIsNone(self.ctx())
+        self.assertEqual(self.stub.log, [])
 
     def test_write_failure_invalidates_the_previous_context(self):
-        self.run_hook(CHAN % ("111", "hi"))
-        con = sqlite3.connect(self.db)
-        con.execute("CREATE TRIGGER block_writes BEFORE INSERT ON agent_tenant_context WHEN NEW.status != 'unknown' "
-                    "BEGIN SELECT RAISE(ABORT, 'boom'); END")
-        con.commit(); con.close()
-        p = self.run_hook(CHAN % ("222", "hi"))
+        self.prompt(CHAN % ("111", "hi"))
+        self.stub.refuse_unless_unknown = True   # was: a trigger aborting every insert whose status is not 'unknown'
+        p = self.prompt(CHAN % ("222", "hi"))
         self.assertEqual(p.returncode, 0)
         c = self.ctx()
         self.assertEqual((c["status"], c["tenant_id"], c["source"]), ("unknown", "", "hook-error"))   # not tenant-x
 
-    def test_missing_table_is_not_created_and_the_prompt_is_refused(self):
-        bare = os.path.join(self.tmp.name, "bare.db")
-        sqlite3.connect(bare).close()                      # dashboard migration has not run: no table
-        p = self.run_hook(CHAN % ("111", "hi"), db=bare)
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("refusing the prompt", p.stderr)
-        con = sqlite3.connect(bare)
-        try:
-            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        finally:
-            con.close()
-        self.assertEqual(tables, [])                        # the hook created nothing
+    def test_a_facts_route_failure_invalidates_the_previous_context_and_serves(self):
+        # was part of the SQLite missing-table cell: the lookup cannot be answered. The previous request's tenant must not
+        # survive: the hook records unknown / hook-error through the route and lets the prompt through (the gate then denies).
+        self.prompt(CHAN % ("111", "hi"))
+        self.stub.overrides[FACTS] = (500, {"error": "boom"}, 0)
+        p = self.prompt(CHAN % ("222", "hi"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        c = self.ctx()
+        self.assertEqual((c["status"], c["tenant_id"], c["source"]), ("unknown", "", "hook-error"))
+        self.assertIn("invalidating", p.stderr)
 
-    def test_refuses_the_prompt_when_the_context_cannot_be_invalidated(self):
-        bad = os.path.join(self.tmp.name, "no-such-dir", "t.db")
-        p = self.run_hook(CHAN % ("111", "hi"), db=bad)
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("refusing the prompt", p.stderr)
+    # was test_missing_table_is_not_created_and_the_prompt_is_refused (a database file with no table, and "the hook created
+    # nothing": SQLite schema details) and test_refuses_the_prompt_when_the_context_cannot_be_invalidated (an unreachable file):
+    # deleted. Twin cells in hook-pg-reads.test.py, TestTenantContextPg: test_record_and_invalidation_both_failing_refuses_the_prompt
+    # (record and invalidation fail: exit 2, "refusing the prompt"), test_route_down_is_a_refusal_not_a_sqlite_read (dashboard
+    # unreachable: exit 2) and test_a_plain_prompt_still_needs_the_record_to_go_through.
+
+
+def snapshot(directory):
+    """Everything a write or a stray journal file would change: the listing, and per file the bytes (sha256), size, mtime."""
+    out = {}
+    for name in sorted(os.listdir(directory)):
+        full = os.path.join(directory, name)
+        st = os.stat(full)
+        with open(full, "rb") as f:
+            out[name] = (hashlib.sha256(f.read()).hexdigest(), st.st_size, st.st_mtime_ns)
+    return out
+
+
+class TestHookNotPostgres(RouteHarness):
+    """No PostgreSQL configuration in any layer: the hook has nowhere to record the tenant context, so it REFUSES the prompt (exit
+    2) and names the cause on stderr. The store directory and the SQLite file in it are not opened, written or created in.
+
+    Mutants (each makes a cell here red): the SQLite arm back (the context row is written into the file: the snapshot differs,
+    the audit list is not empty); sys.exit(2) turned into sys.exit(0) (the prompt is served); the cause text dropped from stderr;
+    a sqlite3.connect / open of the file even only to read it (the audit list is not empty)."""
+
+    hooks_dir = HOOKS
+    CAUSE = "this install is not on PostgreSQL"
+
+    def setUp(self):
+        super().setUp()
+        self.cwd = os.path.join(ROOT, "agents", "agent-a")
+        self.store = os.path.join(self.tmp.name, "store-x")
+        os.mkdir(self.store)
+        self.db = os.path.join(self.store, "t.db")
+        con = sqlite3.connect(self.db)
+        with open(MIGRATION_0065) as f:
+            con.executescript(f.read())
+        # a context row already there: a hook that still read or "invalidated" through the file would change or read it
+        con.execute("INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) "
+                    "VALUES ('agent-a','tenant-x','bound','test','s',strftime('%s','now'))")
+        con.commit()
+        con.close()
+
+    def not_pg(self, prompt, db=None):
+        return self.run_hook("tenant-context.py", {"cwd": self.cwd, "prompt": prompt, "session_id": "s1"},
+                             pg=False, db=db or self.db, watch=self.store)
+
+    def test_the_prompt_is_refused_with_the_cause_and_the_store_is_untouched(self):
+        before = snapshot(self.store)
+        for prompt in ("typed in the terminal", CHAN % ("111", "hi"), frame(11)):
+            p = self.not_pg(prompt)
+            self.assertEqual(p.returncode, 2, "%r: expected the prompt to be refused (%s)" % (prompt[:30], p.stderr))
+            self.assertIn("refusing the prompt", p.stderr)
+            self.assertIn(self.CAUSE, p.stderr)
+            self.assertEqual(p.audit, [], "the hook process touched SQLite: %r" % p.audit)
+        self.assertEqual(snapshot(self.store), before)      # bytes, size, mtime, no journal / wal / new file
+        self.assertEqual(self.stub.log, [])                 # the dashboard was not asked either
+
+    def test_the_refusal_does_not_depend_on_the_file(self):
+        with_file = self.not_pg("typed in the terminal")
+        without = self.not_pg("typed in the terminal", db=os.path.join(self.tmp.name, "no-such-dir", "x.db"))
+        self.assertEqual((with_file.returncode, without.returncode), (2, 2))
+        self.assertEqual(with_file.stderr, without.stderr)
+
+    def test_not_json_is_still_ignored_without_postgres(self):
+        p = self.run_hook("tenant-context.py", None, raw="garbage", pg=False, db=self.db, watch=self.store)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.audit, [])
 
 
 # The pre-fix block pattern, kept as the oracle for the differential test only.
@@ -334,10 +355,10 @@ class TestBlockScan(unittest.TestCase):
     def test_overlong_channel_opener_is_unknown_not_a_tenant_source(self):
         # Before: the forged opener was parsed like a short one and picked a tenant (chat 111 = tenant-x).
         # Now it can only turn the request into unknown, which the gate treats as "no tenant skills".
-        con = make_db(":memory:")
+        facts = ModelFacts(TenantModel.fixture())
         p = "<channel" + _span_attrs(2001) + ">hi</channel>"
-        self.assertEqual(tcl.resolve_prompt(con, "agent-a", p)[0], "unknown")
-        self.assertEqual(tcl.resolve_prompt(con, "agent-a", CHAN % ("111", "real") + "\n" + p)[0], "unknown")
+        self.assertEqual(tcl.resolve_prompt(facts, "agent-a", p)[0], "unknown")
+        self.assertEqual(tcl.resolve_prompt(facts, "agent-a", CHAN % ("111", "real") + "\n" + p)[0], "unknown")
 
     def test_overlong_scheduled_task_opener_is_unknown(self):
         p = '<scheduled-task source="scheduled-task:tenant-job" pad="' + "p" * 2100 + '">x</scheduled-task>'

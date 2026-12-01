@@ -3,9 +3,11 @@
 
 import { AgentMessage } from './agents.js'
 import { db } from './connection.js'
+import { D2_JOBS, runAs } from './context.js'
+import { skipOnPg } from './sqlite-only-guard.js'
 import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 import { likePrefix } from './like.js'
-import { ensureSkillBaseline, writeSkillRevision, submitPendingRevision, type ProposedFile, type SkillActor, type SkillRevisionRow, type SkillWriteMeta } from './skill-revisions.js'
+import { ensureSkillBaseline, lockSkillForRevision, writeSkillRevision, submitPendingRevision, type ProposedFile, type SkillActor, type SkillRevisionRow, type SkillWriteMeta } from './skill-revisions.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { countScheduleRun } from '../otel-signals.js'
 import { stripGeneratedHeader } from '../skill-header.js'
@@ -78,16 +80,35 @@ export interface TaskRunHistoryEntry { ts: number; status: string; tokens_est: n
 
 const TASK_RUN_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
-export async function appendTaskRun(name: string, agent: string, status = 'fired'): Promise<void> {
+/**
+ * Appends one run-log row. INSERT only: the table's TTL prune is a cross-tenant delete and lives in `pruneTaskRuns`.
+ *
+ * `blockTenantId` is the tenant of the caller's per-item block (the schedule runner runs this inside
+ * `runAsItemTenant`). When given, it IS the stamp and the schedule row is not read: under row-level security a stamp that
+ * differs from the block's tenant fails with 42501, so the stamp and the block can never disagree. Without it (the
+ * command-task runner, an ad-hoc caller) a scheduled run belongs to the tenant of its schedule; a name with no schedule row
+ * (an ad-hoc or legacy task) falls back to the tenant the agent is working for.
+ */
+export async function appendTaskRun(name: string, agent: string, status = 'fired', blockTenantId?: string): Promise<void> {
   const now = Date.now()
-  // A scheduled run belongs to the tenant of its schedule; a name with no schedule row (an ad-hoc
-  // or legacy task) falls back to the tenant the agent is working for.
-  const schedule = await dbx.get<{ tenant_id: string | null }>('SELECT tenant_id FROM schedules WHERE id = ?', name)
-  const tenantId = schedule?.tenant_id ?? await resolveWriteTenant(agent)
+  let tenantId: string | null
+  if (blockTenantId !== undefined) {
+    tenantId = blockTenantId
+  } else {
+    const schedule = await dbx.get<{ tenant_id: string | null }>('SELECT tenant_id FROM schedules WHERE id = ?', name)
+    tenantId = schedule?.tenant_id ?? await resolveWriteTenant(agent)
+  }
   await dbx.run('INSERT INTO task_runs (name, agent, ts, status, tenant_id) VALUES (?, ?, ?, ?, ?)', name, agent, now, status, tenantId)
   countScheduleRun(name, status)
-  // Opportunistic TTL prune: cheap indexed DELETE, keeps the table bounded.
-  await dbx.run('DELETE FROM task_runs WHERE ts < ?', now - TASK_RUN_TTL_MS)
+}
+
+/**
+ * TTL prune of the run log (30 days): a GLOBAL delete across every tenant, so it belongs in the job's own `system` context,
+ * never inside a tenant block (there it would only reach that tenant's rows and a tenant that stopped running would never
+ * be pruned). The schedule runner calls it once per interval from the tick. Returns the number of rows removed.
+ */
+export async function pruneTaskRuns(now: number = Date.now()): Promise<number> {
+  return (await dbx.run('DELETE FROM task_runs WHERE ts < ?', now - TASK_RUN_TTL_MS)).changes
 }
 
 export async function listTaskRunHistory(name: string, limit: number): Promise<TaskRunHistoryEntry[]> {
@@ -125,6 +146,23 @@ export async function countTaskRunsBetween(fromTs: number, toTs?: number, tenant
   }
   const row = (await dbx.get(`SELECT COUNT(*) as c FROM task_runs WHERE ${conditions.join(' AND ')}`, ...params)) as { c: number }
   return row.c
+}
+
+/**
+ * Runs per status since `sinceMs` (epoch MILLISECONDS, like task_runs.ts), for the heartbeat summary's `counts.task_runs_1h`.
+ * Scope: no tenant filter in the SQL. The rows are the ones the caller's context may see: every tenant on SQLite, and on
+ * PostgreSQL the rows row-level security allows (task_runs is class B, so the heartbeat's own tenant only). The endpoint
+ * serves it to privileged callers only.
+ * A status with no runs in the window is absent from the object, so the caller reads "absent" as "none", never as a value.
+ */
+export async function countTaskRunsSince(sinceMs: number): Promise<Record<string, number>> {
+  const rows = await dbx.all<{ status: string; n: number | string }>(
+    'SELECT status, COUNT(*) AS n FROM task_runs WHERE ts > ? GROUP BY status',
+    sinceMs,
+  )
+  const byStatus: Record<string, number> = {}
+  for (const r of rows) byStatus[r.status] = Number(r.n)
+  return byStatus
 }
 
 // The task_runs statuses the dead-letter view lists: a scheduled occurrence that did not run to a normal start.
@@ -187,12 +225,15 @@ export async function insertPendingTaskRetryIfNew(
   now: number,
   reason: string,
 ): Promise<boolean> {
-  return (await dbx.run(`
+  // pending_task_retries is a D2 table (privileged only). A run-now by a tenant user reaches this insert in its own tenant
+  // context, so the INSERT, and only the insert, runs as the named system job. Whether the caller may run this schedule is
+  // decided by the route BEFORE it gets here (ownership check in routes/schedules.ts); this function trusts its arguments.
+  return runAs.system(D2_JOBS.insertPendingTaskRetry, async () => (await dbx.run(`
     INSERT INTO pending_task_retries
       (task_name, agent_name, first_attempt, last_attempt, attempt_count, last_reason)
     VALUES (?, ?, ?, ?, 1, ?)
     ON CONFLICT DO NOTHING
-  `, taskName, agentName, now, now, reason)).changes > 0
+  `, taskName, agentName, now, now, reason)).changes > 0)
 }
 
 /**
@@ -238,6 +279,35 @@ export async function clearPendingTaskRetryAlert(taskName: string, agentName: st
 
 export async function listPendingTaskRetries(): Promise<PendingTaskRetryRow[]> {
   return dbx.all<PendingTaskRetryRow>('SELECT * FROM pending_task_retries ORDER BY first_attempt ASC')
+}
+
+/**
+ * The retry rows of ONE tenant: a row belongs to the tenant of its schedule. The tenant is the scope the route decided (the
+ * caller's own tenant, or the admin's `?tenant=` filter); the join to `schedules` filters on it in SQL, so the system context
+ * the table needs (D2) never shows a row of another tenant. A row whose schedule is gone matches no tenant. The unscoped
+ * listPendingTaskRetries above is for a system or an admin caller only (the schedule runner tick, an admin without a filter).
+ * `s.tenant_id = ?` needs no NULL-as-default rule: the column is NOT NULL (migration 0066 backfilled the old NULLs), so the
+ * old route filter that read a stored NULL as the default tenant is equivalent.
+ */
+export async function listPendingTaskRetriesForTenant(tenantId: string): Promise<PendingTaskRetryRow[]> {
+  return runAs.system(D2_JOBS.listPendingTaskRetriesForTenant, () => dbx.all<PendingTaskRetryRow>(`
+    SELECT p.* FROM pending_task_retries p
+      JOIN schedules s ON s.id = p.task_name
+     WHERE s.tenant_id = ?
+     ORDER BY p.first_attempt ASC
+  `, tenantId))
+}
+
+/**
+ * Cancels one retry row by id, only when its schedule belongs to `tenantId` (id AND tenant in the SQL). False when there is no
+ * such row, or the row is another tenant's, or its schedule is gone: the route answers all three the same way (404). The
+ * unscoped deletePendingTaskRetryById is for an admin caller only.
+ */
+export async function deletePendingTaskRetryByIdForTenant(id: number, tenantId: string): Promise<boolean> {
+  return runAs.system(D2_JOBS.deletePendingTaskRetryForTenant, async () => (await dbx.run(`
+    DELETE FROM pending_task_retries
+     WHERE id = ? AND task_name IN (SELECT id FROM schedules WHERE tenant_id = ?)
+  `, id, tenantId)).changes > 0)
 }
 
 export async function getPendingTaskRetry(taskName: string, agentName: string): Promise<PendingTaskRetryRow | undefined> {
@@ -468,6 +538,7 @@ export async function clearScheduleLastRunIfMatches(id: string, expectedLastRunA
 // have no other content.
 // @boot-sync-twin
 export function migrateScheduleLastRunFromFile(entries: Record<string, unknown>): number {
+  if (skipOnPg('migrateScheduleLastRunFromFile')) return 0
   let migrated = 0
   const stmt = db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ? AND last_run_at IS NULL')
   for (const [id, ts] of Object.entries(entries)) {
@@ -602,6 +673,10 @@ export async function setSkillContent(
   skillId: string, content: string, now: number, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {},
 ): Promise<SetSkillContentResult> {
   return dbx.tx(async (tx) => {
+    // The privilege decision below is made on `before`: the row lock comes FIRST, so a concurrent writer of the same skill
+    // has committed (PostgreSQL: one connection per transaction, READ COMMITTED) before the row is read, and the gate does
+    // not judge a change against a state that is about to be replaced. SQLite: the transaction lock already does this.
+    await lockSkillForRevision(tx, skillId)
     const before = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId)
     if (!before) return { outcome: 'not_found' }
     await ensureSkillBaseline(tx, skillId)
@@ -693,6 +768,10 @@ export async function updateSkill(
   if (patch.is_global !== undefined)   { sets.push('is_global = ?');   vals.push(patch.is_global ? 1 : 0) }
   vals.push(id)
   return dbx.tx(async (tx) => {
+    // The row lock comes FIRST: the status and privilege decisions below are made on `before`, so a concurrent writer of
+    // the same skill has to have committed before the row is read (PostgreSQL: one connection per transaction, READ
+    // COMMITTED). SQLite: the transaction lock already does this, the statement is empty there.
+    await lockSkillForRevision(tx, id)
     // Decided first: a refused write must not leave a baseline row behind either.
     const before = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', id)
     if (!before || (guard.requireLive && before.status !== 'live')) return { outcome: 'not_found' }
@@ -886,6 +965,40 @@ export async function deleteSkill(id: string, actor: SkillActor, meta: SkillWrit
   }
 }
 
+/** Thrown inside the global delete when a write that must have hit rows hit none or a different number: rolls everything back. */
+export class SkillDeleteWroteNothing extends Error {}
+
+/**
+ * Deletes ONE GLOBAL skill (is_global = 1) in the named system context `D2_JOBS.deleteGlobalSkill`. Only a privileged context may
+ * write or delete a global row, and the revision row of a global skill is refused to every tenant context (migration 0009), so
+ * a caller that runs in a tenant context (the main-agent bearer: role admin, tenant default) cannot use `deleteSkill`: its
+ * revision INSERT is refused (42501) and its DELETEs silently hit 0 rows.
+ *
+ * The DECISION is not made here. The route decided who may delete (a global admin, a `global/<x>` id) and read the row; this
+ * function only lifts the context for that one transaction, and it takes the tenant the row had for the route (`expected`) and
+ * filters on it and on is_global in SQL, so a row that changed between the route's read and here (another tenant, no longer
+ * global, gone) is `false`, never a delete. One transaction, the row locked FIRST; the revision row (carrying the SKILL's tenant,
+ * not the caller's) and the deletes are atomic. A DELETE that hits no row, or fewer files than were there, is an error that
+ * rolls everything back, never a quiet 200 over a row that is still there.
+ */
+export async function deleteGlobalSkill(id: string, actor: SkillActor, expected: { tenant_id: string }, meta: SkillWriteMeta = {}): Promise<boolean> {
+  return runAs.system(D2_JOBS.deleteGlobalSkill, () => dbx.tx(async (tx) => {
+    // The lock comes first (PostgreSQL: FOR UPDATE; SQLite: the transaction lock already does this), so the checks below are made on the committed row.
+    await lockSkillForRevision(tx, id)
+    const skill = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ? AND is_global = 1 AND tenant_id = ?', id, expected.tenant_id)
+    if (!skill) return false
+    // The delete row keeps the last text and the file-set hash, so it is written while both still exist.
+    await ensureSkillBaseline(tx, id)
+    await writeSkillRevision(tx, { skill, action: 'delete', actor, ...meta })
+    const fileCount = (await tx.all('SELECT rel_path FROM skill_files WHERE skill_id = ?', id)).length
+    const filesDeleted = (await tx.run('DELETE FROM skill_files WHERE skill_id = ?', id)).changes
+    if (filesDeleted !== fileCount) throw new SkillDeleteWroteNothing(`skill_files: ${filesDeleted} of ${fileCount} rows deleted`)
+    const changes = (await tx.run('DELETE FROM skills WHERE id = ? AND is_global = 1 AND tenant_id = ?', id, expected.tenant_id)).changes
+    if (changes !== 1) throw new SkillDeleteWroteNothing(`skills: ${changes} rows deleted, expected 1`)
+    return true
+  }))
+}
+
 // --- skill companion files (migration 0063, rules in src/skill-files.ts) ---
 
 export interface SkillFileRow {
@@ -924,6 +1037,10 @@ export async function putSkillFile(
   const now = Math.floor(Date.now() / 1000)
   const sanitizedMode = sanitizeSkillFileMode(mode)
   return dbx.tx(async (tx) => {
+    // The row lock comes FIRST: the privilege decision below compares the new file with the files and the SKILL.md it reads,
+    // so a concurrent writer of the same skill has to have committed before they are read (PostgreSQL: one connection per
+    // transaction, READ COMMITTED). SQLite: the transaction lock already does this, the statement is empty there.
+    await lockSkillForRevision(tx, skillId)
     await ensureSkillBaseline(tx, skillId)
     const skill = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId)
 

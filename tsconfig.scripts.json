@@ -11,8 +11,8 @@
     "scripts/dashboard-user.ts",
     "scripts/install-seed-tenant.ts",
     "scripts/materialize-skills.ts",
-    "scripts/migrate-legacy-store-docs.ts",
-    "scripts/migrate-schedules-to-db.ts",
+    "scripts/migrate-sqlite-to-pg.ts",
+    "scripts/orphan-children-count.ts",
     "scripts/regen-skills.ts"
   ],
   "exclude": ["node_modules", "dist"]

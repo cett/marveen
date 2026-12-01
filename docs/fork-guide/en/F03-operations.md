@@ -210,6 +210,23 @@ bash scripts/agent-api.sh --token operator PUT /api/v1/admin/channel-bindings '{
 - Changing or deleting a binding, disabling an agent for a tenant, disabling a tenant or changing its main agent drops the affected context at once; tenant skills stay denied until the agent's next prompt re-resolves the source.
 - Fail closed: a missing table, a database error, a stale context (`TENANT_CONTEXT_MAX_AGE_SECONDS`) or a gate error denies the tenant skill. The prompt hook refuses the prompt when it cannot record the context. It never creates tables: migration 0065 owns `agent_tenant_context`, so the dashboard must have migrated first.
 
+**PostgreSQL mode.** On an install configured for PostgreSQL (the same four layers as `scripts/pg-configured.sh`: the secret mount, `MARVEEN_PG_URL`, the `.env` line, the `MARVEEN_PG_CONFIGURED=1` marker; `scripts/hooks/hook_pg_mode.py`) the two hooks do not open the SQLite file, which is stale there. They ask the dashboard for the facts and decide with the same policy code (`tenant_context_lib.py`; the policy is unchanged, only where the rows come from):
+
+- `tenant-context.py`: one `POST /api/v1/hooks/tenant-facts` for the channel, inter-agent and scheduled sources of the prompt, then `PUT /api/v1/hooks/tenant-context` to record the result. A prompt with NO source marker at all is the operator's plain prompt: it resolves to the default tenant without any lookup, so a dashboard outage does not block it (the record still goes through the dashboard; if that and the invalidation both fail the prompt is refused, as on SQLite).
+- `tenant-skill-gate.py`: one `POST /api/v1/hooks/skill-gate` with the targets of the tool call; the answer names only the skills a target names, never their content, and no tenant but the caller's own. A call that cannot involve a skill directory asks nothing.
+- `context-watchdog.py` (PostToolUse, a logging hook on every tool call): in PostgreSQL mode the hook NEVER opens the SQLite file (stale since the cutover): every read and every write goes to the dashboard. ONE record call per tool call (`POST /api/v1/hooks/watchdog-record`) carries the token usage row, the `agent.turn` / `model.call` spans and the close of a finished turn's span, and answers the restart-gate threshold (always, even when a write failed: the writes are best-effort telemetry, an invalid item is dropped and counted, a failed write is logged at warn and counted, never a failed request). The tenant stamps are computed by the server, never taken from the hook (token usage: `default`, the one served tenant or `_multi_`; spans: the fresh context, else the one served tenant, else NULL for a shared agent), a span can be refreshed only by the agent that owns it, and the stale-turn close touches the caller's own spans only. Once the context is past the watchdog percentage (and the call is not a spawned sub-agent's): the dedup read (`POST /api/v1/hooks/watchdog-facts` with `{"want":"prior_handoff","session_id":...}`, the caller's own latest handoff row), the HANDOFF facts (`{"want":"handoff"}`: the agent's own blackboard row, the latest three rows, up to five open cards with the number the dashboard shows, the last outgoing message), the injection, and the audit row through `POST /api/v1/hook-audit`. The facts and the dedup read run in the caller's own tenant context, so the "latest rows" are that tenant's rows only (the SQLite hook showed the whole fleet). A shared agent with no fresh tenant context gets a 403 there (the routes are deliberately not exempt): the hook records and injects nothing. Unlike the tenant gates this hook runs on every tool call, so it has a short budget: 1.5 s in total, one attempt per call, no retry; any failure injects nothing and there is no fallback to SQLite (no injection beats a wrong one). A failed dedup read injects nothing as well (it never reads as "no prior row", which would emit on every tool call); an audit row that fails to write after the text was injected is one stderr line, and the next call may emit again. It imports no database driver and reads no credential. Nothing of the SQLite file is carried over: the usage, span and handoff rows of these tables continue in PostgreSQL from the deploy.
+- **Not on PostgreSQL (PROTECTION TOUCHED).** These hooks no longer have a SQLite branch at all: PostgreSQL through the dashboard is their only data path, and none of them opens the database file. On an install that is not configured for PostgreSQL (no `MARVEEN_PG_URL` layer, no `store/.pg-installed` marker; an install that cannot boot) the two that decide from tenant facts FAIL CLOSED and name the cause: `tenant-skill-gate.py` denies a call that names a skill (exit 2, "this install is not on PostgreSQL"; a call that names no skill is still allowed, it needs no fact), and `tenant-context.py` refuses the prompt (exit 2). The two that only record or inject, `context-watchdog.py` and the decision counters of `gate_audit_lib.py`, do nothing, silently: exit 0 for the first, the gate's own verdict for the gates, no stderr line, no write anywhere (no file, no spool), because telemetry must never block or noise a tool call. `hook_db_path.py` still names the store directory (the deny spool and the token fallback live there), but no hook opens the file it names. The `sqlite3` words in `auth-admin-gate.py` are the patterns of the gate that stops an agent from running the `sqlite3` CLI against the store: a protection, not an opening, and unchanged.
+- The PreToolUse gates (`destructive-gate`, `secret-read-gate`, `email-approval-gate`, `outgoing-copy-gate`, `auth-admin-gate`, `tenant-skill-gate`, `shell-rescan-guard`) count every decision and file their deny rows through `scripts/hooks/gate_audit_lib.py`. In PostgreSQL mode the frozen SQLite file is no longer written: the gate sends ONE request, `POST /api/v1/hooks/gate-audit` (`hook-gate:write`, fleet agent and admin, exempt from the missing-tenant-context refusal, see above), under a 0.8 s deadline inside the existing 1 s write budget, one attempt, no retry. The route writes the counts and the deny rows in one transaction as a named system job, with the agent of the TOKEN and the tenant the server resolves for that agent (a gate process cannot resolve one; NULL for a shared agent with no fresh tenant context, as the generic writer does; and NULL, "unknown", for a deny of a shared agent whose decision time is older than its tenant context row, because a delayed row from the spool must not be filed under the tenant of a LATER request: the stamp holds from the context row's `updated_at` on, equality included, and an agent serving one tenant or none is stamped as before, with no time condition). The gate's verdict, exit status and stderr never depend on the write. A process whose launcher environment names no agent has no token to present, so it files nothing (it used to file a row with a NULL agent). Continuity starts at the deploy: nothing of the SQLite file is carried over.
+  - A DENY that cannot be delivered (route down, 5xx, timeout, an unacknowledged answer) waits in the deny spool `store/.gate-audit-spool/<agent>.jsonl` (directory 0700, files 0600, at most 200 entries per agent: a full spool drops the NEW entry and writes one `spool_full` line to stderr, the only time the audit touches a gate's stderr). The next acknowledged call of that agent's gates drains one batch of at most 50 (claimed by rename, put back on any failure, a torn or forged line is dropped, a ts outside 0 to 2**53 included: the route refuses a whole batch for one such row, so one forged line must not head every drain; a claim older than 120 s belongs to a dead process and is taken back). There is no daemon: an idle agent's spool waits for its next gate call. Delivery is at least once (an answer lost after the write can send a deny twice).
+  - THE SPOOL IS NOT EVIDENCE OF RECORD. It is delayed delivery with a stated weakness: every agent's process runs as the same OS user, so any of them can delete a line from ANY agent's spool or forge one. A forged line is filed under the id of the agent whose spool it was written into (the drain presents that agent's token), not under the forger's: a fixed-set deny (a gate and a reason code from the fixed sets, `ts` clamped by the route to the last 7 days, a session-id-shaped trace id) can be attributed to another agent. It cannot name a gate or reason outside the fixed sets and carries no free text. (The SQLite file had the same exposure: any process of the OS user could write it.) The record is the PostgreSQL row, once delivered. The author of a row that arrives from the spool is the OWNER of the file, not necessarily its writer: the spool is delayed delivery, not proof of authorship. Suppressing a real deny is slowed by the protected path in `auth-admin-gate` and `destructive-gate` (a speed bump, not a wall: the gates match command lines and every shell runs as the same OS user; a path built at run time passes a text match). The NAME is protected: `destructive-gate` refuses a Bash command that contains `.gate-audit-spool` together with a write word (a redirect, `rm`, `mv`, `cp`, `tee`, `truncate`, `shred`, `dd`, `ln`, `unlink`, `install`, `rsync`, `sed -i`), and `auth-admin-gate` refuses interpreter code (python, node, perl, ruby, a heredoc to them) that contains it together with a write word. Reading stays allowed (`cat`, `grep`, `wc`, `ls`, a read-mode `open`). Known cost: any such command or inter-agent message that merely contains the path is refused, a read with a redirect such as `2>/dev/null` included; read the spool without one. An HMAC per line was considered and rejected: the key must be readable by the hook, so by every agent shell of that user, and protects nothing.
+  - An ALLOW or an error is a statistic, not evidence: it is added to `<agent>.counts` and sent as one aggregated request at most once per 60 s (and together with any deny call); a failed send puts the counts back, a full counts file (2000 lines) drops the new line. An allow costs a file append and no network.
+  - Known limit, unchanged: `auth-admin-gate` ends its process with `os._exit` on its hard timeout, which never returns to the audit, so that deny is not counted.
+- The caller is always the agent the bearer token names; the routes return facts about that agent only (another agent's message reads as "not found") and refuse a token that names no agent.
+- Fail closed, with no fallback to the SQLite file: any error, timeout or non-2xx is the existing failure ladder (prompt hook: invalidate, then refuse with exit 2) or the gate's "the gate itself failed" block. One shared deadline of 7.5 s covers a whole hook run inside the 10 s hook timeout (3 s per attempt, at most 2 attempts; a refused connection and a 4xx are not retried).
+- Runbook: while the dashboard is down or restarting, a prompt that carries a channel, inter-agent or scheduled marker is refused (exit 2) and a tenant skill call is blocked; the operator's plain prompt is served. The window is the restart time of the dashboard. The audit rows of denied gate calls and the watchdog's own writes (usage, spans, the HANDOFF audit row) still go to the SQLite file in this version; they are the follow-up before the SQLite file becomes read-only.
+- Residual trust: an agent can still choose among the tenants it SERVES when it records its context (the route refuses a tenant it does not serve, and a `default` row with another tenant); that is the power the hook had when it wrote the SQLite row itself. A request that arrives after its hook gave up (a dashboard that stalls for seconds and then commits it) can land after a newer record; the next prompt records its own context again, and the age limit above applies.
+- Shared agent, no context (PROTECTION TOUCHED): an agent enabled for two or more tenants whose context is missing, stale, unknown or conflicting has no tenant to act in, so the dashboard answers its token 403 on every route. On PostgreSQL the hook is what RECORDS that context, so exactly three routes are exempt from that refusal: `POST /api/v1/hooks/tenant-facts`, `PUT /api/v1/hooks/tenant-context` and, since the gate-audit write moved to the dashboard, `POST /api/v1/hooks/gate-audit` (one predicate on method and exact normalised path, used by both `web.ts` and `checkPermission`; the RBAC table still applies, so only `fleet_agent` and admin tokens get in). Without it the agent could never record its first context and every prompt of the hook was refused. `POST /api/v1/hooks/skill-gate` is NOT exempt: with no context its 403 is the correct fail-closed answer and the gate denies a call that names a skill (a call that cannot involve a skill is not asked at all). Without a context the exempt routes still return only the caller's own rows (the agent is the token's, a message only when it is addressed to it, a binding or a schedule only its own), no new field, and the PUT keeps refusing a tenant the agent does not serve. The third exempt route, `gate-audit`, is the audit write of the PreToolUse gates: it is needed precisely when a gate denies in this state (the tenant-skill-gate deny of a context-less shared agent is the common case), and a 403 would drop the evidence of the most security-relevant denial. It reads nothing of the tenant and can only write fixed-set audit rows (a gate and a reason code from fixed sets, the session id as trace id) for the caller's OWN agent id, so the security level is not lowered: the exempt route gains no read and no free-text field. Residual risk: an agent can set its context to any tenant it serves, or to the default tenant (a plain operator prompt resolves to it, so the route cannot refuse it; the SQLite hook had the same power), and an exempt request runs with the default request tenant, which these routes never read (system job). The refusal counter does not count an exempt call.
+
 To check a rollout (before and after the dashboard restart that wires the hooks), run `python3 scripts/tenant-gate-rollout-check.py`: it is read-only and reports migrations, hook scripts, per-agent wiring, live hook evidence and multi-tenant agents without a channel binding. The migration, hook-evidence and channel-binding facts come from the running dashboard (`GET /api/admin/tenant-gate-status`); a dashboard that predates the endpoint gives a WARN instead, so the first run before the restart still reports the file-side checks.
 
 The main agent is intentionally not under the gate: a fail-closed prompt hook could refuse its prompts on a database error and stall the whole fleet's coordination, and it needs no tenant skills.
@@ -404,6 +421,7 @@ bash scripts/doctor.sh
 # 5. only now start the dashboard and the agents
 ```
 
+`agent-tokens` works on both backends. On a SQLite install it opens `store/claudeclaw.db`; on a PostgreSQL install it connects with the install's PostgreSQL URL as the application role (no migrate URL, no owner credential, no schema change) and runs the whole command as one system job, because the token table is under row-level security and a run without that context would see no rows. The commands, the output lines and the exit codes (0 ok, 1 failed, 2 usage) are the same on both. Each run writes one info line to stderr (backend, command, number of active tokens seen; no token, no name, no hash): "seen 0" on an install that has tokens means the run was blind, and `issue` must not be trusted then. The write verbs (`issue`, `issue-operator`, `rotate-shared`, `revoke`) are the owner's: the auth-admin gate refuses them in an agent session, and only `check` and `archive-shared-age` pass (`list` prints every tenant's token ids and names: run it on the machine); run the write verbs yourself on the machine. Every write leaves one row in the config journal (actor `cli`, the agent id, `operator` or `shared`, never a token).
 `agent-tokens issue-operator` is also what the operator scripts (`fleet-safe-start`, `pre-pr-review`, `settings-verify`, `doctor.sh` and the like) tell you to run when `store/.operator-token` is missing: they take no other token.
 
 `agent-tokens check` is read-only and never prints a token. One line per file, `subject  status  role  path`, exit code 1 when anything is not `ok`:
@@ -426,8 +444,10 @@ bash scripts/doctor.sh
 The skills database is the source of truth; the `SKILL.md` files and their `scripts/`, `references/` companions under `~/.claude/skills/` and `agents/*/.claude/skills/` are a cache generated from it (the archive still contains `.claude/skills`, so a full restore brings them back too). When the database was restored without the files, or the files are older than the database:
 
 ```bash
-# 0. Files that exist on disk but not in the DB yet (e.g. a newer file restore): insert-if-absent, never overwrites a row
-npx tsx scripts/materialize-skills.ts
+# 0. SQLite installs only. Files that exist on disk but not in the DB yet (e.g. a newer file restore): insert-if-absent, never overwrites a row
+#    (on a PostgreSQL install a real run refuses with exit 1: the skills are in the database; `--dry-run` is only supported through
+#    the runner, and running the script directly on PostgreSQL is not supported: it ends in a config-snapshot error)
+npx tsx scripts/with-config.ts materialize-skills
 
 # 1. List what the DB has but the disk lacks (skills, companion files, tenant copies); exit 1 if anything
 npx tsx scripts/regen-skills.ts --check
@@ -436,7 +456,7 @@ npx tsx scripts/regen-skills.ts --check
 npx tsx scripts/regen-skills.ts --force
 ```
 
-The dashboard does the same at every start unless `SKILL_SQL_REGEN=0`; with the switch off it logs a `Skills exist in the DB but their files are missing` warning instead. A file that differs from its DB row is restored from the row (with a warning), so a hand-edited file that never reached the DB is overwritten: save it first if it matters.
+Steps 1 and 2 (`regen-skills`) run on SQLite and on PostgreSQL. On PostgreSQL the command connects with the application role from `MARVEEN_PG_URL` (no migration, no owner credential), counts and reads the skills of every tenant, writes files only and no database row, names in its gap lists only the global skills and the default tenant's items (the items of other tenants are counted as `N item(s) of other tenants (not listed)`; the dashboard shows which skills, per tenant), and its first stderr line says the backend and how many skills it saw (a run that saw fewer than the database holds is the thing to look for). `scripts/install-seed-tenant.ts` and `scripts/materialize-skills.ts` are SQLite-install tools: on a PostgreSQL install they print one line and exit 1 (the default tenant's main agent follows `MAIN_AGENT_ID` of the `.env`; no installer step and no admin route sets `tenants.main_agent_id`). Without a PostgreSQL URL they refuse too, with exit 78, before they import anything. The dashboard does the same as step 2 at every start unless `SKILL_SQL_REGEN=0`; with the switch off it logs a `Skills exist in the DB but their files are missing` warning instead. A file that differs from its DB row is restored from the row (with a warning), so a hand-edited file that never reached the DB is overwritten: save it first if it matters.
 
 Running agent sessions load their skills at start, so restart them afterwards (the loop covers the sub-agents; the main agent is restarted the same way with `POST /api/agents/<MAIN_AGENT_ID>/restart`, which goes through its channels service):
 
@@ -546,3 +566,81 @@ Each machine running Marveen is an independent installation — there is no dist
 
 *Previous: [F02 Configuration](F02-configuration.md)*
 *Next: F04 Channel configuration (coming soon)*
+
+## Backup and restore on a PostgreSQL install
+
+With a PostgreSQL URL configured (the mount, the environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1`
+that the app sets at start) the SQLite database is not the live data, so the backup guard changes what the tools say:
+
+- `backup.sh` writes the archive without the stale `store/claudeclaw.db`. Everything else is archived as before. The
+  `MANIFEST.txt` gets the line `database: not included (PostgreSQL install)` and stderr gets a NOTICE: back the
+  PostgreSQL data up separately, that is the operator's duty.
+- `verify-restore.sh` checks the archive for everything except the database and says so (`[SKIP] database not in this
+  archive`). With `--drill` it ends `NOT APPLICABLE` with exit 3, never OK.
+- `restore-drill.sh` answers `NOT APPLICABLE` with exit 3 before it looks at any archive. The weekly task alerts on the
+  non-zero exit, so the operator is told until the task is disabled (the cutover runbook disables it on purpose).
+- The 24-hour return source is the last archive taken before the URL was set: keep it aside by name before the switch.
+  The planned rollback window is 24 hours. The archive stays in the rotation only while the newest `BACKUP_KEEP` archives are
+  kept (default 30, one a night, so about 30 days), and then it is pruned: copy it aside, do not rely on the rotation.
+- **The PostgreSQL install marker** `store/.pg-installed` is written once by the first PostgreSQL boot and never rewritten. The
+  shell tools and the hooks read it as a fact that the install is PostgreSQL, even when the URL is lost from the `.env`. To go
+  back to SQLite on purpose (a written decision, not a repair): unset `MARVEEN_PG_URL` and delete `store/.pg-installed`. Nothing
+  deletes it automatically. A backup of a PostgreSQL install archives the marker, so a restore comes up marked.
+
+The detection rules are in `scripts/pg-configured.sh`, which `backup.sh`, `verify-restore.sh`, `restore-drill.sh`, `pre-modify-backup.sh` and `migrate-main-agent-id.sh` source: one copy of the
+function, so the scripts cannot drift apart. A `.env` that cannot be read while the marker is set counts as PostgreSQL. The shell tools and the hooks look for the marker in both places: `<install>/store`, and the store named by `MARVEEN_STORE_DIR` when that variable is set (either place counts). The app reads only its own store, so an isolated instance (its own `MARVEEN_STORE_DIR`) sees the live install's marker in the shell and the hooks, not in its own store.
+
+On a PostgreSQL install `backup.sh` does not open `store/claudeclaw.db` at all: the file is frozen, and the database is in the nightly PostgreSQL dump.
+
+After a PostgreSQL dump is restored and the files of the archive are back, the token files need the same four steps as on SQLite (see "After a restore: API tokens"), run by the operator on the machine, before the dashboard and the agents start: `npm run agent-tokens -- issue`, `issue-operator`, `rotate-shared`, then `check` and `scripts/doctor.sh`. They work on PostgreSQL. `verify-restore.sh` step 5b compares an old SQLite archive's shared token row with the LIVE PostgreSQL row on such an install (`predates` is a warning); an archive taken on a PostgreSQL install has no database inside, so that step is skipped for it.
+
+### The weekly restore drill on PostgreSQL
+
+`scripts/pg-restore-drill.sh` proves that the newest nightly dump (`~/pg-backups/marveen-<date>-<time>.dump`) restores. It
+fails when there is no dump, when the newest is older than 36 hours or does not match its `.sha256` sidecar, or when
+`pg_restore` cannot read it. Otherwise it creates the throwaway database `marveen_drill_<stamp>_<pid>` as the dedicated `marveen_drill` role (not the owner role),
+restores the dump into it, compares the row counts of nine key tables (`memories`, `kanban_cards`, `workspace_docs`,
+`schedules`, `dashboard_users`, `agent_messages`, `tenants`, `system_config`, `conversation_log`) with the live database
+and drops the throwaway database again, whatever happened. The last line is one summary line, the exit code is 0 or 1.
+Nothing is restored over the live database, which is only read.
+
+Before it creates anything the script also checks that the backup role can reach the template database, which only works
+when the database field of `~/.pgpass-marveen-backup` is `*` (the throwaway name changes every run); it says so when not.
+A run that is killed (SIGKILL on a timeout) skips the clean-up, so each run first drops throwaway databases of the drill
+role that are older than 24 hours (the summary line says how many); the details are in `docs/pg-provisioning.md`.
+
+The comparison rule (both sides counted through the backup role, which bypasses row-level security; the restored copy is
+restored with `--no-owner --no-acl` and the script grants the backup role SELECT on it, as the drill role, right after the
+restore; the live database moves by the hours since the dump, in BOTH directions: it grows, and retention jobs such as the
+workspace-docs TTL sweeper legitimately delete rows): a restored table with no rows while live has some FAIL, and so does a live table
+with no rows while the restored copy has some (a wipe, or the backup role cannot see the rows), whatever the tolerance; the difference
+between live and restored, in either direction, above `max(2 rows, 10 percent of the restored rows)` FAIL (`PG_DRILL_TOL_ABS`,
+`PG_DRILL_TOL_PCT`; "live is ahead of restored by more than ..." or "live shrank: restored R > live L by more than ...").
+A table that differs but stays inside the tolerance is OK and is named in the summary line, live minus restored:
+`-- drift: workspace_docs -7, memories +2`.
+
+Credentials are read from `PGPASSFILE` files, never from a command line: `~/.pgpass-marveen-backup` (the nightly dump's) and
+`~/.pgpass-marveen-drill` (mode 0600, one line `127.0.0.1:5432:*:marveen_drill:<drill-password>`). The one-time database
+setup is in `docs/pg-provisioning.md` ("The weekly restore drill"); the script checks every item before it creates anything and
+names the missing one.
+
+Schedule (a command task, Sunday 03:45, 15 minutes after the old SQLite drill's slot): create it through the dashboard
+(`PUT /api/schedules/weekly-pg-restore-drill`, see the `dashboard-schedule-crud` recipe), not in the table:
+
+```json
+{
+  "type": "command",
+  "schedule": "45 3 * * 0",
+  "agent": "<main-agent-id>",
+  "enabled": true,
+  "command": "bash '/path/to/marveen/scripts/pg-restore-drill.sh'",
+  "timeoutMs": 900000,
+  "failThreshold": 1,
+  "description": "Weekly PostgreSQL restore drill, Sunday 03:45 (no LLM): restores the newest nightly dump into a throwaway database, compares nine key tables with the live database, drops it again. Non-zero exit alerts."
+}
+```
+
+The SQLite `weekly-restore-drill` seed is enabled by default. On a PostgreSQL install `restore-drill.sh` answers `NOT APPLICABLE`
+(exit 3) on purpose, and the weekly task alerts on that exit until the task is disabled on the install. The new PostgreSQL
+drill (`docs/pg-provisioning.md`, "The weekly restore drill") replaces it. Run the new one by hand first:
+`bash scripts/pg-restore-drill.sh`.
