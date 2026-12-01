@@ -16,6 +16,8 @@ import { dbx } from './facade.js'
 import { kanbanSeqColumn } from './kanban.js'
 import { systemJob } from './background-jobs.js'
 import { agentServesTenant } from './tenant-channel-bindings.js'
+import { forUpdate } from './dialect.js'
+import { writeAgentAuditLog } from './audit.js'
 
 export type HookSource =
   | { kind: 'channel'; channel: string; external_id: string }
@@ -162,12 +164,34 @@ export const recordHookContext = systemJob('hook-tenant-reads', async (agentId: 
   // value of that row must be pinned here.
   if (status === 'default' && tenantId !== DEFAULT_TENANT) return false
   if (status === 'bound' && (tenantId === DEFAULT_TENANT || !(await agentServesTenant(agentId, tenantId)))) return false
-  await dbx.run(
-    `INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, source = excluded.source,
-       session_id = excluded.session_id, updated_at = excluded.updated_at`,
-    agentId, tenantId, status, source, sessionId, Math.floor(Date.now() / 1000),
-  )
+  // ONE transaction: the previous row is read (and locked on PostgreSQL, so two writes of the same agent see each other), the new
+  // row replaces it, and a bound -> default change leaves a trace. The write itself is not blocked and the answer is unchanged:
+  // this DETECTS a downgrade, it does not decide on it.
+  await dbx.tx(async (tx) => {
+    const prev = await tx.get<{ tenant_id: string; status: string; source: string }>(
+      `SELECT tenant_id, status, source FROM agent_tenant_context WHERE agent_id = ? ${forUpdate()}`, agentId,
+    )
+    await tx.run(
+      `INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, source = excluded.source,
+         session_id = excluded.session_id, updated_at = excluded.updated_at`,
+      agentId, tenantId, status, source, sessionId, Math.floor(Date.now() / 1000),
+    )
+    // Only bound -> default: the context of an agent that WAS bound to a tenant is now the default tenant's. bound -> another
+    // tenant (a normal change of conversation), and anything from or to `unknown` or `conflict`, is not a downgrade and writes
+    // nothing. The row belongs to the PREVIOUS tenant (its owner can see that its context was dropped to the default), carries
+    // no content (ids, source descriptors and the session id only), and is part of the transaction: no change without its trace.
+    if (prev?.status === 'bound' && status === 'default') {
+      await writeAgentAuditLog({
+        agent_id: agentId,
+        entity: 'agent',
+        action: 'context_downgrade',
+        entity_id: agentId,
+        detail: { previous_tenant: prev.tenant_id, previous_source: prev.source, new_source: source, session_id: sessionId },
+        tenant_id: prev.tenant_id,
+      }, tx)
+    }
+  }, { mode: 'immediate' })
   return true
 })
 

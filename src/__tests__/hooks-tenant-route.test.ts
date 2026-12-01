@@ -159,6 +159,69 @@ describe('tenant-context (the caller\'s own row)', () => {
     expect((await put({ status: 'bound', tenant_id: 'tenant-x', source: 's' })).status).toBe(200)
   })
 
+  // The context-downgrade trace: a context that WAS bound to a tenant and is now the default one leaves ONE agent_audit_log row.
+  // It DETECTS, it does not block: the answer is the same 200 {ok:true} either way. Only bound -> default counts.
+  const downgrades = () => dbx.all<{ agent_id: string; entity: string; entity_id: string | null; tenant_id: string | null; detail: string | null }>(
+    "SELECT agent_id, entity, entity_id, tenant_id, detail FROM agent_audit_log WHERE action = 'context_downgrade' ORDER BY id")
+  const BOUND = { status: 'bound', tenant_id: 'tenant-x', source: 'src-bound', session_id: 'sess-1' }
+  const DEFAULT = { status: 'default', tenant_id: 'default', source: 'src-default', session_id: 'sess-2' }
+
+  it('bound -> default leaves exactly one row, naming the PREVIOUS tenant, with no content, and the answer is unchanged', async () => {
+    expect((await put(BOUND)).status).toBe(200)
+    const out = await put(DEFAULT)
+    expect(out.status).toBe(200)
+    expect(out.body).toEqual({ ok: true })
+    const rows = await downgrades()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ agent_id: 'agent-a', entity: 'agent', entity_id: 'agent-a', tenant_id: 'tenant-x' })
+    expect(JSON.parse(rows[0]!.detail!)).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_source: 'src-default', session_id: 'sess-2' })
+    // the new row still REPLACES the old one (the detection changes nothing about the write)
+    expect(await row()).toEqual({ status: 'default', tenant_id: 'default', source: 'src-default', session_id: 'sess-2' })
+  })
+
+  it.each([
+    ['default -> default', [DEFAULT, DEFAULT]],
+    ['unknown -> default', [{ status: 'unknown', tenant_id: '', source: 'e', session_id: 's' }, DEFAULT]],
+    ['conflict -> default', [{ status: 'conflict', tenant_id: '', source: 'e', session_id: 's' }, DEFAULT]],
+    ['bound -> bound (the same tenant again)', [BOUND, BOUND]],
+    ['bound -> unknown', [BOUND, { status: 'unknown', tenant_id: '', source: 'e', session_id: 's' }]],
+    ['bound -> conflict', [BOUND, { status: 'conflict', tenant_id: '', source: 'e', session_id: 's' }]],
+    ['default -> bound', [DEFAULT, BOUND]],
+    ['the very first row is a default one (no previous row)', [DEFAULT]],
+  ] as Array<[string, Array<Record<string, unknown>>]>)('%s writes no row', async (_n, steps) => {
+    for (const s of steps) expect((await put(s)).status).toBe(200)
+    expect(await downgrades()).toEqual([])
+  })
+
+  it('bound -> a DIFFERENT served tenant writes no row (a normal change of conversation, not a downgrade)', async () => {
+    await dbx.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)', 'tenant-y', 'agent-a')
+    expect((await put(BOUND)).status).toBe(200)
+    expect((await put({ status: 'bound', tenant_id: 'tenant-y', source: 'other', session_id: 's3' })).status).toBe(200)
+    expect(await downgrades()).toEqual([])
+  })
+
+  it('a refused record (403) writes no row and leaves the bound row as it was', async () => {
+    expect((await put(BOUND)).status).toBe(200)
+    expect((await put({ status: 'default', tenant_id: 'tenant-x', source: 'forged' })).status).toBe(403) // a default context names the default tenant only
+    expect(await downgrades()).toEqual([])
+    expect(await row()).toEqual({ status: 'bound', tenant_id: 'tenant-x', source: 'src-bound', session_id: 'sess-1' })
+  })
+
+  it('every downgrade counts: bound, default, bound, default is two rows, and a repeated default adds none', async () => {
+    for (const s of [BOUND, DEFAULT, DEFAULT, BOUND, DEFAULT]) expect((await put(s)).status).toBe(200)
+    expect(await downgrades()).toHaveLength(2)
+  })
+
+  it('the row belongs to the agent that downgraded: another agent\'s downgrade is its own row, and the first agent\'s context is untouched', async () => {
+    await dbx.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)', 'tenant-x', 'agent-b')
+    await put(BOUND)
+    await put(BOUND, 'agent-b')
+    await put(DEFAULT, 'agent-b')
+    const rows = await downgrades()
+    expect(rows.map((r) => r.agent_id)).toEqual(['agent-b'])
+    expect((await row('agent-a'))?.status).toBe('bound')
+  })
+
   it('refuses bound/default without a tenant and unknown/conflict with one, and an unknown status', async () => {
     for (const b of [
       { status: 'bound', tenant_id: '', source: 's' }, { status: 'default', tenant_id: '', source: 's' },
