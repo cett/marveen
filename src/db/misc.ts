@@ -259,8 +259,28 @@ export async function updateIdeaWithStatusLog(
   })
 }
 
+/**
+ * Delete an idea with its comments and its status log, in one transaction, the children first: on PostgreSQL the child
+ * policy hides a row whose idea is gone, so a comment or log row left behind would stay for ever.
+ */
+const IDEA_KEPT_CHILDREN = Symbol('idea delete refused: children kept')
+
 export async function deleteIdea(id: string): Promise<boolean> {
-  return (await dbx.run('DELETE FROM idea_box WHERE id = ?', id)).changes > 0
+  try {
+    return await dbx.tx(async (tx) => {
+      // an idea this context cannot see is not deleted, and its children are not touched either
+      if (!(await tx.get('SELECT id FROM idea_box WHERE id = ?', id))) return false
+      await tx.run('DELETE FROM idea_comments WHERE idea_id = ?', id)
+      await tx.run('DELETE FROM idea_status_log WHERE idea_id = ?', id)
+      const removed = (await tx.run('DELETE FROM idea_box WHERE id = ?', id)).changes > 0
+      // the parent refused: throw, so the transaction rolls the children back as well
+      if (!removed) throw IDEA_KEPT_CHILDREN
+      return true
+    })
+  } catch (err) {
+    if (err === IDEA_KEPT_CHILDREN) return false
+    throw err
+  }
 }
 
 export async function listIdeaCategories(): Promise<string[]> {
