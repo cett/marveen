@@ -338,9 +338,23 @@ BUILT_COMMIT_FILE="$INSTALL_DIR/dist/.built-commit"
 # What this does NOT cover: an update.sh older than this gate runs its own old code through the pull (bash keeps reading the
 # old file), so it never reaches this block; the net for that run is the boot refusal itself (exit 78, no write, no new file).
 RESULT_PHASE="pg-preflight"
-if [ -f "$INSTALL_DIR/scripts/pg-preflight.sh" ]; then
-  if ! bash "$INSTALL_DIR/scripts/pg-preflight.sh" "$INSTALL_DIR"; then
+# No guard in front of this check. A missing script makes bash exit non-zero (127), so the update stops here like any refusal.
+# The -e test in the failure branch only picks the message for that case; it never skips the check.
+if ! bash "$INSTALL_DIR/scripts/pg-preflight.sh" "$INSTALL_DIR"; then
+  if [ ! -e "$INSTALL_DIR/scripts/pg-preflight.sh" ]; then
     if [ -n "$OLD_VERSION_FULL" ] && [ "$OLD_VERSION_FULL" != "$NEW_VERSION_FULL" ]; then
+      # the pull moved HEAD to a tree without the gate: that source must not stay on disk, or a manual build would run without it
+      git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
+      echo -e "${RED}HIBA:${NC} a PostgreSQL-ellenorzo (scripts/pg-preflight.sh) hianyzik a pullolt forrasbol. A frissites leall, a forras visszaall a korabbi verziora (${OLD_VERSION}), semmi nem fordul le es nem indul ujra."
+      RESULT_STATUS="rolled-back"
+      RESULT_MSG="A frissites leallt: a PostgreSQL-ellenorzo (scripts/pg-preflight.sh) hianyzik az uj forrasbol, ezert a kapu nem futhatott le. A forras visszaallt a korabbi verziora (${OLD_VERSION}), semmi nem fordult le es nem indult ujra."
+    else
+      # nothing was pulled: there is no older commit to go back to, and none is claimed
+      echo -e "${RED}HIBA:${NC} a PostgreSQL-ellenorzo (scripts/pg-preflight.sh) hianyzik a forrasbol, igy a frissites nem tudja ellenorizni a telepitest. A frissites leall, nem fordul le es nem indul ujra (a verzio: ${NEW_VERSION})."
+      RESULT_STATUS="failed"
+      RESULT_MSG="A frissites leallt: a PostgreSQL-ellenorzo (scripts/pg-preflight.sh) hianyzik a forrasbol (verzio: ${NEW_VERSION}), ezert a kapu nem futhatott le. Nem volt mit visszaallitani: a forras mar ezen a commiton volt, semmi nem fordult le es nem indult ujra. Teendo: a forras ellenorzese (git status, a scripts/ mappa), majd a frissites ujrafuttatasa."
+    fi
+  elif [ -n "$OLD_VERSION_FULL" ] && [ "$OLD_VERSION_FULL" != "$NEW_VERSION_FULL" ]; then
       # the pull moved HEAD: put the source back on the commit the running service was built from
       git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
       echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, a forras visszaall a korabbi verziora (${OLD_VERSION})."
@@ -354,7 +368,6 @@ if [ -f "$INSTALL_DIR/scripts/pg-preflight.sh" ]; then
     fi
     restore_stash_before_exit
     exit 7
-  fi
 fi
 
 
