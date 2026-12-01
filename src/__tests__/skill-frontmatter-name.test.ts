@@ -6,7 +6,8 @@
 //   - TIME: the shape that cost 3.4 s (a `name:` line, a long whitespace run, then a character) and its relatives finish in
 //     milliseconds. Mutant: put the legacy pair back as the implementation and the TIME cells go red (seconds, past the limit).
 import { describe, it, expect } from 'vitest'
-import { frontmatterName } from '../web/skill-frontmatter-name.js'
+import { frontmatterName, frontmatterNameOfHead } from '../web/skill-frontmatter-name.js'
+import { generatedTexts } from './helpers/skill-text-generator.js'
 
 // the reference: what hooks-tenant.ts did before
 const LEGACY_FRONTMATTER = /^---\s*\n([\s\S]*?)\n---/
@@ -59,19 +60,64 @@ describe('frontmatterName: the same answers as the regular expressions it replac
   })
 
   it('30 000 generated texts give the same answer', () => {
-    // a small deterministic generator (no dependency, the same texts on every run)
-    let seed = 0x2545f491
-    const next = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed % n }
-    const TOKENS = ['name:', 'name:', 'name: ', ' ', ' ', '  ', '\t', '\n', '\n', '\r', '\r\n', '\u2028', '\u2029', '\u00a0', '"', "'", 'a', 'b', 'demo', '---', '\n---', 'description:', 'x y', ':']
-    for (let i = 0; i < 30000; i++) {
-      let s = next(4) === 0 ? '' : '---\n'
-      const n = next(14)
-      for (let j = 0; j < n; j++) s += TOKENS[next(TOKENS.length)]
-      if (next(3) !== 0) s += '\n---\ntail'
+    for (const s of generatedTexts(30000)) {
       const got = frontmatterName(s)
       const want = legacy(s)
       if (got !== want) throw new Error(`differs on ${JSON.stringify(s)}: got ${JSON.stringify(got)}, the legacy pair gave ${JSON.stringify(want)}`)
     }
+  })
+})
+
+// frontmatterNameOfHead: the bounded read the skill gate uses. The answer must equal the full read at EVERY cut position.
+describe('frontmatterNameOfHead: the head read answers exactly what the full read answers', () => {
+  const cuts = (text: string): Array<[number, boolean]> => Array.from({ length: text.length + 1 }, (_v, k) => [k, k < text.length] as [number, boolean])
+
+  it('every cut position of 4 000 generated texts, and the loader is asked only when the head may start a frontmatter it cannot decide', async () => {
+    let loads = 0
+    for (const text of generatedTexts(4000)) {
+      const want = frontmatterName(text)
+      for (const [k, truncated] of cuts(text)) {
+        const head = text.slice(0, k)
+        let asked = 0
+        const got = await frontmatterNameOfHead(head, truncated, () => { asked++; return Promise.resolve(text) })
+        if (got !== want) throw new Error(`cut ${k} of ${JSON.stringify(text)}: got ${JSON.stringify(got)}, the full read gave ${JSON.stringify(want)}`)
+        if (asked > 0) {
+          loads++
+          // the fallback is allowed only for a truncated head that can be the start of a frontmatter
+          expect(truncated && (head.startsWith('---') || '---'.startsWith(head))).toBe(true)
+        }
+      }
+    }
+    expect(loads).toBeGreaterThan(0)
+  })
+
+  const LONG = `---\ndescription: ${'d'.repeat(300)}\nname: far-name\n---\nbody`
+  it.each([
+    ['a name found only past the cut (the long frontmatter)', LONG, LONG.indexOf('name: far')],
+    ['a cut right after the newline of the closing fence', `---\nname: a\n${'x'.repeat(20)}\n---\nrest`, `---\nname: a\n${'x'.repeat(20)}\n`.length],
+    ['a cut after the first dash of the closing fence', `---\nname: a\n${'x'.repeat(20)}\n---\nrest`, `---\nname: a\n${'x'.repeat(20)}\n-`.length],
+    ['a cut after the second dash of the closing fence', `---\nname: a\n${'x'.repeat(20)}\n---\nrest`, `---\nname: a\n${'x'.repeat(20)}\n--`.length],
+    ['a cut inside the opening fence', '---\nname: a\n---\nrest', 2],
+    ['a cut in the whitespace run after the opening fence', `---${' '.repeat(40)}\nname: a\n---\nrest`, 20],
+  ] as Array<[string, string, number]>)('%s', async (_n, text, k) => {
+    const got = await frontmatterNameOfHead(text.slice(0, k), true, () => Promise.resolve(text))
+    expect(got).toBe(frontmatterName(text))
+  })
+
+  it('a head with no frontmatter never loads the full content, and a closed frontmatter in the head does not either', async () => {
+    const never = (): Promise<string | null> => Promise.reject(new Error('the full content must not be read'))
+    expect(await frontmatterNameOfHead(`${'plain body '.repeat(50)}`, true, never)).toBeNull()
+    expect(await frontmatterNameOfHead(`---\nname: a\n---\n${'x'.repeat(100)}`, true, never)).toBe('a')
+    expect(await frontmatterNameOfHead('', false, never)).toBeNull()
+    expect(await frontmatterNameOfHead(null, false, never)).toBeNull()
+  })
+
+  it('a truncated head that opens a frontmatter without a close reads the full content (no fail-open)', async () => {
+    let asked = 0
+    const full = `---\n${'k: v\n'.repeat(100)}name: late\n---\nbody`
+    const got = await frontmatterNameOfHead(full.slice(0, 120), true, () => { asked++; return Promise.resolve(full) })
+    expect(got).toBe('late')
+    expect(asked).toBe(1)
   })
 })
 

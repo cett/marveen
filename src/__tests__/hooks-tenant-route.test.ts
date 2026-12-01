@@ -11,6 +11,10 @@ import { EventEmitter } from 'node:events'
 import { dbx } from '../db/facade.js'
 import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleHooksTenant } from '../web/routes/hooks-tenant.js'
+import { HOOK_SKILL_HEAD_CHARS } from '../db/hook-tenant-reads.js'
+import { frontmatterName } from '../web/skill-frontmatter-name.js'
+import { tenantSkillDirName } from '../web/skill-regen.js'
+import { generatedTexts } from './helpers/skill-text-generator.js'
 import { ENDPOINT_PERMISSION_TABLE, hasPermission, resolveRequiredPermission, type Role } from '../web/rbac.js'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -196,6 +200,76 @@ describe('skill-gate', () => {
   it('a name that matches nothing returns no skill (no catalog), and a fleet skill is never listed', async () => {
     const out = await gate([target('skill', 'nothing-here'), target('skill', 'skill-fleet')])
     expect((out.body as { skills: unknown[] }).skills).toEqual([])
+  })
+
+  // The gate reads a bounded head of every skill (HOOK_SKILL_HEAD_CHARS) and the full content only when the head cannot decide.
+  // These cells pin that the answer stays EXACTLY the one a full read gives: a long frontmatter is not a way past the gate.
+  describe('the bounded head read', () => {
+    const insert = (id: string, content: string) =>
+      dbx.run('INSERT INTO skills (id, name, content, tenant_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', id, `col-${id}`, content, 'tenant-x')
+    const ids = async (value: string) => ((await gate([target('skill', value)])).body as { skills: { id: string }[] }).skills.map((s) => s.id).sort()
+
+    it('a frontmatter name that sits only past the head is still a hit (the long frontmatter)', async () => {
+      const content = `---\ndescription: ${'d'.repeat(HOOK_SKILL_HEAD_CHARS + 500)}\nname: far-name\n---\nbody`
+      expect(content.indexOf('far-name')).toBeGreaterThan(HOOK_SKILL_HEAD_CHARS)
+      await insert('long-fm', content)
+      expect(await ids('far-name')).toEqual(['long-fm'])
+    })
+
+    it('a cut inside the closing fence (after "\\n-", "\\n--" and "\\n---") gives the same answer as the full read', async () => {
+      // the head ends exactly after 1, 2 or 3 dashes of the closing fence; the name line sits BEFORE the fence in all three
+      for (const dashes of [1, 2, 3]) {
+        const opening = '---\nname: cut-name\ndescription: '
+        const fence = '\n---'
+        const pad = 'p'.repeat(HOOK_SKILL_HEAD_CHARS - opening.length - 1 - dashes)
+        const content = `${opening}${pad}${fence}\nbody-after-the-fence`
+        expect(content.slice(0, HOOK_SKILL_HEAD_CHARS).endsWith(`\n${'-'.repeat(dashes)}`)).toBe(true)
+        await insert(`cut-${dashes}`, content)
+      }
+      expect(await ids('cut-name')).toEqual(['cut-1', 'cut-2', 'cut-3'])
+    })
+
+    it('a long body without a frontmatter is no hit, even when the body itself contains a name line', async () => {
+      await insert('plain-long', `# notes\nname: not-a-frontmatter-name\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 3)}`)
+      expect(await ids('not-a-frontmatter-name')).toEqual([])
+    })
+
+    it('a frontmatter that is closed inside the head and a long body after it: the name is read, the body is never needed', async () => {
+      await insert('closed-long', `---\nname: closed-name\n---\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 2)}`)
+      expect(await ids('closed-name')).toEqual(['closed-long'])
+    })
+
+    it('a frontmatter that never closes reads as no name, however long (the same as the full read)', async () => {
+      await insert('open-long', `---\nname: open-name\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 2)}`)
+      expect(await ids('open-name')).toEqual([])
+    })
+
+    it('the answers equal the full-read answers on generated texts, short and padded past the head', async () => {
+      const rows: Array<{ id: string; content: string }> = []
+      let i = 0
+      for (const text of generatedTexts(150)) {
+        rows.push({ id: `g${i}-short`, content: text })
+        // the same text with a padding line right after the opening fence: the frontmatter now runs past the head
+        rows.push({ id: `g${i}-long`, content: text.replace(/^---\n/, `---\n# ${'x'.repeat(HOOK_SKILL_HEAD_CHARS)}\n`) })
+        i++
+      }
+      for (const r of rows) await insert(r.id, r.content)
+      // the oracle is the old route: names = [name column, the frontmatter name of the FULL content, the directory name]
+      const oracle = new Map<string, string[]>()
+      for (const r of rows) {
+        const names = [`col-${r.id}`, frontmatterName(r.content), tenantSkillDirName(r.id)].filter((n): n is string => Boolean(n))
+        oracle.set(r.id, [...new Set(names)])
+      }
+      const fmNames = [...new Set(rows.map((r) => frontmatterName(r.content)).filter((n): n is string => Boolean(n)))]
+      expect(fmNames.length).toBeGreaterThan(5)
+      for (let k = 0; k < fmNames.length; k += 50) {
+        const batch = fmNames.slice(k, k + 50)
+        const out = (await gate(batch.map((v) => target('skill', v)))).body as { skills: { id: string; names: string[] }[] }
+        const got = new Map(out.skills.filter((s) => oracle.has(s.id)).map((s) => [s.id, s.names]))
+        const want = new Map([...oracle].filter(([, names]) => names.some((n) => batch.includes(n))))
+        expect([...got].sort()).toEqual([...want].sort())
+      }
+    })
   })
 
   it('the directory match is case-insensitive through the casefolded value the hook sends', async () => {
