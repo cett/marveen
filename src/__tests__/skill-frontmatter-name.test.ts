@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { frontmatterName, frontmatterNameOfHead } from '../web/skill-frontmatter-name.js'
+import { frontmatterBlock, frontmatterName, frontmatterNameOfHead } from '../web/skill-frontmatter-name.js'
 import { generatedTexts } from './helpers/skill-text-generator.js'
 
 interface NameCase { label: string; content: string; name: string | null }
@@ -95,6 +95,59 @@ describe('frontmatterName: the same answers as the regular expressions it replac
   })
 })
 
+// frontmatterBlock: the linear replacement of LEGACY_FRONTMATTER. Block, and whether the preferred (last line break) alternative won,
+// must equal what the expression gave, on every short text over the tokens that matter and on random longer ones.
+describe('frontmatterBlock: the same block as the legacy expression', () => {
+  // the reference for `usedLastBreak`: the block of the match starts right after the last line break of the opener's whitespace run
+  function legacyBlock(text: string): { block: string; usedLastBreak: boolean } | null {
+    const m = LEGACY_FRONTMATTER.exec(text)
+    if (!m) return null
+    const run = /^---(\s*)/.exec(text)![1]!
+    const blockStart = m[0].length - '\n---'.length - m[1]!.length
+    return { block: m[1]!, usedLastBreak: blockStart === 3 + run.lastIndexOf('\n') + 1 }
+  }
+  const same = (text: string): void => {
+    const got = frontmatterBlock(text)
+    const want = legacyBlock(text)
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`differs on ${JSON.stringify(text)}: got ${JSON.stringify(got)}, the legacy expression gave ${JSON.stringify(want)}`)
+  }
+
+  it.each([
+    ['the plain case', '---\nname: a\n---\nbody'],
+    ['a blank line after the opener, the closing fence found after the last break', '---\n\nname: a\n---\n'],
+    ['the run ends in a line break and the fence follows it: the block is the earlier break to the last one', '---\n\n---\nname: a'],
+    ['a run of one line break and a fence right after it: no earlier break, no match', '---\n---\n'],
+    ['a long run of line breaks and no closing fence', `---${'\n'.repeat(50)}x`],
+    ['a long run of line breaks and a closing fence only after text', `---${'\n'.repeat(50)}x\n---`],
+    ['no line break in the run', '---   name\n---'],
+    ['CRLF opener', '---\r\n\r\nname: a\r\n---\r\n'],
+    ['not an opener', ' ---\nname: a\n---'],
+    ['empty', ''],
+  ])('%s', (_n, text) => { same(text) })
+
+  it('every text of up to 8 characters after the fence over `-`, line break, space and `x` (87 381 texts)', () => {
+    const ALPHABET = ['-', '\n', ' ', 'x']
+    const build = (prefix: string, left: number): void => {
+      same(prefix)
+      if (left === 0) return
+      for (const c of ALPHABET) build(prefix + c, left - 1)
+    }
+    build('---', 8)
+  })
+
+  it('300 000 random texts of up to 30 characters over `-`, line break, space, tab, CR, `x`, `n`', () => {
+    const ALPHABET = ['-', '\n', ' ', '\t', '\r', 'x', 'n']
+    let seed = 0x1b873593
+    const next = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed % n }
+    for (let i = 0; i < 300_000; i++) {
+      let s = '---'
+      const len = next(31)
+      for (let j = 0; j < len; j++) s += ALPHABET[next(ALPHABET.length)]
+      same(s)
+    }
+  })
+})
+
 // frontmatterNameOfHead: the bounded read the skill gate uses. The answer must equal the full read at EVERY cut position.
 describe('frontmatterNameOfHead: the head read answers exactly what the full read answers', () => {
   const cuts = (text: string): Array<[number, boolean]> => Array.from({ length: text.length + 1 }, (_v, k) => [k, k < text.length] as [number, boolean])
@@ -166,6 +219,30 @@ describe('frontmatterName: linear time, whatever the shape of the text', () => {
   it.each(SHAPES)('%s', (_n, text) => {
     const t0 = performance.now()
     frontmatterName(text)
+    expect(performance.now() - t0).toBeLessThan(250)
+  })
+
+  // the shape of the OPENER: the fence, then a run of line breaks (the legacy expression gave the run back one break at a time and
+  // rescanned the rest of the text for each: 41 ms at 8 192, 64 s at 262 144, the skill ceiling)
+  const BREAKS = 262_144
+  const OPENER_SHAPES: Array<[string, string]> = [
+    ['a fence and 262 144 line breaks, no closing fence', `---${'\n'.repeat(BREAKS)}`],
+    ['the same with a character after the run', `---${'\n'.repeat(BREAKS)}x`],
+    ['the same with a closing fence at the end', `---${'\n'.repeat(BREAKS)}x\n---`],
+    ['the same with CRLF', `---${'\r\n'.repeat(BREAKS / 2)}x`],
+    ['a run that ends in a fence', `---${'\n'.repeat(BREAKS)}---`],
+  ]
+  it.each(OPENER_SHAPES)('frontmatterBlock and frontmatterName: %s', (_n, text) => {
+    const t0 = performance.now()
+    frontmatterBlock(text)
+    frontmatterName(text)
+    expect(performance.now() - t0).toBeLessThan(250)
+  })
+  it('the head read of such a skill (a truncated head with no closing fence, then the full read) is linear too', async () => {
+    const text = `---${'\n'.repeat(BREAKS)}x`
+    const t0 = performance.now()
+    const got = await frontmatterNameOfHead(text.slice(0, 8192), true, () => Promise.resolve(text))
+    expect(got).toBeNull()
     expect(performance.now() - t0).toBeLessThan(250)
   })
 })

@@ -1,7 +1,7 @@
 // The `name:` of a skill's frontmatter, read in LINEAR time.
 //
 // This is the ONE reader of the name (the hook used to carry a Python copy of it; the route now answers `names`, the copy is gone).
-// It used to be two regular expressions:
+// It used to be two regular expressions (the first one is now frontmatterBlock, also linear):
 //   /^---\s*\n([\s\S]*?)\n---/   then   /^name:\s*(.+?)\s*$/m
 // The second one is quadratic: `(.+?)\s*$` is a lazy run followed by a whitespace run, and on a line `name: x` + N spaces + `y` every
 // step of the lazy run re-scans the rest of the spaces (40 000 spaces cost 3.4 s on the dashboard's event loop). A skill's content has
@@ -15,15 +15,46 @@
 //   - after `name:` ONE whitespace run is skipped (it may cross lines, as `\s*` did), then the value is the rest of that line
 //   - no value at all (only whitespace to the end of the block): a whitespace character that is not a terminator reads as the value
 //     '' (that is how `.+?` could still match one), otherwise the next `name:` line is tried
-const FRONTMATTER_RX = /^---\s*\n([\s\S]*?)\n---/
 const NAME_LINE = /^name:/gm
 const TERMINATOR = /[\n\r\u2028\u2029]/
 const WS = /\s/
 
+/**
+ * The frontmatter block of a skill, in LINEAR time: exactly the group 1 of the regular expression /^---\s*\n([\s\S]*?)\n---/ that this
+ * replaces (src/__tests__/skill-frontmatter-name.test.ts runs both on generated texts), or null when that expression does not match.
+ *
+ * Why not the expression: `\s*` takes the whole whitespace run after the opening fence and then gives it back one line break at a
+ * time, and for each of them the lazy block scans on to the end of the text looking for `\n---`. `---` + N line breaks and no closing
+ * fence therefore costs O(N^2): 64 s at 256 KiB, on the dashboard's event loop, for text a tenant user writes.
+ *
+ * The derivation (the expression tries the whitespace run LONGEST first, so the block it prefers starts after the LAST line break
+ * of the run):
+ *   - the opener is `---` at index 0, then a whitespace run [3, runEnd) (`\s` of JavaScript); `last` is the last `\n` in that run,
+ *     no `\n` in it means no match
+ *   - preferred: the block starts at last + 1 and ends at the first `\n---` from there (usedLastBreak: true)
+ *   - none found: the only other closing fence a backtracked run can reach is the line break `last` itself, when it is the final
+ *     character of the run and `---` follows the run; the block is then what lies between the previous line break and `last`,
+ *     which is whitespace only (usedLastBreak: false); with no earlier line break there is no match
+ */
+export function frontmatterBlock(text: string): { block: string; usedLastBreak: boolean } | null {
+  if (!text.startsWith('---')) return null
+  let runEnd = 3
+  while (runEnd < text.length && WS.test(text[runEnd]!)) runEnd++
+  const last = text.lastIndexOf('\n', runEnd - 1)
+  if (last < 3) return null
+  const close = text.indexOf('\n---', last + 1)
+  if (close !== -1) return { block: text.slice(last + 1, close), usedLastBreak: true }
+  if (last === runEnd - 1 && text.startsWith('---', runEnd)) {
+    const prev = last > 3 ? text.lastIndexOf('\n', last - 1) : -1
+    if (prev >= 3) return { block: text.slice(prev + 1, last), usedLastBreak: false }
+  }
+  return null
+}
+
 export function frontmatterName(content: string | null): string | null {
-  const m = FRONTMATTER_RX.exec(content ?? '')
-  if (!m) return null
-  const block = m[1]!
+  const found = frontmatterBlock(content ?? '')
+  if (!found) return null
+  const block = found.block
   NAME_LINE.lastIndex = 0
   for (let hit = NAME_LINE.exec(block); hit !== null; hit = NAME_LINE.exec(block)) {
     const from = hit.index + 5
@@ -41,19 +72,6 @@ export function frontmatterName(content: string | null): string | null {
 }
 
 /**
- * FRONTMATTER_RX tries the whitespace run after the opening fence LONGEST first, so the block it prefers starts after the LAST line
- * break of that run (`---\n\n---` reads as an opener, then a block that runs to a later fence, when the text has one). A match in
- * a cut head that started the block at an EARLIER line break means the preferred alternative found no closing fence inside the
- * head: the full text may close it past the cut, and then the full read answers differently.
- */
-function usesLastLineBreakOfOpener(text: string, m: RegExpExecArray): boolean {
-  const run = /^---(\s*)/.exec(text)![1]!
-  const lastBreak = 3 + run.lastIndexOf('\n')
-  const blockStart = m[0].length - '\n---'.length - m[1]!.length
-  return blockStart === lastBreak + 1
-}
-
-/**
  * The frontmatter name of a skill from the HEAD of its content (the first N characters) and a loader for the full content.
  * The answer is EXACTLY frontmatterName(full content), and the loader runs only when the head cannot decide:
  *
@@ -68,8 +86,8 @@ function usesLastLineBreakOfOpener(text: string, m: RegExpExecArray): boolean {
 export async function frontmatterNameOfHead(head: string | null, truncated: boolean, readFull: () => Promise<string | null>): Promise<string | null> {
   if (!truncated) return frontmatterName(head)
   const text = head ?? ''
-  const m = FRONTMATTER_RX.exec(text)
-  if (m && usesLastLineBreakOfOpener(text, m)) return frontmatterName(text)
+  const found = frontmatterBlock(text)
+  if (found?.usedLastBreak) return frontmatterName(text)
   // (a head shorter than the fence, such as '--', may still be the start of one; the real head is thousands of characters long)
   if (!text.startsWith('---') && !'---'.startsWith(text)) return null
   return frontmatterName(await readFull())

@@ -43,6 +43,7 @@ import { logger } from '../logger.js'
 import { auditAutonomyLevelChange, resolveAutonomyAuditTenant } from './autonomy-audit.js'
 import type { SqlOps } from '../db/facade.js'
 import { isBlankContent } from '../blank-content.js'
+import { frontmatterBlock } from './skill-frontmatter-name.js'
 
 // ---------------------------------------------------------------------------
 // Schema version -- bump when the JSON shape changes incompatibly.
@@ -753,9 +754,9 @@ function safeReadBase64(path: string): string | null {
 }
 
 function extractSkillDescription(content: string): string {
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/)
-  if (!fmMatch) return ''
-  const line = fmMatch[1].match(/^description:\s*(.+)/im)
+  const fmBlock = frontmatterBlock(content)
+  if (!fmBlock) return ''
+  const line = fmBlock.block.match(/^description:\s*(.+)/im)
   if (!line) return ''
   return line[1].trim().replace(/^["']|["']$/g, '')
 }

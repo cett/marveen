@@ -25,11 +25,12 @@ import {
   listSkillRevisions, revokeSkill, MAX_REVOKE_REASON_CHARS, type CreateSkillResult,
   listPendingRevisions, decideSkillRevision, getRevisionDetail,
 } from '../../db.js'
+import { frontmatterBlock } from '../skill-frontmatter-name.js'
 
 function parseFrontmatterField(content: string, field: string): string {
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/)
-  if (!fmMatch) return ''
-  const fm = fmMatch[1]
+  const fmBlock = frontmatterBlock(content)
+  if (!fmBlock) return ''
+  const fm = fmBlock.block
   const line = fm.match(new RegExp(`^${field}:\\s*(.+)`, 'im'))
   if (!line) return ''
   let val = line[1].trim()
