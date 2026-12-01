@@ -11,6 +11,10 @@ import { EventEmitter } from 'node:events'
 import { dbx } from '../db/facade.js'
 import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleHooksTenant } from '../web/routes/hooks-tenant.js'
+import { HOOK_SKILL_HEAD_CHARS } from '../db/hook-tenant-reads.js'
+import { frontmatterName } from '../web/skill-frontmatter-name.js'
+import { tenantSkillDirName } from '../web/skill-regen.js'
+import { generatedTexts } from './helpers/skill-text-generator.js'
 import { ENDPOINT_PERMISSION_TABLE, hasPermission, resolveRequiredPermission, type Role } from '../web/rbac.js'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -155,6 +159,87 @@ describe('tenant-context (the caller\'s own row)', () => {
     expect((await put({ status: 'bound', tenant_id: 'tenant-x', source: 's' })).status).toBe(200)
   })
 
+  // The context-downgrade trace: a context that WAS bound to a tenant and is now the default one leaves ONE agent_audit_log row.
+  // It DETECTS, it does not block: the answer is the same 200 {ok:true} either way. Only bound -> default counts.
+  const downgrades = () => dbx.all<{ agent_id: string; entity: string; entity_id: string | null; tenant_id: string | null; detail: string | null }>(
+    "SELECT agent_id, entity, entity_id, tenant_id, detail FROM agent_audit_log WHERE action = 'context_downgrade' ORDER BY id")
+  const BOUND = { status: 'bound', tenant_id: 'tenant-x', source: 'src-bound', session_id: 'sess-1' }
+  const DEFAULT = { status: 'default', tenant_id: 'default', source: 'channel:telegram:123456', session_id: 'sess-2' }
+
+  it('bound -> default leaves exactly one row, naming the PREVIOUS tenant, with no content, and the answer is unchanged', async () => {
+    expect((await put(BOUND)).status).toBe(200)
+    const out = await put(DEFAULT)
+    expect(out.status).toBe(200)
+    expect(out.body).toEqual({ ok: true })
+    const rows = await downgrades()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ agent_id: 'agent-a', entity: 'agent', entity_id: 'agent-a', tenant_id: 'tenant-x' })
+    // the row is the PREVIOUS tenant's: it carries exactly the previous tenant, the previous source and the new status, nothing of the new context
+    const detail = JSON.parse(rows[0]!.detail!) as Record<string, unknown>
+    expect(Object.keys(detail).sort()).toEqual(['new_status', 'previous_source', 'previous_tenant'])
+    expect(detail).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_status: 'default' })
+    // neither the external id inside the new source nor the new session id reaches the previous tenant's row
+    expect(rows[0]!.detail).not.toContain('123456')
+    expect(rows[0]!.detail).not.toContain('sess-2')
+    // the new row still REPLACES the old one (the detection changes nothing about the write)
+    expect(await row()).toEqual({ status: 'default', tenant_id: 'default', source: 'channel:telegram:123456', session_id: 'sess-2' })
+  })
+
+  it.each([
+    'channel:telegram:123456', 'message:42', 'scheduled:nightly-job', 'local', 'weird:thing:9', '',
+  ])('the new source %j and the new session id never appear in the row', async (src) => {
+    await put(BOUND)
+    await put({ ...DEFAULT, source: src, session_id: 'sess-new-9' })
+    const rows = await downgrades()
+    expect(rows).toHaveLength(1)
+    expect(Object.keys(JSON.parse(rows[0]!.detail!) as object).sort()).toEqual(['new_status', 'previous_source', 'previous_tenant'])
+    expect(rows[0]!.detail).not.toContain('sess-new-9')
+    if (src) expect(rows[0]!.detail).not.toContain(src)
+  })
+
+  it.each([
+    ['default -> default', [DEFAULT, DEFAULT]],
+    ['unknown -> default', [{ status: 'unknown', tenant_id: '', source: 'e', session_id: 's' }, DEFAULT]],
+    ['conflict -> default', [{ status: 'conflict', tenant_id: '', source: 'e', session_id: 's' }, DEFAULT]],
+    ['bound -> bound (the same tenant again)', [BOUND, BOUND]],
+    ['bound -> unknown', [BOUND, { status: 'unknown', tenant_id: '', source: 'e', session_id: 's' }]],
+    ['bound -> conflict', [BOUND, { status: 'conflict', tenant_id: '', source: 'e', session_id: 's' }]],
+    ['default -> bound', [DEFAULT, BOUND]],
+    ['the very first row is a default one (no previous row)', [DEFAULT]],
+  ] as Array<[string, Array<Record<string, unknown>>]>)('%s writes no row', async (_n, steps) => {
+    for (const s of steps) expect((await put(s)).status).toBe(200)
+    expect(await downgrades()).toEqual([])
+  })
+
+  it('bound -> a DIFFERENT served tenant writes no row (a normal change of conversation, not a downgrade)', async () => {
+    await dbx.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)', 'tenant-y', 'agent-a')
+    expect((await put(BOUND)).status).toBe(200)
+    expect((await put({ status: 'bound', tenant_id: 'tenant-y', source: 'other', session_id: 's3' })).status).toBe(200)
+    expect(await downgrades()).toEqual([])
+  })
+
+  it('a refused record (403) writes no row and leaves the bound row as it was', async () => {
+    expect((await put(BOUND)).status).toBe(200)
+    expect((await put({ status: 'default', tenant_id: 'tenant-x', source: 'forged' })).status).toBe(403) // a default context names the default tenant only
+    expect(await downgrades()).toEqual([])
+    expect(await row()).toEqual({ status: 'bound', tenant_id: 'tenant-x', source: 'src-bound', session_id: 'sess-1' })
+  })
+
+  it('every downgrade counts: bound, default, bound, default is two rows, and a repeated default adds none', async () => {
+    for (const s of [BOUND, DEFAULT, DEFAULT, BOUND, DEFAULT]) expect((await put(s)).status).toBe(200)
+    expect(await downgrades()).toHaveLength(2)
+  })
+
+  it('the row belongs to the agent that downgraded: another agent\'s downgrade is its own row, and the first agent\'s context is untouched', async () => {
+    await dbx.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)', 'tenant-x', 'agent-b')
+    await put(BOUND)
+    await put(BOUND, 'agent-b')
+    await put(DEFAULT, 'agent-b')
+    const rows = await downgrades()
+    expect(rows.map((r) => r.agent_id)).toEqual(['agent-b'])
+    expect((await row('agent-a'))?.status).toBe('bound')
+  })
+
   it('refuses bound/default without a tenant and unknown/conflict with one, and an unknown status', async () => {
     for (const b of [
       { status: 'bound', tenant_id: '', source: 's' }, { status: 'default', tenant_id: '', source: 's' },
@@ -196,6 +281,76 @@ describe('skill-gate', () => {
   it('a name that matches nothing returns no skill (no catalog), and a fleet skill is never listed', async () => {
     const out = await gate([target('skill', 'nothing-here'), target('skill', 'skill-fleet')])
     expect((out.body as { skills: unknown[] }).skills).toEqual([])
+  })
+
+  // The gate reads a bounded head of every skill (HOOK_SKILL_HEAD_CHARS) and the full content only when the head cannot decide.
+  // These cells pin that the answer stays EXACTLY the one a full read gives: a long frontmatter is not a way past the gate.
+  describe('the bounded head read', () => {
+    const insert = (id: string, content: string) =>
+      dbx.run('INSERT INTO skills (id, name, content, tenant_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', id, `col-${id}`, content, 'tenant-x')
+    const ids = async (value: string) => ((await gate([target('skill', value)])).body as { skills: { id: string }[] }).skills.map((s) => s.id).sort()
+
+    it('a frontmatter name that sits only past the head is still a hit (the long frontmatter)', async () => {
+      const content = `---\ndescription: ${'d'.repeat(HOOK_SKILL_HEAD_CHARS + 500)}\nname: far-name\n---\nbody`
+      expect(content.indexOf('far-name')).toBeGreaterThan(HOOK_SKILL_HEAD_CHARS)
+      await insert('long-fm', content)
+      expect(await ids('far-name')).toEqual(['long-fm'])
+    })
+
+    it('a cut inside the closing fence (after "\\n-", "\\n--" and "\\n---") gives the same answer as the full read', async () => {
+      // the head ends exactly after 1, 2 or 3 dashes of the closing fence; the name line sits BEFORE the fence in all three
+      for (const dashes of [1, 2, 3]) {
+        const opening = '---\nname: cut-name\ndescription: '
+        const fence = '\n---'
+        const pad = 'p'.repeat(HOOK_SKILL_HEAD_CHARS - opening.length - 1 - dashes)
+        const content = `${opening}${pad}${fence}\nbody-after-the-fence`
+        expect(content.slice(0, HOOK_SKILL_HEAD_CHARS).endsWith(`\n${'-'.repeat(dashes)}`)).toBe(true)
+        await insert(`cut-${dashes}`, content)
+      }
+      expect(await ids('cut-name')).toEqual(['cut-1', 'cut-2', 'cut-3'])
+    })
+
+    it('a long body without a frontmatter is no hit, even when the body itself contains a name line', async () => {
+      await insert('plain-long', `# notes\nname: not-a-frontmatter-name\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 3)}`)
+      expect(await ids('not-a-frontmatter-name')).toEqual([])
+    })
+
+    it('a frontmatter that is closed inside the head and a long body after it: the name is read, the body is never needed', async () => {
+      await insert('closed-long', `---\nname: closed-name\n---\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 2)}`)
+      expect(await ids('closed-name')).toEqual(['closed-long'])
+    })
+
+    it('a frontmatter that never closes reads as no name, however long (the same as the full read)', async () => {
+      await insert('open-long', `---\nname: open-name\n${'x'.repeat(HOOK_SKILL_HEAD_CHARS * 2)}`)
+      expect(await ids('open-name')).toEqual([])
+    })
+
+    it('the answers equal the full-read answers on generated texts, short and padded past the head', async () => {
+      const rows: Array<{ id: string; content: string }> = []
+      let i = 0
+      for (const text of generatedTexts(150)) {
+        rows.push({ id: `g${i}-short`, content: text })
+        // the same text with a padding line right after the opening fence: the frontmatter now runs past the head
+        rows.push({ id: `g${i}-long`, content: text.replace(/^---\n/, `---\n# ${'x'.repeat(HOOK_SKILL_HEAD_CHARS)}\n`) })
+        i++
+      }
+      for (const r of rows) await insert(r.id, r.content)
+      // the oracle is the old route: names = [name column, the frontmatter name of the FULL content, the directory name]
+      const oracle = new Map<string, string[]>()
+      for (const r of rows) {
+        const names = [`col-${r.id}`, frontmatterName(r.content), tenantSkillDirName(r.id)].filter((n): n is string => Boolean(n))
+        oracle.set(r.id, [...new Set(names)])
+      }
+      const fmNames = [...new Set(rows.map((r) => frontmatterName(r.content)).filter((n): n is string => Boolean(n)))]
+      expect(fmNames.length).toBeGreaterThan(5)
+      for (let k = 0; k < fmNames.length; k += 50) {
+        const batch = fmNames.slice(k, k + 50)
+        const out = (await gate(batch.map((v) => target('skill', v)))).body as { skills: { id: string; names: string[] }[] }
+        const got = new Map(out.skills.filter((s) => oracle.has(s.id)).map((s) => [s.id, s.names]))
+        const want = new Map([...oracle].filter(([, names]) => names.some((n) => batch.includes(n))))
+        expect([...got].sort()).toEqual([...want].sort())
+      }
+    })
   })
 
   it('the directory match is case-insensitive through the casefolded value the hook sends', async () => {

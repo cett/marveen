@@ -923,8 +923,10 @@ async function findMissingSkillFilesImpl(): Promise<string[]> {
   let rows
   try {
     rows = (await liveSkills()).filter(r => r.tenant_id === 'fleet')
-  } catch {
-    return []
+  } catch (err) {
+    // not "nothing is missing": a check that could not read the table says so (no caller outside the tests uses this one today)
+    logger.error({ err }, 'skill-regen: the missing-file check could not read the skills table')
+    throw new SkillFileGapCheckError('the skills table could not be read', err)
   }
   for (const row of rows) {
     const p = resolveSkillPath(row.id)
@@ -966,12 +968,38 @@ export interface SkillFileGapItem {
   tenantId: string
 }
 
+/**
+ * The gap check could NOT be made (the skills table or a skill's companion files could not be read). It is not "no gaps": a check
+ * that could not look must not answer "nothing is missing". The message is a fixed reason with no skill id, agent or tenant (the
+ * CLI prints it as it is, on a terminal another tenant's operator may read); the original error is the `cause` and is logged.
+ *
+ * Who sees it: the CLI (`--check`, and the verify step after a regen) turns it into a non-zero exit with this one line; the dashboard
+ * boot check catches it and logs "Skill file gap check skipped" (the boot goes on, as it always did when the check threw).
+ * The write paths (regen, remove, import) do NOT use the check and keep their own tolerance (safeListSkillFiles).
+ */
+export class SkillFileGapCheckError extends Error {
+  constructor(reason: string, cause?: unknown) {
+    super(`skill file gap check could not be made: ${reason}`)
+    this.name = 'SkillFileGapCheckError'
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause
+  }
+}
+
 async function findSkillFileGapItemsImpl(): Promise<SkillFileGapItem[]> {
   const items: SkillFileGapItem[] = []
   let rows: SkillRow[]
-  try { rows = await liveSkills() } catch { return items }
+  try { rows = await liveSkills() } catch (err) {
+    logger.error({ err }, 'skill-regen: the gap check could not read the skills table')
+    throw new SkillFileGapCheckError('the skills table could not be read', err)
+  }
   const missingCompanions = async (row: SkillRow, skillDir: string) => {
-    for (const f of await safeListSkillFiles(row.id)) {
+    let listed: SkillFileRow[]
+    try { listed = await listSkillFiles(row.id) } catch (err) {
+      // the id of a skill is printed only for a global skill (tenant `fleet`); another tenant's skill is only counted
+      logger.error({ err, ...(row.tenant_id === 'fleet' ? { id: row.id } : {}) }, 'skill-regen: the gap check could not read the companion files of a skill')
+      throw new SkillFileGapCheckError('the companion files of a skill could not be read', err)
+    }
+    for (const f of listed) {
       const t = companionTarget(skillDir, f.rel_path)
       if (!t || !existsSync(t)) items.push({ kind: 'companion', label: `${row.id}:${f.rel_path}`, tenantId: row.tenant_id })
     }

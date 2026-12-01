@@ -13,6 +13,7 @@ import { sanitizeAgentName, sanitizeSkillName, safeJoin } from '../sanitize.js'
 import { regenSingleSkillFile } from '../skill-regen.js'
 import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractResult } from '../skill-import-quarantine.js'
 import { skillActorFromRoute } from '../skill-actor.js'
+import { answerSkillContentRefused } from '../skill-content-response.js'
 import type { RouteContext } from './types.js'
 import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, type SkillRow, type CreateSkillResult } from '../../db.js'
 
@@ -199,7 +200,9 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     let createResult: CreateSkillResult
     try {
       createResult = await createSkill({ id: agentSqlId, name: skillName, description, content: skillMd, tenant_id: 'fleet', is_global: agentIsGlobal }, actor, {}, { gatePrivilege: true })
-    } catch {
+    } catch (err) {
+      // over the text ceiling is a 413 with the limit, not "already exists"
+      if (answerSkillContentRefused(err, res)) return true
       json(res, { error: 'conflict', hint: 'Skill already exists' }, 409)
       return true
     }

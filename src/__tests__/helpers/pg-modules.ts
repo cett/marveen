@@ -142,6 +142,7 @@ export const PORTED: readonly string[] = [
   // the real Python hooks against the real routes (PostgreSQL mode is their only data path); expectations pinned, not read back
   'src/__tests__/hooks-gate-audit-python-real-route.test.ts',
   'src/__tests__/hooks-tenant-python-real-route.test.ts',
+  'src/__tests__/skill-content-ceiling.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */

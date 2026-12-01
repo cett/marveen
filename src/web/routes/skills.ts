@@ -25,11 +25,13 @@ import {
   listSkillRevisions, revokeSkill, MAX_REVOKE_REASON_CHARS, type CreateSkillResult,
   listPendingRevisions, decideSkillRevision, getRevisionDetail,
 } from '../../db.js'
+import { frontmatterBlock } from '../skill-frontmatter-name.js'
+import { answerSkillContentRefused } from '../skill-content-response.js'
 
 function parseFrontmatterField(content: string, field: string): string {
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/)
-  if (!fmMatch) return ''
-  const fm = fmMatch[1]
+  const fmBlock = frontmatterBlock(content)
+  if (!fmBlock) return ''
+  const fm = fmBlock.block
   const line = fm.match(new RegExp(`^${field}:\\s*(.+)`, 'im'))
   if (!line) return ''
   let val = line[1].trim()
@@ -438,7 +440,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     let createResult: CreateSkillResult
     try {
       createResult = await createSkill({ id: sqlId, name: skillName, description, content: skillMd, tenant_id: 'fleet', is_global: true }, actor, {}, { gatePrivilege: true })
-    } catch {
+    } catch (err) {
+      // over the text ceiling is a 413 with the limit, not "already exists"
+      if (answerSkillContentRefused(err, res)) return true
       json(res, { error: 'conflict', hint: 'Skill already exists' }, 409)
       return true
     }

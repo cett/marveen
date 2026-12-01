@@ -50,6 +50,8 @@ vi.mock('../web/atomic-write.js', async (importOriginal) => {
 import { generateSkillMd } from '../web/agent-scaffold.js'
 import { initDatabase, getSkill } from '../db.js'
 import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
+import { tryHandleSkills } from '../web/routes/skills.js'
+import { MAX_SKILL_CONTENT_BYTES } from '../skill-files.js'
 import { addGeneratedHeader } from '../skill-header.js'
 
 function makeCtx(opts: { method: string; path: string; body?: Buffer; contentType?: string }): {
@@ -219,6 +221,42 @@ describe('POST /api/agents/:name/skills (create)', () => {
     expect(existsSync(join(GLOBAL_SKILLS_DIR, 'dup'))).toBe(false)
   })
 
+  it('answers 413 limit_exceeded (not "already exists") when the generated SKILL.md is over the text ceiling, and writes nothing', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('x'.repeat(MAX_SKILL_CONTENT_BYTES + 1))
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/marveen/skills', body: jsonBody({ name: 'too-big', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(413)
+    expect(body()).toMatchObject({ error: 'limit_exceeded', field: 'content' })
+    expect(await getSkill('global/too-big')).toBeFalsy()
+    expect(existsSync(join(GLOBAL_SKILLS_DIR, 'too-big'))).toBe(false)
+  })
+
+  it('answers 400 invalid_value for a generated frontmatter name with a CR (the agent create route)', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('---\nname: too\rbad\n---\nbody')
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/agent-b/skills', body: jsonBody({ name: 'bad-name', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(400)
+    expect(body()).toMatchObject({ error: 'invalid_value', field: 'content', hint: expect.stringContaining('CR') })
+    expect(await getSkill('agent/agent-b/bad-name')).toBeFalsy()
+  })
+
+  it('the same for a sub-agent skill', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('x'.repeat(MAX_SKILL_CONTENT_BYTES + 1))
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/agent-b/skills', body: jsonBody({ name: 'too-big', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(413)
+    expect(body()).toMatchObject({ error: 'limit_exceeded', field: 'content' })
+    expect(await getSkill('agent/agent-b/too-big')).toBeFalsy()
+  })
+
+  it('a skill exactly at the ceiling is still created (the boundary is not moved by the 413 branch)', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('x'.repeat(MAX_SKILL_CONTENT_BYTES))
+    const { ctx, status } = makeCtx({ method: 'POST', path: '/api/agents/marveen/skills', body: jsonBody({ name: 'at-limit', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(200)
+    expect(await getSkill('global/at-limit')).toBeTruthy()
+  })
+
   it('creates a global skill for the main agent: DB row + SKILL.md on disk', async () => {
     vi.mocked(generateSkillMd).mockResolvedValueOnce('# generated content')
     const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/marveen/skills', body: jsonBody({ name: 'new-skill', description: 'does things' }) })
@@ -249,6 +287,36 @@ describe('POST /api/agents/:name/skills (create)', () => {
     // writeSkillFileToDisk mkdir's the dir before the write attempt, so the
     // dir can exist even though the write itself failed -- assert on the file.
     expect(existsSync(join(GLOBAL_SKILLS_DIR, 'regen-fail', 'SKILL.md'))).toBe(false)
+  })
+})
+
+describe('POST /api/skills (create) and the text ceiling', () => {
+  function jsonBody(o: unknown): Buffer { return Buffer.from(JSON.stringify(o)) }
+  it('answers 413 limit_exceeded (not "already exists") when the generated SKILL.md is over the ceiling, and writes nothing', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('x'.repeat(MAX_SKILL_CONTENT_BYTES + 1))
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/skills', body: jsonBody({ name: 'too-big', description: 'y' }) })
+    await tryHandleSkills(ctx)
+    expect(status()).toBe(413)
+    expect(body()).toMatchObject({ error: 'limit_exceeded', field: 'content' })
+    expect(await getSkill('global/too-big')).toBeFalsy()
+  })
+
+  it('answers 400 invalid_value (not "already exists") when the generated frontmatter name holds a line terminator, and writes nothing', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce(`---\nname: too${String.fromCharCode(0x2028)}bad\n---\nbody`)
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/skills', body: jsonBody({ name: 'bad-name', description: 'y' }) })
+    await tryHandleSkills(ctx)
+    expect(status()).toBe(400)
+    expect(body()).toMatchObject({ error: 'invalid_value', field: 'content', hint: expect.stringContaining('U+2028') })
+    expect(await getSkill('global/bad-name')).toBeFalsy()
+  })
+
+  it('a taken name is still 409 (the 413 branch does not swallow the conflict)', async () => {
+    const { createSkill } = await import('../db.js')
+    await createSkill({ id: 'global/dup', name: 'dup', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('# generated')
+    const { ctx, status } = makeCtx({ method: 'POST', path: '/api/skills', body: jsonBody({ name: 'dup', description: 'y' }) })
+    await tryHandleSkills(ctx)
+    expect(status()).toBe(409)
   })
 })
 
