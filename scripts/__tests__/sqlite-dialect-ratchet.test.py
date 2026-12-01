@@ -317,5 +317,24 @@ class UntypedCaseParamLockInTest(unittest.TestCase):
         self.assertEqual(totals[self.TOKEN], 0, per_file)
 
 
+class CopyToolExemptionTest(unittest.TestCase):
+    """The copy tool's SQLite source side is exempt by path; the same line anywhere else is counted."""
+
+    LINE = "const r = await source.all('SELECT rowid AS id FROM t')\n"
+
+    def test_a_sqlite_ism_in_the_copy_tool_is_ignored_and_the_same_line_elsewhere_is_counted(self):
+        with tempfile.TemporaryDirectory() as src:
+            os.makedirs(os.path.join(src, "db", "pg-copy"))
+            _write(src, "db/pg-copy/copy.ts", self.LINE)
+            _write(src, "db/other.ts", self.LINE)
+            totals, per_file = mod.scan(src)
+            self.assertEqual(totals["rowid"], 1, per_file)
+            self.assertEqual(sorted(per_file), ["db/other.ts"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
 if __name__ == "__main__":
     unittest.main()
