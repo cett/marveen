@@ -25,7 +25,7 @@ from pg_install_isolation import isolated_hooks_dir  # noqa: E402
 HOOKS = isolated_hooks_dir()
 sys.path.insert(0, HOOKS)
 import tenant_context_lib as tcl  # noqa: E402
-from tenant_route_stub import RouteHarness, GATE, closed_port_url  # noqa: E402
+from tenant_route_stub import RouteHarness, GATE, NAME_CASES, closed_port_url  # noqa: E402
 
 CWD = os.path.join(ROOT, "agents", "agent-a")
 SK = CWD + "/.claude/skills/"
@@ -118,6 +118,21 @@ class TestSkillTool(Base):
         self.denied("Skill", skill="demo-skill")     # tenant-x's skill, frontmatter name
         self.prompt(CHAN % "111")
         self.allowed("Skill", skill="demo-skill")
+
+    def test_every_named_case_of_the_shared_fixture_gates_by_its_frontmatter_name(self):
+        # The names come from src/__tests__/fixtures/skill-frontmatter-names.json, the file the TypeScript reader is pinned by: a
+        # tenant-x skill reached by the name of its frontmatter is allowed in tenant-x's context and denied in tenant-y's. The
+        # skill's id and name column are neutral, so the frontmatter name is the only way a target can name it.
+        named = [(label, c["name"]) for label, c in NAME_CASES.items() if c["name"]]
+        self.assertGreater(len(named), 8)
+        for i, (label, _name) in enumerate(named):
+            self.model.add_name_case("tenant-x-case-%d" % i, "col-%d" % i, "tenant-x", label)
+        self.prompt(CHAN % "111")
+        for _label, name in named:
+            self.allowed("Skill", skill=name)
+        self.prompt(CHAN % "222")
+        for label, name in named:
+            self.denied("Skill", skill=name)
 
     def test_default_context_gets_no_tenant_skill(self):
         self.prompt("typed by the operator")

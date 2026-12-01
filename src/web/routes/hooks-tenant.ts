@@ -75,7 +75,7 @@ function parseSources(raw: unknown): HookSource[] | string {
   return out
 }
 
-// The same read as tenant_context_lib._frontmatter_name, in linear time (src/web/skill-frontmatter-name.ts).
+// The frontmatter name is read HERE only, in linear time (src/web/skill-frontmatter-name.ts); the hook receives it in `names`.
 
 interface Target { kind: 'skill' | 'dir'; value: string; folded: string }
 

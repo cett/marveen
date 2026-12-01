@@ -5,9 +5,36 @@
 //     tokens that matter (name:, quotes, spaces, every line terminator, ---). Any difference fails with the text.
 //   - TIME: the shape that cost 3.4 s (a `name:` line, a long whitespace run, then a character) and its relatives finish in
 //     milliseconds. Mutant: put the legacy pair back as the implementation and the TIME cells go red (seconds, past the limit).
+//   - SHARED FIXTURE: fixtures/skill-frontmatter-names.json (content, expected name) is the ONE list of expected answers. This file is
+//     the only place that pins the reader; the Python hook tests (scripts/__tests__/tenant_route_stub.py) take their skill names from
+//     the same file, so the stub of the route and the reader cannot drift apart. (The hook itself no longer reads a name: since the
+//     route answers `names`, the Python copy of the reader was deleted.)
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { frontmatterName, frontmatterNameOfHead } from '../web/skill-frontmatter-name.js'
 import { generatedTexts } from './helpers/skill-text-generator.js'
+
+interface NameCase { label: string; content: string; name: string | null }
+const SHARED: NameCase[] = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/skill-frontmatter-names.json', import.meta.url)), 'utf8')) as NameCase[]
+
+describe('frontmatterName: the shared fixture (content, expected name)', () => {
+  it('the fixture is not empty and its labels are unique (the Python stub finds a case by label)', () => {
+    expect(SHARED.length).toBeGreaterThan(10)
+    expect(new Set(SHARED.map((c) => c.label)).size).toBe(SHARED.length)
+  })
+  it.each(SHARED.map((c) => [c.label, c] as [string, NameCase]))('%s', (_label, c) => {
+    expect(frontmatterName(c.content)).toBe(c.name)
+  })
+  it('the head read answers the same on every case of the fixture, at every cut', async () => {
+    for (const c of SHARED) {
+      for (let k = 0; k <= c.content.length; k++) {
+        const got = await frontmatterNameOfHead(c.content.slice(0, k), k < c.content.length, () => Promise.resolve(c.content))
+        expect(got, `${c.label} cut at ${k}`).toBe(c.name)
+      }
+    }
+  })
+})
 
 // the reference: what hooks-tenant.ts did before
 const LEGACY_FRONTMATTER = /^---\s*\n([\s\S]*?)\n---/

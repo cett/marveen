@@ -1,6 +1,7 @@
 // The `name:` of a skill's frontmatter, read in LINEAR time.
 //
-// This is the same read as tenant_context_lib._frontmatter_name (the hook side) and used to be two regular expressions:
+// This is the ONE reader of the name (the hook used to carry a Python copy of it; the route now answers `names`, the copy is gone).
+// It used to be two regular expressions:
 //   /^---\s*\n([\s\S]*?)\n---/   then   /^name:\s*(.+?)\s*$/m
 // The second one is quadratic: `(.+?)\s*$` is a lazy run followed by a whitespace run, and on a line `name: x` + N spaces + `y` every
 // step of the lazy run re-scans the rest of the spaces (40 000 spaces cost 3.4 s on the dashboard's event loop). A skill's content has

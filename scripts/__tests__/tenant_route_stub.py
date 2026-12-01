@@ -54,12 +54,20 @@ STATUSES = ("bound", "default", "unknown", "conflict")
 OTHER_TENANT = "*"
 DEFAULT_TENANT = "default"
 
+# The frontmatter names of the fixture skills come from the SAME file the TypeScript reader is pinned by
+# (src/__tests__/skill-frontmatter-name.test.ts): a case is (content, expected name). The real route reads the name from the
+# content (src/web/skill-frontmatter-name.ts); this stub does not read anything, it takes the expected name from the fixture, so the
+# stub and the reader cannot drift apart (the Python copy of the reader was deleted).
+_NAME_CASES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "__tests__", "fixtures", "skill-frontmatter-names.json")
+with open(_NAME_CASES_PATH, encoding="utf-8") as _fh:
+    NAME_CASES = {c["label"]: c for c in json.load(_fh)}
+
 
 class TenantModel:
     """The rows the tenant hooks' lookups read, plus the agent_tenant_context rows they (indirectly) write."""
 
     def __init__(self):
-        self.skills = []          # {"id", "name", "content", "tenant_id"}
+        self.skills = []          # {"id", "name", "content", "frontmatter_name", "tenant_id"}
         self.grants = []          # (skill_id, tenant_id)
         self.bindings = {}        # (agent_id, channel, external_id) -> tenant_id
         self.messages = {}        # id -> {"from_agent", "to_agent", "tenant_id"}
@@ -72,11 +80,12 @@ class TenantModel:
     def fixture(cls):
         m = cls()
         m.skills = [
-            {"id": "global/handoff", "name": "handoff", "content": "x", "tenant_id": "fleet"},
-            {"id": "tenant-x-demo", "name": "demo", "content": "---\nname: demo-skill\n---\nbody", "tenant_id": "tenant-x"},
-            {"id": "tenant-y-tool", "name": "tool", "content": "body", "tenant_id": "tenant-y"},
-            {"id": "tenant-y-shared", "name": "shared", "content": "body", "tenant_id": "tenant-y"},
-            {"id": "acme/odd id", "name": "odd", "content": "body", "tenant_id": "tenant-y"},
+            {"id": "global/handoff", "name": "handoff", "content": "x", "frontmatter_name": None, "tenant_id": "fleet"},
+            {"id": "tenant-x-demo", "name": "demo", "content": NAME_CASES["demo-skill"]["content"],
+             "frontmatter_name": NAME_CASES["demo-skill"]["name"], "tenant_id": "tenant-x"},
+            {"id": "tenant-y-tool", "name": "tool", "content": "body", "frontmatter_name": None, "tenant_id": "tenant-y"},
+            {"id": "tenant-y-shared", "name": "shared", "content": "body", "frontmatter_name": None, "tenant_id": "tenant-y"},
+            {"id": "acme/odd id", "name": "odd", "content": "body", "frontmatter_name": None, "tenant_id": "tenant-y"},
         ]
         m.grants = [("tenant-y-shared", "tenant-x")]
         m.bindings = {
@@ -104,8 +113,13 @@ class TenantModel:
         return m
 
     # -- model edits the cells use -------------------------------------------------------------
-    def add_skill(self, skill_id, name, tenant_id, content="body"):
-        self.skills.append({"id": skill_id, "name": name, "content": content, "tenant_id": tenant_id})
+    def add_skill(self, skill_id, name, tenant_id, content="body", frontmatter_name=None):
+        self.skills.append({"id": skill_id, "name": name, "content": content, "frontmatter_name": frontmatter_name, "tenant_id": tenant_id})
+
+    def add_name_case(self, skill_id, name, tenant_id, label):
+        """A skill whose content and frontmatter name are the shared fixture case `label` (see NAME_CASES)."""
+        case = NAME_CASES[label]
+        self.add_skill(skill_id, name, tenant_id, content=case["content"], frontmatter_name=case["name"])
 
     def set_context(self, agent_id, status, tenant_id, age=0, source="test", session_id="s"):
         """Store a context row as the hook would have recorded it `age` seconds ago."""
@@ -175,7 +189,7 @@ class TenantModel:
             if s["tenant_id"] == "fleet":
                 continue
             d = tcl.skill_dir_name(s["id"])
-            names = [n for n in (s["name"], tcl._frontmatter_name(s["content"]), d) if n]
+            names = [n for n in (s["name"], s.get("frontmatter_name"), d) if n]
             hit = any((t["value"] in names) if t["kind"] == "skill"
                       else (d is not None and (d == t["value"] or d.lower() == t["folded"]))
                       for t in targets)
