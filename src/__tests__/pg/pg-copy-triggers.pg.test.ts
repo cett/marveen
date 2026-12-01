@@ -185,7 +185,11 @@ describe('the trigger states beyond the origin, the extra and the missing trigge
       await suspendUserTriggers(client, ['kanban_cards'])
       const inside = await client.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v")
       expect(inside.rows[0]?.v).toBe(TRIGGER_LOCK_TIMEOUT)
-      await client.query('ROLLBACK')
+      await client.query('COMMIT')
+      // the same connection, after the COMMIT: a setting that was not transaction-local (set_config with the third argument
+      // false) survives a commit and shows the bounded value here. A ROLLBACK would revert it either way, so it cannot tell.
+      const after = await client.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v")
+      expect(after.rows[0]?.v).not.toBe(TRIGGER_LOCK_TIMEOUT)
     } finally {
       client.release()
     }
