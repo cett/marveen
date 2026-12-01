@@ -430,12 +430,12 @@ export function noteTenantUnresolved(job: string): void {
   bump(tenantUnresolvedByJob, job, MAX_JOBS)
 }
 
-/** A request the database refused with 42501 was answered as 403 (see `DbContextStats.rlsRefusals`). `route` is already coarse, never an id. */
+/** A request the database refused with 42501 was answered as 403 (see `DbContextStats.rlsRefusals`). `route` is the method and the first three path segments (see `refusalRouteKey`): an id inside those segments (a skill or agent name on a legacy route) can be part of it; an id behind the third segment never is. */
 export function noteRlsRefusal(route: string): void {
   bump(rlsRefusalsByRoute, route, MAX_JOBS)
 }
 
-/** The admin-scope guard answered 403 admin_session_required (see `DbContextStats.adminScopeRefusals`). `route` is already coarse, never an id. */
+/** The admin-scope guard answered 403 admin_session_required (see `DbContextStats.adminScopeRefusals`). `route` is the method and the first three path segments, the same key as the database refusals: an id inside those segments can be part of it. */
 export function noteAdminScopeRefusal(route: string): void {
   bump(adminScopeRefusalsByRoute, route, MAX_JOBS)
 }

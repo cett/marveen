@@ -44,6 +44,8 @@ vi.mock('../db.js', () => ({
   createSkill: vi.fn((o: any) => { const r = { created_by: null, created_at: 0, updated_at: 0, status: 'live', ...o, is_global: o.is_global ? 1 : 0 }; store.set(o.id, r); return Promise.resolve(r) }),
   updateSkill: vi.fn((id: string, p: any) => { const r = { ...store.get(id), ...p }; store.set(id, r); return Promise.resolve(r) }),
   deleteSkill: vi.fn((id: string) => Promise.resolve(store.delete(id))),
+  // the global admin's delete goes through the named job (the database context lift); the same row effect in this fake
+  deleteGlobalSkill: vi.fn((id: string) => Promise.resolve(store.delete(id))),
   seedSkillIfAbsent: vi.fn(),
   listSkillsForTenant: vi.fn().mockResolvedValue([]),
   listAllSkills: vi.fn(() => Promise.resolve([...store.values()])),
@@ -69,7 +71,7 @@ function call(method: string, path: string, body?: object, role = 'admin') {
     end(b?: string) { try { out.body = JSON.parse(b?.toString() || 'null') } catch { out.body = b } },
   } as any
   const url = new URL(`http://localhost:3420${path}`)
-  const ctx = { req, res, path: url.pathname, method, url, role, tenantId: undefined, auth: undefined } as unknown as RouteContext
+  const ctx = { req, res, path: url.pathname, method, url, role, tenantId: undefined, auth: role === 'admin' ? { kind: 'session', user: 'probe-admin' } : undefined } as unknown as RouteContext
   return tryHandleSkills(ctx).then(() => out)
 }
 

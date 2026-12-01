@@ -220,6 +220,7 @@ describe('tryHandleSkills', () => {
 
   it('PUT /api/skills/:name updates skill content', async () => {
     const { ctx, out } = makeCtx('PUT', '/api/skills/my-skill', { content: '---\nname: my-skill\ndescription: Updated\n---\n# Updated\n' })
+    Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
     expect(await tryHandleSkills(ctx)).toBe(true)
     expect(out.body.ok).toBe(true)
   })
