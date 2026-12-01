@@ -16,8 +16,8 @@ Fail closed: no context row, an unknown or conflicting tenant, a stale context (
 TENANT_CONTEXT_MAX_AGE_SECONDS, default 12h), an unreadable database (for a call that needs it)
 or an error in this gate all block the tool call. Contract: exit 0 = allow, exit 2 = block.
 
-Two backends, one policy. On SQLite the gate reads the database file read-only (unchanged). On PostgreSQL
-(hook_pg_mode.pg_mode()) the file is stale and is never read: the gate sends the targets it found (kind, value, casefolded
+One backend: PostgreSQL. Without PostgreSQL mode (hook_pg_mode.pg_mode() false) the gate has no facts and DENIES a call
+that names a skill (the message names the cause); the database file is never opened. In PostgreSQL mode the gate sends the targets it found (kind, value, casefolded
 value) in ONE call to POST /api/v1/hooks/skill-gate and decides with the same code (usable_context, skill_accessible,
 the same matching) from the answer, which names only the skills a target names, never their content, and no tenant but the
 caller's own. Any error, timeout or non-2xx of that call falls into the generic "the gate itself failed" block: there is no
@@ -34,7 +34,6 @@ import os
 import codecs
 import re
 import shlex
-import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +45,11 @@ import tenant_context_lib as tcl  # noqa: E402
 def block(msg):
     sys.stderr.write("TENANT-SKILL-KAPU: %s\n" % msg)
     sys.exit(2)
+
+
+# The cause named in the deny when this install is not on PostgreSQL (the only data path left).
+NOT_PG_MESSAGE = ("ez a telepites nem PostgreSQL-en fut (nincs MARVEEN_PG_URL, nincs PostgreSQL telepites jelolo), "
+                  "a kapu nem tud tenant-adatot olvasni, ezert BLOKKOL.")
 
 
 # The only scanned field that is free text is a Bash command (Read/Edit/Write/NotebookEdit are scanned by
@@ -275,19 +279,11 @@ def main():
         if not targets:
             sys.exit(0)
         agent_id = ledger_lib.agent_id_from_cwd(cwd)
-        if hook_pg_mode.pg_mode():
-            skills, ctx, serves = load_facts_pg(agent_id, targets, ev.get("session_id"))
-        else:
-            if hook_pg_mode.store_marker_present():
-                # a rule drift: the marker says PostgreSQL; the stale SQLite file is never read (fail closed, P-E)
-                block("a PostgreSQL telepites jelolo (store/.pg-installed) el van helyezve, a SQLite fajl nem olvashato, ezert BLOKKOL.")
-            con = sqlite3.connect("file:%s?mode=ro" % ledger_lib.db_path(), uri=True, timeout=3)
-            try:
-                skills = tcl.load_tenant_skills(con)
-                ctx = tcl.read_context(con, agent_id)
-                serves = ctx is None or tcl.context_still_serves(con, agent_id, ctx)
-            finally:
-                con.close()
+        if not hook_pg_mode.pg_mode():
+            # PostgreSQL is the only data path: the gate has no facts to decide from on an install that is not on it,
+            # so it denies (never allows) and names the cause. The database file is not opened here.
+            block(NOT_PG_MESSAGE)
+        skills, ctx, serves = load_facts_pg(agent_id, targets, ev.get("session_id"))
         tenant, why = tcl.usable_context(ctx)
         if tenant is not None and not serves:
             tenant, why = None, "az agens mar nincs engedelyezve a(z) '%s' tenanthez" % ctx["tenant_id"]

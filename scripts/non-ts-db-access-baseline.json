@@ -5,11 +5,7 @@
     "scripts/ensure-native-modules.sh": "C",
     "scripts/generate-pg-baseline-seed.ts": "C",
     "scripts/hooks/auth-admin-gate.py": "A",
-    "scripts/hooks/context-watchdog.py": "A",
-    "scripts/hooks/gate_audit_lib.py": "A",
     "scripts/hooks/hook_db_path.py": "A",
-    "scripts/hooks/tenant-skill-gate.py": "A",
-    "scripts/hooks/tenant_context_lib.py": "A",
     "scripts/migrate-main-agent-id.sh": "C",
     "scripts/pg-preflight.sh": "C",
     "scripts/pre-modify-backup.sh": "C",
@@ -59,47 +55,10 @@
         "sqlite3 CLI": 5
       }
     },
-    "scripts/hooks/context-watchdog.py": {
-      "dialect": {
-        "PRAGMA": 1,
-        "rowid": 1
-      },
-      "direct": {
-        "python sqlite3": 1,
-        "sqlite3.connect": 2
-      }
-    },
-    "scripts/hooks/gate_audit_lib.py": {
-      "dialect": {
-        "PRAGMA": 1
-      },
-      "direct": {
-        "claudeclaw.db": 1,
-        "python sqlite3": 1,
-        "sqlite3.connect": 1
-      }
-    },
     "scripts/hooks/hook_db_path.py": {
       "dialect": {},
       "direct": {
         "claudeclaw.db": 1
-      }
-    },
-    "scripts/hooks/tenant-skill-gate.py": {
-      "dialect": {},
-      "direct": {
-        "python sqlite3": 1,
-        "sqlite3.connect": 1
-      }
-    },
-    "scripts/hooks/tenant_context_lib.py": {
-      "dialect": {
-        "INSERT OR REPLACE": 1,
-        "PRAGMA": 1
-      },
-      "direct": {
-        "python sqlite3": 1,
-        "sqlite3.connect": 1
       }
     },
     "scripts/migrate-main-agent-id.sh": {

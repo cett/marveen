@@ -20,7 +20,6 @@ turn a request into unknown/conflict, never widen it.
 import json
 import os
 import re
-import sqlite3
 import time
 
 DEFAULT_TENANT = "default"
@@ -180,63 +179,13 @@ def parse_sources(prompt):
     return sources
 
 
-def _one(con, sql, params):
-    try:
-        return con.execute(sql, params).fetchone()
-    except sqlite3.Error:
-        return None
-
-
-def _binding(con, agent_id, channel, external_id):
-    row = _one(
-        con,
-        "SELECT tenant_id FROM tenant_channel_bindings WHERE agent_id=? AND channel=? AND external_id=?",
-        (agent_id, channel, external_id),
-    )
-    return row[0] if row else None
-
-
-def _serves(con, agent_id, tenant_id):
-    """True iff the agent (still) serves the tenant: the tenant is not disabled and the agent is either its
-    main agent or enabled for it in tenant_agent_availability. Same rule as agentServesTenant() in
-    src/db/tenant-channel-bindings.ts. A binding, a tenant-stamped message or a tenant-owned task can outlive
-    the availability row; an agent disabled for a tenant must not keep resolving to it. Lookup errors count
-    as not serving (fail closed)."""
-    return _one(
-        con,
-        "SELECT 1 FROM tenants t WHERE t.id=? AND t.disabled_at IS NULL AND (t.main_agent_id=? OR EXISTS "
-        "(SELECT 1 FROM tenant_agent_availability a WHERE a.tenant_id=t.id AND a.agent_id=? AND a.enabled=1))",
-        (tenant_id, agent_id, agent_id),
-    ) is not None
-
-
 class FactsUnavailable(Exception):
     """A fact the policy asked for is not there (not prefetched, malformed answer, wrong agent). The caller treats it
-    like any other lookup failure: the context is NOT recorded as resolved (fail closed)."""
+    like any other lookup failure: the context is NOT recorded as resolved (fail closed).
 
-
-class SqliteFacts:
-    """The lookups of the resolver over a SQLite connection: the SQL is the one the hooks always ran, unchanged.
-    The policy (what a row means) is in resolve_source / _tenant_result below, not here."""
-
-    def __init__(self, con):
-        self.con = con
-
-    def binding(self, agent_id, channel, external_id):
-        return _binding(self.con, agent_id, channel, external_id)
-
-    def serves(self, agent_id, tenant_id):
-        return _serves(self.con, agent_id, tenant_id)
-
-    def message(self, msg_id):
-        """-> (to_agent, from_agent, tenant_id) or None. NOT filtered by recipient: the policy checks it."""
-        row = _one(self.con, "SELECT to_agent, from_agent, tenant_id FROM agent_messages WHERE id=?", (msg_id,))
-        return tuple(row) if row else None
-
-    def schedule(self, agent_id, name):
-        """-> (tenant_id,) of the agent's own task, or None."""
-        row = _one(self.con, "SELECT tenant_id FROM schedules WHERE id=? AND agent=?", (name, agent_id))
-        return (row[0],) if row else None
+    The only source of facts is the dashboard route (RouteFacts); the lookups themselves (binding, serves, message,
+    schedule) live in src/db/hook-tenant-reads.ts. The policy (what a fact means) is in resolve_source /
+    _tenant_result below."""
 
 
 def route_sources(sources):
@@ -342,11 +291,6 @@ class RouteFacts:
             raise FactsUnavailable("schedule not prefetched") from None
 
 
-def as_facts(source):
-    """A sqlite3 connection (the historic argument of the resolver) or a facts object -> a facts object."""
-    return source if hasattr(source, "binding") and hasattr(source, "serves") else SqliteFacts(source)
-
-
 def prefetch_facts(agent_id, prompt, fetch):
     """PostgreSQL mode: the facts of the prompt from ONE call. `fetch(request_sources) -> answer` does the HTTP.
     A prompt with no source to ask about (no marker at all, or only unidentifiable ones) makes no call: the operator's
@@ -365,10 +309,9 @@ def _tenant_result(facts, agent_id, tenant_id, desc):
     return ("bound", tenant_id, desc)
 
 
-def resolve_source(con, agent_id, src):
+def resolve_source(facts, agent_id, src):
     """-> (status, tenant_id, description) for one source; status is bound|default|unknown.
-    `con` is a sqlite3 connection or a facts object (SqliteFacts / RouteFacts)."""
-    facts = as_facts(con)
+    `facts` is a facts object (RouteFacts)."""
     kind = src["kind"]
     if kind == "channel":
         desc = "channel:%s:%s" % (src["channel"], src["external_id"])
@@ -391,14 +334,13 @@ def resolve_source(con, agent_id, src):
     return ("unknown", "", src.get("reason", "unidentified source"))
 
 
-def resolve_prompt(con, agent_id, prompt):
+def resolve_prompt(facts, agent_id, prompt):
     """-> (status, tenant_id, source_description) for a whole prompt.
-    `con` is a sqlite3 connection or a facts object. No source marker at all: the local operator, default tenant,
+    `facts` is a facts object (RouteFacts). No source marker at all: the local operator, default tenant,
     and no lookup of any kind."""
     sources = parse_sources(prompt or "")
     if not sources:
         return ("default", DEFAULT_TENANT, "local")
-    facts = as_facts(con)
     results = [resolve_source(facts, agent_id, s) for s in sources]
     desc = ",".join(r[2] for r in results)[:500]
     if any(r[0] == "unknown" for r in results):
@@ -408,33 +350,6 @@ def resolve_prompt(con, agent_id, prompt):
         return ("conflict", "", desc)
     status = "bound" if any(r[0] == "bound" for r in results) else "default"
     return (status, tenants.pop(), desc)
-
-
-def connect(path):
-    con = sqlite3.connect(path, timeout=10)
-    con.execute("PRAGMA busy_timeout=10000")
-    return con
-
-
-def write_context(con, agent_id, status, tenant_id, source, session_id):
-    con.execute(
-        "INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) "
-        "VALUES (?,?,?,?,?,?)",
-        (agent_id, tenant_id, status, source, session_id or "", int(time.time())),
-    )
-    con.commit()
-
-
-def read_context(con, agent_id):
-    """-> dict(status, tenant_id, source, session_id, updated_at), or None when there is no row."""
-    row = _one(
-        con,
-        "SELECT status, tenant_id, source, session_id, updated_at FROM agent_tenant_context WHERE agent_id=?",
-        (agent_id,),
-    )
-    if not row:
-        return None
-    return {"status": row[0], "tenant_id": row[1], "source": row[2], "session_id": row[3], "updated_at": row[4]}
 
 
 # ── use-time skill access (read side, used by tenant-skill-gate.py) ─────────────────────────────
@@ -483,25 +398,6 @@ def _frontmatter_name(content):
     return None
 
 
-def load_tenant_skills(con):
-    """Every non-fleet skill: [{id, tenant_id, dir, names(set), granted(set of tenant ids)}].
-
-    Raises sqlite3.Error when the skills table cannot be read (the gate fails closed on that)."""
-    rows = con.execute("SELECT id, name, content, tenant_id FROM skills WHERE tenant_id != ?", (FLEET_TENANT,)).fetchall()
-    grants = {}
-    try:
-        for sid, tid in con.execute("SELECT skill_id, tenant_id FROM skill_tenant_access"):
-            grants.setdefault(sid, set()).add(tid)
-    except sqlite3.Error:
-        pass  # no grants table (older schema) = no grants
-    out = []
-    for sid, name, content, tenant in rows:
-        names = {n for n in (name, _frontmatter_name(content), skill_dir_name(sid)) if n}
-        out.append({"id": sid, "tenant_id": tenant, "dir": skill_dir_name(sid), "names": names,
-                    "granted": grants.get(sid, set())})
-    return out
-
-
 def gate_targets_request(targets):
     """The /hooks/skill-gate request body for the gate's targets [(kind, value)]: de-duplicated, in order.
     `folded` is value.casefold() computed HERE: Python's casefold is not JavaScript's toLowerCase (sharp s, long s,
@@ -515,8 +411,8 @@ def gate_targets_request(targets):
 
 
 def gate_facts_from_answer(answer):
-    """PostgreSQL mode: the /hooks/skill-gate answer -> (skills, ctx, serves), the same shapes load_tenant_skills(),
-    read_context() and context_still_serves() give on SQLite. The answer is minimised by the server (a skill's owner is
+    """The /hooks/skill-gate answer -> (skills, ctx, serves): skills [{id, tenant_id, dir, names(set), granted(set)}],
+    ctx dict(status, tenant_id, source, session_id, updated_at) or None, serves bool. The answer is minimised by the server (a skill's owner is
     the caller's own tenant or '*', its grants the caller's own tenant or nothing), which is all skill_accessible()
     ever compares. Anything malformed raises FactsUnavailable: the gate then blocks."""
     if not isinstance(answer, dict) or not isinstance(answer.get("skills"), list) or not isinstance(answer.get("serves"), bool):
@@ -552,15 +448,6 @@ def usable_context(ctx, now=None, max_age=None):
     if max_age > 0 and age > max_age:
         return None, "a rogzitett tenant-kontextus elavult (%d mp)" % age
     return ctx["tenant_id"], ""
-
-
-def context_still_serves(con, agent_id, ctx):
-    """Re-check, at use time, that a recorded 'bound' context still holds: the agent must still be enabled for
-    the tenant. The context row is written once per prompt, so without this a tenant disabled for the agent
-    after the prompt would keep being served until the next one. Errors count as not serving."""
-    if ctx["status"] != "bound":
-        return True
-    return _serves(con, agent_id, ctx["tenant_id"])
 
 
 def skill_accessible(skill, tenant_id):

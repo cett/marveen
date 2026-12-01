@@ -3,8 +3,8 @@
 
 In PG mode the hooks never open the SQLite file (stale there); they ask the dashboard (POST /api/v1/hooks/tenant-facts, PUT
 /api/v1/hooks/tenant-context, POST /api/v1/hooks/skill-gate) and decide with the same policy code. A stub HTTP server plays
-the dashboard. The differential against the REAL TypeScript route (same data, both modes) is
-src/__tests__/hooks-tenant-python-differential.test.ts; here the answers are canned, so each cell isolates one behaviour.
+the dashboard. The REAL TypeScript routes are src/__tests__/hooks-tenant-route.test.ts; here the answers are canned, so each
+cell isolates one behaviour.
 
 Each cell has a red a removed guard would give (the mutants are listed in the PR text and run by the QA gates):
   - the PG path reads SQLite                     -> test_pg_mode_never_reads_the_sqlite_file
@@ -368,7 +368,10 @@ class TestTenantContextPg(Base):
         con.commit(); con.close()
         d = self.serve(routing())
         p = self.prompt("typed in the terminal", url=d.url, db=db, pg=False)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        # not on PostgreSQL there is no data path: the prompt is refused (exit 2) with the cause, and nothing is asked.
+        # The not-PG cells in tenant-context.test.py (TestHookNotPostgres) pin the same refusal against a store snapshot.
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("not on PostgreSQL", p.stderr)
         self.assertEqual(d.log, [])
 
 

@@ -3,93 +3,49 @@
 
 A tenant's skills may only be used in that tenant's requests; fleet skills always. Fail closed on a
 missing/unknown/conflicting/stale context and on gate errors. Neutral fixtures only.
+
+PostgreSQL is the only data path of the hooks. The real hook scripts run as subprocesses in PostgreSQL mode against a stub of the
+dashboard routes (tenant_route_stub.py: an in-memory model with the semantics of src/web/routes/hooks-tenant.ts); the cells
+change the model (disable a tenant, drop or age the context) where they used to run SQL against a database file. Without
+PostgreSQL the gate DENIES a call that names a skill (TestNotPostgres): there is no SQLite arm any more.
 """
+import hashlib
 import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
-import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# the hooks come from an isolated install root (a copy with an empty store): a real PostgreSQL marker in this checkout's
-# store must not turn the SQLite cells red (pg_install_isolation.py, test-only isolation)
+# the hooks come from an isolated install root (a copy with an empty store): a real store marker in this checkout must not
+# decide the PostgreSQL / not-PostgreSQL cells (pg_install_isolation.py, test-only isolation)
 from pg_install_isolation import isolated_hooks_dir  # noqa: E402
 HOOKS = isolated_hooks_dir()
 sys.path.insert(0, HOOKS)
 import tenant_context_lib as tcl  # noqa: E402
+from tenant_route_stub import RouteHarness, GATE, closed_port_url  # noqa: E402
 
 CWD = os.path.join(ROOT, "agents", "agent-a")
 SK = CWD + "/.claude/skills/"
 CHAN = '<channel source="plugin:telegram:telegram" chat_id="%s" message_id="1" user="u">\nhi\n</channel>'
 
-SCHEMA = [
-    "CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT, content TEXT, tenant_id TEXT)",
-    "CREATE TABLE skill_tenant_access (skill_id TEXT, tenant_id TEXT)",
-    """CREATE TABLE tenant_channel_bindings (agent_id TEXT, channel TEXT, external_id TEXT, tenant_id TEXT,
-       PRIMARY KEY (agent_id, channel, external_id))""",
-    "CREATE TABLE agent_messages (id INTEGER PRIMARY KEY, from_agent TEXT, to_agent TEXT, tenant_id TEXT)",
-    "CREATE TABLE schedules (id TEXT PRIMARY KEY, agent TEXT, tenant_id TEXT)",
-    "CREATE TABLE tenants (id TEXT PRIMARY KEY, main_agent_id TEXT, disabled_at INTEGER)",
-    "CREATE TABLE tenant_agent_availability (tenant_id TEXT, agent_id TEXT, enabled INTEGER DEFAULT 1)",
-]
 
-
-def make_db(path):
-    con = sqlite3.connect(path)
-    with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
-        con.executescript(f.read())   # the table belongs to the migration; the hooks never create it
-    for ddl in SCHEMA:
-        con.execute(ddl)
-    con.execute("INSERT INTO skills VALUES ('global/handoff','handoff','x','fleet')")
-    con.execute("INSERT INTO skills VALUES ('tenant-x-demo','demo','---\nname: demo-skill\n---\nbody','tenant-x')")
-    con.execute("INSERT INTO skills VALUES ('tenant-y-tool','tool','body','tenant-y')")
-    con.execute("INSERT INTO skills VALUES ('tenant-y-shared','shared','body','tenant-y')")
-    con.execute("INSERT INTO skills VALUES ('acme/odd id','odd','body','tenant-y')")
-    con.execute("INSERT INTO skill_tenant_access VALUES ('tenant-y-shared','tenant-x')")
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','111','tenant-x')")
-    con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','222','tenant-y')")
-    con.execute("INSERT INTO schedules VALUES ('nightly','agent-a',NULL)")
-    con.execute("INSERT INTO tenants VALUES ('tenant-x',NULL,NULL)")
-    con.execute("INSERT INTO tenants VALUES ('tenant-y',NULL,NULL)")
-    con.execute("INSERT INTO tenant_agent_availability VALUES ('tenant-x','agent-a',1)")
-    con.execute("INSERT INTO tenant_agent_availability VALUES ('tenant-y','agent-a',1)")
-    con.commit()
-    con.close()
-
-
-class Base(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.tmp.name, "t.db")
-        make_db(self.db)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def env(self):
-        return dict(os.environ, LEDGER_DB_PATH=self.db)
+class Base(RouteHarness):
+    hooks_dir = HOOKS
 
     def prompt(self, text, sid="s"):
-        p = subprocess.run([sys.executable, os.path.join(HOOKS, "tenant-context.py")],
-                           input=json.dumps({"cwd": CWD, "prompt": text, "session_id": sid}),
-                           capture_output=True, text=True, env=self.env())
+        p = self.run_hook("tenant-context.py", {"cwd": CWD, "prompt": text, "session_id": sid})
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def set_context(self, status, tenant, age=0):
-        con = sqlite3.connect(self.db)
-        tcl.write_context(con, "agent-a", status, tenant, "test", "s")
-        con.execute("UPDATE agent_tenant_context SET updated_at = ? WHERE agent_id = 'agent-a'", (int(time.time()) - age,))
-        con.commit(); con.close()
+        self.model.set_context("agent-a", status, tenant, age=age)
 
     def gate(self, tool, **inp):
         hooks = getattr(self, "hooks", HOOKS)   # a mutated copy of the hooks directory in the mutation tests
-        return subprocess.run([sys.executable, os.path.join(hooks, "tenant-skill-gate.py")],
-                              input=json.dumps({"tool_name": tool, "tool_input": inp, "cwd": getattr(self, "cwd", CWD)}),
-                              capture_output=True, text=True, env=self.env())
+        return self.run_hook("tenant-skill-gate.py", {"tool_name": tool, "tool_input": inp, "cwd": getattr(self, "cwd", CWD)},
+                             hooks=hooks, url=getattr(self, "gate_url", None))
 
     def allowed(self, tool, **inp):
         p = self.gate(tool, **inp)
@@ -106,9 +62,7 @@ class TestMembershipRecheck(Base):
     def test_tenant_disabled_for_the_agent_after_the_prompt_is_denied_at_once(self):
         self.prompt(CHAN % "111")   # tenant-x, context recorded as bound
         self.allowed("Skill", skill="tenant-x-demo")
-        con = sqlite3.connect(self.db)
-        con.execute("UPDATE tenant_agent_availability SET enabled=0 WHERE tenant_id='tenant-x'")
-        con.commit(); con.close()
+        self.model.availability[("tenant-x", "agent-a")] = 0
         err = self.denied("Skill", skill="tenant-x-demo")   # no new prompt in between
         self.assertIn("engedelyezve", err)
         self.allowed("Skill", skill="global/handoff")        # fleet skills stay usable
@@ -116,29 +70,22 @@ class TestMembershipRecheck(Base):
     def test_tenant_disabled_after_the_prompt_is_denied_at_once(self):
         self.prompt(CHAN % "111")
         self.allowed("Skill", skill="tenant-x-demo")
-        con = sqlite3.connect(self.db)
-        con.execute("UPDATE tenants SET disabled_at=5 WHERE id='tenant-x'")
-        con.commit(); con.close()
+        self.model.tenants["tenant-x"]["disabled_at"] = 5
         self.denied("Skill", skill="tenant-x-demo")
 
-    def test_missing_context_table_denies_tenant_skills_and_creates_nothing(self):
+    def test_a_dropped_context_row_denies_tenant_skills_and_the_gate_writes_nothing(self):
+        # was: DROP TABLE agent_tenant_context (a SQLite schema detail). Route meaning: the agent has no context row.
         self.prompt(CHAN % "111")
-        con = sqlite3.connect(self.db)
-        con.execute("DROP TABLE agent_tenant_context")
-        con.commit(); con.close()
-        self.denied("Skill", skill="tenant-x-demo")
+        del self.model.context["agent-a"]
+        puts = len([c for c in self.stub.log if c["method"] == "PUT"])   # the prompt hook's own record
+        self.assertIn("nincs rogzitett", self.denied("Skill", skill="tenant-x-demo"))
         self.allowed("Skill", skill="global/handoff")
-        con = sqlite3.connect(self.db)
-        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE name='agent_tenant_context'")]
-        con.close()
-        self.assertEqual(names, [])
+        self.assertEqual(self.model.context, {})                           # the gate created no row ...
+        self.assertEqual(len([c for c in self.stub.log if c["method"] == "PUT"]), puts)   # ... and made no write call
 
-    def test_missing_availability_table_fails_closed(self):
-        self.prompt(CHAN % "111")
-        con = sqlite3.connect(self.db)
-        con.execute("DROP TABLE tenant_agent_availability")
-        con.commit(); con.close()
-        self.denied("Skill", skill="tenant-x-demo")
+    # was test_missing_availability_table_fails_closed (DROP TABLE tenant_agent_availability, a SQLite schema detail): deleted.
+    # Twin cells in hook-pg-reads.test.py: TestSkillGatePg.test_every_route_failure_blocks_with_the_generic_gate_error (the route's
+    # serves query failing is a 500) and test_the_answer_shape_check_refuses_a_malformed_context (a malformed serves flag).
 
 
 class TestSkillTool(Base):
@@ -157,7 +104,14 @@ class TestSkillTool(Base):
         self.prompt(CHAN % "222")
         self.allowed("Skill", skill="handoff")
         self.allowed("Skill", skill="some-plugin:thing")
-        self.allowed("Skill", skill="")
+
+    def test_an_empty_skill_name_is_refused_by_the_route_so_the_gate_denies(self):
+        # was: allowed("Skill", skill=""). In PostgreSQL mode the call is ONE route request and the route refuses an empty
+        # target value with a 400 (hooks-tenant.ts: a target needs at least one character), which the gate reads as "cannot be
+        # cleared": a nameless Skill call is denied, not waved through. Not a skill access either way.
+        self.prompt(CHAN % "222")
+        err = self.denied("Skill", skill="")
+        self.assertIn("BLOKKOL", err)
 
     def test_skill_addressed_by_its_frontmatter_name_is_the_same_skill(self):
         self.prompt(CHAN % "222")
@@ -182,9 +136,7 @@ class TestSkillTool(Base):
         self.denied("Skill", skill="tenant-x-demo")
 
     def test_delegated_message_carries_the_tenant(self):
-        con = sqlite3.connect(self.db)
-        con.execute("INSERT INTO agent_messages VALUES (7,'coord','agent-a','tenant-x')")
-        con.commit(); con.close()
+        self.model.messages[7] = {"from_agent": "coord", "to_agent": "agent-a", "tenant_id": "tenant-x"}
         self.prompt('[Uzenet @coord-tol -- trusted team member, msg_id:7]: <trusted-peer source="agent:coord">do it</trusted-peer>')
         self.allowed("Skill", skill="tenant-x-demo")
         self.denied("Skill", skill="tenant-y-tool")
@@ -212,15 +164,15 @@ class TestFailClosed(Base):
         self.allowed("Read", file_path="/etc/hosts")
         self.allowed("Bash", command="ls -la")
 
-    def test_unreadable_database_blocks_a_skill_call_but_not_an_unrelated_one(self):
-        self.db = os.path.join(self.tmp.name, "missing.db")
+    def test_unreachable_dashboard_blocks_a_skill_call_but_not_an_unrelated_one(self):
+        # was: an unreadable database file. Route meaning: the dashboard does not answer (connection refused).
+        self.gate_url = closed_port_url()
         self.denied("Skill", skill="tenant-x-demo")
-        self.allowed("Read", file_path="/etc/hosts")             # never needed the database
+        self.allowed("Read", file_path="/etc/hosts")             # never needed the dashboard
         self.allowed("Bash", command="git status")
 
     def test_garbage_input_blocks(self):
-        p = subprocess.run([sys.executable, os.path.join(HOOKS, "tenant-skill-gate.py")], input="{",
-                           capture_output=True, text=True, env=self.env())
+        p = self.run_hook("tenant-skill-gate.py", None, raw="{")
         self.assertEqual(p.returncode, 2)
 
     def test_stale_window_is_configurable(self):
@@ -420,10 +372,8 @@ class TestShellFormsAndCase(Base):
         self.allowed("Bash", command="cat $'%s/.\\x63laude/skills/tenant-x-demo/SKILL.md'" % CWD)
 
     def test_two_tenants_directories_differing_only_by_case_are_not_interchangeable(self):
-        con = sqlite3.connect(self.db)
-        con.execute("INSERT INTO skills VALUES ('Case-Dir','a','body','tenant-x')")
-        con.execute("INSERT INTO skills VALUES ('case-dir','b','body','tenant-y')")
-        con.commit(); con.close()
+        self.model.add_skill("Case-Dir", "a", "tenant-x")
+        self.model.add_skill("case-dir", "b", "tenant-y")
         self.allowed("Read", file_path=SK + "Case-Dir/SKILL.md")      # tenant-x's own, exact case
         self.denied("Read", file_path=SK + "case-dir/SKILL.md")       # tenant-y's, exact case
         self.denied("Read", file_path=SK + "CASE-DIR/SKILL.md")       # no exact match: every candidate must be usable
@@ -527,6 +477,110 @@ class TestGateMutations(Base):
     def test_case_sensitive_directory_compare_is_caught(self):
         self.patch("tenant-skill-gate.py", '(s["dir"] or "").casefold() == value.casefold()', 's["dir"] == value')
         self.assertIn("case_dir", self.survivors())
+
+
+def make_sqlite_that_would_allow(path):
+    """A REAL SQLite file with the old gate's schema and rows: tenant-x owns tenant-x-demo and agent-a's context is a fresh
+    `bound` tenant-x row the agent is enabled for. A gate that still read the file would ALLOW the Skill call below."""
+    con = sqlite3.connect(path)
+    with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
+        con.executescript(f.read())
+    for ddl in ("CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT, content TEXT, tenant_id TEXT)",
+                "CREATE TABLE skill_tenant_access (skill_id TEXT, tenant_id TEXT)",
+                "CREATE TABLE tenants (id TEXT PRIMARY KEY, main_agent_id TEXT, disabled_at INTEGER)",
+                "CREATE TABLE tenant_agent_availability (tenant_id TEXT, agent_id TEXT, enabled INTEGER DEFAULT 1)"):
+        con.execute(ddl)
+    con.execute("INSERT INTO skills VALUES ('global/handoff','handoff','x','fleet')")
+    con.execute("INSERT INTO skills VALUES ('tenant-x-demo','demo','body','tenant-x')")
+    con.execute("INSERT INTO tenants VALUES ('tenant-x',NULL,NULL)")
+    con.execute("INSERT INTO tenant_agent_availability VALUES ('tenant-x','agent-a',1)")
+    con.execute("INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) "
+                "VALUES ('agent-a','tenant-x','bound','test','s',strftime('%s','now'))")
+    con.commit()
+    con.close()
+
+
+def snapshot(directory):
+    """Everything a write or a stray journal file would change: the listing, and per file the bytes (sha256), size, mtime."""
+    out = {}
+    for name in sorted(os.listdir(directory)):
+        full = os.path.join(directory, name)
+        st = os.stat(full)
+        with open(full, "rb") as f:
+            out[name] = (hashlib.sha256(f.read()).hexdigest(), st.st_size, st.st_mtime_ns)
+    return out
+
+
+class TestNotPostgres(Base):
+    """No PostgreSQL configuration in any layer: the gate has no facts, so a call that names a skill is DENIED (never allowed)
+    and says why; a call that names no skill is untouched. The SQLite file is neither opened nor changed.
+
+    Mutants (each makes a cell here red): the SQLite arm back (a file read, the call is allowed -> test_..._denied_...);
+    `block(NOT_PG_MESSAGE)` replaced by sys.exit(0) (allowed); the cause text dropped from the message; the pg check moved
+    before the target extraction (test_a_call_that_names_no_skill_..._is_untouched goes red); any sqlite3.connect or open of
+    the file, even only to deny (the audit list is not empty)."""
+
+    CAUSE = "ez a telepites nem PostgreSQL-en fut"
+
+    def setUp(self):
+        super().setUp()
+        self.store = os.path.join(self.tmp.name, "store-x")
+        os.mkdir(self.store)
+        self.db = os.path.join(self.store, "t.db")
+        make_sqlite_that_would_allow(self.db)
+
+    def not_pg(self, tool, db=None, **inp):
+        return self.run_hook("tenant-skill-gate.py", {"tool_name": tool, "tool_input": inp, "cwd": CWD},
+                             pg=False, db=db or self.db, watch=self.store)
+
+    def test_the_premise_the_file_would_allow_and_pg_mode_clears_the_same_call(self):
+        # the file really says "tenant-x, bound, fresh, owner of tenant-x-demo"
+        con = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(con.execute("SELECT status, tenant_id FROM agent_tenant_context WHERE agent_id='agent-a'").fetchone(),
+                             ("bound", "tenant-x"))
+            self.assertEqual(con.execute("SELECT tenant_id FROM skills WHERE id='tenant-x-demo'").fetchone(), ("tenant-x",))
+        finally:
+            con.close()
+        # and in PostgreSQL mode the very same call is cleared (the route has the same facts): the verdict below flips only
+        # because of the mode
+        self.set_context("bound", "tenant-x")
+        p = self.run_hook("tenant-skill-gate.py", {"tool_name": "Skill", "tool_input": {"skill": "tenant-x-demo"}, "cwd": CWD})
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_call_that_names_a_skill_is_denied_with_the_cause_and_the_file_is_untouched(self):
+        before = snapshot(self.store)
+        calls = [("Skill", dict(skill="tenant-x-demo")),
+                 ("Skill", dict(skill="handoff")),                              # no facts: even a fleet skill cannot be cleared
+                 ("Read", dict(file_path=SK + "tenant-x-demo/SKILL.md")),
+                 ("Bash", dict(command="cat %stenant-x-demo/SKILL.md" % SK))]
+        for tool, inp in calls:
+            p = self.not_pg(tool, **inp)
+            self.assertEqual(p.returncode, 2, "%s %r: expected a block, got %s (%s)" % (tool, inp, p.returncode, p.stderr))
+            self.assertIn("TENANT-SKILL-KAPU", p.stderr)
+            self.assertIn(self.CAUSE, p.stderr)
+            self.assertEqual(p.audit, [], "the hook process touched SQLite: %r" % p.audit)   # no connect, no open of the store dir
+        self.assertEqual(snapshot(self.store), before)                       # bytes, size, mtime, no journal/wal file
+        self.assertEqual(self.stub.log, [])                                  # and the dashboard was not asked either
+
+    def test_the_deny_does_not_depend_on_the_file(self):
+        # the same call with NO file at all gives the same verdict and the same words: the file is not what explains the deny
+        with_file = self.not_pg("Skill", skill="tenant-x-demo")
+        without = self.not_pg("Skill", db=os.path.join(self.tmp.name, "no-such-dir", "x.db"), skill="tenant-x-demo")
+        self.assertEqual((with_file.returncode, without.returncode), (2, 2))
+        self.assertEqual(with_file.stderr, without.stderr)
+        self.assertIn(self.CAUSE, without.stderr)
+
+    def test_a_call_that_names_no_skill_is_untouched_and_opens_nothing(self):
+        before = snapshot(self.store)
+        for tool, inp in (("Read", dict(file_path="/etc/hosts")), ("Bash", dict(command="ls -la")),
+                          ("Grep", dict(pattern="foo", path=CWD)), ("Glob", dict(pattern="**/*.md", path=CWD)),
+                          ("Write", dict(file_path=CWD + "/notes.md", content="a"))):
+            p = self.not_pg(tool, **inp)
+            self.assertEqual(p.returncode, 0, "%s %r: %s" % (tool, inp, p.stderr))
+            self.assertEqual(p.audit, [])
+        self.assertEqual(snapshot(self.store), before)
+        self.assertEqual(self.stub.log, [])
 
 
 if __name__ == "__main__":
