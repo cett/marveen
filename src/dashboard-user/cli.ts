@@ -199,10 +199,16 @@ async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg'): Pro
         throw new CliExit(1)
       }
       await revokeAllForUser(user.id)
-      await deleteDashboardUser(username)
+      const removed = await deleteDashboardUser(username)
       // Neither engine has a foreign key from auth_sessions to dashboard_users, so the delete does not take the sessions
       // with it: a session opened between the two steps would survive. The second revoke closes that window (idempotent).
       await revokeAllForUser(user.id)
+      // the row went between the lookup and the delete: nothing was removed here, so no audit row, no ping and no "Removed"
+      // line. The sessions were revoked above either way.
+      if (!removed) {
+        io.stderr(`"${username}" not removed: the login was already gone.\n`)
+        throw new CliExit(1)
+      }
       try {
         await logConfigChange('security.cli_user_remove', null, username, 'cli')
       } finally {
