@@ -212,6 +212,25 @@ describe('update.sh: the PostgreSQL-only gate', () => {
     expect(git(install, 'rev-parse', 'HEAD')).toBe(c1)
   })
 
+  it('a tree without the preflight script stops the update (exit 7, failed, named in the message) and never builds', () => {
+    const { install, stubBin, git } = setup({ cloneAt: 1 })
+    // origin moves on to a tree that has no preflight script (it was added in commit two; commit three removes it again)
+    const seed = join(tmp, 'seed')
+    git(seed, 'rm', '-q', 'scripts/pg-preflight.sh')
+    git(seed, 'commit', '-q', '-m', 'three'); git(seed, 'push', '-q', 'origin', 'main')
+    // a configured PostgreSQL install: without the missing script, the gate would pass and the build (the stub, exit 6) would run
+    writeFileSync(join(install, '.env'), `MARVEEN_PG_URL=${URL_A}\n`)
+    const r = runUpdate(install, stubBin)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(7)
+    expect(r.stdout + r.stderr).toContain('pg-preflight.sh')
+    expect(existsSync(join(install, 'dist'))).toBe(false)
+    expect(r.stdout + r.stderr).not.toMatch(/Forditas|Fuggosegek/)
+    const res = lastResult(install)
+    expect(res.status).toBe('failed')
+    expect(res.phase).toBe('pg-preflight')
+    expect(res.message).toContain('pg-preflight.sh')
+  })
+
   it.each([
     ['a URL in the .env', (install: string) => writeFileSync(join(install, '.env'), `MARVEEN_PG_URL=${URL_A}\n`)],
     ['the store marker', (install: string) => writeFileSync(join(install, 'store', '.pg-installed'), '')],
