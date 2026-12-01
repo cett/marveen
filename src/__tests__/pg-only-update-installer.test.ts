@@ -212,8 +212,8 @@ describe('update.sh: the PostgreSQL-only gate', () => {
     expect(git(install, 'rev-parse', 'HEAD')).toBe(c1)
   })
 
-  it('a tree without the preflight script stops the update (exit 7, failed, named in the message) and never builds', () => {
-    const { install, stubBin, git } = setup({ cloneAt: 1 })
+  it('a pull that brings a tree without the preflight script stops the update (exit 7), puts the source back on the old commit, and never builds', () => {
+    const { install, c1, stubBin, git } = setup({ cloneAt: 1 })
     // origin moves on to a tree that has no preflight script (it was added in commit two; commit three removes it again)
     const seed = join(tmp, 'seed')
     git(seed, 'rm', '-q', 'scripts/pg-preflight.sh')
@@ -223,12 +223,15 @@ describe('update.sh: the PostgreSQL-only gate', () => {
     const r = runUpdate(install, stubBin)
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(7)
     expect(r.stdout + r.stderr).toContain('pg-preflight.sh')
+    // the pull had moved HEAD: the source goes back to the commit the running service was built from, and the message says so
+    expect(git(install, 'rev-parse', 'HEAD')).toBe(c1)
     expect(existsSync(join(install, 'dist'))).toBe(false)
     expect(r.stdout + r.stderr).not.toMatch(/Forditas|Fuggosegek/)
     const res = lastResult(install)
-    expect(res.status).toBe('failed')
+    expect(res.status).toBe('rolled-back')
     expect(res.phase).toBe('pg-preflight')
     expect(res.message).toContain('pg-preflight.sh')
+    expect(res.message).toContain('visszaallt')
   })
 
   it.each([
