@@ -443,8 +443,8 @@ def _flush_due(stamp):
 def _touch(path):
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        with open(path, 'a'):
-            pass
+        # a new stamp is private to the install user: 0600, never the 0644 that open() would give under a usual umask
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
         os.utime(path, None)
     except OSError:
         pass

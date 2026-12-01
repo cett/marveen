@@ -245,6 +245,18 @@ class LibCase(unittest.TestCase):
             signal.signal(signal.SIGALRM, previous)
 
 
+class StampModeCase(unittest.TestCase):
+    def test_a_new_stamp_is_created_0600(self):
+        import stat
+        d = tempfile.mkdtemp(prefix='gate-stamp-')
+        try:
+            path = os.path.join(d, 'stamp')
+            lib._touch(path)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class AuditedCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='gate-audit-')
