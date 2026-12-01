@@ -27,7 +27,7 @@ import { PG_TEST_APP_ROLE } from './pg-app-role.js'
 import { parseInt8Safe, pgTypes } from '../../db/pg/types.js'
 
 export const PG_TEST_URL_ENV = 'MARVEEN_PG_TEST_URL'
-const LOCK_KEY = 'marveen-pg-test-template'
+export const LOCK_KEY = 'marveen-pg-test-template'
 const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations-pg', import.meta.url))
 
 /** The admin URL of the test server; throws (does not skip) when it is not set. */
