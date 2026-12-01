@@ -18,6 +18,7 @@ as the gate's real hook input (the command is never run; only the verdict is rea
 
 Neutral fixtures only: example.invalid hosts, nonexistent users and paths.
 """
+import atexit
 import importlib.util
 import json
 import os
@@ -67,14 +68,36 @@ class Gate:
         return "deny" if (p.returncode == 2 or '"deny"' in p.stdout) else "allow", p
 
 
-def _tenant_env(tmp):
-    db = os.path.join(tmp, "t.db")
-    if not os.path.exists(db):
-        tsg.make_db(db)
+_TENANT_STUB = {}
+
+
+def _tenant_stub():
+    """PostgreSQL is the only data path of tenant-skill-gate.py now: one stub dashboard (tenant_route_stub, the
+    default fixture) for the whole file, started lazily and closed at process exit. The fixture binds agent-a to
+    tenant-x via chat 111, and tenant-y-tool belongs to tenant-y (not granted to tenant-x), so the forbidden skill
+    path below is denied on its own facts, regardless of the command shape. Recording the context is idempotent,
+    so one shared stub across test methods is safe: nothing here mutates the model."""
+    if not _TENANT_STUB:
+        from tenant_route_stub import TOKEN, StubDashboard, TenantModel
+        stub = StubDashboard(TenantModel.fixture())
+        atexit.register(stub.close)
+        token_file = tempfile.mkstemp(prefix="cmdsubst-tenant-token-")[1]
+        with open(token_file, "w") as f:
+            f.write(TOKEN)
+        env = dict(os.environ, MARVEEN_PG_URL="postgres://placeholder.invalid/db", DASHBOARD_BASE_URL=stub.url,
+                   MARVEEN_AGENT_TOKEN_FILE=token_file, SECRET_MOUNT_DIR=tempfile.mkdtemp(prefix="cmdsubst-no-secrets-"),
+                   CLAUDECLAW_ENV_DIR=tempfile.mkdtemp(prefix="cmdsubst-no-env-"))
         subprocess.run([sys.executable, os.path.join(HOOKS, "tenant-context.py")],
                        input=json.dumps({"cwd": tsg.CWD, "prompt": tsg.CHAN % "111", "session_id": "s"}),
-                       capture_output=True, text=True, env=dict(os.environ, LEDGER_DB_PATH=db), check=True)
-    return {"LEDGER_DB_PATH": db}
+                       capture_output=True, text=True, env=env, check=True)
+        _TENANT_STUB["env"] = env
+    return _TENANT_STUB["env"]
+
+
+def _tenant_env(tmp):
+    env = _tenant_stub()
+    return {k: env[k] for k in ("MARVEEN_PG_URL", "DASHBOARD_BASE_URL", "MARVEEN_AGENT_TOKEN_FILE",
+                                 "SECRET_MOUNT_DIR", "CLAUDECLAW_ENV_DIR")}
 
 
 PY, NODE = sys.executable, "node"

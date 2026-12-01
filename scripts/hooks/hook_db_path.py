@@ -1,10 +1,10 @@
-"""Location of the dashboard database file for the hooks that stay on it.
+"""Location of the install's store directory, as the parent of the (legacy) database file path.
 
-The tenant gates (tenant-context, tenant-skill-gate) and the context-watchdog
-fail closed and must keep working while the dashboard is down, so they read
-the database file directly instead of going through the API. This module is
-the one place that knows where that file is; ledger_lib re-exports db_path()
-for them. Pure stdlib.
+NO hook opens the database file any more: PostgreSQL through the dashboard route is the only data path. What the hooks
+still need is the STORE DIRECTORY (the gate-audit spool, the ledger drain markers and the dashboard-api token fallback
+live next to where the file was), and this module is the one place that knows it: db_path() returns the
+legacy file path inside <install>/store, and callers take os.path.dirname() of it. Do not open the returned path. ledger_lib
+re-exports db_path(). Pure stdlib.
 """
 import os
 

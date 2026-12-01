@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Tests for the PostgreSQL mode of scripts/hooks/context-watchdog.py (H1 reads + H2a writes).
 
-In PG mode the hook never opens the SQLite file. ONE record call per PostToolUse (POST /api/v1/hooks/watchdog-record)
+The hook never opens a SQLite file (the SQLite branch is gone): on an install that is not on PostgreSQL it is a silent
+no-op (the real-subprocess cells are TestNotPostgresIsASilentNoop in context-watchdog.test.py, and the cell below that
+runs it against this stub), in PG mode it goes through the routes. ONE record call per PostToolUse (POST /api/v1/hooks/watchdog-record)
 carries the token_usage row, the spans and the stale-turn close and answers the threshold; only past the watchdog
 percentage, for a top-level session: the dedup read (`want: prior_handoff` on /api/v1/hooks/watchdog-facts), the facts
 (`want: handoff`), the injection and the audit row (POST /api/v1/hook-audit). All under a short budget, ONE attempt per
-call, no retry, no fallback. A stub HTTP server plays the dashboard; the SQLite fixture deliberately CONTRADICTS the stub
-and a `sitecustomize` poison makes any sqlite3.connect fail loudly and leave a marker, so a touch of the wrong place shows.
-The differential against the REAL TypeScript routes is src/__tests__/hooks-tenant-python-differential.test.ts.
+call, no retry, no fallback. A stub HTTP server plays the dashboard; a STALE SQLite file deliberately CONTRADICTS the stub
+and a `sitecustomize` poison makes any sqlite3.connect fail loudly and leave a marker, so a touch of the wrong place shows
+(in PG mode and, now that there is no SQLite branch, without a PostgreSQL URL too).
+The REAL TypeScript routes are tested in src/__tests__/hooks-watchdog-facts-route.test.ts and src/__tests__/hook-audit-route.test.ts.
 
 Each cell has a red a removed guard would give (the mutants are listed in the PR text and run by the QA gates):
   - sqlite3.connect still reached in PG mode            -> test_pg_mode_never_opens_the_sqlite_file
@@ -18,10 +21,15 @@ Each cell has a red a removed guard would give (the mutants are listed in the PR
   - the audit row not written / not read back           -> test_the_emit_audit_pair_dedups_the_next_call
   - the shared deadline becomes per-call                -> test_the_calls_share_one_short_deadline
   - a retry after a 5xx                                 -> test_a_5xx_is_asked_once
+  - a SQLite read/write or a route call without PG      -> test_without_pg_mode_the_hook_is_a_silent_noop_and_asks_nobody
+  - the stale-turn close names the wrong span           -> test_a_second_turn_closes_the_first_through_the_record_call
+  - the audit row loses its envelope/hash/trace         -> test_the_audit_row_carries_the_hash_of_the_text_that_was_injected
 Neutral fixtures only (agent-a, agent-b).
 """
+import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -40,15 +48,16 @@ from pg_install_isolation import isolated_hooks_dir, isolated_install_root  # no
 HOOK = os.path.join(isolated_hooks_dir(), "context-watchdog.py")
 # the agent is read from the cwd under the hook's own install root (the isolated one): same agent-a fixture, new root
 CWD = os.path.join(isolated_install_root(), "agents", "agent-a")
+CWD_B = os.path.join(isolated_install_root(), "agents", "agent-b")
 FACTS = "/api/v1/hooks/watchdog-facts"
 RECORD = "/api/v1/hooks/watchdog-record"
 AUDIT = "/api/v1/hook-audit"
 TOKEN = "test-token-agent-a"
 
-# The SQLite fixture helpers of the SQLite-mode cells (same schema the hook reads).
-_spec = importlib.util.spec_from_file_location("context_watchdog_sqlite_cells", os.path.join(HERE, "context-watchdog.test.py"))
-sqlite_cells = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(sqlite_cells)
+# The fixture helpers shared with the unit cells: the stale SQLite file (the schema the hook once read) and the transcripts.
+_spec = importlib.util.spec_from_file_location("context_watchdog_unit_cells", os.path.join(HERE, "context-watchdog.test.py"))
+unit_cells = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(unit_cells)
 
 STUB_FACTS = {
     "own": {"task_ref": "card-stub", "status": "active", "summary": "stub work item"},
@@ -169,7 +178,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.tmp.name, "test.db")
-        conn = sqlite_cells._make_db(self.db_path)
+        conn = unit_cells._make_db(self.db_path)
         # A STALE SQLite state that contradicts the stub in every fact and in the threshold.
         conn.execute("INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at) "
                      "VALUES ('agent-a', 'context_restart_gate', ?, 'default', 0)", (json.dumps({"thresholdTokens": 123456}),))
@@ -208,11 +217,11 @@ class Base(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("MARVEEN_PG") and k != "DASHBOARD_BASE_URL"}
         env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
                    LEDGER_DB_PATH=self.db_path)
+        # the poison is on in both modes: the hook has no SQLite branch left that may connect
+        env["PYTHONPATH"] = self.poison_dir
+        env["POISON_MARK"] = self.poison_mark
         if pg:
             env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
-            # the poison is for PG mode only: SQLite mode has to connect
-            env["PYTHONPATH"] = self.poison_dir
-            env["POISON_MARK"] = self.poison_mark
         if url:
             env["DASHBOARD_BASE_URL"] = url
         return env
@@ -228,7 +237,7 @@ class Base(unittest.TestCase):
         return self.serve(script)
 
     def run_hook(self, tokens=HIGH, url=None, pg=True, session="sess-1", events=None, **payload_extra):
-        sqlite_cells._write_jsonl(self.transcript, events or [sqlite_cells._user_event(), sqlite_cells._usage_event(input_tokens=tokens)])
+        unit_cells._write_jsonl(self.transcript, events or [unit_cells._user_event(), unit_cells._usage_event(input_tokens=tokens)])
         payload = {"session_id": session, "tool_name": "Bash", "cwd": CWD, "transcript_path": self.transcript}
         payload.update(payload_extra)
         t0 = time.monotonic()
@@ -282,19 +291,19 @@ class TestPgModeWrites(Base):
 
     def test_a_transcript_without_a_turn_start_sends_the_model_span_alone_and_no_close(self):
         d = self.serve()
-        self.run_hook(tokens=LOW, events=[sqlite_cells._usage_event(input_tokens=LOW)])
+        self.run_hook(tokens=LOW, events=[unit_cells._usage_event(input_tokens=LOW)])
         body = d.log[0]["body"]
         self.assertEqual([s["operation"] for s in body["spans"]], ["model.call"])
         self.assertIsNone(body["spans"][0]["parent_span_id"])
         self.assertIsNone(body["close_stale"])
 
-    def test_the_sqlite_and_the_route_payloads_are_the_same_row(self):
-        # the shared builders: the row the SQLite writer inserts is the row the route payload names
+    def test_the_record_usage_row_is_the_one_build_usage_gives(self):
+        # the shared builder: the row the route payload names is exactly build_usage's (the unit cells pin its fields)
         d = self.serve()
         self.run_hook(tokens=LOW)
         sent = d.log[0]["body"]["usage"]
-        hook = sqlite_cells.hook
-        ev = sqlite_cells._usage_event(input_tokens=LOW)
+        hook = unit_cells.hook
+        ev = unit_cells._usage_event(input_tokens=LOW)
         self.assertEqual(hook.build_usage("sess-1", ev, "Bash"), sent)
 
     def test_pg_mode_text_comes_from_the_route_not_the_stale_sqlite(self):
@@ -335,13 +344,93 @@ class TestPgModeWrites(Base):
         self.assertEqual({c["path"] for c in d.log}, {RECORD, FACTS, AUDIT})
         self.assertTrue(all(c["auth"] == "Bearer " + TOKEN for c in d.log))
 
-    def test_without_pg_mode_the_dashboard_is_not_asked_and_sqlite_is_read_and_written(self):
+    def test_without_pg_mode_the_hook_is_a_silent_noop_and_asks_nobody(self):
+        # No PostgreSQL URL: past the line, with a dashboard URL set and a stale SQLite file at LEDGER_DB_PATH that holds a
+        # 123456 threshold, an open row and a card. The hook asks nobody, reads and writes no SQLite, injects nothing.
         d = self.serve(Script(threshold=200000))
-        text = self.text_of(self.run_hook(pg=False))
+        p = self.run_hook(pg=False)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
         self.assertEqual(d.log, [])
-        self.assertIn("stale sqlite work", text)
-        self.assertIn("250,000 / 123,456", text)
-        self.assertNotEqual(sha(self.db_path), self.db_hash)  # the SQLite path still writes its rows
+        self.assertNoSqliteTouch()
+        self.assertEqual(self.script.audit_rows, [])
+
+    def test_a_second_turn_closes_the_first_through_the_record_call(self):
+        # ported from the SQLite cell that read the first turn's span back as 'ok': the hook's half is what it names. The
+        # tool_result envelope between the second prompt and the usage line is not a turn boundary.
+        d = self.serve()
+        self.run_hook(tokens=LOW, events=[
+            unit_cells._user_event(text="first", ts="2026-09-08T10:00:00.000Z", uuid="turn-a"),
+            unit_cells._usage_event(ts="2026-09-08T10:00:05.000Z", input_tokens=LOW),
+            unit_cells._user_event(text="second", ts="2026-09-08T10:05:00.000Z", uuid="turn-b"),
+            unit_cells._tool_result_event(ts="2026-09-08T10:05:03.000Z", uuid="tr-b"),
+            unit_cells._usage_event(ts="2026-09-08T10:05:05.000Z", input_tokens=LOW),
+        ])
+        body = d.log[0]["body"]
+        self.assertEqual(body["close_stale"], {"trace_id": "sess-1", "keep_span_id": "turn-b"})
+        turn, model = body["spans"]
+        self.assertEqual((turn["operation"], turn["span_id"], turn["status"]), ("agent.turn", "turn-b", "running"))
+        self.assertEqual(turn["end_ms"], model["end_ms"])  # rolled forward to the latest processed line
+        self.assertEqual((model["operation"], model["parent_span_id"]), ("model.call", "turn-b"))
+        self.assertNotIn("turn-a", json.dumps(body["spans"]))  # the first turn is closed by the server, not re-sent
+
+    def test_the_injection_is_a_posttooluse_envelope_and_the_audit_reason_is_the_exact_percentage(self):
+        # ported from the SQLite cell on the emitted envelope and the row's reason
+        d = self.serve()
+        p = self.run_hook(tokens=260000)
+        out = json.loads(p.stdout)
+        self.assertEqual(list(out), ["hookSpecificOutput"])
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertIn("CONTEXT-WATCHDOG HANDOFF", out["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.script.audit_rows[0]["body"]["reason"], "ctx=65%")
+
+    def test_the_audit_row_carries_the_hash_of_the_text_that_was_injected(self):
+        # ported from 'the emit stores the content hash': the hash is the NEXT call's dedup baseline, so it must be the
+        # one _hash_handoff_text gives for what the agent read (8 hex characters), and the row is the trace of the session
+        self.serve()
+        text = self.text_of(self.run_hook(tokens=260000))
+        row = self.script.audit_rows[0]["body"]
+        self.assertEqual(row["content_hash"], unit_cells.hook._hash_handoff_text(text))
+        self.assertRegex(row["content_hash"], r"^[0-9a-f]{8}$")
+        self.assertEqual(row["trace_id"], "sess-1")
+        self.assertFalse({"agent_id", "agent", "tenant_id", "tenant"} & set(row), row)  # the agent and the tenants are the server's
+
+    def test_the_dedup_read_names_the_session_and_neither_call_names_an_agent_or_a_tenant(self):
+        d = self.serve()
+        self.text_of(self.run_hook())
+        for c in d.log:
+            self.assertFalse({"agent_id", "agent", "tenant_id", "tenant"} & set(c["body"]), c["body"])
+        prior = [c for c in d.log if (c["body"] or {}).get("want") == "prior_handoff"]
+        self.assertEqual([c["body"] for c in prior], [{"want": "prior_handoff", "session_id": "sess-1"}])
+        self.assertEqual([c["body"] for c in d.log if (c["body"] or {}).get("want") == "handoff"], [{"want": "handoff"}])
+
+    def test_a_named_fleet_agents_own_dir_records_and_can_inject(self):
+        # ported from the SQLite cell on the sub-agent cwd (agents/<id>): the request is that agent's, and it gets its HANDOFF
+        d = self.serve()
+        text = self.text_of(self.run_hook(cwd=CWD_B))
+        self.assertIn("stub work item", text)
+        self.assertEqual(d.calls(), [(RECORD, None), (FACTS, "prior_handoff"), (FACTS, "handoff"), (AUDIT, None)])
+        self.assertEqual({c["agent"] for c in d.log}, {"agent-b"})
+
+    def test_an_unknown_cwd_and_an_ephemeral_worker_home_make_no_call(self):
+        # ported from the two SQLite no-op cells (they read token_usage back as empty): now nothing reaches the dashboard
+        d = self.serve()
+        for name, cwd in (("unknown", "/tmp/some/other/worker/home"), ("worker", os.path.expanduser("~/.agent-a-worker")), ("empty", "")):
+            with self.subTest(name):
+                p = self.run_hook(cwd=cwd)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+                self.assertEqual(d.log, [])
+                self.assertNoSqliteTouch()
+
+    def test_a_payload_without_a_usable_transcript_or_session_makes_no_call(self):
+        d = self.serve()
+        p = self.run_hook(transcript_path="")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        p = self.run_hook(session="")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        p = self.run_hook(events=[{"type": "user", "message": {"content": "hi"}}])  # no usage line at all
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        self.assertEqual(d.log, [])
+        self.assertNoSqliteTouch()
 
 
 class TestDedupPair(Base):
@@ -363,6 +452,23 @@ class TestDedupPair(Base):
         self.assertEqual(len(self.script.audit_rows), 1)
         # record, the dedup read, then (rule 4) the facts to compare the content: unchanged -> nothing emitted, no audit row
         self.assertEqual(d.calls()[n:], [(RECORD, None), (FACTS, "prior_handoff"), (FACTS, "handoff")])
+
+    def test_dedup_across_several_real_hook_invocations_in_the_same_session(self):
+        # ported from the SQLite sequence cell: the full main_pg path across real subprocess calls of one session, the audit
+        # rows the stub keeps being the only memory. The facts never change, so only the pct band decides: 60% emits, 61% and
+        # 62% (same band, same content) skip, 70% (band change) emits again, 71% skips. A hook that always emits, or that
+        # compares against the first row instead of the latest, gets a different count or different reasons.
+        self.serve()
+        steps = [(240_000, True), (244_000, False), (248_000, False), (280_000, True), (284_000, False)]
+        for tokens, expect_emit in steps:
+            p = self.run_hook(tokens=tokens)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            if expect_emit:
+                self.assertIn("CONTEXT-WATCHDOG HANDOFF", p.stdout)
+            else:
+                self.assertEqual(p.stdout.strip(), "", tokens)
+        reasons = [r["body"]["reason"] for r in self.script.audit_rows]
+        self.assertEqual(reasons, ["ctx=60%", "ctx=70%"])
 
     def test_a_changed_fact_emits_again_once_the_gap_has_passed(self):
         self.serve()
@@ -509,52 +615,98 @@ class TestRouteFailures(Base):
         self.assertLess(p.wall, 2.3)
 
 
-class TestParityOfTheAdapters(unittest.TestCase):
-    """The same facts through the SQLite adapter and through the route adapter give the same dict and the same text."""
+class TestRouteAdapters(unittest.TestCase):
+    """The route adapters of the hook, called directly with the route stubbed out at _route_call / _route_post (what they
+    send, what they accept, what they hand to render_handoff and decide_emit). The SQLite adapter they were once compared
+    against is gone."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self.tmp.name, "t.db")
-        self.conn = sqlite_cells._make_db(self.db_path)
-        self.hook = sqlite_cells.hook
+        self.hook = unit_cells.hook
 
-    def tearDown(self):
-        self.conn.close()
-        self.tmp.cleanup()
+    def patched(self, name, replacement):
+        original = getattr(self.hook, name)
+        setattr(self.hook, name, replacement)
+        self.addCleanup(setattr, self.hook, name, original)
 
-    def test_the_route_adapter_gives_the_dict_of_the_sqlite_adapter_and_the_pure_render_the_same_text(self):
-        c = self.conn
-        c.execute("INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) VALUES ('b1', 'agent-a', 'ref-1', 'active', 'own work', 100)")
-        c.execute("INSERT INTO fleet_blackboard (id, agent_id, task_ref, status, summary, updated_at) VALUES ('b2', 'agent-b', NULL, 'blocked', 'peer stuck', 300)")
-        c.execute("INSERT INTO kanban_cards (id, title, status, assignee, updated_at, archived_at) VALUES ('k1', 'Card one', 'in_progress', 'agent-a', 200, NULL)")
-        c.execute("INSERT INTO kanban_cards (id, title, status, assignee, updated_at, archived_at) VALUES ('k2', 'Card two', 'waiting', 'agent-a', 100, NULL)")
-        c.execute("INSERT INTO agent_messages (from_agent, to_agent, content, created_at) VALUES ('agent-a', 'agent-b', 'the next step', 50)")
-        c.commit()
-        facts = self.hook.facts_from_sqlite(c, "agent-a")
-        self.assertEqual([x["number"] for x in facts["cards"]], [1, 2])  # SQLite: the rowid is the number
-        self.assertEqual(facts["own"]["task_ref"], "ref-1")
-
-        # what the route would answer for the same rows: the same dict, through JSON
-        calls = []
+    def test_the_facts_adapter_keeps_the_four_known_keys_and_the_render_reads_only_them(self):
+        facts = {
+            "own": {"task_ref": "ref-1", "status": "active", "summary": "own work", "extra": "dropped"},
+            "recent": [{"agent_id": "agent-b", "status": "blocked", "summary": "peer stuck", "secret": "dropped"}],
+            "cards": [{"number": 1, "title": "Card one", "status": "in_progress", "assignee": "dropped"}],
+            "last_outgoing": "the next step",
+            "unexpected": "dropped",
+        }
+        sent = []
 
         def fake(agent_id, session_id, want, deadline, extra=None):
-            calls.append(want)
+            sent.append((agent_id, session_id, want, extra))
             return json.loads(json.dumps(facts))
-        original = self.hook._route_call
-        self.hook._route_call = fake
-        try:
-            via_route = self.hook.facts_from_route("agent-a", "s", None)
-        finally:
-            self.hook._route_call = original
-        self.assertEqual(via_route, facts)
-        import datetime
+        self.patched("_route_call", fake)
+        via_route = self.hook.facts_from_route("agent-a", "s", None)
+        self.assertEqual(sent, [("agent-a", "s", "handoff", None)])
+        self.assertEqual(via_route, {
+            "own": {"task_ref": "ref-1", "status": "active", "summary": "own work"},
+            "recent": [{"agent_id": "agent-b", "status": "blocked", "summary": "peer stuck"}],
+            "cards": [{"number": 1, "title": "Card one", "status": "in_progress"}],
+            "last_outgoing": "the next step",
+        })
         now = datetime.datetime(2026, 11, 27, 12, 0, 0, tzinfo=datetime.timezone.utc)
-        a = self.hook.render_handoff(facts, 0.62, 248000, 400000, now=now)
-        b = self.hook.render_handoff(via_route, 0.62, 248000, 400000, now=now)
-        self.assertEqual(a, b)
-        # and the SQLite-install entry point renders the same text as before the split (modulo the header clock)
-        c_text = self.hook.build_handoff(c, "agent-a", 0.62, 248000, 400000)
-        self.assertEqual(c_text.split("\n", 1)[1], a.split("\n", 1)[1])
+        text = self.hook.render_handoff(via_route, 0.62, 248000, 400000, now=now)
+        for fact in ("own work", "[kanban ref-1]", "agent-b [blocked]: peer stuck", "#1 [in_progress]: Card one", "the next step"):
+            self.assertIn(fact, text)
+        for dropped in ("dropped", "unexpected"):
+            self.assertNotIn(dropped, text)
+
+    def test_the_prior_handoff_adapter_turns_the_answer_into_the_tuple_decide_emit_takes(self):
+        sent = []
+
+        def fake(answer):
+            def call(agent_id, session_id, want, deadline, extra=None):
+                sent.append((agent_id, session_id, want, extra))
+                return answer
+            return call
+        self.patched("_route_call", fake({"ts": 123, "reason": "ctx=62%", "content_hash": "abcd1234", "ignored": 1}))
+        self.assertEqual(self.hook.prior_handoff_from_route("agent-a", "sess-1", None), (123, "ctx=62%", "abcd1234"))
+        self.assertEqual(sent, [("agent-a", "sess-1", "prior_handoff", {"session_id": "sess-1"})])
+        self.patched("_route_call", fake(None))
+        self.assertIsNone(self.hook.prior_handoff_from_route("agent-a", "sess-1", None))  # an ANSWER of null
+        self.patched("_route_call", fake({"ts": 123, "reason": None, "content_hash": None}))  # nullable text fields are fine
+        self.assertEqual(self.hook.prior_handoff_from_route("agent-a", "sess-1", None), (123, None, None))
+
+    def test_the_audit_adapter_sends_the_row_and_nothing_the_server_decides(self):
+        # ported from the SQLite record_handoff_audit cells: the hook's half of the row (the tenant stamp and the agent are
+        # the server's, the trace_id column fallback is gone with the column)
+        sent = []
+        self.patched("_route_post", lambda path, body, agent_id, session_id, deadline: sent.append((path, body, agent_id, session_id)))
+        self.assertTrue(self.hook.audit_via_route("agent-a", "sess-1", "Bash", 0.62, "deadbeef", None))
+        self.assertEqual(sent, [("/api/v1/hook-audit", {
+            "hook_type": "PostToolUse", "verdict": "handoff", "tool_name": "Bash", "content_hash": "deadbeef",
+            "reason": "ctx=62%", "session_id": "sess-1", "trigger_source": "watchdog", "trace_id": "sess-1",
+        }, "agent-a", "sess-1")])
+
+    def test_a_session_id_that_cannot_be_a_trace_id_is_sent_without_one(self):
+        sent = []
+        self.patched("_route_post", lambda path, body, agent_id, session_id, deadline: sent.append(body))
+        for bad in ("", "has space", "w3c-abc", "x" * 500):
+            self.assertTrue(self.hook.audit_via_route("agent-a", bad, "Bash", 0.62, "deadbeef", None), bad)
+        self.assertEqual(len(sent), 4)
+        for body in sent:
+            self.assertNotIn("trace_id", body)
+
+    def test_an_audit_failure_returns_false_with_one_stderr_line_and_never_raises(self):
+        def boom(*a, **k):
+            raise RuntimeError("down")
+        self.patched("_route_post", boom)
+        real = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            ok = self.hook.audit_via_route("agent-a", "sess-1", "Bash", 0.62, "deadbeef", None)
+            err = sys.stderr.getvalue()
+        finally:
+            sys.stderr = real
+        self.assertFalse(ok)
+        self.assertEqual(err.count("\n"), 1, err)
+        self.assertIn("audit row was not written (RuntimeError)", err)
 
     def test_the_record_answer_threshold_must_be_a_positive_integer_zero_is_not_one(self):
         # A zero threshold read as a number would make pct 0 and the hook SILENT, which looks like "below the line" from the
@@ -580,16 +732,19 @@ class TestParityOfTheAdapters(unittest.TestCase):
         finally:
             hook._route_post = real
 
-    def test_a_missing_fact_is_absent_in_both(self):
-        facts = self.hook.facts_from_sqlite(self.conn, "agent-a")
-        self.assertEqual(facts, {"own": None, "recent": [], "cards": [], "last_outgoing": None})
+    def test_a_missing_fact_is_absent_from_the_adapter_dict_and_the_text(self):
+        empty = {"own": None, "recent": [], "cards": [], "last_outgoing": None}
+        self.patched("_route_call", lambda *a, **k: json.loads(json.dumps(empty)))
+        facts = self.hook.facts_from_route("agent-a", "s", None)
+        self.assertEqual(facts, empty)
         text = self.hook.render_handoff(facts, 0.6, 240000, 400000)
         self.assertNotIn("Aktualis feladat", text)
         self.assertNotIn("Nyitott kartyak", text)
         self.assertNotIn("Kovetkezo lepes", text)
 
-    def test_the_dedup_decision_is_the_same_over_a_sqlite_row_and_a_route_answer(self):
-        # decide_emit(prev, ...) is the one rule: SQLite feeds it the row tuple, PG mode the route's answer as the same tuple
+    def test_the_dedup_decision_over_the_route_answer_tuple(self):
+        # decide_emit(prev, ...) is the one rule, fed the route's answer as the (ts, reason, content_hash) tuple (the full
+        # rule table is TestDecideEmit in context-watchdog.test.py)
         hook = self.hook
         now = 10_000
         row = (now - 10, "ctx=62%", "h-same")

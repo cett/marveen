@@ -17,16 +17,11 @@ this phase made redundant; that heartbeat was retired in phase 4, see below),
 emit a rolling HANDOFF summary via the
 hook's `hookSpecificOutput.additionalContext` -- the same injection channel
 scripts/hooks/ledger-replay.py and taskstate-replay.py already use, just for
-PostToolUse instead of SessionStart. On a SQLite install the summary is built
-entirely from local SQLite reads (fleet_blackboard, kanban_cards, agent_messages)
--- no HTTP call to the dashboard API, so a stopped/overloaded dashboard process
-never adds latency or a failure mode to this hook (the design report this
-phase is based on flagged an API call from inside a fail-closed hook as the
-main risk: "the watchdog must be an ultra-simple script -- no network, no DB
-writes beyond the essentials"). On a PostgreSQL install (hook_pg_mode.pg_mode())
-the SQLite file is stale, so the READS that feed the threshold and the HANDOFF
-come only from POST /api/v1/hooks/watchdog-facts (see the PG-mode paragraph
-below). A HANDOFF only actually fires (and only then logs a row) when
+PostToolUse instead of SessionStart. The READS that feed the threshold and the
+HANDOFF come only from POST /api/v1/hooks/watchdog-facts (see the PostgreSQL
+paragraph below); this hook opens no database. (An earlier version read the local
+SQLite file on a SQLite install; that branch is gone, PostgreSQL is the only data
+path, and an install that is not on PostgreSQL gets a silent no-op.) A HANDOFF only actually fires (and only then logs a row) when
 should_emit_handoff()'s dedup gate says so -- first crossing, a pct-band
 change, a same-band pct drop (compact/reset), or a real content change once
 enough time has passed. No new persistent state: the gate reads its own
@@ -64,8 +59,8 @@ write_agent_turn_span() upserts that span, rolling its end_ms forward on
 every tool call within the turn; close_stale_turn_spans() flips any OTHER
 still-'running' agent.turn span on the same trace to 'ok' once a new turn
 boundary is detected, since a turn only becomes provably finished once a
-newer one has started. Same local-SQLite-only, no-network constraint as the
-rest of this hook -- see the Logging-category paragraph below.
+newer one has started. Both spans travel in the same record call as the usage row
+(see the PostgreSQL paragraph below); the server does the upsert and the close.
 
 Scope (phase 4 sub-agent extension): the main channels agent AND every
 persistent named fleet sub-agent (agents/<id>/.claude/settings.json) -- each
@@ -113,9 +108,10 @@ as tool-log-capture.py): fail/timeout/crash -> SILENT PASS, exit 0 always.
 This is observability + best-effort continuity, not a gate -- it must never
 block a tool call.
 
-PostgreSQL mode (H1 + H2a): the SQLite file is not the source of truth after the cutover, so in PG mode this hook
-NEVER opens it (main_pg() runs before any sqlite3.connect, and resolves no tenant itself): every read and every write
-goes to the dashboard. ONE record call per PostToolUse (POST /api/v1/hooks/watchdog-record) carries the token_usage row,
+PostgreSQL is the ONLY data path (H1 + H2a, and the removal of the SQLite branch): this hook NEVER opens a database file
+(and resolves no tenant itself): every read and every write goes to the dashboard. When the install is not on PostgreSQL
+(hook_pg_mode.pg_mode() false) main() is a silent no-op: exit 0, no write anywhere (no file, no spool, no stderr line),
+because telemetry and context injection must never block or noise a tool call. ONE record call per PostToolUse (POST /api/v1/hooks/watchdog-record) carries the token_usage row,
 the agent.turn / model.call spans and the stale-turn close, and answers the context_restart_gate threshold (always, even
 when a write failed: the writes are best-effort telemetry and must not cost the agent its HANDOFF). Only once the context
 is past CONTEXT_PCT_THRESHOLD, and the call is not a spawned sub-agent's: the dedup read (`want: prior_handoff` on
@@ -129,13 +125,12 @@ injected leaves the row missing and the next call may emit again, accepted and l
 runs on EVERY tool call, so the route calls share a SHORT budget (WATCHDOG_ROUTE_DEADLINE_S in total, ONE attempt, no
 retry; a refused connection returns at once), unlike the tenant gates' 7.5 s. The hook imports no database driver and
 reads no credential: the route is the point (a DB password must not enter every agent's shell). Nothing of the
-SQLite file is carried over (continuity in PG starts at the deploy). Exit 0 always.
+old SQLite file is carried over (continuity in PG starts at the deploy). Exit 0 always.
 """
 from __future__ import annotations  # `X | None` annotations: python3 can be the macOS system 3.9
 import sys
 import os
 import json
-import sqlite3
 import datetime
 import hashlib
 import re
@@ -143,7 +138,6 @@ import re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hook_pg_mode  # noqa: E402
 import ledger_lib  # noqa: E402
-import tenant_context_lib  # noqa: E402
 
 # Fraction of the restart-gate's configured thresholdTokens (agent_settings
 # row, setting_key='context_restart_gate' -- migration 0058, group 3/8,
@@ -341,61 +335,8 @@ def model_call_duration_ms(transcript_path, ev):
         return None
 
 
-def resolve_tenant(conn, agent_id: str) -> str:
-    """Mirrors src/db.ts resolveAgentTenant() exactly (same table, same
-    enabled=1 filter, same 0/1/many -> default/tenant/_multi_ rule)."""
-    rows = conn.execute(
-        "SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1",
-        (agent_id,),
-    ).fetchall()
-    if len(rows) == 0:
-        return "default"
-    if len(rows) == 1:
-        return rows[0][0]
-    return "_multi_"
-
-
-def resolve_write_tenant(conn, agent_id):
-    """Mirrors resolveWriteTenant() in src/db/write-tenant.ts: the tenant a telemetry row (otel_spans,
-    hook_audit_log) is stamped with. 1. the fresh tenant context of the request the agent is serving
-    (agent_tenant_context; a 'bound' context only while the agent still serves the tenant); 2. the one
-    tenant the agent serves (main agent or enabled availability row, each tenant once), 'default' when it
-    serves none; 3. None (NULL, unknown) for a shared agent with no fresh context. Never raises: this is
-    instrumentation, an unresolved row is NULL."""
-    if not agent_id:
-        return None
-    try:
-        ctx = tenant_context_lib.read_context(conn, agent_id)
-        tenant, _ = tenant_context_lib.usable_context(ctx)
-        if tenant and tenant_context_lib.context_still_serves(conn, agent_id, ctx):
-            return tenant
-        rows = conn.execute(
-            "SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1 "
-            "UNION SELECT id FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL",
-            (agent_id, agent_id),
-        ).fetchall()
-    except Exception:
-        return None
-    if len(rows) == 0:
-        return "default"
-    return rows[0][0] if len(rows) == 1 else None
-
-
-def _execute_tenant_aware(conn, sql, params, legacy_sql, legacy_params) -> None:
-    """Run the tenant-stamping INSERT; if the table has no tenant_id column yet (this script was
-    deployed before the dashboard applied migration 0077) fall back to the legacy INSERT, so the
-    window between the two costs no telemetry. Any other error propagates as before."""
-    try:
-        conn.execute(sql, params)
-    except sqlite3.OperationalError as e:
-        if "tenant_id" not in str(e):
-            raise
-        conn.execute(legacy_sql, legacy_params)
-
-
 def build_usage(session_id, ev, tool_name) -> dict | None:
-    """The token_usage fields of one transcript usage line, shared by the SQLite write (write_token_row) and the PG
-    route payload (main_pg), so the two paths record the same row. None when the line has no usable timestamp."""
+    """The token_usage fields of one transcript usage line, the route payload of main_pg. None when the line has no usable timestamp."""
     msg = ev.get("message") or {}
     usage = msg.get("usage") or {}
     ts = _parse_ts(ev.get("timestamp"))
@@ -423,45 +364,6 @@ def build_usage(session_id, ev, tool_name) -> dict | None:
         "content_preview": content_preview or None,
         "tool_name": tool_name,
     }
-
-
-def write_token_row(conn, agent_id, session_id, ev, tool_name) -> bool:
-    row = build_usage(session_id, ev, tool_name)
-    if row is None:
-        return False
-
-    tenant_id = resolve_tenant(conn, agent_id)
-
-    # Same upsert shape as collectTokenUsage() (src/web/token-usage.ts) so a
-    # later batch sweep over the same line is a harmless no-op, not a dupe.
-    conn.execute(
-        """
-        INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens,
-          cache_read_tokens, cache_creation_tokens, thinking_tokens, model, content_preview, tool_name, tenant_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(agent, session_id, timestamp, input_tokens, output_tokens) DO UPDATE SET
-          model = CASE WHEN token_usage.model IS NULL AND excluded.model IS NOT NULL THEN excluded.model ELSE token_usage.model END,
-          tenant_id = excluded.tenant_id
-        """,
-        (
-            agent_id, session_id, row["timestamp"],
-            row["input_tokens"],
-            row["output_tokens"],
-            row["cache_read_tokens"],
-            row["cache_creation_tokens"],
-            # thinking_tokens: the batch collector estimates this from
-            # thinking-block char length (token-usage.ts parseJsonlFile). Left
-            # at 0 here -- a later batch pass fills it in via the ON CONFLICT
-            # branch above once it processes the same line; this hook's job is
-            # freshness for the token COUNT, not full field parity.
-            0,
-            row["model"],
-            row["content_preview"],
-            row["tool_name"],
-            tenant_id,
-        ),
-    )
-    return True
 
 
 def _is_real_user_turn_start(msg: dict) -> bool:
@@ -516,57 +418,9 @@ def find_turn_start_event(transcript_path, before_ts=None):
     return None
 
 
-def upsert_otel_span(conn, trace_id, span_id, parent_span_id, agent_id, operation,
-                      start_ms, end_ms, status, attributes) -> None:
-    """Same upsert shape as db/observability.ts's upsertOtelSpan (TS side,
-    used by the F2 tool-call span) -- INSERT, and on a (trace_id, span_id)
-    conflict, only refresh end_ms/status/attributes so a span already closed
-    by another writer is never reopened. A span the push exporter already sent
-    (exported_at set) whose end_ms or status moves goes out again: exported_at
-    is cleared so its final state is not lost."""
-    on_conflict = """
-        ON CONFLICT (trace_id, span_id) DO UPDATE SET
-          exported_at = CASE
-            WHEN otel_spans.exported_at IS NOT NULL
-             AND (excluded.end_ms IS NOT otel_spans.end_ms OR excluded.status IS NOT otel_spans.status)
-            THEN NULL ELSE otel_spans.exported_at END,
-          end_ms = excluded.end_ms,
-          status = excluded.status,
-          attributes = COALESCE(excluded.attributes, otel_spans.attributes)
-        """
-    row = (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
-    _execute_tenant_aware(
-        conn,
-        "INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes, tenant_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" + on_conflict,
-        row + (resolve_write_tenant(conn, agent_id),),
-        "INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)" + on_conflict,
-        row,
-    )
-
-
-def close_stale_turn_spans(conn, trace_id: str, keep_span_id: str) -> None:
-    """Once a new agent.turn boundary is detected for this trace, any OTHER
-    still-'running' agent.turn span on the same trace is from a now-finished
-    turn -- close it in place (status only; its end_ms already reflects the
-    last tool call processed while it was the current turn, since every
-    PostToolUse call during that turn kept extending it via upsert_otel_span
-    above). No Stop hook exists to close a turn exactly when it ends (see
-    module docstring on scope); this is the turn boundary's own PostToolUse
-    extension standing in for one, same implementation site Rick's plan
-    named for the agent.turn span."""
-    conn.execute(
-        """
-        UPDATE otel_spans SET status = 'ok', exported_at = NULL
-        WHERE trace_id = ? AND operation = 'agent.turn' AND status = 'running' AND span_id != ?
-        """,
-        (trace_id, keep_span_id),
-    )
-
-
 def build_turn_span(session_id: str, turn_ev: dict, latest_ts_ms: int) -> dict | None:
-    """The agent.turn span of the turn currently in progress (shared by the SQLite write and the PG route payload). Reuses
+    """The agent.turn span of the turn currently in progress (the route payload of main_pg; the server closes any OTHER
+    still-running agent.turn span of the trace, see close_stale in main_pg). Reuses
     the turn-start event's own transcript uuid as the span_id (stable, already unique) and rolls end_ms forward to the
     latest processed event on every call."""
     turn_span_id = turn_ev.get("uuid")
@@ -586,30 +440,16 @@ def build_turn_span(session_id: str, turn_ev: dict, latest_ts_ms: int) -> dict |
     }
 
 
-def write_agent_turn_span(conn, agent_id: str, session_id: str, turn_ev: dict, latest_ts_ms: int) -> str | None:
-    """Upsert the agent.turn span for the turn currently in progress, so the span keeps growing until
-    close_stale_turn_spans() closes it on the next turn's first tool call."""
-    span = build_turn_span(session_id, turn_ev, latest_ts_ms)
-    if span is None:
-        return None
-    upsert_otel_span(
-        conn,
-        trace_id=span["trace_id"],
-        span_id=span["span_id"],
-        parent_span_id=span["parent_span_id"],
-        agent_id=agent_id,
-        operation=span["operation"],
-        start_ms=span["start_ms"],
-        end_ms=span["end_ms"],
-        status=span["status"],
-        attributes=span["attributes"],
-    )
-    return span["span_id"]
-
-
 def build_model_span(session_id: str, ev: dict, turn_span_id, duration_ms=None) -> dict | None:
-    """The model.call span fields of the latest assistant usage event (shared by the SQLite write and the PG route
-    payload); see write_model_call_span for the rules. None without a message id or a usable timestamp."""
+    """The model.call span fields of the latest assistant usage event (the route payload of main_pg).
+    span_id = the Anthropic API message id (msg_..., already unique per model call, present on every usage-bearing
+    transcript line), so a later call that re-reads the same "latest" line before a newer one exists is a harmless
+    no-op upsert on the server, not a duplicate span.
+
+    `duration_ms` (model_call_duration_ms) moves the span's start back from the response's transcript time; the span
+    is then marked marveen.duration.source=transcript, because the figure is an approximation. Without one (None, or
+    anything that is not a plausible positive duration) start == end, no marker. None without a message id or a
+    usable timestamp."""
     msg = ev.get("message") or {}
     usage = msg.get("usage") or {}
     model_id = msg.get("id")
@@ -640,120 +480,11 @@ def build_model_span(session_id: str, ev: dict, turn_span_id, duration_ms=None) 
     }
 
 
-def write_model_call_span(conn, agent_id: str, session_id: str, ev: dict, turn_span_id,
-                          duration_ms=None) -> str | None:
-    """Upsert the model.call span for the latest assistant usage event.
-    span_id = the Anthropic API message id (msg_..., already unique per
-    model call, present on every usage-bearing transcript line) -- so a
-    later PostToolUse call that re-reads the same "latest" line before a
-    newer one exists is a harmless no-op upsert, not a duplicate span.
-
-    `duration_ms` (model_call_duration_ms) moves the span's start back from the
-    response's transcript time; the span is then marked marveen.duration.source=
-    transcript, because the figure is an approximation. Without one (None, or
-    anything that is not a plausible positive duration) the span is as before:
-    start == end, no marker."""
-    span = build_model_span(session_id, ev, turn_span_id, duration_ms=duration_ms)
-    if span is None:
-        return None
-    upsert_otel_span(
-        conn,
-        trace_id=span["trace_id"],
-        span_id=span["span_id"],
-        parent_span_id=span["parent_span_id"],
-        agent_id=agent_id,
-        operation=span["operation"],
-        start_ms=span["start_ms"],
-        end_ms=span["end_ms"],
-        status=span["status"],
-        attributes=span["attributes"],
-    )
-    return span["span_id"]
-
-
-def _read_gate_threshold(agent_id: str) -> int:
-    """Best-effort read of this agent's context_restart_gate thresholdTokens
-    from agent_settings (migration 0058, group 3/8 -- replaces the
-    former store/context-restart-gate.json), falling back to the gate's own
-    default. Any failure (missing row, corrupt JSON, missing key, DB error)
-    falls back silently -- this is a read of an already-fail-closed-guarded
-    config, not a new gate."""
-    try:
-        conn = sqlite3.connect(ledger_lib.db_path(), timeout=5)
-        try:
-            row = conn.execute(
-                "SELECT setting_value FROM agent_settings WHERE agent_id = ? AND setting_key = 'context_restart_gate'",
-                (agent_id,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if row:
-            v = json.loads(row[0]).get("thresholdTokens")
-            if isinstance(v, (int, float)) and v > 0:
-                return int(v)
-    except Exception:
-        pass
-    return DEFAULT_THRESHOLD_TOKENS
-
-
-def _fetchone(conn, sql, params=()):
-    try:
-        row = conn.execute(sql, params).fetchone()
-        return row
-    except Exception:
-        return None
-
-
-def _fetchall(conn, sql, params=()):
-    try:
-        return conn.execute(sql, params).fetchall()
-    except Exception:
-        return []
-
-
-def facts_from_sqlite(conn, agent_id: str) -> dict:
-    """The facts the HANDOFF is built from, read from the local SQLite file (a SQLite install). The queries are the
-    ones build_handoff always ran; each read fails soft (an unreadable table is an absent fact). The dict is the
-    shape facts_from_route() also returns, so render_handoff() cannot tell the two apart:
-      {"own": {task_ref,status,summary}|None, "recent": [{agent_id,status,summary}],
-       "cards": [{number,title,status}], "last_outgoing": str|None}"""
-    own = None
-    own_bb = _fetchone(
-        conn,
-        "SELECT task_ref, status, summary FROM fleet_blackboard WHERE agent_id = ?",
-        (agent_id,),
-    )
-    if own_bb:
-        own = {"task_ref": own_bb[0], "status": own_bb[1], "summary": own_bb[2]}
-
-    bb_rows = _fetchall(
-        conn,
-        "SELECT agent_id, status, summary FROM fleet_blackboard ORDER BY updated_at DESC LIMIT 3",
-    )
-    recent = [{"agent_id": a, "status": s, "summary": m} for a, s, m in bb_rows]
-
-    open_cards = _fetchall(
-        conn,
-        """
-        SELECT rowid, title, status FROM kanban_cards
-        WHERE assignee = ? AND status IN ('in_progress', 'waiting') AND archived_at IS NULL
-        ORDER BY updated_at DESC LIMIT 5
-        """,
-        (agent_id,),
-    )
-    cards = [{"number": n, "title": t, "status": s} for n, t, s in open_cards]
-
-    last_out = _fetchone(
-        conn,
-        "SELECT content FROM agent_messages WHERE from_agent = ? ORDER BY created_at DESC LIMIT 1",
-        (agent_id,),
-    )
-    return {"own": own, "recent": recent, "cards": cards, "last_outgoing": last_out[0] if last_out else None}
 
 
 def _route_post(path: str, body: dict, agent_id: str, session_id, deadline):
     """One POST under the short shared budget: ONE attempt, no retry. Raises hook_route.RouteError.
-    Imported here, not at the top, so a SQLite install never pays the import (urllib) on every tool call."""
+    Imported here, not at the top, so a call that is not on PostgreSQL (a no-op) never pays the import (urllib)."""
     import hook_route  # noqa: E402
     return hook_route.call(
         "POST", path, body, agent_id, deadline,
@@ -782,8 +513,7 @@ def new_route_deadline():
 
 def record_via_route(agent_id: str, session_id, usage, spans, close_stale, deadline) -> int:
     """PG mode: ONE call that carries this PostToolUse's writes (token_usage row, spans, the stale-turn close) and answers
-    the restart-gate threshold. A null threshold (no row, no positive number) is DEFAULT_THRESHOLD_TOKENS, the same default
-    the SQLite reader falls back to. The writes are best-effort on the server (an invalid item is dropped and counted
+    the restart-gate threshold. A null threshold (no row, no positive number) is DEFAULT_THRESHOLD_TOKENS. The writes are best-effort on the server (an invalid item is dropped and counted
     there): this function only needs the threshold. Raises hook_route.RouteError on ANY failure or a malformed answer: the
     caller skips the HANDOFF path, it never guesses a threshold."""
     ans = _route_post(
@@ -802,7 +532,7 @@ def record_via_route(agent_id: str, session_id, usage, spans, close_stale, deadl
 
 def prior_handoff_from_route(agent_id: str, session_id, deadline):
     """PG mode: the caller's own latest 'handoff' audit row of this session (the dedup baseline), as the (ts, reason,
-    content_hash) tuple should_emit_handoff reads from SQLite, or None when the route ANSWERS that there is none.
+    content_hash) tuple decide_emit takes, or None when the route ANSWERS that there is none.
     Raises hook_route.RouteError on ANY failure or a malformed answer: the caller injects nothing. A failed read must
     NOT be treated as "no prior row": that rule makes the hook emit on every tool call."""
     ans = _route_call(agent_id, session_id, "prior_handoff", deadline, extra={"session_id": session_id})
@@ -821,7 +551,9 @@ def _is_text(v, nullable=False):
 
 
 def facts_from_route(agent_id: str, session_id, deadline) -> dict:
-    """PG mode: the HANDOFF facts from the route (`want: handoff`), checked against the shape facts_from_sqlite() makes.
+    """PG mode: the HANDOFF facts from the route (`want: handoff`), checked against the shape render_handoff() takes:
+    {"own": {task_ref,status,summary}|None, "recent": [{agent_id,status,summary}], "cards": [{number,title,status}],
+     "last_outgoing": str|None}.
     Raises hook_route.RouteError on ANY failure or a malformed answer (the caller injects nothing and writes no
     audit row). The checks keep a garbled answer out of the text the agent reads as a system message."""
     ans = _route_call(agent_id, session_id, "handoff", deadline)
@@ -852,8 +584,8 @@ def facts_from_route(agent_id: str, session_id, deadline) -> dict:
 
 def render_handoff(facts: dict, pct: float, tokens: int, threshold: int, now=None) -> str:
     """Rolling HANDOFF summary per the phase-3 design report: current task, last blackboard lines, open kanban
-    cards, best-guess next step, context%. A PURE function over `facts` (see facts_from_sqlite): identical facts
-    give identical text whichever adapter produced them. `now` is a seam for the parity cells."""
+    cards, best-guess next step, context%. A PURE function over `facts` (see facts_from_route): identical facts
+    give identical text. `now` is a seam for the parity cells."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     lines = [f"[CONTEXT-WATCHDOG HANDOFF -- {now.isoformat(timespec='seconds')}]"]
 
@@ -893,78 +625,6 @@ def render_handoff(facts: dict, pct: float, tokens: int, threshold: int, now=Non
     return text
 
 
-def build_handoff(conn, agent_id: str, pct: float, tokens: int, threshold: int) -> str:
-    """The SQLite-install HANDOFF: facts_from_sqlite + render_handoff (the call every SQLite-mode caller and test
-    makes). PG mode never reaches this: main() builds the text from facts_from_route()."""
-    return render_handoff(facts_from_sqlite(conn, agent_id), pct, tokens, threshold)
-
-
-def record_handoff_audit(conn, agent_id, session_id, tool_name, pct, content_hash=None) -> None:
-    """Audit-trail instrumentation: log every HANDOFF firing into the
-    existing hook_audit_log table (no migration for the row shape --
-    hook_type stays a true CC event name, 'PostToolUse', matching every
-    other row in the table; 'handoff' is a new verdict value alongside the
-    existing allow/deny/defer, added to the GET/POST /api/hook-audit route's
-    validation sets). This used to also double as phase-4 validation-counter
-    instrumentation (reason carried an 'interlock=yes|no' tag, correlated
-    against the now-retired context-compact-monitor.sh's 'PreCompact'/allow
-    rows by src/watchdog-validation.ts to detect a double-compact) -- that
-    counter has served its purpose (the retirement it was validating is
-    done) and is retired along with the interlock stamp it depended on, so
-    reason now carries only the context%. trigger_source='watchdog'
-    (migration 0038) names this row's producer directly, so a coverage audit
-    doesn't have to re-derive it from hook_type+verdict. content_hash
-    is this row's own emitted HANDOFF's stable-content hash -- see
-    should_emit_handoff()/_hash_handoff_text() -- so the NEXT call in this
-    session can read it back as its dedup baseline, without any new
-    persistent state. The raw session id is also filed as trace_id (the string otel_spans.trace_id holds for that
-    session), once it passes gate_audit_lib.clean_session_id; a database that has no trace_id column yet (migration
-    0088 not applied) gets the row without it. Never raises -- this is instrumentation, not a gate."""
-    try:
-        row = (
-            int(datetime.datetime.now(datetime.timezone.utc).timestamp()),
-            agent_id,
-            tool_name,
-            content_hash,
-            f"ctx={pct:.0%}",
-            session_id,
-        )
-        trace_id = None
-        try:
-            from gate_audit_lib import clean_session_id
-            trace_id = clean_session_id(session_id)
-        except Exception:
-            trace_id = None  # no usable session id: the row is written without a trace, as before
-        tenant = resolve_write_tenant(conn, agent_id)
-        written = False
-        if trace_id is not None:
-            try:
-                conn.execute(
-                    "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source, tenant_id, trace_id) "
-                    "VALUES (?, ?, 'PostToolUse', 'handoff', ?, ?, ?, ?, 'watchdog', ?, ?)",
-                    (row[0], row[1], row[2], row[3], row[4], row[5], tenant, trace_id),
-                )
-                written = True
-            except sqlite3.OperationalError as e:
-                # No trace_id / tenant_id column yet (this script was deployed before the dashboard applied the
-                # migration): fall through to the row as it was before the trace existed. Any other error propagates.
-                if "trace_id" not in str(e) and "tenant_id" not in str(e):
-                    raise
-        if not written:
-            _execute_tenant_aware(
-                conn,
-                "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source, tenant_id) "
-                "VALUES (?, ?, 'PostToolUse', 'handoff', ?, ?, ?, ?, 'watchdog', ?)",
-                (row[0], row[1], row[2], row[3], row[4], row[5], tenant),
-                "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source) "
-                "VALUES (?, ?, 'PostToolUse', 'handoff', ?, ?, ?, ?, 'watchdog')",
-                row,
-            )
-        conn.commit()
-    except Exception:
-        pass
-
-
 def audit_deadline(deadline):
     """The budget of the audit call: the shared one while it still has WATCHDOG_AUDIT_DEADLINE_S left, else a fresh
     WATCHDOG_AUDIT_DEADLINE_S of its own (see the constant). Never raises: on any doubt the shared one is returned."""
@@ -997,7 +657,7 @@ def audit_via_route(agent_id, session_id, tool_name, pct, content_hash, deadline
             from gate_audit_lib import clean_session_id
             trace_id = clean_session_id(session_id)
         except Exception:
-            trace_id = None  # no usable session id: the row is written without a trace, as on SQLite
+            trace_id = None  # no usable session id: the row is written without a trace
         if trace_id is not None:
             body["trace_id"] = trace_id
         _route_post(HOOK_AUDIT_PATH, body, agent_id, session_id, audit_deadline(deadline))
@@ -1040,55 +700,29 @@ def _pct_band(pct_points: int) -> int:
     return (pct_points // 10) * 10
 
 
-def should_emit_handoff(conn, agent_id, session_id, pct, now_ts, build_text):
-    """HANDOFF dedup gate: decide whether this PostToolUse call should actually
-    emit a HANDOFF (and log an audit row), or silently skip. Never called
-    below CONTEXT_PCT_THRESHOLD -- the caller only invokes this once pct is
+def decide_emit(prev, pct, now_ts, build_text):
+    """HANDOFF dedup gate: decide whether this PostToolUse call should actually emit a HANDOFF (and log an audit row),
+    or silently skip, over a prior-row tuple (ts, reason, content_hash) or None (the route's prior_handoff answer, see
+    prior_handoff_from_route). Never called below CONTEXT_PCT_THRESHOLD -- the caller only invokes this once pct is
     already >=60% and the call is not from a sub-agent.
 
     EMIT when ANY of:
     1. no prior 'handoff' row for this (agent_id, session_id) -- first crossing.
-    2. the pct band changed vs the prior row's pct (see _pct_band) -- covers
-       both a genuine climb into a new decade AND a drop back to a lower band,
-       which only happens after a compact/restart (pct otherwise only rises).
-    3. pct dropped by >=5 points vs the prior row while STAYING in the same
-       band -- a same-band reset (e.g. compact took it from 68% to 61%).
-    4. the content actually changed (a fresh build_text() hashes differently
-       from the prior row's content_hash) AND enough time elapsed since the
-       prior emit (300s normally, 60s once pct>=90% -- the last stretch
-       before the gate's own trigger deserves tighter freshness).
+    2. the pct band changed vs the prior row's pct (see _pct_band) -- covers both a genuine climb into a new decade
+       AND a drop back to a lower band, which only happens after a compact/restart (pct otherwise only rises).
+    3. pct dropped by >=5 points vs the prior row while STAYING in the same band -- a same-band reset (e.g. compact
+       took it from 68% to 61%).
+    4. the content actually changed (a fresh build_text() hashes differently from the prior row's content_hash) AND
+       enough time elapsed since the prior emit (300s normally, 60s once pct>=90% -- the last stretch before the
+       gate's own trigger deserves tighter freshness).
     Otherwise: SKIP.
 
-    build_text is a zero-arg callable (build_handoff() bound to this call's
-    args) -- invoked ONLY when rules 1-3 don't already decide, since it costs
-    a handful of extra local SQL reads purely to evaluate rule 4.
+    build_text is a zero-arg callable, invoked ONLY when rules 1-3 don't already decide (a route call to evaluate
+    rule 4). Returns (should_emit: bool, text: str | None, content_hash: str | None): text/content_hash are non-None
+    only when this function itself had to build the text (the rule-4 path), so the caller does not build it twice.
 
-    On a failure reading the previous row: fail OPEN (EMIT) -- _fetchone()
-    already swallows the exception and returns None, which the "no prior
-    row" branch below treats as a first crossing; this hook is
-    logging-category and freshness wins over cost (see module docstring).
-
-    Returns (should_emit: bool, text: str | None, content_hash: str | None).
-    text/content_hash are non-None only when this function itself had to
-    build the text (the rule-4 path) -- the caller reuses it to avoid a
-    second, redundant build_handoff() call; both are None when the caller
-    still needs to build the text itself (the rule 1-3 EMIT paths, and the
-    fail-open path)."""
-    prev = _fetchone(
-        conn,
-        "SELECT ts, reason, content_hash FROM hook_audit_log "
-        "WHERE agent_id = ? AND session_id = ? AND verdict = 'handoff' "
-        "ORDER BY ts DESC, id DESC LIMIT 1",
-        (agent_id, session_id),
-    )
-    return decide_emit(prev, pct, now_ts, build_text)
-
-
-def decide_emit(prev, pct, now_ts, build_text):
-    """The dedup decision over a prior-row tuple (ts, reason, content_hash) or None, the same rules for both modes:
-    SQLite reads `prev` from hook_audit_log (should_emit_handoff), PG mode from the route's prior_handoff answer.
-    None here means "no prior row" and EMITS: a caller whose read FAILED must not call this with None (PG mode raises
-    before it gets here, see prior_handoff_from_route)."""
+    None for `prev` means "no prior row" and EMITS: a caller whose read FAILED must not call this with None (main_pg
+    raises before it gets here, see prior_handoff_from_route)."""
     cur_band = _pct_band(int(round(pct * 100)))
     if prev is None:
         return True, None, None
@@ -1128,7 +762,7 @@ def emit_handoff(text: str) -> None:
 
 
 def main_pg(agent_id, session_id, transcript_path, tool_name, cc_subagent_uuid, ev, tokens) -> None:
-    """PostgreSQL mode, one PostToolUse call: NO sqlite3, no tenant resolution, no tenant_context_lib. ONE record call
+    """One PostToolUse call on a PostgreSQL install: no database driver, no tenant resolution. ONE record call
     (usage row, spans, stale-turn close; answers the threshold), and only past CONTEXT_PCT_THRESHOLD for a top-level
     session: the dedup read, the decision, the facts, the injection, the audit row. One shared short deadline, one
     attempt per call, no retry, fail silent. See the module docstring for the failure ladder. Never raises."""
@@ -1155,7 +789,7 @@ def main_pg(agent_id, session_id, transcript_path, tool_name, cc_subagent_uuid, 
         try:
             threshold = record_via_route(agent_id, session_id, usage, spans, close_stale, deadline)
         except Exception:
-            # no threshold, no pct: skip the HANDOFF path for this call (no default guess, no SQLite).
+            # no threshold, no pct: skip the HANDOFF path for this call (no default guess).
             return
         pct = (tokens / threshold) if threshold > 0 else 0
         # Token/span bookkeeping above runs unconditionally (a sub-agent's tool calls burn real tokens against the same
@@ -1218,67 +852,11 @@ def main():
     usage = (ev.get("message") or {}).get("usage") or {}
     tokens = context_tokens(usage)
 
-    # PG mode never reaches the sqlite3.connect below: every read and write is the dashboard's (see main_pg and the
-    # module docstring). Decided FIRST, so a stale SQLite file is not even opened.
+    # PostgreSQL is the only data path: every read and write is the dashboard's (see main_pg and the module docstring).
+    # Not on PostgreSQL: a no-op. Telemetry and context injection never block a tool call, so this is silent: no write
+    # anywhere (no SQLite file, no spool, no stderr line), exit 0.
     if hook_pg_mode.pg_mode():
         main_pg(agent_id, session_id, transcript_path, tool_name, cc_subagent_uuid, ev, tokens)
-        sys.exit(0)
-    if hook_pg_mode.store_marker_present():
-        # a rule drift: the marker says PostgreSQL, the stale SQLite file is not opened (P-E); the telemetry is dropped
-        sys.stderr.write("context-watchdog: the PostgreSQL install marker (store/.pg-installed) is present; the SQLite file is not opened\n")
-        sys.exit(0)
-
-    try:
-        conn = sqlite3.connect(ledger_lib.db_path(), timeout=5)
-        conn.execute("PRAGMA busy_timeout=5000")
-    except Exception:
-        sys.exit(0)
-
-    try:
-        write_token_row(conn, agent_id, session_id, ev, tool_name)
-
-        # F3 (#800): agent.turn + model.call spans, same PostToolUse call.
-        # A missing turn boundary (e.g. transcript truncated past the turn's
-        # start) still lets the model.call span through, just without a
-        # parent -- best-effort, never blocks token_row/HANDOFF logic below.
-        ev_ts = _parse_ts(ev.get("timestamp"))
-        turn_span_id = None
-        if ev_ts is not None:
-            turn_ev = find_turn_start_event(transcript_path, before_ts=ev_ts)
-            if turn_ev is not None:
-                turn_span_id = write_agent_turn_span(conn, agent_id, session_id, turn_ev, ev_ts * 1000)
-                if turn_span_id:
-                    close_stale_turn_spans(conn, session_id, turn_span_id)
-        write_model_call_span(conn, agent_id, session_id, ev, turn_span_id,
-                              duration_ms=model_call_duration_ms(transcript_path, ev))
-        conn.commit()
-
-        # SQLite mode: the local reads, as ever (PG mode returned above, main_pg).
-        threshold = _read_gate_threshold(agent_id)
-        pct = (tokens / threshold) if threshold > 0 else 0
-        build_text = lambda: render_handoff(facts_from_sqlite(conn, agent_id), pct, tokens, threshold)  # noqa: E731
-        # Token/span bookkeeping above runs unconditionally (a sub-agent's
-        # tool calls burn real tokens against the same account and should
-        # still count toward CostOps budget tracking); only the HANDOFF path
-        # -- additionalContext injection and the audit-log 'handoff' row --
-        # is fleet-agent-session-only.
-        if pct >= CONTEXT_PCT_THRESHOLD and not cc_subagent_uuid:
-            now_ts = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
-            should_emit, handoff, content_hash = should_emit_handoff(
-                conn, agent_id, session_id, pct, now_ts, build_text,
-            )
-            if should_emit:
-                if handoff is None:
-                    handoff = build_text()
-                if content_hash is None:
-                    content_hash = _hash_handoff_text(handoff)
-                emit_handoff(handoff)
-                record_handoff_audit(conn, agent_id, session_id, tool_name, pct, content_hash)
-    except Exception:
-        pass  # logging-category hook: never fail the tool call
-    finally:
-        conn.close()
-
     sys.exit(0)
 
 

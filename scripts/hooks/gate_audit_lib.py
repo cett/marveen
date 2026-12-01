@@ -4,16 +4,17 @@ A gate calls `audited('<gate-name>', main)` instead of `main()`. After main() ha
 sys.exit(0) = allow, sys.exit(2) = deny), the wrapper records the outcome and exits with EXACTLY the status the
 gate chose:
 
-  * store/claudeclaw.db gate_decision_counts: one running count per (gate, decision, reason). Feeds the
+  * gate_decision_counts: one running count per (gate, decision, reason). Feeds the
     marveen.gate.decisions OTLP counter, so an allow rate exists at all.
   * hook_audit_log: one 'deny' row, only for a gate that does not post its own (deny_row=True).
+  Both are written by the dashboard (POST /api/v1/hooks/gate-audit, see POSTGRESQL below). This module opens NO database:
+  on an install that is not on PostgreSQL it records nothing, silently, and never touches the SQLite file.
 
 THE GATE'S VERDICT IS NEVER AT STAKE HERE (the rules of the H5b review):
   1. The decision is made first. This code only runs once main() has raised SystemExit (or returned), and
      whatever happens in here, the original SystemExit is re-raised unchanged: same code, same stderr.
-  2. Every failure is swallowed (a locked database, a missing table or file, a full disk, a bad path, a
-     programming error here, even an interrupt during the write). The write opens the database with
-     mode=rw (never creates one), waits at most BUSY_TIMEOUT_MS for a lock, and is cut off after
+  2. Every failure is swallowed (an unreachable dashboard, a full disk, a bad path, a
+     programming error here, even an interrupt during the write). The write is cut off after
      WRITE_BUDGET_S, so a gate's total run time grows by a few milliseconds and by 1.2 s at the very worst.
   3. The gate imports this module inside try/except: a missing or broken file leaves the gate exactly as it
      was before (see the import stanza at the bottom of each gate).
@@ -40,8 +41,8 @@ a tool call cannot change the environment of a hook process. Neither names an ag
 (unattributed), never a guess. The tenant is not resolved either (tenant_id stays NULL = unresolved, as for
 any row whose tenant cannot be told).
 
-POSTGRESQL MODE (hook_pg_mode.pg_mode(), no explicit db_path). The frozen SQLite file is never written. The gate asks the
-dashboard instead: POST /api/v1/hooks/gate-audit, ONE call under ROUTE_DEADLINE_S (one attempt, no retry, a refused
+POSTGRESQL (hook_pg_mode.pg_mode(); the only data path: without it nothing is recorded and nothing is written anywhere, the
+SQLite file is never opened). The gate asks the dashboard: POST /api/v1/hooks/gate-audit, ONE call under ROUTE_DEADLINE_S (one attempt, no retry, a refused
 connection returns at once), inside the same WRITE_BUDGET_S alarm. The route writes the counts and the deny rows in one
 transaction and takes the agent from the TOKEN (this module presents the token of _trusted_agent_id(), never one picked from
 the event's cwd). A process with no trusted agent has no token to present: NOTHING is filed (see Q-H2b-b in the PR).
@@ -66,11 +67,9 @@ that deny is not counted. Pure stdlib.
 import json
 import os
 import signal
-import sqlite3
 import string
 import sys
 import time
-from urllib.parse import quote
 
 # Every gate that may record. A name outside this list is never written: `gate` becomes a column value.
 GATES = frozenset({
@@ -92,10 +91,9 @@ class DenyExit(SystemExit):
         super().__init__(code)
         self.reason = reason
 
-BUSY_TIMEOUT_MS = 200
 WRITE_BUDGET_S = 1
 
-# PostgreSQL mode (see the module docstring). Limits mirror src/web/routes/hooks-gate-audit.ts (pinned by a parity cell).
+# The dashboard route (see the module docstring). Limits mirror src/web/routes/hooks-gate-audit.ts (pinned by a parity cell).
 ROUTE_PATH = '/api/v1/hooks/gate-audit'
 ROUTE_DEADLINE_S = 0.8
 SPOOL_DIR_NAME = '.gate-audit-spool'
@@ -221,44 +219,7 @@ def _db_path():
     return hook_db_path.db_path()
 
 
-def _write(path, gate, decision, reason, agent_id, deny_row, session_id=None):
-    now = int(time.time())
-    con = sqlite3.connect('file:%s?mode=rw' % quote(path), uri=True, timeout=BUSY_TIMEOUT_MS / 1000.0)
-    try:
-        con.execute('PRAGMA busy_timeout=%d' % BUSY_TIMEOUT_MS)
-        con.execute(
-            'INSERT INTO gate_decision_counts (gate, decision, reason, count, first_at, updated_at) '
-            'VALUES (?, ?, ?, 1, ?, ?) '
-            'ON CONFLICT(gate, decision, reason) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at',
-            (gate, decision, reason, now, now))
-        if deny_row and decision == 'deny':
-            # No tool_name / content_hash / session_id column on purpose: the row names the gate, the verdict, a
-            # reason code and the agent, plus the session id as trace_id when the event gave a usable one.
-            # (tenant_id stays NULL: a gate process cannot resolve it.)
-            trace_id = clean_session_id(session_id)
-            legacy = ('INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, '
-                      'session_id, trigger_source) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?)')
-            legacy_args = (now, agent_id, 'PreToolUse', 'deny', reason, gate)
-            if trace_id is None:
-                con.execute(legacy, legacy_args)
-            else:
-                try:
-                    con.execute(
-                        'INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, '
-                        'session_id, trigger_source, trace_id) VALUES (?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?)',
-                        legacy_args + (trace_id,))
-                except sqlite3.OperationalError as exc:
-                    # A database that has not run migration 0088 yet has no trace_id column: file the row without
-                    # it rather than lose the denial (and, with it, the count written just above).
-                    if 'trace_id' not in str(exc):
-                        raise
-                    con.execute(legacy, legacy_args)
-        con.commit()
-    finally:
-        con.close()
-
-
-# ---- PostgreSQL mode: one route call, a deny spool and an aggregated counts file ------------------------------------------
+# ---- PostgreSQL: one route call, a deny spool and an aggregated counts file ------------------------------------------
 # The spool pattern of ledger_lib (append-only and bounded, claimed by rename, put back on failure) with this module's own
 # path, caps, batch and payload: ledger_lib's helpers are bound to the ledger route and its entry shape, and importing it
 # costs urllib and a stderr warning a gate must not gain, so they do not fit as they are.
@@ -266,12 +227,6 @@ def _write(path, gate, decision, reason, agent_id, deny_row, session_id=None):
 def _pg_mode():
     import hook_pg_mode
     return hook_pg_mode.pg_mode()
-
-
-def _marker_refuses_sqlite():
-    """The PostgreSQL install marker is present (P-E): the frozen SQLite file is not written, whatever the other rule says."""
-    import hook_pg_mode
-    return hook_pg_mode.store_marker_present()
 
 
 def _spool_paths(agent_id):
@@ -553,8 +508,8 @@ def _raise_budget(_signum, _frame):
     raise _WriteBudgetExceeded()
 
 
-def record(gate, decision, reason, agent_id=None, deny_row=False, db_path=None, session_id=None):
-    """Record one gate outcome. Returns True when it was written. NEVER raises: see the module docstring.
+def record(gate, decision, reason, agent_id=None, deny_row=False, session_id=None):
+    """Record one gate outcome. Returns True when it was delivered (False: not on PostgreSQL, or not delivered). NEVER raises: see the module docstring.
     `session_id` becomes the trace_id of a deny row when it passes clean_session_id."""
     try:
         if gate not in GATES or decision not in DECISIONS:
@@ -572,19 +527,14 @@ def record(gate, decision, reason, agent_id=None, deny_row=False, db_path=None, 
             previous = signal.signal(signal.SIGALRM, _raise_budget)
             signal.alarm(WRITE_BUDGET_S)
             armed = True
-        except BaseException:  # noqa: BLE001 -- no SIGALRM here (not the main thread, Windows): the sqlite timeouts still bound the write
+        except BaseException:  # noqa: BLE001 -- no SIGALRM here (not the main thread, Windows): the route deadline still bounds the call
             pass
         try:
-            # An explicit db_path is the SQLite seam of the tests; a gate never passes one. On a PostgreSQL install the
-            # frozen file is not written: the gate asks the dashboard (see the module docstring).
-            if db_path is None and _pg_mode():
-                return _record_pg(gate, decision, reason, agent_id, deny_row, session_id)
-            if db_path is None and _marker_refuses_sqlite():
-                # a rule drift (the marker says PostgreSQL, the SQLite arm was reached): the frozen file is not touched
-                sys.stderr.write('gate-audit: the PostgreSQL install marker (store/.pg-installed) is present; the SQLite file is not written\n')
+            # PostgreSQL is the only data path (see the module docstring). Not on it: nothing is recorded, nothing is
+            # written anywhere (no file, no spool, no stderr line): telemetry never blocks or noises a tool call.
+            if not _pg_mode():
                 return False
-            _write(db_path or _db_path(), gate, decision, reason, agent_id, deny_row, session_id)
-            return True
+            return _record_pg(gate, decision, reason, agent_id, deny_row, session_id)
         finally:
             if armed:
                 try:
