@@ -20,6 +20,7 @@ const SCRIPTS = [
   'agent-tokens',
   'install-seed-tenant',
   'budget-alert-check',
+  'orphan-children-count',
   'claude-plan-rotate-check',
   'materialize-skills',
   'migrate-sqlite-to-pg',
@@ -40,7 +41,7 @@ process.argv.splice(2, 1)
 process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
 // A command whose stdout is a JSON report sends its log lines to stderr. The logger reads this at import, so it is set here,
 // before the script is imported (nothing on the static import path of this file loads the logger).
-if (name === 'migrate-sqlite-to-pg') process.env['LOG_TO_STDERR'] ??= '1'
+if (name === 'migrate-sqlite-to-pg' || name === 'orphan-children-count') process.env['LOG_TO_STDERR'] ??= '1'
 
 await ensureConfigSnapshot()
 await import(`./${name}.ts`)

@@ -38,6 +38,44 @@ beforeAll(async () => {
   })
 }, 60000)
 
+describe('the keywords side and the tenant branch of the agent LIKE fallback', () => {
+  beforeAll(async () => {
+    await runAs.system('memory-like-nocase-keywords-seed', async () => {
+      // a row the query matches through its keywords only (the content has no such word)
+      await dbx.run(
+        "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, keywords) VALUES (?, ?, 'semantic', ?, ?, 'agent-a', 'warm', ?)",
+        'fixture-chat', 'Egyeb szoveg', SEEDED_AT, SEEDED_AT, 'Kulcsszo',
+      )
+      // the same content word in a second tenant, to see the tenant branch
+      await dbx.run("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-other', 'Other tenant', 1) ON CONFLICT DO NOTHING")
+      await dbx.run(
+        "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, keywords, tenant_id) VALUES (?, ?, 'semantic', ?, ?, 'agent-a', 'warm', ?, 'tenant-other')",
+        'fixture-chat', 'Postgres masik', SEEDED_AT, SEEDED_AT, 'masik',
+      )
+    })
+  })
+
+  it('a query that only the keywords hold finds the row through its keywords, in any case', async () => {
+    await runAs.system('memory-like-nocase-keywords-read', async () => {
+      const lower = await searchMemoriesLikeForAgent('agent-a', 'kulcsszo', 10)
+      expect(lower.map((r) => r.content)).toContain('Egyeb szoveg')
+      const upper = await searchMemoriesLikeForAgent('agent-a', 'KULCSSZO', 10)
+      expect(upper.map((r) => r.content)).toContain('Egyeb szoveg')
+    })
+  })
+
+  it('the tenant argument narrows the agent search: the default tenant does not see the other tenant\'s row, and the other tenant sees only its own', async () => {
+    await runAs.system('memory-like-nocase-tenant-read', async () => {
+      const dflt = (await searchMemoriesLikeForAgent('agent-a', 'postgres', 10, 'default')).map((r) => r.content)
+      expect(dflt).toContain('Postgres tanulas')
+      expect(dflt).not.toContain('Postgres masik')
+      const other = (await searchMemoriesLikeForAgent('agent-a', 'postgres', 10, 'tenant-other')).map((r) => r.content)
+      expect(other).toContain('Postgres masik')
+      expect(other).not.toContain('Postgres tanulas')
+    })
+  })
+})
+
 afterAll(async () => {
   await closePgBackend()
   delete process.env.MARVEEN_PG_URL

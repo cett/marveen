@@ -5,7 +5,7 @@
 
 import { dbx } from './facade.js'
 import { runAs, D2_JOBS } from './context.js'
-import { getServedTenantIds } from './agents.js'
+import { getServedTenantIds, isSharedServedSet } from './agents.js'
 import { getChannelBindingTenant, getServingTenant } from './tenant-channel-bindings.js'
 
 export type LedgerDirection = 'in' | 'out'
@@ -17,7 +17,7 @@ export const LEDGER_CHANNEL = 'telegram'
  *  it is enabled for (getServedTenantIds, the same set agentBelongsToTenant uses). Counting only
  *  the availability rows missed a coordinator enabled for one more tenant. */
 export async function isSharedLedgerAgent(agentId: string): Promise<boolean> {
-  return (await getServedTenantIds(agentId)).length >= 2
+  return isSharedServedSet(await getServedTenantIds(agentId))
 }
 
 export interface LedgerTurnInput {
@@ -101,7 +101,7 @@ export async function recentLedgerTurns(agentId: string, limit = LEDGER_RECENT_D
     // Replay runs at SessionStart, when no prompt has set a tenant context yet. A shared agent would
     // hand one tenant's turns to a session that may serve the other, so it gets nothing.
     const served = await getServedTenantIds(agentId)
-    if (served.length >= 2) return []
+    if (isSharedServedSet(served)) return []
     // A NON-shared agent replays its unbound chats (NULL tenant) and the rows of the tenant it serves, never a row stamped with a
     // tenant it does not serve: inside this system context the tenant policy no longer narrows the read, so the statement does.
     const scope = nonSharedTenantScope(served)
@@ -131,7 +131,7 @@ async function openLedgerQuestionUnscoped(agentId: string): Promise<LedgerOpenQu
   let tenantFilter: string
   const params: (string | number)[] = [agentId]
   const served = await getServedTenantIds(agentId)
-  if (served.length >= 2) {
+  if (isSharedServedSet(served)) {
     const tenant = await getServingTenant(agentId)
     if (tenant === null) return null
     tenantFilter = ' AND tenant_id = ?'

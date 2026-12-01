@@ -142,7 +142,7 @@ export async function tryHandleIdeas(ctx: RouteContext): Promise<boolean> {
     const id = decodeURIComponent(ideaMatch[1])
     const current = await getIdeaById(id)
     if (!current || (!isAdmin && current.tenant_id !== effectiveTenantId)) { json(res, { error: 'not_found', hint: 'Ötlet nem található' }, 404); return true }
-    if (await deleteIdea(id)) { json(res, { ok: true }); return true }
+    if (await deleteIdea(id, ctx.tokenAgentId)) { json(res, { ok: true }); return true }
     json(res, { error: 'not_found', hint: 'Ötlet nem található' }, 404)
     return true
   }

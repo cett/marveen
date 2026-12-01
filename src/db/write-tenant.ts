@@ -2,7 +2,7 @@
 // PostgreSQL move; the columns come from migration 0077). The same rule for every writer, so a
 // row of a shared agent never lands in the wrong tenant and an unresolved one is visibly NULL.
 
-import { getServedTenantIds } from './agents.js'
+import { getServedTenantIds, isSharedServedSet } from './agents.js'
 import { dbx } from './facade.js'
 import { getServingTenantContext } from './tenant-channel-bindings.js'
 
@@ -46,7 +46,7 @@ async function resolveInternal(agentId: string | null | undefined, withSince: bo
   if (serving) {
     if (!withSince) return { tenantId: serving.tenantId, sharedContextSince: null }
     const served = await getServedTenantIds(agentId)
-    return { tenantId: serving.tenantId, sharedContextSince: served.length > 1 ? serving.updatedAt : null }
+    return { tenantId: serving.tenantId, sharedContextSince: isSharedServedSet(served) ? serving.updatedAt : null }
   }
   const served = await getServedTenantIds(agentId)
   if (served.length === 0) return { tenantId: 'default', sharedContextSince: null }

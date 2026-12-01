@@ -245,6 +245,21 @@ describe('list, remove and sessions:clear', () => {
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(0)
   })
 
+  it('remove of a login that went between the lookup and the delete: exit 1, "not removed" on stderr, no Removed line, no audit row, no ping; the sessions are revoked', async () => {
+    const db = await freshDb()
+    const b = await seedUser(db, 'user-b', 'viewer')
+    await seedSessions(db, b, 'user-b', 2)
+    // the row goes after the first revoke and before the delete: the wrapper runs the hook once, right after the real revoke
+    revokeHook.run = () => db.pool.query("DELETE FROM dashboard_users WHERE username = 'user-b'").then(() => undefined)
+    const gone = capture()
+    expect(await runDashboardUserCli(['remove', 'user-b'], gone.io)).toBe(1)
+    expect(gone.stderr()).toContain('"user-b" not removed')
+    expect(gone.stdout()).toBe('')
+    expect(await countOf(db, "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = 'user-b'")).toBe(0)
+    expect((await db.pool.query("SELECT 1 FROM config_change_log WHERE key = 'security.cli_user_remove'")).rows).toHaveLength(0)
+    expect(ping).not.toHaveBeenCalled()
+  })
+
   it('sessions:clear with a user clears that user only; without one it clears every session', async () => {
     const db = await freshDb()
     const a = await seedUser(db, 'user-a', 'admin')

@@ -10,7 +10,7 @@
     "INSERT OR IGNORE": 3,
     "INSERT OR REPLACE": 0,
     "IS [NOT] <param>": 0,
-    "PRAGMA": 12,
+    "PRAGMA": 9,
     "datetime()": 0,
     "instr()": 1,
     "json_extract/json_each": 0,
@@ -18,9 +18,9 @@
     "param IS [NOT] NULL": 0,
     "randomblob()/hex()": 0,
     "raw LIKE": 39,
-    "rowid": 48,
+    "rowid": 23,
     "strftime()": 0,
     "unixepoch()": 42,
-    "vec0/sqlite-vec": 10
+    "vec0/sqlite-vec": 8
   }
 }

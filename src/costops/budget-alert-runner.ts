@@ -84,7 +84,6 @@ export async function runBudgetAlertCheck(nowMs: number = Date.now()): Promise<B
   const statuses = await evaluateBudgets(config, nowMs)
   const state = loadState()
   const undelivered: string[] = []
-  let stateChanged = false
 
   for (const status of statuses) {
     if (status.level === 'ok') continue
@@ -101,9 +100,10 @@ export async function runBudgetAlertCheck(nowMs: number = Date.now()): Promise<B
     }
     entry[lastSentField] = nowMs
     state[status.budget.id] = entry
-    stateChanged = true
+    // saved now, not after the loop: a throw later in the run (a formatting or channel failure) must not take the cooldown of
+    // a budget that was already delivered with it, or the next run would send that alert a second time
+    saveState(state)
   }
 
-  if (stateChanged) saveState(state)
   return { statuses, undelivered }
 }

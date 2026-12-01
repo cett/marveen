@@ -77,6 +77,10 @@ def strip_comments(text):
 # reviewed on its own. An exact path, never a pattern: a file of the same name elsewhere is counted.
 DIALECT_HOME = (os.path.join("db", "dialect.ts"), os.path.join("db", "like.ts"))
 
+# The copy tool (db/pg-copy/) reads the SQLite source on purpose: its rowid, its PRAGMAs and its sqlite-vec table are the
+# source side of the copy, not a dialect leak. A path prefix, so every file of the tool is exempt and nothing else is.
+DIALECT_EXEMPT_PREFIX = os.path.join("db", "pg-copy") + os.sep
+
 
 def is_production_ts(rel):
     if not rel.endswith(".ts") or rel.endswith(".d.ts"):
@@ -101,7 +105,7 @@ def scan(src_dir=None):
         dirnames[:] = sorted(d for d in dirnames if d != "node_modules")
         for fn in sorted(filenames):
             rel = os.path.relpath(os.path.join(dirpath, fn), src_dir)
-            if not is_production_ts(rel) or rel in DIALECT_HOME:
+            if not is_production_ts(rel) or rel in DIALECT_HOME or rel.startswith(DIALECT_EXEMPT_PREFIX):
                 continue
             with open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore") as f:
                 counts = count_text(f.read())
