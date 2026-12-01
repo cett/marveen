@@ -918,6 +918,12 @@ export async function getServedTenantIds(agentId: string): Promise<string[]> {
   return primary && !ids.includes(primary.id) ? [primary.id, ...ids] : ids
 }
 
+/** The one "shared agent" rule: an agent that serves two or more tenants, given the set getServedTenantIds returns. Every
+ *  caller (the conversation ledger, the in-flight turns) uses this, so the threshold lives in one place. */
+export function isSharedServedSet(served: readonly string[]): boolean {
+  return served.length >= 2
+}
+
 // Schedules (SQL-backed, replaces file-based scheduled-tasks-io)
 
 // ── Blackboard reads/updates used by routes/blackboard.ts ────────────
