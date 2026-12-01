@@ -26,6 +26,7 @@ import {
   listPendingRevisions, decideSkillRevision, getRevisionDetail,
 } from '../../db.js'
 import { frontmatterBlock } from '../skill-frontmatter-name.js'
+import { answerSkillContentTooLarge } from '../skill-content-response.js'
 
 function parseFrontmatterField(content: string, field: string): string {
   const fmBlock = frontmatterBlock(content)
@@ -439,7 +440,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     let createResult: CreateSkillResult
     try {
       createResult = await createSkill({ id: sqlId, name: skillName, description, content: skillMd, tenant_id: 'fleet', is_global: true }, actor, {}, { gatePrivilege: true })
-    } catch {
+    } catch (err) {
+      // over the text ceiling is a 413 with the limit, not "already exists"
+      if (answerSkillContentTooLarge(err, res)) return true
       json(res, { error: 'conflict', hint: 'Skill already exists' }, 409)
       return true
     }

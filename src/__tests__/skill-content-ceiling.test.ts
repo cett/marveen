@@ -198,7 +198,24 @@ describe('the web answer', () => {
   })
 })
 
+// Whitespace-tolerant: a statement split over lines or spaced differently is still a writer (a `\s+` between every word).
+const WRITES = /INSERT\s+INTO\s+skills\s*\(|UPDATE\s+skills\s+SET\s+(?:content|\$\{sets)/
+
 describe('no writer of skills.content can forget the ceiling', () => {
+  it.each([
+    ['one space', 'INSERT INTO skills (id)'],
+    ['no space before the column list', 'INSERT INTO skills(id)'],
+    ['a line break between the words', 'INSERT\n  INTO skills\n  (id)'],
+    ['an UPDATE with content', 'UPDATE skills SET content = ?'],
+    ['an UPDATE split over lines', 'UPDATE skills\n   SET\n   content = ?'],
+    ['an UPDATE with a dynamic set list', 'UPDATE skills SET ${sets}'],
+  ])('the source scan recognises a writer: %s', (_n, sql) => { expect(WRITES.test(sql)).toBe(true) })
+  it.each([
+    ['a SELECT', 'SELECT content FROM skills'],
+    ['an UPDATE of another column', 'UPDATE skills SET status = ?'],
+    ['another table', 'INSERT INTO skill_files (id)'],
+  ])('and does not flag a statement that does not write the text: %s', (_n, sql) => { expect(WRITES.test(sql)).toBe(false) })
+
   function sources(dir: string): string[] {
     const out: string[] = []
     for (const name of readdirSync(dir)) {
@@ -212,7 +229,6 @@ describe('no writer of skills.content can forget the ceiling', () => {
 
   it('every function with an INSERT INTO skills or an UPDATE skills ... content calls assertSkillContentWithinCeiling', () => {
     const root = fileURLToPath(new URL('..', import.meta.url))
-    const WRITES = /INSERT INTO skills \(|UPDATE skills SET (?:content|\$\{sets)/
     const offenders: string[] = []
     let writers = 0
     for (const file of sources(root)) {

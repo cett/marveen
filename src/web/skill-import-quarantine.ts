@@ -13,7 +13,7 @@ import { logger } from '../logger.js'
 import { STORE_DIR } from '../config.js'
 import type { ProposedFile, SkillActor } from '../db.js'
 import { getSkill, quarantineSkillImport } from '../db.js'
-import { MAX_SKILL_FILES_PER_SKILL, MAX_SKILL_FILE_BYTES, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
+import { MAX_SKILL_FILES_PER_SKILL, MAX_SKILL_FILE_BYTES, SkillContentTooLargeError, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
 
 /** Ceilings on what an archive may declare, checked before anything is unzipped (a declared size is a promise, unzip still enforces it). */
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
@@ -201,6 +201,11 @@ export async function quarantineStagedSkills(
         return out
       }
     } catch (err) {
+      // over the text ceiling: the writer refused before any row existed; say why (the limit), the others go on
+      if (err instanceof SkillContentTooLargeError) {
+        out.refused.push({ skill: dirName, hint: `Skill content too large (${err.bytes} bytes, max ${err.limit} bytes). Keep SKILL.md short and move long material into companion files.` })
+        continue
+      }
       logger.warn({ dirName, err }, 'Failed to record the imported skill as a pending revision')
       out.refused.push({ skill: dirName, hint: 'Recording the skill failed' })
     }
