@@ -236,13 +236,15 @@ describe('frontmatterName: linear time, whatever the shape of the text', () => {
     const t0 = performance.now()
     frontmatterBlock(text)
     frontmatterName(text)
-    expect(performance.now() - t0).toBeLessThan(250)
+    // the legacy expression needs 64 s here (3.6 s at a quarter of the size); the limit is loose on purpose, a loaded CI machine
+    // takes 3x the quiet time of the linear read (about 0.1 s)
+    expect(performance.now() - t0).toBeLessThan(2000)
   })
   it('the head read of such a skill (a truncated head with no closing fence, then the full read) is linear too', async () => {
     const text = `---${'\n'.repeat(BREAKS)}x`
     const t0 = performance.now()
     const got = await frontmatterNameOfHead(text.slice(0, 8192), true, () => Promise.resolve(text))
     expect(got).toBeNull()
-    expect(performance.now() - t0).toBeLessThan(250)
+    expect(performance.now() - t0).toBeLessThan(2000)
   })
 })
