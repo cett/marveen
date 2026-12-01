@@ -164,7 +164,7 @@ describe('tenant-context (the caller\'s own row)', () => {
   const downgrades = () => dbx.all<{ agent_id: string; entity: string; entity_id: string | null; tenant_id: string | null; detail: string | null }>(
     "SELECT agent_id, entity, entity_id, tenant_id, detail FROM agent_audit_log WHERE action = 'context_downgrade' ORDER BY id")
   const BOUND = { status: 'bound', tenant_id: 'tenant-x', source: 'src-bound', session_id: 'sess-1' }
-  const DEFAULT = { status: 'default', tenant_id: 'default', source: 'src-default', session_id: 'sess-2' }
+  const DEFAULT = { status: 'default', tenant_id: 'default', source: 'channel:telegram:123456', session_id: 'sess-2' }
 
   it('bound -> default leaves exactly one row, naming the PREVIOUS tenant, with no content, and the answer is unchanged', async () => {
     expect((await put(BOUND)).status).toBe(200)
@@ -174,9 +174,21 @@ describe('tenant-context (the caller\'s own row)', () => {
     const rows = await downgrades()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ agent_id: 'agent-a', entity: 'agent', entity_id: 'agent-a', tenant_id: 'tenant-x' })
-    expect(JSON.parse(rows[0]!.detail!)).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_source: 'src-default', session_id: 'sess-2' })
+    // the row is the PREVIOUS tenant's: the new source is only its KIND, the external id of the new conversation never reaches it
+    expect(JSON.parse(rows[0]!.detail!)).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_source: 'channel', session_id: 'sess-2' })
+    expect(rows[0]!.detail).not.toContain('123456')
     // the new row still REPLACES the old one (the detection changes nothing about the write)
-    expect(await row()).toEqual({ status: 'default', tenant_id: 'default', source: 'src-default', session_id: 'sess-2' })
+    expect(await row()).toEqual({ status: 'default', tenant_id: 'default', source: 'channel:telegram:123456', session_id: 'sess-2' })
+  })
+
+  it.each([
+    ['message:42', 'message'], ['scheduled:nightly-job', 'scheduled'], ['local', 'local'], ['weird:thing:9', 'other'], ['', 'other'], ['channel', 'channel'],
+  ])('the new source %j is recorded as the kind %j only', async (src, kind) => {
+    await put(BOUND)
+    await put({ ...DEFAULT, source: src })
+    const d = JSON.parse((await downgrades())[0]!.detail!) as { new_source: string }
+    expect(d.new_source).toBe(kind)
+    expect((await downgrades())[0]!.detail).not.toContain('nightly-job')
   })
 
   it.each([
