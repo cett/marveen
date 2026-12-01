@@ -17,10 +17,10 @@
     "lastInsertRowid": 2,
     "param IS [NOT] NULL": 0,
     "randomblob()/hex()": 0,
-    "raw LIKE": 42,
+    "raw LIKE": 39,
     "rowid": 48,
     "strftime()": 0,
-    "unixepoch()": 44,
+    "unixepoch()": 42,
     "vec0/sqlite-vec": 10
   }
 }

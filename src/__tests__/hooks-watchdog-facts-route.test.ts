@@ -1,8 +1,8 @@
 // POST /api/hooks/watchdog-facts (HANDOFF facts, the dedup baseline) and POST /api/hooks/watchdog-record (the hook's writes and the
 // threshold in ONE round trip), served to the context watchdog hook in PG mode.
 // Real in-memory SQLite (no mocks). The PostgreSQL side (the app role, the row-level isolation between tenants, the identity
-// column as the card number) is src/__tests__/pg/hooks-watchdog-facts.pg.test.ts; the real Python hook against this real route
-// is hooks-tenant-python-differential.test.ts (the context-watchdog cells). Neutral fixtures only (agent-a, agent-b).
+// column as the card number) is src/__tests__/pg/hooks-watchdog-facts.pg.test.ts; the Python hook's side (what it asks and
+// POSTs, against a stub dashboard) is scripts/__tests__/context-watchdog-pg.test.py. Neutral fixtures only (agent-a, agent-b).
 //
 // What these cells pin (each has a red a removed guard would give):
 //   - the caller is the agent the TOKEN names; an agent_id in the body is ignored, and no token agent is a 403
