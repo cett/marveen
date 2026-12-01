@@ -1,4 +1,5 @@
-// A fixed corpus for the containment cells of the memory vector search, shared by the SQLite and the PostgreSQL file.
+// A fixed corpus for the containment cells of the memory vector search. Its one run is the PostgreSQL file
+// (pg/vec-containment.pg.test.ts); the SQLite containment file that used it was removed.
 // The query is the zero vector. Eight memories have one non-zero component, so their L1, L2 and L-infinity distances are
 // the same |c|; the ninth, (0.8, 0.8), tells L2 from L1: sqrt(1.28) = 1.131 under L2, 1.6 under L1. The neighbours are
 // computed by hand, and no two distances tie:
