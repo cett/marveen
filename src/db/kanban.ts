@@ -753,6 +753,9 @@ export async function deleteKanbanCard(id: string): Promise<boolean> {
   const auditTenant = (await resolveAuditTenants([auditAgent])).get(auditAgent) ?? null
 
   const deleted = await dbx.tx(async (tx) => {
+    // The card's event rows go with it, before the card row: on PostgreSQL the child policy shows a child only through a
+    // visible parent, so an event left behind after the card is gone is invisible to every tenant and stays for ever.
+    await tx.run('DELETE FROM kanban_card_events WHERE card_id = ?', id)
     await tx.run('DELETE FROM kanban_comments WHERE card_id = ?', id)
     await tx.run('DELETE FROM kanban_card_labels WHERE card_id = ?', id)
     const children = (await tx.all('SELECT id FROM kanban_cards WHERE parent_id = ?', id)) as { id: string }[]
