@@ -157,14 +157,6 @@ export const readHookSkillContent = systemJob('hook-tenant-reads', async (id: st
  * REPLACES the old one, so an old tenant never survives a newer prompt. `unknown` and `conflict` carry an empty tenant, which a
  * tenant-scoped write would refuse: that is the second reason for the system context.
  */
-const HOOK_SOURCE_KINDS: ReadonlySet<string> = new Set(['channel', 'message', 'scheduled', 'local'])
-
-/** The kind of a context source descriptor: the part before the first colon, when it is one of the known kinds, else `other`. */
-function hookSourceKind(source: string): string {
-  const kind = source.split(':', 1)[0] ?? ''
-  return HOOK_SOURCE_KINDS.has(kind) ? kind : 'other'
-}
-
 export const recordHookContext = systemJob('hook-tenant-reads', async (agentId: string, status: string, tenantId: string, source: string, sessionId: string): Promise<boolean> => {
   // The caller cannot assert a tenant it does not serve: a `bound` context needs the agent to be enabled for that tenant now
   // (the hook only ever writes one after the same check), and a `default` context carries the default tenant and nothing else.
@@ -188,16 +180,16 @@ export const recordHookContext = systemJob('hook-tenant-reads', async (agentId: 
     // Only bound -> default: the context of an agent that WAS bound to a tenant is now the default tenant's. bound -> another
     // tenant (a normal change of conversation), and anything from or to `unknown` or `conflict`, is not a downgrade and writes
     // nothing. The row belongs to the PREVIOUS tenant (its owner can see that its context was dropped to the default), carries
-    // no content (ids, source descriptors and the session id only), and is part of the transaction: no change without its trace.
+    // no content (the previous tenant and previous source only; nothing of the new context), and is part of the transaction: no change without its trace.
     if (prev?.status === 'bound' && status === 'default') {
       await writeAgentAuditLog({
         agent_id: agentId,
         entity: 'agent',
         action: 'context_downgrade',
         entity_id: agentId,
-        // The row is visible to the PREVIOUS tenant, so it carries nothing of the new (default) context but its KIND: the new source
-        // descriptor can hold an id of another conversation (a channel's external id), which is not this tenant's to see.
-        detail: { previous_tenant: prev.tenant_id, previous_source: prev.source, new_source: hookSourceKind(source), session_id: sessionId },
+        // The row is visible to the PREVIOUS tenant, so it carries nothing of the new (default) context: neither its source descriptor
+        // (a channel's external id is another conversation's) nor its session id. Those stay in the agent's current context row.
+        detail: { previous_tenant: prev.tenant_id, previous_source: prev.source, new_status: 'default' },
         tenant_id: prev.tenant_id,
       }, tx)
     }

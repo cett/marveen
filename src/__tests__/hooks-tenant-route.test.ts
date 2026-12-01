@@ -174,21 +174,27 @@ describe('tenant-context (the caller\'s own row)', () => {
     const rows = await downgrades()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ agent_id: 'agent-a', entity: 'agent', entity_id: 'agent-a', tenant_id: 'tenant-x' })
-    // the row is the PREVIOUS tenant's: the new source is only its KIND, the external id of the new conversation never reaches it
-    expect(JSON.parse(rows[0]!.detail!)).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_source: 'channel', session_id: 'sess-2' })
+    // the row is the PREVIOUS tenant's: it carries exactly the previous tenant, the previous source and the new status, nothing of the new context
+    const detail = JSON.parse(rows[0]!.detail!) as Record<string, unknown>
+    expect(Object.keys(detail).sort()).toEqual(['new_status', 'previous_source', 'previous_tenant'])
+    expect(detail).toEqual({ previous_tenant: 'tenant-x', previous_source: 'src-bound', new_status: 'default' })
+    // neither the external id inside the new source nor the new session id reaches the previous tenant's row
     expect(rows[0]!.detail).not.toContain('123456')
+    expect(rows[0]!.detail).not.toContain('sess-2')
     // the new row still REPLACES the old one (the detection changes nothing about the write)
     expect(await row()).toEqual({ status: 'default', tenant_id: 'default', source: 'channel:telegram:123456', session_id: 'sess-2' })
   })
 
   it.each([
-    ['message:42', 'message'], ['scheduled:nightly-job', 'scheduled'], ['local', 'local'], ['weird:thing:9', 'other'], ['', 'other'], ['channel', 'channel'],
-  ])('the new source %j is recorded as the kind %j only', async (src, kind) => {
+    'channel:telegram:123456', 'message:42', 'scheduled:nightly-job', 'local', 'weird:thing:9', '',
+  ])('the new source %j and the new session id never appear in the row', async (src) => {
     await put(BOUND)
-    await put({ ...DEFAULT, source: src })
-    const d = JSON.parse((await downgrades())[0]!.detail!) as { new_source: string }
-    expect(d.new_source).toBe(kind)
-    expect((await downgrades())[0]!.detail).not.toContain('nightly-job')
+    await put({ ...DEFAULT, source: src, session_id: 'sess-new-9' })
+    const rows = await downgrades()
+    expect(rows).toHaveLength(1)
+    expect(Object.keys(JSON.parse(rows[0]!.detail!) as object).sort()).toEqual(['new_status', 'previous_source', 'previous_tenant'])
+    expect(rows[0]!.detail).not.toContain('sess-new-9')
+    if (src) expect(rows[0]!.detail).not.toContain(src)
   })
 
   it.each([
