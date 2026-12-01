@@ -253,8 +253,9 @@ function pgInstallMarkerPresent(): boolean {
  * reader, not a copy of it.
  */
 export function pgInstallMarkerPresentIn(storeDir: string): boolean {
+  // lstat, not stat: an entry at the marker path counts, a dangling symlink included (the shell reader and the hook side agree)
   try {
-    statSync(join(storeDir, PG_INSTALL_MARKER))
+    lstatSync(join(storeDir, PG_INSTALL_MARKER))
     return true
   } catch (err) {
     return (err as NodeJS.ErrnoException).code !== 'ENOENT'
