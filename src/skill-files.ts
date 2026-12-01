@@ -2,6 +2,8 @@
 // by the DB layer, the API and the on-disk generation. They live in the
 // skill_files table (migration 0063); SKILL.md itself is skills.content.
 
+import { frontmatterNameTerminator } from './web/skill-frontmatter-name.js'
+
 export const MAX_SKILL_FILE_BYTES = 5 * 1024 * 1024
 export const MAX_SKILL_FILES_PER_SKILL = 200
 
@@ -35,6 +37,29 @@ export function assertSkillContentWithinCeiling(content: string): void {
   const bytes = Buffer.byteLength(content, 'utf8')
   if (bytes > MAX_SKILL_CONTENT_BYTES) throw new SkillContentTooLargeError(bytes)
 }
+
+/** A `name:` line of the frontmatter holds a line terminator other than `\n` (see frontmatterNameTerminator). `which` names it. */
+export class SkillFrontmatterNameError extends Error {
+  readonly which: string
+  constructor(which: string) {
+    super(`the frontmatter name of a skill holds a line terminator (${which})`)
+    this.name = 'SkillFrontmatterNameError'
+    this.which = which
+  }
+}
+
+/**
+ * The ONE check every writer of `skills.content` runs on the text it writes: the ceiling (SkillContentTooLargeError) and the
+ * frontmatter name lint (SkillFrontmatterNameError). A write is refused BEFORE any row, trail row or revision exists. Rows that are
+ * like this already are not touched (none is, today: measured 2026-12-01); a rewrite of such a row with the same text is refused
+ * like any new write. The structural cell in src/__tests__/skill-content-ceiling.test.ts fails for a writer that does not call it.
+ */
+export function assertSkillContentAcceptable(content: string): void {
+  assertSkillContentWithinCeiling(content)
+  const which = frontmatterNameTerminator(content)
+  if (which) throw new SkillFrontmatterNameError(which)
+}
+
 const MAX_REL_PATH_LENGTH = 200
 
 /**

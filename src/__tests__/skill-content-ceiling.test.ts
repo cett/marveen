@@ -1,4 +1,4 @@
-// The write-time ceiling of SKILL.md (skills.content): MAX_SKILL_CONTENT_BYTES, enforced by assertSkillContentWithinCeiling at EVERY
+// The write-time ceiling of SKILL.md (skills.content): MAX_SKILL_CONTENT_BYTES, enforced by assertSkillContentAcceptable (the ceiling and the frontmatter name lint) at EVERY
 // db-layer writer of the column. A write that carries content over the ceiling is refused with SkillContentTooLargeError BEFORE any row,
 // trail row or pending revision exists; the central handler of the web server answers it 413 limit_exceeded.
 //
@@ -16,13 +16,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter } from 'node:events'
 import {
-  MAX_SKILL_CONTENT_BYTES, SkillContentTooLargeError, assertSkillContentWithinCeiling,
+  MAX_SKILL_CONTENT_BYTES, SkillContentTooLargeError, SkillFrontmatterNameError, assertSkillContentWithinCeiling,
 } from '../skill-files.js'
 import {
   createSkill, deleteSkill, getSkill, insertFleetSkillFromFile, quarantineSkillImport, seedSkillIfAbsent, setSkillContent, updateSkill,
 } from '../db/tasks.js'
 import { decideSkillRevision, submitPendingRevision } from '../db/skill-revisions.js'
-import { answerSkillContentTooLarge } from '../web/skill-content-response.js'
+import { answerSkillContentRefused } from '../web/skill-content-response.js'
 import { useTestDb } from './helpers/with-test-db.js'
 
 const { dbx } = useTestDb()
@@ -138,6 +138,66 @@ describe('every writer of skills.content refuses a text over the ceiling and wri
   })
 })
 
+// The second rule of the same choke point (assertSkillContentAcceptable): a `name:` line of the frontmatter with a CR, U+2028 or
+// U+2029 in it is refused at every writer, before any row, trail row or revision exists. (The rule itself, character by
+// character, is pinned in skill-frontmatter-name-lint.test.ts; here: that every writer applies it, and that nothing is written.)
+describe('a frontmatter name with a line terminator is refused at every writer', () => {
+  const CHARS: Array<[string, string]> = [['CR', '\r'], ['U+2028', String.fromCharCode(0x2028)], ['U+2029', String.fromCharCode(0x2029)]]
+  const badFor = (ch: string): string => `---\nname: skill${ch}a\n---\nbody`
+  const GOOD = '---\nname: skill-a\n---\nbody'
+
+  it.each(CHARS)('createSkill refuses %s and writes nothing (the gated path too)', async (_n, ch) => {
+    await expect(createSkill({ id: 'skill-a', name: 'skill-a', content: badFor(ch), tenant_id: 'fleet' }, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    await expect(createSkill({ id: 'skill-a', name: 'skill-a', content: badFor(ch) + '\nallowed-tools: Bash', tenant_id: 'fleet' }, ACTOR, {}, { gatePrivilege: true })).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    expect(await skillCount()).toBe(0)
+    expect(await revisionCount()).toBe(0)
+  })
+
+  it('every other writer refuses it too, and leaves the old text and the revisions as they were', async () => {
+    const bad = badFor(String.fromCharCode(0x2028))
+    await insertRaw('skill-a', 'old text')
+    await expect(setSkillContent('skill-a', bad, 2, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    await expect(updateSkill('skill-a', { content: bad }, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    await expect(insertFleetSkillFromFile('global/skill-b', 'skill-b', bad, true, 2, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    await expect(quarantineSkillImport({ id: 'skill-c', name: 'skill-c', description: '', content: bad, tenant_id: 'fleet', is_global: false, files: [] }, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    await expect(seedSkillIfAbsent({ id: 'global/skill-d', name: 'skill-d', description: '', content: bad, tenant_id: 'fleet', is_global: true }, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    expect(await contentOf('skill-a')).toBe('old text')
+    expect(await skillCount()).toBe(1)
+    expect(await revisionCount()).toBe(0)
+  })
+
+  it('the activation of a pending proposal with such a name (queued below the writers) is refused and rolled back', async () => {
+    await insertRaw('skill-a', 'live text')
+    const { revision } = await dbx.tx((tx) => submitPendingRevision(tx, {
+      skill: { id: 'skill-a', tenant_id: 'fleet' }, action: 'modify', content: badFor('\r'), files: [], actor: ACTOR, touchesPrivilege: false,
+    }))
+    await expect(decideSkillRevision(revision.id, 'activate', DECIDER)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    expect(await contentOf('skill-a')).toBe('live text')
+    expect((await dbx.get<{ status: string }>('SELECT status FROM skill_revisions WHERE id = ?', revision.id))?.status).toBe('pending')
+  })
+
+  it('a clean name and a CRLF file are still written (the lint does not move the boundary)', async () => {
+    expect((await createSkill({ id: 'skill-a', name: 'skill-a', content: GOOD, tenant_id: 'fleet' }, ACTOR)).outcome).toBe('created')
+    const crlf = '---\r\nname: skill-b\r\n---\r\nbody\r\n'
+    expect((await createSkill({ id: 'skill-b', name: 'skill-b', content: crlf, tenant_id: 'fleet' }, ACTOR)).outcome).toBe('created')
+    expect(await contentOf('skill-b')).toBe(crlf)
+  })
+
+  it('a row that has such a name already stays readable and deletable, a write that carries no content passes, and the same text is refused again', async () => {
+    const bad = badFor('\r')
+    await insertRaw('skill-a', bad)
+    expect((await getSkill('skill-a'))?.content).toBe(bad)
+    expect((await updateSkill('skill-a', { description: 'd' }, ACTOR)).outcome).toBe('updated')
+    await expect(updateSkill('skill-a', { content: bad }, ACTOR)).rejects.toBeInstanceOf(SkillFrontmatterNameError)
+    expect(await deleteSkill('skill-a', ACTOR)).toBe(true)
+  })
+
+  it('when both rules are broken the ceiling answers first (one error, a stable order)', async () => {
+    const both = badFor('\r') + 'x'.repeat(C)
+    await expect(createSkill({ id: 'skill-a', name: 'skill-a', content: both, tenant_id: 'fleet' }, ACTOR)).rejects.toBeInstanceOf(SkillContentTooLargeError)
+  })
+})
+
 describe('a row that is over the ceiling already', () => {
   it('stays readable and deletable', async () => {
     await insertRaw('skill-a', overCeiling)
@@ -182,18 +242,26 @@ describe('the web answer', () => {
 
   it('answers 413 limit_exceeded with the limit, and leaves any other error alone', () => {
     const a = fakeRes()
-    expect(answerSkillContentTooLarge(new SkillContentTooLargeError(C + 5), a.res)).toBe(true)
+    expect(answerSkillContentRefused(new SkillContentTooLargeError(C + 5), a.res)).toBe(true)
     expect(a.out.status).toBe(413)
     expect(a.out.body).toMatchObject({ error: 'limit_exceeded', field: 'content' })
     expect(JSON.stringify(a.out.body)).toContain(String(C))
     const b = fakeRes()
-    expect(answerSkillContentTooLarge(new Error('other'), b.res)).toBe(false)
+    expect(answerSkillContentRefused(new Error('other'), b.res)).toBe(false)
     expect(b.out.status).toBe(0)
+  })
+
+  it('answers 400 invalid_value for a frontmatter name with a line terminator, the character named in the hint', () => {
+    const a = fakeRes()
+    expect(answerSkillContentRefused(new SkillFrontmatterNameError('U+2029'), a.res)).toBe(true)
+    expect(a.out.status).toBe(400)
+    expect(a.out.body).toMatchObject({ error: 'invalid_value', field: 'content' })
+    expect(JSON.stringify(a.out.body)).toContain('U+2029')
   })
 
   it('the catch of the request handler calls it before the generic 500', () => {
     const src = readFileSync(fileURLToPath(new URL('../web.ts', import.meta.url)), 'utf8')
-    const m = /if \(answerSkillContentTooLarge\(err, res\)\) return[\s\S]{0,600}logger\.error\(\{ err \}, 'Web szerver hiba'\)[\s\S]{0,80}internal_error/.exec(src)
+    const m = /if \(answerSkillContentRefused\(err, res\)\) return[\s\S]{0,600}logger\.error\(\{ err \}, 'Web szerver hiba'\)[\s\S]{0,80}internal_error/.exec(src)
     expect(m, 'handleRequest must answer a SkillContentTooLargeError before the generic 500').not.toBeNull()
   })
 })
@@ -227,7 +295,7 @@ describe('no writer of skills.content can forget the ceiling', () => {
     return out
   }
 
-  it('every function with an INSERT INTO skills or an UPDATE skills ... content calls assertSkillContentWithinCeiling', () => {
+  it('every function with an INSERT INTO skills or an UPDATE skills ... content calls assertSkillContentAcceptable', () => {
     const root = fileURLToPath(new URL('..', import.meta.url))
     const offenders: string[] = []
     let writers = 0
@@ -239,7 +307,7 @@ describe('no writer of skills.content can forget the ceiling', () => {
       for (const chunk of chunks) {
         if (!WRITES.test(chunk)) continue
         writers++
-        if (!chunk.includes('assertSkillContentWithinCeiling(')) offenders.push(`${file.slice(root.length)}: ${/(?:function )(\w+)/.exec(chunk)?.[1] ?? '(unnamed)'}`)
+        if (!chunk.includes('assertSkillContentAcceptable(')) offenders.push(`${file.slice(root.length)}: ${/(?:function )(\w+)/.exec(chunk)?.[1] ?? '(unnamed)'}`)
       }
     }
     // the seven writers of the db layer: createSkill, setSkillContent, insertFleetSkillFromFile, updateSkill, quarantineSkillImport,

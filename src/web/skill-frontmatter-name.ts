@@ -51,6 +51,42 @@ export function frontmatterBlock(text: string): { block: string; usedLastBreak: 
   return null
 }
 
+const NON_LF_TERMINATOR = /[\r\u2028\u2029]/
+
+function terminatorLabel(ch: string): string {
+  return ch === '\r' ? 'CR' : ch === '\u2028' ? 'U+2028' : 'U+2029'
+}
+
+/**
+ * Write-time lint: does a `name:` line of the frontmatter carry a line terminator other than `\n` (and the CR of a CRLF)?
+ * Returns the label of the first such character (`CR`, `U+2028`, `U+2029`), or null.
+ *
+ * Why: this reader (and the tenant-skill gate built on it) ends a line at \n, \r, U+2028 and U+2029, as a JavaScript `.` and `$` do,
+ * while another reader of the same text (a YAML loader, Python's splitlines, the skill loader of Claude Code) may end it only at
+ * \n, or at a different set. A name the gate reads as `a` can then be `a\rb` somewhere else, and a line `description: x\rname: y`
+ * is a name line to this reader and a description to the other. "A frontmatter name contains one" means, exactly, either:
+ *   - the raw text of a `name:` line (from `name:` to the next `\n`, one CR before that `\n` allowed: CRLF files are normal) holds
+ *     a CR, U+2028 or U+2029, or
+ *   - a `name:` line starts right after a terminator that is not `\n` (this reader sees a line start where `\n` readers see none).
+ * EVERY `name:` line of the block is checked, not only the one frontmatterName would return. Other keys and the body are not
+ * looked at: only the name decides what the gate compares. A text with no frontmatter block has no name line.
+ */
+export function frontmatterNameTerminator(content: string): string | null {
+  const found = frontmatterBlock(content)
+  if (!found) return null
+  const block = found.block
+  const lines = /^name:/gm
+  for (let hit = lines.exec(block); hit !== null; hit = lines.exec(block)) {
+    if (hit.index > 0 && block[hit.index - 1] !== '\n') return terminatorLabel(block[hit.index - 1]!)
+    const nl = block.indexOf('\n', hit.index)
+    let raw = block.slice(hit.index, nl === -1 ? block.length : nl)
+    if (raw.endsWith('\r')) raw = raw.slice(0, -1) // the CR of a CRLF line end
+    const bad = NON_LF_TERMINATOR.exec(raw)
+    if (bad) return terminatorLabel(bad[0])
+  }
+  return null
+}
+
 export function frontmatterName(content: string | null): string | null {
   const found = frontmatterBlock(content ?? '')
   if (!found) return null

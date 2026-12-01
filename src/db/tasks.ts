@@ -11,7 +11,7 @@ import { ensureSkillBaseline, lockSkillForRevision, writeSkillRevision, submitPe
 import { resolveWriteTenant } from './write-tenant.js'
 import { countScheduleRun } from '../otel-signals.js'
 import { stripGeneratedHeader } from '../skill-header.js'
-import { assertSkillContentWithinCeiling, sanitizeSkillFileMode } from '../skill-files.js'
+import { assertSkillContentAcceptable, sanitizeSkillFileMode } from '../skill-files.js'
 import { skillTouchesPrivilege, type SkillFileFacts } from '../skill-privilege.js'
 
 export interface ScheduledTask {
@@ -627,7 +627,7 @@ export type CreateSkillResult =
  */
 export async function createSkill(opts: CreateSkillOpts, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {}): Promise<CreateSkillResult> {
   opts = { ...opts, content: stripGeneratedHeader(opts.content) }
-  assertSkillContentWithinCeiling(opts.content)
+  assertSkillContentAcceptable(opts.content)
   const now = Math.floor(Date.now() / 1000)
   return dbx.tx(async (tx) => {
     if (guard.gatePrivilege && skillTouchesPrivilege(null, { content: opts.content, files: [] }).touches) {
@@ -673,7 +673,7 @@ export type SetSkillContentResult =
 export async function setSkillContent(
   skillId: string, content: string, now: number, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {},
 ): Promise<SetSkillContentResult> {
-  assertSkillContentWithinCeiling(content)
+  assertSkillContentAcceptable(content)
   return dbx.tx(async (tx) => {
     // The privilege decision below is made on `before`: the row lock comes FIRST, so a concurrent writer of the same skill
     // has committed (PostgreSQL: one connection per transaction, READ COMMITTED) before the row is read, and the gate does
@@ -709,7 +709,7 @@ export type InsertFleetSkillFromFileResult =
 export async function insertFleetSkillFromFile(
   skillId: string, name: string, content: string, isGlobal: boolean, now: number, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {},
 ): Promise<InsertFleetSkillFromFileResult> {
-  assertSkillContentWithinCeiling(content)
+  assertSkillContentAcceptable(content)
   return dbx.tx(async (tx) => {
     if (guard.gatePrivilege && skillTouchesPrivilege(null, { content, files: [] }).touches) {
       await tx.run(`
@@ -766,7 +766,7 @@ export async function updateSkill(
   const sets: string[] = ['updated_at = ?']
   const vals: unknown[] = [now]
   // A patch without content is not a write of the content (a rename, a description): only the text it carries is held to the ceiling.
-  if (patch.content !== undefined) assertSkillContentWithinCeiling(stripGeneratedHeader(patch.content))
+  if (patch.content !== undefined) assertSkillContentAcceptable(stripGeneratedHeader(patch.content))
   if (patch.name !== undefined)        { sets.push('name = ?');        vals.push(patch.name) }
   if (patch.description !== undefined) { sets.push('description = ?'); vals.push(patch.description) }
   if (patch.content !== undefined)     { sets.push('content = ?');     vals.push(stripGeneratedHeader(patch.content)) }
@@ -931,7 +931,7 @@ export type QuarantineSkillResult =
  */
 export async function quarantineSkillImport(opts: QuarantinedSkillInput, actor: SkillActor, meta: SkillWriteMeta = {}): Promise<QuarantineSkillResult> {
   const content = stripGeneratedHeader(opts.content)
-  assertSkillContentWithinCeiling(content)
+  assertSkillContentAcceptable(content)
   const now = Math.floor(Date.now() / 1000)
   return dbx.tx(async (tx) => {
     const result = await tx.run(`
@@ -1187,7 +1187,7 @@ export async function seedSkillIfAbsent(opts: {
   // File-derived input: a row the table would reject (NOT NULL name/content/tenant_id)
   // is skipped, since ON CONFLICT DO NOTHING only absorbs key conflicts.
   if (opts.name == null || opts.content == null || opts.tenant_id == null) return false
-  assertSkillContentWithinCeiling(stripGeneratedHeader(opts.content))
+  assertSkillContentAcceptable(stripGeneratedHeader(opts.content))
   const now = opts.created_at ?? Math.floor(Date.now() / 1000)
   // `ops`: the handle of a transaction the caller holds (the fleet import body; then a savepoint of it), else dbx.
   return ops.tx(async (tx) => {

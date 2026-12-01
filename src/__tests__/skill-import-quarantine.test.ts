@@ -413,3 +413,43 @@ describe('an archive whose SKILL.md is over the text ceiling', () => {
     expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
   })
 })
+
+// A frontmatter name with a line terminator (CR, U+2028, U+2029) is refused by the db layer before any row exists; the importer goes on
+// per skill, so the refusal is named in `refused` with the character, as the over-ceiling one is.
+describe('an archive whose SKILL.md has a frontmatter name with a line terminator', () => {
+  const CHARS: Array<[string, string]> = [['CR', '\r'], ['U+2028', String.fromCharCode(0x2028)], ['U+2029', String.fromCharCode(0x2029)]]
+  const badMd = (ch: string, name = 'demo-a') => `---\nname: ${name}${ch}x\ndescription: does a thing\n---\n# body\n`
+
+  it.each(CHARS)('%s: the global import answers 400 with the character in the hint, no row, no revision', async (label, ch) => {
+    const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: badMd(ch) }]))
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ error: 'invalid_value', field: 'file', hint: expect.stringContaining(label) })
+    expect(skillRow('global/demo-a')).toBeUndefined()
+    expect(revs('global/demo-a')).toHaveLength(0)
+    expect(stagingDirs()).toEqual([])
+  })
+
+  it('the agent import refuses it the same way', async () => {
+    const r = await importAgent('agent-a', zip([{ name: 'demo-a/SKILL.md', data: badMd('\r') }]))
+    expect(r.status).toBe(400)
+    expect(r.body.hint).toContain('CR')
+    expect(skillRow('agent/agent-a/demo-a')).toBeUndefined()
+  })
+
+  it('a good skill next to a refused one is still recorded, and the refused one is named', async () => {
+    const r = await importGlobal(zip([
+      { name: 'demo-a/SKILL.md', data: SKILL_MD },
+      { name: 'demo-b/SKILL.md', data: badMd(String.fromCharCode(0x2028), 'demo-b') },
+    ]))
+    expect(r.status).toBe(202)
+    expect(r.body.imported).toEqual(['demo-a'])
+    expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringContaining('U+2028') }])
+    expect(skillRow('global/demo-b')).toBeUndefined()
+  })
+
+  it('a CRLF SKILL.md is recorded', async () => {
+    const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: SKILL_MD.replace(/\n/g, '\r\n') }]))
+    expect(r.status).toBe(202)
+    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
+  })
+})

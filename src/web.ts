@@ -18,7 +18,7 @@ import { runRbacGate } from './web/rbac-shadow-log.js'
 import { json, isInvalidJsonBodyError } from './web/http-helpers.js'
 import { answerVaultKeyError } from './web/vault-error-response.js'
 import { answerRlsRefusal } from './web/rls-refusal-response.js'
-import { answerSkillContentTooLarge } from './web/skill-content-response.js'
+import { answerSkillContentRefused } from './web/skill-content-response.js'
 import { dispatchBehindAdminScopeGuard } from './web/admin-scope-guard.js'
 import { detectLanIp } from './web/network-info.js'
 import { normalizePath, applyDeprecationHeaders } from './web/routes/versioning.js'
@@ -406,7 +406,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
         return
       }
       // A skill text over the ceiling (thrown by the db-layer writers of skills.content) is a 413 with the limit, whatever the route.
-      if (answerSkillContentTooLarge(err, res)) return
+      if (answerSkillContentRefused(err, res)) return
       // A vault whose master key cannot be established safely is an operator problem with its own
       // token (503 vault_key_unavailable), not a generic 500 that hides the cause from the client.
       if (answerVaultKeyError(err, res)) return

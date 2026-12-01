@@ -231,6 +231,15 @@ describe('POST /api/agents/:name/skills (create)', () => {
     expect(existsSync(join(GLOBAL_SKILLS_DIR, 'too-big'))).toBe(false)
   })
 
+  it('answers 400 invalid_value for a generated frontmatter name with a CR (the agent create route)', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce('---\nname: too\rbad\n---\nbody')
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/agent-b/skills', body: jsonBody({ name: 'bad-name', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(400)
+    expect(body()).toMatchObject({ error: 'invalid_value', field: 'content', hint: expect.stringContaining('CR') })
+    expect(await getSkill('agent/agent-b/bad-name')).toBeFalsy()
+  })
+
   it('the same for a sub-agent skill', async () => {
     vi.mocked(generateSkillMd).mockResolvedValueOnce('x'.repeat(MAX_SKILL_CONTENT_BYTES + 1))
     const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/agent-b/skills', body: jsonBody({ name: 'too-big', description: 'y' }) })
@@ -290,6 +299,15 @@ describe('POST /api/skills (create) and the text ceiling', () => {
     expect(status()).toBe(413)
     expect(body()).toMatchObject({ error: 'limit_exceeded', field: 'content' })
     expect(await getSkill('global/too-big')).toBeFalsy()
+  })
+
+  it('answers 400 invalid_value (not "already exists") when the generated frontmatter name holds a line terminator, and writes nothing', async () => {
+    vi.mocked(generateSkillMd).mockResolvedValueOnce(`---\nname: too${String.fromCharCode(0x2028)}bad\n---\nbody`)
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/skills', body: jsonBody({ name: 'bad-name', description: 'y' }) })
+    await tryHandleSkills(ctx)
+    expect(status()).toBe(400)
+    expect(body()).toMatchObject({ error: 'invalid_value', field: 'content', hint: expect.stringContaining('U+2028') })
+    expect(await getSkill('global/bad-name')).toBeFalsy()
   })
 
   it('a taken name is still 409 (the 413 branch does not swallow the conflict)', async () => {
