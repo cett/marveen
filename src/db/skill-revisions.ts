@@ -12,6 +12,7 @@ import { runAs } from './context.js'
 import { writeAgentAuditLog } from './audit.js'
 import { logger } from '../logger.js'
 import { forUpdate } from './dialect.js'
+import { assertSkillContentWithinCeiling } from '../skill-files.js'
 
 /**
  * The skill row lock of a revision write. Taken FIRST, on the caller's transaction, so that the next seq (MAX + 1 in the
@@ -522,6 +523,9 @@ export async function decideSkillRevision(
       // stays green); the ordering matters under Postgres READ COMMITTED (planned migration) and is on that migration's
       // checklist. Every throw below rolls the writes back.
       const content = revision.content ?? ''
+      // The activation is the other writer of skills.content: a proposal over the ceiling (queued before it existed) is refused here, and
+      // the throw rolls the whole decision back (the revision stays pending).
+      assertSkillContentWithinCeiling(content)
       const description = revision.proposed_description ?? frontmatterDescription(content)
       // The skill must still be in the state this proposal assumed: 'pending_review' for a create (nobody else
       // activated or deleted it since), 'live' for anything else (nobody revoked or deleted it since). The no-op

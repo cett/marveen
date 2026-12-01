@@ -4,6 +4,37 @@
 
 export const MAX_SKILL_FILE_BYTES = 5 * 1024 * 1024
 export const MAX_SKILL_FILES_PER_SKILL = 200
+
+/**
+ * The ceiling of SKILL.md itself (skills.content), in UTF-8 bytes. A companion file has MAX_SKILL_FILE_BYTES; the text of the skill had
+ * none, so a tenant user could write content as large as the request body cap (20 MiB), and the tenant-skill gate and the regen read
+ * it. The longest live skill is about 57 KB (measured 2026-12-01), so 256 KiB leaves room and still bounds every read of the column.
+ *
+ * ONE rule, enforced in the db layer by assertSkillContentWithinCeiling at EVERY writer of `skills.content` (the structural cell in
+ * src/__tests__/skill-content-ceiling.test.ts reads the sources and fails for a writer that does not call it). A write is refused
+ * when the content it WRITES is over the ceiling, so a row that is over it already (none is, today) stays readable and deletable,
+ * can be rewritten to a size within the ceiling, and cannot be written again at a size over it, grown or not. A write that does not
+ * carry content (a rename, a description) is not a write of the content and passes.
+ */
+export const MAX_SKILL_CONTENT_BYTES = 256 * 1024
+
+export class SkillContentTooLargeError extends Error {
+  readonly bytes: number
+  readonly limit = MAX_SKILL_CONTENT_BYTES
+  constructor(bytes: number) {
+    super(`skill content is ${bytes} bytes, the maximum is ${MAX_SKILL_CONTENT_BYTES} bytes`)
+    this.name = 'SkillContentTooLargeError'
+    this.bytes = bytes
+  }
+}
+
+/** Throws SkillContentTooLargeError when `content` is over MAX_SKILL_CONTENT_BYTES (UTF-8). */
+export function assertSkillContentWithinCeiling(content: string): void {
+  // cheap exit: a UTF-16 unit takes at most 3 UTF-8 bytes (a surrogate pair is 4 bytes for 2 units), so a short string cannot be over
+  if (content.length * 3 <= MAX_SKILL_CONTENT_BYTES) return
+  const bytes = Buffer.byteLength(content, 'utf8')
+  if (bytes > MAX_SKILL_CONTENT_BYTES) throw new SkillContentTooLargeError(bytes)
+}
 const MAX_REL_PATH_LENGTH = 200
 
 /**
