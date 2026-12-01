@@ -177,7 +177,7 @@ describe('the trigger states beyond the origin, the extra and the missing trigge
     }
   })
 
-  it('H10: the lock wait is set for the suspension transaction only: inside it the timeout is the bounded one, after the rollback it is not', async () => {
+  it('H10: the lock wait is set for the suspension transaction only: inside it the timeout is the bounded one, after the commit it is not', async () => {
     target = await createPgTestDb()
     const client = await target.ownerPool.connect()
     try {
