@@ -65,9 +65,12 @@ function terminatorLabel(ch: string): string {
  * while another reader of the same text (a YAML loader, Python's splitlines, the skill loader of Claude Code) may end it only at
  * \n, or at a different set. A name the gate reads as `a` can then be `a\rb` somewhere else, and a line `description: x\rname: y`
  * is a name line to this reader and a description to the other. "A frontmatter name contains one" means, exactly, either:
- *   - the raw text of a `name:` line (from `name:` to the next `\n`, one CR before that `\n` allowed: CRLF files are normal) holds
- *     a CR, U+2028 or U+2029, or
+ *   - the region of a `name:` line holds a CR that is not right before a `\n`, a U+2028 or a U+2029, or
  *   - a `name:` line starts right after a terminator that is not `\n` (this reader sees a line start where `\n` readers see none).
+ * The REGION of a `name:` line runs from `name:` to the `\n` that ends the line holding the first non-whitespace character after
+ * it (or to the end of the block): the reader skips one whitespace run after `name:` and that run may cross line breaks, so a value
+ * on the next line, or two lines down, is part of the name, and is looked at. A CR is fine only right before a `\n` (a CRLF file,
+ * the CRLF of a next-line value included).
  * EVERY `name:` line of the block is checked, not only the one frontmatterName would return. Other keys and the body are not
  * looked at: only the name decides what the gate compares. A text with no frontmatter block has no name line.
  */
@@ -78,11 +81,18 @@ export function frontmatterNameTerminator(content: string): string | null {
   const lines = /^name:/gm
   for (let hit = lines.exec(block); hit !== null; hit = lines.exec(block)) {
     if (hit.index > 0 && block[hit.index - 1] !== '\n') return terminatorLabel(block[hit.index - 1]!)
-    const nl = block.indexOf('\n', hit.index)
-    let raw = block.slice(hit.index, nl === -1 ? block.length : nl)
-    if (raw.endsWith('\r')) raw = raw.slice(0, -1) // the CR of a CRLF line end
-    const bad = NON_LF_TERMINATOR.exec(raw)
-    if (bad) return terminatorLabel(bad[0])
+    // the region: `name:`, the whitespace run (it may cross line breaks), and the rest of the line that holds the first value character
+    let k = hit.index + 5
+    while (k < block.length && WS.test(block[k]!)) k++
+    const nl = block.indexOf('\n', k)
+    const region = block.slice(hit.index, nl === -1 ? block.length : nl)
+    for (let i = 0; i < region.length; i++) {
+      const c = region[i]!
+      if (c === '\r') {
+        // fine right before a line feed, and as the last character of the region (the line feed that ends it is not in it)
+        if (i !== region.length - 1 && region[i + 1] !== '\n') return terminatorLabel(c)
+      } else if (NON_LF_TERMINATOR.test(c)) return terminatorLabel(c)
+    }
   }
   return null
 }
