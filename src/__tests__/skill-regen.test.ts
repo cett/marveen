@@ -270,9 +270,9 @@ describe('regenSkillFilesFromSQL', () => {
 describe('findMissingSkillFiles', () => {
   beforeEach(() => { listAllSkillsMock.mockReset() })
 
-  it('returns an empty array when the skills query fails, rather than throwing', async () => {
+  it('says so when the skills query fails (a check that could not look is not "nothing is missing")', async () => {
     listAllSkillsMock.mockRejectedValue(new Error('db locked'))
-    expect(await findMissingSkillFiles()).toEqual([])
+    await expect(findMissingSkillFiles()).rejects.toThrow(/gap check could not be made: the skills table could not be read/)
   })
 
   it('lists fleet skill ids that have no file on disk yet', async () => {

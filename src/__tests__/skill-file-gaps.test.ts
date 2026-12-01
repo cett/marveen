@@ -43,7 +43,9 @@ vi.mock('../db.js', () => ({
   seedSkillFileIfAbsent: vi.fn(),
 }))
 
-import { findSkillFileGaps, regenSkillFilesFromSQL } from '../web/skill-regen.js'
+import { findSkillFileGaps, findSkillFileGapItems, findMissingSkillFiles, regenSkillFilesFromSQL, SkillFileGapCheckError } from '../web/skill-regen.js'
+import { listAllSkills, listSkillFiles } from '../db.js'
+import { logger } from '../logger.js'
 
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
 
@@ -105,5 +107,73 @@ describe('findSkillFileGaps', () => {
     row('global/demo')
     await findSkillFileGaps()
     expect(existsSync(globalDir('demo'))).toBe(false)
+  })
+})
+
+// A gap check that could not look is not "no gaps". The write paths keep their tolerance (safeListSkillFiles): only the CHECK is honest.
+describe('findSkillFileGaps / findMissingSkillFiles: a check that could not be made says so', () => {
+  const SECRETS = ['acme-t', 'acme', 'global/demo', 'ann']
+  const listFromMap = (id: string) => Promise.resolve((files.get(id) ?? []) as never)
+
+  it('an unreadable skills table is an error (not an empty gap list), and the message names no skill, tenant or agent', async () => {
+    row('global/demo')
+    vi.mocked(listAllSkills).mockRejectedValueOnce(new Error('connection refused for acme-t'))
+    const err = await findSkillFileGaps().then(() => null, (e: unknown) => e)
+    expect(err).toBeInstanceOf(SkillFileGapCheckError)
+    for (const s of SECRETS) expect((err as Error).message).not.toContain(s)
+    expect((err as Error).message).toMatch(/skills table could not be read/)
+  })
+
+  it('findSkillFileGapItems too, and findMissingSkillFiles', async () => {
+    vi.mocked(listAllSkills).mockRejectedValueOnce(new Error('x'))
+    await expect(findSkillFileGapItems()).rejects.toBeInstanceOf(SkillFileGapCheckError)
+    vi.mocked(listAllSkills).mockRejectedValueOnce(new Error('x'))
+    await expect(findMissingSkillFiles()).rejects.toBeInstanceOf(SkillFileGapCheckError)
+  })
+
+  it('a companion listing that fails for ONE skill is an error, not "0 files" and not a partial answer', async () => {
+    row('global/demo'); row('global/other')
+    mkdirSync(globalDir('demo'), { recursive: true }); writeFileSync(join(globalDir('demo'), 'SKILL.md'), 'x')
+    mkdirSync(globalDir('other'), { recursive: true }); writeFileSync(join(globalDir('other'), 'SKILL.md'), 'x')
+    vi.mocked(listSkillFiles).mockImplementation((id: string) => (id === 'global/other' ? Promise.reject(new Error('read failed')) : Promise.resolve([])))
+    try {
+      await expect(findSkillFileGaps()).rejects.toBeInstanceOf(SkillFileGapCheckError)
+    } finally {
+      vi.mocked(listSkillFiles).mockImplementation(listFromMap)
+    }
+  })
+
+  it('the error names no tenant skill (the message is fixed), and the log names an id only for a global skill', async () => {
+    row('acme-t', 'acme'); avail.set('acme', ['ann'])
+    vi.mocked(listSkillFiles).mockImplementation(() => Promise.reject(new Error('read failed')))
+    vi.mocked(logger.error).mockClear()
+    try {
+      const err = await findSkillFileGaps().then(() => null, (e: unknown) => e)
+      expect(err).toBeInstanceOf(SkillFileGapCheckError)
+      for (const s of SECRETS) expect((err as Error).message).not.toContain(s)
+      expect(vi.mocked(logger.error).mock.calls.some((c) => 'id' in (c[0] as object))).toBe(false) // no id for a non-fleet skill
+      store.clear(); avail.clear() // the tenant skill would fail first: look at the global one alone
+      row('global/demo')
+      vi.mocked(logger.error).mockClear()
+      await findSkillFileGaps().catch(() => undefined)
+      expect(vi.mocked(logger.error).mock.calls.some((c) => (c[0] as { id?: string }).id === 'global/demo')).toBe(true)
+    } finally {
+      vi.mocked(listSkillFiles).mockImplementation(listFromMap)
+    }
+  })
+
+  it('the write path still tolerates a failing companion listing (regen goes on, no throw)', async () => {
+    row('global/demo')
+    vi.mocked(listSkillFiles).mockImplementation(() => Promise.reject(new Error('read failed')))
+    try {
+      await expect(regenSkillFilesFromSQL()).resolves.toBeDefined()
+    } finally {
+      vi.mocked(listSkillFiles).mockImplementation(listFromMap)
+    }
+  })
+
+  it('a readable table and readable listings still answer as before (the honest check is not an always-throwing one)', async () => {
+    row('global/demo')
+    expect(await findSkillFileGaps()).toEqual({ skillFiles: ['global/demo'], companionFiles: [], tenantCopies: [] })
   })
 })
