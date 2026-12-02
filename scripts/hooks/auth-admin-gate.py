@@ -2430,6 +2430,37 @@ def _record_link_src(name_text, stem, state):
             state.link_srcs[key] = stem
 
 
+def _note_stream_copy(name, args, seg, state):
+    """`cat SRC > DST`, `cat SRC | tee DST`, `dd if=SRC of=DST`: the destination becomes a name of what SRC is when SRC is a CLI
+    script or the config runner (the same rule as `cp SRC DST`). The source of `tee` is what the `cat` before it reads."""
+    srcs, dsts = [], []
+    if name == 'cat':
+        srcs = [a for a in args if not a.text.startswith('-')]
+        dsts = list(seg.out_files or [])
+    elif name == 'tee':
+        dsts = [a for a in args if not a.text.startswith('-')]
+        prev = seg.prev
+        if prev is not None:
+            pn, _c, pa, _v = resolve_call(prev.words)
+            if pn == 'cat':
+                srcs = [a for a in pa if not a.text.startswith('-')]
+    else:                                                      # dd
+        for a in args:
+            if a.text.startswith('if='):
+                srcs.append(Word(a.text[3:], a.dyn, [t[3:] for t in a.alts if t.startswith('if=')] or None))
+            elif a.text.startswith('of='):
+                dsts.append(Word(a.text[3:], a.dyn, [t[3:] for t in a.alts if t.startswith('of=')] or None))
+    for s in srcs:
+        stems = _copy_source_stems(s, state)
+        if not stems:
+            continue
+        for d in dsts:
+            if d.dyn or _has_placeholder(d.text):
+                continue
+            for stem, _f in stems:
+                _record_link_src(d.text, stem, state)
+
+
 def _note_copy(name, args, state):
     """`ln [-s] SRC LINK`, `cp SRC COPY`, `mv`, `install`, `rsync`, `ditto` in the same text: when SRC is a CLI script or the config
     runner, the new name will name it by the time a later command of the text runs (`ln -s scripts/agent-tokens.ts /tmp/x.ts && npx
@@ -2493,7 +2524,9 @@ def _note_dir_changes(segs, state):
             _note_copy(name, args, state)
         if name == 'git' and args and args[0].text == 'mv':     # git mv is a move, like mv
             _note_copy('mv', args[1:], state)
-        if name == 'cd':
+        if name in ('cat', 'tee', 'dd'):                       # a stream copy: cat F > x, cat F | tee x, dd if=F of=x
+            _note_stream_copy(name, args, seg, state)
+        if name in ('cd', 'pushd'):
             pos = [a for a in args if a.text not in ('-P', '-L', '-e', '-@', '--')]
             tgt = pos[0] if len(pos) == 1 else None
             if (tgt is not None and not tgt.dyn and not _has_placeholder(tgt.text) and os.path.isabs(tgt.text)

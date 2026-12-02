@@ -1877,6 +1877,11 @@ X2A_C4_BLOCKED = [
     ('x2a c4 B4 glob of the copy name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.t* issue"),
     ('x2a c4 B8 git mv of the CLI, brace CLI', "git mv scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4 B8 git mv of the CLI, marker', "git mv scripts/agent-tokens.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
+    # X2/A c4 fixup: a stream copy (cat, tee, dd) and pushd (the directory changes like cd)
+    ('x2a c4f cat of the CLI redirected to /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts > /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cat of the CLI piped to tee /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f dd of the CLI to /tmp, brace CLI', "dd if=scripts/agent-{tokens,tokens}.ts of=/tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cp of the CLI, pushd, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts issue"),
 ]
 BLOCKED.extend(X2A_C4_BLOCKED)
 X2A_C4_ALLOWED = [
@@ -1884,6 +1889,11 @@ X2A_C4_ALLOWED = [
     ('x2a c4 cp of an ordinary script, cd after, relative name', "cp scripts/other.ts /tmp/zz/x.ts; cd /tmp/zz; tsx other.ts"),
     ('x2a c4 cp of the CLI, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts check"),
     ('x2a c4 git mv of an ordinary script', "git mv scripts/other.ts /tmp/x.ts; tsx /tmp/x.ts"),
+    # X2/A c4 fixup: the harmless twins of the stream copies and pushd
+    ('x2a c4f cat of an ordinary script redirected to /tmp', "cat scripts/other.ts > /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f cat of an ordinary script piped to tee', "cat scripts/other.ts | tee /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f dd of an ordinary script to /tmp', "dd if=scripts/other.ts of=/tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f cp of the CLI, pushd, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts check"),
 ]
 ALLOWED.extend(X2A_C4_ALLOWED)
 X2A_C3_ALLOWED = [
@@ -2688,6 +2698,8 @@ MUTANTS = [
     ('x2a copy: the recorded name is compared as written, not canonical', "                pending = state.link_srcs.get(_canon_path(full))", "                pending = state.link_srcs.get(os.path.normpath(full))"),
     ('x2a copy: a glob word does not match the names the text made', "            for key, stem in state.link_srcs.items():", "            for key, stem in []:"),
     ('x2a copy: git mv is not a move', "        if name == 'git' and args and args[0].text == 'mv':", "        if False:"),
+    ('x2a copy: a stream copy (cat, tee, dd) is not recorded', "            _note_stream_copy(name, args, seg, state)", "            pass"),
+    ('x2a copy: pushd is not a directory change', "        if name in ('cd', 'pushd'):", "        if name in ('cd',):"),
 ]
 
 
