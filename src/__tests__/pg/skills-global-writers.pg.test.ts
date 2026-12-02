@@ -25,6 +25,21 @@ vi.mock('../../web/skill-regen.js', () => ({
   removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
+// The decide route reads the revision before it decides. On PostgreSQL a tenant context does not see the revision of a global skill
+// (the policy hides it), so the route's own guard is not reached there. `revisionView.visible` makes the revision read answer the row
+// the tenant context would NOT see: the guard must then refuse before the decision. Off by default: every other cell sees the real read.
+const revisionView = vi.hoisted(() => ({ visible: false }))
+vi.mock('../../db.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../db.js')>()
+  return {
+    ...real,
+    getRevisionDetail: async (id: number) => {
+      const row = await real.getRevisionDetail(id)
+      if (row !== null || !revisionView.visible) return row
+      return { id, skill_id: 'global/gx', tenant_id: 'fleet', status: 'pending' } as unknown as Awaited<ReturnType<typeof real.getRevisionDetail>>
+    },
+  }
+})
 
 let db: PgTestDb
 beforeAll(async () => {
@@ -120,6 +135,21 @@ describe('the revision decide of a global skill: the revision is hidden from a t
     expect(r.status).toBe(404)
     expect(r.body).toEqual({ error: 'not_found' })
     expect(await state()).toBe(before)
+  })
+
+  it('the route guard refuses a tenant admin decide of a global revision BEFORE the decision, when the revision read returns it: 403 Global admin only, the revision stays pending', async () => {
+    const before = await state()
+    revisionView.visible = true
+    try {
+      const r = await call('POST', `/api/skills/sql/revisions/${revisionId}/decide`, TENANT_ADMIN_SESSION, { decision: 'activate' })
+      expect(r.status).toBe(403)
+      expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    } finally {
+      revisionView.visible = false
+    }
+    expect(await state()).toBe(before)
+    const rev = (await db.pool.query('SELECT status FROM skill_revisions WHERE id = $1', [revisionId])).rows[0]
+    expect(rev.status).toBe('pending')
   })
 })
 
