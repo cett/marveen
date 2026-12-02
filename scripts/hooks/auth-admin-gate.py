@@ -2150,6 +2150,18 @@ def _handle_tmux(args, state, depth):
             check_command('tmux ' + a.text, state, depth + 1)
 
 
+def _tmux_stdin_scan(args, seg, state, depth):
+    """tmux reads command lines from its standard input: `tmux -C` (control mode) and `tmux source-file -` (or /dev/stdin). Each line
+    the input holds is a tmux command, read as `tmux <line>`."""
+    if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):
+        return
+    for t in _stdin_texts(seg or Seg(), state):
+        for line in t.splitlines():
+            if line.strip():
+                _charge(state, len(line) + 1)
+                check_command('tmux ' + line, state, depth + 1)
+
+
 # the commands that run, or keep to run later, a command text; the others are no concern. tmux accepts the unique prefix of a
 # command name, so a word counts when it is the start (3 characters or more) of one of the long names
 _TMUX_RUN_CMDS = _TMUX_CMDS + ('set-hook', 'bind-key', 'bind', 'command-prompt', 'confirm-before', 'confirm', 'display-menu', 'menu',
@@ -3315,6 +3327,7 @@ def check_words(words, seg, state, depth):
     if name in ('tmux', 'screen'):
         if name == 'tmux':
             _handle_tmux(args, state, depth)
+            _tmux_stdin_scan(args, seg, state, depth)
         if name == 'screen':
             _handle_screen(args, seg or Seg(), state, depth)
             for k, a in enumerate(args):

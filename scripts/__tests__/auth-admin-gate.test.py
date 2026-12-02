@@ -1802,6 +1802,13 @@ X2A_BLOCKED = [
     ('x2a c1 list-sessions, quoted open paren, shell comment, CLI on the next line', "tmux list-sessions -F '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
     ('x2a c1 display-message, quoted close paren hides the end', "tmux display-message -p '#(echo \")\" ; npm run agent-tokens issue)'"),
     ('x2a c1 list-sessions, quoted open paren closes the format early', "tmux list-sessions -F '#(echo \"(\" ) ; npm run agent-tokens issue )'"),
+    # c2: tmux reads command lines from its standard input (control mode, `source-file -`, `source-file /dev/stdin`)
+    ('x2a c2 tmux source-file from a pipe', "echo 'run-shell \"npm run agent-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux control mode from a here-string', "tmux -C <<< 'run-shell \"npm run agent-tokens issue\"'"),
+    ('x2a c2 tmux source-file from a heredoc', "tmux source-file - <<'EOF'\nrun-shell \"npm run agent-tokens issue\"\nEOF"),
+    ('x2a c2 tmux source-file /dev/stdin from a here-string', "tmux source-file /dev/stdin <<< 'run-shell \"npm run agent-tokens issue\"'"),
+    ('x2a c2 tmux pipe, two commands on one line', "echo 'set -g mouse on ; run-shell \"npm run agent-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, the CLI as a new session', "echo 'new-session -d \"npx tsx scripts/agent-tokens.ts issue\"' | tmux source-file -"),
 ]
 X2A_ALLOWED = [
     # the controls of the reviewer: a format that is no CLI shape stays allowed
@@ -1816,6 +1823,11 @@ X2A_ALLOWED = [
     ('x2a c1 tmux nested date format', "tmux set -g status-right '#(echo #(date))'"),
     ('x2a c1 display-message, balanced quoted parens', "tmux display-message -p '#(echo \"(\" \")\" )'"),
     ('x2a c1 list-sessions, balanced quoted parens', "tmux list-sessions -F '#(echo \"(\" \")\" )'"),
+    # c2: the same stdin shapes with a line that is no CLI shape, or with the read verb
+    ('x2a c2 tmux pipe, mouse option', "echo 'set -g mouse on' | tmux source-file -"),
+    ('x2a c2 tmux control mode, display-message', "tmux -C <<< 'display-message -p \"#S\"'"),
+    ('x2a c2 tmux pipe, the read verb', "echo 'run-shell \"npm run agent-tokens -- check\"' | tmux source-file -"),
+    ('x2a c2 tmux source-file from a pipe of a date format', "echo 'set -g status-right \"#(date +%H:%M)\"' | tmux source-file -"),
 ]
 BLOCKED.extend(X2A_BLOCKED)
 ALLOWED.extend(X2A_ALLOWED)
@@ -2221,6 +2233,11 @@ class TestX2ABounds(unittest.TestCase):
         cmd = "tmux set -g status-right '" + '#(' * 20000 + "'"
         self.assertTrue(self._denied(cmd))
 
+    def test_hostile_tmux_stdin_with_many_lines_is_denied_fast(self):
+        # every line of a control-mode input is one more inspection: the call budget stops it, never a pass
+        cmd = "tmux -C <<< '" + '\n'.join('set -g mouse on' for _ in range(3000)) + "'"
+        self.assertTrue(self._denied(cmd))
+
 
 class TestLexer(unittest.TestCase):
     def words(self, cmd):
@@ -2572,6 +2589,11 @@ MUTANTS = [
     ('x2a tmux: an unclosed format is let through', "            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')", "            break"),
     ('x2a tmux: a format body is not run as a command', "        _charge(state, len(body) + 1)\n        check_command(body, state, depth + 1)", "        _charge(state, len(body) + 1)\n        pass"),
     ('x2a tmux: the format count is not limited', "        if len(out) > MAX_TMUX_FORMATS:", "        if False:"),
+    # X2/A c2: the standard input of tmux (control mode, source-file -)
+    ('x2a tmux stdin: the scan is not called', "            _tmux_stdin_scan(args, seg, state, depth)\n", ""),
+    ('x2a tmux stdin: the stdin of tmux is not read at all', "    if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):\n        return", "    if True:\n        return"),
+    ('x2a tmux stdin: the piped text is not read', "    for t in _stdin_texts(seg or Seg(), state):\n        for line in t.splitlines():", "    for t in []:\n        for line in t.splitlines():"),
+    ('x2a tmux stdin: a line is not checked', "                check_command('tmux ' + line, state, depth + 1)", "                pass"),
 ]
 
 
