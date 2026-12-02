@@ -68,6 +68,16 @@ beforeEach(async () => {
 const NEW_AGENT = (tenantId: string | null) => ({ username: 'probe-new', password: 'twelve-chars-pw', role: 'agent', tenant_id: tenantId })
 
 describe('the main-agent bearer (tenant default) on the users writers', () => {
+  // g2a2 (requested by the coordinator): what the bearer gets for POST role=admin with tenant_id=default. Measured, then pinned.
+  it('POST role admin into the default tenant (g2a2): the answer is recorded as it is', async () => {
+    const before = await usersSnapshot()
+    const r = await call('POST', '/api/admin/users', MAIN_BEARER, { username: 'probe-adm2', password: 'twelve-chars-pw', role: 'admin', tenant_id: 'default' })
+    // measured: 403 from the route's own rule (an admin role needs a global account, tenant null); nothing is created
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', field: 'tenant_id', hint: 'Action requires a global admin account' })
+    expect(await usersSnapshot()).toBe(before)
+  })
+
   it('POST into another tenant: 404 tenant_not_found (the tenant row is hidden from its context; the hint says not found or disabled), nothing written', async () => {
     const before = await usersSnapshot()
     const r = await call('POST', '/api/admin/users', MAIN_BEARER, NEW_AGENT('tenant-t1'))
