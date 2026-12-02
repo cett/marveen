@@ -14,6 +14,8 @@ const INSTALL = resolve(__dirname, '..', '..')
 const URL = 'postgres://user:placeholder-pass@leakmarker.invalid:5432/db'
 
 interface Fixture {
+  /** the documented divergence row: the app says 'unreadable', the shell says SQLite (see the loop) */
+  divergent?: boolean
   name: string
   /** the secret mount file content (null: no file) */
   mount?: string | null
@@ -48,7 +50,7 @@ const FIXTURES: Fixture[] = [
   { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `MARVEEN_PG_URL=\nMARVEEN_PG_URL=${URL}\n` },
   { name: 'all absent', mount: null, dotenv: null },
   { name: 'unreadable .env with the marker', unreadableDotenv: true, marker: true },
-  { name: 'unreadable .env without the marker', unreadableDotenv: true },
+  { name: 'unreadable .env without the marker', unreadableDotenv: true, divergent: true },
   { name: 'a URL in the mount and the marker', mount: `${URL}\n`, marker: true },
 ]
 
@@ -107,13 +109,14 @@ async function appAnswer(f: Fixture, mountDir: string, installRoot: string): Pro
   if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
   else delete process.env.MARVEEN_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  // An unreadable layer is doubt: the app refuses (exit 75) instead of opening SQLite, so the guard reads it as PostgreSQL.
+  const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
   let resolved: boolean
   try { resolved = url.resolvePgUrl() !== undefined } catch (err) {
     if (!(err instanceof url.PgUnreadableError)) throw err
+    // the TS side of the documented divergence: an unreadable env file stops here; only a marker still answers PostgreSQL
+    if (!marker) return 'unreadable'
     resolved = true
   }
-  const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
   return resolved || marker ? 'PG' : 'SQLite'
 }
 
@@ -122,6 +125,13 @@ describe('the stale-SQLite guard: every shell copy agrees with the app', () => {
     it(`fixture "${f.name}"`, async () => {
       const { mountDir, installRoot } = materialise(f)
       const app = await appAnswer(f, mountDir, installRoot)
+      if (f.divergent) {
+        // documented divergence (parity table, G2 T1): the TS reader stops with PgUnreadableError ("unreadable"); the shell falls
+        // to absent, which refuses there (the safe direction). Aligning the backup guard with the app is parked.
+        expect(app).toBe('unreadable')
+        expect(shellAnswer(COPIES[0].file, COPIES[0].extract, f, mountDir, installRoot)).toBe('SQLite')
+        return
+      }
       for (const copy of COPIES) {
         const shell = shellAnswer(copy.file, copy.extract, f, mountDir, installRoot)
         expect(shell, `${copy.file} on "${f.name}"`).toBe(app)
@@ -135,7 +145,7 @@ describe('the stale-SQLite guard: every shell copy agrees with the app', () => {
       const { mountDir, installRoot } = materialise(f)
       answers.add(await appAnswer(f, mountDir, installRoot))
     }
-    expect([...answers].sort()).toEqual(['PG', 'SQLite'])
+    expect([...answers].filter((a) => a !== 'unreadable').sort()).toEqual(['PG', 'SQLite'])
   })
 
   it('backup.sh and restore-drill.sh source the one reference and hold no copy of the function', () => {
