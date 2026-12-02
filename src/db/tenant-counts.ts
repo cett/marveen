@@ -34,7 +34,10 @@ export function buildTenantCountReport(
 ): TenantCountReport {
   const lines: string[] = []
   let warn = false
-  for (const tenant of tenants) {
+  // every tenant of the tenants table and every key of a count: a row whose tenant is not in the table (a fleet-style or
+  // NULL tenant_id) is counted and warned like the others, never dropped
+  const everyTenant = [...new Set([...tenants, ...TENANT_COUNT_TABLES.flatMap((t) => Object.keys(counts[t] ?? {}))])].sort()
+  for (const tenant of everyTenant) {
     const parts: string[] = []
     for (const table of TENANT_COUNT_TABLES) {
       const n = counts[table]?.[tenant] ?? 0
@@ -49,6 +52,9 @@ export function buildTenantCountReport(
   return { lines, exitCode: warn ? TENANT_COUNT_EXIT_FINDINGS : 0 }
 }
 
+/** The name a row without a tenant_id is counted under. */
+export const NO_TENANT = '(none)'
+
 /** The read: every tenant id, and one GROUP BY tenant_id per table. The table names come from the constant list above. */
 export const readTenantCounts = systemJob(
   'tenant-count',
@@ -60,7 +66,7 @@ export const readTenantCounts = systemJob(
       const rows = await dbx.all<{ tenant_id: string; n: number | string }>(
         `SELECT tenant_id, count(*) AS n FROM ${table} GROUP BY tenant_id`,
       )
-      for (const r of rows) counts[table][r.tenant_id] = Number(r.n)
+      for (const r of rows) counts[table][r.tenant_id ?? NO_TENANT] = Number(r.n)
     }
     return { tenants, counts }
   },

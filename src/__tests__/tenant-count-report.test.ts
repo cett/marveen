@@ -39,6 +39,13 @@ describe('the per-tenant count report', () => {
     expect(r.lines).toEqual(['tenant empty-tenant: memories 0, artifacts 0, workspace_docs 0'])
   })
 
+  it('a tenant that has rows but is not in the tenants table is listed and WARNs like the others', () => {
+    const r = buildTenantCountReport(['tenant-a'], { memories: { 'orphan-tenant': 15000 } })
+    expect(r.exitCode).toBe(42)
+    expect(r.lines).toContain('WARN tenant orphan-tenant: memories 15000 rows (warn at 15000)')
+    expect(r.lines).toContain('tenant orphan-tenant: memories 15000, artifacts 0, workspace_docs 0')
+  })
+
   it('the output names tenant ids and counts only', () => {
     const r = buildTenantCountReport(['tenant-a'], { memories: { 'tenant-a': 15000 } })
     expect(r.lines.join('\n')).toMatch(/^[\w\s:,()-]+$/m)
