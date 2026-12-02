@@ -225,6 +225,8 @@ beforeAll(async () => {
   dumpEmptyMemories = makeDump()
   await insertMemories(5, 'seed')
   await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
+  // one dashboard user in the baseline, so a one-row difference in dashboard_users is a difference, not an empty restored table
+  await live.pool.query("INSERT INTO dashboard_users (username, password_hash, created_at, updated_at) SELECT 'drill-test-user', 'x', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM dashboard_users WHERE username = 'drill-test-user')")
   dumpSeeded = makeDump()
 }, 120000)
 
@@ -302,15 +304,34 @@ describe('pg-restore-drill.sh', () => {
     }
   }, 90000)
 
-  it('FAIL: a zero-tolerance table (tenants) that differs by one row fails at the default tolerance, named with the hint; another table keeps its tolerance', async () => {
-    await live.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('g3d-probe-tenant', 'Probe', 1)")
+  // Each zero-tolerance table: one row of difference fails the drill at the default tolerance, the table is named with the signed
+  // difference and the hint, and the control table keeps its tolerance.
+  const ZERO_CASES: Array<{ table: string; insert: string; remove: string }> = [
+    {
+      table: 'tenants',
+      insert: "INSERT INTO tenants (id, display_name, created_at) VALUES ('g3d-probe-tenant', 'Probe', 1)",
+      remove: "DELETE FROM tenants WHERE id = 'g3d-probe-tenant'",
+    },
+    {
+      table: 'system_config',
+      insert: "INSERT INTO system_config (key, value) VALUES ('g3d-probe-key', 'v')",
+      remove: "DELETE FROM system_config WHERE key = 'g3d-probe-key'",
+    },
+    {
+      table: 'dashboard_users',
+      insert: "INSERT INTO dashboard_users (username, password_hash, created_at, updated_at) VALUES ('g3d-probe-user', 'x', 1, 1)",
+      remove: "DELETE FROM dashboard_users WHERE username = 'g3d-probe-user'",
+    },
+  ]
+  it.each(ZERO_CASES)('FAIL: a zero-tolerance table ($table) that differs by one row fails at the default tolerance, named with the hint', async ({ table, insert, remove }) => {
+    await live.pool.query(insert)
     try {
-      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories tenants' })
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: `memories ${table}` })
       expect(r.status).toBe(1)
-      expect(lastLine(r.stderr)).toMatch(/tenants: differs by 1 \(live minus restored\), zero tolerance for this table: the table changed after the backup; a fresh backup and a rerun settle it/)
+      expect(lastLine(r.stderr)).toMatch(new RegExp(`${table}: differs by 1 \\(live minus restored\\), zero tolerance for this table: the table changed after the backup; a fresh backup and a rerun settle it`))
       expect(await leftovers()).toEqual([])
     } finally {
-      await live.pool.query("DELETE FROM tenants WHERE id = 'g3d-probe-tenant'")
+      await live.pool.query(remove)
     }
   }, 90000)
 
