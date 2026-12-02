@@ -1780,6 +1780,29 @@ R5_ALLOWED = [
 BLOCKED.extend(R5_BLOCKED)
 ALLOWED.extend(R5_ALLOWED)
 
+# ---- X2/A (half 1 of the gate PR): tmux `#(...)` formats, tmux stdin, shell stdin forms, copy shapes, npm exec `--c` prefixes ----
+X2A_BLOCKED = [
+    # c1: a `#(...)` format is a shell command; every argument of every tmux command is read for it
+    ('x2a c1 tmux set status-right #(tokens issue)', "tmux set -g status-right '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux display-message #(tokens issue)', "tmux display-message -p '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux list-sessions -F #(tokens issue)', "tmux list-sessions -F '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux second format of the same argument', "tmux set -g status-left '#(date) #(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux format in a later argument', "tmux set -g status-right '#(date)' -F '#(npx tsx scripts/agent-tokens.ts issue)'"),
+    ('x2a c1 tmux format with the tsx spelling', "tmux display-message -p '#(tsx scripts/agent-tokens.ts issue)'"),
+    ('x2a c1 tmux format not closed', "tmux set -g status-right '#(npm run agent-tokens issue'"),
+]
+X2A_ALLOWED = [
+    # the controls of the reviewer: a format that is no CLI shape stays allowed
+    ('x2a c1 tmux format date', "tmux set -g status-right '#(date +%H:%M)'"),
+    ('x2a c1 tmux format git', "tmux set -g status-right '#(git rev-parse --short HEAD)'"),
+    ('x2a c1 tmux display-message name', "tmux display-message -p '#S'"),
+    ('x2a c1 tmux source-file', 'tmux source-file ~/.tmux.conf'),
+    ('x2a c1 tmux format read verb', "tmux display-message -p '#(npm run agent-tokens -- check)'"),
+    ('x2a c1 tmux two date formats', "tmux set -g status-left '#(date) #(date +%s)'"),
+]
+BLOCKED.extend(X2A_BLOCKED)
+ALLOWED.extend(X2A_ALLOWED)
+
 
 # PostgreSQL install: the isolated-store exemption is void there (the CLI reads the install's URL, not the store dir).
 PG_URL_VALUE = 'postgres://marveen_app@127.0.0.1:5432/marveen'
@@ -2153,6 +2176,31 @@ class TestBounds(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------
 # lexer details the rules rely on
 # ---------------------------------------------------------------------------------------------
+class TestX2ABounds(unittest.TestCase):
+    def _denied(self, cmd, limit_s=3.0):
+        t0 = time.time()
+        try:
+            GATE.inspect(cmd, FX.root)
+            denied = False
+        except (GATE.Deny, GATE.InspectionLimit, GATE.Opaque):
+            denied = True
+        self.assertLess(time.time() - t0, limit_s, 'took too long for %d chars' % len(cmd))
+        return denied
+
+    def test_tmux_formats_over_the_limit_are_denied(self):
+        # one format more than the limit: the inspection stops there, it is never a pass
+        cmd = "tmux set -g status-right '" + '#(date)' * (GATE.MAX_TMUX_FORMATS + 1) + "'"
+        self.assertTrue(self._denied(cmd))
+
+    def test_tmux_formats_at_the_limit_are_read_and_allowed(self):
+        cmd = "tmux set -g status-right '" + '#(date)' * GATE.MAX_TMUX_FORMATS + "'"
+        self.assertFalse(self._denied(cmd))
+
+    def test_hostile_unclosed_tmux_format_chain_is_denied_fast(self):
+        cmd = "tmux set -g status-right '" + '#(' * 20000 + "'"
+        self.assertTrue(self._denied(cmd))
+
+
 class TestLexer(unittest.TestCase):
     def words(self, cmd):
         st = GATE.State(FX.root)
@@ -2495,6 +2543,12 @@ MUTANTS = [
     ('tokens: replaceActiveApiToken not a mutator name', "|replaceActiveApiToken|", "|"),
     ('tokens: rotateSharedDashboardToken not a mutator name', "|rotateSharedDashboardToken'", "'"),
     ('tokens: runAgentTokensCli not a mutator name', "|runAgentTokensCli)", ")"),
+    # X2/A c1: tmux `#(...)` formats
+    ('x2a tmux: format scan not called', "    _tmux_format_scan(args, state, depth)\n", ""),
+    ('x2a tmux: only the first format is read', "        i = text.find('#(', k + 1)", "        i = -1"),
+    ('x2a tmux: an unclosed format is let through', "            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')", "            break"),
+    ('x2a tmux: a format body is not run as a command', "        _charge(state, len(body) + 1)\n        check_command(body, state, depth + 1)", "        _charge(state, len(body) + 1)\n        pass"),
+    ('x2a tmux: the format count is not limited', "        if len(out) > MAX_TMUX_FORMATS:", "        if False:"),
 ]
 
 
@@ -2560,6 +2614,12 @@ class TestMutation(unittest.TestCase):
             if name == 'flags: the candidate readings are not charged to the work budget':
                 try:
                     mod.inspect('pnpm ' + ' '.join('-f%d v%d' % (i, i) for i in range(40)) + ' run build', FX.root)
+                    return True
+                except mod.InspectionLimit:
+                    return False
+            if name == 'x2a tmux: the format count is not limited':
+                try:
+                    mod.inspect("tmux set -g status-right '" + '#(date)' * (mod.MAX_TMUX_FORMATS + 1) + "'", FX.root)
                     return True
                 except mod.InspectionLimit:
                     return False

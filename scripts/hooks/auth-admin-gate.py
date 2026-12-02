@@ -2080,8 +2080,35 @@ _TMUX_CMDS = ('send-keys', 'send', 'run-shell', 'run', 'new-session', 'new', 'ne
 # directory in the command text, where the command is found by its markers all the same.
 _TMUX_VALUE_FLAGS = ('-t', '-c', '-F', '-n', '-x', '-y', '-e', '-s', '-N', '-f', '-L')
 
+# tmux expands `#(command)` in every format it is given (status-right, display-message -p, list-sessions -F, bind, set-hook ...) and
+# runs the body in a shell. Every argument of every tmux command is read for it, not only the arguments of a known subcommand.
+MAX_TMUX_FORMATS = 16         # `#(` bodies in one tmux command; more is "unknown"
+
+
+def _tmux_format_bodies(text, out):
+    """Append the bodies of the `#(...)` formats in one tmux argument to `out`."""
+    i = text.find('#(')
+    while i != -1:
+        k = _match_paren(text, i + 2)
+        if k == -1:
+            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')
+        out.append(text[i + 2:k])
+        if len(out) > MAX_TMUX_FORMATS:
+            raise InspectionLimit('more than %d #( ) formats in one tmux command' % MAX_TMUX_FORMATS)
+        i = text.find('#(', k + 1)
+
+
+def _tmux_format_scan(args, state, depth):
+    bodies = []
+    for a in args:
+        _tmux_format_bodies(a.text, bodies)
+    for body in bodies:
+        _charge(state, len(body) + 1)
+        check_command(body, state, depth + 1)
+
 
 def _handle_tmux(args, state, depth):
+    _tmux_format_scan(args, state, depth)
     # `a \; b`: the tmux command separator (`;` once the shell has taken the backslash or the quotes off) starts another command
     # of its own, so every part is read, not only the first
     parts = [[]]
