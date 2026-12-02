@@ -7,12 +7,17 @@ import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
 
 // PostgreSQL-only build: with no URL the refusal comes BEFORE the count (and so config.ts) is imported.
 exitUnlessPgOnlyCliEntryAllowed('tenant-count')
-const { bootPgBackend, closePgBackend } = await import('../src/db/pg-boot.js')
-const { runTenantCountCli } = await import('../src/db/tenant-counts.js')
-
-await bootPgBackend({ migrateUrl: '' })
+// Every import that loads the database layer (and so config.ts) is inside the try: a failure is one line and exit 1, never a raw stack.
+let closePgBackend: (() => Promise<void>) | undefined
 try {
+  const boot = await import('../src/db/pg-boot.js')
+  closePgBackend = boot.closePgBackend
+  const { runTenantCountCli } = await import('../src/db/tenant-counts.js')
+  await boot.bootPgBackend({ migrateUrl: '' })
   process.exitCode = await runTenantCountCli()
+} catch {
+  process.stderr.write('tenant-count: the database could not be opened\n')
+  process.exitCode = 1
 } finally {
-  await closePgBackend()
+  await closePgBackend?.()
 }
