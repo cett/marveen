@@ -227,6 +227,17 @@ describe('no unfalsifiable warnings metric (HBWARN807)', () => {
     expect(out).not.toMatch(/sqlite3[^\n]*status='warning'/)
   })
 
+  // The one allowed warning in a fenced block: the DB-size line, tied to the server's db_warning flag. Both shapes of the threshold
+  // (the <warn_mb> placeholder and a number) and both bullets (- or *). Nothing else is excepted.
+  const withoutAllowedDbWarning = (block: string): string =>
+    block.toLowerCase().replace(/[-*] warning: db size above (?:<warn_mb>|\d+) mb[^\n]*/g, '').replace(/db_warning/g, '')
+
+  it('the DB-size warning line is allowed in both shapes, and any other warning line in a fenced block is still refused', () => {
+    expect(withoutAllowedDbWarning('- WARNING: DB size above <warn_mb> MB\n')).not.toContain('warning')
+    expect(withoutAllowedDbWarning('* WARNING: DB size above 3072 MB\n')).not.toContain('warning')
+    expect(withoutAllowedDbWarning('- WARNING: entries in the memory log\n')).toContain('warning')
+  })
+
   it('if warnings is mentioned at all, it is only the guard comment demanding a real query', () => {
     const out = renderHeartbeatClaudeMd(ID)
     // Every surviving "warning" mention must sit in the HBWARN807 explanation,
@@ -236,8 +247,7 @@ describe('no unfalsifiable warnings metric (HBWARN807)', () => {
     // odd indices are inside fenced blocks. The one allowed line is the DB-size WARNING, a measurement tied to the server's
     // db_warning flag (the SYSTEM line), not a metric of warning entries.
     for (let i = 1; i < fences.length; i += 2) {
-      const withoutDbWarning = fences[i].toLowerCase().replace(/- warning: db size above <warn_mb> mb[^\n]*/g, '').replace(/db_warning/g, '')
-      expect(withoutDbWarning).not.toContain('warning')
+      expect(withoutAllowedDbWarning(fences[i])).not.toContain('warning')
     }
   })
 })
