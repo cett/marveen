@@ -1814,6 +1814,11 @@ X2A_BLOCKED = [
     ('x2a c2 tmux pipe, semicolon without spaces, escaped name', "echo 'set -g mouse on;new-session -d \"npm run agent\\-tokens issue\"' | tmux source-file -"),
     ('x2a c2 tmux heredoc, semicolon, name split by quotes', "tmux source-file - <<'EOF'\nset -g mouse on ; new-session -d \"npm run agent''-tokens issue\"\nEOF"),
     ('x2a c2 tmux control mode here-string, semicolon, escaped name', "tmux -C <<< 'set -g mouse on ; new-session -d \"npm run agent\\-tokens issue\"'"),
+    # the same four shapes with a brace-expanded CLI name (a name no marker spells out)
+    ('x2a c2 tmux pipe, semicolon with spaces, brace name', "echo 'set -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, semicolon without spaces, brace name', "echo 'set -g mouse on;new-session -d \"npm run agent-{tokens,tokens} issue\"' | tmux source-file -"),
+    ('x2a c2 tmux heredoc, semicolon, brace name', "tmux source-file - <<'EOF'\nset -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"\nEOF"),
+    ('x2a c2 tmux control mode here-string, semicolon, brace name', "tmux -C <<< 'set -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"'"),
 ]
 X2A_ALLOWED = [
     # the controls of the reviewer: a format that is no CLI shape stays allowed
