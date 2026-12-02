@@ -17,7 +17,10 @@
  *   - an owner who runs the CLI inside an agent's tmux pane (an agent-*, *-worker, *-channels session) is refused: the owner
  *     opens a normal terminal for the break-glass verbs;
  *   - a session started before the spawner set the marker has no marker until it is respawned (the ancestry still covers it);
- *   - a session under a name that matches none of the patterns, and carries no marker (an agent started by hand).
+ *   - a session under a name that matches none of the patterns, and carries no marker (an agent started by hand);
+ *   - a REMOTE host (src/web/ssh-tmux.ts, the remote launch command): the break-glass CLI and its database are not on that machine,
+ *     so the gate there cannot refuse anything; the marker is not set on the remote command;
+ *   - the find writers `-fprint` / `-fls` (destructive gate, outside the brief) can write a listing into a spool file.
  * The gate-audit spool file and its directory keep an older 0644 mode when they already exist: the mode is set only on new objects
  * (a separate decision, owned by the gate docs; not in this module).
  */

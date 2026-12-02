@@ -158,6 +158,18 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
 
 describe('launch sites carry the marker (a source check: the launch strings are built inside non-exported functions)', () => {
   const src = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf-8')
+  const root = (rel: string) => readFileSync(join(__dirname, '..', '..', rel), 'utf-8')
+  it('the channel session launches (channels.sh, both new-session sites) export MARVEEN_AGENT_SESSION', () => {
+    const s = root('scripts/channels.sh')
+    expect(s.split('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"').length - 1).toBe(2)
+  })
+  it('the watchdog respawn (watchdog.sh) and the channel respawn (channel-watchdog.sh) export it', () => {
+    expect(root('scripts/watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION_NAME\\"')
+    expect(root('scripts/channel-watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"')
+  })
+  it('the background headless claude -p (background-tasks) exports it', () => {
+    expect(src('web/routes/background-tasks.ts')).toContain('export MARVEEN_AGENT_SESSION=')
+  })
   it('the agent session command (startAgentProcess) exports MARVEEN_AGENT_SESSION', () => {
     expect(src('web/agent-process-spawn.ts')).toContain('${AGENT_SESSION_ENV}=${shSingleQuote(name)}')
   })
