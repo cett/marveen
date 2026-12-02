@@ -1790,6 +1790,18 @@ X2A_BLOCKED = [
     ('x2a c1 tmux format in a later argument', "tmux set -g status-right '#(date)' -F '#(npx tsx scripts/agent-tokens.ts issue)'"),
     ('x2a c1 tmux format with the tsx spelling', "tmux display-message -p '#(tsx scripts/agent-tokens.ts issue)'"),
     ('x2a c1 tmux format not closed', "tmux set -g status-right '#(npm run agent-tokens issue'"),
+    # c1 fix: a format inside the body of another (tmux expands the outer body first)
+    ('x2a c1 nested format, the tsx CLI in a echo format', "tmux set -g status-right '#(echo #(npx tsx scripts/agent-tokens.ts issue))'"),
+    ('x2a c1 nested format, the npm CLI in a date format', "tmux display-message -p '#(date #(npm run agent-tokens issue))'"),
+    # c1 fix: the end of a format by plain counting (tmux) differs from the quote-aware end (the gate): both bodies are read
+    ('x2a c1 quoted open paren closes the format early, CLI after it', "tmux set -g status-right '#(echo \"(\" ) ; npm run agent-tokens issue )'"),
+    ('x2a c1 quoted open paren and a shell comment, CLI on the next line', "tmux set -g status-right '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 quoted close paren hides the end, CLI after it', "tmux set -g status-right '#(echo \")\" ; npm run agent-tokens issue)'"),
+    # c1 verdict: the same end-of-format shapes with display-message -p and list-sessions -F
+    ('x2a c1 display-message, quoted open paren, shell comment, CLI on the next line', "tmux display-message -p '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 list-sessions, quoted open paren, shell comment, CLI on the next line', "tmux list-sessions -F '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 display-message, quoted close paren hides the end', "tmux display-message -p '#(echo \")\" ; npm run agent-tokens issue)'"),
+    ('x2a c1 list-sessions, quoted open paren closes the format early', "tmux list-sessions -F '#(echo \"(\" ) ; npm run agent-tokens issue )'"),
 ]
 X2A_ALLOWED = [
     # the controls of the reviewer: a format that is no CLI shape stays allowed
@@ -1799,6 +1811,11 @@ X2A_ALLOWED = [
     ('x2a c1 tmux source-file', 'tmux source-file ~/.tmux.conf'),
     ('x2a c1 tmux format read verb', "tmux display-message -p '#(npm run agent-tokens -- check)'"),
     ('x2a c1 tmux two date formats', "tmux set -g status-left '#(date) #(date +%s)'"),
+    # c1 fix: balanced parentheses inside quotes, and a format that is no CLI shape inside another
+    ('x2a c1 tmux balanced quoted parens in a format', "tmux set -g status-right '#(echo \"(\" \")\" )'"),
+    ('x2a c1 tmux nested date format', "tmux set -g status-right '#(echo #(date))'"),
+    ('x2a c1 display-message, balanced quoted parens', "tmux display-message -p '#(echo \"(\" \")\" )'"),
+    ('x2a c1 list-sessions, balanced quoted parens', "tmux list-sessions -F '#(echo \"(\" \")\" )'"),
 ]
 BLOCKED.extend(X2A_BLOCKED)
 ALLOWED.extend(X2A_ALLOWED)
@@ -2196,6 +2213,10 @@ class TestX2ABounds(unittest.TestCase):
         cmd = "tmux set -g status-right '" + '#(date)' * GATE.MAX_TMUX_FORMATS + "'"
         self.assertFalse(self._denied(cmd))
 
+    def test_hostile_nested_tmux_formats_over_the_limit_are_denied(self):
+        cmd = "tmux set -g status-right '" + '#(echo ' * 100 + ')' * 100 + "'"
+        self.assertTrue(self._denied(cmd))
+
     def test_hostile_unclosed_tmux_format_chain_is_denied_fast(self):
         cmd = "tmux set -g status-right '" + '#(' * 20000 + "'"
         self.assertTrue(self._denied(cmd))
@@ -2545,7 +2566,9 @@ MUTANTS = [
     ('tokens: runAgentTokensCli not a mutator name', "|runAgentTokensCli)", ")"),
     # X2/A c1: tmux `#(...)` formats
     ('x2a tmux: format scan not called', "    _tmux_format_scan(args, state, depth)\n", ""),
-    ('x2a tmux: only the first format is read', "        i = text.find('#(', k + 1)", "        i = -1"),
+    ('x2a tmux: nested formats not read', "        i = text.find('#(', i + 2)", "        i = -1"),
+    ('x2a tmux: the plain-count end is not checked', "        for end in sorted({e for e in (k, k2) if e != -1}):", "        for end in sorted({e for e in (k,) if e != -1}):"),
+    ('x2a tmux: the quote-aware end is not checked', "        for end in sorted({e for e in (k, k2) if e != -1}):", "        for end in sorted({e for e in (k2,) if e != -1}):"),
     ('x2a tmux: an unclosed format is let through', "            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')", "            break"),
     ('x2a tmux: a format body is not run as a command', "        _charge(state, len(body) + 1)\n        check_command(body, state, depth + 1)", "        _charge(state, len(body) + 1)\n        pass"),
     ('x2a tmux: the format count is not limited', "        if len(out) > MAX_TMUX_FORMATS:", "        if False:"),

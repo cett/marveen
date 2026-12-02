@@ -2085,17 +2085,35 @@ _TMUX_VALUE_FLAGS = ('-t', '-c', '-F', '-n', '-x', '-y', '-e', '-s', '-N', '-f',
 MAX_TMUX_FORMATS = 16         # `#(` bodies in one tmux command; more is "unknown"
 
 
+def _naive_paren_end(s, i):
+    """Index of the ')' that closes the '(' just before s[i] by plain counting, quotes ignored (how tmux finds the end of a format);
+    -1 if none."""
+    depth = 1
+    for j in range(i, len(s)):
+        if s[j] == '(':
+            depth += 1
+        elif s[j] == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
 def _tmux_format_bodies(text, out):
-    """Append the bodies of the `#(...)` formats in one tmux argument to `out`."""
+    """Append the bodies of the `#(...)` formats in one tmux argument to `out`. Every `#(` in the text is a format, also one inside
+    the body of another (tmux expands the outer body first), and the end of a format is taken both ways: quote-aware and plain
+    counting (the two can differ, and a body that is not read here is the part that runs)."""
     i = text.find('#(')
     while i != -1:
         k = _match_paren(text, i + 2)
-        if k == -1:
+        k2 = _naive_paren_end(text, i + 2)
+        if k == -1 and k2 == -1:
             raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')
-        out.append(text[i + 2:k])
+        for end in sorted({e for e in (k, k2) if e != -1}):
+            out.append(text[i + 2:end])
         if len(out) > MAX_TMUX_FORMATS:
             raise InspectionLimit('more than %d #( ) formats in one tmux command' % MAX_TMUX_FORMATS)
-        i = text.find('#(', k + 1)
+        i = text.find('#(', i + 2)
 
 
 def _tmux_format_scan(args, state, depth):
