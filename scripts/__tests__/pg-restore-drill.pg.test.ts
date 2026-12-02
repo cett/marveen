@@ -339,16 +339,17 @@ describe('pg-restore-drill.sh', () => {
     }
   }, 90000)
 
-  it('OK: every drifting table is named, in the order of the list, with its sign (two tables, both inside the tolerance)', async () => {
+  it('OK: every drifting table is named, in the order of the list, with its sign (two tables, one behind and one ahead, both inside the tolerance)', async () => {
+    // memories loses a seeded row (a negative sign) and kanban_cards gains a card (a positive sign): both signs are named in list order
     await live.pool.query("DELETE FROM memories WHERE content = 'seed-0'")
-    await live.pool.query("DELETE FROM kanban_cards WHERE id = 'drill-test-card'")
+    await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) VALUES ('drill-test-card-3', 'drill', 1, 1) ON CONFLICT DO NOTHING")
     try {
       const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories kanban_cards' })
       expect(r.status).toBe(0)
-      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, kanban_cards -1$/)
+      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, kanban_cards \+1$/)
     } finally {
       await resetMemories()
-      await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) VALUES ('drill-test-card', 'drill', 1, 1) ON CONFLICT DO NOTHING")
+      await live.pool.query("DELETE FROM kanban_cards WHERE id = 'drill-test-card-3'")
     }
   }, 90000)
 
