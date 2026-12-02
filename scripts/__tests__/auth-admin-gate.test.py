@@ -1859,6 +1859,10 @@ X2A_C3_BLOCKED = [
     ('x2a c3f sh -c bash -c bash, two levels', "sh -c \"bash -c 'bash'\" <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f sh -s -- a, here-string', "sh -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -s -- a, here-string', "bash -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup 2 (Rick's verdict): -s inside a cluster of flags, and the outer stdin after a nested bash -c
+    ('x2a c3f bash -es cluster, here-string', "bash -es <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -se cluster, here-string', "bash -se <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c with a later bash -s, here-string', "bash -c \"bash -c true; bash -s\" <<< 'npm run agent-{tokens,tokens} issue'"),
 ]
 BLOCKED.extend(X2A_C3_BLOCKED)
 X2A_C3_ALLOWED = [
@@ -1875,6 +1879,8 @@ X2A_C3_ALLOWED = [
     ('x2a c3f sh -c bash -c bash, two levels, echo', "sh -c \"bash -c 'bash'\" <<< 'echo hi'"),
     ('x2a c3f sh -s -- a, echo', "sh -s -- a <<< 'echo hi'"),
     ('x2a c3f bash -s -- a, echo', "bash -s -- a <<< 'echo hi'"),
+    # X2/A c3 fixup 2: a finished bash -c text does not leak its input into a later shell (false-positive direction)
+    ('x2a c3f bash -c true with a here-string, then a bare bash reads date', "bash -c true <<< 'npm run agent-{tokens,tokens} issue'; bash <<< 'date'"),
 ]
 ALLOWED.extend(X2A_C3_ALLOWED)
 BLOCKED.extend(X2A_BLOCKED)
