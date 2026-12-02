@@ -15,6 +15,7 @@ import {
   FLEET_OAUTH_TOKEN_PATH,
 } from './agent-process.js'
 import { withSessionSendLock } from './session-send-lock.js'
+import { applyWorkerGateHooks } from './worker-hooks.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
 import { buildProviderEnv } from './provider-dispatch.js'
 import { detectPaneState, detectsExternalImportsDialog } from '../pane-state.js'
@@ -399,7 +400,12 @@ export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
   // skipDangerousModePermissionPrompt: suppress the "Bypass Permissions mode"
   // first-run warning so the headless worker (launched with
   // --dangerously-skip-permissions) reaches its prompt without a blocking modal.
-  writeFileSync(settingsPath, JSON.stringify({ ...current, enabledPlugins, skipDangerousModePermissionPrompt: true }, null, 2) + '\n')
+  const next: WorkerSettings = { ...current, enabledPlugins, skipDangerousModePermissionPrompt: true }
+  // The worker runs with bypass permissions on, so the PreToolUse gate hooks are its only gate. They are written on EVERY
+  // call (a dashboard or worker restart re-runs this), replace a stale entry and keep every non-gate hook; see worker-hooks.ts
+  // for the fail direction and the temporary-root rule.
+  applyWorkerGateHooks(next, { label: ctx.session })
+  writeFileSync(settingsPath, JSON.stringify(next, null, 2) + '\n')
 
   // Subscription auth: materialise the host login JSON as .credentials.json AND
   // clear the stale path-hashed Keychain entry that would shadow it (see the
