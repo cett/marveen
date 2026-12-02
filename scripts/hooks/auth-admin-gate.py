@@ -834,6 +834,7 @@ class State(object):
         self.funcs = set()          # names of shell functions defined in the inspected texts
         self.store_dirs = None      # cache of _store_dirs
         self.live_inodes = None     # cache of _live_inodes
+        self.inherited_stdin = []   # the standard input of the shell that runs the text now checked (`bash -c 'X' <<< Y`: Y)
 
 
 _SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish')
@@ -1582,9 +1583,16 @@ def check_shell_script(text, state, depth):
     check_command(text, state, depth + 1)
 
 
+def _shell_stdin_texts(seg, state):
+    """What a shell that reads its standard input is given: its own input (here-string, pipe, file) and the input of the shell
+    that ran it (`bash -c 'bash -s' <<< "npm run x"`: the inner shell reads the here-string)."""
+    return list(_stdin_texts(seg, state)) + list(state.inherited_stdin)
+
+
 def _handle_shell(name, args, seg, state, depth):
     i = 0
     script = None
+    stdin_flag = False          # `-s`: the commands come from the standard input, whatever arguments follow
     while i < len(args):
         t = args[i].text
         if t == '--':
@@ -1598,6 +1606,8 @@ def _handle_shell(name, args, seg, state, depth):
             i += 2 if t in ('--rcfile', '--init-file') else 1
             continue
         if t.startswith('-') and len(t) > 1:
+            if 's' in t[1:]:
+                stdin_flag = True
             if 'c' in t[1:] and not t.startswith('-o'):
                 if i + 1 < len(args):
                     script = args[i + 1]
@@ -1607,15 +1617,17 @@ def _handle_shell(name, args, seg, state, depth):
             continue
         break
     if script is not None:
-        for alt in script.alts:
-            if alt.strip() in _SHELLS and seg is not None:   # bash -c 'bash' <<< "npm run x": the inner shell reads our standard input
-                for t in _stdin_texts(seg, state):
-                    check_command(t, state, depth + 1)
-                continue
-            check_command(alt, state, depth + 1)
+        # the text of `bash -c 'X'` runs with this command's standard input: a shell inside X that reads its input gets it
+        outer = state.inherited_stdin
+        state.inherited_stdin = _shell_stdin_texts(seg, state)
+        try:
+            for alt in script.alts:
+                check_command(alt, state, depth + 1)
+        finally:
+            state.inherited_stdin = outer
         return
-    if i < len(args) and _is_stdin_word(args[i].text):   # bash /dev/stdin <<< "npm run x" (and `bash -`): the standard input is the script
-        for t in _stdin_texts(seg, state):
+    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):   # bash /dev/stdin <<< "npm run x", `bash -`, `sh -s -- a`
+        for t in _shell_stdin_texts(seg, state):
             check_command(t, state, depth + 1)
         return
     if i < len(args) and args[i].text == _PROCSUB:      # bash <(echo "npm run x"): the printed text is the script
@@ -1630,7 +1642,7 @@ def _handle_shell(name, args, seg, state, depth):
         if txt is not None:
             check_shell_script(txt, state, depth)
         return
-    for t in _stdin_texts(seg, state):       # script on stdin
+    for t in _shell_stdin_texts(seg, state):       # script on stdin
         check_command(t, state, depth + 1)
 
 

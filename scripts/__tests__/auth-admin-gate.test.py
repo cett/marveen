@@ -1850,6 +1850,15 @@ X2A_C3_BLOCKED = [
     ('x2a c3 bash /dev/stdin here-string, marker', "bash /dev/stdin <<< 'npm run agent-tokens issue'"),
     ('x2a c3 cat process substitution piped to sh, brace name', "cat <(echo 'npm run agent-{tokens,tokens} issue') | sh"),
     ('x2a c3 bash -c bash, here-string, brace name', "bash -c 'bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup (Rick's verdict): the inner script of bash -c, `-s` with trailing -- and arguments
+    ('x2a c3f bash -c bash -s, here-string', "bash -c 'bash -s' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c bash /dev/stdin, here-string', "bash -c 'bash /dev/stdin' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c bash -, here-string', "bash -c 'bash -' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c exec bash, here-string', "bash -c 'exec bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c cat piped to bash, here-string', "bash -c 'cat | bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f sh -c bash -c bash, two levels', "sh -c \"bash -c 'bash'\" <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f sh -s -- a, here-string', "sh -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -s -- a, here-string', "bash -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
 ]
 BLOCKED.extend(X2A_C3_BLOCKED)
 X2A_C3_ALLOWED = [
@@ -1857,6 +1866,15 @@ X2A_C3_ALLOWED = [
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
     ('x2a c3 cat process substitution piped to sh, echo', "cat <(echo 'echo hi') | sh"),
     ('x2a c3 bash -c bash, here-string, echo', "bash -c 'bash' <<< 'echo hi'"),
+    # X2/A c3 fixup: the harmless twin of each shape above
+    ('x2a c3f bash -c bash -s, echo', "bash -c 'bash -s' <<< 'echo hi'"),
+    ('x2a c3f bash -c bash /dev/stdin, echo', "bash -c 'bash /dev/stdin' <<< 'echo hi'"),
+    ('x2a c3f bash -c bash -, echo', "bash -c 'bash -' <<< 'echo hi'"),
+    ('x2a c3f bash -c exec bash, echo', "bash -c 'exec bash' <<< 'echo hi'"),
+    ('x2a c3f bash -c cat piped to bash, echo', "bash -c 'cat | bash' <<< 'echo hi'"),
+    ('x2a c3f sh -c bash -c bash, two levels, echo', "sh -c \"bash -c 'bash'\" <<< 'echo hi'"),
+    ('x2a c3f sh -s -- a, echo', "sh -s -- a <<< 'echo hi'"),
+    ('x2a c3f bash -s -- a, echo', "bash -s -- a <<< 'echo hi'"),
 ]
 ALLOWED.extend(X2A_C3_ALLOWED)
 BLOCKED.extend(X2A_BLOCKED)
@@ -2367,8 +2385,8 @@ MUTANTS = [
     ('interpreter exec of the CLI not inspected', 'if CLI_MARKER.search(text) and EXEC_API.search(text):', 'if False:'),
     ('substitution bodies not checked', '        for body in seg.subs:\n            check_command(body, state, depth + 1)', '        for body in []:\n            check_command(body, state, depth + 1)'),
     ('unquoted heredoc substitutions not checked', 'if not quoted:       # an unquoted heredoc', 'if False:       # an unquoted heredoc'),
-    ('stdin heredoc of a shell not inspected', "    for t in _stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
-    ('shell -c script not inspected', "            check_command(alt, state, depth + 1)\n        return\n    if i < len(args) and _is_stdin_word(args[i].text):", "        return\n    if i < len(args) and _is_stdin_word(args[i].text):"),
+    ('stdin heredoc of a shell not inspected', "    for t in _shell_stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
+    ('shell -c script not inspected', "            check_command(alt, state, depth + 1)\n        finally:", "            pass\n        finally:"),
     ('eval not inspected', "        check_command(joined, state, depth + 1)\n        return", "        return"),
     ('env -S not inspected', "    if name == 'env-S':\n        for alt in (args[0].alts if args else []):\n            check_command(alt, state, depth + 1)\n        return", "    if name == 'env-S':\n        return"),
     ('xargs producer words ignored', "            if pn in ('echo', 'printf'):\n                fed = ", "            if False:\n                fed = "),
@@ -2386,7 +2404,7 @@ MUTANTS = [
     ('glob expansion off', "        if any(c in alt for c in '*?['):", "        if False:"),
     ('script stem ignores extensions', "    for e in _EXTS:\n        if low.endswith(e):\n            return low[:-len(e)]\n    return low", "    return low"),
     ('security-reset prefix dropped', "CLI_PREFIXES = ('security-reset',)", "CLI_PREFIXES = ()"),
-    ('shell script files not read', "        txt = _read_text_file(args[i].text, state)\n        if txt is not None:\n            check_shell_script(txt, state, depth)\n        return\n    for t in _stdin_texts", "        return\n    for t in _stdin_texts"),
+    ('shell script files not read', "        txt = _read_text_file(args[i].text, state)\n        if txt is not None:\n            check_shell_script(txt, state, depth)\n        return\n    for t in _shell_stdin_texts", "        return\n    for t in _shell_stdin_texts"),
     ('bash FILE named like the CLI not checked', "        if kinds:\n            _cli_decision(_after_cli(args[i + 1:]), state, kinds)", "        if False:\n            _cli_decision(_after_cli(args[i + 1:]), state, kinds)"),
     ('.read not followed', "    while k < len(texts) and k < 64:       # .read FILE adds that file's text (nested, bounded)", "    while False:       # .read FILE adds that file's text (nested, bounded)"),
     ('session-wide live flag per text only', "    eff = live\n    for t in texts:\n        for m in SQL_DOT_OPEN", "    eff = live\n    for t in []:\n        for m in SQL_DOT_OPEN"),
@@ -2633,9 +2651,12 @@ MUTANTS = [
     ('x2a tmux stdin: the line is not split at the tmux separators', "            for piece in _tmux_split_line(line):", "            for piece in [line]:"),
     ('x2a tmux stdin: an unquoted semicolon is not a separator', "        elif c == ';':", "        elif False:"),
     # X2/A c3: the standard input of a shell
-    ('x2a shell stdin: the stdin word of a shell is not read', "    if i < len(args) and _is_stdin_word(args[i].text):", "    if False:"),
+    ('x2a shell stdin: the stdin word of a shell is not read', "    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):", "    if False:"),
     ('x2a shell stdin: a process substitution printed by cat is not read', "                texts.extend(_procsub_texts(prod, state))\n                continue", "                continue"),
-    ('x2a shell stdin: a bare shell in bash -c does not read the outer stdin', "            if alt.strip() in _SHELLS and seg is not None:", "            if False:"),
+    ('x2a shell stdin: the inner shell does not get the outer stdin', "    return list(_stdin_texts(seg, state)) + list(state.inherited_stdin)", "    return list(_stdin_texts(seg, state))"),
+    # X2/A c3 fixup: the inner script of bash -c is a command line, and -s is a stdin flag whatever follows it
+    ('x2a shell stdin: -s is not a stdin flag', "            if 's' in t[1:]:", "            if False:"),
+    ('x2a shell stdin: -s with arguments after it is not read', "    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):", "    if (i < len(args) and _is_stdin_word(args[i].text)):"),
 ]
 
 
