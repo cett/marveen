@@ -890,6 +890,9 @@ export function buildMainSessionRespawnCmd(opts: {
   extraPluginIds?: string[]
 }): string {
   return [
+    // respawn-pane starts a new process, which does not inherit the environment, so the
+    // agent-session marker is exported by the builder itself (every caller of this builder gets it)
+    `export MARVEEN_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&`,
     'export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"',
     // MCP startup-batch tuning (parity with channels.sh + startAgentProcess):
     // the --channels plugin is a stdio MCP server; the main session runs the

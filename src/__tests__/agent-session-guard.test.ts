@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import {
   AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, isAgentSessionName, type GuardDeps, type PaneInfo, type ProcInfo,
 } from '../agent-session-guard.js'
+import { buildMainSessionRespawnCmd } from '../web/channel-monitor.js'
+import { MAIN_CHANNELS_SESSION } from '../web/main-agent.js'
 
 /** A fake process table: pid -> process. A missing pid is undefined (the process does not exist). */
 function table(procs: ProcInfo[]): (pid: number) => ProcInfo | undefined {
@@ -166,6 +168,18 @@ describe('launch sites carry the marker (a source check: the launch strings are 
   it('the watchdog respawn (watchdog.sh) and the channel respawn (channel-watchdog.sh) export it', () => {
     expect(root('scripts/watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION_NAME\\"')
     expect(root('scripts/channel-watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"')
+  })
+  it('the stuck-modal respawn-pane (stuck-modal-guard.sh) exports it: respawn-pane starts a new process', () => {
+    expect(root('scripts/stuck-modal-guard.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"; export PATH=')
+  })
+  it('the main channels respawn builder (resume, fresh restart, respawn-fresh) exports it first, for the main channels session', () => {
+    const cmd = buildMainSessionRespawnCmd({ claudePath: 'claude', pluginId: 'p', model: '', continueSession: false })
+    expect(cmd.startsWith(`export MARVEEN_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
+    const resumed = buildMainSessionRespawnCmd({ claudePath: 'claude', pluginId: 'p', model: '', continueSession: true })
+    expect(resumed.startsWith(`export MARVEEN_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
+  })
+  it('the channel-monitor source gives each builder caller the marker, not only the resume path', () => {
+    expect(src('web/channel-monitor.ts')).toContain('export MARVEEN_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&')
   })
   it('the background headless claude -p (background-tasks) exports it', () => {
     expect(src('web/routes/background-tasks.ts')).toContain('export MARVEEN_AGENT_SESSION=')
