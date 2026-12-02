@@ -64,6 +64,9 @@ Main skill content.
   return { FAKE_HOME: fakeHome, FAKE_PROJECT: fakeProject }
 })
 
+import { createSkill } from '../db.js'
+import { generateSkillMd } from '../web/agent-scaffold.js'
+
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   return { ...actual, homedir: vi.fn().mockReturnValue(FAKE_HOME) }
@@ -236,9 +239,14 @@ describe('tryHandleSkills', () => {
     it('NEGATIVE: a tenant admin session cannot create a global skill through the legacy POST: 403 Global admin only, nothing created', async () => {
       const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'tenant-admin-probe', description: 'A probe' })
       Object.assign(ctx, { role: 'admin', tenantId: 't1', auth: { kind: 'session', user: 'tenant-admin' } })
+      vi.mocked(createSkill).mockClear()
+      vi.mocked(generateSkillMd).mockClear()
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(403)
       expect(out.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+      // the refusal comes before the expensive step and the write: neither is reached
+      expect(generateSkillMd).not.toHaveBeenCalled()
+      expect(createSkill).not.toHaveBeenCalled()
     })
 
     it('creates skill and returns 200 for new valid skill', async () => {
