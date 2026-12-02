@@ -3,11 +3,11 @@
 // (exit 77, one line, no file), and a read verb is never refused.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, type GuardDeps, type PaneInfo, type ProcInfo,
+  AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, isAgentSessionName, type GuardDeps, type PaneInfo, type ProcInfo,
 } from '../agent-session-guard.js'
 
 /** A fake process table: pid -> process. A missing pid is undefined (the process does not exist). */
@@ -154,6 +154,38 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
     expect(r.status).not.toBe(0)
     expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)
   }, 130_000)
+})
+
+describe('launch sites carry the marker (a source check: the launch strings are built inside non-exported functions)', () => {
+  const src = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf-8')
+  it('the agent session command (startAgentProcess) exports MARVEEN_AGENT_SESSION', () => {
+    expect(src('web/agent-process-spawn.ts')).toContain('${AGENT_SESSION_ENV}=${shSingleQuote(name)}')
+  })
+  it('the worker launch (agent-worker) exports MARVEEN_AGENT_SESSION', () => {
+    expect(src('web/agent-worker.ts')).toContain('`export ${AGENT_SESSION_ENV}=${shArg(ctx.session)}; `')
+  })
+})
+
+describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_NAME_PATTERNS)', () => {
+  it('the agent, worker, worker-fast and channel names are agent sessions', () => {
+    for (const n of ['agent-carl', 'agent-jarvis', 'jarvis-worker', 'marveen-worker', 'jarvis-worker-fast', 'jarvis-channels']) {
+      expect(isAgentSessionName(n), n).toBe(true)
+    }
+  })
+
+  it('the owner probe name and a bare worker word are no agent session', () => {
+    for (const n of ['owner-probe-x2b', 'owner-probe', 'worker', 'channels', 'jarvis']) {
+      expect(isAgentSessionName(n), n).toBe(false)
+    }
+  })
+
+  it('a process under the pane of each agent-named session is refused; under owner-probe-x2b it is not', () => {
+    for (const name of ['jarvis-worker', 'marveen-worker-fast', 'jarvis-channels', 'agent-carl']) {
+      const panes: PaneInfo[] = [{ pane_pid: 200, session_name: name }]
+      expect(agentSessionGuard(deps(300, agentChain, panes)).refuse, name).toBe(true)
+    }
+    expect(agentSessionGuard(deps(300, agentChain, [{ pane_pid: 200, session_name: 'owner-probe-x2b' }])).refuse).toBe(false)
+  })
 })
 
 describe('agentSessionGuard: the owner shells and the pane shells (no signal)', () => {

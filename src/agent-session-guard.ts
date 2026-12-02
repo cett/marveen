@@ -20,8 +20,15 @@ import { execFileSync } from 'node:child_process'
 /** The environment marker the spawner sets for every agent session. */
 export const AGENT_SESSION_ENV = 'MARVEEN_AGENT_SESSION'
 
-/** The tmux session-name prefix of an agent session (`agent-carl`, `agent-jarvis`). */
-export const AGENT_SESSION_PREFIX = 'agent-'
+/** The tmux session-name patterns of an agent session. One list, the only place that decides it: the fleet's agent sessions
+ *  (`agent-carl`), the always-on workers (`jarvis-worker`, `marveen-worker`, `jarvis-worker-fast`) and the channel sessions
+ *  (`jarvis-channels`). A session started under another name carries the marker (MARVEEN_AGENT_SESSION) instead. */
+export const AGENT_SESSION_NAME_PATTERNS: readonly RegExp[] = [/^agent-/, /-worker$/, /-worker-fast$/, /-channels$/]
+
+/** True when a tmux session name is an agent session by the patterns above. */
+export function isAgentSessionName(name: string): boolean {
+  return AGENT_SESSION_NAME_PATTERNS.some((re) => re.test(name))
+}
 
 /** How far up the parent chain the ancestry signal looks (bounded: no walk to the root on a deep tree). */
 export const MAX_ANCESTOR_DEPTH = 16
@@ -62,7 +69,7 @@ export function agentSessionGuard(deps: GuardDeps): GuardResult {
     const agentPanePids = new Set<number>()
     try {
       for (const p of deps.panes()) {
-        if (p.session_name.startsWith(AGENT_SESSION_PREFIX)) agentPanePids.add(p.pane_pid)
+        if (isAgentSessionName(p.session_name)) agentPanePids.add(p.pane_pid)
       }
     } catch {
       // no tmux listing: no agent pane is known, so the ancestry is no signal
