@@ -400,6 +400,8 @@ def _touch(path):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         # a new stamp is private to the install user: 0600, never the 0644 that open() would give under a usual umask
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+        # X2/B b4: O_CREAT sets the mode only on a new file; an existing stamp (0644 from an older install) is set back here
+        os.chmod(path, 0o600)
         os.utime(path, None)
     except OSError:
         pass

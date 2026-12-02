@@ -351,6 +351,21 @@ class StampModeCase(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_an_existing_looser_stamp_is_set_back_to_0600(self):
+        # X2/B b4: O_CREAT sets the mode only when the file is new. A stamp that already exists with 0644 (an older install, a copy)
+        # is set back to 0600 on every touch, so the mode is 0600 whatever the file was before.
+        import stat
+        d = tempfile.mkdtemp(prefix='gate-stamp-')
+        try:
+            path = os.path.join(d, 'stamp')
+            with open(path, 'w'):
+                pass
+            os.chmod(path, 0o644)
+            lib._touch(path)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 
 class AuditedCase(PgEnv):
     def setUp(self):
