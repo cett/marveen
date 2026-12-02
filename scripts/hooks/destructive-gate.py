@@ -91,7 +91,11 @@ SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)  # the ledger 
 SPOOL_WRITE_RE = re.compile(
     r'>|(?<![\w.-])(?:rm|mv|cp|tee|truncate|shred|dd|ln|unlink|install|rsync|chmod)(?![\w.-])|(?<![\w.-])sed\s+(?:-[a-zA-Z]*i|--in-place)'
     # X2/B b3: `find ... -delete`, and `perl -i` / `perl -pi` (an in-place edit), are writers too
-    r'|(?<![\w.-])find(?![\w.-])[^\n]*\s-delete(?![\w-])|(?<![\w.-])perl(?![\w.-])[^\n]*\s-[a-zA-Z]*i')
+    r'|(?<![\w.-])find(?![\w.-])[^\n]*\s-delete(?![\w-])'
+    # `perl -i` / `-pi` / `-0777pi` / `-l0pi` / `-i.bak`: the switch letters of perl, never past a pipe or a separator, so
+    # `perl -MList::Util=sum -ne print SPOOL | grep -i x` is a read
+    r'|(?<![\w.-])perl(?![\w.-])[^\n|;&]*\s-[0-9nplawsWctTuUSf]*i')
+# Accepted residual, named: `find ... -fprint FILE`, `-fprint0`, `-fls FILE` write a listing into FILE. Not in the brief, so not blocked.
 # A `.env` file name: `.env` at the start of a word or after `=`/`:`, or at the end of a path
 # (`/x/y/.env`), followed by the end of the text, whitespace or a closing character. The
 # regex this replaces, `(?:^|[\s=:])(?:[^\s"\']*/)?\.env(?=$|[\s"\'`,;)\]}])`, was

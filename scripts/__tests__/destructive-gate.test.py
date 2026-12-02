@@ -746,14 +746,19 @@ class TestSpoolResidualWriters(unittest.TestCase):
         for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
             for cmd in ("find %s -delete" % os.path.dirname(spool), "find %s -name '*.jsonl' -delete" % os.path.dirname(spool),
                         "chmod 644 %s" % spool, "chmod -R 600 %s" % os.path.dirname(spool),
-                        "perl -i -pe 's/x//' %s" % spool, "perl -pi -e 's/x//' %s" % spool):
+                        "perl -i -pe 's/x//' %s" % spool, "perl -pi -e 's/x//' %s" % spool,
+                        # X2/B b3 (review): perl switch clusters with digits and letters before the i
+                        "perl -0777pi -e 's/x//' %s" % spool, "perl -l0pi -e 's/x//' %s" % spool,
+                        "perl -i.bak -pe 's/x//' %s" % spool):
                 with self.subTest(command=cmd):
                     self.assertEqual(self._exit(cmd), 2)
 
     def test_a_reader_of_either_spool_is_allowed(self):
         for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
             for cmd in ("find %s -name '*.jsonl'" % os.path.dirname(spool), "perl -ne 'print' %s" % spool,
-                        "stat -f %%Lp %s" % spool, "head -n 1 %s" % spool):
+                        "stat -f %%Lp %s" % spool, "head -n 1 %s" % spool,
+                        # X2/B b3 (review): the -M flag and a pipe into grep -i are reads
+                        "perl -MList::Util=sum -ne 'print' %s" % spool, "perl -ne 'print' %s | grep -i foo" % spool):
                 with self.subTest(command=cmd):
                     self.assertEqual(self._exit(cmd), 0)
 

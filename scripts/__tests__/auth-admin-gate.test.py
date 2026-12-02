@@ -2001,11 +2001,16 @@ X2B_B3_BLOCKED = [
     ('x2b b3 pathlib unlink on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').unlink()\""),
     ('x2b b3 os.ftruncate on the ledger spool', "python3 -c \"import os; fd = os.open('store/.ledger-spool/a.jsonl', os.O_RDONLY); os.ftruncate(fd, 0)\""),
     ('x2b b3 os.truncate on the gate-audit spool', "python3 -c \"import os; os.truncate('store/.gate-audit-spool/a.jsonl', 0)\""),
+    # review (Rick 27248): Path.replace with a string, with a Path target, and with a two-argument target (all named pathlib)
+    ('x2b b3 Path replace with a str target, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.gate-audit-spool/a.jsonl').replace(str('/tmp/gone'))\""),
+    ('x2b b3 Path replace with a Path target, Path named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace(Path('/tmp/gone'))\""),
+    ('x2b b3 Path replace with two arguments, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace('/tmp/a', '/tmp/b')\""),
 ]
 X2B_B3_ALLOWED = [
     ('x2b b3 pathlib read_text on the gate-audit spool', "python3 -c \"import pathlib; print(pathlib.Path('store/.gate-audit-spool/a.jsonl').read_text())\""),
     ('x2b b3 os.stat on the ledger spool', "python3 -c \"import os; print(os.stat('store/.ledger-spool/a.jsonl').st_size)\""),
     ('x2b b3 str.replace with two arguments on the gate-audit spool', "python3 -c \"print(open('store/.gate-audit-spool/a.jsonl').read().replace('foo', 'bar'))\""),
+    ('x2b b3 str.replace on the ledger spool, no pathlib name', "python3 -c \"print(open('store/.ledger-spool/a.jsonl').read().replace('foo', 'bar'))\""),
 ]
 BLOCKED.extend(X2B_B3_BLOCKED)
 ALLOWED.extend(X2B_B3_ALLOWED)
@@ -2627,9 +2632,9 @@ MUTANTS = [
     ('SQL .import / .restore: full names only', "SQL_DOT_WRITE = re.compile(r'(?m)^\\s*\\.(?:im(?:p(?:o(?:r(?:t)?)?)?)?|res(?:t(?:o(?:r(?:e)?)?)?)?)\\b.*$', re.I)", "SQL_DOT_WRITE = re.compile(r'(?m)^\\s*\\.(?:import|restore)\\b.*$', re.I)"),
     ('SQL .open: full name only', "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.op(?:e(?:n)?)?\\s+", "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.open\\s+"),
     ('SQL .read: full name only', "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.rea(?:d)?\\s+", "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.read\\s+"),
-    ('gate-audit spool entry removed', "    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if False:'),
+    ('gate-audit spool entry removed', "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", '    if False:'),
     ('gate-audit spool: directory name matched case-sensitively', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool')"),
-    ('gate-audit spool: every code naming the directory is refused',"    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if SPOOL_DIR_RE.search(text):'),
+    ('gate-audit spool: every code naming the directory is refused',"    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", '    if SPOOL_DIR_RE.search(text):'),
     # ---- the per-agent token CLI (agent-tokens): the verb rule, the config runner form, the module and mutator names ----
     ('tokens: list allowed', "TOKEN_CLI_READ_VERBS = ('check', 'archive-shared-age')", "TOKEN_CLI_READ_VERBS = ('check', 'list', 'archive-shared-age')"),
     ('corepack not unwrapped', "    if name == 'corepack':\n        # `corepack npm run X`", "    if False:\n        # `corepack npm run X`"),
@@ -2828,7 +2833,7 @@ MUTANTS = [
     ('x2b b1: node -c with a package manager entry is no command', "            and not any(_runner_binary(w) is not None for w, _a in scripts)):", "            ):"),
     ('x2b b2: the ledger spool is not a protected path (auth gate)', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)"),
     ('x2b b3: os.ftruncate is not a writer', '    r"""|\\.ftruncate\\s{0,8}\\("""', '    r"""|\\.nftruncate\\s{0,8}\\("""'),
-    ('x2b b3: a one-argument replace (pathlib) is not a writer', '    r"""|\\.replace\\s{0,8}\\([^,()]{0,200}\\)"""', '    r"""|\\.nreplace\\s{0,8}\\([^,()]{0,200}\\)"""'),
+    ('x2b b3: a .replace( in code that names pathlib is not a writer', "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or False):"),
 ]
 
 

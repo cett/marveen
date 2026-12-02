@@ -1207,6 +1207,8 @@ def inspect_sql(text, live):
 # next to a write word is refused too.
 # Case-INSENSITIVE: the macOS file system is, so `.GATE-AUDIT-SPOOL` names the same directory.
 SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)   # the ledger spool (X2/B b2) too
+PATHLIB_NAME_RE = re.compile(r'\bpathlib\b|\bPath\b')                # the code names pathlib (X2/B b3)
+PATHLIB_REPLACE_RE = re.compile(r'\.replace\s{0,8}\(')                # Path.replace(target) and str.replace(a, b): both looked at
 SPOOL_CODE_WRITE_RE = re.compile(
     # every repeat below is BOUNDED: the hook has a 10 s harness timeout and the text is caller-sized (no quadratic backtracking)
     r"""['"][rbtU]{0,3}[wax+][bt+]{0,3}['"]"""                      # a python / ruby open mode: 'w' 'a' 'x' 'wb' 'r+' 'a+' (a read mode 'r' 'rb' has none of w/a/x/+)
@@ -1214,7 +1216,6 @@ SPOOL_CODE_WRITE_RE = re.compile(
     r"""|O_(?:WRONLY|RDWR|APPEND|TRUNC|CREAT)"""                    # os.open flags
     r"""|\.(?:write\w*|unlink\w*|rename\w*|truncate\w*|touch|rmdir|rmtree|rm\w*|remove\w*|copy\w*|move\w*|symlink\w*|link)\s{0,8}\("""
     r"""|\.ftruncate\s{0,8}\("""                                   # X2/B b3: os.ftruncate(fd, n)
-    r"""|\.replace\s{0,8}\([^,()]{0,200}\)"""                      # X2/B b3: pathlib Path.replace(target) takes ONE argument; str.replace(a, b) has a comma"""
     # ruby, also without parentheses (File.rename a, b); `.replace(` stays out of the list: str.replace is everywhere in a read
     r"""|File\.(?:unlink|rename|truncate|delete|write)\w*\s{0,8}[^\s(]"""
     r"""|(?<![\w.])(?:unlink|rename)\s+[^\s=]"""                      # perl / ruby bare call: unlink "path"
@@ -1231,7 +1232,11 @@ def inspect_code(text, state, python=False):
     hit = _sql_write_summary(text)
     if hit:
         raise Deny('iras a hitelesito tablakra interpreter-kodbol (%s).' % hit)
-    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):
+    # X2/B b3: pathlib's Path.replace(target) writes. A regex cannot tell it from str.replace(a, b) by the argument count (a
+    # nested paren hides it), so the code that NAMES pathlib (Path or pathlib) and the spool is refused on any `.replace(`.
+    # Cost, accepted: a Path-using script that also names the spool and calls str.replace is refused too.
+    pathlib_replace = bool(PATHLIB_NAME_RE.search(text)) and bool(PATHLIB_REPLACE_RE.search(text))
+    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):
         raise Deny('interpreter-kod, ami a gate-audit spool vedett utat nevezi meg es irast/torlest/mozgatast vegez '
                    '(olvasni szabad).')
     if not python and CLI_MODULE_PATH.search(text):
