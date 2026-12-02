@@ -77,19 +77,49 @@ class RlsRefusalsCheck(unittest.TestCase):
         self.run_check()
         code, line = self.run_check(cmd="false")
         self.assertEqual(code, 2)
-        self.assertIn("cannot read the counter", line)
+        self.assertIn("cannot read the counter (no-answer)", line)
         self.assertEqual(self.state(), 1)
+
+    def test_the_wrapper_exit_3_is_named_no_token(self):
+        code, line = self.run_check(cmd=f"{sys.executable} -c 'import sys; sys.exit(3)'")
+        self.assertEqual(code, 2)
+        self.assertIn("(no-token)", line)
+        self.assertFalse(os.path.exists(os.path.join(self.store, "rls-refusals-check.json")))
+
+    def test_the_wrapper_exit_22_is_named_http_refused(self):
+        code, line = self.run_check(cmd=f"{sys.executable} -c 'import sys; sys.exit(22)'")
+        self.assertEqual(code, 2)
+        self.assertIn("(http-refused)", line)
+
+    def test_an_answer_that_is_not_json_is_named_not_json(self):
+        self.answer_with("not json at all")
+        code, line = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("(not-json)", line)
 
     def test_an_answer_without_the_counter_is_exit_2_and_nothing_is_written(self):
         self.answer_with({"other": 1})
-        code, _ = self.run_check()
+        code, line = self.run_check()
         self.assertEqual(code, 2)
+        self.assertIn("(no-counter)", line)
         self.assertFalse(os.path.exists(os.path.join(self.store, "rls-refusals-check.json")))
 
     def test_a_counter_value_that_is_not_a_count_is_exit_2(self):
         self.answer_with({"rlsRefusals": {"POST /api/a/b": "many"}})
-        code, _ = self.run_check()
+        code, line = self.run_check()
         self.assertEqual(code, 2)
+        self.assertIn("(bad-counter)", line)
+
+    def test_the_default_call_is_the_admin_kind_of_the_wrapper_next_to_the_script(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("rls_refusals_check", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        argv = module.api_argv()
+        self.assertEqual(argv[-4:], ["--token", "admin", "GET", "/api/admin/db-context"])
+        self.assertEqual(argv[1], os.path.abspath(os.path.join(HERE, "..", "agent-api.sh")))
+        self.assertNotIn("main", argv)
 
 
 if __name__ == "__main__":
