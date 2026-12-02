@@ -126,7 +126,8 @@ const {
   }
 })
 
-vi.mock('node:fs', () => ({
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
   statSync: vi.fn(() => { throw Object.assign(new Error('ENOENT (test fixture: no real file)'), { code: 'ENOENT' }) }),
   readFileSync: vi.fn(() => { throw Object.assign(new Error('ENOENT (test fixture: no real file)'), { code: 'ENOENT' }) }),
   writeFileSync: mockWriteFileSync,

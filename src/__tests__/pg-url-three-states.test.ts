@@ -315,3 +315,18 @@ describe.each([
     expect(checkoutStore()).toEqual(before)
   })
 })
+
+describe('config.ts under an unreadable layer: a named refusal, no fall-through to a lower layer', () => {
+  it('an unreadable secret mount with a URL in .env: reading a config key throws PgUnreadableError, and the .env URL is not used', async () => {
+    rmSync(mount, { recursive: true, force: true })
+    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    vi.resetModules()
+    // config.ts reads the system config when it loads, so the refusal comes out of the import itself
+    let caught: unknown
+    try { await import('../config.js') } catch (err) { caught = err }
+    // compared by name: resetModules gives the config graph its own copy of the class
+    expect((caught as Error).name).toBe('PgUnreadableError')
+    expect((caught as Error).message).toContain('secret mount')
+    expect((caught as Error).message).not.toContain(URL_ENV)
+  })
+})
