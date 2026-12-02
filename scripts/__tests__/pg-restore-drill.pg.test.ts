@@ -225,6 +225,10 @@ beforeAll(async () => {
   dumpEmptyMemories = makeDump()
   await insertMemories(5, 'seed')
   await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
+  // one kanban card in the baseline, so kanban_cards can drift by one row in both directions without an empty restored table
+  // two of them, so removing one leaves the table non-empty
+  await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) SELECT 'drill-test-card', 'drill', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM kanban_cards WHERE id = 'drill-test-card')")
+  await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) SELECT 'drill-test-card-2', 'drill', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM kanban_cards WHERE id = 'drill-test-card-2')")
   // one dashboard user in the baseline, so a one-row difference in dashboard_users is a difference, not an empty restored table
   await live.pool.query("INSERT INTO dashboard_users (username, password_hash, created_at, updated_at) SELECT 'drill-test-user', 'x', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM dashboard_users WHERE username = 'drill-test-user')")
   dumpSeeded = makeDump()
@@ -332,6 +336,33 @@ describe('pg-restore-drill.sh', () => {
       expect(await leftovers()).toEqual([])
     } finally {
       await live.pool.query(remove)
+    }
+  }, 90000)
+
+  it('OK: every drifting table is named, in the order of the list, with its sign (two tables, both inside the tolerance)', async () => {
+    await live.pool.query("DELETE FROM memories WHERE content = 'seed-0'")
+    await live.pool.query("DELETE FROM kanban_cards WHERE id = 'drill-test-card'")
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories kanban_cards' })
+      expect(r.status).toBe(0)
+      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, kanban_cards -1$/)
+    } finally {
+      await resetMemories()
+      await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) VALUES ('drill-test-card', 'drill', 1, 1) ON CONFLICT DO NOTHING")
+    }
+  }, 90000)
+
+  it('FAIL: a zero-tolerance table that LOST a row since the dump fails too (the live copy shrank by one), named with the signed difference', async () => {
+    // the seeded baseline holds drill-test-key in system_config, so the restored copy has it: deleting it from the live table makes the
+    // live count one less than the restored count
+    await live.pool.query("DELETE FROM system_config WHERE key = 'drill-test-key'")
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories system_config' })
+      expect(r.status).toBe(1)
+      expect(lastLine(r.stderr)).toMatch(/system_config: differs by -1 \(live minus restored\), zero tolerance for this table/)
+      expect(await leftovers()).toEqual([])
+    } finally {
+      await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
     }
   }, 90000)
 
