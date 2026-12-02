@@ -1921,6 +1921,19 @@ X2A_C5_ALLOWED = [
 ]
 BLOCKED.extend(X2A_C5_BLOCKED)
 ALLOWED.extend(X2A_C5_ALLOWED)
+# X2/A c6 (Rick via Jarvis): npm exec --c and npx -c with no value run the command from the standard input, like bash /dev/stdin
+X2A_C6_BLOCKED = [
+    ('x2a c6 npx --c heredoc, marker', "npx --c <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    ('x2a c6 npm exec --c here-string, marker', "npm exec --c <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c6 pipe into npx --c, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx --c"),
+    ('x2a c6 npx --c with --yes after it, heredoc, marker', "npx --c --yes <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+]
+X2A_C6_ALLOWED = [
+    ('x2a c6 npx --c heredoc, echo', "npx --c <<'EOF'\necho hi\nEOF"),
+    ('x2a c6 pipe into npm exec --c, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npm exec --c"),
+]
+BLOCKED.extend(X2A_C6_BLOCKED)
+ALLOWED.extend(X2A_C6_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2729,6 +2742,9 @@ MUTANTS = [
     ('x2a npm call: the prefixes of --call are not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or head in ('--call', '--cal'):"),
     ('x2a npm call: a substituted value is not read', "                if args[k + 1].dyn and seg is not None:", "                if False:"),
     ('x2a npm call: a here-string printed by cat is not read', "        texts.extend(prod.herestr)", "        pass"),
+    # X2/A c6: the stdin-run form of npm exec --c / npx -c
+    ('x2a c6: a -c with no value does not read the standard input', "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in _shell_stdin_texts(seg, state):", "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in []:"),
+    ('x2a c6: a flag after -c is taken as its value', "            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):", "            elif k + 1 < len(args):"),
 ]
 
 

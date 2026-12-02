@@ -1894,7 +1894,7 @@ def _handle_npm_like(name, args, seg, state, depth):
             if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`
                 for alt in a.alts:
                     check_command(alt.partition('=')[2], state, depth + 1)
-            elif k + 1 < len(args):
+            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):
                 for alt in args[k + 1].alts:
                     check_command(alt, state, depth + 1)
                 if args[k + 1].dyn and seg is not None:      # npm exec --c "$(cat <<'EOF' ... EOF)": the output of the substitution is the command
@@ -1902,6 +1902,9 @@ def _handle_npm_like(name, args, seg, state, depth):
                         for s in lex(body, state):
                             for t in _seg_output_texts(s, state):
                                 check_command(t, state, depth + 1)
+            else:                                            # npm exec --c / npx -c with no value: the command is read from the standard input
+                for t in _shell_stdin_texts(seg, state):
+                    check_command(t, state, depth + 1)
     seen = set()
     for pos in [_positional(args, _NPM_VALUE_FLAGS)] + list(_pos_readings(args, state, 3)):
         key = tuple(id(w) for w in pos)
