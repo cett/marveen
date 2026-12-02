@@ -11,9 +11,15 @@
  * Fail direction: a process table or a tmux listing that cannot be read is no signal (the owner must not be locked out of
  * recovery); a positive signal from the environment still refuses.
  *
- * Honest residual (not detected): an agent that scrubs its environment AND detaches the process (`env -i` keeps the ancestry, a
- * double fork hands the process to launchd). An owner who runs the CLI inside an agent's tmux pane is refused too: the owner opens a
- * normal terminal. A session started before the spawner set the marker has no marker until it is respawned; the ancestry covers it.
+ * Named residuals (accepted, not detected):
+ *   - an agent that scrubs its environment AND detaches the process: `env -i` keeps the ancestry, but a double fork hands the
+ *     process to launchd, and then no ancestor is an agent pane;
+ *   - an owner who runs the CLI inside an agent's tmux pane (an agent-*, *-worker, *-channels session) is refused: the owner
+ *     opens a normal terminal for the break-glass verbs;
+ *   - a session started before the spawner set the marker has no marker until it is respawned (the ancestry still covers it);
+ *   - a session under a name that matches none of the patterns, and carries no marker (an agent started by hand).
+ * The gate-audit spool file and its directory keep an older 0644 mode when they already exist: the mode is set only on new objects
+ * (a separate decision, owned by the gate docs; not in this module).
  */
 import { execFileSync } from 'node:child_process'
 

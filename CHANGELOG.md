@@ -11,6 +11,9 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Security
+- **[Security]** **PROTECTION TOUCHED (stricter only):** the break-glass token CLI (`npm run agent-tokens`) refuses its mutating verbs (`issue`, `issue-operator`, `rotate-shared`, `revoke`) when it runs inside an agent session: exit 77, one line, one audit row with the verb only. The read verbs (`check`, `list`, `archive-shared-age`) are never refused. Owner terminals are unchanged. An agent session is recognised by the environment marker `MARVEEN_AGENT_SESSION` (set by the spawner for new sessions; a session started before that has none until it is respawned) or by a process under the pane of a tmux session named `agent-*`, `*-worker`, `*-worker-fast` or `*-channels`. Named residuals: an agent that scrubs its environment and detaches the process, and an owner who runs the CLI inside an agent's pane.
+
 ### Fixed
 - **[Ops]** **[PostgreSQL]** `npm run tenant-count` (a new read-only command): per tenant, the row count of `memories`, `artifacts` and `workspace_docs`. A tenant at 15 000 rows or more in one table is a WARN with exit code 42, the line that docs/pg-rls-performance names; the schedule is created by the coordinator from the command line.
 - **[Ops]** **[PostgreSQL]** The restore drill holds the small tables to zero tolerance: `tenants`, `system_config` and `dashboard_users` fail on any difference between the restored copy and the live database, and the summary names the table and the signed difference. The symmetric tolerance stays for the other tables. Known cost: a configuration change made between the backup and the drill is reported as a failure; a fresh backup and a rerun settle it.
