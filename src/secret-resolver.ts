@@ -37,6 +37,9 @@ export function errnoCode(err: unknown): string {
  * Uses readFileSync with try/catch rather than existsSync + read to avoid the TOCTOU race between the existence check and the read.
  */
 export function readSecretLayer(key: string): LayerRead {
+  // A configured mount whose directory is empty (SECRET_MOUNT_DIR set to "" or to "/") would read the key from the working
+  // directory: fail closed instead, the same as a mount that is not ready.
+  if (SECRET_MOUNT_CONFIGURED && SECRET_DIR === '') return { state: 'unreadable', code: 'EMPTY_MOUNT_DIR' }
   try {
     const val = readFileSync(join(SECRET_DIR, key), 'utf-8').trim()
     return val.length > 0 ? { state: 'found', value: val } : { state: 'absent' }

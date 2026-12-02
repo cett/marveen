@@ -286,7 +286,7 @@ function runCli(script: string, secretDir: string) {
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '', HOME: home, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir }
-  return spawnSync(TSX, [join(ROOT, script), 'list'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 120_000 })
+  return spawnSync(TSX, [join(ROOT, script), '--main-agent-id', 'probe-agent'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 120_000 })
 }
 
 function checkoutStore(): string[] | null {
@@ -298,12 +298,16 @@ describe.each([
   ['agent-tokens', 'scripts/agent-tokens.ts'],
   ['dashboard-user', 'scripts/dashboard-user.ts'],
   ['regen-skills', 'scripts/regen-skills.ts'],
+  ['install-seed-tenant', 'scripts/install-seed-tenant.ts'],
+  ['materialize-skills', 'scripts/materialize-skills.ts'],
 ])('the %s CLI as a real process, clean environment', (name, script) => {
   it('an unreadable mount exits 75 at once (no retry) and names the layer', () => {
     const before = checkoutStore()
     const r = runCli(script, join(root, 'no-mount-here'))
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(75)
     expect(`${r.stdout}${r.stderr}`).toContain('secret mount')
+    // a named refusal, not a raw stack from the body
+    expect(r.stderr).not.toMatch(/^\s+at /m)
     expect(checkoutStore()).toEqual(before)
   })
 
@@ -330,3 +334,17 @@ describe('config.ts under an unreadable layer: a named refusal, no fall-through 
     expect((caught as Error).message).not.toContain(URL_ENV)
   })
 })
+
+describe('an empty secret mount directory fails closed', () => {
+  it('SECRET_MOUNT_DIR set to an empty string: UNREADABLE (EMPTY_MOUNT_DIR), the .env URL is not used', async () => {
+    vi.stubEnv('SECRET_MOUNT_DIR', '')
+    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    const { url } = await load()
+    let caught: unknown
+    try { url.resolvePgUrl() } catch (err) { caught = err }
+    expect(caught).toBeInstanceOf(url.PgUnreadableError)
+    expect((caught as Error).message).toContain('EMPTY_MOUNT_DIR')
+    expect(url.refusalExitCode(caught)).toBe(75)
+  })
+})
+
