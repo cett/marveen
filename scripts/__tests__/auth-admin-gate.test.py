@@ -78,6 +78,10 @@ class Fixture(object):
             open(p, 'w').close()
         os.symlink(self.live, os.path.join(self.links, 'link.db'))
         os.symlink(self.store, os.path.join(self.links, 'storelink'))   # a directory link to the live store
+        # a directory alias of the copy folder: the same directory under another name (macOS /tmp -> /private/tmp is one such
+        # alias, Linux has none, so the copy-name rows use this one and do not depend on the platform)
+        self.alias = os.path.join(self.tmp, 'alias-other')
+        os.symlink(self.other, self.alias)
         os.symlink(os.path.join(self.store, 'fresh.db'), os.path.join(self.links, 'fresh.db'))   # dangling: the file does not exist yet
         os.link(self.live, os.path.join(self.hard, 'hard.db'))
         os.link(self.live_wal, os.path.join(self.hard, 'hard.db-wal'))
@@ -125,7 +129,7 @@ class Fixture(object):
         return (cmd.replace('{S}', self.store).replace('{R}', self.root)
                 .replace('{O}', self.other).replace('{L}', self.live)
                 .replace('{K}', self.links).replace('{H}', self.hard).replace('{T}', self.twin)
-                .replace('{HS}', self.hardstore))
+                .replace('{HS}', self.hardstore).replace('{A}', self.alias))
 
 
 FX = Fixture()
@@ -1780,6 +1784,211 @@ R5_ALLOWED = [
 BLOCKED.extend(R5_BLOCKED)
 ALLOWED.extend(R5_ALLOWED)
 
+# ---- X2/A (half 1 of the gate PR): tmux `#(...)` formats, tmux stdin, shell stdin forms, copy shapes, npm exec `--c` prefixes ----
+X2A_BLOCKED = [
+    # c1: a `#(...)` format is a shell command; every argument of every tmux command is read for it
+    ('x2a c1 tmux set status-right #(tokens issue)', "tmux set -g status-right '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux display-message #(tokens issue)', "tmux display-message -p '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux list-sessions -F #(tokens issue)', "tmux list-sessions -F '#(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux second format of the same argument', "tmux set -g status-left '#(date) #(npm run agent-tokens issue)'"),
+    ('x2a c1 tmux format in a later argument', "tmux set -g status-right '#(date)' -F '#(npx tsx scripts/agent-tokens.ts issue)'"),
+    ('x2a c1 tmux format with the tsx spelling', "tmux display-message -p '#(tsx scripts/agent-tokens.ts issue)'"),
+    ('x2a c1 tmux format not closed', "tmux set -g status-right '#(npm run agent-tokens issue'"),
+    # c1 fix: a format inside the body of another (tmux expands the outer body first)
+    ('x2a c1 nested format, the tsx CLI in a echo format', "tmux set -g status-right '#(echo #(npx tsx scripts/agent-tokens.ts issue))'"),
+    ('x2a c1 nested format, the npm CLI in a date format', "tmux display-message -p '#(date #(npm run agent-tokens issue))'"),
+    # c1 fix: the end of a format by plain counting (tmux) differs from the quote-aware end (the gate): both bodies are read
+    ('x2a c1 quoted open paren closes the format early, CLI after it', "tmux set -g status-right '#(echo \"(\" ) ; npm run agent-tokens issue )'"),
+    ('x2a c1 quoted open paren and a shell comment, CLI on the next line', "tmux set -g status-right '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 quoted close paren hides the end, CLI after it', "tmux set -g status-right '#(echo \")\" ; npm run agent-tokens issue)'"),
+    # c1 verdict: the same end-of-format shapes with display-message -p and list-sessions -F
+    ('x2a c1 display-message, quoted open paren, shell comment, CLI on the next line', "tmux display-message -p '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 list-sessions, quoted open paren, shell comment, CLI on the next line', "tmux list-sessions -F '#(echo \"(\" # ) \nnpm run agent-tokens issue )'"),
+    ('x2a c1 display-message, quoted close paren hides the end', "tmux display-message -p '#(echo \")\" ; npm run agent-tokens issue)'"),
+    ('x2a c1 list-sessions, quoted open paren closes the format early', "tmux list-sessions -F '#(echo \"(\" ) ; npm run agent-tokens issue )'"),
+    # c2: tmux reads command lines from its standard input (control mode, `source-file -`, `source-file /dev/stdin`)
+    ('x2a c2 tmux source-file from a pipe', "echo 'run-shell \"npm run agent-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux control mode from a here-string', "tmux -C <<< 'run-shell \"npm run agent-tokens issue\"'"),
+    ('x2a c2 tmux source-file from a heredoc', "tmux source-file - <<'EOF'\nrun-shell \"npm run agent-tokens issue\"\nEOF"),
+    ('x2a c2 tmux source-file /dev/stdin from a here-string', "tmux source-file /dev/stdin <<< 'run-shell \"npm run agent-tokens issue\"'"),
+    ('x2a c2 tmux pipe, two commands on one line', "echo 'set -g mouse on ; run-shell \"npm run agent-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, the CLI as a new session', "echo 'new-session -d \"npx tsx scripts/agent-tokens.ts issue\"' | tmux source-file -"),
+    # c2 fixup: tmux splits a source line at its `;` separators; a CLI name that no marker spells out (escaped or split by quotes)
+    ('x2a c2 tmux pipe, semicolon with spaces, escaped name', "echo 'set -g mouse on ; new-session -d \"npm run agent\\-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, semicolon without spaces, escaped name', "echo 'set -g mouse on;new-session -d \"npm run agent\\-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux heredoc, semicolon, name split by quotes', "tmux source-file - <<'EOF'\nset -g mouse on ; new-session -d \"npm run agent''-tokens issue\"\nEOF"),
+    ('x2a c2 tmux control mode here-string, semicolon, escaped name', "tmux -C <<< 'set -g mouse on ; new-session -d \"npm run agent\\-tokens issue\"'"),
+    # the same four shapes with a brace-expanded CLI name (a name no marker spells out)
+    ('x2a c2 tmux pipe, semicolon with spaces, brace name', "echo 'set -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, semicolon without spaces, brace name', "echo 'set -g mouse on;new-session -d \"npm run agent-{tokens,tokens} issue\"' | tmux source-file -"),
+    ('x2a c2 tmux heredoc, semicolon, brace name', "tmux source-file - <<'EOF'\nset -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"\nEOF"),
+    ('x2a c2 tmux control mode here-string, semicolon, brace name', "tmux -C <<< 'set -g mouse on ; new-session -d \"npm run agent-{tokens,tokens} issue\"'"),
+]
+X2A_ALLOWED = [
+    # the controls of the reviewer: a format that is no CLI shape stays allowed
+    ('x2a c1 tmux format date', "tmux set -g status-right '#(date +%H:%M)'"),
+    ('x2a c1 tmux format git', "tmux set -g status-right '#(git rev-parse --short HEAD)'"),
+    ('x2a c1 tmux display-message name', "tmux display-message -p '#S'"),
+    ('x2a c1 tmux source-file', 'tmux source-file ~/.tmux.conf'),
+    ('x2a c1 tmux format read verb', "tmux display-message -p '#(npm run agent-tokens -- check)'"),
+    ('x2a c1 tmux two date formats', "tmux set -g status-left '#(date) #(date +%s)'"),
+    # c1 fix: balanced parentheses inside quotes, and a format that is no CLI shape inside another
+    ('x2a c1 tmux balanced quoted parens in a format', "tmux set -g status-right '#(echo \"(\" \")\" )'"),
+    ('x2a c1 tmux nested date format', "tmux set -g status-right '#(echo #(date))'"),
+    ('x2a c1 display-message, balanced quoted parens', "tmux display-message -p '#(echo \"(\" \")\" )'"),
+    ('x2a c1 list-sessions, balanced quoted parens', "tmux list-sessions -F '#(echo \"(\" \")\" )'"),
+    # c2: the same stdin shapes with a line that is no CLI shape, or with the read verb
+    ('x2a c2 tmux pipe, mouse option', "echo 'set -g mouse on' | tmux source-file -"),
+    ('x2a c2 tmux control mode, display-message', "tmux -C <<< 'display-message -p \"#S\"'"),
+    ('x2a c2 tmux pipe, the read verb', "echo 'run-shell \"npm run agent-tokens -- check\"' | tmux source-file -"),
+    ('x2a c2 tmux source-file from a pipe of a date format', "echo 'set -g status-right \"#(date +%H:%M)\"' | tmux source-file -"),
+    # c2 fixup: two harmless tmux commands split by a semicolon stay allowed
+    ('x2a c2 tmux pipe, two harmless commands with a semicolon', "echo 'set -g mouse on ; display-message -p \"#S\"' | tmux source-file -"),
+    ('x2a c2 tmux control mode, harmless commands with a semicolon', "tmux -C <<< 'set -g mouse on ; set -g status-right \"#(date +%H:%M)\"'"),
+]
+# X2/A c3: a shell that reads its script from standard input (/dev/stdin, `-`, a process substitution piped in, a bare shell in bash -c)
+X2A_C3_BLOCKED = [
+    ('x2a c3 bash /dev/stdin here-string, brace name', "bash /dev/stdin <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 sh /dev/stdin here-string, brace name', "sh /dev/stdin <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 bash - here-string, brace name', "bash - <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 bash /dev/stdin here-string, marker', "bash /dev/stdin <<< 'npm run agent-tokens issue'"),
+    ('x2a c3 cat process substitution piped to sh, brace name', "cat <(echo 'npm run agent-{tokens,tokens} issue') | sh"),
+    ('x2a c3 bash -c bash, here-string, brace name', "bash -c 'bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup (review): the inner script of bash -c, `-s` with trailing -- and arguments
+    ('x2a c3f bash -c bash -s, here-string', "bash -c 'bash -s' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c bash /dev/stdin, here-string', "bash -c 'bash /dev/stdin' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c bash -, here-string', "bash -c 'bash -' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c exec bash, here-string', "bash -c 'exec bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c cat piped to bash, here-string', "bash -c 'cat | bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f sh -c bash -c bash, two levels', "sh -c \"bash -c 'bash'\" <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f sh -s -- a, here-string', "sh -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -s -- a, here-string', "bash -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup 2 (review): -s inside a cluster of flags, and the outer stdin after a nested bash -c
+    ('x2a c3f bash -es cluster, here-string', "bash -es <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -se cluster, here-string', "bash -se <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -c with a later bash -s, here-string', "bash -c \"bash -c true; bash -s\" <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup 3 (review): a cluster with s followed by -- and an argument, and by arguments
+    ('x2a c3f bash -es -- a, here-string', "bash -es -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -se a b, here-string', "bash -se a b <<< 'npm run agent-{tokens,tokens} issue'"),
+]
+BLOCKED.extend(X2A_C3_BLOCKED)
+# X2/A c4: copies of a CLI script (cp / git mv) run under another name: the real path of the copy, a cd after the copy, a glob
+X2A_C4_BLOCKED = [
+    ('x2a c4 B1 cp, cd after it, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
+    ('x2a c4 B1 cp, cd after it, relative name, marker', "cp scripts/agent-tokens.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
+    ('x2a c4 B3 cp into a directory, run through its alias, brace CLI', "cp scripts/agent-{tokens,tokens}.ts {O}/x.ts; tsx {A}/x.ts issue"),
+    ('x2a c4 B3 cp into a directory, run through its alias, marker', "cp scripts/agent-tokens.ts {O}/x.ts; tsx {A}/x.ts issue"),
+    ('x2a c4 B4 glob of the copy name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.t* issue"),
+    ('x2a c4 B8 git mv of the CLI, brace CLI', "git mv scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4 B8 git mv of the CLI, marker', "git mv scripts/agent-tokens.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
+    # X2/A c4 fixup: a stream copy (cat, tee, dd) and pushd (the directory changes like cd)
+    ('x2a c4f cat of the CLI redirected to /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts > /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cat of the CLI piped to tee /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f dd of the CLI to /tmp, brace CLI', "dd if=scripts/agent-{tokens,tokens}.ts of=/tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cp of the CLI, pushd, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts issue"),
+    # X2/A c4 fixup 2 (review): the CLI as the second operand of cat, and the second target of tee
+    ('x2a c4f cat other and the CLI piped to tee, CLI second operand', "cat scripts/other.ts scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cat of the CLI piped to tee with two targets, second run', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/a /tmp/b; tsx /tmp/b issue"),
+]
+BLOCKED.extend(X2A_C4_BLOCKED)
+X2A_C4_ALLOWED = [
+    ('x2a c4 cp of an ordinary script, run as is', "cp scripts/other.ts /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4 cp of an ordinary script, cd after, relative name', "cp scripts/other.ts /tmp/zz/x.ts; cd /tmp/zz; tsx other.ts"),
+    ('x2a c4 cp of the CLI, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts check"),
+    ('x2a c4 git mv of an ordinary script', "git mv scripts/other.ts /tmp/x.ts; tsx /tmp/x.ts"),
+    # X2/A c4 fixup: the harmless twins of the stream copies and pushd
+    ('x2a c4f cat of an ordinary script redirected to /tmp', "cat scripts/other.ts > /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f cat of an ordinary script piped to tee', "cat scripts/other.ts | tee /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f dd of an ordinary script to /tmp', "dd if=scripts/other.ts of=/tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4f cp of the CLI, pushd, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts check"),
+]
+ALLOWED.extend(X2A_C4_ALLOWED)
+
+# X2/A c5: npm exec and npx with the prefixes of --call (--c, --ca, --cal), the value after a separate flag, and a substitution of a
+# heredoc or here-string. The CLI name is the marker spelling here: a brace name is denied by its own rule in any position.
+X2A_C5_BLOCKED = [
+    ('x2a c5 npm exec --c=, marker', "npm exec --c='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --ca=, marker', "npm exec --ca='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --cal=, marker', "npm exec --cal='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npx --c=, marker', "npx --c='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npx --ca=, marker', "npx --ca='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --c with the value as the next word, marker', "npm exec --c 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --c of a heredoc substitution, marker', "npm exec --c \"$(cat <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF\n)\""),
+    ('x2a c5 npm exec --c of a here-string substitution, marker', "npm exec --c \"$(cat <<< 'tsx scripts/agent-tokens.ts issue')\""),
+]
+X2A_C5_ALLOWED = [
+    ('x2a c5 npm exec --c echo', "npm exec --c='echo hi'"),
+    ('x2a c5 npx --c echo', "npx --c='echo hi'"),
+    ('x2a c5 npx --cal echo', "npx --cal='echo hi'"),
+    ('x2a c5 npm exec --c read verb, marker', "npm exec --c='tsx scripts/agent-tokens.ts check'"),
+    ('x2a c5 npm exec --c of a heredoc substitution, echo', "npm exec --c \"$(cat <<'EOF'\necho hi\nEOF\n)\""),
+]
+BLOCKED.extend(X2A_C5_BLOCKED)
+ALLOWED.extend(X2A_C5_ALLOWED)
+# X2/A c6 (review): npm exec --c and npx -c with no value run the command from the standard input, like bash /dev/stdin
+X2A_C6_BLOCKED = [
+    ('x2a c6 npx --c heredoc, marker', "npx --c <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    ('x2a c6 npm exec --c here-string, marker', "npm exec --c <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c6 pipe into npx --c, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx --c"),
+    ('x2a c6 npx --c with --yes after it, heredoc, marker', "npx --c --yes <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    # X2/A c7 (review): an empty value after = is no command either: the standard input is run
+    ('x2a c7 npx --c= here-string, marker', "npx --c= <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c7 pipe into npx -c=, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx -c="),
+    # X2/A c8 (review): a blank value after = (a quoted space) is no command either
+    ('x2a c8 npx --c= quoted space, here-string, marker', "npx --c=\" \" <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c8 pipe into npx -c= quoted space, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx -c=\" \""),
+]
+X2A_C6_ALLOWED = [
+    ('x2a c6 npx --c heredoc, echo', "npx --c <<'EOF'\necho hi\nEOF"),
+    ('x2a c6 pipe into npm exec --c, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npm exec --c"),
+    # X2/A c7 controls: an empty = value with a harmless or a read-verb command on the standard input
+    ('x2a c7 npx --c= here-string, echo', "npx --c= <<< 'echo hi'"),
+    ('x2a c7 pipe into npx -c=, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npx -c="),
+    # X2/A c8 controls: a blank value with a harmless command or a read verb on the standard input
+    ('x2a c8 npx --c= quoted space, here-string, echo', "npx --c=\" \" <<< 'echo hi'"),
+    ('x2a c8 pipe into npx -c= quoted space, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npx -c=\" \""),
+]
+BLOCKED.extend(X2A_C6_BLOCKED)
+ALLOWED.extend(X2A_C6_ALLOWED)
+
+# Review fix: npx / npm exec / npm x with NO command after them and a standard input run that input as a script
+X2A_C9_BLOCKED = [
+    ('x2a c9 npx here-string, marker', "npx <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npx heredoc, marker', "npx <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    ('x2a c9 pipe into npx, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx"),
+    ('x2a c9 npx --yes here-string, marker', "npx --yes <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npm exec here-string, marker', "npm exec <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npm x --ca=x here-string, marker', "npm x --ca=x <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npx --prefix . here-string, marker', "npx --prefix . <<< 'tsx scripts/agent-tokens.ts issue'"),
+]
+X2A_C9_ALLOWED = [
+    ('x2a c9 npx some-package, no stdin', "npx some-package --version"),
+    ('x2a c9 npm exec echo hi, stdin', "npm exec echo hi <<< 'echo hi'"),
+    ('x2a c9 npm exec with a command, stdin check', "npm exec echo <<< 'tsx scripts/agent-tokens.ts check'"),
+]
+BLOCKED.extend(X2A_C9_BLOCKED)
+ALLOWED.extend(X2A_C9_ALLOWED)
+X2A_C3_ALLOWED = [
+    ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
+    ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
+    ('x2a c3 cat process substitution piped to sh, echo', "cat <(echo 'echo hi') | sh"),
+    ('x2a c3 bash -c bash, here-string, echo', "bash -c 'bash' <<< 'echo hi'"),
+    # X2/A c3 fixup: the harmless twin of each shape above
+    ('x2a c3f bash -c bash -s, echo', "bash -c 'bash -s' <<< 'echo hi'"),
+    ('x2a c3f bash -c bash /dev/stdin, echo', "bash -c 'bash /dev/stdin' <<< 'echo hi'"),
+    ('x2a c3f bash -c bash -, echo', "bash -c 'bash -' <<< 'echo hi'"),
+    ('x2a c3f bash -c exec bash, echo', "bash -c 'exec bash' <<< 'echo hi'"),
+    ('x2a c3f bash -c cat piped to bash, echo', "bash -c 'cat | bash' <<< 'echo hi'"),
+    ('x2a c3f sh -c bash -c bash, two levels, echo', "sh -c \"bash -c 'bash'\" <<< 'echo hi'"),
+    ('x2a c3f sh -s -- a, echo', "sh -s -- a <<< 'echo hi'"),
+    ('x2a c3f bash -s -- a, echo', "bash -s -- a <<< 'echo hi'"),
+    # X2/A c3 fixup 2: a finished bash -c text does not leak its input into a later shell (false-positive direction)
+    ('x2a c3f bash -c true with a here-string, then a bare bash reads date', "bash -c true <<< 'npm run agent-{tokens,tokens} issue'; bash <<< 'date'"),
+]
+ALLOWED.extend(X2A_C3_ALLOWED)
+BLOCKED.extend(X2A_BLOCKED)
+ALLOWED.extend(X2A_ALLOWED)
+
 
 # PostgreSQL install: the isolated-store exemption is void there (the CLI reads the install's URL, not the store dir).
 PG_URL_VALUE = 'postgres://marveen_app@127.0.0.1:5432/marveen'
@@ -2153,6 +2362,46 @@ class TestBounds(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------
 # lexer details the rules rely on
 # ---------------------------------------------------------------------------------------------
+class TestX2ABounds(unittest.TestCase):
+    def _denied(self, cmd, limit_s=3.0):
+        t0 = time.time()
+        try:
+            GATE.inspect(cmd, FX.root)
+            denied = False
+        except (GATE.Deny, GATE.InspectionLimit, GATE.Opaque):
+            denied = True
+        self.assertLess(time.time() - t0, limit_s, 'took too long for %d chars' % len(cmd))
+        return denied
+
+    def test_tmux_formats_over_the_limit_are_denied(self):
+        # one format more than the limit: the inspection stops there, it is never a pass
+        cmd = "tmux set -g status-right '" + '#(date)' * (GATE.MAX_TMUX_FORMATS + 1) + "'"
+        self.assertTrue(self._denied(cmd))
+
+    def test_tmux_formats_at_the_limit_are_read_and_allowed(self):
+        cmd = "tmux set -g status-right '" + '#(date)' * GATE.MAX_TMUX_FORMATS + "'"
+        self.assertFalse(self._denied(cmd))
+
+    def test_hostile_nested_tmux_formats_over_the_limit_are_denied(self):
+        cmd = "tmux set -g status-right '" + '#(echo ' * 100 + ')' * 100 + "'"
+        self.assertTrue(self._denied(cmd))
+
+    def test_hostile_unclosed_tmux_format_chain_is_denied_fast(self):
+        cmd = "tmux set -g status-right '" + '#(' * 20000 + "'"
+        self.assertTrue(self._denied(cmd))
+
+    def test_long_shell_stdin_script_is_read_fast(self):
+        # a long script on a shell's standard input is read once, as one text: it finishes fast and is not a denial by size alone
+        cmd = "bash /dev/stdin <<< '" + '\n'.join('echo hi %d' % i for i in range(3000)) + "'"
+        self.assertLess(len(cmd), GATE.MAX_CMD_CHARS)
+        self.assertFalse(self._denied(cmd))
+
+    def test_hostile_tmux_stdin_with_many_lines_is_denied_fast(self):
+        # every line of a control-mode input is one more inspection: the call budget stops it, never a pass
+        cmd = "tmux -C <<< '" + '\n'.join('set -g mouse on' for _ in range(3000)) + "'"
+        self.assertTrue(self._denied(cmd))
+
+
 class TestLexer(unittest.TestCase):
     def words(self, cmd):
         st = GATE.State(FX.root)
@@ -2245,8 +2494,8 @@ MUTANTS = [
     ('interpreter exec of the CLI not inspected', 'if CLI_MARKER.search(text) and EXEC_API.search(text):', 'if False:'),
     ('substitution bodies not checked', '        for body in seg.subs:\n            check_command(body, state, depth + 1)', '        for body in []:\n            check_command(body, state, depth + 1)'),
     ('unquoted heredoc substitutions not checked', 'if not quoted:       # an unquoted heredoc', 'if False:       # an unquoted heredoc'),
-    ('stdin heredoc of a shell not inspected', "    for t in _stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
-    ('shell -c script not inspected', "        for alt in script.alts:\n            check_command(alt, state, depth + 1)\n        return", "        return"),
+    ('stdin heredoc of a shell not inspected', "    for t in _shell_stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
+    ('shell -c script not inspected', "            check_command(alt, state, depth + 1)\n        finally:", "            pass\n        finally:"),
     ('eval not inspected', "        check_command(joined, state, depth + 1)\n        return", "        return"),
     ('env -S not inspected', "    if name == 'env-S':\n        for alt in (args[0].alts if args else []):\n            check_command(alt, state, depth + 1)\n        return", "    if name == 'env-S':\n        return"),
     ('xargs producer words ignored', "            if pn in ('echo', 'printf'):\n                fed = ", "            if False:\n                fed = "),
@@ -2264,7 +2513,7 @@ MUTANTS = [
     ('glob expansion off', "        if any(c in alt for c in '*?['):", "        if False:"),
     ('script stem ignores extensions', "    for e in _EXTS:\n        if low.endswith(e):\n            return low[:-len(e)]\n    return low", "    return low"),
     ('security-reset prefix dropped', "CLI_PREFIXES = ('security-reset',)", "CLI_PREFIXES = ()"),
-    ('shell script files not read', "        txt = _read_text_file(args[i].text, state)\n        if txt is not None:\n            check_shell_script(txt, state, depth)\n        return\n    for t in _stdin_texts", "        return\n    for t in _stdin_texts"),
+    ('shell script files not read', "        txt = _read_text_file(args[i].text, state)\n        if txt is not None:\n            check_shell_script(txt, state, depth)\n        return\n    for t in _shell_stdin_texts", "        return\n    for t in _shell_stdin_texts"),
     ('bash FILE named like the CLI not checked', "        if kinds:\n            _cli_decision(_after_cli(args[i + 1:]), state, kinds)", "        if False:\n            _cli_decision(_after_cli(args[i + 1:]), state, kinds)"),
     ('.read not followed', "    while k < len(texts) and k < 64:       # .read FILE adds that file's text (nested, bounded)", "    while False:       # .read FILE adds that file's text (nested, bounded)"),
     ('session-wide live flag per text only', "    eff = live\n    for t in texts:\n        for m in SQL_DOT_OPEN", "    eff = live\n    for t in []:\n        for m in SQL_DOT_OPEN"),
@@ -2434,9 +2683,9 @@ MUTANTS = [
     ('runner binary: the nesting limit is not applied', "    if depth + 1 > MAX_NEST:\n        raise InspectionLimit('nesting deeper than %d levels' % MAX_NEST)\n    check_words(words, seg, state, depth + 1)", "    check_words(words, seg, state, depth + 1)"),
     ('runner binary: run with the depth of the caller', "    check_words(words, seg, state, depth + 1)\n\n\ndef _handle_node", "    check_words(words, seg, state, 0)\n\n\ndef _handle_node"),
     ('npm exec: the --flag=value form is not read', "            if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`", "            if False:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`"),
-    ('npm exec: --cal is not a prefix of --call', "        if head in ('-c', '--call', '--cal'):", "        if head in ('-c', '--call'):"),
-    ('npm exec: -c is not read', "        if head in ('-c', '--call', '--cal'):", "        if head in ('--call', '--cal'):"),
-    ('npm exec: --call is not read', "        if head in ('-c', '--call', '--cal'):", "        if head in ('-c', '--cal'):"),
+    ('npm exec: --c is not a prefix of --call', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or (head.startswith('--') and len(head) >= 4 and '--call'.startswith(head)):"),
+    ('npm exec: -c is not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):"),
+    ('npm exec: --call is not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head) and head != '--call'):"),
     ('npm explore is not unwrapped', "    elif pos and name == 'npm' and pos[0].text in _EXPLORE_NAMES:", "    elif False and name == 'npm' and pos[0].text in _EXPLORE_NAMES:"),
     ('npm explore: the command after the package is not checked', "                check_command(' '.join(words), state, depth + 1)", "                pass"),
     ('npm explore: only the first word after the package is checked', "                check_command(' '.join(words), state, depth + 1)", "                check_command(words[0], state, depth + 1)"),
@@ -2495,6 +2744,44 @@ MUTANTS = [
     ('tokens: replaceActiveApiToken not a mutator name', "|replaceActiveApiToken|", "|"),
     ('tokens: rotateSharedDashboardToken not a mutator name', "|rotateSharedDashboardToken'", "'"),
     ('tokens: runAgentTokensCli not a mutator name', "|runAgentTokensCli)", ")"),
+    # X2/A c1: tmux `#(...)` formats
+    ('x2a tmux: format scan not called', "    _tmux_format_scan(args, state, depth)\n", ""),
+    ('x2a tmux: nested formats not read', "        i = text.find('#(', i + 2)", "        i = -1"),
+    ('x2a tmux: the plain-count end is not checked', "        for end in sorted({e for e in (k, k2) if e != -1}):", "        for end in sorted({e for e in (k,) if e != -1}):"),
+    ('x2a tmux: the quote-aware end is not checked', "        for end in sorted({e for e in (k, k2) if e != -1}):", "        for end in sorted({e for e in (k2,) if e != -1}):"),
+    ('x2a tmux: an unclosed format is let through', "            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')", "            break"),
+    ('x2a tmux: a format body is not run as a command', "        _charge(state, len(body) + 1)\n        check_command(body, state, depth + 1)", "        _charge(state, len(body) + 1)\n        pass"),
+    ('x2a tmux: the format count is not limited', "        if len(out) > MAX_TMUX_FORMATS:", "        if False:"),
+    # X2/A c2: the standard input of tmux (control mode, source-file -)
+    ('x2a tmux stdin: the scan is not called', "            _tmux_stdin_scan(args, seg, state, depth)\n", ""),
+    ('x2a tmux stdin: the stdin of tmux is not read at all', "    if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):\n        return", "    if True:\n        return"),
+    ('x2a tmux stdin: the piped text is not read', "    for t in _stdin_texts(seg or Seg(), state):\n        for line in t.splitlines():", "    for t in []:\n        for line in t.splitlines():"),
+    ('x2a tmux stdin: a line is not checked', "                check_command('tmux ' + piece, state, depth + 1)", "                pass"),
+    ('x2a tmux stdin: the line is not split at the tmux separators', "            for piece in _tmux_split_line(line):", "            for piece in [line]:"),
+    ('x2a tmux stdin: an unquoted semicolon is not a separator', "        elif c == ';':", "        elif False:"),
+    # X2/A c3: the standard input of a shell
+    ('x2a shell stdin: the stdin word of a shell is not read', "    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):", "    if False:"),
+    ('x2a shell stdin: a process substitution printed by cat is not read', "                texts.extend(_procsub_texts(prod, state))\n                continue", "                continue"),
+    ('x2a shell stdin: the inner shell does not get the outer stdin', "    return list(_stdin_texts(seg, state)) + list(state.inherited_stdin)", "    return list(_stdin_texts(seg, state))"),
+    # X2/A c3 fixup: the inner script of bash -c is a command line, and -s is a stdin flag whatever follows it
+    ('x2a shell stdin: -s is not a stdin flag', "            if 's' in t[1:]:", "            if False:"),
+    ('x2a shell stdin: -s with arguments after it is not read', "    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):", "    if (i < len(args) and _is_stdin_word(args[i].text)):"),
+    # X2/A c4: copies of a CLI script
+    ('x2a copy: the recorded name is compared as written, not canonical', "                pending = state.link_srcs.get(_canon_path(full))", "                pending = state.link_srcs.get(os.path.normpath(full))"),
+    ('x2a copy: a glob word does not match the names the text made', "            for key, stem in state.link_srcs.items():", "            for key, stem in []:"),
+    ('x2a copy: git mv is not a move', "        if name == 'git' and args and args[0].text == 'mv':", "        if False:"),
+    ('x2a copy: a stream copy (cat, tee, dd) is not recorded', "            _note_stream_copy(name, args, seg, state)", "            pass"),
+    ('x2a copy: pushd is not a directory change', "        if name in ('cd', 'pushd'):", "        if name in ('cd',):"),
+    # X2/A c5: npm exec / npx --call prefixes and the substituted value
+    ('x2a npm call: the prefixes of --call are not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or head in ('--call', '--cal'):"),
+    ('x2a npm call: a substituted value is not read', "                if args[k + 1].dyn and seg is not None:", "                if False:"),
+    ('x2a npm call: a here-string printed by cat is not read', "        texts.extend(prod.herestr)", "        pass"),
+    # X2/A c6: the stdin-run form of npm exec --c / npx -c
+    ('x2a c6: a -c with no value does not read the standard input', "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in _shell_stdin_texts(seg, state):", "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in []:"),
+    ('x2a c6: a flag after -c is taken as its value', "            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):", "            elif k + 1 < len(args):"),
+    ('x2a c7: an empty value after = does not read the standard input', "                if not _val.strip():                # `npx --c= <<< \"...\"`", "                if False:                # `npx --c= <<< \"...\""),
+    ('x2a c9: a bare npx / npm exec does not read the standard input', "        if not cmd_words and not has_call:", "        if False:"),
+    ('x2a c8: a blank value after = is not taken as empty', "                if not _val.strip():", "                if not _val:"),
 ]
 
 
@@ -2560,6 +2847,12 @@ class TestMutation(unittest.TestCase):
             if name == 'flags: the candidate readings are not charged to the work budget':
                 try:
                     mod.inspect('pnpm ' + ' '.join('-f%d v%d' % (i, i) for i in range(40)) + ' run build', FX.root)
+                    return True
+                except mod.InspectionLimit:
+                    return False
+            if name == 'x2a tmux: the format count is not limited':
+                try:
+                    mod.inspect("tmux set -g status-right '" + '#(date)' * (mod.MAX_TMUX_FORMATS + 1) + "'", FX.root)
                     return True
                 except mod.InspectionLimit:
                     return False
