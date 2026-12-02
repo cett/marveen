@@ -76,7 +76,9 @@ describe('check: a live database with a vec0 index is green (c1 fixup)', () => {
     const report = await runCheck({ sqlitePath, pgUrl: t.ownerUrl })
     expect(report.ok).toBe(false)
     expect(report.refusals).toEqual(expect.arrayContaining([
-      expect.objectContaining({ table: 'notes_fts', reason: expect.stringMatching(/not on the skip list/) }),
+      // an FTS5 table that is not on the skip list has no columns in the snapshot (its module is read as not loaded): the plan
+      // refuses it with the zero-column reason, which is stricter than the older "not on the skip list" wording
+      expect.objectContaining({ table: 'notes_fts', reason: expect.stringMatching(/a SQLite table with no columns \(a virtual table whose module is not loaded\)/) }),
     ]))
     // the known index is still skipped by name, not refused
     expect(report.refusals.map((r) => r.table)).not.toContain('vec_memories')

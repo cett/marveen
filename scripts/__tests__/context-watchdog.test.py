@@ -974,6 +974,25 @@ class TestNotPostgresIsASilentNoop(unittest.TestCase):
     """The hook on an install that is not on PostgreSQL: exit 0, nothing on stdout (no additionalContext), nothing on
     stderr, no network call, nothing written anywhere. The mutants that turn these red: any SQLite write, any SQLite read
     that drives an injection, any stdout injection, any stderr line, any route call on the not-PG branch."""
+    def test_a_store_exported_by_the_caller_with_the_marker_does_not_reach_the_hook(self):
+        # The caller's shell may export MARVEEN_STORE_DIR to a store that carries the PostgreSQL marker. The hook on this
+        # class's install must never see it: the cell's environment names its own empty store instead.
+        marked = os.path.join(self.tmp.name, "marked")
+        os.mkdir(marked)
+        with open(os.path.join(marked, ".pg-installed"), "w") as f:
+            f.write("pg-installed test\n")
+        old = os.environ.get("MARVEEN_STORE_DIR")
+        os.environ["MARVEEN_STORE_DIR"] = marked
+        try:
+            env = self.env()
+        finally:
+            if old is None:
+                os.environ.pop("MARVEEN_STORE_DIR", None)
+            else:
+                os.environ["MARVEEN_STORE_DIR"] = old
+        self.assertEqual(env["MARVEEN_STORE_DIR"], self.store)
+        self.assertNotEqual(env["MARVEEN_STORE_DIR"], marked)
+
 
     @classmethod
     def setUpClass(cls):
@@ -988,7 +1007,8 @@ class TestNotPostgresIsASilentNoop(unittest.TestCase):
         self.empty = os.path.join(self.tmp.name, "empty")
         self.work = os.path.join(self.tmp.name, "work")
         self.poison_dir = os.path.join(self.tmp.name, "poison")
-        for d in (self.empty, self.work, self.poison_dir):
+        self.store = os.path.join(self.tmp.name, "store")
+        for d in (self.empty, self.work, self.poison_dir, self.store):
             os.mkdir(d)
         with open(os.path.join(self.poison_dir, "sitecustomize.py"), "w") as f:
             f.write(POISON)
@@ -1030,6 +1050,7 @@ class TestNotPostgresIsASilentNoop(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("MARVEEN_PG") and k not in ("DASHBOARD_BASE_URL", "LEDGER_DB_PATH", "PYTHONPATH")}
         env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
+                   MARVEEN_STORE_DIR=self.store,
                    LEDGER_DB_PATH=db_path or self.db_path, DASHBOARD_BASE_URL=self.counter.url,
                    PYTHONPATH=self.poison_dir, POISON_MARK=self.poison_mark,
                    # ledger_lib.main_agent_id() prints a one-line stderr notice when it finds neither the variable nor

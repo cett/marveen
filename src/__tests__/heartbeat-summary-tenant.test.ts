@@ -103,6 +103,16 @@ describe('heartbeat-summary is tenant-scoped', () => {
     expect(r.body.counts.planned).toBe(0)
   })
 
+  it('a planned card of the tenant itself is counted for that tenant (the positive case of the planned count)', async () => {
+    insertCard('card-acme-planned-pos', 'acme planned positive', 'acme', 'planned', 'normal')
+    try {
+      const r = await callAs(acmeUser, PATH)
+      expect(r.body.counts.planned).toBe(1)
+    } finally {
+      getDb().prepare("DELETE FROM kanban_cards WHERE id = 'card-acme-planned-pos'").run()
+    }
+  })
+
   it('an admin with no ?tenant= sees every tenant, as before', async () => {
     const r = await callAs(await tokenAuth('tok-admin'), PATH)
     expect(r.body.counts.urgent).toBe(2)
