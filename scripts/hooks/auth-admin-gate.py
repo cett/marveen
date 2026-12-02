@@ -1894,7 +1894,7 @@ def _handle_npm_like(name, args, seg, state, depth):
             if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`
                 for alt in a.alts:
                     check_command(alt.partition('=')[2], state, depth + 1)
-                if not _val:                        # `npx --c= <<< "..."`: an empty value is no command, the standard input is
+                if not _val.strip():                # `npx --c= <<< "..."`: an empty (or blank) value is no command, the standard input is
                     for t in _shell_stdin_texts(seg, state):
                         check_command(t, state, depth + 1)
             elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):
