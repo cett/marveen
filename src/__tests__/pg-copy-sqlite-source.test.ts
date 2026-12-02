@@ -82,6 +82,19 @@ describe('a ghost virtual table (its module is not loaded): it is never copied s
     }
   })
 
+  it('a PostgreSQL twin whose every column has a default (nothing to copy into) does not make the ghost copy silently either', () => {
+    const db = new Database(buildGhost(), { readonly: true, fileMustExist: true })
+    try {
+      const tables = readSqliteTables(db)
+      const twin = [{ name: 'ghost_mod', columns: [{ name: 'id', type: 'bigint', identity: true, generated: false, hasDefault: true }], references: [] }]
+      const plan = planSchema(tables, twin as never)
+      expect(plan.refusals.map((r) => r.table)).toContain('ghost_mod')
+      expect(plan.mappings.map((m) => m.name)).not.toContain('ghost_mod')
+    } finally {
+      db.close()
+    }
+  })
+
   it('a PostgreSQL table of the same name does not make the ghost copy silently: the plan still refuses it', () => {
     const db = new Database(buildGhost(), { readonly: true, fileMustExist: true })
     try {
@@ -89,7 +102,7 @@ describe('a ghost virtual table (its module is not loaded): it is never copied s
       const pgSame = [{ name: 'ghost_mod', columns: [{ name: 'id', type: 'text', nullable: true }] }] as never
       const plan = planSchema(tables, pgSame)
       expect(plan.refusals.map((r) => r.table)).toContain('ghost_mod')
-      expect(plan.mappings.map((m) => m.sqlite)).not.toContain('ghost_mod')
+      expect(plan.mappings.map((m) => m.name)).not.toContain('ghost_mod')
     } finally {
       db.close()
     }
