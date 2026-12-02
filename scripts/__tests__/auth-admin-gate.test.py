@@ -1863,6 +1863,9 @@ X2A_C3_BLOCKED = [
     ('x2a c3f bash -es cluster, here-string', "bash -es <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -se cluster, here-string', "bash -se <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -c with a later bash -s, here-string', "bash -c \"bash -c true; bash -s\" <<< 'npm run agent-{tokens,tokens} issue'"),
+    # X2/A c3 fixup 3 (Rick via Jarvis): a cluster with s followed by -- and an argument, and by arguments
+    ('x2a c3f bash -es -- a, here-string', "bash -es -- a <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3f bash -se a b, here-string', "bash -se a b <<< 'npm run agent-{tokens,tokens} issue'"),
 ]
 BLOCKED.extend(X2A_C3_BLOCKED)
 X2A_C3_ALLOWED = [
