@@ -20,6 +20,9 @@ import { normalizePath } from '../../web/routes/versioning.js'
 // The legacy file-backed PUT /api/skills/<name> looks at ~/.claude/skills/<name>: the home is a temp dir with the skill folder in it.
 const fakeHome = vi.hoisted(() => ({ home: '/nonexistent-g2b-home' }))
 vi.mock('node:os', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:os')>()), homedir: () => fakeHome.home }))
+vi.mock('../../web/agent-scaffold.js', () => ({
+  generateSkillMd: vi.fn(async (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n`),
+}))
 vi.mock('../../web/skill-regen.js', () => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
   removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
@@ -180,7 +183,6 @@ describe('the same writers for the callers that are global admins: the guard gra
 // the generic RLS 403 from the database (the second lock), with a different hint and a moved rlsRefusals counter.
 describe('the global writers without a route guard are refused before the write, for a tenant admin session', () => {
   const globalRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'global/%'")).rows[0].n)
-  const legacyDir = (name: string): string => join(fakeHome.home, '.claude', 'skills', name)
 
   it('PUT create of a global id (the create branch): 403 Global admin only, no row', async () => {
     const before = await globalRows()
@@ -208,7 +210,7 @@ describe('the global writers without a route guard are refused before the write,
     const r = await call('POST', '/api/skills', TENANT_ADMIN_SESSION, { name: 'gz-legacy', description: 'probe description' })
     expect(r.status).toBe(403)
     expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
-    expect(existsSync(legacyDir('gz-legacy'))).toBe(false)
+    expect(existsSync(join(fakeHome.home, '.claude', 'skills', 'gz-legacy'))).toBe(false)
     expect(await globalRows()).toBe(before)
   })
 
@@ -223,6 +225,59 @@ describe('the global writers without a route guard are refused before the write,
     expect(r.status).toBe(403)
     expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
     expect(readdirSync(skillsDir).sort()).toEqual(listing)
+  })
+})
+
+// The allow half of the four guards (Rick's verdict on 353fdaf01): the global-admin session, and the bearer of the main agent (an
+// admin of the default tenant, a global admin), are not refused by the guard. A guard that refused everyone would fail these.
+describe('the global-admin callers pass the four global guards (the guard grants nothing and removes nothing)', () => {
+  const globalRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'global/%'")).rows[0].n)
+
+  it('PUT promotion by is_global true on a tenant-own row, by the global admin session: not refused, the row becomes global', async () => {
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('tenant-t1-own')}`, GLOBAL_ADMIN_SESSION, { is_global: true })
+    expect(r.body.hint).not.toBe('Global admin only')
+    expect([200, 202]).toContain(r.status)
+    const row = (await db.pool.query("SELECT is_global FROM skills WHERE id = 'tenant-t1-own'")).rows[0]
+    expect(Number(row.is_global)).toBe(1)
+  })
+
+  it('PUT create of a global id by the global admin session: not refused, the row exists', async () => {
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('global/gz-put-s')}`, GLOBAL_ADMIN_SESSION, { content: 'admin text' })
+    expect(r.body.hint, JSON.stringify(r.body)).not.toBe('Global admin only')
+    expect([200, 201, 202], JSON.stringify(r.body)).toContain(r.status)
+    const n = Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id = 'global/gz-put-s'")).rows[0].n)
+    expect(n).toBe(1)
+  })
+
+  it('PUT create of a global id by the main bearer: the route guard passes it (not "Global admin only"), the database refuses the insert, no row', async () => {
+    // the bearer is an admin of the default tenant: the route guard lets it through, and the database's own policy refuses an
+    // insert of a global row from a tenant context (the second lock, answered with the generic RLS 403). Pinned as measured.
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('global/gz-put-b')}`, MAIN_BEARER, { content: 'admin text' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    const n = Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id = 'global/gz-put-b'")).rows[0].n)
+    expect(n).toBe(0)
+  })
+
+  it('POST /api/skills (legacy create) by the global admin session: not refused by the guard', async () => {
+    const r = await call('POST', '/api/skills', GLOBAL_ADMIN_SESSION, { name: 'gz-legacy-admin', description: 'admin probe description' })
+    // generateSkillMd is stubbed (the scaffold is not the subject): the global admin gets the create's own answer and the file
+    // is written on the fake home. A route that answers nothing would show status 200 with an empty body: not accepted.
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    // the row exists (the skill files are written by the regen step, which the cells stub)
+    expect(Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id = 'global/gz-legacy-admin'")).rows[0].n)).toBe(1)
+  })
+
+  it('POST /api/skills/import by the global admin session: not refused by the guard (the fake archive is not a zip: 400 or 500 is the answer)', async () => {
+    const boundary = 'xb-g2-admin'
+    const multipart = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="probe.zip"\r\nContent-Type: application/zip\r\n\r\nPK\r\n--${boundary}--\r\n`,
+    )
+    const before = await globalRows()
+    const r = await call('POST', '/api/skills/import', GLOBAL_ADMIN_SESSION, multipart, { 'content-type': `multipart/form-data; boundary=${boundary}` })
+    expect(r.body.hint).not.toBe('Global admin only')
+    expect([400, 500]).toContain(r.status)
+    expect(await globalRows()).toBe(before)
   })
 })
 
