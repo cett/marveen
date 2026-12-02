@@ -1951,7 +1951,7 @@ X2A_C6_ALLOWED = [
 BLOCKED.extend(X2A_C6_BLOCKED)
 ALLOWED.extend(X2A_C6_ALLOWED)
 
-# PR 983 (Jarvis 27238): npx / npm exec / npm x with NO command after them and a standard input run that input as a script
+# Review fix: npx / npm exec / npm x with NO command after them and a standard input run that input as a script
 X2A_C9_BLOCKED = [
     ('x2a c9 npx here-string, marker', "npx <<< 'tsx scripts/agent-tokens.ts issue'"),
     ('x2a c9 npx heredoc, marker', "npx <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),

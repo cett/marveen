@@ -1913,7 +1913,7 @@ def _handle_npm_like(name, args, seg, state, depth):
     pos0 = _positional(args, _NPM_VALUE_FLAGS)
     if name == 'npx' or (name == 'npm' and pos0 and pos0[0].text in ('exec', 'x')):
         cmd_words = pos0[1:] if name == 'npm' else pos0
-        # `--ca` is npm's --cache, not --call: it gives no command (Boo, 27233). `--c` and `--cal` are prefixes of --call (see above)
+        # `--ca` is npm's --cache, not --call: it gives no command (measured in review). `--c` and `--cal` are prefixes of --call (see above)
         has_call = any(a.text.partition('=')[0] in ('-c', '--c', '--call', '--cal') for a in args)
         if not cmd_words and not has_call:
             for t in _shell_stdin_texts(seg, state):
