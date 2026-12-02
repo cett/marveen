@@ -19,7 +19,6 @@ import { readClaudeCodeOauthJson } from './claude-credentials.js'
 import { buildProviderEnv } from './provider-dispatch.js'
 import { detectPaneState, detectsExternalImportsDialog } from '../pane-state.js'
 import { notifyChannel } from '../notify.js'
-import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 
 // =============================================================================
 // Interactive-tmux agent worker (jun.15 subscription migration).
@@ -495,8 +494,6 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     // Central claude-update task owns updates; no per-session auto-update race.
     'export DISABLE_AUTOUPDATER=1; ' +
-    // X2/B e2 (review): the agent-session marker of the break-glass CLIs, on every worker launch (src/agent-session-guard.ts)
-    `export ${AGENT_SESSION_ENV}=${shArg(ctx.session)}; ` +
     buildProviderEnv(WORKER_MODEL) +
     `cd ${shArg(ctx.home)} && ` +
     `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`

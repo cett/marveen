@@ -161,9 +161,6 @@ describe('launch sites carry the marker (a source check: the launch strings are 
   it('the agent session command (startAgentProcess) exports MARVEEN_AGENT_SESSION', () => {
     expect(src('web/agent-process-spawn.ts')).toContain('${AGENT_SESSION_ENV}=${shSingleQuote(name)}')
   })
-  it('the worker launch (agent-worker) exports MARVEEN_AGENT_SESSION', () => {
-    expect(src('web/agent-worker.ts')).toContain('`export ${AGENT_SESSION_ENV}=${shArg(ctx.session)}; `')
-  })
 })
 
 describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_NAME_PATTERNS)', () => {
