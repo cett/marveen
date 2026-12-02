@@ -73,9 +73,10 @@ def store_marker_path(install_root=None):
 
 
 def _marker_present(path):
-    """The marker exists. A stat that fails for any other reason than 'absent' counts as present: doubt is PostgreSQL."""
+    """The marker exists: any entry at the marker path, a dangling symlink included, is present; only FileNotFoundError on the path
+    itself is absent. A stat that fails for any other reason counts as present: doubt is PostgreSQL."""
     try:
-        os.stat(path)
+        os.lstat(path)
         return True
     except FileNotFoundError:
         return False

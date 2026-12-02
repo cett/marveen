@@ -31,8 +31,10 @@ function findRefusal(err: unknown): PgLikeError | undefined {
 }
 
 /**
- * The route as the counter and the log name it: the method and the first three path segments (`DELETE /api/skills/sql`),
- * so an id, a tenant or a file name in the path never becomes a key. A path with fewer segments is used as it is.
+ * The route as the counter and the log name it: the method and the first three path segments (`DELETE /api/skills/sql`).
+ * An id sitting in one of those three segments IS part of the key: the legacy `/api/skills/<name>` and `/api/agents/<name>`
+ * routes carry a skill or agent name there. Ids behind the third segment (`/api/skills/sql/<id>`) never reach the key.
+ * A path with fewer segments is used as it is.
  */
 export function refusalRouteKey(method: string, path: string): string {
   const segs = path.split('?')[0].split('/').filter(Boolean).slice(0, 3)

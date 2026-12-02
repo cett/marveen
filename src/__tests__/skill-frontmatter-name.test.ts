@@ -184,6 +184,23 @@ describe('frontmatterNameOfHead: the head read answers exactly what the full rea
     expect(got).toBe(frontmatterName(text))
   })
 
+  // A head cut in a run of blank lines after the opener can show a block that is only whitespace (the closing fence found is the
+  // text that follows the run, the real first line of the frontmatter): that match did NOT start right after the last line break,
+  // so it decides nothing, and the full content is read. Taking such a match as the answer lost the name (a gate miss).
+  it.each([
+    ['the head ends right at a fence after a blank line', '---\n\n---\nname: far\n---\nbody', '---\n\n---'.length, 'far'],
+    ['the real size: one fence, about 8 000 blank lines, a fence and the name, cut at 8192', `---\n${'\n'.repeat(8185)}---\nname: x\n---\nbody`, 8192, 'x'], // the 8192 head ends exactly after the second fence
+  ] as Array<[string, string, number, string]>)('a whitespace-only block in a truncated head falls back to the full read: %s', async (_n, text, k, name) => {
+    expect(frontmatterName(text)).toBe(name) // the premise: the full text has the name
+    const head = text.slice(0, k)
+    expect(frontmatterBlock(head)?.usedLastBreak).toBe(false) // and the head shows a block that did not start after the last line break
+    expect(frontmatterName(head)).toBeNull() // so the head alone would lose the name
+    let asked = 0
+    const got = await frontmatterNameOfHead(head, true, () => { asked++; return Promise.resolve(text) })
+    expect(got).toBe(name)
+    expect(asked).toBe(1)
+  })
+
   it('a head with no frontmatter never loads the full content, and a closed frontmatter in the head does not either', async () => {
     const never = (): Promise<string | null> => Promise.reject(new Error('the full content must not be read'))
     expect(await frontmatterNameOfHead(`${'plain body '.repeat(50)}`, true, never)).toBeNull()

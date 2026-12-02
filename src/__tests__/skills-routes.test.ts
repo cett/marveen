@@ -64,6 +64,9 @@ Main skill content.
   return { FAKE_HOME: fakeHome, FAKE_PROJECT: fakeProject }
 })
 
+import { createSkill } from '../db.js'
+import { generateSkillMd } from '../web/agent-scaffold.js'
+
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   return { ...actual, homedir: vi.fn().mockReturnValue(FAKE_HOME) }
@@ -229,12 +232,38 @@ describe('tryHandleSkills', () => {
 
     it('returns 409 when skill already exists', async () => {
       const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'my-skill', description: 'Already exists' })
+      // the 409 is answered to a global admin (the refusal of a non-admin comes first, see the cell below)
+      Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(409)
     })
 
+    it('NEGATIVE: a non-admin asking for an existing name gets 403 Global admin only, not the 409 that would show the name exists', async () => {
+      const { mkdirSync } = await import('node:fs')
+      mkdirSync(join(FAKE_HOME, '.claude', 'skills', 'existing-global-name'), { recursive: true })
+      const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'existing-global-name', description: 'probe' })
+      Object.assign(ctx, { role: 'viewer', tenantId: 't1', auth: { kind: 'session', user: 'viewer-user' } })
+      expect(await tryHandleSkills(ctx)).toBe(true)
+      expect(out.status).toBe(403)
+      expect(out.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    })
+
+    it('NEGATIVE: a tenant admin session cannot create a global skill through the legacy POST: 403 Global admin only, nothing created', async () => {
+      const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'tenant-admin-probe', description: 'A probe' })
+      Object.assign(ctx, { role: 'admin', tenantId: 't1', auth: { kind: 'session', user: 'tenant-admin' } })
+      vi.mocked(createSkill).mockClear()
+      vi.mocked(generateSkillMd).mockClear()
+      expect(await tryHandleSkills(ctx)).toBe(true)
+      expect(out.status).toBe(403)
+      expect(out.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+      // the refusal comes before the expensive step and the write: neither is reached
+      expect(generateSkillMd).not.toHaveBeenCalled()
+      expect(createSkill).not.toHaveBeenCalled()
+    })
+
     it('creates skill and returns 200 for new valid skill', async () => {
       const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'brand-new-skill', description: 'A new skill' })
+      Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(200)
       expect(out.body.ok).toBe(true)
@@ -247,6 +276,7 @@ describe('tryHandleSkills', () => {
   describe('PUT /api/skills/:name', () => {
     it('updates skill content for existing skill', async () => {
       const { ctx, out } = makeCtx('PUT', '/api/skills/my-skill', { content: '# Updated\nNew content' })
+      Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(200)
       expect(out.body.ok).toBe(true)
@@ -275,6 +305,7 @@ describe('tryHandleSkills', () => {
       const { ctx, out } = makeCtx(method, path)
       ;(ctx as any).role = 'admin'
       ;(ctx as any).tenantId = null
+      ;(ctx as any).auth = { kind: 'session', user: 'probe-admin' }
       return { ctx, out }
     }
 

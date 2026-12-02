@@ -7,14 +7,16 @@
 //
 // A failed snapshot read throws here, before main.ts is imported: the process exits non-zero and nothing else starts.
 import { ensureConfigSnapshot } from './config-bootstrap.js'
-import { assertPgOnlyEntry, capturePgCredentials, refusalExitCode } from './db/pg/url.js'
+import { assertPgOnlyEntryWithRetry, capturePgCredentials, refusalExitCode } from './db/pg/url.js'
 
 // This build is PostgreSQL-only: with no URL the process refuses HERE, before config.ts (which would open an existing SQLite
 // file read-only and so can create its -wal/-shm side files) and before any database exists. Exit 78 = refused on purpose;
 // the Linux units list it in RestartPreventExitStatus. stderr, not the logger: the logger imports config.ts.
+// An UNREADABLE layer (a secret mount that is not ready, a file that cannot be read) is waited for, about 30 s, then exit 75:
+// the unit restarts it. The lower layers are never read in its place.
 capturePgCredentials()
 try {
-  assertPgOnlyEntry('dashboard boot')
+  await assertPgOnlyEntryWithRetry('dashboard boot')
 } catch (err) {
   const code = refusalExitCode(err)
   if (code === undefined) throw err

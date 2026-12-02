@@ -32,6 +32,8 @@ beforeEach(() => {
   storeDir = join(root, 'store')
   mkdirSync(storeDir)
   vi.stubEnv('CLAUDECLAW_ENV_DIR', join(root, 'env'))
+  // an existing, empty mount directory: "no secret here" is absent (a missing configured mount would be unreadable, G2d)
+  mkdirSync(join(root, 'secrets'))
   vi.stubEnv('SECRET_MOUNT_DIR', join(root, 'secrets'))
   vi.stubEnv('MARVEEN_STORE_DIR', storeDir)
   vi.stubEnv('MARVEEN_PG_URL', '')
