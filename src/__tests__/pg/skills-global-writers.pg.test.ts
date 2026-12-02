@@ -21,7 +21,7 @@ import { normalizePath } from '../../web/routes/versioning.js'
 const fakeHome = vi.hoisted(() => ({ home: '/nonexistent-g2b-home' }))
 vi.mock('node:os', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:os')>()), homedir: () => fakeHome.home }))
 vi.mock('../../web/agent-scaffold.js', () => ({
-  generateSkillMd: vi.fn(async (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n`),
+  generateSkillMd: vi.fn((name: string, description: string) => Promise.resolve(`---\nname: ${name}\ndescription: ${description}\n---\n`)),
 }))
 vi.mock('../../web/skill-regen.js', () => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
