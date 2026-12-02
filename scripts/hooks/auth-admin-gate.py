@@ -92,6 +92,7 @@ Contract: exit 0 = allow (silent), exit 2 = block (stderr surfaced to the model)
 NOT wired into any settings.json by this file; the coordinator wires it (Bash matcher,
 timeout 10, the same `command -v python3 || exit 2` guard as destructive-gate).
 """
+import fnmatch
 import glob
 import hashlib
 import json
@@ -979,11 +980,18 @@ def _link_stem(alt, state):
                 full = alt if os.path.isabs(alt) else os.path.join(c, alt)
                 if os.path.islink(full):
                     return _script_stem(os.path.realpath(full))
-                pending = state.link_srcs.get(os.path.normpath(full))
+                pending = state.link_srcs.get(_canon_path(full))
                 if pending is not None:
                     return pending
             except (OSError, ValueError):
                 pass
+    elif alt:
+        # a glob word (`tsx /tmp/x.t* issue`): a name this text made (cp / mv / ln) that the pattern matches names the script too
+        for c in _cwds(state):
+            pat = _canon_path(alt if os.path.isabs(alt) else os.path.join(c, alt))
+            for key, stem in state.link_srcs.items():
+                if fnmatch.fnmatchcase(key, pat):
+                    return stem
     return None
 
 
@@ -2398,11 +2406,24 @@ def _copy_source_stems(word, state):
     return out
 
 
+def _canon_path(p):
+    """A path as the file system names it for the link and copy names: the directory part resolved (on macOS /tmp is a link to
+    /private/tmp, so `/tmp/x.ts` and `/private/tmp/x.ts` are one name), the file name as it is."""
+    p = os.path.normpath(p)
+    d, b = os.path.split(p)
+    try:
+        if d:
+            d = os.path.realpath(d)
+    except (OSError, ValueError):
+        pass
+    return os.path.join(d, b)
+
+
 def _record_link_src(name_text, stem, state):
     """From now on `name_text` (read from the working directory and from every absolute `cd` target) names the script `stem`. More
     names than MAX_LINK_SRCS are denied: a cap that only stopped looking would let the command hide behind enough other names."""
     for c in _cwds(state):
-        key = os.path.normpath(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
+        key = _canon_path(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
         if key not in state.link_srcs and len(state.link_srcs) >= MAX_LINK_SRCS:
             raise InspectionLimit('more than %d link or copy names of a CLI script' % MAX_LINK_SRCS)
         if state.link_srcs.get(key) != TOKEN_CLI_NAME:        # the stricter script (the token CLI) is not replaced by another
@@ -2470,6 +2491,8 @@ def _note_dir_changes(segs, state):
             _note_link(args, state)
         if name in _COPY_NAMES:
             _note_copy(name, args, state)
+        if name == 'git' and args and args[0].text == 'mv':     # git mv is a move, like mv
+            _note_copy('mv', args[1:], state)
         if name == 'cd':
             pos = [a for a in args if a.text not in ('-P', '-L', '-e', '-@', '--')]
             tgt = pos[0] if len(pos) == 1 else None

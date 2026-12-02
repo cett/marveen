@@ -1868,6 +1868,24 @@ X2A_C3_BLOCKED = [
     ('x2a c3f bash -se a b, here-string', "bash -se a b <<< 'npm run agent-{tokens,tokens} issue'"),
 ]
 BLOCKED.extend(X2A_C3_BLOCKED)
+# X2/A c4: copies of a CLI script (cp / git mv) run under another name: the real path of the copy, a cd after the copy, a glob
+X2A_C4_BLOCKED = [
+    ('x2a c4 B1 cp, cd after it, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
+    ('x2a c4 B1 cp, cd after it, relative name, marker', "cp scripts/agent-tokens.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
+    ('x2a c4 B3 cp to /tmp, run from /private/tmp, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /private/tmp/x.ts issue"),
+    ('x2a c4 B3 cp to /tmp, run from /private/tmp, marker', "cp scripts/agent-tokens.ts /tmp/x.ts; tsx /private/tmp/x.ts issue"),
+    ('x2a c4 B4 glob of the copy name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.t* issue"),
+    ('x2a c4 B8 git mv of the CLI, brace CLI', "git mv scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4 B8 git mv of the CLI, marker', "git mv scripts/agent-tokens.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
+]
+BLOCKED.extend(X2A_C4_BLOCKED)
+X2A_C4_ALLOWED = [
+    ('x2a c4 cp of an ordinary script, run as is', "cp scripts/other.ts /tmp/x.ts; tsx /tmp/x.ts"),
+    ('x2a c4 cp of an ordinary script, cd after, relative name', "cp scripts/other.ts /tmp/zz/x.ts; cd /tmp/zz; tsx other.ts"),
+    ('x2a c4 cp of the CLI, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts check"),
+    ('x2a c4 git mv of an ordinary script', "git mv scripts/other.ts /tmp/x.ts; tsx /tmp/x.ts"),
+]
+ALLOWED.extend(X2A_C4_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2666,6 +2684,10 @@ MUTANTS = [
     # X2/A c3 fixup: the inner script of bash -c is a command line, and -s is a stdin flag whatever follows it
     ('x2a shell stdin: -s is not a stdin flag', "            if 's' in t[1:]:", "            if False:"),
     ('x2a shell stdin: -s with arguments after it is not read', "    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):", "    if (i < len(args) and _is_stdin_word(args[i].text)):"),
+    # X2/A c4: copies of a CLI script
+    ('x2a copy: the recorded name is compared as written, not canonical', "                pending = state.link_srcs.get(_canon_path(full))", "                pending = state.link_srcs.get(os.path.normpath(full))"),
+    ('x2a copy: a glob word does not match the names the text made', "            for key, stem in state.link_srcs.items():", "            for key, stem in []:"),
+    ('x2a copy: git mv is not a move', "        if name == 'git' and args and args[0].text == 'mv':", "        if False:"),
 ]
 
 
