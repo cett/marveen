@@ -61,6 +61,7 @@ const CARD = { id: 'U1', title: 'urgent card', status: 'in_progress', priority: 
 import { spawnSync } from 'node:child_process'
 // The one-liner is run by a real python3: without one the cells cannot run, and they are skipped, not failed.
 const HAS_PYTHON3 = spawnSync('python3', ['--version']).status === 0
+if (!HAS_PYTHON3 && process.env.CI) throw new Error('python3 is required by the one-liner cells in CI: a missing interpreter is a failure, not a skip')
 
 describe.skipIf(!HAS_PYTHON3)('the Kanban one-liner prints what the agent is told to report', () => {
   it('a privileged payload prints the task-run counts and the system block', async () => {

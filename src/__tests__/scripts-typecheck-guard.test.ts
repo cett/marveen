@@ -156,7 +156,7 @@ describe('the detector limits (not detected, on purpose; widening them is a sepa
     expect(dynamicSrcTargets(script)).toEqual([])
   })
 
-  it('a thin entry resolves to the .ts source only: the target is named .ts, never .js (existsSync cannot find a .js-only cli)', () => {
+  it('a thin entry target is named with the .ts extension (the name the existsSync check looks for); a .js-only cli is not a target', () => {
     const script = "await import('../src/costops/cli.js')\n"
     const targets = dynamicSrcTargets(script)
     expect(targets).toEqual(['src/costops/cli.ts'])
