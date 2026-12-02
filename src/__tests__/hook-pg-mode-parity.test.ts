@@ -186,7 +186,12 @@ async function appAnswer(f: Fixture, c: Case): Promise<string> {
   if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
   else delete process.env.MARVEEN_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  const resolved = url.resolvePgUrl() !== undefined
+  // An unreadable layer is doubt: the app refuses (exit 75) instead of opening SQLite, so the guard reads it as PostgreSQL.
+  let resolved: boolean
+  try { resolved = url.resolvePgUrl() !== undefined } catch (err) {
+    if (!(err instanceof url.PgUnreadableError)) throw err
+    resolved = true
+  }
   const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
   // the store marker, the fifth layer: the app's OWN reader (the same function its SQLite entry calls, decision D3),
   // applied to the install's store dir (the parity cell measures the real reader, not a second existsSync)

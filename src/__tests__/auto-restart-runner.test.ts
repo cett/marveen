@@ -24,7 +24,7 @@ const mockLoggerWarn = vi.hoisted(() => vi.fn())
 const mockLoggerDebug = vi.hoisted(() => vi.fn())
 
 vi.mock('node:child_process', () => ({ execFileSync: mockExecFileSync }))
-vi.mock('node:fs', () => ({ existsSync: mockExistsSync }))
+vi.mock('node:fs', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:fs')>()), existsSync: mockExistsSync }))
 vi.mock('../logger.js', () => ({
   logger: { info: mockLoggerInfo, warn: mockLoggerWarn, debug: mockLoggerDebug },
 }))

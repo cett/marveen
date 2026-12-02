@@ -127,8 +127,8 @@ const {
 })
 
 vi.mock('node:fs', () => ({
-  statSync: vi.fn(() => { throw new Error('ENOENT (test fixture: no real file)') }),
-  readFileSync: vi.fn(() => { throw new Error('ENOENT (test fixture: no real file)') }),
+  statSync: vi.fn(() => { throw Object.assign(new Error('ENOENT (test fixture: no real file)'), { code: 'ENOENT' }) }),
+  readFileSync: vi.fn(() => { throw Object.assign(new Error('ENOENT (test fixture: no real file)'), { code: 'ENOENT' }) }),
   writeFileSync: mockWriteFileSync,
 }))
 
@@ -739,7 +739,7 @@ describe('inject-resume says whether a handoff existed', () => {
     if (handoffSql !== null) handoffMtimeByAgent.set(name, handoffSql); else handoffMtimeByAgent.delete(name)
     const fs = await import('node:fs')
     vi.mocked(fs.statSync).mockImplementation((() => {
-      if (fileMtime === null) throw new Error('ENOENT')
+      if (fileMtime === null) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
       return { mtimeMs: fileMtime }
     }) as never)
     sessionReadyBySession.set(subSession(name), true)

@@ -233,7 +233,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
     const sleeps: number[] = []
     await url.assertPgOnlyEntryWithRetry('dashboard boot', {
       now: () => clock,
-      sleep: async (ms) => {
+      sleep: (ms) => {
         sleeps.push(ms)
         clock += ms
         tries += 1
@@ -241,6 +241,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
           mkdirSync(mount)
           putSecret('MARVEEN_PG_URL', URL_FILE)
         }
+        return Promise.resolve()
       },
     })
     expect(sleeps.length).toBe(2)
@@ -257,7 +258,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
     try {
       await url.assertPgOnlyEntryWithRetry('channel coordinator', {
         now: () => clock,
-        sleep: async (ms) => { slept += ms; clock += ms },
+        sleep: (ms) => { slept += ms; clock += ms; return Promise.resolve() },
       })
     } catch (err) {
       caught = err
@@ -270,7 +271,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
 
   it('a refusal (absent, 78) is never retried: rejects at once with no sleep', async () => {
     const { url } = await load()
-    const sleep = vi.fn(async () => undefined)
+    const sleep = vi.fn(() => Promise.resolve())
     let caught: unknown
     try { await url.assertPgOnlyEntryWithRetry('dashboard boot', { sleep }) } catch (err) { caught = err }
     expect(caught).toBeInstanceOf(url.PgOnlyRefusedError)

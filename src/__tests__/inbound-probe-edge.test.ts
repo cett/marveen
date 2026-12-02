@@ -44,7 +44,7 @@ describe('readLastIngestionTimestamp: every candidate file disappears before sta
       const actual = await importOriginal<typeof import('node:fs')>()
       return {
         ...actual,
-        statSync: () => { throw new Error('ENOENT: file disappeared between readdir and stat') },
+        statSync: () => { throw Object.assign(new Error('ENOENT: file disappeared between readdir and stat'), { code: 'ENOENT' }) },
       }
     })
 

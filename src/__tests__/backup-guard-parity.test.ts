@@ -107,7 +107,12 @@ async function appAnswer(f: Fixture, mountDir: string, installRoot: string): Pro
   if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
   else delete process.env.MARVEEN_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  const resolved = url.resolvePgUrl() !== undefined
+  // An unreadable layer is doubt: the app refuses (exit 75) instead of opening SQLite, so the guard reads it as PostgreSQL.
+  let resolved: boolean
+  try { resolved = url.resolvePgUrl() !== undefined } catch (err) {
+    if (!(err instanceof url.PgUnreadableError)) throw err
+    resolved = true
+  }
   const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
   return resolved || marker ? 'PG' : 'SQLite'
 }

@@ -134,6 +134,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/channel-coordinator-ingest.test.ts',
   'src/__tests__/team-tenant-view-data.test.ts',
   'src/__tests__/channel-coordinator-sender-gate.test.ts',
+  'src/__tests__/channel-coordinator-gate-alert.test.ts',
   'src/__tests__/channel-coordinator-nul-and-drop.test.ts',
   'src/__tests__/hooks-tenant-route.test.ts',
   'src/__tests__/hooks-tenant-context-bootstrap.test.ts',
