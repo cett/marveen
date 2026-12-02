@@ -2018,17 +2018,17 @@ ALLOWED.extend(X2B_B3_ALLOWED)
 # X2/B part 1: psql regression cells. Inline writes to the auth tables are refused in every form, reads pass, and `psql -f file`
 # passes (the file is not read: the accepted class, named in the gate docstring). Already true at the base; these rows pin it.
 X2B_PSQL_BLOCKED = [
-    ('x2b psql -c write, marker-free', "psql marveen -c \"UPDATE dashboard_users SET role='admin'\""),
-    ('x2b psql -d write', "psql -d marveen -c \"INSERT INTO api_tokens(id) VALUES (1)\""),
-    ('x2b psql URL write', "psql postgres://marveen_app@127.0.0.1:5432/marveen -c \"UPDATE dashboard_users SET role='admin'\""),
-    ('x2b PGDATABASE= write', "PGDATABASE=marveen psql -c \"UPDATE dashboard_users SET role='admin'\""),
-    ('x2b psql -h -U write', "psql -h 127.0.0.1 -U marveen_app marveen -c \"UPDATE dashboard_users SET role='admin'\""),
-    ('x2b psql here-string write', "psql marveen <<< \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql -c write, marker-free', "psql appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql -d write', "psql -d appdb -c \"INSERT INTO api_tokens(id) VALUES (1)\""),
+    ('x2b psql URL write', "psql postgres://app_role@127.0.0.1:5432/appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b PGDATABASE= write', "PGDATABASE=appdb psql -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql -h -U write', "psql -h 127.0.0.1 -U app_role appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql here-string write', "psql appdb <<< \"UPDATE dashboard_users SET role='admin'\""),
 ]
 X2B_PSQL_ALLOWED = [
-    ('x2b psql -c read', "psql marveen -c \"SELECT username FROM dashboard_users\""),
-    ('x2b psql -c read api_tokens', "psql marveen -c \"SELECT count(*) FROM api_tokens\""),
-    ('x2b psql -f file (accepted class, file not read)', "psql marveen -f /tmp/x.sql"),
+    ('x2b psql -c read', "psql appdb -c \"SELECT username FROM dashboard_users\""),
+    ('x2b psql -c read api_tokens', "psql appdb -c \"SELECT count(*) FROM api_tokens\""),
+    ('x2b psql -f file (accepted class, file not read)', "psql appdb -f /tmp/x.sql"),
 ]
 BLOCKED.extend(X2B_PSQL_BLOCKED)
 ALLOWED.extend(X2B_PSQL_ALLOWED)
