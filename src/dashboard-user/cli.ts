@@ -37,6 +37,9 @@ import { securityReset } from '../web/security-reset.js'
 import { notifySecurityEvent } from '../notify.js'
 import { createInterface } from 'node:readline'
 import { formatUserLine } from './format.js'
+import {
+  DASHBOARD_USER_MUTATING_VERBS, agentSessionGuard, realGuardDeps, type GuardDeps,
+} from '../agent-session-guard.js'
 
 /** The output and the input of one run. The script passes the process streams; a test passes its own. */
 export interface CliIo {
@@ -46,10 +49,11 @@ export interface CliIo {
   promptHidden: (question: string) => Promise<string>
 }
 
-/** A command that ends with its exit code (1 failed, 2 usage). Thrown inside the run, caught by runDashboardUserCli. */
+/** A command that ends with its exit code (1 failed, 2 usage, 77 refused: an agent session asked for a mutating verb). Thrown inside
+ *  the run, caught by runDashboardUserCli. */
 export class CliExit extends Error {
-  readonly code: 1 | 2
-  constructor(code: 1 | 2) {
+  readonly code: 1 | 2 | 77
+  constructor(code: 1 | 2 | 77) {
     super(`dashboard-user exit ${code}`)
     this.name = 'CliExit'
     this.code = code
@@ -125,8 +129,24 @@ async function acquirePassword(fromStdin: boolean, io: CliIo): Promise<string> {
 
 const KNOWN_VERBS = ['add', 'reset-password', 'list', 'remove', 'sessions:clear', 'security:reset']
 
-async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg'): Promise<void> {
+/**
+ * The refusal of a mutating verb from an agent session: the reason, or undefined when the verb may run. A read verb (list) and a
+ * process with no positive signal are never refused. Exported so the decision is testable with injected process facts.
+ */
+export function refusalFor(verb: string | undefined, guard: GuardDeps): string | undefined {
+  if (!DASHBOARD_USER_MUTATING_VERBS.includes(verb ?? '')) return undefined
+  const verdict = agentSessionGuard(guard)
+  return verdict.refuse ? verdict.reason : undefined
+}
+
+async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg', refusal?: string): Promise<void> {
   const [cmd, ...rest] = argv
+  if (refusal !== undefined) {
+    // One line, no username, no password, no path: the audit row names the verb only.
+    io.stderr(`dashboard-user: refused (${cmd}): ${refusal}. Run it from a normal terminal.\n`)
+    await logConfigChange('security.cli_refused', null, cmd ?? 'unknown', 'cli')
+    throw new CliExit(77)
+  }
   const fromStdin = rest.includes('--password-stdin')
   const positional = rest.filter((a) => !a.startsWith('--'))
 
@@ -266,7 +286,8 @@ async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg'): Pro
  * One run of the CLI on the database of this process. Returns the exit code: 0 ok, 1 failed (the error is printed, the
  * pool is ended), 2 usage. Never throws.
  */
-export async function runDashboardUserCli(argv: string[], io: CliIo = processIo): Promise<0 | 1 | 2> {
+export async function runDashboardUserCli(argv: string[], io: CliIo = processIo, guard: GuardDeps = realGuardDeps()): Promise<0 | 1 | 2 | 77> {
+  const refusal = refusalFor(argv[0], guard)
   try {
     if (argv[0] === undefined) usage(io)
     const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
@@ -277,7 +298,7 @@ export async function runDashboardUserCli(argv: string[], io: CliIo = processIo)
         assertPgOnlyCliEntry('dashboard-user')
         initDatabase()
       }
-      await systemJob('dashboard-user-cli', () => command(argv, io, backend))()
+      await systemJob('dashboard-user-cli', () => command(argv, io, backend, refusal))()
       return 0
     } finally {
       await closePgBackend()

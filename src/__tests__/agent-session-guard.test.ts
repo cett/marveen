@@ -7,9 +7,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, isAgentSessionName, type GuardDeps, type PaneInfo, type ProcInfo,
+  AGENT_SESSION_ENV, DASHBOARD_USER_MUTATING_VERBS, MAX_ANCESTOR_DEPTH, agentSessionGuard, isAgentSessionName, type GuardDeps,
+  type PaneInfo, type ProcInfo,
 } from '../agent-session-guard.js'
 import { buildMainSessionRespawnCmd } from '../web/channel-monitor.js'
+import { refusalFor } from '../dashboard-user/cli.js'
 import { MAIN_CHANNELS_SESSION } from '../web/main-agent.js'
 
 /** A fake process table: pid -> process. A missing pid is undefined (the process does not exist). */
@@ -156,6 +158,77 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
     expect(r.status).not.toBe(0)
     expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)
   }, 130_000)
+})
+
+describe('dashboard-user CLI: the refusal of the mutating verbs (the real script, a throw-away store)', () => {
+  let storeDir: string
+  beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'du-guard-')) })
+  afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
+
+  function cli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '', ...extraEnv,
+    }
+    delete env['MARVEEN_PG_URL']
+    return spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), ['scripts/dashboard-user.ts', ...args],
+      { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })
+  }
+
+  it('a mutating verb with the agent-session marker exits 77, writes one line, and creates no user', () => {
+    const r = cli(['add', 'alice'], { [AGENT_SESSION_ENV]: 'agent-a' })
+    expect(r.status).toBe(77)
+    const refusals = r.stderr.split('\n').filter((l) => l.includes('dashboard-user: refused'))
+    expect(refusals).toHaveLength(1)
+    expect(refusals[0]).toContain('refused (add)')
+    const after = cli(['list'], { [AGENT_SESSION_ENV]: 'agent-a' })
+    expect(after.status, after.stderr).toBe(0)
+    expect(after.stdout).not.toContain('alice')
+  }, 130_000)
+
+  it('the read verb list with the marker is never refused', () => {
+    const r = cli(['list'], { [AGENT_SESSION_ENV]: 'agent-a' })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stderr).not.toContain('dashboard-user: refused')
+  }, 130_000)
+
+  it('the entry hands the guard to the body, so the refusal is decided before any write (source check)', () => {
+    expect(readFileSync(join(__dirname, '..', 'dashboard-user', 'cli.ts'), 'utf-8')).toContain('const refusal = refusalFor(argv[0], guard)')
+  })
+})
+
+describe('dashboard-user: the refusal decision (injected process facts, the owner path and the signals)', () => {
+  it('the owner path: every mutating verb with no signal is allowed', () => {
+    for (const v of DASHBOARD_USER_MUTATING_VERBS) {
+      expect(refusalFor(v, deps(300, ownerChain, []))).toBeUndefined()
+    }
+  })
+
+  it('every mutating verb with the environment marker is refused, whatever the process table says', () => {
+    for (const v of DASHBOARD_USER_MUTATING_VERBS) {
+      expect(refusalFor(v, deps(300, ownerChain, [], { [AGENT_SESSION_ENV]: 'agent-a' })), v).toBeDefined()
+    }
+  })
+
+  it('every mutating verb under an agent pane (signal 2) is refused', () => {
+    for (const v of DASHBOARD_USER_MUTATING_VERBS) {
+      expect(refusalFor(v, deps(300, agentChain, agentPanes)), v).toBeDefined()
+    }
+  })
+
+  it('the read verb list is never refused, with either signal', () => {
+    expect(refusalFor('list', deps(300, agentChain, agentPanes))).toBeUndefined()
+    expect(refusalFor('list', deps(300, ownerChain, [], { [AGENT_SESSION_ENV]: 'agent-a' }))).toBeUndefined()
+  })
+
+  it('an unknown verb or no verb is no mutating verb: not refused by this rule', () => {
+    expect(refusalFor(undefined, deps(300, agentChain, agentPanes))).toBeUndefined()
+    expect(refusalFor('no-such-verb', deps(300, agentChain, agentPanes))).toBeUndefined()
+  })
+
+  it('an unreadable process table with no marker is no signal: the owner is not locked out of recovery', () => {
+    const guard: GuardDeps = { env: {}, pid: 300, proc: () => { throw new Error('ps failed') }, panes: () => agentPanes }
+    expect(refusalFor('remove', guard)).toBeUndefined()
+  })
 })
 
 describe('launch sites carry the marker (a source check: the launch strings are built inside non-exported functions)', () => {

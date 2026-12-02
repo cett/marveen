@@ -138,3 +138,6 @@ export function realGuardDeps(): GuardDeps {
 /** Break-glass verbs that change state. The read verbs (`check`, `list`, and `archive-shared-age`, which only reads an archive) are
  *  never refused. */
 export const AGENT_TOKENS_MUTATING_VERBS: readonly string[] = ['issue', 'issue-operator', 'rotate-shared', 'revoke']
+
+/** Dashboard-user verbs that change state. `list` is the only read verb and is never refused. */
+export const DASHBOARD_USER_MUTATING_VERBS: readonly string[] = ['add', 'reset-password', 'remove', 'sessions:clear', 'security:reset']
