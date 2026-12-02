@@ -15,6 +15,7 @@
     "agent-tokens": "tsx scripts/with-config.ts agent-tokens",
     "install-seed-tenant": "tsx scripts/with-config.ts install-seed-tenant",
     "budget-alert-check": "tsx scripts/with-config.ts budget-alert-check",
+    "tenant-count": "tsx scripts/with-config.ts tenant-count",
     "orphan-children-count": "tsx scripts/with-config.ts orphan-children-count",
     "test": "vitest run",
     "test:guarded": "python3 scripts/vitest-guard.py -- run",
