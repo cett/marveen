@@ -30,6 +30,7 @@ function makeSkillCtx(
     req, res, path: url.pathname, method, url,
     role: opts.role ?? 'viewer',
     tenantId: opts.tenantId !== undefined ? opts.tenantId : 'default-tenant',
+    auth: opts.role === 'admin' && opts.tenantId === null ? { kind: 'session', user: 'probe-admin' } : undefined,
   } as RouteContext
   return { ctx, out }
 }
@@ -161,12 +162,12 @@ describe('SQL skills route: slash-containing skill IDs decode correctly', () => 
   it('grant and revoke access work for a slash-containing skill id', async () => {
     await createSkill({ id: 'agent/boo/access', name: 'Slashed Access', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
 
-    const grant = makeSkillCtx('POST', '/api/skills/sql/agent%2Fboo%2Faccess/access', { role: 'admin', body: { tenant_id: 'granted-tenant' } })
+    const grant = makeSkillCtx('POST', '/api/skills/sql/agent%2Fboo%2Faccess/access', { role: 'admin', tenantId: null, body: { tenant_id: 'granted-tenant' } })
     await tryHandleSkills(grant.ctx)
     expect(grant.out.status).toBe(200)
     expect((await listSkillAccess('agent/boo/access')).some(g => g.tenant_id === 'granted-tenant')).toBe(true)
 
-    const revoke = makeSkillCtx('DELETE', '/api/skills/sql/agent%2Fboo%2Faccess/access/granted-tenant', { role: 'admin' })
+    const revoke = makeSkillCtx('DELETE', '/api/skills/sql/agent%2Fboo%2Faccess/access/granted-tenant', { role: 'admin', tenantId: null })
     await tryHandleSkills(revoke.ctx)
     expect(revoke.out.status).toBe(200)
     expect((await listSkillAccess('agent/boo/access')).some(g => g.tenant_id === 'granted-tenant')).toBe(false)

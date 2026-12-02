@@ -9,15 +9,16 @@
 // The entry guard lives here: the body does not run itself when imported (tests import it), the bootstrap runs its main().
 import { pathToFileURL } from 'node:url'
 import { ensureConfigSnapshot } from './config-bootstrap.js'
-import { assertPgOnlyEntry, capturePgCredentials, refusalExitCode } from './db/pg/url.js'
+import { assertPgOnlyEntryWithRetry, capturePgCredentials, refusalExitCode } from './db/pg/url.js'
 import { logger } from './logger.js'
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // PostgreSQL-only build: with no URL the coordinator refuses before config.ts is evaluated (it would open an existing SQLite
   // file read-only) and before any database exists. Exit 78 = refused on purpose (launchd restarts it anyway, the log says so).
+  // An unreadable layer is waited for (about 30 s), then exit 75; the lower layers are never read in its place.
   capturePgCredentials()
   try {
-    assertPgOnlyEntry('channel coordinator')
+    await assertPgOnlyEntryWithRetry('channel coordinator')
   } catch (err) {
     const code = refusalExitCode(err)
     if (code === undefined) throw err

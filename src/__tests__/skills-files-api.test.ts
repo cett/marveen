@@ -44,6 +44,7 @@ const fk = (id: string, rel: string) => `${id}\u0000${rel}`
 vi.mock('../db.js', () => ({
   getSkill: vi.fn((id: string) => Promise.resolve(store.get(id))),
   deleteSkill: vi.fn((id: string) => { for (const k of [...files.keys()]) if (k.startsWith(`${id}\u0000`)) files.delete(k); return Promise.resolve(store.delete(id)) }),
+  deleteGlobalSkill: vi.fn((id: string) => { for (const k of [...files.keys()]) if (k.startsWith(`${id}\u0000`)) files.delete(k); return Promise.resolve(store.delete(id)) }),
   listAllSkills: vi.fn(() => Promise.resolve([...store.values()])),
   listSkillAccess: vi.fn().mockResolvedValue([]),
   getEnabledAgentsForTenant: vi.fn((t: string) => Promise.resolve(avail.get(t) ?? [])),
@@ -75,7 +76,8 @@ function call(method: string, path: string, body?: object | string, who: { role?
     end(b?: string) { try { out.body = JSON.parse(b?.toString() || 'null') } catch { out.body = b } },
   } as any
   const url = new URL(`http://localhost:3420${path}`)
-  const ctx = { req, res, path: url.pathname, method, url, role: who.role, tenantId: who.tenantId, auth: undefined } as unknown as RouteContext
+  // a global admin is an admin caller with a session (or token) and no tenant: the route's own rule for global rows
+  const ctx = { req, res, path: url.pathname, method, url, role: who.role, tenantId: who.tenantId, auth: who.role === 'admin' && !who.tenantId ? { kind: 'session', user: 'probe-admin' } : undefined } as unknown as RouteContext
   return tryHandleSkills(ctx).then(() => out)
 }
 
@@ -84,7 +86,7 @@ const SID = 'global/with-files'
 const base = `/api/skills/sql/${enc(SID)}/files`
 const gdir = () => join(FAKE_HOME, '.claude', 'skills', 'with-files')
 const row = (id: string, tenant = 'fleet', content = '---\nname: x\n---\nbody') =>
-  ({ id, name: id.split('/').pop(), description: '', content, tenant_id: tenant, is_global: 1, created_by: null, created_at: 0, updated_at: 0, status: 'live' })
+  ({ id, name: id.split('/').pop(), description: '', content, tenant_id: tenant, is_global: tenant === 'fleet' ? 1 : 0, created_by: null, created_at: 0, updated_at: 0, status: 'live' })
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 
 beforeEach(() => {

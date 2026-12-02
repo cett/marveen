@@ -14,6 +14,8 @@ const INSTALL = resolve(__dirname, '..', '..')
 const URL = 'postgres://user:placeholder-pass@leakmarker.invalid:5432/db'
 
 interface Fixture {
+  /** the documented divergence row: the app says 'unreadable', Python and the shell say SQLite (see the loop) */
+  divergent?: boolean
   name: string
   /** the secret mount file content (null: no file) */
   mount?: string | null
@@ -62,7 +64,7 @@ const FIXTURES: Fixture[] = [
   { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `MARVEEN_PG_URL=\nMARVEEN_PG_URL=${URL}\n` },
   { name: 'all absent', mount: null, dotenv: null },
   { name: 'unreadable .env with the marker', unreadableDotenv: true, marker: true },
-  { name: 'unreadable .env without the marker', unreadableDotenv: true },
+  { name: 'unreadable .env without the marker', unreadableDotenv: true, divergent: true },
   { name: 'a URL in the mount and the marker', mount: `${URL}\n`, marker: true },
   // the fifth layer: the store marker outlives the configuration (a lost .env, a shell without the variable)
   { name: 'store marker alone (no URL anywhere, no variable)', storeMarker: true },
@@ -186,13 +188,19 @@ async function appAnswer(f: Fixture, c: Case): Promise<string> {
   if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
   else delete process.env.MARVEEN_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  const resolved = url.resolvePgUrl() !== undefined
   const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
   // the store marker, the fifth layer: the app's OWN reader (the same function its SQLite entry calls, decision D3),
   // applied to the install's store dir (the parity cell measures the real reader, not a second existsSync)
   // the app reads its OWN store only: the env store when the row names one, else the install's store (P-E)
   const appStore = f.envStore !== undefined ? c.envStoreDir : join(c.installRoot, 'store')
   const storeMarker = url.pgInstallMarkerPresentIn(appStore)
+  let resolved: boolean
+  try { resolved = url.resolvePgUrl() !== undefined } catch (err) {
+    if (!(err instanceof url.PgUnreadableError)) throw err
+    // the TS side of the documented divergence: an unreadable env file stops here; only a marker still answers PostgreSQL
+    if (!marker && !storeMarker) return 'unreadable'
+    resolved = true
+  }
   return resolved || marker || storeMarker ? 'PG' : 'SQLite'
 }
 
@@ -202,6 +210,13 @@ describe('the hook-side PostgreSQL switch: Python, the app and pg-configured.sh 
       const c = materialise(f)
       const app = await appAnswer(f, c)
       if (f.expect !== undefined) expect(app, `the app on "${f.name}"`).toBe(f.expect)
+      if (f.divergent) {
+        // documented divergence (parity table, G2 T1): the TS reader stops with PgUnreadableError ("unreadable"); Python and the
+        // shell fall to absent, which refuses there (the safe direction). Aligning the hook and the backup guard is parked.
+        expect(pythonAnswer(f, c), `python on "${f.name}"`).toBe('SQLite')
+        expect(shellAnswer(f, c), `pg-configured.sh on "${f.name}"`).toBe('SQLite')
+        return
+      }
       expect(pythonAnswer(f, c), `python on "${f.name}"`).toBe(app)
       expect(shellAnswer(f, c), `pg-configured.sh on "${f.name}"`).toBe(app)
     })

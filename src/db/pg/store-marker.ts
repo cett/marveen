@@ -9,7 +9,7 @@
 // a failed write is logged once and the boot goes on (the marker is a safety net, not a boot condition). The content
 // carries no URL and no secret, only the time of the first boot. The store dir is the one of this process, so an isolated
 // instance with its own MARVEEN_STORE_DIR gets its own marker and never inherits the live one.
-import { existsSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync } from '../../web/atomic-write.js'
 import { logger } from '../../logger.js'
@@ -20,10 +20,21 @@ let warned = false
 
 // Two boots that race both see the marker absent and both rename into place: the last rename wins, and the two contents
 // differ only in the timestamp. Accepted (PR 959 nit 9): the marker's job is the fact that it exists, not its time.
+// An entry at the marker path is present, a dangling symlink included (lstat, not stat): only ENOENT of the path itself is absent,
+// and any other error is present. The writer never writes through an entry that is there.
+function markerEntryPresent(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+}
+
 /** Writes the marker into `storeDir` when it is absent. Returns true when this call wrote it. Never throws. */
 export function writePgInstalledMarker(storeDir: string, now: Date = new Date()): boolean {
   const path = join(storeDir, PG_MARKER_FILE)
-  if (existsSync(path)) return false
+  if (markerEntryPresent(path)) return false
   try {
     atomicWriteFileSync(path, `pg-installed ${now.toISOString()}\n`, { mode: 0o644 })
     return true

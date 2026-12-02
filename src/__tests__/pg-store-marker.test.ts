@@ -51,4 +51,19 @@ describe('writePgInstalledMarker', () => {
     expect(writePgInstalledMarker(isolated)).toBe(true)
     expect(readFileSync(join(live, PG_MARKER_FILE), 'utf-8')).toBe('pg-installed 2026-11-01T00:00:00.000Z\n')
   })
+
+  it('a failed write is logged once per process: the second refused write answers false and logs nothing', async () => {
+    // A fresh module instance: the "warned" flag is process state, and the cells above never fail a write.
+    vi.resetModules()
+    const { writePgInstalledMarker: write } = await import('../db/pg/store-marker.js')
+    const { logger } = await import('../logger.js')
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    const locked = join(dir, 'locked')
+    mkdirSync(locked)
+    chmodSync(locked, 0o555)
+    expect(write(locked)).toBe(false)
+    expect(write(locked)).toBe(false)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(() => statSync(join(locked, PG_MARKER_FILE))).toThrow()
+  })
 })

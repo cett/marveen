@@ -16,7 +16,7 @@ import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractR
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath } from '../../skill-files.js'
 import { skillActorFromRoute } from '../skill-actor.js'
 import type { RouteContext } from './types.js'
-import { isGlobalAdmin } from './global-admin.js'
+import { isGlobalAdmin, requireGlobalAdmin } from './global-admin.js'
 import {
   createSkill, getSkill, updateSkill, deleteSkill, deleteGlobalSkill, seedSkillIfAbsent,
   listSkillsForTenant, listAllSkills, listLiveSkills,
@@ -426,6 +426,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid skill name' }, 400)
       return true
     }
+    // a global row is written by a global admin only: refused before the existence check (a non-admin learns nothing about a global
+    // name), the expensive step (generateSkillMd) and the write
+    if (!requireGlobalAdmin(ctx)) return true
     if (existsSync(skillDir)) { json(res, { error: 'conflict', hint: 'Skill already exists' }, 409); return true }
 
     let skillMd: string
@@ -464,6 +467,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const contentType = req.headers['content-type'] || ''
     const { file } = parseMultipart(body, contentType)
     if (!file) { json(res, { error: 'required', field: 'file', hint: 'No file uploaded' }, 400); return true }
+    // the import always writes global rows: refused before the archive is unzipped
+    if (!requireGlobalAdmin(ctx)) return true
 
     const skillsDir = join(homedir(), '.claude', 'skills')
     let staged: ExtractResult | null = null
@@ -639,6 +644,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (typeof content !== 'string') { json(res, { error: 'required', field: 'content', hint: 'content is required' }, 400); return true }
     const globalSqlId = `global/${skillName}`
     const globalDesc = parseFrontmatterField(content, 'description')
+    // Both branches (update and create) write a global row: a global admin only, refused before either write.
+    if (!requireGlobalAdmin(ctx)) return true
     if (await getSkill(globalSqlId)) {
       const result = await updateSkill(globalSqlId, { content, description: globalDesc }, actor, {}, { gatePrivilege: true })
       if (result.outcome === 'pending') {
@@ -736,6 +743,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (typeof name !== 'string' || !name.trim()) { json(res, { error: 'required', field: 'name', hint: 'name is required' }, 400); return true }
     if (typeof content !== 'string' || !content.trim()) { json(res, { error: 'required', field: 'content', hint: 'content is required' }, 400); return true }
     if (is_global && !isAdmin) { json(res, { error: 'forbidden', hint: 'Only admin can set is_global' }, 403); return true }
+    // A global row is written by a global admin only: refused here, before the write (a tenant admin used to reach the database and get its 403 there).
+    if (is_global && !requireGlobalAdmin(ctx)) return true
     // description: null has always meant "none" on this route (it is stored as ''), so it stays; any other non-string is a 400.
     if (!requireStringFields(res, { description: description ?? undefined }, ['description'])) return true
     // is_global: null has always meant "not global" here (`is_global ?? false`), so it stays; any other non-boolean is a 400.
@@ -790,6 +799,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     // Same rule as GET: a skill that is not live (revoked, waiting for review, expired) is the admin's. Everybody else gets
     // the answer for a skill that is not there, so a revoke freezes the text and the write does not tell the id exists.
     if (existing && !isAdmin && existing.status !== 'live') { json(res, { error: 'not_found' }, 404); return true }
+    // A global row (is_global = 1) is written by a global admin only; a tenant admin is refused before the write.
+    if ((existing?.is_global === 1 || createSpec?.isGlobal === true) && !requireGlobalAdmin(ctx)) return true
     const body = await readBody(req)
     let parsed = parseObjectBody<{ name?: string; description?: string; content?: string; is_global?: boolean }>(res, body)
     if (parsed === null) return true
@@ -799,6 +810,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!requireStringFields(res, parsed, ['name', 'description', 'content'])) return true
     // is_global was read by truthiness: the string "false" or the number 1 made a skill global. Only a boolean is a flag.
     if (!requireBooleanFields(res, parsed, ['is_global'])) return true
+    // a promotion of a tenant row to a global one (is_global true) is a global write: refused before it, as every other global writer
+    if (parsed.is_global === true && !requireGlobalAdmin(ctx)) return true
     if (createSpec) {
       if (typeof parsed.content !== 'string' || !parsed.content.trim()) { json(res, { error: 'required', field: 'content', hint: 'content is required to create a skill' }, 400); return true }
       const result = await createSkill({
@@ -847,6 +860,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!isAdmin && !fleetAgent && callerTenantId !== existing.tenant_id) { json(res, { error: 'not_found' }, 404); return true }
     // Same rule as GET and PUT: a skill that is not live is the admin's, everybody else gets the not-there answer.
     if (!isAdmin && existing.status !== 'live') { json(res, { error: 'not_found' }, 404); return true }
+    // A global row is written by a global admin only: the route-level refusal, before the write (the database refusal is the second lock).
+    if (existing.is_global === 1 && !requireGlobalAdmin(ctx)) return true
     const companionFiles = await listSkillFiles(id)   // read before the delete removes them
     // Same compare-and-set as the PUT: the delete happens only while the row is live (a revoke can commit between the
     // read above and here); refused = the answer for an id that is not there, and no file is touched.
@@ -904,6 +919,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       }
 
       if (!canWrite) { if (fleetAgent) await countFleetSkillDenial(id); json(res, { error: 'not_found' }, 404); return true }
+      // A companion file of a global skill is written by a global admin only (PUT and DELETE alike).
+      if (skill.is_global === 1 && !requireGlobalAdmin(ctx)) return true
 
       if (method === 'DELETE') {
         const f = await getSkillFile(id, rel)
@@ -970,6 +987,10 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (parsed.decision !== 'activate' && parsed.decision !== 'reject') {
       json(res, { error: 'invalid_value', field: 'decision', hint: 'decision must be "activate" or "reject"' }, 400); return true
     }
+    // A revision of a global row is decided by a global admin only: refused before the decision (a missing revision is still the 404 below).
+    const revisionTarget = await getRevisionDetail(revisionId)
+    const revisionSkill = revisionTarget ? await getSkill(revisionTarget.skill_id) : null
+    if (revisionSkill?.is_global === 1 && !requireGlobalAdmin(ctx)) return true
     const reason = typeof parsed.reason === 'string' && parsed.reason.trim() ? parsed.reason.trim() : null
     const result = await decideSkillRevision(revisionId, parsed.decision, actor, reason)
     if (result.outcome === 'not_found') { json(res, { error: 'not_found' }, 404); return true }
@@ -1049,6 +1070,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const id = decodeSegment(sqlRevokeBase[1])
     if (id === null) return badSegment()
     if (!isAdmin) { json(res, { error: 'forbidden', hint: 'Admin only' }, 403); return true }
+    // Revoking a global row is a global admin's act: refused before the write (not_found is still the answer for an id that is not there).
+    const revokeTarget = await getSkill(id)
+    if (revokeTarget?.is_global === 1 && !requireGlobalAdmin(ctx)) return true
     let parsed: { reason?: unknown } = {}
     try { parsed = JSON.parse((await readBody(req)).toString()) } catch { json(res, { error: 'parse_error', hint: 'Invalid JSON' }, 400); return true }
     const reason = typeof parsed?.reason === 'string' ? parsed.reason.trim() : ''
@@ -1104,6 +1128,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!isAdmin) { json(res, { error: 'forbidden', hint: 'Admin only' }, 403); return true }
     const existing = await getSkill(id)
     if (!existing) { json(res, { error: 'not_found' }, 404); return true }
+    if (existing.is_global === 1 && !requireGlobalAdmin(ctx)) return true
     const body = await readBody(req)
     const parsed = parseObjectBody<{ tenant_id?: string }>(res, body)
     if (parsed === null) return true
@@ -1121,6 +1146,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const tenantId = decodeSegment(rawTenantId)
     if (id === null || tenantId === null) return badSegment()
     if (!isAdmin) { json(res, { error: 'forbidden', hint: 'Admin only' }, 403); return true }
+    const accessTarget = await getSkill(id)
+    if (accessTarget?.is_global === 1 && !requireGlobalAdmin(ctx)) return true
     const ok = await revokeSkillAccess(id, tenantId)
     if (!ok) { json(res, { error: 'not_found' }, 404); return true }
     // Drop the generated copy from the agents that only qualified through this grant.
