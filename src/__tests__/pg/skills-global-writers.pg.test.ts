@@ -239,7 +239,7 @@ describe('the global writers without a route guard are refused before the write,
   })
 })
 
-// The allow half of the four guards (Rick's verdict on 353fdaf01): the global-admin session, and the bearer of the main agent (an
+// The allow half of the four guards (the review of 353fdaf01): the global-admin session, and the bearer of the main agent (an
 // admin of the default tenant, a global admin), are not refused by the guard. A guard that refused everyone would fail these.
 describe('the global-admin callers pass the four global guards (the guard grants nothing and removes nothing)', () => {
   const globalRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'global/%'")).rows[0].n)
