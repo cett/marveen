@@ -289,17 +289,40 @@ describe('pg-restore-drill.sh', () => {
     }
   }, 90000)
 
-  it('OK: every drifting table is named, in the order of the list, and an unchanged table is not', async () => {
+  it('OK: a drifting table is named with its sign, and an unchanged table is not (system_config and tenants are zero-tolerance tables: they are not named as drift, any difference fails)', async () => {
     await live.pool.query("DELETE FROM memories WHERE content = 'seed-0'")
-    await live.pool.query("DELETE FROM system_config WHERE key = 'drill-test-key'")
     try {
       const r = runDrill(dumpSeeded)
       expect(r.status).toBe(0)
-      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, system_config -1$/)
+      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1$/)
       expect(lastLine(r.stdout)).not.toContain('tenants')
+      expect(lastLine(r.stdout)).not.toContain('system_config')
     } finally {
       await resetMemories()
-      await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
+    }
+  }, 90000)
+
+  it('FAIL: a zero-tolerance table (tenants) that differs by one row fails at the default tolerance, named with the hint; another table keeps its tolerance', async () => {
+    await live.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('g3d-probe-tenant', 'Probe', 1)")
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories tenants' })
+      expect(r.status).toBe(1)
+      expect(lastLine(r.stderr)).toMatch(/tenants: differs by 1 \(live minus restored\), zero tolerance for this table: the table changed after the backup; a fresh backup and a rerun settle it/)
+      expect(await leftovers()).toEqual([])
+    } finally {
+      await live.pool.query("DELETE FROM tenants WHERE id = 'g3d-probe-tenant'")
+    }
+  }, 90000)
+
+  it('OK: a zero-tolerance table at difference 0 passes, and a non-zero table keeps the symmetric tolerance (one row ahead is inside it)', async () => {
+    await insertMemories(1, 'g3d')
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories tenants' })
+      expect(r.status).toBe(0)
+      expect(lastLine(r.stdout)).toMatch(/2 of 2 tables match/)
+      expect(await leftovers()).toEqual([])
+    } finally {
+      await live.pool.query("DELETE FROM memories WHERE content LIKE 'g3d-%'")
     }
   }, 90000)
 
