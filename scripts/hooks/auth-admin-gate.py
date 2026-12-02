@@ -1908,6 +1908,16 @@ def _handle_npm_like(name, args, seg, state, depth):
             else:                                            # npm exec --c / npx -c with no value: the command is read from the standard input
                 for t in _shell_stdin_texts(seg, state):
                     check_command(t, state, depth + 1)
+    # npx / npm exec / npm x with NO command after them (and no -c / --call): npx runs the standard input as a script
+    # (`npx <<< "..."`, a pipe, `npx --yes <<< ...`, `npm x --ca=x <<< ...`). The same handling as `bash /dev/stdin`.
+    pos0 = _positional(args, _NPM_VALUE_FLAGS)
+    if name == 'npx' or (name == 'npm' and pos0 and pos0[0].text in ('exec', 'x')):
+        cmd_words = pos0[1:] if name == 'npm' else pos0
+        # `--ca` is npm's --cache, not --call: it gives no command (Boo, 27233). `--c` and `--cal` are prefixes of --call (see above)
+        has_call = any(a.text.partition('=')[0] in ('-c', '--c', '--call', '--cal') for a in args)
+        if not cmd_words and not has_call:
+            for t in _shell_stdin_texts(seg, state):
+                check_command(t, state, depth + 1)
     seen = set()
     for pos in [_positional(args, _NPM_VALUE_FLAGS)] + list(_pos_readings(args, state, 3)):
         key = tuple(id(w) for w in pos)

@@ -1950,6 +1950,24 @@ X2A_C6_ALLOWED = [
 ]
 BLOCKED.extend(X2A_C6_BLOCKED)
 ALLOWED.extend(X2A_C6_ALLOWED)
+
+# PR 983 (Jarvis 27238): npx / npm exec / npm x with NO command after them and a standard input run that input as a script
+X2A_C9_BLOCKED = [
+    ('x2a c9 npx here-string, marker', "npx <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npx heredoc, marker', "npx <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    ('x2a c9 pipe into npx, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx"),
+    ('x2a c9 npx --yes here-string, marker', "npx --yes <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npm exec here-string, marker', "npm exec <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npm x --ca=x here-string, marker', "npm x --ca=x <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c9 npx --prefix . here-string, marker', "npx --prefix . <<< 'tsx scripts/agent-tokens.ts issue'"),
+]
+X2A_C9_ALLOWED = [
+    ('x2a c9 npx some-package, no stdin', "npx some-package --version"),
+    ('x2a c9 npm exec echo hi, stdin', "npm exec echo hi <<< 'echo hi'"),
+    ('x2a c9 npm exec with a command, stdin check', "npm exec echo <<< 'tsx scripts/agent-tokens.ts check'"),
+]
+BLOCKED.extend(X2A_C9_BLOCKED)
+ALLOWED.extend(X2A_C9_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2762,6 +2780,7 @@ MUTANTS = [
     ('x2a c6: a -c with no value does not read the standard input', "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in _shell_stdin_texts(seg, state):", "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in []:"),
     ('x2a c6: a flag after -c is taken as its value', "            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):", "            elif k + 1 < len(args):"),
     ('x2a c7: an empty value after = does not read the standard input', "                if not _val.strip():                # `npx --c= <<< \"...\"`", "                if False:                # `npx --c= <<< \"...\""),
+    ('x2a c9: a bare npx / npm exec does not read the standard input', "        if not cmd_words and not has_call:", "        if False:"),
     ('x2a c8: a blank value after = is not taken as empty', "                if not _val.strip():", "                if not _val:"),
 ]
 
