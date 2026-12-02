@@ -47,7 +47,7 @@ const ownerTmuxPanes: PaneInfo[] = [{ pane_pid: 310, session_name: 'owner-probe'
 
 describe('agentSessionGuard: the environment marker (signal 1)', () => {
   it('refuses when the marker is set, whatever the process table says', () => {
-    const r = agentSessionGuard(deps(300, [], [], { [AGENT_SESSION_ENV]: 'carl' }))
+    const r = agentSessionGuard(deps(300, [], [], { [AGENT_SESSION_ENV]: 'agent-a' }))
     expect(r.refuse).toBe(true)
   })
 
@@ -124,7 +124,7 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
   }
 
   it('a mutating verb with the agent-session marker exits 77, writes one line, and creates no token file', () => {
-    const r = cli(['issue-operator'], { [AGENT_SESSION_ENV]: 'carl' })
+    const r = cli(['issue-operator'], { [AGENT_SESSION_ENV]: 'agent-a' })
     expect(r.status).toBe(77)
     const refusals = r.stderr.split('\n').filter((l) => l.includes('agent-tokens: refused'))
     expect(refusals).toHaveLength(1)
@@ -133,13 +133,13 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
   })
 
   it('a read verb with the marker is never refused', () => {
-    const r = cli(['check'], { [AGENT_SESSION_ENV]: 'carl' })
+    const r = cli(['check'], { [AGENT_SESSION_ENV]: 'agent-a' })
     expect(r.status).not.toBe(77)
     expect(r.stderr).not.toContain('agent-tokens: refused')
   })
 
   it('archive-shared-age is read-only: with the marker it is not refused (its last line is read by verify-restore.sh)', () => {
-    const r = cli(['archive-shared-age', join(storeDir, 'no-such-archive.db')], { [AGENT_SESSION_ENV]: 'carl' })
+    const r = cli(['archive-shared-age', join(storeDir, 'no-such-archive.db')], { [AGENT_SESSION_ENV]: 'agent-a' })
     expect(r.status).not.toBe(77)
     expect(r.stderr).not.toContain('agent-tokens: refused')
   })
@@ -147,7 +147,7 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
   it('a positive signal and a database that cannot be opened: no mutation, no token file', () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '',
-      [AGENT_SESSION_ENV]: 'carl', MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
+      [AGENT_SESSION_ENV]: 'agent-a', MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
     }
     const r = spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), ['scripts/agent-tokens.ts', 'issue-operator'],
       { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })
@@ -183,7 +183,7 @@ describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_
   })
 
   it('the owner probe name and a bare worker word are no agent session', () => {
-    for (const n of ['owner-probe-x2b', 'owner-probe', 'worker', 'channels', 'jarvis']) {
+    for (const n of ['owner-probe-x2b', 'owner-probe', 'worker', 'channels', 'delta']) {
       expect(isAgentSessionName(n), n).toBe(false)
     }
   })
