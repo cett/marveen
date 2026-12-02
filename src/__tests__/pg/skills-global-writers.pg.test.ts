@@ -4,7 +4,7 @@
 // its grants and its revisions are unchanged. The database refusal stays the second lock behind it. The cells run the REAL route handler
 // inside `runAsRequest` (the context the web server gives), answer a thrown error the way the request handler does, and read the result
 // through the admin pool, the oracle. Fixtures are neutral.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -44,12 +44,22 @@ vi.mock('../../db.js', async (importOriginal) => {
   }
 })
 
+const fakeAgents = vi.hoisted(() => ({ root: '/nonexistent-g2-agents' }))
+vi.mock('../../web/agent-config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../web/agent-config.js')>()),
+  listAgentNames: () => ['agent-b'],
+  agentDir: (name: string) => join(fakeAgents.root, name),
+}))
+
 let db: PgTestDb
 beforeAll(async () => {
   fakeHome.home = mkdtempSync(join(tmpdir(), 'g2b-home-'))
   mkdirSync(join(fakeHome.home, '.claude', 'skills', 'gx'), { recursive: true })
   db = await createPgTestDb()
   setBackend(db.appDbx(), 'pg')
+  fakeAgents.root = mkdtempSync(join(tmpdir(), 'g2-agents-'))
+  mkdirSync(join(fakeAgents.root, 'agent-b', '.claude', 'skills', 'gz-agent-probe'), { recursive: true })
+  writeFileSync(join(fakeAgents.root, 'agent-b', '.claude', 'skills', 'gz-agent-probe', 'SKILL.md'), '---\nname: gz-agent-probe\ndescription: probe\n---\nbody')
 })
 afterAll(async () => { setBackend(null); await db.close() })
 
@@ -284,3 +294,29 @@ describe('the global-admin callers pass the four global guards (the guard grants
   })
 })
 
+
+// The agent-local branch of the PUT (?agent=<id>): a tenant admin session writes the agent's own row in the fleet tenant. The
+// row is not global (is_global = 0), so no route guard applies; the database is the lock (the RLS check of the skills table refuses a
+// fleet-tenant insert from a tenant context). Pinned on PostgreSQL: the tenant admin gets a refusal, no row appears; the global admin
+// gets 200 on the same request.
+describe('the agent-local PUT (?agent=) on PostgreSQL: the database refuses a tenant admin, the global admin is answered 200', () => {
+  const agentRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'agent/agent-b/gz-agent-probe%'")).rows[0].n)
+  beforeEach(async () => {
+    await db.pool.query("DELETE FROM skill_revisions WHERE skill_id LIKE 'agent/agent-b/gz-agent-probe%'")
+    await db.pool.query("DELETE FROM skills WHERE id LIKE 'agent/agent-b/gz-agent-probe%'")
+  })
+
+  it('tenant admin session PUT ?agent=agent-b: not 200, no agent row is written', async () => {
+    const before = await agentRows()
+    const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, TENANT_ADMIN_SESSION, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    expect(await agentRows()).toBe(before)
+  })
+
+  it('global admin session PUT ?agent=agent-b: 200 on the same request', async () => {
+    const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, GLOBAL_ADMIN_SESSION, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(await agentRows()).toBe(1)
+  })
+})
