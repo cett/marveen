@@ -12,6 +12,8 @@ Extract a version for release: `npm run release-notes -- <version>`
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
 ### Fixed
+- **[Ops]** **[PostgreSQL]** `npm run tenant-count` (a new read-only command): per tenant, the row count of `memories`, `artifacts` and `workspace_docs`. A tenant at 15 000 rows or more in one table is a WARN with exit code 42, the line that docs/pg-rls-performance names; the schedule is created by the coordinator from the command line.
+- **[Ops]** **[PostgreSQL]** The restore drill holds the small tables to zero tolerance: `tenants`, `system_config` and `dashboard_users` fail on any difference between the restored copy and the live database, and the summary names the table and the signed difference. The symmetric tolerance stays for the other tables. Known cost: a configuration change made between the backup and the drill is reported as a failure; a fresh backup and a rerun settle it.
 - **[Tests]** The copy plan has cells for a ghost virtual table (its module is not loaded): it is refused with no PostgreSQL counterpart and when one of the same name exists, and the skip list of the vec_* shadows is checked before the zero-column refusal.
 - **[Tests]** The typecheck guard states its limits as cells: one hop only, the cli.js shape of a thin entry, and the .ts target name.
 - **[Tests]** The one-liner's warning branch (db_warning=True) has a cell, and its cells need python3 (a missing python3 skips locally and fails in CI).

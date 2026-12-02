@@ -52,3 +52,13 @@ The plan cells always run in `npm run test:pg`. The timing cells are off unless 
 measurement. `PG_RLS_PERF_QUERIES` (default 500; use 2000 or more for numbers you quote), `PG_RLS_PERF_ROWS` (default 20000, or `live`
 for max(live rows x 10, 20000) per table, capped at 200000), `PG_RLS_PERF_TENANTS` (default `1,20`). Select cells with
 `-t <statement id>`. The CI step "PostgreSQL RLS overhead (report only)" runs it with 200 queries and 20 000 rows and never fails the job.
+
+## The weekly per-tenant count
+
+`npm run tenant-count` prints, for every tenant, how many rows it holds in `memories`, `artifacts` and `workspace_docs`. It reads
+only (one `GROUP BY tenant_id` per table), runs as a system job so it sees every tenant, and prints tenant ids and counts only. A
+tenant at or above 15 000 rows in one table is a WARN line and exit code 42 (a finding, not a failed run); exit 1 means the count
+could not be read. The line is set before the S5 trigger (20 000 rows or FTS p95 above 10 ms): at 15 000 the BYPASSRLS plan (F1) and
+the denormalized tenant_id plan (F2) are written. On a WARN the operator (the main agent's owner) decides whether to start that work;
+nothing changes automatically.
+
