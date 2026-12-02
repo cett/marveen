@@ -72,7 +72,9 @@ describe('the main-agent bearer (tenant default) on the users writers', () => {
   it('POST role admin into the default tenant (g2a2): the answer is recorded as it is', async () => {
     const before = await usersSnapshot()
     const r = await call('POST', '/api/admin/users', MAIN_BEARER, { username: 'probe-adm2', password: 'twelve-chars-pw', role: 'admin', tenant_id: 'default' })
-    // measured: 403 from the route's own rule (an admin role needs a global account, tenant null); nothing is created
+    // known, session-only guard enforce switched OFF (APPROVAL_HUMAN_ONLY_ENFORCE): today the route's own rule refuses it, because an
+    // admin role needs a global account (tenant null). Nothing is created. If this cell turns 201, an agent token could create a
+    // dashboard admin while the switch is off: that is an escalation path to report to the owner, not a test to update.
     expect(r.status).toBe(403)
     expect(r.body).toEqual({ error: 'forbidden', field: 'tenant_id', hint: 'Action requires a global admin account' })
     expect(await usersSnapshot()).toBe(before)
