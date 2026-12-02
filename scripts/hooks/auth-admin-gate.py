@@ -1463,6 +1463,7 @@ def _seg_output_texts(prod, state):
                     texts.append(t)
         for body, _q in prod.heredocs:
             texts.append(body)
+        texts.extend(prod.herestr)              # cat <<< "text": the here-string is what cat prints
     elif name in _DECODERS:
         raise Opaque()
     return texts
@@ -1888,14 +1889,19 @@ def _handle_npm_like(name, args, seg, state, depth):
     # npx -c "command string" / npm exec -c "..."
     for k, a in enumerate(args):
         head, eq, _val = a.text.partition('=')
-        # npm reads `--flag=value` like `--flag value` for every flag, and takes the shortest unique prefix of a long flag (`--cal`)
-        if head in ('-c', '--call', '--cal'):
+        # npm reads `--flag=value` like `--flag value` for every flag, and takes any unique prefix of a long flag (`--c`, `--ca`, `--cal`)
+        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):
             if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`
                 for alt in a.alts:
                     check_command(alt.partition('=')[2], state, depth + 1)
             elif k + 1 < len(args):
                 for alt in args[k + 1].alts:
                     check_command(alt, state, depth + 1)
+                if args[k + 1].dyn and seg is not None:      # npm exec --c "$(cat <<'EOF' ... EOF)": the output of the substitution is the command
+                    for body in seg.subs:
+                        for s in lex(body, state):
+                            for t in _seg_output_texts(s, state):
+                                check_command(t, state, depth + 1)
     seen = set()
     for pos in [_positional(args, _NPM_VALUE_FLAGS)] + list(_pos_readings(args, state, 3)):
         key = tuple(id(w) for w in pos)

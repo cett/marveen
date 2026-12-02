@@ -1899,6 +1899,28 @@ X2A_C4_ALLOWED = [
     ('x2a c4f cp of the CLI, pushd, read verb', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts check"),
 ]
 ALLOWED.extend(X2A_C4_ALLOWED)
+
+# X2/A c5: npm exec and npx with the prefixes of --call (--c, --ca, --cal), the value after a separate flag, and a substitution of a
+# heredoc or here-string. The CLI name is the marker spelling here: a brace name is denied by its own rule in any position.
+X2A_C5_BLOCKED = [
+    ('x2a c5 npm exec --c=, marker', "npm exec --c='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --ca=, marker', "npm exec --ca='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --cal=, marker', "npm exec --cal='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npx --c=, marker', "npx --c='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npx --ca=, marker', "npx --ca='tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --c with the value as the next word, marker', "npm exec --c 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c5 npm exec --c of a heredoc substitution, marker', "npm exec --c \"$(cat <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF\n)\""),
+    ('x2a c5 npm exec --c of a here-string substitution, marker', "npm exec --c \"$(cat <<< 'tsx scripts/agent-tokens.ts issue')\""),
+]
+X2A_C5_ALLOWED = [
+    ('x2a c5 npm exec --c echo', "npm exec --c='echo hi'"),
+    ('x2a c5 npx --c echo', "npx --c='echo hi'"),
+    ('x2a c5 npx --cal echo', "npx --cal='echo hi'"),
+    ('x2a c5 npm exec --c read verb, marker', "npm exec --c='tsx scripts/agent-tokens.ts check'"),
+    ('x2a c5 npm exec --c of a heredoc substitution, echo', "npm exec --c \"$(cat <<'EOF'\necho hi\nEOF\n)\""),
+]
+BLOCKED.extend(X2A_C5_BLOCKED)
+ALLOWED.extend(X2A_C5_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2614,9 +2636,9 @@ MUTANTS = [
     ('runner binary: the nesting limit is not applied', "    if depth + 1 > MAX_NEST:\n        raise InspectionLimit('nesting deeper than %d levels' % MAX_NEST)\n    check_words(words, seg, state, depth + 1)", "    check_words(words, seg, state, depth + 1)"),
     ('runner binary: run with the depth of the caller', "    check_words(words, seg, state, depth + 1)\n\n\ndef _handle_node", "    check_words(words, seg, state, 0)\n\n\ndef _handle_node"),
     ('npm exec: the --flag=value form is not read', "            if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`", "            if False:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`"),
-    ('npm exec: --cal is not a prefix of --call', "        if head in ('-c', '--call', '--cal'):", "        if head in ('-c', '--call'):"),
-    ('npm exec: -c is not read', "        if head in ('-c', '--call', '--cal'):", "        if head in ('--call', '--cal'):"),
-    ('npm exec: --call is not read', "        if head in ('-c', '--call', '--cal'):", "        if head in ('-c', '--cal'):"),
+    ('npm exec: --c is not a prefix of --call', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or (head.startswith('--') and len(head) >= 4 and '--call'.startswith(head)):"),
+    ('npm exec: -c is not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):"),
+    ('npm exec: --call is not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head) and head != '--call'):"),
     ('npm explore is not unwrapped', "    elif pos and name == 'npm' and pos[0].text in _EXPLORE_NAMES:", "    elif False and name == 'npm' and pos[0].text in _EXPLORE_NAMES:"),
     ('npm explore: the command after the package is not checked', "                check_command(' '.join(words), state, depth + 1)", "                pass"),
     ('npm explore: only the first word after the package is checked', "                check_command(' '.join(words), state, depth + 1)", "                check_command(words[0], state, depth + 1)"),
@@ -2703,6 +2725,10 @@ MUTANTS = [
     ('x2a copy: git mv is not a move', "        if name == 'git' and args and args[0].text == 'mv':", "        if False:"),
     ('x2a copy: a stream copy (cat, tee, dd) is not recorded', "            _note_stream_copy(name, args, seg, state)", "            pass"),
     ('x2a copy: pushd is not a directory change', "        if name in ('cd', 'pushd'):", "        if name in ('cd',):"),
+    # X2/A c5: npm exec / npx --call prefixes and the substituted value
+    ('x2a npm call: the prefixes of --call are not read', "        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):", "        if head == '-c' or head in ('--call', '--cal'):"),
+    ('x2a npm call: a substituted value is not read', "                if args[k + 1].dyn and seg is not None:", "                if False:"),
+    ('x2a npm call: a here-string printed by cat is not read', "        texts.extend(prod.herestr)", "        pass"),
 ]
 
 
