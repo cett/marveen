@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { load as loadSqliteVec } from 'sqlite-vec'
 import { afterAll, describe, expect, it } from 'vitest'
-import { skipReason } from '../db/pg-copy/schema.js'
+import { planSchema, skipReason } from '../db/pg-copy/schema.js'
 import { readSqliteTables } from '../db/pg-copy/sqlite-source.js'
 
 const dirs: string[] = []
@@ -44,6 +44,52 @@ describe('the table reader on a vec0 index: the vec0 table is not read, its vec_
       expect(vecNames).toContain('vec_memories')
       expect(vecNames.length).toBeGreaterThan(1) // the shadow tables of the index are listed as ordinary tables
       for (const n of vecNames) expect(skipReason(n), n).toBeDefined()
+    } finally {
+      db.close()
+    }
+  })
+})
+
+// A ghost virtual table: a vec0 table (sqlite-vec) that the copy's snapshot reads WITHOUT the module loaded, which is how the copy
+// opens its source. A writable_schema insert of an unknown module is not possible here (better-sqlite3 refuses sqlite_master writes),
+// so the module is real and simply not loaded at read time. The copy must not map it silently: it is listed with no columns and no
+// skip reason (it is not a vec_* shadow), and the schema plan refuses it, also when a PostgreSQL table of the same name exists.
+function buildGhost(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pgcopy-ghost-'))
+  dirs.push(dir)
+  const file = join(dir, 'live.db')
+  const db = new Database(file)
+  loadSqliteVec(db)
+  db.exec('CREATE TABLE kanban_cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)')
+  db.exec('CREATE VIRTUAL TABLE ghost_mod USING vec0(embedding float[4])')
+  db.close()
+  return file
+}
+
+describe('a ghost virtual table (its module is not loaded): it is never copied silently', () => {
+  it('the table reader lists it with no columns and no skip reason, and the schema plan refuses it', () => {
+    const db = new Database(buildGhost(), { readonly: true, fileMustExist: true })
+    try {
+      const tables = readSqliteTables(db)
+      const ghost = tables.find((t) => t.name === 'ghost_mod')
+      expect(ghost).toBeDefined()
+      expect(ghost?.columns).toEqual([])
+      expect(skipReason('ghost_mod')).toBeUndefined()
+      const plan = planSchema(tables, [])
+      expect(plan.refusals.map((r) => r.table)).toContain('ghost_mod')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('a PostgreSQL table of the same name does not make the ghost copy silently: the plan still refuses it', () => {
+    const db = new Database(buildGhost(), { readonly: true, fileMustExist: true })
+    try {
+      const tables = readSqliteTables(db)
+      const pgSame = [{ name: 'ghost_mod', columns: [{ name: 'id', type: 'text', nullable: true }] }] as never
+      const plan = planSchema(tables, pgSame)
+      expect(plan.refusals.map((r) => r.table)).toContain('ghost_mod')
+      expect(plan.mappings.map((m) => m.sqlite)).not.toContain('ghost_mod')
     } finally {
       db.close()
     }
