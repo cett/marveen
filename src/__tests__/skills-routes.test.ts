@@ -232,8 +232,20 @@ describe('tryHandleSkills', () => {
 
     it('returns 409 when skill already exists', async () => {
       const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'my-skill', description: 'Already exists' })
+      // the 409 is answered to a global admin (the refusal of a non-admin comes first, see the cell below)
+      Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(409)
+    })
+
+    it('NEGATIVE: a non-admin asking for an existing name gets 403 Global admin only, not the 409 that would show the name exists', async () => {
+      const { mkdirSync } = await import('node:fs')
+      mkdirSync(join(FAKE_HOME, '.claude', 'skills', 'existing-global-name'), { recursive: true })
+      const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'existing-global-name', description: 'probe' })
+      Object.assign(ctx, { role: 'viewer', tenantId: 't1', auth: { kind: 'session', user: 'viewer-user' } })
+      expect(await tryHandleSkills(ctx)).toBe(true)
+      expect(out.status).toBe(403)
+      expect(out.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
     })
 
     it('NEGATIVE: a tenant admin session cannot create a global skill through the legacy POST: 403 Global admin only, nothing created', async () => {

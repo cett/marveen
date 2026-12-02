@@ -426,10 +426,11 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid skill name' }, 400)
       return true
     }
+    // a global row is written by a global admin only: refused before the existence check (a non-admin learns nothing about a global
+    // name), the expensive step (generateSkillMd) and the write
+    if (!requireGlobalAdmin(ctx)) return true
     if (existsSync(skillDir)) { json(res, { error: 'conflict', hint: 'Skill already exists' }, 409); return true }
 
-    // a global row is written by a global admin only: refused before the expensive step (generateSkillMd) and the write
-    if (!requireGlobalAdmin(ctx)) return true
     let skillMd: string
     try {
       skillMd = await generateSkillMd(skillName, description)
