@@ -6,9 +6,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import Database from 'better-sqlite3'
 import {
-  AGENT_SESSION_ENV, DASHBOARD_USER_MUTATING_VERBS, MAX_ANCESTOR_DEPTH, agentSessionGuard, isAgentSessionName, type GuardDeps,
-  type PaneInfo, type ProcInfo,
+  AGENT_SESSION_ENV, AGENT_TOKENS_MUTATING_VERBS, DASHBOARD_USER_MUTATING_VERBS, MAX_ANCESTOR_DEPTH, agentSessionGuard,
+  isAgentSessionName, type GuardDeps, type PaneInfo, type ProcInfo,
 } from '../agent-session-guard.js'
 import { buildMainSessionRespawnCmd } from '../web/channel-monitor.js'
 import { refusalFor } from '../dashboard-user/cli.js'
@@ -136,6 +137,29 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
     expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)
   })
 
+  it('every mutating verb of the CLI is refused with the marker (the real script, one spawn per verb)', () => {
+    const args: Record<string, string[]> = { issue: [], 'issue-operator': [], 'rotate-shared': [], revoke: ['agent-a'] }
+    for (const verb of AGENT_TOKENS_MUTATING_VERBS) {
+      const r = cli([verb, ...(args[verb] ?? [])], { [AGENT_SESSION_ENV]: 'agent-a' })
+      expect(r.status, `${verb}: ${r.stderr}`).toBe(77)
+      expect(r.stderr, verb).toContain(`refused (${verb})`)
+    }
+  }, 300_000)
+
+  it('the refusal writes one audit row with the verb only (config_change_log, actor cli, no value)', () => {
+    const r = cli(['issue-operator'], { [AGENT_SESSION_ENV]: 'agent-a' })
+    expect(r.status).toBe(77)
+    const db = new Database(join(storeDir, 'claudeclaw.db'), { readonly: true })
+    try {
+      const rows = db.prepare("SELECT key, old_value, new_value, actor FROM config_change_log WHERE key = 'security.cli_refused'").all() as
+        Array<{ key: string; old_value: string | null; new_value: string | null; actor: string }>
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toEqual({ key: 'security.cli_refused', old_value: null, new_value: 'issue-operator', actor: 'cli' })
+    } finally {
+      db.close()
+    }
+  })
+
   it('a read verb with the marker is never refused', () => {
     const r = cli(['check'], { [AGENT_SESSION_ENV]: 'agent-a' })
     expect(r.status).not.toBe(77)
@@ -191,12 +215,38 @@ describe('dashboard-user CLI: the refusal of the mutating verbs (the real script
     expect(r.stderr).not.toContain('dashboard-user: refused')
   }, 130_000)
 
+  it('the refusal writes one audit row with the verb only, never the username (config_change_log, actor cli)', () => {
+    const r = cli(['add', 'alice'], { [AGENT_SESSION_ENV]: 'agent-a' })
+    expect(r.status).toBe(77)
+    const db = new Database(join(storeDir, 'claudeclaw.db'), { readonly: true })
+    try {
+      const rows = db.prepare("SELECT key, old_value, new_value, actor FROM config_change_log WHERE key = 'security.cli_refused'").all() as
+        Array<{ key: string; old_value: string | null; new_value: string | null; actor: string }>
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toEqual({ key: 'security.cli_refused', old_value: null, new_value: 'add', actor: 'cli' })
+      expect(JSON.stringify(rows)).not.toContain('alice')
+    } finally {
+      db.close()
+    }
+  }, 130_000)
+
   it('the entry hands the guard to the body, so the refusal is decided before any write (source check)', () => {
     expect(readFileSync(join(__dirname, '..', 'dashboard-user', 'cli.ts'), 'utf-8')).toContain('const refusal = refusalFor(argv[0], guard)')
   })
 })
 
 describe('dashboard-user: the refusal decision (injected process facts, the owner path and the signals)', () => {
+  it('the verb lists are pinned by name: a removed or renamed verb fails here, not silently', () => {
+    expect(DASHBOARD_USER_MUTATING_VERBS).toEqual(['add', 'reset-password', 'remove', 'sessions:clear', 'security:reset'])
+    expect(AGENT_TOKENS_MUTATING_VERBS).toEqual(['issue', 'issue-operator', 'rotate-shared', 'revoke'])
+  })
+
+  it('each dashboard-user verb, by its literal name, is refused under the marker', () => {
+    for (const v of ['add', 'reset-password', 'remove', 'sessions:clear', 'security:reset']) {
+      expect(refusalFor(v, deps(300, ownerChain, [], { [AGENT_SESSION_ENV]: 'agent-a' })), v).toBeDefined()
+    }
+  })
+
   it('the owner path: every mutating verb with no signal is allowed', () => {
     for (const v of DASHBOARD_USER_MUTATING_VERBS) {
       expect(refusalFor(v, deps(300, ownerChain, []))).toBeUndefined()
