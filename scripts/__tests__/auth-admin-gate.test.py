@@ -2001,7 +2001,7 @@ X2B_B3_BLOCKED = [
     ('x2b b3 pathlib unlink on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').unlink()\""),
     ('x2b b3 os.ftruncate on the ledger spool', "python3 -c \"import os; fd = os.open('store/.ledger-spool/a.jsonl', os.O_RDONLY); os.ftruncate(fd, 0)\""),
     ('x2b b3 os.truncate on the gate-audit spool', "python3 -c \"import os; os.truncate('store/.gate-audit-spool/a.jsonl', 0)\""),
-    # review (Rick 27248): Path.replace with a string, with a Path target, and with a two-argument target (all named pathlib)
+    # review: Path.replace with a string, with a Path target, and with a two-argument target (all named pathlib)
     ('x2b b3 Path replace with a str target, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.gate-audit-spool/a.jsonl').replace(str('/tmp/gone'))\""),
     ('x2b b3 Path replace with a Path target, Path named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace(Path('/tmp/gone'))\""),
     ('x2b b3 Path replace with two arguments, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace('/tmp/a', '/tmp/b')\""),
