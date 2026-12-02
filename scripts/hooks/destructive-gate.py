@@ -86,7 +86,7 @@ PROTECTED_RE = re.compile(r'/\.(ssh|aws|gnupg|gmail-mcp)(?=/|\s|$|["\'])')
 # the same OS user, and a path built at run time passes a text match (the spool stays delayed delivery, not evidence of
 # record). Cost, accepted: any such command whose text contains the name and one of these words is refused.
 # stderr redirected to /dev/null or a dup (`2>/dev/null`, `2>&1`) writes no file: a read with it is no write (the X2/B b2 trap)
-SPOOL_NOISE_RE = re.compile(r'\d*>>?\s*/dev/null(?![\w/.-])|\d*>&\d')
+SPOOL_NOISE_RE = re.compile(r'\d*>>?\s*/dev/null(?![\w/.-])|\d*>&\d(?![\w/.~$-])')   # a dup is a lone digit: `>&1/../x` writes a file
 SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)  # the ledger spool (X2/B b2) is protected the same way; case-insensitive: the macOS file system is
 SPOOL_WRITE_RE = re.compile(
     r'>|(?<![\w.-])(?:rm|mv|cp|tee|truncate|shred|dd|ln|unlink|install|rsync|chmod)(?![\w.-])|(?<![\w.-])sed\s+(?:-[a-zA-Z]*i|--in-place)'

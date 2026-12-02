@@ -778,6 +778,19 @@ class TestLedgerSpoolPath(unittest.TestCase):
             with self.subTest(command=cmd):
                 self.assertEqual(self._exit(cmd), 2)
 
+    def test_a_dup_glued_to_a_path_is_a_write_to_that_path(self):
+        # X2/B b2 regression (Rick): `>&1/../spool` and `1>&2/../spool` write a FILE named by the path (the digit is a directory
+        # name, not a descriptor). Only a digit that stands alone after `>&` is a dup and no write.
+        for spool in (self.SPOOL, "/tmp/agents/store/.gate-audit-spool/agent-a.jsonl"):
+            for cmd in ("echo x >&1/../%s" % spool.lstrip('/'), "echo x 1>&2/../%s" % spool.lstrip('/')):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_read_with_a_standalone_dup_is_allowed(self):
+        for cmd in ("ls %s 2>&1" % self.DIR, "cat %s 2>&1" % self.SPOOL):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 0)
+
     def test_a_read_of_the_ledger_spool_is_allowed(self):
         for cmd in ("cat %s" % self.SPOOL, "wc -l %s" % self.SPOOL, "ls %s" % self.DIR, "tail -n 3 %s" % self.SPOOL,
                     # X2/B b2 trap: stderr to /dev/null or a dup is no write, so a read with it stays a read
