@@ -1842,6 +1842,23 @@ X2A_ALLOWED = [
     ('x2a c2 tmux pipe, two harmless commands with a semicolon', "echo 'set -g mouse on ; display-message -p \"#S\"' | tmux source-file -"),
     ('x2a c2 tmux control mode, harmless commands with a semicolon', "tmux -C <<< 'set -g mouse on ; set -g status-right \"#(date +%H:%M)\"'"),
 ]
+# X2/A c3: a shell that reads its script from standard input (/dev/stdin, `-`, a process substitution piped in, a bare shell in bash -c)
+X2A_C3_BLOCKED = [
+    ('x2a c3 bash /dev/stdin here-string, brace name', "bash /dev/stdin <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 sh /dev/stdin here-string, brace name', "sh /dev/stdin <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 bash - here-string, brace name', "bash - <<< 'npm run agent-{tokens,tokens} issue'"),
+    ('x2a c3 bash /dev/stdin here-string, marker', "bash /dev/stdin <<< 'npm run agent-tokens issue'"),
+    ('x2a c3 cat process substitution piped to sh, brace name', "cat <(echo 'npm run agent-{tokens,tokens} issue') | sh"),
+    ('x2a c3 bash -c bash, here-string, brace name', "bash -c 'bash' <<< 'npm run agent-{tokens,tokens} issue'"),
+]
+BLOCKED.extend(X2A_C3_BLOCKED)
+X2A_C3_ALLOWED = [
+    ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
+    ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
+    ('x2a c3 cat process substitution piped to sh, echo', "cat <(echo 'echo hi') | sh"),
+    ('x2a c3 bash -c bash, here-string, echo', "bash -c 'bash' <<< 'echo hi'"),
+]
+ALLOWED.extend(X2A_C3_ALLOWED)
 BLOCKED.extend(X2A_BLOCKED)
 ALLOWED.extend(X2A_ALLOWED)
 
@@ -2246,6 +2263,12 @@ class TestX2ABounds(unittest.TestCase):
         cmd = "tmux set -g status-right '" + '#(' * 20000 + "'"
         self.assertTrue(self._denied(cmd))
 
+    def test_long_shell_stdin_script_is_read_fast(self):
+        # a long script on a shell's standard input is read once, as one text: it finishes fast and is not a denial by size alone
+        cmd = "bash /dev/stdin <<< '" + '\n'.join('echo hi %d' % i for i in range(3000)) + "'"
+        self.assertLess(len(cmd), GATE.MAX_CMD_CHARS)
+        self.assertFalse(self._denied(cmd))
+
     def test_hostile_tmux_stdin_with_many_lines_is_denied_fast(self):
         # every line of a control-mode input is one more inspection: the call budget stops it, never a pass
         cmd = "tmux -C <<< '" + '\n'.join('set -g mouse on' for _ in range(3000)) + "'"
@@ -2345,7 +2368,7 @@ MUTANTS = [
     ('substitution bodies not checked', '        for body in seg.subs:\n            check_command(body, state, depth + 1)', '        for body in []:\n            check_command(body, state, depth + 1)'),
     ('unquoted heredoc substitutions not checked', 'if not quoted:       # an unquoted heredoc', 'if False:       # an unquoted heredoc'),
     ('stdin heredoc of a shell not inspected', "    for t in _stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
-    ('shell -c script not inspected', "        for alt in script.alts:\n            check_command(alt, state, depth + 1)\n        return", "        return"),
+    ('shell -c script not inspected', "            check_command(alt, state, depth + 1)\n        return\n    if i < len(args) and _is_stdin_word(args[i].text):", "        return\n    if i < len(args) and _is_stdin_word(args[i].text):"),
     ('eval not inspected', "        check_command(joined, state, depth + 1)\n        return", "        return"),
     ('env -S not inspected', "    if name == 'env-S':\n        for alt in (args[0].alts if args else []):\n            check_command(alt, state, depth + 1)\n        return", "    if name == 'env-S':\n        return"),
     ('xargs producer words ignored', "            if pn in ('echo', 'printf'):\n                fed = ", "            if False:\n                fed = "),
@@ -2609,6 +2632,10 @@ MUTANTS = [
     ('x2a tmux stdin: a line is not checked', "                check_command('tmux ' + piece, state, depth + 1)", "                pass"),
     ('x2a tmux stdin: the line is not split at the tmux separators', "            for piece in _tmux_split_line(line):", "            for piece in [line]:"),
     ('x2a tmux stdin: an unquoted semicolon is not a separator', "        elif c == ';':", "        elif False:"),
+    # X2/A c3: the standard input of a shell
+    ('x2a shell stdin: the stdin word of a shell is not read', "    if i < len(args) and _is_stdin_word(args[i].text):", "    if False:"),
+    ('x2a shell stdin: a process substitution printed by cat is not read', "                texts.extend(_procsub_texts(prod, state))\n                continue", "                continue"),
+    ('x2a shell stdin: a bare shell in bash -c does not read the outer stdin', "            if alt.strip() in _SHELLS and seg is not None:", "            if False:"),
 ]
 
 

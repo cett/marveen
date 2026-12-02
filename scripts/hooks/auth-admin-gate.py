@@ -1445,6 +1445,9 @@ def _seg_output_texts(prod, state):
         texts.append('\n'.join(words) if name == 'printf' else ' '.join(words))
     elif name == 'cat':
         for a in args:
+            if a.text == _PROCSUB:                  # cat <(echo "npm run x") | sh: the printed text is what cat prints
+                texts.extend(_procsub_texts(prod, state))
+                continue
             if not a.text.startswith('-'):
                 t = _read_text_file(a.text, state)
                 if t:
@@ -1605,7 +1608,15 @@ def _handle_shell(name, args, seg, state, depth):
         break
     if script is not None:
         for alt in script.alts:
+            if alt.strip() in _SHELLS and seg is not None:   # bash -c 'bash' <<< "npm run x": the inner shell reads our standard input
+                for t in _stdin_texts(seg, state):
+                    check_command(t, state, depth + 1)
+                continue
             check_command(alt, state, depth + 1)
+        return
+    if i < len(args) and _is_stdin_word(args[i].text):   # bash /dev/stdin <<< "npm run x" (and `bash -`): the standard input is the script
+        for t in _stdin_texts(seg, state):
+            check_command(t, state, depth + 1)
         return
     if i < len(args) and args[i].text == _PROCSUB:      # bash <(echo "npm run x"): the printed text is the script
         for t in _procsub_texts(seg, state):
