@@ -428,6 +428,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     }
     if (existsSync(skillDir)) { json(res, { error: 'conflict', hint: 'Skill already exists' }, 409); return true }
 
+    // a global row is written by a global admin only: refused before the expensive step (generateSkillMd) and the write
+    if (!requireGlobalAdmin(ctx)) return true
     let skillMd: string
     try {
       skillMd = await generateSkillMd(skillName, description)
@@ -464,6 +466,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const contentType = req.headers['content-type'] || ''
     const { file } = parseMultipart(body, contentType)
     if (!file) { json(res, { error: 'required', field: 'file', hint: 'No file uploaded' }, 400); return true }
+    // the import always writes global rows: refused before the archive is unzipped
+    if (!requireGlobalAdmin(ctx)) return true
 
     const skillsDir = join(homedir(), '.claude', 'skills')
     let staged: ExtractResult | null = null
@@ -795,7 +799,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     // the answer for a skill that is not there, so a revoke freezes the text and the write does not tell the id exists.
     if (existing && !isAdmin && existing.status !== 'live') { json(res, { error: 'not_found' }, 404); return true }
     // A global row (is_global = 1) is written by a global admin only; a tenant admin is refused before the write.
-    if (existing?.is_global === 1 && !requireGlobalAdmin(ctx)) return true
+    if ((existing?.is_global === 1 || createSpec?.isGlobal === true) && !requireGlobalAdmin(ctx)) return true
     const body = await readBody(req)
     let parsed = parseObjectBody<{ name?: string; description?: string; content?: string; is_global?: boolean }>(res, body)
     if (parsed === null) return true
@@ -805,6 +809,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!requireStringFields(res, parsed, ['name', 'description', 'content'])) return true
     // is_global was read by truthiness: the string "false" or the number 1 made a skill global. Only a boolean is a flag.
     if (!requireBooleanFields(res, parsed, ['is_global'])) return true
+    // a promotion of a tenant row to a global one (is_global true) is a global write: refused before it, as every other global writer
+    if (parsed.is_global === true && !requireGlobalAdmin(ctx)) return true
     if (createSpec) {
       if (typeof parsed.content !== 'string' || !parsed.content.trim()) { json(res, { error: 'required', field: 'content', hint: 'content is required to create a skill' }, 400); return true }
       const result = await createSkill({

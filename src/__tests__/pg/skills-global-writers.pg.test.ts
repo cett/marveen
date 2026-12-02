@@ -4,7 +4,7 @@
 // its grants and its revisions are unchanged. The database refusal stays the second lock behind it. The cells run the REAL route handler
 // inside `runAsRequest` (the context the web server gives), answer a thrown error the way the request handler does, and read the result
 // through the admin pool, the oracle. Fixtures are neutral.
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -55,8 +55,8 @@ const MAIN_BEARER: Who = { role: 'admin', tenantId: 'default', kind: 'token' }
 const GLOBAL_ADMIN_SESSION: Who = { role: 'admin', tenantId: null, kind: 'session' }
 const TENANT_ADMIN_SESSION: Who = { role: 'admin', tenantId: 'tenant-t1', kind: 'session' }
 
-async function call(method: string, path: string, who: Who, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
-  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, headers: {} as Record<string, string> })
+async function call(method: string, path: string, who: Who, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))]), { method, headers })
   const out = { status: 200, body: {} as Record<string, unknown> }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -174,3 +174,55 @@ describe('the same writers for the callers that are global admins: the guard gra
     expect(r.body.hint).toBeUndefined()
   })
 })
+
+// The four writers that had no route guard of their own (G2 global gate): each is refused for a tenant admin session before its
+// write, with the route's own hint, and the global-admin session is not refused by the guard. Before the route guard they answered
+// the generic RLS 403 from the database (the second lock), with a different hint and a moved rlsRefusals counter.
+describe('the global writers without a route guard are refused before the write, for a tenant admin session', () => {
+  const globalRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'global/%'")).rows[0].n)
+  const legacyDir = (name: string): string => join(fakeHome.home, '.claude', 'skills', name)
+
+  it('PUT create of a global id (the create branch): 403 Global admin only, no row', async () => {
+    const before = await globalRows()
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('global/gz-put')}`, TENANT_ADMIN_SESSION, { content: 'text' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    expect(await globalRows()).toBe(before)
+  })
+
+  it('PUT promotion of a tenant row by is_global true: 403 Global admin only, the row stays tenant-own', async () => {
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('tenant-t1-own')}`, TENANT_ADMIN_SESSION, { is_global: true })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    const row = (await db.pool.query("SELECT is_global FROM skills WHERE id = 'tenant-t1-own'")).rows[0]
+    expect(Number(row.is_global)).toBe(0)
+  })
+
+  it('the global admin session is not refused by the promotion guard', async () => {
+    const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('tenant-t1-own')}`, GLOBAL_ADMIN_SESSION, { description: 'admin text' })
+    expect(r.body.hint).not.toBe('Global admin only')
+  })
+
+  it('POST /api/skills (legacy create of global/<name>): 403 Global admin only, nothing on disk, no row', async () => {
+    const before = await globalRows()
+    const r = await call('POST', '/api/skills', TENANT_ADMIN_SESSION, { name: 'gz-legacy', description: 'probe description' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    expect(existsSync(legacyDir('gz-legacy'))).toBe(false)
+    expect(await globalRows()).toBe(before)
+  })
+
+  it('POST /api/skills/import (archive, always global): 403 Global admin only, nothing extracted', async () => {
+    const skillsDir = join(fakeHome.home, '.claude', 'skills')
+    const listing = readdirSync(skillsDir).sort()
+    const boundary = 'xb-g2-probe'
+    const multipart = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="probe.zip"\r\nContent-Type: application/zip\r\n\r\nPK\r\n--${boundary}--\r\n`,
+    )
+    const r = await call('POST', '/api/skills/import', TENANT_ADMIN_SESSION, multipart, { 'content-type': `multipart/form-data; boundary=${boundary}` })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    expect(readdirSync(skillsDir).sort()).toEqual(listing)
+  })
+})
+
