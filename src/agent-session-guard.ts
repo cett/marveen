@@ -7,7 +7,7 @@
  *   1. the environment marker MARVEEN_AGENT_SESSION, set by the spawner in the session command (an empty value is no marker);
  *   2. the process ancestry: an ancestor of this process is the PANE process of a tmux session named `agent-*`. A tmux server is
  *      ONE process for every session, the owner's too, so the server is no signal; the pane process is. Measured on this machine:
- *      the Bash child of an agent is zsh -> claude -> tmux server -> launchd, and claude is the pane_pid of session agent-carl.
+ *      the Bash child of an agent is zsh -> claude -> tmux server -> launchd, and claude is the pane_pid of session agent-a.
  * Fail direction: a process table or a tmux listing that cannot be read is no signal (the owner must not be locked out of
  * recovery); a positive signal from the environment still refuses.
  *
@@ -30,8 +30,8 @@ import { execFileSync } from 'node:child_process'
 export const AGENT_SESSION_ENV = 'MARVEEN_AGENT_SESSION'
 
 /** The tmux session-name patterns of an agent session. One list, the only place that decides it: the fleet's agent sessions
- *  (`agent-carl`), the always-on workers (`jarvis-worker`, `marveen-worker`, `jarvis-worker-fast`) and the channel sessions
- *  (`jarvis-channels`). A session started under another name carries the marker (MARVEEN_AGENT_SESSION) instead. */
+ *  (`agent-a`), the always-on workers (`bob-worker`, `carol-worker`, `bob-worker-fast`) and the channel sessions
+ *  (`alpha-channels`). A session started under another name carries the marker (MARVEEN_AGENT_SESSION) instead. */
 export const AGENT_SESSION_NAME_PATTERNS: readonly RegExp[] = [/^agent-/, /-worker$/, /-worker-fast$/, /-channels$/]
 
 /** True when a tmux session name is an agent session by the patterns above. */

@@ -21,14 +21,14 @@ function deps(pid: number, procs: ProcInfo[], panes: PaneInfo[], env: Record<str
   return { env, pid, proc: table(procs), panes: () => panes }
 }
 
-/** The Bash child of an agent: shell (300) -> claude (200, the pane process of agent-carl) -> tmux server (100) -> launchd (1). */
+/** The Bash child of an agent: shell (300) -> claude (200, the pane process of agent-a) -> tmux server (100) -> launchd (1). */
 const agentChain: ProcInfo[] = [
   { pid: 300, ppid: 200, comm: 'zsh' },
   { pid: 200, ppid: 100, comm: 'claude' },
   { pid: 100, ppid: 1, comm: 'tmux' },
   { pid: 1, ppid: 0, comm: 'launchd' },
 ]
-const agentPanes: PaneInfo[] = [{ pane_pid: 200, session_name: 'agent-carl' }]
+const agentPanes: PaneInfo[] = [{ pane_pid: 200, session_name: 'agent-a' }]
 
 /** The owner's shell in a normal terminal: shell (300) -> terminal app (200) -> launchd (1). No tmux. */
 const ownerChain: ProcInfo[] = [
@@ -43,7 +43,7 @@ const ownerTmuxChain: ProcInfo[] = [
   { pid: 100, ppid: 1, comm: 'tmux' },
   { pid: 1, ppid: 0, comm: 'launchd' },
 ]
-const ownerTmuxPanes: PaneInfo[] = [{ pane_pid: 310, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-carl' }]
+const ownerTmuxPanes: PaneInfo[] = [{ pane_pid: 310, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-a' }]
 
 describe('agentSessionGuard: the environment marker (signal 1)', () => {
   it('refuses when the marker is set, whatever the process table says', () => {
@@ -59,7 +59,7 @@ describe('agentSessionGuard: the environment marker (signal 1)', () => {
 })
 
 describe('agentSessionGuard: the pane process of an agent- session (signal 2)', () => {
-  it('refuses a process under the pane process of session agent-carl (the measured agent chain)', () => {
+  it('refuses a process under the pane process of session agent-a (the measured agent chain)', () => {
     expect(agentSessionGuard(deps(300, agentChain, agentPanes)).refuse).toBe(true)
   })
 
@@ -89,7 +89,7 @@ describe('agentSessionGuard: the pane process of an agent- session (signal 2)', 
       procs.push({ pid: 1, ppid: 0, comm: 'launchd' })
       return procs
     }
-    const pane = (depth: number): PaneInfo[] => [{ pane_pid: 1000 + depth, session_name: 'agent-carl' }]
+    const pane = (depth: number): PaneInfo[] => [{ pane_pid: 1000 + depth, session_name: 'agent-a' }]
     expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH - 3), pane(MAX_ANCESTOR_DEPTH - 3))).refuse).toBe(true)
     expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH + 5), pane(MAX_ANCESTOR_DEPTH + 5))).refuse).toBe(false)
   })
@@ -177,7 +177,7 @@ describe('launch sites carry the marker (a source check: the launch strings are 
 
 describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_NAME_PATTERNS)', () => {
   it('the agent, worker, worker-fast and channel names are agent sessions', () => {
-    for (const n of ['agent-carl', 'agent-jarvis', 'jarvis-worker', 'marveen-worker', 'jarvis-worker-fast', 'jarvis-channels']) {
+    for (const n of ['agent-a', 'agent-b', 'bob-worker', 'carol-worker', 'bob-worker-fast', 'alpha-channels']) {
       expect(isAgentSessionName(n), n).toBe(true)
     }
   })
@@ -189,7 +189,7 @@ describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_
   })
 
   it('a process under the pane of each agent-named session is refused; under owner-probe-x2b it is not', () => {
-    for (const name of ['jarvis-worker', 'marveen-worker-fast', 'jarvis-channels', 'agent-carl']) {
+    for (const name of ['bob-worker', 'bob-worker-fast', 'alpha-channels', 'agent-a']) {
       const panes: PaneInfo[] = [{ pane_pid: 200, session_name: name }]
       expect(agentSessionGuard(deps(300, agentChain, panes)).refuse, name).toBe(true)
     }
@@ -209,7 +209,7 @@ describe('agentSessionGuard: the owner shells and the pane shells (no signal)', 
       { pid: 100, ppid: 1, comm: 'tmux' },
       { pid: 1, ppid: 0, comm: 'launchd' },
     ]
-    const panes: PaneInfo[] = [{ pane_pid: 330, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-carl' }]
+    const panes: PaneInfo[] = [{ pane_pid: 330, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-a' }]
     expect(agentSessionGuard(deps(320, chain, panes)).refuse).toBe(false)
   })
 })
