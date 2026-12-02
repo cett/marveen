@@ -6,12 +6,14 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const { STORE } = vi.hoisted(() => {
+const { STORE, SECRETS, ENVDIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { mkdtempSync: mk } = require('node:fs') as typeof import('node:fs')
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { tmpdir: td } = require('node:os') as typeof import('node:os')
-  return { STORE: mk(`${td()}/d3-marker-store-`) }
+  // The secret mount and the .env directory are existing, empty directories OUTSIDE the store: "no secret" and "no .env" are
+  // absent, and a store that is chmod 0 in a cell does not make those layers unreadable (G2d: EACCES is unreadable).
+  return { STORE: mk(`${td()}/d3-marker-store-`), SECRETS: mk(`${td()}/d3-secret-mount-`), ENVDIR: mk(`${td()}/d3-env-dir-`) }
 })
 
 vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: STORE }))
@@ -23,8 +25,8 @@ const marker = join(STORE, '.pg-installed')
 beforeEach(() => {
   vi.stubEnv('MARVEEN_PG_URL', '')
   vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('CLAUDECLAW_ENV_DIR', join(STORE, 'no-env-here'))
-  vi.stubEnv('SECRET_MOUNT_DIR', join(STORE, 'no-secrets-here'))
+  vi.stubEnv('CLAUDECLAW_ENV_DIR', ENVDIR)
+  vi.stubEnv('SECRET_MOUNT_DIR', SECRETS)
   chmodSync(STORE, 0o755)
   rmSync(marker, { force: true })
 })

@@ -16,11 +16,11 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PROJECT_ROOT, STORE_DIR } from '../../paths.js'
-import { readEnvFile } from '../../env.js'
+import { readEnvFileLayer } from '../../env.js'
+import { readSecretLayer } from '../../secret-resolver.js'
 
 /** The PostgreSQL install marker's file name (store/.pg-installed, P-E). Kept here, not imported, so this module stays a leaf. */
 const PG_INSTALL_MARKER = '.pg-installed'
-import { resolveSecret } from '../../secret-resolver.js'
 
 export const PG_URL_KEY = 'MARVEEN_PG_URL'
 
@@ -63,26 +63,68 @@ export function resetPgCredentialCaptureForTests(): void {
   captured.clear()
 }
 
-function resolveKey(key: string): string | undefined {
-  // lazy: the .env file is read only when the two layers above it said nothing
-  const layers: Array<() => string | undefined> = [
-    () => resolveSecret(key),
-    () => captured.get(key) ?? process.env[key],
-    () => readEnvFile([key])[key],
-  ]
-  for (const layer of layers) {
-    const value = layer()?.trim()
-    if (value) return value
+/**
+ * The exit code of an unreadable layer (EX_TEMPFAIL from sysexits.h): the process did not decide, it may try again. The
+ * Linux units restart it (Restart=on-failure; RestartPreventExitStatus lists 78 only). A boot that is still unreadable after
+ * the retry budget exits with this code.
+ */
+export const PG_UNREADABLE_EXIT_CODE = 75
+
+/**
+ * Thrown when a layer above the one that would answer cannot be read (G2d). The resolver STOPS there: it never falls through
+ * to a lower layer, because the URL of a lower layer may name another database than the one the install is configured for.
+ * The message names the layer and the errno code only, never a path, a value or the content of a file.
+ */
+export class PgUnreadableError extends Error {
+  readonly exitCode = PG_UNREADABLE_EXIT_CODE
+  readonly layer: 'secret mount' | '.env file'
+
+  constructor(key: string, layer: 'secret mount' | '.env file', code: string) {
+    super(
+      `${key}: the ${layer} cannot be read (${code}). The database is not guessed: the lower layers are not read, because ` +
+        'they may name another database. The process exits with ' +
+        `${PG_UNREADABLE_EXIT_CODE} and the supervisor starts it again; fix the mount or the file's permissions if it stays.`,
+    )
+    this.name = 'PgUnreadableError'
+    this.layer = layer
   }
-  return undefined
 }
 
-/** The configured PostgreSQL URL, or undefined when the install runs on SQLite. Never logs, never validates. */
+/**
+ * The three-state resolution of one key. Precedence: the secret mount, then the process environment (captured or live), then
+ * the .env file. A layer that is FOUND wins; an ABSENT layer goes on to the next one; an UNREADABLE layer stops the lookup
+ * with PgUnreadableError (see the class). The environment value is trimmed and an empty one is absent, as before.
+ */
+function resolveKeyState(key: string): { state: 'found'; value: string } | { state: 'absent' } {
+  const secret = readSecretLayer(key)
+  if (secret.state === 'unreadable') throw new PgUnreadableError(key, 'secret mount', secret.code)
+  if (secret.state === 'found') return secret
+  const fromEnv = (captured.get(key) ?? process.env[key])?.trim()
+  if (fromEnv) return { state: 'found', value: fromEnv }
+  // lazy: the .env file is read only when the two layers above it said nothing
+  const file = readEnvFileLayer(key)
+  if (file.state === 'unreadable') throw new PgUnreadableError(key, '.env file', file.code)
+  return file.state === 'found' ? file : { state: 'absent' }
+}
+
+function resolveKey(key: string): string | undefined {
+  const state = resolveKeyState(key)
+  return state.state === 'found' ? state.value : undefined
+}
+
+/**
+ * The configured PostgreSQL URL, or undefined when the install runs on SQLite. Throws PgUnreadableError when a layer above
+ * the answer cannot be read: an unreadable layer is never taken for "no URL" (that would open the stale SQLite file).
+ * Never logs, never validates.
+ */
 export function resolvePgUrl(): string | undefined {
   return resolveKey(PG_URL_KEY)
 }
 
-/** The configured migration URL, or undefined (the boot then checks the schema and does not migrate). Never logs, never validates. */
+/**
+ * The configured migration URL, or undefined (the boot then checks the schema and does not migrate). Throws
+ * PgUnreadableError like resolvePgUrl. Never logs, never validates.
+ */
 export function resolvePgMigrateUrl(): string | undefined {
   return resolveKey(PG_MIGRATE_URL_KEY)
 }
@@ -239,7 +281,40 @@ function namesOwnStore(): boolean {
 
 /** The exit code a refusal error carries (a deliberate refusal), or `undefined` for any other error (a crash). */
 export function refusalExitCode(err: unknown): number | undefined {
-  return err instanceof PgOnlyRefusedError || err instanceof SqliteEntryRefusedError ? err.exitCode : undefined
+  return err instanceof PgOnlyRefusedError || err instanceof SqliteEntryRefusedError || err instanceof PgUnreadableError
+    ? err.exitCode
+    : undefined
+}
+
+/** How long a dashboard or coordinator boot waits for an unreadable layer to come ready, before it exits with 75. */
+export const PG_UNREADABLE_RETRY_MS = 30_000
+
+/**
+ * The boot entry check with the bounded wait for an UNREADABLE layer (G2d): every attempt is the same three-state check, the
+ * wait is short steps with a backoff, and after the budget the PgUnreadableError is rethrown (exit 75). A REFUSAL (absent, 78)
+ * is never retried: it is a decision, not a race. The operator CLIs do not use this: they exit 75 at once.
+ */
+export async function assertPgOnlyEntryWithRetry(
+  entry: string,
+  opts: { budgetMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
+  const budgetMs = opts.budgetMs ?? PG_UNREADABLE_RETRY_MS
+  const now = opts.now ?? Date.now
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  const start = now()
+  let backoffMs = 500
+  for (;;) {
+    try {
+      assertPgOnlyEntry(entry)
+      return
+    } catch (err) {
+      if (!(err instanceof PgUnreadableError)) throw err
+      const left = budgetMs - (now() - start)
+      if (left <= 0) throw err
+      await sleep(Math.min(backoffMs, left))
+      backoffMs = Math.min(backoffMs * 2, 4000)
+    }
+  }
 }
 
 function pgInstallMarkerPresent(): boolean {
