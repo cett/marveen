@@ -172,6 +172,8 @@ describe('tryHandleSkills', () => {
 
   it('POST /api/skills returns 409 when skill already exists', async () => {
     const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'my-skill', description: 'Duplicate' })
+    // the 409 is answered to a global admin (a non-admin is refused first, 403)
+    Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
     expect(await tryHandleSkills(ctx)).toBe(true)
     expect(out.status).toBe(409)
   })
