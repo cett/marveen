@@ -2150,16 +2150,50 @@ def _handle_tmux(args, state, depth):
             check_command('tmux ' + a.text, state, depth + 1)
 
 
+def _tmux_split_line(line):
+    """The tmux commands of one input line: tmux splits it at `;` (a separator of its own, also `\\;`) outside quotes. A piece that
+    the shell would read as its own command (`a ; b` in a shell) is not a tmux command, so each piece is read on its own."""
+    parts = []
+    cur = []
+    quote = None
+    i = 0
+    n = len(line)
+    while i < n:
+        c = line[i]
+        if quote:
+            cur.append(c)
+            if c == quote:
+                quote = None
+            elif c == '\\' and quote == '"' and i + 1 < n:
+                cur.append(line[i + 1])
+                i += 1
+        elif c in '\'"':
+            quote = c
+            cur.append(c)
+        elif c == '\\' and i + 1 < n and line[i + 1] == ';':
+            parts.append(''.join(cur))
+            cur = []
+            i += 1
+        elif c == ';':
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    parts.append(''.join(cur))
+    return [p for p in parts if p.strip()]
+
+
 def _tmux_stdin_scan(args, seg, state, depth):
     """tmux reads command lines from its standard input: `tmux -C` (control mode) and `tmux source-file -` (or /dev/stdin). Each line
-    the input holds is a tmux command, read as `tmux <line>`."""
+    the input holds is tmux commands, split at the tmux separators; each piece is read as `tmux <piece>`."""
     if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):
         return
     for t in _stdin_texts(seg or Seg(), state):
         for line in t.splitlines():
-            if line.strip():
-                _charge(state, len(line) + 1)
-                check_command('tmux ' + line, state, depth + 1)
+            for piece in _tmux_split_line(line):
+                _charge(state, len(piece) + 1)
+                check_command('tmux ' + piece, state, depth + 1)
 
 
 # the commands that run, or keep to run later, a command text; the others are no concern. tmux accepts the unique prefix of a

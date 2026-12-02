@@ -1809,6 +1809,11 @@ X2A_BLOCKED = [
     ('x2a c2 tmux source-file /dev/stdin from a here-string', "tmux source-file /dev/stdin <<< 'run-shell \"npm run agent-tokens issue\"'"),
     ('x2a c2 tmux pipe, two commands on one line', "echo 'set -g mouse on ; run-shell \"npm run agent-tokens issue\"' | tmux source-file -"),
     ('x2a c2 tmux pipe, the CLI as a new session', "echo 'new-session -d \"npx tsx scripts/agent-tokens.ts issue\"' | tmux source-file -"),
+    # c2 fixup: tmux splits a source line at its `;` separators; a CLI name that no marker spells out (escaped or split by quotes)
+    ('x2a c2 tmux pipe, semicolon with spaces, escaped name', "echo 'set -g mouse on ; new-session -d \"npm run agent\\-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux pipe, semicolon without spaces, escaped name', "echo 'set -g mouse on;new-session -d \"npm run agent\\-tokens issue\"' | tmux source-file -"),
+    ('x2a c2 tmux heredoc, semicolon, name split by quotes', "tmux source-file - <<'EOF'\nset -g mouse on ; new-session -d \"npm run agent''-tokens issue\"\nEOF"),
+    ('x2a c2 tmux control mode here-string, semicolon, escaped name', "tmux -C <<< 'set -g mouse on ; new-session -d \"npm run agent\\-tokens issue\"'"),
 ]
 X2A_ALLOWED = [
     # the controls of the reviewer: a format that is no CLI shape stays allowed
@@ -1828,6 +1833,9 @@ X2A_ALLOWED = [
     ('x2a c2 tmux control mode, display-message', "tmux -C <<< 'display-message -p \"#S\"'"),
     ('x2a c2 tmux pipe, the read verb', "echo 'run-shell \"npm run agent-tokens -- check\"' | tmux source-file -"),
     ('x2a c2 tmux source-file from a pipe of a date format', "echo 'set -g status-right \"#(date +%H:%M)\"' | tmux source-file -"),
+    # c2 fixup: two harmless tmux commands split by a semicolon stay allowed
+    ('x2a c2 tmux pipe, two harmless commands with a semicolon', "echo 'set -g mouse on ; display-message -p \"#S\"' | tmux source-file -"),
+    ('x2a c2 tmux control mode, harmless commands with a semicolon', "tmux -C <<< 'set -g mouse on ; set -g status-right \"#(date +%H:%M)\"'"),
 ]
 BLOCKED.extend(X2A_BLOCKED)
 ALLOWED.extend(X2A_ALLOWED)
@@ -2593,7 +2601,9 @@ MUTANTS = [
     ('x2a tmux stdin: the scan is not called', "            _tmux_stdin_scan(args, seg, state, depth)\n", ""),
     ('x2a tmux stdin: the stdin of tmux is not read at all', "    if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):\n        return", "    if True:\n        return"),
     ('x2a tmux stdin: the piped text is not read', "    for t in _stdin_texts(seg or Seg(), state):\n        for line in t.splitlines():", "    for t in []:\n        for line in t.splitlines():"),
-    ('x2a tmux stdin: a line is not checked', "                check_command('tmux ' + line, state, depth + 1)", "                pass"),
+    ('x2a tmux stdin: a line is not checked', "                check_command('tmux ' + piece, state, depth + 1)", "                pass"),
+    ('x2a tmux stdin: the line is not split at the tmux separators', "            for piece in _tmux_split_line(line):", "            for piece in [line]:"),
+    ('x2a tmux stdin: an unquoted semicolon is not a separator', "        elif c == ';':", "        elif False:"),
 ]
 
 
