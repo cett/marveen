@@ -25,6 +25,7 @@ const SCRIPTS = [
   'materialize-skills',
   'migrate-sqlite-to-pg',
   'regen-skills',
+  'tenant-count',
   'eval/recall-eval',
   'eval/recall-eval-run',
   'eval/recall-eval-pg',
