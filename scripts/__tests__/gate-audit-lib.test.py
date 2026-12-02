@@ -351,6 +351,23 @@ class StampModeCase(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_a_failed_chmod_still_refreshes_the_stamp(self):
+        # X2/B b4 (review): the utime must run even when the chmod is refused (a stamp of another owner, writable). Otherwise the
+        # stamp's mtime never moves and _flush_due() is True on every hook call.
+        import unittest.mock as mock
+        d = tempfile.mkdtemp(prefix='gate-stamp-')
+        try:
+            path = os.path.join(d, 'stamp')
+            with open(path, 'w'):
+                pass
+            os.utime(path, (0, 0))                      # an old stamp: due
+            self.assertTrue(lib._flush_due(path))
+            with mock.patch('os.chmod', side_effect=PermissionError('not ours')):
+                lib._touch(path)
+            self.assertFalse(lib._flush_due(path))      # the mtime moved although the chmod failed
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_an_existing_looser_stamp_is_set_back_to_0600(self):
         # X2/B b4: O_CREAT sets the mode only when the file is new. A stamp that already exists with 0644 (an older install, a copy)
         # is set back to 0600 on every touch, so the mode is 0600 whatever the file was before.
