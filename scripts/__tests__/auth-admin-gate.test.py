@@ -1927,10 +1927,16 @@ X2A_C6_BLOCKED = [
     ('x2a c6 npm exec --c here-string, marker', "npm exec --c <<< 'tsx scripts/agent-tokens.ts issue'"),
     ('x2a c6 pipe into npx --c, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx --c"),
     ('x2a c6 npx --c with --yes after it, heredoc, marker', "npx --c --yes <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
+    # X2/A c7 (Rick via Jarvis): an empty value after = is no command either: the standard input is run
+    ('x2a c7 npx --c= here-string, marker', "npx --c= <<< 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2a c7 pipe into npx -c=, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx -c="),
 ]
 X2A_C6_ALLOWED = [
     ('x2a c6 npx --c heredoc, echo', "npx --c <<'EOF'\necho hi\nEOF"),
     ('x2a c6 pipe into npm exec --c, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npm exec --c"),
+    # X2/A c7 controls: an empty = value with a harmless or a read-verb command on the standard input
+    ('x2a c7 npx --c= here-string, echo', "npx --c= <<< 'echo hi'"),
+    ('x2a c7 pipe into npx -c=, read verb, marker', "echo 'tsx scripts/agent-tokens.ts check' | npx -c="),
 ]
 BLOCKED.extend(X2A_C6_BLOCKED)
 ALLOWED.extend(X2A_C6_ALLOWED)
@@ -2745,6 +2751,7 @@ MUTANTS = [
     # X2/A c6: the stdin-run form of npm exec --c / npx -c
     ('x2a c6: a -c with no value does not read the standard input', "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in _shell_stdin_texts(seg, state):", "# npm exec --c / npx -c with no value: the command is read from the standard input\n                for t in []:"),
     ('x2a c6: a flag after -c is taken as its value', "            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):", "            elif k + 1 < len(args):"),
+    ('x2a c7: an empty value after = does not read the standard input', "                if not _val:                        # `npx --c= <<< \"...\"`", "                if False:                        # `npx --c= <<< \"...\""),
 ]
 
 
