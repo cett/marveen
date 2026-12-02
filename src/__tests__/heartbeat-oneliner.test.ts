@@ -58,7 +58,11 @@ function runWith(body: Record<string, unknown>): Promise<{ status: number; stdou
 const COUNTS = { urgent: 1, in_progress: 2, waiting: 280, planned: 305, new_hot_memories_1h: 4 }
 const CARD = { id: 'U1', title: 'urgent card', status: 'in_progress', priority: 'urgent', assignee: null }
 
-describe('the Kanban one-liner prints what the agent is told to report', () => {
+import { spawnSync } from 'node:child_process'
+// The one-liner is run by a real python3: without one the cells cannot run, and they are skipped, not failed.
+const HAS_PYTHON3 = spawnSync('python3', ['--version']).status === 0
+
+describe.skipIf(!HAS_PYTHON3)('the Kanban one-liner prints what the agent is told to report', () => {
   it('a privileged payload prints the task-run counts and the system block', async () => {
     const r = await runWith({
       counts: { ...COUNTS, task_runs_1h: { fired: 3, giveup: 1 } },
@@ -71,6 +75,16 @@ describe('the Kanban one-liner prints what the agent is told to report', () => {
     expect(r.stdout).toContain('TASK_RUNS_1H {"fired": 3, "giveup": 1}')
     expect(r.stdout).toContain('SYSTEM backend=pg db_size_mb=551.6 db_warning=False warn_mb=3072')
     expect(r.stdout).toContain('URGENT U1 urgent card')
+  })
+
+  it('a system block that is over its warning size prints db_warning=True (the warning branch of the prescribed command)', async () => {
+    const r = await runWith({
+      counts: { ...COUNTS, task_runs_1h: { fired: 0, giveup: 0 } },
+      system: { backend: 'pg', db_size_mb: 3100, db_warning: true, warn_mb: 3072 },
+      urgent: [], waiting: [], waiting_shown: 0,
+    })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('SYSTEM backend=pg db_size_mb=3100 db_warning=True warn_mb=3072')
   })
 
   it('a payload without the privileged fields prints MISSING for them, and still runs to the end', async () => {
