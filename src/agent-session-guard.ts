@@ -1,5 +1,5 @@
 /**
- * Refuses a mutating break-glass verb (agent-tokens issue / rotate / revoke / archive, dashboard-user add / reset / remove) when the
+ * Refuses a mutating break-glass verb (agent-tokens issue / rotate / revoke, dashboard-user add / reset / remove) when the
  * process runs inside an agent session. X2/B e1. A password or an approval would deadlock bootstrap and recovery, so this is no
  * proof of the owner: it says only that the process came from an agent session.
  *
@@ -119,5 +119,6 @@ export function realGuardDeps(): GuardDeps {
   return { env: process.env, pid: process.pid, proc: readProcess, panes: readPanes }
 }
 
-/** Break-glass verbs that change state (the read verbs `check` and `list` are never refused). */
-export const AGENT_TOKENS_MUTATING_VERBS: readonly string[] = ['issue', 'issue-operator', 'rotate-shared', 'revoke', 'archive-shared-age']
+/** Break-glass verbs that change state. The read verbs (`check`, `list`, and `archive-shared-age`, which only reads an archive) are
+ *  never refused. */
+export const AGENT_TOKENS_MUTATING_VERBS: readonly string[] = ['issue', 'issue-operator', 'rotate-shared', 'revoke']

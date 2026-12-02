@@ -9,6 +9,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
+import { agentSessionGuard, realGuardDeps } from '../agent-session-guard.js'
+
+// X2/B e1: a run inside an agent session cannot pass these cells by design: the real script refuses the mutating verbs there (exit 77).
+// They are skipped in that case, by name; the refusal cells in agent-session-guard.test.ts run in every session. The PR CI runs
+// this file outside an agent session.
+const SKIP_INSIDE_AGENT_SESSION = agentSessionGuard(realGuardDeps()).refuse
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -26,7 +32,7 @@ function cli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
 const operatorFile = () => join(storeDir, '.operator-token')
 const sharedFile = () => join(storeDir, '.dashboard-token')
 
-describe('agent-tokens on SQLite: one cell per verb', () => {
+describe.skipIf(SKIP_INSIDE_AGENT_SESSION)('agent-tokens on SQLite: one cell per verb', () => {
   it('issue-operator issues, then keeps; the file is 0600 and neither stream carries the value', () => {
     const a = cli(['issue-operator'])
     expect(a.status, a.stderr).toBe(0)

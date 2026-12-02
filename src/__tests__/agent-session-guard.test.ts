@@ -137,4 +137,38 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
     expect(r.status).not.toBe(77)
     expect(r.stderr).not.toContain('agent-tokens: refused')
   })
+
+  it('archive-shared-age is read-only: with the marker it is not refused (its last line is read by verify-restore.sh)', () => {
+    const r = cli(['archive-shared-age', join(storeDir, 'no-such-archive.db')], { [AGENT_SESSION_ENV]: 'carl' })
+    expect(r.status).not.toBe(77)
+    expect(r.stderr).not.toContain('agent-tokens: refused')
+  })
+
+  it('a positive signal and a database that cannot be opened: no mutation, no token file', () => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '',
+      [AGENT_SESSION_ENV]: 'carl', MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
+    }
+    const r = spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), ['scripts/agent-tokens.ts', 'issue-operator'],
+      { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })
+    expect(r.status).not.toBe(0)
+    expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)
+  }, 130_000)
+})
+
+describe('agentSessionGuard: the owner shells and the pane shells (no signal)', () => {
+  it('a shell in a tmux pane of a NON-agent session, no claude in the chain: no signal', () => {
+    expect(agentSessionGuard(deps(310, ownerTmuxChain, ownerTmuxPanes)).refuse).toBe(false)
+  })
+
+  it('claude started from a shell in a NON-agent pane (the owner runs Claude Code in tmux): no signal', () => {
+    const chain: ProcInfo[] = [
+      { pid: 320, ppid: 330, comm: 'claude' },   // claude
+      { pid: 330, ppid: 100, comm: 'zsh' },      // the owner's pane shell, pane_pid of session owner-probe
+      { pid: 100, ppid: 1, comm: 'tmux' },
+      { pid: 1, ppid: 0, comm: 'launchd' },
+    ]
+    const panes: PaneInfo[] = [{ pane_pid: 330, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-carl' }]
+    expect(agentSessionGuard(deps(320, chain, panes)).refuse).toBe(false)
+  })
 })
