@@ -1,13 +1,13 @@
-// X2/B e1: the agent-session guard of the break-glass CLIs. The decision is pure (a fake process table), and the CLI cells run the
-// real script in a child process with a throw-away store: a mutating verb with the marker is refused (exit 77, one line, no file),
-// and a read verb is never refused.
+// X2/B e1: the agent-session guard of the break-glass CLIs. The decision is pure (a fake process table and a fake tmux pane list),
+// and the CLI cells run the real script in a child process with a throw-away store: a mutating verb with the marker is refused
+// (exit 77, one line, no file), and a read verb is never refused.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, type ProcInfo,
+  AGENT_SESSION_ENV, MAX_ANCESTOR_DEPTH, agentSessionGuard, type GuardDeps, type PaneInfo, type ProcInfo,
 } from '../agent-session-guard.js'
 
 /** A fake process table: pid -> process. A missing pid is undefined (the process does not exist). */
@@ -16,57 +16,72 @@ function table(procs: ProcInfo[]): (pid: number) => ProcInfo | undefined {
   return (pid) => byPid.get(pid)
 }
 
-/** The chain of an agent's Bash child: shell (pid 300) -> claude (200) -> tmux server (100) -> launchd (1). */
+/** Deps for one process: the table, the panes, no marker. */
+function deps(pid: number, procs: ProcInfo[], panes: PaneInfo[], env: Record<string, string | undefined> = {}): GuardDeps {
+  return { env, pid, proc: table(procs), panes: () => panes }
+}
+
+/** The Bash child of an agent: shell (300) -> claude (200, the pane process of agent-carl) -> tmux server (100) -> launchd (1). */
 const agentChain: ProcInfo[] = [
   { pid: 300, ppid: 200, comm: 'zsh' },
   { pid: 200, ppid: 100, comm: 'claude' },
   { pid: 100, ppid: 1, comm: 'tmux' },
   { pid: 1, ppid: 0, comm: 'launchd' },
 ]
+const agentPanes: PaneInfo[] = [{ pane_pid: 200, session_name: 'agent-carl' }]
 
-/** The owner's terminal: shell (300) -> terminal app (200) -> launchd (1). No claude, no tmux. */
+/** The owner's shell in a normal terminal: shell (300) -> terminal app (200) -> launchd (1). No tmux. */
 const ownerChain: ProcInfo[] = [
-  { pid: 300, ppid: 200, comm: 'zsh' },
-  { pid: 200, ppid: 1, comm: 'Terminal' },
+  { pid: 300, ppid: 500, comm: 'zsh' },
+  { pid: 500, ppid: 1, comm: 'Terminal' },
   { pid: 1, ppid: 0, comm: 'launchd' },
 ]
 
+/** The owner's own shell in a tmux pane of a NON-agent session, on the same tmux server as the agent (100). */
+const ownerTmuxChain: ProcInfo[] = [
+  { pid: 310, ppid: 100, comm: 'zsh' },
+  { pid: 100, ppid: 1, comm: 'tmux' },
+  { pid: 1, ppid: 0, comm: 'launchd' },
+]
+const ownerTmuxPanes: PaneInfo[] = [{ pane_pid: 310, session_name: 'owner-probe' }, { pane_pid: 200, session_name: 'agent-carl' }]
+
 describe('agentSessionGuard: the environment marker (signal 1)', () => {
-  it('refuses when the marker is set, with no process table needed', () => {
-    const r = agentSessionGuard({ env: { [AGENT_SESSION_ENV]: 'carl' }, pid: 300, proc: () => { throw new Error('not read') } })
+  it('refuses when the marker is set, whatever the process table says', () => {
+    const r = agentSessionGuard(deps(300, [], [], { [AGENT_SESSION_ENV]: 'carl' }))
     expect(r.refuse).toBe(true)
   })
 
   it('is no marker when it is empty or blank', () => {
     for (const v of ['', '   ']) {
-      const r = agentSessionGuard({ env: { [AGENT_SESSION_ENV]: v }, pid: 300, proc: table(ownerChain) })
-      expect(r.refuse).toBe(false)
+      expect(agentSessionGuard(deps(300, ownerChain, [], { [AGENT_SESSION_ENV]: v })).refuse).toBe(false)
     }
   })
 })
 
-describe('agentSessionGuard: the process ancestry (signal 2)', () => {
-  it('refuses a claude process whose parent is a tmux server (the measured agent chain)', () => {
-    const r = agentSessionGuard({ env: {}, pid: 300, proc: table(agentChain) })
-    expect(r.refuse).toBe(true)
+describe('agentSessionGuard: the pane process of an agent- session (signal 2)', () => {
+  it('refuses a process under the pane process of session agent-carl (the measured agent chain)', () => {
+    expect(agentSessionGuard(deps(300, agentChain, agentPanes)).refuse).toBe(true)
   })
 
-  it('does not refuse the owner terminal (no claude, no tmux in the chain)', () => {
-    const r = agentSessionGuard({ env: {}, pid: 300, proc: table(ownerChain) })
-    expect(r.refuse).toBe(false)
+  it('does not refuse the owner shell in a normal terminal', () => {
+    expect(agentSessionGuard(deps(300, ownerChain, agentPanes)).refuse).toBe(false)
   })
 
-  it('does not refuse a claude process started from a normal terminal', () => {
+  it('a tmux server is no signal: the owner shell in a non-agent pane on the same server is not refused', () => {
+    expect(agentSessionGuard(deps(310, ownerTmuxChain, ownerTmuxPanes)).refuse).toBe(false)
+  })
+
+  it('a claude process that is no agent pane (a normal terminal) is not refused', () => {
     const chain: ProcInfo[] = [
-      { pid: 300, ppid: 200, comm: 'zsh' }, { pid: 200, ppid: 150, comm: 'claude' }, { pid: 150, ppid: 1, comm: 'Terminal' },
+      { pid: 300, ppid: 250, comm: 'zsh' }, { pid: 250, ppid: 150, comm: 'claude' }, { pid: 150, ppid: 1, comm: 'Terminal' },
       { pid: 1, ppid: 0, comm: 'launchd' },
     ]
-    expect(agentSessionGuard({ env: {}, pid: 300, proc: table(chain) }).refuse).toBe(false)
+    expect(agentSessionGuard(deps(300, chain, agentPanes)).refuse).toBe(false)
   })
 
-  it('finds the claude process inside the bound and not beyond it', () => {
+  it('finds the agent pane process inside the bound and not beyond it', () => {
     const deep = (depth: number): ProcInfo[] => {
-      // pid 1000 is the CLI; `depth` plain shells above it, then claude under a tmux server
+      // pid 1000 is the CLI; `depth` plain shells above it, then the agent pane process (1000 + depth + 1), then launchd
       const procs: ProcInfo[] = []
       for (let i = 0; i < depth; i++) procs.push({ pid: 1000 + i, ppid: 1001 + i, comm: 'sh' })
       procs.push({ pid: 1000 + depth, ppid: 1001 + depth, comm: 'claude' })
@@ -74,17 +89,23 @@ describe('agentSessionGuard: the process ancestry (signal 2)', () => {
       procs.push({ pid: 1, ppid: 0, comm: 'launchd' })
       return procs
     }
-    expect(agentSessionGuard({ env: {}, pid: 1000, proc: table(deep(MAX_ANCESTOR_DEPTH - 3)) }).refuse).toBe(true)
-    expect(agentSessionGuard({ env: {}, pid: 1000, proc: table(deep(MAX_ANCESTOR_DEPTH + 5)) }).refuse).toBe(false)
+    const pane = (depth: number): PaneInfo[] => [{ pane_pid: 1000 + depth, session_name: 'agent-carl' }]
+    expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH - 3), pane(MAX_ANCESTOR_DEPTH - 3))).refuse).toBe(true)
+    expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH + 5), pane(MAX_ANCESTOR_DEPTH + 5))).refuse).toBe(false)
   })
 
   it('an unreadable process table is no signal (the owner is not locked out)', () => {
-    const r = agentSessionGuard({ env: {}, pid: 300, proc: () => { throw new Error('ps failed') } })
+    const r = agentSessionGuard({ env: {}, pid: 300, proc: () => { throw new Error('ps failed') }, panes: () => agentPanes })
     expect(r.refuse).toBe(false)
   })
 
-  it('a process that does not exist is no signal', () => {
-    expect(agentSessionGuard({ env: {}, pid: 999999, proc: table([]) }).refuse).toBe(false)
+  it('an unreadable tmux listing is no signal (no tmux, no server)', () => {
+    const r = agentSessionGuard({ env: {}, pid: 300, proc: table(agentChain), panes: () => { throw new Error('no server') } })
+    expect(r.refuse).toBe(false)
+  })
+
+  it('no agent- session on the server is no signal', () => {
+    expect(agentSessionGuard(deps(310, ownerTmuxChain, [{ pane_pid: 310, session_name: 'owner-probe' }])).refuse).toBe(false)
   })
 })
 
