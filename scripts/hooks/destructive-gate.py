@@ -85,7 +85,9 @@ PROTECTED_RE = re.compile(r'/\.(ssh|aws|gnupg|gmail-mcp)(?=/|\s|$|["\'])')
 # READ (cat, grep, wc, ls) is not. A speed bump, not a wall: this gate matches command text, every agent shell runs as
 # the same OS user, and a path built at run time passes a text match (the spool stays delayed delivery, not evidence of
 # record). Cost, accepted: any such command whose text contains the name and one of these words is refused.
-SPOOL_DIR_RE = re.compile(r'\.gate-audit-spool', re.I)  # case-insensitive: the macOS file system is
+# stderr redirected to /dev/null or a dup (`2>/dev/null`, `2>&1`) writes no file: a read with it is no write (the X2/B b2 trap)
+SPOOL_NOISE_RE = re.compile(r'\d*>>?\s*/dev/null(?![\w/.-])|\d*>&\d')
+SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)  # the ledger spool (X2/B b2) is protected the same way; case-insensitive: the macOS file system is
 SPOOL_WRITE_RE = re.compile(
     r'>|(?<![\w.-])(?:rm|mv|cp|tee|truncate|shred|dd|ln|unlink|install|rsync)(?![\w.-])|(?<![\w.-])sed\s+(?:-[a-zA-Z]*i|--in-place)')
 # A `.env` file name: `.env` at the start of a word or after `=`/`:`, or at the end of a path
@@ -1286,7 +1288,7 @@ def check_bash(cmd, agent_id=None, _depth=0):
         block('Hitelesito adatokat tartalmazo konyvtar: .%s' % m.group(1), agent_id, 'Bash')
     if _env_file_mentioned(text):
         block('.env fajl: hitelesito adatokat tartalmaz.', agent_id, 'Bash')
-    if SPOOL_DIR_RE.search(text) and SPOOL_WRITE_RE.search(text):
+    if SPOOL_DIR_RE.search(text) and SPOOL_WRITE_RE.search(SPOOL_NOISE_RE.sub(' ', text)):
         block('A gate-audit spool vedett ut: irni, torolni, mozgatni nem szabad (olvasni igen).', agent_id, 'Bash')
 
     # A command substitution RUNS, also inside double quotes, where the segment

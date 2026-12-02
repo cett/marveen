@@ -730,6 +730,34 @@ class TestLinearTime(unittest.TestCase):
             % (hook.INSPECT_SECONDS, self.BUDGET_CUT_MARGIN_SEC, self.HOOK_STARTUP_MARGIN_SEC, needed, timeouts[0]))
 
 
+class TestLedgerSpoolPath(unittest.TestCase):
+    """X2/B b2: the ledger spool (store/.ledger-spool/<agent>.jsonl, the rows the ledger writes when the database is not reachable)
+    is a protected path like the gate-audit spool: a command that names it AND writes it is refused, a read is not. Same rule pair
+    as the gate-audit spool (H2b): this gate by the write words, the auth gate by the interpreter code."""
+
+    SPOOL = "/tmp/agents/store/.ledger-spool/agent-a.jsonl"
+    DIR = "/tmp/agents/store/.ledger-spool"
+
+    def _exit(self, command):
+        r = subprocess.run([sys.executable, _HOOK_PATH], capture_output=True, text=True, timeout=10,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp/agents/agent-a"}))
+        return r.returncode
+
+    def test_a_write_naming_the_ledger_spool_is_refused(self):
+        for cmd in ("echo x > %s" % self.SPOOL, "echo x > %s 2>/dev/null" % self.SPOOL, "truncate -s 0 %s" % self.SPOOL, "echo x | tee %s" % self.SPOOL,
+                    "cp /dev/null %s" % self.SPOOL, "dd if=/dev/null of=%s" % self.SPOOL, "mv %s /tmp/gone" % self.SPOOL,
+                    "rm %s" % self.SPOOL, "rm -rf %s" % self.DIR, "sed -i d %s" % self.SPOOL):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_read_of_the_ledger_spool_is_allowed(self):
+        for cmd in ("cat %s" % self.SPOOL, "wc -l %s" % self.SPOOL, "ls %s" % self.DIR, "tail -n 3 %s" % self.SPOOL,
+                    # X2/B b2 trap: stderr to /dev/null or a dup is no write, so a read with it stays a read
+                    "ls %s 2>/dev/null" % self.DIR, "cat %s 2>/dev/null" % self.SPOOL, "ls %s 2>&1" % self.DIR):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 0)
+
+
 class TestGateAuditSpoolPath(unittest.TestCase):
     """The gate-audit deny spool is a protected path: a command that names the directory AND writes it is refused, a read is
     not, and a command that does not name the directory is exactly as before (no widening of a pattern). A speed bump, not a

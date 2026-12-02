@@ -1206,7 +1206,7 @@ def inspect_sql(text, live):
 # (`sh -c`, redirects, rm/mv/tee...) is destructive-gate.py's. Cost, accepted: such code that merely names the directory
 # next to a write word is refused too.
 # Case-INSENSITIVE: the macOS file system is, so `.GATE-AUDIT-SPOOL` names the same directory.
-SPOOL_DIR_RE = re.compile(r'\.gate-audit-spool', re.I)
+SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)   # the ledger spool (X2/B b2) too
 SPOOL_CODE_WRITE_RE = re.compile(
     # every repeat below is BOUNDED: the hook has a 10 s harness timeout and the text is caller-sized (no quadratic backtracking)
     r"""['"][rbtU]{0,3}[wax+][bt+]{0,3}['"]"""                      # a python / ruby open mode: 'w' 'a' 'x' 'wb' 'r+' 'a+' (a read mode 'r' 'rb' has none of w/a/x/+)

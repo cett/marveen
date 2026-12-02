@@ -1982,6 +1982,16 @@ X2B_B1_ALLOWED = [
 ]
 BLOCKED.extend(X2B_B1_BLOCKED)
 ALLOWED.extend(X2B_B1_ALLOWED)
+
+# X2/B b2: the ledger spool is protected like the gate-audit spool: interpreter code that names it and writes it is refused, a read is not
+X2B_B2_BLOCKED = [
+    ('x2b b2 python writes the ledger spool', "python3 -c \"open('store/.ledger-spool/agent-a.jsonl','w').write('x')\""),
+]
+X2B_B2_ALLOWED = [
+    ('x2b b2 python reads the ledger spool', "python3 -c \"print(open('store/.ledger-spool/agent-a.jsonl').read())\""),
+]
+BLOCKED.extend(X2B_B2_BLOCKED)
+ALLOWED.extend(X2B_B2_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2601,7 +2611,7 @@ MUTANTS = [
     ('SQL .open: full name only', "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.op(?:e(?:n)?)?\\s+", "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.open\\s+"),
     ('SQL .read: full name only', "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.rea(?:d)?\\s+", "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.read\\s+"),
     ('gate-audit spool entry removed', "    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if False:'),
-    ('gate-audit spool: directory name matched case-sensitively', "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool')"),
+    ('gate-audit spool: directory name matched case-sensitively', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool')"),
     ('gate-audit spool: every code naming the directory is refused',"    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if SPOOL_DIR_RE.search(text):'),
     # ---- the per-agent token CLI (agent-tokens): the verb rule, the config runner form, the module and mutator names ----
     ('tokens: list allowed', "TOKEN_CLI_READ_VERBS = ('check', 'archive-shared-age')", "TOKEN_CLI_READ_VERBS = ('check', 'list', 'archive-shared-age')"),
@@ -2799,6 +2809,7 @@ MUTANTS = [
     # X2/B b1: the entry scripts of the package managers
     ('x2b b1: the package manager entry names are not runners', "        if last in _PKG_ENTRY_NAMES:", "        if False:"),
     ('x2b b1: node -c with a package manager entry is no command', "            and not any(_runner_binary(w) is not None for w, _a in scripts)):", "            ):"),
+    ('x2b b2: the ledger spool is not a protected path (auth gate)', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)"),
 ]
 
 
