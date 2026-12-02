@@ -300,6 +300,7 @@ describe.each([
   ['regen-skills', 'scripts/regen-skills.ts'],
   ['install-seed-tenant', 'scripts/install-seed-tenant.ts'],
   ['materialize-skills', 'scripts/materialize-skills.ts'],
+  ['budget-alert-check', 'scripts/budget-alert-check.ts'],
 ])('the %s CLI as a real process, clean environment', (name, script) => {
   it('an unreadable mount exits 75 at once (no retry) and names the layer', () => {
     const before = checkoutStore()

@@ -90,6 +90,7 @@ beforeEach(async () => {
   await db.pool.query("DELETE FROM skill_tenant_access WHERE skill_id = 'global/gx'")
   await db.pool.query("DELETE FROM skill_files WHERE skill_id IN ('global/gx', 'tenant-t1-own')")
   await db.pool.query("DELETE FROM skills WHERE id IN ('global/gx', 'tenant-t1-own') OR id LIKE 'tenant-t1-gz-%'")
+  await db.pool.query("DELETE FROM skills WHERE id IN ('global/gz-put', 'global/gz-put-s', 'global/gz-put-b', 'global/gz-legacy-admin')")
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('fleet', 'Fleet', 1), ('tenant-t1', 'Tenant 1', 1), ('tenant-t2', 'Tenant 2', 1) ON CONFLICT DO NOTHING")
   await db.pool.query(`INSERT INTO skills (id, name, description, content, tenant_id, is_global, status) VALUES
     ('global/gx', 'gx', 'global description', 'global text', 'fleet', 1, 'live'),
@@ -249,7 +250,9 @@ describe('the global-admin callers pass the four global guards (the guard grants
     expect(n).toBe(1)
   })
 
-  it('PUT create of a global id by the main bearer: the route guard passes it (not "Global admin only"), the database refuses the insert, no row', async () => {
+  it('KNOWN GAP: refused by the database for the bearer (a tenant context); the fix flips this cell on purpose: PUT create of a global id by the main bearer', async () => {
+    // KNOWN GAP, on purpose: the route guard lets the bearer through, the database refuses the insert. A fix that allows it flips this
+    // expectation (the answer and the row), and that change is the point of the cell.
     // the bearer is an admin of the default tenant: the route guard lets it through, and the database's own policy refuses an
     // insert of a global row from a tenant context (the second lock, answered with the generic RLS 403). Pinned as measured.
     const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('global/gz-put-b')}`, MAIN_BEARER, { content: 'admin text' })
