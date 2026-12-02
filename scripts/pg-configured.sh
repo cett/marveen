@@ -53,6 +53,8 @@ pg_configured() {
   #    removed, and the last assignment of the key wins
   local env_dir="${CLAUDECLAW_ENV_DIR:-$root}"
   local env_file="$env_dir/.env"
+  # an .env that exists and cannot be read is doubt, and doubt is PostgreSQL (the same rule as the unreadable store above)
+  if [[ -e "$env_file" && ! -r "$env_file" ]]; then return 0; fi
   if [[ -r "$env_file" ]]; then
     local raw line key value first last found=""
     while IFS= read -r raw || [[ -n "$raw" ]]; do
