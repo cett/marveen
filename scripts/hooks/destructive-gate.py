@@ -89,7 +89,9 @@ PROTECTED_RE = re.compile(r'/\.(ssh|aws|gnupg|gmail-mcp)(?=/|\s|$|["\'])')
 SPOOL_NOISE_RE = re.compile(r'\d*>>?\s*/dev/null(?![\w/.-])|\d*>&\d')
 SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)  # the ledger spool (X2/B b2) is protected the same way; case-insensitive: the macOS file system is
 SPOOL_WRITE_RE = re.compile(
-    r'>|(?<![\w.-])(?:rm|mv|cp|tee|truncate|shred|dd|ln|unlink|install|rsync)(?![\w.-])|(?<![\w.-])sed\s+(?:-[a-zA-Z]*i|--in-place)')
+    r'>|(?<![\w.-])(?:rm|mv|cp|tee|truncate|shred|dd|ln|unlink|install|rsync|chmod)(?![\w.-])|(?<![\w.-])sed\s+(?:-[a-zA-Z]*i|--in-place)'
+    # X2/B b3: `find ... -delete`, and `perl -i` / `perl -pi` (an in-place edit), are writers too
+    r'|(?<![\w.-])find(?![\w.-])[^\n]*\s-delete(?![\w-])|(?<![\w.-])perl(?![\w.-])[^\n]*\s-[a-zA-Z]*i')
 # A `.env` file name: `.env` at the start of a word or after `=`/`:`, or at the end of a path
 # (`/x/y/.env`), followed by the end of the text, whitespace or a closing character. The
 # regex this replaces, `(?:^|[\s=:])(?:[^\s"\']*/)?\.env(?=$|[\s"\'`,;)\]}])`, was

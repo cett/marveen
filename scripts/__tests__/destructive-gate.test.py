@@ -730,6 +730,34 @@ class TestLinearTime(unittest.TestCase):
             % (hook.INSPECT_SECONDS, self.BUDGET_CUT_MARGIN_SEC, self.HOOK_STARTUP_MARGIN_SEC, needed, timeouts[0]))
 
 
+class TestSpoolResidualWriters(unittest.TestCase):
+    """X2/B b3: the writers the write-word list did not name, on both spools: `find ... -delete`, `chmod`, `perl -i`. One refusing
+    row per residual and one reading row per reader (the same command without the writing part)."""
+
+    GATE_SPOOL = "/tmp/agents/store/.gate-audit-spool/agent-a.jsonl"
+    LEDGER_SPOOL = "/tmp/agents/store/.ledger-spool/agent-a.jsonl"
+
+    def _exit(self, command):
+        r = subprocess.run([sys.executable, _HOOK_PATH], capture_output=True, text=True, timeout=10,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp/agents/agent-a"}))
+        return r.returncode
+
+    def test_a_residual_writer_on_either_spool_is_refused(self):
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("find %s -delete" % os.path.dirname(spool), "find %s -name '*.jsonl' -delete" % os.path.dirname(spool),
+                        "chmod 644 %s" % spool, "chmod -R 600 %s" % os.path.dirname(spool),
+                        "perl -i -pe 's/x//' %s" % spool, "perl -pi -e 's/x//' %s" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_reader_of_either_spool_is_allowed(self):
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("find %s -name '*.jsonl'" % os.path.dirname(spool), "perl -ne 'print' %s" % spool,
+                        "stat -f %%Lp %s" % spool, "head -n 1 %s" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 0)
+
+
 class TestLedgerSpoolPath(unittest.TestCase):
     """X2/B b2: the ledger spool (store/.ledger-spool/<agent>.jsonl, the rows the ledger writes when the database is not reachable)
     is a protected path like the gate-audit spool: a command that names it AND writes it is refused, a read is not. Same rule pair

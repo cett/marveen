@@ -1992,6 +1992,23 @@ X2B_B2_ALLOWED = [
 ]
 BLOCKED.extend(X2B_B2_BLOCKED)
 ALLOWED.extend(X2B_B2_ALLOWED)
+
+# X2/B b3: the interpreter writers the write list did not name (pathlib replace / rename / unlink, os.ftruncate, os.truncate), one row
+# each, and the reader twin of each (str.replace with two arguments is a read)
+X2B_B3_BLOCKED = [
+    ('x2b b3 pathlib replace on the gate-audit spool', "python3 -c \"import pathlib; pathlib.Path('store/.gate-audit-spool/a.jsonl').replace('/tmp/gone')\""),
+    ('x2b b3 pathlib rename on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').rename('/tmp/gone')\""),
+    ('x2b b3 pathlib unlink on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').unlink()\""),
+    ('x2b b3 os.ftruncate on the ledger spool', "python3 -c \"import os; fd = os.open('store/.ledger-spool/a.jsonl', os.O_RDONLY); os.ftruncate(fd, 0)\""),
+    ('x2b b3 os.truncate on the gate-audit spool', "python3 -c \"import os; os.truncate('store/.gate-audit-spool/a.jsonl', 0)\""),
+]
+X2B_B3_ALLOWED = [
+    ('x2b b3 pathlib read_text on the gate-audit spool', "python3 -c \"import pathlib; print(pathlib.Path('store/.gate-audit-spool/a.jsonl').read_text())\""),
+    ('x2b b3 os.stat on the ledger spool', "python3 -c \"import os; print(os.stat('store/.ledger-spool/a.jsonl').st_size)\""),
+    ('x2b b3 str.replace with two arguments on the gate-audit spool', "python3 -c \"print(open('store/.gate-audit-spool/a.jsonl').read().replace('foo', 'bar'))\""),
+]
+BLOCKED.extend(X2B_B3_BLOCKED)
+ALLOWED.extend(X2B_B3_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2810,6 +2827,8 @@ MUTANTS = [
     ('x2b b1: the package manager entry names are not runners', "        if last in _PKG_ENTRY_NAMES:", "        if False:"),
     ('x2b b1: node -c with a package manager entry is no command', "            and not any(_runner_binary(w) is not None for w, _a in scripts)):", "            ):"),
     ('x2b b2: the ledger spool is not a protected path (auth gate)', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)"),
+    ('x2b b3: os.ftruncate is not a writer', '    r"""|\\.ftruncate\\s{0,8}\\("""', '    r"""|\\.nftruncate\\s{0,8}\\("""'),
+    ('x2b b3: a one-argument replace (pathlib) is not a writer', '    r"""|\\.replace\\s{0,8}\\([^,()]{0,200}\\)"""', '    r"""|\\.nreplace\\s{0,8}\\([^,()]{0,200}\\)"""'),
 ]
 
 

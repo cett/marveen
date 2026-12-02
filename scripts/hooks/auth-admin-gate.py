@@ -1213,6 +1213,8 @@ SPOOL_CODE_WRITE_RE = re.compile(
     r"""|['"]\s{0,8}(?:\+?>>?|\+<)"""                               # perl open(F, ">path") / ">>path" / '>' / '+<' (a '<' read is not here)
     r"""|O_(?:WRONLY|RDWR|APPEND|TRUNC|CREAT)"""                    # os.open flags
     r"""|\.(?:write\w*|unlink\w*|rename\w*|truncate\w*|touch|rmdir|rmtree|rm\w*|remove\w*|copy\w*|move\w*|symlink\w*|link)\s{0,8}\("""
+    r"""|\.ftruncate\s{0,8}\("""                                   # X2/B b3: os.ftruncate(fd, n)
+    r"""|\.replace\s{0,8}\([^,()]{0,200}\)"""                      # X2/B b3: pathlib Path.replace(target) takes ONE argument; str.replace(a, b) has a comma"""
     # ruby, also without parentheses (File.rename a, b); `.replace(` stays out of the list: str.replace is everywhere in a read
     r"""|File\.(?:unlink|rename|truncate|delete|write)\w*\s{0,8}[^\s(]"""
     r"""|(?<![\w.])(?:unlink|rename)\s+[^\s=]"""                      # perl / ruby bare call: unlink "path"
