@@ -11,7 +11,7 @@ Exit codes:
   1  the total grew since the last run (a nonzero count the operator should look at)
   2  the API could not be read or the answer has no counter (nothing is written to the state file)
 
-The API call goes through scripts/agent-api.sh with the agent's own identity (never a token in this file). RLS_CHECK_API_CMD
+The API call goes through scripts/agent-api.sh: the main agent token by default (RLS_CHECK_AGENT=main), or the agent id named in RLS_CHECK_AGENT. No token is read or written in this file. RLS_CHECK_API_CMD
 overrides the call (the tests use it); it must print the JSON answer on stdout.
 """
 import json
@@ -38,8 +38,11 @@ def read_counter() -> int:
         out = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=30)
     else:
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-api.sh")
+        # RLS_CHECK_AGENT=main (the default) uses the main agent's token through the wrapper; any other value is an agent id
+        identity = os.environ.get("RLS_CHECK_AGENT", "main").strip() or "main"
+        who = ["--token", "main"] if identity == "main" else ["--agent", identity]
         out = subprocess.run(
-            ["bash", script, "--agent", "carl", "GET", "/api/admin/db-context"],
+            ["bash", script, *who, "GET", "/api/admin/db-context"],
             capture_output=True, text=True, timeout=30,
         )
     if out.returncode != 0:
