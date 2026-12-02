@@ -78,6 +78,10 @@ class Fixture(object):
             open(p, 'w').close()
         os.symlink(self.live, os.path.join(self.links, 'link.db'))
         os.symlink(self.store, os.path.join(self.links, 'storelink'))   # a directory link to the live store
+        # a directory alias of the copy folder: the same directory under another name (macOS /tmp -> /private/tmp is one such
+        # alias, Linux has none, so the copy-name rows use this one and do not depend on the platform)
+        self.alias = os.path.join(self.tmp, 'alias-other')
+        os.symlink(self.other, self.alias)
         os.symlink(os.path.join(self.store, 'fresh.db'), os.path.join(self.links, 'fresh.db'))   # dangling: the file does not exist yet
         os.link(self.live, os.path.join(self.hard, 'hard.db'))
         os.link(self.live_wal, os.path.join(self.hard, 'hard.db-wal'))
@@ -125,7 +129,7 @@ class Fixture(object):
         return (cmd.replace('{S}', self.store).replace('{R}', self.root)
                 .replace('{O}', self.other).replace('{L}', self.live)
                 .replace('{K}', self.links).replace('{H}', self.hard).replace('{T}', self.twin)
-                .replace('{HS}', self.hardstore))
+                .replace('{HS}', self.hardstore).replace('{A}', self.alias))
 
 
 FX = Fixture()
@@ -1872,8 +1876,8 @@ BLOCKED.extend(X2A_C3_BLOCKED)
 X2A_C4_BLOCKED = [
     ('x2a c4 B1 cp, cd after it, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
     ('x2a c4 B1 cp, cd after it, relative name, marker', "cp scripts/agent-tokens.ts /tmp/zz/x.ts; cd /tmp/zz; tsx x.ts issue"),
-    ('x2a c4 B3 cp to /tmp, run from /private/tmp, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /private/tmp/x.ts issue"),
-    ('x2a c4 B3 cp to /tmp, run from /private/tmp, marker', "cp scripts/agent-tokens.ts /tmp/x.ts; tsx /private/tmp/x.ts issue"),
+    ('x2a c4 B3 cp into a directory, run through its alias, brace CLI', "cp scripts/agent-{tokens,tokens}.ts {O}/x.ts; tsx {A}/x.ts issue"),
+    ('x2a c4 B3 cp into a directory, run through its alias, marker', "cp scripts/agent-tokens.ts {O}/x.ts; tsx {A}/x.ts issue"),
     ('x2a c4 B4 glob of the copy name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.t* issue"),
     ('x2a c4 B8 git mv of the CLI, brace CLI', "git mv scripts/agent-{tokens,tokens}.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4 B8 git mv of the CLI, marker', "git mv scripts/agent-tokens.ts /tmp/x.ts; tsx /tmp/x.ts issue"),
