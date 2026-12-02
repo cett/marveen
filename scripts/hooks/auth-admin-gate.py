@@ -62,6 +62,8 @@ hook still running at its timeout is NOT a deny. A wall-clock alarm (8 s, under 
 an unreadable event: exit 2. Exit 0 only after a complete inspection found nothing.
 
 HONEST LIMITS (good-faith protection against the same OS user, like the docs say):
+  - psql: an inline write to the auth tables (`-c`, `-d`, the URL form, `PGDATABASE=`, `-h -U`, a here-string) is refused; a read
+    passes; `psql -f file.sql` passes because the file is not read (the accepted class, as for the other file-reading forms).
   - RESIDUAL RISK, the denylist class: a script the agent CONSTRUCTS first is not seen. A copy of the CLI script made in
     the same command by anything but `ln` / `link` / `cp` / `mv` / `install` / `rsync` / `ditto` (those ARE seen: the new name
     does not exist yet when the gate looks, so it is remembered: `cat x > y`, `tee`, `dd of=`, a heredoc or a docstring written
