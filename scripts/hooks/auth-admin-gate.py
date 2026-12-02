@@ -1749,6 +1749,12 @@ def _script_words(args, state):
     return out
 
 
+# the entry script of a package manager, by its file name (`node .../npm/bin/npm-cli.js run x`): the command it runs is the
+# package manager's own command line, as if the manager had been called by its name
+_PKG_ENTRY_NAMES = {'npm-cli': 'npm', 'npx-cli': 'npx', 'pnpm': 'pnpm', 'pnpm-cli': 'pnpm', 'yarn': 'yarn', 'yarn-cli': 'yarn',
+                    'corepack': 'corepack'}
+
+
 def _runner_binary(word):
     """The runner a word names by a path to its binary or its package (`node_modules/.bin/tsx`, `node_modules/tsx/dist/cli.mjs`,
     `../.bin/tsx`), or None. The last path word counts when it is an interpreter / runner name, and any path word counts when it is
@@ -1760,6 +1766,8 @@ def _runner_binary(word):
         last = _unversioned(Word(_script_stem(parts[-1]))).text
         if last in _NODEISH:
             return last
+        if last in _PKG_ENTRY_NAMES:
+            return _PKG_ENTRY_NAMES[last]
         for p in parts:
             p = _unversioned(Word(p)).text
             if p in _RUNNER_PKGS:
@@ -1818,10 +1826,12 @@ def _redispatch(words, seg, state, depth):
 
 
 def _handle_node(name, args, seg, state, depth):
-    if any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs'):
-        return
     preloads, rest_args = _split_preloads(args)
     scripts = _script_words(rest_args, state)
+    # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
+    if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
+            and not any(_runner_binary(w) is not None for w, _a in scripts)):
+        return
     for kinds, tail in _runner_hits(preloads, scripts, state):
         _cli_decision(_after_cli(tail), state, kinds)
     # the script on standard input (`cat scripts/agent-tokens.ts | tsx - issue`, `tsx - issue < scripts/agent-tokens.ts`, `tsx

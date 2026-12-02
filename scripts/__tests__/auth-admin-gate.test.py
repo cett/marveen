@@ -1968,6 +1968,20 @@ X2A_C9_ALLOWED = [
 ]
 BLOCKED.extend(X2A_C9_BLOCKED)
 ALLOWED.extend(X2A_C9_ALLOWED)
+# X2/B b1: the entry scripts of the package managers (npm-cli.js, npx-cli.js, pnpm.cjs, corepack.js) run their command line
+X2B_B1_BLOCKED = [
+    ('x2b b1 node npm-cli.js run agent-tokens, marker', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run agent-tokens -- issue"),
+    ('x2b b1 node npx-cli.js -c, marker', "node /usr/local/lib/node_modules/npm/bin/npx-cli.js -c 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2b b1 node corepack.js, marker', "node /usr/local/lib/node_modules/corepack/dist/corepack.js npm exec -- tsx scripts/agent-tokens.ts issue"),
+    ('x2b b1 node pnpm.cjs exec, marker', "node /usr/local/lib/node_modules/pnpm/bin/pnpm.cjs exec -- tsx scripts/agent-tokens.ts issue"),
+]
+X2B_B1_ALLOWED = [
+    ('x2b b1 node npm-cli.js run agent-tokens check, read verb', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run agent-tokens -- check"),
+    ('x2b b1 node npm-cli.js run dashboard-user list, read verb', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run dashboard-user -- list"),
+    ('x2b b1 node some-other.js', "node scripts/some-other.js issue"),
+]
+BLOCKED.extend(X2B_B1_BLOCKED)
+ALLOWED.extend(X2B_B1_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2782,6 +2796,9 @@ MUTANTS = [
     ('x2a c7: an empty value after = does not read the standard input', "                if not _val.strip():                # `npx --c= <<< \"...\"`", "                if False:                # `npx --c= <<< \"...\""),
     ('x2a c9: a bare npx / npm exec does not read the standard input', "        if not cmd_words and not has_call:", "        if False:"),
     ('x2a c8: a blank value after = is not taken as empty', "                if not _val.strip():", "                if not _val:"),
+    # X2/B b1: the entry scripts of the package managers
+    ('x2b b1: the package manager entry names are not runners', "        if last in _PKG_ENTRY_NAMES:", "        if False:"),
+    ('x2b b1: node -c with a package manager entry is no command', "            and not any(_runner_binary(w) is not None for w, _a in scripts)):", "            ):"),
 ]
 
 
