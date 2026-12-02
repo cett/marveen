@@ -25,9 +25,9 @@ describe('the count command body', () => {
   })
 
   it('a tenant at the WARN line is exit 42 and the WARN line is on stdout', async () => {
-    vi.spyOn(dbx, 'all').mockImplementation(async (sql: string) => {
-      if (sql.includes('FROM tenants')) return [{ id: 'tc-a' }] as never
-      return [{ tenant_id: 'tc-a', n: 15000 }] as never
+    vi.spyOn(dbx, 'all').mockImplementation((sql: string) => {
+      if (sql.includes('FROM tenants')) return Promise.resolve([{ id: 'tc-a' }] as never)
+      return Promise.resolve([{ tenant_id: 'tc-a', n: 15000 }] as never)
     })
     const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
