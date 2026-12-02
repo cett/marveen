@@ -1,4 +1,4 @@
-// The weekly per-tenant row count (docs/pg-rls-performance, parking-list row 224): how many rows each tenant holds in the three tables
+// The weekly per-tenant row count (docs/pg-rls-performance): how many rows each tenant holds in the three tables
 // that grow with use. It answers with the tenant ids and the counts, and nothing else: no row content, no name, no secret.
 //
 // It is read only and it runs as one named system job, because it must see every tenant (the row-level security of the tables would
