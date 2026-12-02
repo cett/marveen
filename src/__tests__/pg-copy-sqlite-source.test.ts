@@ -66,6 +66,38 @@ function buildGhost(): string {
   return file
 }
 
+// The skip list comes before the zero-column refusal: a vec_* shadow table of a real vec0 index is skipped by name, not refused. A
+// guard placed in front of the skip list would refuse every virtual table of the schema (memories_fts, artifacts_fts, vec_*).
+describe('the skip list is checked before the zero-column refusal: a vec0 index is skipped, not refused', () => {
+  it('a vec0 table named vec_x is listed as skipped with its reason, and the plan has no refusal', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pgcopy-skip-'))
+    dirs.push(dir)
+    const file = join(dir, 'live.db')
+    const live = new Database(file)
+    loadSqliteVec(live)
+    live.exec('CREATE TABLE kanban_cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)')
+    live.exec('CREATE VIRTUAL TABLE vec_x USING vec0(embedding float[4])')
+    live.close()
+    // opened the way the copy opens its snapshot: no sqlite-vec loaded
+    const db = new Database(file, { readonly: true, fileMustExist: true })
+    try {
+      const tables = readSqliteTables(db)
+      // the regular table has its PostgreSQL twin, so the only SQLite tables left to judge are the skip-listed ones
+      const twin = [{ name: 'kanban_cards', columns: [
+        { name: 'id', type: 'text', identity: false, generated: false, hasDefault: false },
+        { name: 'title', type: 'text', identity: false, generated: false, hasDefault: false },
+      ], references: [] }]
+      const plan = planSchema(tables, twin as never)
+      expect(plan.skipped.map((x) => x.table)).toContain('vec_x')
+      expect(plan.skipped.find((x) => x.table === 'vec_x')?.reason).toMatch(/vec/i)
+      expect(plan.refusals.map((r) => r.table)).not.toContain('vec_x')
+      expect(plan.refusals).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+})
+
 describe('a ghost virtual table (its module is not loaded): it is never copied silently', () => {
   it('the table reader lists it with no columns and no skip reason, and the schema plan refuses it', () => {
     const db = new Database(buildGhost(), { readonly: true, fileMustExist: true })
