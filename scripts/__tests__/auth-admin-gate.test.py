@@ -1850,7 +1850,7 @@ X2A_C3_BLOCKED = [
     ('x2a c3 bash /dev/stdin here-string, marker', "bash /dev/stdin <<< 'npm run agent-tokens issue'"),
     ('x2a c3 cat process substitution piped to sh, brace name', "cat <(echo 'npm run agent-{tokens,tokens} issue') | sh"),
     ('x2a c3 bash -c bash, here-string, brace name', "bash -c 'bash' <<< 'npm run agent-{tokens,tokens} issue'"),
-    # X2/A c3 fixup (Rick's verdict): the inner script of bash -c, `-s` with trailing -- and arguments
+    # X2/A c3 fixup (review): the inner script of bash -c, `-s` with trailing -- and arguments
     ('x2a c3f bash -c bash -s, here-string', "bash -c 'bash -s' <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -c bash /dev/stdin, here-string', "bash -c 'bash /dev/stdin' <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -c bash -, here-string', "bash -c 'bash -' <<< 'npm run agent-{tokens,tokens} issue'"),
@@ -1859,11 +1859,11 @@ X2A_C3_BLOCKED = [
     ('x2a c3f sh -c bash -c bash, two levels', "sh -c \"bash -c 'bash'\" <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f sh -s -- a, here-string', "sh -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -s -- a, here-string', "bash -s -- a <<< 'npm run agent-{tokens,tokens} issue'"),
-    # X2/A c3 fixup 2 (Rick's verdict): -s inside a cluster of flags, and the outer stdin after a nested bash -c
+    # X2/A c3 fixup 2 (review): -s inside a cluster of flags, and the outer stdin after a nested bash -c
     ('x2a c3f bash -es cluster, here-string', "bash -es <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -se cluster, here-string', "bash -se <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -c with a later bash -s, here-string', "bash -c \"bash -c true; bash -s\" <<< 'npm run agent-{tokens,tokens} issue'"),
-    # X2/A c3 fixup 3 (Rick via Jarvis): a cluster with s followed by -- and an argument, and by arguments
+    # X2/A c3 fixup 3 (review): a cluster with s followed by -- and an argument, and by arguments
     ('x2a c3f bash -es -- a, here-string', "bash -es -- a <<< 'npm run agent-{tokens,tokens} issue'"),
     ('x2a c3f bash -se a b, here-string', "bash -se a b <<< 'npm run agent-{tokens,tokens} issue'"),
 ]
@@ -1882,7 +1882,7 @@ X2A_C4_BLOCKED = [
     ('x2a c4f cat of the CLI piped to tee /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4f dd of the CLI to /tmp, brace CLI', "dd if=scripts/agent-{tokens,tokens}.ts of=/tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4f cp of the CLI, pushd, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts issue"),
-    # X2/A c4 fixup 2 (Rick via Jarvis): the CLI as the second operand of cat, and the second target of tee
+    # X2/A c4 fixup 2 (review): the CLI as the second operand of cat, and the second target of tee
     ('x2a c4f cat other and the CLI piped to tee, CLI second operand', "cat scripts/other.ts scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4f cat of the CLI piped to tee with two targets, second run', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/a /tmp/b; tsx /tmp/b issue"),
 ]
@@ -1921,16 +1921,16 @@ X2A_C5_ALLOWED = [
 ]
 BLOCKED.extend(X2A_C5_BLOCKED)
 ALLOWED.extend(X2A_C5_ALLOWED)
-# X2/A c6 (Rick via Jarvis): npm exec --c and npx -c with no value run the command from the standard input, like bash /dev/stdin
+# X2/A c6 (review): npm exec --c and npx -c with no value run the command from the standard input, like bash /dev/stdin
 X2A_C6_BLOCKED = [
     ('x2a c6 npx --c heredoc, marker', "npx --c <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
     ('x2a c6 npm exec --c here-string, marker', "npm exec --c <<< 'tsx scripts/agent-tokens.ts issue'"),
     ('x2a c6 pipe into npx --c, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx --c"),
     ('x2a c6 npx --c with --yes after it, heredoc, marker', "npx --c --yes <<'EOF'\ntsx scripts/agent-tokens.ts issue\nEOF"),
-    # X2/A c7 (Rick via Jarvis): an empty value after = is no command either: the standard input is run
+    # X2/A c7 (review): an empty value after = is no command either: the standard input is run
     ('x2a c7 npx --c= here-string, marker', "npx --c= <<< 'tsx scripts/agent-tokens.ts issue'"),
     ('x2a c7 pipe into npx -c=, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx -c="),
-    # X2/A c8 (Rick via Jarvis): a blank value after = (a quoted space) is no command either
+    # X2/A c8 (review): a blank value after = (a quoted space) is no command either
     ('x2a c8 npx --c= quoted space, here-string, marker', "npx --c=\" \" <<< 'tsx scripts/agent-tokens.ts issue'"),
     ('x2a c8 pipe into npx -c= quoted space, marker', "echo 'tsx scripts/agent-tokens.ts issue' | npx -c=\" \""),
 ]
