@@ -233,8 +233,17 @@ describe('tryHandleSkills', () => {
       expect(out.status).toBe(409)
     })
 
+    it('NEGATIVE: a tenant admin session cannot create a global skill through the legacy POST: 403 Global admin only, nothing created', async () => {
+      const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'tenant-admin-probe', description: 'A probe' })
+      Object.assign(ctx, { role: 'admin', tenantId: 't1', auth: { kind: 'session', user: 'tenant-admin' } })
+      expect(await tryHandleSkills(ctx)).toBe(true)
+      expect(out.status).toBe(403)
+      expect(out.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    })
+
     it('creates skill and returns 200 for new valid skill', async () => {
       const { ctx, out } = makeCtx('POST', '/api/skills', { name: 'brand-new-skill', description: 'A new skill' })
+      Object.assign(ctx, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'probe-admin' } })
       expect(await tryHandleSkills(ctx)).toBe(true)
       expect(out.status).toBe(200)
       expect(out.body.ok).toBe(true)
