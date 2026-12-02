@@ -222,8 +222,12 @@ describe('dropPgTemplate and the template lock', () => {
     try {
       await holder.query('SELECT pg_advisory_lock(hashtext($1))', [LOCK_KEY])
       // released after 1 s, while the probe is polling: a single try would have answered false at once
+      const started = Date.now()
       const release = sleep(1000).then(() => holder.query('SELECT pg_advisory_unlock(hashtext($1))', [LOCK_KEY]))
       expect(await waitForFreeLock(probe), 'the transient holder was not waited out').toBe(true)
+      // the lower bound: a probe that returns true without waiting (an `if (true)` in the poll) must fail here. No upper bound:
+      // a loaded machine may take longer, and the deadline above already bounds the wait.
+      expect(Date.now() - started, 'the probe returned before the holder was released').toBeGreaterThanOrEqual(900)
       await release
     } finally {
       await holder.end().catch(() => undefined)
