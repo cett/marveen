@@ -63,7 +63,9 @@ an unreadable event: exit 2. Exit 0 only after a complete inspection found nothi
 
 HONEST LIMITS (good-faith protection against the same OS user, like the docs say):
   - psql: an inline write to the auth tables (`-c`, `-d`, the URL form, `PGDATABASE=`, `-h -U`, a here-string) is refused; a read
-    passes; `psql -f file.sql` passes because the file is not read (the accepted class, as for the other file-reading forms).
+    passes. A SQL file the gate can read (`psql -f FILE`, `psql < FILE`, `cat FILE | psql`) is read and refused when its text
+    writes the auth tables. The accepted class: a file the gate cannot read (it does not exist, or is not readable) passes, and so
+    does a file that the same command creates; the gate does not follow those.
   - RESIDUAL RISK, the denylist class: a script the agent CONSTRUCTS first is not seen. A copy of the CLI script made in
     the same command by anything but `ln` / `link` / `cp` / `mv` / `install` / `rsync` / `ditto` (those ARE seen: the new name
     does not exist yet when the gate looks, so it is remembered: `cat x > y`, `tee`, `dd of=`, a heredoc or a docstring written

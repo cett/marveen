@@ -80,6 +80,10 @@ class Fixture(object):
         os.symlink(self.store, os.path.join(self.links, 'storelink'))   # a directory link to the live store
         # a directory alias of the copy folder: the same directory under another name (macOS /tmp -> /private/tmp is one such
         # alias, Linux has none, so the copy-name rows use this one and do not depend on the platform)
+        # an existing SQL file whose text writes the auth tables: `psql -f` of it must be refused (the gate reads the file)
+        self.sqlwrite = os.path.join(self.other, 'write-auth.sql')
+        with open(self.sqlwrite, 'w') as f:
+            f.write("UPDATE dashboard_users SET role='admin';\n")
         self.alias = os.path.join(self.tmp, 'alias-other')
         os.symlink(self.other, self.alias)
         os.symlink(os.path.join(self.store, 'fresh.db'), os.path.join(self.links, 'fresh.db'))   # dangling: the file does not exist yet
@@ -129,7 +133,7 @@ class Fixture(object):
         return (cmd.replace('{S}', self.store).replace('{R}', self.root)
                 .replace('{O}', self.other).replace('{L}', self.live)
                 .replace('{K}', self.links).replace('{H}', self.hard).replace('{T}', self.twin)
-                .replace('{HS}', self.hardstore).replace('{A}', self.alias))
+                .replace('{HS}', self.hardstore).replace('{A}', self.alias).replace('{Q}', self.sqlwrite))
 
 
 FX = Fixture()
@@ -2024,11 +2028,16 @@ X2B_PSQL_BLOCKED = [
     ('x2b PGDATABASE= write', "PGDATABASE=appdb psql -c \"UPDATE dashboard_users SET role='admin'\""),
     ('x2b psql -h -U write', "psql -h 127.0.0.1 -U app_role appdb -c \"UPDATE dashboard_users SET role='admin'\""),
     ('x2b psql here-string write', "psql appdb <<< \"UPDATE dashboard_users SET role='admin'\""),
+    # a file the gate CAN read, whose text writes the auth tables, is refused in every psql input form
+    ('x2b psql -f an existing file that writes the auth tables', "psql appdb -f {Q}"),
+    ('x2b psql reads an existing file that writes the auth tables', "psql appdb < {Q}"),
+    ('x2b cat of an existing file that writes the auth tables, piped to psql', "cat {Q} | psql appdb"),
 ]
 X2B_PSQL_ALLOWED = [
     ('x2b psql -c read', "psql appdb -c \"SELECT username FROM dashboard_users\""),
     ('x2b psql -c read api_tokens', "psql appdb -c \"SELECT count(*) FROM api_tokens\""),
-    ('x2b psql -f file (accepted class, file not read)', "psql appdb -f /tmp/x.sql"),
+    # the file the gate cannot read (it does not exist): the accepted class, named in the docstring. A readable file is refused above.
+    ('x2b psql -f a file that does not exist (not read)', "psql appdb -f /tmp/x2b-no-such-file.sql"),
 ]
 BLOCKED.extend(X2B_PSQL_BLOCKED)
 ALLOWED.extend(X2B_PSQL_ALLOWED)
