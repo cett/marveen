@@ -1882,6 +1882,9 @@ X2A_C4_BLOCKED = [
     ('x2a c4f cat of the CLI piped to tee /tmp, brace CLI', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4f dd of the CLI to /tmp, brace CLI', "dd if=scripts/agent-{tokens,tokens}.ts of=/tmp/x.ts; tsx /tmp/x.ts issue"),
     ('x2a c4f cp of the CLI, pushd, relative name, brace CLI', "cp scripts/agent-{tokens,tokens}.ts /tmp/zz/x.ts; pushd /tmp/zz; tsx x.ts issue"),
+    # X2/A c4 fixup 2 (Rick via Jarvis): the CLI as the second operand of cat, and the second target of tee
+    ('x2a c4f cat other and the CLI piped to tee, CLI second operand', "cat scripts/other.ts scripts/agent-{tokens,tokens}.ts | tee /tmp/x.ts; tsx /tmp/x.ts issue"),
+    ('x2a c4f cat of the CLI piped to tee with two targets, second run', "cat scripts/agent-{tokens,tokens}.ts | tee /tmp/a /tmp/b; tsx /tmp/b issue"),
 ]
 BLOCKED.extend(X2A_C4_BLOCKED)
 X2A_C4_ALLOWED = [
