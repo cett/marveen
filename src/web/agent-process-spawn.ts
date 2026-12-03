@@ -27,6 +27,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { FLEET_OAUTH_TOKEN_PATH, buildTelegramMcpServerConfig, ensureIsolatedChannelConfigDir, ensureMainAgentIsolatedConfigDir, ensureSharedClaudeOnboarded, hasFleetOauthToken, maybeAlertSharedConfigCollision, ownChannelProviderForScope, resetSharedConfigCollisionAlert, resolveAgentProvider, scopeChannelPlugins, stampFableOverageConsent, stampProjectTrustForDir } from './agent-process-config.js'
 import { scheduleIdentitySetup } from './agent-process-identity.js'
+import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { agentRunState, agentSessionName, claudeBin, isAgentRunning, isSessionReadyForPrompt, runTmux, sendPromptToSession, shSingleQuote, tmuxBin } from './agent-process-session.js'
 
 function startRemoteAgentProcess(
@@ -492,7 +493,10 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     // values like `claude-opus-4-8[1m]` (1M-context suffix) from being glob-expanded AND makes a `'`
     // in the value inert rather than a quote-break -> command injection. Same escape at the three
     // ANTHROPIC_MODEL env sites above.
-    const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
+    // X2/B e2: the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). Every session started here, the main
+    // agent's too (src/main.ts calls this), carries it; a session that is already running has none until it is respawned.
+    const agentSessionEnv = `export ${AGENT_SESSION_ENV}=${shSingleQuote(name)} && `
+    const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${agentSessionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
     runTmux(null, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
 
     logger.info({ name, session, channelDir: agentChannelDir }, 'Agent tmux session started')

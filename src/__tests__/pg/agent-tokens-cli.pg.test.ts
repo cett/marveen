@@ -39,6 +39,7 @@ vi.mock('../../db-migrations-pg.js', async (importOriginal) => {
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
 import { resetPgCredentialCaptureForTests } from '../../db/pg/url.js'
 import { runAgentTokensCli, type CliIo } from '../../agent-tokens/cli.js'
+import { OWNER_PROCESS_FACTS } from '../helpers/inside-agent-session.js'
 import { issueAgentToken } from '../../agent-tokens.js'
 import { applyPgMigrations } from '../../db-migrations-pg.js'
 import { logger } from '../../logger.js'
@@ -93,7 +94,8 @@ function capture() {
 /** One run of the CLI: its exit code and both streams. */
 async function run(...argv: string[]) {
   const c = capture()
-  const code = await runAgentTokensCli(argv, c.io)
+  // in-process: the cells test the owner's behaviour, so they pass the owner's process facts (no marker, no agent ancestor)
+  const code = await runAgentTokensCli(argv, c.io, OWNER_PROCESS_FACTS)
   return { code, stdout: c.stdout(), stderr: c.stderr() }
 }
 

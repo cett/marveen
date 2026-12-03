@@ -15,6 +15,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
+import { skipOwnerOnlyCell } from '../helpers/inside-agent-session.js'
 
 const ROOT = join(__dirname, '..', '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -51,11 +52,15 @@ function cli(entry: string[], args: string[], pgUrl: string = db.appUrl) {
 }
 
 const DIRECT = ['scripts/agent-tokens.ts']
+
+// issue-operator is a mutating verb: inside an agent session the script refuses it by design (exit 77). These cells are skipped by name
+// there, outside CI; in CI the skip never happens silently (skipOwnerOnlyCell throws if the guard refuses there).
+const ownerIt = skipOwnerOnlyCell('agent-tokens issue-operator is refused inside an agent session') ? it.skip : it
 const RUNNER = ['scripts/with-config.ts', 'agent-tokens']
 const operatorFile = () => join(storeDir, '.operator-token')
 
 describe('npm run agent-tokens on PostgreSQL (the real script, a child process)', () => {
-  it.each([['directly', DIRECT], ['through scripts/with-config.ts', RUNNER]])('issue-operator, check and list run against the database %s, exit codes as before', async (_name, entry) => {
+  ownerIt.each([['directly', DIRECT], ['through scripts/with-config.ts', RUNNER]])('issue-operator, check and list run against the database %s, exit codes as before', async (_name, entry) => {
     const issued = await cli(entry, ['issue-operator'])
     expect(issued.status, issued.stderr).toBe(0)
     expect(issued.stdout).toMatch(/^operator\t(issued|kept)\tadmin\t.*\.operator-token\n$/)
@@ -75,7 +80,7 @@ describe('npm run agent-tokens on PostgreSQL (the real script, a child process)'
     expect(listed.stdout).toMatch(/\toperator\tadmin\t-\tdefault\t/)
   }, 180_000)
 
-  it('the token value reaches neither stream of a real process', async () => {
+  ownerIt('the token value reaches neither stream of a real process', async () => {
     const raw = readFileSync(operatorFile(), 'utf-8').trim()
     for (const args of [['issue-operator'], ['issue-operator', '--rotate'], ['list'], ['check', 'agent-without-file']]) {
       const r = await cli(DIRECT, args)
@@ -88,7 +93,7 @@ describe('npm run agent-tokens on PostgreSQL (the real script, a child process)'
     }
   }, 180_000)
 
-  it('four runs at once for the same token name end with exactly one active row, and every run exits 0', async () => {
+  ownerIt('four runs at once for the same token name end with exactly one active row, and every run exits 0', async () => {
     const runs = await Promise.all([1, 2, 3, 4].map(() => cli(DIRECT, ['issue-operator', '--rotate'])))
     for (const r of runs) expect(r.status, r.stderr).toBe(0)
     const active = (await db.pool.query("SELECT id FROM api_tokens WHERE name = 'operator' AND revoked_at IS NULL")).rows

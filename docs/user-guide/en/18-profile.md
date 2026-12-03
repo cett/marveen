@@ -46,6 +46,8 @@ npm run dashboard-user -- sessions:clear [<user>]        # clear browser session
 npm run dashboard-user -- security:reset                 # emergency reset (see below)
 ```
 
+Run these from a normal terminal on the machine, as the owner, not from an agent session and not from an agent's tmux pane. Inside an agent session the mutating commands (`add`, `reset-password`, `remove`, `sessions:clear`, `security:reset`) exit with code 77 and print one line on stderr; the refusal is written to the audit log with the verb only. `list` is never refused. An owner who attaches to an agent's tmux pane and runs the command there is refused too: open a separate terminal instead.
+
 `reset-password` does not require the old password -- every run produces an audit entry and a channel notification.
 
 A revocation made by the CLI reaches the running dashboard within about a minute (the dashboard re-checks the session row), not instantly.

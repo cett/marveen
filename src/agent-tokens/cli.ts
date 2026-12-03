@@ -40,6 +40,9 @@ import { initDatabase, listApiTokenRows, logConfigChange, revokeApiTokensForAgen
 import { systemJob } from '../db/background-jobs.js'
 import { listAgentNames } from '../web/agent-config.js'
 import {
+  AGENT_TOKENS_MUTATING_VERBS, agentSessionGuard, realGuardDeps, type GuardDeps,
+} from '../agent-session-guard.js'
+import {
   agentTokenPath, archiveSharedTokenAge, checkAgentTokens, issueAgentToken, issueOperatorToken, rotateSharedToken,
 } from '../agent-tokens.js'
 
@@ -55,10 +58,11 @@ export const processIo: CliIo = {
   stderr: (text) => { process.stderr.write(text) },
 }
 
-/** A command that ends with its exit code (1 failed). Thrown inside the run, caught by runAgentTokensCli. */
+/** A command that ends with its exit code (1 failed, 77 refused: an agent session asked for a mutating verb). Thrown inside the run,
+ *  caught by runAgentTokensCli. */
 export class CliExit extends Error {
-  readonly code: 1
-  constructor(code: 1) {
+  readonly code: 1 | 77
+  constructor(code: 1 | 77) {
     super(`agent-tokens exit ${code}`)
     this.name = 'CliExit'
     this.code = code
@@ -119,7 +123,13 @@ const auditTokenWrite = (status: 'issued' | 'rotated', target: string): Promise<
 /** The main agent first, then every agent with a directory: the default target set of `issue` and `check`. */
 const allAgents = (): string[] => [MAIN_AGENT_ID, ...listAgentNames().filter((n) => n !== MAIN_AGENT_ID)]
 
-async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg'): Promise<void> {
+async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg', refusal?: string): Promise<void> {
+  if (refusal !== undefined) {
+    // X2/B e1: a mutating verb from an agent session. One line, no token, no path; the audit row names the verb only.
+    io.stderr(`agent-tokens: refused (${p.cmd}): ${refusal}. Run it from a normal terminal.\n`)
+    await logConfigChange('security.cli_refused', null, p.cmd, 'cli')
+    throw new CliExit(77)
+  }
   // Active rows as the auth gate counts them: not revoked, not expired. A count only: no name, no hash, no id.
   const now = Math.floor(Date.now() / 1000)
   const seen = (await listApiTokenRows()).filter((r) => r.revoked_at === null && (r.expires_at === null || r.expires_at > now)).length
@@ -224,11 +234,19 @@ async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg'): Promise<
  * One run of the CLI on the database of this process. Returns the exit code: 0 ok, 1 failed (the error is printed, the
  * pool is ended), 2 usage (nothing was opened). Never throws.
  */
-export async function runAgentTokensCli(argv: string[], io: CliIo = processIo): Promise<0 | 1 | 2> {
+export async function runAgentTokensCli(
+  argv: string[], io: CliIo = processIo, guard: GuardDeps = realGuardDeps(),
+): Promise<0 | 1 | 2 | 77> {
   const parsed = parse(argv)
   if (parsed === undefined) {
     io.stderr(USAGE)
     return 2
+  }
+  // X2/B e1: the mutating verbs are refused from an agent session (the read verbs never are)
+  let refusal: string | undefined
+  if (AGENT_TOKENS_MUTATING_VERBS.includes(parsed.cmd)) {
+    const verdict = agentSessionGuard(guard)
+    if (verdict.refuse) refusal = verdict.reason
   }
   try {
     const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
@@ -239,7 +257,7 @@ export async function runAgentTokensCli(argv: string[], io: CliIo = processIo): 
         assertPgOnlyCliEntry('agent-tokens')
         initDatabase()
       }
-      await systemJob('agent-tokens-cli', () => command(parsed, io, backend))()
+      await systemJob('agent-tokens-cli', () => command(parsed, io, backend, refusal))()
       return 0
     } finally {
       await closePgBackend()
