@@ -622,10 +622,17 @@ class TestSpoolNameParity(unittest.TestCase):
 
     def test_a_directory_with_another_name_is_not_matched(self):
         # the cell above is not vacuous: the patterns do discriminate
-        other = os.path.join("/x", "store", ".ledger-spool", "agent-a.jsonl")
+        other = os.path.join("/x", "store", ".other-spool", "agent-a.jsonl")
         for filename, name in (("destructive-gate.py", "destructive_gate_parity2"), ("auth-admin-gate.py", "auth_admin_gate_parity2")):
             with self.subTest(gate=filename):
                 self.assertIsNone(self.load(filename, name).SPOOL_DIR_RE.search(other))
+
+    def test_both_gates_match_the_ledger_spool_directory(self):
+        # the ledger spool is a protected path too: both gates must keep matching it
+        path = os.path.join("/x", "store", ".ledger-spool", "agent-a.jsonl")
+        for filename, name in (("destructive-gate.py", "destructive_gate_parity3"), ("auth-admin-gate.py", "auth_admin_gate_parity3")):
+            with self.subTest(gate=filename):
+                self.assertIsNotNone(self.load(filename, name).SPOOL_DIR_RE.search(path), "%s does not match %s" % (filename, path))
 
 
 if __name__ == "__main__":

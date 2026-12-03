@@ -403,6 +403,12 @@ def _touch(path):
         os.utime(path, None)
     except OSError:
         pass
+    # X2/B b4: O_CREAT sets the mode only on a new file; an existing stamp (0644 from an older install) is set back here. Its own
+    # try: a failed chmod (a stamp of another owner, writable) must not skip the utime above, or the flush check would fire on every call.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _take_batch(entries):

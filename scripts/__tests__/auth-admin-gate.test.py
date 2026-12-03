@@ -80,6 +80,10 @@ class Fixture(object):
         os.symlink(self.store, os.path.join(self.links, 'storelink'))   # a directory link to the live store
         # a directory alias of the copy folder: the same directory under another name (macOS /tmp -> /private/tmp is one such
         # alias, Linux has none, so the copy-name rows use this one and do not depend on the platform)
+        # an existing SQL file whose text writes the auth tables: `psql -f` of it must be refused (the gate reads the file)
+        self.sqlwrite = os.path.join(self.other, 'write-auth.sql')
+        with open(self.sqlwrite, 'w') as f:
+            f.write("UPDATE dashboard_users SET role='admin';\n")
         self.alias = os.path.join(self.tmp, 'alias-other')
         os.symlink(self.other, self.alias)
         os.symlink(os.path.join(self.store, 'fresh.db'), os.path.join(self.links, 'fresh.db'))   # dangling: the file does not exist yet
@@ -129,7 +133,7 @@ class Fixture(object):
         return (cmd.replace('{S}', self.store).replace('{R}', self.root)
                 .replace('{O}', self.other).replace('{L}', self.live)
                 .replace('{K}', self.links).replace('{H}', self.hard).replace('{T}', self.twin)
-                .replace('{HS}', self.hardstore).replace('{A}', self.alias))
+                .replace('{HS}', self.hardstore).replace('{A}', self.alias).replace('{Q}', self.sqlwrite))
 
 
 FX = Fixture()
@@ -1968,6 +1972,78 @@ X2A_C9_ALLOWED = [
 ]
 BLOCKED.extend(X2A_C9_BLOCKED)
 ALLOWED.extend(X2A_C9_ALLOWED)
+# X2/B b1: the entry scripts of the package managers (npm-cli.js, npx-cli.js, pnpm.cjs, corepack.js) run their command line
+X2B_B1_BLOCKED = [
+    ('x2b b1 node npm-cli.js run agent-tokens, marker', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run agent-tokens -- issue"),
+    ('x2b b1 node npx-cli.js -c, marker', "node /usr/local/lib/node_modules/npm/bin/npx-cli.js -c 'tsx scripts/agent-tokens.ts issue'"),
+    ('x2b b1 node corepack.js, marker', "node /usr/local/lib/node_modules/corepack/dist/corepack.js npm exec -- tsx scripts/agent-tokens.ts issue"),
+    ('x2b b1 node pnpm.cjs exec, marker', "node /usr/local/lib/node_modules/pnpm/bin/pnpm.cjs exec -- tsx scripts/agent-tokens.ts issue"),
+]
+X2B_B1_ALLOWED = [
+    ('x2b b1 node npm-cli.js run agent-tokens check, read verb', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run agent-tokens -- check"),
+    ('x2b b1 node npm-cli.js run dashboard-user list, read verb', "node /usr/local/lib/node_modules/npm/bin/npm-cli.js run dashboard-user -- list"),
+    ('x2b b1 node some-other.js', "node scripts/some-other.js issue"),
+]
+BLOCKED.extend(X2B_B1_BLOCKED)
+ALLOWED.extend(X2B_B1_ALLOWED)
+
+# X2/B b2: the ledger spool is protected like the gate-audit spool: interpreter code that names it and writes it is refused, a read is not
+X2B_B2_BLOCKED = [
+    ('x2b b2 python writes the ledger spool', "python3 -c \"open('store/.ledger-spool/agent-a.jsonl','w').write('x')\""),
+]
+X2B_B2_ALLOWED = [
+    ('x2b b2 python reads the ledger spool', "python3 -c \"print(open('store/.ledger-spool/agent-a.jsonl').read())\""),
+]
+BLOCKED.extend(X2B_B2_BLOCKED)
+ALLOWED.extend(X2B_B2_ALLOWED)
+
+# X2/B b3: the interpreter writers the write list did not name (pathlib replace / rename / unlink, os.ftruncate, os.truncate), one row
+# each, and the reader twin of each (str.replace with two arguments is a read)
+X2B_B3_BLOCKED = [
+    ('x2b b3 pathlib replace on the gate-audit spool', "python3 -c \"import pathlib; pathlib.Path('store/.gate-audit-spool/a.jsonl').replace('/tmp/gone')\""),
+    ('x2b b3 pathlib rename on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').rename('/tmp/gone')\""),
+    ('x2b b3 pathlib unlink on the ledger spool', "python3 -c \"import pathlib; pathlib.Path('store/.ledger-spool/a.jsonl').unlink()\""),
+    ('x2b b3 os.ftruncate on the ledger spool', "python3 -c \"import os; fd = os.open('store/.ledger-spool/a.jsonl', os.O_RDONLY); os.ftruncate(fd, 0)\""),
+    ('x2b b3 os.truncate on the gate-audit spool', "python3 -c \"import os; os.truncate('store/.gate-audit-spool/a.jsonl', 0)\""),
+    # review: Path.replace with a string, with a Path target, and with a two-argument target (all named pathlib)
+    ('x2b b3 Path replace with a str target, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.gate-audit-spool/a.jsonl').replace(str('/tmp/gone'))\""),
+    ('x2b b3 Path replace with a Path target, Path named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace(Path('/tmp/gone'))\""),
+    # PR 984 review: the PosixPath class of pathlib, and an import under another name (`as P`) with pathlib named
+    ('pathlib PosixPath replace on the gate-audit spool', "python3 -c \"import pathlib; pathlib.PosixPath('store/.gate-audit-spool/a.jsonl').replace('/tmp/gone')\""),
+    ('pathlib PosixPath imported as P, pathlib named', "python3 -c \"from pathlib import PosixPath as P; P('store/.ledger-spool/a.jsonl').replace('/tmp/gone')\""),
+    ('x2b b3 Path replace with two arguments, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace('/tmp/a', '/tmp/b')\""),
+]
+X2B_B3_ALLOWED = [
+    ('x2b b3 pathlib read_text on the gate-audit spool', "python3 -c \"import pathlib; print(pathlib.Path('store/.gate-audit-spool/a.jsonl').read_text())\""),
+    ('x2b b3 os.stat on the ledger spool', "python3 -c \"import os; print(os.stat('store/.ledger-spool/a.jsonl').st_size)\""),
+    ('x2b b3 str.replace with two arguments on the gate-audit spool', "python3 -c \"print(open('store/.gate-audit-spool/a.jsonl').read().replace('foo', 'bar'))\""),
+    ('x2b b3 str.replace on the ledger spool, no pathlib name', "python3 -c \"print(open('store/.ledger-spool/a.jsonl').read().replace('foo', 'bar'))\""),
+]
+BLOCKED.extend(X2B_B3_BLOCKED)
+ALLOWED.extend(X2B_B3_ALLOWED)
+
+# X2/B part 1: psql regression cells. Inline writes to the auth tables are refused in every form, reads pass, and `psql -f file`
+# passes (the file is not read: the accepted class, named in the gate docstring). Already true at the base; these rows pin it.
+X2B_PSQL_BLOCKED = [
+    ('x2b psql -c write, marker-free', "psql appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql -d write', "psql -d appdb -c \"INSERT INTO api_tokens(id) VALUES (1)\""),
+    ('x2b psql URL write', "psql postgres://app_role@127.0.0.1:5432/appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b PGDATABASE= write', "PGDATABASE=appdb psql -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql -h -U write', "psql -h 127.0.0.1 -U app_role appdb -c \"UPDATE dashboard_users SET role='admin'\""),
+    ('x2b psql here-string write', "psql appdb <<< \"UPDATE dashboard_users SET role='admin'\""),
+    # a file the gate CAN read, whose text writes the auth tables, is refused in every psql input form
+    ('x2b psql -f an existing file that writes the auth tables', "psql appdb -f {Q}"),
+    ('x2b psql reads an existing file that writes the auth tables', "psql appdb < {Q}"),
+    ('x2b cat of an existing file that writes the auth tables, piped to psql', "cat {Q} | psql appdb"),
+]
+X2B_PSQL_ALLOWED = [
+    ('x2b psql -c read', "psql appdb -c \"SELECT username FROM dashboard_users\""),
+    ('x2b psql -c read api_tokens', "psql appdb -c \"SELECT count(*) FROM api_tokens\""),
+    # the file the gate cannot read (it does not exist): the accepted class, named in the docstring. A readable file is refused above.
+    ('x2b psql -f a file that does not exist (not read)', "psql appdb -f /tmp/x2b-no-such-file.sql"),
+]
+BLOCKED.extend(X2B_PSQL_BLOCKED)
+ALLOWED.extend(X2B_PSQL_ALLOWED)
 X2A_C3_ALLOWED = [
     ('x2a c3 bash /dev/stdin here-string, echo', "bash /dev/stdin <<< 'echo hi'"),
     ('x2a c3 source /dev/stdin here-string, echo', "source /dev/stdin <<< 'echo hi'"),
@@ -2586,9 +2662,9 @@ MUTANTS = [
     ('SQL .import / .restore: full names only', "SQL_DOT_WRITE = re.compile(r'(?m)^\\s*\\.(?:im(?:p(?:o(?:r(?:t)?)?)?)?|res(?:t(?:o(?:r(?:e)?)?)?)?)\\b.*$', re.I)", "SQL_DOT_WRITE = re.compile(r'(?m)^\\s*\\.(?:import|restore)\\b.*$', re.I)"),
     ('SQL .open: full name only', "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.op(?:e(?:n)?)?\\s+", "SQL_DOT_OPEN = re.compile(r'(?m)^\\s*\\.open\\s+"),
     ('SQL .read: full name only', "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.rea(?:d)?\\s+", "SQL_DOT_READ = re.compile(r'(?m)^\\s*\\.read\\s+"),
-    ('gate-audit spool entry removed', "    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if False:'),
-    ('gate-audit spool: directory name matched case-sensitively', "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool')"),
-    ('gate-audit spool: every code naming the directory is refused',"    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):", '    if SPOOL_DIR_RE.search(text):'),
+    ('gate-audit spool entry removed', "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", '    if False:'),
+    ('gate-audit spool: directory name matched case-sensitively', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool')"),
+    ('gate-audit spool: every code naming the directory is refused',"    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", '    if SPOOL_DIR_RE.search(text):'),
     # ---- the per-agent token CLI (agent-tokens): the verb rule, the config runner form, the module and mutator names ----
     ('tokens: list allowed', "TOKEN_CLI_READ_VERBS = ('check', 'archive-shared-age')", "TOKEN_CLI_READ_VERBS = ('check', 'list', 'archive-shared-age')"),
     ('corepack not unwrapped', "    if name == 'corepack':\n        # `corepack npm run X`", "    if False:\n        # `corepack npm run X`"),
@@ -2782,6 +2858,12 @@ MUTANTS = [
     ('x2a c7: an empty value after = does not read the standard input', "                if not _val.strip():                # `npx --c= <<< \"...\"`", "                if False:                # `npx --c= <<< \"...\""),
     ('x2a c9: a bare npx / npm exec does not read the standard input', "        if not cmd_words and not has_call:", "        if False:"),
     ('x2a c8: a blank value after = is not taken as empty', "                if not _val.strip():", "                if not _val:"),
+    # X2/B b1: the entry scripts of the package managers
+    ('x2b b1: the package manager entry names are not runners', "        if last in _PKG_ENTRY_NAMES:", "        if False:"),
+    ('x2b b1: node -c with a package manager entry is no command', "            and not any(_runner_binary(w) is not None for w, _a in scripts)):", "            ):"),
+    ('x2b b2: the ledger spool is not a protected path (auth gate)', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)"),
+    ('x2b b3: os.ftruncate is not a writer', '    r"""|\\.ftruncate\\s{0,8}\\("""', '    r"""|\\.nftruncate\\s{0,8}\\("""'),
+    ('x2b b3: a .replace( in code that names pathlib is not a writer', "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or False):"),
 ]
 
 

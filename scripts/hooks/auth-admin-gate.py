@@ -62,6 +62,10 @@ hook still running at its timeout is NOT a deny. A wall-clock alarm (8 s, under 
 an unreadable event: exit 2. Exit 0 only after a complete inspection found nothing.
 
 HONEST LIMITS (good-faith protection against the same OS user, like the docs say):
+  - psql: an inline write to the auth tables (`-c`, `-d`, the URL form, `PGDATABASE=`, `-h -U`, a here-string) is refused; a read
+    passes. A SQL file the gate can read (`psql -f FILE`, `psql < FILE`, `cat FILE | psql`) is read and refused when its text
+    writes the auth tables. The accepted class: a file the gate cannot read (it does not exist, or is not readable) passes, and so
+    does a file that the same command creates; the gate does not follow those.
   - RESIDUAL RISK, the denylist class: a script the agent CONSTRUCTS first is not seen. A copy of the CLI script made in
     the same command by anything but `ln` / `link` / `cp` / `mv` / `install` / `rsync` / `ditto` (those ARE seen: the new name
     does not exist yet when the gate looks, so it is remembered: `cat x > y`, `tee`, `dd of=`, a heredoc or a docstring written
@@ -1206,13 +1210,16 @@ def inspect_sql(text, live):
 # (`sh -c`, redirects, rm/mv/tee...) is destructive-gate.py's. Cost, accepted: such code that merely names the directory
 # next to a write word is refused too.
 # Case-INSENSITIVE: the macOS file system is, so `.GATE-AUDIT-SPOOL` names the same directory.
-SPOOL_DIR_RE = re.compile(r'\.gate-audit-spool', re.I)
+SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)   # the ledger spool (X2/B b2) too
+PATHLIB_NAME_RE = re.compile(r'\bpathlib\b|\bPath\b')                # the code names pathlib (X2/B b3)
+PATHLIB_REPLACE_RE = re.compile(r'\.replace\s{0,8}\(')                # Path.replace(target) and str.replace(a, b): both looked at
 SPOOL_CODE_WRITE_RE = re.compile(
     # every repeat below is BOUNDED: the hook has a 10 s harness timeout and the text is caller-sized (no quadratic backtracking)
     r"""['"][rbtU]{0,3}[wax+][bt+]{0,3}['"]"""                      # a python / ruby open mode: 'w' 'a' 'x' 'wb' 'r+' 'a+' (a read mode 'r' 'rb' has none of w/a/x/+)
     r"""|['"]\s{0,8}(?:\+?>>?|\+<)"""                               # perl open(F, ">path") / ">>path" / '>' / '+<' (a '<' read is not here)
     r"""|O_(?:WRONLY|RDWR|APPEND|TRUNC|CREAT)"""                    # os.open flags
     r"""|\.(?:write\w*|unlink\w*|rename\w*|truncate\w*|touch|rmdir|rmtree|rm\w*|remove\w*|copy\w*|move\w*|symlink\w*|link)\s{0,8}\("""
+    r"""|\.ftruncate\s{0,8}\("""                                   # X2/B b3: os.ftruncate(fd, n)
     # ruby, also without parentheses (File.rename a, b); `.replace(` stays out of the list: str.replace is everywhere in a read
     r"""|File\.(?:unlink|rename|truncate|delete|write)\w*\s{0,8}[^\s(]"""
     r"""|(?<![\w.])(?:unlink|rename)\s+[^\s=]"""                      # perl / ruby bare call: unlink "path"
@@ -1229,7 +1236,11 @@ def inspect_code(text, state, python=False):
     hit = _sql_write_summary(text)
     if hit:
         raise Deny('iras a hitelesito tablakra interpreter-kodbol (%s).' % hit)
-    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):
+    # X2/B b3: pathlib's Path.replace(target) writes. A regex cannot tell it from str.replace(a, b) by the argument count (a
+    # nested paren hides it), so the code that NAMES pathlib (Path or pathlib) and the spool is refused on any `.replace(`.
+    # Cost, accepted: a Path-using script that also names the spool and calls str.replace is refused too.
+    pathlib_replace = bool(PATHLIB_NAME_RE.search(text)) and bool(PATHLIB_REPLACE_RE.search(text))
+    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):
         raise Deny('interpreter-kod, ami a gate-audit spool vedett utat nevezi meg es irast/torlest/mozgatast vegez '
                    '(olvasni szabad).')
     if not python and CLI_MODULE_PATH.search(text):
@@ -1749,6 +1760,12 @@ def _script_words(args, state):
     return out
 
 
+# the entry script of a package manager, by its file name (`node .../npm/bin/npm-cli.js run x`): the command it runs is the
+# package manager's own command line, as if the manager had been called by its name
+_PKG_ENTRY_NAMES = {'npm-cli': 'npm', 'npx-cli': 'npx', 'pnpm': 'pnpm', 'pnpm-cli': 'pnpm', 'yarn': 'yarn', 'yarn-cli': 'yarn',
+                    'corepack': 'corepack'}
+
+
 def _runner_binary(word):
     """The runner a word names by a path to its binary or its package (`node_modules/.bin/tsx`, `node_modules/tsx/dist/cli.mjs`,
     `../.bin/tsx`), or None. The last path word counts when it is an interpreter / runner name, and any path word counts when it is
@@ -1760,6 +1777,8 @@ def _runner_binary(word):
         last = _unversioned(Word(_script_stem(parts[-1]))).text
         if last in _NODEISH:
             return last
+        if last in _PKG_ENTRY_NAMES:
+            return _PKG_ENTRY_NAMES[last]
         for p in parts:
             p = _unversioned(Word(p)).text
             if p in _RUNNER_PKGS:
@@ -1818,10 +1837,12 @@ def _redispatch(words, seg, state, depth):
 
 
 def _handle_node(name, args, seg, state, depth):
-    if any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs'):
-        return
     preloads, rest_args = _split_preloads(args)
     scripts = _script_words(rest_args, state)
+    # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
+    if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
+            and not any(_runner_binary(w) is not None for w, _a in scripts)):
+        return
     for kinds, tail in _runner_hits(preloads, scripts, state):
         _cli_decision(_after_cli(tail), state, kinds)
     # the script on standard input (`cat scripts/agent-tokens.ts | tsx - issue`, `tsx - issue < scripts/agent-tokens.ts`, `tsx
