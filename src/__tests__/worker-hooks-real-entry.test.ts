@@ -351,7 +351,7 @@ describe('the audit row of a worker deny (documented state: the destructive and 
     expect(posts[0].body).toMatchObject({ agent_id: 'agent-a', verdict: 'deny' })
   })
 
-  it('worker, destructive: the call is refused and NO audit row is filed, even with MARVEEN_AGENT_ID exported', async () => {
+  it('worker, destructive: refused and NO audit row, even with MARVEEN_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
     posts.length = 0
     const r = await runAsync(destructive(), destructiveProbe, home, join(home, '.claude-config'), 'agent-main')
     expect(r.status).toBe(2)
@@ -359,7 +359,7 @@ describe('the audit row of a worker deny (documented state: the destructive and 
     expect(posts).toHaveLength(0)
   })
 
-  it('worker, auth-admin: the call is refused and NO audit row is filed, even with MARVEEN_AGENT_ID exported', async () => {
+  it('worker, auth-admin: refused and NO audit row, even with MARVEEN_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
     posts.length = 0
     const r = await runAsync(authAdmin(), authAdminProbe, home, join(home, '.claude-config'), 'agent-main')
     expect(r.status).toBe(2)
