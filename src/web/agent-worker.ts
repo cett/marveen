@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
 import { createHash } from 'node:crypto'
 import { resolveFromPath, tryResolveFromPath } from '../platform.js'
@@ -468,6 +468,46 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 /**
+ * The agent id a worker session is launched with (MARVEEN_AGENT_ID): the id its own home or session name is derived from
+ * (workerHomeFor: <home>/.<id>-worker[-fast], session <id>-worker[-fast]), so the slow and the fast worker of the main agent
+ * carry the main agent's id and a worker of another instance carries that instance's id. Derived, never typed by hand: the
+ * home name first, then the session name, else MAIN_AGENT_ID. A value that is not a plain id (a slash, a leading dot, an
+ * empty string) is not used, the hook tooling would refuse it anyway.
+ */
+export function workerAgentIdFor(ctx: Pick<WorkerCtx, 'session' | 'home'>): string {
+  const plain = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+  const fromHome = /^\.(.+?)-worker(?:-fast)?$/.exec(basename(ctx.home))?.[1]
+  if (fromHome && plain.test(fromHome)) return fromHome
+  const fromSession = /^(.+?)-worker(?:-fast)?$/.exec(ctx.session)?.[1]
+  if (fromSession && plain.test(fromSession)) return fromSession
+  return MAIN_AGENT_ID
+}
+
+/**
+ * The shell command line tmux runs for a worker session (login shell, claude by resolved absolute path). Pure apart from
+ * the env reads of the helpers it calls, so a test can read the exports out of it.
+ */
+export function buildWorkerLaunchCommand(ctx: WorkerCtx): string {
+  // Launch claude by RESOLVED absolute path, not by bare name: `bash -lc` gets
+  // the login-shell PATH, which on stock Debian/Ubuntu roots does NOT include
+  // ~/.local/bin (the native installer's default target). tryResolveFromPath probes the known install
+  // dirs; fall back to the bare name so an exotic layout keeps the old behavior.
+  const claudeLaunchBin = tryResolveFromPath('claude') ?? 'claude'
+  return (
+    (hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
+    `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
+    // The identity of the session for the hook tooling: the working directory of a worker names nobody, so
+    // agent_token.agent_id_from_env reads this when a call is resolved by cwd alone.
+    `export MARVEEN_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
+    // Central claude-update task owns updates; no per-session auto-update race.
+    'export DISABLE_AUTOUPDATER=1; ' +
+    buildProviderEnv(WORKER_MODEL) +
+    `cd ${shArg(ctx.home)} && ` +
+    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`
+  )
+}
+
+/**
  * Launch one interactive worker session if it is not already up. Subscription
  * login via the isolated CLAUDE_CONFIG_DIR; no --channels, bypassPermissions so
  * the Write-to-scratch capture works. Idempotent.
@@ -494,15 +534,7 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   // measured on vps47 during the WORKERHOME1 cold-start probe: session created,
   // gone before the first 5s poll). tryResolveFromPath probes the known install
   // dirs; fall back to the bare name so an exotic layout keeps the old behavior.
-  const claudeLaunchBin = tryResolveFromPath('claude') ?? 'claude'
-  const launch =
-    (hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
-    `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
-    // Central claude-update task owns updates; no per-session auto-update race.
-    'export DISABLE_AUTOUPDATER=1; ' +
-    buildProviderEnv(WORKER_MODEL) +
-    `cd ${shArg(ctx.home)} && ` +
-    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`
+  const launch = buildWorkerLaunchCommand(ctx)
   execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
   logger.info({ session: ctx.session, cwd: ctx.home }, 'agent-worker: launched interactive worker session')
   logWorkerClaudeVersion(ctx)
