@@ -67,6 +67,7 @@ function run(e: Entry, payload: Record<string, unknown>) {
       PATH: process.env.PATH ?? '',
       HOME: root,
       DASHBOARD_BASE_URL: 'http://127.0.0.1:9',
+      OUTGOING_COPY_GATE_RULES: join(root, 'copy-rules.json'),
       MAIN_AGENT_ID: 'agent-main',
       MARVEEN_AGENT_ID: 'agent-main',
       CLAUDE_CONFIG_DIR: join(home, '.claude-config'),
@@ -94,6 +95,9 @@ beforeAll(() => {
   // Every top-level module script: a gate imports its siblings (the email-send gate loads shell-subst.mjs), and a copy without
   // them would make that gate exit non-zero for a reason that has nothing to do with the cell (a vacuous block).
   for (const f of readdirSync(SRC_SCRIPTS).filter((n) => n.endsWith('.mjs'))) cpSync(join(SRC_SCRIPTS, f), join(copyScripts, f))
+  // The outgoing-copy check runs first inside the mail gate and fails closed without its name-rule file; a file that matches nothing
+  // lets a send reach the approval stage, which is the behaviour this cell has to show (not an infrastructure deny).
+  writeFileSync(join(root, 'copy-rules.json'), JSON.stringify({ bad_name_patterns: ['zzz-never-matches-zzz'], correction: 'x' }))
   home = join(root, '.agent-main-worker')
   mkdirSync(join(home, 'scratch'), { recursive: true })
   mkdirSync(join(home, '.claude-config'), { recursive: true })
@@ -169,6 +173,37 @@ describe('worker gate entries, real command strings', () => {
       expect(r.status, `${e.script}: ${r.stderr}`).toBe(0)
       expect(r.stdout, e.script).not.toContain('"permissionDecision":"deny"')
     }
+  })
+
+  // The worker config carries MCP servers (mail, calendar, drive), so the read-only calls of the heartbeat prompt (a mail search, a
+  // calendar list) are real tool calls of a worker. Every entry runs on each of them, matched or not (stricter than the matchers).
+  const mcpReads = [
+    { tool_name: 'mcp__gmail__gmail_search_emails', tool_input: { query: 'is:unread newer_than:2h', maxResults: 10 } },
+    { tool_name: 'mcp__gmail__gmail_read_email', tool_input: { messageId: 'id-example' } },
+    {
+      tool_name: 'mcp__google-drive__getCalendarEvents',
+      tool_input: { calendarId: 'primary', timeMin: '2026-01-01T00:00:00Z', timeMax: '2026-01-02T00:00:00Z' },
+    },
+    { tool_name: 'mcp__google-drive__listCalendars', tool_input: {} },
+    { tool_name: 'mcp__google-calendar__list_events', tool_input: { calendarId: 'primary' } },
+  ]
+
+  it('the MCP READ calls of the heartbeat (mail search, mail read, calendar list) pass every entry: exit 0, no deny', () => {
+    for (const payload of mcpReads) {
+      for (const e of entries) {
+        const r = run(e, payload)
+        expect(r.status, `${e.script} on ${payload.tool_name}: ${r.stderr}`).toBe(0)
+        expect(r.stdout, `${e.script} on ${payload.tool_name}`).not.toContain('"permissionDecision":"deny"')
+      }
+    }
+  }, 120_000)
+
+  it('an MCP SEND call (mail send) is still refused at the approval stage: exit 2, the approval text, not the name-rule infrastructure deny', () => {
+    const e = entries.find((x) => x.script.endsWith('email-approval-gate.py'))!
+    const r = run(e, { tool_name: 'mcp__gmail__gmail_send_email', tool_input: { to: ['a@example.invalid'], subject: 's', body: 'b' } })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('EMAIL-JOVAHAGYAS KAPU')
+    expect(r.stderr).not.toContain('NEV-SZABALY')
   })
 
   it('every entry carries onFailure "block" (the net for the exit codes the harness would let through)', () => {
