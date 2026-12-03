@@ -5,6 +5,7 @@
 // <home>/.<id>-worker[-fast] and <id>-worker[-fast]. Fixture ids are neutral.
 import { describe, it, expect, vi } from 'vitest'
 import { MAIN_AGENT_ID } from '../config.js'
+import { AGENT_SESSION_ENV, agentSessionGuard } from '../agent-session-guard.js'
 
 vi.mock('../logger.js', () => ({ logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 
@@ -63,5 +64,40 @@ describe('buildWorkerLaunchCommand', () => {
     expect(c).toContain('export DISABLE_AUTOUPDATER=1; ')
     expect(c).toContain("cd '/home/example/.qa-example-worker-fast' && ")
     expect(c).toContain('--dangerously-skip-permissions')
+  })
+})
+
+// X2/B e2: the worker launch command carries the agent-session marker, the value is the session name (as in agent-process-spawn.ts).
+describe('buildWorkerLaunchCommand: the agent-session marker', () => {
+  it('exports MARVEEN_AGENT_SESSION with the session name, single-quoted, once, before the claude launch', () => {
+    const c = buildWorkerLaunchCommand(ctx('agent-a-worker-fast', '/home/example/.agent-a-worker-fast'))
+    expect(c).toContain(`export ${AGENT_SESSION_ENV}='agent-a-worker-fast'; `)
+    expect(c.split(`${AGENT_SESSION_ENV}=`)).toHaveLength(2)
+    expect(c.indexOf(`export ${AGENT_SESSION_ENV}=`)).toBeLessThan(c.indexOf('--dangerously-skip-permissions'))
+    expect(c.indexOf(`export ${AGENT_SESSION_ENV}=`)).toBeLessThan(c.indexOf('cd '))
+  })
+
+  it('the exported name is the SESSION name, not the id derived from the home', () => {
+    const c = buildWorkerLaunchCommand(ctx('agent-b-worker', '/home/example/.agent-a-worker'))
+    expect(c).toContain(`export ${AGENT_SESSION_ENV}='agent-b-worker'; `)
+    expect(c).toContain("export MARVEEN_AGENT_ID='agent-a'; ")
+  })
+
+  it('a session name with a quote is inert (single-quote escaped, no command break)', () => {
+    const c = buildWorkerLaunchCommand(ctx("agent-a'; touch x; '-worker", '/home/example/.agent-a-worker'))
+    expect(c).not.toContain(`export ${AGENT_SESSION_ENV}='agent-a'; touch x;`)
+    expect(c).toContain(`export ${AGENT_SESSION_ENV}='agent-a'\\''; touch x; '\\''-worker'; `)
+  })
+
+  it('a shell that runs the exports gives the break-glass guard the marker: the guard refuses on the marker alone', () => {
+    const c = buildWorkerLaunchCommand(ctx('agent-a-worker', '/home/example/.agent-a-worker'))
+    const exported = /export MARVEEN_AGENT_SESSION='([^']*)'/.exec(c)?.[1]
+    expect(exported).toBe('agent-a-worker')
+    // the marker alone (no pane, no ancestry) is enough
+    const r = agentSessionGuard({ env: { [AGENT_SESSION_ENV]: exported }, pid: 300, proc: () => undefined, panes: () => [] })
+    expect(r.refuse).toBe(true)
+    // and without it, with no pane and no ancestry, the guard does not refuse: the cell above is not vacuous
+    const none = agentSessionGuard({ env: {}, pid: 300, proc: () => undefined, panes: () => [] })
+    expect(none.refuse).toBe(false)
   })
 })

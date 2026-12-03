@@ -16,6 +16,7 @@ import {
 } from './agent-process.js'
 import { withSessionSendLock } from './session-send-lock.js'
 import { applyWorkerGateHooks } from './worker-hooks.js'
+import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
 import { buildProviderEnv } from './provider-dispatch.js'
 import { detectPaneState, detectsExternalImportsDialog } from '../pane-state.js'
@@ -500,6 +501,10 @@ export function buildWorkerLaunchCommand(ctx: WorkerCtx): string {
     // The identity of the session for the hook tooling: the working directory of a worker names nobody, so
     // agent_token.agent_id_from_env reads this when a call is resolved by cwd alone.
     `export MARVEEN_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
+    // X2/B e2 marker: the break-glass CLIs (src/agent-session-guard.ts) refuse a process that carries it. A worker session is
+    // already caught by its `*-worker` tmux name (the ancestry signal); the marker is the second, independent signal, the same
+    // one the other agent sessions get from agent-process-spawn.ts. The value is the session name, as there.
+    `export ${AGENT_SESSION_ENV}=${shArg(ctx.session)}; ` +
     // Central claude-update task owns updates; no per-session auto-update race.
     'export DISABLE_AUTOUPDATER=1; ' +
     buildProviderEnv(WORKER_MODEL) +
