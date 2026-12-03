@@ -240,8 +240,9 @@ export function buildWorkerPrompt(callerPrompt: string, outPath: string, donePat
     'OUTPUT INSTRUCTIONS (delivery mechanism, not part of the task):',
     `1. Write your COMPLETE response -- and nothing else, no commentary, no code fences around it unless the task itself asks -- to this exact file using the Write tool:`,
     `   ${outPath}`,
-    `2. Then write the single word done to:`,
+    `2. Then write the single word done to this exact file, also using the Write tool:`,
     `   ${donePath}`,
+    'Do not use Bash for the output (no cat, echo, printf, heredoc or tee): shell commands are screened by gates and may be refused.',
     'Do not print the response in the chat. Those two files are your only output.',
   ].join('\n')
 }
