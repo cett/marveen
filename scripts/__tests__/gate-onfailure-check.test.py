@@ -329,6 +329,46 @@ class WorkerTest(unittest.TestCase):
         res = self.run_env({"MARVEEN_WORKER_DIR": os.path.join(self.home, ".main-a-worker")})
         self.assertEqual([r["subject"] for r in self.workers(res)], ["worker .main-a-worker"])
 
+    def test_the_folder_scan_needs_the_leading_dot(self):
+        # <home>/.<name>-worker is the worker layout; a visible folder with the same tail and a config dir is somebody's other folder
+        self.project(settings(gate()))
+        self.worker("visible-example-worker", worker_settings())
+        self.worker(".hidden-example-worker", worker_settings())
+        self.assertEqual([r["subject"] for r in self.workers(self.run_env())], ["worker .hidden-example-worker"])
+
+    def test_the_settings_key_list_equals_the_one_in_worker_hooks(self):
+        with open(os.path.join(ROOT, "src", "web", "worker-hooks.ts"), encoding="utf-8") as f:
+            ts = f.read()
+        block = re.search(r"export const HOOK_DISABLING_SETTINGS_KEYS: readonly string\[\] = \[(.*?)\]", ts, re.S).group(1)
+        self.assertEqual(re.findall(r"'([^']+)'", block), list(MOD.HOOK_DISABLING_SETTINGS_KEYS))
+        self.assertEqual(list(MOD.HOOK_DISABLING_SETTINGS_KEYS), ["disableAllHooks", "allowManagedHooksOnly"])
+
+    def test_a_worker_file_with_a_key_that_switches_hooks_off_fails_even_with_every_entry_in_place(self):
+        self.project(settings(gate()))
+        for key in MOD.HOOK_DISABLING_SETTINGS_KEYS:
+            for value in (True, False):
+                cfg = worker_settings()
+                cfg[key] = value
+                self.worker(".main-a-worker", cfg)
+                res = self.by(self.run_env(), "worker .main-a-worker")
+                self.assertEqual([lvl for lvl, _ in res], ["FAIL"], (key, value))
+                self.assertIn(key, res[0][1])
+                self.assertIn("switches the hooks off", res[0][1])
+
+    def test_both_keys_are_named_and_a_nested_or_hooks_level_key_of_that_name_is_not_a_finding(self):
+        self.project(settings(gate()))
+        cfg = worker_settings()
+        cfg["disableAllHooks"] = True
+        cfg["allowManagedHooksOnly"] = True
+        self.worker(".main-a-worker", cfg)
+        msg = self.by(self.run_env(), "worker .main-a-worker")[0][1]
+        self.assertIn("disableAllHooks, allowManagedHooksOnly", msg)
+        ok = worker_settings()
+        ok["foreign"] = {"disableAllHooks": True}
+        ok["hooks"]["disableAllHooks"] = True
+        self.worker(".main-a-worker", ok)
+        self.assertEqual([lvl for lvl, _ in self.by(self.run_env(), "worker .main-a-worker")], ["OK"])
+
     def test_a_home_that_is_a_file_is_ignored(self):
         self.project(settings(gate()))
         with open(os.path.join(self.home, ".main-a-worker"), "w") as f:

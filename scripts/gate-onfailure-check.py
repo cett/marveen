@@ -15,6 +15,8 @@ Checks (each line is OK, WARN or FAIL):
      settings (~/.claude) has onFailure "block"; one line per settings file
   3. every background worker (see worker_homes) has an entry for every gate script, each with onFailure "block";
      one line per worker home. A worker without a gate entry runs ungated (bypass permissions, no hook): FAIL.
+     A worker settings file with a top-level key that switches hooks off (HOOK_DISABLING_SETTINGS_KEYS) is a FAIL
+     even when every entry is there.
 
 A gate entry is a PreToolUse hook whose command names one of GATE_SCRIPTS (the same list as GATE_HOOK_SCRIPTS in
 src/web/agent-scaffold-hooks.ts; a test keeps the two equal). Logging and capture hooks are not gates and need
@@ -52,6 +54,11 @@ GATE_SCRIPTS = (
 # src/web/worker-hooks.ts; a test keeps the two equal.
 IN_PROCESS_GATE_SCRIPTS = ("outgoing-copy-gate.py",)
 WORKER_ENTRY_SCRIPTS = tuple(s for s in GATE_SCRIPTS if s not in IN_PROCESS_GATE_SCRIPTS)
+
+# The top-level settings keys that switch hooks off (read from the binary of claude 2.1.332; the reasoning and the keys looked
+# at and rejected are in src/web/worker-hooks.ts). A worker settings file that carries one runs its gates for nothing: FAIL.
+# Same as HOOK_DISABLING_SETTINGS_KEYS in src/web/worker-hooks.ts; a test keeps the two equal.
+HOOK_DISABLING_SETTINGS_KEYS = ("disableAllHooks", "allowManagedHooksOnly")
 
 
 def is_gate_command(command):
@@ -239,6 +246,12 @@ def check(root, home=None, version=None, version_reason="", main_agent=None, env
                 add("FAIL", subject, "%s: %s" % (path, why))
             continue
         present, no_block, absent = worker_gate_status(wsettings)
+        switched_off = [k for k in HOOK_DISABLING_SETTINGS_KEYS if k in wsettings]
+        if switched_off:
+            # the entries may all be there and fine, and still never run: the key is the whole finding
+            add("FAIL", subject, "%s carries %s, which switches the hooks off: the worker runs without any gate; "
+                "restart the dashboard (ensureWorkerCwd deletes the key), then respawn the worker" % (path, ", ".join(switched_off)))
+            continue
         if absent or no_block:
             parts = []
             if absent:

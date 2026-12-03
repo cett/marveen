@@ -36,7 +36,7 @@ beforeEach(async () => {
   vi.doMock('../web/agent-process.js', () => ({
     capturePane: vi.fn(() => ''),
     isSessionReadyForPrompt: vi.fn(() => false),
-    sendPromptToSession: vi.fn(async () => undefined),
+    sendPromptToSession: vi.fn(() => Promise.resolve(undefined)),
     sessionExistsOnHost: vi.fn(() => false),
     hasFleetOauthToken: () => false,
     FLEET_OAUTH_TOKEN_PATH: join(fakeHomeDir, 'fleet-token'),
@@ -171,5 +171,40 @@ describe('ensureWorkerCwd: the gate entries', () => {
     expect(s.skipDangerousModePermissionPrompt).toBe(true)
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][1])).toContain('worker-hooks')
+  })
+
+  // A settings key that switches hooks off, written into the worker file by anyone, would make the 10 entries worth nothing.
+  // Every ensureWorkerCwd call (a restart) deletes it; the other foreign keys stay.
+  it('a worker file carrying disableAllHooks and allowManagedHooksOnly loses both on the next call and keeps the other keys and every entry', () => {
+    const ctx = ctxOf('example-worker')
+    mod.ensureWorkerCwd(ctx)
+    const s = JSON.parse(read(ctx))
+    s.disableAllHooks = true
+    s.allowManagedHooksOnly = true
+    s.someForeignKey = { keep: 'me' }
+    writeFileSync(join(ctx.configDir, 'settings.json'), JSON.stringify(s))
+    warn.mockClear()
+    mod.ensureWorkerCwd(ctx)
+    const after = JSON.parse(read(ctx))
+    expect(after).not.toHaveProperty('disableAllHooks')
+    expect(after).not.toHaveProperty('allowManagedHooksOnly')
+    expect(after.someForeignKey).toEqual({ keep: 'me' })
+    expect(after.skipDangerousModePermissionPrompt).toBe(true)
+    expect(ptu(ctx)).toHaveLength(hooksMod.WORKER_GATE_ENTRY_SCRIPTS.length)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][1])).toContain('switches hooks off')
+  })
+
+  it('a temporary or worktree root still deletes the key that switches hooks off (and writes no entry)', () => {
+    register = false
+    const ctx = ctxOf('example-worker')
+    mod.ensureWorkerCwd(ctx)
+    const s = JSON.parse(read(ctx))
+    s.disableAllHooks = true
+    writeFileSync(join(ctx.configDir, 'settings.json'), JSON.stringify(s))
+    mod.ensureWorkerCwd(ctx)
+    const after = JSON.parse(read(ctx))
+    expect(after).not.toHaveProperty('disableAllHooks')
+    expect(after.hooks).toBeUndefined()
   })
 })

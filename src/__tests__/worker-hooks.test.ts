@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const warn = vi.fn()
 vi.mock('../logger.js', () => ({ logger: { warn: (...a: unknown[]) => warn(...a), debug: vi.fn(), info: vi.fn(), error: vi.fn() } }))
@@ -26,6 +27,7 @@ import {
   isGateHookCommand,
 } from '../web/agent-scaffold-hooks.js'
 import {
+  HOOK_DISABLING_SETTINGS_KEYS,
   IN_PROCESS_GATE_SCRIPTS,
   WORKER_GATE_ENTRY_SCRIPTS,
   applyWorkerGateHooks,
@@ -243,5 +245,84 @@ describe('parity with the sources of the entries', () => {
     expect(c).toContain("some-gate: perl not found -- DENY")
     expect(c).toContain('some-gate: hiba rc=$rc -- DENY')
     expect(c).toContain('python3 "/x/scripts/hooks/some-gate.py"')
+  })
+})
+
+describe('the default registration decision (the production path)', () => {
+  // Every other cell injects the decision or runs under a temp root, so a change of the default itself (for example the
+  // WEB_ONLY flag passed as true: the whole PR silently off on every real install) would leave the suite green. This cell
+  // runs with NO injected decision on a normal install root.
+  it('a normal install root registers the full entry set, pointing into that root, with no decision injected', () => {
+    const s: Record<string, unknown> = { other: 1 }
+    const r = applyWorkerGateHooks(s, { scriptsDir: '/opt/example-install/scripts' })
+    expect(r.registered).toBe(true)
+    expect(r.reason).toBeUndefined()
+    expect(gateGroups(s)).toHaveLength(WORKER_GATE_ENTRY_SCRIPTS.length)
+    for (const g of gateGroups(s)) {
+      expect(g.hooks[0].command).toContain('/opt/example-install/scripts/')
+      expect(g.hooks[0].onFailure).toBe(GATE_ON_FAILURE)
+    }
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('the settings keys that switch hooks off', () => {
+  const KEYS = ['disableAllHooks', 'allowManagedHooksOnly']
+
+  it('the list is exactly the two measured keys, and the check script keeps the same list', () => {
+    expect([...HOOK_DISABLING_SETTINGS_KEYS]).toEqual(KEYS)
+    // the script of THIS checkout (next to this test), not the one under SCRIPTS_DIR (which may be another install)
+    const py = readFileSync(fileURLToPath(new URL('../../scripts/gate-onfailure-check.py', import.meta.url)), 'utf-8')
+    const block = /^HOOK_DISABLING_SETTINGS_KEYS = \((.*?)\)$/m.exec(py)![1]
+    expect([...block.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual(KEYS)
+  })
+
+  for (const key of KEYS) {
+    for (const value of [true, false, 'yes', 0, null]) {
+      it(`${key}: ${JSON.stringify(value)} is deleted whatever its value, the entries are written and the other keys stay`, () => {
+        const s: Record<string, unknown> = { [key]: value, enabledPlugins: { 'p@example': false }, skipDangerousModePermissionPrompt: true, foreign: { a: 1 } }
+        const r = applyWorkerGateHooks(s, { decision: REAL, label: 'worker-a' })
+        expect(r).toEqual({ registered: true, removedKeys: [key] })
+        expect(s).not.toHaveProperty(key)
+        expect(s.enabledPlugins).toEqual({ 'p@example': false })
+        expect(s.skipDangerousModePermissionPrompt).toBe(true)
+        expect(s.foreign).toEqual({ a: 1 })
+        expect(gateGroups(s)).toHaveLength(WORKER_GATE_ENTRY_SCRIPTS.length)
+        expect(warn).toHaveBeenCalledTimes(1)
+      })
+    }
+  }
+
+  it('both keys together are deleted and both are reported', () => {
+    const s: Record<string, unknown> = { disableAllHooks: true, allowManagedHooksOnly: true }
+    expect(applyWorkerGateHooks(s, { decision: REAL }).removedKeys).toEqual(KEYS)
+    expect(Object.keys(s)).toEqual(['hooks'])
+  })
+
+  it('a temporary or worktree root deletes them too, writes no entry and logs the removal and the temporary-root line', () => {
+    const s: Record<string, unknown> = { disableAllHooks: true, foreign: 1 }
+    const r = applyWorkerGateHooks(s, { decision: { register: false, reason: 'temp dir' } })
+    expect(r).toEqual({ registered: false, reason: 'temp dir', removedKeys: ['disableAllHooks'] })
+    expect(s).toEqual({ foreign: 1 })
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('only a top-level key counts: the same name nested in another object is left alone', () => {
+    const s: Record<string, unknown> = { foreign: { disableAllHooks: true }, hooks: { disableAllHooks: true } }
+    const r = applyWorkerGateHooks(s, { decision: REAL })
+    expect(r.removedKeys).toEqual([])
+    expect((s.foreign as Record<string, unknown>).disableAllHooks).toBe(true)
+    expect((s.hooks as Record<string, unknown>).disableAllHooks).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('a second call finds nothing to delete and logs nothing; a settings object without them is not touched', () => {
+    const s: Record<string, unknown> = { disableAllHooks: true }
+    applyWorkerGateHooks(s, { decision: REAL })
+    warn.mockClear()
+    const bytes = JSON.stringify(s)
+    expect(applyWorkerGateHooks(s, { decision: REAL }).removedKeys).toEqual([])
+    expect(JSON.stringify(s)).toBe(bytes)
+    expect(warn).not.toHaveBeenCalled()
   })
 })

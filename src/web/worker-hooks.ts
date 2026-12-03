@@ -22,7 +22,14 @@
 // leaves the file's hooks as they are.
 //
 // What this module never touches: the Artifact PostToolUse entry, any other non-gate hook (the entries of other events
-// and the non-gate PreToolUse entries stay byte for byte), and every key outside "hooks".
+// and the non-gate PreToolUse entries stay byte for byte), and every key outside "hooks" except the ones that switch hooks
+// off (HOOK_DISABLING_SETTINGS_KEYS: deleted on every call, whatever the registration decision).
+//
+// OPEN LIMIT (measured, not fixed here): nothing stops the worker itself from writing such a key into its own settings
+// file at run time. The gate that protects settings files from a sub-agent write (self-pace-gate.mjs) covers only
+// agents/<name>/{.claude,.claude-config} and the install's .claude, not a worker home (~/.<id>-worker[-fast]/.claude-config),
+// and teaching it the worker homes is a change to that gate, not to this file. The deletion above runs on every
+// ensureWorkerCwd call (a restart), and gate-onfailure-check.py fails a worker file that carries such a key.
 import { join } from 'node:path'
 import { SCRIPTS_DIR } from '../config.js'
 import { logger } from '../logger.js'
@@ -105,10 +112,30 @@ export function workerGateEntries(scriptsDir: string = SCRIPTS_DIR): HookGroup[]
   }))
 }
 
+/**
+ * The top-level settings keys that switch hooks off, and so must never survive in a worker settings file (the worker runs with
+ * bypass permissions: its PreToolUse gate entries are its only gate). Named by reading the binary of claude 2.1.332, not from
+ * memory:
+ *   - disableAllHooks: "All hooks are switched off in your user settings or --settings file (disableAllHooks)". The
+ *     worker's settings.json is its user settings (CLAUDE_CONFIG_DIR), so this one is honoured from the file.
+ *   - allowManagedHooksOnly: restricts the session to the hooks of the managed (organisation) policy, so the entries of this
+ *     file would not run. The binary treats it as a managed-policy key; whether it takes effect from a user file is NOT
+ *     proven (no worker was run), it is removed as well because dropping it can never weaken a gate.
+ * Looked at and NOT settings keys: settingsHooksOff and hooksDisabled (internal session options and bits), safeMode and
+ * bareMode (the --safe-mode and --bare command line modes; the worker launch command uses neither), and the environment
+ * variable CLAUDE_CODE_PERSONAL_HOOKS_OFF (the binary reads it before the settings env block and unsets it after the
+ * snapshot, so the env block of the file is not a way to set it; not run live either). A new claude release may add a key:
+ * re-read the binary when the minimum version of gate-onfailure-check.py is raised.
+ * The same list is in scripts/gate-onfailure-check.py; a test keeps the two equal.
+ */
+export const HOOK_DISABLING_SETTINGS_KEYS: readonly string[] = ['disableAllHooks', 'allowManagedHooksOnly']
+
 export interface WorkerHooksResult {
   /** false: the root is temporary or a worktree, no entry was written. */
   registered: boolean
   reason?: string
+  /** The hook-disabling top-level keys that were found in the settings object and deleted (any value, also false). */
+  removedKeys: string[]
 }
 
 export interface WorkerHooksOptions {
@@ -139,15 +166,21 @@ function isGateGroup(group: unknown): boolean {
  */
 export function applyWorkerGateHooks(settings: Record<string, unknown>, opts: WorkerHooksOptions = {}): WorkerHooksResult {
   const scriptsDir = opts.scriptsDir ?? SCRIPTS_DIR
+  // First, on EVERY call and whatever the registration decision is: a settings key that switches hooks off is deleted (the file
+  // is ours; nobody has a reason to put one there, and a gate entry is worth nothing next to one). Every other foreign key stays.
+  const removedKeys = HOOK_DISABLING_SETTINGS_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(settings, k))
+  for (const k of removedKeys) delete settings[k]
+  if (removedKeys.length)
+    logger.warn({ worker: opts.label, removedKeys }, 'worker-hooks: removed a settings key that switches hooks off from the worker settings')
   const decision = opts.decision ?? shouldRegisterHooks({ projectRoot: scriptsDir, webOnly: false })
   if (!decision.register) {
     logger.warn({ worker: opts.label, reason: decision.reason, scriptsDir }, 'worker-hooks: gate entries NOT written (temporary or worktree root)')
-    return { registered: false, reason: decision.reason }
+    return { registered: false, reason: decision.reason, removedKeys }
   }
   const hooks: Record<string, unknown> =
     settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks) ? (settings.hooks as Record<string, unknown>) : {}
   const previous = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : []
   hooks.PreToolUse = [...previous.filter((g) => !isGateGroup(g)), ...workerGateEntries(scriptsDir)]
   settings.hooks = hooks
-  return { registered: true }
+  return { registered: true, removedKeys }
 }
