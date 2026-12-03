@@ -144,6 +144,7 @@ A `doctor.sh` ellenőrzi:
 - az `.env` alapvető mezői kitöltöttek-e
 - a Node.js és npm elérhető-e
 - minden ágens token-fájlja egyezik-e egy aktív tokennel (`agent-tokens check`; a hiányzó vagy elavult fájl figyelmeztetés)
+- minden háttér-worker home (`~/.<id>-worker`, a `-fast` párja, és a `MARVEEN_WORKER_DIR` / `MARVEEN_WORKER_DIR_FAST` mappák) megkapta a PreToolUse kapu-bejegyzéseket, mindegyik `onFailure: block`-kal (a bejegyzés nélküli worker-home FAIL, amíg a workert nem indítod újra; a már nem használt, maradvány home is megjelenik, kézzel töröld)
 
 Kilépési kód: 0 = minden rendben, 1 = valamilyen hiba.
 

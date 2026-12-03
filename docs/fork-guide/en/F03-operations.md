@@ -144,6 +144,7 @@ bash scripts/doctor.sh
 - `.env` essential fields are set
 - Node.js and npm are available
 - every agent token file matches an active token (`agent-tokens check`; a missing or stale file is a warning)
+- every background worker home (`~/.<id>-worker`, its `-fast` twin, and any `MARVEEN_WORKER_DIR` / `MARVEEN_WORKER_DIR_FAST` folder) carries the PreToolUse gate entries, each with `onFailure: block` (a worker home without them is a FAIL until the worker is respawned; a leftover home that is no longer used is listed too, remove it by hand)
 
 Exit code: 0 = all OK, 1 = something failed.
 
