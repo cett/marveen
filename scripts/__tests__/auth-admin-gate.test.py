@@ -2008,6 +2008,9 @@ X2B_B3_BLOCKED = [
     # review: Path.replace with a string, with a Path target, and with a two-argument target (all named pathlib)
     ('x2b b3 Path replace with a str target, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.gate-audit-spool/a.jsonl').replace(str('/tmp/gone'))\""),
     ('x2b b3 Path replace with a Path target, Path named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace(Path('/tmp/gone'))\""),
+    # PR 984 review: the PosixPath class of pathlib, and an import under another name (`as P`) with pathlib named
+    ('pathlib PosixPath replace on the gate-audit spool', "python3 -c \"import pathlib; pathlib.PosixPath('store/.gate-audit-spool/a.jsonl').replace('/tmp/gone')\""),
+    ('pathlib PosixPath imported as P, pathlib named', "python3 -c \"from pathlib import PosixPath as P; P('store/.ledger-spool/a.jsonl').replace('/tmp/gone')\""),
     ('x2b b3 Path replace with two arguments, pathlib named', "python3 -c \"from pathlib import Path; Path('store/.ledger-spool/a.jsonl').replace('/tmp/a', '/tmp/b')\""),
 ]
 X2B_B3_ALLOWED = [

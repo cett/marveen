@@ -749,7 +749,18 @@ class TestSpoolResidualWriters(unittest.TestCase):
                         "perl -i -pe 's/x//' %s" % spool, "perl -pi -e 's/x//' %s" % spool,
                         # X2/B b3 (review): perl switch clusters with digits and letters before the i
                         "perl -0777pi -e 's/x//' %s" % spool, "perl -l0pi -e 's/x//' %s" % spool,
-                        "perl -i.bak -pe 's/x//' %s" % spool):
+                        "perl -i.bak -pe 's/x//' %s" % spool,
+                        # PR 984 review: each capital or lowercase switch letter of the perl cluster, with the i (in place)
+                        "perl -Wpi -e 's/x//' %s" % spool, "perl -Tpi -e 's/x//' %s" % spool, "perl -spi -e 's/x//' %s" % spool,
+                        "perl -Spi -e 's/x//' %s" % spool, "perl -fpi -e 's/x//' %s" % spool, "perl -Upi -e 's/x//' %s" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_dev_null_lookalike_is_a_write_not_a_noise_redirect(self):
+        # PR 984 review: SPOOL_NOISE_RE takes /dev/null only as a whole word. A path that starts with /dev/null is a file, so the
+        # redirect writes it: the noise removal must not erase the `>` of these.
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("echo x > /dev/null/%s" % spool, "echo x > /dev/null/../%s" % spool, "echo x >/dev/nullx/%s" % spool):
                 with self.subTest(command=cmd):
                     self.assertEqual(self._exit(cmd), 2)
 
