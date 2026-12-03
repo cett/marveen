@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { formatUserLine, formatTenant } from '../lib/dashboard-user-format.js'
+import { skipOwnerOnlyCell } from '../../src/__tests__/helpers/inside-agent-session.js'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -73,7 +74,9 @@ describe('the CLI list command', () => {
     expect(out.stderr).toContain('Migration applied')
   }, 60_000)
 
-  it('lists each login with its role and tenant', async () => {
+  // the cell adds logins first (a mutating verb): inside an agent session the real script refuses it, so the cell is skipped by name
+  // there, outside CI (skipOwnerOnlyCell throws in CI instead of skipping)
+  it.skipIf(skipOwnerOnlyCell('add is refused inside an agent session'))('lists each login with its role and tenant', async () => {
     for (const name of ['person-a', 'user-b', 'user-c']) {
       const added = await cli(['add', name, '--password-stdin'], PASSWORD)
       expect(added.status, added.stderr).toBe(0)
