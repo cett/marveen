@@ -342,7 +342,7 @@ describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_
 
   it('a name with agent, worker or channels in the middle, not at the anchor, is no agent session', () => {
     // the anchors: ^agent- (start) and -worker$, -worker-fast$, -channels$ (end). Without an anchor these names would match.
-    for (const n of ['my-agent-a', 'xagent-a', 'bob-workers', 'bob-worker-x', 'my-channels-x']) {
+    for (const n of ['my-agent-a', 'xagent-a', 'bob-workers', 'bob-worker-x', 'bob-worker-fast-x', 'my-channels-x']) {
       expect(isAgentSessionName(n), n).toBe(false)
       expect(agentSessionGuard(deps(300, agentChain, [{ pane_pid: 200, session_name: n }])).refuse, n).toBe(false)
     }
