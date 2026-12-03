@@ -84,19 +84,31 @@ describe('agentSessionGuard: the pane process of an agent- session (signal 2)', 
     expect(agentSessionGuard(deps(300, chain, agentPanes)).refuse).toBe(false)
   })
 
+  // pid 1000 is the CLI (position 0 of the walk); `depth` parent steps above it is the agent pane process (pid 1000 + depth),
+  // then tmux, then launchd
+  const chainWithPaneAt = (depth: number): ProcInfo[] => {
+    const procs: ProcInfo[] = []
+    for (let i = 0; i < depth; i++) procs.push({ pid: 1000 + i, ppid: 1001 + i, comm: 'sh' })
+    procs.push({ pid: 1000 + depth, ppid: 1001 + depth, comm: 'claude' })
+    procs.push({ pid: 1001 + depth, ppid: 1, comm: 'tmux' })
+    procs.push({ pid: 1, ppid: 0, comm: 'launchd' })
+    return procs
+  }
+  const paneAt = (depth: number): PaneInfo[] => [{ pane_pid: 1000 + depth, session_name: 'agent-a' }]
+
   it('finds the agent pane process inside the bound and not beyond it', () => {
-    const deep = (depth: number): ProcInfo[] => {
-      // pid 1000 is the CLI; `depth` plain shells above it, then the agent pane process (1000 + depth + 1), then launchd
-      const procs: ProcInfo[] = []
-      for (let i = 0; i < depth; i++) procs.push({ pid: 1000 + i, ppid: 1001 + i, comm: 'sh' })
-      procs.push({ pid: 1000 + depth, ppid: 1001 + depth, comm: 'claude' })
-      procs.push({ pid: 1001 + depth, ppid: 1, comm: 'tmux' })
-      procs.push({ pid: 1, ppid: 0, comm: 'launchd' })
-      return procs
-    }
-    const pane = (depth: number): PaneInfo[] => [{ pane_pid: 1000 + depth, session_name: 'agent-a' }]
-    expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH - 3), pane(MAX_ANCESTOR_DEPTH - 3))).refuse).toBe(true)
-    expect(agentSessionGuard(deps(1000, deep(MAX_ANCESTOR_DEPTH + 5), pane(MAX_ANCESTOR_DEPTH + 5))).refuse).toBe(false)
+    expect(agentSessionGuard(deps(1000, chainWithPaneAt(MAX_ANCESTOR_DEPTH - 3), paneAt(MAX_ANCESTOR_DEPTH - 3))).refuse).toBe(true)
+    expect(agentSessionGuard(deps(1000, chainWithPaneAt(MAX_ANCESTOR_DEPTH + 5), paneAt(MAX_ANCESTOR_DEPTH + 5))).refuse).toBe(false)
+  })
+
+  it('the bound is the literal 16 (the walk examines 16 processes, the CLI first)', () => {
+    expect(MAX_ANCESTOR_DEPTH).toBe(16)
+  })
+
+  it('the pane process at the 16th examined process (15 parent steps) is found; at the 17th (16 steps) it is not', () => {
+    // literal positions, not MAX_ANCESTOR_DEPTH arithmetic: a changed constant must move these cells, not follow it
+    expect(agentSessionGuard(deps(1000, chainWithPaneAt(15), paneAt(15))).refuse).toBe(true)
+    expect(agentSessionGuard(deps(1000, chainWithPaneAt(16), paneAt(16))).refuse).toBe(false)
   })
 
   it('an unreadable process table is no signal (the owner is not locked out)', () => {
@@ -317,6 +329,15 @@ describe('agentSessionGuard: the session-name patterns (one list, AGENT_SESSION_
     for (const n of ['agent-a', 'agent-b', 'bob-worker', 'carol-worker', 'bob-worker-fast', 'alpha-channels']) {
       expect(isAgentSessionName(n), n).toBe(true)
     }
+  })
+
+  it('a name that starts with the word agent but has no hyphen is no agent session; agent-x is', () => {
+    for (const n of ['agentx', 'agents', 'agent']) {
+      expect(isAgentSessionName(n), n).toBe(false)
+      // as a tmux pane name the process under it is not refused either
+      expect(agentSessionGuard(deps(300, agentChain, [{ pane_pid: 200, session_name: n }])).refuse, n).toBe(false)
+    }
+    expect(isAgentSessionName('agent-x')).toBe(true)
   })
 
   it('the owner probe name and a bare worker word are no agent session', () => {

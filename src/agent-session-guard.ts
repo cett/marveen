@@ -18,6 +18,7 @@
  *     opens a normal terminal for the break-glass verbs;
  *   - a session started before the spawner set the marker has no marker until it is respawned (the ancestry still covers it);
  *   - a session under a name that matches none of the patterns, and carries no marker (an agent started by hand);
+ *   - a process chain longer than MAX_ANCESTOR_DEPTH (16 processes, the CLI included): the walk stops before the agent pane process, so the CLI is not refused;
  *   - a REMOTE host (src/web/ssh-tmux.ts, the remote launch command): the break-glass CLI and its database are not on that machine,
  *     so the gate there cannot refuse anything; the marker is not set on the remote command;
  *   - the find writers `-fprint` / `-fls` (destructive gate, outside the brief) can write a listing into a spool file.
