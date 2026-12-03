@@ -14,7 +14,7 @@
 // no approval request can be created. Fixture names are neutral.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -91,7 +91,9 @@ beforeAll(() => {
     recursive: true,
     filter: (s) => !s.includes('__pycache__'),
   })
-  for (const f of ['email-send-gate.mjs', 'self-pace-gate.mjs']) cpSync(join(SRC_SCRIPTS, f), join(copyScripts, f))
+  // Every top-level module script: a gate imports its siblings (the email-send gate loads shell-subst.mjs), and a copy without
+  // them would make that gate exit non-zero for a reason that has nothing to do with the cell (a vacuous block).
+  for (const f of readdirSync(SRC_SCRIPTS).filter((n) => n.endsWith('.mjs'))) cpSync(join(SRC_SCRIPTS, f), join(copyScripts, f))
   home = join(root, '.agent-main-worker')
   mkdirSync(join(home, 'scratch'), { recursive: true })
   mkdirSync(join(home, '.claude-config'), { recursive: true })
@@ -154,6 +156,18 @@ describe('worker gate entries, real command strings', () => {
         expect(r.status, `${e.script} on ${name}: ${r.stderr}`).toBe(0)
         expect(r.stdout, `${e.script} on ${name}`).not.toContain('"permissionDecision":"deny"')
       }
+    }
+  })
+
+  it('the answer written as a Bash heredoc into scratch/<req>.out (what the real workers also do) passes every entry that matches Bash', () => {
+    const matched = entries.filter((e) => matches(e.matcher, 'Bash'))
+    expect(matched.length).toBeGreaterThanOrEqual(6)
+    const answer = 'Napi osszefoglalo: a nap a heartbeat es a memoria-ellenorzes korul telt.\nNincs nyitott feladat.'
+    const command = `cat > ${join(home, 'scratch', 'req-2.out')} <<'EOF'\n${answer}\nEOF`
+    for (const e of matched) {
+      const r = run(e, bash(command))
+      expect(r.status, `${e.script}: ${r.stderr}`).toBe(0)
+      expect(r.stdout, e.script).not.toContain('"permissionDecision":"deny"')
     }
   })
 
