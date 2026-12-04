@@ -69,6 +69,19 @@ describe('a parent delete as the application role removes its children (forced r
     expect(await childRows('skill_revision_files', 'revision_id', 901)).toBe(1)
   })
 
+  it('the six keys are validated and not deferrable (pg_constraint): a NOT VALID or a deferrable key would weaken the guarantee', async () => {
+    const names = [
+      'kanban_card_events_card_id_fkey', 'kanban_card_labels_card_id_fkey', 'kanban_comments_card_id_fkey',
+      'idea_comments_idea_id_fkey', 'idea_status_log_idea_id_fkey', 'skill_revision_files_revision_id_fkey',
+    ]
+    const r = await db.pool.query('SELECT conname, convalidated, condeferrable FROM pg_constraint WHERE conname = ANY($1::text[])', [names])
+    expect(r.rows).toHaveLength(6)
+    for (const row of r.rows) {
+      expect(row.convalidated, row.conname).toBe(true)
+      expect(row.condeferrable, row.conname).toBe(false)
+    }
+  })
+
   it('the kanban card, the idea and the skill revision deleted as marveen_app take their children with them', async () => {
     await runAs.tenant('tenant-x', () => dbx.run("DELETE FROM kanban_cards WHERE id = 'c-parent'"))
     await runAs.tenant('tenant-x', () => dbx.run("DELETE FROM idea_box WHERE id = 'i-parent'"))
@@ -109,7 +122,18 @@ describe('the migration guard: a database at schema 0009 with one orphan row ref
     for (const [table, name] of names) await db.pool.query(`ALTER TABLE ${table} DROP CONSTRAINT ${name}`)
     // One orphan at a time, in each of the six tables: the guard must name THAT table. A guard that covers one table only
     // passes a single-table check, so each table gets its own case, and the orphan is removed again before the next one.
+    // Each table gets a LIVE parent and one valid child (neither may be counted) before its one orphan. An empty table would let
+    // a guard that counts every row, or none, pass; with the live child in the table the count must be exactly the orphan.
+    await db.pool.query("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('live-card', 'live', 'planned', 'normal', 1, 1, 'default') ON CONFLICT DO NOTHING")
+    await db.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 1, 1, 'default') ON CONFLICT DO NOTHING")
+    await db.pool.query("INSERT INTO skill_revisions (id, skill_id, tenant_id, seq, action, author_kind) VALUES (903, 'skill-live', 'default', 1, 'create', 'agent') ON CONFLICT DO NOTHING")
+    const live: Record<string, string | number> = {
+      kanban_card_events: 'live-card', kanban_card_labels: 'live-card', kanban_comments: 'live-card',
+      idea_comments: 'live-idea', idea_status_log: 'live-idea', skill_revision_files: 903,
+    }
     for (const t of VIA_PARENT_CHILDREN) {
+      const valid = CHILD_INSERT[t.child](String(live[t.child]))
+      await db.pool.query(valid.sql, valid.params)
       const { sql, params } = CHILD_INSERT[t.child](t.child === 'skill_revision_files' ? '999999' : 'ghost-parent')
       await db.pool.query(sql, params)
       await expect(db.pool.query(MIGRATION_0010), t.child).rejects.toThrow(new RegExp(`migration 0010 refused: 1 orphan row\\(s\\) in ${t.child},`))
@@ -158,6 +182,9 @@ describe('the real migration runner, as the owner under forced row-level securit
     const fresh = await createPgTestDb()
     try {
       await backTo0009(fresh)
+      // a live parent and a valid child in the same table: only the orphan may be counted
+      await fresh.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 1, 1, 'default') ON CONFLICT DO NOTHING")
+      await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('live-idea', 'open', 'agent-a', $1)", [NOW])
       await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('ghost-idea', 'open', 'agent-a', $1)", [NOW])
       await expect(applyPgMigrations(fresh.ownerPool)).rejects.toThrow(/migration 0010 refused: 1 orphan row\(s\) in idea_status_log,/)
       const keys = await fresh.pool.query("SELECT COUNT(*)::int AS n FROM pg_constraint WHERE conname = 'idea_status_log_idea_id_fkey'")

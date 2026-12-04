@@ -37,7 +37,7 @@ BEGIN
     ) INTO n;
     IF n > 0 THEN
       RAISE EXCEPTION 'migration 0010 refused: % orphan row(s) in %, whose % has no parent row in %', n, t.child, t.fk, t.parent
-        USING HINT = 'Delete or repair the orphan rows first; the read-only count is src/db/orphan-children.ts.';
+        USING HINT = 'Delete or repair the orphan rows first; the read-only count is: npm run orphan-children-count';
     END IF;
   END LOOP;
 END
