@@ -243,7 +243,9 @@ describe('what a tenant must not do to the tables that decide access (skills, da
     await db.pool.query("DELETE FROM dashboard_users WHERE username = 'tenant-user-a'") // the clone is shared by the cells: leave no user behind
   })
 
-  it('a privileged role reaches an ORPHAN child (kanban_comments has no foreign key): system and admin delete it, a tenant does not even see it', async () => {
+  it('a privileged role reaches an ORPHAN child (the foreign key of kanban_comments is dropped for this fixture): system and admin delete it, a tenant does not even see it', async () => {
+    // migration 0010 gave kanban_comments a foreign key; an orphan can only exist without it. Dropped here, as the owner, in this shared clone.
+    await db.pool.query('ALTER TABLE kanban_comments DROP CONSTRAINT IF EXISTS kanban_comments_card_id_fkey')
     await db.pool.query("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('card-that-is-gone', 'agent-a', 'orphan-c', 1)")
     expect((await db.pool.query("SELECT 1 FROM kanban_comments WHERE content = 'orphan-c'")).rowCount).toBe(1) // the oracle
     await asApp({ role: 'tenant', tenantId: 'tenant-a' }, async (c) => {

@@ -12,6 +12,11 @@ beforeAll(async () => {
   db = await createPgTestDb()
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-x', 'Tenant X', 1) ON CONFLICT DO NOTHING")
   await db.pool.query("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('g0c-live', 'live', 'planned', 'normal', $1, $1, 'tenant-x')", [NOW])
+  // The orphan rows below need the keys of migration 0010 absent: this fixture makes the orphans on purpose, and the count is what
+  // this file tests. The keys are dropped here, as the owner, in this throw-away database only.
+  await db.pool.query('ALTER TABLE kanban_card_events DROP CONSTRAINT IF EXISTS kanban_card_events_card_id_fkey')
+  await db.pool.query('ALTER TABLE kanban_comments DROP CONSTRAINT IF EXISTS kanban_comments_card_id_fkey')
+  await db.pool.query('ALTER TABLE idea_status_log DROP CONSTRAINT IF EXISTS idea_status_log_idea_id_fkey')
   // a live child and an orphan event; an orphan comment; a live idea with an orphan status-log row
   await db.pool.query("INSERT INTO kanban_card_events (card_id, to_status, actor, created_at) VALUES ('g0c-live', 'planned', 'agent-a', $1)", [NOW])
   await db.pool.query("INSERT INTO kanban_card_events (card_id, to_status, actor, created_at) VALUES ('g0c-gone', 'planned', 'agent-a', $1)", [NOW])
