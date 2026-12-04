@@ -214,7 +214,10 @@ the drill already use) and the drill's connection settings (`PG_DRILL_HOST`, `PG
 `PG_DRILL_BIN_DIR`). A passfile that is not mode 0600 is refused. The passfile is never read or printed.
 
 The dump is verified with `pg_restore -l` and carries a sha256 sidecar. If the dump cannot be made and verified, the script
-exits non-zero with `backup FAILED: no restore point (<reason>)` and leaves no partial file. A successful run ends with
+exits non-zero with `backup FAILED: no restore point (<reason>)` and removes the partial dump. A run that is killed by a signal
+(a timeout of the caller, Ctrl-C) leaves at most a hidden temporary file (`.marveen-pg.dump.partial`, `.pg-dump.err`): a
+`marveen-pg.dump` never exists without its sidecar, because the dump takes its final name only after it is verified and its
+sidecar is in place. Remove such a hidden file by hand; the next run uses a new snapshot directory. A successful run ends with
 `DATABASE INCLUDED (pg_dump, <size>, sha256 <prefix>)`.
 
 On a SQLite install the flag is refused with exit 1, and nothing is created.

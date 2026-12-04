@@ -12,7 +12,8 @@
 #   label is an optional short tag for the snapshot dir (e.g. "openrouter-ui").
 #   --pg-dump (opt-in, PostgreSQL install only): also take a fresh pg_dump into the snapshot dir, the restore point a risky
 #   change needs. The dump is verified with pg_restore -l and carries a sha256 sidecar. A failure is a NON-ZERO exit and
-#   leaves no partial dump: the caller asked for a restore point, and "warn and exit 0" would hide that there is none.
+#   removes its partial dump: the caller asked for a restore point, and "warn and exit 0" would hide that there is none.
+#   A run killed by a signal leaves at most a hidden temporary file, never a marveen-pg.dump without its sidecar.
 #   The credential is the backup role's passfile (the one the nightly dump and the drill use): no new secret, no serving URL.
 #   On a SQLite install the flag is refused (exit 1); the SQLite .backup already covers that case.
 set -uo pipefail
@@ -54,13 +55,17 @@ fi
 # passfile, which the nightly dump already uses. Nothing new is created and no serving URL is used: MARVEEN_PG_URL is the
 # serving role, bound by row-level security (a dump through it is partial). The passfile is checked by test -f and stat only:
 # it is never read, never printed, never put in an argument or an error text. Error texts name files by path and the role by
-# name. On failure the partial dump and its sidecar are removed and PG_DUMP_REASON says why; the caller turns that into exit 1.
+# name. The dump is written under a temporary name and renamed into place only after it is verified: a failure removes the
+# temporary file, the sidecar and the stderr file (PG_DUMP_REASON says why; the caller turns that into exit 1). There is no
+# trap: a run killed by a signal leaves at most these hidden files, and the sidecar is written before the dump takes its
+# final name, so a marveen-pg.dump never exists without its sidecar.
 PG_DUMP_REASON=""
 PG_DUMP_HASH=""
 PG_DUMP_SIZE=""
 pg_dump_die() {
   PG_DUMP_REASON="$1"
-  rm -f "$2/marveen-pg.dump" "$2/marveen-pg.dump.sha256" "$2/.pg-dump.err"
+  rm -f "$2/marveen-pg.dump" "$2/marveen-pg.dump.sha256" "$2/.marveen-pg.dump.partial" \
+        "$2/.marveen-pg.dump.sha256.partial" "$2/.pg-dump.err"
   return 1
 }
 pg_dump_find_bin() {  # the drill's lookup: BIN_DIR first, then PATH
@@ -75,6 +80,7 @@ pg_dump_restore_point() {
   local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
   local limit="${PG_DUMP_TIMEOUT_SECS:-900}"
   local dump="$dest/marveen-pg.dump" err="$dest/.pg-dump.err"
+  local part="$dest/.marveen-pg.dump.partial" side_tmp="$dest/.marveen-pg.dump.sha256.partial"
   # The serving URL and the owner URL, and a password in the environment, never reach the client tools: they are not used.
   unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
   local mode psql pgd pgr server_num server_major client_major restore_major
@@ -100,15 +106,20 @@ pg_dump_restore_point() {
     || { pg_dump_die "the client is PostgreSQL $client_major (pg_restore $restore_major), not the server's major ($server_major)" "$dest"; return 1; }
 
   # -w: never prompts. The passfile is read by libpq from PGPASSFILE, the connection string is never built.
+  # Order: the dump is written and verified under its temporary name; the sidecar is written next under its temporary name,
+  # then the sidecar takes its final name, and the dump is renamed into place last. A marveen-pg.dump therefore never exists
+  # without its sidecar, and a kill between the steps leaves only hidden files (or a sidecar with no dump, which is no restore point).
   PGPASSFILE="$passfile" PGCONNECT_TIMEOUT=10 portable_timeout "$limit" "$pgd" -Fc -w -h "$host" -p "$port" -U "$role" -d "$db" \
-    -f "$dump" 2>"$err"
+    -f "$part" 2>"$err"
   local rc=$?
   [ "$rc" -eq 0 ] || { pg_dump_die "pg_dump exited with status $rc (time limit ${limit} s)" "$dest"; return 1; }
-  [ -s "$dump" ] || { pg_dump_die "pg_dump wrote no file" "$dest"; return 1; }
-  "$pgr" -l "$dump" > /dev/null 2>"$err" || { pg_dump_die "pg_restore cannot list the dump" "$dest"; return 1; }
-  chmod 600 "$dump" || { pg_dump_die "cannot set the mode of the dump" "$dest"; return 1; }
-  PG_DUMP_HASH="$(portable_sha256 "$dump")" || { pg_dump_die "cannot hash the dump" "$dest"; return 1; }
-  printf '%s  %s\n' "$PG_DUMP_HASH" "$dump" > "$dump.sha256"
+  [ -s "$part" ] || { pg_dump_die "pg_dump wrote no file" "$dest"; return 1; }
+  "$pgr" -l "$part" > /dev/null 2>"$err" || { pg_dump_die "pg_restore cannot list the dump" "$dest"; return 1; }
+  chmod 600 "$part" || { pg_dump_die "cannot set the mode of the dump" "$dest"; return 1; }
+  PG_DUMP_HASH="$(portable_sha256 "$part")" || { pg_dump_die "cannot hash the dump" "$dest"; return 1; }
+  printf '%s  %s\n' "$PG_DUMP_HASH" "$dump" > "$side_tmp" || { pg_dump_die "cannot write the sidecar" "$dest"; return 1; }
+  mv -f "$side_tmp" "$dump.sha256" || { pg_dump_die "cannot place the sidecar" "$dest"; return 1; }
+  mv -f "$part" "$dump" || { pg_dump_die "cannot place the dump" "$dest"; return 1; }
   PG_DUMP_SIZE="$(du -sh "$dump" 2>/dev/null | cut -f1)"
   rm -f "$err"
   return 0
