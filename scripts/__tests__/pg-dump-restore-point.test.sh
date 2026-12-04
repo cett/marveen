@@ -40,13 +40,13 @@ mkdir -p "$ROOT/pgbin" "$ROOT/home" "$ROOT/nomount"
 # the fake client tools: log every call, and behave as their control variables say
 cat > "$ROOT/pgbin/psql" <<'EOF'
 #!/bin/bash
-printf 'psql %s PGPASSFILE=%s\n' "$*" "${PGPASSFILE:-}" >> "$PG_LOG"
+printf 'psql %s PGPASSFILE=%s MARVEEN_PG_URL=%s PGPASSWORD=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${PGPASSWORD-unset}" >> "$PG_LOG"
 [[ -n "${PGSTUB_FAIL:-}" ]] && exit 1
 echo "${PGSTUB_SERVER:-160004}"
 EOF
 cat > "$ROOT/pgbin/pg_dump" <<'EOF'
 #!/bin/bash
-printf 'pg_dump %s PGPASSFILE=%s\n' "$*" "${PGPASSFILE:-}" >> "$PG_LOG"
+printf 'pg_dump %s PGPASSFILE=%s MARVEEN_PG_URL=%s PGPASSWORD=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${PGPASSWORD-unset}" >> "$PG_LOG"
 if [[ "${1:-}" == "--version" ]]; then echo "pg_dump (PostgreSQL) ${PGDUMP_VERSION:-16.4}"; exit 0; fi
 out=""; prev=""
 for a in "$@"; do [[ "$prev" == "-f" ]] && out="$a"; prev="$a"; done
@@ -207,7 +207,8 @@ if [[ $RC -ne 0 ]] && grep -q 'cannot read the server version' <<<"$OUT" && [[ "
 R="$(mk_install d19)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 URL_CANARY="postgres://canary-user:URLCANARY-$RANDOM@canary-host.invalid:5432/canary"
 EXTRA=("${PG[@]}" "MARVEEN_PG_URL=$URL_CANARY"); run_pg "$R" d19 --pg-dump
-if [[ $RC -eq 0 ]] && ! grep -rqF "URLCANARY" "$R/store/backups" && ! grep -qF "URLCANARY" <<<"$OUT" && ! grep -qF "URLCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG"; then
+if [[ $RC -eq 0 ]] && ! grep -rqF "URLCANARY" "$R/store/backups" && ! grep -qF "URLCANARY" <<<"$OUT" && ! grep -qF "URLCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG" \
+  && grep -q 'MARVEEN_PG_URL=unset PGPASSWORD=unset' "$PG_LOG"; then
   pass "D19: the serving URL canary reaches no tool, output or snapshot; the dump uses the backup role"; else fail "D19 serving URL" "no canary anywhere, dump via the backup role" "exit $RC"; fi
 
 echo

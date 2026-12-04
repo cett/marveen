@@ -75,6 +75,8 @@ pg_dump_restore_point() {
   local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
   local limit="${PG_DUMP_TIMEOUT_SECS:-900}"
   local dump="$dest/marveen-pg.dump" err="$dest/.pg-dump.err"
+  # The serving URL and the owner URL, and a password in the environment, never reach the client tools: they are not used.
+  unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
   local mode psql pgd pgr server_num server_major client_major restore_major
 
   [ -f "$passfile" ] || { pg_dump_die "no backup passfile at $passfile" "$dest"; return 1; }
