@@ -219,6 +219,8 @@ exits non-zero with `backup FAILED: no restore point (<reason>)` and leaves no p
 
 On a SQLite install the flag is refused with exit 1, and nothing is created.
 
+A failed run does not rotate the snapshots: the older restore points stay, and the failed run's own directory is the only new one.
+
 Each retained snapshot that carries a dump costs the size of that dump on disk: with the default of ten snapshots, ten dumps.
 
 ## Open items
