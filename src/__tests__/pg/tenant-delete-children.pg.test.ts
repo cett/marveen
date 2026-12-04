@@ -22,6 +22,13 @@ const NOW = Math.floor(Date.now() / 1000)
 
 beforeAll(async () => {
   db = await createPgTestDb()
+  // The explicit SQL of the delete is tested alone: the six keys of migration 0010 are dropped here, as the owner, in this throw-away
+  // database (the cascade is covered by via-parent-foreign-keys.pg.test.ts).
+  for (const [table, key] of [['kanban_card_events', 'kanban_card_events_card_id_fkey'], ['kanban_card_labels', 'kanban_card_labels_card_id_fkey'],
+    ['kanban_comments', 'kanban_comments_card_id_fkey'], ['idea_comments', 'idea_comments_idea_id_fkey'],
+    ['idea_status_log', 'idea_status_log_idea_id_fkey'], ['skill_revision_files', 'skill_revision_files_revision_id_fkey']]) {
+    await db.pool.query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${key}`)
+  }
   await db.pool.query(
     "INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-x', 'Tenant X', 1), ('tenant-y', 'Tenant Y', 1), ('tenant-z', 'Tenant Z', 1) ON CONFLICT DO NOTHING",
   )
