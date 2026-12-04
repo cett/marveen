@@ -57,11 +57,12 @@ async function uncoveredPairs(t: PgTestDb): Promise<string[]> {
 }
 
 describe('O5a: the pinned catalog is exactly the uncovered policy edges of the migrated schema', () => {
-  it('the uncovered pairs read from pg_policy equal the pinned pairs; there are seven; none is left unpinned', async () => {
+  it('the uncovered pairs read from pg_policy equal the pinned pairs; there is one (the lookup); none is left unpinned', async () => {
     const t = await freshTarget()
     const pairs = await uncoveredPairs(t)
     expect(pairs).toEqual(pinnedPairs())
-    expect(pairs).toHaveLength(7)
+    // the six via_parent pairs are backed by foreign keys since migration 0010, so only skill_revisions -> skills is left
+    expect(pairs).toEqual(['skill_revisions -> skills'])
     const uncovered = policyEdgesWithoutForeignKey(await readPolicyEdges(t.ownerPool as unknown as Queryable), await readForeignKeys(t.ownerPool as unknown as Queryable))
     expect(unpinnedPolicyEdges(uncovered)).toEqual([])
   })
@@ -137,11 +138,12 @@ describe('O1 (live shape): the orphan rows of the four pinned child tables are f
       kanban_card_labels: 1,
       kanban_comments: 7,
     })
+    // migration 0010 backs these four pairs with foreign keys, so the orphan rows are named by their constraint, not by a policy edge
     expect(report.plan.orphans.map((f) => f.constraint).sort()).toEqual([
-      'via_parent:idea_comments(idea_id)->idea_box(id)',
-      'via_parent:kanban_card_events(card_id)->kanban_cards(id)',
-      'via_parent:kanban_card_labels(card_id)->kanban_cards(id)',
-      'via_parent:kanban_comments(card_id)->kanban_cards(id)',
+      'idea_comments_idea_id_fkey',
+      'kanban_card_events_card_id_fkey',
+      'kanban_card_labels_card_id_fkey',
+      'kanban_comments_card_id_fkey',
     ])
     // one refusal per finding, all of them in this one report
     expect(report.refusals.filter((r) => /orphan row\(s\)/.test(r.reason))).toHaveLength(4)

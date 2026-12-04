@@ -180,14 +180,12 @@ export type PinnedPolicyEdge =
   | { kind: 'parent'; child: string; parent: string; childColumns: string[]; parentColumns: string[] }
   | { kind: 'lookup'; child: string; parent: string; reason: string }
 
-/** The catalog of the current schema (the seven uncovered edges of the 2026-11-24 baseline). */
+/**
+ * The catalog of the current schema: the uncovered policy edges. The six via_parent child tables were pinned here until
+ * migration 0010 gave each a foreign key (ON DELETE CASCADE), which covers the pair; their pins are gone. Only the lookup
+ * edge of skill_revisions is left, a policy that reads skills, not a parent key.
+ */
 export const PINNED_POLICY_EDGES: PinnedPolicyEdge[] = [
-  { kind: 'parent', child: 'idea_comments', parent: 'idea_box', childColumns: ['idea_id'], parentColumns: ['id'] },
-  { kind: 'parent', child: 'idea_status_log', parent: 'idea_box', childColumns: ['idea_id'], parentColumns: ['id'] },
-  { kind: 'parent', child: 'kanban_card_events', parent: 'kanban_cards', childColumns: ['card_id'], parentColumns: ['id'] },
-  { kind: 'parent', child: 'kanban_card_labels', parent: 'kanban_cards', childColumns: ['card_id'], parentColumns: ['id'] },
-  { kind: 'parent', child: 'kanban_comments', parent: 'kanban_cards', childColumns: ['card_id'], parentColumns: ['id'] },
-  { kind: 'parent', child: 'skill_revision_files', parent: 'skill_revisions', childColumns: ['revision_id'], parentColumns: ['id'] },
   {
     kind: 'lookup',
     child: 'skill_revisions',
