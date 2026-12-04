@@ -41,6 +41,7 @@ mkdir -p "$ROOT/pgbin" "$ROOT/home" "$ROOT/nomount"
 cat > "$ROOT/pgbin/psql" <<'EOF'
 #!/bin/bash
 printf 'psql %s PGPASSFILE=%s\n' "$*" "${PGPASSFILE:-}" >> "$PG_LOG"
+[[ -n "${PGSTUB_FAIL:-}" ]] && exit 1
 echo "${PGSTUB_SERVER:-160004}"
 EOF
 cat > "$ROOT/pgbin/pg_dump" <<'EOF'
@@ -57,7 +58,7 @@ EOF
 cat > "$ROOT/pgbin/pg_restore" <<'EOF'
 #!/bin/bash
 printf 'pg_restore %s\n' "$*" >> "$PG_LOG"
-if [[ "${1:-}" == "--version" ]]; then echo "pg_restore (PostgreSQL) ${PGDUMP_VERSION:-16.4}"; exit 0; fi
+if [[ "${1:-}" == "--version" ]]; then echo "pg_restore (PostgreSQL) ${PGRESTORE_VERSION:-${PGDUMP_VERSION:-16.4}}"; exit 0; fi
 if [[ "${PGRESTORE_RC:-0}" == 0 ]]; then echo ';  Archive created'; echo '1; 0 0 TABLE memories'; fi
 exit "${PGRESTORE_RC:-0}"
 EOF
@@ -87,6 +88,8 @@ run_pg() {
 }
 
 pg_calls() { grep -c "^pg_dump" "$PG_LOG" 2>/dev/null || true; }
+# the dump itself (-Fc), not the version probes (pg_dump --version) that come before it
+dump_runs() { grep -c -- "-Fc" "$PG_LOG" 2>/dev/null || true; }
 dump_files() { find "$1" -name 'marveen-pg.dump*' 2>/dev/null | wc -l | tr -d ' '; }
 PG=(MARVEEN_PG_CONFIGURED=1)
 
@@ -161,6 +164,51 @@ OUT="$(cd "$R" && env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECR
   PG_DRILL_BIN_DIR="$ROOT/pgbin" MARVEEN_PG_CONFIGURED=1 bash scripts/pre-modify-backup.sh --pg-dump d12 2>&1 < /dev/null)"; RC=$?
 if [[ $RC -eq 0 ]] && grep -qF "PGPASSFILE=$ROOT/home/.pgpass-marveen-backup" "$PG_LOG"; then
   pass "D12: no override: the default passfile is the backup role's under HOME"; else fail "D12 default passfile" "exit 0 and PGPASSFILE under HOME" "exit $RC: $(head -c 160 <<<"$OUT")"; fi
+
+# D13 (F1): a failed run does not rotate: ten older snapshots and the failed one, eleven, all remain
+R="$(mk_install d13)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+for i in 1 2 3 4 5 6 7 8 9 10; do mkdir -p "$R/store/backups/20261101-0000$(printf '%02d' "$i")-old$i"; done
+EXTRA=("${PG[@]}" PGDUMP_RC=1); run_pg "$R" d13 --pg-dump
+COUNT="$(ls -1d "$R"/store/backups/*/ | wc -l | tr -d ' ')"
+if [[ $RC -ne 0 && "$COUNT" == 11 ]]; then pass "D13: a failed --pg-dump does not rotate: 10 older snapshots and the failed one remain"; else fail "D13 rotation" "11 snapshot dirs and exit non-zero" "$COUNT dirs, exit $RC"; fi
+
+# D14: a successful run still rotates to the newest ten
+R="$(mk_install d14)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+for i in 1 2 3 4 5 6 7 8 9 10; do mkdir -p "$R/store/backups/20261101-0000$(printf '%02d' "$i")-old$i"; done
+EXTRA=("${PG[@]}"); run_pg "$R" d14 --pg-dump
+COUNT="$(ls -1d "$R"/store/backups/*/ | wc -l | tr -d ' ')"
+if [[ $RC -eq 0 && "$COUNT" == 10 && ! -d "$R/store/backups/20261101-000001-old1" ]]; then pass "D14: a successful run rotates to the newest ten (the oldest goes)"; else fail "D14 rotation" "10 dirs, the oldest gone, exit 0" "$COUNT dirs, exit $RC"; fi
+
+# D15 (F2): an unknown option (a typo of --pg-dump) is refused before anything is created, and runs no pg_dump
+R="$(mk_install d15)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}"); run_pg "$R" d15 --pg-dumps
+if [[ $RC -eq 2 ]] && grep -q 'unknown option --pg-dumps' <<<"$OUT" && [[ "$(pg_calls)" == 0 && ! -d "$R/store/backups" ]]; then
+  pass "D15: an unknown option: exit 2, named, no pg_dump, no snapshot directory"; else fail "D15 unknown option" "exit 2, named, nothing created" "exit $RC: $(head -c 160 <<<"$OUT")"; fi
+
+# D16 (G1): the pg_restore client major is checked on its own
+R="$(mk_install d16)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGRESTORE_VERSION=15.8); run_pg "$R" d16 --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'not the server.s major' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 && "$(dump_runs)" == 0 ]]; then
+  pass "D16: pg_restore 15 against server 16: exit $RC, refused, no dump"; else fail "D16 pg_restore major" "non-zero, major message, no dump" "exit $RC: $(tail -n 3 <<<"$OUT" | tr "\n" "|")"; fi
+
+# D17 (G1): the server major is checked on its own: a client 16 against a server 15
+R="$(mk_install d17)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGSTUB_SERVER=150004); run_pg "$R" d17 --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'not the server.s major' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 ]]; then
+  pass "D17: client 16 against server 15: exit $RC, refused, no dump"; else fail "D17 server major" "non-zero, major message, no dump" "exit $RC: $(head -c 160 <<<"$OUT")"; fi
+
+# D18: the server version cannot be read (psql fails): fail closed, no dump
+R="$(mk_install d18)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGSTUB_FAIL=1); run_pg "$R" d18 --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'cannot read the server version' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 && "$(dump_runs)" == 0 ]]; then
+  pass "D18: the server version cannot be read: exit $RC, fails closed, no dump"; else fail "D18 psql error" "non-zero, cannot-read message, no dump" "exit $RC: $(tail -n 3 <<<"$OUT" | tr "\n" "|")"; fi
+
+# D19 (G2): the serving URL never reaches the tools: a canary MARVEEN_PG_URL is in no output, log or snapshot
+R="$(mk_install d19)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+URL_CANARY="postgres://canary-user:URLCANARY-$RANDOM@canary-host.invalid:5432/canary"
+EXTRA=("${PG[@]}" "MARVEEN_PG_URL=$URL_CANARY"); run_pg "$R" d19 --pg-dump
+if [[ $RC -eq 0 ]] && ! grep -rqF "URLCANARY" "$R/store/backups" && ! grep -qF "URLCANARY" <<<"$OUT" && ! grep -qF "URLCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG"; then
+  pass "D19: the serving URL canary reaches no tool, output or snapshot; the dump uses the backup role"; else fail "D19 serving URL" "no canary anywhere, dump via the backup role" "exit $RC"; fi
 
 echo
 echo "pre-modify-backup --pg-dump: $PASS passed, $FAIL failed"
