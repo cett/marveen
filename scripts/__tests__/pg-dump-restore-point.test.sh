@@ -15,10 +15,14 @@
 #   D6  success: exit 0, the dump is mode 0600, the sidecar is "<sha256>  <path>" and matches, the last line says
 #       DATABASE INCLUDED with the size and the sha256 prefix
 #   D7  the passfile content (a unique canary) is never in stdout, stderr or any file of the snapshot
-#   D8  pg_dump gets -w, -Fc, -U marveen_backup, and PGPASSFILE is the passfile path
+#   D8  each client line carries the backup role's facts on its own: the psql calls and the pg_dump dump (-Fc) have
+#       PGPASSFILE=<passfile>, -w, -U marveen_backup and PGCONNECT_TIMEOUT=10
 #   D9  client and server majors differ (pg_dump 15, server 16): exit 1, the message names the versions, no dump
 #   D10 --pg-dump on a SQLite install: exit 1, the refusal names the reason, no pg_dump run, no snapshot directory
 #   D11 time limit: a pg_dump that runs past PG_DUMP_TIMEOUT_SECS is stopped: exit 1, no partial dump
+#   D21 SIGTERM while pg_dump runs: the run fails, no marveen-pg.dump and no sidecar are left (hidden files may remain)
+#   D22 no connection override: psql and pg_dump use 127.0.0.1, 5432, database marveen, role marveen_backup
+#   D23 the default time limit is not 1 s: a dump that takes 3 s finishes with no override
 #
 # Run: bash scripts/__tests__/pg-dump-restore-point.test.sh
 
@@ -40,13 +44,13 @@ mkdir -p "$ROOT/pgbin" "$ROOT/home" "$ROOT/nomount"
 # the fake client tools: log every call, and behave as their control variables say
 cat > "$ROOT/pgbin/psql" <<'EOF'
 #!/bin/bash
-printf 'psql %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" >> "$PG_LOG"
+printf 'psql %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
 [[ -n "${PGSTUB_FAIL:-}" ]] && exit 1
 echo "${PGSTUB_SERVER:-160004}"
 EOF
 cat > "$ROOT/pgbin/pg_dump" <<'EOF'
 #!/bin/bash
-printf 'pg_dump %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" >> "$PG_LOG"
+printf 'pg_dump %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
 if [[ "${1:-}" == "--version" ]]; then echo "pg_dump (PostgreSQL) ${PGDUMP_VERSION:-16.4}"; exit 0; fi
 out=""; prev=""
 for a in "$@"; do [[ "$prev" == "-f" ]] && out="$a"; prev="$a"; done
@@ -90,7 +94,15 @@ run_pg() {
 pg_calls() { grep -c "^pg_dump" "$PG_LOG" 2>/dev/null || true; }
 # the dump itself (-Fc), not the version probes (pg_dump --version) that come before it
 dump_runs() { grep -c -- "-Fc" "$PG_LOG" 2>/dev/null || true; }
-dump_files() { find "$1" -name 'marveen-pg.dump*' 2>/dev/null | wc -l | tr -d ' '; }
+# every file a failed run can leave: the dump, its sidecar, the temporary names (hidden) and the stderr file (hidden)
+dump_files() { find "$1" \( -name 'marveen-pg.dump*' -o -name '.marveen-pg.dump*' -o -name '.pg-dump.err' \) 2>/dev/null | wc -l | tr -d ' '; }
+# lines_missing <regex> <fixed>...: the log lines that match the regex and lack one of the fixed strings
+lines_missing() {
+  local re="$1"; shift
+  grep -E "^$re" "$PG_LOG" 2>/dev/null | while IFS= read -r l; do
+    for s in "$@"; do grep -qF -- "$s" <<<"$l" || { echo "$l"; break; }; done
+  done
+}
 PG=(MARVEEN_PG_CONFIGURED=1)
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -139,9 +151,17 @@ if [[ "$(tail -n 1 <<<"$OUT")" == *'-- DATABASE INCLUDED (pg_dump, '*', sha256 '
 if ! grep -rqF "$CANARY" "$R/store/backups" && ! grep -qF "$CANARY" <<<"$OUT" && ! grep -qF "$CANARY" "$PG_LOG"; then
   pass "D7: the passfile content is in no output and no snapshot file"; else fail "D7 secret leak" "no canary" "found"; fi
 
-# D8: the arguments and the environment of pg_dump
-if grep -q '^pg_dump .*-w' "$PG_LOG" && grep -q '^pg_dump .*-Fc' "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG" && grep -qF "PGPASSFILE=$PASSFILE" "$PG_LOG"; then
-  pass "D8: pg_dump runs with -w, -Fc, -U marveen_backup and PGPASSFILE of the passfile"; else fail "D8 arguments" "-w -Fc -U marveen_backup PGPASSFILE=<passfile>" "$(grep '^pg_dump' "$PG_LOG" | head -1)"; fi
+# D8: each client line carries the backup role's facts on its own (the log of the D6 run). The psql version probe and the
+# pg_dump dump (-Fc) are checked line by line, so a line without its own passfile, -w, role or timeout fails the cell.
+PSQL_N="$(grep -c '^psql ' "$PG_LOG")"
+DUMP_N="$(grep -c -- '^pg_dump .*-Fc' "$PG_LOG")"
+MISS_PSQL="$(lines_missing 'psql ' ' -w ' ' -U marveen_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
+MISS_DUMP="$(lines_missing 'pg_dump .*-Fc' ' -w ' ' -U marveen_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
+if [[ "$PSQL_N" -ge 1 && -z "$MISS_PSQL" && "$DUMP_N" -ge 1 && -z "$MISS_DUMP" ]]; then
+  pass "D8: every psql and pg_dump -Fc line has PGPASSFILE of the passfile, -w, -U marveen_backup and PGCONNECT_TIMEOUT=10"
+else
+  fail "D8 arguments" "each psql and -Fc line: PGPASSFILE=<passfile>, -w, -U marveen_backup, PGCONNECT_TIMEOUT=10" "psql lines $PSQL_N, -Fc lines $DUMP_N; missing: $MISS_PSQL $MISS_DUMP"
+fi
 
 R="$(mk_install d9)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}" PGDUMP_VERSION=15.8); run_pg "$R" d9 --pg-dump
@@ -220,6 +240,36 @@ R="$(mk_install d20)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}" PGDUMP_VERSION=15.8 PGRESTORE_VERSION=16.4); run_pg "$R" d20 --pg-dump
 if [[ $RC -ne 0 ]] && grep -q 'the client is PostgreSQL 15' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 && "$(dump_runs)" == 0 ]]; then
   pass "D20: pg_dump 15, pg_restore 16, server 16: exit $RC, the pg_dump client refused on its own, no dump"; else fail "D20 pg_dump major alone" "non-zero, client 15 named, no dump" "exit $RC: $(tail -n 2 <<<"$OUT" | tr '\n' '|')"; fi
+
+# D21 (SIGTERM): the run is killed while pg_dump writes. No marveen-pg.dump and no sidecar may be left: the dump takes its
+# final name only after it is verified, and the sidecar is in place first. Hidden temporary files may remain.
+R="$(mk_install d21)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+( cd "$R" && exec env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECRET_MOUNT_DIR="$ROOT/nomount" \
+    PG_LOG="$PG_LOG" PG_DRILL_BIN_DIR="$ROOT/pgbin" PG_DRILL_BACKUP_PASSFILE="$PASSFILE" \
+    MARVEEN_PG_CONFIGURED=1 PGDUMP_SLEEP=4 bash scripts/pre-modify-backup.sh --pg-dump d21 ) > "$ROOT/d21.out" 2>&1 < /dev/null &
+KPID=$!
+# wait until the dump is being written (its temporary file, or a dump under the final name, which a wrong order would give)
+for _ in $(seq 1 100); do find "$R/store/backups" \( -name '.marveen-pg.dump.partial' -o -name 'marveen-pg.dump' \) 2>/dev/null | grep -q . && break; sleep 0.1; done
+ALIVE=0; kill -0 "$KPID" 2>/dev/null && ALIVE=1   # the script is still inside pg_dump: the kill is a real mid-dump kill
+kill -TERM "$KPID" 2>/dev/null; wait "$KPID"; KRC=$?
+KILLED_DUMP="$(find "$R/store/backups" -name 'marveen-pg.dump' -o -name 'marveen-pg.dump.sha256' 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "$ALIVE" == 1 && "$KRC" -ne 0 && "$KILLED_DUMP" == 0 ]]; then
+  pass "D21: SIGTERM during pg_dump: exit $KRC, no marveen-pg.dump and no sidecar left"; else fail "D21 SIGTERM" "alive mid-dump, non-zero exit, no marveen-pg.dump or sidecar" "alive $ALIVE, exit $KRC, final-name files $KILLED_DUMP"; fi
+
+# D22: no connection override: the defaults are 127.0.0.1, 5432, database marveen and role marveen_backup, on both the
+# psql line and the pg_dump line
+R="$(mk_install d22)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}"); run_pg "$R" d22 --pg-dump
+DEF_N="$(grep -c -F -- "-h 127.0.0.1 -p 5432 -U marveen_backup -d marveen " "$PG_LOG")"
+if [[ $RC -eq 0 && "$DEF_N" -ge 2 ]]; then
+  pass "D22: the defaults are 127.0.0.1, 5432, marveen_backup and marveen, on the psql and the pg_dump line"; else fail "D22 defaults" "the default host, port, role and database on both lines" "exit $RC, matching lines $DEF_N"; fi
+
+# D23: the default time limit is not 1 s: a dump that takes 3 s finishes with no override of the limit
+R="$(mk_install d23)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGDUMP_SLEEP=3); run_pg "$R" d23 --pg-dump
+# the dump and its sidecar remain; the stderr file is removed on success, so exactly two files match
+if [[ $RC -eq 0 && "$(dump_files "$R/store/backups")" == 2 ]]; then
+  pass "D23: a 3 s dump finishes under the default limit: exit 0, the dump and its sidecar remain"; else fail "D23 default limit" "exit 0, the dump and its sidecar" "exit $RC, files $(dump_files "$R/store/backups"): $(tail -n 1 <<<"$OUT")"; fi
 
 echo
 echo "pre-modify-backup --pg-dump: $PASS passed, $FAIL failed"
