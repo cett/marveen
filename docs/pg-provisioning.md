@@ -203,6 +203,29 @@ The tmux server that runs the agent sessions keeps the environment of whichever 
 
 The override `MARVEEN_PG_ALLOW_NEWER_DATABASE=1` lets the process start on a database that is newer than the build (after a rollback). It is read from the process environment only, never from the `.env` file or the secret mount. With it on, nothing is migrated and every boot logs a warning; the state is shown at the admin endpoint `GET /api/admin/pg-runtime-status`. Turn it off again once the build matches the database. The marker `MARVEEN_PG_CONFIGURED` is inherited the same way: if you later switch the install back to SQLite (the URL removed), a long-lived tmux server still passes the marker, so new sessions refuse to open SQLite until the tmux server is restarted.
 
+## A fresh restore point before a risky change
+
+`scripts/pre-modify-backup.sh --pg-dump <label>` takes a fresh PostgreSQL dump into the snapshot directory
+`store/backups/<timestamp>-<label>/` before a change. The flag is opt-in: without it the script does what it did before, and
+the nightly dump and the weekly drill are unchanged.
+
+It needs nothing new. It uses the backup role's passfile (`~/.pgpass-marveen-backup`, mode 0600, the one the nightly dump and
+the drill already use) and the drill's connection settings (`PG_DRILL_HOST`, `PG_DRILL_PORT`, `PG_DRILL_DB`,
+`PG_DRILL_BIN_DIR`). A passfile that is not mode 0600 is refused. The passfile is never read or printed.
+
+The dump is verified with `pg_restore -l` and carries a sha256 sidecar. If the dump cannot be made and verified, the script
+exits non-zero with `backup FAILED: no restore point (<reason>)` and removes the partial dump. A run that is killed by a signal
+(a timeout of the caller, Ctrl-C) leaves at most a hidden temporary file (`.marveen-pg.dump.partial`, `.pg-dump.err`): a
+`marveen-pg.dump` never exists without its sidecar, because the dump takes its final name only after it is verified and its
+sidecar is in place. Remove such a hidden file by hand; the next run uses a new snapshot directory. A successful run ends with
+`DATABASE INCLUDED (pg_dump, <size>, sha256 <prefix>)`.
+
+On a SQLite install the flag is refused with exit 1, and nothing is created.
+
+A failed run does not rotate the snapshots: the older restore points stay, and the failed run's own directory is the only new one.
+
+Each retained snapshot that carries a dump costs the size of that dump on disk: with the default of ten snapshots, ten dumps.
+
 ## Open items
 
 - The owner URL stays in the module memory for the life of the process after the schema step. It is the same exposure as before the scrub. A later change can drop it after the step.
