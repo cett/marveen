@@ -26,6 +26,8 @@ LABEL=manual
 for arg in "$@"; do
   case "$arg" in
     --pg-dump) PG_DUMP=1 ;;
+    # an unknown option is refused before anything is created: a typo (--pg-dumps) must not become a label and exit 0
+    --*) echo "pre-modify-backup: unknown option $arg (the only option is --pg-dump)" >&2; exit 2 ;;
     *) LABEL="$arg" ;;
   esac
 done
@@ -222,8 +224,9 @@ fi
 git -C "$REPO" rev-parse HEAD          > "$DEST/git-HEAD.txt"    2>/dev/null
 git -C "$REPO" branch --show-current   > "$DEST/git-branch.txt"  2>/dev/null
 
-# Rotate: keep the newest $KEEP snapshot dirs, remove older ones.
-if [ -d "$BKDIR" ]; then
+# Rotate: keep the newest $KEEP snapshot dirs, remove older ones. Not after a failed --pg-dump: the caller asked for a restore
+# point and got none, and a failed run must not cost the older restore points their place (F1).
+if [ "${PG_DUMP_FAILED:-0}" -eq 0 ] && [ -d "$BKDIR" ]; then
   ls -1dt "$BKDIR"/*/ 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
     rm -rf "$old" && echo "  pruned old snapshot: $(basename "$old")"
   done
