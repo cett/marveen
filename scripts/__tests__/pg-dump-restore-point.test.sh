@@ -126,7 +126,8 @@ R="$(mk_install d6)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}"); run_pg "$R" d6 --pg-dump
 DUMP="$(ls -1 "$R"/store/backups/*-d6/marveen-pg.dump 2>/dev/null | head -1)"
 if [[ $RC -eq 0 && -f "$DUMP" ]]; then pass "D6: success: exit 0, the dump is there"; else fail "D6 success" "exit 0 and a dump" "exit $RC"; fi
-if [[ -n "$DUMP" && "$(stat -f '%Lp' "$DUMP" 2>/dev/null || stat -c '%a' "$DUMP")" == 600 ]]; then pass "D6: the dump is mode 0600"; else fail "D6 mode" "600" "$(stat -f '%Lp' "$DUMP" 2>/dev/null || stat -c '%a' "$DUMP")"; fi
+MODE="$(stat -c '%a' "$DUMP" 2>/dev/null || stat -f '%Lp' "$DUMP" 2>/dev/null || true)"  # GNU first: on Linux, stat -f is filesystem status
+if [[ -n "$DUMP" && "$MODE" == 600 ]]; then pass "D6: the dump is mode 0600"; else fail "D6 mode" "600" "$MODE"; fi
 # the path in the sidecar is the script's own (physical, pwd -P) path: /var and /private/var name the same directory on macOS
 PHYS_DUMP="$(cd "$(dirname "$DUMP")" && pwd -P)/marveen-pg.dump"
 if [[ -f "$DUMP.sha256" ]] && [[ "$(awk '{print $1}' "$DUMP.sha256")" == "$(shasum -a 256 "$DUMP" | awk '{print $1}')" ]] && [[ "$(awk '{print $2}' "$DUMP.sha256")" == "$PHYS_DUMP" ]]; then
