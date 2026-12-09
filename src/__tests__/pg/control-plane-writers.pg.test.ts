@@ -23,6 +23,8 @@ const nextId = (p: string) => `${p}-${++seq}-${randomBytes(3).toString('hex')}`
 beforeAll(async () => {
   db = await createPgTestDb()
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-a', 'Tenant A', 1) ON CONFLICT DO NOTHING")
+  // the import_audit_log rows reference an import source (a foreign key)
+  await db.pool.query("INSERT INTO import_sources (id, type, path, created_at, updated_at, tenant_id) VALUES ('src-probe', 'local', 'probe-folder', 1, 1, 'tenant-a') ON CONFLICT DO NOTHING")
   await bootPgBackend({ url: db.appUrl })
 })
 
@@ -113,6 +115,66 @@ describe('control-plane writer matrix (E0, first half): today every cell is allo
       const out = await attempt(ctx, 'UPDATE cost_budgets SET amount = 2000 WHERE id = ? AND tenant_id = ?', [id, TENANT])
       expect(out).toBe('allowed')
       expect(await count('SELECT COUNT(*) AS n FROM cost_budgets WHERE id = $1 AND amount = 2000', [id])).toBe(1)
+    })
+  })
+
+  describe('vault_secret_acl', () => {
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a grant from a %s context: allowed', async (ctx) => {
+      const secret = nextId('vs')
+      const out = await attempt(ctx, 'INSERT INTO vault_secret_acl (vault_secret_id, tenant_id, grantee) VALUES (?, ?, ?)', [secret, TENANT, AGENT])
+      expect(out).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM vault_secret_acl WHERE vault_secret_id = $1', [secret])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE a grant from a %s context: allowed', async (ctx) => {
+      const secret = nextId('vs')
+      await db.pool.query('INSERT INTO vault_secret_acl (vault_secret_id, tenant_id, grantee) VALUES ($1, $2, $3)', [secret, TENANT, AGENT])
+      const out = await attempt(ctx, 'DELETE FROM vault_secret_acl WHERE tenant_id = ? AND vault_secret_id = ?', [TENANT, secret])
+      expect(out).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM vault_secret_acl WHERE vault_secret_id = $1', [secret])).toBe(0)
+    })
+  })
+
+  // The audit tables: the rows of a tenant are writable and deletable by a tenant or an agent context today (the policy is
+  // tenant_isolation FOR ALL). The retention sweep that prunes them runs in the system context (main.ts, memory-decay job).
+  const AUDIT: { table: string; insert: string; update: string; verify: string }[] = [
+    { table: 'agent_audit_log', insert: "INSERT INTO agent_audit_log (agent_id, entity, action, tenant_id) VALUES ('agent-a', 'probe', 'probe', $1) RETURNING id", update: "UPDATE agent_audit_log SET detail = 'changed' WHERE id = ?", verify: 'detail' },
+    { table: 'hook_audit_log', insert: "INSERT INTO hook_audit_log (hook_type, verdict, agent_id, tenant_id) VALUES ('probe', 'allow', 'agent-a', $1) RETURNING id", update: "UPDATE hook_audit_log SET reason = 'changed' WHERE id = ?", verify: 'reason' },
+    { table: 'approval_events', insert: "INSERT INTO approval_events (approval_id, tenant_id, event, created_at) VALUES ('ap-probe', $1, 'probe', 1) RETURNING id", update: "UPDATE approval_events SET reason = 'changed' WHERE id = ?", verify: 'reason' },
+    { table: 'import_audit_log', insert: "INSERT INTO import_audit_log (source_id, run_at, tenant_id) VALUES ('src-probe', 1, $1) RETURNING id", update: 'UPDATE import_audit_log SET files_scanned = 7 WHERE id = ?', verify: 'files_scanned' },
+    { table: 'store_file_audit', insert: "INSERT INTO store_file_audit (rel_path, event_type, created_at, tenant_id) VALUES ('probe.txt', 'probe', 1, $1) RETURNING id", update: 'UPDATE store_file_audit SET file_size = 7 WHERE id = ?', verify: 'file_size' },
+  ]
+  const VERIFY_VALUE: Record<string, string> = { detail: 'changed', reason: 'changed', files_scanned: '7', file_size: '7' }
+
+  describe('audit tables (tenant and agent contexts)', () => {
+    for (const spec of AUDIT) {
+      describe(spec.table, () => {
+        it.each<Ctx>(['tenant', 'agent'])('UPDATE a row from a %s context: allowed', async (ctx) => {
+          const row = await db.pool.query(spec.insert, [TENANT])
+          const id = row.rows[0].id
+          const out = await attempt(ctx, spec.update, [id])
+          expect(out).toBe('allowed')
+          expect(await count(`SELECT COUNT(*) AS n FROM ${spec.table} WHERE id = $1 AND ${spec.verify}::text = $2`, [id, VERIFY_VALUE[spec.verify]])).toBe(1)
+        })
+
+        it.each<Ctx>(['tenant', 'agent'])('DELETE a row from a %s context: allowed', async (ctx) => {
+          const row = await db.pool.query(spec.insert, [TENANT])
+          const id = row.rows[0].id
+          const out = await attempt(ctx, `DELETE FROM ${spec.table} WHERE id = ?`, [id])
+          expect(out).toBe('allowed')
+          expect(await count(`SELECT COUNT(*) AS n FROM ${spec.table} WHERE id = $1`, [id])).toBe(0)
+        })
+      })
+    }
+  })
+
+  describe('retention sweep (system context, as the memory-decay job runs it)', () => {
+    it('DELETE of an agent audit row from the system context: allowed', async () => {
+      const row = await db.pool.query(AUDIT[0].insert, [TENANT])
+      const id = row.rows[0].id
+      const out = await runAs.system('memory-decay-probe', () => dbx.run(`DELETE FROM agent_audit_log WHERE id = ?`, id)).then((): Outcome => 'allowed', (e: any): Outcome => `refused:${e?.code ?? 'error'}`)
+      expect(out).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM agent_audit_log WHERE id = $1', [id])).toBe(0)
     })
   })
 })
