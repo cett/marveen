@@ -16,6 +16,13 @@ import { agentDir } from './agent-config.js'
 import { sanitizeAgentName } from './sanitize.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 
+// Every tar below runs synchronously inside the dashboard process: a tar that hangs (a stalled network volume, a bundle on a
+// dead mount) would freeze the whole process (HTTP, timers, ticks) with it. A generous bound turns the hang into the failure
+// each caller already handles for a failed tar (an "Invalid bundle: could not extract" error, or the throw of an export).
+// A source cell (agent-bundle-tar-timeout.test.ts) pins that every tar call in this file carries it.
+export const TAR_TIMEOUT_MS = 120_000
+const TAR_EXEC_OPTIONS = { timeout: TAR_TIMEOUT_MS } as const
+
 // Portable per-agent export/import bundle.
 //
 // An "agent" on disk is the directory `agents/<name>/`. This module packs that
@@ -175,7 +182,7 @@ export function exportAgentBundle(
     // Single plain tar over the staging dir -- identical output on bsdtar and
     // GNU tar (see backup.sh). `-C stage .` keeps names clean (no temp prefix).
     mkdirSync(join(outPath, '..'), { recursive: true })
-    execFileSync('tar', ['-czf', outPath, '-C', stage, 'manifest.json', 'agent'])
+    execFileSync('tar', ['-czf', outPath, '-C', stage, 'manifest.json', 'agent'], TAR_EXEC_OPTIONS)
     return manifest
   } finally {
     rmSync(stage, { recursive: true, force: true })
@@ -256,7 +263,7 @@ export function importAgentBundle(
     // Extract into an isolated dir. tar's own path-traversal guard plus our
     // staged layout (manifest.json + agent/) mean nothing escapes extractRoot.
     try {
-      execFileSync('tar', ['-xzf', bundlePath, '-C', extractRoot])
+      execFileSync('tar', ['-xzf', bundlePath, '-C', extractRoot], TAR_EXEC_OPTIONS)
     } catch {
       throw new Error('Invalid bundle: could not extract (not a gzip tar archive?)')
     }
@@ -352,7 +359,7 @@ export function exportAllAgentsBundle(
     writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2))
 
     mkdirSync(join(outPath, '..'), { recursive: true })
-    execFileSync('tar', ['-czf', outPath, '-C', stage, 'manifest.json', 'agents'])
+    execFileSync('tar', ['-czf', outPath, '-C', stage, 'manifest.json', 'agents'], TAR_EXEC_OPTIONS)
     return manifest
   } finally {
     rmSync(stage, { recursive: true, force: true })
@@ -400,7 +407,7 @@ export function peekBundleKind(bundle: Buffer): 'agent' | 'fleet' {
     const bundlePath = join(work, 'bundle.tar.gz')
     writeFileSync(bundlePath, bundle)
     try {
-      execFileSync('tar', ['-xzf', bundlePath, '-C', work, 'manifest.json'])
+      execFileSync('tar', ['-xzf', bundlePath, '-C', work, 'manifest.json'], TAR_EXEC_OPTIONS)
     } catch {
       throw new Error('Invalid bundle: could not extract (not a gzip tar archive?)')
     }
@@ -443,7 +450,7 @@ export function importAllAgentsBundle(
     const extractRoot = join(work, 'extracted')
     mkdirSync(extractRoot, { recursive: true })
     try {
-      execFileSync('tar', ['-xzf', bundlePath, '-C', extractRoot])
+      execFileSync('tar', ['-xzf', bundlePath, '-C', extractRoot], TAR_EXEC_OPTIONS)
     } catch {
       throw new Error('Invalid bundle: could not extract (not a gzip tar archive?)')
     }
