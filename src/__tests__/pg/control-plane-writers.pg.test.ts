@@ -191,6 +191,23 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
     }
     const row = async (id: string) => (await db.pool.query('SELECT * FROM approvals WHERE id = $1', [id])).rows[0]
 
+    // docs/pg-provisioning.md (0012): the trigger fires for the table owner too (row-level security is bypassed by the owner,
+    // a trigger is not), so an operator's psql UPDATE of a decision column with no context is refused, and the documented
+    // way (set_config app.role = system, session-wide, then the UPDATE) works.
+    it('the owner role (the oracle pool) is refused a decision UPDATE with no context, and allowed it after set_config(app.role, system)', async () => {
+      const id = await seed('pending')
+      await expect(db.pool.query("UPDATE approvals SET status = 'approved' WHERE id = $1", [id])).rejects.toMatchObject({ code: '42501' })
+      expect((await row(id)).status).toBe('pending')
+      const client = await db.pool.connect()
+      try {
+        await client.query("SELECT set_config('app.role', 'system', false)")
+        await client.query("UPDATE approvals SET status = 'approved' WHERE id = $1", [id])
+      } finally {
+        client.release(true) // destroy the connection: the session-wide setting must not return to the pool
+      }
+      expect((await row(id)).status).toBe('approved')
+    })
+
     it.each<Ctx>(['tenant', 'agent'])('INSERT a pending approval from a %s context: allowed', async (ctx) => {
       const id = nextId('ap')
       const out = await attempt(ctx, "INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id) VALUES (?, ?, 'probe', 'probe', 'pending', 1, ?)",
