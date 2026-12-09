@@ -63,6 +63,10 @@ export const RLS_REGISTRY: readonly RlsEntry[] = [
   // changing anything but the consume columns. Not a second class: the row is still the tenant's.
   { table: 'approvals', class: 'A' },
   { table: 'artifacts', class: 'A' },
+  // Class A, with one narrowing from migration 0013 on eight authority tables (channel_allowed_chats, cost_budgets, device_keys,
+  // egress_allowlist, partner_senders, tenant_channel_bindings, vault_bindings, vault_secret_acl): the FOR ALL policy is one policy
+  // per command; SELECT is unchanged and INSERT, UPDATE and DELETE need `app.role() IS DISTINCT FROM 'agent'` unless the context is
+  // privileged (an agent request reads its tenant's rows and never writes them). Not a second class: the row is still the tenant's.
   { table: 'channel_allowed_chats', class: 'A' },
   { table: 'channel_credential_baseline', class: 'A' },
   { table: 'cost_budgets', class: 'A' },

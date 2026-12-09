@@ -94,7 +94,13 @@ const POLICY_NAMES: Record<string, string[]> = {
 }
 // A class A table whose one FOR ALL policy a later migration replaced by one policy per command, all PERMISSIVE (approvals,
 // migration 0012: the INSERT carries the request rule). The list is pinned, not open-ended.
-const NARROWED_POLICY_NAMES: Record<string, string[]> = { approvals: ['approvals_delete', 'approvals_insert', 'approvals_select', 'approvals_update'] }
+const perCommand = (t: string): string[] => [`${t}_delete`, `${t}_insert`, `${t}_select`, `${t}_update`]
+// migration 0013: the eight authority tables whose writes an agent request never makes
+const NO_AGENT_WRITE_TABLES = ['channel_allowed_chats', 'cost_budgets', 'device_keys', 'egress_allowlist', 'partner_senders', 'tenant_channel_bindings', 'vault_bindings', 'vault_secret_acl']
+const NARROWED_POLICY_NAMES: Record<string, string[]> = {
+  approvals: ['approvals_delete', 'approvals_insert', 'approvals_select', 'approvals_update'],
+  ...Object.fromEntries(NO_AGENT_WRITE_TABLES.map((t) => [t, perCommand(t)])),
+}
 const F_POLICY_NAMES: Record<string, string[]> = { tenants: ['own_tenant', 'privileged_write'], skill_tenant_access: ['own_grants', 'privileged_write'] }
 
 describe('the policy names follow the class', () => {
