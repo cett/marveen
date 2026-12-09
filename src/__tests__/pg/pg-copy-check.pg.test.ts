@@ -83,6 +83,26 @@ describe('check: a live database with a vec0 index is green (c1 fixup)', () => {
     // the known index is still skipped by name, not refused
     expect(report.refusals.map((r) => r.table)).not.toContain('vec_memories')
   })
+
+  it('the real shadow tables of an unknown FTS5 table are refused one by one, as SQLite-only tables; the known indexes keep skipping theirs', async () => {
+    const t = await freshTarget()
+    // CREATE VIRTUAL TABLE ... USING fts5 makes the five real shadow tables itself; nothing here names them
+    const sqlitePath = buildSqlite((db) => { db.exec('CREATE VIRTUAL TABLE notes_fts USING fts5(body)') })
+    const report = await runCheck({ sqlitePath, pgUrl: t.ownerUrl })
+    expect(report.ok).toBe(false)
+    // exactly the unknown table and its five shadow tables: nothing else is refused (a known index's shadow tables are skipped)
+    const shadows = ['notes_fts_config', 'notes_fts_content', 'notes_fts_data', 'notes_fts_docsize', 'notes_fts_idx']
+    expect(report.refusals.map((r) => r.table).sort()).toEqual(['notes_fts', ...shadows])
+    for (const name of shadows) {
+      const refusal = report.refusals.find((r) => r.table === name)
+      // the same wording as any SQLite table the PostgreSQL schema does not have: it must be ported or skipped on purpose
+      expect(refusal?.reason, `reason of ${name}`).toMatch(/^a SQLite table with no PostgreSQL table \(not on the skip list\)/)
+    }
+    // contrast: the shadow tables of a listed FTS5 index are skipped by name with their own reason, never refused
+    const known = report.plan.skipped.filter((sk) => /^(memories|artifacts|workspace_docs)_fts_(data|idx|docsize|config|content)$/.test(sk.table))
+    expect(known.length).toBeGreaterThan(0)
+    expect(known.every((sk) => sk.reason === 'FTS5 shadow table')).toBe(true)
+  })
 })
 
 describe('check: a green plan on a fresh owner target', () => {
