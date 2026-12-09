@@ -15,6 +15,7 @@ import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
 import type { RouteContext } from '../../web/routes/types.js'
 import { tryHandleSkills } from '../../web/routes/skills.js'
+import { tryHandleSkillSync } from '../../web/routes/skill-sync.js'
 import { normalizePath } from '../../web/routes/versioning.js'
 
 // The legacy file-backed PUT /api/skills/<name> looks at ~/.claude/skills/<name>: the home is a temp dir with the skill folder in it.
@@ -63,12 +64,14 @@ beforeAll(async () => {
 })
 afterAll(async () => { setBackend(null); await db.close() })
 
-interface Who { role: string; tenantId: string | null; kind: 'token' | 'session' }
+interface Who { role: string; tenantId: string | null; kind: 'token' | 'session'; tokenAgentId?: string }
 const MAIN_BEARER: Who = { role: 'admin', tenantId: 'default', kind: 'token' }
 const GLOBAL_ADMIN_SESSION: Who = { role: 'admin', tenantId: null, kind: 'session' }
 const TENANT_ADMIN_SESSION: Who = { role: 'admin', tenantId: 'tenant-t1', kind: 'session' }
+// a fleet-agent token: the role of an ordinary agent, tied to its own agent id (a neutral fixture name)
+const FLEET_TOKEN: Who = { role: 'fleet_agent', tenantId: 'default', kind: 'token', tokenAgentId: 'agent-b' }
 
-async function call(method: string, path: string, who: Who, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+async function call(method: string, path: string, who: Who, body?: unknown, headers: Record<string, string> = {}, handler: (ctx: RouteContext) => Promise<boolean> = tryHandleSkills): Promise<{ status: number; body: Record<string, unknown> }> {
   const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))]), { method, headers })
   const out = { status: 200, body: {} as Record<string, unknown> }
   const res = {
@@ -79,11 +82,11 @@ async function call(method: string, path: string, who: Who, body?: unknown, head
   const url = new URL(`http://localhost:3420${path}`)
   const { path: norm } = normalizePath(url.pathname)
   const ctx = {
-    req, res, path: norm, method, url, role: who.role, tenantId: who.tenantId ?? undefined,
+    req, res, path: norm, method, url, role: who.role, tenantId: who.tenantId ?? undefined, tokenAgentId: who.tokenAgentId, agentId: who.tokenAgentId,
     auth: who.kind === 'token' ? { kind: 'token', tokenName: 'probe' } : { kind: 'session', user: 'user-t1-admin' },
   } as unknown as RouteContext
   try {
-    await runAsRequest({ authenticated: true, role: who.role, tenantId: who.tenantId }, () => tryHandleSkills(ctx))
+    await runAsRequest({ authenticated: true, role: who.role, tenantId: who.tenantId }, () => handler(ctx))
   } catch (err) {
     // The catch of the request handler: a database refusal is 403, anything else the generic 500.
     if (!answerRlsRefusal(err, res, method, norm)) { out.status = 500; out.body = { error: 'internal_error' } }
@@ -91,6 +94,8 @@ async function call(method: string, path: string, who: Who, body?: unknown, head
   return out
 }
 
+// The hint of a refused global skill write, pinned as TEXT here (not imported): a reworded or leaked-into hint must fail a cell.
+const GLOBAL_SKILL_HINT = 'A global skill is changed from the dashboard by the global-admin session, not with the main-agent token.'
 const GX = encodeURIComponent('global/gx')
 const FILE = encodeURIComponent('references/a.md')
 let revisionId = 0
@@ -260,14 +265,12 @@ describe('the global-admin callers pass the four global guards (the guard grants
     expect(n).toBe(1)
   })
 
-  it('KNOWN GAP: refused by the database for the bearer (a tenant context); the fix flips this cell on purpose: PUT create of a global id by the main bearer', async () => {
-    // KNOWN GAP, on purpose: the route guard lets the bearer through, the database refuses the insert. A fix that allows it flips this
-    // expectation (the answer and the row), and that change is the point of the cell.
+  it('a global skill is changed from the dashboard: refused by the database for the bearer (a tenant context), answered with the way out: PUT create of a global id by the main bearer', async () => {
     // the bearer is an admin of the default tenant: the route guard lets it through, and the database's own policy refuses an
-    // insert of a global row from a tenant context (the second lock, answered with the generic RLS 403). Pinned as measured.
+    // insert of a global row from a tenant context (the second lock). The answer is 403 forbidden as ever; only the hint names the way out. Pinned as measured.
     const r = await call('PUT', `/api/skills/sql/${encodeURIComponent('global/gz-put-b')}`, MAIN_BEARER, { content: 'admin text' })
     expect(r.status).toBe(403)
-    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    expect(r.body).toEqual({ error: 'forbidden', hint: GLOBAL_SKILL_HINT })
     const n = Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id = 'global/gz-put-b'")).rows[0].n)
     expect(n).toBe(0)
   })
@@ -294,6 +297,76 @@ describe('the global-admin callers pass the four global guards (the guard grants
   })
 })
 
+
+// The main-agent bearer is a global admin for the route guard and a tenant context for the database: every writer of a global skill
+// is refused by the database (403 forbidden, the token is unchanged) and now says where a global skill is changed. The row, its
+// files, its grants and its revisions stay as they were. The two callers that are refused EARLIER keep their own, different answers.
+describe('the main bearer on every writer of a global skill: 403 forbidden with the way out, nothing written', () => {
+  // the row DELETE goes through the named system job for the global admin (it succeeds, not a refusal); a grant DELETE is a 404 for
+  // the bearer (its own cell below)
+  const BEARER_WRITERS = WRITERS.filter(w => w.name !== 'DELETE /api/skills/sql/<global id>' && !w.name.includes('/access/<tenant>'))
+
+  it.each(BEARER_WRITERS)('$name', async (w) => {
+    const before = await state()
+    const r = await call(w.method, w.path(), MAIN_BEARER, w.body)
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: GLOBAL_SKILL_HINT })
+    expect(await state()).toBe(before)
+  })
+
+  it('DELETE of a grant of a global skill by the bearer is not a refusal at all: the policy shows it no grant row to delete, 404 as before, nothing changes', async () => {
+    const before = await state()
+    const r = await call('DELETE', `/api/skills/sql/${GX}/access/tenant-t2`, MAIN_BEARER)
+    expect(r.status, JSON.stringify(r.body)).toBe(404)
+    expect(r.body.hint).not.toBe(GLOBAL_SKILL_HINT)
+    expect(await state()).toBe(before)
+  })
+
+  it('the hint names no table, policy, column or SQL word', () => {
+    expect(GLOBAL_SKILL_HINT).not.toMatch(/skills?_|policy|rls|row-level|select|insert|update|delete|42501|tenant_id|is_global/i)
+  })
+
+  it('skill-sync write-back of a global skill (the hook path): the same 403 and hint, the row is unchanged', async () => {
+    const before = await state()
+    const r = await call('POST', '/api/skill-sync', MAIN_BEARER, { kind: 'skill', skill_id: 'global/gx', content: 'changed by write-back' }, {}, tryHandleSkillSync)
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: GLOBAL_SKILL_HINT })
+    expect(await state()).toBe(before)
+  })
+
+  it('skill-sync write-back of a companion file of a global skill: the same 403 and hint, the files are unchanged', async () => {
+    const before = await state()
+    const r = await call('POST', '/api/skill-sync', MAIN_BEARER, { kind: 'companion', skill_id: 'global/gx', rel_path: 'references/a.md', content_base64: Buffer.from('changed by write-back').toString('base64') }, {}, tryHandleSkillSync)
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: GLOBAL_SKILL_HINT })
+    expect(await state()).toBe(before)
+  })
+
+  it('the hint is for a GLOBAL write only: the database refusal of a write that targets no global skill keeps the generic hint', async () => {
+    // a tenant admin session on the agent-local branch (the row is not global): the generic refusal, as before
+    const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, TENANT_ADMIN_SESSION, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+  })
+
+  it('a tenant admin session and a fleet token get their OWN answers on the same write, not the way-out hint', async () => {
+    const w = { path: `/api/skills/sql/${GX}`, body: { content: 'changed text' } }
+    const before = await state()
+    const tenantAdmin = await call('PUT', w.path, TENANT_ADMIN_SESSION, w.body)
+    expect(tenantAdmin.status).toBe(403)
+    expect(tenantAdmin.body).toEqual({ error: 'forbidden', hint: 'Global admin only' })
+    const fleet = await call('PUT', w.path, FLEET_TOKEN, w.body)
+    expect(fleet.status, JSON.stringify(fleet.body)).toBeGreaterThanOrEqual(400)
+    expect(fleet.body.hint).not.toBe(GLOBAL_SKILL_HINT)
+    expect(tenantAdmin.body.hint).not.toBe(GLOBAL_SKILL_HINT)
+    expect(await state()).toBe(before)
+    // and the fleet token on the write-back route: its own refusal text (own agent skills only), not the way-out hint
+    const sync = await call('POST', '/api/skill-sync', FLEET_TOKEN, { kind: 'skill', skill_id: 'global/gx', content: 'x' }, {}, tryHandleSkillSync)
+    expect(sync.status).toBe(403)
+    expect(sync.body).toEqual({ error: 'forbidden', hint: 'A fleet agent token writes back its own agent skills only (agent/<name>/<skill>)' })
+    expect(await state()).toBe(before)
+  })
+})
 
 // The agent-local branch of the PUT (?agent=<id>): a tenant admin session writes the agent's own row in the fleet tenant. The
 // row is not global (is_global = 0), so no route guard applies; the database is the lock (the RLS check of the skills table refuses a

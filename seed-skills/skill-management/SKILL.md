@@ -86,6 +86,7 @@ description: {one-line, specific about triggers}
 ```
 
 4. Save it through the API (the skills DB is the source of truth, `SKILL.md` is a generated cache). Writing a GLOBAL skill is admin-only, and `--token admin` is the MAIN agent's own token: any other agent does not make that call (it is refused) but sends the finished SKILL.md text to the main agent over `/api/messages` and lets it do the PUT. An agent writes its OWN skill (id `agent/<its own id>/{name}`) with its own token, without `--token`. As the main agent, for a global skill: `PUT /api/skills/sql/global%2F{name}` with body `{"content": "<the SKILL.md text>"}` (id `agent/<agent>/{name}` for an agent-local skill; the `/` in the id must be `%2F`; build the JSON with a script, e.g. `python3 -c 'import json,sys; print(json.dumps({"content": sys.stdin.read()}))'`)
+   On a PostgreSQL install even the main-agent token is refused (403) for a global skill write: a global skill is created or changed from the dashboard, by the global-admin session.
    ```bash
    python3 -c 'import json,sys; print(json.dumps({"content": sys.stdin.read()}))' < draft.md \
      | bash scripts/agent-api.sh --token admin PUT /api/skills/sql/global%2F{name} -

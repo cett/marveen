@@ -3,6 +3,7 @@ import { syncCompanionFile, syncSkillContent, syncTenantSkill, type SkillSyncRes
 import { RequestBodyTooLargeError, readBody, json } from '../http-helpers.js'
 import { skillActorFromRoute } from '../skill-actor.js'
 import { recordFleetSkillWriteDenied } from '../token-shadow.js'
+import { markGlobalSkillWrite } from '../rls-refusal-response.js'
 import type { RouteContext } from './types.js'
 
 // POST /api/skill-sync - the write-back half of scripts/hooks/skill-sql-sync.py
@@ -58,6 +59,9 @@ export async function tryHandleSkillSync(ctx: RouteContext): Promise<boolean> {
     return true
   }
   const claimed = (v: unknown): string => (typeof v === 'string' ? v : '')
+  // A write-back of a global skill (id global/<dir>) the database refuses is answered with the global-skill hint (the main-agent
+  // token is a tenant context for the database; a global skill is changed from the dashboard), not the generic one.
+  const markIfGlobalSkill = (skillId: string): void => { if (skillId.startsWith('global/')) markGlobalSkillWrite(res) }
 
   const need = (field: string): true => {
     json(res, { error: 'required', field, hint: `${field} is required` }, 400)
@@ -73,6 +77,7 @@ export async function tryHandleSkillSync(ctx: RouteContext): Promise<boolean> {
     if (!text(body['skill_id'])) return need('skill_id')
     if (typeof body['content'] !== 'string') return need('content')
     if (fleetAgent && !isOwnAgentSkillId(body['skill_id'], ctx.tokenAgentId)) return refuseFleet(body['skill_id'])
+    markIfGlobalSkill(body['skill_id'])
     return reply(await syncSkillContent(body['skill_id'], body['content'], skillActorFromRoute(ctx)))
   }
 
@@ -103,6 +108,7 @@ export async function tryHandleSkillSync(ctx: RouteContext): Promise<boolean> {
     if (fleetAgent && (!isOwnAgentSkillId(body['skill_id'], ctx.tokenAgentId) || (agent !== undefined && agent !== null))) {
       return refuseFleet(claimed(body['skill_id']))
     }
+    markIfGlobalSkill(body['skill_id'])
     return reply(await syncCompanionFile(body['skill_id'], body['rel_path'], Buffer.from(b64, 'base64'), mode as number | undefined, (agent as string | null | undefined) ?? null, skillActorFromRoute(ctx)))
   }
 
