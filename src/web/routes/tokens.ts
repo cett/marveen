@@ -17,12 +17,15 @@
 import { randomBytes, createHash } from 'node:crypto'
 import {
   listApiTokenRows,
-  getApiTokenRowById,
-  insertApiToken,
-  revokeApiToken,
-  rotateApiToken,
+  mintApiToken,
+  revokeApiTokenInScope,
+  rotateApiTokenInScope,
+  apiTokenScope,
   assertValidTokenTenant,
   ApiTokenAlreadyRevokedError,
+  ApiTokenNotFoundError,
+  ApiTokenScopeError,
+  ApiTokenTenantMismatchError,
   InvalidTokenTenantError,
   type ApiTokenRow,
 } from '../../db.js'
@@ -77,6 +80,22 @@ function invalidTenantBody(e: InvalidTokenTenantError): { error: string; field: 
   return { error: 'invalid_value', field: 'tenant_id', hint }
 }
 
+/**
+ * The token writes mint, rotate and revoke open a privileged db job (the named jobs of db/api-tokens.ts), so the route does
+ * not lean on the RBAC prefix gate alone (it only logs in shadow mode): a principal that is not an admin is refused here, for
+ * every role the token carries. Returns true when it answered.
+ */
+function denyNonAdminPrincipal(ctx: RouteContext): boolean {
+  if (ctx.role === 'admin') return false
+  json(ctx.res, { error: 'forbidden', hint: 'admin role required to manage tokens' }, 403)
+  return true
+}
+
+/** The 403 of a tenant context that names another tenant, or of a db context that may not use the token writers at all. */
+function forbiddenTenantBody(): { error: string; field: string; hint: string } {
+  return { error: 'forbidden', field: 'tenant_id', hint: 'tenant_id must be the tenant of the calling token' }
+}
+
 // ── Route handler ─────────────────────────────────────────────────────────────
 
 export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> {
@@ -91,6 +110,7 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
   // POST /api/admin/tokens -- create
   if (method === 'POST' && path === '/api/admin/tokens') {
     if (await denyAgentCredentialIssue(ctx, 'admin.token.create')) return true
+    if (denyNonAdminPrincipal(ctx)) return true
     let parsed: { name?: unknown; role?: unknown; tenant_id?: unknown; expires_in_days?: unknown; agent_id?: unknown }
     try {
       const buf = await readBody(ctx.req)
@@ -147,7 +167,17 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
     // A fleet_agent token carries no tenant of its own: the tenant of a request is derived from the
     // agent's serving context at request time, so the stored value is always the neutral default.
     if (role === 'fleet_agent') tenantId = 'default'
-    else {
+    // A tenant context writes only its own tenant: a body tenant_id that differs (the stored 'default' of a fleet_agent token
+    // included) is refused HERE, before any db call, and mintApiToken throws on it again. The tenant comes from the db context,
+    // never from the body. A context that may not use the writers at all (an agent request, none) is a 403 too.
+    try {
+      const scope = apiTokenScope()
+      if (scope.kind === 'tenant' && scope.tenantId !== tenantId) { json(res, forbiddenTenantBody(), 403); return true }
+    } catch (e) {
+      if (e instanceof ApiTokenScopeError) { json(res, { error: 'forbidden', hint: 'this credential cannot manage tokens' }, 403); return true }
+      throw e
+    }
+    if (role !== 'fleet_agent') {
       // The same check insertApiToken runs (the writer does not trust its callers); here it gives the caller the 400.
       try { await assertValidTokenTenant(tenantId) } catch (e) {
         if (e instanceof InvalidTokenTenantError) { json(res, invalidTenantBody(e), 400); return true }
@@ -163,12 +193,14 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
     const hash = sha256hex(rawToken)
 
     try {
-      const row = await insertApiToken({ tokenHash: hash, name, role, tenantId, createdAt: now, expiresAt, agentId: agentId || null })
+      const row = await mintApiToken({ tokenHash: hash, name, role, tenantId, createdAt: now, expiresAt, agentId: agentId || null })
       logger.info({ tokenId: row.id, name, role, tenantId, agentId: agentId || null }, 'api_token created')
       // Return the raw token value ONCE -- it cannot be recovered after this response.
       json(res, { token: rawToken, ...toPublic(row) }, 201)
     } catch (e) {
       if (e instanceof InvalidTokenTenantError) { json(res, invalidTenantBody(e), 400); return true }
+      if (e instanceof ApiTokenTenantMismatchError) { json(res, forbiddenTenantBody(), 403); return true }
+      if (e instanceof ApiTokenScopeError) { json(res, { error: 'forbidden', hint: 'this credential cannot manage tokens' }, 403); return true }
       logger.error({ err: e }, 'api_token create failed')
       json(res, { error: 'internal_error', hint: 'failed to create token' }, 500)
     }
@@ -179,6 +211,7 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
   const rotateMatch = /^\/api\/admin\/tokens\/(\d+)\/rotate$/.exec(path)
   if (method === 'POST' && rotateMatch) {
     if (await denyAgentCredentialIssue(ctx, 'admin.token.rotate')) return true
+    if (denyNonAdminPrincipal(ctx)) return true
     const id = Number(rotateMatch[1])
 
     let parsed: { expires_in_days?: unknown } = {}
@@ -191,26 +224,22 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
       return true
     }
 
-    const old = await getApiTokenRowById(id)
-    if (!old) { json(res, { error: 'not_found', hint: 'token not found' }, 404); return true }
-    // deliberate: discriminating error response, admin-gated
-    if (old.revoked_at !== null) { json(res, { error: 'conflict', hint: 'token already revoked' }, 409); return true }
-
     const now = Math.floor(Date.now() / 1000)
     const expiresInDays = typeof parsed.expires_in_days === 'number' ? parsed.expires_in_days : null
-    const expiresAt = expiresInDays !== null ? now + expiresInDays * 86400 : old.expires_at
 
     const rawToken = generateToken()
     const hash = sha256hex(rawToken)
 
     try {
-      // Revokes the old token atomically with creating the replacement.
-      const newRow = await rotateApiToken(old, hash, now, expiresAt)
-      logger.info({ oldId: id, newId: newRow.id, name: old.name }, 'api_token rotated')
+      // One transaction in the named job: the old row is read WITH the scope of the calling context (a token of another tenant
+      // is "not found"), revoked and replaced atomically.
+      const newRow = await rotateApiTokenInScope(id, hash, now, expiresInDays)
+      logger.info({ oldId: id, newId: newRow.id, name: newRow.name }, 'api_token rotated')
       json(res, { token: rawToken, ...toPublic(newRow) })
     } catch (e) {
-      // A concurrent rotation or revoke won between the check above and the transaction: same answer as the
-      // pre-check, not a server error.
+      if (e instanceof ApiTokenNotFoundError) { json(res, { error: 'not_found', hint: 'token not found' }, 404); return true }
+      if (e instanceof ApiTokenScopeError) { json(res, { error: 'forbidden', hint: 'this credential cannot manage tokens' }, 403); return true }
+      // deliberate: discriminating error response, admin-gated. Also the answer when a concurrent rotation or revoke won.
       if (e instanceof ApiTokenAlreadyRevokedError) { json(res, { error: 'conflict', hint: 'token already revoked' }, 409); return true }
       // The old row carries a tenant no token may have (a hand-written row): the replacement would copy it. The old
       // token is left as it was; re-issue it with POST /api/admin/tokens instead.
@@ -224,16 +253,20 @@ export async function tryHandleAdminTokens(ctx: RouteContext): Promise<boolean> 
   // DELETE /api/admin/tokens/:id/revoke
   const revokeMatch = /^\/api\/admin\/tokens\/(\d+)\/revoke$/.exec(path)
   if (method === 'DELETE' && revokeMatch) {
+    if (denyNonAdminPrincipal(ctx)) return true
     const id = Number(revokeMatch[1])
-    const row = await getApiTokenRowById(id)
-    if (!row) { json(res, { error: 'not_found', hint: 'token not found' }, 404); return true }
-    // deliberate: discriminating error response, admin-gated
-    if (row.revoked_at !== null) { json(res, { error: 'conflict', hint: 'token already revoked' }, 409); return true }
-
     const now = Math.floor(Date.now() / 1000)
-    await revokeApiToken(id, now)
-    logger.info({ tokenId: id, name: row.name }, 'api_token revoked')
-    json(res, { revoked: true, id })
+    try {
+      const row = await revokeApiTokenInScope(id, now)
+      logger.info({ tokenId: id, name: row.name }, 'api_token revoked')
+      json(res, { revoked: true, id })
+    } catch (e) {
+      if (e instanceof ApiTokenNotFoundError) { json(res, { error: 'not_found', hint: 'token not found' }, 404); return true }
+      if (e instanceof ApiTokenScopeError) { json(res, { error: 'forbidden', hint: 'this credential cannot manage tokens' }, 403); return true }
+      // deliberate: discriminating error response, admin-gated
+      if (e instanceof ApiTokenAlreadyRevokedError) { json(res, { error: 'conflict', hint: 'token already revoked' }, 409); return true }
+      throw e
+    }
     return true
   }
 

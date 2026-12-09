@@ -32,6 +32,8 @@ import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { parseEmailEnvelope } from '../web/email-envelope.js'
 import { APPROVAL_CONSUME_WINDOW_S, parseConsumeWindowSeconds } from '../config.js'
 import { ALL_ROLES, hasPermission, resolveRequiredPermission } from '../web/rbac.js'
+import { asAdmin } from './helpers/as-admin.js'
+import { runAsRequest } from '../db/background-jobs.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
 const MAIN: Caller = { auth: { kind: 'token', tokenName: 'main' }, role: 'fleet_agent', tokenAgentId: 'main-agent' }
@@ -55,7 +57,9 @@ async function call(method: string, path: string, caller: Caller, body?: unknown
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId, tenantId: caller.tenantId } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  // The request context the dashboard opens around a route (web.ts): only a fleet_agent token runs as an agent.
+  const who = { authenticated: caller.auth !== undefined, role: caller.role, agentId: caller.role === 'fleet_agent' ? caller.tokenAgentId : undefined, tenantId: caller.tenantId ?? null }
+  expect(await runAsRequest(who, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 
@@ -73,7 +77,7 @@ async function ask(env: Record<string, unknown> = envelope()) {
   expect(out.status).toBe(201)
   return { id: out.body.id as string, hash: out.body.content_hash as string, env }
 }
-const approveByPerson = async (id: string) => expect(await resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session')).toBe(true)
+const approveByPerson = async (id: string) => expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
 const consume = (id: string, hash: string, caller: Caller = MAIN, extra: Record<string, unknown> = {}) =>
   call('POST', `/api/approvals/${id}/consume`, caller, { content_hash: hash, ...extra })
 const claim = (hash: string, caller: Caller = MAIN, extra: Record<string, unknown> = {}) =>
@@ -133,7 +137,7 @@ describe('POST /api/approvals/:id/consume', () => {
     expect(pending.status).toBe(409)
     expect(pending.body.reason).toBe('not_approved')
     expect(pending.body.approval).toMatchObject({ id: a.id, status: 'pending', consumed_at: null })
-    expect(await resolveApproval(a.id, 'rejected', 'human:session:owner', null, 'dashboard_session')).toBe(true)
+    expect(await asAdmin(() => resolveApproval(a.id, 'rejected', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
     expect((await consume(a.id, a.hash)).body.reason).toBe('not_approved')
     const b = await ask()
     await approveByPerson(b.id)
@@ -145,7 +149,7 @@ describe('POST /api/approvals/:id/consume', () => {
 
   it('refuses an approval a token decided, not a person (advisory-era leftovers)', async () => {
     const { id, hash } = await ask()
-    expect(await resolveApproval(id, 'approved', 'some-token', null, 'bearer')).toBe(true)
+    expect(await asAdmin(() => resolveApproval(id, 'approved', 'some-token', null, 'bearer'))).toBe(true)
     const out = await consume(id, hash)
     expect(out.status).toBe(409)
     expect(out.body.reason).toBe('not_human_decided')
@@ -163,7 +167,7 @@ describe('POST /api/approvals/:id/consume', () => {
 
   it('a row without a hash cannot be used up (hash_mismatch), whatever the category', async () => {
     await createApproval({ id: 'plain-1', agent_id: 'main-agent', category: 'deploy', action_description: 'x' })
-    await resolveApproval('plain-1', 'approved', 'human:session:owner', null, 'dashboard_session')
+    await asAdmin(() => resolveApproval('plain-1', 'approved', 'human:session:owner', null, 'dashboard_session'))
     const out = await consume('plain-1', 'a'.repeat(64))
     expect(out.status).toBe(409)
     expect(out.body.reason).toBe('hash_mismatch')
@@ -232,7 +236,7 @@ describe('any Level 2 category: the server hashes the request and the approval i
     return out.body as { id: string; content_hash: string; tenant_id: string }
   }
   const decide = (id: string, via: 'dashboard_session' | 'bearer') =>
-    resolveApproval(id, 'approved', via === 'bearer' ? 'agent:main-agent' : 'human:session:owner', null, via)
+    asAdmin(() => resolveApproval(id, 'approved', via === 'bearer' ? 'agent:main-agent' : 'human:session:owner', null, via))
 
   it('returns a content_hash computed from exactly the stored values', async () => {
     const a = await askPlain('deploy', MAIN, 'main-agent', '  deploy v2  ', { action_payload: '{"v":2}' })
@@ -399,7 +403,7 @@ describe('POST /api/approvals/claim', () => {
     expect(pending.body).toMatchObject({ reason: 'pending', approval_id: open.id })
     expect(pending.body.approval).toMatchObject({ id: open.id, status: 'pending' })
 
-    expect(await resolveApproval(open.id, 'rejected', 'human:session:owner', null, 'dashboard_session')).toBe(true)
+    expect(await asAdmin(() => resolveApproval(open.id, 'rejected', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
     expect((await claim(open.hash)).body.reason).toBe('rejected')
 
     const old = await ask()
@@ -665,7 +669,7 @@ describe('POST /api/approvals/claim with mode send', () => {
 
   it('does not open a way around the human decision: a token-decided request, a missing grant, another agent, a shared token', async () => {
     const tokenDecided = await ask()
-    expect(await resolveApproval(tokenDecided.id, 'approved', 'agent:main-agent', null, 'bearer')).toBe(true)
+    expect(await asAdmin(() => resolveApproval(tokenDecided.id, 'approved', 'agent:main-agent', null, 'bearer'))).toBe(true)
     const refused = await sendClaim(tokenDecided.hash)
     expect(refused.status).toBe(409)
     expect(refused.body.reason).toBe('not_human_decided')

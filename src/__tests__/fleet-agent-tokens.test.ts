@@ -26,6 +26,7 @@ import { tryHandleToolLog } from '../web/routes/tool-log.js'
 import { tryHandleArtifacts } from '../web/routes/artifacts.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import type { RouteContext, RouteHandler } from '../web/routes/types.js'
+import { runAsRequest } from '../db/background-jobs.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -84,7 +85,12 @@ async function request(rawToken: string | null, method: string, path: string, bo
     agentId: role === 'fleet_agent' && tokenAgentId ? tokenAgentId : undefined,
     auth: auth.kind === 'token' ? { kind: 'token', tokenName: auth.tokenName } : undefined,
   } as unknown as RouteContext
-  for (const h of HANDLERS) if (await h(ctx)) return out
+  // The db context the web server opens for the caller (the token writers read it): tenant, agent or admin.
+  const handled = await runAsRequest({ authenticated: true, role, agentId: role === 'fleet_agent' ? tokenAgentId : undefined, tenantId: resolveTenantId(auth) ?? null }, async () => {
+    for (const h of HANDLERS) if (await h(ctx)) return true
+    return false
+  })
+  if (handled) return out
   out.status = 404
   return out
 }

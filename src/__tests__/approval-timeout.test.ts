@@ -15,6 +15,7 @@ import {
   resolveApproval,
   expireTimedOutApprovals,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 const HOUR = 3600
 const DAY = DEFAULT_APPROVAL_TIMEOUT_MINUTES * 60
@@ -67,26 +68,26 @@ describe('approval deadline in the DB', () => {
 
   it('a request past its deadline cannot be approved or rejected, even before the sweeper ran', async () => {
     await createApproval({ id: 'late', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() - 1 })
-    expect(await resolveApproval('late', 'approved', 'human')).toBe(false)
-    expect(await resolveApproval('late', 'rejected', 'human')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('late', 'approved', 'human'))).toBe(false)
+    expect(await asAdmin(() => resolveApproval('late', 'rejected', 'human'))).toBe(false)
     expect((await getApproval('late'))?.status).toBe('pending')
   })
 
   it('a request exactly at its deadline is already expired', async () => {
     await createApproval({ id: 'edge', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() })
-    expect(await resolveApproval('edge', 'approved', 'human')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('edge', 'approved', 'human'))).toBe(false)
   })
 
   it('a request before its deadline and one without a deadline can still be approved', async () => {
     await createApproval({ id: 'open', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() + 600 })
     await createApproval({ id: 'none', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: null })
-    expect(await resolveApproval('open', 'approved', 'human')).toBe(true)
-    expect(await resolveApproval('none', 'approved', 'human')).toBe(true)
+    expect(await asAdmin(() => resolveApproval('open', 'approved', 'human'))).toBe(true)
+    expect(await asAdmin(() => resolveApproval('none', 'approved', 'human'))).toBe(true)
   })
 
   it('the timeout status itself can still be recorded on an expired request', async () => {
     await createApproval({ id: 'exp', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() - 1 })
-    expect(await resolveApproval('exp', 'timeout', 'agent-a')).toBe(true)
+    expect(await asAdmin(() => resolveApproval('exp', 'timeout', 'agent-a'))).toBe(true)
     expect((await getApproval('exp'))?.status).toBe('timeout')
   })
 
@@ -100,7 +101,7 @@ describe('approval deadline in the DB', () => {
 
   it('the sweeper leaves a decided request alone even when its deadline is in the past', async () => {
     await createApproval({ id: 'done', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() + 600 })
-    await resolveApproval('done', 'approved', 'human')
+    await asAdmin(() => resolveApproval('done', 'approved', 'human'))
     getDb().prepare("UPDATE approvals SET timeout_at = ? WHERE id = 'done'").run(now() - 100)
     expect(await expireTimedOutApprovals()).toBe(0)
     expect(await getApproval('done')).toMatchObject({ status: 'approved', resolved_by: 'human' })
@@ -138,7 +139,7 @@ describe('migration 0067', () => {
     await createApproval({ id: 'old-pending', agent_id: 'a', category: 'email_send', action_description: 'x' })
     await createApproval({ id: 'has-deadline', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: 99 })
     await createApproval({ id: 'was-approved', agent_id: 'a', category: 'email_send', action_description: 'x' })
-    await resolveApproval('was-approved', 'approved', 'human')
+    await asAdmin(() => resolveApproval('was-approved', 'approved', 'human'))
     d.prepare("UPDATE approvals SET requested_at = 1000 WHERE id IN ('old-pending', 'has-deadline', 'was-approved')").run()
     d.exec(sql)
     expect((await getApproval('old-pending'))?.timeout_at).toBe(1000 + HOUR)

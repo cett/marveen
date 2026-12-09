@@ -7,6 +7,7 @@ import { tryHandleBrowserEnroll } from '../web/routes/browser-enroll.js'
 import { tryHandleAdminTokens } from '../web/routes/tokens.js'
 import { resolveApiToken, requiresAuth } from '../web/auth-gate.js'
 import { _resetEnrollCodesForTest, issueEnrollCode } from '../web/browser-enroll-codes.js'
+import { runAsRequest } from '../db/background-jobs.js'
 import type { RouteContext } from '../web/routes/types.js'
 
 interface Out { status: number; body: any; headers: Record<string, string> }
@@ -111,12 +112,12 @@ describe('POST /api/auth/enroll-browser', () => {
   it('shows up in the token list and revokes through the admin route', async () => {
     const r = await enroll(issueEnrollCode().code)
     const list = makeCtx('GET', '/api/admin/tokens', undefined)
-    await tryHandleAdminTokens(list.ctx)
+    await runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' }, () => tryHandleAdminTokens(list.ctx))
     expect(list.out.body.map((t: { id: number }) => t.id)).toContain(r.body.id)
     expect(JSON.stringify(list.out.body)).not.toContain(r.body.token)
 
     const del = makeCtx('DELETE', `/api/admin/tokens/${r.body.id}/revoke`, undefined)
-    await tryHandleAdminTokens(del.ctx)
+    await runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' }, () => tryHandleAdminTokens(del.ctx))
     expect(del.out.body).toEqual({ revoked: true, id: r.body.id })
     expect(await resolveApiToken(r.body.token)).toEqual({ found: false, registeredButInvalid: true })
   })

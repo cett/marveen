@@ -28,6 +28,8 @@ import { tryHandleAutonomy } from '../web/routes/autonomy.js'
 import { SESSION_COOKIE_NAME } from '../web/auth-gate.js'
 import { checkCategory, isHumanOnly, humanSessionOf } from '../web/approval-human-only.js'
 import { useTestDb } from './helpers/with-test-db.js'
+import { testPgRole } from './helpers/pg-app-role.js'
+import { inRequestContext, seedRun } from './helpers/as-admin.js'
 
 // Spelled out as code points so the source carries no invisible or look-alike character itself.
 const ZWSP = String.fromCodePoint(0x200b) // zero-width space
@@ -85,7 +87,8 @@ async function call(method: string, path: string, caller: Caller, body?: object)
   const ctx = {
     req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId, tenantId: caller.tenantId,
   } as unknown as RouteContext
-  const handled = path.startsWith('/api/autonomy') ? await tryHandleAutonomy(ctx) : await tryHandleApprovals(ctx)
+  // the db context the dashboard opens around a request (web.ts): the decision job of resolveApproval reads it (E2-a)
+  const handled = await inRequestContext(ctx, () => (path.startsWith('/api/autonomy') ? tryHandleAutonomy(ctx) : tryHandleApprovals(ctx)))
   expect(handled).toBe(true)
   return out
 }
@@ -170,8 +173,12 @@ describe('deciding a human-only approval (enforce)', () => {
   it('refuses a session that is not a global admin: a viewer, a tenant admin, a tenant agent', async () => {
     const id = await request('email_standing_recipient')
     expect((await patch(id, sessionOf('viewer', 'viewer'))).status).toBe(403)
-    expect((await patch(id, sessionOf('tadmin', 'admin', 'tenant-b'))).status).toBe(403)
-    expect((await patch(id, sessionOf('tagent', 'agent', 'tenant-b'))).status).toBe(403)
+    // In the app-role run the request opens its real tenant block (tenant-b), so row-level security hides the tenant-default
+    // approval and the route answers 404 before its own role check: a stronger wall, the row is untouched (asserted below).
+    // The owner-role run has no such block and keeps the route's 403.
+    const crossTenant = testPgRole() === 'app' ? 404 : 403
+    expect((await patch(id, sessionOf('tadmin', 'admin', 'tenant-b'))).status).toBe(crossTenant)
+    expect((await patch(id, sessionOf('tagent', 'agent', 'tenant-b'))).status).toBe(crossTenant)
     expect((await getApproval(id))?.status).toBe('pending')
   })
 
@@ -213,7 +220,7 @@ describe('deciding a human-only approval (enforce)', () => {
     const id = await request('payment')
     await dbx.run("UPDATE autonomy_categories SET human_only = 1 WHERE key = 'payment'")
     expect((await patch(id, TOKEN)).status).toBe(403) // widened after the request: the pending row is covered too
-    await dbx.run("UPDATE approvals SET human_only = 1 WHERE id = ?", id)
+    await seedRun("UPDATE approvals SET human_only = 1 WHERE id = ?", id)
     await dbx.run("UPDATE autonomy_categories SET human_only = 0 WHERE key = 'payment'")
     expect((await patch(id, TOKEN)).status).toBe(403) // narrowed: the snapshot keeps it human-only
   })

@@ -11,7 +11,7 @@
 // The code store and its brute-force throttle live in web/browser-enroll-codes.ts.
 
 import { randomBytes } from 'node:crypto'
-import { insertApiToken } from '../../db.js'
+import { enrollBrowserApiToken } from '../../db.js'
 import { logger } from '../../logger.js'
 import { readBody, json } from '../http-helpers.js'
 import { consumeEnrollCode, issueEnrollCode } from '../browser-enroll-codes.js'
@@ -68,7 +68,9 @@ export async function tryHandleBrowserEnroll(ctx: RouteContext): Promise<boolean
     const name = `browser ${new Date(now * 1000).toISOString().slice(0, 10)} ${randomBytes(2).toString('hex')}`
     const rawToken = generateToken()
     try {
-      const row = await insertApiToken({ tokenHash: sha256hex(rawToken), name, role: 'admin', tenantId: 'default', createdAt: now, expiresAt: null })
+      // The caller is public (no credential), so the write runs in its own named job, entered only now that the code is consumed;
+      // its scope (tenant default, role admin, no expiry) is fixed in the db function, nothing of it comes from the request.
+      const row = await enrollBrowserApiToken({ tokenHash: sha256hex(rawToken), name, now })
       logger.info({ tokenId: row.id, name }, 'browser enrolled: api_token created')
       // The raw token is returned ONCE; only its hash is stored.
       json(res, { token: rawToken, id: row.id, name: row.name }, 201)

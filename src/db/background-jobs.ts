@@ -121,6 +121,16 @@ export const NOT_DB_TIMER_FILES: Record<string, string> = {
 const JOB_CONTEXT: RunAsOptions = { inheritTrace: false }
 
 /**
+ * The agent id a request opens its context with. Only a `fleet_agent` token runs as an agent. Any other role keeps its
+ * tenant context even when its token carries an agent id: the main agent's own token is an admin token bound to the main
+ * agent, and it must stay a tenant caller (an agent context cannot write the authority tables, migration 0013). The one
+ * place that decides this, so a simplification of the condition is a visible change with a cell against it.
+ */
+export function requestAgentId(role: string | undefined, tokenAgentId: string | undefined): string | undefined {
+  return role === 'fleet_agent' ? tokenAgentId : undefined
+}
+
+/**
  * The context of a request, from what the auth gate resolved: an agent token runs as that agent in its tenant, a
  * tenant caller as the tenant, and a caller without a credential as the `public` role (name `http-public`).
  *

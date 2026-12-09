@@ -92,6 +92,17 @@ const POLICY_NAMES: Record<string, string[]> = {
   C: ['via_parent'], 'C+F': ['own_tenant_skill', 'visible_through_skill'], D1: ['privileged_write', 'read_all'], D2: ['privileged_only'],
   D3: ['append_only', 'privileged_all'], E: ['own_session'],
 }
+// A class A table whose one FOR ALL policy a later migration replaced by one policy per command, all PERMISSIVE (approvals,
+// migration 0012: the INSERT carries the request rule). The list is pinned, not open-ended.
+const perCommand = (t: string): string[] => [`${t}_delete`, `${t}_insert`, `${t}_select`, `${t}_update`]
+// migration 0013: the eight authority tables whose writes an agent request never makes
+const NO_AGENT_WRITE_TABLES = ['channel_allowed_chats', 'cost_budgets', 'device_keys', 'egress_allowlist', 'partner_senders', 'tenant_channel_bindings', 'vault_bindings', 'vault_secret_acl']
+const NARROWED_POLICY_NAMES: Record<string, string[]> = {
+  approvals: ['approvals_delete', 'approvals_insert', 'approvals_select', 'approvals_update'],
+  // migration 0011 (W1): the api_tokens policy is per command too, an admin row is invisible to UPDATE and DELETE from a request
+  api_tokens: perCommand('api_tokens'),
+  ...Object.fromEntries(NO_AGENT_WRITE_TABLES.map((t) => [t, perCommand(t)])),
+}
 const F_POLICY_NAMES: Record<string, string[]> = { tenants: ['own_tenant', 'privileged_write'], skill_tenant_access: ['own_grants', 'privileged_write'] }
 
 describe('the policy names follow the class', () => {
@@ -101,7 +112,7 @@ describe('the policy names follow the class', () => {
     const got = new Map(r.rows.map((x) => [x.tablename, x.names]))
     expect([...got.keys()].sort()).toEqual([...RLS_TABLES].sort())
     for (const e of RLS_REGISTRY) {
-      const want = e.class === 'F' ? F_POLICY_NAMES[e.table] : POLICY_NAMES[e.class + (e.extension ? `+${e.extension}` : '')]
+      const want = NARROWED_POLICY_NAMES[e.table] ?? (e.class === 'F' ? F_POLICY_NAMES[e.table] : POLICY_NAMES[e.class + (e.extension ? `+${e.extension}` : '')])
       expect(got.get(e.table), e.table).toEqual(want)
     }
   })

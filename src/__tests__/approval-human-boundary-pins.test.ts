@@ -28,6 +28,7 @@ import { initDatabase, getDb, getApproval, approvalContentHash } from '../db.js'
 import { HUMAN_DECIDED_CATEGORY } from '../db/vault.js'
 import { EMAIL_SEND_CATEGORY } from '../web/approval-human-only.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
 const MAIN: Caller = { auth: { kind: 'token', tokenName: 'main' }, role: 'fleet_agent', tokenAgentId: 'main-agent' }
@@ -49,7 +50,7 @@ async function call(method: string, path: string, caller: Caller, body?: unknown
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId, tenantId: caller.tenantId } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  expect(await inRequestContext(ctx, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 

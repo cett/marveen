@@ -11,6 +11,7 @@ import {
   initDatabase, getDb, createApproval, getApproval, resolveApproval,
   recordApprovalEvent, listApprovalEvents,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations')
 
@@ -84,16 +85,16 @@ describe('createApproval / getApproval / resolveApproval with the new columns', 
   it('resolveApproval records how the decision arrived, and keeps it NULL when the caller says nothing', async () => {
     await createApproval(base)
     await createApproval({ ...base, id: 'ap-2' })
-    expect(await resolveApproval('ap-1', 'approved', 'human:session:owner', null, 'dashboard_session')).toBe(true)
-    expect(await resolveApproval('ap-2', 'rejected', 'someone')).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-2', 'rejected', 'someone'))).toBe(true)
     expect(await getApproval('ap-1')).toMatchObject({ status: 'approved', resolved_by: 'human:session:owner', resolved_via: 'dashboard_session' })
     expect(await getApproval('ap-2')).toMatchObject({ status: 'rejected', resolved_via: null })
   })
 
   it('a decided approval is not decided twice (the existing guard still holds)', async () => {
     await createApproval(base)
-    expect(await resolveApproval('ap-1', 'approved', 'a', null, 'bearer')).toBe(true)
-    expect(await resolveApproval('ap-1', 'rejected', 'b', null, 'dashboard_session')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'approved', 'a', null, 'bearer'))).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'rejected', 'b', null, 'dashboard_session'))).toBe(false)
     expect(await getApproval('ap-1')).toMatchObject({ status: 'approved', resolved_via: 'bearer' })
   })
 })

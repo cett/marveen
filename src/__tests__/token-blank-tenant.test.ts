@@ -44,7 +44,8 @@ function call(method: string, path: string, body: object): Promise<{ status: num
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path, method, url, role: 'admin', auth: { kind: 'session', user: 'admin-user' } } as RouteContext
-  return tryHandleAdminTokens(ctx).then(() => out)
+  // A global admin session: the db context the web server opens for it (the token writers read it).
+  return runAsRequest({ authenticated: true, role: 'admin', tenantId: null }, () => tryHandleAdminTokens(ctx)).then(() => out)
 }
 const create = (body: object) => call('POST', '/api/admin/tokens', body)
 

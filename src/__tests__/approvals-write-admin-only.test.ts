@@ -12,6 +12,7 @@ import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { hasPermission, ALL_ROLES } from '../web/rbac.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -48,7 +49,7 @@ async function callAs(auth: AuthResult, method: string, path: string, body?: unk
     req, res, path: url.pathname, method, url, role, tenantId: resolveTenantId(auth),
     auth: auth.kind === 'session' ? { kind: 'session', user: auth.user } : undefined,
   } as unknown as RouteContext
-  if (!(await tryHandleApprovals(ctx))) out.status = 404
+  if (!(await inRequestContext(ctx, () => tryHandleApprovals(ctx)))) out.status = 404
   return out
 }
 
