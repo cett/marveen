@@ -21,7 +21,7 @@ import { buildProviderEnv } from './provider-dispatch.js'
 import { buildContinueProbeCommand, buildRemoteLaunchCommand, buildSshExec, cleanStaleSshSockets, ensureControlDir } from './ssh-tmux.js'
 import { parseTelegramToken } from './telegram.js'
 import { getSecret } from './vault.js'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,10 @@ import { FLEET_OAUTH_TOKEN_PATH, buildTelegramMcpServerConfig, ensureIsolatedCha
 import { scheduleIdentitySetup } from './agent-process-identity.js'
 import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { agentRunState, agentSessionName, claudeBin, isAgentRunning, isSessionReadyForPrompt, runTmux, sendPromptToSession, shSingleQuote, tmuxBin } from './agent-process-session.js'
+
+// Pacing between a kill and the next start. An awaited timer, not a synchronous shell sleep: a synchronous sleep froze the whole
+// dashboard (HTTP, timers, ticks) for its duration.
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 function startRemoteAgentProcess(
   name: string,
@@ -164,7 +168,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
   try {
     try {
       runTmux(null, ['kill-session', '-t', session])
-      execSync('sleep 3', { timeout: 5000 })
+      await pause(3000)
     } catch { /* ok */ }
 
     // Reap any orphan poller (bun/node) left over from a previous run BEFORE
@@ -549,7 +553,7 @@ export async function stopAgentProcess(name: string): Promise<{ ok: boolean; err
 
   try {
     runTmux(host, ['kill-session', '-t', session], { timeout: 5000 })
-    execSync('sleep 2', { timeout: 4000 })
+    await pause(2000)
     // Reap any orphaned plugin grandchild that tmux did not tear down. This is
     // a LOCAL pkill against this host's process table, so it only makes sense
     // for local agents; a remote agent is channel-less and its processes live

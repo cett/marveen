@@ -59,6 +59,10 @@ import {
 } from './agents-helpers.js'
 import type { RouteContext } from './types.js'
 
+// Pacing between a stop and the next start, and between polls of the pane. An awaited timer, not a synchronous shell sleep: a synchronous
+// sleep froze the whole dashboard (HTTP, timers, ticks) for its duration.
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 function managedSettingsPath(): string {
   switch (platform()) {
     case 'darwin':
@@ -282,7 +286,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
         if (gcWasRunning) {
           const stopRes = await stopAgentProcess(name)
           if (stopRes.ok) {
-            try { execSync('sleep 2', { timeout: 4000 }) } catch {}
+            await pause(2000)
             gcRestarted = (await startAgentProcess(name)).ok
           }
         }
@@ -388,7 +392,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
       if (wasRunning) {
         const stopRes = await stopAgentProcess(name)
         if (stopRes.ok) {
-          try { execSync('sleep 2', { timeout: 4000 }) } catch {}
+          await pause(2000)
           const startRes = await startAgentProcess(name)
           restarted = startRes.ok
         }
@@ -716,7 +720,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
       // Wait for Claude Code to render the auth URL (typically 3-6s)
       let authUrl: string | null = null
       for (let i = 0; i < 12; i++) {
-        execSync('sleep 1', { timeout: 3000 })
+        await pause(1000)
         const pane = capturePane(session, host)
         if (!pane) continue
         const urlMatch = pane.match(/https:\/\/console\.anthropic\.com\/[^\s"']+/)
