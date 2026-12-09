@@ -24,11 +24,37 @@ const classify = classifyPath as (p: string) => string
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..')
 const TOOL = path.join(REPO_ROOT, 'tools', 'qa', 'delta-class.mjs')
-const GIT_ENV = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-  GIT_AUTHOR_NAME: 'qa-fixture', GIT_AUTHOR_EMAIL: 'qa-fixture@example.invalid',
-  GIT_COMMITTER_NAME: 'qa-fixture', GIT_COMMITTER_EMAIL: 'qa-fixture@example.invalid',
+
+// Variables that make git act on a repository (or a config) other than the one in the working directory. A caller that
+// exports one of them (a git hook, an IDE task, a script) would otherwise point every `git init`, `git add -A`,
+// `git rm` and `git config` of this file at ITS repository: staging a whole-tree deletion in its index and writing
+// diff.renames / core.bare into its config. The throwaway repository must be the only repository these cells can touch.
+const REPO_SELECTORS = [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_PARAMETERS',
+]
+const isRepoSelector = (key: string) => REPO_SELECTORS.includes(key) || /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/.test(key)
+
+/** A copy of `source` that cannot make git leave the working directory's repository or read a foreign config. */
+function isolatedGitEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(source)) if (!isRepoSelector(key)) env[key] = value
+  return {
+    ...env,
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'qa-fixture', GIT_AUTHOR_EMAIL: 'qa-fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'qa-fixture', GIT_COMMITTER_EMAIL: 'qa-fixture@example.invalid',
+  }
+}
+const GIT_ENV = isolatedGitEnv(process.env)
+
+// The tool under test runs its own git calls in this process with process.env (no env option), so the same scrub
+// has to apply to process.env itself for the length of every cell, and be undone afterwards.
+let savedEnv: NodeJS.ProcessEnv
+function scrubProcessGitEnv() {
+  const clean = isolatedGitEnv(process.env)
+  for (const key of Object.keys(process.env)) if (!(key in clean)) delete process.env[key]
+  Object.assign(process.env, clean)
 }
 
 let repo: string
@@ -42,10 +68,16 @@ const commit = (msg: string) => { git('add', '-A'); git('commit', '-q', '-m', ms
 const byPath = (r: Report, p: string) => r.files.find((f) => f.path === p)!
 
 beforeEach(() => {
+  savedEnv = { ...process.env }
+  scrubProcessGitEnv()
   repo = mkdtempSync(path.join(tmpdir(), 'qa-delta-class-'))
   git('init', '-q')
 })
-afterEach(() => { rmSync(repo, { recursive: true, force: true }) })
+afterEach(() => {
+  rmSync(repo, { recursive: true, force: true })
+  for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key]
+  Object.assign(process.env, savedEnv)
+})
 
 // The base commit has one file of every class, plus the files the delta renames and deletes.
 function baseCommit() {
@@ -468,5 +500,68 @@ describe('the command line', () => {
     expect(run(['--base', 'no-such-ref', '--root', repo]).rc).toBe(2)
     expect(run(['--base', 'HEAD', '--bogus']).rc).toBe(2)
     expect(run(['--base', 'no-such-ref', '--root', repo]).stderr).toMatch(/not a commit/)
+  })
+})
+
+// A caller that exports GIT_DIR (a git hook, an IDE task) must never see this file touch its repository. The decoy
+// stands for that caller's repository: it has history, an index and a config, and every byte of them must survive.
+describe('the caller\'s repository is never touched', () => {
+  let decoy: string
+  const decoyState = () => ({
+    config: readFileSync(path.join(decoy, '.git', 'config'), 'utf8'),
+    index: readFileSync(path.join(decoy, '.git', 'index')).toString('hex'),
+    head: readFileSync(path.join(decoy, '.git', 'HEAD'), 'utf8'),
+    log: execFileSync('git', ['log', '--format=%H %s'], { cwd: decoy, env: GIT_ENV }).toString(),
+  })
+  const pollutedEnv = () => ({
+    ...process.env,
+    GIT_DIR: path.join(decoy, '.git'), GIT_WORK_TREE: decoy, GIT_INDEX_FILE: path.join(decoy, '.git', 'index'),
+    GIT_COMMON_DIR: path.join(decoy, '.git'), GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.bare', GIT_CONFIG_VALUE_0: 'true',
+  })
+
+  beforeEach(() => {
+    decoy = mkdtempSync(path.join(tmpdir(), 'qa-delta-decoy-'))
+    execFileSync('git', ['init', '-q'], { cwd: decoy, env: GIT_ENV })
+    writeFileSync(path.join(decoy, 'keep.txt'), 'caller file\n')
+    execFileSync('git', ['add', '-A'], { cwd: decoy, env: GIT_ENV })
+    execFileSync('git', ['commit', '-q', '-m', 'caller history'], { cwd: decoy, env: GIT_ENV })
+  })
+  afterEach(() => { rmSync(decoy, { recursive: true, force: true }) })
+
+  it('isolatedGitEnv drops every variable that selects another repository or injects config', () => {
+    const env = isolatedGitEnv(pollutedEnv())
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) {
+      expect(env[key], key).toBeUndefined()
+    }
+    expect(env.GIT_CONFIG_GLOBAL).toBe('/dev/null')
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe('1')
+  })
+
+  it('git writes made with a polluted caller environment land in the throwaway repository, not the caller\'s', () => {
+    const before = decoyState()
+    const env = isolatedGitEnv(pollutedEnv())
+    put('src/a.ts', 'export const a = 1\n')
+    execFileSync('git', ['config', 'diff.renames', 'false'], { cwd: repo, env })
+    execFileSync('git', ['add', '-A'], { cwd: repo, env })
+    execFileSync('git', ['commit', '-q', '-m', 'fixture'], { cwd: repo, env })
+    execFileSync('git', ['rm', '-q', 'src/a.ts'], { cwd: repo, env })
+    expect(decoyState()).toEqual(before)
+    expect(execFileSync('git', ['config', '--get', 'diff.renames'], { cwd: repo, env }).toString().trim()).toBe('false')
+    expect(execFileSync('git', ['log', '--format=%s'], { cwd: repo, env }).toString().trim()).toBe('fixture')
+  })
+
+  it('the tool\'s in-process git calls read the throwaway repository even when the caller exported GIT_DIR', () => {
+    const before = decoyState()
+    const polluted = pollutedEnv()
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) process.env[key] = polluted[key]
+    scrubProcessGitEnv()
+    expect(process.env.GIT_DIR).toBeUndefined()
+    const base = baseCommit()
+    put('src/a.ts', 'export const a = 5\n')
+    const head = commit('edit')
+    const r = delta(repo, base, { tsRoot: REPO_ROOT })
+    expect(r.head).toBe(head)
+    expect(r.files.map((f) => f.path)).toEqual(['src/a.ts'])
+    expect(decoyState()).toEqual(before)
   })
 })
