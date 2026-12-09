@@ -23,6 +23,10 @@ const { HOME_DIR, STORE } = vi.hoisted(() => {
       usage: { input_tokens: 11, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
   })
   fs.writeFileSync(path.join(projDir, 'fixture-session.jsonl'), line + '\n' + line + '\n')
+  // The admin URL of the test server may carry no password: the driver then finds it in the REAL home's .pgpass, which the temp
+  // HOME below hides (a local run failed with SASL "client password must be a string"). Point PGPASSFILE at the real file first;
+  // a PGPASSFILE the caller already set wins, and a missing file is no error for the driver.
+  process.env.PGPASSFILE ??= path.join(os.homedir(), '.pgpass')
   process.env.HOME = home
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-token-collector-store-'))
   return { HOME_DIR: home, STORE: store }

@@ -182,3 +182,28 @@ describe('the side tables carry no user trigger: the stage refuses by name, befo
     expect(await sideCounts(open)).toEqual({ memory: 0, doc: 0, artifact: 0 })
   })
 })
+
+describe('the embeddings subcommand on a failed boot: exit 2, one line led by the command name, the password of the URL in neither stream, nothing written (error branch)', () => {
+  it('the operator points it at the OWNER url instead of the app url: the boot refuses the role, the config runner passes the snapshot read first', async () => {
+    open = await createPgTestDb()
+    await seed(open)
+    envDir = mkdtempSync(join(tmpdir(), 'pgcopy-emb-err-'))
+    writeFileSync(join(envDir, '.env'), 'OLLAMA_URL=http://127.0.0.1:9\n')
+    // The owner role owns the tables, which the boot refuses for a serving role. The snapshot read (the runner's own first step)
+    // works with it, so the failure is the subcommand's own: its single redacting exit, fail('embeddings', ...).
+    const password = new URL(open.ownerUrl).password
+    expect(password).not.toBe('')
+    const r = spawnSync(tsx, [runner, 'migrate-sqlite-to-pg', 'embeddings'], {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 120000,
+      env: { ...process.env, CLAUDECLAW_ENV_DIR: envDir, MARVEEN_PG_URL: open.ownerUrl },
+    })
+    expect(r.status, r.stderr).toBe(2)
+    expect(r.stdout).toBe('')
+    expect(r.stderr).toMatch(/^embeddings: /m)
+    expect(r.stderr).not.toMatch(/with-config:/)
+    expect(r.stdout + r.stderr).not.toContain(password)
+    expect(await sideCounts(open)).toEqual({ memory: 0, doc: 0, artifact: 0 })
+  }, 180000)
+})

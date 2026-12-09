@@ -36,6 +36,17 @@ beforeAll(async () => {
   for (const [id, tenant] of [['x-a', 'tenant-x'], ['x-b', 'tenant-x'], ['y-c', 'tenant-y']]) {
     await db.pool.query('INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ($1, $1, $2, $2, $3)', [id, NOW, tenant])
   }
+  // skill revisions: tenant-x owns revisions 9001 and 9002 (two and one companion files), tenant-y owns 9003 (one file). The
+  // file rows have no tenant column of their own; they are the rows the explicit skill_revision_files delete exists for.
+  for (const [id, tenant, seq] of [[9001, 'tenant-x', 1], [9002, 'tenant-x', 2], [9003, 'tenant-y', 1]]) {
+    await db.pool.query(
+      "INSERT INTO skill_revisions (id, skill_id, tenant_id, seq, action, author_kind) VALUES ($1, $2, $3, $4, 'create', 'human')",
+      [id, `skill-${tenant}`, tenant, seq],
+    )
+  }
+  for (const [rev, relPath] of [[9001, 'scripts/a.sh'], [9001, 'scripts/b.sh'], [9002, 'scripts/c.sh'], [9003, 'scripts/d.sh']]) {
+    await db.pool.query("INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES ($1, $2, 420, '\\x01')", [rev, relPath])
+  }
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('x-a', 'agent-a', 'note', $1)", [NOW])
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('x-a', 'agent-a', 'second', $1)", [NOW])
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('y-c', 'agent-a', 'other tenant', $1)", [NOW])
@@ -77,6 +88,7 @@ const count = (label: string, sql: string, ...params: unknown[]): Promise<number
   })
 
 const ideaChildren = (table: string, idea: string) => count('x3-idea-children', `SELECT COUNT(*) AS n FROM ${table} WHERE idea_id = ?`, idea)
+const revisionFiles = (revision: number) => count('x3-revision-files', 'SELECT COUNT(*) AS n FROM skill_revision_files WHERE revision_id = ?', revision)
 const cardChildren = (table: string, card: string) => count('x3-card-children', `SELECT COUNT(*) AS n FROM ${table} WHERE card_id = ?`, card)
 
 describe('a tenant delete leaves no idea child row behind (privileged reader)', () => {
@@ -84,6 +96,9 @@ describe('a tenant delete leaves no idea child row behind (privileged reader)', 
     expect(await ideaChildren('idea_comments', 'x-a')).toBe(2)
     expect(await ideaChildren('idea_status_log', 'x-a')).toBe(1)
     expect(await ideaChildren('idea_status_log', 'x-b')).toBe(1)
+    expect(await revisionFiles(9001)).toBe(2)
+    expect(await revisionFiles(9002)).toBe(1)
+    expect(await revisionFiles(9003)).toBe(1)
     const orphans = await runAs.system('x3-orphans-before', () => countOrphanChildRows())
     expect(Object.values(orphans).every((n) => n === 0)).toBe(true)
   })
@@ -93,6 +108,8 @@ describe('a tenant delete leaves no idea child row behind (privileged reader)', 
     expect(await ideaChildren('idea_comments', 'x-a')).toBe(0)
     expect(await ideaChildren('idea_status_log', 'x-a')).toBe(0)
     expect(await ideaChildren('idea_status_log', 'x-b')).toBe(0)
+    expect(await revisionFiles(9001)).toBe(0)
+    expect(await revisionFiles(9002)).toBe(0)
     const orphans = await runAs.system('x3-orphans-after', () => countOrphanChildRows())
     expect(orphans).toEqual({
       kanban_card_events: 0, kanban_comments: 0, kanban_card_labels: 0,
@@ -103,6 +120,7 @@ describe('a tenant delete leaves no idea child row behind (privileged reader)', 
   it('the other tenant is untouched: idea y-c keeps its comment and status-log row', async () => {
     expect(await ideaChildren('idea_comments', 'y-c')).toBe(1)
     expect(await ideaChildren('idea_status_log', 'y-c')).toBe(1)
+    expect(await revisionFiles(9003)).toBe(1)
   })
 })
 

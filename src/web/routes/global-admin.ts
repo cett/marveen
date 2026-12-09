@@ -1,4 +1,5 @@
 import { json } from '../http-helpers.js'
+import { markGlobalSkillWrite } from '../rls-refusal-response.js'
 import type { RouteContext } from './types.js'
 
 // "Global admin" is one concept with one definition, used wherever an action must not be open to a tenant's admin:
@@ -33,4 +34,15 @@ export function requireGlobalAdmin(ctx: RouteContext): boolean {
   if (isGlobalAdmin(ctx)) return true
   json(ctx.res, { error: 'forbidden', hint: 'Global admin only' }, 403)
   return false
+}
+
+/**
+ * requireGlobalAdmin for a handler that is about to WRITE a global skill. Same refusal, same 403, same text. In addition, a caller
+ * that passes is marked: if the database then refuses the write (the main-agent bearer is a global admin for this guard, but its
+ * database context is a tenant's), the 403 carries the hint that says where a global skill is changed instead of the generic one.
+ */
+export function requireGlobalSkillWriter(ctx: RouteContext): boolean {
+  if (!requireGlobalAdmin(ctx)) return false
+  markGlobalSkillWrite(ctx.res)
+  return true
 }

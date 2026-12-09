@@ -15,6 +15,10 @@ const { HOME_DIR, STORE } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('node:path')
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-boot-home-'))
+  // The admin URL of the test server may carry no password: the driver then finds it in the REAL home's .pgpass, which the temp
+  // HOME below hides (a local run failed with SASL "client password must be a string"). Point PGPASSFILE at the real file first;
+  // a PGPASSFILE the caller already set wins, and a missing file is no error for the driver.
+  process.env.PGPASSFILE ??= path.join(os.homedir(), '.pgpass')
   process.env.HOME = home
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-boot-store-'))
   return { HOME_DIR: home, STORE: store }

@@ -210,7 +210,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain |
+| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number, default 30; anything else makes the backup refuse to run) |
 
 ---
 

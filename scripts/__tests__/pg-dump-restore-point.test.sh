@@ -271,6 +271,32 @@ EXTRA=("${PG[@]}" PGDUMP_SLEEP=3); run_pg "$R" d23 --pg-dump
 if [[ $RC -eq 0 && "$(dump_files "$R/store/backups")" == 2 ]]; then
   pass "D23: a 3 s dump finishes under the default limit: exit 0, the dump and its sidecar remain"; else fail "D23 default limit" "exit 0, the dump and its sidecar" "exit $RC, files $(dump_files "$R/store/backups"): $(tail -n 1 <<<"$OUT")"; fi
 
+# D24: the failure reason names the time limit only when the time limit stopped the dump. A pg_dump that fails on its own
+# (exit 1) says its status and no limit; one that runs past PG_DUMP_TIMEOUT_SECS says the limit and its value.
+R="$(mk_install d24a)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGDUMP_RC=1); run_pg "$R" d24a --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'pg_dump: FAILED -- pg_dump exited with status 1$' <<<"$OUT" && ! grep -qi 'time limit' <<<"$OUT"; then
+  pass "D24: pg_dump fails by itself (exit 1): the reason says the status and no time limit"; else fail "D24 non-timeout reason" "'pg_dump exited with status 1' and no 'time limit'" "exit $RC: $(grep 'pg_dump: FAILED' <<<"$OUT")"; fi
+R="$(mk_install d24b)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGDUMP_SLEEP=8 PG_DUMP_TIMEOUT_SECS=1); run_pg "$R" d24b --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'pg_dump: FAILED -- .*time limit of 1 s' <<<"$OUT"; then
+  pass "D24: the dump stopped by the time limit: the reason names the limit and its value"; else fail "D24 timeout reason" "'time limit of 1 s' in the FAILED line" "exit $RC: $(grep 'pg_dump: FAILED' <<<"$OUT")"; fi
+
+# D25: the line "db: NOT captured" is about the database not being in the snapshot. With --pg-dump the dump is taken a few
+# lines later, so a successful run must not print it; without the flag it stays, and a failed --pg-dump run says FAILED.
+R="$(mk_install d25a)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}"); run_pg "$R" d25a --pg-dump
+if [[ $RC -eq 0 ]] && ! grep -q 'NOT captured' <<<"$OUT" && grep -q 'pg_dump: restore point taken' <<<"$OUT"; then
+  pass "D25: a successful --pg-dump prints no 'NOT captured' line"; else fail "D25 success line" "exit 0, no 'NOT captured', the restore point line" "exit $RC: $(grep -E 'NOT captured|pg_dump:' <<<"$OUT" | tr '\n' '|')"; fi
+R="$(mk_install d25b)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}"); run_pg "$R" d25b
+if [[ $RC -eq 0 ]] && grep -q 'db: NOT captured (PostgreSQL install)' <<<"$OUT"; then
+  pass "D25: without the flag the 'NOT captured' line stays"; else fail "D25 no flag" "exit 0 and the NOT captured line" "exit $RC"; fi
+R="$(mk_install d25c)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
+EXTRA=("${PG[@]}" PGDUMP_RC=1); run_pg "$R" d25c --pg-dump
+if [[ $RC -ne 0 ]] && grep -q 'pg_dump: FAILED' <<<"$OUT" && ! grep -q 'NOT captured' <<<"$OUT"; then
+  pass "D25: a failed --pg-dump says FAILED and prints no 'NOT captured' line"; else fail "D25 failure line" "non-zero, FAILED, no NOT captured" "exit $RC: $(grep -E 'NOT captured|pg_dump:' <<<"$OUT" | tr '\n' '|')"; fi
+
 echo
 echo "pre-modify-backup --pg-dump: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
