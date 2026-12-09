@@ -46,6 +46,14 @@ vi.mock('../../web/vault-bindings.js', async (importOriginal) => {
     unsyncBinding: () => Promise.resolve(),
   }
 })
+// web/mcp-list.ts resolves the `claude` binary from PATH when it is loaded (resolveFromPath), and throws when it is missing:
+// a CI runner has no claude. The routes import it for the `claude mcp list` cache, which no cell here exercises, so the cache
+// is replaced by an empty one (the shape connectors-routes.test.ts uses); the database writers stay the real ones.
+vi.mock('../../web/mcp-list.js', () => ({
+  getMcpListCache: vi.fn().mockReturnValue({ entries: [], lastRefreshed: 0, refreshing: false }),
+  refreshMcpListCache: vi.fn().mockResolvedValue({ entries: [], lastRefreshed: 0, refreshing: false }),
+  purgeFromMcpListCache: vi.fn().mockReturnValue(false),
+}))
 vi.mock('../../channel-provider.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../channel-provider.js')>()
   return {
