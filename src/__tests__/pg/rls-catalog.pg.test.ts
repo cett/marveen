@@ -99,6 +99,8 @@ const perCommand = (t: string): string[] => [`${t}_delete`, `${t}_insert`, `${t}
 const NO_AGENT_WRITE_TABLES = ['channel_allowed_chats', 'cost_budgets', 'device_keys', 'egress_allowlist', 'partner_senders', 'tenant_channel_bindings', 'vault_bindings', 'vault_secret_acl']
 const NARROWED_POLICY_NAMES: Record<string, string[]> = {
   approvals: ['approvals_delete', 'approvals_insert', 'approvals_select', 'approvals_update'],
+  // migration 0011 (W1): the api_tokens policy is per command too, an admin row is invisible to UPDATE and DELETE from a request
+  api_tokens: perCommand('api_tokens'),
   ...Object.fromEntries(NO_AGENT_WRITE_TABLES.map((t) => [t, perCommand(t)])),
 }
 const F_POLICY_NAMES: Record<string, string[]> = { tenants: ['own_tenant', 'privileged_write'], skill_tenant_access: ['own_grants', 'privileged_write'] }

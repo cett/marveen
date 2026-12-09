@@ -79,20 +79,53 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
       expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'fleet_agent'])).toBe(1)
     })
 
-    // The new version of the row is an admin row, so revoking or editing an EXISTING admin token is refused too: the revoke of
-    // an admin token is a privileged act (the named job of the route), exactly like its mint and its rotation.
-    it.each<Ctx>(['tenant', 'agent'])('UPDATE an existing admin token (revoke) from a %s context: refused (42501), still active', async (ctx) => {
+    // W1: an EXISTING admin row is invisible to UPDATE and DELETE from a request context (USING of the update and delete policies
+    // carries the role condition), so the statement affects 0 rows: no error, the row stays exactly as it was. The revoke, the
+    // demotion and the delete of an admin token are privileged acts (the named job of the route).
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an existing admin token (revoke) from a %s context: 0 rows (no error), still active', async (ctx) => {
       const { id } = await mkRow('probe-admin', 'admin')
-      expect(await attempt(ctx, 'UPDATE api_tokens SET revoked_at = 5 WHERE id = ?', [id])).toBe('refused:42501')
+      expect(await attempt(ctx, 'UPDATE api_tokens SET revoked_at = 5 WHERE id = ?', [id])).toBe('allowed')
       expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at IS NULL', [id])).toBe(1)
     })
 
-    // WITH CHECK looks at the NEW version of the row only. Lowering an admin token to a non-admin role leaves no admin row, so
-    // this migration does not block it (it removes authority, it does not raise it). Pinned as measured, not as a goal.
-    it.each<Ctx>(['tenant', 'agent'])('UPDATE an admin token DOWN to read_only from a %s context: allowed (the new version is not an admin row)', async (ctx) => {
-      const { id } = await mkRow('probe-down', 'admin')
-      expect(await attempt(ctx, "UPDATE api_tokens SET role = 'read_only' WHERE id = ?", [id])).toBe('allowed')
-      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'read_only'])).toBe(1)
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an admin token DOWN to read_only/viewer from a %s context: 0 rows (no error), the role stays admin', async (ctx) => {
+      for (const role of ['read_only', 'viewer']) {
+        const { id } = await mkRow('probe-down', 'admin')
+        expect(await attempt(ctx, 'UPDATE api_tokens SET role = ? WHERE id = ?', [role, id]), role).toBe('allowed')
+        expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'admin']), role).toBe(1)
+      }
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE that rewrites any column of an admin token from a %s context (name, agent id, expiry): 0 rows, unchanged', async (ctx) => {
+      const { id, name } = await mkRow('probe-edit', 'admin')
+      expect(await attempt(ctx, 'UPDATE api_tokens SET expires_at = 9, agent_id = ? WHERE id = ?', [AGENT, id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND name = $2 AND expires_at IS NULL AND agent_id IS NULL', [id, name])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE of an admin token from a %s context: 0 rows (no error), the row stays', async (ctx) => {
+      const { id } = await mkRow('probe-del', 'admin')
+      expect(await attempt(ctx, 'DELETE FROM api_tokens WHERE id = ?', [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'admin'])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('a mixed statement from a %s context (DELETE every token of the tenant by name prefix) removes the non-admin rows and leaves the admin one', async (ctx) => {
+      const prefix = nextId('probe-mix')
+      const mk = async (role: string) => (await db.pool.query('INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1, $2, $3, $4, 1) RETURNING id',
+        [randomBytes(32).toString('hex'), `${prefix}-${role}`, role, TENANT])).rows[0].id as number
+      const [adm, ro] = [await mk('admin'), await mk('read_only')]
+      expect(await attempt(ctx, 'DELETE FROM api_tokens WHERE name LIKE ?', [`${prefix}-%`])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1', [adm])).toBe(1)
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1', [ro])).toBe(0)
+    })
+
+    // SELECT is unchanged: the auth lookup and the listing still see the admin rows of the own tenant (and no other tenant's)
+    it.each<Ctx>(['tenant', 'agent'])('SELECT of an admin token from a %s context: still visible (the auth lookup depends on it)', async (ctx) => {
+      const { id } = await mkRow('probe-sel', 'admin')
+      const other = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1, $2, 'admin', 'tenant-b', 1) RETURNING id",
+        [randomBytes(32).toString('hex'), nextId('probe-other')])
+      const work = () => dbx.all<{ id: number }>('SELECT id FROM api_tokens WHERE id IN (?, ?)', id, other.rows[0].id)
+      const seen = await (ctx === 'tenant' ? runAs.tenant(TENANT, work) : runAs.agent(AGENT, TENANT, work))
+      expect(seen.map((r) => r.id)).toEqual([id])
     })
 
     it.each<Ctx>(['tenant', 'agent'])('a non-admin token is still minted from a %s context (read_only and fleet_agent): allowed', async (ctx) => {
@@ -111,10 +144,16 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
       expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at = 5', [id])).toBe(1)
     })
 
-    it.each<Ctx>(['tenant', 'agent'])('DELETE of an admin token from a %s context: unchanged by this migration (allowed: the check applies to writes that leave a row)', async (ctx) => {
-      const { id } = await mkRow('probe-del', 'admin')
+    it.each<Ctx>(['tenant', 'agent'])('DELETE of a non-admin token from a %s context: allowed, the row is gone', async (ctx) => {
+      const { id } = await mkRow('probe-del-ro', 'read_only')
       expect(await attempt(ctx, 'DELETE FROM api_tokens WHERE id = ?', [id])).toBe('allowed')
       expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1', [id])).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE of a non-admin token between non-admin roles from a %s context: allowed', async (ctx) => {
+      const { id } = await mkRow('probe-swap', 'fleet_agent')
+      expect(await attempt(ctx, "UPDATE api_tokens SET role = 'read_only' WHERE id = ?", [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'read_only'])).toBe(1)
     })
 
     it('a privileged context (system, admin) still mints, promotes and revokes an admin token', async () => {
@@ -128,6 +167,12 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
         const ro = await mkRow(`probe-up-${role}`, 'read_only')
         await run(() => dbx.run("UPDATE api_tokens SET role = 'admin' WHERE id = ?", ro.id))
         expect(await adminRowCount(ro.name), `${role} promote`).toBe(1)
+        // W1: the privileged context also demotes and deletes an admin row (a request context finds 0 rows)
+        await run(() => dbx.run("UPDATE api_tokens SET role = 'viewer' WHERE id = ?", ro.id))
+        expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [ro.id, 'viewer']), `${role} demote`).toBe(1)
+        const gone = await mkRow(`probe-rm-${role}`, 'admin')
+        await run(() => dbx.run('DELETE FROM api_tokens WHERE id = ?', gone.id))
+        expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1', [gone.id]), `${role} delete`).toBe(0)
       }
     })
   })
