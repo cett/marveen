@@ -53,6 +53,9 @@ export const RLS_REGISTRY: readonly RlsEntry[] = [
   { table: 'agent_settings', class: 'A' },
   { table: 'agent_state', class: 'A' },
   { table: 'agent_tenant_context', class: 'A' },
+  // Class A, with one narrowing from migration 0011: WITH CHECK also needs `role <> 'admin'` unless the context is privileged (a
+  // request context never writes an admin token row; the named job of the route does). Not a second class: the row is still the
+  // tenant's, the visibility is unchanged.
   { table: 'api_tokens', class: 'A' },
   { table: 'approval_events', class: 'A' },
   { table: 'approvals', class: 'A' },

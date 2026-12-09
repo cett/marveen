@@ -44,24 +44,89 @@ async function attempt(ctx: Ctx, sql: string, params: unknown[]): Promise<Outcom
 const count = async (sql: string, params: unknown[]): Promise<number> =>
   Number((await db.pool.query(sql, params)).rows[0].n)
 
-describe('control-plane writer matrix (E0, first half): today every cell is allowed', () => {
-  describe('api_tokens', () => {
-    it.each<Ctx>(['tenant', 'agent'])('INSERT an admin-role token from a %s context: allowed', async (ctx) => {
+describe('control-plane writer matrix (E0, first half): every cell is allowed except the rows a later commit names (api_tokens admin writes, E1)', () => {
+  // E1 (migration 0011): a write that LEAVES an api_tokens row with role 'admin' is privileged-only. A tenant or an agent
+  // context may still write every non-admin row of its own tenant; the privileged contexts (system, admin) write anything.
+  describe('api_tokens (E1: an admin row is written by a privileged context only)', () => {
+    const adminRowCount = (name: string) => count("SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1 AND role = 'admin'", [name])
+    const mkRow = async (prefix: string, role: string) => {
+      const name = nextId(prefix)
+      const r = await db.pool.query('INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id) VALUES ($1, $2, $3, $4, 1, $5) RETURNING id',
+        [randomBytes(32).toString('hex'), name, role, TENANT, role === 'fleet_agent' ? AGENT : null])
+      return { id: r.rows[0].id as number, name }
+    }
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT an admin-role token from a %s context: refused (42501), no row', async (ctx) => {
       const name = nextId('probe-token')
       const out = await attempt(ctx, "INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, ?, 'admin', ?, 1)",
         [randomBytes(32).toString('hex'), name, TENANT])
-      expect(out).toBe('allowed')
-      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1', [name])).toBe(1)
+      expect(out).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1', [name])).toBe(0)
     })
 
-    it.each<Ctx>(['tenant', 'agent'])('UPDATE a read_only token to admin from a %s context: allowed', async (ctx) => {
-      const name = nextId('probe-ro')
-      const row = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1, $2, 'read_only', $3, 1) RETURNING id",
-        [randomBytes(32).toString('hex'), name, TENANT])
-      const id = row.rows[0].id
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a read_only token to admin from a %s context: refused (42501), the role stays', async (ctx) => {
+      const { id } = await mkRow('probe-ro', 'read_only')
       const out = await attempt(ctx, "UPDATE api_tokens SET role = 'admin' WHERE id = ?", [id])
-      expect(out).toBe('allowed')
-      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'admin'])).toBe(1)
+      expect(out).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'read_only'])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a fleet_agent token to admin from a %s context: refused (42501), the role stays', async (ctx) => {
+      const { id } = await mkRow('probe-fa', 'fleet_agent')
+      expect(await attempt(ctx, "UPDATE api_tokens SET role = 'admin' WHERE id = ?", [id])).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'fleet_agent'])).toBe(1)
+    })
+
+    // The new version of the row is an admin row, so revoking or editing an EXISTING admin token is refused too: the revoke of
+    // an admin token is a privileged act (the named job of the route), exactly like its mint and its rotation.
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an existing admin token (revoke) from a %s context: refused (42501), still active', async (ctx) => {
+      const { id } = await mkRow('probe-admin', 'admin')
+      expect(await attempt(ctx, 'UPDATE api_tokens SET revoked_at = 5 WHERE id = ?', [id])).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at IS NULL', [id])).toBe(1)
+    })
+
+    // WITH CHECK looks at the NEW version of the row only. Lowering an admin token to a non-admin role leaves no admin row, so
+    // this migration does not block it (it removes authority, it does not raise it). Pinned as measured, not as a goal.
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an admin token DOWN to read_only from a %s context: allowed (the new version is not an admin row)', async (ctx) => {
+      const { id } = await mkRow('probe-down', 'admin')
+      expect(await attempt(ctx, "UPDATE api_tokens SET role = 'read_only' WHERE id = ?", [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = $2', [id, 'read_only'])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('a non-admin token is still minted from a %s context (read_only and fleet_agent): allowed', async (ctx) => {
+      for (const role of ['read_only', 'fleet_agent']) {
+        const name = nextId('probe-ok')
+        const out = await attempt(ctx, 'INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id) VALUES (?, ?, ?, ?, 1, ?)',
+          [randomBytes(32).toString('hex'), name, role, TENANT, role === 'fleet_agent' ? AGENT : null])
+        expect(out, role).toBe('allowed')
+        expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1 AND role = $2', [name, role])).toBe(1)
+      }
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('a non-admin token is still revoked from a %s context: allowed', async (ctx) => {
+      const { id } = await mkRow('probe-rev', 'read_only')
+      expect(await attempt(ctx, 'UPDATE api_tokens SET revoked_at = 5 WHERE id = ?', [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at = 5', [id])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE of an admin token from a %s context: unchanged by this migration (allowed: the check applies to writes that leave a row)', async (ctx) => {
+      const { id } = await mkRow('probe-del', 'admin')
+      expect(await attempt(ctx, 'DELETE FROM api_tokens WHERE id = ?', [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1', [id])).toBe(0)
+    })
+
+    it('a privileged context (system, admin) still mints, promotes and revokes an admin token', async () => {
+      for (const role of ['system', 'admin'] as const) {
+        const name = nextId(`probe-priv-${role}`)
+        const run = <T,>(fn: () => T) => (role === 'system' ? runAs.system('probe-job', fn) : runAs.admin('probe-job', fn))
+        await run(() => dbx.run("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, ?, 'admin', ?, 1)", randomBytes(32).toString('hex'), name, TENANT))
+        expect(await adminRowCount(name), `${role} insert`).toBe(1)
+        await run(() => dbx.run('UPDATE api_tokens SET revoked_at = 7 WHERE name = ?', name))
+        expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1 AND revoked_at = 7', [name]), `${role} revoke`).toBe(1)
+        const ro = await mkRow(`probe-up-${role}`, 'read_only')
+        await run(() => dbx.run("UPDATE api_tokens SET role = 'admin' WHERE id = ?", ro.id))
+        expect(await adminRowCount(ro.name), `${role} promote`).toBe(1)
+      }
     })
   })
 
