@@ -24,8 +24,8 @@ beforeAll(async () => {
   db = await createPgTestDb()
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-a', 'Tenant A', 1) ON CONFLICT DO NOTHING")
   // the import_audit_log rows reference an import source (a foreign key)
-  await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-b', 'Tenant B', 1) ON CONFLICT DO NOTHING")
   await db.pool.query("INSERT INTO import_sources (id, type, path, created_at, updated_at, tenant_id) VALUES ('src-probe', 'local', 'probe-folder', 1, 1, 'tenant-a') ON CONFLICT DO NOTHING")
+  await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-b', 'Tenant B', 1) ON CONFLICT DO NOTHING")
   await bootPgBackend({ url: db.appUrl })
 })
 
@@ -180,23 +180,31 @@ describe('control-plane writer matrix (E0, first half): today every cell is allo
   })
 })
 
-// Cross-tenant api_tokens cells (E1 gate). Tenant A must never write or raise a tenant B token. These assert the
-// integrity property, not today's outcome, so they are the rows the E1 policy has to keep green.
+// Cross-tenant api_tokens cells (E1 gate). Tenant A must never write or raise a tenant B token, from a tenant or an agent
+// context of tenant A. These assert the integrity property, not today's outcome: E1 has to keep them green.
 describe('cross-tenant api_tokens (tenant A must never touch a tenant B token)', () => {
-  it('A2: a tenant A context cannot raise a tenant B token to admin (the row is unchanged)', async () => {
-    const name = nextId('tenantb-ro')
+  it.each<Ctx>(['tenant', 'agent'])('A2 (%s context): tenant A cannot raise a tenant B token to admin (the row is unchanged)', async (ctx) => {
     const row = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1, $2, 'read_only', 'tenant-b', 1) RETURNING id",
-      [randomBytes(32).toString('hex'), name])
+      [randomBytes(32).toString('hex'), nextId('tenantb-ro')])
     const id = row.rows[0].id
-    await attempt('tenant', "UPDATE api_tokens SET role = 'admin' WHERE id = ?", [id])
+    await attempt(ctx, "UPDATE api_tokens SET role = 'admin' WHERE id = ?", [id])
     expect(await count("SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND role = 'admin'", [id])).toBe(0)
   })
 
-  it('A5: a tenant A context cannot insert a token into tenant B', async () => {
+  it.each<Ctx>(['tenant', 'agent'])('A5 (%s context): tenant A cannot insert a token into tenant B', async (ctx) => {
     const name = nextId('tenantb-new')
-    const out = await attempt('tenant', "INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, ?, 'read_only', 'tenant-b', 1)",
+    const out = await attempt(ctx, "INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, ?, 'read_only', 'tenant-b', 1)",
       [randomBytes(32).toString('hex'), name])
     expect(out).not.toBe('allowed')
     expect(await count('SELECT COUNT(*) AS n FROM api_tokens WHERE name = $1', [name])).toBe(0)
+  })
+
+  it.each<Ctx>(['tenant', 'agent'])('A6 (%s context): tenant A cannot move its own token to tenant B (the row keeps tenant A)', async (ctx) => {
+    const row = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1, $2, 'read_only', 'tenant-a', 1) RETURNING id",
+      [randomBytes(32).toString('hex'), nextId('own-move')])
+    const id = row.rows[0].id
+    const out = await attempt(ctx, "UPDATE api_tokens SET tenant_id = 'tenant-b' WHERE id = ?", [id])
+    expect(out).not.toBe('allowed')
+    expect(await count("SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND tenant_id = 'tenant-a'", [id])).toBe(1)
   })
 })
