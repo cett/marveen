@@ -15,6 +15,7 @@ vi.mock('../logger.js', () => ({
 
 import { initDatabase, getDb, getApproval } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 const NOW_MS = Date.UTC(2026, 9, 2, 12, 0, 0)
 const NOW = Math.floor(NOW_MS / 1000)
@@ -31,7 +32,10 @@ async function call(method: string, path: string, body?: object): Promise<{ stat
     end(b?: string) { try { out.body = JSON.parse(b?.toString() || '{}') } catch { out.body = b } },
   } as any
   const url = new URL(`http://localhost:3420${path}`)
-  await tryHandleApprovals({ req, res, path: url.pathname, method, url, role: 'admin', auth: { kind: 'token' } } as RouteContext)
+  const ctx = { req, res, path: url.pathname, method, url, role: 'admin', auth: { kind: 'token' } } as RouteContext
+  // The decision runs in the db context the dashboard opens around every request: a handler called with no context is refused
+  // (403, "this credential cannot decide approvals"), which is the point of E2-a. A tenant-less admin token is the admin context.
+  await inRequestContext(ctx, () => tryHandleApprovals(ctx))
   return out
 }
 
