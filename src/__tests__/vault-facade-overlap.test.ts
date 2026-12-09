@@ -7,7 +7,7 @@ import { useTestDb } from './helpers/with-test-db.js'
 import {
   createApproval, getApproval, resolveApproval, expireTimedOutApprovals, recordApprovalEvent, listApprovalEvents, createAgentMessage, markMessageDelivered, stampMessageTrace, consumeApproval, dbx,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, asSystem } from './helpers/as-admin.js'
 
 useTestDb()
 
@@ -67,11 +67,11 @@ describe('expireTimedOutApprovals', () => {
     await request('decided', { timeout_at: now - 5 })
     await asAdmin(() => resolveApproval('decided', 'timeout', 'system:timeout'))
     // the request that already left `pending` is not counted a second time
-    expect(await expireTimedOutApprovals()).toBe(1)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(1)
     expect((await getApproval('late'))).toMatchObject({ status: 'timeout', resolved_by: 'system:timeout' })
     expect((await getApproval('open'))?.status).toBe('pending')
     expect((await getApproval('no-deadline'))?.status).toBe('pending')
-    expect(await expireTimedOutApprovals()).toBe(0)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(0)
   })
 })
 

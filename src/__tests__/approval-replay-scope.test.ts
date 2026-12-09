@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { claimApproval, createApprovalOnce } from '../db/vault.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
+import { seedRun } from './helpers/as-admin.js'
 
 const { dbx } = useTestDb()
 
@@ -24,12 +25,12 @@ async function approvedRow(tenant = 'default', category = 'email_send'): Promise
   const id = `ap-scope-${++seq}`
   const c = await createApprovalOnce({ id, agent_id: 'agent-a', tenant_id: tenant, category, action_description: 'x', content_hash: HASH, human_only: true, max_pending: 10 })
   if (!c.ok) throw new Error('fixture: the approval was not created')
-  await dbx.run("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = ?", NOW - 10, id)
+  await seedRun("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = ?", NOW - 10, id)
   return id
 }
 
 async function stamp(id: string, consumedBy: string, consumedRef: string, consumedAt: number): Promise<void> {
-  await dbx.run('UPDATE approvals SET consumed_at = ?, consumed_by = ?, consumed_ref = ? WHERE id = ?', consumedAt, consumedBy, consumedRef, id)
+  await seedRun('UPDATE approvals SET consumed_at = ?, consumed_by = ?, consumed_ref = ? WHERE id = ?', consumedAt, consumedBy, consumedRef, id)
 }
 
 function claim(tenant: string, category: string, ref: string, mode?: 'send', hash = HASH): Promise<{ ok: boolean; replayed?: boolean }> {

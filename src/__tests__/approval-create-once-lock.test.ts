@@ -10,6 +10,7 @@ import { advisoryKeyOf, advisoryLockKeyed } from '../db/dialect.js'
 import { createApprovalOnce } from '../db/vault.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
+import { seedRun } from './helpers/as-admin.js'
 
 const { dbx } = useTestDb()
 
@@ -48,7 +49,7 @@ describe('create once: the scope of the count and of the dedup', () => {
 
   it('an expired pending row does not count against the limit', async () => {
     await createApprovalOnce({ id: 'ap-expired', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH_B, human_only: true, max_pending: 10 })
-    await dbx.run("UPDATE approvals SET timeout_at = ? WHERE id = 'ap-expired'", Math.floor(Date.now() / 1000) - 100)
+    await seedRun("UPDATE approvals SET timeout_at = ? WHERE id = 'ap-expired'", Math.floor(Date.now() / 1000) - 100)
     const r = await createApprovalOnce({ id: 'ap-scope-4', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH_A, human_only: true, max_pending: 1 })
     expect(r.ok).toBe(true)
   })

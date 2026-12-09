@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { dbx, createApproval, resolveApproval, getApproval, listApprovals, countApprovals, adoptReservation, claimApproval, GATE_SEND_REF_PREFIX, SEND_ADOPT_WINDOW_S } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
 
 useTestDb()
 
@@ -64,7 +64,7 @@ describe('the gate-send reservation prefix', () => {
   async function reserved(ref: string | null): Promise<string> {
     const id = await seed('agent-a', 'email_send')
     expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
-    await dbx.run('UPDATE approvals SET resolved_at = ?, consumed_at = ?, consumed_by = ?, consumed_ref = ? WHERE id = ?', NOW - 10, NOW, 'agent-a', ref, id)
+    await seedRun('UPDATE approvals SET resolved_at = ?, consumed_at = ?, consumed_by = ?, consumed_ref = ? WHERE id = ?', NOW - 10, NOW, 'agent-a', ref, id)
     return id
   }
   const since = NOW - SEND_ADOPT_WINDOW_S

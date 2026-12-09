@@ -22,7 +22,7 @@ import {
 import type { Tx } from '../db/facade.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave } from './helpers/interleave.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
 
 const FILE_DB = join(mkdtempSync(join(tmpdir(), 'approval-vault-')), 'test.db')
 useTestDb({ path: FILE_DB })
@@ -47,7 +47,7 @@ async function approved(opts: { agent?: string; hash?: string } = {}): Promise<s
     tenant_id: 'default', human_only: true, content_hash: opts.hash ?? HASH,
   })
   expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
-  await dbx.run('UPDATE approvals SET resolved_at = ? WHERE id = ?', NOW - 10, id)
+  await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', NOW - 10, id)
   return id
 }
 
@@ -79,15 +79,15 @@ describe('consume by id and by hash: each condition of the guarded write', () =>
   // One broken condition per row: the control row (nothing broken) is used up, every other one is not.
   const cases: Array<[string, (id: string) => Promise<void>, Partial<typeof params> & { id?: string }]> = [
     ['an unknown id', () => Promise.resolve(), { id: 'nope' }],
-    ['a request still pending', async (id) => { await dbx.run("UPDATE approvals SET status = 'pending' WHERE id = ?", id) }, {}],
-    ['a rejected request', async (id) => { await dbx.run("UPDATE approvals SET status = 'rejected' WHERE id = ?", id) }, {}],
-    ['a row used up already', async (id) => { await dbx.run('UPDATE approvals SET consumed_at = 1 WHERE id = ?', id) }, {}],
+    ['a request still pending', async (id) => { await seedRun("UPDATE approvals SET status = 'pending' WHERE id = ?", id) }, {}],
+    ['a rejected request', async (id) => { await seedRun("UPDATE approvals SET status = 'rejected' WHERE id = ?", id) }, {}],
+    ['a row used up already', async (id) => { await seedRun('UPDATE approvals SET consumed_at = 1 WHERE id = ?', id) }, {}],
     ['another hash', () => Promise.resolve(), { content_hash: OTHER }],
     ['another tenant', () => Promise.resolve(), { tenant_id: 'tenant-b' }],
     ['another agent', () => Promise.resolve(), { principal: 'agent-b' }],
-    ['a decision older than the window', async (id) => { await dbx.run('UPDATE approvals SET resolved_at = ? WHERE id = ?', NOW - WINDOW - 1, id) }, {}],
-    ['a decision made by a token', async (id) => { await dbx.run("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?", id) }, {}],
-    ['a decision with no recorded way', async (id) => { await dbx.run('UPDATE approvals SET resolved_via = NULL WHERE id = ?', id) }, {}],
+    ['a decision older than the window', async (id) => { await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', NOW - WINDOW - 1, id) }, {}],
+    ['a decision made by a token', async (id) => { await seedRun("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?", id) }, {}],
+    ['a decision with no recorded way', async (id) => { await seedRun('UPDATE approvals SET resolved_via = NULL WHERE id = ?', id) }, {}],
   ]
 
   it('the control row is used up, with who, when and under which ref', async () => {
@@ -98,13 +98,13 @@ describe('consume by id and by hash: each condition of the guarded write', () =>
 
   it('the guarded write has no category list: a row of another category is used up too, a bearer decision only when it is not human-only', async () => {
     const id = await approved()
-    await dbx.run("UPDATE approvals SET category = 'other', human_only = 0, resolved_via = 'bearer' WHERE id = ?", id)
+    await seedRun("UPDATE approvals SET category = 'other', human_only = 0, resolved_via = 'bearer' WHERE id = ?", id)
     expect(await useUpApproval(id, params, NOW, 'r-1')).toBe(true)
     const human = await approved()
-    await dbx.run("UPDATE approvals SET category = 'other', human_only = 1, resolved_via = 'bearer' WHERE id = ?", human)
+    await seedRun("UPDATE approvals SET category = 'other', human_only = 1, resolved_via = 'bearer' WHERE id = ?", human)
     expect(await useUpApproval(human, params, NOW, 'r-2')).toBe(false)
     const mail = await approved()
-    await dbx.run("UPDATE approvals SET human_only = 0, resolved_via = 'bearer' WHERE id = ?", mail)
+    await seedRun("UPDATE approvals SET human_only = 0, resolved_via = 'bearer' WHERE id = ?", mail)
     expect(await useUpApproval(mail, params, NOW, 'r-3')).toBe(false)
   })
 
@@ -126,7 +126,7 @@ describe('consume by id and by hash: each condition of the guarded write', () =>
 describe('the sender adopting the gate reservation: each condition of the adoption write', () => {
   const reserve = async (): Promise<string> => {
     const id = await approved()
-    await dbx.run("UPDATE approvals SET consumed_at = ?, consumed_by = 'agent-a', consumed_ref = 'gate-send-1' WHERE id = ?", NOW - 5, id)
+    await seedRun("UPDATE approvals SET consumed_at = ?, consumed_by = 'agent-a', consumed_ref = 'gate-send-1' WHERE id = ?", NOW - 5, id)
     return id
   }
   const adoptParams = { principal: 'agent-a', tenant_id: 'default', content_hash: HASH, category: 'email_send' }
@@ -136,14 +136,14 @@ describe('the sender adopting the gate reservation: each condition of the adopti
     ['another category', () => Promise.resolve(), { category: 'other' }],
     ['another hash', () => Promise.resolve(), { content_hash: OTHER }],
     ['another tenant', () => Promise.resolve(), { tenant_id: 'tenant-b' }],
-    ['another agent (the row is the sender\'s own reservation)', async (id) => { await dbx.run("UPDATE approvals SET consumed_by = 'agent-b' WHERE id = ?", id) }, { principal: 'agent-b' }],
-    ['a reservation taken by another consumer', async (id) => { await dbx.run("UPDATE approvals SET consumed_by = 'agent-b' WHERE id = ?", id) }, {}],
-    ['a request that is no longer approved', async (id) => { await dbx.run("UPDATE approvals SET status = 'rejected' WHERE id = ?", id) }, {}],
-    ['a decision made by a token', async (id) => { await dbx.run("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?", id) }, {}],
-    ['a row nobody reserved', async (id) => { await dbx.run('UPDATE approvals SET consumed_at = NULL WHERE id = ?', id) }, {}],
-    ['a reservation older than the adoption window', async (id) => { await dbx.run('UPDATE approvals SET consumed_at = ? WHERE id = ?', since - 1, id) }, {}],
-    ['a reservation by a plain gate ref', async (id) => { await dbx.run("UPDATE approvals SET consumed_ref = 'gate-1' WHERE id = ?", id) }, {}],
-    ['a reservation already sealed', async (id) => { await dbx.run('UPDATE approvals SET used_at = 1 WHERE id = ?', id) }, {}],
+    ['another agent (the row is the sender\'s own reservation)', async (id) => { await seedRun("UPDATE approvals SET consumed_by = 'agent-b' WHERE id = ?", id) }, { principal: 'agent-b' }],
+    ['a reservation taken by another consumer', async (id) => { await seedRun("UPDATE approvals SET consumed_by = 'agent-b' WHERE id = ?", id) }, {}],
+    ['a request that is no longer approved', async (id) => { await seedRun("UPDATE approvals SET status = 'rejected' WHERE id = ?", id) }, {}],
+    ['a decision made by a token', async (id) => { await seedRun("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?", id) }, {}],
+    ['a row nobody reserved', async (id) => { await seedRun('UPDATE approvals SET consumed_at = NULL WHERE id = ?', id) }, {}],
+    ['a reservation older than the adoption window', async (id) => { await seedRun('UPDATE approvals SET consumed_at = ? WHERE id = ?', since - 1, id) }, {}],
+    ['a reservation by a plain gate ref', async (id) => { await seedRun("UPDATE approvals SET consumed_ref = 'gate-1' WHERE id = ?", id) }, {}],
+    ['a reservation already sealed', async (id) => { await seedRun('UPDATE approvals SET used_at = 1 WHERE id = ?', id) }, {}],
   ]
 
   it('the control reservation is adopted and sealed under the sender ref', async () => {
@@ -222,7 +222,7 @@ describe('a second writer between the deciding read and the write', () => {
     const spy = parkBefore(/^\s*UPDATE approvals SET consumed_at = \?/, il, 'claim-parked')
     const claimed = claimApproval({ ...claim, ref: 'r-1' })
     await il.reached('claim-parked')
-    await dbx.run("UPDATE approvals SET consumed_at = 1, consumed_by = 'someone-else', consumed_ref = 'x'")
+    await seedRun("UPDATE approvals SET consumed_at = 1, consumed_by = 'someone-else', consumed_ref = 'x'")
     il.open('claim-parked')
     const out = await claimed
     spy.mockRestore()
@@ -233,13 +233,13 @@ describe('a second writer between the deciding read and the write', () => {
 
   it.runIf(testDbMode() === 'pg')('claim send: the gate reservation is sealed by another connection after the read -> not adopted (two connections)', async () => {
     const id = await approved()
-    await dbx.run("UPDATE approvals SET consumed_at = ?, consumed_by = 'agent-a', consumed_ref = 'gate-send-1' WHERE id = ?", NOW - 5, id)
+    await seedRun("UPDATE approvals SET consumed_at = ?, consumed_by = 'agent-a', consumed_ref = 'gate-send-1' WHERE id = ?", NOW - 5, id)
     const il = interleave()
     il.hold('send-parked')
     const spy = parkBefore(/^\s*UPDATE approvals SET used_at = \?, used_ref = \?/, il, 'send-parked')
     const sending = claimApproval({ ...claim, now: NOW, ref: 'send-1', mode: 'send' })
     await il.reached('send-parked')
-    await dbx.run('UPDATE approvals SET used_at = 1, used_ref = ?', 'other-sender')
+    await seedRun('UPDATE approvals SET used_at = 1, used_ref = ?', 'other-sender')
     il.open('send-parked')
     const out = await sending
     spy.mockRestore()
