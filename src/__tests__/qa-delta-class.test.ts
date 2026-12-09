@@ -553,7 +553,7 @@ describe('the caller\'s repository is never touched', () => {
   it('the tool\'s in-process git calls read the throwaway repository even when the caller exported GIT_DIR', () => {
     const before = decoyState()
     const polluted = pollutedEnv()
-    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) process.env[key] = polluted[key]
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) process.env[key] = polluted[key as keyof typeof polluted]
     scrubProcessGitEnv()
     expect(process.env.GIT_DIR).toBeUndefined()
     const base = baseCommit()
