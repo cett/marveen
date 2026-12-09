@@ -58,6 +58,9 @@ export const RLS_REGISTRY: readonly RlsEntry[] = [
   // tenant's, the visibility is unchanged.
   { table: 'api_tokens', class: 'A' },
   { table: 'approval_events', class: 'A' },
+  // Class A, with one narrowing from migration 0012: the FOR ALL policy is one policy per command (same visibility; the INSERT
+  // admits a plain pending request only) and a BEFORE UPDATE trigger (approvals_decision_guard) keeps a request context from
+  // changing anything but the consume columns. Not a second class: the row is still the tenant's.
   { table: 'approvals', class: 'A' },
   { table: 'artifacts', class: 'A' },
   { table: 'channel_allowed_chats', class: 'A' },

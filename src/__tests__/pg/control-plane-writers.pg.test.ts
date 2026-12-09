@@ -132,7 +132,20 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
     })
   })
 
-  describe('approvals', () => {
+  // E2-b (migration 0012): a request context REQUESTS an approval and never DECIDES one. A restrictive INSERT policy admits a
+  // plain pending row only; a BEFORE UPDATE trigger refuses a change of any column but the five consume columns. A privileged
+  // context (system, admin) is exempt: the decision job, the sweeper and the tenant delete run there.
+  describe('approvals (E2-b: a request context requests and consumes, it never decides)', () => {
+    // seeded through the oracle pool (it bypasses the policies); `cols` are extra columns of the row
+    const seed = async (status = 'pending', tenant = TENANT, cols: Record<string, unknown> = {}) => {
+      const id = nextId('ap')
+      const names = ['id', 'agent_id', 'category', 'action_description', 'status', 'requested_at', 'tenant_id', ...Object.keys(cols)]
+      const values = [id, AGENT, 'probe', 'probe', status, 1, tenant, ...Object.values(cols)]
+      await db.pool.query(`INSERT INTO approvals (${names.join(', ')}) VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')})`, values)
+      return id
+    }
+    const row = async (id: string) => (await db.pool.query('SELECT * FROM approvals WHERE id = $1', [id])).rows[0]
+
     it.each<Ctx>(['tenant', 'agent'])('INSERT a pending approval from a %s context: allowed', async (ctx) => {
       const id = nextId('ap')
       const out = await attempt(ctx, "INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id) VALUES (?, ?, 'probe', 'probe', 'pending', 1, ?)",
@@ -141,12 +154,120 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
       expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(1)
     })
 
-    it.each<Ctx>(['tenant', 'agent'])('UPDATE a pending approval to approved from a %s context: allowed (the self-approval gap)', async (ctx) => {
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a row that is already approved from a %s context: refused (42501), no row', async (ctx) => {
       const id = nextId('ap')
-      await db.pool.query("INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id) VALUES ($1, $2, 'probe', 'probe', 'pending', 1, $3)", [id, AGENT, TENANT])
+      const out = await attempt(ctx, "INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id, resolved_via) VALUES (?, ?, 'probe', 'probe', 'approved', 1, ?, 'dashboard_session')",
+        [id, AGENT, TENANT])
+      expect(out).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(0)
+    })
+
+    // a PENDING row that carries one decision or consume column: every column of the list is its own cell, so a policy that
+    // names only some of them is a red cell
+    const PRE_RESOLVED: [string, string, unknown][] = [
+      ['resolved_by', 'resolved_by', 'person-a'], ['resolved_via', 'resolved_via', 'dashboard_session'], ['resolved_at', 'resolved_at', 5],
+      ['consumed_at', 'consumed_at', 5], ['consumed_by', 'consumed_by', 'agent-a'], ['consumed_ref', 'consumed_ref', 'ref-a'],
+      ['used_at', 'used_at', 5], ['used_ref', 'used_ref', 'ref-a'],
+    ]
+    for (const ctx of ['tenant', 'agent'] as Ctx[]) {
+      it.each(PRE_RESOLVED)(`INSERT a PENDING row with ${'%s'} set from a ${ctx} context: refused (42501), no row`, async (_n, column, value) => {
+        const id = nextId('ap')
+        const out = await attempt(ctx, `INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id, ${column}) VALUES (?, ?, 'probe', 'probe', 'pending', 1, ?, ?)`,
+          [id, AGENT, TENANT, value])
+        expect(out).toBe('refused:42501')
+        expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(0)
+      })
+    }
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a pending approval of ANOTHER tenant from a %s context: refused (42501) as before (the permissive policy)', async (ctx) => {
+      const id = nextId('ap')
+      const out = await attempt(ctx, "INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id) VALUES (?, ?, 'probe', 'probe', 'pending', 1, ?)",
+        [id, AGENT, OTHER])
+      expect(out).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a pending approval to approved from a %s context: refused (42501), the row stays pending', async (ctx) => {
+      const id = await seed()
       const out = await attempt(ctx, "UPDATE approvals SET status = 'approved', resolved_via = 'dashboard_session' WHERE id = ?", [id])
+      expect(out).toBe('refused:42501')
+      expect(await row(id)).toMatchObject({ status: 'pending', resolved_via: null })
+    })
+
+    // each protected column is its own cell: the status stays pending where it can, so a trigger that compares only the status
+    // is a red cell (the resolver, the way, the deadline, the steering columns and the identity of the row)
+    const PROTECTED: [string, string, unknown][] = [
+      ['resolved_via', "resolved_via = 'dashboard_session'", null], ['resolved_by', "resolved_by = 'person-a'", null], ['resolved_at', 'resolved_at = 5', null],
+      ['timeout_at', 'timeout_at = 99', null], ['human_only (a human-only request downgraded)', 'human_only = 0', null], ['content_hash', "content_hash = 'h2'", null],
+      ['action_payload', "action_payload = 'p2'", null], ['action_description', "action_description = 'other'", null], ['category', "category = 'other'", null],
+      ['agent_id', "agent_id = 'agent-b'", null], ['telegram_message_id', 'telegram_message_id = 7', null], ['requested_at', 'requested_at = 2', null],
+    ]
+    for (const ctx of ['tenant', 'agent'] as Ctx[]) {
+      it.each(PROTECTED)(`UPDATE ${'%s'} of a pending approval from a ${ctx} context: refused (42501), nothing changes`, async (_n, set) => {
+        const id = await seed('pending', TENANT, { human_only: 1, content_hash: 'h1', action_payload: 'p1', timeout_at: 50 })
+        const before = await row(id)
+        const out = await attempt(ctx, `UPDATE approvals SET ${set} WHERE id = ?`, [id])
+        expect(out).toBe('refused:42501')
+        expect(await row(id)).toEqual(before)
+      })
+    }
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE the tenant of an own approval to another tenant from a %s context: refused (42501), the row stays', async (ctx) => {
+      const id = await seed()
+      const out = await attempt(ctx, 'UPDATE approvals SET tenant_id = ? WHERE id = ?', [OTHER, id])
+      expect(out).toBe('refused:42501')
+      expect((await row(id)).tenant_id).toBe(TENANT)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('an approved row cannot be turned back or re-decided from a %s context: refused (42501), the decision stays', async (ctx) => {
+      const id = await seed('approved', TENANT, { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3 })
+      for (const set of ["status = 'pending'", "status = 'rejected'", "resolved_via = 'bearer'", 'resolved_by = NULL']) {
+        expect(await attempt(ctx, `UPDATE approvals SET ${set} WHERE id = ?`, [id]), set).toBe('refused:42501')
+      }
+      expect(await row(id)).toMatchObject({ status: 'approved', resolved_via: 'dashboard_session' })
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('the consume write (consumed_*, used_*) on an approved row from a %s context: still allowed', async (ctx) => {
+      const id = await seed('approved', TENANT, { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3 })
+      const out = await attempt(ctx, 'UPDATE approvals SET consumed_at = 6, consumed_by = ?, consumed_ref = ?, used_at = 7, used_ref = ? WHERE id = ?', [AGENT, 'ref-a', 'ref-b', id])
       expect(out).toBe('allowed')
-      expect(await count("SELECT COUNT(*) AS n FROM approvals WHERE id = $1 AND status = 'approved'", [id])).toBe(1)
+      expect(await row(id)).toMatchObject({ consumed_at: 6, consumed_by: AGENT, consumed_ref: 'ref-a', used_at: 7, used_ref: 'ref-b', status: 'approved' })
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('a consume write that also touches the status is refused (42501) as a whole, from a %s context', async (ctx) => {
+      const id = await seed('approved', TENANT, { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3 })
+      const out = await attempt(ctx, "UPDATE approvals SET consumed_at = 6, status = 'rejected' WHERE id = ?", [id])
+      expect(out).toBe('refused:42501')
+      expect(await row(id)).toMatchObject({ status: 'approved', consumed_at: null })
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('an UPDATE that writes the value a column already has (no change) from a %s context: allowed', async (ctx) => {
+      const id = await seed()
+      expect(await attempt(ctx, "UPDATE approvals SET status = 'pending', resolved_via = NULL WHERE id = ?", [id])).toBe('allowed')
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('an approval of ANOTHER tenant from a %s context: invisible, the UPDATE changes nothing (allowed, 0 rows)', async (ctx) => {
+      const id = await seed('pending', OTHER)
+      expect(await attempt(ctx, "UPDATE approvals SET status = 'approved' WHERE id = ?", [id])).toBe('allowed')
+      expect((await row(id)).status).toBe('pending')
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE of an own approval from a %s context: unchanged by this migration (allowed)', async (ctx) => {
+      const id = await seed()
+      expect(await attempt(ctx, 'DELETE FROM approvals WHERE id = ?', [id])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(0)
+    })
+
+    it('a privileged context (system, admin) inserts a decided row and decides a pending one', async () => {
+      for (const kind of ['system', 'admin'] as const) {
+        const run = <T,>(fn: () => T) => (kind === 'system' ? runAs.system('probe-job', fn) : runAs.admin('probe-job', fn))
+        const ins = nextId(`ap-${kind}`)
+        await run(() => dbx.run("INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id, resolved_via, resolved_at) VALUES (?, ?, 'probe', 'probe', 'approved', 1, ?, 'dashboard_session', 3)", ins, AGENT, TENANT))
+        expect(await row(ins), `${kind} insert`).toMatchObject({ status: 'approved' })
+        const id = await seed()
+        await run(() => dbx.run("UPDATE approvals SET status = 'rejected', resolved_by = 'person-a', resolved_via = 'dashboard_session', resolved_at = 4, timeout_at = 9 WHERE id = ?", id))
+        expect(await row(id), `${kind} decide`).toMatchObject({ status: 'rejected', resolved_by: 'person-a', resolved_via: 'dashboard_session' })
+      }
     })
   })
 

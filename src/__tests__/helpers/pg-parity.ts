@@ -60,6 +60,9 @@ export const PG_ONLY_COLUMNS: readonly (readonly [string, string])[] = [
   ['memories', 'fts'], ['artifacts', 'fts'], ['workspace_docs', 'fts'],
 ]
 export const PG_ONLY_INDEXES: readonly string[] = ['memories_fts_gin', 'artifacts_fts_gin', 'workspace_docs_fts_gin']
+/** The one PG-only trigger (migration 0012, `name@table`): the SQLite side has no row-level security and no decision guard. Named,
+ *  not a wildcard: a second PG-only trigger, or this one on another table, stays in the model and fails the comparison. */
+export const PG_ONLY_TRIGGERS: readonly string[] = ['approvals_decision_guard@approvals']
 /** The six foreign keys of migration 0010 (PG-only: the SQLite side has none on these tables). Named one by one, not a
  *  wildcard: a seventh key, a changed action or a changed column stays in the PG model and fails the comparison. */
 export const PG_ONLY_FOREIGN_KEYS: readonly (readonly [string, string])[] = [
@@ -363,7 +366,7 @@ export async function actualFromPg(c: pg.ClientBase): Promise<SchemaModel> {
   }
 
   const tg = await c.query("SELECT t.tgname || '@' || c.relname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = 'public' ORDER BY 1")
-  return { tables, indexes, triggers: (tg.rows as { name: string }[]).map((r) => r.name).sort() }
+  return { tables, indexes, triggers: (tg.rows as { name: string }[]).map((r) => r.name).filter((n) => !PG_ONLY_TRIGGERS.includes(n)).sort() }
 }
 
 function diffLists(label: string, expected: string[], actual: string[], out: string[]): void {

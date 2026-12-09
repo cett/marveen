@@ -26,6 +26,7 @@ export const PG_ONLY_MIGRATIONS: readonly string[] = [
   '0009_row_level_security.sql',
   '0010_via_parent_foreign_keys.sql',
   '0011_api_tokens_no_admin_from_request.sql',
+  '0012_approvals_decision_guard.sql',
 ]
 
 const FILE = /^(\d{4,})_(.+)\.sql$/
