@@ -8,14 +8,16 @@
 -- CHECK sees only the NEW row, while the legitimate consume update leaves an approved row approved. So there are two parts:
 --
 --   1. The one FOR ALL policy `tenant_isolation` is replaced by one policy per command (all PERMISSIVE, as the catalog cells
---      require). SELECT, UPDATE and DELETE carry the expression of 0009 unchanged, so reading, listing, the cross-tenant wall
---      and DELETE behave as before. INSERT adds the request rule: a request context may insert a PENDING row with no decision
+--      require). SELECT and UPDATE carry the expression of 0009 unchanged, so reading, listing and the cross-tenant wall behave
+--      as before. DELETE is privileged-only (a request context could erase the record of a consumed approval; the one writer,
+--      the tenant delete, runs in an admin context). INSERT adds the request rule: a request context may insert a PENDING row with no decision
 --      column set (resolved_by, resolved_via, resolved_at, the consume and use columns); a privileged context (system, admin)
 --      inserts anything.
 --   2. A BEFORE UPDATE trigger `approvals_decision_guard` on approvals: when the context is NOT privileged, an UPDATE that
 --      changes ANY column except the five consume columns (consumed_at, consumed_by, consumed_ref, used_at, used_ref) is
---      refused with SQLSTATE 42501. The consume columns stay writable to a request context: an agent is the normal consumer
---      of an approved row. The rule is "everything but the consume columns", not a list of decision columns, so a column added
+--      refused with SQLSTATE 42501. The consume columns stay writable to a request context ONCE: an agent is the normal
+--      consumer of an approved row, but a consume column can only go from NULL to a value, and only on an approved row. A value
+--      already set is never changed or cleared (clearing consumed_at would replay a single-use approval). The rule is "everything but the consume columns", not a list of decision columns, so a column added
 --      later is protected until a migration says otherwise (fail closed), and the columns that steer a decision (human_only,
 --      content_hash, action_payload, timeout_at) are covered too.
 --
@@ -55,7 +57,7 @@ CREATE POLICY approvals_update ON approvals FOR UPDATE
   WITH CHECK (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged()));
 
 CREATE POLICY approvals_delete ON approvals FOR DELETE
-  USING (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged()));
+  USING ((SELECT app.privileged()));
 
 -- SECURITY INVOKER (the default): the context it reads is the caller's. The search_path is pinned so a name in it cannot be
 -- shadowed; everything else is schema-qualified. A NULL role (no context) is not privileged: the COALESCE makes that explicit.
@@ -70,6 +72,23 @@ BEGIN
   IF (to_jsonb(NEW) - ARRAY['consumed_at', 'consumed_by', 'consumed_ref', 'used_at', 'used_ref'])
      IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['consumed_at', 'consumed_by', 'consumed_ref', 'used_at', 'used_ref']) THEN
     RAISE EXCEPTION 'approvals: only a privileged context changes more than the consume columns'
+      USING ERRCODE = '42501';
+  END IF;
+  -- A consume column is set once: NULL to a value, on an approved row. A value already there is never changed or cleared
+  -- (clearing consumed_at or used_at would use a single-use approval a second time).
+  IF (OLD.consumed_at IS NOT NULL AND NEW.consumed_at IS DISTINCT FROM OLD.consumed_at)
+     OR (OLD.consumed_by IS NOT NULL AND NEW.consumed_by IS DISTINCT FROM OLD.consumed_by)
+     OR (OLD.consumed_ref IS NOT NULL AND NEW.consumed_ref IS DISTINCT FROM OLD.consumed_ref)
+     OR (OLD.used_at IS NOT NULL AND NEW.used_at IS DISTINCT FROM OLD.used_at)
+     OR (OLD.used_ref IS NOT NULL AND NEW.used_ref IS DISTINCT FROM OLD.used_ref) THEN
+    RAISE EXCEPTION 'approvals: a consume column that is set cannot be changed or cleared'
+      USING ERRCODE = '42501';
+  END IF;
+  IF OLD.status <> 'approved'
+     AND (NEW.consumed_at IS DISTINCT FROM OLD.consumed_at OR NEW.consumed_by IS DISTINCT FROM OLD.consumed_by
+          OR NEW.consumed_ref IS DISTINCT FROM OLD.consumed_ref OR NEW.used_at IS DISTINCT FROM OLD.used_at
+          OR NEW.used_ref IS DISTINCT FROM OLD.used_ref) THEN
+    RAISE EXCEPTION 'approvals: a consume column is written on an approved row only'
       USING ERRCODE = '42501';
   END IF;
   RETURN NEW;

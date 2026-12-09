@@ -252,10 +252,54 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
       expect((await row(id)).status).toBe('pending')
     })
 
-    it.each<Ctx>(['tenant', 'agent'])('DELETE of an own approval from a %s context: unchanged by this migration (allowed)', async (ctx) => {
+    // DELETE is privileged-only: for a request context no row is a target (the USING hides it), so the statement runs and
+    // deletes nothing; the record of a consumed approval cannot be erased from a request
+    it.each<Ctx>(['tenant', 'agent'])('DELETE of an own approval (pending and consumed) from a %s context: deletes nothing, the rows stay', async (ctx) => {
+      const pending = await seed()
+      const consumed = await seed('approved', TENANT, { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3, consumed_at: 5, consumed_by: AGENT })
+      expect(await attempt(ctx, 'DELETE FROM approvals WHERE id = ? OR id = ?', [pending, consumed])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1 OR id = $2', [pending, consumed])).toBe(2)
+    })
+
+    it.each(['system', 'admin'] as const)('DELETE of an approval from a privileged %s context: allowed', async (kind) => {
       const id = await seed()
-      expect(await attempt(ctx, 'DELETE FROM approvals WHERE id = ?', [id])).toBe('allowed')
+      const run = <T,>(fn: () => T) => (kind === 'system' ? runAs.system('probe-job', fn) : runAs.admin('probe-job', fn))
+      await run(() => dbx.run('DELETE FROM approvals WHERE id = ?', id))
       expect(await count('SELECT COUNT(*) AS n FROM approvals WHERE id = $1', [id])).toBe(0)
+    })
+
+    // a consume column is set once, NULL to a value, on an approved row: a replayed single-use approval needs a clear or a change
+    const SET_ROW = { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3, consumed_at: 5, consumed_by: AGENT, consumed_ref: 'ref-a', used_at: 6, used_ref: 'ref-a' }
+    const REPLAYS: [string, string][] = [
+      ['clear consumed_at', 'consumed_at = NULL'], ['change consumed_at', 'consumed_at = 99'], ['clear consumed_by', 'consumed_by = NULL'],
+      ['change consumed_ref', "consumed_ref = 'ref-b'"], ['clear used_at', 'used_at = NULL'], ['clear used_ref', 'used_ref = NULL'],
+      ['change used_ref', "used_ref = 'ref-b'"],
+    ]
+    for (const ctx of ['tenant', 'agent'] as Ctx[]) {
+      it.each(REPLAYS)(`${'%s'} of a consumed approval from a ${ctx} context: refused (42501), nothing changes`, async (_n, set) => {
+        const id = await seed('approved', TENANT, SET_ROW)
+        const before = await row(id)
+        expect(await attempt(ctx, `UPDATE approvals SET ${set} WHERE id = ?`, [id])).toBe('refused:42501')
+        expect(await row(id)).toEqual(before)
+      })
+
+      it(`a consume column is written on a PENDING row from a ${ctx} context: refused (42501)`, async () => {
+        const id = await seed()
+        expect(await attempt(ctx, 'UPDATE approvals SET consumed_at = 5 WHERE id = ?', [id])).toBe('refused:42501')
+        expect((await row(id)).consumed_at).toBeNull()
+      })
+
+      it(`a consumed row takes its used_* stamp (NULL to a value) from a ${ctx} context: allowed, the set consume columns stay`, async () => {
+        const id = await seed('approved', TENANT, { resolved_via: 'dashboard_session', resolved_by: 'person-a', resolved_at: 3, consumed_at: 5, consumed_by: AGENT })
+        expect(await attempt(ctx, 'UPDATE approvals SET used_at = 6, used_ref = ? WHERE id = ?', ['ref-a', id])).toBe('allowed')
+        expect(await row(id)).toMatchObject({ consumed_at: 5, consumed_by: AGENT, used_at: 6, used_ref: 'ref-a' })
+      })
+    }
+
+    it('a privileged context (the owner of a repair) can still change or clear a consume column', async () => {
+      const id = await seed('approved', TENANT, SET_ROW)
+      await runAs.admin('probe-job', () => dbx.run('UPDATE approvals SET consumed_at = NULL, used_at = NULL WHERE id = ?', id))
+      expect(await row(id)).toMatchObject({ consumed_at: null, used_at: null })
     })
 
     it('a privileged context (system, admin) inserts a decided row and decides a pending one', async () => {
