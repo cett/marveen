@@ -121,6 +121,12 @@ export const D2_JOBS = {
   // api_tokens, the one insert of POST /api/auth/enroll-browser. The caller is public (no credential); the job is entered only
   // AFTER the single-use code was consumed, and its scope is fixed in code (tenant default, role admin), nothing from the request.
   browserEnroll: 'browser-enroll',
+  // approvals, the DECISION write (`resolveApproval`, src/db/vault.ts): approved, rejected or timeout by a person or the main agent. The db
+  // function reads the AMBIENT context first (`approvalDecideScope`) and opens the job INSIDE: a tenant context decides only a row of its
+  // own tenant (the scope is in the SQL), an admin or system context any tenant (the SQL names the row's own), an agent, viewer or public
+  // context, or none, throws. The route keeps every check it has (fleet_agent 403, human-only session, self-approval, tenant IDOR) and
+  // enters the function only after them. The timeout sweeper is its own system job and does not use this one.
+  approvalDecide: 'approval-decide',
 } as const
 
 /**

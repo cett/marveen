@@ -36,6 +36,7 @@ import {
 } from '../web/approval-owner-notice.js'
 import { findReservedMarker } from '../server-markers.js'
 import type { Approval } from '../db.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 const HASH = '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5'
 const LINK = 'http://127.0.0.1:3420/#approvals'
@@ -80,7 +81,7 @@ async function call(method: string, path: string, caller: Caller, body?: object,
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  expect(await inRequestContext(ctx, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 

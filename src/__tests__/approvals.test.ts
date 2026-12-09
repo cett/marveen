@@ -8,6 +8,7 @@ import {
   listApprovals,
   expireTimedOutApprovals,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 beforeEach(() => {
   initDatabase(':memory:')
@@ -97,37 +98,37 @@ describe('resolveApproval', () => {
   })
 
   it('approves a pending approval and returns true', async () => {
-    const ok = await resolveApproval('ap-r1', 'approved', 'telegram_callback')
+    const ok = await asAdmin(() => resolveApproval('ap-r1', 'approved', 'telegram_callback'))
     expect(ok).toBe(true)
     expect((await getApproval('ap-r1'))?.status).toBe('approved')
   })
 
   it('rejects a pending approval and returns true', async () => {
-    const ok = await resolveApproval('ap-r1', 'rejected', 'telegram_callback')
+    const ok = await asAdmin(() => resolveApproval('ap-r1', 'rejected', 'telegram_callback'))
     expect(ok).toBe(true)
     expect((await getApproval('ap-r1'))?.status).toBe('rejected')
   })
 
   it('sets resolved_at and resolved_by', async () => {
-    await resolveApproval('ap-r1', 'approved', 'telegram_callback')
+    await asAdmin(() => resolveApproval('ap-r1', 'approved', 'telegram_callback'))
     const a = await getApproval('ap-r1')
     expect(a?.resolved_at).toBeGreaterThan(0)
     expect(a?.resolved_by).toBe('telegram_callback')
   })
 
   it('stores telegram_message_id when provided', async () => {
-    await resolveApproval('ap-r1', 'approved', 'telegram_callback', 42001)
+    await asAdmin(() => resolveApproval('ap-r1', 'approved', 'telegram_callback', 42001))
     expect((await getApproval('ap-r1'))?.telegram_message_id).toBe(42001)
   })
 
   it('returns false for an unknown id', async () => {
-    expect(await resolveApproval('nonexistent', 'approved', 'telegram_callback')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('nonexistent', 'approved', 'telegram_callback'))).toBe(false)
   })
 
   it('is idempotent-safe: double-resolve returns false on second call', async () => {
-    await resolveApproval('ap-r1', 'approved', 'telegram_callback')
+    await asAdmin(() => resolveApproval('ap-r1', 'approved', 'telegram_callback'))
     // Second call must not overwrite the first decision
-    const second = await resolveApproval('ap-r1', 'rejected', 'telegram_callback')
+    const second = await asAdmin(() => resolveApproval('ap-r1', 'rejected', 'telegram_callback'))
     expect(second).toBe(false)
     expect((await getApproval('ap-r1'))?.status).toBe('approved')
   })
@@ -142,7 +143,7 @@ describe('listApprovals', () => {
     await createApproval({ id: 'l-1', agent_id: 'agent-a', category: 'email_send', action_description: 'A' })
     await createApproval({ id: 'l-2', agent_id: 'agent-b', category: 'email_send', action_description: 'B' })
     await createApproval({ id: 'l-3', agent_id: 'agent-a', category: 'data_delete', action_description: 'C' })
-    await resolveApproval('l-1', 'approved', 'telegram_callback')
+    await asAdmin(() => resolveApproval('l-1', 'approved', 'telegram_callback'))
   })
 
   it('returns all approvals without filter', async () => {
@@ -224,7 +225,7 @@ describe('expireTimedOutApprovals', () => {
       action_description: 'X',
       timeout_at: Math.floor(Date.now() / 1000) + 3600,
     })
-    await resolveApproval('e-4', 'approved', 'telegram_callback')
+    await asAdmin(() => resolveApproval('e-4', 'approved', 'telegram_callback'))
     // The deadline passes after the approval (resolveApproval itself refuses an already expired one)
     getDb().prepare("UPDATE approvals SET timeout_at = ? WHERE id = 'e-4'").run(Math.floor(Date.now() / 1000) - 1)
     // Already approved -- expirer must not change it to timeout

@@ -7,6 +7,7 @@ import { useTestDb } from './helpers/with-test-db.js'
 import {
   createApproval, getApproval, resolveApproval, expireTimedOutApprovals, recordApprovalEvent, listApprovalEvents, createAgentMessage, markMessageDelivered, stampMessageTrace, consumeApproval, dbx,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 useTestDb()
 
@@ -31,8 +32,8 @@ describe('resolveApproval', () => {
   it('of two overlapping decisions on one pending request exactly one is applied, and the row keeps that one', async () => {
     await request('ap-1')
     const results = await Promise.all([
-      resolveApproval('ap-1', 'approved', 'human:session:owner', null, 'dashboard_session'),
-      resolveApproval('ap-1', 'rejected', 'ops-token', null, 'bearer'),
+      asAdmin(() => resolveApproval('ap-1', 'approved', 'human:session:owner', null, 'dashboard_session')),
+      asAdmin(() => resolveApproval('ap-1', 'rejected', 'ops-token', null, 'bearer')),
     ])
     expect(results.filter(Boolean)).toHaveLength(1)
     const row = await getApproval('ap-1')
@@ -43,16 +44,16 @@ describe('resolveApproval', () => {
     const past = Math.floor(Date.now() / 1000) - 5
     await request('ap-1', { timeout_at: past })
     await request('ap-2', { timeout_at: past })
-    expect(await resolveApproval('ap-1', 'approved', 'owner')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'approved', 'owner'))).toBe(false)
     expect((await getApproval('ap-1'))?.status).toBe('pending')
-    expect(await resolveApproval('ap-2', 'timeout', 'system:timeout')).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-2', 'timeout', 'system:timeout'))).toBe(true)
     expect((await getApproval('ap-2'))?.status).toBe('timeout')
   })
 
   it('a decided request cannot be decided again', async () => {
     await request('ap-1')
-    expect(await resolveApproval('ap-1', 'approved', 'owner')).toBe(true)
-    expect(await resolveApproval('ap-1', 'rejected', 'someone-else')).toBe(false)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'approved', 'owner'))).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-1', 'rejected', 'someone-else'))).toBe(false)
     expect(await getApproval('ap-1')).toMatchObject({ status: 'approved', resolved_by: 'owner' })
   })
 })
@@ -64,7 +65,7 @@ describe('expireTimedOutApprovals', () => {
     await request('open', { timeout_at: now + 600 })
     await request('no-deadline')
     await request('decided', { timeout_at: now - 5 })
-    await resolveApproval('decided', 'timeout', 'system:timeout')
+    await asAdmin(() => resolveApproval('decided', 'timeout', 'system:timeout'))
     // the request that already left `pending` is not counted a second time
     expect(await expireTimedOutApprovals()).toBe(1)
     expect((await getApproval('late'))).toMatchObject({ status: 'timeout', resolved_by: 'system:timeout' })
@@ -85,7 +86,7 @@ describe('recordApprovalEvent', () => {
 
   it('the journal row of a consume (the synchronous twin) carries the tenant of the approval', async () => {
     await createApproval({ id: 'ap-2', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH, tenant_id: 'tenant-b' })
-    expect(await resolveApproval('ap-2', 'approved', 'human:session:owner', null, 'dashboard_session')).toBe(true)
+    expect(await asAdmin(() => resolveApproval('ap-2', 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
     const out = await consumeApproval({ id: 'ap-2', content_hash: HASH, principal: 'agent-a', tenant_id: 'tenant-b', window_s: 600, ref: 'r1', consumer: 'test' })
     expect(out.ok).toBe(true)
     const events = await listApprovalEvents('ap-2')

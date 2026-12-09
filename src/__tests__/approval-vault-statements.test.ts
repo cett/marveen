@@ -22,6 +22,7 @@ import {
 import type { Tx } from '../db/facade.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave } from './helpers/interleave.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 const FILE_DB = join(mkdtempSync(join(tmpdir(), 'approval-vault-')), 'test.db')
 useTestDb({ path: FILE_DB })
@@ -45,7 +46,7 @@ async function approved(opts: { agent?: string; hash?: string } = {}): Promise<s
     id, agent_id: opts.agent ?? 'agent-a', category: 'email_send', action_description: 'x',
     tenant_id: 'default', human_only: true, content_hash: opts.hash ?? HASH,
   })
-  expect(await resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session')).toBe(true)
+  expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, 'dashboard_session'))).toBe(true)
   await dbx.run('UPDATE approvals SET resolved_at = ? WHERE id = ?', NOW - 10, id)
   return id
 }

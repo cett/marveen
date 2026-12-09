@@ -10,6 +10,7 @@ vi.mock('../config.js', async (importOriginal) => {
 
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { asAdmin, inRequestContext } from './helpers/as-admin.js'
 
 function fakePost(path: string, body: unknown): { ctx: RouteContext; out: { status: number; body: any } } {
   const out: { status: number; body: any } = { status: 0, body: null }
@@ -58,7 +59,7 @@ describe('approvals notification target', () => {
       action_description: 'Send weekly digest',
     })
 
-    const handled = await tryHandleApprovals(ctx)
+    const handled = await inRequestContext(ctx, () => tryHandleApprovals(ctx))
     expect(handled).toBe(true)
     expect(out.status).toBe(201)
 
@@ -87,7 +88,7 @@ describe('approvals self-approval guard', () => {
       category: 'file_write',
       action_description: 'Send report',
     })
-    await tryHandleApprovals(postCtx)
+    await inRequestContext(postCtx, () => tryHandleApprovals(postCtx))
     expect(postOut.status).toBe(201)
     const id = postOut.body.id
 
@@ -96,7 +97,7 @@ describe('approvals self-approval guard', () => {
       status: 'approved',
       resolved_by: 'agent-b',
     })
-    const handled = await tryHandleApprovals(patchCtx)
+    const handled = await inRequestContext(patchCtx, () => tryHandleApprovals(patchCtx))
     expect(handled).toBe(true)
     expect(patchOut.status).toBe(403)
     expect(patchOut.body.error).toBe('forbidden')
@@ -109,7 +110,7 @@ describe('approvals self-approval guard', () => {
       category: 'file_write',
       action_description: 'Send report',
     })
-    await tryHandleApprovals(postCtx)
+    await inRequestContext(postCtx, () => tryHandleApprovals(postCtx))
     const id = postOut.body.id
 
     // A different caller (e.g. the owner via telegram_text) approves
@@ -117,7 +118,8 @@ describe('approvals self-approval guard', () => {
       status: 'approved',
       resolved_by: 'telegram_text',
     })
-    const handled = await tryHandleApprovals(patchCtx)
+    // The fake context carries no credential; the decision itself runs as a global admin session would reach it.
+    const handled = await asAdmin(() => tryHandleApprovals(patchCtx))
     expect(handled).toBe(true)
     expect(patchOut.status).toBe(200)
     expect(patchOut.body.status).toBe('approved')

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { dbx, type SqlOps } from './facade.js'
 import { likeContains } from './like.js'
 import { advisoryKeyOf, advisoryLockKeyed, likeNoCase } from './dialect.js'
-import { currentTraceColumns } from './context.js'
+import { currentDbContext, currentTraceColumns, D2_JOBS, runAs } from './context.js'
 
 export interface VaultSshKey {
   id: string
@@ -190,8 +190,73 @@ export async function getApproval(id: string, ops: SqlOps = dbx): Promise<Approv
   return ops.get<Approval>('SELECT * FROM approvals WHERE id = ?', id)
 }
 
-// Approving or rejecting a request whose deadline has passed is refused even in the up-to-60 s window
-// before the sweeper marks it `timeout`; recording the `timeout` status itself stays allowed.
+// ---- The decision write of an approval (approval-decide job) -------------------------------------------------------
+//
+// An approval is decided by a person or by the main agent, never by the agent that asked. The database cannot tell a decision
+// from a request yet (a later migration will), so the decision write is its own named job, opened INSIDE the db function, with
+// a scope read from the AMBIENT context at the moment of the call (before the job opens: inside it the context is `system`).
+// The route has already done its checks (fleet_agent refused, human-only session, self-approval, tenant IDOR) and the context
+// decides here, never the request:
+//
+//   tenant   -> a row of that tenant only: the UPDATE carries `AND tenant_id = <ambient>`, a row of another tenant is "not
+//               found" and nothing changes.
+//   admin    -> any tenant (a global admin session); system -> any tenant. The SQL still names a tenant: the row's own.
+//   agent, viewer, public, no context -> throws. An agent request never decides.
+
+/** The tenant reach of the running db context for the approval decision. */
+export type ApprovalDecideScope = { kind: 'tenant'; tenantId: string } | { kind: 'privileged' }
+
+/** Thrown by `approvalDecideScope` when the running context may not decide an approval at all. */
+export class ApprovalDecideScopeError extends Error {
+  constructor(readonly reason: string) {
+    super(`an approval cannot be decided in this db context (${reason})`)
+    this.name = 'ApprovalDecideScopeError'
+  }
+}
+
+/** The scope of the AMBIENT db context. Call it in the db function BEFORE the job opens. */
+export function approvalDecideScope(): ApprovalDecideScope {
+  const ctx = currentDbContext()
+  if (!ctx) throw new ApprovalDecideScopeError('no_context')
+  if (ctx.role === 'tenant') {
+    if (!ctx.tenantId) throw new ApprovalDecideScopeError('tenant_without_id')
+    return { kind: 'tenant', tenantId: ctx.tenantId }
+  }
+  if (ctx.role === 'admin' || ctx.role === 'system') return { kind: 'privileged' }
+  throw new ApprovalDecideScopeError(`${ctx.role}_context`)
+}
+
+/**
+ * The decision UPDATE itself, scoped to ONE tenant. Exported on its own so a cell can pin that the tenant filter is in the SQL
+ * (a scope that only the caller supplies is a scope a refactor can drop). Approving or rejecting a request whose deadline has
+ * passed is refused even in the up-to-60 s window before the sweeper marks it `timeout`; recording `timeout` stays allowed.
+ */
+export async function decideApprovalInTenant(
+  tenantId: string,
+  id: string,
+  status: 'approved' | 'rejected' | 'timeout',
+  resolvedBy: string,
+  telegramMessageId: number | null,
+  resolvedVia: ApprovalResolvedVia | null,
+  ops: SqlOps = dbx,
+): Promise<boolean> {
+  const now = Math.floor(Date.now() / 1000)
+  return (await ops.run(`
+    UPDATE approvals
+    SET status = ?, resolved_at = ?, resolved_by = ?,
+        telegram_message_id = COALESCE(?, telegram_message_id),
+        resolved_via = ?
+    WHERE id = ? AND tenant_id = ? AND status = 'pending'
+      AND (? = 'timeout' OR timeout_at IS NULL OR timeout_at > ?)
+  `, status, now, resolvedBy, telegramMessageId, resolvedVia, id, tenantId, status, now)).changes > 0
+}
+
+/**
+ * Decides one pending approval (approved, rejected or timeout) in the named job `D2_JOBS.approvalDecide`. The scope is the
+ * AMBIENT context (`approvalDecideScope`): a tenant context decides a row of its own tenant only, an admin or system context a
+ * row of any tenant (the row's own tenant is read in the job and named in the UPDATE), an agent, viewer or public context, or
+ * none, throws. The one caller is PATCH /api/approvals/:id, after all its checks. Returns whether a pending row changed.
+ */
 export async function resolveApproval(
   id: string,
   status: 'approved' | 'rejected' | 'timeout',
@@ -199,15 +264,18 @@ export async function resolveApproval(
   telegramMessageId?: number | null,
   resolvedVia?: ApprovalResolvedVia | null,
 ): Promise<boolean> {
-  const now = Math.floor(Date.now() / 1000)
-  return (await dbx.run(`
-    UPDATE approvals
-    SET status = ?, resolved_at = ?, resolved_by = ?,
-        telegram_message_id = COALESCE(?, telegram_message_id),
-        resolved_via = ?
-    WHERE id = ? AND status = 'pending'
-      AND (? = 'timeout' OR timeout_at IS NULL OR timeout_at > ?)
-  `, status, now, resolvedBy, telegramMessageId ?? null, resolvedVia ?? null, id, status, now)).changes > 0
+  const scope = approvalDecideScope()
+  return runAs.system(D2_JOBS.approvalDecide, async () => {
+    let tenantId: string
+    if (scope.kind === 'tenant') {
+      tenantId = scope.tenantId
+    } else {
+      const row = await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM approvals WHERE id = ?', id)
+      if (!row) return false
+      tenantId = row.tenant_id
+    }
+    return decideApprovalInTenant(tenantId, id, status, resolvedBy, telegramMessageId ?? null, resolvedVia ?? null)
+  })
 }
 
 /** How a decision reached the server: a logged-in dashboard session, or any bearer token. */
