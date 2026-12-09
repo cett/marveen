@@ -56,6 +56,18 @@ describe('the script runner (scripts/with-config.ts), as a child process', () =>
     expect(output).not.toContain(PASSWORD)
   }, 120_000)
 
+  it('(b2) a snapshot read failure is one line and exit 1, not an uncaught-exception stack trace', () => {
+    const { status, output } = run(UNREACHABLE, ['dashboard-url'])
+    expect(status).toBe(1)
+    // the one-line error names the runner and the reason; no source excerpt, no stack frame, no node banner
+    expect(output).toMatch(/^with-config: system_config snapshot could not be read \(.+\)$/m)
+    expect(output).not.toMatch(/^\s+at /m)
+    expect(output).not.toContain('Node.js v')
+    expect(output).not.toContain('config-snapshot-loader.ts')
+    expect(output).not.toContain(PASSWORD)
+    expect(output.trim().split('\n').filter((l) => l.trim() !== '')).toHaveLength(1)
+  }, 120_000)
+
   it('(c) no PostgreSQL URL: the snapshot step is skipped and the script runs (it talks to the dashboard, which is not up here)', () => {
     const { status, output } = run('', ['dashboard-url'])
     expect(status).not.toBe(2)

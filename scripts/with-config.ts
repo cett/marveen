@@ -44,5 +44,12 @@ process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
 // before the script is imported (nothing on the static import path of this file loads the logger).
 if (name === 'migrate-sqlite-to-pg' || name === 'orphan-children-count') process.env['LOG_TO_STDERR'] ??= '1'
 
-await ensureConfigSnapshot()
+// A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack
+// trace of an uncaught top-level rejection. Only this step is caught; an error thrown by the script itself keeps its stack.
+try {
+  await ensureConfigSnapshot()
+} catch (err) {
+  console.error(`with-config: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
+}
 await import(`./${name}.ts`)
