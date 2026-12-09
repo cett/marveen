@@ -128,6 +128,18 @@ const SKIP_SCRIPT = join(SCRIPT_DIR, 'skip.sh')
 writeFileSync(SKIP_SCRIPT, 'echo SKIP\n')
 
 const callsOf = (fn: string): Seen[] => mockSeen.filter((s) => s.fn === fn)
+
+// The pre-check script runs as a real child process (off the event loop), which fake timers do not advance. Poll in
+// REAL time (the timer functions are captured before any vi.useFakeTimers) until the effect of the SKIP shows, then
+// let the fake clock flush what that effect queued. Counted, not clocked: Date is faked here.
+const realSetTimeout = globalThis.setTimeout
+async function untilReal(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) {
+    await new Promise<void>((r) => realSetTimeout(r, 25))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  await vi.advanceTimersByTimeAsync(0)
+}
 const SYSTEM_CTX = { role: 'system', name: 'schedule-runner' }
 
 // A queued retry row on the real table, `ageMs` old, with `attempts` attempts behind it.
@@ -179,6 +191,7 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     await seedRetry('hb-b', 'agent-a', 60_000, 4)
     expect((await db!.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-b'])
     await runTick()
+    await untilReal(() => callsOf('deletePendingTaskRetry').length > 0)
     const calls = callsOf('deletePendingTaskRetry')
     expect(calls.map((c) => [c.args[0], c.args[1]])).toEqual([['hb-b', 'agent-a']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)

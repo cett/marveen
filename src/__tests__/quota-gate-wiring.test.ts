@@ -43,7 +43,7 @@ describe('schedule-runner wiring', () => {
 
   it('gates before the pre-check, so a deferred task never spawns its script', () => {
     expect(RUNNER_SRC.indexOf("if (quota.action === 'defer')")).toBeLessThan(
-      RUNNER_SRC.indexOf('const cronPc = runPreCheck(task)'),
+      RUNNER_SRC.indexOf('const cronPc = await runPreCheck(task)'),
     )
   })
 })
