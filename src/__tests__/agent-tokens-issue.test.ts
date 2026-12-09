@@ -19,6 +19,7 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 
 import { initDatabase, getDb, dbx, listApiTokenRows, revokeApiTokensForAgent } from '../db.js'
+import { runAs } from '../db/context.js'
 import { agentTokenPath, checkAgentTokens, issueAgentToken, issueOperatorToken } from '../agent-tokens.js'
 import { resolveApiToken } from '../web/auth-gate.js'
 
@@ -109,7 +110,8 @@ describe('issueAgentToken', () => {
 
   it('revoking an agent kills its token at once (what deleting the agent does)', async () => {
     const raw = read((await issueAgentToken('beta')).path)
-    expect(await revokeApiTokensForAgent('beta', Math.floor(Date.now() / 1000))).toBe(1)
+    // the CLI runs it in a system job; the writer reads the ambient context
+    expect(await runAs.system('probe-cli', () => revokeApiTokensForAgent('beta', Math.floor(Date.now() / 1000)))).toBe(1)
     expect(await resolveApiToken(raw)).toEqual({ found: false, registeredButInvalid: true })
   })
 

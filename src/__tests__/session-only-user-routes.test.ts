@@ -42,6 +42,7 @@ import { tryHandleAdminTokens } from '../web/routes/tokens.js'
 import { tryHandleBrowserEnroll } from '../web/routes/browser-enroll.js'
 import { tryHandleSecurity } from '../web/routes/security.js'
 import { _resetEnrollCodesForTest } from '../web/browser-enroll-codes.js'
+import { runAsRequest } from '../db/background-jobs.js'
 
 const PASSWORD = 'correct-horse-battery-1'
 const NEW_PASSWORD = 'another-long-password-2'
@@ -107,8 +108,11 @@ async function call(method: string, path: string, caller: Caller, body?: object)
   const ctx = {
     req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId, tenantId: caller.tenantId,
   } as unknown as RouteContext
-  let handled = false
-  for (const h of HANDLERS) { if (await h(ctx)) { handled = true; break } }
+  // The db context the web server opens for the caller (the token writers read it).
+  const handled = await runAsRequest({ authenticated: true, role: caller.role, agentId: caller.role === 'fleet_agent' ? caller.tokenAgentId : undefined, tenantId: caller.tenantId ?? null }, async () => {
+    for (const h of HANDLERS) { if (await h(ctx)) return true }
+    return false
+  })
   expect(handled).toBe(true)
   return out
 }

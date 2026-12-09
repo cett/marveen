@@ -23,6 +23,7 @@ import { initDatabase } from '../db.js'
 import { agentDir } from '../web/agent-config.js'
 import { addDesiredAgent, getDesiredAgents, removeDesiredAgent } from '../web/agent-desired-state.js'
 import { tryHandleAgents } from '../web/routes/agents.js'
+import { runAsRequest } from '../db/background-jobs.js'
 import type { RouteContext } from '../web/routes/types.js'
 
 // A name no live fleet member can collide with. The card is explicit about
@@ -36,6 +37,9 @@ const THROWAWAY = 'zz-desired-state-probe'
 beforeAll(() => {
   initDatabase(':memory:')
 })
+
+/** The db context the web server opens for a global admin session (the agent delete revokes the agent's tokens in it). */
+const inAdminContext = <T>(fn: () => Promise<T>): Promise<T> => runAsRequest({ authenticated: true, role: 'admin', tenantId: null }, fn)
 
 function fakeCtx(path: string, method: string): {
   ctx: RouteContext
@@ -75,7 +79,7 @@ describe('DELETE /api/agents/:name and the desired run-state', () => {
     expect(getDesiredAgents().has(THROWAWAY)).toBe(true)
 
     const { ctx, out } = fakeCtx(`/api/agents/${THROWAWAY}`, 'DELETE')
-    const handled = await tryHandleAgents(ctx, join(PROJECT_ROOT, 'web'))
+    const handled = await inAdminContext(() => tryHandleAgents(ctx, join(PROJECT_ROOT, 'web')))
 
     expect(handled).toBe(true)
     expect(out.body?.ok).toBe(true)
@@ -91,7 +95,7 @@ describe('DELETE /api/agents/:name and the desired run-state', () => {
     await addDesiredAgent(bystander)
     try {
       const { ctx } = fakeCtx(`/api/agents/${THROWAWAY}`, 'DELETE')
-      await tryHandleAgents(ctx, join(PROJECT_ROOT, 'web'))
+      await inAdminContext(() => tryHandleAgents(ctx, join(PROJECT_ROOT, 'web')))
       // The delete must be surgical: clearing the whole file would "pass" the
       // test above while silently un-desiring the entire fleet.
       expect(getDesiredAgents().has(bystander)).toBe(true)
@@ -108,7 +112,7 @@ describe('DELETE /api/agents/:name and the desired run-state', () => {
     // Clearing here would let a stray DELETE of a mistyped name knock a running
     // agent out of the desired set.
     const { ctx, out } = fakeCtx(`/api/agents/${THROWAWAY}`, 'DELETE')
-    await tryHandleAgents(ctx, join(PROJECT_ROOT, 'web'))
+    await inAdminContext(() => tryHandleAgents(ctx, join(PROJECT_ROOT, 'web')))
 
     expect(out.status).toBe(404)
     expect(getDesiredAgents().has(THROWAWAY)).toBe(true)

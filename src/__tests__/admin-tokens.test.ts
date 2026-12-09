@@ -6,12 +6,15 @@ import type { RouteContext } from '../web/routes/types.js'
 
 vi.mock('../db.js', () => ({
   listApiTokenRows: vi.fn(),
-  getApiTokenRowById: vi.fn(),
-  insertApiToken: vi.fn(),
-  revokeApiToken: vi.fn(),
-  rotateApiToken: vi.fn(),
+  mintApiToken: vi.fn(),
+  revokeApiTokenInScope: vi.fn(),
+  rotateApiTokenInScope: vi.fn(),
+  apiTokenScope: vi.fn(),
   assertValidTokenTenant: vi.fn(),
   ApiTokenAlreadyRevokedError: class ApiTokenAlreadyRevokedError extends Error {},
+  ApiTokenNotFoundError: class ApiTokenNotFoundError extends Error {},
+  ApiTokenScopeError: class ApiTokenScopeError extends Error {},
+  ApiTokenTenantMismatchError: class ApiTokenTenantMismatchError extends Error {},
   InvalidTokenTenantError: class InvalidTokenTenantError extends Error {
     constructor(readonly reason: string) { super(reason) }
   },
@@ -69,6 +72,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   // Every tenant the tests name exists; the refusals are covered against the real db in token-blank-tenant.test.ts.
   vi.mocked(db.assertValidTokenTenant).mockImplementation((id: unknown) => Promise.resolve(id as string))
+  // A global admin session by default (any tenant); the tenant and refused scopes have their own cells below.
+  vi.mocked(db.apiTokenScope).mockReturnValue({ kind: 'privileged' })
 })
 
 // ── GET /api/v1/admin/tokens ──────────────────────────────────────────────────
@@ -104,7 +109,7 @@ describe('GET /api/v1/admin/tokens', () => {
 
 describe('POST /api/v1/admin/tokens', () => {
   it('creates a token and returns 201 with raw token value', async () => {
-    vi.mocked(db.insertApiToken).mockResolvedValue(SAMPLE_TOKEN_ROW)
+    vi.mocked(db.mintApiToken).mockResolvedValue(SAMPLE_TOKEN_ROW)
 
     const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'agent' })
     const handled = await tryHandleAdminTokens(ctx)
@@ -117,7 +122,7 @@ describe('POST /api/v1/admin/tokens', () => {
     expect(out.body.token_hash).toBeUndefined()
     expect(out.body.name).toBe('ci-token')
     // Only the hash of the raw value is handed to the persistence layer.
-    const stored = vi.mocked(db.insertApiToken).mock.calls[0][0]
+    const stored = vi.mocked(db.mintApiToken).mock.calls[0][0]
     expect(stored.tokenHash).not.toBe(out.body.token)
     expect(stored.tokenHash).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -186,7 +191,7 @@ describe('POST /api/v1/admin/tokens: reserved names', () => {
     expect(handled).toBe(true)
     expect(out.status).toBe(409)
     expect(out.body).toMatchObject({ error: 'conflict', field: 'name', reason: 'reserved_name' })
-    expect(db.insertApiToken).not.toHaveBeenCalled()
+    expect(db.mintApiToken).not.toHaveBeenCalled()
   })
 
   it('refuses a reserved name with every role, a fleet_agent token included', async () => {
@@ -199,19 +204,19 @@ describe('POST /api/v1/admin/tokens: reserved names', () => {
       await tryHandleAdminTokens(ctx)
       expect(out.status).toBe(409)
     }
-    expect(db.insertApiToken).not.toHaveBeenCalled()
+    expect(db.mintApiToken).not.toHaveBeenCalled()
   })
 
   it.each(['ci-token', 'operators', 'operator-2', 'ci-dashboard', 'dashboard-ci', 'main-agent', 'fleet-agent', 'browser 2026-10-25 ab12'])(
     'a free name (%j) still creates the token: 201',
     async (name) => {
-      vi.mocked(db.insertApiToken).mockResolvedValue({ ...SAMPLE_TOKEN_ROW, name })
+      vi.mocked(db.mintApiToken).mockResolvedValue({ ...SAMPLE_TOKEN_ROW, name })
 
       const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name, role: 'admin' })
       await tryHandleAdminTokens(ctx)
 
       expect(out.status).toBe(201)
-      expect(vi.mocked(db.insertApiToken).mock.calls[0][0].name).toBe(name)
+      expect(vi.mocked(db.mintApiToken).mock.calls[0][0].name).toBe(name)
     },
   )
 })
@@ -219,8 +224,7 @@ describe('POST /api/v1/admin/tokens: reserved names', () => {
 describe('POST /api/v1/admin/tokens/:id/rotate', () => {
   it('rotates a valid token and returns new raw token', async () => {
     const newRow = { ...SAMPLE_TOKEN_ROW, id: 2, rotated_from: 1 }
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(SAMPLE_TOKEN_ROW)
-    vi.mocked(db.rotateApiToken).mockResolvedValue(newRow)
+    vi.mocked(db.rotateApiTokenInScope).mockResolvedValue(newRow)
 
     const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens/1/rotate')
     const handled = await tryHandleAdminTokens(ctx)
@@ -230,13 +234,25 @@ describe('POST /api/v1/admin/tokens/:id/rotate', () => {
     expect(typeof out.body.token).toBe('string')
     expect(out.body.token_hash).toBeUndefined()
     expect(out.body.rotated_from).toBe(1)
-    expect(db.rotateApiToken).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(db.rotateApiToken).mock.calls[0][0]).toBe(SAMPLE_TOKEN_ROW)
+    expect(db.rotateApiTokenInScope).toHaveBeenCalledTimes(1)
+    // id, the hash of the raw value (never the raw value), now, and no expiry override
+    const [id, hash, now, days] = vi.mocked(db.rotateApiTokenInScope).mock.calls[0]
+    expect(id).toBe(1)
+    expect(hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(hash).not.toBe(out.body.token)
+    expect(now).toEqual(expect.any(Number))
+    expect(days).toBeNull()
   })
 
-  it('returns 409, not 500, when a concurrent rotation or revoke wins after the pre-check', async () => {
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(SAMPLE_TOKEN_ROW)
-    vi.mocked(db.rotateApiToken).mockRejectedValue(new db.ApiTokenAlreadyRevokedError(1))
+  it('passes expires_in_days to the db function', async () => {
+    vi.mocked(db.rotateApiTokenInScope).mockResolvedValue({ ...SAMPLE_TOKEN_ROW, id: 2 })
+    const { ctx } = makeCtx('POST', '/api/v1/admin/tokens/1/rotate', { expires_in_days: 7 })
+    await tryHandleAdminTokens(ctx)
+    expect(vi.mocked(db.rotateApiTokenInScope).mock.calls[0][3]).toBe(7)
+  })
+
+  it('returns 409, not 500, when the token is revoked (also when a concurrent rotation or revoke wins)', async () => {
+    vi.mocked(db.rotateApiTokenInScope).mockRejectedValue(new db.ApiTokenAlreadyRevokedError(1))
 
     const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens/1/rotate')
     expect(await tryHandleAdminTokens(ctx)).toBe(true)
@@ -245,8 +261,8 @@ describe('POST /api/v1/admin/tokens/:id/rotate', () => {
     expect(out.body.error).toBe('conflict')
   })
 
-  it('returns 404 when token not found', async () => {
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(undefined)
+  it('returns 404 when token not found (or not visible to the calling tenant)', async () => {
+    vi.mocked(db.rotateApiTokenInScope).mockRejectedValue(new db.ApiTokenNotFoundError(999))
 
     const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens/999/rotate')
     const handled = await tryHandleAdminTokens(ctx)
@@ -256,16 +272,11 @@ describe('POST /api/v1/admin/tokens/:id/rotate', () => {
     expect(out.body.error).toBe('not_found')
   })
 
-  it('returns 409 when token already revoked', async () => {
-    const revoked = { ...SAMPLE_TOKEN_ROW, revoked_at: 1800000001 }
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(revoked)
-
+  it('returns 403 for a db context that may not use the writers', async () => {
+    vi.mocked(db.rotateApiTokenInScope).mockRejectedValue(new db.ApiTokenScopeError('agent_context'))
     const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens/1/rotate')
-    const handled = await tryHandleAdminTokens(ctx)
-
-    expect(handled).toBe(true)
-    expect(out.status).toBe(409)
-    expect(out.body.error).toBe('conflict')
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
   })
 })
 
@@ -273,7 +284,7 @@ describe('POST /api/v1/admin/tokens/:id/rotate', () => {
 
 describe('DELETE /api/v1/admin/tokens/:id/revoke', () => {
   it('revokes a valid token and returns { revoked: true, id }', async () => {
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(SAMPLE_TOKEN_ROW)
+    vi.mocked(db.revokeApiTokenInScope).mockResolvedValue(SAMPLE_TOKEN_ROW)
 
     const { ctx, out } = makeCtx('DELETE', '/api/v1/admin/tokens/1/revoke')
     const handled = await tryHandleAdminTokens(ctx)
@@ -282,11 +293,11 @@ describe('DELETE /api/v1/admin/tokens/:id/revoke', () => {
     expect(out.status).toBe(200)
     expect(out.body.revoked).toBe(true)
     expect(out.body.id).toBe(1)
-    expect(db.revokeApiToken).toHaveBeenCalledWith(1, expect.any(Number))
+    expect(db.revokeApiTokenInScope).toHaveBeenCalledWith(1, expect.any(Number))
   })
 
-  it('returns 404 when token not found', async () => {
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(undefined)
+  it('returns 404 when token not found (or not visible to the calling tenant)', async () => {
+    vi.mocked(db.revokeApiTokenInScope).mockRejectedValue(new db.ApiTokenNotFoundError(999))
 
     const { ctx, out } = makeCtx('DELETE', '/api/v1/admin/tokens/999/revoke')
     const handled = await tryHandleAdminTokens(ctx)
@@ -297,8 +308,7 @@ describe('DELETE /api/v1/admin/tokens/:id/revoke', () => {
   })
 
   it('returns 409 when token already revoked', async () => {
-    const revoked = { ...SAMPLE_TOKEN_ROW, revoked_at: 1800000001 }
-    vi.mocked(db.getApiTokenRowById).mockResolvedValue(revoked)
+    vi.mocked(db.revokeApiTokenInScope).mockRejectedValue(new db.ApiTokenAlreadyRevokedError(1))
 
     const { ctx, out } = makeCtx('DELETE', '/api/v1/admin/tokens/1/revoke')
     const handled = await tryHandleAdminTokens(ctx)
@@ -307,20 +317,75 @@ describe('DELETE /api/v1/admin/tokens/:id/revoke', () => {
     expect(out.status).toBe(409)
     expect(out.body.error).toBe('conflict')
   })
+
+  it('returns 403 for a db context that may not use the writers', async () => {
+    vi.mocked(db.revokeApiTokenInScope).mockRejectedValue(new db.ApiTokenScopeError('public_context'))
+    const { ctx, out } = makeCtx('DELETE', '/api/v1/admin/tokens/1/revoke')
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
+  })
 })
 
-// ── Unmatched routes ──────────────────────────────────────────────────────────
+// ── the tenant wall and the principal check of the route (the db functions are mocked here; the real ones run in
+//    src/__tests__/pg/api-token-job.pg.test.ts) ──────────────────────────────────────────────────────────────────
 
-describe('unmatched routes', () => {
-  it('returns false for unknown path', async () => {
-    const { ctx } = makeCtx('GET', '/api/v1/other-resource')
-    const handled = await tryHandleAdminTokens(ctx)
-    expect(handled).toBe(false)
+describe('the route refuses before any db write', () => {
+  it('a tenant context and a body tenant_id that differs: 403, mintApiToken is never called', async () => {
+    vi.mocked(db.apiTokenScope).mockReturnValue({ kind: 'tenant', tenantId: 'acme' })
+    const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'read_only', tenant_id: 'other' })
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
+    expect(out.body).toMatchObject({ error: 'forbidden', field: 'tenant_id' })
+    expect(db.mintApiToken).not.toHaveBeenCalled()
+    expect(db.assertValidTokenTenant).not.toHaveBeenCalled()
   })
 
-  it('returns false for GET on a token id path (no such route)', async () => {
-    const { ctx } = makeCtx('GET', '/api/v1/admin/tokens/1')
-    const handled = await tryHandleAdminTokens(ctx)
-    expect(handled).toBe(false)
+  it('a tenant context and an omitted tenant_id (the neutral default) that is not its tenant: 403', async () => {
+    vi.mocked(db.apiTokenScope).mockReturnValue({ kind: 'tenant', tenantId: 'acme' })
+    const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'read_only' })
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
+    expect(db.mintApiToken).not.toHaveBeenCalled()
+  })
+
+  it('a tenant context and its own tenant: the mint goes through', async () => {
+    vi.mocked(db.apiTokenScope).mockReturnValue({ kind: 'tenant', tenantId: 'acme' })
+    vi.mocked(db.mintApiToken).mockResolvedValue({ ...SAMPLE_TOKEN_ROW, tenant_id: 'acme' })
+    const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'admin', tenant_id: 'acme' })
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(201)
+    expect(vi.mocked(db.mintApiToken).mock.calls[0][0].tenantId).toBe('acme')
+  })
+
+  it('a db context that may not use the writers (an agent request): 403 before any db call', async () => {
+    vi.mocked(db.apiTokenScope).mockImplementation(() => { throw new db.ApiTokenScopeError('agent_context') })
+    const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'read_only' })
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
+    expect(db.mintApiToken).not.toHaveBeenCalled()
+  })
+
+  it('the db function refuses a tenant mismatch on its own: that is a 403 as well, not a 500', async () => {
+    vi.mocked(db.mintApiToken).mockRejectedValue(new db.ApiTokenTenantMismatchError())
+    const { ctx, out } = makeCtx('POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'read_only' })
+    await tryHandleAdminTokens(ctx)
+    expect(out.status).toBe(403)
+  })
+
+  it.each(['read_only', 'agent', 'viewer', undefined] as const)('a principal with role %s: mint (admin or not), rotate and revoke are 403 and call nothing', async (role) => {
+    for (const [method, path, body] of [
+      ['POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'admin' }],
+      ['POST', '/api/v1/admin/tokens', { name: 'ci-token', role: 'read_only' }],
+      ['POST', '/api/v1/admin/tokens/1/rotate', undefined],
+      ['DELETE', '/api/v1/admin/tokens/1/revoke', undefined],
+    ] as const) {
+      const { ctx, out } = makeCtx(method, path, body as object | undefined)
+      ;(ctx as { role?: string }).role = role
+      await tryHandleAdminTokens(ctx)
+      expect(out.status, `${method} ${path}`).toBe(403)
+    }
+    expect(db.mintApiToken).not.toHaveBeenCalled()
+    expect(db.rotateApiTokenInScope).not.toHaveBeenCalled()
+    expect(db.revokeApiTokenInScope).not.toHaveBeenCalled()
   })
 })

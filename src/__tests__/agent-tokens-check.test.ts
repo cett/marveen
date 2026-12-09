@@ -20,6 +20,7 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 
 import { initDatabase, enrollDashboardApiToken, revokeApiTokensForAgent, getDb } from '../db.js'
+import { runAs } from '../db/context.js'
 import Database from 'better-sqlite3'
 import { archiveSharedTokenAge, checkAgentTokens, issueAgentToken, issueOperatorToken, agentTokenPath, operatorTokenPath } from '../agent-tokens.js'
 
@@ -88,7 +89,8 @@ describe('checkAgentTokens', () => {
 
   it('a file whose row was revoked is `revoked`', async () => {
     await issueAll()
-    await revokeApiTokensForAgent('alpha', NOW())
+    // the CLI runs it in a system job; the writer reads the ambient context
+    await runAs.system('probe-cli', () => revokeApiTokensForAgent('alpha', NOW()))
     expect(statusOf((await checkAgentTokens(AGENTS)).rows).alpha).toBe('revoked')
   })
 

@@ -110,6 +110,17 @@ export const D2_JOBS = {
   // context, and whether an agent is shared (serves two or more tenants) is only visible across tenants. Opened by the db function after the
   // route's authz (registered agent, own token); the statements keep their `agent_id` filter, see conversation-ledger.ts.
   ledgerRead: 'ledger-read',
+  // api_tokens, the write paths of the admin token routes (src/db/api-tokens.ts). Each db function reads the AMBIENT context first
+  // (`apiTokenScope`) and opens its job INSIDE: a tenant context writes only its own tenant (the scope is in the SQL), an admin or
+  // system context any tenant (the SQL still names it), every other context throws. The route never opens a job.
+  insertApiToken: 'api-token-insert',
+  rotateApiToken: 'api-token-rotate',
+  revokeApiToken: 'api-token-revoke',
+  // api_tokens, the revoke of every token an agent holds, when the agent is deleted (scope: the agent id AND the ambient tenant)
+  revokeApiTokensForAgent: 'api-token-revoke-for-agent',
+  // api_tokens, the one insert of POST /api/auth/enroll-browser. The caller is public (no credential); the job is entered only
+  // AFTER the single-use code was consumed, and its scope is fixed in code (tenant default, role admin), nothing from the request.
+  browserEnroll: 'browser-enroll',
 } as const
 
 /**

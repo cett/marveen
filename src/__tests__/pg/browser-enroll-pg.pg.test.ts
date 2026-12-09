@@ -1,9 +1,12 @@
 // POST /api/auth/enroll-browser on PostgreSQL, as the APP role under forced row-level security, through the real request opener.
 // The route is public: a request without a credential runs as the `public` context (runAsRequest, role public), and its one
 // write is the api_tokens insert of the minted admin token. The public context may not write a token (the policy refuses it),
-// so on PostgreSQL the enrollment answers 500 "failed to create token" today. This file pins that measured fact (E0): the cell
-// flips in E1, when the one write goes through the named job `browser-enroll` after the code is consumed. Neutral fixtures.
+// so the one write runs in the named system job `browser-enroll` (db/api-tokens.ts enrollBrowserApiToken), entered only AFTER the
+// single-use code was consumed. Its scope is fixed in code (tenant default, role admin, no expiry); the tenants policy is NOT widened
+// for the public context (the tenants check runs inside the job). Before this change the enrolment answered 500 on PostgreSQL.
+// Neutral fixtures.
 import { EventEmitter } from 'node:events'
+import { createHash } from 'node:crypto'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
@@ -49,23 +52,49 @@ async function publicEnroll(body: object): Promise<Out> {
 async function bootedDb(): Promise<PgTestDb> {
   const db = await createPgTestDb()
   made.push(db)
+  await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('default', 'Default', 1) ON CONFLICT DO NOTHING")
   await bootPgBackend({ url: db.appUrl })
   return db
 }
 
-describe('browser enrollment on PostgreSQL (E0: measured today)', () => {
-  it('a valid code from a public request does not mint a token: 500, and no admin token row is written', async () => {
+describe('browser enrollment on PostgreSQL: the one insert runs in the named job `browser-enroll`', () => {
+  it('a valid code from a public request mints an admin token of the default tenant: 201, the row is as fixed in code, the code is consumed once', async () => {
     const db = await bootedDb()
-    const before = Number((await db.pool.query("SELECT COUNT(*) AS n FROM api_tokens WHERE role = 'admin'")).rows[0].n)
     const { code } = issueEnrollCode()
     const r = await publicEnroll({ code })
-    expect(r.status).toBe(500)
-    expect(r.body).toMatchObject({ error: 'internal_error', hint: 'failed to create token' })
-    const after = Number((await db.pool.query("SELECT COUNT(*) AS n FROM api_tokens WHERE role = 'admin'")).rows[0].n)
-    expect(after).toBe(before)
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(typeof r.body.token).toBe('string')
+    const rows = (await db.pool.query('SELECT token_hash, role, tenant_id, expires_at, agent_id, revoked_at, name FROM api_tokens WHERE id = $1', [r.body.id])).rows
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ role: 'admin', tenant_id: 'default', expires_at: null, agent_id: null, revoked_at: null, name: r.body.name })
+    expect(rows[0].token_hash).toBe(createHash('sha256').update(r.body.token).digest('hex'))
+    // second use of the same code: refused, no second row
+    const before = Number((await db.pool.query("SELECT COUNT(*) AS n FROM api_tokens WHERE role = 'admin'")).rows[0].n)
+    const again = await publicEnroll({ code })
+    expect(again.status).toBe(401)
+    expect(Number((await db.pool.query("SELECT COUNT(*) AS n FROM api_tokens WHERE role = 'admin'")).rows[0].n)).toBe(before)
   })
 
-  it('the 500 comes from the tenant check that runs first: the public context cannot see the default tenant row', async () => {
+  it('nothing of the scope comes from the request: a body that names another tenant, role or name is ignored', async () => {
+    const db = await bootedDb()
+    await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-t1', 'Tenant 1', 1) ON CONFLICT DO NOTHING")
+    const { code } = issueEnrollCode()
+    const r = await publicEnroll({ code, tenant_id: 'tenant-t1', role: 'read_only', name: 'chosen-by-caller' })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    const row = (await db.pool.query('SELECT role, tenant_id, name FROM api_tokens WHERE id = $1', [r.body.id])).rows[0]
+    expect(row).toMatchObject({ role: 'admin', tenant_id: 'default' })
+    expect(row.name).not.toBe('chosen-by-caller')
+  })
+
+  it('a wrong code from a public request: 401 and no api_tokens row at all', async () => {
+    const db = await bootedDb()
+    const before = Number((await db.pool.query('SELECT COUNT(*) AS n FROM api_tokens')).rows[0].n)
+    const r = await publicEnroll({ code: 'not-a-code' })
+    expect(r.status).toBe(401)
+    expect(Number((await db.pool.query('SELECT COUNT(*) AS n FROM api_tokens')).rows[0].n)).toBe(before)
+  })
+
+  it('the tenants policy is NOT widened: the public context still cannot see the default tenant row, so the bare writer refuses it (the job reads it on its own handle)', async () => {
     const db = await bootedDb()
     await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('default', 'Default', 1) ON CONFLICT DO NOTHING")
     // the row exists (the admin pool sees it); the public context does not (tenants: own tenant or privileged only)
@@ -77,7 +106,7 @@ describe('browser enrollment on PostgreSQL (E0: measured today)', () => {
     expect(err?.reason).toBe('unknown')
   })
 
-  it('the api_tokens policy refuses the same public insert on its own (SQLSTATE 42501), once the tenant check is passed', async () => {
+  it('the api_tokens policy still refuses a bare public insert (SQLSTATE 42501): only the named job carries the enrolment', async () => {
     const db = await bootedDb()
     await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('default', 'Default', 1) ON CONFLICT DO NOTHING")
     const err = await runAs.public('http-public', () => dbx.run(
@@ -85,12 +114,5 @@ describe('browser enrollment on PostgreSQL (E0: measured today)', () => {
       'b'.repeat(64),
     )).then(() => null, (e: any) => e)
     expect(err?.code).toBe('42501')
-  })
-
-  it('a wrong code from a public request is still refused before any write: 401', async () => {
-    await bootedDb()
-    const r = await publicEnroll({ code: 'not-a-code' })
-    expect(r.status).toBe(401)
-    expect(r.body).toMatchObject({ error: 'unauthorized' })
   })
 })
