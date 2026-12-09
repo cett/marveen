@@ -112,7 +112,15 @@ pg_dump_restore_point() {
   PGPASSFILE="$passfile" PGCONNECT_TIMEOUT=10 portable_timeout "$limit" "$pgd" -Fc -w -h "$host" -p "$port" -U "$role" -d "$db" \
     -f "$part" 2>"$err"
   local rc=$?
-  [ "$rc" -eq 0 ] || { pg_dump_die "pg_dump exited with status $rc (time limit ${limit} s)" "$dest"; return 1; }
+  if [ "$rc" -ne 0 ]; then
+    # 124 is timeout/gtimeout stopping the command, 142 is the perl alarm fallback (128 + SIGALRM). Any other status is
+    # pg_dump failing by itself, and the time limit is not part of that story.
+    case "$rc" in
+      124|142) pg_dump_die "pg_dump was stopped by the time limit of ${limit} s (status $rc)" "$dest" ;;
+      *)       pg_dump_die "pg_dump exited with status $rc" "$dest" ;;
+    esac
+    return 1
+  fi
   [ -s "$part" ] || { pg_dump_die "pg_dump wrote no file" "$dest"; return 1; }
   "$pgr" -l "$part" > /dev/null 2>"$err" || { pg_dump_die "pg_restore cannot list the dump" "$dest"; return 1; }
   chmod 600 "$part" || { pg_dump_die "cannot set the mode of the dump" "$dest"; return 1; }
@@ -137,7 +145,11 @@ mkdir -p "$DEST"
 ON_PG=0
 if pg_configured "$REPO"; then
   ON_PG=1
-  echo "  db: NOT captured (PostgreSQL install): the database is in PostgreSQL; the newest nightly dump is the restore point"
+  # With --pg-dump the dump is taken a few lines below and reported there (taken or FAILED): "NOT captured" would be a
+  # statement about a run that has not finished, and wrong once it succeeds.
+  if [ "$PG_DUMP" -eq 0 ]; then
+    echo "  db: NOT captured (PostgreSQL install): the database is in PostgreSQL; the newest nightly dump is the restore point"
+  fi
   PG_DUMP_DIR="${PG_DRILL_DUMP_DIR:-$HOME/pg-backups}"
   # Same pattern as scripts/pg-restore-drill.sh: marveen-<date>-<time>.dump only, never a probe dump.
   NEWEST_DUMP="$(ls -1t "$PG_DUMP_DIR"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
