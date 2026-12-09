@@ -114,7 +114,7 @@ describe('renameSharedCredentialsIfSafe (flag/platform gates, no fs mutation)', 
   it('returns "disabled" and never touches fs when the flag is off', async () => {
     delete process.env['CLAUDE_CREDENTIALS_GUARD']
     const { renameSharedCredentialsIfSafe } = await import('../web/claude-credentials-guard.js')
-    expect(renameSharedCredentialsIfSafe('/nonexistent/claude')).toBe('disabled')
+    expect(await renameSharedCredentialsIfSafe('/nonexistent/claude')).toBe('disabled')
   })
 
   it('returns "not-linux" on macOS even with the flag on (never renames)', async () => {
@@ -122,7 +122,7 @@ describe('renameSharedCredentialsIfSafe (flag/platform gates, no fs mutation)', 
     // is 'macos'. Guard the assertion to the host so the test is deterministic.
     process.env['CLAUDE_CREDENTIALS_GUARD'] = '1'
     const { renameSharedCredentialsIfSafe } = await import('../web/claude-credentials-guard.js')
-    const r = renameSharedCredentialsIfSafe('/nonexistent/claude')
+    const r = await renameSharedCredentialsIfSafe('/nonexistent/claude')
     if (process.platform === 'darwin') {
       expect(r).toBe('not-linux')
     } else {
@@ -208,30 +208,8 @@ describe('classifyAuthProbe', () => {
   })
 })
 
-// liveTestToken runs the runbook step-5 probe synchronously (execFileSync).
-// The isolated tmpdir + rmSync cleanup are real (harmless side effects); only
-// the `claude` invocation itself is mocked so no real binary is shelled out.
-describe('liveTestToken', () => {
-  it('true on a clean "OK" answer', async () => {
-    const { liveTestToken } = await import('../web/claude-credentials-guard.js')
-    vi.mocked(execFileSync).mockImplementationOnce((() => 'OK\n') as unknown as typeof execFileSync)
-    expect(liveTestToken(OAT, '/usr/local/bin/claude')).toBe(true)
-  })
-
-  it('false on an answer without OK', async () => {
-    const { liveTestToken } = await import('../web/claude-credentials-guard.js')
-    vi.mocked(execFileSync).mockImplementationOnce((() => 'I cannot comply') as unknown as typeof execFileSync)
-    expect(liveTestToken(OAT, '/usr/local/bin/claude')).toBe(false)
-  })
-
-  it('false when the probe throws (timeout / missing binary)', async () => {
-    const { liveTestToken } = await import('../web/claude-credentials-guard.js')
-    vi.mocked(execFileSync).mockImplementationOnce((() => { throw new Error('ETIMEDOUT') }) as unknown as typeof execFileSync)
-    expect(liveTestToken(OAT, '/usr/local/bin/claude')).toBe(false)
-  })
-})
-
-// liveProbeAuth is the async twin: callback-style execFile, isolated config
+// liveProbeAuth is the probe (the former synchronous twin is gone; the guard's rename path uses this one, see
+// claude-credentials-guard-liveness.test.ts): callback-style execFile, isolated config
 // dir, and it must strip any inherited auth env before applying envOverride
 // (a stale CLAUDE_CODE_OAUTH_TOKEN in process.env must never leak into the
 // probe -- that would test the wrong credential).
