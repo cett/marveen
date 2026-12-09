@@ -3,14 +3,15 @@
 // the children (the referential action is not hidden by the child policy); (b) an insert of a child with no parent fails for
 // each via_parent table (the loop is over VIA_PARENT_CHILDREN, so a table added later is covered or fails here); (c) the
 // guard: a database at schema 0009 with one orphan row refuses 0010 and names the table. Neutral fixtures (agent-a, tenant-x).
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dbx } from '../../db/facade.js'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
 import { runAs } from '../../db/context.js'
 import { VIA_PARENT_CHILDREN } from '../../db/orphan-children.js'
-import { applyPgMigrations } from '../../db-migrations-pg.js'
+import { applyPgMigrations, loadPgMigrationFiles } from '../../db-migrations-pg.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -145,10 +146,20 @@ describe('the migration guard: a database at schema 0009 with one orphan row ref
 })
 
 describe('the real migration runner, as the owner under forced row-level security, from schema 0009', () => {
-  /** Back to schema 0009: none of the six keys, and no 0010 row. The superuser pool does it (the schema and the keys are the owner's). */
+  // The runner is given only the files up to 0010 and the database has no schema_version row from 0010 on, so the cell stays what it
+  // says (a database at 0009 meeting 0010) however many migrations come after 0010: with the later rows left in place the runner
+  // refuses the missing 0010 as out of order, and with the later files in the directory it would also apply them.
+  let upTo0010Dir = ''
+  beforeAll(() => {
+    upTo0010Dir = mkdtempSync(join(tmpdir(), 'pg-migrations-to-0010-'))
+    for (const f of loadPgMigrationFiles()) if (f.version <= 10) copyFileSync(f.path, join(upTo0010Dir, basename(f.path)))
+  })
+  afterAll(() => { rmSync(upTo0010Dir, { recursive: true, force: true }) })
+
+  /** Back to schema 0009: none of the six keys, and no schema_version row from 0010 on. The superuser pool does it (the schema and the keys are the owner's). */
   const backTo0009 = async (d: PgTestDb): Promise<void> => {
     for (const t of VIA_PARENT_CHILDREN) await d.pool.query(`ALTER TABLE ${t.child} DROP CONSTRAINT IF EXISTS ${t.child}_${t.fk}_fkey`)
-    await d.pool.query('DELETE FROM schema_version WHERE version = 10')
+    await d.pool.query('DELETE FROM schema_version WHERE version >= 10')
   }
 
   it('a clean database (valid children with live parents) is migrated by the runner: the six keys are in place', async () => {
@@ -166,7 +177,7 @@ describe('the real migration runner, as the owner under forced row-level securit
         const { sql, params } = CHILD_INSERT[t.child](String(parents[t.child]))
         await fresh.pool.query(sql, params)
       }
-      await applyPgMigrations(fresh.ownerPool)
+      await applyPgMigrations(fresh.ownerPool, { dir: upTo0010Dir })
       const keys = await fresh.pool.query(
         "SELECT COUNT(*)::int AS n FROM pg_constraint WHERE conname IN ('kanban_card_events_card_id_fkey','kanban_card_labels_card_id_fkey','kanban_comments_card_id_fkey','idea_comments_idea_id_fkey','idea_status_log_idea_id_fkey','skill_revision_files_revision_id_fkey')",
       )
@@ -186,7 +197,7 @@ describe('the real migration runner, as the owner under forced row-level securit
       await fresh.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 1, 1, 'default') ON CONFLICT DO NOTHING")
       await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('live-idea', 'open', 'agent-a', $1)", [NOW])
       await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('ghost-idea', 'open', 'agent-a', $1)", [NOW])
-      await expect(applyPgMigrations(fresh.ownerPool)).rejects.toThrow(/migration 0010 refused: 1 orphan row\(s\) in idea_status_log,/)
+      await expect(applyPgMigrations(fresh.ownerPool, { dir: upTo0010Dir })).rejects.toThrow(/migration 0010 refused: 1 orphan row\(s\) in idea_status_log,/)
       const keys = await fresh.pool.query("SELECT COUNT(*)::int AS n FROM pg_constraint WHERE conname = 'idea_status_log_idea_id_fkey'")
       expect(keys.rows[0].n).toBe(0)
     } finally {
