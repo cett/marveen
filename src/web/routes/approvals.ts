@@ -5,7 +5,7 @@ import {
   getApprovalStatusCounts, getOldestPendingApproval, expireTimedOutApprovals,
   createAgentMessage, writeAgentAuditLog, getAutonomyCategory, recordApprovalEvent,
   createApprovalOnce, countApprovalsRequestedSince, isContentHash, approvalContentHash,
-  type Approval, type ApprovalResolvedVia,
+  ApprovalDecideScopeError, type Approval, type ApprovalResolvedVia,
 } from '../../db.js'
 import { logger } from '../../logger.js'
 import { sanitizeAgentIdent } from '../../prompt-safety.js'
@@ -513,7 +513,17 @@ export async function tryHandleApprovals(ctx: RouteContext): Promise<boolean> {
       }
     }
 
-    const updated = await resolveApproval(idMatch[1], status, effectiveResolvedBy, msgId, resolvedVia)
+    let updated: boolean
+    try {
+      updated = await resolveApproval(idMatch[1], status, effectiveResolvedBy, msgId, resolvedVia)
+    } catch (e) {
+      // The db function refuses a context that may not decide at all (an agent, a viewer, no credential): a refusal, not a fault.
+      if (e instanceof ApprovalDecideScopeError) {
+        json(res, { error: 'forbidden', hint: 'this credential cannot decide approvals' }, 403)
+        return true
+      }
+      throw e
+    }
     if (!updated) {
       // Either not found or already resolved
       const existing = await getApproval(idMatch[1])
