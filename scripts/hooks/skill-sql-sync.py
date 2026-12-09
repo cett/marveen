@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 
 # Hooks live in <install>/scripts/hooks/; resolve the install root from THIS
 # file's location (same computation as ledger_lib.py's _install_dir()), so it
@@ -249,17 +250,47 @@ def _sync_companion_file(file_path: str, skill_dir: str, rel: str) -> str:
     return _post(payload)
 
 
+_BODY_READ_LIMIT = 4096   # bytes of an error response read at most
+_HINT_LIMIT = 300         # characters of the server's hint shown at most
+
+
+def _server_hint(exc: Exception) -> str:
+    """The `hint` (else `message`) text of an HTTP error response's JSON body, or "".
+
+    Only that one text field is returned, never the raw body: it is read with a size limit, collapsed to one
+    line, stripped of control characters and cut to _HINT_LIMIT. Anything unexpected (not an HTTP error, no
+    body, not JSON, no text field) gives "": this runs inside a hook that must never raise."""
+    try:
+        if not isinstance(exc, urllib.error.HTTPError):
+            return ""
+        data = json.loads(exc.read(_BODY_READ_LIMIT).decode("utf-8", "replace"))
+        text = next((data[k] for k in ("hint", "message") if isinstance(data, dict) and isinstance(data.get(k), str)), "")
+        text = re.sub(r"[\x00-\x1f\x7f]+", " ", text)
+        return " ".join(text.split())[:_HINT_LIMIT]
+    except Exception:
+        return ""
+
+
 def _warn_not_synced(what: str, exc: Exception) -> None:
     """The write-back failed (dashboard down, rejected payload): tell the log AND
-    the agent, because the file on disk and the row in the database now differ."""
-    msg = f"skill-sql-sync: {what} NOT in DB ({exc})"
+    the agent, because the file on disk and the row in the database now differ.
+
+    The dashboard REFUSING the write (a 403, e.g. a global skill, which only the dashboard's global-admin session
+    changes) is not the dashboard being down: the agent gets the server's own hint and no "edit it again once the
+    dashboard is up" advice, which would be wrong for a refusal. Unreachable / timeout keeps its text."""
+    hint = _server_hint(exc)
+    detail = f"{exc}: {hint}" if hint else f"{exc}"
+    msg = f"skill-sql-sync: {what} NOT in DB ({detail})"
     print(msg, file=sys.stderr)
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PostToolUse",
-        "additionalContext": f"{what} was saved to disk but NOT written back to the skills database "
-                             f"(dashboard unreachable or rejected it: {exc}). Edit it again once the dashboard is up, "
-                             "or the next skill regeneration may overwrite your change.",
-    }}))
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+        context = (f"{what} was saved to disk but NOT written back to the skills database: the dashboard refused it "
+                   f"(403){': ' + hint if hint else ''}. Retrying will not help; the file now differs from the database "
+                   "and the next skill regeneration may overwrite your change.")
+    else:
+        context = (f"{what} was saved to disk but NOT written back to the skills database "
+                   f"(dashboard unreachable or rejected it: {detail}). Edit it again once the dashboard is up, "
+                   "or the next skill regeneration may overwrite your change.")
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
 
 
 def main() -> None:
