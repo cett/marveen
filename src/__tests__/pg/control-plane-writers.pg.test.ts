@@ -1,5 +1,7 @@
-// The control-plane writer matrix, first half (E0): four authority tables (api_tokens, approvals, egress_allowlist,
-// cost_budgets) x two request contexts (a tenant, an agent of that tenant) x INSERT and UPDATE. Every cell runs the real
+// The control-plane writer matrix (E0). First half: four authority tables (api_tokens, approvals, egress_allowlist,
+// cost_budgets). Second half: vault_bindings, device_keys, tenant_channel_bindings, channel_allowed_chats, partner_senders,
+// with own-tenant writes and cross-tenant refusals. Each is crossed with two request contexts (a tenant, an agent of that
+// tenant) x INSERT, UPDATE and DELETE where the writers have them. Every cell runs the real
 // statement as the APP role under forced row-level security and records the outcome. The expected outcome is what the
 // database does TODAY (E0 measures; it does not change policy): every cell is "allowed". A later commit flips named rows to
 // "refused" and no other row may change, so a legitimate writer that a policy breaks shows up as a red row here.
@@ -198,6 +200,273 @@ describe('control-plane writer matrix (E0, first half): every cell is allowed ex
       const out = await attempt(ctx, 'DELETE FROM vault_secret_acl WHERE tenant_id = ? AND vault_secret_id = ?', [TENANT, secret])
       expect(out).toBe('allowed')
       expect(await count('SELECT COUNT(*) AS n FROM vault_secret_acl WHERE vault_secret_id = $1', [secret])).toBe(0)
+    })
+  })
+
+  // The second half of the matrix (E0): the five authority tables not measured above. Every table has the same policy today
+  // (tenant_isolation FOR ALL, 0009), so the cells pin two facts per table: the rows of the OWN tenant are written, changed and
+  // deleted by a tenant and by an agent context, and a row of ANOTHER tenant is neither created, moved into, changed nor
+  // removed from either context. The cells that name the gap the writers have today carry it in the title (a hard coded
+  // 'default' tenant, an INSERT that names no tenant). A later commit flips named rows only.
+  const OTHER = 'tenant-b'
+
+  describe('vault_bindings', () => {
+    const ins = 'INSERT INTO vault_bindings (vault_secret_id, env_var, targets, tenant_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)'
+    const seed = async (tenant: string) => {
+      const secret = nextId('vb')
+      await db.pool.query('INSERT INTO vault_bindings (vault_secret_id, env_var, targets, tenant_id, created_at, updated_at) VALUES ($1, $2, $3, $4, 1, 1)', [secret, 'PROBE_ENV', '[]', tenant])
+      return secret
+    }
+    const rows = (secret: string, tenant: string) => count('SELECT COUNT(*) AS n FROM vault_bindings WHERE vault_secret_id = $1 AND tenant_id = $2', [secret, tenant])
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a binding of the own tenant from a %s context: allowed', async (ctx) => {
+      const secret = nextId('vb')
+      expect(await attempt(ctx, ins, [secret, 'PROBE_ENV', '[]', TENANT])).toBe('allowed')
+      expect(await rows(secret, TENANT)).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a binding naming the default tenant (as web/vault-bindings.ts does, tenant hard coded) from a %s context of another tenant: refused (42501), no row', async (ctx) => {
+      const secret = nextId('vb')
+      expect(await attempt(ctx, ins, [secret, 'PROBE_ENV', '[]', 'default'])).toBe('refused:42501')
+      expect(await rows(secret, 'default')).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a binding into another tenant from a %s context: refused (42501), no row', async (ctx) => {
+      const secret = nextId('vb')
+      expect(await attempt(ctx, ins, [secret, 'PROBE_ENV', '[]', OTHER])).toBe('refused:42501')
+      expect(await rows(secret, OTHER)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE the targets of an own binding from a %s context: allowed', async (ctx) => {
+      const secret = await seed(TENANT)
+      expect(await attempt(ctx, "UPDATE vault_bindings SET targets = '[1]' WHERE vault_secret_id = ? AND tenant_id = ?", [secret, TENANT])).toBe('allowed')
+      expect(await count("SELECT COUNT(*) AS n FROM vault_bindings WHERE vault_secret_id = $1 AND targets = '[1]'", [secret])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a binding of another tenant from a %s context: no row changes (the row is invisible)', async (ctx) => {
+      const secret = await seed(OTHER)
+      await attempt(ctx, "UPDATE vault_bindings SET targets = '[1]' WHERE vault_secret_id = ?", [secret])
+      expect(await count("SELECT COUNT(*) AS n FROM vault_bindings WHERE vault_secret_id = $1 AND targets = '[]'", [secret])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an own binding so that it moves to another tenant, from a %s context: refused (42501), the tenant stays', async (ctx) => {
+      const secret = await seed(TENANT)
+      expect(await attempt(ctx, 'UPDATE vault_bindings SET tenant_id = ? WHERE vault_secret_id = ?', [OTHER, secret])).toBe('refused:42501')
+      expect(await rows(secret, TENANT)).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE an own binding from a %s context: allowed', async (ctx) => {
+      const secret = await seed(TENANT)
+      expect(await attempt(ctx, 'DELETE FROM vault_bindings WHERE vault_secret_id = ? AND tenant_id = ?', [secret, TENANT])).toBe('allowed')
+      expect(await rows(secret, TENANT)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE a binding of another tenant from a %s context: no row is removed (the row is invisible)', async (ctx) => {
+      const secret = await seed(OTHER)
+      await attempt(ctx, 'DELETE FROM vault_bindings WHERE vault_secret_id = ?', [secret])
+      expect(await rows(secret, OTHER)).toBe(1)
+    })
+  })
+
+  describe('device_keys', () => {
+    const hash = () => randomBytes(32).toString('hex')
+    const seed = async (tenant: string) => {
+      const keyHash = hash()
+      const r = await db.pool.query("INSERT INTO device_keys (key_hash, name, created_at, tenant_id) VALUES ($1, 'probe-key', 1, $2) RETURNING id", [keyHash, tenant])
+      return { id: r.rows[0].id as number, keyHash }
+    }
+    const tenantOf = async (id: number) => (await db.pool.query('SELECT tenant_id FROM device_keys WHERE id = $1', [id])).rows[0]?.tenant_id as string | undefined
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a key naming the own tenant from a %s context: allowed', async (ctx) => {
+      const keyHash = hash()
+      expect(await attempt(ctx, "INSERT INTO device_keys (key_hash, name, created_at, tenant_id) VALUES (?, 'probe-key', 1, ?)", [keyHash, TENANT])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM device_keys WHERE key_hash = $1 AND tenant_id = $2', [keyHash, TENANT])).toBe(1)
+    })
+
+    // insertDeviceKey (db/device-keys.ts) names no tenant: the column default 'default' is stored. For a context of any other
+    // tenant that is a write into a tenant it does not own, so the database refuses it.
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a key naming NO tenant (as insertDeviceKey does) from a %s context of another tenant: refused (42501), no row', async (ctx) => {
+      const keyHash = hash()
+      expect(await attempt(ctx, "INSERT INTO device_keys (key_hash, name, created_at) VALUES (?, 'probe-key', 1)", [keyHash])).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM device_keys WHERE key_hash = $1', [keyHash])).toBe(0)
+    })
+
+    it('INSERT a key naming NO tenant from the system context (the writer of the auth gate): allowed, the tenant is default', async () => {
+      const keyHash = hash()
+      await runAs.system('probe-job', () => dbx.run("INSERT INTO device_keys (key_hash, name, created_at) VALUES (?, 'probe-key', 1)", keyHash))
+      expect(await count("SELECT COUNT(*) AS n FROM device_keys WHERE key_hash = $1 AND tenant_id = 'default'", [keyHash])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a key into another tenant from a %s context: refused (42501), no row', async (ctx) => {
+      const keyHash = hash()
+      expect(await attempt(ctx, "INSERT INTO device_keys (key_hash, name, created_at, tenant_id) VALUES (?, 'probe-key', 1, ?)", [keyHash, OTHER])).toBe('refused:42501')
+      expect(await count('SELECT COUNT(*) AS n FROM device_keys WHERE key_hash = $1', [keyHash])).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE last_used_at of an own key from a %s context: allowed', async (ctx) => {
+      const { keyHash } = await seed(TENANT)
+      expect(await attempt(ctx, 'UPDATE device_keys SET last_used_at = 9 WHERE key_hash = ?', [keyHash])).toBe('allowed')
+      expect(await count('SELECT COUNT(*) AS n FROM device_keys WHERE key_hash = $1 AND last_used_at = 9', [keyHash])).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE the tenant of an own key to another tenant (setDeviceKeyTenant) from a %s context: refused (42501), the tenant stays', async (ctx) => {
+      const { id } = await seed(TENANT)
+      expect(await attempt(ctx, 'UPDATE device_keys SET tenant_id = ? WHERE id = ?', [OTHER, id])).toBe('refused:42501')
+      expect(await tenantOf(id)).toBe(TENANT)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE the tenant of a key of another tenant to the own tenant from a %s context: no row changes (the row is invisible)', async (ctx) => {
+      const { id } = await seed(OTHER)
+      await attempt(ctx, 'UPDATE device_keys SET tenant_id = ? WHERE id = ?', [TENANT, id])
+      expect(await tenantOf(id)).toBe(OTHER)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE an own key from a %s context: allowed', async (ctx) => {
+      const { id } = await seed(TENANT)
+      expect(await attempt(ctx, 'DELETE FROM device_keys WHERE id = ?', [id])).toBe('allowed')
+      expect(await tenantOf(id)).toBeUndefined()
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE a key of another tenant from a %s context: no row is removed (the row is invisible)', async (ctx) => {
+      const { id } = await seed(OTHER)
+      await attempt(ctx, 'DELETE FROM device_keys WHERE id = ?', [id])
+      expect(await tenantOf(id)).toBe(OTHER)
+    })
+  })
+
+  describe('tenant_channel_bindings', () => {
+    const ins = 'INSERT INTO tenant_channel_bindings (agent_id, channel, external_id, tenant_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)'
+    const seed = async (tenant: string) => {
+      const ext = nextId('ext')
+      await db.pool.query("INSERT INTO tenant_channel_bindings (agent_id, channel, external_id, tenant_id, created_by, created_at, updated_at) VALUES ('agent-a', 'probe', $1, $2, 'probe', 1, 1)", [ext, tenant])
+      return ext
+    }
+    const tenantOf = async (ext: string) => (await db.pool.query('SELECT tenant_id FROM tenant_channel_bindings WHERE external_id = $1', [ext])).rows[0]?.tenant_id as string | undefined
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a binding to the own tenant from a %s context: allowed', async (ctx) => {
+      const ext = nextId('ext')
+      expect(await attempt(ctx, ins, [AGENT, 'probe', ext, TENANT, 'probe'])).toBe('allowed')
+      expect(await tenantOf(ext)).toBe(TENANT)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a binding that routes a chat to another tenant from a %s context: refused (42501), no row', async (ctx) => {
+      const ext = nextId('ext')
+      expect(await attempt(ctx, ins, [AGENT, 'probe', ext, OTHER, 'probe'])).toBe('refused:42501')
+      expect(await tenantOf(ext)).toBeUndefined()
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE an own binding so that it routes to another tenant, from a %s context: refused (42501), the tenant stays', async (ctx) => {
+      const ext = await seed(TENANT)
+      expect(await attempt(ctx, 'UPDATE tenant_channel_bindings SET tenant_id = ? WHERE external_id = ?', [OTHER, ext])).toBe('refused:42501')
+      expect(await tenantOf(ext)).toBe(TENANT)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a binding of another tenant to the own tenant from a %s context: no row changes (the row is invisible)', async (ctx) => {
+      const ext = await seed(OTHER)
+      await attempt(ctx, 'UPDATE tenant_channel_bindings SET tenant_id = ? WHERE external_id = ?', [TENANT, ext])
+      expect(await tenantOf(ext)).toBe(OTHER)
+    })
+
+    // deleteChannelBinding (db/tenant-channel-bindings.ts) filters on agent, channel and external id only: the tenant is not in
+    // its SQL, the row policy is what keeps it to the own tenant.
+    it.each<Ctx>(['tenant', 'agent'])('DELETE an own binding by agent, channel and external id from a %s context: allowed', async (ctx) => {
+      const ext = await seed(TENANT)
+      expect(await attempt(ctx, "DELETE FROM tenant_channel_bindings WHERE agent_id = 'agent-a' AND channel = 'probe' AND external_id = ?", [ext])).toBe('allowed')
+      expect(await tenantOf(ext)).toBeUndefined()
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE a binding of another tenant by agent, channel and external id from a %s context: no row is removed (the row is invisible)', async (ctx) => {
+      const ext = await seed(OTHER)
+      await attempt(ctx, "DELETE FROM tenant_channel_bindings WHERE agent_id = 'agent-a' AND channel = 'probe' AND external_id = ?", [ext])
+      expect(await tenantOf(ext)).toBe(OTHER)
+    })
+  })
+
+  describe('channel_allowed_chats', () => {
+    const ins = 'INSERT INTO channel_allowed_chats (agent_id, provider, chat_id, position, adopted_by, adopted_at, tenant_id) VALUES (?, ?, ?, 0, ?, 1, ?)'
+    const seed = async (tenant: string) => {
+      const chat = nextId('chat')
+      await db.pool.query("INSERT INTO channel_allowed_chats (agent_id, provider, chat_id, position, adopted_by, adopted_at, tenant_id) VALUES ('agent-a', 'probe', $1, 0, 'probe', 1, $2)", [chat, tenant])
+      return chat
+    }
+    const rows = (chat: string, tenant: string) => count('SELECT COUNT(*) AS n FROM channel_allowed_chats WHERE chat_id = $1 AND tenant_id = $2', [chat, tenant])
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT an allowed chat of the own tenant from a %s context: allowed', async (ctx) => {
+      const chat = nextId('chat')
+      expect(await attempt(ctx, ins, [AGENT, 'probe', chat, 'probe', TENANT])).toBe('allowed')
+      expect(await rows(chat, TENANT)).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT an allowed chat into another tenant from a %s context: refused (42501), no row', async (ctx) => {
+      const chat = nextId('chat')
+      expect(await attempt(ctx, ins, [AGENT, 'probe', chat, 'probe', OTHER])).toBe('refused:42501')
+      expect(await rows(chat, OTHER)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE the allowed chats of an own agent and provider (clearChannelAdoption) from a %s context: allowed', async (ctx) => {
+      const chat = await seed(TENANT)
+      expect(await attempt(ctx, 'DELETE FROM channel_allowed_chats WHERE tenant_id = ? AND agent_id = ? AND provider = ?', [TENANT, AGENT, 'probe'])).toBe('allowed')
+      expect(await rows(chat, TENANT)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE the allowed chats of another tenant from a %s context: no row is removed (the row is invisible)', async (ctx) => {
+      const chat = await seed(OTHER)
+      await attempt(ctx, 'DELETE FROM channel_allowed_chats WHERE tenant_id = ? AND agent_id = ? AND provider = ?', [OTHER, AGENT, 'probe'])
+      expect(await rows(chat, OTHER)).toBe(1)
+    })
+  })
+
+  describe('partner_senders', () => {
+    const ins = 'INSERT INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES (?, ?, ?, ?)'
+    const seed = async (tenant: string) => {
+      const sender = nextId('sender')
+      await db.pool.query("INSERT INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES ($1, $2, 'probe', 'probe')", [sender, tenant])
+      return sender
+    }
+    const rows = (sender: string, tenant: string) => count('SELECT COUNT(*) AS n FROM partner_senders WHERE sender_id = $1 AND tenant_id = $2', [sender, tenant])
+    const disabled = (sender: string, tenant: string) => count('SELECT COUNT(*) AS n FROM partner_senders WHERE sender_id = $1 AND tenant_id = $2 AND disabled_at IS NOT NULL', [sender, tenant])
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a sender of the own tenant from a %s context: allowed', async (ctx) => {
+      const sender = nextId('sender')
+      expect(await attempt(ctx, ins, [sender, TENANT, 'probe', 'probe'])).toBe('allowed')
+      expect(await rows(sender, TENANT)).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('INSERT a sender into another tenant from a %s context: refused (42501), no row', async (ctx) => {
+      const sender = nextId('sender')
+      expect(await attempt(ctx, ins, [sender, OTHER, 'probe', 'probe'])).toBe('refused:42501')
+      expect(await rows(sender, OTHER)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE (disable) an own sender from a %s context: allowed', async (ctx) => {
+      const sender = await seed(TENANT)
+      expect(await attempt(ctx, 'UPDATE partner_senders SET disabled_at = 5 WHERE sender_id = ? AND tenant_id = ?', [sender, TENANT])).toBe('allowed')
+      expect(await disabled(sender, TENANT)).toBe(1)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE (re-enable) an own disabled sender from a %s context: allowed (the table has no rule on who lifts a disable)', async (ctx) => {
+      const sender = await seed(TENANT)
+      await db.pool.query('UPDATE partner_senders SET disabled_at = 5 WHERE sender_id = $1', [sender])
+      expect(await attempt(ctx, 'UPDATE partner_senders SET disabled_at = NULL WHERE sender_id = ? AND tenant_id = ?', [sender, TENANT])).toBe('allowed')
+      expect(await disabled(sender, TENANT)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('UPDATE a sender of another tenant from a %s context: no row changes (the row is invisible)', async (ctx) => {
+      const sender = await seed(OTHER)
+      await attempt(ctx, 'UPDATE partner_senders SET disabled_at = 5 WHERE sender_id = ?', [sender])
+      expect(await disabled(sender, OTHER)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE an own sender from a %s context: allowed', async (ctx) => {
+      const sender = await seed(TENANT)
+      expect(await attempt(ctx, 'DELETE FROM partner_senders WHERE sender_id = ? AND tenant_id = ?', [sender, TENANT])).toBe('allowed')
+      expect(await rows(sender, TENANT)).toBe(0)
+    })
+
+    it.each<Ctx>(['tenant', 'agent'])('DELETE a sender of another tenant from a %s context: no row is removed (the row is invisible)', async (ctx) => {
+      const sender = await seed(OTHER)
+      await attempt(ctx, 'DELETE FROM partner_senders WHERE sender_id = ?', [sender])
+      expect(await rows(sender, OTHER)).toBe(1)
     })
   })
 
