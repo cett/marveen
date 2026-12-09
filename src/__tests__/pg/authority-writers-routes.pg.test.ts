@@ -15,7 +15,7 @@
 // channel_allowed_chats adopt, partner_senders create and disable. The filesystem side effects of the routes (the vault, the MCP
 // files, the channel directories) are replaced by in-memory fakes; the database writers are the real ones. Neutral fixtures only.
 import { Readable } from 'node:stream'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -59,7 +59,8 @@ vi.mock('../../web/agent-config.js', async (importOriginal) => {
 })
 
 import { useDbxBackend as setBackend } from '../../db/facade.js'
-import { runAsRequest } from '../../db/background-jobs.js'
+import { requestAgentId, runAsRequest } from '../../db/background-jobs.js'
+import { currentDbContext } from '../../db/context.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
 import { MAIN_AGENT_ID } from '../../config.js'
@@ -70,6 +71,8 @@ import { tryHandleConnectors } from '../../web/routes/connectors.js'
 import { tryHandleAuth } from '../../web/routes/auth.js'
 import { tryHandleAdminB2b } from '../../web/routes/admin-b2b.js'
 import { tryHandleChannelCredentials } from '../../web/routes/channel-credentials.js'
+import { tryHandleApprovals } from '../../web/routes/approvals.js'
+import { tryHandleAdminTokens } from '../../web/routes/tokens.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
 let db: PgTestDb
@@ -98,6 +101,11 @@ interface Who { role: string; tenantId: string | null; kind: 'token' | 'session'
 const ADMIN_TOKEN: Who = { role: 'admin', tenantId: null, kind: 'token' }
 /** A fleet_agent token of the tenant that owns the row, as it arrives at the route. */
 const agentIn = (tenantId: string): Who => ({ role: 'fleet_agent', tenantId, kind: 'token', agentId: 'agent-a' })
+/**
+ * The live main-agent token: an ADMIN token bound to the main agent, in the tenant `default`. Its agent id must not turn the request
+ * into an agent context (only role fleet_agent does, requestAgentId), so it is a tenant caller and writes the rows of its tenant.
+ */
+const mainAgentIn = (tenantId: string): Who => ({ role: 'admin', tenantId, kind: 'token', agentId: MAIN_AGENT_ID })
 /** The same token with the route's role gate lifted: only the database context is the agent's. */
 const agentGateBypassed = (tenantId: string): Who => ({ ...agentIn(tenantId), routeRole: 'admin' })
 
@@ -119,7 +127,7 @@ async function call(handler: Handler, who: Who, method: string, path: string, bo
     auth: who.kind === 'token' ? { kind: 'token', tokenName: 'probe-token' } : { kind: 'session', user: 'user-admin' },
   } as unknown as RouteContext
   try {
-    await runAsRequest({ authenticated: true, role: who.role, agentId: who.role === 'fleet_agent' ? who.agentId : undefined, tenantId: who.tenantId }, () => handler(ctx))
+    await runAsRequest({ authenticated: true, role: who.role, agentId: requestAgentId(who.role, who.agentId), tenantId: who.tenantId }, () => handler(ctx))
   } catch (err) {
     // The catch of the request handler: a database refusal is 403, anything else the generic 500.
     if (!answerRlsRefusal(err, res, method, url.pathname)) { out.status = 500; out.body = { error: 'internal_error' } }
@@ -362,6 +370,14 @@ describe.each(WRITERS)('$name', (w) => {
     expect(p.changedByAdmin(before, await p.state())).toBe(true)
   })
 
+  it('the main-agent token (admin role, agent id, tenant of the row) writes it like any tenant admin: the agent id does not make it an agent context', async () => {
+    const p = await w.prepare()
+    const before = await p.state()
+    const r = await call(w.handler, mainAgentIn(w.tenant), p.method, p.path, p.body)
+    expect(r.status, JSON.stringify(r.body)).toBe(w.okStatus)
+    expect(p.changedByAdmin(before, await p.state())).toBe(true)
+  })
+
   it('the web server RBAC table requires a permission the fleet_agent role does not hold and the admin role does', async () => {
     const p = await w.prepare()
     const required = resolveRequiredPermission(p.method, new URL(`http://localhost:3420${p.path}`).pathname) ?? 'admin:all'
@@ -383,6 +399,66 @@ describe.each(WRITERS)('$name', (w) => {
     const r = await call(w.handler, agentGateBypassed(w.tenant), p.method, p.path, p.body)
     expect(r.status, JSON.stringify(r.body)).toBe(w.dbAnswer ?? 403)
     expect(await p.state()).toBe(before)
+  })
+})
+
+describe('the request context of a token that carries an agent id', () => {
+  // The two sides of the condition web.ts hands to runAsRequest (through requestAgentId): only role fleet_agent runs as an agent.
+  const kindOf = (who: Who): string | undefined => runAsRequest(
+    { authenticated: true, role: who.role, agentId: requestAgentId(who.role, who.agentId), tenantId: who.tenantId },
+    () => currentDbContext()?.role,
+  )
+
+  it('an admin token with an agent id runs as a TENANT context, with no agent id in it', () => {
+    const who = mainAgentIn('default')
+    expect(kindOf(who)).toBe('tenant')
+    expect(runAsRequest({ authenticated: true, role: who.role, agentId: requestAgentId(who.role, who.agentId), tenantId: who.tenantId }, () => currentDbContext()?.agentId)).toBeUndefined()
+  })
+
+  it('a fleet_agent token with an agent id runs as an AGENT context carrying that id', () => {
+    const who = agentIn('default')
+    expect(kindOf(who)).toBe('agent')
+    expect(runAsRequest({ authenticated: true, role: who.role, agentId: requestAgentId(who.role, who.agentId), tenantId: who.tenantId }, () => currentDbContext()?.agentId)).toBe('agent-a')
+  })
+
+  it.each(['admin', 'read_only', 'viewer', 'agent', undefined])('role %s never yields an agent id, whatever the token carries', (role) => {
+    expect(requestAgentId(role, 'agent-a')).toBeUndefined()
+  })
+
+  it('a token without an agent id gives none for any role', () => {
+    expect(requestAgentId('fleet_agent', undefined)).toBeUndefined()
+  })
+
+  it('web.ts opens the request context through requestAgentId and carries no inline role condition of its own', () => {
+    // The condition lives in one function with cells above; a second inline copy (or a bare tokenAgentId) would escape them.
+    const src = readFileSync(join(process.cwd(), 'src', 'web.ts'), 'utf-8')
+    const open = src.slice(src.indexOf('await runAsRequest({'), src.indexOf('await runAsRequest({') + 400)
+    expect(open).toContain('agentId: requestAgentId(role, tokenAgentId)')
+    expect(open).not.toMatch(/agentId:\s*tokenAgentId/)
+  })
+})
+
+describe('the main-agent token (admin role, agent id, tenant default) on the writers that are not in the table above', () => {
+  const nextId = () => `ap-${randomBytes(4).toString('hex')}`
+
+  it('PATCH /api/approvals/:id decides an approval of its tenant: 200 and the row is decided', async () => {
+    const id = nextId()
+    await db.pool.query("INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id) VALUES ($1, 'agent-a', 'probe', 'probe', 'pending', 1, 'default')", [id])
+    const r = await call(tryHandleApprovals, mainAgentIn('default'), 'PATCH', `/api/approvals/${id}`, { status: 'approved' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((await db.pool.query('SELECT status, resolved_via FROM approvals WHERE id = $1', [id])).rows[0]).toMatchObject({ status: 'approved', resolved_via: 'bearer' })
+  })
+
+  it('POST /api/admin/tokens mints, rotates and revokes a read_only token of its tenant', async () => {
+    const name = uniq('probe-main-token')
+    const minted = await call(tryHandleAdminTokens, mainAgentIn('default'), 'POST', '/api/admin/tokens', { name, role: 'read_only', tenant_id: 'default' })
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201)
+    const id = minted.body.id as number
+    const rotated = await call(tryHandleAdminTokens, mainAgentIn('default'), 'POST', `/api/admin/tokens/${id}/rotate`, {})
+    expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+    const revoked = await call(tryHandleAdminTokens, mainAgentIn('default'), 'DELETE', `/api/admin/tokens/${rotated.body.id}/revoke`)
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
+    expect(await countOf('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at IS NOT NULL', [rotated.body.id])).toBe('1')
   })
 })
 

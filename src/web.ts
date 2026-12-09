@@ -149,7 +149,7 @@ import { bootstrapDashboardToken } from './web/token-bootstrap.js'
 import { warnAboutSystemSenders } from './web/sender-routing-wire.js'
 
 import { runAs, withTrace } from './db/context.js'
-import { systemJob, runAsRequest } from './db/background-jobs.js'
+import { systemJob, runAsRequest, requestAgentId } from './db/background-jobs.js'
 const WEB_DIR = join(PROJECT_ROOT, 'web')
 
 const dispatcher = new RouteDispatcher()
@@ -395,7 +395,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       }
 
       // From here the route works for the caller: its tenant, or its agent in that tenant.
-      const dispatched = await runAsRequest({ authenticated: auth.kind !== 'none', role, agentId: role === 'fleet_agent' ? tokenAgentId : undefined, tenantId: tenantId ?? null, userId: auth.kind === 'session' && auth.userId !== undefined ? String(auth.userId) : undefined, trace: requestTrace }, () => dispatchBehindAdminScopeGuard(routeCtx, () => dispatcher.dispatch(routeCtx)))
+      const dispatched = await runAsRequest({ authenticated: auth.kind !== 'none', role, agentId: requestAgentId(role, tokenAgentId), tenantId: tenantId ?? null, userId: auth.kind === 'session' && auth.userId !== undefined ? String(auth.userId) : undefined, trace: requestTrace }, () => dispatchBehindAdminScopeGuard(routeCtx, () => dispatcher.dispatch(routeCtx)))
       if (dispatched) return
 
       res.writeHead(404)
