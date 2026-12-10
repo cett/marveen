@@ -131,6 +131,18 @@ describe('tmux call-site counter, env unset', () => {
 })
 
 describe('caller-frame reduction', () => {
+  it('a long but real path still reduces, a hostile line is bounded and answers fast', async () => {
+    const { reduceFrame } = await import('../web/tmux-callsite-stats.js')
+    // a deep path (900 characters) is well inside the bound
+    expect(reduceFrame(`    at fn (/${'d/'.repeat(450)}src/web/x.ts:7:1)`)?.where).toBe('src/web/x.ts:7')
+    // a megabyte of openers with no valid end, and one with a valid end after the junk: no hang, and the tail is still read
+    const junk = '(x:1:'.repeat(200_000)
+    const t0 = Date.now()
+    expect(reduceFrame(junk)).toBeNull()
+    expect(reduceFrame(`${junk} (/a/src/web/y.ts:3:4)`)?.where).toBe('src/web/y.ts:3')
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+
   it('reduces V8 frames to relative/path.ts:line and skips the wrapper module', async () => {
     const { callerSite, reduceFrame } = await import('../web/tmux-callsite-stats.js')
     expect(reduceFrame('    at fn (/Users/x/marveen/src/web/routes/agents-helpers.ts:68:14)')?.where).toBe('src/web/routes/agents-helpers.ts:68')

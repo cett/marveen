@@ -37,12 +37,18 @@ export interface CallSiteStats {
   flush(): void
 }
 
+/** Longest tail of a stack line reduceFrame looks at (a real frame is a few hundred characters). */
+const FRAME_LINE_CAP = 2048
+
 /**
  * Reduce one V8 stack line to `relative/path.ts:line`, or null when the line has no file position.
  * Handles `at fn (file:///a/src/x.ts:12:3)`, `at /a/src/x.ts:12:3` and `at async fn (/a/dist/x.js:9:1)`.
  */
 export function reduceFrame(line: string): { file: string; where: string } | null {
-  const m = /\(?((?:file:\/\/)?[^()\s]+?):(\d+):\d+\)?\s*$/.exec(line.trim())
+  // Bounded on both sides: the path run has an upper bound, and only the tail of the line is looked at (the pattern is
+  // anchored at the end, a frame line is far shorter than the cap), so a hostile or corrupt stack line cannot make the
+  // lazy run search again from every opener.
+  const m = /\(?((?:file:\/\/)?[^()\s]{1,1024}?):(\d+):\d+\)?\s*$/.exec(line.trim().slice(-FRAME_LINE_CAP))
   if (!m) return null
   const raw = m[1].replace(/^file:\/\//, '')
   const idx = Math.max(raw.lastIndexOf('/src/'), raw.lastIndexOf('/dist/'))
