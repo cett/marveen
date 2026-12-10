@@ -442,11 +442,16 @@ export async function recoverStuckInputForSession(
   prev: StuckInputState,
   thresholds: StuckInputThresholds,
   allowPlainReinject: boolean,
+  // A pane the caller captured through captureParkedInputView a moment ago (the stuck-input sweep reads the pane once
+  // for the parked-paste check and hands the SAME read on, instead of spawning a second capture-pane). It must be a
+  // ghost-stripped capture of THIS session, taken in this tick. Omitted: captured here, as before. The re-captures
+  // that verify a recovery move (performStuckInputAction) are never shared: they must see the box AFTER the move.
+  captured?: { pane: string },
 ): Promise<StuckInputState> {
   // Ghost-stripped capture: a dim autocomplete hint in an empty box must NOT
   // read as parked input, or the recovery below would re-type + submit it
   // (phantom prompt-injection). See captureParkedInputView / stripGhostSuggestion.
-  const pane = captureParkedInputView(session)
+  const pane = captured ? captured.pane : captureParkedInputView(session)
   const sig = pane != null ? stuckInputSignature(pane) : null
   // A capture with nothing parked in it ends the park episode (a failed capture does not: pane is null then).
   if (pane != null && sig == null) endParkEpisode(session)
