@@ -108,6 +108,7 @@ export const NOT_DB_TIMER_FILES: Record<string, string> = {
   'src/agent.ts': 'typing indicator while the model runs',
   'src/web/db-context-report.ts': 'reads the counter, no db',
   'src/web/stuck-input-watcher.ts': 'tmux panes',
+  'src/web/tmux-callsite-stats.ts': 'opt-in tmux call-site counter: the 60 s flush only logs in-memory counts, never reaches the db (imports only the logger), and its timer is unref-ed',
   'src/web/update-checker.ts': 'git fetch',
   'src/web/worker-liveness.ts': 'worker session liveness',
 }
