@@ -132,6 +132,9 @@ describe('tmux call-site counter, env unset', () => {
 
 describe('caller-frame reduction', () => {
   it('a long but real path still reduces, a hostile line is bounded and answers fast', async () => {
+    // The file's beforeEach installs fake timers, which freeze Date.now() and performance.now(): a time limit measured on
+    // them is always 0 and can never fail. This cell measures on the real clock.
+    vi.useRealTimers()
     const { reduceFrame } = await import('../web/tmux-callsite-stats.js')
     // a deep path (900 characters) is well inside the bound
     expect(reduceFrame(`    at fn (/${'d/'.repeat(450)}src/web/x.ts:7:1)`)?.where).toBe('src/web/x.ts:7')
@@ -141,6 +144,24 @@ describe('caller-frame reduction', () => {
     expect(reduceFrame(junk)).toBeNull()
     expect(reduceFrame(`${junk} (/a/src/web/y.ts:3:4)`)?.where).toBe('src/web/y.ts:3')
     expect(Date.now() - t0).toBeLessThan(1000)
+  })
+
+  it('a run of repeated `1:1:` groups (the shape that makes a lazy run search again from every opener) answers fast', async () => {
+    vi.useRealTimers() // fake timers freeze the clock (see the cell above): the limit below needs the real one
+    const { reduceFrame } = await import('../web/tmux-callsite-stats.js')
+    // Measured on this shape (ms): bounded run + tail cap 6; bounded run, NO cap 350 (20k) / 960 (60k); unbounded run, NO cap
+    // 9600 (20k). The two protections are one defence in depth: the tail cap alone already keeps a real regex fast, so
+    // removing only the `{1,1024}` bound is not observable here; removing the cap (or both) is. The 20k input is checked
+    // first so that the worst mutant (both removed) fails at 9.6 s instead of grinding through the 100k input.
+    const timeOf = (input: string): number => {
+      const t0 = performance.now()
+      expect(reduceFrame(input)).toBeNull()
+      return performance.now() - t0
+    }
+    expect(timeOf('1:1:'.repeat(20_000) + 'x')).toBeLessThan(250)
+    expect(timeOf('1:1:'.repeat(100_000) + 'x')).toBeLessThan(250)
+    // and the tail of such a line is still read: a valid frame after the junk reduces
+    expect(reduceFrame(`${'1:1:'.repeat(20_000)} (/a/src/web/z.ts:5:6)`)?.where).toBe('src/web/z.ts:5')
   })
 
   it('reduces V8 frames to relative/path.ts:line and skips the wrapper module', async () => {
