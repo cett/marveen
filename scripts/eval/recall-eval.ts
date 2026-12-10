@@ -222,7 +222,7 @@ async function cmdSnapshot(argv: string[]): Promise<number> {
   if (!['as-is', 'on', 'off'].includes(rerankMode)) { console.error('FAIL --rerank must be as-is|on|off'); return 2 }
   if (rerankMode !== 'as-is') {
     const Database = (await import('better-sqlite3')).default
-    const cfgDb = new Database(join(dir, 'claudeclaw.db'))
+    const cfgDb = new Database(join(dir, 'claudeclaw.db'), { fileMustExist: true }) // never create an empty eval copy
     cfgDb.prepare(
       "INSERT INTO system_config(key, value, updated_at) VALUES('MEMORY_RERANK_ENABLED', ?, unixepoch()) " +
       'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
