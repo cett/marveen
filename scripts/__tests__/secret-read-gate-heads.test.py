@@ -1081,12 +1081,14 @@ class TextHandedToAShellMatrix(Install):
         stdin = self.mod._is_stdin_path
         for w in ['-', '/dev/stdin', '/dev/fd/0', '/dev/fd/3', '/proc/self/fd/0', '/proc/12345/fd/0', '/proc/thread-self/fd/0']:
             self.assertTrue(stdin(w), w)
-        for w in ['script.sh', '/dev/null', '/dev/fd/', '/dev/fd/x', '/dev/stdin2', 'dev/stdin', '/proc/self/fd', '/tmp/dev/stdin', '']:
+        for w in ['/dev/null', '/dev/fd/', '/dev/fd/x', '/dev/stdin2', '/proc/self/fd']:      # under /dev or /proc: read as stdin on purpose
+            self.assertTrue(stdin(w), w)
+        for w in ['script.sh', 'dev/stdin', '/tmp/dev/stdin', '']:
             self.assertFalse(stdin(w), w)
         inv = self.mod._shell_invocation
         for words, texts, reads in [(['/dev/stdin'], [], True), (['/dev/fd/0'], [], True), (['/proc/self/fd/0'], [], True),
                                     (['--', '/dev/stdin'], [], True), (['script.sh'], [], False), (['-c', 'x', '/dev/stdin'], ['x'], False),
-                                    (['/dev/null'], [], False)]:
+                                    (['/dev/null'], [], True), (['./x.sh'], [], False)]:
             with self.subTest(words=words):
                 self.assertEqual(inv(words, 0), (texts, reads))
         ps = self.mod._process_substitution_scripts
@@ -1213,6 +1215,9 @@ STDIN_PATH_SPELLINGS = [
     '/dev/fd/[!1-9]', '/dev/fd/[^1-9]', '/dev/fd/[[:digit:]]', '/dev/fd/[0-9]', '/d[^x]v/stdin', '/d[[:alpha:]]v/stdin',
     '/proc/self/task/1/fd/0', '/proc/self/root/dev/stdin', '/proc/1/root/dev/fd/0', '/proc/self/root/proc/self/fd/0', '/proc/self/cwd/../../dev/stdin',
     '/DEV/STDIN', '/Dev/Fd/0', '/PROC/SELF/FD/0',
+    # a bracket set with the `]` first, a component behind the descriptor, a task link, doubled slashes in a /proc link
+    '/[]d]ev/stdin', '/dev/fd/[]0]', '/dev/fd/0/x', '/dev/fd/0/.', '/proc/self/task/1/root/dev/stdin', '/proc/self/task/1/cwd/../../dev/stdin',
+    '//proc//self//cwd//../../dev/stdin', '/proc/self/fd/0/y',
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),
@@ -1230,7 +1235,9 @@ STDIN_PATH_FORMS = [
     ("source %P <<< '%T'", 'source, here-string'),
     ("printf '%T' | bash %P", 'printf, bash'),
 ]
-NOT_STDIN_FILES = ['/dev/null', '/dev/tty', './x.sh', 'x.sh', '/dev/stdin2', '/tmp/dev/stdin', 'dev/stdin', '/dev/fd/x', '/dev/stdinx', '/proc/self/fd']
+NOT_STDIN_FILES = ['./x.sh', 'x.sh', '/tmp/dev/stdin', 'dev/stdin', '/tmp/x*.sh', '/usr/bin/../local/x.sh', '/tmp/proc/self/fd/0']
+# under /dev or /proc once folded: read as standard input, a deliberate over-read (nobody runs a script from there but through stdin)
+UNDER_DEV_WORDS = ['/dev/null', '/dev/tty', '/dev/stdin2', '/dev/fd/x', '/proc/self/fd', '/tmp/../dev/null', '/proc/version']
 
 
 class StdinPathSpellingMatrix(Install):
@@ -1263,14 +1270,21 @@ class StdinPathSpellingMatrix(Install):
         wrongly = [(p, r) for p in NOT_STDIN_FILES for r in ('grep -rn foo %S',) if self.refused(self.cmd("echo '%T' | bash %P", p, r, ''))]
         self.assertEqual(wrongly, [])
 
+    def test_a_word_under_dev_or_proc_is_read_as_standard_input(self):
+        # the over-read on purpose: the piped text is judged, a harmful one is refused and a harmless one is allowed
+        missed = [p for p in UNDER_DEV_WORDS if not self.refused(self.cmd("echo '%T' | bash %P", p, 'grep -rn foo %S', ''))]
+        over = [p for p in UNDER_DEV_WORDS if self.refused(self.cmd("echo '%T' | bash %P", p, 'grep -rn foo %SRC', ''))]
+        self.assertEqual((missed, over), ([], []))
+
     def test_the_path_is_folded_before_it_is_compared(self):
         norm, stdin = self.mod._normal_path, self.mod._is_stdin_path
         for raw, folded in [('/dev/./stdin', '/dev/stdin'), ('//dev/stdin', '/dev/stdin'), ('/dev//stdin', '/dev/stdin'),
                             ('/dev/../dev/stdin', '/dev/stdin'), ('/a/b/../../c', '/c'), ('/..', '/'), ('../x', '../x'), ('a/./b', 'a/b'), ('/', '/')]:
             self.assertEqual(norm(raw), folded, raw)
-        for w in ['/dev/st?in', '/dev/std{in,}', '/dev/fd/[0]', '/d?v/stdin', '/dev/std$x', '/dev/./stdin', '../../dev/stdin']:
+        for w in ['/dev/st?in', '/dev/std{in,}', '/dev/fd/[0]', '/d?v/stdin', '/dev/std$x', '/dev/./stdin', '../../dev/stdin', '/dev/null',
+                  '/dev/fd/0/x', '/proc/self/task/1/fd/0', '/proc/self/root/dev/stdin', '/[]d]ev/stdin', '/proc/self/task/1/cwd/../x']:
             self.assertTrue(stdin(w), w)
-        for w in ['*.sh', '$x', '/tmp/*', 'x{a,b}', '/etc/passwd', '/dev/null', '..', '../x.sh']:
+        for w in ['*.sh', '$x', '/tmp/*', 'x{a,b}', '/etc/passwd', '..', '../x.sh', '/tmp/dev/stdin', 'dev/stdin', '/usr/bin/../local/x.sh']:
             self.assertFalse(stdin(w), w)
 
 
