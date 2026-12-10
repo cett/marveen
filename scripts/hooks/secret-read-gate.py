@@ -56,6 +56,17 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
   * a word that is nothing but an expansion and the operand of a recursive reader (`grep -r foo $DIR`) is judged as typed, not as
     empty: dropping it would turn the command into a search of the current directory (the glued forms, `grep -rn foo store$(true)`,
     are read as empty);
+  * a shell that is handed TEXT (`echo 'cmd' | bash WORD`, `bash WORD <<< 'cmd'`, `. WORD`) is judged by the written WORD of its script
+    file; the gate keeps no state (no variable value, no link, no working directory), so these spellings of standard input are NOT
+    recognised, and a harmful text handed to the shell through them is not refused:
+      - a path built at run time: an expansion in the word (`x=dev; echo 'cmd' | bash /$x/stdin`, also without the assignment in the
+        same command), a leading tilde (`echo 'cmd' | bash ~/stdin`) and a bare variable (`echo 'cmd' | bash $P`);
+      - a link the agent makes itself (`ln -s /dev/stdin x; echo 'cmd' | bash x`);
+      - a relative word after a `cd` (`cd /dev; echo 'cmd' | bash stdin`).
+    What IS read as standard input: the literal names, the folded forms (`/dev/./stdin`, `//dev/stdin`, `/dev/../dev/stdin`), a glob or
+    a brace group that can reach them (`/dev/st?in`, `/dev/std{in,}`), and any path that lies under `/dev` or `/proc` once folded.
+    The gate is a TEXT + REALPATH denylist: it does not follow the value of a variable, a link or the working directory. The run-time
+    forms are handled in a separate change, not in this one;
   * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
   * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
     being read (Python's own glob translation is quadratic on it);
