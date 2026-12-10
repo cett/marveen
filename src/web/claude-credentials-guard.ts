@@ -83,7 +83,7 @@ async function tokenIsValid(claudeBin: string): Promise<boolean> {
   const h = tokenHash(token)
   if (readVerifiedHash() === h) return true
   logger.info('credentials-guard: live-testing the fleet setup-token (once per token value)')
-  if ((await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBin)) !== 'ok') { logger.warn('credentials-guard: fleet token failed the live test; leaving credentials.json untouched'); return false }
+  if ((await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBin, { okFromStdoutOnly: true })) !== 'ok') { logger.warn('credentials-guard: fleet token failed the live test; leaving credentials.json untouched'); return false }
   try { writeFileSync(VERIFIED_STAMP, h + '\n', { mode: 0o600 }) } catch { /* stamp is an optimisation; a write failure only costs a re-test */ }
   return true
 }
@@ -116,7 +116,14 @@ export function classifyAuthProbe(input: { ran: boolean; exitedNonZero: boolean;
  * else, so a stale inherited token would otherwise be the credential under
  * test instead of `envOverride`. Never logs or returns the secret.
  */
-export async function liveProbeAuth(envOverride: Record<string, string>, claudeBin?: string): Promise<AuthProbeResult> {
+export async function liveProbeAuth(
+  envOverride: Record<string, string>,
+  claudeBin?: string,
+  // The rename guard's test (tokenIsValid) has always read the answer from STDOUT only: stderr text is never an answer.
+  // With this set, an 'ok' needs the OK on stdout (a clean exit with OK only on stderr is 'inconclusive'). The other
+  // callers (the boot pass) keep the combined stdout+stderr reading they were written against.
+  opts: { okFromStdoutOnly?: boolean } = {},
+): Promise<AuthProbeResult> {
   let dir: string | null = null
   try {
     const bin = claudeBin ?? resolveFromPath('claude')
@@ -125,18 +132,20 @@ export async function liveProbeAuth(envOverride: Record<string, string>, claudeB
     delete env.CLAUDE_CODE_OAUTH_TOKEN
     delete env.ANTHROPIC_API_KEY
     Object.assign(env, envOverride)
-    const run = await new Promise<{ ran: boolean; exitedNonZero: boolean; output: string }>((resolve) => {
+    const run = await new Promise<{ ran: boolean; exitedNonZero: boolean; output: string; stdout: string }>((resolve) => {
       execFile(
         bin,
         ['-p', 'Reply with exactly: OK', '--model', LIVE_TEST_MODEL],
         { timeout: 60_000, encoding: 'utf-8', env: env as NodeJS.ProcessEnv },
         (err, stdout, stderr) => {
-          if (err && (err as { code?: unknown }).code === 'ENOENT') { resolve({ ran: false, exitedNonZero: true, output: '' }); return }
-          resolve({ ran: true, exitedNonZero: Boolean(err), output: `${stdout ?? ''}\n${stderr ?? ''}` })
+          if (err && (err as { code?: unknown }).code === 'ENOENT') { resolve({ ran: false, exitedNonZero: true, output: '', stdout: '' }); return }
+          resolve({ ran: true, exitedNonZero: Boolean(err), output: `${stdout ?? ''}\n${stderr ?? ''}`, stdout: stdout ?? '' })
         },
       )
     })
-    return classifyAuthProbe(run)
+    const verdict = classifyAuthProbe(run)
+    if (verdict === 'ok' && opts.okFromStdoutOnly && !/\bOK\b/.test(run.stdout.trim())) return 'inconclusive'
+    return verdict
   } catch {
     return 'inconclusive'
   } finally {

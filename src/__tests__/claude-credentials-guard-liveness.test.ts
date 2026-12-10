@@ -104,6 +104,31 @@ describe('only a clean OK renames: the mapping of the synchronous version is kep
     expect(existsSync(stamp())).toBe(false)
   })
 
+  // The guard's test reads the answer from STDOUT only (as the synchronous version did): an OK on stderr is never an answer.
+  it('stdout refuses and stderr says OK with exit 0: token-invalid, credentials.json untouched, no stamp', async () => {
+    expect(await run(stub('echo "I cannot comply"\necho OK >&2'))).toBe('token-invalid')
+    expect(existsSync(creds())).toBe(true)
+    expect(existsSync(bak())).toBe(false)
+    expect(existsSync(stamp())).toBe(false)
+  })
+
+  it('OK only on stderr (stdout empty), exit 0: token-invalid', async () => {
+    expect(await run(stub('echo OK >&2'))).toBe('token-invalid')
+    expect(existsSync(creds())).toBe(true)
+    expect(existsSync(stamp())).toBe(false)
+  })
+
+  it('OK on stdout with noise on stderr, exit 0: still a clean OK, renames (the stdout reading is not stricter than before)', async () => {
+    expect(await run(stub('echo "some warning" >&2\necho OK'))).toBe('renamed')
+    expect(existsSync(bak())).toBe(true)
+  })
+
+  it('OK on stdout but a non-zero exit: token-invalid (the synchronous version threw on a non-zero exit)', async () => {
+    expect(await run(stub('echo OK\nexit 1'))).toBe('token-invalid')
+    expect(existsSync(creds())).toBe(true)
+    expect(existsSync(stamp())).toBe(false)
+  })
+
   it('a missing claude binary: token-invalid, nothing touched', async () => {
     expect(await run(join(TMP.dir, 'no-such-claude'))).toBe('token-invalid')
     expect(existsSync(creds())).toBe(true)
