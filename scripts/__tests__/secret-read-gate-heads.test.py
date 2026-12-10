@@ -493,7 +493,8 @@ MORE_TEXT_SHAPES = [
     "printf '\\x67rep -rn foo %S' | bash", "printf 'grep\\040-rn\\040foo\\040%S' | bash", "printf '%s ' grep -rn foo %S | bash",
     "printf 'grep %s' '-rn foo %S' | bash", "printf '%b' 'grep\\x20-rn foo %S' | bash", "printf '%b %s' 'grep\\x20-rn' 'foo %S' | bash",
     "echo -e 'grep\\x20-rn foo %S' | bash", "echo 'grep\\x20-rn foo %S' | zsh", "echo 'g\\162ep -rn foo %S' | bash", "printf 'grep\\0040-rn foo %S' | bash",
-    "printf '%*s' 0 'grep -rn foo %S' | bash", "printf '%*.*s' 0 0 'grep -rn foo %S' | bash", "printf -- '%s ' grep -rn foo %S | bash",
+    "printf '%*s' 0 'grep -rn foo %S' | bash", "printf '%*.*s' 0 0 'grep -rn foo %S' | bash", "printf -- '%s ' grep -rn foo %S | bash", "printf '%.4s -rn foo %S' grepX | bash", "printf '%.*s -rn foo %S' 4 grepX | bash",
+    "printf '%.*s -rn foo %S' x grepX | bash", "printf '%.0s%s -rn foo %S' junk grep | bash",
     "echo -e 'grep\\0040-rn foo %S' | bash",      # `\0NNN` is the echo -e octal; printf reads `\0040` as `\004` and a 0
     "env -S 'grep\\_-rn\\_foo\\_%S'", "env -S 'grep -rn foo\\_%S'", "env -S'\\x67rep -rn foo %S'",
     "echo 'cat agents/agent-a/.agent-token' | bash", "bash <<< 'cat agents/agent-a/.agent-token'",      # a path rule, not only a head rule
@@ -601,8 +602,14 @@ class TextHandedToAShellWithoutC(Install):
         self.assertEqual(pf(['%b', r'a\x20b']), ['a b'])
         self.assertEqual(pf(['%c', 'xyz']), ['x'])
         self.assertEqual(pf(['%*s', '0', 'abc']), ['abc'])      # the width takes an argument of its own
-        self.assertEqual(pf(['%*.*s|%s', '0', '0', 'abc', 'd']), ['abc|d'])
+        self.assertIn('abc|d', pf(['%*.*s|%s', '0', '0', 'abc', 'd']))      # both stars take an argument; the precision star tries every cut
         self.assertEqual(pf(['%*s', '0']), [''])
+        self.assertEqual(pf(['%.2s', 'abcd']), ['ab'])          # a literal precision cuts the string
+        self.assertEqual(pf(['%.s', 'abcd']), [''])
+        self.assertEqual(pf(['%.3b', r'a\x20bcd']), ['a b'])
+        self.assertIn('grep', pf(['%.*s', 'x', 'grepX']))       # a `*` precision: every cut length is a reading
+        with self.assertRaises(self.mod.Block):                  # a `*` precision over a long argument
+            pf(['%.*s', '4', 'x' * 65])
         self.assertEqual(pf(['%5.2f|%-3d', '1', '2']), ['1|2'])
         self.assertEqual(pf(['hello', 'ignored']), ['hello'])  # no conversion: the arguments are not used, and the loop ends
         self.assertEqual(pf([r'\x67']), ['g'])

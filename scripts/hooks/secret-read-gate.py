@@ -2420,7 +2420,8 @@ _SIMPLE_ESCAPES = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n
 _ENV_ESCAPES = {'#': '#', '$': '$', '_': ' '}      # the escapes `env -S` adds: `\_` is a blank, `\#` and `\$` the plain character
 _OCTAL = '01234567'
 _HEXDIGITS_ALL = '0123456789abcdefABCDEF'
-_PRINTF_SPEC = re.compile(r'%(?:%|[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLqjzt]*([A-Za-z]))')      # group 1: the conversion letter (None for `%%`)
+_PRINTF_SPEC = re.compile(r'%(?:%|[-+ #0]*(?:\d+|\*)?(?:\.(\d*|\*))?[hlLqjzt]*([A-Za-z]))')      # group 1: the precision (None, digits or `*`), group 2: the conversion letter (None for `%%`)
+_PRINTF_STAR_PREFIXES = 64      # a `*` precision cuts a string to a length the gate cannot know: every length up to this one is tried
 _PRINTF_OUT_MAX = 50000      # characters of printf output that the gate writes out; more is refused
 
 
@@ -2487,7 +2488,12 @@ def _printf_outputs(args: list) -> list:
     as the raw argument: a superset), the format reused while arguments remain, as printf does. Refused past _PRINTF_OUT_MAX."""
     fmt, rest = args[0], args[1:]
     outs = []
-    for zero in (False, True):
+    # a precision cuts a string argument (`%.4s` of `grepX` is `grep`): a literal one is applied, a `*` one is not known to the gate
+    # (its argument may be anything) and every cut length up to _PRINTF_STAR_PREFIXES is tried, a longer string being refused
+    star_prec = any(m.group(1) == '*' for m in _PRINTF_SPEC.finditer(fmt))
+    if star_prec and any(len(a) > _PRINTF_STAR_PREFIXES for a in rest):
+        deny('the command pipes a printf with a `*` precision over a long argument into a shell, which the gate does not read')
+    for zero, kstar in [(z, k) for z in (False, True) for k in (range(_PRINTF_STAR_PREFIXES + 1) if star_prec else (None,))]:
         out, ai, size = [], 0, 0
 
         def put(piece):
@@ -2503,7 +2509,7 @@ def _printf_outputs(args: list) -> list:
             for m in _PRINTF_SPEC.finditer(fmt):
                 put(_decode_escapes(fmt[pos:m.start()], zero))
                 pos = m.end()
-                conv = m.group(1)
+                conv = m.group(2)
                 if conv is None:
                     put('%')
                     continue
@@ -2511,7 +2517,10 @@ def _printf_outputs(args: list) -> list:
                 arg = rest[ai] if ai < len(rest) else ''
                 ai += 1 if ai < len(rest) else 0
                 consumed += 1
-                put(_decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg))
+                text_arg = _decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg)
+                if conv in ('s', 'b') and m.group(1) is not None:
+                    text_arg = text_arg[:kstar if m.group(1) == '*' else int(m.group(1) or '0')]
+                put(text_arg)
             put(_decode_escapes(fmt[pos:], zero))
             if ai >= len(rest) or not consumed:
                 break
