@@ -2471,11 +2471,18 @@ def _is_stdin_path(w: str) -> bool:
     that leads out of `/proc` (`/proc/self/cwd/../../dev/stdin`) folds under `/proc` or to the `/dev/...` its text names. The letters
     are compared in either case.
     Undecided is standard input (a superset: what is piped to the shell is then judged as a script, which a shell that
-    reads another file does not run). A link the agent made itself (`ln -s /dev/stdin x; bash x`) is not followed (a limit). A relative word is judged only
-    when it starts with `..` (it can lead to `/dev`); `cd /dev; bash stdin` is not followed (a limit)."""
+    reads another file does not run). A link the agent made itself (`ln -s /dev/stdin x; bash x`) is not followed (a limit). A relative word is judged when it has a `..`
+    SEGMENT anywhere in it (`../x`, `./../x`, `dir/../../x`, `././../x`: it can lead to `/dev`, and the fold reads a `..` left in front as the root);
+    one that stays in the working directory once folded (`./run.sh`, `dir/../run.sh`) is a file there, and the bare `cd /dev; bash stdin`
+    is not followed (a limit)."""
     if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
         return True
-    if not w or not (w.startswith(('/', '..', '~')) or _WILD_CHARS.search(w)):      # `~/../../dev/stdin`: the home directory is a start the fold does not know
+    # A word is judged when it can lead to `/dev` or `/proc`: an absolute one, a home-led one (`~/../../dev/stdin`: the start the fold does
+    # not know), one with a glob or an expansion, and a relative one with a `..` SEGMENT anywhere in it (`./../../dev/stdin`,
+    # `store/../../dev/stdin`, `././../dev/stdin`, `a/../../dev/stdin`): the fold below pops what it can and reads the `..` that is left in
+    # front as the root. NOT where the word STARTS decides: it used to look at the first characters only, and `./..`, `dir/..` and `././..`
+    # slipped past before the fold. A relative word with no `..` segment (`./run.sh`, `x.sh`, `dev/stdin`) cannot leave the working directory.
+    if not w or not (w.startswith(('/', '..', '~')) or _WILD_CHARS.search(w) or _DOTDOT.search(w)):
         return False
     alts = [w]
     if '{' in w:
@@ -2496,7 +2503,7 @@ def _is_stdin_path(w: str) -> bool:
         # is standard input
         raw = re.sub(r'/+', '/', alt)
         if (_STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p) or _DEV_THEN_DOTDOT.search(raw)
-                or (_WILD_CHARS.search(raw) and _DOTDOT.search(raw) and raw.startswith(('/', '..')))):
+                or (_WILD_CHARS.search(raw) and _DOTDOT.search(raw))):      # a glob or an expansion and a `..` part: whatever the word starts with
             return True
         # a pattern elsewhere (`/d?v/stdin`, `/*/stdin`) is matched against the spellings of standard input, in either case of letters
         if _WILD_CHARS.search(p):

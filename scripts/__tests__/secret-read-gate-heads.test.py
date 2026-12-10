@@ -1295,6 +1295,67 @@ class StdinPathSpellingMatrix(Install):
             self.assertFalse(stdin(w), w)
 
 
+# A RELATIVE script word with a `..` segment: the gate used to look at the first characters of the word (`..`, `/`, `~`), so `./../../dev/stdin`,
+# `store/../../dev/stdin` and `././../dev/stdin` slipped past before the fold. No working directory is followed: a `..` left in front after
+# the fold is read as the root, whatever the depth (fewer than needed, exactly as many, more). Prefix x depth x target x shell/delivery.
+# (prefix, the directories it enters: the `..` that undo them lead nowhere, only the ones after count as depth)
+REL_PREFIXES = [('', 0), ('./', 0), ('dir/', 1), ('././', 0), ('dir/../', 0), ('store/', 1), ('src/../', 0), ('./dir/./', 1)]
+REL_DEPTHS = [1, 3, 12]      # the `..` BEYOND the prefix: one level up is the least a path out of the working directory needs
+REL_TARGETS = ['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']
+REL_FORMS = [
+    ("echo '%T' | bash %P", 'pipe, bash'),
+    ("echo '%T' | sh %P", 'pipe, sh'),
+    ("echo '%T' | source %P", 'pipe, source'),
+    ("echo '%T' | . %P", 'pipe, dot'),
+    ("bash %P <<< '%T'", 'here-string, bash'),
+    ("source %P <<< '%T'", 'here-string, source'),
+]
+# A relative word that stays in the working directory once folded: a file there, no standard input
+REL_FILES = ['./run.sh', './sub/../run.sh', 'dir/../run.sh', './x*.sh', 'run.sh', 'dev/stdin', './dev/stdin', './a/b/../../run.sh']
+
+
+class RelativeScriptWordWithDotDotSegment(Install):
+    def words(self):
+        return [p + '../' * (d + entered) + t.lstrip('/') for p, entered in REL_PREFIXES for d in REL_DEPTHS for t in REL_TARGETS]
+
+    def cmd(self, form, word, text):
+        return self.sub(form.replace('%P', word).replace('%T', text))
+
+    def test_no_relative_prefix_or_depth_lets_a_harmful_text_through(self):
+        missed = [(lab, w, r) for form, lab in REL_FORMS for w in self.words() for r, _ok in READERS[:3] if not self.refused(self.cmd(form, w, r))]
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:5]))
+
+    def test_every_reader_over_the_exact_shapes_of_the_report(self):
+        word = './' + '../' * 12 + 'dev/stdin'
+        missed = [(f, r) for f, _l in REL_FORMS for r, _ok in READERS if not self.refused(self.cmd(f, word, r))]
+        self.assertEqual(missed, [])
+
+    def test_the_same_words_over_a_harmless_text_stay_allowed(self):
+        over = [(lab, w, ok) for form, lab in REL_FORMS for w in self.words() for _r, ok in READERS[:3] if self.refused(self.cmd(form, w, ok))]
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:5]))
+
+    def test_a_relative_file_that_stays_in_the_working_directory_is_no_standard_input(self):
+        wrongly = [(lab, w) for form, lab in REL_FORMS for w in REL_FILES if self.refused(self.cmd(form, w, READERS[0][0]))]
+        self.assertEqual(wrongly, [])
+
+    def test_the_word_predicate(self):
+        stdin = self.mod._is_stdin_path
+        for w in ['./../dev/stdin', './../../dev/stdin', 'dir/../../dev/stdin', '././../dev/fd/0', 'dir/../../../proc/self/fd/0', 'store/../../x/../dev/stdin',
+                  './$x/../../dev/stdin', './*/../../dev/stdin', './DEV/../../dev/stdin', './../' * 3 + 'dev/stdin',
+                  # a glob or an expansion AND a `..` part, in a relative word: the fold lands outside /dev (`/stdin`), the kernel may not
+                  './p*/self/root/../../../../stdin', 'x/$y/../../../stdin']:
+            self.assertTrue(stdin(w), w)
+        for w in REL_FILES + ['./../run.sh', 'a..b', './...', './..x/dev/stdin']:
+            self.assertFalse(stdin(w), w)
+
+    def test_the_cd_then_bare_word_stays_a_known_limit(self):
+        for c in ["cd /dev; echo '%T' | bash stdin", "cd /dev && echo '%T' | bash ./stdin", "cd /dev && echo '%T' | bash dir/../stdin"]:
+            self.assertFalse(self.refused(self.cmd(c, '', READERS[0][0])), c)
+        # the `..` of the word only undo the directories it enters: the word is a file of the working directory (a `cd` before it is the limit)
+        for w in ['dir/../dev/stdin', 'store/../dev/fd/0', './dir/./../proc/self/fd/0']:
+            self.assertFalse(self.refused(self.cmd("echo '%T' | bash %P", w, READERS[0][0])), w)
+
+
 # A variable glued to the command word with a quote or a backslash between: the shell ends the name at the quote, the word of the
 # gate (quotes removed) used to read `$xgrep`. `%R` is the reader as a whole. The text forms nest the quoted head inside another
 # quote, so the forms that put the text in double quotes are left out of this table.
