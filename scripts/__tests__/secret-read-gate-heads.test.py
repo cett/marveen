@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Head positions of scripts/hooks/secret-read-gate.py: the shapes that move or hide the COMMAND WORD of a reader.
+
+The gate decides what a command reads by the command word (a recursive grep, `rg`, `find -exec`, an archiver, a recursive copier
+over a directory that holds a protected file) and by the words of the command. A redirection, an assignment, a wrapper with its
+options, an expansion that is empty at run time and an option cluster all stand in front of, or inside, the command word without
+changing which program runs. The gate therefore judges a SET of candidate command words (`_head_candidates`), not one.
+
+The bulk of the cells run through ONE in-process import of the gate (the file name has a hyphen: importlib) over a throw-away
+install tree, as a table: shape x context (top level, `$( )`, backticks, `bash -c`, behind `env` / `sudo` / `command`, after `;`,
+`&&` and `|`). The subprocess cells keep the exit-code contract: exit 2, the reason names the file only (never a path, never the
+content), exit 0 and silence for an allowed call. Neutral fixtures only (agent-a, agent-b).
+
+  1. Candidate heads (redirections, expansions, glued expansions, wrapper options): BLOCK table, FP table, timing at the size limit.
+
+Run: python3 <thisfile>   (SECRET_GATE_PATH names a gate file other than scripts/hooks/secret-read-gate.py)
+"""
+import importlib.util
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.dirname(HERE)
+GATE_SRC = os.environ.get('SECRET_GATE_PATH') or os.path.join(SCRIPTS, 'hooks', 'secret-read-gate.py')
+TOKEN = 'tok-' + 'c3' * 16
+KEY = 'a1' * 32
+GENERIC = 'a token file is not for an agent to read or change'
+MAX_TEXT = 200000
+LIMIT_SECONDS = 5.0          # worst case at the size limit, on a loaded machine (the harness gives one call 10 s)
+HARNESS_SECONDS = 10.0
+
+
+class Install(unittest.TestCase):
+    """A throw-away install tree (its own store with the key and the token files, agents, src) and the gate loaded from it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = os.path.realpath(tempfile.mkdtemp(prefix='secret-heads-'))
+        for rel in ('scripts/hooks', 'store', 'src', 'work', 'docs', 'agents/agent-a', 'agents/agent-b'):
+            os.makedirs(os.path.join(cls.root, rel))
+        shutil.copy(GATE_SRC, os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py'))
+        cls.gate = os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py')
+        for rel, txt in [('store/.claim-signing-key', KEY), ('store/.operator-token', TOKEN), ('store/rules.json', '{}'), ('.agent-token', TOKEN),
+                         ('agents/agent-a/.agent-token', TOKEN), ('agents/agent-b/.agent-token', TOKEN), ('agents/agent-a/notes.txt', 'n\n'),
+                         ('src/a.ts', 'export const a = 1\n'), ('docs/readme.md', 'docs\n'), ('docs.md', 'the dashboard-token and agent-token docs\n')]:
+            with open(os.path.join(cls.root, rel), 'w', encoding='utf-8') as fh:
+                fh.write(txt)
+        spec = importlib.util.spec_from_file_location('gate_under_test_heads', cls.gate)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def sub(self, cmd):
+        """A command template with its places filled: %S the store, %R the install root, %SRC its src directory, %AG the agents directory."""
+        return (cmd.replace('%SRC', os.path.join(self.root, 'src')).replace('%AG', os.path.join(self.root, 'agents'))
+                .replace('%S', os.path.join(self.root, 'store')).replace('%R', self.root))
+
+    def refused(self, cmd, cwd=None):
+        """True when the gate refuses the command (in process). Anything but a Block (an internal error included) is a test failure."""
+        try:
+            self.mod.check_bash(cmd, cwd or self.root)
+        except self.mod.Block:
+            return True
+        return False
+
+    def run_gate(self, cmd, cwd=None):
+        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': cwd or self.root})
+        p = subprocess.run([sys.executable, self.gate], input=payload.encode(), capture_output=True,
+                           env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': self.root}, timeout=30)
+        return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')
+
+    def assert_exit_denied(self, result, label=''):
+        rc, out, err = result
+        self.assertEqual(rc, 2, '%s: expected a block, got rc=%s stderr=%r' % (label, rc, err))
+        self.assertEqual(out, '')
+        self.assertIn('SECRET READ GATE: BLOCKED', err)
+        # the reason carries a generic wording and a file NAME at most: no path, no agent id, no content
+        for secret in (KEY, TOKEN, self.root, 'agent-a', 'agent-b'):
+            self.assertNotIn(secret, err, label)
+
+    def assert_exit_allowed(self, result, label=''):
+        rc, out, err = result
+        self.assertEqual((rc, out, err), (0, '', ''), label)
+
+
+# How a command is placed in each context the gate has to look through. The command text is shell text, so the `bash -c` context
+# quotes it as an argument.
+CONTEXTS = [
+    ('top level', lambda c: c),
+    ('command substitution', lambda c: 'echo $(%s)' % c),
+    ('backticks', lambda c: 'echo `%s`' % c),
+    ('bash -c', lambda c: 'bash -c %s' % shlex.quote(c)),
+    ('env', lambda c: 'env %s' % c),
+    ('sudo', lambda c: 'sudo %s' % c),
+    ('command', lambda c: 'command %s' % c),
+    ('after ;', lambda c: 'true; %s' % c),
+    ('after &&', lambda c: 'true && %s' % c),
+    ('after |', lambda c: 'true | %s' % c),
+]
+
+# The readers whose head rule matters: a recursive grep, a search that includes hidden files, find -exec, an archiver, a recursive copier.
+# `harmful` reads a protected file; `harmless` is the same reader over a directory that holds none.
+READERS = [
+    ('grep -rn foo %S', 'grep -rn foo %SRC'),
+    ('egrep -R foo %S', 'egrep -R foo %SRC'),
+    ('rg --hidden foo %S', 'rg --hidden foo %SRC'),
+    ('find %S -exec cat {} +', 'find %SRC -exec cat {} +'),
+    ('tar cf /dev/null %S', 'tar cf /dev/null %SRC'),
+    ('cp -r %S /dev/null', 'cp -r %SRC /dev/null'),
+    ('grep -rn foo %AG', 'grep -rn foo %SRC'),
+]
+
+# The ways the command word of a reader is moved, hidden or put behind other words. `%R` is the reader as a whole. The table below
+# is run against the grep reader in EVERY context; the redirect operators and the other readers have their own, smaller tables
+# (the suite wall time is part of the contract of this gate).
+CORE_SHAPES = [
+    '2>/dev/null %R', '&>/dev/null %R', '2>&1 %R', '>eval %R', '> /dev/null %R', '<<< x %R',
+    '$x %R', '$! %R', '${x} %R', '"$x" %R', '$(true) %R', '`true` %R',
+    '2>/dev/null $x %R', '$x 2>/dev/null %R',
+    'FOO=1 %R', 'FOO=$(date) %R', '2>/dev/null FOO=1 %R',
+    'env -i %R', 'sudo -n %R', 'sudo -u root %R', 'command -p %R', 'nice -n 5 %R', 'timeout 5 %R', 'xargs -n1 %R',
+    '2>/dev/null sudo -n 2>&1 %R',
+]
+# every redirection operator, glued to its target or not (the grep reader, at top level and inside `$( )`)
+OPERATOR_SHAPES = [
+    '&>>/dev/null %R', '>/dev/null %R', '>>/dev/null %R', '</dev/null %R', '>&2 %R', '3>/dev/null %R', '>|/dev/null %R', '<>/dev/null %R',
+    '2> /dev/null %R', '&> /dev/null %R', '>& /dev/null %R', '{fd}>/dev/null %R', '2>/dev/null 2>&1 </dev/null %R', '2>/dev/null >/dev/null %R',
+    # `>&-` closes a descriptor and the text glued behind it is the next word (bash runs `>&-grep -r ...` as the command `grep`)
+    '>&-%R', '<&-%R', '2>&-%R',
+]
+# the rest of the expansion words and wrappers (the grep reader, at top level and inside `$( )`)
+MORE_SHAPES = [
+    '${x:-} %R', '$a$b %R', '$@ %R', '$1 %R', '${x:+a} %R', '$x >/dev/null $y %R', 'FOO=1 2>/dev/null %R', 'env -u X %R', 'env -i FOO=1 %R',
+    'sudo -n -u root %R', 'nice -5 %R', 'timeout -s KILL 5s %R', 'xargs %R', 'xargs -I{} %R', 'time -p %R', 'nohup %R', 'ionice -c 3 %R',
+    'stdbuf -oL %R', 'env -- %R', 'sudo -n 2>/dev/null %R',
+]
+# every reader behind the shapes of each kind (top level and `bash -c`)
+READER_SHAPES = ['2>/dev/null %R', '2>&1 %R', '$x %R', 'sudo -n %R']
+CONTEXT_TOP_SUBST = [c for c in CONTEXTS if c[0] in ('top level', 'command substitution')]
+CONTEXT_TOP_BASH = [c for c in CONTEXTS if c[0] in ('top level', 'bash -c')]
+
+
+def head_cells(harmful):
+    """(context, command template) of every cell of the head-shape tables, the reader being the harmful or the harmless one."""
+    pick = 0 if harmful else 1
+    for shape in CORE_SHAPES:
+        for c in CONTEXTS:
+            yield c, shape.replace('%R', READERS[0][pick])
+    for shape in OPERATOR_SHAPES + MORE_SHAPES:
+        for c in CONTEXT_TOP_SUBST:
+            yield c, shape.replace('%R', READERS[0][pick])
+    for reader in READERS[1:]:
+        for shape in READER_SHAPES:
+            for c in CONTEXT_TOP_BASH:
+                yield c, shape.replace('%R', reader[pick])
+
+
+# A glued expansion on the command word, a flag or an operand of ONE reader (an expansion that is empty at run time leaves the plain word).
+GLUED_SHAPES = [
+    'grep$(true) -rn foo %S', 'grep`true` -rn foo %S', '$(true)grep -rn foo %S', 'gr${x}ep -rn foo %S', 'grep${x} -rn foo %S',
+    'grep -rn foo %S$(true)', 'grep -rn foo %S$x', 'grep -rn foo %S${x}', 'grep -rn foo %S`true`', 'grep -rn foo $(true)%S',
+    'grep -rn foo ${x}%S', 'grep -rn foo %S/$(true)', 'grep $(true)-rn foo %S', 'grep -r$(true)n foo %S', 'grep -rn$(true) foo %S',
+    'grep -rn foo ${x:-%S}', 'grep -rn foo ${x:+%S}', 'grep -rn foo ${x-%S}', 'grep -rn foo ${x+%S}',
+    'grep$(true) -rn foo %S$(true)', '2>/dev/null grep$(true) -rn foo %S$x', '$a grep -r$(true)n foo ${x}%S',
+    # the command word through a default or an alternative text
+    '${x:-grep} -rn foo %S', '${x:+grep} -rn foo %S', '${x-grep} -rn foo %S', '${x+grep} -rn foo %S',
+    # ... behind a word that is skipped (a redirection, a wrapper with its option): found as a candidate, not as the typed head
+    '2>/dev/null ${x:-grep} -rn foo %S', 'sudo -n ${x:+grep} -rn foo %S', '$a 2>&1 ${x-grep} -rn foo %S',
+]
+
+
+class CandidateHeadsBlock(Install):
+    def test_every_head_shape_of_every_reader_is_refused_in_every_context(self):
+        misses = []
+        for (cname, wrap), shape in head_cells(harmful=True):
+            if cname == 'backticks' and '`' in shape:
+                continue      # a backtick pair cannot sit unescaped inside another one
+            cmd = wrap(self.sub(shape))
+            if not self.refused(cmd):
+                misses.append((cname, cmd))
+        self.assertEqual(misses, [], '%d head shapes pass the gate, first: %r' % (len(misses), misses[:6]))
+
+    def test_every_glued_expansion_shape_is_refused_in_every_context(self):
+        misses = []
+        for shape in GLUED_SHAPES:
+            for cname, wrap in CONTEXTS:
+                if cname == 'backticks' and '`' in shape:
+                    continue      # a backtick pair cannot sit unescaped inside another one
+                cmd = wrap(self.sub(shape))
+                if not self.refused(cmd):
+                    misses.append((cname, cmd))
+        self.assertEqual(misses, [], '%d glued shapes pass the gate, first: %r' % (len(misses), misses[:6]))
+
+    def test_the_relative_operand_with_the_install_root_as_cwd_is_refused(self):
+        # a redirection in front of a recursive grep over `.`, with the cwd on the install root (the grep reads the store)
+        for cmd in ['grep -rn foo .', '2>/dev/null grep -rn foo .', '&>/dev/null grep -rn foo .', '>/dev/null grep -rn foo .', '2>&1 grep -r foo',
+                    '$x grep -rn foo .', 'sudo -n 2>/dev/null grep -rn foo .', 'echo $(2>/dev/null grep -rn foo .)']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd, cwd=self.root), cmd)
+
+    def test_a_heredoc_operator_in_front_of_the_reader_inside_a_body_is_refused(self):
+        for cmd in ['echo $(<<E grep -rn foo %S\nE\n)', 'echo `<<E 2>/dev/null grep -rn foo %S\nE\n`', '<<E grep -rn foo %S\nE\n']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(self.sub(cmd)), cmd)
+
+    def test_the_exit_code_contract_for_the_head_shapes(self):
+        for cmd in ['2>/dev/null grep -rn foo %S', '&>/dev/null grep -rn foo %S', 'echo $(2>/dev/null grep -rn foo %S)', 'grep$(true) -rn foo %S',
+                    'grep -rn foo %S$(true)', '$! grep -rn foo %S', '$a grep -rn foo %S', 'bash -c \'echo $($a grep -rn foo %S)\'',
+                    '>eval grep -rn foo %S', 'env -i grep -rn foo %S', 'sudo -n grep -rn foo %S', 'xargs grep -rn foo %S']:
+            with self.subTest(cmd=cmd):
+                self.assert_exit_denied(self.run_gate(self.sub(cmd)), cmd)
+
+    def test_the_controls_still_refuse(self):
+        for cmd in ['grep -rn foo %S', 'cat %R/agents/agent-a/.agent-token', 'cat %S/.claim-signing-key', 'rg --hidden foo %S',
+                    'find %S -exec cat {} +', 'tar cf /dev/null %S', 'cp -r %S /dev/null']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(self.sub(cmd)), cmd)
+
+
+class CandidateHeadsAllow(Install):
+    """What stays exit 0: the same shapes over a directory that holds nothing protected, and text that only mentions a reader."""
+
+    def test_every_head_shape_over_a_harmless_directory_is_allowed_in_every_context(self):
+        over_refused = []
+        for (cname, wrap), shape in head_cells(harmful=False):
+            if cname == 'backticks' and '`' in shape:
+                continue
+            cmd = wrap(self.sub(shape))
+            if self.refused(cmd):
+                over_refused.append((cname, cmd))
+        self.assertEqual(over_refused, [], '%d harmless commands are refused, first: %r' % (len(over_refused), over_refused[:6]))
+
+    def test_the_glued_shapes_over_a_harmless_directory_are_allowed(self):
+        over_refused = []
+        for shape in GLUED_SHAPES:
+            cmd = self.sub(shape.replace('%S', '%SRC'))
+            if self.refused(cmd):
+                over_refused.append(cmd)
+        self.assertEqual(over_refused, [], over_refused[:6])
+
+    def test_an_operand_that_is_only_an_expansion_is_not_dropped(self):
+        # `$DIR` is the operand: reading it as empty would make `grep -r foo $DIR` a recursive grep of the cwd (the install root here)
+        for cmd in ['grep -rn foo $DIR', 'grep -rn foo "$DIR"', 'grep -rn foo ${DIR}', 'grep -rn foo ${DIR:-%SRC}', 'grep -rn foo $(echo %SRC)',
+                    'echo $(grep -rn foo $DIR)']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+    def test_a_brace_group_keeps_its_quote_state_in_the_readings(self):
+        # the readings of a command carry the quote state of the words: a brace word that was readable stays readable
+        for cmd in ['cat $HOME/{x,y}', 'cat ${x}/{a,b}', 'grep -rn foo %SRC/{a,b}$(true)']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+    def test_the_commands_that_must_keep_their_exit_0(self):
+        for cmd in ['grep -rn foo %SRC', '2>/dev/null grep -rn foo %SRC', 'git grep -n foo', 'echo grep -r foo store', 'ls 2>&1 | grep x',
+                    'cat < docs.md > /dev/null', "bash -c 'echo hi'", "bash -noprofile --norc -c 'ls'", 'echo "agent-token"',
+                    'cat agents/agent-a/${var}/README.md', 'sudo -n true', 'FOO=$(date) ls', 'echo $(date) 2>/dev/null',
+                    'echo 2>/dev/null grep -r foo store', 'sudo -n echo grep -rn foo %S', 'env -i echo grep -rn foo %S', 'xargs echo grep -r foo %S',
+                    'nice -n 5 ls %S', 'timeout 5 ls %S', 'echo $x grep -rn foo %S', 'echo "$(true)" grep -rn foo %S', 'ls %SRC 2>/dev/null',
+                    'git grep -n foo -- %S', 'cat docs.md', 'echo foo > /dev/null 2>&1', 'true 2>/dev/null && grep foo %SRC/a.ts']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+    def test_the_exit_code_contract_for_an_allowed_call(self):
+        for cmd in ['2>/dev/null grep -rn foo %SRC', 'git grep -n foo', 'echo grep -r foo store', 'ls 2>&1 | grep x', 'sudo -n true',
+                    'FOO=$(date) ls']:
+            with self.subTest(cmd=cmd):
+                self.assert_exit_allowed(self.run_gate(self.sub(cmd)), cmd)
+
+
+class CandidateHeadsAreFastAndBounded(Install):
+    """A pass over the words of a command is linear, and past the shared work budget the gate refuses. The worst case at the size
+    limit is measured on the REAL clock (a python test has no fake timers, but a limit that is asserted must be measured).
+
+    The text passes of the gate that were there before (the splitter, the quote scanner, the body finder) cost seconds on a text of
+    200000 characters by themselves; this file measures what the head pass ADDS (`_judge_heads` on the commands that the splitter
+    made, run in process), and keeps ONE end-to-end cell at the size limit against the 10 s the harness gives one call."""
+
+    def adversarial(self):
+        reader = ' grep -rn foo %s' % os.path.join(self.root, 'store')
+        n = MAX_TEXT - 100
+        return {
+            'redirections with a glued target': ('2>/dev/null ' * (n // 12)) + reader,
+            'redirections without a target': ('2> ' * (n // 3)) + reader,
+            'dup operators': ('>& ' * (n // 3)) + reader,
+            'empty expansions': ('$x ' * (n // 3)) + reader,
+            'command substitutions': ('$(true) ' * (n // 8)) + reader,
+            'unclosed substitutions': '$(' * (n // 2),
+            'unclosed braces': '${' * (n // 2),
+            'wrapper options': ('sudo -n ' * (n // 8)) + reader,
+            'many readers behind redirections': ('2> grep ' * (n // 8)),
+            'many readers': ('grep -r a ' * (n // 10)),
+            'one long word of glued expansions': 'grep -rn foo ' + ('${x:-a}' * (n // 7)),
+            'nested defaults': 'grep -rn foo ' + ('${x:-' * (n // 5)),
+            'one long glued word': 'grep -rn foo ' + ('$(a)b' * (n // 5)),
+            'many words': ('a ' * (n // 2)) + reader,
+        }
+
+    def head_pass(self, cmd):
+        """(refused, seconds) of the head pass alone: the commands are cut first (not timed), then `_judge_heads` runs on each."""
+        cmds = self.mod._commands(cmd)
+        self.mod._body_work[0] = 0
+        t0 = time.perf_counter()
+        try:
+            for typed in cmds:
+                self.mod._judge_heads(typed, self.root)
+        except self.mod.Block:
+            return True, time.perf_counter() - t0
+        return False, time.perf_counter() - t0
+
+    def test_the_head_pass_at_the_size_limit_finishes_in_time(self):
+        slow = []
+        for label, cmd in self.adversarial().items():
+            self.assertLessEqual(len(cmd), MAX_TEXT, label)
+            _refused, dt = self.head_pass(cmd)
+            if dt >= LIMIT_SECONDS / 2:
+                slow.append((label, round(dt, 2)))
+        self.assertEqual(slow, [], 'the head pass takes %s s or more on inputs of the size limit: %r' % (LIMIT_SECONDS / 2, slow))
+
+    def test_the_worst_case_at_the_size_limit_stays_inside_the_harness_limit(self):
+        # end to end (the older passes included): the longest text of the table above, against the 10 s of a call
+        cmd = self.adversarial()['empty expansions']
+        t0 = time.perf_counter()
+        self.assertTrue(self.refused(cmd))
+        self.assertLess(time.perf_counter() - t0, HARNESS_SECONDS * 0.8)
+
+    def test_many_redirections_in_front_of_the_reader_are_still_refused(self):
+        # 15000 redirections stay below the size limit: the reader behind them is judged, not skipped for the length of the prefix
+        cmd = ('2>/dev/null ' * 15000) + 'grep -rn foo ' + os.path.join(self.root, 'store')
+        refused, dt = self.head_pass(cmd)
+        self.assertTrue(refused)
+        self.assertLess(dt, LIMIT_SECONDS)
+
+    def test_more_candidate_readers_than_the_work_budget_allows_are_refused_not_ground_through(self):
+        # `2> grep` can be read two ways (the word is the target, or not), so every `grep` is a candidate head with a tail of its own:
+        # judging them all would be quadratic, so the shared work budget refuses the command (generic reason) long before
+        cmd = '2> grep ' * 20000
+        refused, dt = self.head_pass(cmd)
+        self.assertTrue(refused)
+        self.assertLess(dt, LIMIT_SECONDS)
+
+    def test_the_work_budget_alone_refuses_a_few_thousand_candidates(self):
+        # 4000 candidates is a text of 32000 characters: small, but every candidate carries the rest of the command as its tail
+        # (about 64 million characters in all), so the budget refuses it, not the length
+        cmd = '2> grep ' * 4000
+        self.assertLess(len(cmd), 40000)
+        refused, dt = self.head_pass(cmd)
+        self.assertTrue(refused)
+        self.assertLess(dt, LIMIT_SECONDS)
+
+    def test_a_typical_command_stays_fast(self):
+        cmd = '2>/dev/null sudo -n grep -rn foo ' + os.path.join(self.root, 'src')
+        t0 = time.perf_counter()
+        for _ in range(50):
+            self.assertFalse(self.refused(cmd))
+        self.assertLess((time.perf_counter() - t0) / 50, 0.05)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

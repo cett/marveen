@@ -1049,10 +1049,18 @@ def _words(line: str) -> list:
     return out
 
 
+# Where a shell text is cut into simple commands. The `&` of `>&2`, `2>&1`, `<&0` and the `|` of `>|file` belong to a redirection
+# operator: cutting there leaves the redirection's number or file as the "command word" (`2>&1 grep -r ...` would be judged as
+# the command `1 grep -r ...`). `&>` is a redirection too.
+_PIPE = r'(?<!>)\|'
+_STATEMENT_SEPARATORS = r'[\n;]|&&|\|\||(?<![<>])&(?!>)'
+_COMMAND_SEPARATORS = _STATEMENT_SEPARATORS + '|' + _PIPE
+
+
 def _commands(text: str) -> list:
     """The simple commands of a shell text as token lists. Never raises: an unparsable line is cut at spaces."""
     out = []
-    for line in re.split(r'[\n;]|&&|\|\||\||&(?!>)', text[:MAX_TEXT]):
+    for line in re.split(_COMMAND_SEPARATORS, text[:MAX_TEXT]):
         line = line.strip()
         if line:
             out.append(_words(line))
@@ -1063,8 +1071,8 @@ def _pipelines(text: str) -> list:
     """The pipelines of a shell text: a list of segments (token lists) per pipeline. A pipeline ends at `;`, a newline,
     `&&`, `||` or `&`; its segments are cut at a single `|` (`|&` too)."""
     out = []
-    for stmt in re.split(r'[\n;]|&&|\|\||&(?!>)', text[:MAX_TEXT].replace('|&', '|')):
-        segs = [_words(s.strip()) for s in stmt.split('|') if s.strip()]
+    for stmt in re.split(_STATEMENT_SEPARATORS, text[:MAX_TEXT].replace('|&', '|')):
+        segs = [_words(s.strip()) for s in re.split(_PIPE, stmt) if s.strip()]
         if len(segs) > 1:
             out.append(segs)
     return out
@@ -1102,24 +1110,270 @@ def _skip_wrappers(toks: list) -> list:
     return toks[i:]
 
 
-def _empty_head_variants(all_toks: list):
-    """The command as typed, then the same command with each leading word that holds a command substitution or a backtick pair
-    dropped, or cut back to the text behind its last `)` or backtick (`$(:)grep` is the word `grep`). Such a word can expand to
-    nothing at run time (`$(true) grep -rn foo .` runs the grep), which the text cannot show: the word behind it is then the
-    head, so it is judged as the head as well (a superset: a word that is never empty only makes the second reading an
-    over-refusal). At most BODY_MAX_DEPTH variants, the last one with every such word dropped."""
+# ---------------------------------------------------------------------------------------------------
+# Candidate heads (the command word of a simple command)
+# ---------------------------------------------------------------------------------------------------
+# The command word of a simple command is NOT always the first word: a redirection (`2>/dev/null grep ...`, `>eval grep ...`),
+# an assignment, a wrapper with its options (`sudo -n grep ...`, `env -i grep ...`) and a word that can expand to nothing (`$x grep`,
+# `$(true) grep`, `grep$(true)`) all come before or inside it. The text cannot show which of those words a shell drops, so the
+# gate does not pick ONE head: `_head_candidates` yields every word that could be the command word, given that everything in front
+# of it can be skipped, and each candidate is judged by the same head rules (`_judge_head`). A redirection never changes which
+# program runs, so reading it as skipped cannot over-refuse; an expansion read as empty is a superset, documented as such (a word
+# that is never empty only makes the extra reading an over-refusal, and only when a recursive reader of the store really follows).
+_NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_DEFAULT_OP = re.compile(r'[A-Za-z_][A-Za-z0-9_]*:?[-+=](.*)', re.S)
+_SPECIAL_PARAMS = '!?@*#$-0123456789'
+_EXPANSION_COMBOS = 5      # `${x:-V}` spans of one word whose empty / default readings are combined in full (2**5 words); more get the two uniform readings
+_DEFAULT_DEPTH = 6         # nesting of `${a:-${b:-V}}` that is followed; deeper reads as empty
+# a redirection word: an optional fd (`2`, `{var}`), the operator, and the target when it is glued to it (`2>/dev/null`, `>eval`).
+# `<(` and `>(` are process substitutions (an operand), not redirections.
+_REDIRECT = re.compile(r'^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(&>>?|>>|>\||>&|<&|<<<|<<-?|<>|>|<)(.*)$', re.S)
+_HEAD_WRAPPERS = frozenset(_WRAPPERS + ('timeout', 'xargs', 'ionice', 'stdbuf', 'setsid'))
+# the options of a wrapper that take a value (the next word, or attached): short letters and long names. Every other option
+# word of a wrapper is read as one without a value; a word behind an option is a candidate head in both readings only where the
+# option is listed here.
+_WRAPPER_VALUED = {
+    'sudo': ('ughpCDRTU', frozenset(('user', 'group', 'host', 'prompt', 'close-from', 'chdir', 'chroot', 'role', 'type', 'other-user'))),
+    'env': ('uCS', frozenset(('unset', 'chdir', 'split-string'))),
+    'nice': ('n', frozenset(('adjustment',))),
+    'timeout': ('sk', frozenset(('signal', 'kill-after'))),
+    'ionice': ('cnpPu', frozenset(('class', 'classdata', 'pid', 'pgid', 'uid'))),
+    'stdbuf': ('ioe', frozenset(('input', 'output', 'error'))),
+    'exec': ('a', frozenset()),
+    'time': ('fo', frozenset(('format', 'output'))),
+}
+_DURATION = re.compile(r'[0-9][0-9.]*[smhd]?')
+# the words whose head rules can deny: a candidate head outside this set is not judged (it cannot reach the store by itself)
+_READER_HEADS = GREP_FAMILY | RG_FAMILY | ARCHIVERS | COPIERS | frozenset(('find',))
+
+
+def _spans_end(w: str, i: int, opener: str, closer: str) -> int:
+    """The index just behind the closer that matches the opener at w[i] (nesting counted), or len(w) when there is none."""
+    depth = 0
+    for j in range(i, len(w)):
+        c = w[j]
+        if c == opener:
+            depth += 1
+        elif c == closer:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return len(w)
+
+
+def _expansion_spans(w: str, depth: int = 0) -> list:
+    """The expansions of a word as [(start, end, readings)]: `$(...)`, a backtick pair, `${...}`, `$name` and `$!`-like special
+    parameters. `readings` are what the span may be replaced by: the empty string, and for `${x:-V}`, `${x:+V}`, `${x-V}`,
+    `${x+V}` (and `=`) also V (its own expansions read by their last reading). One pass, linear: a span that does not close
+    runs to the end of the word, and a span inside another is part of it."""
+    spans, i, n = [], 0, len(w)
+    while i < n:
+        c = w[i]
+        if c == '`':
+            j = w.find('`', i + 1)
+            end = n if j < 0 else j + 1
+            spans.append((i, end, ('',)))
+            i = end
+        elif c == '$' and i + 1 < n:
+            d = w[i + 1]
+            if d == '(':
+                end = _spans_end(w, i + 1, '(', ')')
+                spans.append((i, end, ('',)))
+            elif d == '{':
+                end = _spans_end(w, i + 1, '{', '}')
+                m = _DEFAULT_OP.fullmatch(w[i + 2:end - 1]) if end - 1 > i + 2 and w[end - 1] == '}' else None
+                alts = ('', _render_default(m.group(1), depth + 1)) if m else ('',)
+                spans.append((i, end, alts))
+            else:
+                m = _NAME_RE.match(w, i + 1)
+                if m:
+                    end = m.end()
+                elif d in _SPECIAL_PARAMS:
+                    end = i + 2
+                else:
+                    i += 1
+                    continue
+                spans.append((i, end, ('',)))
+            i = end
+        else:
+            i += 1
+    return spans
+
+
+def _render_spans(w: str, spans: list, pick) -> '_QWord':
+    """The word with each expansion span replaced by `pick(k, readings)`. The quote state of the characters that stay is carried
+    over (`_QWord.mask`; the text put in is unquoted, a superset for a brace group), so a later brace judgment reads the new
+    word as it read the typed one. A word whose state was unknown stays unknown."""
+    mask = getattr(w, 'mask', None)
+    keep = mask is not None and len(mask) == len(w)
+    out, mout, pos = [], [], 0
+    for k, (s, e, alts) in enumerate(spans):
+        out.append(w[pos:s])
+        r = pick(k, alts)
+        out.append(r)
+        if keep:
+            mout.extend(mask[pos:s])
+            mout.extend([False] * len(r))
+        pos = e
+    out.append(w[pos:])
+    if keep:
+        mout.extend(mask[pos:])
+    q = _QWord(''.join(out))
+    q.mask = mout if keep else None
+    return q
+
+
+def _pure_expansion(w: str, spans: list) -> bool:
+    """True when the whole word is expansions (`$x`, `${x:-a}$(b)`): nothing literal is glued to them."""
+    return sum(e - s for s, e, _a in spans) == len(w)
+
+
+def _render_default(text: str, depth: int) -> str:
+    """The text of a `${x:-V}` default with its own expansions read by their last reading (`${a:-${b:-V}}` is V)."""
+    if depth > _DEFAULT_DEPTH or ('$' not in text and '`' not in text):
+        return text if depth <= _DEFAULT_DEPTH else ''
+    return _render_spans(text, _expansion_spans(text, depth), lambda k, alts: alts[-1])
+
+
+def _expansion_variants(w: str) -> list:
+    """The readings of a word whose expansions are empty or, for a `${x:-V}` form, hold V: the word with every expansion empty
+    (first), with every one by its last reading (second), and the mixtures of up to _EXPANSION_COMBOS default forms. Never the
+    word itself. A superset of what the shell makes of the word, so a path or a command name hidden behind an expansion
+    (`grep$(true)`, `STORE$(true)`, `agents/a/${x:+b}.agent-token`) is seen. [] for a word with no expansion."""
+    if '$' not in w and '`' not in w:
+        return []
+    spans = _expansion_spans(w)
+    if not spans:
+        return []
+    out = []
+
+    def add(v):
+        if v != w and v not in out:
+            out.append(v)
+    add(_render_spans(w, spans, lambda k, alts: alts[0]))
+    add(_render_spans(w, spans, lambda k, alts: alts[-1]))
+    multi = [k for k, s in enumerate(spans) if len(s[2]) > 1]
+    if 0 < len(multi) <= _EXPANSION_COMBOS:
+        for mask in range(1, (1 << len(multi)) - 1):
+            on = {multi[b] for b in range(len(multi)) if mask >> b & 1}
+            add(_render_spans(w, spans, lambda k, alts: alts[-1] if k in on else alts[0]))
+    return out
+
+
+def _option_width(wrapper: str, w: str) -> int:
+    """How many words an option word of a wrapper takes: 1, or 2 when its value is the next word; 0 for a word that is no option."""
+    if len(w) < 2 or w[0] != '-':
+        return 0
+    letters, longs = _WRAPPER_VALUED.get(wrapper) or ((_LAUNCHER_OPTS['xargs'][1], _LAUNCHER_OPTS['xargs'][4]) if wrapper == 'xargs' else ('', frozenset()))
+    if w.startswith('--'):
+        name, eq, _v = w[2:].partition('=')
+        return 2 if name in longs and not eq else 1
+    for j, ch in enumerate(w[1:]):
+        if ch in letters:
+            return 2 if j == len(w) - 2 else 1      # the last letter takes the next word, an earlier one has its value attached
+    return 1
+
+
+def _head_forms(w: str) -> list:
+    """The words a typed word may stand for when it is in front of, or is, the command word: itself, its expansion readings
+    (the empty one makes the word vanish) and, for `>&-name` / `<&-name`, the word `-name` that follows the closed descriptor."""
+    forms = [w]
+    forms.extend(_expansion_variants(w))
+    m = _REDIRECT.match(w)
+    if m and m.group(1) in ('>&', '<&') and len(m.group(2)) > 1 and m.group(2)[0] == '-':
+        rest = _QWord(m.group(2)[1:])
+        mask = getattr(w, 'mask', None)
+        rest.mask = mask[len(w) - len(rest):] if mask is not None and len(mask) == len(w) else None
+        forms.append(rest)
+    return forms
+
+
+def _charge(cost: int) -> None:
+    """Spend work from the budget the bodies share (the text of a command is judged once per candidate head)."""
+    _body_work[0] += cost
+    if _body_work[0] > BODY_MAX_WORK:
+        deny('the command nests command bodies deeper than the gate can look through')
+
+
+def _head_candidates(all_toks: list):
+    """Every reading of a simple command's word list in which a different word is the command word, as the word list FROM that
+    word on (the command as typed comes first, unchanged). A word can be skipped when it is
+      * a redirection (an fd, `&>`, `>&`, `>`, `<`, `<<`, `<<<`, glued target or not: with no target the next word is the
+        target and goes too; both readings are tried) or `>&-` glued to the next word (`>&--rcfile`: the word is `-rcfile`);
+      * an assignment, a reserved word of the `_KEYWORD_HEADS`, a case label, or a wrapper with its options (`sudo -n`, `env -i`,
+        `nice -n 5`, `timeout 5`, `xargs -n1`);
+      * a word that can expand to nothing (`$x`, `${...}`, `$!`, `$(...)`, a backtick pair, glued or not).
+    A position is reached by a set of reachable states (position, wrapper whose options are being read), so the work is linear
+    in the words however many redirections or expansions stand in front. Only candidates whose word names a reader are
+    yielded (the head rules deny for no other word); each one is charged to the work budget, and past it the gate refuses."""
     yield all_toks
-    toks, n = _skip_wrappers(all_toks), 0
-    while toks and re.search(r'\$\(|`', toks[0]):
-        n += 1
-        head = len(all_toks) - len(toks)
-        tail = re.split(r'[)`]', toks[0])[-1]
-        if len(tail) >= len(toks[0]):      # no closer in the word (`$(a`): nothing to cut back to, so the word goes (every round shortens the list or the word)
-            tail = ''
-        all_toks = all_toks[:head] + ([tail] if tail else []) + all_toks[head + 1:]
-        toks = _skip_wrappers(all_toks)
-        if n < BODY_MAX_DEPTH or not (toks and re.search(r'\$\(|`', toks[0])):
-            yield all_toks
+    n = len(all_toks)
+    if not n:
+        return
+    typed = _skip_wrappers(all_toks)
+    seen = {(n - len(typed), typed[0])} if typed else set()
+    states = [set() for _ in range(n + 2)]
+    states[0].add(None)
+    found = []
+    for i in range(n):
+        if not states[i]:
+            continue
+        w = all_toks[i]
+        forms = _head_forms(w)
+        for ctx in states[i]:
+            for f in forms:
+                m = _REDIRECT.match(f)
+                if f == '':
+                    states[i + 1].add(ctx)      # an expansion that is empty: the word is gone
+                elif m and not (m.group(1) in ('<', '>') and m.group(2)[:1] == '('):
+                    states[i + 1].add(ctx)
+                    if not m.group(2):
+                        states[i + 2].add(ctx)      # no target glued to the operator: the next word is the target
+                elif ctx and len(f) > 1 and f[0] == '-':
+                    if f == '--':
+                        states[i + 1].add(None)
+                    else:
+                        states[i + 1].add(ctx)
+                        if _option_width(ctx, f) == 2:
+                            states[i + 2].add(ctx)
+                elif ctx == 'timeout' and _DURATION.fullmatch(f):
+                    states[i + 1].add(None)
+                elif re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', f) or f in _KEYWORD_HEADS or (f.endswith(')') and not f.startswith('$') and '=' not in f):
+                    states[i + 1].add(None)
+                elif os.path.basename(f) in _HEAD_WRAPPERS:
+                    states[i + 1].add(os.path.basename(f))
+                else:
+                    if os.path.basename(f) in _READER_HEADS and (i, f) not in seen:
+                        seen.add((i, f))
+                        found.append((i, f))
+    for i, f in found:
+        tail = [f] + all_toks[i + 1:]
+        _charge(sum(len(x) for x in tail) + BODY_CALL_COST)
+        yield tail
+
+
+def _tail_readings(tail: list):
+    """The word list of a command read three ways: as typed, with the expansions that are GLUED to literal text read as empty,
+    and with a `${x:-V}` form read as V. A flag, an operand or a pattern hidden behind a glued expansion (`STORE$(true)`,
+    `$(true)-rn`, `${x}STORE`) is then the plain word the shell would hand to the reader. A word that is nothing but expansions
+    (`$DIR`, `${x:-src}`) stays as typed: it is the operand or the pattern, and dropping it would turn `grep -r foo $DIR` into a
+    recursive grep of the current directory (a known limit of the gate, documented in the header; the glued case is the one a
+    reader is hidden behind)."""
+    yield tail
+    if not any('$' in x or '`' in x for x in tail):
+        return
+    for k in (0, -1):
+        out, changed = [], False
+        for x in tail:
+            spans = _expansion_spans(x) if ('$' in x or '`' in x) else []
+            # a word of nothing but expansions stays as typed in the empty reading; in the default reading it is its default text
+            if spans and (not _pure_expansion(x, spans) or (k == -1 and any(len(a) > 1 for _s, _e, a in spans))):
+                out.append(_render_spans(x, spans, lambda j, alts: alts[k]))
+                changed = True
+            else:
+                out.append(x)
+        if changed:
+            yield out
 
 
 def _expand_word(word: str, cwd: str) -> list:
@@ -2369,6 +2623,63 @@ def check_bash(cmd: str, cwd: str) -> None:
     _judge_text(cmd, cwd, 0)
 
 
+def _judge_head(toks: list, cwd: str) -> None:
+    """The head rules for ONE reading of a simple command (`toks[0]` is its command word): a recursive grep, a search of hidden
+    files, `find -exec`, an archiver or a recursive copier over a directory that holds a protected file. `_judge` calls it for the
+    command as typed and for every other candidate command word (`_head_candidates`), each read as typed and with its expansions
+    empty (`_tail_readings`)."""
+    if not toks:
+        return
+    head = os.path.basename(toks[0])
+    opt_recursive, opt_unknown, dir_values = _grep_option_effects(toks) if head in GREP_FAMILY else (False, False, set())
+    # the ACTION word of `-d ACTION` / `--directories ACTION` is the option's value, not a file operand
+    operands = [w for idx, w in enumerate(toks) if idx and w and not w.startswith('-') and idx not in dir_values]
+    covering = []
+    for w in operands:
+        # the operand COUNT above is the one of the typed words; the directories they cover include every brace alternative
+        pairs = [pr for alt in _brace_alternatives(w) for c in _expand_word(alt, cwd) for pr in _covered_dir_files(c, cwd)]
+        if pairs:
+            covering.append(pairs)
+    if opt_unknown and covering:
+        # a long option that is no known grep option nor a prefix of one: which reach it has is not decided
+        deny('a grep option the gate does not know, over a directory that holds a protected file', covering[0][0][1])
+    grep_recursive = head in GREP_FAMILY and (_has_flag(toks, 'rR', ('--recursive', '--dereference-recursive'))
+                                              or opt_recursive
+                                              # the former check, kept so no verdict loosens: `-d` and the word `recurse` anywhere
+                                              or ('-d' in toks and 'recurse' in toks))
+    if grep_recursive and len(operands) <= 1:
+        own = _covered_dir_files(cwd, cwd)
+        if own:
+            covering = [own]      # grep -r PATTERN searches the current directory
+    if head == 'find' and any(w in FIND_EXEC for w in toks):
+        f = _find_reach(toks, cwd)      # the same decision the find | xargs check uses
+        if f:
+            deny('find -exec over a directory that holds the store could read the claim signing key', f)
+    # a recursive reader reaches a protected file unless the command excludes it
+    reached = next((f for pairs in covering for base, f in pairs if not _excludes_file(toks, f, base)), None)
+    if reached is None:
+        return
+    if grep_recursive:
+        deny('a recursive grep over a directory that holds the store would read the claim signing key', reached)
+    if head in RG_FAMILY and any(w in ('--hidden', '--no-ignore', '--no-ignore-vcs', '--unrestricted') or re.fullmatch(r'-[A-Za-z]*u+[A-Za-z]*', w) for w in toks[1:]):
+        deny('a search that includes hidden or ignored files over a directory that holds the store would read the claim signing key', reached)
+    if head in ARCHIVERS or (head in COPIERS and _has_flag(toks, 'rRaA', ('--recursive', '--archive'))):
+        deny('copying or archiving a directory that holds the store would take the claim signing key', reached)
+
+
+def _judge_heads(typed: list, cwd: str) -> None:
+    """The head rules on every word that could be the command word of the simple command `typed`: the word as typed (after the
+    wrappers and assignments) and every other candidate (`_head_candidates`), each under its readings (`_tail_readings`)."""
+    toks = _skip_wrappers(typed)
+    if toks:
+        for reading in _tail_readings(toks):
+            _judge_head(reading, cwd)
+    for tail in _head_candidates(typed):
+        if tail is not typed:
+            for reading in _tail_readings(tail):
+                _judge_head(reading, cwd)
+
+
 def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     """ONE judgment for a shell text, the whole command or the body of a command substitution, a backtick pair, a process
     substitution or a subshell: every rule runs on a body exactly as on the top level (a body is an unquoted context of its
@@ -2382,11 +2693,11 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         deny('the command nests command bodies deeper than the gate can look through')
     for segs in _pipelines(plain_cmd):
         _check_find_pipe(segs, cwd)
-    for all_toks in [v for typed in _commands(plain_cmd) for v in _empty_head_variants(typed)]:
-        toks = _skip_wrappers(all_toks)
-        skip = {i + len(all_toks) - len(toks) for i in _nonpath_words(toks)}
+    for typed in _commands(plain_cmd):
+        toks = _skip_wrappers(typed)
+        skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
-        for idx, w in enumerate(all_toks):
+        for idx, w in enumerate(typed):
             if idx in skip:
                 continue
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
@@ -2397,43 +2708,7 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                 f = _embedded_token(alt)
                 if f:
                     deny('a path in the command names a token file', f)
-        if not toks:
-            continue
-        head = os.path.basename(toks[0])
-        opt_recursive, opt_unknown, dir_values = _grep_option_effects(toks) if head in GREP_FAMILY else (False, False, set())
-        # the ACTION word of `-d ACTION` / `--directories ACTION` is the option's value, not a file operand
-        operands = [w for idx, w in enumerate(toks) if idx and w and not w.startswith('-') and idx not in dir_values]
-        covering = []
-        for w in operands:
-            # the operand COUNT above is the one of the typed words; the directories they cover include every brace alternative
-            pairs = [pr for alt in _brace_alternatives(w) for c in _expand_word(alt, cwd) for pr in _covered_dir_files(c, cwd)]
-            if pairs:
-                covering.append(pairs)
-        if opt_unknown and covering:
-            # a long option that is no known grep option nor a prefix of one: which reach it has is not decided
-            deny('a grep option the gate does not know, over a directory that holds a protected file', covering[0][0][1])
-        grep_recursive = head in GREP_FAMILY and (_has_flag(toks, 'rR', ('--recursive', '--dereference-recursive'))
-                                                  or opt_recursive
-                                                  # the former check, kept so no verdict loosens: `-d` and the word `recurse` anywhere
-                                                  or ('-d' in toks and 'recurse' in toks))
-        if grep_recursive and len(operands) <= 1:
-            own = _covered_dir_files(cwd, cwd)
-            if own:
-                covering = [own]      # grep -r PATTERN searches the current directory
-        if head == 'find' and any(w in FIND_EXEC for w in toks):
-            f = _find_reach(toks, cwd)      # the same decision the find | xargs check uses
-            if f:
-                deny('find -exec over a directory that holds the store could read the claim signing key', f)
-        # a recursive reader reaches a protected file unless the command excludes it
-        reached = next((f for pairs in covering for base, f in pairs if not _excludes_file(toks, f, base)), None)
-        if reached is None:
-            continue
-        if grep_recursive:
-            deny('a recursive grep over a directory that holds the store would read the claim signing key', reached)
-        if head in RG_FAMILY and any(w in ('--hidden', '--no-ignore', '--no-ignore-vcs', '--unrestricted') or re.fullmatch(r'-[A-Za-z]*u+[A-Za-z]*', w) for w in toks[1:]):
-            deny('a search that includes hidden or ignored files over a directory that holds the store would read the claim signing key', reached)
-        if head in ARCHIVERS or (head in COPIERS and _has_flag(toks, 'rRaA', ('--recursive', '--archive'))):
-            deny('copying or archiving a directory that holds the store would take the claim signing key', reached)
+        _judge_heads(typed, cwd)
     bodies = _find_bodies(plain_cmd[:MAX_TEXT])
     if bodies is None:
         # unread text: refused when it could hold a body (`(` or a backtick anywhere); a stray apostrophe in a text with
