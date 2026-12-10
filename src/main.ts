@@ -646,7 +646,7 @@ async function main(): Promise<void> {
   // any install with the heartbeat sub-agent disabled (the common case) this
   // never ran at boot at all (found 2026-07-13 while diagnosing recurring
   // dead-token incidents).
-  renameSharedCredentialsIfSafe()
+  await renameSharedCredentialsIfSafe()
 
   // Fleet-token boot pass, DEFERRED and fire-and-forget: it live-probes a
   // credential (one real `claude -p` call, up to 60s) so it must never block

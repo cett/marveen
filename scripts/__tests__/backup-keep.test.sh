@@ -2,7 +2,8 @@
 # scripts/backup.sh: BACKUP_KEEP is the retention count. A value that is not a positive whole number without leading zeros
 # (0, abc, 010, -1, 1.5, " 5") must be refused BEFORE anything is written: with the old code `tail -n +$((KEEP + 1))` then
 # pruned the archive that was just written (0), failed in arithmetic (abc), or read the number as octal (010 = 8), and the
-# run still ended with exit 0 and no backup. An unset or empty BACKUP_KEEP keeps the default (30).
+# run still ended with exit 0 and no backup. A value of 10 or more digits is refused too: 2^64 wrapped to 0 in the
+# retention line (KEEP + 1), so the retention deleted every archive, exit 0 (2^63 wraps the same way). An unset or empty BACKUP_KEEP keeps the default (30).
 # Run: bash scripts/__tests__/backup-keep.test.sh
 #
 # Every scenario runs in a temp "repo" holding a copy of the script and its own HOME, so the real store/, backups/ and home
@@ -45,7 +46,7 @@ run_in() { local r="$1"; shift; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SEC
 archives() { ls -1 "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | wc -l | tr -d ' '; }
 
 echo "(a) a refused value: exit non-zero, a named message, nothing written, the old archives untouched"
-for bad in 0 abc 010 -1 1.5 " 5" "5 " "1e2" "+3"; do
+for bad in 0 abc 010 -1 1.5 " 5" "5 " "1e2" "+3" 18446744073709551616 9223372036854775808 1000000000; do
   R="$(mkrepo "bad-$(printf '%s' "$bad" | tr -c 'A-Za-z0-9' '_')" 3)"
   run_in "$R" "BACKUP_KEEP=$bad"
   [ "$RC" -ne 0 ] && pass "BACKUP_KEEP='$bad' exits non-zero ($RC)" || fail "BACKUP_KEEP='$bad' exited 0 (output: $OUT)"
@@ -78,6 +79,12 @@ run_in "$R" "BACKUP_KEEP=1"
 R="$(mkrepo keep10 0)"
 run_in "$R" "BACKUP_KEEP=10"
 [ "$RC" -eq 0 ] && [ "$(archives "$R")" = "1" ] && pass "BACKUP_KEEP=10 (two digits, no leading zero) is accepted" || fail "BACKUP_KEEP=10: exit $RC, $(archives "$R") archives"
+
+echo "(d) the largest accepted value (9 digits) runs and prunes nothing: no overflow in the retention line"
+R="$(mkrepo keep9 3)"
+run_in "$R" "BACKUP_KEEP=999999999"
+[ "$RC" -eq 0 ] && pass "BACKUP_KEEP=999999999 exits 0" || fail "BACKUP_KEEP=999999999 exit $RC: $OUT"
+[ "$(archives "$R")" = "4" ] && pass "BACKUP_KEEP=999999999: 3 old + 1 new = 4 archives (nothing pruned)" || fail "BACKUP_KEEP=999999999: $(archives "$R") archives, expected 4"
 
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"

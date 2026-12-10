@@ -113,6 +113,18 @@ writeFileSync(SKIP_SCRIPT, 'echo SKIP\n')
 
 const callsOf = (fn: string): Seen[] => mockSeen.filter((s) => s.fn === fn)
 
+// The pre-check script runs as a real child process (off the event loop), which fake timers do not advance. Poll in
+// REAL time (the timer functions are captured before any vi.useFakeTimers) until the effect of the SKIP shows, then
+// let the fake clock flush what that effect queued. Counted, not clocked: Date is faked here.
+const realSetTimeout = globalThis.setTimeout
+async function untilReal(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) {
+    await new Promise<void>((r) => realSetTimeout(r, 25))
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  await vi.advanceTimersByTimeAsync(0)
+}
+
 describe('schedule runner: per-task writes run in the tenant block of the task', () => {
   beforeEach(() => {
     vi.stubEnv('SCHEDULER_TZ', 'Europe/Budapest')
@@ -186,6 +198,7 @@ describe('schedule runner: per-task writes run in the tenant block of the task',
     mockPending = [{ task_name: 'hb-b', agent_name: 'agent-a', first_attempt: Date.now() - 60_000, last_attempt: Date.now() - 15_000, attempt_count: 4, last_reason: 'busy', alerted_at: null }]
     const stop = await startRunner()
     await vi.advanceTimersByTimeAsync(5_000)
+    await untilReal(() => callsOf('appendTaskRun').length > 0)
     clearInterval(stop)
     expect(callsOf('appendTaskRun').map((s) => [s.args.slice(0, 4), s.ctx])).toEqual([
       [['hb-b', 'agent-a', 'skipped', 'tenant-b'], { role: 'tenant', tenantId: 'tenant-b' }],

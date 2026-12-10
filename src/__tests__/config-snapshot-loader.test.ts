@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const state = vi.hoisted(() => ({
+  constructError: null as unknown,
   connectError: null as unknown,
   queryError: null as unknown,
   rows: [] as { key: string; value: string }[],
@@ -16,7 +17,7 @@ const state = vi.hoisted(() => ({
 vi.mock('pg', () => ({
   default: {
     Client: class {
-      constructor(opts: unknown) { state.opts = opts }
+      constructor(opts: unknown) { state.opts = opts; if (state.constructError) throw state.constructError }
       connect(): Promise<void> { return state.connectError ? Promise.reject(state.connectError) : Promise.resolve() }
       query(): Promise<{ rows: unknown[] }> {
         return state.queryError ? Promise.reject(state.queryError) : Promise.resolve({ rows: state.rows })
@@ -37,6 +38,7 @@ function driverError(code: string | undefined, message: string): Error & { code?
 }
 
 beforeEach(() => {
+  state.constructError = null
   state.connectError = null
   state.queryError = null
   state.rows = []
@@ -75,6 +77,16 @@ describe('loadSystemConfigSnapshot', () => {
     expect((err as Error).message).not.toContain(URL_PLACEHOLDER)
     expect((err as Error).message).not.toContain('db.invalid')
     expect((err as Error).message).toContain('no error code')
+  })
+
+  it('a client whose construction throws gets the same fixed message: neither the path nor the URL is in it (the driver reads the files a URL names)', async () => {
+    state.constructError = driverError('ENOENT', `ENOENT: no such file or directory, open '/placeholder-dir/placeholder-ca.pem' (${URL_PLACEHOLDER})`)
+    const err = await loadSystemConfigSnapshot(URL_PLACEHOLDER).catch((e: Error) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toBe('system_config snapshot could not be read (error code ENOENT)')
+    expect((err as Error).message).not.toContain('placeholder-ca.pem')
+    expect((err as Error).message).not.toContain('placeholder-password')
+    expect(state.ended).toBe(0)
   })
 
   it('a five-letter Node error code (EPERM) is labelled as an error code, not as a SQLSTATE', async () => {

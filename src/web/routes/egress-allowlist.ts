@@ -20,6 +20,7 @@ import {
 } from '../../db.js'
 import { isPublicFetchHost } from '../agent-scaffold-hooks.js'
 import type { RouteContext } from './types.js'
+import { answerRlsRefusal } from '../rls-refusal-response.js'
 
 import { noteTenantResolved } from '../../db/context.js'
 const VALID_TYPES = new Set<EgressAllowlistType>(['domain', 'prefix', 'quarantine_domain'])
@@ -113,6 +114,8 @@ export async function tryHandleEgressAllowlist(ctx: RouteContext): Promise<boole
       logger.info({ value, type, tenantId }, 'Egress allowlist entry added')
       json(res, { ok: true }, 201)
     } catch (err) {
+      // A database refusal (42501) is the caller's scope, not a server fault: 403, counted per route, no table or policy name.
+      if (answerRlsRefusal(err, res, method, path)) return true
       logger.error({ err }, 'Failed to add egress allowlist entry')
       json(res, { error: 'internal_error', hint: 'Failed to add allowlist entry' }, 500)
     }
@@ -131,7 +134,11 @@ export async function tryHandleEgressAllowlist(ctx: RouteContext): Promise<boole
       json(res, { error: 'not_found', hint: `Allowlist entry ${id} not found` }, 404)
       return true
     }
-    await deleteEgressAllowlistEntry(id)
+    // 0 rows went (a row-level policy hid it from this context, or it was removed between the read and the delete): not "deleted".
+    if (!(await deleteEgressAllowlistEntry(id))) {
+      json(res, { error: 'not_found', hint: `Allowlist entry ${id} not found` }, 404)
+      return true
+    }
     logger.info({ id, value: row.value }, 'Egress allowlist entry deleted')
     json(res, { ok: true })
     return true

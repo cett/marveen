@@ -1,7 +1,7 @@
 import { join, isAbsolute } from 'node:path'
 import { checkTaskMcpRequirements } from './schedule-mcp-precheck.js'
 import { existsSync, readFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { logger } from '../logger.js'
 import {
@@ -978,7 +978,69 @@ export function quotaWorkClass(task: Pick<ScheduledTask, 'type'>): QuotaWorkClas
   return 'owner-facing'
 }
 
-export function runPreCheck(task: ScheduledTask): { skip: boolean; prefix?: string } {
+// Pre-check scripts run OFF the event loop. Three installed scripts curl the
+// dashboard's own API, so a synchronous spawn (spawnSync) blocked the very
+// process that had to answer them: the loop sat frozen until the 10 s timeout,
+// and every pg timer and HTTP request in the process expired with it.
+const PRE_CHECK_TIMEOUT_MS = 10_000
+// Same ceiling spawnSync had (1 MiB): a script that floods stdout is cut off
+// and treated like any other spawn error (fail open).
+const PRE_CHECK_MAX_OUTPUT_BYTES = 1024 * 1024
+
+type PreCheckRun = { error?: Error; status: number | null; stdout: string; stderr: string }
+
+function runPreCheckScript(scriptPath: string, timeoutMs: number): Promise<PreCheckRun> {
+  return new Promise((resolve) => {
+    let settled = false
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
+    let timer: NodeJS.Timeout | undefined
+    // detached: the script gets its own process group so a timeout or an output
+    // overflow can kill the whole tree (the script's curl included), not just
+    // bash. A grandchild left holding the stdio pipes would otherwise keep the
+    // run alive past the timeout.
+    const child = spawn('bash', [scriptPath], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const killTree = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        try { child.kill('SIGKILL') } catch { /* already gone */ }
+      }
+    }
+    const finish = (r: PreCheckRun) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(r)
+    }
+    const fail = (error: Error) => {
+      killTree()
+      finish({ error, status: null, stdout: '', stderr: '' })
+    }
+    timer = setTimeout(() => fail(new Error(`pre-check script timed out after ${timeoutMs} ms (ETIMEDOUT)`)), timeoutMs)
+    child.stdout!.on('data', (c: Buffer) => {
+      outBytes += c.length
+      if (outBytes > PRE_CHECK_MAX_OUTPUT_BYTES) return fail(new Error('pre-check script output exceeded the limit (ENOBUFS)'))
+      out.push(c)
+    })
+    child.stderr!.on('data', (c: Buffer) => {
+      errBytes += c.length
+      if (errBytes > PRE_CHECK_MAX_OUTPUT_BYTES) return fail(new Error('pre-check script output exceeded the limit (ENOBUFS)'))
+      err.push(c)
+    })
+    child.on('error', (e) => fail(e))
+    child.on('close', (code) => {
+      finish({ status: code, stdout: Buffer.concat(out).toString('utf-8'), stderr: Buffer.concat(err).toString('utf-8') })
+    })
+  })
+}
+
+export async function runPreCheck(
+  task: ScheduledTask,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ skip: boolean; prefix?: string }> {
   if (!task.preCheck) return { skip: false }
   const scriptPath = isAbsolute(task.preCheck)
     ? task.preCheck
@@ -988,7 +1050,7 @@ export function runPreCheck(task: ScheduledTask): { skip: boolean; prefix?: stri
     return { skip: false }
   }
   try {
-    const r = spawnSync('bash', [scriptPath], { timeout: 10_000, encoding: 'utf-8' })
+    const r = await runPreCheckScript(scriptPath, opts.timeoutMs ?? PRE_CHECK_TIMEOUT_MS)
     if (r.error) {
       logger.warn({ task: task.name, error: r.error.message }, 'pre-check script spawn error, running LLM anyway')
       return { skip: false }
@@ -1871,7 +1933,7 @@ export function startScheduleRunner(): NodeJS.Timeout {
 
       // Re-run pre-check on retry: state may have changed since the task
       // was first scheduled (e.g. kanban cards already processed).
-      const retryPc = runPreCheck(taskDef)
+      const retryPc = await runPreCheck(taskDef)
       if (retryPc.skip) {
         await deletePendingTaskRetry(row.task_name, row.agent_name)
         await recordTaskRun(taskDef, row.agent_name, 'skipped')
@@ -2106,7 +2168,7 @@ export function startScheduleRunner(): NodeJS.Timeout {
 
       // Run pre-check once per task (not per agent) since it queries shared
       // state (DB, filesystem) that does not vary by target agent.
-      const cronPc = runPreCheck(task)
+      const cronPc = await runPreCheck(task)
       if (cronPc.skip) {
         await recordScheduleLastRun(task, now, 'skipped_precheck')
         for (const agentName of targetAgents) {
