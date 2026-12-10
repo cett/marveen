@@ -2,7 +2,7 @@
 // agent existence, plus routes that don't require a real agent dir (activity,
 // model-suggest, team/graph). The base agents-crud-routes.test.ts already covers
 // GET /api/agents, POST /api/agents 400, DELETE 404, and unmatched route.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
@@ -76,7 +76,10 @@ vi.mock('../web/agent-process.js', () => ({
   isAgentRunning: vi.fn().mockReturnValue(false),
   agentSessionName: vi.fn().mockImplementation((n: string) => `agent-${n}`),
   capturePane: vi.fn().mockReturnValue(null),
-  paneCurrentCommand: vi.fn().mockReturnValue('claude.exe'),
+  // The activity pass reads the shared snapshots (one list-sessions, one list-panes -a) instead of one call per agent.
+  sessionsSnapshot: vi.fn().mockReturnValue({ out: '', status: undefined }),
+  agentRunStateFrom: vi.fn().mockReturnValue('stopped'),
+  paneCommandsSnapshot: vi.fn().mockReturnValue(new Map([['marveen-channels', 'claude.exe'], ['agent-test-agent', 'claude.exe']])),
 }))
 vi.mock('../web/model-suggest.js', () => ({
   suggestForAgent: vi.fn().mockReturnValue({ model: 'claude-haiku-4-5', reason: 'low-traffic' }),
@@ -189,7 +192,11 @@ vi.mock('../web/atomic-write.js', () => ({
 }))
 
 import { tryHandleAgentsCrud } from '../web/routes/agents-crud.js'
+import { resetActivityCache } from '../web/routes/agents-activity.js'
 import { getAgentDetail, listAgentSummaries } from '../web/routes/agents-helpers.js'
+
+// The activity pass is shared for 2 s; every cell here sets up its own mocks, so none may inherit the previous pass.
+beforeEach(() => resetActivityCache())
 import { isTenantAgentEnabled, getEnabledAgentsForTenant } from '../db.js'
 
 function makeCtx(opts: { method: string; path: string; body?: string; role?: RouteContext['role']; tenantId?: RouteContext['tenantId'] }): {
@@ -637,10 +644,9 @@ describe('agents-crud routes (extended)', () => {
 
   it('GET /api/agents/activity returns running state for sub-agent', async () => {
     const agentConfig = await import('../web/agent-config.js')
-    const helpers = await import('../web/routes/agents-helpers.js')
-    const { capturePane } = await import('../web/agent-process.js')
+    const { capturePane, agentRunStateFrom } = await import('../web/agent-process.js')
     vi.mocked(agentConfig.listAgentNames).mockReturnValueOnce(['test-agent'])
-    vi.mocked(helpers.agentRunStateCached).mockReturnValueOnce('running')
+    vi.mocked(agentRunStateFrom).mockReturnValueOnce('running') // a local agent decides from the shared sessions snapshot
     vi.mocked(capturePane)
       .mockReturnValueOnce(null)                    // main agent: not running
       .mockReturnValueOnce('$ task\nresult here')   // sub-agent pane
@@ -692,6 +698,8 @@ describe('agents-crud routes (extended)', () => {
     const agentConfig = await import('../web/agent-config.js')
     const helpers = await import('../web/routes/agents-helpers.js')
     vi.mocked(agentConfig.listAgentNames).mockReturnValueOnce(['test-agent'])
+    // 'unreachable' is a remote-only state (an ssh failure): a local agent has no such answer from the snapshot.
+    vi.mocked(agentConfig.readAgentRemoteHost).mockReturnValueOnce('laptop.example.invalid')
     vi.mocked(helpers.agentRunStateCached).mockReturnValueOnce('unreachable')
     const { ctx, statusCode, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role: 'admin' })
     expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
@@ -740,10 +748,9 @@ describe('agents-crud routes (extended)', () => {
 
   it('GET /api/agents/activity shows unknown when sub-agent is running but pane is null', async () => {
     const agentConfig = await import('../web/agent-config.js')
-    const helpers = await import('../web/routes/agents-helpers.js')
-    const { capturePane } = await import('../web/agent-process.js')
+    const { capturePane, agentRunStateFrom } = await import('../web/agent-process.js')
     vi.mocked(agentConfig.listAgentNames).mockReturnValueOnce(['test-agent'])
-    vi.mocked(helpers.agentRunStateCached).mockReturnValueOnce('running')
+    vi.mocked(agentRunStateFrom).mockReturnValueOnce('running')
     vi.mocked(capturePane)
       .mockReturnValueOnce(null) // main agent not running
       .mockReturnValueOnce(null) // sub-agent running but pane null
@@ -784,9 +791,9 @@ describe('agents-crud routes (extended)', () => {
   // A session that exists is not an agent that answers: a pane that fell back to a shell prompt is 'dead', not 'idle'.
   describe('GET /api/agents/activity: a session whose CLI exited is dead', () => {
     it('the main agent with a shell in the pane and an idle pane is dead', async () => {
-      const { capturePane, paneCurrentCommand } = await import('../web/agent-process.js')
+      const { capturePane, paneCommandsSnapshot } = await import('../web/agent-process.js')
       vi.mocked(capturePane).mockReturnValueOnce('user@host ~ %')
-      vi.mocked(paneCurrentCommand).mockReturnValueOnce('zsh')
+      vi.mocked(paneCommandsSnapshot).mockReturnValueOnce(new Map([['marveen-channels', 'zsh']]))
       const { ctx, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role: 'admin' })
       expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
       expect((responseBody() as any)[0].state).toBe('dead')
@@ -794,25 +801,24 @@ describe('agents-crud routes (extended)', () => {
 
     it('a local sub-agent with a shell in the pane is dead, and its own session is the one asked', async () => {
       const agentConfig = await import('../web/agent-config.js')
-      const helpers = await import('../web/routes/agents-helpers.js')
-      const { capturePane, paneCurrentCommand } = await import('../web/agent-process.js')
+      const { capturePane, agentRunStateFrom, paneCommandsSnapshot } = await import('../web/agent-process.js')
       vi.mocked(agentConfig.listAgentNames).mockReturnValueOnce(['test-agent'])
-      vi.mocked(helpers.agentRunStateCached).mockReturnValueOnce('running')
+      vi.mocked(agentRunStateFrom).mockReturnValueOnce('running')
       vi.mocked(capturePane).mockReturnValueOnce(null).mockReturnValueOnce('user@host ~ %')
-      vi.mocked(paneCurrentCommand).mockClear()
-      vi.mocked(paneCurrentCommand).mockReturnValueOnce('-zsh')
+      // The snapshot is keyed by session name: the shell is found only under the agent's OWN session, which is the
+      // one asked (a lookup under any other name would leave the command unknown and the state not dead).
+      vi.mocked(paneCommandsSnapshot).mockReturnValueOnce(new Map([['agent-test-agent', '-zsh'], ['marveen-channels', 'claude.exe']]))
       const { ctx, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role: 'admin' })
       expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
       expect((responseBody() as any).find((e: any) => e.name === 'test-agent').state).toBe('dead')
-      expect(vi.mocked(paneCurrentCommand)).toHaveBeenCalledWith('agent-test-agent')
     })
 
     it('a pane that still shows work is working even when the foreground command is a shell', async () => {
-      const { capturePane, paneCurrentCommand } = await import('../web/agent-process.js')
+      const { capturePane, paneCommandsSnapshot } = await import('../web/agent-process.js')
       const { detectPaneState } = await import('../pane-state.js')
       vi.mocked(capturePane).mockReturnValueOnce('esc to interrupt')
       vi.mocked(detectPaneState).mockReturnValueOnce('busy')
-      vi.mocked(paneCurrentCommand).mockReturnValueOnce('zsh')
+      vi.mocked(paneCommandsSnapshot).mockReturnValueOnce(new Map([['marveen-channels', 'zsh']]))
       const { ctx, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role: 'admin' })
       expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
       expect((responseBody() as any)[0].state).toBe('working')
@@ -821,17 +827,20 @@ describe('agents-crud routes (extended)', () => {
     it('a remote sub-agent never has its command asked (an extra ssh round trip per poll) and is never dead', async () => {
       const agentConfig = await import('../web/agent-config.js')
       const helpers = await import('../web/routes/agents-helpers.js')
-      const { paneCurrentCommand } = await import('../web/agent-process.js')
+      const { paneCommandsSnapshot, sessionsSnapshot } = await import('../web/agent-process.js')
       vi.mocked(agentConfig.listAgentNames).mockReturnValueOnce(['test-agent'])
       vi.mocked(agentConfig.readAgentRemoteHost).mockReturnValueOnce('laptop.example.invalid')
       vi.mocked(helpers.agentRunStateCached).mockReturnValueOnce('running')
       vi.mocked(helpers.remotePaneCache.getOrRefresh).mockReturnValueOnce('user@host ~ %')
-      vi.mocked(paneCurrentCommand).mockClear()
+      vi.mocked(paneCommandsSnapshot).mockClear()
+      vi.mocked(sessionsSnapshot).mockClear()
       const { ctx, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role: 'admin' })
       expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
       const sub = (responseBody() as any).find((e: any) => e.name === 'test-agent')
       expect(sub.state).not.toBe('dead')
-      expect(vi.mocked(paneCurrentCommand)).not.toHaveBeenCalled()
+      // the main session is not running here and the only agent is remote: neither shared local snapshot is taken
+      expect(vi.mocked(paneCommandsSnapshot)).not.toHaveBeenCalled()
+      expect(vi.mocked(sessionsSnapshot)).not.toHaveBeenCalled()
     })
   })
 
@@ -1146,6 +1155,62 @@ describe('agent readers are tenant-scoped like GET /api/agents', async () => {
         expect(body).toHaveLength(5)
         expect(body.some(e => e.isMain)).toBe(true)
       } finally { reset() }
+    })
+
+    // The pass is cached for 2 s and holds EVERY agent's live pane tail, so the tenant scoping must run per request on
+    // the cached result. Both orders matter: an admin pass must not leak into the tenant answer, and a tenant request
+    // must not leave the admin with a thinned-out cache.
+    describe('the 2 s pass is shared, the tenant scoping runs after it', () => {
+      async function withLivePanes(run: () => Promise<void>): Promise<void> {
+        const proc = await import('../web/agent-process.js')
+        vi.mocked(proc.agentRunStateFrom).mockReturnValue('running')
+        vi.mocked(proc.capturePane).mockImplementation(((session: string) => `secret tail of ${session}`) as never)
+        seed()
+        try { await run() } finally {
+          vi.mocked(proc.agentRunStateFrom).mockReturnValue('stopped')
+          vi.mocked(proc.capturePane).mockReturnValue(null)
+          reset()
+        }
+      }
+      const ask = async (role: RouteContext['role'], tenantId?: RouteContext['tenantId']) => {
+        const { ctx, responseBody } = makeCtx({ method: 'GET', path: '/api/agents/activity', role, tenantId })
+        expect(await tryHandleAgentsCrud(ctx, WEB_DIR)).toBe(true)
+        return responseBody() as { name: string; isMain: boolean; tail: string[] }[]
+      }
+
+      it('admin first, tenant second: the tenant gets only its agents, no main entry, no foreign tail anywhere in the body', async () => {
+        await withLivePanes(async () => {
+          const admin = await ask('admin')
+          expect(admin).toHaveLength(5)
+          const tenant = await ask('agent', 'acme')
+          expect(tenant.map(e => e.name).sort()).toEqual(['lead-a', 'member-a', 'member-b'])
+          expect(tenant.some(e => e.isMain)).toBe(false)
+          const raw = JSON.stringify(tenant)
+          expect(raw).not.toContain('hidden-agent')
+          expect(raw).not.toContain('marveen-channels')
+        })
+      })
+
+      it('tenant first, admin second: the admin still gets the main entry and every agent (the cache was not thinned by the tenant)', async () => {
+        await withLivePanes(async () => {
+          const tenant = await ask('agent', 'acme')
+          expect(tenant.map(e => e.name).sort()).toEqual(['lead-a', 'member-a', 'member-b'])
+          const admin = await ask('admin')
+          expect(admin).toHaveLength(5)
+          expect(admin.some(e => e.isMain)).toBe(true)
+          expect(admin.map(e => e.name)).toContain('hidden-agent')
+        })
+      })
+
+      it('both requests are one pass: the panes are captured once (main plus four agents), not twice', async () => {
+        await withLivePanes(async () => {
+          const proc = await import('../web/agent-process.js')
+          vi.mocked(proc.capturePane).mockClear()
+          await ask('admin')
+          await ask('agent', 'acme')
+          expect(vi.mocked(proc.capturePane)).toHaveBeenCalledTimes(5)
+        })
+      })
     })
   })
 
