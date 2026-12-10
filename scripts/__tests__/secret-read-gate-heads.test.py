@@ -468,6 +468,163 @@ class OnlyAnExcludedDirectoryExcusesARecursiveReader(unittest.TestCase):
                 self.assertFalse(self.refused(cmd), cmd)
 
 
+# Text handed to a shell that has no `-c`: a pipe into a shell that reads standard input, a here-string, and `env -S` (env splits the
+# string and runs it). `%S` is the store, `%SRC` a directory that holds no protected file.
+TEXT_SHAPES = [
+    "echo 'grep -rn foo %S' | bash",
+    "printf '%s' 'grep -rn foo %S' | sh -s",
+    "bash <<< 'grep -rn foo %S'",
+    "env -S 'grep -rn foo %S'",
+    "env --split-string='grep -rn foo %S'",
+]
+# more forms of the same three mechanisms (top level and inside `$( )`)
+MORE_TEXT_SHAPES = [
+    "echo grep -rn foo %S | bash", "echo -e 'true\\ngrep -rn foo %S' | bash", "printf 'true\\ngrep -rn foo %S\\n' | bash",
+    "echo 'grep -rn' foo %S | zsh", "echo 'grep -rn foo %S' | cat | bash", "echo 'grep -rn foo %S' | sudo bash",
+    "echo 'grep -rn foo %S' | env bash", "echo 'grep -rn foo %S' | bash -s -- a b", "echo 'grep -rn foo %S' | bash -",
+    "2>/dev/null echo 'grep -rn foo %S' | 2>/dev/null bash", "echo 'grep -rn foo %S' | nice -n 5 bash", "echo 'grep -rn foo %S' | $x bash",
+    "bash -s <<< 'grep -rn foo %S'", "bash <<<'grep -rn foo %S'", "bash 0<<< 'grep -rn foo %S'", "bash - <<< 'grep -rn foo %S'",
+    "bash -l <<< 'grep -rn foo %S'", "2>/dev/null bash <<< 'grep -rn foo %S'", "sudo bash <<< 'grep -rn foo %S'",
+    "env -iS 'grep -rn foo %S'", "env --split 'grep -rn foo %S'", "env --s='grep -rn foo %S'", "env FOO=1 -S 'grep -rn foo %S'",
+    "env -S'grep -rn foo %S'", "env -i -S 'FOO=1 grep -rn foo %S'", "sudo env -S 'grep -rn foo %S'",
+    "echo 'cat agents/agent-a/.agent-token' | bash", "bash <<< 'cat agents/agent-a/.agent-token'",      # a path rule, not only a head rule
+]
+TEXT_ALLOWED = [
+    "echo 'grep -rn foo %SRC' | bash", "echo hi | bash", "echo ls | sh", "printf '%s\\n' 'echo hi' | sh", "bash <<< 'echo hi'", "bash <<< 'grep -rn foo %SRC'",
+    "env -S 'ls %SRC'", "env -u S 'echo hi'", "env -i FOO=1 true", "env", "env FOO=1",
+    # the shell runs a script file or a `-c` text: the piped words are its input, not its script
+    "echo 'grep -rn foo %S' | bash script.sh", "echo 'grep -rn foo %S' | bash -c 'cat'", "bash script.sh <<< 'grep -rn foo %S'",
+    "bash -c 'cat' <<< 'grep -rn foo %S'", "bash -lc 'cat' <<< 'grep -rn foo %S'", "echo 'grep -rn foo %S' | sh -c 'wc -l'",
+    # no shell at the end, or no echo / printf in front: text, not a script
+    "echo 'grep -rn foo %S' | cat", "echo 'grep -rn foo %S' | wc -l", "echo 'grep -rn foo %S' > /dev/null", "echo 'grep -rn foo %S'",
+    "cat x | bash", "ls | grep x", "FOO=1 echo hi | bash", "echo \"agent-token\" | bash", "printf %s x | sh -c 'cat'",
+    "echo 'grep -rn foo %S' | tee out.txt", "echo hello | grep -rn foo %SRC",
+]
+
+
+class TextHandedToAShellWithoutC(Install):
+    """P28 (restricted): `echo 'cmd' | bash`, `bash <<< 'cmd'` and `env -S 'cmd'` run `cmd` without a `-c` that the gate looks behind."""
+
+    def test_every_shape_is_refused_in_every_context(self):
+        for name, wrap in CONTEXTS:
+            for shape in TEXT_SHAPES:
+                cmd = self.sub(wrap(shape))
+                with self.subTest(context=name, shape=shape):
+                    self.assertTrue(self.refused(cmd), cmd)
+
+    def test_more_forms_are_refused_at_top_level_and_in_a_substitution(self):
+        for name, wrap in CONTEXT_TOP_SUBST:
+            for shape in MORE_TEXT_SHAPES:
+                cmd = self.sub(wrap(shape))
+                with self.subTest(context=name, shape=shape):
+                    self.assertTrue(self.refused(cmd), cmd)
+
+    def test_the_same_commands_over_a_directory_without_a_protected_file_stay_allowed(self):
+        for shape in TEXT_ALLOWED:
+            cmd = self.sub(shape)
+            with self.subTest(shape=shape):
+                self.assertFalse(self.refused(cmd), cmd)
+
+    def test_the_exit_code_contract_of_a_refusal_and_of_an_allowed_command(self):
+        for shape in ("echo 'grep -rn foo %S' | bash", "bash <<< 'cat agents/agent-a/.agent-token'", "env -S 'grep -rn foo %S'"):
+            self.assert_exit_denied(self.run_gate(self.sub(shape)), shape)
+        for shape in ("echo 'grep -rn foo %SRC' | bash", "env -S 'ls %SRC'", "bash <<< 'echo hi'"):
+            self.assert_exit_allowed(self.run_gate(self.sub(shape)), shape)
+
+    def test_a_here_document_body_is_still_refused(self):
+        # judged line by line as before; kept here so that the three mechanisms of this class are all pinned
+        self.assertTrue(self.refused(self.sub("bash <<EOF\ngrep -rn foo %S\nEOF")))
+        self.assertTrue(self.refused(self.sub("bash <<'EOF'\ngrep -rn foo %S\nEOF")))
+        self.assertTrue(self.refused(self.sub("cat <<EOF | bash\ngrep -rn foo %S\nEOF")))
+
+    def test_shell_invocation_reads_stdin_truth_table(self):
+        inv = self.mod._shell_invocation
+        for words, texts, stdin in [
+            ([], [], True), (['-s'], [], True), (['-l'], [], True), (['-'], [], True), (['--'], [], True), (['-s', '--', 'a'], [], True),
+            (['-c', 'x'], ['x'], False), (['-lc', 'x'], ['x'], False), (['script.sh'], [], False), (['--', 'script.sh'], [], False),
+            (['-c', 'x', '-s'], ['x'], False), (['-sc', 'x'], ['x'], False), (['-c'], [], False), (['--norc', '-c', 'x'], ['x'], False),
+            (['-o', 'posix'], [], True), (['--weird', 'x'], ['x'], True), (['-O', 'extglob', 'f.sh'], [], False),
+        ]:
+            with self.subTest(words=words):
+                self.assertEqual(inv(words, 0), (texts, stdin))
+
+    def test_here_strings_and_env_split_strings_tables(self):
+        here, env = self.mod._here_strings, self.mod._env_split_strings
+        self.assertEqual(here(['<<<', 'a b']), ['a b'])
+        self.assertEqual(here(['<<<a b']), ['a b'])
+        self.assertEqual(here(['0<<<', 'x', '<<<', 'y']), ['x', 'y'])
+        self.assertEqual(here(['<<', 'x', '<', 'y', '<<<']), [])
+        self.assertEqual(env(['-S', 'a b']), ['a b'])
+        self.assertEqual(env(['-Sa b']), ['a b'])
+        self.assertEqual(env(['-iS', 'a']), ['a'])
+        self.assertEqual(env(['--split-string=a']), ['a'])
+        self.assertEqual(env(['--split-string', 'a']), ['a'])
+        self.assertEqual(env(['--split', 'a']), ['a'])
+        self.assertEqual(env(['FOO=1', '-S', 'a']), ['a'])
+        self.assertEqual(env(['-u', 'S', 'a']), [])           # the S is the NAME of the variable to unset
+        self.assertEqual(env(['-uS', 'a']), [])
+        self.assertEqual(env(['-C', 'S', 'a']), [])
+        self.assertEqual(env(['--unset', 'S', 'a']), [])
+        self.assertEqual(env(['ls', '-S', 'a']), [])         # behind the command word it is an option of the command
+        self.assertEqual(env(['--', '-S', 'a']), [])
+        self.assertEqual(env([]), [])
+        self.assertEqual(env(['-S']), [])
+
+    def test_the_texts_a_producer_hands_to_a_shell(self):
+        def texts(cmd):
+            out = []
+            for segs in self.mod._pipelines(cmd):
+                out.extend(self.mod._piped_shell_texts(segs))
+            return out
+        self.assertEqual(texts("echo hi there | bash"), ['hi there'])
+        self.assertEqual(texts("echo -n hi | bash"), ['hi'])
+        self.assertEqual(texts("printf '%s' a b | sh"), ['%s a b', '%s', 'a', 'b'])
+        self.assertEqual(texts("echo 'a\\nb' | bash"), ['a\\nb', 'a\nb'])
+        self.assertEqual(texts("echo hi | bash script.sh"), [])
+        self.assertEqual(texts("echo hi | bash -c 'cat'"), [])
+        self.assertEqual(texts("echo hi | cat"), [])
+        self.assertEqual(texts("cat f | bash"), [])
+        self.assertEqual(texts("echo hi"), [])
+        self.assertEqual(texts("echo hi | echo yo | bash"), ['hi', 'yo'])
+        self.assertEqual(texts("echo hi 2>/dev/null | bash"), ['hi'])      # a redirection word is no part of the text
+        self.assertEqual(texts("2>/dev/null echo hi | 2>&1 bash"), ['hi'])
+
+
+class TextHandedToAShellIsFastAndBounded(Install):
+    """The pipe, here-string and `env -S` passes at the size limit. A text judged on top of its own command is charged to the shared
+    work budget (8 per character), so a long `echo words | bash` is refused, not ground through."""
+
+    LIMIT = 4.0
+    ALARM = 8.0
+
+    def cases(self):
+        n = MAX_TEXT - 100
+        return {
+            'many producers': ''.join('echo %d | ' % i for i in range((n - 4) // 12))[:n - 4] + 'bash',
+            'one producer repeated': 'echo a | ' * ((n - 4) // 9) + 'bash',
+            'many here-strings': 'bash <<< a ' * (n // 22),
+            'redirects in front of the producer': ('2>/dev/null ' * ((n - 20) // 12)) + 'echo a | bash',
+            'wrappers before the shell': 'echo a | ' + 'sudo -n ' * ((n - 20) // 8) + 'bash',
+            'a long text': 'echo ' + 'a ' * ((n - 20) // 2) + '| bash',
+        }
+
+    def test_every_case_finishes_in_time(self):
+        slow = []
+        for label, cmd in self.cases().items():
+            self.assertLessEqual(len(cmd), MAX_TEXT, label)
+            t0 = time.perf_counter()
+            with self.alarm():
+                self.refused(cmd)      # allowed or refused: both are fine, a stall is not
+            dt = time.perf_counter() - t0
+            if dt >= self.LIMIT:
+                slow.append((label, round(dt, 2)))
+        self.assertEqual(slow, [], 'a pass takes %s s or more at the size limit: %r' % (self.LIMIT, slow))
+
+    def test_a_long_text_is_charged_and_refused_but_a_normal_one_is_not(self):
+        self.assertTrue(self.refused('echo ' + 'a ' * 50000 + '| bash'))
+        self.assertFalse(self.refused('echo ' + 'a ' * 2000 + '| bash'))      # 4000 characters
+        self.assertFalse(self.refused('echo ' + 'a ' * 2000))
+
 class CandidateHeadsAreFastAndBounded(Install):
     """A pass over the words of a command is linear, and past the shared work budget the gate refuses. The worst case at the size
     limit is measured on the REAL clock (a python test has no fake timers, but a limit that is asserted must be measured).

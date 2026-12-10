@@ -1331,7 +1331,7 @@ def _charge(cost: int) -> None:
         deny('the command nests command bodies deeper than the gate can look through')
 
 
-def _head_candidates(all_toks: list):
+def _head_candidates(all_toks: list, names=None):
     """Every reading of a simple command's word list in which a different word is the command word, as the word list FROM that
     word on (the command as typed comes first, unchanged). A word can be skipped when it is
       * a redirection (an fd, `&>`, `>&`, `>`, `<`, `<<`, `<<<`, glued target or not: with no target the next word is the
@@ -1341,7 +1341,8 @@ def _head_candidates(all_toks: list):
       * a word that can expand to nothing (`$x`, `${...}`, `$!`, `$(...)`, a backtick pair, glued or not).
     A position is reached by a set of reachable states (position, wrapper whose options are being read), so the work is linear
     in the words however many redirections or expansions stand in front. Only candidates whose word names a reader are
-    yielded (the head rules deny for no other word); each one is charged to the work budget, and past it the gate refuses."""
+    yielded (the head rules deny for no other word), or one of `names` when the caller asks for other heads (a shell, an echo);
+    each one is charged to the work budget, and past it the gate refuses."""
     yield all_toks
     n = len(all_toks)
     if not n:
@@ -1379,13 +1380,25 @@ def _head_candidates(all_toks: list):
                 elif os.path.basename(f) in _HEAD_WRAPPERS:
                     states[i + 1].add(os.path.basename(f))
                 else:
-                    if os.path.basename(f) in _READER_HEADS and (i, f) not in seen:
+                    if os.path.basename(f) in (names or _READER_HEADS) and (i, f) not in seen:
                         seen.add((i, f))
                         found.append((i, f))
     for i, f in found:
         tail = [f] + all_toks[i + 1:]
         _charge(sum(len(x) for x in tail) + BODY_CALL_COST)
         yield tail
+
+
+def _heads_named(toks: list, names):
+    """The word lists of the simple command `toks` that start at a word of `names` that could be its command word: the head as
+    typed (after the wrappers, the assignments and the reserved words) and every other candidate (`_head_candidates`: behind
+    redirections, wrapper options, expansions that can be empty)."""
+    typed = _skip_wrappers(toks)
+    if typed and os.path.basename(typed[0]) in names:
+        yield typed
+    for tail in _head_candidates(toks, names):
+        if tail is not toks:
+            yield tail
 
 
 def _tail_readings(tail: list):
@@ -2234,17 +2247,25 @@ _SHELL_WORD = re.compile(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh|ash|mksh|csh|tcsh|
 
 
 def _shell_c_texts(words: list, i: int) -> list:
-    """The command texts a shell word hands to `-c`: `words[i:]` are the words after the shell. The options are read as a
-    shell reads them (a cluster such as `-lc`, `-o NAME`, `+o NAME`, `-O NAME`, `--rcfile FILE`, `--` ends them); the first
-    word that is no option is the command string when a `-c` was seen, a script file otherwise. When the place of that
-    string is not decided (an unknown long option may take a value) every later word is a text: a superset."""
-    c_seen, n = False, len(words)
+    """The command texts a shell word hands to `-c`: `words[i:]` are the words after the shell. See `_shell_invocation`."""
+    return _shell_invocation(words, i)[0]
+
+
+def _shell_invocation(words: list, i: int):
+    """`(texts, reads_stdin)` of a shell invocation: `words[i:]` are the words after the shell. `texts` are the command texts it
+    is handed by `-c`. The options are read as a shell reads them (a cluster such as `-lc`, `-o NAME`, `+o NAME`, `-O NAME`,
+    `--rcfile FILE`, `--` ends them); the first word that is no option is the command string when a `-c` was seen, a script file
+    otherwise. When the place of that string is not decided (an unknown long option may take a value) every later word is a
+    text: a superset. `reads_stdin`: the shell takes its commands from standard input (no `-c`, and no script file, or an
+    explicit `-s` / `-`): what a pipe or a here-string hands it is a script. Undecided is read as stdin (a superset)."""
+    c_seen = s_seen = False
+    n = len(words)
     while i < n:
         w = words[i]
         if w == '--':
-            return [words[i + 1]] if c_seen and i + 1 < n else []
+            return ([words[i + 1]] if c_seen and i + 1 < n else []), (s_seen and not c_seen) or (not c_seen and i + 1 >= n)
         if w == '-':
-            return words[i + 1:]      # a lone `-` ends the options like `--` does: which word is the string is not decided, so every later word is a text
+            return words[i + 1:], not c_seen      # a lone `-` ends the options like `--` does: which word is the string is not decided, so every later word is a text
         if len(w) > 1 and w[0] in '-+':
             if w[0] == '-' and not w.startswith('--') and w[1:] in _SHELL_LONG_PLAIN | _SHELL_LONG_VALUED:
                 i += 2 if w[1:] in _SHELL_LONG_VALUED else 1      # bash takes a long option with ONE dash (`-noprofile`, `-norc`, `-rcfile FILE`)
@@ -2257,23 +2278,25 @@ def _shell_c_texts(words: list, i: int) -> list:
                     i += 1 if eq else 2
                 else:
                     # not decided: the value of `--name=VALUE` may be a text (fish `--init-command=CMD`), and so may every later word
-                    return ([_v] if eq else []) + words[i + 1:]
+                    return ([_v] if eq else []) + words[i + 1:], not c_seen
                 continue
             letters = w[1:]
             if len(letters) > 1 and (sum(ch in 'oO' for ch in letters) > 1 or any(ch in 'oO' for ch in letters[:-1])):
-                return words[i + 1:]      # an `o` / `O` that is not the last letter (or a second one): which word is its value is not decided, every later word is a text
+                return words[i + 1:], not c_seen      # an `o` / `O` that is not the last letter (or a second one): which word is its value is not decided, every later word is a text
             takes = 0
             for ch in w[1:]:
                 if ch == 'c':
                     c_seen = True
+                elif ch == 's':
+                    s_seen = True
                 elif ch in 'oO':
                     takes += 1      # `-o NAME`, `-O SHOPT`: the next word is the value
                 elif ch in 'CRT':
-                    return words[i + 1:]      # fish `-C CMD` runs a command, ksh `-R FILE` takes a value: not decided
+                    return words[i + 1:], not c_seen      # fish `-C CMD` runs a command, ksh `-R FILE` takes a value: not decided
             i += 1 + takes
             continue
-        return [w] if c_seen else []
-    return []
+        return ([w] if c_seen else []), (s_seen and not c_seen)
+    return [], not c_seen
 
 
 def _arg_readings(args: list):
@@ -2301,6 +2324,93 @@ def _arg_readings(args: list):
         yield out
 
 
+def _here_strings(args: list) -> list:
+    """The words of `args` that are the text of a here-string (`<<< TEXT`, `<<<TEXT`, `0<<< TEXT`)."""
+    out = []
+    for j, w in enumerate(args):
+        m = _REDIRECT.match(w)
+        if m and m.group(1) == '<<<':
+            target = m.group(2) or (args[j + 1] if j + 1 < len(args) else '')
+            if target:
+                out.append(target)
+    return out
+
+
+_ENV_VALUED = 'uCaP'      # the short options of env that take a value (`-u NAME`, `-C DIR`, `-a ARG`, BSD `-P PATH`)
+
+
+def _env_split_strings(args: list) -> list:
+    """The strings of `env -S STRING` / `--split-string=STRING` (and a cluster such as `-iS STRING`, or `-STRING` glued): env splits
+    each into words and runs them, so it is a command text. `args` are the words after `env`; only its options and `NAME=value`
+    words are read (the first other word is the command)."""
+    out, j, n = [], 0, len(args)
+    while j < n:
+        w = args[j]
+        if w == '--':
+            break
+        if w.startswith('--') and len(w) > 2:
+            name, eq, val = w[2:].partition('=')
+            if 'split-string'.startswith(name):      # getopt_long takes an unambiguous prefix (`--split`, `--s`)
+                if eq:
+                    out.append(val)
+                elif j + 1 < n:
+                    out.append(args[j + 1])
+                    j += 1
+            elif name in ('unset', 'chdir', 'argv0') and not eq:
+                j += 1      # the next word is the value
+        elif w.startswith('-') and len(w) > 1:
+            letters = w[1:]
+            for p, ch in enumerate(letters):
+                if ch == 'S' or ch in _ENV_VALUED:
+                    rest = letters[p + 1:]
+                    val = rest or (args[j + 1] if j + 1 < n else '')
+                    if ch == 'S' and val:
+                        out.append(val)
+                    if not rest:
+                        j += 1
+                    break
+        elif not re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', w):
+            break      # the command word
+        j += 1
+    return out
+
+
+_PRODUCERS = frozenset(('echo', 'printf'))
+
+
+def _piped_shell_texts(segs: list) -> list:
+    """The texts that an `echo` / `printf` producer of a pipeline hands to a shell that reads standard input: `echo 'cmd' | bash`,
+    `printf '%s\\n' 'cmd' | sh -s`. Only when the LAST segment is such a shell (no `-c`, no script file: `_shell_invocation`), and
+    only the literal arguments of an echo or printf producer are texts: the arguments joined, for printf each argument as well
+    (the format string is one), each also with `\\n` read as a newline (as `echo -e` and printf write it). What `cat FILE` or any
+    other program prints is not known to the gate (accepted limit, as before)."""
+    if len(segs) < 2:
+        return []
+    shell = False
+    for tail in _heads_named(segs[-1], _SHELLS):
+        shell = shell or any(_shell_invocation(reading, 0)[1] for reading in _arg_readings(list(tail[1:])))
+    if not shell:
+        return []
+    out, seen = [], set()
+    for seg in segs[:-1]:
+        for tail in _heads_named(seg, _PRODUCERS):
+            producer = os.path.basename(tail[0])
+            args = [w for w in tail[1:] if not _REDIRECT.match(w)]
+            while producer == 'echo' and args and re.fullmatch(r'-[neE]+', args[0]):
+                args = args[1:]
+            if not args:
+                continue
+            for text in [' '.join(args)] + (args if producer == 'printf' and len(args) <= 16 else []):
+                for variant in (text, text.replace('\\n', '\n')):
+                    if variant not in seen:
+                        seen.add(variant)
+                        out.append(variant)
+                        # a text is judged on top of the command that holds it: a long one is charged heavily to the shared work
+                        # budget, so that a few tens of thousands of characters of words (3 s of judging each) are refused, not ground through
+                        _charge(8 * len(variant))
+    return out
+
+
 def _exec_texts(words: list) -> list:
     """The shell texts a simple command (its words, quotes removed) hands to another shell: the string of `bash -c`, `sh -c`
     and the other shells, and the joined arguments of `eval`. Found at ANY place of the command, so a wrapper with options,
@@ -2312,8 +2422,18 @@ def _exec_texts(words: list) -> list:
         # a shell by name, or a word the gate cannot read (`$sh`, `/bin/ba?h`, a substitution) that is followed by a `-c` cluster
         unreadable = _UNREADABLE_HEAD.search(w) and k + 1 < len(words) and _C_CLUSTER.fullmatch(words[k + 1])
         if head in _SHELLS or unreadable:
+            stdin = False
             for reading in _arg_readings(words[k + 1:]):
-                out.extend(_shell_c_texts(reading, 0))
+                texts, reads = _shell_invocation(reading, 0)
+                out.extend(texts)
+                stdin = stdin or reads
+            if stdin:
+                out.extend(_here_strings(words[k + 1:]))      # `bash <<< 'cmd'`: the shell reads its script from the here-string
+        elif head == 'env':
+            texts = _env_split_strings(words[k + 1:])      # `env -S 'cmd args'`: env splits the string and runs it
+            if not texts:
+                continue
+            out.extend(texts)
         elif head == 'eval':
             for args in _arg_readings(words[k + 1:]):
                 if args[:1] == ['--']:
@@ -2768,6 +2888,8 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         deny('the command nests command bodies deeper than the gate can look through')
     for segs in _pipelines(plain_cmd):
         _check_find_pipe(segs, cwd)
+        for text in _piped_shell_texts(segs):
+            _judge_text(text, cwd, depth + 1)      # `echo 'cmd' | bash`: the producer's literal text is the script the shell runs
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
