@@ -12,6 +12,7 @@ import { redactParkedForLog } from './park-forensics.js'
 import { tryAcquireSessionSendLane, type SendLockMode, withSessionSendLock } from './session-send-lock.js'
 import { buildTmuxInvocation, classifyRunState, classifyRunStateFromExit, ensureControlDir, sessionInList, type AgentRunState } from './ssh-tmux.js'
 import { parseTelegramToken } from './telegram.js'
+import { callSiteStatsEnabled, createCallSiteStats, TMUX_CALLSITE_STATS_ENV } from './tmux-callsite-stats.js'
 import { execFileSync, execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { resolveAgentProvider } from './agent-process-config.js'
@@ -64,7 +65,13 @@ export function shSingleQuote(value: string): string {
 // byte-identical to the prior direct local tmux call. Remote calls get a larger
 // default timeout because an ssh round-trip (handshake + remote exec) is slower
 // than a local fork; ServerAlive/ConnectTimeout in SSH_OPTS bound a dead host.
+// Opt-in call-site counter (MARVEEN_TMUX_CALLSITE_STATS=1, read ONCE here). Unset: `callSiteStats` is null, the two
+// wrappers pay one null test, and no timer or stack capture exists. Covers only runTmux and captureTmux.
+const callSiteStats = callSiteStatsEnabled(process.env[TMUX_CALLSITE_STATS_ENV]) ? createCallSiteStats() : null
+const OWN_FILE = 'agent-process-session'
+
 export function runTmux(host: string | null, tmuxArgs: string[], opts: { timeout?: number } = {}): void {
+  if (callSiteStats) callSiteStats.record(String(tmuxArgs[0] ?? ''), OWN_FILE)
   // Ensure the private ControlMaster socket dir exists before ANY remote ssh
   // call (idempotent, ~free). Without this a watcher-first remote call after a
   // marveen restart would lose connection multiplexing and re-handshake each tick.
@@ -79,6 +86,7 @@ export function runTmux(host: string | null, tmuxArgs: string[], opts: { timeout
 }
 
 export function captureTmux(host: string | null, tmuxArgs: string[], opts: { timeout?: number } = {}): string {
+  if (callSiteStats) callSiteStats.record(String(tmuxArgs[0] ?? ''), OWN_FILE)
   if (host) ensureControlDir()
   const inv = buildTmuxInvocation(host, tmuxBin(), tmuxArgs)
   // stdout piped (we return it); stderr piped too so tmux's `can't find session`
