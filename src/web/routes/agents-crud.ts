@@ -31,7 +31,6 @@ import {
   writeAgentAuthMode,
   writeAgentClaudePlan,
   writeAgentMemoryIsolation,
-  readAgentRemoteHost,
   readAgentVoiceConfig,
   writeAgentVoiceConfig,
   writeAgentMcpScope,
@@ -52,18 +51,16 @@ import {
   type TeamConfig,
 } from '../agent-team.js'
 import { sendAvatarChangeMessage } from '../telegram.js'
-import { isMainChannelsAgent, MAIN_CHANNELS_SESSION } from '../main-agent.js'
+import { isMainChannelsAgent } from '../main-agent.js'
 import {
   writeAgentSettingsFromProfile,
   scaffoldAgentDir,
   generateClaudeMd,
   generateSoulMd,
 } from '../agent-scaffold.js'
-import { isAgentRunning, agentSessionName, capturePane, paneCurrentCommand, stopAgentProcess } from '../agent-process.js'
-import { activityState, type ActivityState } from '../pane-liveness.js'
+import { isAgentRunning, stopAgentProcess } from '../agent-process.js'
 import { removeDesiredAgent } from '../agent-desired-state.js'
 import { readContextTokensFromProjectDir } from '../active-model.js'
-import { detectPermissionMode } from '../../pane-state.js'
 import { checkAgentPutFields, AGENT_PUT_WRITABLE_FIELDS } from '../agent-put-fields.js'
 import { loadProfileTemplate, resolveProfilePlaceholders } from '../profiles.js'
 import { sanitizeAgentName } from '../sanitize.js'
@@ -144,7 +141,8 @@ import { suggestForAgent, type AgentSignals } from '../model-suggest.js'
 import { getTokenSummary } from '../token-usage.js'
 import { listScheduledTasks } from '../scheduled-tasks-io.js'
 import { oneLine } from '../approval-owner-notice.js'
-import { remotePaneCache, agentRunStateCached, getAgentDetail, listAgentSummaries, assertAgentExists, tenantSummaryFields } from './agents-helpers.js'
+import { getAgentDetail, listAgentSummaries, assertAgentExists, tenantSummaryFields } from './agents-helpers.js'
+import { collectActivityEntries, scopeActivityEntries } from './agents-activity.js'
 import { visibleAgentSet, callerCanSeeAgent, scopeTenantFieldsToCaller, isAdminCaller } from './agent-tenant-scope.js'
 import { buildTenantViews } from './team-tenant-view-data.js'
 
@@ -183,70 +181,11 @@ export async function tryHandleAgentsCrud(ctx: RouteContext, webDir: string): Pr
   // fleet, not just sub-agents. Restored after #226 dropped this route while the
   // frontend kept calling /api/agents/activity (which then 404'd the panel).
   if (path === '/api/agents/activity' && method === 'GET') {
-    // A session that still exists is not an agent that still answers: when the CLI exits, tmux leaves a bare shell in
-    // the pane, which the pane text alone would read as a healthy 'idle'. activityState pairs the pane text with the
-    // pane's foreground command so that leftover is named 'dead' (see pane-liveness.ts). The command is read for
-    // LOCAL sessions only: a remote agent would need another ssh round trip on every 3s poll, so it keeps the
-    // previous behaviour (no command, never 'dead').
-    const label = (running: boolean, pane: string | null, paneCommand: string | null = null): ActivityState =>
-      activityState({ running, pane, paneCommand })
-    const tailOf = (pane: string | null): string[] =>
-      pane === null
-        ? []
-        : pane
-            .split('\n')
-            .map(l => l.replace(/\s+$/, ''))
-            .filter(l => l.trim().length > 0)
-            .slice(-8)
-
-    // The permission mode the agent is sitting in. Every mode counts as idle
-    // for delivery, so `state` alone cannot distinguish "working normally" from
-    // "will stop at its first tool call waiting for an approval nobody is
-    // watching for" -- an agent spent hours in the second case on 2026-07-27
-    // while the dashboard showed it as perfectly idle.
-    const modeOf = (running: boolean, pane: string | null): string | null =>
-      running && pane !== null ? detectPermissionMode(pane) : null
-
-    const entries: Array<{ name: string; isMain: boolean; running: boolean; state: string; mode: string | null; tail: string[] }> = []
-
-    // Non-admin: only the agents their tenant may see, and never the main
-    // agent's channels session (the tail is live pane output).
+    // Non-admin: only the agents their tenant may see, and never the main agent's channels session (the tail is live
+    // pane output). The pass itself (agents-activity.ts) is shared and cached for 2 s and holds EVERY agent's tail, so
+    // the scoping below runs per request on the cached result, never before it.
     const visible = await visibleAgentSet(ctx)
-
-    // Main agent runs in the --channels session, not agent-<name>.
-    if (visible === null) {
-      const mainPane = capturePane(MAIN_CHANNELS_SESSION)
-      const running = mainPane !== null
-      const mainPaneCommand = running ? paneCurrentCommand(MAIN_CHANNELS_SESSION) : null
-      entries.push({
-        name: MAIN_AGENT_ID,
-        isMain: true,
-        running,
-        state: label(running, mainPane, mainPaneCommand),
-        mode: modeOf(running, mainPane),
-        tail: tailOf(mainPane),
-      })
-    }
-
-    for (const name of listAgentNames()) {
-      if (visible !== null && !visible.has(name)) continue
-      // Remote agents: resolve run state + pane through the short-TTL caches so
-      // this 3s-polled endpoint never blocks the event loop on an ssh timeout.
-      const host = readAgentRemoteHost(name)
-      const runState = agentRunStateCached(name, host != null)
-      const running = runState === 'running'
-      let pane: string | null = null
-      if (running) {
-        pane = host
-          ? remotePaneCache.getOrRefresh(name, Date.now(), () => capturePane(agentSessionName(name), host), null)
-          : capturePane(agentSessionName(name))
-      }
-      const paneCommand = running && !host ? paneCurrentCommand(agentSessionName(name)) : null
-      const state = runState === 'unreachable' ? 'unreachable' : label(running, pane, paneCommand)
-      entries.push({ name, isMain: false, running, state, mode: modeOf(running, pane), tail: tailOf(pane) })
-    }
-
-    jsonMaybeGzip(req, res, entries)
+    jsonMaybeGzip(req, res, scopeActivityEntries(collectActivityEntries(), visible))
     return true
   }
 

@@ -1,7 +1,10 @@
 // vitest.pg.config.ts globalSetup: the PG tests need a server, so a missing or unreachable one fails the run here
 // with a clear message instead of failing every test (or, worse, skipping them).
+// After the server check it sweeps the databases that runs which died before their teardown left behind
+// (helpers/pg-test-sweep.ts): never fails the run, only a local server, one info line.
 import pg from 'pg'
 import { PG_TEST_URL_ENV, pgTestUrl } from '../helpers/pg-test-db.js'
+import { sweepStalePgTestDatabases, sweepSummary } from '../helpers/pg-test-sweep.js'
 
 export default async function setup(): Promise<void> {
   const url = pgTestUrl()
@@ -14,4 +17,6 @@ export default async function setup(): Promise<void> {
   } finally {
     await client.end().catch(() => undefined)
   }
+  const swept = await sweepStalePgTestDatabases({ url })
+  if (swept.skipped === null) console.info(sweepSummary(swept))
 }

@@ -1395,6 +1395,9 @@ async function refreshAgentLiveState(agentId) {
   const item = document.getElementById('metaAgentStateItem')
   const val = document.getElementById('metaAgentStateValue')
   if (!item || !val) { stopAgentLivePoll(); return }
+  // A hidden tab asks nobody: each request is a pass over the fleet's tmux sessions on the server. The next tick after
+  // the tab is visible again refreshes (the modal keeps its last reading until then).
+  if (document.hidden) return
   let state = null
   try {
     const res = await fetch('/api/agents/activity')
