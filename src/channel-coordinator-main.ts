@@ -12,7 +12,7 @@
 // This coordinator is a SILENT BACKFILL safety-net: while the native channel is
 // UP it does NOTHING (no getUpdates, so no 409, native owns inbound). Only when
 // the native is observed DOWN (process gone, or alive-but-wedged per a stale
-// keepalive) does it poll getUpdates, write to store/claudeclaw.db
+// keepalive) does it poll getUpdates, write to the database
 // (incoming_events), and hand off to Marveen via the existing agent_messages
 // queue + message-router (which delivers it as channel-inbound -- reply-
 // expected, body untrusted).
