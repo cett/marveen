@@ -63,7 +63,7 @@ function writeJson(p: string, v: unknown): void {
 async function cmdPrepare(argv: string[]): Promise<number> {
   const out = resolve(arg(argv, '--out', 'store/eval')!)
   const src = resolve(arg(argv, '--src', join(process.env['MARVEEN_LIVE_STORE'] ?? 'store', 'claudeclaw.db'))!)
-  if (!existsSync(src)) { console.error('FAIL source db not found:', src); return 2 }
+  if (!existsSync(src)) { console.error('FAIL source db not found:', src, '(an eval dir is prepared from the SQLite file; once the archive is deleted no new one can be, an already prepared dir keeps its own copy)'); return 2 }
   mkdirSync(out, { recursive: true, mode: 0o700 })
   const dest = join(out, 'claudeclaw.db')
   if (existsSync(dest) && !argv.includes('--force')) { console.error('FAIL', dest, 'exists (use --force to replace)'); return 2 }

@@ -61,7 +61,7 @@ async function cmdLoad(argv: string[]): Promise<number> {
   const admin = adminUrl()
   if (!admin) { console.error(`FAIL set MARVEEN_PG_EVAL_URL (an admin URL of a throwaway PostgreSQL server)`); return 2 }
   const sqlitePath = join(dir, 'claudeclaw.db')
-  if (!existsSync(sqlitePath)) { console.error('FAIL no eval copy at', sqlitePath); return 2 }
+  if (!existsSync(sqlitePath)) { console.error('FAIL no eval copy at', sqlitePath, '(load reads the SQLite copy that recall-eval.ts prepare made in the eval dir; it never reads the live database)'); return 2 }
 
   const database = `${SCRATCH_DB_PREFIX}${randomBytes(4).toString('hex')}`
   assertScratchDatabaseName(database)
