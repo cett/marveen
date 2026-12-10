@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockExecFileSync = vi.hoisted(() => vi.fn())
-const state = vi.hoisted(() => ({ agents: [] as string[], failCapture: new Set<string>() }))
+const state = vi.hoisted(() => ({ agents: [] as string[], failCapture: new Set<string>(), hosts: {} as Record<string, string>, recoverCalls: [] as unknown[][] }))
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -16,7 +16,18 @@ vi.mock('node:child_process', async (importOriginal) => {
 })
 vi.mock('../web/agent-config.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../web/agent-config.js')>()
-  return { ...actual, listAgentNames: () => state.agents, readAgentRemoteHost: () => null }
+  return { ...actual, listAgentNames: () => state.agents, readAgentRemoteHost: (name: string) => state.hosts[name] ?? null }
+})
+// The real recovery, observed: which sessions the sweep handed to it, and with which pane.
+vi.mock('../web/channel-monitor.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../web/channel-monitor.js')>()
+  return {
+    ...actual,
+    recoverStuckInputForSession: (...a: Parameters<typeof actual.recoverStuckInputForSession>) => {
+      state.recoverCalls.push(a)
+      return actual.recoverStuckInputForSession(...a)
+    },
+  }
 })
 vi.mock('../web/channel-mcp-reconnect.js', () => ({ resolveAgentSession: (name: string) => `agent-${name}` }))
 
@@ -56,6 +67,8 @@ beforeEach(() => {
   resetSessionsSnapshot()
   state.agents = []
   state.failCapture.clear()
+  state.hosts = {}
+  state.recoverCalls = []
   vi.useFakeTimers()
   vi.setSystemTime(8_000_000)
 })
@@ -113,5 +126,76 @@ describe('recoverStuckInputForSession with a pane the caller already captured', 
     const next = await recoverStuckInputForSession('agent-x', { ...NO_STATE }, THRESHOLDS, true, { pane: parked })
     expect(next.parkedSig).not.toBeNull() // the box was read as parked from the handed pane
     expect(spawns['capture-pane']).toBeUndefined() // and not re-read (nothing acts yet inside the confirm window)
+  })
+})
+
+// A parked paste: the TUI collapsed a long prompt into a placeholder stub in the input box.
+const PASTE_PANE = ['', SEP, '❯ [Pasted text #1 +40 lines]', SEP, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')
+
+describe('a parked paste ends the tick for its session', () => {
+  it('the normal recovery is not run in the same tick (and it still gets the shared pane for a session without a paste)', async () => {
+    state.agents = ['ag0', 'ag1']
+    const { capturesOf } = fakeTmux(state.agents)
+    // ag0 shows a parked paste, ag1 and the main session an idle box
+    const base = mockExecFileSync.getMockImplementation()!
+    mockExecFileSync.mockImplementation((file: string, args: string[]) =>
+      args[0] === 'capture-pane' && args[args.indexOf('-t') + 1] === 'agent-ag0' ? (base(file, args), PASTE_PANE) : base(file, args))
+    await oneSweep()
+    const sessionsHanded = state.recoverCalls.map((c) => c[0])
+    expect(sessionsHanded).not.toContain('agent-ag0') // handled by the parked-paste path alone
+    expect(sessionsHanded).toContain('agent-ag1')
+    expect(sessionsHanded).toContain(MAIN_CHANNELS_SESSION)
+    expect(state.recoverCalls.find((c) => c[0] === 'agent-ag1')![4]).toEqual({ pane: IDLE_PANE }) // the one capture is handed on
+    expect(capturesOf['agent-ag0']).toBe(1)
+  })
+})
+
+describe('the snapshot belongs to the agent\'s host', () => {
+  /** A fake tmux for a local box with only the main session, and one remote host that answers over ssh. */
+  function fakeLocalAndRemote(remote: { sessions: string[] } | { fails: number }) {
+    const seen = { remoteList: 0, remoteCapture: 0, localList: 0, localCapture: 0 }
+    mockExecFileSync.mockImplementation((file: string, args: string[]) => {
+      if (file === 'ssh') {
+        const cmd = String(args[args.length - 1])
+        if (cmd.includes('list-sessions')) {
+          seen.remoteList++
+          if ('fails' in remote) throw Object.assign(new Error('ssh: connect failed'), { status: remote.fails })
+          return remote.sessions.join('\n') + '\n'
+        }
+        if (cmd.includes('capture-pane')) { seen.remoteCapture++; return IDLE_PANE }
+        return ''
+      }
+      if (args[0] === 'list-sessions') { seen.localList++; return `${MAIN_CHANNELS_SESSION}\n` }
+      if (args[0] === 'capture-pane') { seen.localCapture++; return IDLE_PANE }
+      return ''
+    })
+    return seen
+  }
+
+  it('a remote agent is decided from ITS host\'s sessions: running there (and absent locally) means its pane is read over ssh', async () => {
+    state.agents = ['r0']
+    state.hosts = { r0: 'laptop' }
+    const seen = fakeLocalAndRemote({ sessions: ['agent-r0'] })
+    await oneSweep()
+    expect(seen.remoteList).toBe(1)
+    expect(seen.remoteCapture).toBeGreaterThan(0)
+  })
+
+  it('an agent absent from the sessions of its own host is stopped: no pane is read', async () => {
+    state.agents = ['r0']
+    state.hosts = { r0: 'laptop' }
+    const seen = fakeLocalAndRemote({ sessions: ['agent-other'] })
+    await oneSweep()
+    expect(seen.remoteList).toBe(1)
+    expect(seen.remoteCapture).toBe(0)
+  })
+
+  it('an UNREACHABLE host (ssh exit 255) is not running: no pane is read', async () => {
+    state.agents = ['r0']
+    state.hosts = { r0: 'laptop' }
+    const seen = fakeLocalAndRemote({ fails: 255 })
+    await oneSweep()
+    expect(seen.remoteList).toBe(1)
+    expect(seen.remoteCapture).toBe(0)
   })
 })
