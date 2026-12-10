@@ -1223,6 +1223,8 @@ STDIN_PATH_SPELLINGS = [
     # the link is behind a `..` in front of it, in another case, behind a `.`, named by a glob; a descriptor link followed by `..`
     '/x/../../proc/self/cwd/../../../stdin', '../proc/self/cwd/../../../stdin', '/PROC/self/CWD/../../../stdin', '/proc/self/cwd/./../../../stdin',
     '/pr?c/self/cwd/../../../stdin', '/p*/self/root/../../../stdin', '/dev/fd/3/../../../stdin', '/proc/self/fd/3/../../../../x', '/proc/$x/cwd/../../../stdin',
+    # a start the fold does not know (the home directory), a glob or an expansion for the process of a descriptor link
+    '~/../../../dev/stdin', '~/../../../proc/self/fd/0', '$HOME/../../../dev/stdin', '/pr?c/$$/fd/0', '/p*/1234/fd/0', '/[p]roc/$$/fd/0', '/?ev/fd/0/x', '/d*/stdin2',
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),

@@ -2464,7 +2464,7 @@ def _is_stdin_path(w: str) -> bool:
     when it starts with `..` (it can lead to `/dev`); `cd /dev; bash stdin` is not followed (a limit)."""
     if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
         return True
-    if not w or not (w.startswith('/') or w.startswith('..') or _WILD_CHARS.search(w)):
+    if not w or not (w.startswith(('/', '..', '~')) or _WILD_CHARS.search(w)):      # `~/../../dev/stdin`: the home directory is a start the fold does not know
         return False
     alts = [w]
     if '{' in w:
@@ -2491,6 +2491,11 @@ def _is_stdin_path(w: str) -> bool:
         if _WILD_CHARS.search(p):
             q = _GLOB_SET.sub('?', p.lower())      # every `[...]` set (negated, a range, a class) is one character of any value: a superset
             if any(fnmatch.fnmatchcase(s, q) for s in _STDIN_SPELLINGS):
+                return True
+            # the first part of an absolute pattern can be `dev` or `proc` (`/pr?c/$$/fd/0`, `/p*/1234/fd/0`): the descriptors of a
+            # process the list of spellings does not name, whatever follows is read as standard input
+            first = q[1:].split('/', 1)[0] if q.startswith('/') else ''
+            if first and _WILD_CHARS.search(first) and (fnmatch.fnmatchcase('dev', first) or fnmatch.fnmatchcase('proc', first)):
                 return True
     return False
 
