@@ -1074,16 +1074,27 @@ def _words(line: str) -> list:
     try:
         toks = shlex.split(line, posix=True)
     except ValueError:
+        # an unparsable line (a comment with an odd quote, `# it's`: shlex has no comment) is cut at spaces; a name that a quote or a
+        # backslash cuts short is braced in the TEXT first, so that `"$x"grep` is read as `${x}grep` here as well (never as `$xgrep`)
         out = []
-        for w in line.split():
+        for w in _raw_cut(line).split():
             q = _QWord(re.sub(r'[\\\'"]', '', w))
             out.append(q)
         return out
     scanned = _scan_masks(line)
     agree = scanned is not None and len(scanned) == len(toks) and all(t == s[0] for t, s in zip(toks, scanned))
-    view = _shlex_view(line) if _CUT_NAME_HINT.search(line) else None
+    hint = _CUT_NAME_HINT.search(line) is not None
+    view = _shlex_view(line) if hint else None
     if view is not None and len(view) != len(toks):
         view = None
+    if hint and view is None:
+        # the cut names could not be placed through the view of shlex (it did not parse, or read other words than the main reading):
+        # never a silent pass. The names are braced in the text and the line is split again; no quote state (it is unknown)
+        try:
+            toks = shlex.split(_raw_cut(line), posix=True)
+        except ValueError:
+            pass
+        agree = False
     out = []
     for k, t in enumerate(toks):
         mask = scanned[k][1] if agree else None      # the scanner and shlex must read the same words, or the state is unknown
@@ -1100,6 +1111,14 @@ def _words(line: str) -> list:
 # a removed quote cuts is written `${x}` so that every rule that reads an expansion (an empty word, a word that may be the command
 # word) reads this one too.
 _CUT_NAME_HINT = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*["\'\\]')
+_RAW_CUT = re.compile(r'\$([A-Za-z_][A-Za-z0-9_]*)(?=["\'\\])')
+
+
+def _raw_cut(line: str) -> str:
+    """The line with every `$name` that a quote or a backslash follows written `${name}`, by the TEXT alone (no parse, no quote state):
+    the reading of a line that shlex does not parse or that the view does not fit. It braces a `$name` in single quotes too (a
+    superset: the word then reads as an expansion, which only adds readings)."""
+    return _RAW_CUT.sub(lambda m: '${' + m.group(1) + '}', line)
 _NAME_START = re.compile(r'[A-Za-z_]')
 _NAME_CHAR = re.compile(r'[A-Za-z0-9_]')
 

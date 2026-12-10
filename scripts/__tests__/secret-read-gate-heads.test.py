@@ -1277,6 +1277,58 @@ QUOTED_HEADS = ['"$x"%R', '$x""%R', '$x\\%R', '"$x""$x"%R', 'sudo -n "$x"%R', 'e
 SHORT_TAILS = ['', ';', ' &&  true']
 
 
+# The end of the line decides how shlex reads the line: shlex has no comment, so a comment with an ODD quote (`# it's`) makes the whole
+# line unparsable, and the unparsable reading used to drop the cut name (`"$x"grep` read as `$xgrep`, no head rule ran). The tails vary the
+# comment and the quote parity, the heads the glued forms; every reader, in the contexts that put the text in front of the end.
+GLUED_HEADS = QUOTED_HEADS + ["$x''%R", '${y}"$x"%R', "'$y'\"$x\"%R", 'echo a; "$x"%R']
+COMMENT_TAILS = ['', " #don't", " # it's", ' # "x', ' # a"b', " ;# it's", " # it's\n", "\n# it's", " # `x", " # 'a' 'b", " &&true # it's", ' # "a" "b"']
+GLUED_CONTEXTS = [CONTEXTS[0], CONTEXTS[3], CONTEXTS[7], CONTEXTS[8]]      # top level, bash -c, after ;, after &&
+
+
+class GluedVariableWithACommentTail(Install):
+    def cell(self, head, reader, tail, ctx):
+        return ctx[1](self.sub(head.replace('%R', reader) + tail))
+
+    def test_a_glued_variable_is_cut_whatever_the_comment_and_its_quotes_are(self):
+        missed = []
+        for head in GLUED_HEADS:
+            for harmful, _ok in READERS:
+                for tail in COMMENT_TAILS:
+                    for ctx in GLUED_CONTEXTS:
+                        if not self.refused(self.cell(head, harmful, tail, ctx)):
+                            missed.append((head, harmful, tail, ctx[0]))
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:5]))
+
+    def test_the_same_shapes_over_a_harmless_reader_stay_allowed(self):
+        over = []
+        for head in GLUED_HEADS:
+            for _bad, harmless in READERS:
+                for tail in COMMENT_TAILS:
+                    for ctx in GLUED_CONTEXTS:
+                        if self.refused(self.cell(head, harmless, tail, ctx)):
+                            over.append((head, harmless, tail, ctx[0]))
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:5]))
+
+    def test_the_words_of_a_line_that_shlex_does_not_parse_carry_the_cut_name(self):
+        w = lambda line: [str(x) for x in self.mod._words(line)]
+        self.assertEqual(w("\"$x\"grep -rn foo # it's"), ['${x}grep', '-rn', 'foo', '#', "its"])
+        self.assertEqual(w("$x\\grep -rn foo # it's")[0], '${x}grep')
+        self.assertEqual(w('gr"$x"ep -r # a"b')[0], 'gr${x}ep')
+        self.assertEqual(w("echo $HOME # it's")[:2], ['echo', '$HOME'])            # nothing cut: the word as it was
+
+    def test_a_view_that_does_not_fit_is_no_silent_pass(self):
+        # the second way out: the line parses, the view of the cut names does not fit it (here: forced), the names are cut by text
+        real = self.mod._shlex_view
+        self.mod._shlex_view = lambda line: None
+        try:
+            words = [str(x) for x in self.mod._words('"$x"grep -rn foo store')]
+            self.assertEqual(words, ['${x}grep', '-rn', 'foo', 'store'])
+            q = self.mod._words('"$x"grep -rn foo')[0]
+            self.assertIsNone(q.mask)                                              # the quote state is unknown, and says so
+        finally:
+            self.mod._shlex_view = real
+
+
 class VariableGluedToTheCommandWord(Install):
     def test_the_name_a_quote_cuts_is_braced(self):
         def w(line):
