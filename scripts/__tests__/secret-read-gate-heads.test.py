@@ -1209,6 +1209,10 @@ STDIN_PATH_SPELLINGS = [
     '/dev/./fd/0', '/dev/fd/00', '/dev/../proc/self/fd/0',
     '/dev/st?in', '/dev/st*', '/dev/s[t]din', '/dev/fd/[0]', '/dev/fd/?', '/dev/fd/*', '/d?v/stdin', '/*/stdin', '/proc/self/fd/[0]',
     '/dev/std{in,}', '/dev/{stdin,null}', '/dev/fd/{0,1}', '/dev/{fd/0,null}', '/dev/std$x', '/dev/std`x`', '/dev/fd/$x',
+    # the shell's bracket syntax is richer than fnmatch's; the links of /proc that lead back to /dev; the case of the letters
+    '/dev/fd/[!1-9]', '/dev/fd/[^1-9]', '/dev/fd/[[:digit:]]', '/dev/fd/[0-9]', '/d[^x]v/stdin', '/d[[:alpha:]]v/stdin',
+    '/proc/self/task/1/fd/0', '/proc/self/root/dev/stdin', '/proc/1/root/dev/fd/0', '/proc/self/root/proc/self/fd/0', '/proc/self/cwd/../../dev/stdin',
+    '/DEV/STDIN', '/Dev/Fd/0', '/PROC/SELF/FD/0',
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),

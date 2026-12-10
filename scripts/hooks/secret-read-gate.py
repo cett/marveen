@@ -2412,7 +2412,8 @@ def _shell_c_texts(words: list, i: int) -> list:
     return _shell_invocation(words, i)[0]
 
 
-_STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)/fd/[0-9]+)')
+_STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)(?:/task/[0-9]+)?/fd/[0-9]+)', re.IGNORECASE)
+_PROC_JUMP = re.compile(r'^/proc/[^/]*/(?:root|cwd)(?:/|$)', re.IGNORECASE)      # `/proc/self/root/dev/stdin`: a link that leads out of /proc, where it ends is not decided
 _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
 
 
@@ -2421,7 +2422,8 @@ _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a scr
 _STDIN_SPELLINGS = (['/dev/stdin'] + ['/dev/fd/%d' % n for n in range(10)] + ['/proc/self/fd/%d' % n for n in range(10)]
                     + ['/proc/thread-self/fd/%d' % n for n in range(10)])
 _WILD_CHARS = re.compile(r'[*?\[{$`\\]')
-_UNDER_DEV = re.compile(r'(?:^|/)(?:dev|proc)(?:/|$)')
+_UNDER_DEV = re.compile(r'(?:^|/)(?:dev|proc)(?:/|$)', re.IGNORECASE)
+_GLOB_SET = re.compile(r'\[(?:\[:[a-z]+:\]|[^\]])*\]')
 
 
 def _normal_path(p: str) -> str:
@@ -2449,9 +2451,12 @@ def _is_stdin_path(w: str) -> bool:
     here-string just as it does without a file word.
     The WAY the path is written does not decide: it is folded first (`_normal_path`: `/dev/./stdin`, `//dev/stdin`, `/dev//stdin`,
     `/dev/../dev/stdin`). A word with a glob or a brace group (`/dev/st?in`, `/dev/std{in,}`, `/dev/fd/[0]`, `/d?v/stdin`) is read as
-    standard input when it can match one of the spellings in `_STDIN_SPELLINGS`, and a word under `/dev` or `/proc` with an expansion
-    in it (`/dev/std$x`, a backtick, a backslash) is read as standard input too: undecided is standard input (a superset: what is piped
-    to the shell is then judged as a script, which a shell that reads another file does not run). A relative word is judged only
+    standard input when it can match one of the spellings in `_STDIN_SPELLINGS` (every `[...]` set counts as any one character: the
+    shell's bracket syntax is richer than fnmatch's), and a word under `/dev` or `/proc` with a glob, a brace group or an expansion in it
+    (`/dev/std$x`, `/dev/fd/[!1-9]`) is read as standard input without matching; so is a link that leads out of `/proc`
+    (`/proc/self/root/dev/stdin`, `/proc/self/cwd/...`) and a descriptor of a task (`/proc/self/task/1/fd/0`). The letters are compared in
+    either case. Undecided is standard input (a superset: what is piped to the shell is then judged as a script, which a shell that
+    reads another file does not run). A link the agent made itself (`ln -s /dev/stdin x; bash x`) is not followed (a limit). A relative word is judged only
     when it starts with `..` (it can lead to `/dev`); `cd /dev; bash stdin` is not followed (a limit)."""
     if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
         return True
@@ -2467,10 +2472,15 @@ def _is_stdin_path(w: str) -> bool:
         p = _normal_path(alt)
         if p.startswith('..'):
             p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)
-        if _STDIN_PATH.fullmatch(p) is not None:
+        if _STDIN_PATH.fullmatch(p) is not None or _PROC_JUMP.match(p) or _PROC_JUMP.match(alt):
             return True
-        if _WILD_CHARS.search(p) and (_UNDER_DEV.search(p) and re.search(r'[$`\\]', p) or any(fnmatch.fnmatchcase(s, p) for s in _STDIN_SPELLINGS)):
-            return True
+        # a word with a glob, a brace group or an expansion that lies under /dev or /proc is standard input (undecided: the shell's
+        # bracket syntax (`[!1-9]`, `[^1-9]`, `[[:digit:]]`) is richer than fnmatch's, so no pattern is matched there); a pattern
+        # elsewhere (`/d?v/stdin`, `/*/stdin`) is matched against the spellings, in either case of letters
+        if _WILD_CHARS.search(p):
+            q = _GLOB_SET.sub('?', p.lower())      # every `[...]` set (negated, a range, a class) is one character of any value: a superset
+            if _UNDER_DEV.search(p) or any(fnmatch.fnmatchcase(s, q) for s in _STDIN_SPELLINGS):
+                return True
     return False
 
 
