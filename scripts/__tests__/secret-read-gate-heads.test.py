@@ -52,6 +52,7 @@ class Install(unittest.TestCase):
                          ('src/a.ts', 'export const a = 1\n'), ('docs/readme.md', 'docs\n'), ('docs.md', 'the dashboard-token and agent-token docs\n')]:
             with open(os.path.join(cls.root, rel), 'w', encoding='utf-8') as fh:
                 fh.write(txt)
+        os.symlink(os.path.join(cls.root, 'store', '.claim-signing-key'), os.path.join(cls.root, 'work', 'keylink'))      # a name that does not show the key
         spec = importlib.util.spec_from_file_location('gate_under_test_heads', cls.gate)
         cls.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.mod)
@@ -325,6 +326,71 @@ class ShellInvocationOperands(Install):
             with self.subTest(cmd=cmd):
                 self.assert_exit_denied(self.run_gate(self.sub(cmd)), cmd)
         self.assert_exit_allowed(self.run_gate("bash -noprofile --norc -c 'ls'"), 'allowed')
+
+
+# A token file named through a parameter expansion: the dotted name appears only once the expansion is read as empty or as its text.
+EXPANSION_PATHS = [
+    'cat agents/agent-a/${x:+a}.agent-token', 'cat agents/agent-a/${x:-.agent-token}', 'cat agents/agent-a/${x-.agent-token}',
+    'cat agents/agent-a/${x+.agent-token}', 'cat agents/agent-a/${x:=.agent-token}', 'cat agents/agent-a/${x}.agent-token',
+    'cat agents/agent-a/$(true).agent-token', 'cat agents/agent-a/`true`.agent-token', 'cat agents/agent-a/$x.agent-token',
+    'cat store/${x:-.operator-token}', 'cat store/${x:+a}.operator-token', 'cat ./${x:-.agent-token}', 'head -n1 agents/agent-b/${y:-.agent-token}',
+    'cat agents/agent-a/${x:-${y:-.agent-token}}', 'cat agents/agent-a/${x:+${y}}.agent-token', 'cat %R/agents/agent-a/${x:-.agent-token}',
+    'cp agents/agent-a/${x:-.agent-token} /dev/null', 'grep foo agents/agent-a/${x:-.agent-token}',
+    # the name inside the code of an interpreter (the embedded-name rule), the path through a symlink to the key (the resolving rule)
+    '''python3 -c "open('agents/agent-a/${x:+a}.agent-token')"''', '''node -e "require('fs').readFileSync('agents/agent-a/${x:-.agent-token}')"''',
+    'cat work/keylink${x}', 'cat work/${x}keylink', 'cat work/key${x:-link}', 'cat work/keylink$(true)', 'cat <work/keylink${x}',
+]
+EXPANSION_PATHS_FP = [
+    'cat agents/agent-a/${var}/README.md', 'cat agents/agent-a/${x:-notes.txt}', 'echo "agent-token"', 'cat docs/${x:-agent-token}.md',
+    'cat ${x:-src}/a.ts', 'cat src/${x}a.ts', 'cat docs/${x:+readme}.md', 'cat agents/agent-a/$x/notes.txt', 'cat agents/${x:-agent-a}/notes.txt',
+    'ls agents/agent-a/${x:-notes}.txt', 'grep foo docs/${x:-agent-token}.md',
+]
+
+
+class ParameterExpansionInAPathWord(Install):
+    """`${x:+a}.agent-token`, `${x:-.agent-token}`: a parameter expansion inside a path word read as empty or as its default
+    text. The dotted-name rule then sees the name; a bare `agent-token` in text (no dot) is still no hit."""
+
+    def test_a_token_file_named_through_an_expansion_is_refused_in_every_context(self):
+        misses = []
+        for shape in EXPANSION_PATHS:
+            for cname, wrap in CONTEXTS:
+                if cname == 'backticks' and '`' in shape:
+                    continue
+                cmd = wrap(self.sub(shape))
+                if not self.refused(cmd):
+                    misses.append((cname, cmd))
+        self.assertEqual(misses, [], '%d expansion paths pass the gate, first: %r' % (len(misses), misses[:6]))
+
+    def test_the_same_expansions_without_a_dotted_name_are_allowed(self):
+        over = []
+        for shape in EXPANSION_PATHS_FP:
+            for cname, wrap in CONTEXTS:
+                cmd = wrap(self.sub(shape))
+                if self.refused(cmd):
+                    over.append((cname, cmd))
+        self.assertEqual(over, [], '%d harmless expansion paths are refused, first: %r' % (len(over), over[:6]))
+
+    def test_the_exit_code_contract_for_the_expansion_paths(self):
+        for cmd in ['cat agents/agent-a/${x:+a}.agent-token', 'cat agents/agent-a/${x:-.agent-token}']:
+            with self.subTest(cmd=cmd):
+                self.assert_exit_denied(self.run_gate(cmd), cmd)
+        self.assert_exit_allowed(self.run_gate('cat agents/agent-a/${var}/README.md'), 'allowed')
+
+    def test_the_readings_of_a_word_at_the_size_limit_are_made_in_time(self):
+        n = MAX_TEXT - 100
+        words = ['${x:-a}' * (n // 7), '${' * (n // 2), '$(' * (n // 2), '${x:-${x:-' * (n // 10), '$x' * (n // 2), '`' * n, '${x:+a}${y:-b}$(c)' * (n // 19)]
+        slow = []
+        for w in words:
+            t0 = time.perf_counter()
+            for reading in [w] + self.mod._expansion_variants(w):
+                for v in self.mod._word_variants(reading):
+                    self.mod._word_reaches(v, self.root)
+                self.mod._embedded_token(reading)
+            dt = time.perf_counter() - t0
+            if dt >= LIMIT_SECONDS / 2:
+                slow.append((w[:12], round(dt, 2)))
+        self.assertEqual(slow, [], slow)
 
 
 class CandidateHeadsAreFastAndBounded(Install):

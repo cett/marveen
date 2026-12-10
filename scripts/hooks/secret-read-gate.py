@@ -2737,13 +2737,16 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
             if idx in skip:
                 continue
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
-                for v in _word_variants(alt):
-                    f = _word_reaches(v, cwd)
+                # a parameter expansion in a path word reads as empty or as its default / alternative text
+                # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
+                for reading in [alt] + _expansion_variants(alt):
+                    for v in _word_variants(reading):
+                        f = _word_reaches(v, cwd)
+                        if f:
+                            deny('a path in the command resolves to the claim signing key', f)
+                    f = _embedded_token(reading)
                     if f:
-                        deny('a path in the command resolves to the claim signing key', f)
-                f = _embedded_token(alt)
-                if f:
-                    deny('a path in the command names a token file', f)
+                        deny('a path in the command names a token file', f)
         _judge_heads(typed, cwd)
     bodies = _find_bodies(plain_cmd[:MAX_TEXT])
     if bodies is None:
