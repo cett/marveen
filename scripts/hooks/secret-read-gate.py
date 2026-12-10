@@ -2204,7 +2204,12 @@ def _shell_c_texts(words: list, i: int) -> list:
         w = words[i]
         if w == '--':
             return [words[i + 1]] if c_seen and i + 1 < n else []
+        if w == '-':
+            return words[i + 1:]      # a lone `-` ends the options like `--` does: which word is the string is not decided, so every later word is a text
         if len(w) > 1 and w[0] in '-+':
+            if w[0] == '-' and not w.startswith('--') and w[1:] in _SHELL_LONG_PLAIN | _SHELL_LONG_VALUED:
+                i += 2 if w[1:] in _SHELL_LONG_VALUED else 1      # bash takes a long option with ONE dash (`-noprofile`, `-norc`, `-rcfile FILE`)
+                continue
             if w.startswith('--'):
                 name, eq, _v = w[2:].partition('=')
                 if name in _SHELL_LONG_PLAIN and not eq:
@@ -2215,6 +2220,9 @@ def _shell_c_texts(words: list, i: int) -> list:
                     # not decided: the value of `--name=VALUE` may be a text (fish `--init-command=CMD`), and so may every later word
                     return ([_v] if eq else []) + words[i + 1:]
                 continue
+            letters = w[1:]
+            if len(letters) > 1 and (sum(ch in 'oO' for ch in letters) > 1 or any(ch in 'oO' for ch in letters[:-1])):
+                return words[i + 1:]      # an `o` / `O` that is not the last letter (or a second one): which word is its value is not decided, every later word is a text
             takes = 0
             for ch in w[1:]:
                 if ch == 'c':
@@ -2229,6 +2237,31 @@ def _shell_c_texts(words: list, i: int) -> list:
     return []
 
 
+def _arg_readings(args: list):
+    """The argument list of a shell or `eval` as typed, then (when it holds a redirection word) with the redirections read away:
+    a redirection moves the options and the script word (`bash >&--rcfile /dev/null -c TEXT`). Two readings, both judged: the
+    redirection words dropped together with the target word of a redirection that has none glued to it; and the redirection words
+    dropped alone (the next word was no target), `>&-name` read as a closed descriptor followed by the word `-name`."""
+    yield args
+    if not any(_REDIRECT.match(w) for w in args):
+        return
+    for mode in ('with target', 'closed fd'):
+        out, skip = [], False
+        for w in args:
+            if skip:
+                skip = False
+                continue
+            m = _REDIRECT.match(w)
+            if m and not (m.group(1) in ('<', '>') and m.group(2)[:1] == '('):
+                if mode == 'closed fd' and m.group(1) in ('>&', '<&') and len(m.group(2)) > 1 and m.group(2)[0] == '-':
+                    out.append(m.group(2)[1:])
+                elif mode == 'with target' and not m.group(2):
+                    skip = True
+                continue
+            out.append(w)
+        yield out
+
+
 def _exec_texts(words: list) -> list:
     """The shell texts a simple command (its words, quotes removed) hands to another shell: the string of `bash -c`, `sh -c`
     and the other shells, and the joined arguments of `eval`. Found at ANY place of the command, so a wrapper with options,
@@ -2240,13 +2273,16 @@ def _exec_texts(words: list) -> list:
         # a shell by name, or a word the gate cannot read (`$sh`, `/bin/ba?h`, a substitution) that is followed by a `-c` cluster
         unreadable = _UNREADABLE_HEAD.search(w) and k + 1 < len(words) and _C_CLUSTER.fullmatch(words[k + 1])
         if head in _SHELLS or unreadable:
-            out.extend(_shell_c_texts(words, k + 1))
+            for reading in _arg_readings(words[k + 1:]):
+                out.extend(_shell_c_texts(reading, 0))
         elif head == 'eval':
-            args = words[k + 1:]
-            if args[:1] == ['--']:
-                args = args[1:]
-            if args:
-                out.append(' '.join(args))
+            for args in _arg_readings(words[k + 1:]):
+                if args[:1] == ['--']:
+                    args = args[1:]
+                if args:
+                    out.append(' '.join(args))
+                    if len(args[0]) > 1 and args[0][0] == '-':
+                        out.append(' '.join([args[0].lstrip('-')] + args[1:]))      # `eval -"cmd"`: a dash glued to the text
         else:
             continue
         seen += 1

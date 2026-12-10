@@ -278,6 +278,55 @@ class CandidateHeadsAllow(Install):
                 self.assert_exit_allowed(self.run_gate(self.sub(cmd)), cmd)
 
 
+# Spellings that move the script word of a shell invocation (`bash -c TEXT`): `%R` is the reader as a whole, `%Q` its shell-quoted text.
+SHELL_SHAPES = [
+    "bash -noprofile --norc -c %Q", "bash -norc -c %Q", "bash -noprofile -c %Q", "sh -noprofile --norc -c %Q", "zsh -noprofile -c %Q",
+    "bash -rcfile /dev/null -c %Q", "bash -init-file /dev/null -c %Q", "bash --rcfile /dev/null -c %Q",
+    "bash -c - %Q", "sh -c - %Q", "bash - -c %Q", "bash -c -- %Q", "bash -lc %Q", "bash -ec %Q", "bash -o pipefail -c %Q", "bash +o history -c %Q",
+    "bash -O extglob -c %Q", "bash -oc pipefail %Q", "bash -co pipefail %Q",
+    # a cluster with an `o` that is not the last letter, or a second `o`: which word is its value is not decided
+    "bash -nofoo --x -c %Q", "bash -oo -c %Q", "bash -xoy -c %Q", "bash > -c %Q", "bash 2> -c %Q",
+    "bash >&--rcfile /dev/null -c %Q", "bash 2>/dev/null -c %Q", "bash -c %Q 2>&1", "bash 2> /dev/null -c %Q", "bash >&-norc -c %Q", "bash <&-norc -c %Q",
+    "eval -%Q", "eval -- %Q", "eval %Q", "env FOO=1 bash -noprofile -c %Q", "sudo -n bash -noprofile --norc -c %Q",
+    "2>/dev/null bash -noprofile -c %Q", "timeout 5 bash -noprofile -c %Q", "xargs -n1 bash -noprofile -c %Q",
+]
+
+
+class ShellInvocationOperands(Install):
+    """`bash -c TEXT`, `eval TEXT`: the text another shell is handed is judged like a command of its own. When the option parse of
+    the shell is not certain (a cluster with an `o` in it, a lone `-`, a redirection word in the middle of the options), EVERY
+    later word is judged as candidate text: over-reading a word that was an option only matters if it parses as a reader."""
+
+    def cells(self, reader):
+        for shape in SHELL_SHAPES:
+            for cname, wrap in CONTEXTS:
+                if cname == 'backticks':
+                    continue      # the quoted text of the shapes holds quotes of its own
+                yield cname, wrap(shape.replace('%Q', shlex.quote(self.sub(reader))))
+
+    def test_every_spelling_that_moves_the_script_word_is_refused_in_every_context(self):
+        misses = [(c, cmd) for c, cmd in self.cells('grep -rn foo %S') if not self.refused(cmd)]
+        self.assertEqual(misses, [], '%d spellings pass the gate, first: %r' % (len(misses), misses[:6]))
+
+    def test_the_same_spellings_over_a_harmless_text_are_allowed(self):
+        over = [(c, cmd) for c, cmd in self.cells('grep -rn foo %SRC') if self.refused(cmd)]
+        self.assertEqual(over, [], '%d harmless spellings are refused, first: %r' % (len(over), over[:6]))
+
+    def test_the_commands_that_must_keep_their_exit_0(self):
+        for cmd in ["bash -c 'echo hi'", "bash -noprofile --norc -c 'ls'", 'bash -o pipefail script.sh', 'bash - script.sh', "eval -- 'echo hi'",
+                    "bash -c 'ls %SRC'", 'bash -lc "date"', 'sh -c "true" 2>&1', "bash -O extglob -c 'echo %SRC'", 'bash script.sh -c x',
+                    "eval 'echo hi' 2>/dev/null", "bash 2>/dev/null -c 'echo hi'"]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+    def test_the_exit_code_contract_for_the_shell_spellings(self):
+        for cmd in ["bash -noprofile --norc -c 'grep -rn foo %S'", 'bash -c - "grep -rn foo %S"', 'eval -"grep -rn foo %S"',
+                    "bash >&--rcfile /dev/null -c 'grep -rn foo %S'"]:
+            with self.subTest(cmd=cmd):
+                self.assert_exit_denied(self.run_gate(self.sub(cmd)), cmd)
+        self.assert_exit_allowed(self.run_gate("bash -noprofile --norc -c 'ls'"), 'allowed')
+
+
 class CandidateHeadsAreFastAndBounded(Install):
     """A pass over the words of a command is linear, and past the shared work budget the gate refuses. The worst case at the size
     limit is measured on the REAL clock (a python test has no fake timers, but a limit that is asserted must be measured).
