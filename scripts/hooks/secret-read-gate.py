@@ -2414,6 +2414,7 @@ def _shell_c_texts(words: list, i: int) -> list:
 
 _STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)(?:/task/[0-9]+)?/fd/[0-9]+)', re.IGNORECASE)
 _DEV_ROOT = re.compile(r'^/(?:dev|proc)(?:/|$)', re.IGNORECASE)
+_PROC_JUMP = re.compile(r'^/proc/[^/]*(?:/task/[^/]*)?/(?:root|cwd)(?:/|$)', re.IGNORECASE)      # a link out of /proc, read before the fold
 _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
 
 
@@ -2477,8 +2478,9 @@ def _is_stdin_path(w: str) -> bool:
         # ANY path that lies under /dev or /proc once folded is standard input (undecided: the names there are links to descriptors, tasks,
         # roots and working directories, `/dev/fd/0/x`, `/proc/self/task/1/fd/0`, `/proc/self/root/dev/stdin`, and no list of
         # spellings is complete; nobody runs a script from there but through standard input). A link that leads out of /proc
-        # (`/proc/self/cwd/../../dev/stdin`) folds to a path under /proc or, with more `..`, to the `/dev/...` that its text names
-        if _STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p):
+        # (`/proc/self/cwd/../../../stdin`: the lexical fold pops the link and lands at `/stdin`, the kernel follows the link first and
+        # reaches `/dev/stdin` when the working directory lies under /dev) is read from the TEXT as well, before the fold
+        if _STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p) or _PROC_JUMP.match(re.sub(r'/+', '/', alt)):
             return True
         # a pattern elsewhere (`/d?v/stdin`, `/*/stdin`) is matched against the spellings of standard input, in either case of letters
         if _WILD_CHARS.search(p):

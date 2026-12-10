@@ -1218,6 +1218,8 @@ STDIN_PATH_SPELLINGS = [
     # a bracket set with the `]` first, a component behind the descriptor, a task link, doubled slashes in a /proc link
     '/[]d]ev/stdin', '/dev/fd/[]0]', '/dev/fd/0/x', '/dev/fd/0/.', '/proc/self/task/1/root/dev/stdin', '/proc/self/task/1/cwd/../../dev/stdin',
     '//proc//self//cwd//../../dev/stdin', '/proc/self/fd/0/y',
+    # the fold pops the link and lands OUTSIDE /dev and /proc (`/stdin`, `/x`); the kernel follows the link first (a working directory under /dev)
+    '/proc/self/cwd/../../../stdin', '/proc/self/root/../../../x', '/proc/self/task/1/cwd/../../../../../../stdin', '//proc//self//cwd//../../../stdin',
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),
