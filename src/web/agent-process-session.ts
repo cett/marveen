@@ -608,6 +608,33 @@ export function paneCurrentCommand(session: string, host: string | null = null):
   }
 }
 
+// The foreground command of EVERY local session from ONE spawn (`list-panes -a`), for the activity poll: N agents cost
+// one spawn instead of N paneCurrentCommand calls. Per session the answer is the one paneCurrentCommand(session) gives:
+// `list-panes -t <session>` lists the panes of the session's ACTIVE window in pane-index order (checked against a real
+// two-window tmux session), and paneCurrentCommand takes the first non-empty line. `-a` lists every window of every
+// session with its own `window_active` flag and its order is NOT a contract, so the pick is by flag and index, never by
+// position. A session absent from the map, or an empty map after a failed call, means "unknown": the caller reads
+// `get(session) ?? null`, the same degradation as paneCurrentCommand (an unreadable pane is never a false death sentence).
+// Local sessions only, as paneCurrentCommand is used today (a remote agent gets no command).
+export function paneCommandsSnapshot(): Map<string, string> {
+  const best = new Map<string, { index: number; command: string }>()
+  try {
+    const out = captureTmux(null, ['list-panes', '-a', '-F', '#{session_name}\t#{window_active}\t#{pane_index}\t#{pane_current_command}'])
+    for (const line of out.split('\n')) {
+      const [session, active, indexRaw, ...rest] = line.split('\t')
+      if (!session || active !== '1' || rest.length === 0) continue
+      const index = Number(indexRaw)
+      const command = rest.join('\t').trim()
+      if (!Number.isInteger(index) || command.length === 0) continue
+      const hit = best.get(session)
+      if (!hit || index < hit.index) best.set(session, { index, command })
+    }
+  } catch {
+    return new Map()
+  }
+  return new Map([...best].map(([session, v]) => [session, v.command]))
+}
+
 // Capture a pane for STUCK-INPUT detection, with the editor's dim "ghost
 // suggestion" autocomplete removed. Captures WITH colour (`-e`) and strips the
 // SGR-2 (dim) ghost + all ANSI, so a hint shown in an empty input box is never
