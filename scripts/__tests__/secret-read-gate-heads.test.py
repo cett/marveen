@@ -35,9 +35,9 @@ TOKEN = 'tok-' + 'c3' * 16
 KEY = 'a1' * 32
 GENERIC = 'a token file is not for an agent to read or change'
 MAX_TEXT = 200000
-# The slow cells (timings near the size limit, the differential fuzz) run when HEADS_SLOW=1: the CI Python tests step sets it, a local
+# The slow cells (timings near the size limit, the differential fuzz) run when HEADS_SLOW=1: the CI `gates-slow` job sets it, a local
 # run without it stays small. One 200000-character worst-case cell stays in the plain run.
-SLOW = unittest.skipUnless(os.environ.get('HEADS_SLOW') == '1', 'slow cell: HEADS_SLOW=1 (set by the CI Python tests step)')
+SLOW = unittest.skipUnless(os.environ.get('HEADS_SLOW') == '1', 'slow cell: HEADS_SLOW=1 (set by the CI gates-slow job)')
 LIMIT_SECONDS = 5.0          # worst case at the size limit, on a loaded machine (the harness gives one call 10 s)
 HARNESS_SECONDS = 10.0
 

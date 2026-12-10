@@ -301,11 +301,10 @@ jobs:
         # scripts/run-python-tests.sh runs the scripts/__tests__/*.test.py files 4 at a time, the slowest
         # first, and prints them like the serial loop did (one "== file ==" block each, exit 1 on any failure).
         # REQUIRE_ZSH=1: the secret-read gate tests fail when zsh is missing or when any of their cells is skipped (no silent skip).
-        # HEADS_SLOW=1: the slow cells of secret-read-gate-heads (timings near the size limit, the differential fuzz) run here only;
-        # without them the guards they pin could be removed and every other cell would stay green.
+        # The slow cells of secret-read-gate-heads (timings near the size limit, the differential fuzz) are skipped here:
+        # the `gates-slow` job below runs them (HEADS_SLOW=1).
         env:
           REQUIRE_ZSH: '1'
-          HEADS_SLOW: '1'
         run: bash scripts/run-python-tests.sh -j 4
 
       - name: SQLite dialect ratchet
@@ -386,13 +385,64 @@ jobs:
           done
           exit $fail
 
+  gates-slow:
+    # The slow cells of the secret-read gate heads test file (scripts/__tests__/secret-read-gate-heads.test.py): the timings near the
+    # size limit that pin the quadratic guards, and the differential fuzz against bash and zsh. A plain run skips them (HEADS_SLOW unset),
+    # so the Python tests step of `gates` stays fast; here they run, and the aggregate `test` job needs this job. Without it the guards
+    # they pin could be removed and every other cell would stay green.
+    needs: build-checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # Same as `gates`: a pull request needs the history for the changed-paths step.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install zsh (the second shell oracle of the differential fuzz)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh
+          zsh --version
+      - name: Changed paths (scripts group)
+        # Same decider as `gates` (read from the BASE, fail-safe true). A skipped step leaves the job a success.
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+          elif git show "$BASE_SHA:scripts/ci-changed-paths.sh" > "$RUNNER_TEMP/ci-changed-paths.sh" 2>/dev/null; then
+            echo "scripts=$(bash "$RUNNER_TEMP/ci-changed-paths.sh" "$BASE_SHA" "$HEAD_SHA" scripts)" >> "$GITHUB_OUTPUT"
+          else
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Slow secret-read gate cells
+        if: steps.paths.outputs.scripts == 'true'
+        # A skipped cell here is a failure: a flag that did not reach the test would leave the job green with nothing run.
+        env:
+          HEADS_SLOW: '1'
+        run: |
+          set -o pipefail
+          python3 -W ignore scripts/__tests__/secret-read-gate-heads.test.py 2>&1 | tee "$RUNNER_TEMP/heads-slow.log"
+          if grep -Eq 'skipped=' "$RUNNER_TEMP/heads-slow.log"; then
+            echo "a slow cell was skipped: HEADS_SLOW did not take effect" >&2
+            exit 1
+          fi
+
   test:
-    # The required context. It fails unless vitest and gates succeeded AND the PostgreSQL parity job is accounted for:
+    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL parity job is accounted for:
     # a skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job.
     # pg-parity may be skipped only when pg-decide succeeded and answered false (nothing in the change touches the PG
     # layer). A pg-parity skipped because pg-decide died proves nothing, so that is red. The ruleset keeps its four
     # required names: pg-parity is not a fifth required check (a skipped required check counts as passing on GitHub).
-    needs: [vitest, gates, pg-decide, pg-parity]
+    needs: [vitest, gates, gates-slow, pg-decide, pg-parity]
     if: always()
     runs-on: ubuntu-latest
 
@@ -401,13 +451,14 @@ jobs:
         env:
           VITEST_RESULT: ${{ needs.vitest.result }}
           GATES_RESULT: ${{ needs.gates.result }}
+          GATES_SLOW_RESULT: ${{ needs.gates-slow.result }}
           PG_DECIDE_RESULT: ${{ needs.pg-decide.result }}
           PG_DECIDE_OUTPUT: ${{ needs.pg-decide.outputs.pg }}
           PG_PARITY_RESULT: ${{ needs.pg-parity.result }}
         run: |
-          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT"
-          if [ "$VITEST_RESULT" != "success" ] || [ "$GATES_RESULT" != "success" ]; then
-            echo "a needed job did not succeed (vitest or gates)" >&2
+          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, gates-slow: $GATES_SLOW_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT"
+          if [ "$VITEST_RESULT" != "success" ] || [ "$GATES_RESULT" != "success" ] || [ "$GATES_SLOW_RESULT" != "success" ]; then
+            echo "a needed job did not succeed (vitest, gates or gates-slow)" >&2
             exit 1
           fi
           # Exact string comparison, anything not listed is red (an empty output included).
