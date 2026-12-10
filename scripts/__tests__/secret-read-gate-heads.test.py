@@ -35,6 +35,9 @@ TOKEN = 'tok-' + 'c3' * 16
 KEY = 'a1' * 32
 GENERIC = 'a token file is not for an agent to read or change'
 MAX_TEXT = 200000
+# The slow cells (timings near the size limit, the differential fuzz) run when HEADS_SLOW=1: the CI Python tests step sets it, a local
+# run without it stays small. One 200000-character worst-case cell stays in the plain run.
+SLOW = unittest.skipUnless(os.environ.get('HEADS_SLOW') == '1', 'slow cell: HEADS_SLOW=1 (set by the CI Python tests step)')
 LIMIT_SECONDS = 5.0          # worst case at the size limit, on a loaded machine (the harness gives one call 10 s)
 HARNESS_SECONDS = 10.0
 
@@ -663,6 +666,7 @@ class TextHandedToAShellIsFastAndBounded(Install):
             'a long text': 'echo ' + 'a ' * ((n - 20) // 2) + '| bash',
         }
 
+    @SLOW
     def test_every_case_finishes_in_time(self):
         slow = []
         for label, cmd in self.cases().items():
@@ -752,6 +756,7 @@ class HeadShiftDifferentialFuzz(Install):
             out.append(rng.choice(cls.CONTEXTS) % ' '.join(words))
         return out
 
+    @SLOW
     def test_no_head_shift_that_a_shell_runs_passes_the_gate(self):
         shells = [s for s in ('bash', 'zsh') if shutil.which(s)]
         if not shells:
@@ -818,6 +823,7 @@ class CandidateHeadsAreFastAndBounded(Install):
             return True, time.perf_counter() - t0
         return False, time.perf_counter() - t0
 
+    @SLOW
     def test_the_head_pass_at_the_size_limit_finishes_in_time(self):
         slow = []
         for label, cmd in self.adversarial().items():
@@ -841,6 +847,7 @@ class CandidateHeadsAreFastAndBounded(Install):
         self.assertTrue(refused)
         self.assertLess(dt, LIMIT_SECONDS)
 
+    @SLOW
     def test_more_candidate_readers_than_the_work_budget_allows_are_refused_not_ground_through(self):
         # `2> grep` can be read two ways (the word is the target, or not), so every `grep` is a candidate head with a tail of its own:
         # judging them all would be quadratic, so the shared work budget refuses the command (generic reason) long before
@@ -849,6 +856,7 @@ class CandidateHeadsAreFastAndBounded(Install):
         self.assertTrue(refused)
         self.assertLess(dt, LIMIT_SECONDS)
 
+    @SLOW
     def test_the_work_budget_alone_refuses_a_few_thousand_candidates(self):
         # 4000 candidates is a text of 32000 characters: small, but every candidate carries the rest of the command as its tail
         # (about 64 million characters in all), so the budget refuses it, not the length
@@ -858,6 +866,7 @@ class CandidateHeadsAreFastAndBounded(Install):
         self.assertTrue(refused)
         self.assertLess(dt, LIMIT_SECONDS)
 
+    @SLOW
     def test_the_readings_of_many_expansion_words_are_charged_to_the_work_budget(self):
         # 6000 words with three default forms each: 8 readings per word, each judged by the path rules. The budget refuses the
         # command (generic reason) instead of grinding through about 48000 readings
@@ -910,6 +919,7 @@ class UnclosedBracketsCannotStallTheGlobReader(Install):
                 self.assertTrue(refused)
                 self.assertLess(dt, self.LIMIT, '%s took %.1f s' % (label, dt))
 
+    @SLOW
     def test_the_size_limit_is_inside_the_harness_limit(self):
         cmd = 'echo ' + '[' * (MAX_TEXT - 100)
         refused, dt = self.timed(cmd)
