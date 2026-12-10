@@ -2489,23 +2489,30 @@ def _printf_outputs(args: list) -> list:
     outs = []
     for zero in (False, True):
         out, ai, size = [], 0, 0
+
+        def put(piece):
+            nonlocal size
+            out.append(piece)
+            size += len(piece)      # a running total: summing the pieces again for every pass is quadratic
+            if size > _PRINTF_OUT_MAX:
+                deny('the command pipes more printf output into a shell than the gate reads')
+
         while True:
             consumed, pos = 0, 0
+            _charge(len(fmt) + 20)      # every pass over the format is work of the shared budget
             for m in _PRINTF_SPEC.finditer(fmt):
-                out.append(_decode_escapes(fmt[pos:m.start()], zero))
+                put(_decode_escapes(fmt[pos:m.start()], zero))
                 pos = m.end()
                 conv = m.group(1)
                 if conv is None:
-                    out.append('%')
+                    put('%')
                     continue
+                ai += min(m.group(0).count('*'), len(rest) - ai)      # a `*` width or precision takes an argument of its own
                 arg = rest[ai] if ai < len(rest) else ''
                 ai += 1 if ai < len(rest) else 0
                 consumed += 1
-                out.append(_decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg))
-            out.append(_decode_escapes(fmt[pos:], zero))
-            size = sum(len(x) for x in out)
-            if size > _PRINTF_OUT_MAX:
-                deny('the command pipes more printf output into a shell than the gate reads')
+                put(_decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg))
+            put(_decode_escapes(fmt[pos:], zero))
             if ai >= len(rest) or not consumed:
                 break
         text = ''.join(out)
@@ -2537,6 +2544,11 @@ def _piped_shell_texts(segs: list) -> list:
             args = [w for w in tail[1:] if not _REDIRECT.match(w)]
             while producer == 'echo' and args and re.fullmatch(r'-[neE]+', args[0]):
                 args = args[1:]
+            if producer == 'printf':
+                if args[:1] == ['-v']:
+                    continue      # `printf -v VAR ...` writes a variable, nothing into the pipe
+                if args[:1] == ['--']:
+                    args = args[1:]      # the end of the options: the format follows
             if not args:
                 continue
             raw = [' '.join(args)] + (args if producer == 'printf' and len(args) <= 16 else [])

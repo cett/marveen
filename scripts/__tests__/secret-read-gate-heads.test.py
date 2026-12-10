@@ -493,13 +493,14 @@ MORE_TEXT_SHAPES = [
     "printf '\\x67rep -rn foo %S' | bash", "printf 'grep\\040-rn\\040foo\\040%S' | bash", "printf '%s ' grep -rn foo %S | bash",
     "printf 'grep %s' '-rn foo %S' | bash", "printf '%b' 'grep\\x20-rn foo %S' | bash", "printf '%b %s' 'grep\\x20-rn' 'foo %S' | bash",
     "echo -e 'grep\\x20-rn foo %S' | bash", "echo 'grep\\x20-rn foo %S' | zsh", "echo 'g\\162ep -rn foo %S' | bash", "printf 'grep\\0040-rn foo %S' | bash",
+    "printf '%*s' 0 'grep -rn foo %S' | bash", "printf '%*.*s' 0 0 'grep -rn foo %S' | bash", "printf -- '%s ' grep -rn foo %S | bash",
     "echo -e 'grep\\0040-rn foo %S' | bash",      # `\0NNN` is the echo -e octal; printf reads `\0040` as `\004` and a 0
     "env -S 'grep\\_-rn\\_foo\\_%S'", "env -S 'grep -rn foo\\_%S'", "env -S'\\x67rep -rn foo %S'",
     "echo 'cat agents/agent-a/.agent-token' | bash", "bash <<< 'cat agents/agent-a/.agent-token'",      # a path rule, not only a head rule
 ]
 TEXT_ALLOWED = [
     "echo 'grep -rn foo %SRC' | bash", "echo hi | bash", "echo ls | sh", "printf '%s\\n' 'echo hi' | sh", "bash <<< 'echo hi'", "bash <<< 'grep -rn foo %SRC'",
-    "echo ls | bash | cat", "printf 'echo %s' hi | sh", "printf '\\x65cho hi' | bash", "env -S 'echo\\_hi'", "env -S 'ls\\_%SRC'", "printf '%s' 'a b' | sh -c cat",
+    "echo ls | bash | cat", "printf 'echo %s' hi | sh", "printf '\\x65cho hi' | bash", "env -S 'echo\\_hi'", "env -S 'ls\\_%SRC'", "printf -v x 'grep -rn foo %S' | bash", "printf '%s' 'a b' | sh -c cat",
     "env -S 'ls %SRC'", "env -u S 'echo hi'", "env -i FOO=1 true", "env", "env FOO=1",
     # the shell runs a script file or a `-c` text: the piped words are its input, not its script
     "echo 'grep -rn foo %S' | bash script.sh", "echo 'grep -rn foo %S' | bash -c 'cat'", "bash script.sh <<< 'grep -rn foo %S'",
@@ -599,6 +600,9 @@ class TextHandedToAShellWithoutC(Install):
         self.assertEqual(pf(['%%%s', 'x']), ['%x'])
         self.assertEqual(pf(['%b', r'a\x20b']), ['a b'])
         self.assertEqual(pf(['%c', 'xyz']), ['x'])
+        self.assertEqual(pf(['%*s', '0', 'abc']), ['abc'])      # the width takes an argument of its own
+        self.assertEqual(pf(['%*.*s|%s', '0', '0', 'abc', 'd']), ['abc|d'])
+        self.assertEqual(pf(['%*s', '0']), [''])
         self.assertEqual(pf(['%5.2f|%-3d', '1', '2']), ['1|2'])
         self.assertEqual(pf(['hello', 'ignored']), ['hello'])  # no conversion: the arguments are not used, and the loop ends
         self.assertEqual(pf([r'\x67']), ['g'])
@@ -640,6 +644,7 @@ class TextHandedToAShellIsFastAndBounded(Install):
         return {
             'many producers': ''.join('echo %d | ' % i for i in range((n - 4) // 12))[:n - 4] + 'bash',
             'redirects in front of the producer': ('2>/dev/null ' * ((n - 20) // 12)) + 'echo a | bash',
+            'many printf arguments': 'printf %s ' + 'a ' * ((n - 20) // 2) + '| bash',
             'a long text': 'echo ' + 'a ' * ((n - 20) // 2) + '| bash',
         }
 
