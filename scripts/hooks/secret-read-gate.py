@@ -59,6 +59,10 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
   * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
   * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
     being read (Python's own glob translation is quadratic on it);
+  * time: a command with more than MAX_OPENERS expansion openers is refused up front (linear count). A flood of GLOB words with no
+    opener in them (`echo` and 49000 times `[a] `: 10 s; a flood of `*` words, longer where the directory is large) costs one glob
+    look-up per word and can pass the 10 s the harness gives a call; the harness timeout then blocks the call (`onFailure: block`,
+    proven live: a timeout is a refusal), late, never a pass. The shapes the timing cells measure stay under 5 s, nothing more is claimed;
   * a process that is not a tool call of this session (a script the agent starts that reads the file);
   * the key staying readable by the same OS user: the owner chose a hook-level guard, not an OS permission.
 It stops the careless or lazily prompted read, not a determined bypass.
@@ -110,6 +114,11 @@ GREP_FAMILY = frozenset(('grep', 'egrep', 'fgrep', 'ggrep', 'zgrep', 'ugrep'))
 RG_FAMILY = frozenset(('rg', 'ag', 'ack'))
 FIND_EXEC = frozenset(('-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fls'))
 MAX_TEXT = 200000
+# Openers of an expansion (`$[`, `${`, `$(`, a backtick) one command may hold, counted in the text, closed or not. A real command has
+# a few dozen. Past the cap the passes behind (a glob look-up per word that holds an opener: measured 0.3 to 0.4 ms each, 20 s for
+# 66000 `$[` in one command) would run into the 10 s the harness gives a call, so the text is refused up front. Linear.
+MAX_OPENERS = 4000
+_OPENERS = ('$[', '${', '$(', '`')
 
 
 class Block(Exception):
@@ -3111,6 +3120,9 @@ def check_bash(cmd: str, cwd: str) -> None:
         # every scan below stops at MAX_TEXT characters: a reader behind that point is never seen, so the text is refused
         # (fail closed) rather than judged by its head alone. The reason does not quote the text.
         deny('the command is longer than %d characters, which the gate does not read to the end' % MAX_TEXT)
+    if sum(cmd.count(o) for o in _OPENERS) > MAX_OPENERS:
+        # str.count is linear and does no work per opener: the refusal costs the same on a flood as on a short command
+        deny('the command holds more than %d expansion openers, which the gate does not read in the time a call has' % MAX_OPENERS)
     if _names_key_in_text(cmd):
         deny('the command names the claim signing key (%s) or a glob that could match it' % KEY_NAME)
     _judge_text(cmd, cwd, 0)

@@ -1106,13 +1106,98 @@ class SpanEndFinderStaysLinearAtTheSizeLimit(Install):
     ALARM = 8.0
 
     def test_unclosed_brace_openers_at_the_size_limit_are_refused_in_time(self):
+        # `_judge_text`, not `check_bash`: the opener cap of `check_bash` (below) would refuse this text before the end finder runs,
+        # and this cell is there for the finder behind the cap
         cmd = 'echo ' + '${' * ((MAX_TEXT - 105) // 2)
         self.assertLessEqual(len(cmd), MAX_TEXT)
         t0 = time.perf_counter()
         with self.alarm():
-            refused = self.refused(cmd)
-        self.assertTrue(refused)
+            with self.assertRaises(self.mod.Block):
+                self.mod._judge_text(cmd, self.root, 0)
         self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS)
+
+
+OPENERS = ('$[', '${', '$(', '`')
+OPENER_REASON = 'expansion openers'
+
+
+class OpenerFloodIsRefusedBeforeTheScan(Install):
+    """A command with a flood of expansion openers cost the passes behind one glob look-up per word: `echo` and 66000 times `$[ ` took
+    17 to 20 s in the real hook, over the 10 s of the harness (a block by its timeout, late; the same on the gate before this change).
+    `check_bash` now counts the openers (`$[`, `${`, `$(`, a backtick: `str.count`, linear) and refuses past MAX_OPENERS at once. The cells
+    run the real hook, because the harness clock is the contract; the in-process cell has the alarm that cuts a stalled gate off, so a gate
+    without the cap fails it in 8 s instead of passing at 20 s."""
+
+    def cap(self):
+        return self.mod.MAX_OPENERS
+
+    def test_the_cap_is_a_few_thousand(self):
+        # sub-10 s at the cap, and far above any real command (a few dozen openers)
+        self.assertGreaterEqual(self.cap(), 1000)
+        self.assertLessEqual(self.cap(), 5000)
+        self.assertEqual(set(self.mod._OPENERS), set(OPENERS))
+
+    def test_66000_unclosed_dollar_brackets_are_refused_at_once(self):
+        cmd = 'echo ' + '$[ ' * 66000
+        t0 = time.perf_counter()
+        result = self.run_gate(cmd)
+        dt = time.perf_counter() - t0
+        self.assert_exit_denied(result, 'dollar-bracket flood')
+        self.assertIn(OPENER_REASON, result[2])
+        self.assertLess(dt, LIMIT_SECONDS, 'the refusal takes %.1f s' % dt)
+
+    def test_the_flood_in_process_is_cut_by_the_cap_not_by_the_alarm(self):
+        cmd = 'echo ' + '$[ ' * 66000
+        with self.alarm():
+            with self.assertRaises(self.mod.Block) as ctx:
+                self.mod.check_bash(cmd, self.root)
+        self.assertIn(OPENER_REASON, str(ctx.exception))
+
+    def test_every_opener_counts_and_the_sum_is_over_all_of_them(self):
+        for opener in OPENERS:
+            with self.subTest(opener=opener):
+                result = self.run_gate('echo ' + (opener + ' ') * (self.cap() + 1))
+                self.assert_exit_denied(result, opener)
+                self.assertIn(OPENER_REASON, result[2], opener)
+        each = self.cap() // 4 + 1
+        result = self.run_gate('echo ' + ''.join((o + ' ') * each for o in OPENERS))      # no kind is over the cap alone
+        self.assert_exit_denied(result, 'mixed')
+        self.assertIn(OPENER_REASON, result[2])
+
+    def test_a_command_at_the_cap_is_not_refused_by_the_cap(self):
+        # exactly MAX_OPENERS balanced openers: the passes behind decide (here: allowed); one more opener is the cap's refusal
+        n = self.cap()
+        at = self.run_gate('echo ' + '${x} ' * n)
+        self.assert_exit_allowed(at, 'at the cap')
+        over = self.run_gate('echo ' + '${x} ' * (n - 1) + '${y} ${')
+        self.assert_exit_denied(over, 'one over')
+        self.assertIn(OPENER_REASON, over[2])
+
+    def test_a_command_at_the_cap_runs_in_time(self):
+        for unit in ('${x} ', '$[1] '):
+            with self.subTest(unit=unit):
+                t0 = time.perf_counter()
+                self.assert_exit_allowed(self.run_gate('echo ' + unit * self.cap()), unit)
+                self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS, unit)
+
+    def test_the_cap_refuses_only_what_the_old_gate_refused_or_never_finished(self):
+        # no relaxation: a text with a protected name in it is refused whatever the count of openers, the cap adds no way through
+        key = os.path.join(self.root, 'store', '.claim-signing-key')
+        for count in (0, 10, self.cap(), self.cap() + 1):
+            with self.subTest(count=count):
+                self.assertTrue(self.refused('cat %s ' % key + '${x} ' * count))
+
+    @SLOW
+    def test_the_longest_flood_the_gate_reads_is_refused_in_time(self):
+        for unit in ('$[ ', '${ ', '$( ', '` ', '$[1] '):
+            with self.subTest(unit=unit):
+                cmd = 'echo ' + unit * ((MAX_TEXT - 5) // len(unit))
+                self.assertLessEqual(len(cmd), MAX_TEXT)
+                t0 = time.perf_counter()
+                result = self.run_gate(cmd)
+                self.assert_exit_denied(result, unit)
+                self.assertIn(OPENER_REASON, result[2], unit)
+                self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS, unit)
 
 
 # A variable glued to the command word with a quote or a backslash between: the shell ends the name at the quote, the word of the
