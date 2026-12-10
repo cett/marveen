@@ -50,7 +50,8 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     plain word as a path; a plain simple grep reads its first word as the pattern, which is not judged as a path;
   * text built at run time that the gate cannot read: `bash -c "$X"`, `eval "$X"`, `env -S "$X"` and a `${x}` whose value the text
     does not show (an expansion with a default or an alternative is read both ways, the rest is runtime-built text), what `cat FILE`
-    or any program other than echo and printf prints into a shell (`cat f | bash`), `source`, aliases, functions, `python -c`,
+    or any program other than echo and printf prints into a shell (`cat f | bash`, `bash <(cat f)`), `source FILE` of an ordinary
+    file (standard input and `<( echo ... )` are read), aliases, functions, `python -c`,
     `ssh host cmd`, `perl system`, `parallel`, `watch`, `flock -c`, `script`, `su -c`;
   * a word that is nothing but an expansion and the operand of a recursive reader (`grep -r foo $DIR`) is judged as typed, not as
     empty: dropping it would turn the command into a search of the current directory (the glued forms, `grep -rn foo store$(true)`,
@@ -1068,12 +1069,56 @@ def _words(line: str) -> list:
         return out
     scanned = _scan_masks(line)
     agree = scanned is not None and len(scanned) == len(toks) and all(t == s[0] for t, s in zip(toks, scanned))
+    view = _shlex_view(line) if _CUT_NAME_HINT.search(line) else None
+    if view is not None and len(view) != len(toks):
+        view = None
     out = []
     for k, t in enumerate(toks):
+        mask = scanned[k][1] if agree else None      # the scanner and shlex must read the same words, or the state is unknown
+        if view is not None:
+            t, mask = _brace_cut_names(t, view[k][0], mask)
         q = _QWord(t)
-        q.mask = scanned[k][1] if agree else None      # the scanner and shlex must read the same words, or the state is unknown
+        q.mask = mask
         out.append(q)
     return out
+
+
+# `"$x"grep`, `gr"$x"ep`, `$x'grep'`, `$x\grep`, `$x""grep`: the shell ends the name `x` at the quote or the backslash (the word is the
+# value of `x` and `grep`), but the word as shlex returns it, quotes removed, reads `$xgrep` (a variable of another name). A name that
+# a removed quote cuts is written `${x}` so that every rule that reads an expansion (an empty word, a word that may be the command
+# word) reads this one too.
+_CUT_NAME_HINT = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*["\'\\]')
+_NAME_START = re.compile(r'[A-Za-z_]')
+_NAME_CHAR = re.compile(r'[A-Za-z0-9_]')
+
+
+def _brace_cut_names(text: str, kept: list, mask):
+    """`(text, mask)` of a word with every `$name` that a removed quote or backslash cuts short written as `${name}`. `kept[i]` is the
+    index in the command line of character i of `text` (a gap between two neighbours is a character that was removed). The braces
+    are marked quoted in the mask (literal to the brace expansion). The word itself when no name is cut."""
+    n = len(text)
+    if len(kept) != n or (mask is not None and len(mask) != n):
+        return text, mask
+    out, out_mask, i, changed = [], [], 0, False
+    while i < n:
+        if text[i] == '$' and i + 1 < n and _NAME_START.match(text[i + 1]) and kept[i + 1] == kept[i] + 1:
+            j = i + 2
+            while j < n and _NAME_CHAR.match(text[j]) and kept[j] == kept[j - 1] + 1:
+                j += 1
+            if j < n and _NAME_CHAR.match(text[j]):      # the name goes on in the text, but not in the line: a quote or a backslash was in between
+                changed = True
+                out.append('$' + '{' + text[i + 1:j] + '}')
+                if mask is not None:
+                    out_mask.extend([mask[i], True] + mask[i + 1:j] + [True])
+                i = j
+                continue
+        out.append(text[i])
+        if mask is not None:
+            out_mask.append(mask[i])
+        i += 1
+    if not changed:
+        return text, mask
+    return ''.join(out), (out_mask if mask is not None else None)
 
 
 # Where a shell text is cut into simple commands. The `&` of `>&2`, `2>&1`, `<&0` and the `|` of `>|file` belong to a redirection
@@ -1177,6 +1222,23 @@ _DEFAULT_DEPTH = 6         # nesting of `${a:-${b:-V}}` that is followed; deeper
 # a redirection word: an optional fd (`2`, `{var}`), the operator, and the target when it is glued to it (`2>/dev/null`, `>eval`).
 # `<(` and `>(` are process substitutions (an operand), not redirections.
 _REDIRECT = re.compile(r'^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(&>>?|>>|>\||>&|<&|<<<|<<-?|<>|>|<)(.*)$', re.S)
+
+
+def _is_redirect_word(w: str) -> bool:
+    """A word that is a redirection of its command (`2>/dev/null`, `>f`), not an argument that merely STARTS like one: the text
+    `'2>/dev/null grep -rn foo store'` handed to `echo` is one quoted word whose first characters are an operator, and it is the
+    text of the script. The operator characters must be unquoted (the quote state of the word, when it is known)."""
+    m = _REDIRECT.match(w)
+    if not m:
+        return False
+    mask = getattr(w, 'mask', None)
+    if mask is not None and len(mask) == len(w):
+        return not any(mask[:len(w) - len(m.group(2))])
+    # no quote state (a word of the quote-aware lexer): a word with a blank in it is read as text, which is judged on top of the
+    # command (a superset: only a redirection whose quoted target holds a blank, `>"a b"`, is read as an argument too)
+    return re.search(r'\s', w) is None
+
+
 _HEAD_WRAPPERS = frozenset(_WRAPPERS + ('timeout', 'xargs', 'ionice', 'stdbuf', 'setsid'))
 # the options of a wrapper that take a value (the next word, or attached): short letters and long names. Every other option
 # word of a wrapper is read as one without a value; a word behind an option is a candidate head in both readings only where the
@@ -2149,12 +2211,14 @@ def _find_bodies(text: str):
     return out
 
 
-def _lex_commands(text: str):
+def _lex_commands(text: str, pipes=None):
     """The simple commands of a shell text as lists of words, split the way the shell splits (`_commands` cuts at `;`
     and `|` even inside quotes, which is fine for the head of a piece and useless for the ARGUMENT of `bash -c "a; b"`).
     Quotes are removed from the words; a command substitution or a `$[ ]` is kept in its word as it stands (its body is
     judged on its own); a comment and the body of a here-document are skipped. `;`, `&`, `|`, `(` and `)` end a command
-    (`>&2` and `<&3` do not). None when a quote or a substitution is not closed. One pass, linear."""
+    (`>&2` and `<&3` do not). None when a quote or a substitution is not closed. One pass, linear.
+    `pipes`, when a list is given, gets one entry per command: True when a single `|` (or `|&`) ends it, so the next command is
+    the next segment of the same pipeline (`_lex_pipelines`)."""
     n = len(text)
     quoted = [False] * n + [_SPAN_BUDGET * n + 10000]      # scratch of _bash_subst; the last cell: the budget of the span ends
     cmds, cur, word, has = [], [], [], False
@@ -2176,6 +2240,8 @@ def _lex_commands(text: str):
                 if cur:
                     cmds.append(cur)
                     cur = []
+                    if pipes is not None:
+                        pipes.append(c == '|' and text[i + 1:i + 2] != '|')      # `||` is no pipe; `|&` is one (its `&` ends nothing: no command is open)
                 if c == '(' and i >= arith_end and text.startswith('(', i + 1):
                     # `(( 1 << 2 ))`: a shift, no here-document starts inside; one scan per span: linear
                     depth, k = 0, i
@@ -2237,7 +2303,8 @@ def _lex_commands(text: str):
                     continue
                 word.append(d)
                 i += 1
-        elif c == '`' or (c == '$' and text.startswith('(', i + 1)):
+        elif c == '`' or (c in '$<>' and text.startswith('(', i + 1) and (c == '$' or i >= arith_end)):
+            # a command substitution, or a process substitution `<( )` / `>( )`: one word, the body is judged on its own
             j = _bash_subst(text, i + 1, '`', quoted, 0) if c == '`' else _bash_subst(text, i + 2, ')', quoted, 0)
             if j is None:
                 return None
@@ -2271,10 +2338,33 @@ def _lex_commands(text: str):
         cur.append(''.join(word))
     if cur:
         cmds.append(cur)
+        if pipes is not None:
+            pipes.append(False)
     return cmds
 
 
-_SHELLS = frozenset(('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'csh', 'tcsh', 'fish', 'rbash', 'rksh', 'rzsh', 'pdksh', 'yash', 'ksh93', 'busybox'))
+def _lex_pipelines(text: str):
+    """The pipelines of a shell text read the way the shell reads it (quotes first): a list of segments (word lists) per pipeline
+    that has more than one segment, as `_pipelines` returns them. `_pipelines` cuts the TEXT at `;`, `&&`, `||`, `&` and a newline
+    even inside quotes (a splitter that has to cut inside `$( )`), so `echo 'cmd;' | bash` is two pieces for it and the text the
+    producer hands the shell is lost; here a separator inside a quote is part of the word. None when the text cannot be read."""
+    pipes = []
+    cmds = _lex_commands(text, pipes)
+    if cmds is None:
+        return None
+    out, cur = [], []
+    for words, piped in zip(cmds, pipes):
+        cur.append([_QWord(w) for w in words])
+        if not piped:
+            if len(cur) > 1:
+                out.append(cur)
+            cur = []
+    if len(cur) > 1:
+        out.append(cur)
+    return out
+
+
+_SHELLS =frozenset(('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'csh', 'tcsh', 'fish', 'rbash', 'rksh', 'rzsh', 'pdksh', 'yash', 'ksh93', 'busybox'))
 _UNREADABLE_HEAD = re.compile(r'[$`*?\[{]')      # a variable, a substitution, a glob or a brace in the word that would be the shell
 _C_CLUSTER = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
 # long options of a shell: without a value, and with a value (the next word, or `=V`); any other long option is not decided
@@ -2291,6 +2381,25 @@ def _shell_c_texts(words: list, i: int) -> list:
     return _shell_invocation(words, i)[0]
 
 
+_STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)/fd/[0-9]+)')
+_SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
+
+
+def _is_stdin_path(w: str) -> bool:
+    """A script-file word that is standard input under another name: `-`, `/dev/stdin`, a descriptor in `/dev/fd` or `/proc/*/fd` (any
+    number: `bash /dev/fd/3 3<<< 'cmd'` hands the shell the text through descriptor 3). The shell reads its script from the pipe or the
+    here-string just as it does without a file word."""
+    return _STDIN_PATH.fullmatch(w) is not None
+
+
+def _process_substitution_scripts(words: list) -> list:
+    """The command texts that a shell reads as its script FILE when the file word is a process substitution: `bash <(echo 'cmd')`,
+    `. <(printf ...)`. The script is what the inner command prints, so the inner text is judged as the producer of a pipe into a shell
+    (`echo 'cmd' | sh`): the producers the gate can read (echo, printf) hand their text over. Words of the quote-aware lexer: the
+    whole `<( ... )` is one word."""
+    return [w[2:-1] + ' | sh' for w in words if w[:2] == '<(' and w[-1:] == ')']
+
+
 def _shell_invocation(words: list, i: int):
     """`(texts, reads_stdin)` of a shell invocation: `words[i:]` are the words after the shell. `texts` are the command texts it
     is handed by `-c`. The options are read as a shell reads them (a cluster such as `-lc`, `-o NAME`, `+o NAME`, `-O NAME`,
@@ -2303,7 +2412,7 @@ def _shell_invocation(words: list, i: int):
     while i < n:
         w = words[i]
         if w == '--':
-            return ([words[i + 1]] if c_seen and i + 1 < n else []), (s_seen and not c_seen) or (not c_seen and i + 1 >= n)
+            return ([words[i + 1]] if c_seen and i + 1 < n else []), (s_seen and not c_seen) or (not c_seen and (i + 1 >= n or _is_stdin_path(words[i + 1])))
         if w == '-':
             return words[i + 1:], not c_seen      # a lone `-` ends the options like `--` does: which word is the string is not decided, so every later word is a text
         if len(w) > 1 and w[0] in '-+':
@@ -2335,7 +2444,7 @@ def _shell_invocation(words: list, i: int):
                     return words[i + 1:], not c_seen      # fish `-C CMD` runs a command, ksh `-R FILE` takes a value: not decided
             i += 1 + takes
             continue
-        return ([w] if c_seen else []), (s_seen and not c_seen)
+        return ([w] if c_seen else []), (s_seen and not c_seen) or (not c_seen and _is_stdin_path(w))      # `sh /dev/stdin`: the script file IS standard input
     return [], not c_seen
 
 
@@ -2537,27 +2646,41 @@ def _printf_outputs(args: list) -> list:
     return outs
 
 
+def _source_file(tail: list) -> str:
+    """The file word of `. FILE` / `source FILE` (`tail[0]` is the builtin; a leading `--` is no file), '' when there is none."""
+    args = [w for w in tail[1:] if not _is_redirect_word(w)]
+    if args[:1] == ['--']:
+        args = args[1:]
+    return args[0] if args else ''
+
+
 def _stdin_shell_at(seg: list) -> bool:
     """Is the simple command `seg` a shell that reads its script from standard input (no `-c`, no script file)?"""
-    return any(_shell_invocation(reading, 0)[1] for tail in _heads_named(seg, _SHELLS) for reading in _arg_readings(list(tail[1:])))
+    if any(_shell_invocation(reading, 0)[1] for tail in _heads_named(seg, _SHELLS) for reading in _arg_readings(list(tail[1:]))):
+        return True
+    # `. /dev/stdin`, `source /dev/stdin`: the builtin reads the pipe as a script file
+    return any(_is_stdin_path(_source_file(tail)) for tail in _heads_named(seg, _SOURCERS))
 
 
-def _piped_shell_texts(segs: list) -> list:
+def _piped_shell_texts(segs: list, seen=None) -> list:
     r"""The texts that an `echo` / `printf` producer of a pipeline hands to a shell that reads standard input: `echo 'cmd' | bash`,
     `printf '%s\n' 'cmd' | sh -s`, `echo 'cmd' | bash | tee log`. A shell at ANY place behind the first segment counts (no `-c`, no
     script file: `_shell_invocation`); every producer in front of the LAST such shell is read (a `cat` or a filter between them passes
     the text on). The texts of a producer are its literal arguments: for echo the arguments joined, for printf what it would write (the
     conversions filled in, the format reused) and the arguments as typed, each with the backslash escapes written out too (`\x67rep`,
     `\040`, `\n`: as `echo -e` and printf write them). What `cat FILE` or any other program prints is not known to the gate (accepted
-    limit, as before)."""
+    limit, as before). `seen`: the texts already handed out (and charged) for this command, shared by the callers that read the same
+    pipeline twice (the text cut at its separators, and the text read quote by quote)."""
     last = next((k for k in range(len(segs) - 1, 0, -1) if _stdin_shell_at(segs[k])), 0)
     if not last:
         return []
-    out, seen = [], set()
+    out = []
+    if seen is None:
+        seen = set()
     for seg in segs[:last]:
         for tail in _heads_named(seg, _PRODUCERS):
             producer = os.path.basename(tail[0])
-            args = [w for w in tail[1:] if not _REDIRECT.match(w)]
+            args = [w for w in tail[1:] if not _is_redirect_word(w)]
             while producer == 'echo' and args and re.fullmatch(r'-[neE]+', args[0]):
                 args = args[1:]
             if producer == 'printf':
@@ -2590,13 +2713,20 @@ def _exec_texts(words: list) -> list:
         # a shell by name, or a word the gate cannot read (`$sh`, `/bin/ba?h`, a substitution) that is followed by a `-c` cluster
         unreadable = _UNREADABLE_HEAD.search(w) and k + 1 < len(words) and _C_CLUSTER.fullmatch(words[k + 1])
         if head in _SHELLS or unreadable:
-            stdin = False
+            stdin = has_text = False
             for reading in _arg_readings(words[k + 1:]):
                 texts, reads = _shell_invocation(reading, 0)
                 out.extend(texts)
                 stdin = stdin or reads
+                has_text = has_text or bool(texts)
             if stdin:
                 out.extend(_here_strings(words[k + 1:]))      # `bash <<< 'cmd'`: the shell reads its script from the here-string
+            if not has_text:
+                out.extend(_process_substitution_scripts(words[k + 1:]))      # `bash <(echo 'cmd')`: the script file is what the inner command prints
+        elif head in _SOURCERS:
+            if _is_stdin_path(_source_file(words[k:])):
+                out.extend(_here_strings(words[k + 1:]))      # `source /dev/stdin <<< 'cmd'`
+            out.extend(_process_substitution_scripts(words[k + 1:k + 3]))      # `. <(echo 'cmd')`: the file word (behind a possible `--`)
         elif head == 'env':
             texts = [r for t in _env_split_strings(words[k + 1:]) for r in _escape_readings(t, True)]      # `env -S 'cmd args'`: env splits the string (`\_` is a blank) and runs it
             if not texts:
@@ -3054,10 +3184,16 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     _body_work[0] += len(plain_cmd) + BODY_CALL_COST
     if depth > BODY_MAX_DEPTH or _body_work[0] > BODY_MAX_WORK:
         deny('the command nests command bodies deeper than the gate can look through')
+    piped_seen = set()
     for segs in _pipelines(plain_cmd):
         _check_find_pipe(segs, cwd)
-        for text in _piped_shell_texts(segs):
+        for text in _piped_shell_texts(segs, piped_seen):
             _judge_text(text, cwd, depth + 1)      # `echo 'cmd' | bash`: the producer's literal text is the script the shell runs
+    # the same pipelines read quote by quote: `_pipelines` cuts the text at a `;`, `&&`, `||`, `&` or newline INSIDE a quote, so
+    # `echo 'cmd;' | bash` reached it as two pieces and the text of the producer (its separator included) was never judged
+    for segs in _lex_pipelines(plain_cmd[:MAX_TEXT]) or []:
+        for text in _piped_shell_texts(segs, piped_seen):
+            _judge_text(text, cwd, depth + 1)
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}

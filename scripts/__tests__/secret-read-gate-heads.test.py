@@ -981,5 +981,199 @@ class UnclosedBracketsCannotStallTheGlobReader(Install):
         self.assertTrue(self.refused('echo ' + '[' * 65))
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# The text-handed-to-a-shell MATRIX: every way of handing a text to a shell x every reader x every tail behind the reader (what the
+# review of this gate missed twice: the probes varied the head and the wrapper, never the END of the text, which the command
+# splitter cuts even inside the quotes of the producer). Every cell with a harmful reader is refused; the same cells over a harmless
+# reader are allowed (the other side of the table: a separator in a text is no reason to refuse it).
+# ---------------------------------------------------------------------------------------------------------------------------------
+TAILS = ['', ';', ' ;', '\t;', ' &', ' &&  true', ' ||  true', ';;', '; true', ' ; ls', '\n true', '\n']
+# the text of the shell is %T; the shapes keep one reader in it, followed by the tail
+TEXT_FORMS = [
+    ("echo '%T' | bash", 'echo, single quotes'),
+    ('echo "%T" | bash', 'echo, double quotes'),
+    ("printf '%T' | bash", 'printf format'),
+    ("printf '%%s' '%T' | bash", 'printf %s argument'),
+    ("echo '%T' | head -1 | bash", 'echo, a filter between'),
+    ("echo '%T' |& bash", 'echo, |&'),
+    ("true && echo '%T' | bash", 'after &&'),
+    ("echo '%T' | sh -s", 'sh -s'),
+    ("echo '%T' | bash | cat", 'shell in the middle'),
+    ("bash <<< '%T'", 'here-string'),
+    ("bash -c '%T'", 'bash -c'),
+    ("eval '%T'", 'eval'),
+    ("echo $(echo '%T' | bash)", 'in a substitution'),
+]
+
+
+# The shell that reads its script from standard input under another name (a descriptor path, `.` and `source`, a process substitution):
+# the same text, the same tails.
+STDIN_SCRIPT_FORMS = [
+    ("echo '%T' | sh /dev/stdin", 'sh /dev/stdin'),
+    ("echo '%T' | bash /dev/fd/0", 'bash /dev/fd/0'),
+    ("echo '%T' | bash -- /dev/stdin", 'bash -- /dev/stdin'),
+    ("echo '%T' | bash /proc/self/fd/0", 'bash /proc/self/fd/0'),
+    ("bash /dev/stdin <<< '%T'", 'bash /dev/stdin, here-string'),
+    ("bash /proc/self/fd/0 <<< '%T'", 'bash /proc/self/fd/0, here-string'),
+    ("bash /dev/fd/3 3<<< '%T'", 'bash /dev/fd/3, here-string'),
+    ("echo '%T' | . /dev/stdin", 'dot, stdin'),
+    ("echo '%T' | source /dev/stdin", 'source, stdin'),
+    ("source /dev/stdin <<< '%T'", 'source, here-string'),
+    ("bash <(echo '%T')", 'bash, process substitution of echo'),
+    ("sh <(printf '%T')", 'sh, process substitution of printf'),
+    (". <(echo '%T')", 'dot, process substitution'),
+    ("source <(echo '%T')", 'source, process substitution'),
+]
+
+
+class TextHandedToAShellMatrix(Install):
+    """Every shape x reader x tail: see the table above. The cells run in process (a few hundred calls, well under a second each)."""
+
+    def cmd(self, form, reader, tail):
+        return self.sub(form.replace('%T', reader + tail))
+
+    def test_every_harmful_reader_is_refused_with_every_tail(self):
+        missed = []
+        for form, label in TEXT_FORMS:
+            for harmful, _harmless in READERS:
+                for tail in TAILS:
+                    cmd = self.cmd(form, harmful, tail)
+                    if not self.refused(cmd):
+                        missed.append((label, harmful, tail))
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:8]))
+
+    def test_every_harmless_reader_is_allowed_with_every_tail(self):
+        over = []
+        for form, label in TEXT_FORMS:
+            for _harmful, harmless in READERS:
+                for tail in TAILS:
+                    cmd = self.cmd(form, harmless, tail)
+                    if self.refused(cmd):
+                        over.append((label, harmless, tail))
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:8]))
+
+    def test_the_pipelines_are_read_quote_by_quote(self):
+        def lp(text):
+            out = self.mod._lex_pipelines(text)
+            return out if out is None else [[[str(w) for w in seg] for seg in pipeline] for pipeline in out]
+        self.assertEqual(lp("echo 'a;b' | bash"), [[['echo', 'a;b'], ['bash']]])
+        self.assertEqual(lp('echo "a && b" | bash; ls | wc'), [[['echo', 'a && b'], ['bash']], [['ls'], ['wc']]])
+        self.assertEqual([len(p) for p in lp('a | b || c | d | e')], [2, 3])        # `||` ends a pipeline, a single `|` does not
+        self.assertEqual([len(p) for p in lp('a |& b')], [2])                         # `|&` is a pipe
+        self.assertEqual(lp('a || b; c && d'), [])                                    # no pipe at all
+        self.assertEqual([len(p) for p in lp('a |\n b')], [2])                       # a pipe at the end of the line goes on
+        self.assertEqual([len(p) for p in lp('a | b # c | d')], [2])                 # a comment is skipped
+        self.assertIsNone(lp("echo 'unclosed | bash"))
+
+    def test_every_stdin_script_shape_is_refused_for_a_harmful_reader_and_allowed_for_a_harmless_one(self):
+        missed, over = [], []
+        for form, label in STDIN_SCRIPT_FORMS:
+            for harmful, harmless in READERS:
+                for tail in TAILS:
+                    if not self.refused(self.cmd(form, harmful, tail)):
+                        missed.append((label, harmful, tail))
+                    if self.refused(self.cmd(form, harmless, tail)):
+                        over.append((label, harmless, tail))
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:6]))
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:6]))
+
+    def test_the_stdin_script_words_and_the_process_substitution_scripts(self):
+        stdin = self.mod._is_stdin_path
+        for w in ['-', '/dev/stdin', '/dev/fd/0', '/dev/fd/3', '/proc/self/fd/0', '/proc/12345/fd/0', '/proc/thread-self/fd/0']:
+            self.assertTrue(stdin(w), w)
+        for w in ['script.sh', '/dev/null', '/dev/fd/', '/dev/fd/x', '/dev/stdin2', 'dev/stdin', '/proc/self/fd', '/tmp/dev/stdin', '']:
+            self.assertFalse(stdin(w), w)
+        inv = self.mod._shell_invocation
+        for words, texts, reads in [(['/dev/stdin'], [], True), (['/dev/fd/0'], [], True), (['/proc/self/fd/0'], [], True),
+                                    (['--', '/dev/stdin'], [], True), (['script.sh'], [], False), (['-c', 'x', '/dev/stdin'], ['x'], False),
+                                    (['/dev/null'], [], False)]:
+            with self.subTest(words=words):
+                self.assertEqual(inv(words, 0), (texts, reads))
+        ps = self.mod._process_substitution_scripts
+        self.assertEqual(ps(['<(echo a)']), ['echo a | sh'])
+        self.assertEqual(ps(['-x', '<(printf %s b)', 'c']), ['printf %s b | sh'])
+        self.assertEqual(ps(['file', '(x)', '<(y']), [])
+        self.assertEqual(self.mod._source_file(['.', '--', '/dev/stdin']), '/dev/stdin')
+        self.assertEqual(self.mod._source_file(['source', '2>/dev/null', 'f.sh']), 'f.sh')
+        self.assertEqual(self.mod._source_file(['source']), '')
+
+
+class SpanEndFinderStaysLinearAtTheSizeLimit(Install):
+    """The end finder of the `${ }` and `$[ ]` spans reads a budget of characters in all (`_SPAN_BUDGET` per character of the text). A
+    mutant that lifts the budget makes the unclosed openers quadratic: that gate takes minutes on the text below (measured: no end in
+    300 s), the harness gives a call 10 s. One cell in the plain run (under 2 s); the alarm cuts a stalled gate off, so the mutant
+    fails the cell at once."""
+    ALARM = 8.0
+
+    def test_unclosed_brace_openers_at_the_size_limit_are_refused_in_time(self):
+        cmd = 'echo ' + '${' * ((MAX_TEXT - 105) // 2)
+        self.assertLessEqual(len(cmd), MAX_TEXT)
+        t0 = time.perf_counter()
+        with self.alarm():
+            refused = self.refused(cmd)
+        self.assertTrue(refused)
+        self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS)
+
+
+# A variable glued to the command word with a quote or a backslash between: the shell ends the name at the quote, the word of the
+# gate (quotes removed) used to read `$xgrep`. `%R` is the reader as a whole. The text forms nest the quoted head inside another
+# quote, so the forms that put the text in double quotes are left out of this table.
+QUOTED_HEADS = ['"$x"%R', '$x""%R', '$x\\%R', '"$x""$x"%R', 'sudo -n "$x"%R', 'env "$x"%R', 'FOO=1 "$x"%R', '2>/dev/null "$x"%R']
+SHORT_TAILS = ['', ';', ' &&  true']
+
+
+class VariableGluedToTheCommandWord(Install):
+    def test_the_name_a_quote_cuts_is_braced(self):
+        def w(line):
+            return [str(x) for x in self.mod._words(line)]
+        self.assertEqual(w('"$x"grep -rn'), ['${x}grep', '-rn'])
+        self.assertEqual(w('gr"$x"ep'), ['gr${x}ep'])
+        self.assertEqual(w('$x""grep'), ['${x}grep'])
+        self.assertEqual(w('$x\\grep'), ['${x}grep'])
+        self.assertEqual(w("$x'grep'"), ['${x}grep'])
+        self.assertEqual(w('"$x""$x"grep'), ['$x${x}grep'])
+        self.assertEqual(w('echo "$HOME"/x'), ['echo', '$HOME/x'])        # nothing glued behind the name: the word as it was
+        self.assertEqual(w('echo "$HOME" grep'), ['echo', '$HOME', 'grep'])
+        self.assertEqual(w('"$xy"grep'), ['${xy}grep'])
+        words = self.mod._words('a"$x"grep b')
+        self.assertEqual(str(words[0]), 'a${x}grep')
+        self.assertEqual(len(words[0].mask), len(str(words[0])))           # the quote state follows the new text
+
+    def test_every_harmful_reader_behind_a_cut_variable_is_refused(self):
+        missed = []
+        for form, label in TEXT_FORMS:
+            if '"%T"' in form:
+                continue
+            for harmful, _harmless in READERS:
+                for head in QUOTED_HEADS:
+                    for tail in SHORT_TAILS:
+                        cmd = self.sub(form.replace('%T', head.replace('%R', harmful) + tail))
+                        if not self.refused(cmd):
+                            missed.append((label, head, harmful, tail))
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:6]))
+        for head in QUOTED_HEADS:
+            for harmful, _harmless in READERS:
+                for name, wrap in CONTEXTS:
+                    cmd = self.sub(wrap(head.replace('%R', harmful)))
+                    with self.subTest(context=name, cmd=cmd[:70]):
+                        self.assertTrue(self.refused(cmd), cmd)
+
+    def test_the_same_shapes_over_a_harmless_reader_are_allowed(self):
+        over = []
+        for form, label in TEXT_FORMS:
+            if '"%T"' in form:
+                continue
+            for _harmful, harmless in READERS:
+                for head in QUOTED_HEADS:
+                    for tail in SHORT_TAILS:
+                        cmd = self.sub(form.replace('%T', head.replace('%R', harmless) + tail))
+                        if self.refused(cmd):
+                            over.append((label, head, harmless, tail))
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:6]))
+        for cmd in ['echo "$HOME"/x', '"$x" ls', '"$x"ls', 'echo "$xgrep" %SRC', 'cat "$F"/notes.txt', 'ls "$HOME"', 'echo "$a"b "$c"d']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
