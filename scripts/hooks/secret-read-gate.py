@@ -2414,7 +2414,8 @@ def _shell_c_texts(words: list, i: int) -> list:
 
 _STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)(?:/task/[0-9]+)?/fd/[0-9]+)', re.IGNORECASE)
 _DEV_ROOT = re.compile(r'^/(?:dev|proc)(?:/|$)', re.IGNORECASE)
-_PROC_JUMP = re.compile(r'^/proc/[^/]*(?:/task/[^/]*)?/(?:root|cwd)(?:/|$)', re.IGNORECASE)      # a link out of /proc, read before the fold
+_DEV_THEN_DOTDOT = re.compile(r'(?:^|/)(?:dev|proc)/(?:[^/]+/)*\.\.(?:/|$)', re.IGNORECASE)      # read before the fold: a link may be followed by the kernel first
+_DOTDOT = re.compile(r'(?:^|/)\.\.(?:/|$)')
 _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
 
 
@@ -2477,10 +2478,14 @@ def _is_stdin_path(w: str) -> bool:
             p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)
         # ANY path that lies under /dev or /proc once folded is standard input (undecided: the names there are links to descriptors, tasks,
         # roots and working directories, `/dev/fd/0/x`, `/proc/self/task/1/fd/0`, `/proc/self/root/dev/stdin`, and no list of
-        # spellings is complete; nobody runs a script from there but through standard input). A link that leads out of /proc
-        # (`/proc/self/cwd/../../../stdin`: the lexical fold pops the link and lands at `/stdin`, the kernel follows the link first and
-        # reaches `/dev/stdin` when the working directory lies under /dev) is read from the TEXT as well, before the fold
-        if _STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p) or _PROC_JUMP.match(re.sub(r'/+', '/', alt)):
+        # spellings is complete; nobody runs a script from there but through standard input). The fold is lexical, the kernel follows a
+        # link first: `/proc/self/cwd/../../../stdin` folds to `/stdin` and reaches `/dev/stdin` when the working directory lies under /dev.
+        # So the TEXT is read before the fold as well, whatever the link is called: a `dev` or `proc` part with a `..` part anywhere
+        # behind it (also behind a `..` in front of it, in any case of the letters), or a word with a glob or an expansion and a `..` part,
+        # is standard input
+        raw = re.sub(r'/+', '/', alt)
+        if (_STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p) or _DEV_THEN_DOTDOT.search(raw)
+                or (_WILD_CHARS.search(raw) and _DOTDOT.search(raw) and raw.startswith(('/', '..')))):
             return True
         # a pattern elsewhere (`/d?v/stdin`, `/*/stdin`) is matched against the spellings of standard input, in either case of letters
         if _WILD_CHARS.search(p):

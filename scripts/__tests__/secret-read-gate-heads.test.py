@@ -1220,6 +1220,9 @@ STDIN_PATH_SPELLINGS = [
     '//proc//self//cwd//../../dev/stdin', '/proc/self/fd/0/y',
     # the fold pops the link and lands OUTSIDE /dev and /proc (`/stdin`, `/x`); the kernel follows the link first (a working directory under /dev)
     '/proc/self/cwd/../../../stdin', '/proc/self/root/../../../x', '/proc/self/task/1/cwd/../../../../../../stdin', '//proc//self//cwd//../../../stdin',
+    # the link is behind a `..` in front of it, in another case, behind a `.`, named by a glob; a descriptor link followed by `..`
+    '/x/../../proc/self/cwd/../../../stdin', '../proc/self/cwd/../../../stdin', '/PROC/self/CWD/../../../stdin', '/proc/self/cwd/./../../../stdin',
+    '/pr?c/self/cwd/../../../stdin', '/p*/self/root/../../../stdin', '/dev/fd/3/../../../stdin', '/proc/self/fd/3/../../../../x', '/proc/$x/cwd/../../../stdin',
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),
