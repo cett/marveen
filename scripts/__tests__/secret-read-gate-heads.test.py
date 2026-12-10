@@ -15,11 +15,13 @@ content), exit 0 and silence for an allowed call. Neutral fixtures only (agent-a
 
 Run: python3 <thisfile>   (SECRET_GATE_PATH names a gate file other than scripts/hooks/secret-read-gate.py)
 """
+import contextlib
 import importlib.util
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,10 @@ GENERIC = 'a token file is not for an agent to read or change'
 MAX_TEXT = 200000
 LIMIT_SECONDS = 5.0          # worst case at the size limit, on a loaded machine (the harness gives one call 10 s)
 HARNESS_SECONDS = 10.0
+
+
+class Stalled(BaseException):
+    """Raised by the alarm of a timing cell; a BaseException so that no `except Exception` of the gate can eat it."""
 
 
 class Install(unittest.TestCase):
@@ -60,6 +66,21 @@ class Install(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.root, ignore_errors=True)
+
+    ALARM = 8.0      # a stalled gate is cut off after this long: a mutant that brings a quadratic back fails the cell at once, not after minutes
+
+    @contextlib.contextmanager
+    def alarm(self):
+        def too_slow(_signum, _frame):
+            # not an Exception: the gate has `except OSError` / `except Exception` blocks that would swallow it
+            raise Stalled('the gate was still running after %.0f s' % self.ALARM)
+        old = signal.signal(signal.SIGALRM, too_slow)
+        signal.setitimer(signal.ITIMER_REAL, self.ALARM)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
 
     def sub(self, cmd):
         """A command template with its places filled: %S the store, %R the install root, %SRC its src directory, %AG the agents directory."""
@@ -542,6 +563,86 @@ class CandidateHeadsAreFastAndBounded(Install):
         for _ in range(50):
             self.assertFalse(self.refused(cmd))
         self.assertLess((time.perf_counter() - t0) / 50, 0.05)
+
+
+class UnclosedBracketsCannotStallTheGlobReader(Install):
+    """`echo` followed by N times `$[` took 1.1 s at N=6000 and 16 s at N=20000 (a harness call has 10 s): not the body scan but
+    Python's own glob translation, which looks for the closing `]` of every `[` to the end of the word. A word with a long run of
+    `[` that nothing closes is judged as selecting the protected file instead of being handed to the glob reader.
+
+    Every timing cell uses a count of its own: Python caches a compiled glob by its text, so a second cell with the same text would
+    run on the cache of the first and measure nothing. The limit is the REAL clock, far under the 10 s of the harness and far over
+    the time of the fixed code (0.05 s at 12000 on a loaded machine)."""
+
+    LIMIT = 3.0
+    ALARM = 6.0
+
+    def timed(self, cmd):
+        t0 = time.perf_counter()
+        with self.alarm():
+            refused = self.refused(cmd)
+        return refused, time.perf_counter() - t0
+
+    def test_the_text_of_the_report_is_refused_in_time(self):
+        for n in (12011, 40013):
+            with self.subTest(n=n):
+                cmd = 'echo ' + '$[' * n
+                refused, dt = self.timed(cmd)
+                self.assertTrue(refused)
+                self.assertLess(dt, self.LIMIT, 'N=%d took %.1f s' % (n, dt))
+
+    def test_a_bare_run_of_open_brackets_as_a_word_is_refused_in_time(self):
+        for label, cmd in [('argument', 'cat ' + '[' * 24001), ('glued to a path', 'ls %s/' % self.root + '[' * 24003),
+                           ('after star', 'echo *' + '[' * 24005), ('in $( )', 'echo $(cat ' + '[' * 24007 + ')'),
+                           ('in bash -c', 'bash -c ' + shlex.quote('cat ' + '[' * 24009))]:
+            with self.subTest(label=label):
+                refused, dt = self.timed(cmd)
+                self.assertTrue(refused)
+                self.assertLess(dt, self.LIMIT, '%s took %.1f s' % (label, dt))
+
+    def test_the_size_limit_is_inside_the_harness_limit(self):
+        cmd = 'echo ' + '[' * (MAX_TEXT - 100)
+        refused, dt = self.timed(cmd)
+        self.assertTrue(refused)
+        self.assertLess(dt, HARNESS_SECONDS * 0.5)
+
+    def test_a_store_name_pattern_of_open_brackets_in_plain_text_is_refused_in_time(self):
+        # the text rules read `store/<pattern>` in any word, quoted or not (`_may_match_name`)
+        for label, cmd in [('in an echo', 'echo store/' + '[' * 24011), ('quoted', "echo 'agents/x/store/%s'" % ('[' * 24015))]:
+            with self.subTest(label=label):
+                refused, dt = self.timed(cmd)
+                self.assertTrue(refused)
+                self.assertLess(dt, self.LIMIT, '%s took %.1f s' % (label, dt))
+
+    def test_the_wild_glob_predicate_and_its_users(self):
+        wild = self.mod._glob_too_wild
+        self.assertFalse(wild(''))
+        self.assertFalse(wild('[a]'))
+        self.assertFalse(wild('[' * 64))                 # the cap itself is allowed
+        self.assertTrue(wild('[' * 65))
+        self.assertFalse(wild('[' * 500 + ']'))          # closed: Python finds the `]` at once
+        self.assertFalse(wild('[a]' * 500))
+        self.assertTrue(wild('[a]' + '[' * 65))          # only the brackets behind the last `]` count
+        self.assertFalse(wild('[' * 65 + '[a]'))
+        # every user of the predicate answers "could select it" (the fail-closed side), none translates the text
+        wild_glob = '[' * 24013
+        with self.alarm():
+            self.assertTrue(self.mod._may_match_name(wild_glob, 'x'))
+            self.assertTrue(self.mod._glob_matches_name(wild_glob, '', 'x', True))
+            self.assertTrue(self.mod._glob_matches_name(wild_glob, '', 'x', False))
+            with self.assertRaises(self.mod.re.error):
+                self.mod._glob_regex(wild_glob)
+            self.assertEqual(self.mod._expand_word(wild_glob, self.root), [self.mod.KEY_PATH])
+
+    def test_ordinary_globs_and_brackets_stay_allowed(self):
+        for cmd in ['ls %SRC/[ab].ts', 'ls %SRC/*.[tj]s', 'echo [[:alpha:]]', "echo '[[1,2],[3,4]]'", 'echo ' + '[1],' * 200,
+                    "curl -d '%s' http://example.invalid/" % ('[[1],' * 100 + '[2]]'), 'echo ' + '[' * 64, 'ls %SRC/[a]' + '[b]' * 100]:
+            with self.subTest(cmd=cmd[:60]):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd[:60])
+
+    def test_the_cap_is_the_edge_of_the_refusal(self):
+        self.assertFalse(self.refused('echo ' + '[' * 64))
+        self.assertTrue(self.refused('echo ' + '[' * 65))
 
 
 if __name__ == '__main__':

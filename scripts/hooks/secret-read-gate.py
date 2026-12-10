@@ -495,15 +495,29 @@ def _shell_glob(pat: str) -> str:
     return re.sub(r'\[\^', '[!', pat)
 
 
+_MAX_OPEN_BRACKETS = 64      # `[` behind the last `]` of a glob that the gate still hands to a glob reader
+
+
+def _glob_too_wild(pat: str) -> bool:
+    """A glob with a long run of `[` that nothing closes (`$[$[$[...`). Python's own translation of a glob (fnmatch, so
+    glob.iglob too) looks for the closing `]` of every such `[` to the end of the word: quadratic, 16 s for 20000 of them, over
+    the 10 s of the harness. No glob a person types has more than a few; a word that has is judged as selecting the protected
+    file (the same answer as for a glob with too many matches), never read."""
+    return pat.count('[', pat.rfind(']') + 1) > _MAX_OPEN_BRACKETS
+
+
 def _may_match_name(pat: str, name: str) -> bool:
     """Could the shell glob `pat` select the file name `name`? A POSIX class ([[:lower:]]) is not translated: it is
-    judged as a match."""
-    return '[:' in pat or fnmatch.fnmatchcase(name, _shell_glob(pat))
+    judged as a match, and so is a glob that is too wild to translate (`_glob_too_wild`)."""
+    return '[:' in pat or _glob_too_wild(pat) or fnmatch.fnmatchcase(name, _shell_glob(pat))
 
 
 def _glob_regex(pat: str):
     """A path glob as a regex: `**` spans directories, `*` and `?` stay inside one segment and DO match a
-    leading dot (the conservative reading: a tool that skips dotfiles is not relied on)."""
+    leading dot (the conservative reading: a tool that skips dotfiles is not relied on). A glob that is too wild to read
+    (`_glob_too_wild`) is an unreadable pattern: re.error, which every caller judges as a match."""
+    if _glob_too_wild(pat):
+        raise re.error('too many unclosed brackets')
     i, out = 0, ''
     while i < len(pat):
         c = pat[i]
@@ -545,7 +559,7 @@ def _glob_matches_name(glob: str, rel_dir: str, name: str, any_depth: bool) -> b
         if not alt:
             continue
         if '/' not in alt.strip('/') and any_depth:
-            if fnmatch.fnmatchcase(name, alt.lstrip('!')):
+            if _glob_too_wild(alt) or fnmatch.fnmatchcase(name, alt.lstrip('!')):
                 return True
             continue
         try:
@@ -1405,6 +1419,8 @@ def _expand_word(word: str, cwd: str) -> list:
         try:
             if '[:' in w and _inside(_real(_absolute(os.path.dirname(w) or '.', cwd)), STORE_REAL):
                 return [KEY_PATH]      # a POSIX class over the store directory: judged as selecting the key
+            if _glob_too_wild(w):
+                return [KEY_PATH]      # too wild for the glob reader to translate in time: judged as selecting the key
             found = list(itertools.islice(globlib.iglob(_shell_glob(_absolute(w, cwd)), include_hidden=True), MAX_GLOB + 1))
             return [KEY_PATH] if len(found) > MAX_GLOB else found      # too many matches to look through: judged as selecting the key
         except (OSError, ValueError):
