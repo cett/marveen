@@ -2397,11 +2397,62 @@ _STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-s
 _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
 
 
+# The spellings a glob or a brace group in a script-file word is matched against (`/dev/st?in`, `/dev/fd/[0]`, `/d*/stdin`): the names of
+# standard input and of the first descriptors, the way the system lists them.
+_STDIN_SPELLINGS = (['/dev/stdin'] + ['/dev/fd/%d' % n for n in range(10)] + ['/proc/self/fd/%d' % n for n in range(10)]
+                    + ['/proc/thread-self/fd/%d' % n for n in range(10)])
+_WILD_CHARS = re.compile(r'[*?\[{$`\\]')
+_UNDER_DEV = re.compile(r'(?:^|/)(?:dev|proc)(?:/|$)')
+
+
+def _normal_path(p: str) -> str:
+    """The path with `//` and `/./` folded and `..` resolved, lexically (a `..` in front of a relative path stays): `/dev/./stdin`,
+    `//dev/stdin`, `/dev//stdin` and `/dev/../dev/stdin` are all `/dev/stdin`. Symbolic links are not followed: `/dev/fd/..` is read
+    as `/dev`, which only adds readings (a superset)."""
+    absolute = p.startswith('/')
+    out = []
+    for part in p.split('/'):
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if out and out[-1] != '..':
+                out.pop()
+            elif not absolute:
+                out.append('..')
+            continue
+        out.append(part)
+    return ('/' if absolute else '') + '/'.join(out)
+
+
 def _is_stdin_path(w: str) -> bool:
     """A script-file word that is standard input under another name: `-`, `/dev/stdin`, a descriptor in `/dev/fd` or `/proc/*/fd` (any
     number: `bash /dev/fd/3 3<<< 'cmd'` hands the shell the text through descriptor 3). The shell reads its script from the pipe or the
-    here-string just as it does without a file word."""
-    return _STDIN_PATH.fullmatch(w) is not None
+    here-string just as it does without a file word.
+    The WAY the path is written does not decide: it is folded first (`_normal_path`: `/dev/./stdin`, `//dev/stdin`, `/dev//stdin`,
+    `/dev/../dev/stdin`). A word with a glob or a brace group (`/dev/st?in`, `/dev/std{in,}`, `/dev/fd/[0]`, `/d?v/stdin`) is read as
+    standard input when it can match one of the spellings in `_STDIN_SPELLINGS`, and a word under `/dev` or `/proc` with an expansion
+    in it (`/dev/std$x`, a backtick, a backslash) is read as standard input too: undecided is standard input (a superset: what is piped
+    to the shell is then judged as a script, which a shell that reads another file does not run). A relative word is judged only
+    when it starts with `..` (it can lead to `/dev`); `cd /dev; bash stdin` is not followed (a limit)."""
+    if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
+        return True
+    if not w or not (w.startswith('/') or w.startswith('..') or _WILD_CHARS.search(w)):
+        return False
+    alts = [w]
+    if '{' in w:
+        try:
+            alts = list(dict.fromkeys(_brace_all(w) + _bb_expand(w)))
+        except _BraceTooBig:
+            return _UNDER_DEV.search(w) is not None      # too many readings to list: standard input, when the word can lead to /dev or /proc
+    for alt in alts:
+        p = _normal_path(alt)
+        if p.startswith('..'):
+            p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)
+        if _STDIN_PATH.fullmatch(p) is not None:
+            return True
+        if _WILD_CHARS.search(p) and (_UNDER_DEV.search(p) and re.search(r'[$`\\]', p) or any(fnmatch.fnmatchcase(s, p) for s in _STDIN_SPELLINGS)):
+            return True
+    return False
 
 
 def _process_substitution_scripts(words: list) -> list:

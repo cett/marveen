@@ -1200,6 +1200,76 @@ class OpenerFloodIsRefusedBeforeTheScan(Install):
                 self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS, unit)
 
 
+# The WAY the path of standard input is written. The literal `/dev/stdin` was the only spelling the gate knew; the shell reads the same
+# file through `/dev/./stdin`, `//dev/stdin`, `/dev//stdin`, `/dev/../dev/stdin`, and a glob or a brace group reaches it too. Every
+# spelling x shell x delivery x reader; the harmless readers over the same spellings stay allowed, and a word that is a FILE is no stdin.
+STDIN_PATH_SPELLINGS = [
+    '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0',
+    '/dev/./stdin', '//dev/stdin', '/dev//stdin', '/dev/../dev/stdin', '/dev/fd/./0', '/dev/fd/../fd/0', '/proc/self/fd/../fd/0', '//proc//self//fd//0',
+    '/dev/./fd/0', '/dev/fd/00', '/dev/../proc/self/fd/0',
+    '/dev/st?in', '/dev/st*', '/dev/s[t]din', '/dev/fd/[0]', '/dev/fd/?', '/dev/fd/*', '/d?v/stdin', '/*/stdin', '/proc/self/fd/[0]',
+    '/dev/std{in,}', '/dev/{stdin,null}', '/dev/fd/{0,1}', '/dev/{fd/0,null}', '/dev/std$x', '/dev/std`x`', '/dev/fd/$x',
+]
+STDIN_PATH_FORMS = [
+    ("echo '%T' | bash %P", 'pipe, bash'),
+    ("echo '%T' | sh %P", 'pipe, sh'),
+    ("echo '%T' | zsh %P", 'pipe, zsh'),
+    ("echo '%T' | dash %P", 'pipe, dash'),
+    ("echo '%T' | /bin/bash %P", 'pipe, /bin/bash'),
+    ("echo '%T' | env bash %P", 'pipe, env'),
+    ("echo '%T' | sudo -n bash %P", 'pipe, sudo'),
+    ("echo '%T' | bash -- %P", 'pipe, bash --'),
+    ("echo '%T' | bash -x %P", 'pipe, bash -x'),
+    ("bash %P <<< '%T'", 'here-string'),
+    ("echo '%T' | . %P", 'pipe, dot'),
+    ("echo '%T' | source %P", 'pipe, source'),
+    ("source %P <<< '%T'", 'source, here-string'),
+    ("printf '%T' | bash %P", 'printf, bash'),
+]
+NOT_STDIN_FILES = ['/dev/null', '/dev/tty', './x.sh', 'x.sh', '/dev/stdin2', '/tmp/dev/stdin', 'dev/stdin', '/dev/fd/x', '/dev/stdinx', '/proc/self/fd']
+
+
+class StdinPathSpellingMatrix(Install):
+    PATH_TAILS = ['', ';', ' && true']
+
+    def cmd(self, form, path, reader, tail):
+        return self.sub(form.replace('%P', path).replace('%T', reader + tail))
+
+    def test_no_spelling_of_standard_input_lets_a_harmful_reader_through(self):
+        missed = []
+        for form, label in STDIN_PATH_FORMS:
+            for path in STDIN_PATH_SPELLINGS:
+                for harmful, _ok in READERS:
+                    for tail in self.PATH_TAILS:
+                        if not self.refused(self.cmd(form, path, harmful, tail)):
+                            missed.append((label, path, harmful, tail))
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:6]))
+
+    def test_the_same_spellings_over_a_harmless_reader_stay_allowed(self):
+        over = []
+        for form, label in STDIN_PATH_FORMS:
+            for path in STDIN_PATH_SPELLINGS:
+                for _bad, harmless in READERS:
+                    if self.refused(self.cmd(form, path, harmless, '')):
+                        over.append((label, path, harmless))
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:6]))
+
+    def test_a_file_word_is_no_standard_input(self):
+        # the text piped to `bash FILE` is not what the shell runs: no verdict on it, as before
+        wrongly = [(p, r) for p in NOT_STDIN_FILES for r in ('grep -rn foo %S',) if self.refused(self.cmd("echo '%T' | bash %P", p, r, ''))]
+        self.assertEqual(wrongly, [])
+
+    def test_the_path_is_folded_before_it_is_compared(self):
+        norm, stdin = self.mod._normal_path, self.mod._is_stdin_path
+        for raw, folded in [('/dev/./stdin', '/dev/stdin'), ('//dev/stdin', '/dev/stdin'), ('/dev//stdin', '/dev/stdin'),
+                            ('/dev/../dev/stdin', '/dev/stdin'), ('/a/b/../../c', '/c'), ('/..', '/'), ('../x', '../x'), ('a/./b', 'a/b'), ('/', '/')]:
+            self.assertEqual(norm(raw), folded, raw)
+        for w in ['/dev/st?in', '/dev/std{in,}', '/dev/fd/[0]', '/d?v/stdin', '/dev/std$x', '/dev/./stdin', '../../dev/stdin']:
+            self.assertTrue(stdin(w), w)
+        for w in ['*.sh', '$x', '/tmp/*', 'x{a,b}', '/etc/passwd', '/dev/null', '..', '../x.sh']:
+            self.assertFalse(stdin(w), w)
+
+
 # A variable glued to the command word with a quote or a backslash between: the shell ends the name at the quote, the word of the
 # gate (quotes removed) used to read `$xgrep`. `%R` is the reader as a whole. The text forms nest the quoted head inside another
 # quote, so the forms that put the text in double quotes are left out of this table.
