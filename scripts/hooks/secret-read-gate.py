@@ -59,10 +59,13 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
   * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
   * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
     being read (Python's own glob translation is quadratic on it);
-  * time: a command with more than MAX_OPENERS expansion openers is refused up front (linear count). A flood of GLOB words with no
-    opener in them (`echo` and 49000 times `[a] `: 10 s; a flood of `*` words, longer where the directory is large) costs one glob
-    look-up per word and can pass the 10 s the harness gives a call; the harness timeout then blocks the call (`onFailure: block`,
-    proven live: a timeout is a refusal), late, never a pass. The shapes the timing cells measure stay under 5 s, nothing more is claimed;
+  * time: two size ceilings bound the work, both enforced at the top of `check_bash`: MAX_TEXT = 200000 characters (a longer command is
+    refused unread) and MAX_OPENERS = 4000 expansion openers (`$[`, `${`, `$(`, backtick: a linear count, refused above it). A flood of
+    GLOB words with no opener in them stays under both ceilings and costs one glob look-up per word: `echo` and 49000 times `[a] `
+    (196005 characters, the longest such text) measured 5.3 s to 10 s depending on the machine load; a flood of `*` words costs the size of the
+    directory per word and is NOT bounded by these ceilings (99000 times `* ` = 198005 characters did not finish in 300 s in a large
+    directory). Past the 10 s the harness gives a call, the harness timeout blocks the call (`onFailure: block`, proven live: a timeout
+    is a refusal): late, never a pass. The shapes the timing cells measure stay under 5 s, nothing more is claimed;
   * a process that is not a tool call of this session (a script the agent starts that reads the file);
   * the key staying readable by the same OS user: the owner chose a hook-level guard, not an OS permission.
 It stops the careless or lazily prompted read, not a determined bypass.
