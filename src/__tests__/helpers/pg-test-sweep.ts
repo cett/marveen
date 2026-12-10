@@ -68,7 +68,8 @@ export interface SweepResult {
   skipped: 'remote' | null
 }
 
-async function defaultTemplateAgeMs(admin: pg.Client, oid: number): Promise<number | null> {
+/** Age of a template's data directory in ms; null when unknown (the caller then keeps the template). Exported for its test. */
+export async function defaultTemplateAgeMs(admin: Pick<pg.Client, 'query'>, oid: number): Promise<number | null> {
   try {
     const r = await admin.query<{ t: string | null }>(
       "SELECT extract(epoch FROM (pg_stat_file('base/' || $1::text || '/PG_VERSION')).modification)::float8 AS t", [String(oid)])

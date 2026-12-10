@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pgTestUrl } from '../helpers/pg-test-db.js'
-import { isLocalServerUrl, pidIsAlive, sweepStalePgTestDatabases, sweepSummary } from '../helpers/pg-test-sweep.js'
+import { defaultTemplateAgeMs, isLocalServerUrl, pidIsAlive, sweepStalePgTestDatabases, sweepSummary } from '../helpers/pg-test-sweep.js'
 
 const url = pgTestUrl()
 const quote = (s: string) => `"${s}"`
@@ -97,6 +97,40 @@ describe('templates', () => {
     const r = await sweepStalePgTestDatabases({ url, filter: (n) => n === t })
     expect(r.templates).toBe(0)
     expect(await exists(t)).toBe(true)
+  })
+})
+
+describe('a template whose age cannot be read is kept', () => {
+  // The default age probe reads the data directory (pg_stat_file), which needs a privileged role. Without the right the
+  // age is UNKNOWN and the template must stay: dropping it would delete a template another run may be about to clone.
+  const fakeAdmin = (query: () => Promise<unknown>) => ({ query }) as unknown as Parameters<typeof defaultTemplateAgeMs>[0]
+
+  it('defaultTemplateAgeMs answers null when the read is refused, when the row has no time, and when there is no row', async () => {
+    expect(await defaultTemplateAgeMs(fakeAdmin(() => Promise.reject(new Error('permission denied for function pg_stat_file'))), 1)).toBeNull()
+    expect(await defaultTemplateAgeMs(fakeAdmin(() => Promise.resolve({ rows: [{ t: null }] })), 1)).toBeNull()
+    expect(await defaultTemplateAgeMs(fakeAdmin(() => Promise.resolve({ rows: [] })), 1)).toBeNull()
+  })
+
+  it('defaultTemplateAgeMs turns the file time into an age: a time 8 days back is about 8 days', async () => {
+    const eightDaysAgoSec = (Date.now() - AGE_8D) / 1000
+    const age = await defaultTemplateAgeMs(fakeAdmin(() => Promise.resolve({ rows: [{ t: eightDaysAgoSec }] })), 1)
+    expect(age).not.toBeNull()
+    expect(Math.abs((age as number) - AGE_8D)).toBeLessThan(60_000)
+  })
+
+  it('the sweep on the DEFAULT age probe, with the data directory unreadable, drops nothing', async () => {
+    const tpl = await create(tplName())
+    const orig = pg.Client.prototype.query as (...a: unknown[]) => unknown
+    // only the age query is refused; the listing, the lock and the drops (none expected) go to the real server
+    vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text
+      if (String(text).includes('pg_stat_file')) return Promise.reject(new Error('permission denied for function pg_stat_file'))
+      return orig.apply(this, args)
+    } as never)
+    const r = await sweepStalePgTestDatabases({ url, currentTemplate: 'marveen_tpl_0000000000000000', filter: (n) => n === tpl })
+    vi.restoreAllMocks()
+    expect(r).toMatchObject({ runDatabases: 0, templates: 0, skipped: null })
+    expect(await exists(tpl)).toBe(true)
   })
 })
 
