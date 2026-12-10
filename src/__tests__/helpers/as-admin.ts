@@ -1,7 +1,7 @@
 // A test that calls a db writer with a scope check (the approval decision, E2-a) has no request around it, and the writer
 // refuses a call made in no context at all. This runs the call the way a global admin session reaches it: in the admin context.
 import { runAs } from '../../db/context.js'
-import { runAsRequest } from '../../db/background-jobs.js'
+import { requestAgentId, runAsRequest } from '../../db/background-jobs.js'
 import { dbx } from '../../db/facade.js'
 
 export const asAdmin = <T>(fn: () => T): T => runAs.admin('test-as-admin', fn)
@@ -24,7 +24,7 @@ export function inRequestContext<T>(ctx: { auth?: { kind?: string } | undefined;
   return runAsRequest({
     authenticated: ctx.auth !== undefined && ctx.auth.kind !== 'none',
     role: ctx.role,
-    agentId: ctx.role === 'fleet_agent' ? ctx.tokenAgentId : undefined,
+    agentId: requestAgentId(ctx.role, ctx.tokenAgentId),
     tenantId: ctx.tenantId ?? null,
   }, fn)
 }

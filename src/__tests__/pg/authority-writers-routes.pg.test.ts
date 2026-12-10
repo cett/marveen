@@ -68,9 +68,9 @@ vi.mock('../../web/agent-config.js', async (importOriginal) => {
 
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { requestAgentId, runAsRequest } from '../../db/background-jobs.js'
-import { currentDbContext } from '../../db/context.js'
+import { currentDbContext, getDbContextStats } from '../../db/context.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
-import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
+import { answerRlsRefusal, RLS_REFUSAL_HINT } from '../../web/rls-refusal-response.js'
 import { MAIN_AGENT_ID } from '../../config.js'
 import { hasPermission, resolveRequiredPermission } from '../../web/rbac.js'
 import { tryHandleEgressAllowlist } from '../../web/routes/egress-allowlist.js'
@@ -159,8 +159,8 @@ interface Writer {
   /** false when the HANDLER has no role gate of its own (the web server's RBAC table refuses a fleet_agent before dispatch); default true */
   routeGate?: false
   /**
-   * What the route answers when the DATABASE refuses the write, as measured. An INSERT the policy refuses raises 42501: 403 where the
-   * request handler's catch is reached, 500 where the route's own try/catch swallows it. An UPDATE or DELETE the policy refuses does
+   * What the route answers when the DATABASE refuses the write, as measured. An INSERT the policy refuses raises 42501: 403 (a route
+   * with its own try/catch answers it through answerRlsRefusal, the same as the request handler's catch). An UPDATE or DELETE the policy refuses does
    * not raise (row-level security filters the rows out of the statement): the route sees "0 rows" and answers its not-found, or,
    * where it never reads the count, its success body. Default 403.
    */
@@ -174,7 +174,7 @@ const changed = (before: string, after: string) => before !== after
 const WRITERS: Writer[] = [
   {
     name: 'egress_allowlist POST /api/egress-allowlist',
-    tenant: 'default', handler: tryHandleEgressAllowlist, okStatus: 201, dbAnswer: 500,
+    tenant: 'default', handler: tryHandleEgressAllowlist, okStatus: 201,
     prepare: () => {
       const value = `${uniq('probe')}.example.com`
       return {
@@ -185,7 +185,7 @@ const WRITERS: Writer[] = [
   },
   {
     name: 'egress_allowlist DELETE /api/egress-allowlist/:id',
-    tenant: 'default', handler: tryHandleEgressAllowlist, okStatus: 200, dbAnswer: 200,
+    tenant: 'default', handler: tryHandleEgressAllowlist, okStatus: 200, dbAnswer: 404,
     prepare: async () => {
       const value = `${uniq('probe')}.example.com`
       const id = (await db.pool.query("INSERT INTO egress_allowlist (value, type, tenant_id) VALUES ($1, 'domain', 'default') RETURNING id", [value])).rows[0].id
@@ -197,7 +197,7 @@ const WRITERS: Writer[] = [
   },
   {
     name: 'cost_budgets POST /api/costops/budgets',
-    tenant: 'default', handler: tryHandleCostopsBudgets, okStatus: 201, dbAnswer: 500,
+    tenant: 'default', handler: tryHandleCostopsBudgets, okStatus: 201,
     prepare: () => {
       const id = uniq('probe-budget')
       return {
@@ -208,7 +208,7 @@ const WRITERS: Writer[] = [
   },
   {
     name: 'cost_budgets PUT /api/costops/budgets/:id',
-    tenant: 'default', handler: tryHandleCostopsBudgets, okStatus: 200, dbAnswer: 500,
+    tenant: 'default', handler: tryHandleCostopsBudgets, okStatus: 200,
     prepare: async () => {
       const id = uniq('probe-budget')
       await db.pool.query("INSERT INTO cost_budgets (id, name, scope, amount, tenant_id) VALUES ($1, 'probe', 'global', 1000, 'default')", [id])
@@ -467,6 +467,58 @@ describe('the main-agent token (admin role, agent id, tenant default) on the wri
     const revoked = await call(tryHandleAdminTokens, mainAgentIn('default'), 'DELETE', `/api/admin/tokens/${rotated.body.id}/revoke`)
     expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
     expect(await countOf('SELECT COUNT(*) AS n FROM api_tokens WHERE id = $1 AND revoked_at IS NOT NULL', [rotated.body.id])).toBe('1')
+  })
+})
+
+// A database refusal (42501) that a route's own try/catch used to turn into 500 internal_error is a 403 with the fixed hint, and the
+// refusal is counted for the route. The DELETE of an egress row that went 0 rows is a 404, not a 200 "deleted".
+describe('a refused write is answered truthfully by the routes that have their own try/catch', () => {
+  const refusals = () => getDbContextStats().rlsRefusals
+  const leaks = ['egress_allowlist', 'cost_budgets', 'policy', '42501', 'row-level', 'violates']
+
+  const cases: { name: string; handler: Handler; route: string; prepare: () => Promise<{ method: string; path: string; body?: unknown }> }[] = [
+    {
+      name: 'egress_allowlist POST',
+      handler: tryHandleEgressAllowlist, route: 'POST /api/egress-allowlist',
+      prepare: () => Promise.resolve({ method: 'POST', path: '/api/egress-allowlist', body: { value: `${uniq('probe')}.example.com`, type: 'domain' } }),
+    },
+    {
+      // The statement that raises the 42501 is the INSERT of replaceCostBudgets (src/db/cost-budgets.ts): its DELETE finds no row in an agent
+      // context (USING hides it) and raises nothing, the INSERT of the budget list then fails the WITH CHECK of cost_budgets_insert.
+      name: 'cost_budgets POST',
+      handler: tryHandleCostopsBudgets, route: 'POST /api/costops/budgets',
+      prepare: () => Promise.resolve({ method: 'POST', path: '/api/costops/budgets', body: { id: uniq('probe-budget'), amount: 1000, scope: 'global' } }),
+    },
+    {
+      name: 'cost_budgets PUT',
+      handler: tryHandleCostopsBudgets, route: 'PUT /api/costops/budgets',
+      prepare: async () => {
+        const id = uniq('probe-budget')
+        await db.pool.query("INSERT INTO cost_budgets (id, name, scope, amount, tenant_id) VALUES ($1, 'probe', 'global', 1000, 'default')", [id])
+        return { method: 'PUT', path: `/api/costops/budgets/${id}`, body: { amount: 2000 } }
+      },
+    },
+  ]
+
+  it.each(cases)('$name: the database refusal is 403 with the fixed hint, no table or policy name, and the route counter moves', async (c) => {
+    const p = await c.prepare()
+    const before = refusals()[c.route] ?? 0
+    const r = await call(c.handler, agentGateBypassed('default'), p.method, p.path, p.body)
+    expect(r.status, JSON.stringify(r.body)).toBe(403)
+    expect(r.body).toEqual({ error: 'forbidden', hint: RLS_REFUSAL_HINT })
+    for (const word of leaks) expect(JSON.stringify(r.body)).not.toContain(word)
+    expect(refusals()[c.route] ?? 0).toBe(before + 1)
+  })
+
+  it('egress_allowlist DELETE: a row the context cannot delete (0 rows) is 404 not_found, the row stays, and nothing is counted as a refusal', async () => {
+    const value = `${uniq('probe')}.example.com`
+    const id = (await db.pool.query("INSERT INTO egress_allowlist (value, type, tenant_id) VALUES ($1, 'domain', 'default') RETURNING id", [value])).rows[0].id
+    const before = refusals()['DELETE /api/egress-allowlist/' + id] ?? 0
+    const r = await call(tryHandleEgressAllowlist, agentGateBypassed('default'), 'DELETE', `/api/egress-allowlist/${id}`)
+    expect(r.status, JSON.stringify(r.body)).toBe(404)
+    expect(r.body.error).toBe('not_found')
+    expect(await countOf('SELECT COUNT(*) AS n FROM egress_allowlist WHERE id = $1', [id])).toBe('1')
+    expect(refusals()['DELETE /api/egress-allowlist/' + id] ?? 0).toBe(before)
   })
 })
 

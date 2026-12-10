@@ -227,9 +227,14 @@ export function approvalDecideScope(): ApprovalDecideScope {
 }
 
 /**
- * The decision UPDATE itself, scoped to ONE tenant. Exported on its own so a cell can pin that the tenant filter is in the SQL
+ * The decision UPDATE itself, scoped to ONE tenant. Exported on its own so a PG cell can pin that the tenant filter is in the SQL
  * (a scope that only the caller supplies is a scope a refactor can drop). Approving or rejecting a request whose deadline has
  * passed is refused even in the up-to-60 s window before the sweeper marks it `timeout`; recording `timeout` stays allowed.
+ *
+ * WHO MAY CALL IT: only `resolveApproval` below, inside the `approvalDecide` job, which reads the tenant from the ambient db
+ * context (or from the row, for a privileged context). The tenant here is chosen by the caller and the UPDATE runs in the job's
+ * system context, so any other caller (a route, a handler, a new module) would decide an approval of ANY tenant it names. The
+ * export is for tests only; a source cell (approval-decide-callers.test.ts) fails when a non-test file outside this one uses it.
  */
 export async function decideApprovalInTenant(
   tenantId: string,

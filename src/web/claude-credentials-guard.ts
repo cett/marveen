@@ -1,4 +1,4 @@
-import { execFileSync, execFile } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
@@ -65,45 +65,25 @@ function readVerifiedHash(): string | null {
 }
 
 /**
- * Live-test a token exactly like the runbook step 5: an isolated CLAUDE_CONFIG_DIR
- * plus CLAUDE_CODE_OAUTH_TOKEN, one `claude -p` that must answer "OK". Returns
- * true only on a clean OK. The token is passed via env, never on argv/logs.
- */
-export function liveTestToken(token: string, claudeBin: string): boolean {
-  let dir: string | null = null
-  try {
-    dir = mkdtempSync(join(tmpdir(), 'cred-guard-'))
-    const out = execFileSync(
-      claudeBin,
-      ['-p', 'Reply with exactly: OK', '--model', LIVE_TEST_MODEL],
-      {
-        encoding: 'utf-8',
-        timeout: 60_000,
-        env: { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_TOKEN: token },
-      },
-    )
-    return /\bOK\b/.test(out.trim())
-  } catch {
-    return false
-  } finally {
-    if (dir) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
-  }
-}
-
-/**
  * Resolve whether the fleet token is currently VALID, using the cached stamp to
  * avoid a network call when the token is unchanged and already verified.
  * Writes the stamp on a fresh pass. Returns false (and does NOT rename) if the
  * token is missing, malformed, or the live test fails.
+ *
+ * The live test is the async probe (liveProbeAuth, below): the `claude -p` call takes up to
+ * 60 s, and a synchronous child for that long froze the whole dashboard (HTTP, timers, ticks)
+ * on every agent launch with the guard on. Only a clean 'ok' counts as valid; 'auth-rejected'
+ * and 'inconclusive' both leave credentials.json untouched, exactly as the old boolean did for
+ * any failure (this path never quarantines a token; the boot pass does that on its own).
  */
-function tokenIsValid(claudeBin: string): boolean {
+async function tokenIsValid(claudeBin: string): Promise<boolean> {
   const token = readFleetToken()
   if (!token) { logger.warn('credentials-guard: no fleet setup-token (store/.claude-oauth-token); leaving credentials.json untouched'); return false }
   if (!looksLikeSetupToken(token)) { logger.warn('credentials-guard: fleet token is not a well-formed setup-token; leaving credentials.json untouched'); return false }
   const h = tokenHash(token)
   if (readVerifiedHash() === h) return true
   logger.info('credentials-guard: live-testing the fleet setup-token (once per token value)')
-  if (!liveTestToken(token, claudeBin)) { logger.warn('credentials-guard: fleet token failed the live test; leaving credentials.json untouched'); return false }
+  if ((await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBin, { okFromStdoutOnly: true })) !== 'ok') { logger.warn('credentials-guard: fleet token failed the live test; leaving credentials.json untouched'); return false }
   try { writeFileSync(VERIFIED_STAMP, h + '\n', { mode: 0o600 }) } catch { /* stamp is an optimisation; a write failure only costs a re-test */ }
   return true
 }
@@ -113,7 +93,7 @@ function tokenIsValid(claudeBin: string): boolean {
 // `claude auth status` does NOT validate a credential remotely -- it reports
 // the auth SOURCE and exits 0 even for a garbage token (proven live on the
 // bootcamp reference VPS, claude 2.1.110). The only real validation is a tiny
-// `claude -p` call. This is the async twin of liveTestToken with a three-way
+// `claude -p` call. This is the one live probe (it replaced a synchronous `claude -p` twin) with a three-way
 // answer, so callers can tell "the credential is dead" (quarantine/reject)
 // apart from "the probe could not run / network flake" (do nothing harmful).
 
@@ -136,7 +116,14 @@ export function classifyAuthProbe(input: { ran: boolean; exitedNonZero: boolean;
  * else, so a stale inherited token would otherwise be the credential under
  * test instead of `envOverride`. Never logs or returns the secret.
  */
-export async function liveProbeAuth(envOverride: Record<string, string>, claudeBin?: string): Promise<AuthProbeResult> {
+export async function liveProbeAuth(
+  envOverride: Record<string, string>,
+  claudeBin?: string,
+  // The rename guard's test (tokenIsValid) has always read the answer from STDOUT only: stderr text is never an answer.
+  // With this set, an 'ok' needs the OK on stdout (a clean exit with OK only on stderr is 'inconclusive'). The other
+  // callers (the boot pass) keep the combined stdout+stderr reading they were written against.
+  opts: { okFromStdoutOnly?: boolean } = {},
+): Promise<AuthProbeResult> {
   let dir: string | null = null
   try {
     const bin = claudeBin ?? resolveFromPath('claude')
@@ -145,18 +132,20 @@ export async function liveProbeAuth(envOverride: Record<string, string>, claudeB
     delete env.CLAUDE_CODE_OAUTH_TOKEN
     delete env.ANTHROPIC_API_KEY
     Object.assign(env, envOverride)
-    const run = await new Promise<{ ran: boolean; exitedNonZero: boolean; output: string }>((resolve) => {
+    const run = await new Promise<{ ran: boolean; exitedNonZero: boolean; output: string; stdout: string }>((resolve) => {
       execFile(
         bin,
         ['-p', 'Reply with exactly: OK', '--model', LIVE_TEST_MODEL],
         { timeout: 60_000, encoding: 'utf-8', env: env as NodeJS.ProcessEnv },
         (err, stdout, stderr) => {
-          if (err && (err as { code?: unknown }).code === 'ENOENT') { resolve({ ran: false, exitedNonZero: true, output: '' }); return }
-          resolve({ ran: true, exitedNonZero: Boolean(err), output: `${stdout ?? ''}\n${stderr ?? ''}` })
+          if (err && (err as { code?: unknown }).code === 'ENOENT') { resolve({ ran: false, exitedNonZero: true, output: '', stdout: '' }); return }
+          resolve({ ran: true, exitedNonZero: Boolean(err), output: `${stdout ?? ''}\n${stderr ?? ''}`, stdout: stdout ?? '' })
         },
       )
     })
-    return classifyAuthProbe(run)
+    const verdict = classifyAuthProbe(run)
+    if (verdict === 'ok' && opts.okFromStdoutOnly && !/\bOK\b/.test(run.stdout.trim())) return 'inconclusive'
+    return verdict
   } catch {
     return 'inconclusive'
   } finally {
@@ -316,7 +305,7 @@ export type CredentialsGuardResult =
   | 'disabled' | 'not-linux' | 'no-credentials' | 'already-renamed'
   | 'token-invalid' | 'renamed' | 'error'
 
-export function renameSharedCredentialsIfSafe(claudeBin?: string): CredentialsGuardResult {
+export async function renameSharedCredentialsIfSafe(claudeBin?: string): Promise<CredentialsGuardResult> {
   try {
     if (!credentialsGuardEnabled()) return 'disabled'
     if (PLATFORM === 'macos') return 'not-linux'
@@ -325,7 +314,7 @@ export function renameSharedCredentialsIfSafe(claudeBin?: string): CredentialsGu
       return existsSync(BAK_CREDENTIALS) ? 'already-renamed' : 'no-credentials'
     }
     const bin = claudeBin ?? resolveFromPath('claude')
-    if (!tokenIsValid(bin)) return 'token-invalid'
+    if (!(await tokenIsValid(bin))) return 'token-invalid'
     // Overwrite any prior .bak (a newer credentials.json is the one to retire).
     renameSync(HOME_CREDENTIALS, BAK_CREDENTIALS)
     logger.warn({ from: HOME_CREDENTIALS, to: BAK_CREDENTIALS }, 'credentials-guard: renamed the rotating ~/.claude/.credentials.json out of the way (valid setup-token present); agents authenticate from CLAUDE_CODE_OAUTH_TOKEN. Reverse with: mv .credentials.json.bak .credentials.json')
