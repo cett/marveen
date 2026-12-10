@@ -119,6 +119,49 @@ export function isAgentRunning(name: string): boolean {
   return agentRunState(name) === 'running'
 }
 
+// One `list-sessions` for the READ-ONLY polls (the activity route, the stuck-input sweep). N agents decided from one
+// snapshot cost one spawn instead of N. The snapshot lives SESSIONS_SNAPSHOT_TTL_MS per host and also remembers a
+// FAILED query (output null + the exit status), so a missing tmux server is not re-asked for every agent.
+//
+// Lifecycle code (start, stop, restart waits, the message router) must NOT use it: it keeps calling the uncached
+// agentRunState / sessionExistsOnHost, because a snapshot up to a second old would change what "stopped" means for a
+// restart wait. Remote agents keep their own remoteRunStateCache in the routes; this snapshot is host-aware only so
+// the failure mapping stays identical to agentRunState.
+export const SESSIONS_SNAPSHOT_TTL_MS = 1000
+export interface SessionsSnapshot { out: string | null; status: number | null | undefined }
+const sessionsSnapshots = new Map<string, { at: number; snap: SessionsSnapshot }>()
+
+export function sessionsSnapshot(host: string | null, now: number = Date.now()): SessionsSnapshot {
+  const key = host ?? ''
+  const hit = sessionsSnapshots.get(key)
+  // `now < hit.at` (a clock step backwards) counts as expired: never serve a snapshot from the future.
+  if (hit && now >= hit.at && now - hit.at < SESSIONS_SNAPSHOT_TTL_MS) return hit.snap
+  let snap: SessionsSnapshot
+  try {
+    snap = { out: captureTmux(host, ['list-sessions', '-F', '#{session_name}']), status: undefined }
+  } catch (err) {
+    const status = (err && typeof err === 'object' && 'status' in err)
+      ? (err as { status?: number | null }).status
+      : undefined
+    snap = { out: null, status }
+  }
+  sessionsSnapshots.set(key, { at: now, snap })
+  return snap
+}
+
+/** Test seam: forget every snapshot. */
+export function resetSessionsSnapshot(): void {
+  sessionsSnapshots.clear()
+}
+
+// The decision of agentRunState, made from a snapshot instead of its own spawn: the same mapping, line for line
+// (output -> classifyRunState; a failed query -> classifyRunStateFromExit, so "no server running" on a local host is
+// stopped and an ssh failure on a remote one is unreachable).
+export function agentRunStateFrom(snap: SessionsSnapshot, name: string, host: string | null): AgentRunState {
+  if (snap.out != null) return classifyRunState(snap.out, agentSessionName(name), host != null)
+  return classifyRunStateFromExit(snap.status, host != null)
+}
+
 // Host-aware "does this tmux session exist" check, shared by the message router
 // and schedule runner. For a remote agent the list-sessions query runs on the
 // laptop over ssh; an ssh failure returns false (the loop retries next tick),
