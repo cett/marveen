@@ -150,7 +150,16 @@ def deny(why: str, protected=None) -> None:
 # ---------------------------------------------------------------------------------------------------
 
 def _real(path: str) -> str:
-    return os.path.realpath(path)
+    """The real path of `path`: every symlink and `..` followed. THE ONE PLACE the gate resolves a path (every other call goes through here).
+    When the kernel refuses to walk the path (`PermissionError` on `/proc/1/root`, `/proc/1/cwd`: the links of another user's process, a
+    path that vanished mid-walk: `FileNotFoundError`, any other `OSError` of the walk), the reader of the command cannot follow it either,
+    so the LEXICALLY folded absolute path is returned: no link is followed, which only means the protected-file test runs on the written
+    form. Nothing else is caught: any other exception is an internal error, which is exit 2 (fail closed). The rule for a script word under
+    `/dev` or `/proc` (`_is_stdin_path`) works on the text and does not call this."""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return os.path.normpath(os.path.abspath(path))
 
 
 STORE_REAL = _real(STORE)

@@ -1356,6 +1356,114 @@ class RelativeScriptWordWithDotDotSegment(Install):
             self.assertFalse(self.refused(self.cmd("echo '%T' | bash %P", w, READERS[0][0])), w)
 
 
+# The kernel refuses to walk a path (`/proc/1/root`, `/proc/1/cwd`: the links of another user's process): on Linux `os.path.realpath` raised
+# PermissionError there and the gate died with a trace. `_real` is the ONE place the gate resolves a path; it catches OSError (nothing else)
+# and returns the lexically folded path. The cells do not depend on the rights of the user who runs them or on the system (macOS has no
+# /proc): realpath is replaced by a stand-in that behaves the way Linux does, and the exception is injected.
+ENV_EXCEPTIONS = [PermissionError, FileNotFoundError, NotADirectoryError, OSError]
+REFUSED_PATHS = ['/proc/1/root', '/proc/1/cwd', '/proc/12345/root', '/proc/thread-self/root', '/proc/self/root']
+
+
+class RealPathRefusedByTheKernel(Install):
+    @contextlib.contextmanager
+    def linux(self, exc):
+        """realpath as on Linux: `/proc/self/root` is the root (followed), every other link of /proc raises `exc`; a plain path is real."""
+        import re
+        import unittest.mock
+        real = os.path.realpath
+        link = re.compile(r'^/proc/(self|thread-self|\d+)/(root|cwd)(?:/(.*))?$')
+
+        def stand_in(path, *args, **kwargs):
+            m = link.match(path)
+            if m is None:
+                return real(path, *args, **kwargs)
+            if m.group(1) in ('self', 'thread-self') and m.group(2) == 'root':
+                return real('/' + (m.group(3) or ''), *args, **kwargs)      # a link this process may follow
+            raise exc(13, 'refused by the kernel', path)
+        with unittest.mock.patch('os.path.realpath', stand_in):
+            yield
+
+    def test_the_real_path_is_the_folded_path_when_the_kernel_refuses(self):
+        for exc in ENV_EXCEPTIONS:
+            with self.linux(exc):
+                for p, folded in [('/proc/1/root/a/../b', '/proc/1/root/b'), ('/proc/1/cwd/x', '/proc/1/cwd/x'), ('/proc/12345/root', '/proc/12345/root'),
+                                  ('/proc/1/root//x/./y', '/proc/1/root/x/y')]:
+                    self.assertEqual(self.mod._real(p), folded, (exc, p))
+
+    def test_a_path_the_kernel_allows_is_still_resolved(self):
+        with self.linux(PermissionError):
+            self.assertEqual(self.mod._real('/proc/self/root/etc'), os.path.realpath('/etc'))
+            link = os.path.join(self.root, 'work', 'lnk')
+            os.symlink(os.path.join(self.root, 'store'), link)
+            self.addCleanup(os.unlink, link)
+            self.assertEqual(self.mod._real(link), os.path.join(self.root, 'store'))      # a link is followed as before
+            self.assertEqual(self.mod._real(os.path.join(self.root, 'a', '..', 'store')), os.path.join(self.root, 'store'))
+
+    def test_only_an_oserror_is_caught(self):
+        import unittest.mock
+        for exc in (ValueError, RuntimeError, TypeError, KeyError, RecursionError):
+            with unittest.mock.patch('os.path.realpath', side_effect=exc('internal')):
+                with self.assertRaises(exc):
+                    self.mod._real('/proc/1/root')
+                with self.assertRaises(exc):      # and the gate does not turn it into a pass: it propagates (the hook exits 2)
+                    self.mod.check_bash('cat /proc/1/root/x', self.root)
+
+    def test_the_gate_does_not_die_on_a_path_the_kernel_refuses(self):
+        # the exit contract: a Block (2) or a pass (0), never a trace. The readers x the link forms x the exceptions.
+        for exc in ENV_EXCEPTIONS:
+            with self.linux(exc):
+                for link in REFUSED_PATHS:
+                    for reader in ['cat %L%R/docs.md', 'grep -rn foo %L%R/src', 'cat %L%S/rules.json', 'ls %L', 'find %L%R/docs -name x', 'head -c 5 %L%R/src/a.ts',
+                                   "echo 'cat %L%R/docs.md' | bash", 'bash -c "cat %L%R/docs.md"', 'cat < %L%R/docs.md']:
+                        cmd = self.sub(reader.replace('%L', link))
+                        self.refused(cmd)      # any exception but a Block fails the cell
+
+    def test_the_protected_files_stay_refused_through_a_link_the_kernel_refuses(self):
+        # tier A is hit by its NAME in the text and tier B by its dotted name as the last part, so the written path is enough
+        for exc in ENV_EXCEPTIONS:
+            with self.linux(exc):
+                for link in REFUSED_PATHS:
+                    for target in ['store/.claim-signing-key', '.agent-token', 'agents/agent-a/.agent-token', 'store/.operator-token']:
+                        cmd = self.sub('cat %s%%R/%s' % (link, target))
+                        self.assertTrue(self.refused(cmd), (exc, cmd))
+
+    def test_the_followed_link_is_resolved_and_the_refused_one_is_the_written_path(self):
+        # `/proc/self/root` the process may follow: the store is found behind it. The other links raise: only the written form is judged, which does
+        # not lie inside the store; the reader cannot follow them either (the kernel refuses the same walk), so this is not a relaxation.
+        store = os.path.join(self.root, 'store')
+        with self.linux(PermissionError):
+            self.assertEqual(self.mod._real('/proc/self/root' + store), store)      # followed: the store is found behind the link
+            for link in ['/proc/1/root', '/proc/1/cwd', '/proc/12345/root', '/proc/thread-self/cwd']:
+                got = self.mod._real(link + store)
+                self.assertEqual(got, link + store, link)      # refused: the written path, folded
+                self.assertFalse(self.mod._inside(got, self.mod.STORE_REAL), link)
+
+    def test_the_spelling_matrix_runs_on_the_linux_branch_too(self):
+        # every spelling of the standard input matrix that names a link of /proc (the ones that raised on Linux), over every form, with the
+        # kernel refusing the walk: harmful text refused, harmless text allowed, no trace
+        spellings = [p for p in STDIN_PATH_SPELLINGS if '/proc/' in p.lower() or '/PROC/' in p] + [l + t for l in REFUSED_PATHS for t in ('/dev/stdin', '/fd/0')]
+        for exc in (PermissionError, OSError):
+            with self.linux(exc):
+                for form, label in STDIN_PATH_FORMS:
+                    for path in spellings:
+                        for harmful, harmless in READERS[:3]:
+                            c1 = self.sub(form.replace('%P', path).replace('%T', harmful))
+                            c2 = self.sub(form.replace('%P', path).replace('%T', harmless))
+                            self.assertTrue(self.refused(c1), (exc.__name__, label, path, harmful))
+                            self.assertFalse(self.refused(c2), (exc.__name__, label, path, harmless))
+
+    def test_a_script_word_under_proc_is_standard_input_without_asking_the_kernel(self):
+        # the rule for /dev and /proc is on the text: the link forms are standard input whatever realpath does, a harmless text stays allowed
+        for exc in ENV_EXCEPTIONS:
+            with self.linux(exc):
+                for link in REFUSED_PATHS:
+                    for form in ["echo '%T' | bash %P", "echo '%T' | sh %P", "echo '%T' | source %P", "echo '%T' | . %P", "bash %P <<< '%T'"]:
+                        for tail in ['/dev/stdin', '/fd/0', '/dev/fd/0']:
+                            word = link + tail
+                            self.assertTrue(self.refused(self.sub(form.replace('%P', word).replace('%T', READERS[0][0]))), (exc, form, word))
+                            self.assertFalse(self.refused(self.sub(form.replace('%P', word).replace('%T', READERS[0][1]))), (exc, form, word))
+
+
 # A variable glued to the command word with a quote or a backslash between: the shell ends the name at the quote, the word of the
 # gate (quotes removed) used to read `$xgrep`. `%R` is the reader as a whole. The text forms nest the quoted head inside another
 # quote, so the forms that put the text in double quotes are left out of this table.
