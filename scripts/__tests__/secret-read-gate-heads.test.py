@@ -221,6 +221,18 @@ class CandidateHeadsBlock(Install):
             with self.subTest(cmd=cmd):
                 self.assert_exit_denied(self.run_gate(self.sub(cmd)), cmd)
 
+    def test_a_cut_inside_a_redirection_operator_loses_no_reading(self):
+        # the splitter cuts at every `&` and `|`; behind a cut that may be inside `>&2`, `2>&1` or `>|file` the next piece is read
+        # both ways. An ESCAPED `\\>` is no operator, so the grep behind `\\>|` really runs (a lookbehind on the raw `>` missed it)
+        for shape in ['2>&1 grep -rn foo %S', '>&2 grep -rn foo %S', '>|/dev/null grep -rn foo %S', 'echo \\>|grep -rn foo %S',
+                      'echo \\>&grep -rn foo %S', 'echo \\<|grep -rn foo %S', 'echo a \\>&2|grep -rn foo %S', 'find %S \\>|xargs cat',
+                      'find %S 2>&1 | xargs cat', 'find %S >&2 | xargs cat', 'find %S 2>&1|xargs grep x']:
+            for cname, wrap in CONTEXTS:
+                if cname == 'backticks' or (cname == 'after |' and 'xargs' in shape):
+                    continue      # (the find | xargs check looks at the FIRST segment of a pipeline only: not this change)
+                with self.subTest(shape=shape, context=cname):
+                    self.assertTrue(self.refused(wrap(self.sub(shape))), (cname, shape))
+
     def test_the_controls_still_refuse(self):
         for cmd in ['grep -rn foo %S', 'cat %R/agents/agent-a/.agent-token', 'cat %S/.claim-signing-key', 'rg --hidden foo %S',
                     'find %S -exec cat {} +', 'tar cf /dev/null %S', 'cp -r %S /dev/null']:
@@ -393,6 +405,48 @@ class ParameterExpansionInAPathWord(Install):
         self.assertEqual(slow, [], slow)
 
 
+class OnlyAnExcludedDirectoryExcusesARecursiveReader(unittest.TestCase):
+    """`--exclude=store` excludes FILES named store, not the directory: only `--exclude-dir` may excuse a recursive reader of the
+    install root. The tree has no token file, so the tier A rule (the key in the store) is the only one that can refuse."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = os.path.realpath(tempfile.mkdtemp(prefix='secret-exclude-'))
+        for rel in ('scripts/hooks', 'store', 'src'):
+            os.makedirs(os.path.join(cls.root, rel))
+        shutil.copy(GATE_SRC, os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py'))
+        with open(os.path.join(cls.root, 'store/.claim-signing-key'), 'w', encoding='utf-8') as fh:
+            fh.write(KEY)
+        spec = importlib.util.spec_from_file_location('gate_under_test_exclude', os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py'))
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def refused(self, cmd):
+        try:
+            self.mod.check_bash(cmd.replace('%R', self.root), self.root)
+        except self.mod.Block:
+            return True
+        return False
+
+    def test_a_file_exclude_does_not_excuse_the_directory(self):
+        for cmd in ['grep -rn --exclude=store foo %R', 'grep -rn --exclude store foo %R', 'grep -r --exclude=store --exclude=x foo .',
+                    'grep -r --exclude=*/store foo .', 'grep -r --exclude=./store foo .', 'egrep -R --exclude=store foo %R',
+                    '2>/dev/null grep -rn --exclude=store foo %R', 'echo $(grep -rn --exclude=store foo %R)', 'env grep -rn --exclude=store foo %R']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd), cmd)
+
+    def test_a_directory_exclude_still_excuses_it(self):
+        for cmd in ['grep -rn --exclude-dir=store foo %R', 'grep -rn --exclude-dir store foo %R', 'grep -r --exclude-dir=store foo .',
+                    'grep -r --exclude-dir=./store foo .', 'grep -r --exclude-dir=store --exclude=x foo .', 'grep -rn foo %R/src',
+                    '2>/dev/null grep -rn --exclude-dir=store foo %R']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd), cmd)
+
+
 class CandidateHeadsAreFastAndBounded(Install):
     """A pass over the words of a command is linear, and past the shared work budget the gate refuses. The worst case at the size
     limit is measured on the REAL clock (a python test has no fake timers, but a limit that is asserted must be measured).
@@ -472,6 +526,15 @@ class CandidateHeadsAreFastAndBounded(Install):
         refused, dt = self.head_pass(cmd)
         self.assertTrue(refused)
         self.assertLess(dt, LIMIT_SECONDS)
+
+    def test_the_readings_of_many_expansion_words_are_charged_to_the_work_budget(self):
+        # 6000 words with three default forms each: 8 readings per word, each judged by the path rules. The budget refuses the
+        # command (generic reason) instead of grinding through about 48000 readings
+        cmd = 'cat ' + ' '.join(['${x:-a}${y:-b}${z:-c}'] * 6000)
+        self.assertLess(len(cmd), MAX_TEXT)
+        t0 = time.perf_counter()
+        self.assertTrue(self.refused(cmd))
+        self.assertLess(time.perf_counter() - t0, HARNESS_SECONDS * 0.8)
 
     def test_a_typical_command_stays_fast(self):
         cmd = '2>/dev/null sudo -n grep -rn foo ' + os.path.join(self.root, 'src')

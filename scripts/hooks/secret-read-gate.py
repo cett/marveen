@@ -1052,18 +1052,33 @@ def _words(line: str) -> list:
 # Where a shell text is cut into simple commands. The `&` of `>&2`, `2>&1`, `<&0` and the `|` of `>|file` belong to a redirection
 # operator: cutting there leaves the redirection's number or file as the "command word" (`2>&1 grep -r ...` would be judged as
 # the command `1 grep -r ...`). `&>` is a redirection too.
-_PIPE = r'(?<!>)\|'
-_STATEMENT_SEPARATORS = r'[\n;]|&&|\|\||(?<![<>])&(?!>)'
-_COMMAND_SEPARATORS = _STATEMENT_SEPARATORS + '|' + _PIPE
+_STATEMENT_SEPARATORS = r'[\n;]|&&|\|\||&(?!>)'
+_COMMAND_SEPARATORS = r'[\n;]|&&|\|\||\||&(?!>)'
+
+
+def _ends_in_redirect(piece: str) -> bool:
+    """A piece that ends in `>` or `<` was cut at the `&` of `>&2` / `2>&1` or at the `|` of `>|file`: the first word of the next
+    piece is the number or the file of that redirection. Not judged by the raw character in front of the cut (an escaped `\\>` is
+    no operator): the next piece is read BOTH ways, so no reading is lost."""
+    return piece.rstrip()[-1:] in ('>', '<')
 
 
 def _commands(text: str) -> list:
-    """The simple commands of a shell text as token lists. Never raises: an unparsable line is cut at spaces."""
+    """The simple commands of a shell text as token lists. Never raises: an unparsable line is cut at spaces. A piece behind a
+    cut that may be inside a redirection operator (see _ends_in_redirect) is also given without its first word."""
     out = []
+    prev = ''
     for line in re.split(_COMMAND_SEPARATORS, text[:MAX_TEXT]):
-        line = line.strip()
-        if line:
-            out.append(_words(line))
+        stripped = line.strip()
+        if stripped:
+            words = _words(stripped)
+            out.append(words)
+            if _ends_in_redirect(prev):
+                if len(words) > 1:
+                    out.append(words[1:])
+                if words[0][:1] == '-' and len(words[0]) > 1:
+                    out.append([_QWord(words[0][1:])] + words[1:])      # `>&-grep`: the descriptor is closed, `grep` follows
+        prev = line
     return out
 
 
@@ -1071,10 +1086,17 @@ def _pipelines(text: str) -> list:
     """The pipelines of a shell text: a list of segments (token lists) per pipeline. A pipeline ends at `;`, a newline,
     `&&`, `||` or `&`; its segments are cut at a single `|` (`|&` too)."""
     out = []
+    prev, prev_segs = '', []
     for stmt in re.split(_STATEMENT_SEPARATORS, text[:MAX_TEXT].replace('|&', '|')):
-        segs = [_words(s.strip()) for s in re.split(_PIPE, stmt) if s.strip()]
+        segs = [_words(s.strip()) for s in stmt.split('|') if s.strip()]
         if len(segs) > 1:
             out.append(segs)
+        if _ends_in_redirect(prev) and prev_segs and segs:
+            # `find STORE 2>&1 | xargs cat` was cut at the `&`: the pipeline goes on behind the redirection's number
+            merged = prev_segs[:-1] + [prev_segs[-1] + segs[0][1:]] + segs[1:]
+            if len(merged) > 1:
+                out.append(merged)
+        prev, prev_segs = stmt, segs
     return out
 
 
@@ -1521,7 +1543,7 @@ def _grep_option_effects(toks: list) -> tuple:
     return recursive, unknown, consumed
 
 
-def _exclude_values(toks: list, strict: bool = False) -> list:
+def _exclude_values(toks: list, strict: bool = False, dir_only: bool = False) -> list:
     """The values of the `--exclude` / `--exclude-dir` options of a grep (`--exclude=V`, `--exclude V`). They count ONLY
     when the whole command parses without doubt: every option is a known one that takes no value (SAFE_SHORT / SAFE_LONG),
     a `-e` / `-f` / `--regexp` / `--file` whose value is consumed, or one of `--exclude` / `--exclude-dir` / `--include`.
@@ -1546,7 +1568,7 @@ def _exclude_values(toks: list, strict: bool = False) -> list:
             if name in ('exclude', 'exclude-dir', 'include'):
                 if strict and name != 'exclude':
                     return []      # tier B: an include or a directory exclude in the command, whatever its order
-                if name != 'include':
+                if name != 'include' and (name == 'exclude-dir' or not dir_only):
                     out.append(val if eq else (toks[i + 1] if i + 1 < len(toks) else ''))
                 if not eq:
                     consumed.add(i + 1)      # the value of a filter option is that value, not an option of ours
@@ -1566,7 +1588,8 @@ def _exclude_values(toks: list, strict: bool = False) -> list:
 
 
 def _excludes_store(toks: list) -> bool:
-    return any(re.fullmatch(r'(?:\./)?(?:\*/)?store/?', val.strip()) for val in _exclude_values(toks))
+    # only `--exclude-dir` excuses a recursive reader: `--exclude=store` excludes FILES named store, not the directory
+    return any(re.fullmatch(r'(?:\./)?(?:\*/)?store/?', val.strip()) for val in _exclude_values(toks, dir_only=True))
 
 
 def _excludes_file(toks: list, f: Protected, base_real: str) -> bool:
@@ -2740,6 +2763,8 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                 # a parameter expansion in a path word reads as empty or as its default / alternative text
                 # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
                 for reading in [alt] + _expansion_variants(alt):
+                    if reading is not alt:
+                        _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
                     for v in _word_variants(reading):
                         f = _word_reaches(v, cwd)
                         if f:
