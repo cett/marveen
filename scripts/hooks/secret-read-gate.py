@@ -2490,7 +2490,10 @@ def _printf_outputs(args: list) -> list:
     outs = []
     # a precision cuts a string argument (`%.4s` of `grepX` is `grep`): a literal one is applied, a `*` one is not known to the gate
     # (its argument may be anything) and every cut length up to _PRINTF_STAR_PREFIXES is tried, a longer string being refused
-    star_prec = any(m.group(1) == '*' for m in _PRINTF_SPEC.finditer(fmt))
+    star_precs = sum(1 for m in _PRINTF_SPEC.finditer(fmt) if m.group(1) == '*')
+    star_prec = star_precs > 0
+    if star_precs > 1:      # one cut length is tried for the format: several independent `*` precisions are not read
+        deny('the command pipes a printf with more than one `*` precision into a shell, which the gate does not read')
     if star_prec and any(len(a) > _PRINTF_STAR_PREFIXES for a in rest):
         deny('the command pipes a printf with a `*` precision over a long argument into a shell, which the gate does not read')
     for zero, kstar in [(z, k) for z in (False, True) for k in (range(_PRINTF_STAR_PREFIXES + 1) if star_prec else (None,))]:
@@ -2519,9 +2522,13 @@ def _printf_outputs(args: list) -> list:
                 consumed += 1
                 text_arg = _decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg)
                 if conv in ('s', 'b') and m.group(1) is not None:
+                    if not text_arg.isascii():      # printf counts the precision in bytes, the gate in characters
+                        deny('the command pipes a printf precision over a non-ASCII argument into a shell, which the gate does not read')
                     text_arg = text_arg[:kstar if m.group(1) == '*' else int(m.group(1) or '0')]
                 put(text_arg)
             put(_decode_escapes(fmt[pos:], zero))
+            if star_prec and consumed and ai < len(rest):      # the format is reused: every pass has its own `*` length
+                deny('the command pipes a printf that reuses a `*` precision into a shell, which the gate does not read')
             if ai >= len(rest) or not consumed:
                 break
         text = ''.join(out)

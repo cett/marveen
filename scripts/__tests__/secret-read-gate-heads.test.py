@@ -495,6 +495,7 @@ MORE_TEXT_SHAPES = [
     "echo -e 'grep\\x20-rn foo %S' | bash", "echo 'grep\\x20-rn foo %S' | zsh", "echo 'g\\162ep -rn foo %S' | bash", "printf 'grep\\0040-rn foo %S' | bash",
     "printf '%*s' 0 'grep -rn foo %S' | bash", "printf '%*.*s' 0 0 'grep -rn foo %S' | bash", "printf -- '%s ' grep -rn foo %S | bash", "printf '%.4s -rn foo %S' grepX | bash", "printf '%.*s -rn foo %S' 4 grepX | bash",
     "printf '%.*s -rn foo %S' x grepX | bash", "printf '%.0s%s -rn foo %S' junk grep | bash",
+    "printf '%.*s%.*s -rn foo %S' 4 grepX 0 y | bash", "printf '%.*s ' 4 grepX -rn 4 foo | bash", "printf '%.3s' '\u00e9\u00e9\u00e9' | bash",
     "echo -e 'grep\\0040-rn foo %S' | bash",      # `\0NNN` is the echo -e octal; printf reads `\0040` as `\004` and a 0
     "env -S 'grep\\_-rn\\_foo\\_%S'", "env -S 'grep -rn foo\\_%S'", "env -S'\\x67rep -rn foo %S'",
     "echo 'cat agents/agent-a/.agent-token' | bash", "bash <<< 'cat agents/agent-a/.agent-token'",      # a path rule, not only a head rule
@@ -610,6 +611,13 @@ class TextHandedToAShellWithoutC(Install):
         self.assertIn('grep', pf(['%.*s', 'x', 'grepX']))       # a `*` precision: every cut length is a reading
         with self.assertRaises(self.mod.Block):                  # a `*` precision over a long argument
             pf(['%.*s', '4', 'x' * 65])
+        for refused in (['%.*s|%.*s', '1', 'a', '2', 'b'],       # two independent `*` precisions
+                        ['%.*s ', '1', 'abc', '2', 'def'],       # the format is reused with a new `*` length
+                        ['%.2s', '\u00e9\u00e9\u00e9'],          # a precision over non-ASCII text: bytes, not characters
+                        ['%.*s', '2', '\u00e9']):
+            with self.assertRaises(self.mod.Block):
+                pf(refused)
+        self.assertEqual(pf(['%.2s', 'abc']), ['ab'])             # ASCII with a literal precision stays read
         self.assertEqual(pf(['%5.2f|%-3d', '1', '2']), ['1|2'])
         self.assertEqual(pf(['hello', 'ignored']), ['hello'])  # no conversion: the arguments are not used, and the loop ends
         self.assertEqual(pf([r'\x67']), ['g'])
