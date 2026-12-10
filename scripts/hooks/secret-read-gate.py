@@ -48,6 +48,16 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     on ripgrep skipping dotfiles, where the token files sit;
   * a grep whose pattern the parse cannot tell from its files (`-f`, `-m 5`, `-er`: an option with a value) reads every
     plain word as a path; a plain simple grep reads its first word as the pattern, which is not judged as a path;
+  * text built at run time that the gate cannot read: `bash -c "$X"`, `eval "$X"`, `env -S "$X"` and a `${x}` whose value the text
+    does not show (an expansion with a default or an alternative is read both ways, the rest is runtime-built text), what `cat FILE`
+    or any program other than echo and printf prints into a shell (`cat f | bash`), `source`, aliases, functions, `python -c`,
+    `ssh host cmd`, `perl system`, `parallel`, `watch`, `flock -c`, `script`, `su -c`;
+  * a word that is nothing but an expansion and the operand of a recursive reader (`grep -r foo $DIR`) is judged as typed, not as
+    empty: dropping it would turn the command into a search of the current directory (the glued forms, `grep -rn foo store$(true)`,
+    are read as empty);
+  * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
+  * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
+    being read (Python's own glob translation is quadratic on it);
   * a process that is not a tool call of this session (a script the agent starts that reads the file);
   * the key staying readable by the same OS user: the owner chose a hook-level guard, not an OS permission.
 It stops the careless or lazily prompted read, not a determined bypass.
@@ -502,8 +512,11 @@ def _glob_too_wild(pat: str) -> bool:
     """A glob with a long run of `[` that nothing closes (`$[$[$[...`). Python's own translation of a glob (fnmatch, so
     glob.iglob too) looks for the closing `]` of every such `[` to the end of the word: quadratic, 16 s for 20000 of them, over
     the 10 s of the harness. No glob a person types has more than a few; a word that has is judged as selecting the protected
-    file (the same answer as for a glob with too many matches), never read."""
-    return pat.count('[', pat.rfind(']') + 1) > _MAX_OPEN_BRACKETS
+    file (the same answer as for a glob with too many matches), never read. Counted over the whole word AND over every path
+    segment: glob.iglob matches each segment on its own, so a `]` in a later segment (`[[[...[/]`) closes nothing of the first."""
+    if pat.count('[', pat.rfind(']') + 1) > _MAX_OPEN_BRACKETS:
+        return True
+    return any(seg.count('[', seg.rfind(']') + 1) > _MAX_OPEN_BRACKETS for seg in pat.split('/') if len(seg) > _MAX_OPEN_BRACKETS)
 
 
 def _may_match_name(pat: str, name: str) -> bool:
@@ -1331,6 +1344,24 @@ def _charge(cost: int) -> None:
         deny('the command nests command bodies deeper than the gate can look through')
 
 
+def _orphan_closer_end(w: str) -> int:
+    """The index after the last closer of `w` that closes nothing inside the word: a `)` with no `(` open before it, or the last
+    backtick of a word that holds an odd number of them. The command splitter cuts a text at `;`, `|` and `&` even inside a
+    substitution, so the piece behind the cut starts in the middle of one and its closing word is such a word. 0 when there is none."""
+    depth, end = 0, 0
+    for k, c in enumerate(w):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            if depth:
+                depth -= 1
+            else:
+                end = k + 1
+    if w.count('`') % 2:
+        end = max(end, w.rfind('`') + 1)
+    return end
+
+
 def _head_candidates(all_toks: list, names=None):
     """Every reading of a simple command's word list in which a different word is the command word, as the word list FROM that
     word on (the command as typed comes first, unchanged). A word can be skipped when it is
@@ -1353,6 +1384,15 @@ def _head_candidates(all_toks: list, names=None):
     states[0].add(None)
     found = []
     for i in range(n):
+        cut = _orphan_closer_end(all_toks[i])
+        if cut:
+            # a substitution that the splitter cut in two (`$(a; b) grep`, `` `a | b` grep ``): this word closes it, so the command
+            # word may follow it (or be the text glued behind the closer), whatever the words in front of it were
+            states[i + 1].add(None)
+            rest = all_toks[i][cut:]
+            if rest and os.path.basename(rest) in (names or _READER_HEADS) and (i, rest) not in seen:
+                seen.add((i, rest))
+                found.append((i, rest))
         if not states[i]:
             continue
         w = all_toks[i]
@@ -2376,23 +2416,122 @@ def _env_split_strings(args: list) -> list:
 
 
 _PRODUCERS = frozenset(('echo', 'printf'))
+_SIMPLE_ESCAPES = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v', '\\': '\\', '"': '"', "'": "'"}
+_ENV_ESCAPES = {'#': '#', '$': '$', '_': ' '}      # the escapes `env -S` adds: `\_` is a blank, `\#` and `\$` the plain character
+_OCTAL = '01234567'
+_HEXDIGITS_ALL = '0123456789abcdefABCDEF'
+_PRINTF_SPEC = re.compile(r'%(?:%|[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLqjzt]*([A-Za-z]))')      # group 1: the conversion letter (None for `%%`)
+_PRINTF_OUT_MAX = 50000      # characters of printf output that the gate writes out; more is refused
+
+
+def _decode_escapes(text: str, zero_prefixed: bool, env_split: bool = False) -> str:
+    r"""`text` with the backslash escapes that `echo -e`, printf (format and `%b`) and `env -S` write out: `\n`, `\t`, `\\`, `\xHH`,
+    `\uHHHH`, `\UHHHHHHHH`, octal, `\c` (the output stops), and for env `\_`, `\#`, `\$`. Octal is `\NNN` (up to three digits) or, when
+    `zero_prefixed`, `\0NNN` (a zero and up to three more: the reading of `echo -e` and `%b`); the caller tries both. An unknown escape
+    keeps its backslash. A NUL is dropped (a shell does not run the text behind one differently: it ignores the byte)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c != '\\' or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        d = text[i + 1]
+        if d == 'c':
+            break
+        if env_split and d in _ENV_ESCAPES:
+            out.append(_ENV_ESCAPES[d])
+            i += 2
+        elif d in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[d])
+            i += 2
+        elif d in _OCTAL:
+            start = i + 2 if (d == '0' and zero_prefixed) else i + 1
+            k = start
+            while k < n and k < start + 3 and text[k] in _OCTAL:
+                k += 1
+            out.append(chr(int(text[start:k] or '0', 8) & 0xFF))
+            i = k
+        elif d in 'xuU':
+            width = {'x': 2, 'u': 4, 'U': 8}[d]
+            k = i + 2
+            while k < n and k < i + 2 + width and text[k] in _HEXDIGITS_ALL:
+                k += 1
+            if k == i + 2:
+                out.append(c + d)      # no digit: the escape is literal
+                i += 2
+            else:
+                code = int(text[i + 2:k], 16)
+                out.append(chr(code) if code <= 0x10FFFF else '')
+                i = k
+        else:
+            out.append(c + d)
+            i += 2
+    return ''.join(out).replace('\x00', '')
+
+
+def _escape_readings(text: str, env_split: bool = False) -> list:
+    """`text` as typed and, when it holds a backslash, with its escapes written out under both octal readings."""
+    out = [text]
+    if '\\' in text:
+        for zero in (False, True):
+            decoded = _decode_escapes(text, zero, env_split)
+            if decoded not in out:
+                out.append(decoded)
+    return out
+
+
+def _printf_outputs(args: list) -> list:
+    """What `printf FORMAT ARGS...` can write (under both octal readings): the format with its escapes written out, each conversion
+    replaced by the next argument (`%b` with the argument's escapes written out, `%c` its first character, every other conversion
+    as the raw argument: a superset), the format reused while arguments remain, as printf does. Refused past _PRINTF_OUT_MAX."""
+    fmt, rest = args[0], args[1:]
+    outs = []
+    for zero in (False, True):
+        out, ai, size = [], 0, 0
+        while True:
+            consumed, pos = 0, 0
+            for m in _PRINTF_SPEC.finditer(fmt):
+                out.append(_decode_escapes(fmt[pos:m.start()], zero))
+                pos = m.end()
+                conv = m.group(1)
+                if conv is None:
+                    out.append('%')
+                    continue
+                arg = rest[ai] if ai < len(rest) else ''
+                ai += 1 if ai < len(rest) else 0
+                consumed += 1
+                out.append(_decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg))
+            out.append(_decode_escapes(fmt[pos:], zero))
+            size = sum(len(x) for x in out)
+            if size > _PRINTF_OUT_MAX:
+                deny('the command pipes more printf output into a shell than the gate reads')
+            if ai >= len(rest) or not consumed:
+                break
+        text = ''.join(out)
+        if text not in outs:
+            outs.append(text)
+    return outs
+
+
+def _stdin_shell_at(seg: list) -> bool:
+    """Is the simple command `seg` a shell that reads its script from standard input (no `-c`, no script file)?"""
+    return any(_shell_invocation(reading, 0)[1] for tail in _heads_named(seg, _SHELLS) for reading in _arg_readings(list(tail[1:])))
 
 
 def _piped_shell_texts(segs: list) -> list:
-    """The texts that an `echo` / `printf` producer of a pipeline hands to a shell that reads standard input: `echo 'cmd' | bash`,
-    `printf '%s\\n' 'cmd' | sh -s`. Only when the LAST segment is such a shell (no `-c`, no script file: `_shell_invocation`), and
-    only the literal arguments of an echo or printf producer are texts: the arguments joined, for printf each argument as well
-    (the format string is one), each also with `\\n` read as a newline (as `echo -e` and printf write it). What `cat FILE` or any
-    other program prints is not known to the gate (accepted limit, as before)."""
-    if len(segs) < 2:
-        return []
-    shell = False
-    for tail in _heads_named(segs[-1], _SHELLS):
-        shell = shell or any(_shell_invocation(reading, 0)[1] for reading in _arg_readings(list(tail[1:])))
-    if not shell:
+    r"""The texts that an `echo` / `printf` producer of a pipeline hands to a shell that reads standard input: `echo 'cmd' | bash`,
+    `printf '%s\n' 'cmd' | sh -s`, `echo 'cmd' | bash | tee log`. A shell at ANY place behind the first segment counts (no `-c`, no
+    script file: `_shell_invocation`); every producer in front of the LAST such shell is read (a `cat` or a filter between them passes
+    the text on). The texts of a producer are its literal arguments: for echo the arguments joined, for printf what it would write (the
+    conversions filled in, the format reused) and the arguments as typed, each with the backslash escapes written out too (`\x67rep`,
+    `\040`, `\n`: as `echo -e` and printf write them). What `cat FILE` or any other program prints is not known to the gate (accepted
+    limit, as before)."""
+    last = next((k for k in range(len(segs) - 1, 0, -1) if _stdin_shell_at(segs[k])), 0)
+    if not last:
         return []
     out, seen = [], set()
-    for seg in segs[:-1]:
+    for seg in segs[:last]:
         for tail in _heads_named(seg, _PRODUCERS):
             producer = os.path.basename(tail[0])
             args = [w for w in tail[1:] if not _REDIRECT.match(w)]
@@ -2400,14 +2539,15 @@ def _piped_shell_texts(segs: list) -> list:
                 args = args[1:]
             if not args:
                 continue
-            for text in [' '.join(args)] + (args if producer == 'printf' and len(args) <= 16 else []):
-                for variant in (text, text.replace('\\n', '\n')):
-                    if variant not in seen:
-                        seen.add(variant)
-                        out.append(variant)
-                        # a text is judged on top of the command that holds it: a long one is charged heavily to the shared work
-                        # budget, so that a few tens of thousands of characters of words (3 s of judging each) are refused, not ground through
-                        _charge(8 * len(variant))
+            raw = [' '.join(args)] + (args if producer == 'printf' and len(args) <= 16 else [])
+            texts = (_printf_outputs(args) if producer == 'printf' else []) + [t for r in raw for t in _escape_readings(r)]
+            for text in texts:
+                if text not in seen:
+                    seen.add(text)
+                    out.append(text)
+                    # a text is judged on top of the command that holds it: a long one is charged heavily to the shared work
+                    # budget, so that a few tens of thousands of characters of words (3 s of judging each) are refused, not ground through
+                    _charge(8 * len(text))
     return out
 
 
@@ -2430,7 +2570,7 @@ def _exec_texts(words: list) -> list:
             if stdin:
                 out.extend(_here_strings(words[k + 1:]))      # `bash <<< 'cmd'`: the shell reads its script from the here-string
         elif head == 'env':
-            texts = _env_split_strings(words[k + 1:])      # `env -S 'cmd args'`: env splits the string and runs it
+            texts = [r for t in _env_split_strings(words[k + 1:]) for r in _escape_readings(t, True)]      # `env -S 'cmd args'`: env splits the string (`\_` is a blank) and runs it
             if not texts:
                 continue
             out.extend(texts)

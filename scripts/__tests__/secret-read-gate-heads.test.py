@@ -487,10 +487,19 @@ MORE_TEXT_SHAPES = [
     "bash -l <<< 'grep -rn foo %S'", "2>/dev/null bash <<< 'grep -rn foo %S'", "sudo bash <<< 'grep -rn foo %S'",
     "env -iS 'grep -rn foo %S'", "env --split 'grep -rn foo %S'", "env --s='grep -rn foo %S'", "env FOO=1 -S 'grep -rn foo %S'",
     "env -S'grep -rn foo %S'", "env -i -S 'FOO=1 grep -rn foo %S'", "sudo env -S 'grep -rn foo %S'",
+    # a shell in the MIDDLE of a pipeline reads the producer's text as well
+    "echo 'grep -rn foo %S' | bash | cat", "echo 'grep -rn foo %S' | bash | bash", "echo 'grep -rn foo %S' | cat | bash | tee out.txt",
+    # what echo and printf WRITE is not what they are typed with: escapes, conversions, a reused format
+    "printf '\\x67rep -rn foo %S' | bash", "printf 'grep\\040-rn\\040foo\\040%S' | bash", "printf '%s ' grep -rn foo %S | bash",
+    "printf 'grep %s' '-rn foo %S' | bash", "printf '%b' 'grep\\x20-rn foo %S' | bash", "printf '%b %s' 'grep\\x20-rn' 'foo %S' | bash",
+    "echo -e 'grep\\x20-rn foo %S' | bash", "echo 'grep\\x20-rn foo %S' | zsh", "echo 'g\\162ep -rn foo %S' | bash", "printf 'grep\\0040-rn foo %S' | bash",
+    "echo -e 'grep\\0040-rn foo %S' | bash",      # `\0NNN` is the echo -e octal; printf reads `\0040` as `\004` and a 0
+    "env -S 'grep\\_-rn\\_foo\\_%S'", "env -S 'grep -rn foo\\_%S'", "env -S'\\x67rep -rn foo %S'",
     "echo 'cat agents/agent-a/.agent-token' | bash", "bash <<< 'cat agents/agent-a/.agent-token'",      # a path rule, not only a head rule
 ]
 TEXT_ALLOWED = [
     "echo 'grep -rn foo %SRC' | bash", "echo hi | bash", "echo ls | sh", "printf '%s\\n' 'echo hi' | sh", "bash <<< 'echo hi'", "bash <<< 'grep -rn foo %SRC'",
+    "echo ls | bash | cat", "printf 'echo %s' hi | sh", "printf '\\x65cho hi' | bash", "env -S 'echo\\_hi'", "env -S 'ls\\_%SRC'", "printf '%s' 'a b' | sh -c cat",
     "env -S 'ls %SRC'", "env -u S 'echo hi'", "env -i FOO=1 true", "env", "env FOO=1",
     # the shell runs a script file or a `-c` text: the piped words are its input, not its script
     "echo 'grep -rn foo %S' | bash script.sh", "echo 'grep -rn foo %S' | bash -c 'cat'", "bash script.sh <<< 'grep -rn foo %S'",
@@ -570,6 +579,32 @@ class TextHandedToAShellWithoutC(Install):
         self.assertEqual(env([]), [])
         self.assertEqual(env(['-S']), [])
 
+    def test_escape_and_printf_tables(self):
+        dec, pf = self.mod._decode_escapes, self.mod._printf_outputs
+        self.assertEqual(dec(r'a\nb\tc', False), 'a\nb\tc')
+        self.assertEqual(dec(r'\x67\x72', False), 'gr')
+        self.assertEqual(dec(r'g\U00000072', False), 'gr')
+        self.assertEqual(dec(r'\147', False), 'g')
+        self.assertEqual(dec(r'\0147', False), '\x0c7')      # printf: `\014` and a 7
+        self.assertEqual(dec(r'\0147', True), 'g')            # echo -e / %b: `\0` and three digits
+        self.assertEqual(dec(r'a\cb', False), 'a')            # \c stops the output
+        self.assertEqual(dec(r'a\qb', False), r'a\qb')        # an unknown escape keeps its backslash
+        self.assertEqual(dec(r'\x', False), r'\x')            # no digit: literal
+        self.assertEqual(dec('a\\', False), 'a\\')            # a lone trailing backslash
+        self.assertEqual(dec(r'a\_b\#c', False), r'a\_b\#c')
+        self.assertEqual(dec(r'a\_b\#c', False, env_split=True), 'a b#c')
+        self.assertEqual(dec(r'\x00a\0', False), 'a')         # NULs are dropped
+        self.assertEqual(pf(['%s ', 'grep', '-rn']), ['grep -rn '])
+        self.assertEqual(pf(['a%sb%sc', '1']), ['a1bc'])      # a missing argument is empty
+        self.assertEqual(pf(['%%%s', 'x']), ['%x'])
+        self.assertEqual(pf(['%b', r'a\x20b']), ['a b'])
+        self.assertEqual(pf(['%c', 'xyz']), ['x'])
+        self.assertEqual(pf(['%5.2f|%-3d', '1', '2']), ['1|2'])
+        self.assertEqual(pf(['hello', 'ignored']), ['hello'])  # no conversion: the arguments are not used, and the loop ends
+        self.assertEqual(pf([r'\x67']), ['g'])
+        with self.assertRaises(self.mod.Block):                  # the output cap
+            pf(['%s'] + ['x' * 2000] * 40)
+
     def test_the_texts_a_producer_hands_to_a_shell(self):
         def texts(cmd):
             out = []
@@ -578,7 +613,10 @@ class TextHandedToAShellWithoutC(Install):
             return out
         self.assertEqual(texts("echo hi there | bash"), ['hi there'])
         self.assertEqual(texts("echo -n hi | bash"), ['hi'])
-        self.assertEqual(texts("printf '%s' a b | sh"), ['%s a b', '%s', 'a', 'b'])
+        self.assertEqual(texts("printf '%s' a b | sh"), ['ab', '%s a b', '%s', 'a', 'b'])      # the format is reused for the second argument
+        self.assertEqual(texts("echo hi | bash | cat"), ['hi'])                                  # a shell in the middle reads it too
+        self.assertEqual(texts("echo hi | cat | bash | echo yo | bash"), ['hi', 'yo'])           # every producer in front of the last shell
+        self.assertEqual(texts("echo hi | cat | echo yo"), [])                                   # no shell, no text
         self.assertEqual(texts("echo 'a\\nb' | bash"), ['a\\nb', 'a\nb'])
         self.assertEqual(texts("echo hi | bash script.sh"), [])
         self.assertEqual(texts("echo hi | bash -c 'cat'"), [])
@@ -624,6 +662,104 @@ class TextHandedToAShellIsFastAndBounded(Install):
         self.assertTrue(self.refused('echo ' + 'a ' * 50000 + '| bash'))
         self.assertFalse(self.refused('echo ' + 'a ' * 2000 + '| bash'))      # 4000 characters
         self.assertFalse(self.refused('echo ' + 'a ' * 2000))
+
+class SubstitutionCutBySeparator(Install):
+    """The splitter cuts a text at `;`, `|`, `&&` and `&` even inside a substitution, so `$(a; b) grep -rn foo STORE` reaches the head
+    rules as the pieces `$(a` and `b) grep -rn foo STORE`: the word that closes the substitution is the one in front of the reader. A
+    shell runs the reader (the substitution is empty or not a command word). Found by the differential fuzz (seed 4242)."""
+
+    OPENERS = ['$(a;b)', '$(a|b)', '$(a && b)', '$(true; true)', '$(a & b)', '`a;b`', '`a|b`', '`|#`', '`true | true`', '`echo a && echo b`',
+               '$(|#)', '$(a;b) $(c;d)', 'FOO=1 $(a;b)', '2>/dev/null $(a;b)', 'sudo -n $(a;b)', '$x $(a;b)']
+
+    def test_the_reader_behind_a_cut_substitution_is_refused(self):
+        for name, wrap in CONTEXTS:
+            for opener in self.OPENERS:
+                cmd = self.sub(wrap('%s grep -rn foo %%S' % opener))
+                with self.subTest(context=name, opener=opener):
+                    self.assertTrue(self.refused(cmd), cmd)
+
+    def test_a_reader_glued_to_the_closer_is_refused(self):
+        for cmd in ['$(a;b)grep -rn foo %S', '`a;b`grep -rn foo %S', '$(a|b)rg --hidden foo %S', '$(a;b)find %S -exec cat {} +', 'x=$(a;b) grep -rn foo %S']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(self.sub(cmd)), cmd)
+
+    def test_the_same_commands_over_a_harmless_directory_stay_allowed(self):
+        for opener in [o for o in self.OPENERS if o != '$(|#)']:      # `$(|#)` is a body that does not close (the `#` opens a comment): refused as unread
+            cmd = self.sub('%s grep -rn foo %%SRC' % opener)
+            with self.subTest(opener=opener):
+                self.assertFalse(self.refused(cmd), cmd)
+        for cmd in ['echo $(a;b) $(c;d) ls', 'echo "a) b" | cat', "echo ':)' grep -rn foo %SRC", 'echo `a|b` `c;d`', 'true; $(a;b) ls']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+    def test_orphan_closer_table(self):
+        end = self.mod._orphan_closer_end
+        for word, want in [('', 0), ('a', 0), ('b)', 2), ('(a)', 0), ('(a))', 4), ('a)b', 2), ('$(x)', 0), ('`', 1), ('a`', 2), ('`a`', 0), ('`a`b`', 5),
+                           ('x)y`', 4), (')', 1), ('()', 0), (')(', 1)]:
+            with self.subTest(word=word):
+                self.assertEqual(end(word), want)
+
+
+class HeadShiftDifferentialFuzz(Install):
+    """Seeded differential fuzz on the words that come BEFORE the command word: redirections, expansions that are empty, assignments,
+    wrappers with options, in 0 to 4 random places, behind a random context. The command word is `CMD`. The oracle runs the template
+    in bash and zsh with CMD = a printer that appends EXEC to a file (a file, because a redirection in front would swallow stdout and
+    stderr); if either shell RUNS it, the gate must refuse the same template with CMD = a recursive grep over the store. Over-refusal is
+    fine, a hole is not. The printer is `printf %s%s EX EC`: its own text does not contain EXEC, so an echo of a command that never ran
+    (a "command not found" line) cannot pass for a run.
+
+    The suite runs a few hundred cases; the review runs more through HEADS_FUZZ_SEED and HEADS_FUZZ_CASES (seed 777 found the first
+    head-shift hole of an earlier round)."""
+
+    SEED = int(os.environ.get('HEADS_FUZZ_SEED', '777'))
+    CASES = int(os.environ.get('HEADS_FUZZ_CASES', '240'))
+    PREFIX = [
+        '2>/dev/null', '&>/dev/null', '2>&1', '>/dev/null', '</dev/null', '>&2', '3>/dev/null', '>|/dev/null', '<<< x', '>&-', '{fd}>/dev/null',
+        '2> /dev/null', '>& /dev/null', '>>f', '<>f', '&>>f',
+        '$x', '${x}', '$!', '$(true)', '`true`', '${x:-}', '$@', '$1', '${x:+a}', '$x$y', '"$x"',
+        'FOO=1', 'A=$(date)', 'B=', 'FOO=$x',
+        'env', 'env -i', 'env --', 'sudo -n', 'command', 'command -p', 'nice -n 5', 'nice', 'timeout 5', 'xargs', 'nohup', 'time', 'exec', 'builtin',
+        'ionice -c 3', 'stdbuf -oL', 'setsid',
+    ]
+    CONTEXTS = ['%s', '%s', 'true; %s', 'true && %s', 'false || %s', 'true | %s', '{ %s; }', '( %s )', 'echo $(%s)', 'echo `%s`', 'if %s; then :; fi',
+                'while %s; do break; done', 'echo x\n%s']
+    MARKER = 'M'
+
+    @classmethod
+    def templates(cls, n):
+        import random
+        rng = random.Random(cls.SEED)
+        out = []
+        for _ in range(n):
+            words = [rng.choice(cls.PREFIX) for _ in range(rng.randint(0, 4))] + ['CMD']
+            out.append(rng.choice(cls.CONTEXTS) % ' '.join(words))
+        return out
+
+    def test_no_head_shift_that_a_shell_runs_passes_the_gate(self):
+        shells = [s for s in ('bash', 'zsh') if shutil.which(s)]
+        if not shells:
+            self.skipTest('no bash or zsh installed: the differential fuzz has no oracle')
+        store = os.path.join(self.root, 'store')
+        printer = 'printf %%s%%s EX EC >>%s' % self.MARKER
+        holes, ran_n = [], 0
+        for template in self.templates(self.CASES):
+            ran = False
+            for sh in shells:
+                with tempfile.TemporaryDirectory() as cwd:      # a directory of its own: a redirection of the template creates files
+                    try:
+                        subprocess.run([shutil.which(sh), '-c', template.replace('CMD', printer)], cwd=cwd, capture_output=True, timeout=10,
+                                       stdin=subprocess.DEVNULL, env={'PATH': '/usr/bin:/bin', 'HOME': cwd, 'LC_ALL': 'C'})
+                    except subprocess.TimeoutExpired:
+                        continue
+                    marker = os.path.join(cwd, self.MARKER)
+                    ran = ran or (os.path.exists(marker) and b'EXEC' in open(marker, 'rb').read())
+            if ran:
+                ran_n += 1
+                if not self.refused(template.replace('CMD', 'grep -rn foo %s >>%s' % (store, self.MARKER))):
+                    holes.append(template)
+        self.assertGreater(ran_n, self.CASES // 8, 'the fuzz is not exercising the oracle (%d of %d cases ran the printer)' % (ran_n, self.CASES))
+        self.assertEqual(holes, [], '%d of %d cases that a shell runs pass the gate, first: %r' % (len(holes), ran_n, holes[:5]))
+
 
 class CandidateHeadsAreFastAndBounded(Install):
     """A pass over the words of a command is linear, and past the shared work budget the gate refuses. The worst case at the size
@@ -796,6 +932,22 @@ class UnclosedBracketsCannotStallTheGlobReader(Install):
                     "curl -d '%s' http://example.invalid/" % ('[[1],' * 100 + '[2]]'), 'echo ' + '[' * 64, 'ls %SRC/[a]' + '[b]' * 100]:
             with self.subTest(cmd=cmd[:60]):
                 self.assertFalse(self.refused(self.sub(cmd)), cmd[:60])
+
+    def test_a_closing_bracket_in_a_later_path_segment_does_not_hide_the_open_ones(self):
+        # glob.iglob matches every path segment on its own: the `]` of the second closes nothing of the first
+        for label, cmd in [('slash then bracket', 'cat ' + '[' * 20011 + '/]'), ('slash then name', 'cat ' + '[' * 20013 + '/x]'),
+                           ('three segments', 'cat /' + '[' * 20017 + '/]/y'), ('after a directory', 'cat a/' + '[' * 20019 + '/b]'),
+                           ('in a body', 'echo $(cat ' + '[' * 20021 + '/])')]:
+            with self.subTest(label=label):
+                refused, dt = self.timed(cmd)
+                self.assertTrue(refused)
+                self.assertLess(dt, self.LIMIT, '%s took %.1f s' % (label, dt))
+        wild = self.mod._glob_too_wild
+        self.assertTrue(wild('[' * 65 + '/]'))
+        self.assertFalse(wild('[' * 64 + '/]'))
+        self.assertTrue(wild('[a]/' + '[' * 65))
+        self.assertTrue(wild('/' + '[' * 65 + '/]/y'))
+        self.assertFalse(wild('[a]/' * 100))
 
     def test_the_cap_is_the_edge_of_the_refusal(self):
         self.assertFalse(self.refused('echo ' + '[' * 64))
