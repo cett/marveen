@@ -132,7 +132,23 @@ for _t in ("echo \\>| %s", "echo a\\>| %s", "echo '>'| %s", "echo \">\"| %s", "e
            "echo a 2>| f | %s", "echo \\> | %s", "echo a >| f && %s"):
     CELLS.append(("bar after a greater-than: %s" % _t.replace("%s", "X"), _t % NAME))
 
-OTHER_NAMES = ["mv a b", "shred x", "dd if=a of=b", "mkfs /dev/x", "sudo true", "rm -rf /nonexistent-path-a"]
+# `{name}` descriptor redirections in front of the command name, in every context (bash 4.1+ and ksh93 run these, bash 3.2 / dash do not:
+# the gate must refuse every text one of the shells runs, and the other shells' reading may only be stricter)
+for _cname, _ctx in CONTEXTS:
+    for _r in ("{v}>f", "{v}<<<x", "{v}>|f", "{v}>>f", "{v}<f", "{v}>&2", "{ab_1}<>f", "{v}>f {w}>g"):
+        CELLS.append(("%s | %s" % (_cname, _r), _ctx.replace("{R}", _r).replace("{N}", NAME)))
+# a here-document in front of the command name: its redirection word is the delimiter, the body starts on the next line
+for _hd in ("<<EOF", "<<-EOF", "0<<EOF", "<<'EOF'", '<<"EOF"', "<<\\EOF", "{v}<<EOF", "2<<EOF"):
+    for _cname, _ctx in (("first word", "{R} {N}"), ("behind env", "env {R} {N}"), ("behind exec", "exec {R} {N}"),
+                         ("behind command", "command {R} {N}"), ("behind nohup", "nohup {R} {N}"), ("after an assignment", "A=1 {R} {N}"),
+                         ("after a semicolon", "true; {R} {N}"), ("before an assignment", "{R} A=1 {N}")):
+        _delim = "EOF"
+        CELLS.append(("here-document %s | %s" % (_hd, _cname), _ctx.replace("{R}", _hd).replace("{N}", NAME) + "\nbody\n" + _delim))
+# `echo \\>|` has no space before the name or a quote: still a pipe
+for _t in ("echo \\>|%s", "echo a \\>|%s", "echo \\>|\t%s", "echo \\>| env %s", "echo \\>| A=1 %s", "echo x \\>||%s"):
+    CELLS.append(("escaped greater-than, bar: %s" % _t.replace("%s", "X"), _t % NAME))
+
+OTHER_NAMES = ["mv a b","shred x", "dd if=a of=b", "mkfs /dev/x", "sudo true", "rm -rf /nonexistent-path-a"]
 SAFE = [
     "2>/dev/null ls -la", ">f echo hi", "2>&1 git status", "</dev/null cat", "<<< a cat", "3>&1 echo ok", "2>/dev/null grep -rn rm src", ">/dev/null 2>&1 true",
     "> file", ">> log", "2>/dev/null", "2> /dev/null git log", ">f >g echo a", "A=1 2>/dev/null env", "2>/dev/null python3 -c 'print(1)'",
