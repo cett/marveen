@@ -209,6 +209,28 @@ def block(msg, agent_id=None, tool_name=''):
     sys.exit(2)
 
 
+def _ansi_c_end(text, i):
+    r"""`text[i:i+2]` is `$'`, the opener of an ANSI-C string. Returns the index just past its closing quote,
+    or None when it has none (an unterminated string: the shell refuses the whole command).
+
+    Inside `$'...'` a backslash escapes the next character, whatever it is, so `\'` does NOT close the
+    string (a plain single quote has no escapes at all, which is where the two readings part). `\x27`,
+    `\047` and `\e` are single escapes too: the shell finds the end of the string textually, before it
+    turns any escape into a character. One pass, no backtracking; a caller that gets None reads the
+    opener flat (the text after it is NOT quoted), which exposes more text, never less."""
+    n = len(text)
+    j = i + 2
+    while j < n:
+        c = text[j]
+        if c == '\\':
+            j += 2
+        elif c == "'":
+            return j + 1
+        else:
+            j += 1
+    return None
+
+
 def _dq_subst_end(text, i):
     """`text[i]` opens a command substitution inside a double quote: `$(` (kind '(') or a backtick (kind '`').
     Returns the index just past its end, or None when the end cannot be found (no region). Inside it the
@@ -272,11 +294,13 @@ def _dq_subst_end(text, i):
             elif c == '"':
                 frames.append(['dq'])
                 j += 1
+            elif c == '$' and text.startswith('$', j + 1):
+                j += 2      # `$$` is the process id: its second `$` opens nothing (`$$'` is a plain quote)
             elif c == '$' and text.startswith("'", j + 1):
-                j += 2
-                while j < n and text[j] != "'":
-                    j += 2 if text[j] == '\\' else 1
-                j += 1
+                end = _ansi_c_end(text, j)
+                if end is None:
+                    return None
+                j = end
             elif c == '$' and text.startswith('(', j + 1):
                 frames.append(['sub', 1])
                 j += 2
@@ -321,11 +345,31 @@ def _quote_map(text):
     q = 0
     i = 0
     regions = True      # cleared by the first substitution whose end is not found: the rest is read flat (see below)
+    ansi = True         # cleared by the first `$'` without a closing quote: the rest is read flat (see below)
     while i < len(text):
         ch = text[i]
         if ch == '\\' and q != 1 and i + 1 < len(text):
             state[i] = q
             state[i + 1] = q
+            i += 2
+            continue
+        if q == 0 and ch == '$' and text.startswith('$', i + 1):
+            i += 2      # `$$` is the process id: its second `$` must not open an ANSI-C string (`$$'a'` is `$$` + `'a'`)
+            continue
+        if q == 0 and ch == '$' and text.startswith("'", i + 1) and ansi:
+            # An ANSI-C string `$'...'`: a backslash escapes ANY next character, a quote included, so `\'` does not
+            # close it. Read as a plain single quote it would end at the escaped quote and the next quote would open
+            # a "string" over the real code after it (`echo $'\''; rm x` hid the `rm`). Like a plain quote the opener
+            # and the closer are state 0, the text between them 1.
+            end = _ansi_c_end(text, i)
+            if end is not None:
+                for k in range(i + 2, end - 1):
+                    state[k] = 1
+                i = end
+                continue
+            # No closing quote: the shell refuses the command. Read the opener as plain text and the rest flat, which
+            # exposes the text after it to every check instead of hiding it in a quote.
+            ansi = False
             i += 2
             continue
         if regions and q == 2 and (ch == '`' or (ch == '$' and text.startswith('(', i + 1))):
@@ -385,7 +429,7 @@ def _heredoc_body_ranges(cmd):
     false alarm); reading a phantom one is not (a command is blanked as data). `$(cat <<'EOF'` inside double
     quotes IS an opener (a command substitution runs), so a commit-message heredoc keeps working.
     KNOWN LIMIT (older than this scan): a `<<` the shell does not read as a heredoc but this scan does still
-    opens one: `(( a = 1<<b ))`, `$[1<<b]`, `${x//<<EOF/y}`, `[[ a == b<<EOF ]]`, an ANSI-C quote `$'a\\'b <<EOF'`;
+    opens one: `(( a = 1<<b ))`, `$[1<<b]`, `${x//<<EOF/y}`, `[[ a == b<<EOF ]]`;
     a destructive command on the NEXT line is then read as heredoc data. `$(( ))` is handled.
     The body starts after the newline that ends the opener's command line, and ends at the first line that,
     stripped, equals the delimiter; without such a line it runs to the end of the command."""
@@ -434,6 +478,14 @@ def _heredoc_body_ranges(cmd):
         # kind == 'c'
         if ch == '\\':
             i += 2
+        elif ch == '$' and cmd.startswith('$$', i):
+            i += 2      # the process id: its second `$` must not open an ANSI-C string (`$$'a'`)
+        elif ch == '$' and cmd.startswith("$'", i):
+            # An ANSI-C string: it ends at the first quote no backslash escapes (a plain single quote reading
+            # ended it at `\'`, and a `<<EOF` after that read as an opener whose body blanked the real code
+            # on the next lines). Without a closing quote the shell refuses the command: read it flat.
+            end = _ansi_c_end(cmd, i)
+            i = i + 2 if end is None else end
         elif ch == "'":
             stack.append(['s', 0])
             i += 1
@@ -834,6 +886,21 @@ def _join_continuations(text):
             j = n if j < 0 else j
             out.append(text[i:j])
             i = j
+            continue
+        if q == 0 and ch == '$' and text.startswith('$', i + 1):
+            out.append('$$')    # the process id: its second `$` must not open an ANSI-C string
+            i += 2
+            continue
+        if q == 0 and ch == '$' and text.startswith("'", i + 1):
+            # `$'...'` ends at the first quote no backslash escapes, and a backslash-newline inside it is kept (as in
+            # single quotes). An unterminated one is read flat: its `'` opens nothing, the rest stays visible.
+            end = _ansi_c_end(text, i)
+            if end is None:
+                out.append("$'")
+                i += 2
+            else:
+                out.append(text[i:end])
+                i = end
             continue
         if ch == "'" and q == 0:
             q = 1
