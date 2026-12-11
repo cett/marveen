@@ -48,11 +48,15 @@ of its own). A string with no closing quote is refused by the shell; the gate re
 never as data. Every reader is one pass over the text, so a hostile command costs time linear in its length.
 KNOWN LIMITS that stay (same parked class, now named): a command NAME the shell only builds at run time is not
 read, because the gate judges text, not values (`n=rm; $n x`, `$(printf r%s m) x`, a shell whose name is a
-variable `$S -c ...`). The family of QUOTED or ESCAPED command names passes the same way, on develop and here
-(nothing of it is new): `$'rm' x` (the word reads as `$rm`), `$"rm" x`, `$'\x72m' x`, `$'\162m' x`, `$'r\x6d' x`,
-`r${x}m x` (an empty parameter in the middle of the name), `rm${IFS}x` (the shell splits the word at the IFS), and a name
-built from variables (`a=r; b=m; $a$b x`). Every one runs the banned command; the gate would have to expand the word
-the way the shell does, which is a separate decision (the text-level reading stays). A command name is also read
+variable `$S -c ...`). The names that need an EXPANSION of the word pass the same way, on develop and here (nothing
+of it is new): `r${x}m x` (an empty parameter in the middle of the name), `rm${IFS}x` (the shell splits the word at the
+IFS), `$e rm x` (an empty expansion in front of the name), and a name built from variables (`a=r; b=m; $a$b x`). Every one
+runs the banned command; the gate would have to expand the word the way the shell does, which is a separate decision (the
+text-level reading stays).
+QUOTED command names are read: an ANSI-C string `$'rm'`, `$'\x72m'`, `$'\162m'`, `$'rm'`, `$'rm\0zz'` (a NUL ends it)
+and a locale string `$"rm"` are WORDS the shell builds from text alone, so `_tokens` decodes them (`_ansi_c_decode`, bash's
+own rules, compared with bash byte for byte in the tests) and the name is compared as the shell reads it. The text of such
+a string handed to a shell (`bash -c $'...'`, `bash <<< $'...'`) is the script, as it is for plain quotes. A command name is also read
 differently by the e-mail gate: its own JS tokenizer (`scripts/email-send-gate.mjs`, the send classifier) reads a
 `$'..'` string as a plain single quote, so `echo $'a\'b'; sendmail x` shows the classifier a quote that never closes
 where the shell runs the `sendmail`. That class (P1) was left out of the quoted-span fix for the shared reader and is
@@ -247,6 +251,61 @@ def _ansi_c_end(text, i):
         else:
             j += 1
     return None
+
+
+_ANSI_C_SIMPLE = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t',
+                  'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
+_ANSI_C_DIGITS = {'x': ('0123456789abcdefABCDEF', 2), 'u': ('0123456789abcdefABCDEF', 4),
+                  'U': ('0123456789abcdefABCDEF', 8)}
+
+
+def _ansi_c_decode(body):
+    r"""The characters the shell makes of the text BETWEEN the quotes of an ANSI-C string `$'...'`: `\x72m` and
+    `\162m` and `rm` are all `rm`. One pass, no backtracking. The rules are bash's: a backslash and a
+    simple letter is that control character (`\n`, `\t`, `\e`, `\\`, `\'` ...), `\NNN` is up to three octal
+    digits (the low byte), `\xHH` up to two hex digits, `\uHHHH` up to four, `\UHHHHHHHH` up to eight, `\cX` is
+    the control character of X (`\c?` is DEL), an escape with no digits or an unknown one stays as written
+    (`\x` + `g` is the two characters `\x`, `g`), and a NUL ends the string: `$'rm\0zz'` is `rm` (the rest of
+    the WORD goes on after the closing quote). Only ever used to be COMPARED with a command name."""
+    out = []
+    i, n = 0, len(body)
+    while i < n:
+        c = body[i]
+        if c != '\\' or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        e = body[i + 1]
+        if e in _ANSI_C_SIMPLE:
+            out.append(_ANSI_C_SIMPLE[e])
+            i += 2
+        elif e in '01234567':
+            j = i + 1
+            while j < n and j < i + 4 and body[j] in '01234567':
+                j += 1
+            out.append(chr(int(body[i + 1:j], 8) & 0xff))
+            i = j
+        elif e in _ANSI_C_DIGITS:
+            digits, most = _ANSI_C_DIGITS[e]
+            j = i + 2
+            while j < n and j < i + 2 + most and body[j] in digits:
+                j += 1
+            if j == i + 2:
+                out.append('\\' + e)        # no digit after it: written as it stands
+                i += 2
+            else:
+                v = int(body[i + 2:j], 16)
+                out.append(chr(v) if v < 0x110000 else '\\' + e)
+                i = j
+        elif e == 'c' and i + 2 < n:
+            x = body[i + 2]
+            out.append('\x7f' if x == '?' else chr(ord(x) & 0x1f))
+            # `\c\\` is the control character of ONE backslash: the shell takes the escaped pair as the character.
+            i += 4 if x == '\\' and body[i + 3:i + 4] == '\\' else 3
+        else:
+            out.append('\\' + e)
+            i += 2
+    return ''.join(out).split('\0', 1)[0]
 
 
 def _dq_subst_end(text, i):
@@ -896,6 +955,7 @@ def _herestring_ranges(text, state, spans):
             j = q + 3
             while j < n and text[j] in ' \t':
                 j += 1
+            j = _past_string_dollar(text, j)
             if j < n and text[j] in ('"', "'"):
                 k = e = j + 1
                 while e < n and state[e]:
@@ -905,6 +965,14 @@ def _herestring_ranges(text, state, spans):
             else:
                 i = q + 3
     return out
+
+
+def _past_string_dollar(text, k):
+    """`k` is where a script word starts. `$'...'` and `$"..."` are strings of that script word (the `$` is not part of
+    it): the index of their opening quote, `k` itself for any other word."""
+    if k + 1 < len(text) and text[k] == '$' and text[k + 1] in ('"', "'"):
+        return k + 1
+    return k
 
 
 def _script_arg_ranges(text):
@@ -918,6 +986,7 @@ def _script_arg_ranges(text):
         k = m.end()
         while k < len(text) and text[k] in ' \t':
             k += 1
+        k = _past_string_dollar(text, k)
         if k < len(text) and text[k] in ('"', "'"):
             k += 1
             j = k
@@ -1085,8 +1154,34 @@ def _tokens(seg, unescape=False):
     it parses its joined arguments as a script again."""
     state = _quote_map(seg)
     toks, cur, had_space, i = [], [], False, 0
+    dollars = 0         # the unquoted, unescaped `$` characters right before i: an odd count ends in the `$` of a `$$`
+    escaped_at = -1     # the index a backslash just escaped
     while i < len(seg):
         ch = seg[i]
+        if ch == '$' and state[i] == 0 and i != escaped_at and i + 1 < len(seg) and dollars % 2 == 0:
+            # `$'...'` and `$"..."` are WORDS the shell builds, not a `$` and a quote: `$'rm'`, `$'\x72m'` and `$"rm"` run `rm`.
+            # The ANSI-C string is decoded (`_ansi_c_decode`), the locale string is a double quote with its `$` dropped. An
+            # ANSI-C string with no closing quote is refused by the shell and read flat here (as _quote_map reads it).
+            if seg[i + 1] == "'":
+                end = _ansi_c_end(seg, i)
+                if end is not None:
+                    dec = _ansi_c_decode(seg[i + 2:end - 1])
+                    cur.append(dec)
+                    if any(c in ' \t\n' for c in dec):
+                        had_space = True
+                    i = end
+                    dollars = 0
+                    continue
+            elif seg[i + 1] == '"':
+                i += 1
+                dollars = 0
+                continue
+        if ch == '$' and state[i] == 0 and i != escaped_at:
+            dollars += 1
+        else:
+            dollars = 0
+        if ch == '\\' and i != escaped_at and state[i] != 1 and i + 1 < len(seg):
+            escaped_at = i + 1      # (a backslash an earlier backslash escaped escapes nothing: `\\$'rm'`)
         if unescape and ch == '\\' and i + 1 < len(seg) and state[i] != 1:
             nxt = seg[i + 1]
             if state[i] == 0 or nxt in '$`"\\':
