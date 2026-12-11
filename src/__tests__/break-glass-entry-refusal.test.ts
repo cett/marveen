@@ -48,7 +48,12 @@ describe('refuseScriptInAgentSession: the line, the audit row, the exit code', (
       lines, audited,
       io: {
         stderr: (t) => { lines.push(t) },
-        audit: async (s) => { if (auditFails) throw new Error('db down'); audited.push(s) },
+        // not `async`: a rejected / resolved promise returned by hand, so the interface contract (Promise<void>) holds with no await
+        audit: (s) => {
+          if (auditFails) return Promise.reject(new Error('db down'))
+          audited.push(s)
+          return Promise.resolve()
+        },
       },
     }
   }

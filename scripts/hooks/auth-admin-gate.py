@@ -85,6 +85,15 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     -d`, what a process substitution prints when it is sourced or run (`source <(echo "npm run x")`), a link that already exists or that an
     `ln` of the same command makes (the stem of its real path counts, for the CLI scripts and for the config runner, by a
     bare name too), the config runner form, shells and shell script files.
+  - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
+    DENY_CLI_NAMES) are denied in every shape the gate follows for the other two CLIs, whatever the arguments and whatever
+    MARVEEN_STORE_DIR says (`remote-access-enroll` writes the caller's authorized_keys, outside the store dir, so a throw-away
+    store exempts nothing). Named limits: the alias `remote-enroll` is known only as the npm script name (a bare `remote-enroll`
+    that is not an npm script is no file of the repo); a one-line node program that imports scripts/lib/agent-api.mjs and
+    calls the dashboard with the OPERATOR token passes this gate and the secret-read gate (the two gates share that root: the
+    operator token is readable by the same OS user; a separate decision, not covered here); and the scripts' own entry guard
+    (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that scrubs its environment and
+    detaches the process (the same residual as the other break-glass CLIs).
   - A script FILE of another language (python/node) that an agent wrote and then runs is
     not read: test fixtures in the repo legitimately contain INSERT INTO api_tokens ...
     and would be blocked. Shell script files ARE read (nothing in the repo calls the CLI).
