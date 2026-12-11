@@ -47,9 +47,16 @@ exactly what the shell does not run. An ANSI-C string `$'...'` ends at the first
 of its own). A string with no closing quote is refused by the shell; the gate reads the text after it as code,
 never as data. Every reader is one pass over the text, so a hostile command costs time linear in its length.
 KNOWN LIMITS that stay (same parked class, now named): a command NAME the shell only builds at run time is not
-read, because the gate judges text, not values (`n=rm; $n x`, `$(printf r%s m) x`, an ANSI-C name with escapes
-`$'r\x6d' x`, a shell whose name is a variable `$S -c ...`), and an ANSI-C quoted name without escapes
-(`$'rm' x`) is not unwrapped either: the word reads as `$rm`.
+read, because the gate judges text, not values (`n=rm; $n x`, `$(printf r%s m) x`, a shell whose name is a
+variable `$S -c ...`). The family of QUOTED or ESCAPED command names passes the same way, on develop and here
+(nothing of it is new): `$'rm' x` (the word reads as `$rm`), `$"rm" x`, `$'\x72m' x`, `$'\162m' x`, `$'r\x6d' x`,
+`r${x}m x` (an empty parameter in the middle of the name), `rm${IFS}x` (the shell splits the word at the IFS), and a name
+built from variables (`a=r; b=m; $a$b x`). Every one runs the banned command; the gate would have to expand the word
+the way the shell does, which is a separate decision (the text-level reading stays). A command name is also read
+differently by the e-mail gate: its own JS tokenizer (`scripts/email-send-gate.mjs`, the send classifier) reads a
+`$'..'` string as a plain single quote, so `echo $'a\'b'; sendmail x` shows the classifier a quote that never closes
+where the shell runs the `sendmail`. That class (P1) was left out of the quoted-span fix for the shared reader and is
+parked, not closed here.
 
 Wrapper-transparency (xargs, timeout, bash -c, find -exec, ...) is included:
 a banned command passed as an ARGUMENT to a wrapper is still a banned
