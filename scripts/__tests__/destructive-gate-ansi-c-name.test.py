@@ -87,6 +87,11 @@ def _big_uni(w):
     return "".join(BS + "U%08x" % ord(c) for c in w)
 
 
+def _brace(w, fmt="%02x"):
+    # the brace form: every hex digit inside counts, the closing brace belongs to the escape (bash 3.2 and 5.3 alike)
+    return "".join(BS + "x{" + fmt % ord(c) + "}" for c in w)
+
+
 # name shapes: word -> the command-name text. DENY shapes: the shell reads the word as the name itself.
 NAME_SHAPES = [
     ("ansi", lambda w: "$'%s'" % w),
@@ -96,6 +101,12 @@ NAME_SHAPES = [
     ("ansi octal, low byte", lambda w: "$'%s'" % _oct_wrap(w)),
     ("ansi unicode", lambda w: "$'%s'" % _uni(w)),
     ("ansi long unicode", lambda w: "$'%s'" % _big_uni(w)),
+    ("ansi brace hex", lambda w: "$'%s'" % _brace(w)),
+    ("ansi brace hex, many digits", lambda w: "$'%s'" % _brace(w, "000%02x")),
+    ("ansi brace hex, cut to the low byte", lambda w: "$'%s'" % _brace(w, "1%02x")),
+    ("ansi brace hex, no closing brace", lambda w: "$'%s'" % "".join(BS + "x{%02x" % ord(c) for c in w)),
+    ("ansi brace hex, first letter only", lambda w: "$'%s%s'" % (_brace(w[0]), w[1:])),
+    ("ansi brace hex, then a plain hex escape", lambda w: "$'%s%s'" % (_brace(w[0]), _hex(w[1:]))),
     ("ansi, first letter hex", lambda w: "$'%s%s'" % (_hex(w[0]), w[1:])),
     ("ansi, last letter hex", lambda w: "$'%s%s'" % (w[:-1], _hex(w[-1]))),
     ("two ansi strings", lambda w: "$'%s'$'%s'" % (w[0], w[1:])),
@@ -109,6 +120,9 @@ NAME_SHAPES = [
     ("ansi, a control-@ ends it", lambda w: "$'%s%sc@x'" % (w, BS)),
     ("ansi, the NUL as a hex escape", lambda w: "$'%s%sx00zz'" % (w, BS)),
     ("ansi, the NUL as a unicode escape", lambda w: "$'%s%su0000zz'" % (w, BS)),
+    ("ansi, the NUL as an empty brace escape", lambda w: "$'%s%sx{}zz'" % (w, BS)),
+    ("ansi, the NUL as a brace escape cut to zero", lambda w: "$'%s%sx{100}zz'" % (w, BS)),
+    ("ansi, the NUL as a brace escape with no digit", lambda w: "$'%s%sx{g}zz'" % (w, BS)),
 ]
 # ALLOW shapes: the shell does NOT read the word as the name (so it runs something else, or nothing)
 NOT_THE_NAME = [
@@ -125,6 +139,11 @@ NOT_THE_NAME = [
     ("the NUL first", lambda w: "$'%s0%s'" % (BS, w)),
     ("an unknown escape in the name", lambda w: "$'%sq%s'" % (BS, w)),
     ("an escape with no digit", lambda w: "$'%sxz%s'" % (BS, w)),
+    ("the NUL first as an empty brace escape", lambda w: "$'%sx{}%s'" % (BS, w)),
+    ("the NUL first as a brace escape with a sign", lambda w: "$'%sx{+%02x}%s'" % (BS, ord(w[0]), w[1:])),
+    ("a brace escape, a space, then the closing brace", lambda w: "$'%sx{%02x }%s'" % (BS, ord(w[0]), w[1:])),
+    ("a closing brace after a brace escape", lambda w: "$'%sx{%02x}}%s'" % (BS, ord(w[0]), w[1:])),
+    ("a brace escape that is not closed by a digit", lambda w: "$'%sx{%02x}%s'" % (BS, ord(w[0]), "0" + w[1:])),
 ]
 
 # situations: where the command sits. {W} is the whole command: name and arguments
@@ -197,6 +216,14 @@ def script_command(template, which):
     for slot, text in script_forms(which).items():
         out = out.replace(slot, text)
     return out
+
+
+def _bash_has_unicode_escapes():
+    done = subprocess.run(["bash", "-c", "printf %s $'" + BS + "u0072'"], capture_output=True, text=True, errors="replace")
+    return done.stdout == "r"
+
+
+UNICODE_ESCAPES = _bash_has_unicode_escapes()
 
 
 def _shell_runs(cmd):
@@ -277,6 +304,8 @@ class TestAgainstRealShell(unittest.TestCase):
 
     def test_cells_match_the_shell(self):
         for name, _gate, _twin, shell, runs in CELLS:
+            if not UNICODE_ESCAPES and (BS + "u" in shell or BS + "U" in shell):
+                continue    # bash 3.2 has no unicode escapes: the gate reads them anyway (it over-refuses there, never under)
             with self.subTest(name):
                 self.assertEqual(_shell_runs(shell), runs, shell)
 
@@ -290,6 +319,9 @@ DECODE_TABLE = [
     BS + "c?", BS + "c" + BS + BS, BS + "c" + BS + BS + "x72", BS + "e", BS + "E", BS + "a", BS + "n", BS + "t",
     BS + BS, BS + BS + "x72", BS + "'", BS + '"', BS + "?", BS + "q", BS + "0", BS + "00", BS + "000", BS + "0000", BS + "1",
     BS + "777", BS + "400", "rm" + BS + "0zz", "rm" + BS + "x00zz", "rm" + BS + "u0000zz", "rm" + BS + "c@zz",
+    BS + "x{72}m", BS + "x{72}", BS + "x{7}2", "a" + BS + "x{}b", "a" + BS + "x{72b", BS + "x{72}}", BS + "x{0072}", "a" + BS + "x{ 72}b",
+    BS + "x{123456789}z", BS + "x{g}", BS + "x{72 }", BS + "x{7" + BS + "2}", BS + "x{{72}}", BS + "x{100}", BS + "x{+72}", BS + "x{72}6d",
+    BS + "x{72" + BS + "x6d", "a" + BS + "x{", BS + "x{72}" + BS + "x{", BS + "u{72}", BS + "U{72}", BS + "x{07e}" + BS + "x7e",
     BS + "x072m", BS + "u00072m", BS + "U000000072m", BS + "0162m", BS + "x6d6", BS + "u006d6", BS + "x" + "7" + BS + "x2",
 ]
 
@@ -311,6 +343,8 @@ class TestDecoder(unittest.TestCase):
         for body, w in zip(bodies, want):
             mine = hook._ansi_c_decode(body)
             if any(ord(c) > 0xff for c in mine) or ((BS + "u") in body or (BS + "U") in body) and any(ord(c) > 0x7f for c in mine):
+                continue
+            if not UNICODE_ESCAPES and ((BS + "u") in body or (BS + "U") in body):
                 continue    # a character above one byte: the bytes depend on the locale of the shell
             with self.subTest(body):
                 self.assertEqual(mine.encode("latin-1"), w)
@@ -322,7 +356,7 @@ class TestDecoder(unittest.TestCase):
         rnd = random.Random(20261211)
         frags = ["r", "m", "x", "u", "U", "c", "e", "a", "0", "1", "7", "9", "A", "F", "g", "@", "?", " ", BS, BS + BS, BS + "'",
                  BS + "x", BS + "u", BS + "U", BS + "c", BS + "0", BS + "1", BS + "72", BS + "162", BS + "777", BS + "x72", BS + "x7g",
-                 BS + "u72", BS + "u0072", BS + "U00000072", BS + "c@", BS + "c?", BS + "c" + BS + BS, BS + "e", BS + "q", "$"]
+                 BS + "u72", BS + "u0072", BS + "U00000072", BS + "x{", BS + "x{72}", BS + "x{72", BS + "x{0072}", "{", "}", BS + "c@", BS + "c?", BS + "c" + BS + BS, BS + "e", BS + "q", "$"]
         bodies = []
         while len(bodies) < 600:
             body = "".join(rnd.choice(frags) for _ in range(rnd.randint(1, 7)))
@@ -470,6 +504,18 @@ MUTANTS = [
     ("the decoder reads a short unicode escape of five digits", G, "'u': ('0123456789abcdefABCDEF', 4)", "'u': ('0123456789abcdefABCDEF', 5)"),
     ("the decoder reads a long unicode escape of seven digits", G, "'U': ('0123456789abcdefABCDEF', 8)", "'U': ('0123456789abcdefABCDEF', 7)"),
     ("the decoder reads a long unicode escape of nine digits", G, "'U': ('0123456789abcdefABCDEF', 8)", "'U': ('0123456789abcdefABCDEF', 9)"),
+    ("the decoder reads no brace hex escape", G,
+     "        elif e == 'x' and body[i + 2:i + 3] == '{':", "        elif False:"),
+    ("the decoder reads a brace hex escape of two digits", G,
+     "            while j < n and body[j] in '0123456789abcdefABCDEF':", "            while j < n and j < i + 5 and body[j] in '0123456789abcdefABCDEF':"),
+    ("the decoder keeps more than the low byte of a brace hex escape", G,
+     "chr(int(body[i + 3:j], 16) & 0xff if j > i + 3 else 0)", "chr(int(body[i + 3:j], 16) if j > i + 3 else 0)"),
+    ("the decoder reads a brace escape with no digit as a character", G,
+     "& 0xff if j > i + 3 else 0)", "& 0xff if j > i + 3 else 1)"),
+    ("the decoder leaves the closing brace of a brace hex escape", G,
+     "            i = j + 1 if body[j:j + 1] == '}' else j\n", "            i = j\n"),
+    ("the decoder takes any character for the closing brace of a brace hex escape", G,
+     "            i = j + 1 if body[j:j + 1] == '}' else j\n", "            i = j + 1\n"),
     ("the decoder reads no octal escape", G, "        elif e in '01234567':\n            j = i + 1", "        elif False:\n            j = i + 1"),
     ("the decoder reads an octal escape of two digits", G, "while j < n and j < i + 4 and body[j] in '01234567':",
      "while j < n and j < i + 3 and body[j] in '01234567':"),

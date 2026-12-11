@@ -53,9 +53,10 @@ of it is new): `r${x}m x` (an empty parameter in the middle of the name), `rm${I
 IFS), `$e rm x` (an empty expansion in front of the name), and a name built from variables (`a=r; b=m; $a$b x`). Every one
 runs the banned command; the gate would have to expand the word the way the shell does, which is a separate decision (the
 text-level reading stays).
-QUOTED command names are read: an ANSI-C string `$'rm'`, `$'\x72m'`, `$'\162m'`, `$'rm'`, `$'rm\0zz'` (a NUL ends it)
+QUOTED command names are read: an ANSI-C string `$'rm'`, `$'\\x72m'`, `$'\\162m'`, `$'\\u0072m'`, `$'rm\\0zz'` (a NUL ends it)
 and a locale string `$"rm"` are WORDS the shell builds from text alone, so `_tokens` decodes them (`_ansi_c_decode`, bash's
-own rules, compared with bash byte for byte in the tests) and the name is compared as the shell reads it. The text of such
+own rules, the brace form `$'\\x{72}m'` included, compared with bash byte for byte in the tests) and the name is compared as
+the shell reads it. The text of such
 a string handed to a shell (`bash -c $'...'`, `bash <<< $'...'`) is the script, as it is for plain quotes. A command name is also read
 differently by the e-mail gate: its own JS tokenizer (`scripts/email-send-gate.mjs`, the send classifier) reads a
 `$'..'` string as a plain single quote, so `echo $'a\'b'; sendmail x` shows the classifier a quote that never closes
@@ -265,8 +266,14 @@ def _ansi_c_decode(body):
     simple letter is that control character (`\n`, `\t`, `\e`, `\\`, `\'` ...), `\NNN` is up to three octal
     digits (the low byte), `\xHH` up to two hex digits, `\uHHHH` up to four, `\UHHHHHHHH` up to eight, `\cX` is
     the control character of X (`\c?` is DEL), an escape with no digits or an unknown one stays as written
-    (`\x` + `g` is the two characters `\x`, `g`), and a NUL ends the string: `$'rm\0zz'` is `rm` (the rest of
-    the WORD goes on after the closing quote). Only ever used to be COMPARED with a command name."""
+    (`\x` + `g` is the two characters `\x`, `g`), `\x{72}` is the brace form (every hex digit inside counts, the value is
+    cut to its low byte, a closing brace right after the digits belongs to the escape, no digit is a NUL), and a NUL
+    ends the string: `$'rm\0zz'` is `rm` (the rest of the WORD goes on after the closing quote). Only ever used to be
+    COMPARED with a command name.
+
+    `\u` and `\U` are escapes of bash 4 and later: bash 3.2 (the macOS `/bin/bash`) keeps them as written, so there the gate
+    reads a name the shell does not build, which refuses more, never less. Everything else, the brace form included, reads
+    the same in 3.2 and 5.3 (compared in the tests)."""
     out = []
     i, n = 0, len(body)
     while i < n:
@@ -285,6 +292,14 @@ def _ansi_c_decode(body):
                 j += 1
             out.append(chr(int(body[i + 1:j], 8) & 0xff))
             i = j
+        elif e == 'x' and body[i + 2:i + 3] == '{':
+            # The brace form `\x{72}` (bash 3.2 and 5.3 alike): every hex digit after the brace counts, the value is cut to
+            # its low byte, no digit at all is a NUL, and a closing brace right after the digits belongs to the escape.
+            j = i + 3
+            while j < n and body[j] in '0123456789abcdefABCDEF':
+                j += 1
+            out.append(chr(int(body[i + 3:j], 16) & 0xff if j > i + 3 else 0))
+            i = j + 1 if body[j:j + 1] == '}' else j
         elif e in _ANSI_C_DIGITS:
             digits, most = _ANSI_C_DIGITS[e]
             j = i + 2
