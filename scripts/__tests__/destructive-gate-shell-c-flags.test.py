@@ -118,6 +118,7 @@ SCRIPT = "'%s -rf /nonexistent-path-a'" % FAKE_RM
 
 # the words between the shell and the command string: every one is measured, a shell that does not know an option runs nothing
 FLAG_PREFIXES = [
+    "2>|f -c", ">|f -lc", "-c -- 2>|f", "-l >|f -c", "-o >|f errexit -c",
     "-c", "-lc", "-ec", "-xc", "-ic", "-cl", "-cx", "-ce", "-c -x", "-x -c", "-l -c", "-e -c", "-lec", "-c --", "-c -l", "-c -",
     "--norc -c", "--noprofile -c", "--login -c", "--posix -c", "--verbose -c", "--noediting -c", "--debugger -c",
     "-o errexit -c", "-oc errexit", "-co errexit", "-eo errexit -c", "-eoc errexit", "-c -o errexit", "-o errexit -o nounset -c",
@@ -239,7 +240,8 @@ _QNAME_CASES = [      # (text, [(start, end, name)])
     ("env 'dash' -c", [(4, 10, "dash")]), ("'bashful' -c", []), ("'/bin/' x", []),
 ]
 VAR_PREFIXES = ["{v}>f -c", "-c {v}>f", "{v}>/dev/null -lc", "-lc {v}<f", "-o {v}>f errexit -c", "-c -- {v}>f", "-c - {v}<f", "{v}>>f -x -c",
-                "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c"]
+                "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c",
+                "-l {v}>|f -c", "{v}>|f -c", "-c {v}>|f"]
 
 
 def _outers_with_varredir():

@@ -103,7 +103,8 @@ def any_runs(cmd):
 
 # ---------------------------------------------------------------- the grid
 REDIRECTS = ["2>/dev/null", ">f", "</dev/null", "<<< a", "3>&1", "2>&1", "2> /dev/null", ">/dev/null 2>&1", ">>f", ">|f", "<>f", "<&-", "0<&-",
-             "2>/dev/null >f", ">f >g </dev/null", "&>/dev/null", "> f", ">> f", "<<< 'a b'", "2>&-"]
+             "2>/dev/null >f", ">f >g </dev/null", "&>/dev/null", "> f", ">> f", "<<< 'a b'", "2>&-",
+             "{v}>f", "{v}>/dev/null", "{v}<f", "{v}>>f", "{v}<>f", "{v}>|f", "{v}>&2", "{ab_1}> f", "{v}>f >g", "2>f {v}>g"]
 NAME = FAKE_RM + ARGS
 CONTEXTS = [
     ("first word", "{R} {N}"), ("after a semicolon", "true; {R} {N}"), ("after and", "true && {R} {N}"), ("after or", "false || {R} {N}"),
@@ -126,6 +127,10 @@ for _r in REDIRECTS:
     CELLS.append(("sh -c | %s" % _r, "%s sh -c '%s'" % (_r, NAME)))
 CELLS.append(("assignment between two redirections", "2>f A=1 >g B=2 %s" % NAME))
 CELLS.append(("a name in two parts", "2>/dev/null %s %s" % (FAKE_RM, ARGS)))
+# the clobbering bar: `>|f` is a redirection, `\\>|`, `'>'|` and `>>|` end in a real pipe (the review of 41ce71d19: `echo \\>| rm` ran rm)
+for _t in ("echo \\>| %s", "echo a\\>| %s", "echo '>'| %s", "echo \">\"| %s", "echo \\\\\\>| %s", "echo a >| f; %s", "echo a >|f | %s",
+           "echo a 2>| f | %s", "echo \\> | %s", "echo a >| f && %s"):
+    CELLS.append(("bar after a greater-than: %s" % _t.replace("%s", "X"), _t % NAME))
 
 OTHER_NAMES = ["mv a b", "shred x", "dd if=a of=b", "mkfs /dev/x", "sudo true", "rm -rf /nonexistent-path-a"]
 SAFE = [
@@ -136,8 +141,12 @@ SAFE = [
     "2>/dev/null ls rm.txt", "2>/dev/null man rm", "&>/dev/null true", "<&- true", "0<&- true", "<>f true", ">|f true", "2>&- true",
     "echo a | 2>/dev/null cat", "true && 2>/dev/null echo ok", "2>/dev/null xargs echo", "2>/dev/null find . -name rm", "2>/dev/null cd /tmp",
     "2>/dev/null export A=1", "2>/dev/null grep -c rm file",
+    "echo a >| f", "echo a >|f", "2>|f ls", ">|f echo hi", "{v}>f ls", "{v}<f cat", "2>/dev/null echo '{v}>f rm'", "echo {a,b}>f",
 ]
-assert len(SAFE) == 40, len(SAFE)
+assert len(SAFE) == 48, len(SAFE)
+# `>>|`, `&>|` and `<>|` are syntax errors in bash and no clobber redirection (zsh reads them as redirections that WRITE the word after,
+# so they are not run against the fake rm here): the bar after them is cut, the word after it is judged as a command
+BAR_DENY = ["echo x>>| rm -rf /x", "echo a &>| rm -rf /x", "echo a <>| rm -rf /x", "echo a >>|rm -rf /x"]
 
 
 @unittest.skipUnless(SHELLS, "needs a shell")
@@ -181,10 +190,16 @@ class TestSafe(unittest.TestCase):
 
 
 class TestSkip(unittest.TestCase):
+    def test_bar_after_a_doubled_operator_is_a_pipe(self):
+        for text in BAR_DENY:
+            with self.subTest(text):
+                self.assertEqual(verdict(text), "deny")
+
     def test_the_table(self):
         for text, want in [
             ("2>/dev/null rm x", 1), (">f rm x", 1), ("> f rm x", 2), ("<<< a rm x", 2), ("2>&1 rm x", 1), ("2>f >g rm x", 2),
             ("A=1 2>f rm x", 2), ("2>f A=1 rm x", 2), ("2>f A=1 >g B=2 rm x", 4), ("env 2>f rm x", 2), ("rm x", 0), ("2>f", None),
+            ("{v}>f rm x", 1), ("{v}>&- rm x", 1), ("{ab_1}> f rm x", 2), ("{1v}>f rm x", 0), ("{v} >f rm x", 0), ("{v}>f {w}<g rm x", 2),
             ("> f", None), ("2>f 2>g", None), ("2> ", None),
         ]:
             with self.subTest(text):
@@ -195,6 +210,15 @@ class TestSkip(unittest.TestCase):
         # a word that held whitespace was quoted: `'>a b' rm` is a command called `>a b`
         toks = hook._tokens("'>a b' rm x")
         self.assertEqual(hook.command_index(toks), 0)
+
+    def test_clobber_bar(self):
+        for text, want in [
+            ("a >| f", True), ("a >|f", True), ("a 2>| f", True), ("a \\>| f", False), ("a '>'| f", False), ("a \">\"| f", False),
+            ("a >>| f", False), ("a &>| f", False), ("a <>| f", False), ("a \\\\>| f", True), ("a \\\\\\>| f", False), ("a | f", False), ("|", False),
+        ]:
+            with self.subTest(text):
+                i = text.index("|")
+                self.assertEqual(hook._is_clobber_bar(text, i), want)
 
     def test_skip_redirects(self):
         toks = hook._tokens("2>f > g <<< a rm")
@@ -251,8 +275,11 @@ MUTANTS = [
     ("a redirection with its target attached takes two words", G, "        i += 1 if m.group(1) else 2", "        i += 2"),
     ("a quoted word is a redirection", G, "    while i < len(toks) and not toks[i][1]:\n        m = _SHELL_REDIRECT", "    while i < len(toks):\n        m = _SHELL_REDIRECT"),
     ("redirections and assignments are read in one pass only", G, "        while True:\n            before = i", "        for _once in range(1):\n            before = i"),
-    ("a clobbering redirection is cut at its bar", G, "        if hit == '|' and i > 0 and text[i - 1] == '>':", "        if False:"),
-    ("every bar is taken for a clobbering redirection", G, "        if hit == '|' and i > 0 and text[i - 1] == '>':", "        if hit == '|' and i > 0:"),
+    ("a clobbering redirection is cut at its bar", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if False:"),
+    ("every bar is taken for a clobbering redirection", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if hit == '|' and i > 0:"),
+    ("an escaped greater-than makes a clobbering bar", G, "    if (i - 2 - k) % 2:", "    if False:"),
+    ("a doubled greater-than makes a clobbering bar", G, "    return k < 0 or text[k] not in '>&<'", "    return True"),
+    ("the descriptor name is no descriptor", G, "r'^(?:[0-9]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})?(?:&>>?", "r'^(?:[0-9]+)?(?:&>>?"),
     ("the redirections after a wrapper are not skipped", G, "        while True:\n            before = i", "        if _ == 0:\n          while True:\n            before = i"),
 ]
 _DRIVER = r"""
@@ -279,9 +306,14 @@ for text, want in data['table']:
     got = gate.command_index(gate._tokens(text))
     if got != want:
         failed.append('index: ' + text)
+for text, want in data['bars']:
+    if gate._is_clobber_bar(text, text.index('|')) != want:
+        failed.append('bar: ' + text)
 print(json.dumps(failed))
 """
-_TABLE = [("2>/dev/null rm x", 1), ("> f rm x", 2), ("<<< a rm x", 2), ("2>f >g rm x", 2), ("A=1 2>f rm x", 2), ("2>f A=1 rm x", 2),
+_BARS = [("a >| f", True), ("a \\>| f", False), ("a '>'| f", False), ("a >>| f", False), ("a &>| f", False), ("a <>| f", False),
+         ("a \\\\>| f", True), ("a \\\\\\>| f", False)]
+_TABLE = [("{v}>f rm x", 1), ("{ab_1}> f rm x", 2), ("2>/dev/null rm x", 1), ("> f rm x", 2), ("<<< a rm x", 2), ("2>f >g rm x", 2), ("A=1 2>f rm x", 2), ("2>f A=1 rm x", 2),
           ("2>f A=1 >g B=2 rm x", 4), ("env 2>f rm x", 2), ("rm x", 0), ("2>f", None), ("'>a b' rm x", 0), ("timeout 5 2>f rm x", 3)]
 
 
@@ -292,9 +324,10 @@ class MutationCheck(unittest.TestCase):
         cells = [[n, t, "deny"] for n, t in CELLS]
         cells += [["safe %d" % i, t, "allow"] for i, t in enumerate(SAFE)]
         cells += [["other %s" % c, "2>/dev/null " + c, "deny"] for c in OTHER_NAMES]
+        cells += [["bar %s" % c, c, "deny"] for c in BAR_DENY]
         cls.data_path = os.path.join(cls.root, "data.json")
         with open(cls.data_path, "w", encoding="utf-8") as fh:
-            json.dump({"cells": cells, "table": _TABLE}, fh)
+            json.dump({"cells": cells, "table": _TABLE, "bars": _BARS}, fh)
         cls.driver_path = os.path.join(cls.root, "driver.py")
         with open(cls.driver_path, "w", encoding="utf-8") as fh:
             fh.write(_DRIVER)
