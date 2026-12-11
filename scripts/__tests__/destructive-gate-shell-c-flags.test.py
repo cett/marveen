@@ -125,6 +125,10 @@ FLAG_PREFIXES = [
     "-eu -c", "-euc", "-xeuc", "-i -c", "--no-rcs -c", "--rcs -c",
     "2>/dev/null -c", "-c 2>/dev/null", "-c >/dev/null", "-c 2>&1", "2>&1 -c", "2> /dev/null -c", "-c 2> /dev/null", "-l 2>/dev/null -c",
     "<<< x -c", "-c <<< x", ">/dev/null -c", "-l -x -c --",
+    "-o 2>/dev/null errexit -c", "-o 2> /dev/null errexit -lc", "-eo 2>&1 errexit -c", "+o 2>/dev/null errexit -c", "-O 2>/dev/null extglob -c",
+    "+O 2>/dev/null extglob -c", "--rcfile 2>/dev/null /dev/null -c", "-c -- 2>/dev/null", "-o >/dev/null errexit -o nounset -c",
+    "-c -- <&-", "-c -- </dev/null", "-c -- 2>&1", "-c -- 3>&1", "-c -- 0<&-", "-c -- <>f", "-c -- <<< x", "-c -- 2> f", "-c - 2>/dev/null",
+    "-c - <&-", "-c - 2>&1", "-o errexit -c -- 2>/dev/null", "-c -- >/dev/null 2>&1", "-c -- 2>/dev/null 2>&1", "-l -c -- </dev/null",
 ]
 # no shell runs these as code: a file called -c, a script called -x, the standard input
 NOT_RUN_PREFIXES = ["-- -c", "- -c", "-c -- -x", "-c - -x", "-x -- -c", "-l -- -c", "-- -- -c", "-s", "-s -x", "-l"]
@@ -157,6 +161,15 @@ CELLS.append(("nested", "bash -lc \"bash -ec '%s -rf /nonexistent-path-a'\"" % F
 CELLS.append(("nested, redirect between", "bash -lc \"bash 2>&1 -c '%s -rf /nonexistent-path-a'\"" % FAKE_RM, "bash"))
 # the script after the command string is ignored, the arguments are $0 and $1
 CELLS.append(("arguments after the string", "bash -lc %s arg0 arg1" % SCRIPT, "bash"))
+# the command string is one word made of several pieces: the shell joins them
+for _kind in KINDS:
+    CELLS.append(("%s: two quoted pieces" % _kind, "%s -lc \"true\"'; %s -rf /nonexistent-path-a'" % (_kind, FAKE_RM), _kind))
+    CELLS.append(("%s: an empty piece first" % _kind, "%s -c ''\"%s -rf /nonexistent-path-a\"" % (_kind, FAKE_RM), _kind))
+    CELLS.append(("%s: the name alone quoted, the rest in a second piece" % _kind, "%s -lc \"%s\"' -rf /nonexistent-path-a'" % (_kind, FAKE_RM), _kind))
+for _kind in KINDS:
+    for _pre in ("-c", "-lc", "-x -c", "-c --"):
+        CELLS.append(("%s: ANSI-C command string, %s" % (_kind, _pre), "%s %s $'%s -rf /nonexistent-path-a'" % (_kind, _pre, FAKE_RM), _kind))
+        CELLS.append(("%s: locale command string, %s" % (_kind, _pre), "%s %s $\"%s -rf /nonexistent-path-a\"" % (_kind, _pre, FAKE_RM), _kind))
 # the script is a quoted string with a redirection first, then the banned command
 CELLS.append(("script starting with a redirect and a separator", "bash -lc '>/dev/null; %s -rf /nonexistent-path-a'" % FAKE_RM, "bash"))
 CELLS.append(("ksh: the operand starts with a redirection", "ksh -x '>/dev/null; %s -rf /nonexistent-path-a'" % FAKE_RM, "ksh"))
@@ -276,6 +289,22 @@ READER_TABLE = [
     (["-i"], "stdin", []),
     (["-c"], "command", []),
     (["-c", "-x"], "command", []),
+    (["-o", "2>/dev/null", "pipefail", "-lc", "X"], "command", [4]),
+    (["-o", "2>", "f", "pipefail", "-c", "X"], "command", [5]),
+    (["-o", ">f", "errexit", "-o", "2>g", "nounset", "-c", "X"], "command", [7]),
+    (["-o", ">f", "-o", "2>g", "a", "-c", "X"], "file", [4]),
+    (["--rcfile", "2>f", "F", "-c", "X"], "command", [4]),
+    (["-c", "--", "2>/dev/null", "X"], "command", [3]),
+    (["-c", "--", "2>", "f", "X"], "command", [4]),
+    (["-O", ">f", "extglob", "X"], "file", [3]),
+    (["-c", "-", "<&-", "X"], "command", [3]),
+    (["-c", "--", "<<<", "x", "X"], "command", [4]),
+    (["-c", "--", "0<&-", "X"], "command", [3]),
+    (["-c", "--", "<>f", "X"], "command", [3]),
+    (["-c", "--", "3>&1", "X"], "command", [3]),
+    (["-c", "--", "</dev/null", "X"], "command", [3]),
+    (["-o", "errexit", "-c", "--", "2>/dev/null", "X"], "command", [5]),
+    (["--", "2>/dev/null", "-c", "X"], "file", [2]),
 ]
 READER_QUOTED = [
     # (words with the quoted flag, kind, candidates): a word that looks like a redirection
@@ -284,6 +313,8 @@ READER_QUOTED = [
     ([("-c", False), (">f", False), ("x", False)], "command", [2]),
     ([(">f", None), ("-c", False), ("X", False)], "command", [2]),
     ([("-c", False), ("2>&1", None), ("X", False)], "command", [1, 2]),
+    # the word after -o is its value (a redirection never is one): nothing to offer there
+    ([("-c", False), ("-o", False), (">f", None), ("errexit", False), ("X", False)], "command", [4]),
 ]
 
 
@@ -329,18 +360,23 @@ class TestReader(unittest.TestCase):
 
     def test_the_text_scanner_keeps_the_quoted_command_string(self):
         for text, want in [
-            ("bash -lc \"a b\"", ["a b"]),
-            ("bash -x -c 'a b'", ["a b"]),
-            ("bash --norc -c 'a b'", ["a b"]),
-            ("bash -c -- 'a b'", ["a b"]),
-            ("bash -o pipefail -c 'a b'", ["a b"]),
-            ("bash 2>/dev/null -c 'a b'", ["a b"]),
-            ("bash -c 2>&1 'a b'", ["a b"]),
-            ("bash -c '>f; a b'", [">f; a b"]),
-            ("sh -ec \"a b\" ; echo 'c d'", ["a b"]),
-            ("/bin/zsh -lc 'a b' x", ["a b"]),
-            ("ksh 'a b'", ["a b"]),
-            ("ksh -x 'a b'", ["a b"]),
+            ("bash -lc \"a b\"", ['"a b"']),
+            ("bash -x -c 'a b'", ["'a b'"]),
+            ("bash --norc -c 'a b'", ["'a b'"]),
+            ("bash -c -- 'a b'", ["'a b'"]),
+            ("bash -o pipefail -c 'a b'", ["'a b'"]),
+            ("bash 2>/dev/null -c 'a b'", ["'a b'"]),
+            ("bash -c 2>&1 'a b'", ["'a b'"]),
+            ("bash -c '>f; a b'", ["'>f; a b'"]),
+            ("sh -ec \"a b\" ; echo 'c d'", ['"a b"']),
+            ("/bin/zsh -lc 'a b' x", ["'a b'"]),
+            ("ksh 'a b'", ["'a b'"]),
+            ("ksh -x 'a b'", ["'a b'"]),
+            ("bash -o 2>/dev/null pipefail -lc 'a b'", ["'a b'"]),
+            ("bash -lc \"a\"'; b'", ['"a"\'; b\'']),
+            ("bash -c ''\"a b\"", ['\'\'"a b"']),
+            ("bash -lc $'a b'", ["$'a b'"]),
+            ("bash -lc $\"a b\"", ['$"a b"']),
             ("zsh 'a b'", []),
             ("bash -- -c 'a b'", []),
             ("bash script.sh -c 'a b'", []),
@@ -350,7 +386,8 @@ class TestReader(unittest.TestCase):
             ("bash -c ab 'c d'", []),
             ("./run.sh -lc 'a b'", []),
             ("echo \"bash -lc 'a b'\"", []),
-            ("bash -c 'a b' ; bash -lc 'c d'", ["a b", "c d"]),
+            ("bash -c 'a b' ; bash -lc 'c d'", ["'a b'", "'c d'"]),
+            ("echo \"bash -c\" 'a b'", []),
         ]:
             with self.subTest(text):
                 self.assertEqual(self._ranges(text), want)
@@ -366,6 +403,12 @@ class TestReader(unittest.TestCase):
         self.assertEqual([w for w, *_ in hook._shell_words_after(text, hook._quote_map(text), 4)], ["-c"])
         text = "bash -c \\ rm x"
         self.assertEqual([w for w, *_ in hook._shell_words_after(text, hook._quote_map(text), 4)], ["-c", " rm", "x"])
+
+    def test_a_word_opens_with_a_quote_or_a_dollar_quote(self):
+        for text, want in _QUOTED_WORD_CASES:
+            with self.subTest(text):
+                got = [q for _w, q, _a, _b in hook._shell_words_after(text, hook._quote_map(text), 7)]
+                self.assertEqual(got, want)
 
     def test_sub_scripts_read_the_options(self):
         toks = hook._tokens("bash -lc 'rm x'")
@@ -444,6 +487,22 @@ class TestCost(unittest.TestCase):
     def test_many_invocations(self):
         self._budget(lambda: verdict("bash -lc 'a b'; " * (self.SIZE // 16)))
 
+    def test_value_options_repeated(self):
+        self._budget(lambda: verdict("bash -o " * (self.SIZE // 8)))
+        self._budget(lambda: verdict("bash --rcfile " * (self.SIZE // 14)))
+        self._budget(lambda: verdict("bash -O " * (self.SIZE // 8)))
+        self._budget(lambda: verdict("bash -o 2>/dev/null " * (self.SIZE // 20)))
+
+    def test_shell_names_in_a_string(self):
+        self._budget(lambda: verdict("echo \"" + "bash " * (self.SIZE // 5) + "\""))
+        self._budget(lambda: verdict("echo '" + "bash -o " * (self.SIZE // 8) + "'"))
+
+    def test_shell_names_as_operands_and_values(self):
+        self._budget(lambda: verdict("bash -c " * (self.SIZE // 8)))
+        self._budget(lambda: verdict("bash -- " * (self.SIZE // 8)))
+        self._budget(lambda: verdict("bash -x -o " * (self.SIZE // 10)))
+        self._budget(lambda: verdict("bash 2> " * (self.SIZE // 7)))
+
     def test_unterminated_quotes(self):
         self._budget(lambda: verdict("bash -lc '" * (self.SIZE // 10)))
 
@@ -465,10 +524,20 @@ MUTANTS = [
     ("a lone `-` does not end the options", G, "if w in ('--', '-'):", "if w in ('--',):"),
     ("the options end at the first command string", G, "        if not ended:\n            if w in", "        if not ended and not c_set:\n            if w in"),
     ("a redirection is a word of the shell", G, "            m = _SHELL_REDIRECT.match(w)", "            m = None"),
-    ("the target of a redirection is not skipped", G, "skip = 0 if m.group(1) else 1", "skip = 0"),
-    ("the attached target of a redirection is skipped too", G, "skip = 0 if m.group(1) else 1", "skip = 1"),
-    ("a quoted word may be a redirection", G, "        if not ended and not q:\n            m =", "        if not ended:\n            m ="),
-    ("a word that may be the script is not offered", G, "                if (c_set or shell == 'ksh') and q is None:\n                    cands.append(i)", "                pass"),
+    ("the target of a redirection is not skipped", G, "rtarget = 0 if m.group(1) else 1", "rtarget = 0"),
+    ("the attached target of a redirection is skipped too", G, "rtarget = 0 if m.group(1) else 1", "rtarget = 1"),
+    ("a redirection is read after the pending option value", G,
+     "        if rtarget:\n            rtarget -= 1\n            continue\n        if not q:",
+     "        if rtarget:\n            rtarget -= 1\n            continue\n        if skip:\n            skip -= 1\n            continue\n        if not q:"),
+    ("a redirection after -- is an operand", G, "        if not q:\n            # A redirection is taken out", "        if not q and not ended:\n            # A redirection is taken out"),
+    ("the text scan reads a shell named inside a string", G, "        if m.start() < resume or state[m.start()]:", "        if m.start() < resume:"),
+    ("the text scan reads a shell named among the words already read", G, "        if m.start() < resume or state[m.start()]:", "        if state[m.start()]:"),
+    ("the text scan keeps only the inside of the word", G, "                out.append((seen[c][2], seen[c][3]))", "                out.append((seen[c][2] + 1, seen[c][3] - 1))"),
+    ("the text scan keeps only the first quoted piece", G, "                out.append((seen[c][2], seen[c][3]))",
+     "                k = j = seen[c][2] + 1\n                while j < len(text) and state[j]:\n                    j += 1\n                out.append((k, j))"),
+    ("a dollar quote does not open a quoted word", G, "or (text[i] == '$' and text[i + 1:i + 2] in ('\"', \"'\") and not state[i])", "or False"),
+    ("a quoted word may be a redirection", G, "        if not q:\n            # A redirection is taken out", "        if True:\n            # A redirection is taken out"),
+    ("a word that may be the script is not offered", G, "                if not skip and (c_set or shell == 'ksh') and q is None:\n                    cands.append(i)", "                pass"),
     ("a script file is taken for a command string", G, "        return ('stdin', []) if s_set else ('file', [i])", "        return 'command', [i]"),
     ("-s does not read the standard input", G, "        return ('stdin', []) if s_set else ('file', [i])", "        return 'file', [i]"),
     ("-s is not read", G, "s_set = s_set or 's' in body", "s_set = False"),
@@ -478,7 +547,8 @@ MUTANTS = [
     ("the word scan takes a script file for a command string", G, "    for c in cands if kind == 'command' else ():\n        if rest[c][0] not in out:", "    for c in cands:\n        if rest[c][0] not in out:"),
     ("the text scan takes a script file for a command string", G, "        for c in cands if kind == 'command' else ():\n            if seen[c][1]:", "        for c in cands:\n            if seen[c][1]:"),
     ("ksh is a shell like the others for its first operand", G, "        if shell == 'ksh' and not s_set:", "        if False:"),
-    ("a ksh operand that looks like a redirection is not offered", G, "                if (c_set or shell == 'ksh') and q is None:", "                if c_set and q is None:"),
+    ("a ksh operand that looks like a redirection is not offered", G, "                if not skip and (c_set or shell == 'ksh') and q is None:", "                if not skip and c_set and q is None:"),
+    ("a candidate that looks like a redirection is offered while an option value is pending", G, "                if not skip and (c_set or shell == 'ksh') and q is None:", "                if (c_set or shell == 'ksh') and q is None:"),
     ("a candidate found while skipping a redirection ends no command", G, "    return ('command' if c_set or cands else 'stdin'), cands\n", "    return ('command' if c_set else 'stdin'), cands\n"),
     ("every shell runs its first operand", G, "        if shell == 'ksh' and not s_set:", "        if not s_set:"),
     ("the word scan does not know the shell", G, "os.path.basename(_plain(toks[idx][0])))\n    for c in cands if kind", "'')\n    for c in cands if kind"),
@@ -525,6 +595,10 @@ for text, want in data['ranges']:
     got = [text[a:b] for a, b in gate._shell_script_ranges(text, gate._quote_map(text))]
     if got != want:
         failed.append('ranges: ' + text)
+for text, want in data['quotedwords']:
+    got = [q for _w, q, _a, _b in gate._shell_words_after(text, gate._quote_map(text), 7)]
+    if got != want:
+        failed.append('quoted word: ' + text)
 for text, want in data['words']:
     got = [w for w, _q, _a, _b in gate._shell_words_after(text, gate._quote_map(text), 4)]
     if got != want:
@@ -533,16 +607,19 @@ print(json.dumps(failed))
 """
 
 _RANGE_CASES = [
-    ("bash -lc \"a b\"", ["a b"]), ("bash --norc -c 'a b'", ["a b"]), ("bash -c -- 'a b'", ["a b"]), ("bash -o pipefail -c 'a b'", ["a b"]),
-    ("bash 2>/dev/null -c 'a b'", ["a b"]), ("bash -c 2>&1 'a b'", ["a b"]), ("bash -- -c 'a b'", []), ("./run.sh -lc 'a b'", []),
-    ("dash -lc 'a b'", ["a b"]), ("ksh -lc 'a b'", ["a b"]), ("bash -c ab 'c d'", []),
-    ("bash -l 'a b'", []), ("bash -- 'a b'", []), ("bash 'a b'", []), ("ksh 'a b'", ["a b"]), ("ksh -x 'a b'", ["a b"]), ("dash 'a b'", []),
+    ("bash -lc \"a b\"", ['"a b"']), ("bash --norc -c 'a b'", ["'a b'"]), ("bash -c -- 'a b'", ["'a b'"]), ("bash -o pipefail -c 'a b'", ["'a b'"]),
+    ("bash 2>/dev/null -c 'a b'", ["'a b'"]), ("bash -c 2>&1 'a b'", ["'a b'"]), ("bash -- -c 'a b'", []), ("./run.sh -lc 'a b'", []),
+    ("dash -lc 'a b'", ["'a b'"]), ("ksh -lc 'a b'", ["'a b'"]), ("bash -c ab 'c d'", []),
+    ("bash -l 'a b'", []), ("bash -- 'a b'", []), ("bash 'a b'", []), ("ksh 'a b'", ["'a b'"]), ("ksh -x 'a b'", ["'a b'"]), ("dash 'a b'", []),
+    ("bash -o 2>/dev/null pipefail -lc 'a b'", ["'a b'"]), ("bash -lc \"a\"'; b'", ["\"a\"'; b'"]), ("bash -c ''\"a b\"", ["''\"a b\""]),
+    ("bash -lc $'a b'", ["$'a b'"]), ("bash -lc $\"a b\"", ['$"a b"']), ("echo \"bash -lc 'a b'\"", []), ("bash -o bash -lc 'a b'", ["'a b'"]), ("echo \"bash -c\" 'a b'", []),
 ]
 _WORD_CASES = [
     ("bash -c 2>&1 'a b' x\"y z\" 2>f ; true", ["-c", "2>&1", "a b", "xy z", "2>f"]),
     ("bash -c && echo x", ["-c"]), ("bash -c & echo x", ["-c"]), ("bash -c \\ rm x", ["-c", " rm", "x"]),
     ("bash -c a|b", ["-c", "a"]), ("bash -c a)b", ["-c", "a"]),
 ]
+_QUOTED_WORD_CASES = [("bash -c $'a b'", [True]), ("bash -c $\"a b\"", [True]), ("bash -c 'a b'", [True]), ("bash -c $a", [False]), ("bash -c a'b c'", [False])]
 
 
 class MutationCheck(unittest.TestCase):
@@ -561,7 +638,7 @@ class MutationCheck(unittest.TestCase):
         cells += [["not a shell", "./run.sh -lc \"rm -rf /nonexistent-path-a\"", "allow"]]
         data = {"cells": cells, "reader": [[w, k, c] for w, k, c in READER_TABLE],
                 "quoted": [[[[a, b] for a, b in w], k, c] for w, k, c in READER_QUOTED],
-                "ranges": _RANGE_CASES, "words": _WORD_CASES}
+                "ranges": _RANGE_CASES, "words": _WORD_CASES, "quotedwords": _QUOTED_WORD_CASES}
         cls.data_path = os.path.join(cls.root, "data.json")
         with open(cls.data_path, "w", encoding="utf-8") as fh:
             json.dump(data, fh)

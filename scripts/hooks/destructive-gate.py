@@ -1145,19 +1145,24 @@ _SHELL_REDIRECT = re.compile(r'^[0-9]*(?:&>>?|<<<|<<-?|>>|>&|<&|>\||<>|>|<)(.*)$
 
 def _shell_invocation(words, shell=''):
     c_set = s_set = ended = False
-    skip = 0
+    skip = rtarget = 0
     cands = []
     for i, (w, q) in enumerate(words):
+        if rtarget:
+            rtarget -= 1
+            continue
+        if not q:
+            # A redirection is taken out by the outer shell BEFORE the options are read, so it never is the value
+            # of `-o` and never ends `--`: `bash -o 2>/dev/null pipefail -lc 'X'` is `bash -o pipefail -lc 'X'`.
+            m = _SHELL_REDIRECT.match(w)
+            if m:
+                if not skip and (c_set or shell == 'ksh') and q is None:
+                    cands.append(i)
+                rtarget = 0 if m.group(1) else 1
+                continue
         if skip:
             skip -= 1
             continue
-        if not ended and not q:
-            m = _SHELL_REDIRECT.match(w)
-            if m:
-                if (c_set or shell == 'ksh') and q is None:
-                    cands.append(i)
-                skip = 0 if m.group(1) else 1
-                continue
         if not ended:
             if w in ('--', '-'):
                 ended = True
@@ -1193,7 +1198,7 @@ def _shell_words_after(text, state, p):
         if i >= n:
             return
         s = i
-        quoted = text[i] in '"\'' and not state[i]
+        quoted = (text[i] in '"\'' and not state[i]) or (text[i] == '$' and text[i + 1:i + 2] in ('"', "'") and not state[i])
         plain = []
         while i < n:
             ch = text[i]
@@ -1219,9 +1224,14 @@ def _shell_words_after(text, state, p):
 
 def _shell_script_ranges(text, state):
     """Ranges of the quoted command strings of every shell in `text` (what `bash -lc "X"` runs): kept as
-    code, not blanked as prose."""
+    code, not blanked as prose. The WHOLE word is kept (`bash -lc "a"'; b'` holds two quoted pieces, `$'..'` is one), and a
+    shell named inside a string or among the words an earlier one has read (`bash -o bash -o bash ...`) is not read again:
+    that keeps the scan linear."""
     out = []
+    resume = 0
     for m in re.finditer(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w-])', text):
+        if m.start() < resume or state[m.start()]:
+            continue
         seen = []
 
         def feed():
@@ -1229,12 +1239,11 @@ def _shell_script_ranges(text, state):
                 seen.append(item)
                 yield item[0], item[1]
         kind, cands = _shell_invocation(feed(), m.group(0))
+        # the last word read may be the operand: it stays open for a shell that starts there
+        resume = seen[-2][3] if len(seen) > 1 else m.end()
         for c in cands if kind == 'command' else ():
             if seen[c][1]:
-                k = j = seen[c][2] + 1
-                while j < len(text) and state[j]:
-                    j += 1
-                out.append((k, j))
+                out.append((seen[c][2], seen[c][3]))
     return out
 
 
