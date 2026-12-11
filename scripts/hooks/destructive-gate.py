@@ -365,6 +365,37 @@ def _backtick_end(text, i):
     return j + 1 if j < n else None
 
 
+def _comment_opens(text, i, escaped, substs):
+    """`text[i]` is an unquoted `#`: does it open a comment? Only at the START of a word, so the character before it must
+    end a word: white space or an operator, and it must do so for the shell. An ESCAPED character (`a\\ #x`, `\\;#x`) does
+    not (the escape makes it part of the word), and neither does the `)` that closes a `$( )`, `$(( ))` or `<( )`
+    (`$(true)#x` is one word). A backslash-newline is no character at all: the text before it decides. `escaped` holds the
+    indexes of the characters a backslash escaped, `substs` the indexes of the `)` that close a substitution; the caller keeps
+    both while it walks the text. Read as a comment where the shell reads a word, the quote in it would open nothing here and
+    the quote that closes it in the shell would open a phantom one: the code after it would be read as data."""
+    p = i - 1
+    while p >= 1 and p in escaped and text[p] == '\n':
+        p -= 2
+    if p < 0:
+        return True
+    if p in escaped or p in substs:
+        return False
+    return text[p] in _COMMENT_AFTER
+
+
+def _paren_open(text, i, parens):
+    """An unquoted `(` at `i`: remember whether it opens a SUBSTITUTION (`$(`, `$((`, `<(`, `>(`), whose closing `)` ends no
+    word, or a plain subshell or group, whose `)` ends one. The second `(` of a `$((` is left plain: the `)` that follows the
+    expression is the first of `))`, never followed by a `#`, and the `)` of a subshell in `$((cmd)#c` does end a word."""
+    prev = text[i - 1] if i else ''
+    parens.append(prev in ('$', '<', '>'))
+
+
+def _paren_close(i, parens, substs):
+    if parens and parens.pop():
+        substs.add(i)
+
+
 @functools.lru_cache(maxsize=4)
 def _quote_map(text):
     """For each character: inside a quote or not (0=no, 1=single, 2=double).
@@ -380,13 +411,19 @@ def _quote_map(text):
     i = 0
     regions = True      # cleared by the first substitution whose end is not found: the rest is read flat (see below)
     ansi = True         # cleared by the first `$'` without a closing quote: the rest is read flat (see below)
+    escaped, substs, parens = set(), set(), []      # for _comment_opens: escaped characters, substitution-closing `)`, open `(`
     while i < len(text):
         ch = text[i]
         if ch == '\\' and q != 1 and i + 1 < len(text):
             state[i] = q
             state[i + 1] = q
+            escaped.add(i + 1)
             i += 2
             continue
+        if q == 0 and ch == '(':
+            _paren_open(text, i, parens)
+        elif q == 0 and ch == ')':
+            _paren_close(i, parens, substs)
         if q == 0 and ch == '$' and text.startswith('$', i + 1):
             i += 2      # `$$` is the process id: its second `$` must not open an ANSI-C string (`$$'a'` is `$$` + `'a'`)
             continue
@@ -406,7 +443,7 @@ def _quote_map(text):
             ansi = False
             i += 2
             continue
-        if q == 0 and ch == '#' and (i == 0 or text[i - 1] in _COMMENT_AFTER):
+        if q == 0 and ch == '#' and _comment_opens(text, i, escaped, substs):
             # A COMMENT: it runs to the newline and opens no quote (`echo hi # it's` + newline + `rm x` runs the `rm`). Its characters
             # keep state 0 on purpose: a banned word in a trailing comment is still judged (the conservative reading the module
             # header names), only the quote characters in it no longer flip the state of the lines after it.
@@ -419,8 +456,12 @@ def _quote_map(text):
             # past the closing backtick and hide `; rm x` behind it. No closing backtick: read flat, as before (the shell refuses it).
             end = _backtick_end(text, i)
             if end is not None:
-                body = _quote_map(text[i + 1:end - 1])
-                state[i + 1:end - 1] = body
+                if '\\' not in text[i + 1:end - 1]:
+                    state[i + 1:end - 1] = _quote_map(text[i + 1:end - 1])
+                # A body with a backslash is NOT read here: the shell unescapes it (`\\`, `\$`, `\``) BEFORE it reads the body's
+                # quotes (`\\'` is an escaped backslash to this reader and an escaped quote to the shell), so a quote state read
+                # from the raw text could hide code the shell runs. Its characters keep state 0: every one is judged as command
+                # text, the fail-closed reading (the caller judges the body as a command of its own as well).
                 i = end
                 continue
         if regions and q == 2 and (ch == '`' or (ch == '$' and text.startswith('(', i + 1))):
@@ -490,6 +531,7 @@ def _heredoc_body_ranges(cmd):
     # 's' single quote, 'a' arithmetic `$(( ))`. depth counts plain parentheses in 'c' / 'a'.
     stack = [['c', 0]]
     pending = []  # (delimiter, offset of the `<<`) of the openers on the command line being read
+    escaped, substs, parens = set(), set(), []      # for _comment_opens (the `(` in `parens` are the plain ones of a 'c' context)
     i = 0
     while i < n:
         ch = cmd[i]
@@ -522,12 +564,14 @@ def _heredoc_body_ranges(cmd):
                     stack[-1][1] -= 1
                 else:
                     stack.pop()
+                    substs.add(i + 1 if cmd.startswith('))', i) else i)
                     if cmd.startswith('))', i):
                         i += 1
             i += 1
             continue
         # kind == 'c'
         if ch == '\\':
+            escaped.add(i + 1)
             i += 2
         elif ch == '$' and cmd.startswith('$$', i):
             i += 2      # the process id: its second `$` must not open an ANSI-C string (`$$'a'`)
@@ -543,7 +587,7 @@ def _heredoc_body_ranges(cmd):
         elif ch == '"':
             stack.append(['d', 0])
             i += 1
-        elif ch == '#' and (i == 0 or cmd[i - 1] in _COMMENT_AFTER):
+        elif ch == '#' and _comment_opens(cmd, i, escaped, substs):
             nl = cmd.find('\n', i)
             i = n if nl == -1 else nl  # the newline itself is still read below
         elif ch == '`' and _backtick_end(cmd, i) is not None:
@@ -558,12 +602,15 @@ def _heredoc_body_ranges(cmd):
             i += 2
         elif ch == '(':
             stack[-1][1] += 1
+            _paren_open(cmd, i, parens)
             i += 1
         elif ch == ')':
             if stack[-1][1] > 0:
                 stack[-1][1] -= 1
+                _paren_close(i, parens, substs)
             elif len(stack) > 1:
                 stack.pop()
+                substs.add(i)
             i += 1
         elif ch == '<' and cmd.startswith('<<<', i):
             i += 3
@@ -604,11 +651,19 @@ def _comment_ranges(text):
     """Lines whose first non-whitespace character is `#` -- a comment in
     shell and in embedded Python/Ruby alike, so it never executes. A
     trailing end-of-line comment is deliberately NOT stripped -- the `#`
-    there can be inside a quote."""
-    out, pos = [], 0
+    there can be inside a quote.
+
+    The same holds for a line that starts with `#`: it is a comment only where the shell reads one. Inside a quote that
+    runs over lines it is data, and blanking it would blank the quote character that CLOSES the quote (`echo 'a` + newline +
+    `#'` + newline + `rm x` runs the `rm`: the closing quote was gone, the quote ran on, the `rm` sat in it). Nor is it a
+    comment right after a backslash-newline: that line continues the one before."""
+    state = _quote_map(text)
+    out, pos, continued = [], 0, False
     for ln in text.split('\n'):
-        if ln.lstrip().startswith('#'):
+        stripped = ln.lstrip()
+        if stripped.startswith('#') and not continued and state[pos + len(ln) - len(stripped)] == 0:
             out.append((pos, pos + len(ln)))
+        continued = (len(ln) - len(ln.rstrip('\\'))) % 2 == 1
         pos += len(ln) + 1
     return out
 
@@ -917,6 +972,7 @@ def _join_continuations(text):
         return text
     out, i, q = [], 0, 0  # q: 0 unquoted, 1 single quote, 2 double quote
     n = len(text)
+    escaped, substs, parens = set(), set(), []      # for _comment_opens: escaped characters, substitution-closing `)`, open `(`
     while i < n:
         ch = text[i]
         if q == 1:
@@ -926,6 +982,7 @@ def _join_continuations(text):
             i += 1
             continue
         if ch == '\\' and i + 1 < n:
+            escaped.add(i + 1)
             if text[i + 1] == '\n':
                 i += 2
                 continue
@@ -933,15 +990,20 @@ def _join_continuations(text):
             out.append(text[i + 1])
             i += 2
             continue
+        if q == 0 and ch == '(':
+            _paren_open(text, i, parens)
+        elif q == 0 and ch == ')':
+            _paren_close(i, parens, substs)
         if q == 0 and ch == '`':
             # a backtick substitution is a scope of its own: a quote in its body ends with it, and a backslash-newline in it
-            # is removed like anywhere else (the body is joined as a text of its own, with its own quote state)
+            # is removed like anywhere else. The body is NOT read for its own quotes (the shell unescapes it first, so the raw
+            # text may read them differently): every backslash-newline in it goes, quoted or not, the direction that exposes more
             end = _backtick_end(text, i)
             if end is not None:
-                out.append('`' + _join_continuations(text[i + 1:end - 1]) + '`')
+                out.append('`' + text[i + 1:end - 1].replace('\\\n', '') + '`')
                 i = end
                 continue
-        if q == 0 and ch == '#' and (i == 0 or text[i - 1] in _COMMENT_AFTER):
+        if q == 0 and ch == '#' and _comment_opens(text, i, escaped, substs):
             # An unquoted `#` at the start of a word opens a comment that ends at the newline; a backslash
             # in front of that newline is just a character of the comment, NOT a continuation. Joining it
             # would swallow the next line (a command that really runs) into the comment's line.
