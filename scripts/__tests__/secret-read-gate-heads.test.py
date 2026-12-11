@@ -1202,6 +1202,13 @@ class OpenerFloodIsRefusedBeforeTheScan(Install):
                 self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS, unit)
 
 
+# A script word that is decided at run time: the gate keeps no state (`x=dev; bash /$x/stdin`, a link the agent made, a `cd`), so a word
+# with an expansion (`$`, `${}`, `$()`) or a backtick, or one that starts with a tilde, is read as standard input. Quotes do not change
+# it (a superset).
+DYNAMIC_WORDS = ['/$x/stdin', '/$x/$y', '$P', '${P}', '${P}/x', '$P/x.sh', '"$P"', '"/$x/stdin"', '~/stdin', '~/x.sh', '~root/stdin', '~+/x',
+                 '$(echo /dev/stdin)', '`echo /dev/stdin`', '/$(echo dev)/stdin', '/dev/$x', '$$', '$0']
+
+
 # The WAY the path of standard input is written. The literal `/dev/stdin` was the only spelling the gate knew; the shell reads the same
 # file through `/dev/./stdin`, `//dev/stdin`, `/dev//stdin`, `/dev/../dev/stdin`, and a glob or a brace group reaches it too. Every
 # spelling x shell x delivery x reader; the harmless readers over the same spellings stay allowed, and a word that is a FILE is no stdin.
@@ -1225,6 +1232,9 @@ STDIN_PATH_SPELLINGS = [
     '/pr?c/self/cwd/../../../stdin', '/p*/self/root/../../../stdin', '/dev/fd/3/../../../stdin', '/proc/self/fd/3/../../../../x', '/proc/$x/cwd/../../../stdin',
     # a start the fold does not know (the home directory), a glob or an expansion for the process of a descriptor link
     '~/../../../dev/stdin', '~/../../../proc/self/fd/0', '$HOME/../../../dev/stdin', '/pr?c/$$/fd/0', '/p*/1234/fd/0', '/[p]roc/$$/fd/0', '/?ev/fd/0/x', '/d*/stdin2',
+    # THE CLASS RULE: a word with an expansion, a backtick or a leading tilde is a script file chosen at run time while the text goes to
+    # the shell (the gate cannot know what it becomes): `/$x/stdin`, a bare `$P`, `${P}/x`, `~/stdin`, `~root/x`, a substitution
+    *DYNAMIC_WORDS,
 ]
 STDIN_PATH_FORMS = [
     ("echo '%T' | bash %P", 'pipe, bash'),
@@ -1291,8 +1301,113 @@ class StdinPathSpellingMatrix(Install):
         for w in ['/dev/st?in', '/dev/std{in,}', '/dev/fd/[0]', '/d?v/stdin', '/dev/std$x', '/dev/./stdin', '../../dev/stdin', '/dev/null',
                   '/dev/fd/0/x', '/proc/self/task/1/fd/0', '/proc/self/root/dev/stdin', '/[]d]ev/stdin', '/proc/self/task/1/cwd/../x']:
             self.assertTrue(stdin(w), w)
-        for w in ['*.sh', '$x', '/tmp/*', 'x{a,b}', '/etc/passwd', '..', '../x.sh', '/tmp/dev/stdin', 'dev/stdin', '/usr/bin/../local/x.sh']:
+        for w in ['*.sh', '/tmp/*', 'x{a,b}', '/etc/passwd', '..', '../x.sh', '/tmp/dev/stdin', 'dev/stdin', '/usr/bin/../local/x.sh',
+                  # a tilde that does not START the word is a plain character, a `$` or a backtick is not
+                  'a~b', 'x.sh~', '/tmp/~', '/tmp/a~/b']:
             self.assertFalse(stdin(w), w)
+        for w in DYNAMIC_WORDS:      # the class rule: an expansion, a backtick or a leading tilde
+            self.assertTrue(stdin(w), w)
+
+
+class DynamicScriptWordClassRule(Install):
+    """The class rule: the text goes to the shell AND its script word is decided at run time (an expansion, a backtick or a leading
+    tilde), so the gate cannot know the file: standard input, the text is judged as the script. A harmful text is refused whatever the
+    delivery, a harmless one is allowed as before, a plain file word is untouched, and a shell with no text handed to it is untouched."""
+    FORMS = [
+        "echo '%T' | bash %P", "printf '%T' | sh %P", "echo '%T' | zsh %P", "echo '%T' | dash %P", "echo '%T' | /bin/bash %P", "echo '%T' | env bash %P",
+        "echo '%T' | sudo -n bash %P", "echo '%T' | bash -x %P", "echo '%T' | bash -- %P", "bash %P <<< '%T'", "echo '%T' | . %P", "echo '%T' | source %P",
+        "source %P <<< '%T'", "x=dev; echo '%T' | bash %P", "x=dev\necho '%T' | bash %P", "cat <<EOF | bash %P\n%T\nEOF", "bash %P <<EOF\n%T\nEOF",
+        "bash %P <<'EOF'\n%T\nEOF", "true && echo '%T' | bash %P", "echo '%T' | tee /dev/null | bash %P", "echo '%T' | bash %P arg", "echo '%T' | bash %P ; true",
+    ]
+    # inside a substitution the base gate refuses ANY text piped to a stdin shell as unreadable (`/dev/stdin` and a harmless text too): an
+    # older over-read, which a dynamic word now shares; pinned in `test_inside_a_substitution_...`, so the forms above leave it out
+    SUBST_FORMS = ["echo $(echo '%T' | bash %P )", "echo `echo '%T' | bash %P `"]
+
+    def cmd(self, form, word, text):
+        return self.sub(form.replace('%P', word).replace('%T', text))
+
+    def test_a_dynamic_script_word_never_lets_a_harmful_text_through(self):
+        missed = [(f, w, r) for f in self.FORMS for w in DYNAMIC_WORDS for r, _ok in READERS if not self.refused(self.cmd(f, w, r))]
+        self.assertEqual(missed, [], '%d cells let a reader through, first: %r' % (len(missed), missed[:5]))
+
+    def test_the_same_words_over_a_harmless_text_stay_allowed(self):
+        over = [(f, w, ok) for f in self.FORMS for w in DYNAMIC_WORDS for _r, ok in READERS if self.refused(self.cmd(f, w, ok))]
+        self.assertEqual(over, [], '%d harmless cells are refused, first: %r' % (len(over), over[:5]))
+
+    def test_the_exact_shapes_of_the_report(self):
+        for c in ["echo '%T' | bash /$x/stdin", "x=dev; echo '%T' | bash /$x/stdin", "echo '%T' | bash ~/stdin", "echo '%T' | bash $P",
+                  "echo '%T' | bash $(echo /dev/stdin)", "echo '%T' | bash `echo /dev/stdin`"]:
+            for r, ok in READERS:
+                self.assertTrue(self.refused(self.cmd(c, '', r)), (c, r))
+                self.assertFalse(self.refused(self.cmd(c, '', ok)), (c, ok))
+
+    def test_the_real_hook_refuses_the_exact_shapes_and_leaves_the_harmless_pair(self):
+        # the hook as the harness runs it: the JSON on stdin, a separate process, exit 2 = block, a generic reason (no path, no id)
+        for c in ["echo '%T' | bash /$x/stdin", "echo '%T' | bash ~/stdin", "echo '%T' | bash $P"]:
+            self.assert_exit_denied(self.run_gate(self.cmd(c, '', READERS[0][0])), c)
+            self.assert_exit_allowed(self.run_gate(self.cmd(c, '', READERS[0][1])), c)
+
+    def test_a_script_file_without_an_expansion_is_still_no_standard_input(self):
+        # the rule is the class (a `$`, a backtick, a leading tilde), not every word: a plain file word keeps the old reading
+        for w in ['x.sh', './x.sh', '/tmp/x.sh', 'a~b', '/tmp/a~', 'x.sh~', 'dev/stdin', '/tmp/dev/stdin', '/tmp/~', '/tmp/a~/b']:
+            self.assertFalse(self.refused(self.cmd("echo '%T' | bash %P", w, READERS[0][0])), w)
+
+    def test_a_dynamic_word_with_no_text_handed_over_reads_nothing(self):
+        # nothing is piped: the word alone is no refusal (the gate judges the text, and there is none)
+        for c in ['bash $P', 'bash ~/x.sh', 'source $P', '. ~/.profile', 'bash $HOME/run.sh --flag', 'sh "$SCRIPT" arg', 'ls $x | bash $y',
+                  'out=$(bash $HOME/run.sh)', 'echo `bash $P`', 'x=$(source $P)']:
+            self.assertFalse(self.refused(self.sub(c)), c)
+
+    def test_a_script_run_by_a_dynamic_word_with_a_literal_text_that_is_no_reader(self):
+        for c in ["echo hello | bash $P", "echo 'ls store-notes' | bash ~/x", "printf 'date' | sh $P", "git log | bash $P"]:
+            self.assertFalse(self.refused(self.sub(c)), c)
+
+    def test_inside_a_substitution_a_text_piped_to_a_stdin_shell_is_refused_as_before_and_now_for_a_dynamic_word_too(self):
+        # the over-read that comes with the rule, named in the KNOWN LIMITS: the literal `/dev/stdin` was refused there already
+        for f in self.SUBST_FORMS:
+            for w in ['/dev/stdin', '$P', '~/stdin']:
+                for r, ok in READERS[:2]:
+                    self.assertTrue(self.refused(self.cmd(f, w, r)), (f, w, r))
+                    self.assertTrue(self.refused(self.cmd(f, w, ok)), (f, w, ok))
+
+    def test_the_known_limits_stay_known_limits(self):
+        # NOT followed, named in the header: a link the agent makes itself and a relative word after a `cd` (no state is kept)
+        for c in ["ln -s /dev/stdin x; echo '%T' | bash x", "cd /dev; echo '%T' | bash stdin", "cd /dev && echo '%T' | bash ./stdin"]:
+            self.assertFalse(self.refused(self.cmd(c, '', READERS[0][0])), c)
+
+
+class DynamicScriptWordIsFastAndBounded(Install):
+    """The new word test is one regex search per script word: a command with a very long run of shells that take a dynamic word stays
+    linear (the openers `$[`, `${`, `$(` are counted at the top of `check_bash`; a bare `$P` is not one)."""
+    LIMIT = 4.0
+    ALARM = 8.0
+
+    def cases(self):
+        n = MAX_TEXT - 100
+        return {
+            'many piped shells with a variable word': ('echo a | bash $P; ' * (n // 18)),
+            'many piped shells with a tilde word': ('echo a | bash ~/x; ' * (n // 19)),
+            'many here-string shells': ("bash $P <<< 'a'; " * (n // 17)),
+            'one long dynamic word': 'echo a | bash $' + 'P' * (n - 20),
+        }
+
+    def test_a_normal_size_command_is_quick(self):
+        t0 = time.perf_counter()
+        self.assertFalse(self.refused('echo a | bash $P; ' * 100))
+        self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS)
+
+    @SLOW
+    def test_every_case_finishes_in_time(self):
+        slow = []
+        for label, cmd in self.cases().items():
+            self.assertLessEqual(len(cmd), MAX_TEXT, label)
+            t0 = time.perf_counter()
+            with self.alarm():
+                self.refused(cmd)      # allowed or refused: both are fine, a stall is not
+            dt = time.perf_counter() - t0
+            if dt >= self.LIMIT:
+                slow.append((label, round(dt, 2)))
+        self.assertEqual(slow, [], 'a pass takes %s s or more at the size limit: %r' % (self.LIMIT, slow))
 
 
 # A RELATIVE script word with a `..` segment: the gate used to look at the first characters of the word (`..`, `/`, `~`), so `./../../dev/stdin`,
