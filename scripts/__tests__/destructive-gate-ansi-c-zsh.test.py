@@ -463,7 +463,7 @@ class MutationCheck(unittest.TestCase):
 
     def _mutant_dir(self, idx, fname, old, new):
         target = os.path.join(self.root, "m%d" % idx)
-        shutil.copytree(_HOOKS, target)
+        shutil.copytree(_HOOKS, target, ignore=shutil.ignore_patterns('__pycache__'))   # a copied .pyc of the same size and second would hide the mutation
         path = os.path.join(target, fname)
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
