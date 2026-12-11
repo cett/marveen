@@ -123,6 +123,8 @@ for esc in ESCAPES:
         CELLS.append(("glue %s%s" % (esc, g), "$'rm%s'%s%s" % (esc, g, ARGS)))
     for p in PRE:
         CELLS.append(("pre %s%s" % (p, esc), "%s$'m%s'%s" % (p, esc, ARGS)))
+CELLS += [("bash: a control escape on a space is a NUL, the string ends before the space", "$'rm" + BS + "c z'" + ARGS),
+          ("bash: the same after an encoded letter", "$'" + BS + "x72m" + BS + "c z'" + ARGS)]
 CELLS += [("bash: a NUL, then a space and more text", "$'rm" + BS + "0 zz'" + ARGS),
           ("zsh: a hex escape with no digit, then a space", "$'rm" + BS + "x '" + ARGS),
           ("zsh: a unicode escape with no digit, then a space and more text", "$'rm" + BS + "u zz'" + ARGS)]
@@ -379,6 +381,12 @@ MUTANTS = [
      "    if j >= n:\n        return pre, None, j", "    if j >= n:\n        return pre, 'C', j"),
     ("an ANSI-C string cut by a NUL before a space is blanked as prose", G,
      "    if '\\\\' not in span or text[i - 2:i] != \"$'\":\n        return False", "    if True:\n        return False"),
+    ("the prose test reads the zsh reading only", G,
+     "    return (not re.search(r'\\s', _ansi_c_decode(span))) or (not re.search(r'\\s', _ansi_c_decode_zsh(span)))",
+     "    return (not re.search(r'\\s', _ansi_c_decode_zsh(span)))"),
+    ("the prose test reads the bash reading only", G,
+     "    return (not re.search(r'\\s', _ansi_c_decode(span))) or (not re.search(r'\\s', _ansi_c_decode_zsh(span)))",
+     "    return (not re.search(r'\\s', _ansi_c_decode(span)))"),
     ("zsh makes a control character of a unicode escape", G,
      "    while body[j:j + 1] == '\\\\' and body[j + 1:j + 2] in ('u', 'U'):", "    while False:"),
 ]
