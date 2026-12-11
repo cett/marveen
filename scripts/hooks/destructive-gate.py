@@ -70,6 +70,12 @@ The command string of a shell is read by ONE function (_shell_invocation), the w
 macOS ksh runs its first operand as a command line, `-c` or not, and is read that way. The older plain `-c` reading stays next
 to it and only adds.
 
+REDIRECTIONS IN FRONT OF THE COMMAND NAME are skipped (_skip_redirects, in command_index): the shell takes `2>/dev/null rm x`,
+`>f rm x`, `<<< a rm x`, `3>&1 rm x`, `A=1 2>f rm x`, `env 2>f rm x` out before it looks for the command, and the command
+is `rm`. The clobbering `>|f rm x` is no pipe: the segment cutter leaves a `|` that follows a `>` alone (`>||` is cut at the
+`||`). Same operator reading as the options of a shell (_SHELL_REDIRECT); a word that held whitespace was quoted and is no
+redirection.
+
 Wrapper-transparency (xargs, timeout, bash -c, find -exec, ...) is included:
 a banned command passed as an ARGUMENT to a wrapper is still a banned
 command. This only follows one level of nesting deep by design -- it guards
@@ -1729,17 +1735,35 @@ def _skip_shell_syntax(toks, i):
     return i
 
 
+def _skip_redirects(toks, i):
+    """The shell takes a redirection out before it looks for the command: `2>/dev/null rm x`, `>f rm x`, `<<< a rm x`,
+    `3>&1 rm x` all run `rm`. Skip the redirection words (and the target word of one that has it separate) at `i`.
+    A word that held whitespace was quoted, it is no redirection. Same operator reading as a shell's own options
+    (_SHELL_REDIRECT)."""
+    while i < len(toks) and not toks[i][1]:
+        m = _SHELL_REDIRECT.match(toks[i][0])
+        if not m:
+            break
+        i += 1 if m.group(1) else 2
+    return i
+
+
 def command_index(toks):
     """Index of the segment's ACTUAL command name, seeing through wrappers.
 
-    Environment assignments (FOO=bar), transparent prefixes (exec, env, ...)
+    Environment assignments (FOO=bar), redirections (`2>/dev/null rm`), transparent prefixes (exec, env, ...)
     and wrappers (xargs, timeout, ...) are skipped. None if there is no
     command name.
     """
     i = _skip_shell_syntax(toks, 0)
     for _ in range(12):  # bounded chain length -- never loop forever
-        while i < len(toks) and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', toks[i][0]):
-            i += 1
+        while True:
+            before = i
+            while i < len(toks) and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', toks[i][0]):
+                i += 1
+            i = _skip_redirects(toks, i)
+            if i == before:
+                break
         if i >= len(toks):
             return None
         base = os.path.basename(_plain(toks[i][0]))
