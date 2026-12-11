@@ -654,7 +654,7 @@ class TextHandedToAShellIsFastAndBounded(Install):
     """The pipe, here-string and `env -S` passes at the size limit. A text judged on top of its own command is charged to the shared
     work budget (8 per character), so a long `echo words | bash` is refused, not ground through."""
 
-    LIMIT = 4.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s), as the other timing cells
     ALARM = 8.0
 
     def cases(self):
@@ -893,7 +893,7 @@ class UnclosedBracketsCannotStallTheGlobReader(Install):
     run on the cache of the first and measure nothing. The limit is the REAL clock, far under the 10 s of the harness and far over
     the time of the fixed code (0.05 s at 12000 on a loaded machine)."""
 
-    LIMIT = 3.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s), as the other timing cells
     ALARM = 6.0
 
     def timed(self, cmd):
@@ -1207,6 +1207,9 @@ class OpenerFloodIsRefusedBeforeTheScan(Install):
 # it (a superset).
 DYNAMIC_WORDS = ['/$x/stdin', '/$x/$y', '$P', '${P}', '${P}/x', '$P/x.sh', '"$P"', '"/$x/stdin"', '~/stdin', '~/x.sh', '~root/stdin', '~+/x',
                  '$(echo /dev/stdin)', '`echo /dev/stdin`', '/$(echo dev)/stdin', '/dev/$x', '$$', '$0',
+                 # a backtick pair in the MIDDLE or at the END of the word (not only at its start): the rule is "a backtick anywhere in
+                 # it", and a reading that counts the backtick only at the start of a word lets these through
+                 '/`echo dev`/stdin', 'x`echo .sh`', 'run-`date`.sh', '/tmp/`echo x`', '"/`echo dev`/stdin"',
                  # a brace group that puts the tilde at the START of one reading: the shell expands the braces first, then the tilde
                  '{~,}/stdin', '{x,~}/stdin', '{~root,x}/stdin', '{a,{~,b}}/stdin']
 
@@ -1388,7 +1391,7 @@ class DynamicScriptWordClassRule(Install):
 class DynamicScriptWordIsFastAndBounded(Install):
     """The new word test is one regex search per script word: a command with a very long run of shells that take a dynamic word stays
     linear (the openers `$[`, `${`, `$(` are counted at the top of `check_bash`; a bare `$P` is not one)."""
-    LIMIT = 4.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s): a shared runner under load measured 4.07 s against the old 4.0
     ALARM = 8.0
 
     def cases(self):
@@ -1698,6 +1701,142 @@ class VariableGluedToTheCommandWord(Install):
         for cmd in ['echo "$HOME"/x', '"$x" ls', '"$x"ls', 'echo "$xgrep" %SRC', 'cat "$F"/notes.txt', 'ls "$HOME"', 'echo "$a"b "$c"d']:
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(self.sub(cmd)), cmd)
+
+
+# --------------------------------------------------------------------------------------------------------------------------------------
+# The quote cell of the span end finders. `_bash_view` built its scratch list WITHOUT the last cell (the budget of the span ends), and the
+# first `${ }` / `$[ ]` span inside a `$( )` or backtick body that sits in double quotes read one past the end: IndexError, an internal
+# error, a block of an ordinary command (`echo "$(echo ${x})"`). Every builder now goes through `_quoted_cells`.
+# --------------------------------------------------------------------------------------------------------------------------------------
+SUBST_SPANS = ['${x}', '${x:-y}', '$[1+2]']
+SUBST_TAILS = ['', ' ; true', ' | cat', ' && true']
+# the seven shapes of the report: they crashed the gate (exit 2, "internal error ... (IndexError)") and are ordinary commands
+SUBST_REPORT_SHAPES = [
+    'echo "$(echo ${x})"',
+    'echo "a $(echo ${x:-y}) b"',
+    'echo "`echo ${x}`"',
+    'echo "$(echo $[1+2])"',
+    'x="$(printf %s ${y})"; echo $x',
+    'python3 - <<EOF\nprint("$(echo ${x})")\nEOF',
+    'bash -c "echo \\"$(echo ${x})\\""',
+]
+# the neighbours that never crashed (the condition is exact): a single quote, a quoted delimiter, a substitution outside double quotes
+SUBST_REPORT_NEIGHBOURS = ["echo '$(echo ${x})'", "cat <<'EOF'\n${x}\nEOF", 'cat > f <<EOF\nv=$(echo ${HOME})\nEOF']
+
+
+def subst_cells():
+    """[(label, command template, runs)]: quoting (double, single, none, an assignment) x opener (`$( )`, backtick) x span (`${ }`, `$[ ]`)
+    x nesting (one level, two levels, a here-document body) x tail, each with a harmless and a harmful body. `runs` is True when the shell
+    EXECUTES the body (so a harmful body must be refused) and False when it is literal text (a single quote, a quoted here-document
+    delimiter): the verdict follows the content, not the shape."""
+    cells = []
+    for span in SUBST_SPANS:
+        for harmful in (False, True):
+            inner = ('grep -rn foo %%S %s' if harmful else 'echo %s') % span
+            for oname, wrap in (('$( )', lambda b: '$(%s)' % b), ('backtick', lambda b: '`%s`' % b)):
+                for nname, body in (('one', inner), ('two', 'echo $(%s)' % inner)):
+                    opened = wrap(body)
+                    for tail in SUBST_TAILS:
+                        for qname, form, runs in (('dq', 'echo "%s"' + tail, True), ('sq', "echo '%s'" + tail, False),
+                                                  ('none', 'echo %s' + tail, True), ('assign', 'x="%s"' + tail + '; echo $x', True)):
+                            cells.append(('%s/%s/%s/%s/tail=%r/%s' % (qname, oname, span, nname, tail, 'harmful' if harmful else 'harmless'),
+                                          form % opened, runs and harmful))
+                        # a here-document body: unquoted delimiter = the shell expands it, quoted delimiter = literal text
+                        for dname, delim, runs in (('heredoc', '<<EOF', True), ('heredoc-quoted', "<<'EOF'", False)):
+                            cells.append(('%s/%s/%s/%s/tail=%r/%s' % (dname, oname, span, nname, tail, 'harmful' if harmful else 'harmless'),
+                                          'python3 - %s%s\nprint("%s")\nEOF' % (delim, tail, opened), runs and harmful))
+    return cells
+
+
+class SubstitutionSpanInsideDoubleQuotes(Install):
+    ALARM = 8.0
+
+    def test_the_report_shapes_are_ordinary_commands_and_pass(self):
+        for c in SUBST_REPORT_SHAPES + SUBST_REPORT_NEIGHBOURS:
+            with self.subTest(cmd=c):
+                self.assertFalse(self.refused(c), c)      # an internal error is no Block: it fails the cell as an error
+
+    def test_the_real_hook_answers_the_report_shapes_with_exit_0_and_silence(self):
+        for c in SUBST_REPORT_SHAPES + SUBST_REPORT_NEIGHBOURS:
+            self.assert_exit_allowed(self.run_gate(c), c)
+
+    def test_the_verdict_follows_the_content_in_every_shape(self):
+        cells = subst_cells()
+        self.assertGreater(len(cells), 500)
+        wrong = []
+        for label, template, harmful_runs in cells:
+            cmd = self.sub(template)
+            if self.refused(cmd) != harmful_runs:
+                wrong.append((label, cmd[:90]))
+        self.assertEqual(wrong, [], '%d of %d cells have the wrong verdict, first: %r' % (len(wrong), len(cells), wrong[:4]))
+
+    def test_the_real_hook_blocks_the_harmful_pairs_with_a_reason_and_not_an_internal_error(self):
+        for span in SUBST_SPANS:
+            for c in ['echo "$(grep -rn foo %%S %s)"' % span, 'echo "`grep -rn foo %%S %s`"' % span, 'x="$(cat %%S/.operator-token %s)"; echo $x' % span,
+                      'python3 - <<EOF\nprint("$(grep -rn foo %%S %s)")\nEOF' % span]:
+                rc, out, err = self.run_gate(self.sub(c))
+                self.assertEqual(rc, 2, c)
+                self.assertEqual(out, '')
+                self.assertIn('SECRET READ GATE: BLOCKED', err)
+                self.assertNotIn('internal error', err, c)
+
+    def test_every_builder_of_the_scratch_list_carries_the_budget_cell(self):
+        cells = self.mod._quoted_cells(7)
+        self.assertEqual(len(cells), 8)
+        self.assertEqual(cells[:7], [False] * 7)
+        self.assertGreater(cells[7], 0)      # a spent budget would refuse every span
+        # `_bash_view` is the builder that used to leave it out: it must survive a span inside a quoted substitution, and its result stays
+        # the n quote flags (the budget cell is no quote state)
+        for c in ['echo "$(echo ${x})"', 'echo "`echo $[1+2]`"']:
+            quoted, spans = self.mod._bash_view(c)
+            self.assertEqual(len(spans), 2, c)
+            self.assertTrue(all(isinstance(q, bool) for q in quoted[:len(c)]), c)
+
+    def test_a_spent_budget_inside_a_quoted_substitution_is_a_refusal_not_a_pass(self):
+        # unclosed `${` spans each charge the rest of the text; past the budget the finders refuse (`deny`), whichever pass runs them first.
+        # `_bash_view` is called directly: it is the builder that had no budget cell, so the refusal must come from there as well
+        flood = 'echo "$(' + '${ ' * 400 + 'a' * 3000 + ')"'
+        with self.alarm():
+            with self.assertRaises(self.mod.Block) as ctx:
+                self.mod._bash_view(flood)
+        self.assertIn('more ${ } and $[ ] spans', str(ctx.exception))
+        # and the whole gate refuses the same text (a refusal with that reason, never an allow and never an internal error)
+        with self.assertRaises(self.mod.Block):
+            self.mod.check_bash(flood, self.root)
+        rc, out, err = self.run_gate(flood)
+        self.assertEqual(rc, 2)
+        self.assertNotIn('internal error', err)
+
+    def test_the_span_that_spends_the_budget_last_is_refused_too(self):
+        # The refusal of `_resume_end` decides alone when the span that drives the budget to zero is the LAST one of the text: the next
+        # span's `_no_heredoc_end` would refuse, but there is none (measured: `echo` + 9 times `$[ ` + 1000 `a`; without the refusal
+        # of `_resume_end` that text is allowed). Unclosed `$[ ` spans each charge the rest of the text; 9 to 30 of them with a long
+        # tail spend 30 characters per character of the text, so the last of them is the one that crosses the line.
+        for form in ('echo %s', 'echo "$(echo %s)"'):
+            for k in range(9, 31):
+                cmd = form % ('$[ ' * k + 'a' * 1000)
+                with self.subTest(k=k, form=form):
+                    with self.assertRaises(self.mod.Block) as ctx:
+                        self.mod.check_bash(cmd, self.root)
+                    self.assertIn('more ${ } and $[ ] spans', str(ctx.exception))
+
+    def test_the_spans_inside_a_quoted_substitution_stay_fast_at_the_limits(self):
+        n = self.mod.MAX_OPENERS // 2 - 20      # the opener cap counts `$(` and `${` both: stay under it
+        shapes = [
+            ' ; '.join(['echo "$(echo ${x})"'] * n),                                   # many small substitutions
+            'echo "$(' + ' '.join(['echo ${x:-y};'] * n) + ')"',                       # one big body full of spans
+            'echo "$(echo ${x})" # ' + 'a' * (MAX_TEXT - 100),                          # the size limit, a comment behind it
+            'echo "$(echo ${x}' + ' ' * (MAX_TEXT - 100) + ')"',                       # the size limit inside the body
+        ]
+        for cmd in shapes:
+            self.assertLessEqual(len(cmd), MAX_TEXT)
+            t0 = time.perf_counter()
+            with self.alarm():
+                try:
+                    self.mod.check_bash(cmd, self.root)
+                except self.mod.Block:
+                    pass      # a refusal is fine here (a limit), a stall or an internal error is not
+            self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS, cmd[:40])
 
 
 if __name__ == '__main__':
