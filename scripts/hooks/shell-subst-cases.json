@@ -73,5 +73,6 @@
   {"name": "a backslash keeps a dollar in a quote run from running", "command": "echo \"${x:-'\\$(rm x)'}\"", "bodies": []},
   {"name": "a backslash does not escape the closing quote of a plain quote run", "command": "echo \"${x:-'a\\'}\"; $(rm x)", "bodies": ["rm x"]},
   {"name": "a single-quote run in a ${ } word in command text is text", "command": "echo ${x:-'$(rm x)'}", "bodies": []},
-  {"name": "$$ in a ${ } word: the quote after it is a plain one", "command": "echo ${x:-$$'\\'$(rm x)'x'}", "bodies": ["rm x"]}
+  {"name": "$$ in a ${ } word: the quote after it is a plain one", "command": "echo ${x:-$$'\\'$(rm x)'x'}", "bodies": ["rm x"]},
+  {"name": "a plain quote run closes at the quote its backslash precedes, text after it is command text", "command": "echo \"${x:-'a\\'}\"; echo '$(rm x)'", "bodies": []}
 ]

@@ -40,6 +40,17 @@ KNOWN, ACCEPTED LIMIT: a path containing a space inside quotes is not caught
 by the Bash branch (the file-tool branch -- Read/Edit/Write/NotebookEdit --
 has none of this ambiguity and catches it directly).
 
+QUOTED SPANS (how the text is read): the gate reads quotes the way the shell does, so what a quote hides is
+exactly what the shell does not run. An ANSI-C string `$'...'` ends at the first quote no backslash escapes
+(`\'` does not close it; a plain single quote has no escapes), `$$` is the process id and opens nothing, and a
+`${ ... }` word ends at its closing brace, not at the first `)` in it (shell_subst.py reads the word as a frame
+of its own). A string with no closing quote is refused by the shell; the gate reads the text after it as code,
+never as data. Every reader is one pass over the text, so a hostile command costs time linear in its length.
+KNOWN LIMITS that stay (same parked class, now named): a command NAME the shell only builds at run time is not
+read, because the gate judges text, not values (`n=rm; $n x`, `$(printf r%s m) x`, an ANSI-C name with escapes
+`$'r\x6d' x`, a shell whose name is a variable `$S -c ...`), and an ANSI-C quoted name without escapes
+(`$'rm' x`) is not unwrapped either: the word reads as `$rm`.
+
 Wrapper-transparency (xargs, timeout, bash -c, find -exec, ...) is included:
 a banned command passed as an ARGUMENT to a wrapper is still a banned
 command. This only follows one level of nesting deep by design -- it guards
