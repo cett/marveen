@@ -1054,6 +1054,9 @@ def _eval_scripts(text):
     return out
 
 
+_HERESTRING_OP = re.compile(r'(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?<<<')     # `<<<`, `0<<<`, `{v}<<<`
+
+
 def _herestring_scripts(text):
     """The words after every unquoted `<<<` of a logical segment that holds a shell, `source` or `.` word
     ANYWHERE (fail closed, the command position is not worked out; `cat <<< 'X'` stays data). The last
@@ -1068,7 +1071,7 @@ def _herestring_scripts(text):
             continue
         toks = _tokens(_space_herestrings(seg), unescape=True)
         for k in range(len(toks) - 1):
-            if toks[k][0] == '<<<' and toks[k + 1][0] not in out:
+            if _HERESTRING_OP.fullmatch(toks[k][0]) and toks[k + 1][0] not in out:
                 out.append(toks[k + 1][0])
     return out
 
@@ -1146,6 +1149,11 @@ _SHELL_LONG_VALUE = ('--rcfile', '--init-file')
 _SHELL_REDIRECT = re.compile(r'^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>?|<<<|<<-?|>>|>&|<&|>\||<>|>|<)(.*)$', re.S)
 
 
+# Measured (zsh 5.9, ksh93u+): `zsh -oerrexit -c X` and `ksh -oerrexit -c X` run X; bash 3.2/5.3 and dash take `o` of the cluster for an option that
+# wants the NEXT word and fail, so the letter scan stays for them.
+_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')
+
+
 def _shell_invocation(words, shell=''):
     c_set = s_set = ended = False
     skip = rtarget = 0
@@ -1177,7 +1185,14 @@ def _shell_invocation(words, shell=''):
                 body = w[1:]
                 c_set = c_set or 'c' in body
                 s_set = s_set or 's' in body
-                skip = body.count('o') + body.count('O')
+                k = min((body.find(ch) for ch in 'oO' if ch in body), default=-1)
+                if shell in _ATTACHED_VALUE_SHELLS and 0 <= k < len(body) - 1:
+                    # zsh and ksh93 read the rest of the word as the VALUE of the option (`-oerrexit`, `-eoerrexit`, `-ocomplete_aliases`):
+                    # the next word is no value. `c` stays set when it is in the value, as zsh reads `-Oc X` as a command (over-reading is
+                    # the fail-closed side: the word after is judged as a command string).
+                    skip = 0
+                else:
+                    skip = body.count('o') + body.count('O')
                 continue
         if c_set:
             cands.append(i)
@@ -1225,6 +1240,25 @@ def _shell_words_after(text, state, p):
         yield ''.join(plain), quoted, s, i
 
 
+_WORD_RE = re.compile(r'[^\s;|&()<>]+')
+
+
+def _quoted_shell_names(text, state):
+    """(start, end, name) of every WORD that holds a quote or a backslash and reads, with its quotes taken off, as a shell name
+    (`"bash"`, `'/bin/bash'`, `/bin/'sh'`, `\\zsh`): the shell matches the unquoted word, whatever way it was written. The word must start
+    outside any quote and end outside it (`'bash` of `echo 'bash -c x'` has no closing quote in its word). One pass over the words."""
+    out = []
+    for m in _WORD_RE.finditer(text):
+        w = m.group(0)
+        if not ("'" in w or '"' in w or '\\' in w) or state[m.start()] or state[m.end() - 1]:
+            continue
+        plain = ''.join(ch for ch in w if ch not in '\'"\\')
+        name = plain.rsplit('/', 1)[-1]
+        if name in ('bash', 'sh', 'zsh', 'dash', 'ksh'):
+            out.append((m.start(), m.end(), name))
+    return out
+
+
 def _shell_script_ranges(text, state):
     """Ranges of the quoted command strings of every shell in `text` (what `bash -lc "X"` runs): kept as
     code, not blanked as prose. The WHOLE word is kept (`bash -lc "a"'; b'` holds two quoted pieces, `$'..'` is one), and a
@@ -1232,18 +1266,22 @@ def _shell_script_ranges(text, state):
     that keeps the scan linear."""
     out = []
     resume = 0
-    for m in re.finditer(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w-])', text):
-        if m.start() < resume or state[m.start()]:
+    found = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w-])', text)
+             if not state[m.start()]]
+    found += _quoted_shell_names(text, state)
+    found.sort()
+    for start, end, name in found:
+        if start < resume:
             continue
         seen = []
 
         def feed():
-            for item in _shell_words_after(text, state, m.end()):
+            for item in _shell_words_after(text, state, end):
                 seen.append(item)
                 yield item[0], item[1]
-        kind, cands = _shell_invocation(feed(), m.group(0))
+        kind, cands = _shell_invocation(feed(), name)
         # the last word read may be the operand: it stays open for a shell that starts there
-        resume = seen[-2][3] if len(seen) > 1 else m.end()
+        resume = seen[-2][3] if len(seen) > 1 else end
         for c in cands if kind == 'command' else ():
             if seen[c][1]:
                 out.append((seen[c][2], seen[c][3]))

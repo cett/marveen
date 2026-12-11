@@ -144,6 +144,10 @@ KINDS = ("bash", "sh", "zsh", "dash", "ksh")
 CELLS = []      # (name, text, the shell kind the text names)
 for _kind in KINDS:
     for _pre in FLAG_PREFIXES:
+        # zsh and ksh93 read the `c` after an `o` as the VALUE of that option (`-eoc errexit X`): there it is no command-string flag
+        # and the word after it is the command (the attached-value cells below); bash and dash run these as -o errexit -c.
+        if _kind in ("zsh", "ksh") and _pre in ("-oc errexit", "-eoc errexit"):
+            continue
         CELLS.append(("%s flags: %s" % (_kind, _pre), "%s %s %s" % (_kind, _pre, SCRIPT), _kind))
 
 CONTEXTS = [
@@ -170,6 +174,29 @@ for _kind in KINDS:
     for _pre in ("-c", "-lc", "-x -c", "-c --"):
         CELLS.append(("%s: ANSI-C command string, %s" % (_kind, _pre), "%s %s $'%s -rf /nonexistent-path-a'" % (_kind, _pre, FAKE_RM), _kind))
         CELLS.append(("%s: locale command string, %s" % (_kind, _pre), "%s %s $\"%s -rf /nonexistent-path-a\"" % (_kind, _pre, FAKE_RM), _kind))
+# an option value written onto its letter (`-oerrexit`) is read by zsh and ksh93 only; bash 3.2/5.3 and dash fail on it and run nothing
+ATTACHED_PREFIXES = {"zsh": ["-oerrexit -c", "-eoerrexit -c", "-oerrexit -lc", "-onounset -c", "-ocomplete_aliases -c", "-Oc", "-oerrexit -oxtrace -c",
+                             "+oerrexit -c", "-oerrexit -c --", "-Oextglob -c"],
+                     "ksh": ["-oerrexit -c", "-eoerrexit -c", "-oerrexit -lc", "-onounset -c", "-oerrexit -oxtrace -c", "+oerrexit -c", "-oerrexit -c --", "-Oextglob -c"]}
+for _kind, _pres in ATTACHED_PREFIXES.items():
+    for _pre in _pres:
+        CELLS.append(("%s attached value: %s" % (_kind, _pre), "%s %s %s" % (_kind, _pre, SCRIPT), _kind))
+# the SHELL NAME written with quotes is the same word to the shell: the match runs on the unquoted word (a path, a wrapper in front)
+QUOTE_STYLES = [("dq", '"%s"'), ("sq", "'%s'"), ("path sq", "'/bin/%s'"), ("path dq", '"/bin/%s"'), ("path, name sq", "/bin/'%s'")]
+QUOTE_PREFIXES = ["-c", "-lc", "-o pipefail -c", "-c --", "-x -c"]
+for _kind in KINDS:
+    for _sname, _sfmt in QUOTE_STYLES:
+        for _pre in QUOTE_PREFIXES + (["-oerrexit -c", "-Oextglob -c"] if _kind in ATTACHED_PREFIXES else []):
+            CELLS.append(("%s: quoted name %s, %s" % (_kind, _sname, _pre), "%s %s %s" % (_sfmt % _kind, _pre, SCRIPT), _kind))
+    for _wrap in ("env ", "command ", "exec ", "nohup "):
+        for _sname, _sfmt in (QUOTE_STYLES[0], QUOTE_STYLES[2]):
+            for _pre in ("-c", "-lc", "-o pipefail -c"):
+                CELLS.append(("%s: %squoted name %s, %s" % (_kind, _wrap, _sname, _pre), "%s%s %s %s" % (_wrap, _sfmt % _kind, _pre, SCRIPT), _kind))
+# a here-string behind a descriptor word is the shell's script as well
+for _kind in KINDS:
+    for _fd in ("0", "{v}", "00"):
+        CELLS.append(("%s: here-string behind %s" % (_kind, _fd), "%s %s<<<%s" % (_kind, _fd, SCRIPT), _kind))
+        CELLS.append(("%s: here-string behind %s, -s" % (_kind, _fd), "%s -s %s<<<%s" % (_kind, _fd, SCRIPT), _kind))
 # the script is a quoted string with a redirection first, then the banned command
 CELLS.append(("script starting with a redirect and a separator", "bash -lc '>/dev/null; %s -rf /nonexistent-path-a'" % FAKE_RM, "bash"))
 CELLS.append(("ksh: the operand starts with a redirection", "ksh -x '>/dev/null; %s -rf /nonexistent-path-a'" % FAKE_RM, "ksh"))
@@ -185,6 +212,19 @@ for _pre in ("", "-x", "-l", "-e -u", "2>/dev/null", "-o errexit", "+x", "--", "
 DIGIT_PREFIXES = ["-c 0<<<x", "0<<<x -c", "-c 3<<<x", "-lc 0<<<x", "10>f -c", "-c 12<f", "-c 11<<<x", "-lc 255>f"]
 _HERESTR_CASES = [("a 0<<<x", " 0<<< "), ("a {v}<<<x", " {v}<<< "), ("a1<<<x", " <<< "), ("a{v}<<<x", " <<< "), ("{v}<<<x", " {v}<<< "),
                   ("a;3<<<x", " 3<<< "), ("a '{v}'<<<x", " <<< "), ("a {1v}<<<x", " <<< "), ("a <<<<<<x", " <<< "), ("a 12<<<x", " 12<<< ")]
+ATTACHED_TABLE = [      # (shell, words, kind, candidates): zsh and ksh93 read the rest of a cluster after o / O as its value
+    ("zsh", ["-oerrexit", "-c", "X"], "command", [2]), ("zsh", ["-eoerrexit", "-c", "X"], "command", [2]), ("zsh", ["-ocomplete_aliases", "X"], "command", [1]),
+    ("zsh", ["-o", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-eo", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-Oc", "X"], "command", [1]),
+    ("zsh", ["-oerrexit", "X"], "file", [1]), ("zsh", ["+oerrexit", "-lc", "X"], "command", [2]), ("zsh", ["-oerrexit", "-oxtrace", "-c", "X"], "command", [3]),
+    ("ksh", ["-oerrexit", "-c", "X"], "command", [2]), ("ksh", ["-eoerrexit", "-c", "X"], "command", [2]), ("ksh", ["-o", "errexit", "-c", "X"], "command", [3]),
+    ("bash", ["-oerrexit", "-c", "X"], "file", [2]), ("sh", ["-oerrexit", "-c", "X"], "file", [2]), ("dash", ["-oerrexit", "-c", "X"], "file", [2]),
+    ("bash", ["-eo", "errexit", "-c", "X"], "command", [3]),
+]
+_QNAME_CASES = [      # (text, [(start, end, name)])
+    ('"bash" -c x', [(0, 6, "bash")]), ("'/bin/zsh' -c x", [(0, 10, "zsh")]), ("/bin/'sh' -c", [(0, 9, "sh")]), ("echo 'bash -c x'", []),
+    ("'bash/' x", []), ("'ba sh' x", []), ("a'bash' x", []), ("echo \"x 'bash' y\"", []), ("'bash", []), ("bash", []), ("\\bash -c x", [(0, 5, "bash")]),
+    ("env 'dash' -c", [(4, 10, "dash")]), ("'bashful' -c", []), ("'/bin/' x", []),
+]
 VAR_PREFIXES = ["{v}>f -c", "-c {v}>f", "{v}>/dev/null -lc", "-lc {v}<f", "-o {v}>f errexit -c", "-c -- {v}>f", "-c - {v}<f", "{v}>>f -x -c",
                 "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c"]
 
@@ -216,6 +256,16 @@ class TestVarRedirect(unittest.TestCase):
                 text = "%s %s %s" % (kind, pre, SCRIPT)
                 with self.subTest(text):
                     self.assertEqual(verdict(text), "deny", text)
+
+    def test_attached_option_values(self):
+        for shell, words, kind, cands in ATTACHED_TABLE:
+            with self.subTest("%s %s" % (shell, words)):
+                self.assertEqual(hook._shell_invocation(((w, False) for w in words), shell), (kind, cands))
+
+    def test_quoted_shell_names(self):
+        for text, want in _QNAME_CASES:
+            with self.subTest(text):
+                self.assertEqual(hook._quoted_shell_names(text, hook._quote_map(text)), want)
 
     def test_a_descriptor_number_in_front_of_a_here_string_is_refused(self):
         for kind in KINDS:
@@ -594,6 +644,17 @@ class TestCost(unittest.TestCase):
 # ----------------------------------------------------------------- mutation check
 G = "destructive-gate.py"
 MUTANTS = [
+    ("zsh and ksh take the value from the next word", G, "                if shell in _ATTACHED_VALUE_SHELLS and 0 <= k < len(body) - 1:", "                if False:"),
+    ("ksh does not take the value attached", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('zsh',)"),
+    ("zsh does not take the value attached", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('ksh',)"),
+    ("bash takes the value attached too", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh', 'bash', 'sh', 'dash')"),
+    ("an attached value ends the cluster only at the last letter", G, "0 <= k < len(body) - 1:", "0 <= k < len(body) - 2:"),
+    ("a quoted shell name is not looked for", G, "    found += _quoted_shell_names(text, state)", "    found += []"),
+    ("a word without a quote is a quoted name", G, "        if not (\"'\" in w or '\"' in w or '\\\\' in w) or state[m.start()] or state[m.end() - 1]:", "        if state[m.start()] or state[m.end() - 1]:"),
+    ("a word that starts inside a quote is a name", G, "or state[m.start()] or state[m.end() - 1]:", "or state[m.end() - 1]:"),
+    ("a word that ends inside a quote is a name", G, "or state[m.start()] or state[m.end() - 1]:", "or state[m.start()]:"),
+    ("the path of a quoted name is part of it", G, "        name = plain.rsplit('/', 1)[-1]", "        name = plain"),
+    ("the here-string consumer needs the bare operator", G, "if _HERESTRING_OP.fullmatch(toks[k][0]) and", "if toks[k][0] == '<<<' and"),
     ("a here-string loses its descriptor word", G, "        start = max(_fd_prefix_start(seg, m.start()), last)", "        start = m.start()"),
     ("a number in front of a here-string is no descriptor", G, "    while k and seg[k - 1] in '0123456789' and k > j - 80:", "    while False:"),
     ("a name in front of a here-string is no descriptor", G, "    if k and seg[k - 1] == '}':", "    if False:"),
@@ -620,8 +681,8 @@ MUTANTS = [
      "        if rtarget:\n            rtarget -= 1\n            continue\n        if not q:",
      "        if rtarget:\n            rtarget -= 1\n            continue\n        if skip:\n            skip -= 1\n            continue\n        if not q:"),
     ("a redirection after -- is an operand", G, "        if not q:\n            # A redirection is taken out", "        if not q and not ended:\n            # A redirection is taken out"),
-    ("the text scan reads a shell named inside a string", G, "        if m.start() < resume or state[m.start()]:", "        if m.start() < resume:"),
-    ("the text scan reads a shell named among the words already read", G, "        if m.start() < resume or state[m.start()]:", "        if state[m.start()]:"),
+    ("the text scan reads a shell named inside a string", G, "             if not state[m.start()]]", "             ]"),
+    ("the text scan reads a shell named among the words already read", G, "        if start < resume:\n            continue", "        if False:\n            continue"),
     ("the text scan keeps only the inside of the word", G, "                out.append((seen[c][2], seen[c][3]))", "                out.append((seen[c][2] + 1, seen[c][3] - 1))"),
     ("the text scan keeps only the first quoted piece", G, "                out.append((seen[c][2], seen[c][3]))",
      "                k = j = seen[c][2] + 1\n                while j < len(text) and state[j]:\n                    j += 1\n                out.append((k, j))"),
@@ -642,7 +703,7 @@ MUTANTS = [
     ("a candidate found while skipping a redirection ends no command", G, "    return ('command' if c_set or cands else 'stdin'), cands\n", "    return ('command' if c_set else 'stdin'), cands\n"),
     ("every shell runs its first operand", G, "        if shell == 'ksh' and not s_set:", "        if not s_set:"),
     ("the word scan does not know the shell", G, "os.path.basename(_plain(toks[idx][0])))\n    for c in cands if kind", "'')\n    for c in cands if kind"),
-    ("the text scan does not know the shell", G, "_shell_invocation(feed(), m.group(0))", "_shell_invocation(feed())"),
+    ("the text scan does not know the shell", G, "_shell_invocation(feed(), name)", "_shell_invocation(feed())"),
     ("the text scan keeps no command string", G, "    out.extend(_shell_script_ranges(text, state))", "    pass"),
     ("the text scan keeps an unquoted word", G, "            if seen[c][1]:", "            if True:"),
     ("a program with a dot is a shell", G, "(?<![\\w.-])(?:bash|sh|zsh|dash|ksh)", "(?<![\\w-])(?:bash|sh|zsh|dash|ksh)"),
@@ -681,6 +742,12 @@ for words, kind, cands in data['quoted']:
     got = gate._shell_invocation(iter([(w, q) for w, q in words]))
     if list(got) != [kind, cands]:
         failed.append('reader quoted: ' + repr(words))
+for shell, words, kind, cands in data['attached']:
+    if list(gate._shell_invocation(((w, False) for w in words), shell)) != [kind, cands] and gate._shell_invocation(((w, False) for w in words), shell) != (kind, cands):
+        failed.append('attached: %s %s' % (shell, words))
+for text, want in data['qnames']:
+    if [list(x) for x in gate._quoted_shell_names(text, gate._quote_map(text))] != [list(x) for x in want]:
+        failed.append('qname: ' + text)
 for text, want in data['herestr']:
     if want not in gate._space_herestrings(text):
         failed.append('herestr: ' + text)
@@ -732,7 +799,7 @@ class MutationCheck(unittest.TestCase):
         cells += [["var %s %s" % (k, pre), "%s %s %s" % (k, pre, SCRIPT), "deny"] for k in KINDS for pre in VAR_PREFIXES + DIGIT_PREFIXES]
         data = {"cells": cells, "reader": [[w, k, c] for w, k, c in READER_TABLE],
                 "quoted": [[[[a, b] for a, b in w], k, c] for w, k, c in READER_QUOTED],
-                "herestr": _HERESTR_CASES, "ranges": _RANGE_CASES, "words": _WORD_CASES, "quotedwords": _QUOTED_WORD_CASES}
+                "herestr": _HERESTR_CASES, "attached": ATTACHED_TABLE, "qnames": _QNAME_CASES, "ranges": _RANGE_CASES, "words": _WORD_CASES, "quotedwords": _QUOTED_WORD_CASES}
         cls.data_path = os.path.join(cls.root, "data.json")
         with open(cls.data_path, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
