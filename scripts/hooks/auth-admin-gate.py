@@ -106,7 +106,17 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
       g) `NODE_OPTIONS` with `--import` / `--require` (for every CLI);
       h) a one-line node program that imports scripts/lib/agent-api.mjs and calls the dashboard with the OPERATOR token: it passes
          this gate and the secret-read gate (the two gates share that root: the operator token is readable by the same OS user; a
-         separate decision, not covered here).
+         separate decision, not covered here);
+      i) a script FILE on disk (node, python) that imports the module or an entry script: not read, like every script file of another
+         language (its test fixtures legitimately name the CLIs);
+      j) a `data:` URL preload whose path is base64 or percent-encoded (a plain `data:` URL preload is read as code);
+      k) an interpreter binary named in a way the gate does not know (`node-18`, a custom build name; `node` / `nodejs` with digits and
+         the ts-node entry points are known);
+      l) a version manager in front of the interpreter (`volta run node ...`, `n exec 18 node ...`): an unknown wrapper, as item b.
+    The gate judges NAMES, not use: node code that only PRINTS a string naming a writer or an entry script is denied too (strict
+    on purpose, the same price the dashboard-user rows pay).
+    In node code every `-e`, `--eval`, `-p`, `--print`, `-pe` and `-ep` is read, not the first one: `node -p -e "code"` carries its code
+    after the SECOND flag (the print flag only looks as if it took `-e` as its value). Standard input is judged next to the flag code.
     The scripts' own entry guard (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that
     scrubs its environment and detaches the process (the same residual as the other break-glass CLIs). Not part of this gate: the
     npm aliases read the config snapshot before the guard of the script runs (read only).
@@ -876,6 +886,9 @@ class State(object):
 
 _SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish')
 _PY = re.compile(r'^python[0-9.]*$')
+# a node binary with a version in its name (`node18`, `node22.3`, `nodejs18`) and the ts-node entry points (`ts-node-script`, `ts-node-cwd`,
+# `ts-node-transpile-only`): the same interpreters as their plain names. Other spellings (`n exec 18 node`, `volta run node`) are no name here.
+_NODE_VERSIONED = re.compile(r'^(?:node|nodejs)[0-9][0-9.]*$|^ts-node-(?:script|cwd|transpile-only|esm)$')
 _NODEISH = ('node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'bun', 'deno', 'esno', 'swc-node',
             'babel-node', 'jiti', 'vite-node')
 _SCRIPT_LANGS = ('perl', 'ruby', 'php', 'lua', 'osascript')
@@ -1740,7 +1753,10 @@ def _handle_interp(name, args, seg, state, depth, kind):
         if t in flagset or (kind == 'python' and re.fullmatch(r'-[A-Za-z]*c', t)):
             if i + 1 < len(args):
                 code.append(args[i + 1].text)
-            i += 2
+            # node: the value word is judged as code AND read again as a flag. `node -p -e "code"` hands the interpreter the real code
+            # after the SECOND flag (the first one only looks like it takes `-e` as its value), so a reader that jumped over the value
+            # word skipped the code. A word that is no flag costs nothing here (it is not a cluster), the others are judged twice.
+            i += 1 if kind == 'node' else 2
             continue
         if t.startswith('--eval=') or t.startswith('--print='):
             code.append(t.split('=', 1)[1])
@@ -1752,7 +1768,7 @@ def _handle_interp(name, args, seg, state, depth, kind):
             code.extend(t[k:] for k in range(1, min(len(t), 8)))
             if i + 1 < len(args):
                 code.append(args[i + 1].text)
-            i += 2
+            i += 1      # the next word is read again as a flag too (`node -pe -e "code"`: see the single flag above)
             continue
         i += 1
     for c in code:
@@ -1809,6 +1825,11 @@ def _split_preloads(args):
             continue
         if eq and head in _PRELOAD_FLAGS:
             values.append(Word(a.text.partition('=')[2], a.dyn, [x.partition('=')[2] for x in a.alts]))
+            i += 1
+            continue
+        if a.text.startswith('-r') and len(a.text) > 2:
+            # the value glued to the short flag (`-r./scripts/dashboard-url.ts`, `-r=./x`): the module after the `-r` is the preload
+            values.append(Word(a.text[2:].lstrip('='), a.dyn, [x[2:].lstrip('=') for x in a.alts]))
             i += 1
             continue
         rest.append(a)
@@ -1912,6 +1933,10 @@ def _redispatch(words, seg, state, depth):
 
 def _handle_node(name, args, seg, state, depth):
     preloads, rest_args = _split_preloads(args)
+    for p in preloads:
+        # a `data:` URL preload IS code (`--import 'data:text/javascript,import("./scripts/dashboard-url.ts")'`): judged like `-e` code
+        if p.text[:5].lower() == 'data:':
+            inspect_code(p.text, state, False)
     scripts = _script_words(rest_args, state)
     # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
     if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
@@ -3540,7 +3565,7 @@ def check_words(words, seg, state, depth):
     if _PY.match(name):
         _handle_interp(name, args, seg or Seg(), state, depth, 'python')
         return
-    if name in _NODEISH:
+    if name in _NODEISH or _NODE_VERSIONED.match(name):
         _handle_node(name, args, seg or Seg(), state, depth)
         if name in ('bun',):
             _handle_npm_like(name, args, seg or Seg(), state, depth)

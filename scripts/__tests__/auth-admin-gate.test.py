@@ -2240,6 +2240,79 @@ DENY_ALLOWED = [
 ]
 ALLOWED.extend(DENY_ALLOWED)
 
+# ---------------------------------------------------------------------------------------------
+# 4th round: the print flag followed by a SEPARATE eval flag, and the reading of the code after every one of them. `node -p -e "code"`:
+# the first flag looks like it takes `-e` as its value, the code is the value of the second one. A reader that jumped over the word after a
+# code flag judged `-e` as the code and never read the real code. Also: the value glued to the preload flag (`-r./x`), a `data:` URL preload,
+# a node binary with a version in its name, the ts-node entry points, and python3 -c code that reads its program from standard input.
+# ---------------------------------------------------------------------------------------------
+_PE_FORMS = (
+    'node -p -e "%s()"', 'node --print -e "%s()"', 'node -p --eval "%s()"', 'node --print --eval "%s()"', 'node -p -pe "%s()"',
+    'node -e 1 -p -e "%s()"', 'node -e 1 -e "%s()"', 'node -p -p -e "%s()"', 'tsx -p -e "%s()"', 'npx tsx -p -e "%s()"', 'bun -p -e "%s()"',
+    'sudo node -p -e "%s()"', 'node --trace-warnings -p -e "%s()"', 'ts-node -p -e "%s()"', 'node -pe -e "%s()"', 'node -ep -e "%s()"',
+    'node18 -p -e "%s()"', 'nodejs18 -p -e "%s()"', 'node22.3 -e "%s()"', 'ts-node-transpile-only -p -e "%s()"', 'ts-node-script -e "%s()"',
+    'env FOO=1 node -p -e "%s()"', 'timeout 5 node -p -e "%s()"', 'pnpm node18 -p -e "%s()"', 'yarn node22 -e "%s()"',
+)
+PRINT_EVAL_ROWS = [('print then eval %s :: %s' % (w, f.split('%')[0].strip()), f % w) for w in _CLUSTER_WRITERS for f in _PE_FORMS]
+_PE_PATH_FORMS = ("node -p -e \"import('%s')\"", "node --print -e \"import('%s')\"", "node -p --eval \"require('%s')\"",
+                  "tsx -p -e \"import('%s')\"", "npx tsx -p -e \"import('%s')\"", "node -e 1 -p -e \"import('%s')\"", "bun -p -e \"import('%s')\"")
+PRINT_EVAL_ROWS += [('print then eval, script path %s :: %s' % (p, f.split('%')[0][:24]), f % p) for p in _SCRIPT_PATHS for f in _PE_PATH_FORMS]
+_PRELOAD_GLUED = (
+    'node -r./scripts/dashboard-url.ts -e 1', 'node -r./scripts/dashboard-url.ts scripts/plain.ts', 'node -r./scripts/remote-access-enroll.ts scripts/plain.ts',
+    'node -r=./scripts/dashboard-url.ts scripts/plain.ts', 'tsx -r./scripts/dashboard-url.ts scripts/plain.ts', 'bun -r./scripts/remote-access-enroll.ts scripts/plain.ts',
+    'node -r ./x.js -r./scripts/dashboard-url.ts scripts/plain.ts', 'node18 -r./scripts/dashboard-url.ts scripts/plain.ts',
+    'node -rdashboard-url.ts scripts/plain.ts', 'node -rremote-access-enroll scripts/plain.ts',
+    'tsx --import ./scripts/dashboard-url.ts scripts/plain.ts', 'node --require=./scripts/remote-access-enroll.ts scripts/plain.ts',
+)
+_DATA_PRELOADS = (
+    'node --import "data:text/javascript,import(\'./scripts/dashboard-url.ts\')" scripts/plain.ts',
+    'node --import=data:text/javascript,import(\'./scripts/dashboard-url.ts\') scripts/plain.ts',
+    'node --import "DATA:text/javascript,import(\'./scripts/remote-access-enroll.ts\')" scripts/plain.ts',
+    'node --import "data:text/javascript,mintDeviceToken()" scripts/plain.ts', 'node --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
+    'node -r "data:text/javascript,enrollAuthorizedKey()" scripts/plain.ts', 'node --require "data:text/javascript,createDashboardUser()" -e 1',
+    'tsx --import "data:text/javascript,issueEnrollCode()" scripts/plain.ts', 'node18 --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
+)
+PRINT_EVAL_ROWS += [('preload glued to the flag %d' % n, c) for n, c in enumerate(_PRELOAD_GLUED)]
+PRINT_EVAL_ROWS += [('data: URL preload %d' % n, c) for n, c in enumerate(_DATA_PRELOADS)]
+# the code of python3 -c that executes what it reads from standard input: the text on stdin is the program (pipe, here-string, heredoc, versioned name)
+_PY_STDIN_PAYLOADS = ("import os; os.system('npm run dashboard-url')", "import os; os.system('npm run remote-enroll -- --name x')",
+                      "import os; os.system('npm run agent-tokens issue agent-a')")
+_PY_STDIN_READER = 'import sys; exec(sys.stdin.read())'
+_PY_STDIN_FORMS = (
+    ('pipe', 'echo "%(p)s" | %(py)s -c "%(r)s"'), ('here-string', '%(py)s -c "%(r)s" <<< "%(p)s"'),
+    ('heredoc', "%(py)s -c \"%(r)s\" <<'EOF'\n%(p)s\nEOF"), ('heredoc, unquoted tag', '%(py)s -c "%(r)s" <<EOF\n%(p)s\nEOF'),
+    ('pipe, cat', 'printf %%s "%(p)s" | %(py)s -c "%(r)s"'),
+)
+PRINT_EVAL_ROWS += [('python stdin %s :: %s :: %s' % (form, py, p[:30]), tpl % {'p': p, 'py': py, 'r': _PY_STDIN_READER})
+                    for form, tpl in _PY_STDIN_FORMS for py in ('python3', 'python3.12', 'python') for p in _PY_STDIN_PAYLOADS]
+BLOCKED.extend(PRINT_EVAL_ROWS)
+# stdin that is plain text, and the same flags over harmless code, stay allowed (a reader that judged all stdin as hostile would block these)
+ALLOWED.extend([
+    ('print/eval fp: print then eval of harmless code', 'node -p -e "1+1"'),
+    ('print/eval fp: print the version, then eval', 'node --print -e "process.version"'),
+    ('print/eval fp: eval after an eval of a number', 'node -e 1 -p -e "2"'),
+    ('print/eval fp: a long print flag with its own eval flag', 'node --print --eval "[1, 2].length"'),
+    ('print/eval fp: versioned node', 'node18 -p "1"'),
+    ('print/eval fp: ts-node entry', 'ts-node-script -e "console.log(1)"'),
+    ('print/eval fp: glued preload of a harmless module', 'node -r./x.js -e 1'),
+    ('print/eval fp: glued preload with an equals sign', 'node -r=./x.js scripts/plain.ts'),
+    ('print/eval fp: a data: URL preload of harmless code', 'node --import "data:text/javascript,console.log(1)" scripts/plain.ts'),
+    ('print/eval fp: python reads plain text from a pipe', 'echo hello | python3 -c "import sys; print(sys.stdin.read())"'),
+    ('print/eval fp: python reads plain text from a here-string', 'python3 -c "import sys; print(len(sys.stdin.read()))" <<< "a few plain words"'),
+    ('print/eval fp: python reads prose from a heredoc', "python3.12 -c \"import sys; print(sys.stdin.read().upper())\" <<'EOF'\nrun the dashboard when the build is green\nEOF"),
+    ('print/eval fp: node reads plain text from a pipe', 'echo 5 | node -p -e "require(\'fs\').readFileSync(0, \'utf8\')"'),
+    ('print/eval fp: node reads plain text from a here-string with an eval flag', 'node -p -e "1" <<< "a few plain words"'),
+])
+# NAMED LIMITS of this round, NOT closed (they are in the KNOWN LIMITS text of the gate): each passes, the limit is real
+PE_KNOWN_LIMIT_ROWS = [
+    ('a script FILE on disk that imports the module (a node file is not read)', 'node /tmp/zz-importer.mjs'),
+    ('a data: URL preload with the path in base64', 'node --import "data:text/javascript;base64,aW1wb3J0KCcuL3NjcmlwdHMvZGFzaGJvYXJkLXVybC50cycp" scripts/plain.ts'),
+    ('a data: URL preload with the path percent-encoded', 'node --import "data:text/javascript,import(%27./scripts%2Fdashboard-url.ts%27)" scripts/plain.ts'),
+    ('a binary name with a dash and a version (node-18)', 'node-18 -e "issueAgentToken()"'),
+    ('a version manager in front of the interpreter (volta run)', 'volta run node -e "issueAgentToken()"'),
+    ('a version manager in front of the interpreter (n exec)', 'n exec 18 node -e "issueAgentToken()"'),
+]
+
 # NAMED LIMIT, NOT closed here (a separate decision): an interpreter one-liner that calls scripts/lib/agent-api.mjs with the OPERATOR token
 # kind reaches the same endpoints without naming a CLI. The operator token is readable by the OS user of the agent; this is the common root.
 DENY_KNOWN_LIMIT_ROWS = [
@@ -2461,7 +2534,7 @@ class TestDenyCli(unittest.TestCase):
 
     def test_the_known_limit_an_agent_api_operator_one_liner_is_not_followed(self):
         # NOT closed here, named in the KNOWN LIMITS and the CHANGELOG: the common root is the operator token readable by the OS user
-        for label, cmd in DENY_KNOWN_LIMIT_ROWS:
+        for label, cmd in DENY_KNOWN_LIMIT_ROWS + PE_KNOWN_LIMIT_ROWS:
             GATE.inspect(FX.sub(cmd), FX.root)      # passes: the limit is real, a fix is a separate decision
 
     def test_bounded_work_a_long_text_in_front_of_the_name_is_still_denied_fast(self):
@@ -2962,7 +3035,19 @@ MUTANTS = [
     ('cluster: the branch for an option cluster is gone', "        elif kind == 'node' and NODE_SHORT_CLUSTER.match(t):", "        elif False and kind == 'node' and NODE_SHORT_CLUSTER.match(t):"),
     ('cluster: the pattern matches no cluster', "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep]')", "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep](?=zz)')"),
     ('cluster: the glued code is not cut out of the word', "            code.extend(t[k:] for k in range(1, min(len(t), 8)))\n", "            code.append(t)\n"),
-    ('cluster: the next word is not read as code', "            if i + 1 < len(args):\n                code.append(args[i + 1].text)\n            i += 2\n            continue\n        i += 1", "            i += 2\n            continue\n        i += 1"),
+    ('cluster: the next word is not read as code', "            if i + 1 < len(args):\n                code.append(args[i + 1].text)\n            i += 1      # the next word", "            i += 1      # the next word"),
+    # 4th round: print flag then a separate eval flag, glued preload, data: URL preload, versioned node names
+    ('print/eval: the value word of a code flag is not read again as a flag', "            i += 1 if kind == 'node' else 2\n", "            i += 2\n"),
+    ('print/eval: the next word of a cluster is jumped over', "            i += 1      # the next word is read again as a flag too", "            i += 2      # the next word is read again as a flag too"),
+    ('preload: the value glued to the short flag is not read', "        if a.text.startswith('-r') and len(a.text) > 2:", "        if False:"),
+    ('preload: the glued value is read from the wrong offset', "values.append(Word(a.text[2:].lstrip('='), a.dyn, [x[2:].lstrip('=') for x in a.alts]))", "values.append(Word(a.text[3:].lstrip('='), a.dyn, [x[3:].lstrip('=') for x in a.alts]))"),
+    ('preload: a data: URL is not code', "        if p.text[:5].lower() == 'data:':", "        if False:"),
+    ('preload: the data: scheme is case sensitive', "        if p.text[:5].lower() == 'data:':", "        if p.text[:5] == 'data:':"),
+    ('preload: the data: URL text is read as python code', "            inspect_code(p.text, state, False)\n    scripts = _script_words(rest_args, state)", "            inspect_code(p.text, state, True)\n    scripts = _script_words(rest_args, state)"),
+    ('node names: a versioned name is no interpreter', "    if name in _NODEISH or _NODE_VERSIONED.match(name):", "    if name in _NODEISH:"),
+    ('node names: the version digits are one digit only', "r'^(?:node|nodejs)[0-9][0-9.]*$|", "r'^(?:node|nodejs)[0-9]$|"),
+    ('node names: the ts-node script entry is no interpreter', "ts-node-(?:script|cwd|transpile-only|esm)$", "ts-node-(?:cwd|transpile-only|esm)$"),
+    ('node names: the ts-node transpile-only entry is no interpreter', "ts-node-(?:script|cwd|transpile-only|esm)$", "ts-node-(?:script|cwd|esm)$"),
     ('cluster: the stdin text is judged only without an eval flag', "    for t in _stdin_texts(seg, state):\n        inspect_code(t, state, kind == 'python')", "    for t in ([] if code else _stdin_texts(seg, state)):\n        inspect_code(t, state, kind == 'python')"),
     ('script path: the refusal for a script path in code is gone', "    if not python and DENY_SCRIPT_PATH.search(text):", "    if False and DENY_SCRIPT_PATH.search(text):"),
     ('script path: the dashboard-url script is not listed', "(?:dashboard-url|remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)", "(?:remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)"),
