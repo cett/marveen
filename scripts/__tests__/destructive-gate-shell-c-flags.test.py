@@ -465,7 +465,11 @@ class TestRealHook(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    SIZE = 250000
+    # 100 kB: the linear gate needs 0.3 to 0.6 s per shape here (measured on a quiet machine; the slowest shape, `bash -lc 'a b';`
+    # repeated, judges every one of its command strings as a command of its own), the shared CI runner is about 1.8 times slower, and
+    # the quadratic readings this file guards against need many seconds already at this size (`bash -o` repeated: 72 s at 64 kB).
+    # At 250 kB the same shapes took 0.8 to 1.4 s locally and one measured 2.2 s on the runner against the 2 s ceiling.
+    SIZE = 100000
 
     def _budget(self, fn):
         t = best_of(fn)
