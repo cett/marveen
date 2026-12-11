@@ -179,6 +179,76 @@ for _pre in ("", "-x", "-l", "-e -u", "2>/dev/null", "-o errexit", "+x", "--", "
     CELLS.append(("ksh without -c: %r" % _pre, "ksh %s %s" % (_pre, SCRIPT), "ksh"))
 
 
+# `{name}>f` among the options is a redirection too (a descriptor allocated into $name). Measured: bash 5.3 and ksh93 run `bash {v}>f -c X`
+# as bash -c X; the outer bash 3.2 of the grid above, dash and zsh -c do not know the form (a plain word, or a parse error), so these cells
+# run through every outer shell that does (asked by running a probe), and the gate must refuse every text one of them runs.
+DIGIT_PREFIXES = ["-c 0<<<x", "0<<<x -c", "-c 3<<<x", "-lc 0<<<x", "10>f -c", "-c 12<f", "-c 11<<<x", "-lc 255>f"]
+_HERESTR_CASES = [("a 0<<<x", " 0<<< "), ("a {v}<<<x", " {v}<<< "), ("a1<<<x", " <<< "), ("a{v}<<<x", " <<< "), ("{v}<<<x", " {v}<<< "),
+                  ("a;3<<<x", " 3<<< "), ("a '{v}'<<<x", " <<< "), ("a {1v}<<<x", " <<< "), ("a <<<<<<x", " <<< "), ("a 12<<<x", " 12<<< ")]
+VAR_PREFIXES = ["{v}>f -c", "-c {v}>f", "{v}>/dev/null -lc", "-lc {v}<f", "-o {v}>f errexit -c", "-c -- {v}>f", "-c - {v}<f", "{v}>>f -x -c",
+                "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c"]
+
+
+def _outers_with_varredir():
+    out = []
+    for label, exe in (("bash5", shutil.which("bash")), ("bash5b", "/opt/homebrew/bin/bash"), ("ksh", "/bin/ksh"), ("zsh", "/bin/zsh")):
+        if not exe or not os.path.exists(exe) or any(e == exe for _l, e in out):
+            continue
+        with tempfile.TemporaryDirectory(prefix="shell-c-flags-p-", dir=_ROOT) as work:
+            mark = os.path.join(work, "M")
+            try:
+                subprocess.run([exe, "-c", "{v}>/dev/null " + FAKE_RM + " x"], cwd=work, env={"PATH": "/usr/bin:/bin", "XQZ_MARK": mark},
+                               capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+            except Exception:
+                continue
+            if os.path.exists(mark):
+                out.append((label, exe))
+    return out
+
+
+OUTERS = _outers_with_varredir()
+
+
+class TestVarRedirect(unittest.TestCase):
+    def test_a_descriptor_name_among_the_options_is_refused(self):
+        for kind in KINDS:
+            for pre in VAR_PREFIXES:
+                text = "%s %s %s" % (kind, pre, SCRIPT)
+                with self.subTest(text):
+                    self.assertEqual(verdict(text), "deny", text)
+
+    def test_a_descriptor_number_in_front_of_a_here_string_is_refused(self):
+        for kind in KINDS:
+            for pre in DIGIT_PREFIXES:
+                text = "%s %s %s" % (kind, pre, SCRIPT)
+                with self.subTest(text):
+                    self.assertEqual(verdict(text), "deny", text)
+
+    def test_the_fd_prefix_of_a_here_string(self):
+        for text, want in _HERESTR_CASES:
+            with self.subTest(text):
+                out = hook._space_herestrings(text)
+                self.assertIn(want, out, out)
+
+    def test_what_a_real_shell_runs_is_refused(self):
+        if not OUTERS or not SHELLS:
+            self.skipTest("no outer shell that knows {name}>")
+        ran = 0
+        for outer in OUTERS:
+            for sh in SHELLS:
+                for pre in VAR_PREFIXES:
+                    text = "%s %s %s" % (sh[1], pre, SCRIPT)
+                    with tempfile.TemporaryDirectory(prefix="shell-c-flags-v-", dir=_ROOT) as work:
+                        mark = os.path.join(work, "M")
+                        env = {"PATH": sh[2] + os.pathsep + "/usr/bin:/bin", "HOME": _HOME, "XQZ_MARK": mark, "TERM": "dumb"}
+                        subprocess.run([outer[1], "-c", text], cwd=work, env=env, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+                        if os.path.exists(mark):
+                            ran += 1
+                            with self.subTest("%s: %s" % (outer[0], text)):
+                                self.assertEqual(verdict(text), "deny", text)
+        self.assertGreater(ran, 20, "few cells ran: the check proves little")
+
+
 @unittest.skipUnless(SHELLS, "needs a shell")
 class TestGrid(unittest.TestCase):
     def test_no_fail_open_in_any_shell(self):
@@ -297,6 +367,16 @@ READER_TABLE = [
     (["-c", "--", "2>/dev/null", "X"], "command", [3]),
     (["-c", "--", "2>", "f", "X"], "command", [4]),
     (["-O", ">f", "extglob", "X"], "file", [3]),
+    (["{v}>f", "-c", "X"], "command", [2]),
+    (["-c", "{v}>f", "X"], "command", [2]),
+    (["-c", "{ab_1}<f", "X"], "command", [2]),
+    (["-o", "{v}>f", "errexit", "-c", "X"], "command", [4]),
+    (["-c", "--", "{v}<f", "X"], "command", [3]),
+    (["-c", "{v}<<<", "x", "X"], "command", [3]),
+    (["{v}>f", "X"], "file", [1]),
+    (["-s", "{v}<f"], "stdin", []),
+    (["{1v}>f", "-c", "X"], "file", [0]),
+    (["{v} >f", "-c", "X"], "file", [0]),
     (["-c", "-", "<&-", "X"], "command", [3]),
     (["-c", "--", "<<<", "x", "X"], "command", [4]),
     (["-c", "--", "0<&-", "X"], "command", [3]),
@@ -514,6 +594,12 @@ class TestCost(unittest.TestCase):
 # ----------------------------------------------------------------- mutation check
 G = "destructive-gate.py"
 MUTANTS = [
+    ("a here-string loses its descriptor word", G, "        start = max(_fd_prefix_start(seg, m.start()), last)", "        start = m.start()"),
+    ("a number in front of a here-string is no descriptor", G, "    while k and seg[k - 1] in '0123456789' and k > j - 80:", "    while False:"),
+    ("a name in front of a here-string is no descriptor", G, "    if k and seg[k - 1] == '}':", "    if False:"),
+    ("a descriptor word needs no delimiter before it", G, "(o == 0 or seg[o - 1] in ' \\t\\n;|&('):", "(True):"),
+    ("the descriptor name is no descriptor", G, "r'^(?:[0-9]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})?(?:&>>?", "r'^(?:[0-9]+)?(?:&>>?"),
+    ("a descriptor is a number only when it is one digit", G, "r'^(?:[0-9]+|\\{", "r'^(?:[0-9]|\\{"),
     ("a cluster has `c` only when it is just `c`", G, "c_set = c_set or 'c' in body", "c_set = c_set or body == 'c'"),
     ("`+c` is no command string", G, "if len(w) > 1 and w[0] in '-+':", "if len(w) > 1 and w[0] == '-':"),
     ("`o` and `O` take no value", G, "skip = body.count('o') + body.count('O')", "skip = 0"),
@@ -595,6 +681,9 @@ for words, kind, cands in data['quoted']:
     got = gate._shell_invocation(iter([(w, q) for w, q in words]))
     if list(got) != [kind, cands]:
         failed.append('reader quoted: ' + repr(words))
+for text, want in data['herestr']:
+    if want not in gate._space_herestrings(text):
+        failed.append('herestr: ' + text)
 for text, want in data['ranges']:
     got = [text[a:b] for a, b in gate._shell_script_ranges(text, gate._quote_map(text))]
     if got != want:
@@ -640,9 +729,10 @@ class MutationCheck(unittest.TestCase):
         for i, text in enumerate(SAFE):
             cells.append(["safe %d" % i, text, "allow"])
         cells += [["not a shell", "./run.sh -lc \"rm -rf /nonexistent-path-a\"", "allow"]]
+        cells += [["var %s %s" % (k, pre), "%s %s %s" % (k, pre, SCRIPT), "deny"] for k in KINDS for pre in VAR_PREFIXES + DIGIT_PREFIXES]
         data = {"cells": cells, "reader": [[w, k, c] for w, k, c in READER_TABLE],
                 "quoted": [[[[a, b] for a, b in w], k, c] for w, k, c in READER_QUOTED],
-                "ranges": _RANGE_CASES, "words": _WORD_CASES, "quotedwords": _QUOTED_WORD_CASES}
+                "herestr": _HERESTR_CASES, "ranges": _RANGE_CASES, "words": _WORD_CASES, "quotedwords": _QUOTED_WORD_CASES}
         cls.data_path = os.path.join(cls.root, "data.json")
         with open(cls.data_path, "w", encoding="utf-8") as fh:
             json.dump(data, fh)

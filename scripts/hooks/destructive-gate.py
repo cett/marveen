@@ -1140,7 +1140,10 @@ def _past_string_dollar(text, k):
 # operand is a command string, never a file. Returns (kind, candidates): kind is 'command', 'file' or 'stdin', candidates are the indexes
 # (into `words`) of the words that can be the command string. `words` may be an iterator, it is read only as far as needed.
 _SHELL_LONG_VALUE = ('--rcfile', '--init-file')
-_SHELL_REDIRECT = re.compile(r'^[0-9]*(?:&>>?|<<<|<<-?|>>|>&|<&|>\||<>|>|<)(.*)$', re.S)
+# The file descriptor in front of the operator is a number or, in bash 4.1+ and ksh93, a name in braces (`{v}>f` allocates a descriptor
+# into $v). Measured: bash 5.3 and ksh93 run `bash {v}>f -c X` as `bash -c X`; bash 3.2, dash and zsh -c do not know the form (a plain word or
+# a parse error), so reading it there too is the fail-closed side.
+_SHELL_REDIRECT = re.compile(r'^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>?|<<<|<<-?|>>|>&|<&|>\||<>|>|<)(.*)$', re.S)
 
 
 def _shell_invocation(words, shell=''):
@@ -1554,9 +1557,25 @@ def _bare_tokens(seg):
     return [(t, sp) for t, sp in _tokens(_blank_parens(_space_herestrings(seg))) if t]
 
 
+def _fd_prefix_start(seg, j):
+    """Where the descriptor word in front of the operator at `j` starts (`0<<<x`, `{v}<<<x`), or `j` when there is none. The prefix is
+    a whole word: a number or a `{name}` that follows a blank or a command delimiter (or the start), within 80 characters."""
+    k = j
+    if k and seg[k - 1] == '}':
+        o = seg.rfind('{', max(0, k - 80), k)
+        if o >= 0 and re.fullmatch(r'\{[A-Za-z_][A-Za-z0-9_]*\}', seg[o:k]) and (o == 0 or seg[o - 1] in ' \t\n;|&('):
+            return o
+        return j
+    while k and seg[k - 1] in '0123456789' and k > j - 80:
+        k -= 1
+    if k < j and (k == 0 or seg[k - 1] in ' \t\n;|&('):
+        return k
+    return j
+
+
 def _space_herestrings(seg):
     """`bash<<<'X'` is one word to the tokenizer; the shell reads `bash` and a here-string. Put spaces
-    around every UNQUOTED `<<<`."""
+    around every UNQUOTED `<<<`; a descriptor in front of it (`0<<<x`, `{v}<<<x`) stays one word with the operator."""
     if '<<<' not in seg:
         return seg
     state = _quote_map(seg)
@@ -1564,8 +1583,9 @@ def _space_herestrings(seg):
     for m in re.finditer('<<<', seg):
         if state[m.start()]:
             continue
-        out.append(seg[last:m.start()])
-        out.append(' <<< ')
+        start = max(_fd_prefix_start(seg, m.start()), last)
+        out.append(seg[last:start])
+        out.append(' ' + seg[start:m.end()] + ' ')
         last = m.end()
     out.append(seg[last:])
     return ''.join(out)
