@@ -20,6 +20,7 @@ import atexit
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -146,8 +147,8 @@ for _kind in KINDS:
     for _pre in FLAG_PREFIXES:
         # zsh and ksh93 read the `c` after an `o` as the VALUE of that option (`-eoc errexit X`): there it is no command-string flag
         # and the word after it is the command (the attached-value cells below); bash and dash run these as -o errexit -c.
-        if _kind in ("zsh", "ksh") and _pre in ("-oc errexit", "-eoc errexit"):
-            continue
+        if _kind in ("zsh", "ksh") and (_pre in ("-oc errexit", "-eoc errexit") or re.search(r"[-+][a-zA-Z]*O", _pre)):
+            continue        # (and `-O extglob`: zsh has no such option with a value, ksh93 no -O at all: the next word is the operand)
         CELLS.append(("%s flags: %s" % (_kind, _pre), "%s %s %s" % (_kind, _pre, SCRIPT), _kind))
 
 CONTEXTS = [
@@ -176,11 +177,19 @@ for _kind in KINDS:
         CELLS.append(("%s: locale command string, %s" % (_kind, _pre), "%s %s $\"%s -rf /nonexistent-path-a\"" % (_kind, _pre, FAKE_RM), _kind))
 # an option value written onto its letter (`-oerrexit`) is read by zsh and ksh93 only; bash 3.2/5.3 and dash fail on it and run nothing
 ATTACHED_PREFIXES = {"zsh": ["-oerrexit -c", "-eoerrexit -c", "-oerrexit -lc", "-onounset -c", "-ocomplete_aliases -c", "-Oc", "-oerrexit -oxtrace -c",
-                             "+oerrexit -c", "-oerrexit -c --", "-Oextglob -c"],
+                             "+oerrexit -c", "-oerrexit -c --", "-Oextglob -c", "-Oo errexit -c", "-Oxo errexit -c", "-xO -c", "-OO -c"],
                      "ksh": ["-oerrexit -c", "-eoerrexit -c", "-oerrexit -lc", "-onounset -c", "-oerrexit -oxtrace -c", "+oerrexit -c", "-oerrexit -c --", "-Oextglob -c"]}
 for _kind, _pres in ATTACHED_PREFIXES.items():
     for _pre in _pres:
         CELLS.append(("%s attached value: %s" % (_kind, _pre), "%s %s %s" % (_kind, _pre, SCRIPT), _kind))
+# the clobbering redirection `>|f` among the options is one word with its bar (it is no pipe), an escaped `\\>` before a bar is none
+CLOBBER_PREFIXES = ["2>|f -c", ">|f -lc", "-c -- 2>|f", "-l >|f -c", "-o >|f errexit -c", "-c >|f", "-lc 3>|f", "-x >|f -x -c", "{v}>|f -c", "-c {v}>|f"]
+for _kind in KINDS:
+    for _pre in CLOBBER_PREFIXES:
+        CELLS.append(("%s: clobber among the options: %s" % (_kind, _pre), "%s %s %s" % (_kind, _pre, SCRIPT), _kind))
+    CELLS.append(("%s: escaped greater-than before a pipe" % _kind, "echo \\>| %s -c %s" % (_kind, SCRIPT), _kind))
+    CELLS.append(("%s: a doubled operator before the bar is a pipe" % _kind, "echo x >>| %s -c %s" % (_kind, SCRIPT), _kind))
+    CELLS.append(("%s: a real clobbering redirection, then the shell" % _kind, "echo a >|f; %s -c %s" % (_kind, SCRIPT), _kind))
 # the SHELL NAME written with quotes is the same word to the shell: the match runs on the unquoted word (a path, a wrapper in front)
 QUOTE_STYLES = [("dq", '"%s"'), ("sq", "'%s'"), ("path sq", "'/bin/%s'"), ("path dq", '"/bin/%s"'), ("path, name sq", "/bin/'%s'")]
 QUOTE_PREFIXES = ["-c", "-lc", "-o pipefail -c", "-c --", "-x -c"]
@@ -214,13 +223,17 @@ _HERESTR_CASES = [("a 0<<<x", " 0<<< "), ("a {v}<<<x", " {v}<<< "), ("a1<<<x", "
                   ("a;3<<<x", " 3<<< "), ("a '{v}'<<<x", " <<< "), ("a {1v}<<<x", " <<< "), ("a <<<<<<x", " <<< "), ("a 12<<<x", " 12<<< ")]
 ATTACHED_TABLE = [      # (shell, words, kind, candidates): zsh and ksh93 read the rest of a cluster after o / O as its value
     ("zsh", ["-oerrexit", "-c", "X"], "command", [2]), ("zsh", ["-eoerrexit", "-c", "X"], "command", [2]), ("zsh", ["-ocomplete_aliases", "X"], "command", [1]),
-    ("zsh", ["-o", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-eo", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-Oc", "X"], "command", [1]),
+    ("zsh", ["-o", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-Oo", "errexit", "-c", "X"], "command", [3]),
+    ("zsh", ["-Oxo", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-Oextglob", "-c", "X"], "command", [2]), ("zsh", ["-xO", "-c", "X"], "command", [2]),
+    ("bash", ["-Oo", "extglob", "errexit", "-c", "X"], "command", [4]), ("zsh", ["-eo", "errexit", "-c", "X"], "command", [3]), ("zsh", ["-Oc", "X"], "command", [1]),
     ("zsh", ["-oerrexit", "X"], "file", [1]), ("zsh", ["+oerrexit", "-lc", "X"], "command", [2]), ("zsh", ["-oerrexit", "-oxtrace", "-c", "X"], "command", [3]),
     ("ksh", ["-oerrexit", "-c", "X"], "command", [2]), ("ksh", ["-eoerrexit", "-c", "X"], "command", [2]), ("ksh", ["-o", "errexit", "-c", "X"], "command", [3]),
     ("bash", ["-oerrexit", "-c", "X"], "file", [2]), ("sh", ["-oerrexit", "-c", "X"], "file", [2]), ("dash", ["-oerrexit", "-c", "X"], "file", [2]),
     ("bash", ["-eo", "errexit", "-c", "X"], "command", [3]),
 ]
 _QNAME_CASES = [      # (text, [(start, end, name)])
+    ("$'bash' -c x", [(0, 7, "bash")]), ("$\"bash\" -c x", [(0, 7, "bash")]), ("$'\\x62ash' -c x", [(0, 10, "bash")]), ("$'/bin/sh' -c x", [(0, 10, "sh")]),
+    ("'ba'$'sh' -c x", [(0, 9, "bash")]), ("$'ba sh' x", []),
     ('"bash" -c x', [(0, 6, "bash")]), ("'/bin/zsh' -c x", [(0, 10, "zsh")]), ("/bin/'sh' -c", [(0, 9, "sh")]), ("echo 'bash -c x'", []),
     ("'bash/' x", []), ("'ba sh' x", []), ("a'bash' x", []), ("echo \"x 'bash' y\"", []), ("'bash", []), ("bash", []), ("\\bash -c x", [(0, 5, "bash")]),
     ("env 'dash' -c", [(4, 10, "dash")]), ("'bashful' -c", []), ("'/bin/' x", []),
@@ -644,16 +657,24 @@ class TestCost(unittest.TestCase):
 # ----------------------------------------------------------------- mutation check
 G = "destructive-gate.py"
 MUTANTS = [
+    ("the word scan stops at the bar of a clobbering redirection", G, "            if ch == '|' and _is_clobber_bar(text, i):\n                plain.append(ch)",
+     "            if False and _is_clobber_bar(text, i):\n                plain.append(ch)"),
+    ("the segment cutter cuts a clobbering redirection", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if False:"),
+    ("every bar after a greater-than is a clobbering bar", G, "    return k < 0 or text[k] not in '>&<'", "    return True"),
+    ("an escaped greater-than makes a clobbering bar", G, "    if (i - 2 - k) % 2:", "    if False:"),
     ("zsh and ksh take the value from the next word", G, "                if shell in _ATTACHED_VALUE_SHELLS and 0 <= k < len(body) - 1:", "                if False:"),
     ("ksh does not take the value attached", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('zsh',)"),
     ("zsh does not take the value attached", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('ksh',)"),
     ("bash takes the value attached too", G, "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh')", "_ATTACHED_VALUE_SHELLS = ('zsh', 'ksh', 'bash', 'sh', 'dash')"),
     ("an attached value ends the cluster only at the last letter", G, "0 <= k < len(body) - 1:", "0 <= k < len(body) - 2:"),
     ("a quoted shell name is not looked for", G, "    found += _quoted_shell_names(text, state)", "    found += []"),
+    ("zsh takes O for an option with a value", G, "                letters = 'o' if shell in _ATTACHED_VALUE_SHELLS else 'oO'", "                letters = 'oO'"),
+    ("a quoted name is read without the tokenizer", G, "        toks = _tokens(w, unescape=True)\n        if len(toks) != 1:\n            continue\n        name = toks[0][0].rsplit('/', 1)[-1]",
+     "        name = ''.join(ch for ch in w if ch not in '\\'\"\\\\').rsplit('/', 1)[-1]"),
     ("a word without a quote is a quoted name", G, "        if not (\"'\" in w or '\"' in w or '\\\\' in w) or state[m.start()] or state[m.end() - 1]:", "        if state[m.start()] or state[m.end() - 1]:"),
     ("a word that starts inside a quote is a name", G, "or state[m.start()] or state[m.end() - 1]:", "or state[m.end() - 1]:"),
     ("a word that ends inside a quote is a name", G, "or state[m.start()] or state[m.end() - 1]:", "or state[m.start()]:"),
-    ("the path of a quoted name is part of it", G, "        name = plain.rsplit('/', 1)[-1]", "        name = plain"),
+    ("the path of a quoted name is part of it", G, "        name = toks[0][0].rsplit('/', 1)[-1]", "        name = toks[0][0]"),
     ("the here-string consumer needs the bare operator", G, "if _HERESTRING_OP.fullmatch(toks[k][0]) and", "if toks[k][0] == '<<<' and"),
     ("a here-string loses its descriptor word", G, "        start = max(_fd_prefix_start(seg, m.start()), last)", "        start = m.start()"),
     ("a number in front of a here-string is no descriptor", G, "    while k and seg[k - 1] in '0123456789' and k > j - 80:", "    while False:"),
@@ -663,10 +684,10 @@ MUTANTS = [
     ("a descriptor is a number only when it is one digit", G, "r'^(?:[0-9]+|\\{", "r'^(?:[0-9]|\\{"),
     ("a cluster has `c` only when it is just `c`", G, "c_set = c_set or 'c' in body", "c_set = c_set or body == 'c'"),
     ("`+c` is no command string", G, "if len(w) > 1 and w[0] in '-+':", "if len(w) > 1 and w[0] == '-':"),
-    ("`o` and `O` take no value", G, "skip = body.count('o') + body.count('O')", "skip = 0"),
-    ("`O` takes no value", G, "skip = body.count('o') + body.count('O')", "skip = body.count('o')"),
-    ("`o` takes no value", G, "skip = body.count('o') + body.count('O')", "skip = body.count('O')"),
-    ("a cluster takes one value at most", G, "skip = body.count('o') + body.count('O')", "skip = min(1, body.count('o') + body.count('O'))"),
+    ("`o` and `O` take no value", G, "skip = sum(body.count(ch) for ch in letters)", "skip = 0"),
+    ("`O` takes no value", G, "skip = sum(body.count(ch) for ch in letters)", "skip = body.count('o')"),
+    ("`o` takes no value", G, "skip = sum(body.count(ch) for ch in letters)", "skip = body.count('O')"),
+    ("a cluster takes one value at most", G, "skip = sum(body.count(ch) for ch in letters)", "skip = min(1, sum(body.count(ch) for ch in letters))"),
     ("--rcfile takes no value", G, "_SHELL_LONG_VALUE = ('--rcfile', '--init-file')", "_SHELL_LONG_VALUE = ('--init-file',)"),
     ("--init-file takes no value", G, "_SHELL_LONG_VALUE = ('--rcfile', '--init-file')", "_SHELL_LONG_VALUE = ('--rcfile',)"),
     ("a long option takes the next word", G, "skip = 1 if w in _SHELL_LONG_VALUE else 0", "skip = 1"),

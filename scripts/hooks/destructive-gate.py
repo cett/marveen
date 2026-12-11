@@ -1185,14 +1185,16 @@ def _shell_invocation(words, shell=''):
                 body = w[1:]
                 c_set = c_set or 'c' in body
                 s_set = s_set or 's' in body
-                k = min((body.find(ch) for ch in 'oO' if ch in body), default=-1)
+                # zsh and ksh93 know `-o` only (their `-O` is a plain letter or an error: `zsh -Oo errexit -c X` is -O, then -o errexit, -c)
+                letters = 'o' if shell in _ATTACHED_VALUE_SHELLS else 'oO'
+                k = min((body.find(ch) for ch in letters if ch in body), default=-1)
                 if shell in _ATTACHED_VALUE_SHELLS and 0 <= k < len(body) - 1:
                     # zsh and ksh93 read the rest of the word as the VALUE of the option (`-oerrexit`, `-eoerrexit`, `-ocomplete_aliases`):
                     # the next word is no value. `c` stays set when it is in the value, as zsh reads `-Oc X` as a command (over-reading is
                     # the fail-closed side: the word after is judged as a command string).
                     skip = 0
                 else:
-                    skip = body.count('o') + body.count('O')
+                    skip = sum(body.count(ch) for ch in letters)
                 continue
         if c_set:
             cands.append(i)
@@ -1224,6 +1226,10 @@ def _shell_words_after(text, state, p):
                 plain.append(ch)
                 i += 1
                 continue
+            if ch == '|' and _is_clobber_bar(text, i):
+                plain.append(ch)        # `>|f`: the bar belongs to the redirection word
+                i += 1
+                continue
             if ch in ' \t\n;|)':
                 break
             if ch == '&' and text[i + 1:i + 2] != '>' and (i == s or text[i - 1] not in '<>'):
@@ -1252,8 +1258,11 @@ def _quoted_shell_names(text, state):
         w = m.group(0)
         if not ("'" in w or '"' in w or '\\' in w) or state[m.start()] or state[m.end() - 1]:
             continue
-        plain = ''.join(ch for ch in w if ch not in '\'"\\')
-        name = plain.rsplit('/', 1)[-1]
+        # the word as the tokenizer reads it: quotes and backslashes off, and an ANSI-C `$'..'` / locale `$".."` string decoded
+        toks = _tokens(w, unescape=True)
+        if len(toks) != 1:
+            continue
+        name = toks[0][0].rsplit('/', 1)[-1]
         if name in ('bash', 'sh', 'zsh', 'dash', 'ksh'):
             out.append((m.start(), m.end(), name))
     return out
@@ -1416,6 +1425,21 @@ def _join_continuations(text):
     return ''.join(out)
 
 
+def _is_clobber_bar(text, i):
+    """Is the `|` at `i` (an unquoted one) the second character of a clobbering redirection `>|`? Fail closed: only when the `>` before
+    it is itself an operator (a quoted one is followed by its closing quote, not by the bar; an escaped one is caught here by an odd run
+    of backslashes) and is not the end of `>>`, `&>` or `<>` (`>>|`, `&>|` are syntax errors and a pipe after them is cut). `>||` is cut at
+    the `||` (DELIMS lists it first). In doubt the bar is a pipe."""
+    if i < 1 or text[i - 1] != '>':
+        return False
+    k = i - 2
+    while k >= 0 and text[k] == '\\':
+        k -= 1
+    if (i - 2 - k) % 2:
+        return False                # `\>|`: the `>` is a literal, the bar is a pipe
+    return k < 0 or text[k] not in '>&<'
+
+
 def _segment_spans(text, state=None):
     r"""(start, end) of every logical segment: the boundaries segments() cuts at. An ESCAPED delimiter
     (`\;`) still cuts, on purpose: over-splitting is the fail-closed direction for every command that
@@ -1430,6 +1454,9 @@ def _segment_spans(text, state=None):
             i += 1
             continue
         hit = next((d for d in DELIMS if text.startswith(d, i)), None)
+        if hit == '|' and _is_clobber_bar(text, i):
+            i += 1      # `>|f` is the clobbering redirection, not a pipe: the command goes on after its target
+            continue
         if hit:
             spans.append((start, i))
             i += len(hit)
