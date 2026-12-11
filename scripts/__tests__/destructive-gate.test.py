@@ -730,6 +730,91 @@ class TestLinearTime(unittest.TestCase):
             % (hook.INSPECT_SECONDS, self.BUDGET_CUT_MARGIN_SEC, self.HOOK_STARTUP_MARGIN_SEC, needed, timeouts[0]))
 
 
+class TestSpoolResidualWriters(unittest.TestCase):
+    """X2/B b3: the writers the write-word list did not name, on both spools: `find ... -delete`, `chmod`, `perl -i`. One refusing
+    row per residual and one reading row per reader (the same command without the writing part)."""
+
+    GATE_SPOOL = "/tmp/agents/store/.gate-audit-spool/agent-a.jsonl"
+    LEDGER_SPOOL = "/tmp/agents/store/.ledger-spool/agent-a.jsonl"
+
+    def _exit(self, command):
+        r = subprocess.run([sys.executable, _HOOK_PATH], capture_output=True, text=True, timeout=10,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp/agents/agent-a"}))
+        return r.returncode
+
+    def test_a_residual_writer_on_either_spool_is_refused(self):
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("find %s -delete" % os.path.dirname(spool), "find %s -name '*.jsonl' -delete" % os.path.dirname(spool),
+                        "chmod 644 %s" % spool, "chmod -R 600 %s" % os.path.dirname(spool),
+                        "perl -i -pe 's/x//' %s" % spool, "perl -pi -e 's/x//' %s" % spool,
+                        # X2/B b3 (review): perl switch clusters with digits and letters before the i
+                        "perl -0777pi -e 's/x//' %s" % spool, "perl -l0pi -e 's/x//' %s" % spool,
+                        "perl -i.bak -pe 's/x//' %s" % spool,
+                        # PR 984 review: each capital or lowercase switch letter of the perl cluster, with the i (in place)
+                        "perl -Wpi -e 's/x//' %s" % spool, "perl -Tpi -e 's/x//' %s" % spool, "perl -spi -e 's/x//' %s" % spool,
+                        "perl -Spi -e 's/x//' %s" % spool, "perl -fpi -e 's/x//' %s" % spool, "perl -Upi -e 's/x//' %s" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_dev_null_lookalike_is_a_write_not_a_noise_redirect(self):
+        # PR 984 review: SPOOL_NOISE_RE takes /dev/null only as a whole word. A path that starts with /dev/null is a file, so the
+        # redirect writes it: the noise removal must not erase the `>` of these.
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("echo x > /dev/null/%s" % spool, "echo x > /dev/null/../%s" % spool, "echo x >/dev/nullx/%s" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_reader_of_either_spool_is_allowed(self):
+        for spool in (self.GATE_SPOOL, self.LEDGER_SPOOL):
+            for cmd in ("find %s -name '*.jsonl'" % os.path.dirname(spool), "perl -ne 'print' %s" % spool,
+                        "stat -f %%Lp %s" % spool, "head -n 1 %s" % spool,
+                        # X2/B b3 (review): the -M flag and a pipe into grep -i are reads
+                        "perl -MList::Util=sum -ne 'print' %s" % spool, "perl -ne 'print' %s | grep -i foo" % spool):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 0)
+
+
+class TestLedgerSpoolPath(unittest.TestCase):
+    """X2/B b2: the ledger spool (store/.ledger-spool/<agent>.jsonl, the rows the ledger writes when the database is not reachable)
+    is a protected path like the gate-audit spool: a command that names it AND writes it is refused, a read is not. Same rule pair
+    as the gate-audit spool (H2b): this gate by the write words, the auth gate by the interpreter code."""
+
+    SPOOL = "/tmp/agents/store/.ledger-spool/agent-a.jsonl"
+    DIR = "/tmp/agents/store/.ledger-spool"
+
+    def _exit(self, command):
+        r = subprocess.run([sys.executable, _HOOK_PATH], capture_output=True, text=True, timeout=10,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp/agents/agent-a"}))
+        return r.returncode
+
+    def test_a_write_naming_the_ledger_spool_is_refused(self):
+        for cmd in ("echo x > %s" % self.SPOOL, "echo x > %s 2>/dev/null" % self.SPOOL, "truncate -s 0 %s" % self.SPOOL, "echo x | tee %s" % self.SPOOL,
+                    "cp /dev/null %s" % self.SPOOL, "dd if=/dev/null of=%s" % self.SPOOL, "mv %s /tmp/gone" % self.SPOOL,
+                    "rm %s" % self.SPOOL, "rm -rf %s" % self.DIR, "sed -i d %s" % self.SPOOL):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_dup_glued_to_a_path_is_a_write_to_that_path(self):
+        # X2/B b2 regression (found in review): `>&1/../spool` and `1>&2/../spool` write a FILE named by the path (the digit is a directory
+        # name, not a descriptor). Only a digit that stands alone after `>&` is a dup and no write.
+        for spool in (self.SPOOL, "/tmp/agents/store/.gate-audit-spool/agent-a.jsonl"):
+            for cmd in ("echo x >&1/../%s" % spool.lstrip('/'), "echo x 1>&2/../%s" % spool.lstrip('/')):
+                with self.subTest(command=cmd):
+                    self.assertEqual(self._exit(cmd), 2)
+
+    def test_a_read_with_a_standalone_dup_is_allowed(self):
+        for cmd in ("ls %s 2>&1" % self.DIR, "cat %s 2>&1" % self.SPOOL):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 0)
+
+    def test_a_read_of_the_ledger_spool_is_allowed(self):
+        for cmd in ("cat %s" % self.SPOOL, "wc -l %s" % self.SPOOL, "ls %s" % self.DIR, "tail -n 3 %s" % self.SPOOL,
+                    # X2/B b2 trap: stderr to /dev/null or a dup is no write, so a read with it stays a read
+                    "ls %s 2>/dev/null" % self.DIR, "cat %s 2>/dev/null" % self.SPOOL, "ls %s 2>&1" % self.DIR):
+            with self.subTest(command=cmd):
+                self.assertEqual(self._exit(cmd), 0)
+
+
 class TestGateAuditSpoolPath(unittest.TestCase):
     """The gate-audit deny spool is a protected path: a command that names the directory AND writes it is refused, a read is
     not, and a command that does not name the directory is exactly as before (no widening of a pattern). A speed bump, not a

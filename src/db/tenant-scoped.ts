@@ -171,8 +171,17 @@ export async function updateTenantKanbanCard(tenantId: string, id: string, patch
 }
 
 export async function deleteTenantKanbanCard(tenantId: string, id: string): Promise<boolean> {
-  const result = await dbx.run('DELETE FROM kanban_cards WHERE tenant_id = ? AND id = ?', tenantId, id)
-  return result.changes > 0
+  // The card's children go first, in the same transaction, the same order as deleteKanbanCard: on PostgreSQL the child policy
+  // shows a child only through a visible parent, so a child left after its card is gone stays for ever. Each child delete
+  // filters through the tenant's card, so another tenant's card and its children are never touched.
+  return dbx.tx(async (tx) => {
+    const ownCard = 'SELECT id FROM kanban_cards WHERE tenant_id = ? AND id = ?'
+    await tx.run(`DELETE FROM kanban_card_events WHERE card_id IN (${ownCard})`, tenantId, id)
+    await tx.run(`DELETE FROM kanban_comments WHERE card_id IN (${ownCard})`, tenantId, id)
+    await tx.run(`DELETE FROM kanban_card_labels WHERE card_id IN (${ownCard})`, tenantId, id)
+    const result = await tx.run('DELETE FROM kanban_cards WHERE tenant_id = ? AND id = ?', tenantId, id)
+    return result.changes > 0
+  })
 }
 
 // ── agent_messages ───────────────────────────────────────────────────────────

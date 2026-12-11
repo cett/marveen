@@ -37,6 +37,8 @@ async function insertApproval(createdAt: number): Promise<number> {
   return Number(row?.id)
 }
 async function insertKanban(createdAt: number): Promise<number> {
+  // the parent card: kanban_card_events has a foreign key to kanban_cards
+  await seedDbx(dbx).run("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('card-a', 'card-a', 'planned', 'normal', ?, ?, 'default') ON CONFLICT DO NOTHING", createdAt, createdAt)
   const row = await seedDbx(dbx).get<{ id: number }>("INSERT INTO kanban_card_events (card_id, from_status, to_status, actor, created_at) VALUES ('card-a', NULL, 'planned', 'agent-a', ?) RETURNING id", createdAt)
   return Number(row?.id)
 }

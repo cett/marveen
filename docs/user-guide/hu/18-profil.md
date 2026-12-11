@@ -48,6 +48,8 @@ npm run dashboard-user -- security:reset                 # vészhelyzeti reset (
 
 A `reset-password` nem kéri a régi jelszót -- minden futásáról audit-bejegyzés készül és értesítés megy a csatornán.
 
+Ezeket a parancsokat a gépen, normál terminálból futtasd, tulajdonosként: nem agent-munkamenetből és nem egy agent tmux paneljéből. Agent-munkamenetben a módosító parancsok (`add`, `reset-password`, `remove`, `sessions:clear`, `security:reset`) 77-es kilépési kóddal állnak le, és egy sort írnak a stderr-re; az elutasítás az audit-naplóba is bekerül, csak a parancs nevével. A `list` soha nem utasítható el. Ha a tulajdonos egy agent tmux paneljére csatlakozik, és ott futtatja a parancsot, azt is elutasítja a rendszer: nyiss külön terminált.
+
 A CLI által végzett visszavonás a futó dashboardon legfeljebb kb. egy percen belül érvényesül (a dashboard újraellenőrzi a munkamenet sorát), nem azonnal.
 
 ### `security:reset` -- a pánikgomb

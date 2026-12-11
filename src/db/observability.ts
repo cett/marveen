@@ -670,6 +670,11 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
     // The companion files a pending skill revision proposes have no tenant column of their own: they go with the
     // revisions of this tenant, before the revisions themselves (skill_revisions is one of the simple tables below).
     await tx.run('DELETE FROM skill_revision_files WHERE revision_id IN (SELECT id FROM skill_revisions WHERE tenant_id = ?)', tenantId)
+    // The idea children (comments, status log) go before the ideas they point to, the same way as the kanban children above.
+    // idea_box is a simple table in the loop below; without this its children stay behind, and on PostgreSQL the child policy
+    // hides them from every tenant for ever.
+    await tx.run('DELETE FROM idea_comments WHERE idea_id IN (SELECT id FROM idea_box WHERE tenant_id = ?)', tenantId)
+    await tx.run('DELETE FROM idea_status_log WHERE idea_id IN (SELECT id FROM idea_box WHERE tenant_id = ?)', tenantId)
     for (const table of TENANT_PURGE_SIMPLE_TABLES) {
       purged[table] = (await tx.run(`DELETE FROM ${table} WHERE tenant_id = ?`, tenantId)).changes
     }

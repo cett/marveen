@@ -38,6 +38,24 @@ describe('buildWorkerPrompt', () => {
     expect(p).toMatch(/do not print the response|Do not print the response/i)
   })
 
+  it('delivers BOTH files with the Write tool: the line before each path names it, and each path appears exactly once', () => {
+    const p = buildWorkerPrompt('x', out, done)
+    const lines = p.split('\n')
+    for (const path of [out, done]) {
+      expect(p.split(path)).toHaveLength(2)
+      const i = lines.indexOf(`   ${path}`)
+      expect(i, path).toBeGreaterThan(0)
+      expect(lines[i - 1], path).toMatch(/Write tool/)
+    }
+  })
+
+  it('forbids Bash for the output (cat, echo, printf, heredoc, tee): the gates screen shell commands, a heredoc body is read as text', () => {
+    const p = buildWorkerPrompt('x', out, done)
+    expect(p).toMatch(/Do not use Bash for the output/)
+    for (const word of ['cat', 'echo', 'printf', 'heredoc', 'tee']) expect(p).toContain(word)
+    expect(p).toMatch(/screened by gates/)
+  })
+
   it('does not inject any persona / project voice', () => {
     const p = buildWorkerPrompt('TASK', out, done)
     expect(p).not.toMatch(/Marveen|Szabolcs|asszisztens/i)

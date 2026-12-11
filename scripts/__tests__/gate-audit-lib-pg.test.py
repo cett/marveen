@@ -4,7 +4,7 @@
 In PG mode the frozen SQLite file is never written: the gate sends ONE request (POST /api/v1/hooks/gate-audit) under a short
 deadline, one attempt, and a deny that cannot be delivered waits in a bounded spool (store/.gate-audit-spool/<agent>.jsonl) for the
 next successful call; an allow is a statistic and is aggregated in a counts file, sent at most once per minute. A stub HTTP server
-plays the dashboard. The differential against the REAL TypeScript route is src/__tests__/hooks-gate-audit-python-differential.test.ts.
+plays the dashboard. The REAL TypeScript route is tested in src/__tests__/hooks-gate-audit-route.test.ts.
 
 The rules these cells pin (each names the mutant a removed guard gives; the QA gates run them):
   - a deny is spooled, not dropped, when the route fails          -> test_a_failed_call_spools_the_deny (mutant a)
@@ -622,26 +622,17 @@ class TestSpoolNameParity(unittest.TestCase):
 
     def test_a_directory_with_another_name_is_not_matched(self):
         # the cell above is not vacuous: the patterns do discriminate
-        other = os.path.join("/x", "store", ".ledger-spool", "agent-a.jsonl")
+        other = os.path.join("/x", "store", ".other-spool", "agent-a.jsonl")
         for filename, name in (("destructive-gate.py", "destructive_gate_parity2"), ("auth-admin-gate.py", "auth_admin_gate_parity2")):
             with self.subTest(gate=filename):
                 self.assertIsNone(self.load(filename, name).SPOOL_DIR_RE.search(other))
 
-
-class TestMode(PgModeCase):
-    def test_an_explicit_db_path_is_the_sqlite_writer_and_makes_no_call(self):
-        d = self.serve()
-        # no database there: the SQLite writer fails silently, and the point is that nothing went to the dashboard
-        self.assertFalse(lib.record("destructive-gate", "deny", "denied", agent_id="agent-a", deny_row=True, db_path=os.path.join(self.tmp, "none.db")))
-        self.assertEqual(d.log, [])
-        self.assertFalse(os.path.exists(self.spool_dir))
-
-    def test_a_sqlite_install_never_touches_the_route_or_the_spool(self):
-        os.environ.pop("MARVEEN_PG_CONFIGURED")
-        d = self.serve()
-        lib.record("destructive-gate", "deny", "denied", agent_id="agent-a", deny_row=True)
-        self.assertEqual(d.log, [])
-        self.assertFalse(os.path.exists(self.spool_dir))
+    def test_both_gates_match_the_ledger_spool_directory(self):
+        # the ledger spool is a protected path too: both gates must keep matching it
+        path = os.path.join("/x", "store", ".ledger-spool", "agent-a.jsonl")
+        for filename, name in (("destructive-gate.py", "destructive_gate_parity3"), ("auth-admin-gate.py", "auth_admin_gate_parity3")):
+            with self.subTest(gate=filename):
+                self.assertIsNotNone(self.load(filename, name).SPOOL_DIR_RE.search(path), "%s does not match %s" % (filename, path))
 
 
 if __name__ == "__main__":

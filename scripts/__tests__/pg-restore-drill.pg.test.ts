@@ -225,6 +225,12 @@ beforeAll(async () => {
   dumpEmptyMemories = makeDump()
   await insertMemories(5, 'seed')
   await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
+  // one kanban card in the baseline, so kanban_cards can drift by one row in both directions without an empty restored table
+  // two of them, so removing one leaves the table non-empty
+  await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) SELECT 'drill-test-card', 'drill', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM kanban_cards WHERE id = 'drill-test-card')")
+  await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) SELECT 'drill-test-card-2', 'drill', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM kanban_cards WHERE id = 'drill-test-card-2')")
+  // one dashboard user in the baseline, so a one-row difference in dashboard_users is a difference, not an empty restored table
+  await live.pool.query("INSERT INTO dashboard_users (username, password_hash, created_at, updated_at) SELECT 'drill-test-user', 'x', 1, 1 WHERE NOT EXISTS (SELECT 1 FROM dashboard_users WHERE username = 'drill-test-user')")
   dumpSeeded = makeDump()
 }, 120000)
 
@@ -289,17 +295,87 @@ describe('pg-restore-drill.sh', () => {
     }
   }, 90000)
 
-  it('OK: every drifting table is named, in the order of the list, and an unchanged table is not', async () => {
+  it('OK: a drifting table is named with its sign, and an unchanged table is not (system_config and tenants are zero-tolerance tables: they are not named as drift, any difference fails)', async () => {
     await live.pool.query("DELETE FROM memories WHERE content = 'seed-0'")
-    await live.pool.query("DELETE FROM system_config WHERE key = 'drill-test-key'")
     try {
       const r = runDrill(dumpSeeded)
       expect(r.status).toBe(0)
-      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, system_config -1$/)
+      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1$/)
       expect(lastLine(r.stdout)).not.toContain('tenants')
+      expect(lastLine(r.stdout)).not.toContain('system_config')
     } finally {
       await resetMemories()
+    }
+  }, 90000)
+
+  // Each zero-tolerance table: one row of difference fails the drill at the default tolerance, the table is named with the signed
+  // difference and the hint, and the control table keeps its tolerance.
+  const ZERO_CASES: Array<{ table: string; insert: string; remove: string }> = [
+    {
+      table: 'tenants',
+      insert: "INSERT INTO tenants (id, display_name, created_at) VALUES ('g3d-probe-tenant', 'Probe', 1)",
+      remove: "DELETE FROM tenants WHERE id = 'g3d-probe-tenant'",
+    },
+    {
+      table: 'system_config',
+      insert: "INSERT INTO system_config (key, value) VALUES ('g3d-probe-key', 'v')",
+      remove: "DELETE FROM system_config WHERE key = 'g3d-probe-key'",
+    },
+    {
+      table: 'dashboard_users',
+      insert: "INSERT INTO dashboard_users (username, password_hash, created_at, updated_at) VALUES ('g3d-probe-user', 'x', 1, 1)",
+      remove: "DELETE FROM dashboard_users WHERE username = 'g3d-probe-user'",
+    },
+  ]
+  it.each(ZERO_CASES)('FAIL: a zero-tolerance table ($table) that differs by one row fails at the default tolerance, named with the hint', async ({ table, insert, remove }) => {
+    await live.pool.query(insert)
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: `memories ${table}` })
+      expect(r.status).toBe(1)
+      expect(lastLine(r.stderr)).toMatch(new RegExp(`${table}: differs by 1 \\(live minus restored\\), zero tolerance for this table: the table changed after the backup; a fresh backup and a rerun settle it`))
+      expect(await leftovers()).toEqual([])
+    } finally {
+      await live.pool.query(remove)
+    }
+  }, 90000)
+
+  it('OK: every drifting table is named, in the order of the list, with its sign (two tables, one behind and one ahead, both inside the tolerance)', async () => {
+    // memories loses a seeded row (a negative sign) and kanban_cards gains a card (a positive sign): both signs are named in list order
+    await live.pool.query("DELETE FROM memories WHERE content = 'seed-0'")
+    await live.pool.query("INSERT INTO kanban_cards (id, title, created_at, updated_at) VALUES ('drill-test-card-3', 'drill', 1, 1) ON CONFLICT DO NOTHING")
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories kanban_cards' })
+      expect(r.status).toBe(0)
+      expect(lastLine(r.stdout)).toMatch(/ -- drift: memories -1, kanban_cards \+1$/)
+    } finally {
+      await resetMemories()
+      await live.pool.query("DELETE FROM kanban_cards WHERE id = 'drill-test-card-3'")
+    }
+  }, 90000)
+
+  it('FAIL: a zero-tolerance table that LOST a row since the dump fails too (the live copy shrank by one), named with the signed difference', async () => {
+    // the seeded baseline holds drill-test-key in system_config, so the restored copy has it: deleting it from the live table makes the
+    // live count one less than the restored count
+    await live.pool.query("DELETE FROM system_config WHERE key = 'drill-test-key'")
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories system_config' })
+      expect(r.status).toBe(1)
+      expect(lastLine(r.stderr)).toMatch(/system_config: differs by -1 \(live minus restored\), zero tolerance for this table/)
+      expect(await leftovers()).toEqual([])
+    } finally {
       await live.pool.query("INSERT INTO system_config (key, value) VALUES ('drill-test-key', 'v') ON CONFLICT DO NOTHING")
+    }
+  }, 90000)
+
+  it('OK: a zero-tolerance table at difference 0 passes, and a non-zero table keeps the symmetric tolerance (one row ahead is inside it)', async () => {
+    await insertMemories(1, 'g3d')
+    try {
+      const r = runDrill(dumpSeeded, { PG_DRILL_TABLES: 'memories tenants' })
+      expect(r.status).toBe(0)
+      expect(lastLine(r.stdout)).toMatch(/2 of 2 tables match/)
+      expect(await leftovers()).toEqual([])
+    } finally {
+      await live.pool.query("DELETE FROM memories WHERE content LIKE 'g3d-%'")
     }
   }, 90000)
 

@@ -75,6 +75,16 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 ARCHIVE="${BACKUP_DIR}/claudeclaw-${STAMP}.tar.gz"
 # Retention count: override with BACKUP_KEEP env var (default 30).
 KEEP="${BACKUP_KEEP:-30}"
+# Refuse a bad count BEFORE anything is written. 0 would make the retention below prune the archive just written (exit 0,
+# no backup); a non-number breaks the arithmetic after the archive exists; 010 would be read as octal (8). Only a positive
+# whole number without leading zeros is a retention count (an empty BACKUP_KEEP already fell back to the default above).
+# At most 9 digits: bash arithmetic is 64-bit, so a 19 or 20 digit value passes a bare digit check, wraps in the
+# KEEP + 1 of the retention line below (2^64 becomes 0, so `tail -n +1`), and the retention then deletes EVERY archive
+# and still exits 0. 999999999 is far above any real retention count.
+if ! [[ "${KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+  echo "backup: ABORT -- BACKUP_KEEP must be a positive whole number without leading zeros, at most 9 digits (the default is 30), got '${KEEP}'" >&2
+  exit 2
+fi
 VAULT_KEY_OUT="${ARCHIVE%.tar.gz}.vault-key"
 # Keychain item of the vault master key. Keep in sync with src/web/keychain.ts
 # (a test pins that). BACKUP_SECURITY_BIN lets tests stub the keychain.

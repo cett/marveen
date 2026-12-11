@@ -21,13 +21,18 @@ import { buildProviderEnv } from './provider-dispatch.js'
 import { buildContinueProbeCommand, buildRemoteLaunchCommand, buildSshExec, cleanStaleSshSockets, ensureControlDir } from './ssh-tmux.js'
 import { parseTelegramToken } from './telegram.js'
 import { getSecret } from './vault.js'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { FLEET_OAUTH_TOKEN_PATH, buildTelegramMcpServerConfig, ensureIsolatedChannelConfigDir, ensureMainAgentIsolatedConfigDir, ensureSharedClaudeOnboarded, hasFleetOauthToken, maybeAlertSharedConfigCollision, ownChannelProviderForScope, resetSharedConfigCollisionAlert, resolveAgentProvider, scopeChannelPlugins, stampFableOverageConsent, stampProjectTrustForDir } from './agent-process-config.js'
 import { scheduleIdentitySetup } from './agent-process-identity.js'
+import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { agentRunState, agentSessionName, claudeBin, isAgentRunning, isSessionReadyForPrompt, runTmux, sendPromptToSession, shSingleQuote, tmuxBin } from './agent-process-session.js'
+
+// Pacing between a kill and the next start. An awaited timer, not a synchronous shell sleep: a synchronous sleep froze the whole
+// dashboard (HTTP, timers, ticks) for its duration.
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 function startRemoteAgentProcess(
   name: string,
@@ -106,7 +111,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
   // and without the flag). Runs before launch so a valid setup-token retires
   // the rotating ~/.claude/.credentials.json; idempotent, so calling it per
   // start also self-heals if Claude Code recreates the file on a refresh.
-  renameSharedCredentialsIfSafe(claudeBin())
+  await renameSharedCredentialsIfSafe(claudeBin())
 
   // Shared-root agents park on the first-run "Select login method" picker when
   // ~/.claude.json lost hasCompletedOnboarding (2026-07-15 bootcamp incident);
@@ -163,7 +168,7 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
   try {
     try {
       runTmux(null, ['kill-session', '-t', session])
-      execSync('sleep 3', { timeout: 5000 })
+      await pause(3000)
     } catch { /* ok */ }
 
     // Reap any orphan poller (bun/node) left over from a previous run BEFORE
@@ -492,7 +497,10 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     // values like `claude-opus-4-8[1m]` (1M-context suffix) from being glob-expanded AND makes a `'`
     // in the value inert rather than a quote-break -> command injection. Same escape at the three
     // ANTHROPIC_MODEL env sites above.
-    const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
+    // X2/B e2: the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). Every session started here, the main
+    // agent's too (src/main.ts calls this), carries it; a session that is already running has none until it is respawned.
+    const agentSessionEnv = `export ${AGENT_SESSION_ENV}=${shSingleQuote(name)} && `
+    const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${agentSessionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
     runTmux(null, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
 
     logger.info({ name, session, channelDir: agentChannelDir }, 'Agent tmux session started')
@@ -545,7 +553,7 @@ export async function stopAgentProcess(name: string): Promise<{ ok: boolean; err
 
   try {
     runTmux(host, ['kill-session', '-t', session], { timeout: 5000 })
-    execSync('sleep 2', { timeout: 4000 })
+    await pause(2000)
     // Reap any orphaned plugin grandchild that tmux did not tear down. This is
     // a LOCAL pkill against this host's process table, so it only makes sense
     // for local agents; a remote agent is channel-less and its processes live

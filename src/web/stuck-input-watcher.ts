@@ -1,7 +1,7 @@
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { listAgentNames, readAgentRemoteHost } from './agent-config.js'
-import { isAgentRunning, captureParkedInputView, sendEnterToSession } from './agent-process.js'
+import { agentRunStateFrom, captureParkedInputView, sendEnterToSession, sessionsSnapshot } from './agent-process.js'
 import { resolveAgentSession } from './channel-mcp-reconnect.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { recoverStuckInputForSession, sendAlert } from './channel-monitor.js'
@@ -101,18 +101,20 @@ const watchState = new Map<string, StuckInputState>()
 // through the shared decideStuckInputRecovery so a healthy paste that submits on
 // its own within the confirm window is never Enter-spammed.
 //
-// Returns true when a parked-paste spell is active (recovered or still inside
+// `handled` is true when a parked-paste spell is active (recovered or still inside
 // its confirm/dedup window) so the caller SKIPS the normal recovery this tick;
 // false when there is no parked paste (caller runs the normal 'typing' path).
+// `pane` is the ONE capture this call made (null when it failed): the caller hands it to the normal path instead of
+// spawning a second capture-pane for the same session in the same tick.
 function recoverParkedPaste(
   label: string,
   session: string,
   host: string | null,
   thresholds: StuckInputThresholds,
-): boolean {
+): { handled: boolean; pane: string | null } {
   const pane = captureParkedInputView(session, host)
   const sig = pane == null ? null : parkedPasteSignature(pane)
-  if (sig == null) return false
+  if (sig == null) return { handled: false, pane }
 
   const prev = watchState.get(session) ?? NO_STATE
   const { recover, next } = decideStuckInputRecovery(sig, prev, Date.now(), thresholds)
@@ -130,7 +132,7 @@ function recoverParkedPaste(
       'stuck-input-watcher: paste placeholder still parked after max recovery Enters, giving up for this spell',
     )
   }
-  return true
+  return { handled: true, pane }
 }
 
 // Bare-Enter recovery (host-aware). Used for REMOTE sub-agents, where the
@@ -221,9 +223,11 @@ const bareEnterRecovery = _bareEnterRecovery
 // this flag), only the ghost-risky plain-text branch is closed. Local
 // sub-agents pass TRUE: the env-var strips their ghost at the source, so their
 // plain re-inject (an inter-agent message the TUI failed to submit) is safe.
-async function checkLocalSession(label: string, session: string, alertOnGiveUp: boolean, allowPlainReinject: boolean): Promise<void> {
+async function checkLocalSession(label: string, session: string, alertOnGiveUp: boolean, allowPlainReinject: boolean, pane: string | null): Promise<void> {
   const prev = watchState.get(session) ?? NO_STATE
-  const next = await recoverStuckInputForSession(session, prev, LOCAL_FAST_THRESHOLDS, allowPlainReinject)
+  // The pane the parked-paste check just read is reused (one capture-pane per session per tick); a FAILED first
+  // capture (null) is not reused, the recovery then reads the pane itself, as it always did.
+  const next = await recoverStuckInputForSession(session, prev, LOCAL_FAST_THRESHOLDS, allowPlainReinject, pane == null ? undefined : { pane })
 
   if (next.parkedSig === null) {
     watchState.delete(session)
@@ -257,19 +261,22 @@ export function startStuckInputWatcher(): NodeJS.Timeout {
       // Parked paste placeholder takes precedence (mutually exclusive with a
       // typing-parked box); only run the normal 'typing' recovery when there is
       // no stuck paste this tick.
-      if (!recoverParkedPaste(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, null, LOCAL_FAST_THRESHOLDS)) {
-        await checkLocalSession(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, false, false)
+      const mainPaste = recoverParkedPaste(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, null, LOCAL_FAST_THRESHOLDS)
+      if (!mainPaste.handled) {
+        await checkLocalSession(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, false, false, mainPaste.pane)
       }
     } catch (err) {
       logger.debug({ err }, 'stuck-input-watcher: main agent check error')
     }
     for (const name of listAgentNames()) {
-      if (!isAgentRunning(name)) {
+      // One list-sessions per HOST per sweep (the shared snapshot) decides every agent, instead of one list-sessions
+      // per agent. Same mapping as isAgentRunning: only 'running' continues, 'stopped' and 'unreachable' end the spell.
+      const host = readAgentRemoteHost(name)
+      if (agentRunStateFrom(sessionsSnapshot(host), name, host) !== 'running') {
         watchState.delete(resolveAgentSession(name))
         continue
       }
       const session = resolveAgentSession(name)
-      const host = readAgentRemoteHost(name)
       try {
         // Local sub-agents get the full robust escalation (with a give-up
         // alert); remote-host ones (no local tmux for clear+re-inject) stay on
@@ -277,11 +284,12 @@ export function startStuckInputWatcher(): NodeJS.Timeout {
         // handled first via a time-gated bare Enter (the 'typing'-gated paths
         // below never see it -- a placeholder reads as 'busy').
         if (host == null) {
-          if (!recoverParkedPaste(name, session, null, LOCAL_FAST_THRESHOLDS)) {
-            await checkLocalSession(name, session, true, true)
+          const paste = recoverParkedPaste(name, session, null, LOCAL_FAST_THRESHOLDS)
+          if (!paste.handled) {
+            await checkLocalSession(name, session, true, true, paste.pane)
           }
         } else {
-          if (!recoverParkedPaste(name, session, host, THRESHOLDS)) {
+          if (!recoverParkedPaste(name, session, host, THRESHOLDS).handled) {
             bareEnterRecovery(name, session, host)
           }
         }

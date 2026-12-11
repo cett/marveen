@@ -62,6 +62,10 @@ hook still running at its timeout is NOT a deny. A wall-clock alarm (8 s, under 
 an unreadable event: exit 2. Exit 0 only after a complete inspection found nothing.
 
 HONEST LIMITS (good-faith protection against the same OS user, like the docs say):
+  - psql: an inline write to the auth tables (`-c`, `-d`, the URL form, `PGDATABASE=`, `-h -U`, a here-string) is refused; a read
+    passes. A SQL file the gate can read (`psql -f FILE`, `psql < FILE`, `cat FILE | psql`) is read and refused when its text
+    writes the auth tables. The accepted class: a file the gate cannot read (it does not exist, or is not readable) passes, and so
+    does a file that the same command creates; the gate does not follow those.
   - RESIDUAL RISK, the denylist class: a script the agent CONSTRUCTS first is not seen. A copy of the CLI script made in
     the same command by anything but `ln` / `link` / `cp` / `mv` / `install` / `rsync` / `ditto` (those ARE seen: the new name
     does not exist yet when the gate looks, so it is remembered: `cat x > y`, `tee`, `dd of=`, a heredoc or a docstring written
@@ -92,6 +96,7 @@ Contract: exit 0 = allow (silent), exit 2 = block (stderr surfaced to the model)
 NOT wired into any settings.json by this file; the coordinator wires it (Bash matcher,
 timeout 10, the same `command -v python3 || exit 2` guard as destructive-gate).
 """
+import fnmatch
 import glob
 import hashlib
 import json
@@ -834,6 +839,7 @@ class State(object):
         self.funcs = set()          # names of shell functions defined in the inspected texts
         self.store_dirs = None      # cache of _store_dirs
         self.live_inodes = None     # cache of _live_inodes
+        self.inherited_stdin = []   # the standard input of the shell that runs the text now checked (`bash -c 'X' <<< Y`: Y)
 
 
 _SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish')
@@ -978,11 +984,18 @@ def _link_stem(alt, state):
                 full = alt if os.path.isabs(alt) else os.path.join(c, alt)
                 if os.path.islink(full):
                     return _script_stem(os.path.realpath(full))
-                pending = state.link_srcs.get(os.path.normpath(full))
+                pending = state.link_srcs.get(_canon_path(full))
                 if pending is not None:
                     return pending
             except (OSError, ValueError):
                 pass
+    elif alt:
+        # a glob word (`tsx /tmp/x.t* issue`): a name this text made (cp / mv / ln) that the pattern matches names the script too
+        for c in _cwds(state):
+            pat = _canon_path(alt if os.path.isabs(alt) else os.path.join(c, alt))
+            for key, stem in state.link_srcs.items():
+                if fnmatch.fnmatchcase(key, pat):
+                    return stem
     return None
 
 
@@ -1197,13 +1210,16 @@ def inspect_sql(text, live):
 # (`sh -c`, redirects, rm/mv/tee...) is destructive-gate.py's. Cost, accepted: such code that merely names the directory
 # next to a write word is refused too.
 # Case-INSENSITIVE: the macOS file system is, so `.GATE-AUDIT-SPOOL` names the same directory.
-SPOOL_DIR_RE = re.compile(r'\.gate-audit-spool', re.I)
+SPOOL_DIR_RE = re.compile(r'\.(?:gate-audit|ledger)-spool', re.I)   # the ledger spool (X2/B b2) too
+PATHLIB_NAME_RE = re.compile(r'\bpathlib\b|\bPath\b')                # the code names pathlib (X2/B b3)
+PATHLIB_REPLACE_RE = re.compile(r'\.replace\s{0,8}\(')                # Path.replace(target) and str.replace(a, b): both looked at
 SPOOL_CODE_WRITE_RE = re.compile(
     # every repeat below is BOUNDED: the hook has a 10 s harness timeout and the text is caller-sized (no quadratic backtracking)
     r"""['"][rbtU]{0,3}[wax+][bt+]{0,3}['"]"""                      # a python / ruby open mode: 'w' 'a' 'x' 'wb' 'r+' 'a+' (a read mode 'r' 'rb' has none of w/a/x/+)
     r"""|['"]\s{0,8}(?:\+?>>?|\+<)"""                               # perl open(F, ">path") / ">>path" / '>' / '+<' (a '<' read is not here)
     r"""|O_(?:WRONLY|RDWR|APPEND|TRUNC|CREAT)"""                    # os.open flags
     r"""|\.(?:write\w*|unlink\w*|rename\w*|truncate\w*|touch|rmdir|rmtree|rm\w*|remove\w*|copy\w*|move\w*|symlink\w*|link)\s{0,8}\("""
+    r"""|\.ftruncate\s{0,8}\("""                                   # X2/B b3: os.ftruncate(fd, n)
     # ruby, also without parentheses (File.rename a, b); `.replace(` stays out of the list: str.replace is everywhere in a read
     r"""|File\.(?:unlink|rename|truncate|delete|write)\w*\s{0,8}[^\s(]"""
     r"""|(?<![\w.])(?:unlink|rename)\s+[^\s=]"""                      # perl / ruby bare call: unlink "path"
@@ -1220,7 +1236,11 @@ def inspect_code(text, state, python=False):
     hit = _sql_write_summary(text)
     if hit:
         raise Deny('iras a hitelesito tablakra interpreter-kodbol (%s).' % hit)
-    if SPOOL_DIR_RE.search(text) and SPOOL_CODE_WRITE_RE.search(text):
+    # X2/B b3: pathlib's Path.replace(target) writes. A regex cannot tell it from str.replace(a, b) by the argument count (a
+    # nested paren hides it), so the code that NAMES pathlib (Path or pathlib) and the spool is refused on any `.replace(`.
+    # Cost, accepted: a Path-using script that also names the spool and calls str.replace is refused too.
+    pathlib_replace = bool(PATHLIB_NAME_RE.search(text)) and bool(PATHLIB_REPLACE_RE.search(text))
+    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):
         raise Deny('interpreter-kod, ami a gate-audit spool vedett utat nevezi meg es irast/torlest/mozgatast vegez '
                    '(olvasni szabad).')
     if not python and CLI_MODULE_PATH.search(text):
@@ -1445,12 +1465,16 @@ def _seg_output_texts(prod, state):
         texts.append('\n'.join(words) if name == 'printf' else ' '.join(words))
     elif name == 'cat':
         for a in args:
+            if a.text == _PROCSUB:                  # cat <(echo "npm run x") | sh: the printed text is what cat prints
+                texts.extend(_procsub_texts(prod, state))
+                continue
             if not a.text.startswith('-'):
                 t = _read_text_file(a.text, state)
                 if t:
                     texts.append(t)
         for body, _q in prod.heredocs:
             texts.append(body)
+        texts.extend(prod.herestr)              # cat <<< "text": the here-string is what cat prints
     elif name in _DECODERS:
         raise Opaque()
     return texts
@@ -1579,9 +1603,16 @@ def check_shell_script(text, state, depth):
     check_command(text, state, depth + 1)
 
 
+def _shell_stdin_texts(seg, state):
+    """What a shell that reads its standard input is given: its own input (here-string, pipe, file) and the input of the shell
+    that ran it (`bash -c 'bash -s' <<< "npm run x"`: the inner shell reads the here-string)."""
+    return list(_stdin_texts(seg, state)) + list(state.inherited_stdin)
+
+
 def _handle_shell(name, args, seg, state, depth):
     i = 0
     script = None
+    stdin_flag = False          # `-s`: the commands come from the standard input, whatever arguments follow
     while i < len(args):
         t = args[i].text
         if t == '--':
@@ -1595,6 +1626,8 @@ def _handle_shell(name, args, seg, state, depth):
             i += 2 if t in ('--rcfile', '--init-file') else 1
             continue
         if t.startswith('-') and len(t) > 1:
+            if 's' in t[1:]:
+                stdin_flag = True
             if 'c' in t[1:] and not t.startswith('-o'):
                 if i + 1 < len(args):
                     script = args[i + 1]
@@ -1604,8 +1637,18 @@ def _handle_shell(name, args, seg, state, depth):
             continue
         break
     if script is not None:
-        for alt in script.alts:
-            check_command(alt, state, depth + 1)
+        # the text of `bash -c 'X'` runs with this command's standard input: a shell inside X that reads its input gets it
+        outer = state.inherited_stdin
+        state.inherited_stdin = _shell_stdin_texts(seg, state)
+        try:
+            for alt in script.alts:
+                check_command(alt, state, depth + 1)
+        finally:
+            state.inherited_stdin = outer
+        return
+    if stdin_flag or (i < len(args) and _is_stdin_word(args[i].text)):   # bash /dev/stdin <<< "npm run x", `bash -`, `sh -s -- a`
+        for t in _shell_stdin_texts(seg, state):
+            check_command(t, state, depth + 1)
         return
     if i < len(args) and args[i].text == _PROCSUB:      # bash <(echo "npm run x"): the printed text is the script
         for t in _procsub_texts(seg, state):
@@ -1619,7 +1662,7 @@ def _handle_shell(name, args, seg, state, depth):
         if txt is not None:
             check_shell_script(txt, state, depth)
         return
-    for t in _stdin_texts(seg, state):       # script on stdin
+    for t in _shell_stdin_texts(seg, state):       # script on stdin
         check_command(t, state, depth + 1)
 
 
@@ -1717,6 +1760,12 @@ def _script_words(args, state):
     return out
 
 
+# the entry script of a package manager, by its file name (`node .../npm/bin/npm-cli.js run x`): the command it runs is the
+# package manager's own command line, as if the manager had been called by its name
+_PKG_ENTRY_NAMES = {'npm-cli': 'npm', 'npx-cli': 'npx', 'pnpm': 'pnpm', 'pnpm-cli': 'pnpm', 'yarn': 'yarn', 'yarn-cli': 'yarn',
+                    'corepack': 'corepack'}
+
+
 def _runner_binary(word):
     """The runner a word names by a path to its binary or its package (`node_modules/.bin/tsx`, `node_modules/tsx/dist/cli.mjs`,
     `../.bin/tsx`), or None. The last path word counts when it is an interpreter / runner name, and any path word counts when it is
@@ -1728,6 +1777,8 @@ def _runner_binary(word):
         last = _unversioned(Word(_script_stem(parts[-1]))).text
         if last in _NODEISH:
             return last
+        if last in _PKG_ENTRY_NAMES:
+            return _PKG_ENTRY_NAMES[last]
         for p in parts:
             p = _unversioned(Word(p)).text
             if p in _RUNNER_PKGS:
@@ -1786,10 +1837,12 @@ def _redispatch(words, seg, state, depth):
 
 
 def _handle_node(name, args, seg, state, depth):
-    if any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs'):
-        return
     preloads, rest_args = _split_preloads(args)
     scripts = _script_words(rest_args, state)
+    # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
+    if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
+            and not any(_runner_binary(w) is not None for w, _a in scripts)):
+        return
     for kinds, tail in _runner_hits(preloads, scripts, state):
         _cli_decision(_after_cli(tail), state, kinds)
     # the script on standard input (`cat scripts/agent-tokens.ts | tsx - issue`, `tsx - issue < scripts/agent-tokens.ts`, `tsx
@@ -1857,14 +1910,35 @@ def _handle_npm_like(name, args, seg, state, depth):
     # npx -c "command string" / npm exec -c "..."
     for k, a in enumerate(args):
         head, eq, _val = a.text.partition('=')
-        # npm reads `--flag=value` like `--flag value` for every flag, and takes the shortest unique prefix of a long flag (`--cal`)
-        if head in ('-c', '--call', '--cal'):
+        # npm reads `--flag=value` like `--flag value` for every flag, and takes any unique prefix of a long flag (`--c`, `--ca`, `--cal`)
+        if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):
             if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`
                 for alt in a.alts:
                     check_command(alt.partition('=')[2], state, depth + 1)
-            elif k + 1 < len(args):
+                if not _val.strip():                # `npx --c= <<< "..."`: an empty (or blank) value is no command, the standard input is
+                    for t in _shell_stdin_texts(seg, state):
+                        check_command(t, state, depth + 1)
+            elif k + 1 < len(args) and not args[k + 1].text.startswith('-'):
                 for alt in args[k + 1].alts:
                     check_command(alt, state, depth + 1)
+                if args[k + 1].dyn and seg is not None:      # npm exec --c "$(cat <<'EOF' ... EOF)": the output of the substitution is the command
+                    for body in seg.subs:
+                        for s in lex(body, state):
+                            for t in _seg_output_texts(s, state):
+                                check_command(t, state, depth + 1)
+            else:                                            # npm exec --c / npx -c with no value: the command is read from the standard input
+                for t in _shell_stdin_texts(seg, state):
+                    check_command(t, state, depth + 1)
+    # npx / npm exec / npm x with NO command after them (and no -c / --call): npx runs the standard input as a script
+    # (`npx <<< "..."`, a pipe, `npx --yes <<< ...`, `npm x --ca=x <<< ...`). The same handling as `bash /dev/stdin`.
+    pos0 = _positional(args, _NPM_VALUE_FLAGS)
+    if name == 'npx' or (name == 'npm' and pos0 and pos0[0].text in ('exec', 'x')):
+        cmd_words = pos0[1:] if name == 'npm' else pos0
+        # `--ca` is npm's --cache, not --call: it gives no command (measured in review). `--c` and `--cal` are prefixes of --call (see above)
+        has_call = any(a.text.partition('=')[0] in ('-c', '--c', '--call', '--cal') for a in args)
+        if not cmd_words and not has_call:
+            for t in _shell_stdin_texts(seg, state):
+                check_command(t, state, depth + 1)
     seen = set()
     for pos in [_positional(args, _NPM_VALUE_FLAGS)] + list(_pos_readings(args, state, 3)):
         key = tuple(id(w) for w in pos)
@@ -2080,8 +2154,53 @@ _TMUX_CMDS = ('send-keys', 'send', 'run-shell', 'run', 'new-session', 'new', 'ne
 # directory in the command text, where the command is found by its markers all the same.
 _TMUX_VALUE_FLAGS = ('-t', '-c', '-F', '-n', '-x', '-y', '-e', '-s', '-N', '-f', '-L')
 
+# tmux expands `#(command)` in every format it is given (status-right, display-message -p, list-sessions -F, bind, set-hook ...) and
+# runs the body in a shell. Every argument of every tmux command is read for it, not only the arguments of a known subcommand.
+MAX_TMUX_FORMATS = 16         # `#(` bodies in one tmux command; more is "unknown"
+
+
+def _naive_paren_end(s, i):
+    """Index of the ')' that closes the '(' just before s[i] by plain counting, quotes ignored (how tmux finds the end of a format);
+    -1 if none."""
+    depth = 1
+    for j in range(i, len(s)):
+        if s[j] == '(':
+            depth += 1
+        elif s[j] == ')':
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def _tmux_format_bodies(text, out):
+    """Append the bodies of the `#(...)` formats in one tmux argument to `out`. Every `#(` in the text is a format, also one inside
+    the body of another (tmux expands the outer body first), and the end of a format is taken both ways: quote-aware and plain
+    counting (the two can differ, and a body that is not read here is the part that runs)."""
+    i = text.find('#(')
+    while i != -1:
+        k = _match_paren(text, i + 2)
+        k2 = _naive_paren_end(text, i + 2)
+        if k == -1 and k2 == -1:
+            raise Deny('tmux: a #( ... ) format nincs lezarva, ezert nem ellenorizheto.')
+        for end in sorted({e for e in (k, k2) if e != -1}):
+            out.append(text[i + 2:end])
+        if len(out) > MAX_TMUX_FORMATS:
+            raise InspectionLimit('more than %d #( ) formats in one tmux command' % MAX_TMUX_FORMATS)
+        i = text.find('#(', i + 2)
+
+
+def _tmux_format_scan(args, state, depth):
+    bodies = []
+    for a in args:
+        _tmux_format_bodies(a.text, bodies)
+    for body in bodies:
+        _charge(state, len(body) + 1)
+        check_command(body, state, depth + 1)
+
 
 def _handle_tmux(args, state, depth):
+    _tmux_format_scan(args, state, depth)
     # `a \; b`: the tmux command separator (`;` once the shell has taken the backslash or the quotes off) starts another command
     # of its own, so every part is read, not only the first
     parts = [[]]
@@ -2103,6 +2222,52 @@ def _handle_tmux(args, state, depth):
         if len(first) > 1 and _tmux_is_run_cmd(first[0]):
             _charge(state, len(a.text) + 1)
             check_command('tmux ' + a.text, state, depth + 1)
+
+
+def _tmux_split_line(line):
+    """The tmux commands of one input line: tmux splits it at `;` (a separator of its own, also `\\;`) outside quotes. A piece that
+    the shell would read as its own command (`a ; b` in a shell) is not a tmux command, so each piece is read on its own."""
+    parts = []
+    cur = []
+    quote = None
+    i = 0
+    n = len(line)
+    while i < n:
+        c = line[i]
+        if quote:
+            cur.append(c)
+            if c == quote:
+                quote = None
+            elif c == '\\' and quote == '"' and i + 1 < n:
+                cur.append(line[i + 1])
+                i += 1
+        elif c in '\'"':
+            quote = c
+            cur.append(c)
+        elif c == '\\' and i + 1 < n and line[i + 1] == ';':
+            parts.append(''.join(cur))
+            cur = []
+            i += 1
+        elif c == ';':
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    parts.append(''.join(cur))
+    return [p for p in parts if p.strip()]
+
+
+def _tmux_stdin_scan(args, seg, state, depth):
+    """tmux reads command lines from its standard input: `tmux -C` (control mode) and `tmux source-file -` (or /dev/stdin). Each line
+    the input holds is tmux commands, split at the tmux separators; each piece is read as `tmux <piece>`."""
+    if not (any(a.text == '-C' for a in args) or any(_is_stdin_word(a.text) for a in args)):
+        return
+    for t in _stdin_texts(seg or Seg(), state):
+        for line in t.splitlines():
+            for piece in _tmux_split_line(line):
+                _charge(state, len(piece) + 1)
+                check_command('tmux ' + piece, state, depth + 1)
 
 
 # the commands that run, or keep to run later, a command text; the others are no concern. tmux accepts the unique prefix of a
@@ -2284,15 +2449,59 @@ def _copy_source_stems(word, state):
     return out
 
 
+def _canon_path(p):
+    """A path as the file system names it for the link and copy names: the directory part resolved (on macOS /tmp is a link to
+    /private/tmp, so `/tmp/x.ts` and `/private/tmp/x.ts` are one name), the file name as it is."""
+    p = os.path.normpath(p)
+    d, b = os.path.split(p)
+    try:
+        if d:
+            d = os.path.realpath(d)
+    except (OSError, ValueError):
+        pass
+    return os.path.join(d, b)
+
+
 def _record_link_src(name_text, stem, state):
     """From now on `name_text` (read from the working directory and from every absolute `cd` target) names the script `stem`. More
     names than MAX_LINK_SRCS are denied: a cap that only stopped looking would let the command hide behind enough other names."""
     for c in _cwds(state):
-        key = os.path.normpath(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
+        key = _canon_path(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
         if key not in state.link_srcs and len(state.link_srcs) >= MAX_LINK_SRCS:
             raise InspectionLimit('more than %d link or copy names of a CLI script' % MAX_LINK_SRCS)
         if state.link_srcs.get(key) != TOKEN_CLI_NAME:        # the stricter script (the token CLI) is not replaced by another
             state.link_srcs[key] = stem
+
+
+def _note_stream_copy(name, args, seg, state):
+    """`cat SRC > DST`, `cat SRC | tee DST`, `dd if=SRC of=DST`: the destination becomes a name of what SRC is when SRC is a CLI
+    script or the config runner (the same rule as `cp SRC DST`). The source of `tee` is what the `cat` before it reads."""
+    srcs, dsts = [], []
+    if name == 'cat':
+        srcs = [a for a in args if not a.text.startswith('-')]
+        dsts = list(seg.out_files or [])
+    elif name == 'tee':
+        dsts = [a for a in args if not a.text.startswith('-')]
+        prev = seg.prev
+        if prev is not None:
+            pn, _c, pa, _v = resolve_call(prev.words)
+            if pn == 'cat':
+                srcs = [a for a in pa if not a.text.startswith('-')]
+    else:                                                      # dd
+        for a in args:
+            if a.text.startswith('if='):
+                srcs.append(Word(a.text[3:], a.dyn, [t[3:] for t in a.alts if t.startswith('if=')] or None))
+            elif a.text.startswith('of='):
+                dsts.append(Word(a.text[3:], a.dyn, [t[3:] for t in a.alts if t.startswith('of=')] or None))
+    for s in srcs:
+        stems = _copy_source_stems(s, state)
+        if not stems:
+            continue
+        for d in dsts:
+            if d.dyn or _has_placeholder(d.text):
+                continue
+            for stem, _f in stems:
+                _record_link_src(d.text, stem, state)
 
 
 def _note_copy(name, args, state):
@@ -2356,7 +2565,11 @@ def _note_dir_changes(segs, state):
             _note_link(args, state)
         if name in _COPY_NAMES:
             _note_copy(name, args, state)
-        if name == 'cd':
+        if name == 'git' and args and args[0].text == 'mv':     # git mv is a move, like mv
+            _note_copy('mv', args[1:], state)
+        if name in ('cat', 'tee', 'dd'):                       # a stream copy: cat F > x, cat F | tee x, dd if=F of=x
+            _note_stream_copy(name, args, seg, state)
+        if name in ('cd', 'pushd'):
             pos = [a for a in args if a.text not in ('-P', '-L', '-e', '-@', '--')]
             tgt = pos[0] if len(pos) == 1 else None
             if (tgt is not None and not tgt.dyn and not _has_placeholder(tgt.text) and os.path.isabs(tgt.text)
@@ -3270,6 +3483,7 @@ def check_words(words, seg, state, depth):
     if name in ('tmux', 'screen'):
         if name == 'tmux':
             _handle_tmux(args, state, depth)
+            _tmux_stdin_scan(args, seg, state, depth)
         if name == 'screen':
             _handle_screen(args, seg or Seg(), state, depth)
             for k, a in enumerate(args):

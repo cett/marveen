@@ -16,6 +16,8 @@ import { dbx } from './facade.js'
 import { kanbanSeqColumn } from './kanban.js'
 import { systemJob } from './background-jobs.js'
 import { agentServesTenant } from './tenant-channel-bindings.js'
+import { forUpdate } from './dialect.js'
+import { writeAgentAuditLog } from './audit.js'
 
 export type HookSource =
   | { kind: 'channel'; channel: string; external_id: string }
@@ -48,10 +50,20 @@ export interface HookContextRow {
   updated_at: number
 }
 
+/**
+ * How many characters of a skill's content the skill gate reads per row. The gate needs the frontmatter `name:` only, and a
+ * frontmatter is short, so a bounded head decides almost every row; a row whose head cannot decide (the frontmatter may continue
+ * past the cut) is read in full by readHookSkillContent. The read is therefore exact, never a fail-open on a long frontmatter.
+ */
+export const HOOK_SKILL_HEAD_CHARS = 8192
+
 export interface HookSkillRow {
   id: string
   name: string | null
-  content: string | null
+  /** The first HOOK_SKILL_HEAD_CHARS characters of the content (the whole content when `truncated` is false). */
+  head: string | null
+  /** The content is longer than the head: the cut may hide the end of the frontmatter. */
+  truncated: boolean
   tenant_id: string
   granted: string[]
 }
@@ -108,10 +120,21 @@ export const getHookContext = systemJob('hook-tenant-reads', async (agentId: str
   return { context: row, serves }
 })
 
-/** Every non-fleet skill with its grants. The route narrows it to the named targets and strips the content. */
+/**
+ * Every non-fleet skill with its grants and the HEAD of its content (not the content: the cost of the gate must not grow with the
+ * total bytes of the tenant skills). The route narrows the rows to the named targets and strips everything but ids and names.
+ *
+ * `truncated` is decided on `octet_length`, NOT on `length`: on PostgreSQL `length(text)` has to decompress the whole value to count
+ * characters (measured: the query was no faster than the full read), while `octet_length` reads the size from the value header. A
+ * text has at most as many characters as bytes, so `octet_length > N` is true for every text longer than N characters; the only
+ * extra rows are multibyte texts of 8193+ bytes and at most 8192 characters, whose head is already the whole content (flagged
+ * truncated, they cost one redundant full read, never a different answer).
+ */
 export const listHookTenantSkills = systemJob('hook-tenant-reads', async (): Promise<HookSkillRow[]> => {
-  const rows = await dbx.all<{ id: string; name: string | null; content: string | null; tenant_id: string }>(
-    "SELECT id, name, content, tenant_id FROM skills WHERE tenant_id != 'fleet'",
+  const rows = await dbx.all<{ id: string; name: string | null; tenant_id: string; head: string | null; truncated: number | string | null }>(
+    `SELECT id, name, tenant_id, substr(content, 1, ?) AS head, CASE WHEN octet_length(content) > ? THEN 1 ELSE 0 END AS truncated
+     FROM skills WHERE tenant_id != 'fleet'`,
+    HOOK_SKILL_HEAD_CHARS, HOOK_SKILL_HEAD_CHARS,
   )
   const grants = new Map<string, string[]>()
   for (const g of await dbx.all<{ skill_id: string; tenant_id: string }>('SELECT skill_id, tenant_id FROM skill_tenant_access')) {
@@ -119,7 +142,14 @@ export const listHookTenantSkills = systemJob('hook-tenant-reads', async (): Pro
     list.push(g.tenant_id)
     grants.set(g.skill_id, list)
   }
-  return rows.map((r) => ({ ...r, granted: grants.get(r.id) ?? [] }))
+  // a PostgreSQL integer may come back as a string: Number() reads both
+  return rows.map((r) => ({ id: r.id, name: r.name, head: r.head, truncated: Number(r.truncated) === 1, tenant_id: r.tenant_id, granted: grants.get(r.id) ?? [] }))
+})
+
+/** The full content of ONE skill, for the row whose head could not decide the frontmatter (the fallback of listHookTenantSkills). */
+export const readHookSkillContent = systemJob('hook-tenant-reads', async (id: string): Promise<string | null> => {
+  const row = await dbx.get<{ content: string | null }>('SELECT content FROM skills WHERE id = ?', id)
+  return row?.content ?? null
 })
 
 /**
@@ -134,12 +164,36 @@ export const recordHookContext = systemJob('hook-tenant-reads', async (agentId: 
   // value of that row must be pinned here.
   if (status === 'default' && tenantId !== DEFAULT_TENANT) return false
   if (status === 'bound' && (tenantId === DEFAULT_TENANT || !(await agentServesTenant(agentId, tenantId)))) return false
-  await dbx.run(
-    `INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, source = excluded.source,
-       session_id = excluded.session_id, updated_at = excluded.updated_at`,
-    agentId, tenantId, status, source, sessionId, Math.floor(Date.now() / 1000),
-  )
+  // ONE transaction: the previous row is read, the new row replaces it, and a bound -> default change leaves a trace. (FOR UPDATE
+  // is there for the row lock on PostgreSQL; no cell proves it, so nothing here claims a guarantee two concurrent writes rely on.) The write itself is not blocked and the answer is unchanged:
+  // this DETECTS a downgrade, it does not decide on it.
+  await dbx.tx(async (tx) => {
+    const prev = await tx.get<{ tenant_id: string; status: string; source: string }>(
+      `SELECT tenant_id, status, source FROM agent_tenant_context WHERE agent_id = ? ${forUpdate()}`, agentId,
+    )
+    await tx.run(
+      `INSERT INTO agent_tenant_context (agent_id, tenant_id, status, source, session_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, source = excluded.source,
+         session_id = excluded.session_id, updated_at = excluded.updated_at`,
+      agentId, tenantId, status, source, sessionId, Math.floor(Date.now() / 1000),
+    )
+    // Only bound -> default: the context of an agent that WAS bound to a tenant is now the default tenant's. bound -> another
+    // tenant (a normal change of conversation), and anything from or to `unknown` or `conflict`, is not a downgrade and writes
+    // nothing. The row belongs to the PREVIOUS tenant (its owner can see that its context was dropped to the default), carries
+    // no content (the previous tenant and previous source only; nothing of the new context), and is part of the transaction: no change without its trace.
+    if (prev?.status === 'bound' && status === 'default') {
+      await writeAgentAuditLog({
+        agent_id: agentId,
+        entity: 'agent',
+        action: 'context_downgrade',
+        entity_id: agentId,
+        // The row is visible to the PREVIOUS tenant, so it carries nothing of the new (default) context: neither its source descriptor
+        // (a channel's external id is another conversation's) nor its session id. Those stay in the agent's current context row.
+        detail: { previous_tenant: prev.tenant_id, previous_source: prev.source, new_status: 'default' },
+        tenant_id: prev.tenant_id,
+      }, tx)
+    }
+  }, { mode: 'immediate' })
   return true
 })
 

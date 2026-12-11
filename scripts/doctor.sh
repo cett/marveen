@@ -208,7 +208,11 @@ fi
 # A PreToolUse gate entry without onFailure "block" is waved through when the hook times out or fails to start
 # (the host counts that as a non-blocking error). scripts/gate-onfailure-check.py reads the tracked project
 # settings, every sub-agent's settings and ~/.claude/settings.json, and the installed claude version (the key
-# needs 2.1.314 or later). Read-only; a FAIL line is a doctor failure.
+# needs 2.1.314 or later). It also reads the settings file of every background worker home (the slow and the fast
+# worker of the main agent, MARVEEN_WORKER_DIR / MARVEEN_WORKER_DIR_FAST, and every ~/.*-worker* folder with a
+# .claude-config): one line per worker home, FAIL when a gate entry is missing or lacks onFailure "block" (a worker
+# runs with bypass permissions, so without the entries it runs ungated). A worker is fixed by a dashboard restart
+# (ensureWorkerCwd writes the entries) and a respawn of the worker. Read-only; a FAIL line is a doctor failure.
 echo -e "\n${BOLD}Gate hooks (onFailure)${RESET}"
 if [ -f scripts/gate-onfailure-check.py ]; then
   GATE_OF_OUT=$(python3 scripts/gate-onfailure-check.py 2>&1 || true)

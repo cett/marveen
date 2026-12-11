@@ -188,6 +188,20 @@ describe('regen-skills on SQLite: the old script\'s lines and exit codes', () =>
     }
   }, 60_000)
 
+  it('--check exits 1 with ONE line and no id when the companion files cannot be read (it does not say "all present")', async () => {
+    expect((await run('--force')).code).toBe(0) // everything on disk: a check that cannot look would otherwise read as all clear
+    getDb().prepare('ALTER TABLE skill_files RENAME TO skill_files_unreadable').run()
+    try {
+      const r = await run('--check')
+      expect(r.code).toBe(1)
+      expect(r.stderr).toBe('Error: skill file gap check could not be made: the companion files of a skill could not be read\n')
+      expect(r.stdout).not.toContain('present on disk')
+      for (const secret of ['alpha-skill', 'tenant-a', 'tenant-b', 'agent-a', 'agent-b']) expect(r.stderr, secret).not.toContain(secret)
+    } finally {
+      getDb().prepare('ALTER TABLE skill_files_unreadable RENAME TO skill_files').run()
+    }
+  }, 60_000)
+
   it('an empty skills table: --check exits 0 (nothing to restore)', async () => {
     getDb().prepare('DELETE FROM skill_files').run()
     getDb().prepare('DELETE FROM skills').run()

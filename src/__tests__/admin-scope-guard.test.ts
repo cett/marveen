@@ -223,3 +223,25 @@ describe('drift: every route file that writes system_config is accounted for', (
     expect(writes.length).toBeGreaterThanOrEqual(6)
   })
 })
+
+// Drift guard for the dashboard_users table (g2a): the same rule as system_config above, by FILE. A route file that calls one of these
+// writers (or a count the login and setup flags read) must be in the accounted list with the reason it is safe: its own gate, the
+// database refusal, or a row that is the caller's own. A new route file that calls one fails here and has to be decided.
+describe('drift: every route file that calls a dashboard_users writer is accounted for', () => {
+  const USER_WRITERS = /\b(createDashboardUser|deleteDashboardUser|deleteDashboardUserKeepingLastAdmin|adminPatchDashboardUser|updateDashboardUserPassword|countActiveAdmins|countDashboardUsers)\(/
+  const ACCOUNTED: Record<string, string> = {
+    'admin-b2b.ts': 'POST, PATCH, DELETE /api/admin/users: denyUnlessHumanSession, then the last-admin fast path and the database compare-and-set; a tenant bearer sees only its own tenant',
+    'auth.ts': 'POST and DELETE /api/auth/users: denyUnlessHumanSession; password change: a session proves the current password, the bearer break-glass sits behind denyUnlessHumanSession; the counts answer the login and setup flags',
+    'me.ts': 'PATCH /api/me: a session caller changes its own display_name and email only (no role, tenant or disabled flag)',
+  }
+  const routesDir = join(here, '..', 'web', 'routes')
+
+  it('the route files that call a users writer are exactly the accounted ones', () => {
+    const found = readdirSync(routesDir).filter((f) => f.endsWith('.ts') && USER_WRITERS.test(readFileSync(join(routesDir, f), 'utf8'))).sort()
+    expect(found).toEqual(Object.keys(ACCOUNTED).sort())
+  })
+
+  it('every accounted file has a reason, not an empty placeholder', () => {
+    for (const [file, reason] of Object.entries(ACCOUNTED)) expect(reason.length, file).toBeGreaterThan(40)
+  })
+})

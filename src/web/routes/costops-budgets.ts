@@ -7,6 +7,7 @@ import { logger } from '../../logger.js'
 import { loadCostopsConfig, saveCostopsConfig, type BudgetEntry } from '../../costops/config.js'
 import { evaluateBudgets } from '../../costops/budget-alert.js'
 import type { RouteContext } from './types.js'
+import { answerRlsRefusal } from '../rls-refusal-response.js'
 
 const VALID_SCOPES = new Set(['global', 'source', 'provider', 'product', 'agent', 'tenant'])
 const SCOPE_REF_REQUIRED = new Set(['agent', 'tenant'])
@@ -108,6 +109,8 @@ export async function tryHandleCostopsBudgets(ctx: RouteContext): Promise<boolea
       logger.info({ id: result.value.id }, 'CostOps budget created')
       json(res, { ok: true, budget: result.value, errors: saved.errors }, 201)
     } catch (err) {
+      // A database refusal (42501) is the caller's scope, not a server fault: 403, counted per route, no table or policy name.
+      if (answerRlsRefusal(err, res, method, path)) return true
       logger.error({ err }, 'Failed to create CostOps budget')
       json(res, { error: 'internal_error', hint: 'Failed to create budget' }, 500)
     }
@@ -137,6 +140,7 @@ export async function tryHandleCostopsBudgets(ctx: RouteContext): Promise<boolea
         logger.info({ id }, 'CostOps budget updated')
         json(res, { ok: true, budget: result.value, errors: saved.errors })
       } catch (err) {
+        if (answerRlsRefusal(err, res, method, path)) return true
         logger.error({ err }, 'Failed to update CostOps budget')
         json(res, { error: 'internal_error', hint: 'Failed to update budget' }, 500)
       }

@@ -61,6 +61,10 @@ vi.mock('../../db-migrations-pg.js', async (importOriginal) => {
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
 import { resetPgCredentialCaptureForTests } from '../../db/pg/url.js'
 import { runDashboardUserCli, type CliIo } from '../../dashboard-user/cli.js'
+import { OWNER_PROCESS_FACTS } from '../helpers/inside-agent-session.js'
+
+// In-process: the cells test the owner's behaviour, so they pass the owner's process facts (no marker, no agent ancestor).
+const ownerRun = (argv: string[], io: CliIo) => runDashboardUserCli(argv, io, OWNER_PROCESS_FACTS)
 import { createDashboardUser, getDashboardUser, listDashboardUsers, touchAuthSessionLastSeen } from '../../db.js'
 import { deleteAllDeviceKeys } from '../../db/device-keys.js'
 import { systemJob } from '../../db/background-jobs.js'
@@ -156,11 +160,11 @@ describe('add: the first login is the global admin, the next ones are viewers', 
     const db = await freshDb()
 
     const first = capture(PASSWORD)
-    expect(await runDashboardUserCli(['add', 'user-a', '--password-stdin'], first.io)).toBe(0)
+    expect(await ownerRun(['add', 'user-a', '--password-stdin'], first.io)).toBe(0)
     expect(first.stdout()).toBe('Created dashboard login "user-a".\n')
 
     const second = capture(PASSWORD)
-    expect(await runDashboardUserCli(['add', 'user-b', '--password-stdin'], second.io)).toBe(0)
+    expect(await ownerRun(['add', 'user-b', '--password-stdin'], second.io)).toBe(0)
 
     const rows = (await db.pool.query('SELECT username, role, tenant_id FROM dashboard_users ORDER BY id')).rows
     expect(rows).toEqual([
@@ -169,7 +173,7 @@ describe('add: the first login is the global admin, the next ones are viewers', 
     ])
 
     const again = capture(PASSWORD)
-    expect(await runDashboardUserCli(['add', 'USER-A', '--password-stdin'], again.io)).toBe(1)
+    expect(await ownerRun(['add', 'USER-A', '--password-stdin'], again.io)).toBe(1)
     expect(again.stderr()).toContain('already exists')
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(2)
   })
@@ -184,7 +188,7 @@ describe('reset-password: the new password, the sessions of that user, one audit
     await seedSessions(db, Number((await db.pool.query("SELECT id FROM dashboard_users WHERE username = 'user-b'")).rows[0].id), 'user-b', 2)
 
     const run = capture(NEW_PASSWORD)
-    expect(await runDashboardUserCli(['reset-password', 'user-a', '--password-stdin'], run.io)).toBe(0)
+    expect(await ownerRun(['reset-password', 'user-a', '--password-stdin'], run.io)).toBe(0)
     expect(run.stdout()).toBe('Password reset for "user-a"; all their sessions were revoked.\n')
 
     const stored = (await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'user-a'")).rows[0].password_hash as string
@@ -200,7 +204,7 @@ describe('reset-password: the new password, the sessions of that user, one audit
     await seedUser(db, 'user-a', 'admin')
     const stored = (await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'user-a'")).rows[0].password_hash as string
 
-    expect(await runDashboardUserCli(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(0)
+    expect(await ownerRun(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(0)
 
     const rows = (await db.pool.query("SELECT key, old_value, new_value, actor FROM config_change_log WHERE key = 'security.break_glass_password_reset'")).rows
     expect(rows).toEqual([{ key: 'security.break_glass_password_reset', old_value: null, new_value: 'user-a', actor: 'cli' }])
@@ -213,7 +217,7 @@ describe('reset-password: the new password, the sessions of that user, one audit
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')
 
-    expect(await runDashboardUserCli(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(0)
+    expect(await ownerRun(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(0)
 
     expect(ping).toHaveBeenCalledTimes(1)
     expect(ping.mock.calls[0]![0]).toContain('"user-a"')
@@ -229,20 +233,35 @@ describe('list, remove and sessions:clear', () => {
     await seedSessions(db, b, 'user-b', 2)
 
     const listed = capture()
-    expect(await runDashboardUserCli(['list'], listed.io)).toBe(0)
+    expect(await ownerRun(['list'], listed.io)).toBe(0)
     expect(listed.stdout()).toMatch(/^user-a {2}role=admin {2}tenant=global {2}created /m)
     expect(listed.stdout()).toMatch(/^user-b {2}role=viewer {2}tenant=global {2}created /m)
 
     const removedB = capture()
-    expect(await runDashboardUserCli(['remove', 'user-b'], removedB.io)).toBe(0)
+    expect(await ownerRun(['remove', 'user-b'], removedB.io)).toBe(0)
     expect(removedB.stdout()).toBe('Removed "user-b".\n')
     expect(await countOf(db, "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = 'user-b'")).toBe(0)
     expect(await countOf(db, "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = 'user-a'")).toBe(2)
 
     const removedA = capture()
-    expect(await runDashboardUserCli(['remove', 'user-a'], removedA.io)).toBe(0)
+    expect(await ownerRun(['remove', 'user-a'], removedA.io)).toBe(0)
     expect(removedA.stdout()).toBe('Removed "user-a". No users left -- back to token-only mode.\n')
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(0)
+  })
+
+  it('remove of a login that went between the lookup and the delete: exit 1, "not removed" on stderr, no Removed line, no audit row, no ping; the sessions are revoked', async () => {
+    const db = await freshDb()
+    const b = await seedUser(db, 'user-b', 'viewer')
+    await seedSessions(db, b, 'user-b', 2)
+    // the row goes after the first revoke and before the delete: the wrapper runs the hook once, right after the real revoke
+    revokeHook.run = () => db.pool.query("DELETE FROM dashboard_users WHERE username = 'user-b'").then(() => undefined)
+    const gone = capture()
+    expect(await ownerRun(['remove', 'user-b'], gone.io)).toBe(1)
+    expect(gone.stderr()).toContain('"user-b" not removed')
+    expect(gone.stdout()).toBe('')
+    expect(await countOf(db, "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = 'user-b'")).toBe(0)
+    expect((await db.pool.query("SELECT 1 FROM config_change_log WHERE key = 'security.cli_user_remove'")).rows).toHaveLength(0)
+    expect(ping).not.toHaveBeenCalled()
   })
 
   it('sessions:clear with a user clears that user only; without one it clears every session', async () => {
@@ -253,12 +272,12 @@ describe('list, remove and sessions:clear', () => {
     await seedSessions(db, b, 'user-b', 2)
 
     const one = capture()
-    expect(await runDashboardUserCli(['sessions:clear', 'user-a'], one.io)).toBe(0)
+    expect(await ownerRun(['sessions:clear', 'user-a'], one.io)).toBe(0)
     expect(one.stdout()).toBe('Cleared all sessions for "user-a".\n')
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(2)
 
     const all = capture()
-    expect(await runDashboardUserCli(['sessions:clear'], all.io)).toBe(0)
+    expect(await ownerRun(['sessions:clear'], all.io)).toBe(0)
     expect(all.stdout()).toBe('Cleared ALL dashboard login sessions.\n')
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0)
   })
@@ -269,7 +288,7 @@ describe('list, remove and sessions:clear', () => {
     await seedSessions(db, a, 'user-a', 2)
 
     const out = capture()
-    expect(await runDashboardUserCli(['sessions:clear', 'nobody'], out.io)).toBe(1)
+    expect(await ownerRun(['sessions:clear', 'nobody'], out.io)).toBe(1)
     expect(out.stderr()).toContain('User "nobody" not found.')
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(2)
   })
@@ -283,7 +302,7 @@ describe('security:reset: every device key and every session, one audit row, one
     await seedDeviceKeys(db, ['device-a', 'device-b'])
 
     const out = capture()
-    expect(await runDashboardUserCli(['security:reset'], out.io)).toBe(0)
+    expect(await ownerRun(['security:reset'], out.io)).toBe(0)
     expect(out.stdout()).toContain('Security reset done: 2 device key(s) revoked, 2 browser session(s) cleared.')
 
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM device_keys')).toBe(0)
@@ -322,7 +341,7 @@ describe('without the system job the same rows are blind', () => {
     await seedUser(db, 'user-b', 'viewer')
 
     const out = capture()
-    expect(await runDashboardUserCli(['list'], out.io)).toBe(0)
+    expect(await ownerRun(['list'], out.io)).toBe(0)
     expect(out.stdout().trim().split('\n')).toHaveLength(2)
     expect(out.stdout()).not.toContain('token-only mode')
   })
@@ -347,24 +366,24 @@ describe('the entry: exit codes, the pool ended in every case, the boot never mi
   it('no command and an unknown command exit 2 with the usage text', async () => {
     await freshDb()
     const none = capture()
-    expect(await runDashboardUserCli([], none.io)).toBe(2)
+    expect(await ownerRun([], none.io)).toBe(2)
     expect(none.stderr()).toContain('Usage:')
 
     const unknown = capture()
-    expect(await runDashboardUserCli(['bogus'], unknown.io)).toBe(2)
+    expect(await ownerRun(['bogus'], unknown.io)).toBe(2)
     expect(unknown.stderr()).toContain('Usage:')
   })
 
   it('a successful run exits 0 and leaves no connection of the application role open', async () => {
     const db = await freshDb()
-    expect(await runDashboardUserCli(['list'], capture().io)).toBe(0)
+    expect(await ownerRun(['list'], capture().io)).toBe(0)
     expect(await appConnections(db)).toBe(0)
   })
 
   it('a failing command after the boot exits 1 with the error, and still leaves no connection open', async () => {
     const db = await freshDb()
     const out = capture('short')
-    expect(await runDashboardUserCli(['add', 'user-a', '--password-stdin'], out.io)).toBe(1)
+    expect(await ownerRun(['add', 'user-a', '--password-stdin'], out.io)).toBe(1)
     expect(out.stderr().length).toBeGreaterThan(0)
     expect(out.stdout()).toBe('')
     expect(await appConnections(db)).toBe(0)
@@ -373,7 +392,7 @@ describe('the entry: exit codes, the pool ended in every case, the boot never mi
   it('a mismatch of the two typed passwords exits 1 and says so', async () => {
     await freshDb()
     const out = capture('', ['one-long-password-1', 'two-long-password-2'])
-    expect(await runDashboardUserCli(['add', 'user-a'], out.io)).toBe(1)
+    expect(await ownerRun(['add', 'user-a'], out.io)).toBe(1)
     expect(out.stderr()).toContain('Passwords do not match.')
   })
 
@@ -381,7 +400,7 @@ describe('the entry: exit codes, the pool ended in every case, the boot never mi
     const db = await freshDb()
     vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
 
-    expect(await runDashboardUserCli(['list'], capture().io)).toBe(0)
+    expect(await ownerRun(['list'], capture().io)).toBe(0)
     expect(applyPgMigrations).not.toHaveBeenCalled()
   })
 })
@@ -395,19 +414,19 @@ describe('audit rows and channel pings of the write verbs (a successful write on
     const a = await seedUser(db, 'user-a', 'admin')
     await seedSessions(db, a, 'user-a', 2)
 
-    expect(await runDashboardUserCli(['add', 'user-b', '--password-stdin'], capture(PASSWORD).io)).toBe(0)
+    expect(await ownerRun(['add', 'user-b', '--password-stdin'], capture(PASSWORD).io)).toBe(0)
     expect(await audit(db, 'security.cli_user_add')).toEqual([{ new_value: 'user-b', actor: 'cli' }])
 
-    expect(await runDashboardUserCli(['sessions:clear', 'user-a'], capture().io)).toBe(0)
+    expect(await ownerRun(['sessions:clear', 'user-a'], capture().io)).toBe(0)
     expect(await audit(db, 'security.cli_sessions_clear')).toEqual([{ new_value: 'user-a', actor: 'cli' }])
 
-    expect(await runDashboardUserCli(['sessions:clear'], capture().io)).toBe(0)
+    expect(await ownerRun(['sessions:clear'], capture().io)).toBe(0)
     expect(await audit(db, 'security.cli_sessions_clear')).toEqual([
       { new_value: 'user-a', actor: 'cli' },
       { new_value: '(all)', actor: 'cli' },
     ])
 
-    expect(await runDashboardUserCli(['remove', 'user-b'], capture().io)).toBe(0)
+    expect(await ownerRun(['remove', 'user-b'], capture().io)).toBe(0)
     expect(await audit(db, 'security.cli_user_remove')).toEqual([{ new_value: 'user-b', actor: 'cli' }])
 
     // each successful write pings once, after its audit row (the ping text names the user, or all sessions)
@@ -422,7 +441,7 @@ describe('audit rows and channel pings of the write verbs (a successful write on
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')
 
-    expect(await runDashboardUserCli(['remove', 'nobody'], capture().io)).toBe(1)
+    expect(await ownerRun(['remove', 'nobody'], capture().io)).toBe(1)
     expect(await audit(db, 'security.cli_user_remove')).toEqual([])
     expect(ping).not.toHaveBeenCalled()
   })
@@ -431,7 +450,7 @@ describe('audit rows and channel pings of the write verbs (a successful write on
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')
 
-    expect(await runDashboardUserCli(['add', 'user-a', '--password-stdin'], capture(PASSWORD).io)).toBe(1)
+    expect(await ownerRun(['add', 'user-a', '--password-stdin'], capture(PASSWORD).io)).toBe(1)
     expect(await audit(db, 'security.cli_user_add')).toEqual([])
     expect(ping).not.toHaveBeenCalled()
   })
@@ -449,7 +468,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await refuseAudit(db)
 
     const out = capture(PASSWORD)
-    expect(await runDashboardUserCli(['add', 'user-a', '--password-stdin'], out.io)).toBe(1)
+    expect(await ownerRun(['add', 'user-a', '--password-stdin'], out.io)).toBe(1)
     expect(out.stderr()).toContain('audit refused (test)')
     expect(await countOf(db, "SELECT COUNT(*) AS n FROM dashboard_users WHERE username = 'user-a'")).toBe(1)
     expect(ping).toHaveBeenCalledTimes(1)
@@ -461,7 +480,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await seedUser(db, 'user-a', 'admin')
     await refuseAudit(db)
 
-    expect(await runDashboardUserCli(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(1)
+    expect(await ownerRun(['reset-password', 'user-a', '--password-stdin'], capture(NEW_PASSWORD).io)).toBe(1)
     const stored = (await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'user-a'")).rows[0].password_hash as string
     expect(await verifyPassword(NEW_PASSWORD, stored)).toBe(true)
     expect(ping).toHaveBeenCalledTimes(1)
@@ -472,7 +491,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await seedUser(db, 'user-a', 'admin')
     await refuseAudit(db)
 
-    expect(await runDashboardUserCli(['remove', 'user-a'], capture().io)).toBe(1)
+    expect(await ownerRun(['remove', 'user-a'], capture().io)).toBe(1)
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(0)
     expect(ping).toHaveBeenCalledTimes(1)
   })
@@ -483,7 +502,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await seedSessions(db, a, 'user-a', 2)
     await refuseAudit(db)
 
-    expect(await runDashboardUserCli(['sessions:clear', 'user-a'], capture().io)).toBe(1)
+    expect(await ownerRun(['sessions:clear', 'user-a'], capture().io)).toBe(1)
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0)
     expect(ping).toHaveBeenCalledTimes(1)
   })
@@ -494,7 +513,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await seedSessions(db, a, 'user-a', 2)
     await refuseAudit(db)
 
-    expect(await runDashboardUserCli(['sessions:clear'], capture().io)).toBe(1)
+    expect(await ownerRun(['sessions:clear'], capture().io)).toBe(1)
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0)
     expect(ping).toHaveBeenCalledTimes(1)
     expect(ping.mock.calls[0]![0]).toContain('Minden böngésző-munkamenet')
@@ -507,7 +526,7 @@ describe('the alert follows the write even when its audit row fails (the exit co
     await seedDeviceKeys(db, ['device-a', 'device-b'])
     await refuseAudit(db)
 
-    expect(await runDashboardUserCli(['security:reset'], capture().io)).toBe(1)
+    expect(await ownerRun(['security:reset'], capture().io)).toBe(1)
     expect(await countOf(db, 'SELECT COUNT(*) AS n FROM device_keys')).toBe(0)
     expect(ping).toHaveBeenCalledTimes(1)
     expect(ping.mock.calls[0]![0]).toContain('2 eszközkulcs visszavonva')
@@ -520,7 +539,7 @@ describe('the info line names a known verb only', () => {
     const info = vi.spyOn(logger, 'info')
     const secret = 'Typed-Secret-Value-42'
 
-    expect(await runDashboardUserCli([secret], capture().io)).toBe(2)
+    expect(await ownerRun([secret], capture().io)).toBe(2)
 
     const runLines = info.mock.calls.filter((c) => c[1] === 'dashboard-user: run')
     expect(runLines).toHaveLength(1)
@@ -533,7 +552,7 @@ describe('the info line names a known verb only', () => {
     await freshDb()
     const info = vi.spyOn(logger, 'info')
 
-    expect(await runDashboardUserCli(['list'], capture().io)).toBe(0)
+    expect(await ownerRun(['list'], capture().io)).toBe(0)
 
     const runLines = info.mock.calls.filter((c) => c[1] === 'dashboard-user: run')
     expect((runLines[0]![0] as { command: string }).command).toBe('list')
@@ -548,7 +567,7 @@ describe('remove closes the window between its two steps (no cascade from auth_s
     await seedSessions(db, a, 'user-a', 1)
     revokeHook.run = () => db.pool.query("INSERT INTO auth_sessions (id_hash, user_id, username, created_at, last_seen_at) VALUES ('hash-between', $1, 'user-a', 1, 1)", [a]).then(() => undefined)
 
-    expect(await runDashboardUserCli(['remove', 'user-a'], capture().io)).toBe(0)
+    expect(await ownerRun(['remove', 'user-a'], capture().io)).toBe(0)
 
     expect(await countOf(db, "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = 'user-a'")).toBe(0)
   })

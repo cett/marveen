@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { existsSync, symlinkSync } from 'node:fs'
+import { existsSync, rmdirSync, symlinkSync } from 'node:fs'
 import Database from 'better-sqlite3'
 
 const ROOT = join(__dirname, '..', '..')
@@ -187,30 +187,46 @@ describe('the operator CLIs and scripts: the same rule, one named exemption', ()
   it('the exemption is by realpath: the install\'s own store is never exempt, however the variable names it', async () => {
     // the install's store (PROJECT_ROOT/store), named directly, and through a symlink: both refuse (lstat only, nothing is opened)
     const installStore = join(ROOT, 'store')
-    vi.stubEnv('MARVEEN_STORE_DIR', installStore)
-    let mod = await load()
-    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
-    const link = join(root, 'store-link')
-    symlinkSync(installStore, link)
-    vi.stubEnv('MARVEEN_STORE_DIR', link)
-    mod = await load()
-    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
-    // a trailing slash is the same directory too
-    vi.stubEnv('MARVEEN_STORE_DIR', `${installStore}/`)
-    mod = await load()
-    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
-    // a case-folded spelling is the same directory on a case-insensitive file system (macOS default), where realpathSync keeps the
-    // spelling it was given: the comparison is by device+inode, not by string. Only where the file system folds case.
-    const upper = join(ROOT, 'STORE')
-    if (existsSync(upper) && statSync(upper).ino === statSync(installStore).ino) {
-      vi.stubEnv('MARVEEN_STORE_DIR', upper)
+    // A clean checkout has no store/ until another test happens to write into it, and the cell needs the directory to link to and
+    // to compare device and inode with: it creates it when it is missing and removes it afterwards only if it made it and it is
+    // still empty (rmdir never removes a directory with anything in it).
+    const madeStore = !existsSync(installStore)
+    if (madeStore) mkdirSync(installStore)
+    try {
+      vi.stubEnv('MARVEEN_STORE_DIR', installStore)
+      let mod = await load()
+      expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+      const link = join(root, 'store-link')
+      symlinkSync(installStore, link)
+      vi.stubEnv('MARVEEN_STORE_DIR', link)
       mod = await load()
       expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+      // a trailing slash is the same directory too
+      vi.stubEnv('MARVEEN_STORE_DIR', `${installStore}/`)
+      mod = await load()
+      expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+      // a case-folded spelling is the same directory on a case-insensitive file system (macOS default), where realpathSync keeps the
+      // spelling it was given: the comparison is by device+inode, not by string. Only where the file system folds case.
+      const upper = join(ROOT, 'STORE')
+      if (existsSync(upper) && statSync(upper).ino === statSync(installStore).ino) {
+        vi.stubEnv('MARVEEN_STORE_DIR', upper)
+        mod = await load()
+        expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
+      }
+      // a store of its own (a scratch directory, or one that does not exist yet) stays exempt
+      vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'does-not-exist-yet'))
+      mod = await load()
+      expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
+    } finally {
+      if (madeStore) {
+        try {
+          rmdirSync(installStore)
+        } catch (err) {
+          // another test wrote into it meanwhile: it is theirs now, leave it. Anything else is a real error.
+          if ((err as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw err
+        }
+      }
     }
-    // a store of its own (a scratch directory, or one that does not exist yet) stays exempt
-    vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'does-not-exist-yet'))
-    mod = await load()
-    expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
   })
 
   it('a URL makes the rule pass for the CLI too', async () => {

@@ -1,7 +1,7 @@
 // DB layer for the channel-coordinator.
 //
 // The coordinator is a SEPARATE process from the dashboard. Its database access goes through the async db facade (`dbx`), the
-// same seven functions on both backends: on SQLite the facade talks to this process's own connection to store/claudeclaw.db
+// same seven functions on both backends: on SQLite the facade talks to this process's own connection
 // (opened by the coordinator boot, see boot.ts: WAL mode, so two processes can write the file as long as each sets
 // busy_timeout), on PostgreSQL it talks to the pool the boot made with the application role.
 //

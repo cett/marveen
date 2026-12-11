@@ -53,10 +53,20 @@ export const RLS_REGISTRY: readonly RlsEntry[] = [
   { table: 'agent_settings', class: 'A' },
   { table: 'agent_state', class: 'A' },
   { table: 'agent_tenant_context', class: 'A' },
+  // Class A, with one narrowing from migration 0011: WITH CHECK also needs `role <> 'admin'` unless the context is privileged (a
+  // request context never writes an admin token row; the named job of the route does). Not a second class: the row is still the
+  // tenant's, the visibility is unchanged.
   { table: 'api_tokens', class: 'A' },
   { table: 'approval_events', class: 'A' },
+  // Class A, with one narrowing from migration 0012: the FOR ALL policy is one policy per command (same visibility; the INSERT
+  // admits a plain pending request only) and a BEFORE UPDATE trigger (approvals_decision_guard) keeps a request context from
+  // changing anything but the consume columns. Not a second class: the row is still the tenant's.
   { table: 'approvals', class: 'A' },
   { table: 'artifacts', class: 'A' },
+  // Class A, with one narrowing from migration 0013 on eight authority tables (channel_allowed_chats, cost_budgets, device_keys,
+  // egress_allowlist, partner_senders, tenant_channel_bindings, vault_bindings, vault_secret_acl): the FOR ALL policy is one policy
+  // per command; SELECT is unchanged and INSERT, UPDATE and DELETE need `app.role() IS DISTINCT FROM 'agent'` unless the context is
+  // privileged (an agent request reads its tenant's rows and never writes them). Not a second class: the row is still the tenant's.
   { table: 'channel_allowed_chats', class: 'A' },
   { table: 'channel_credential_baseline', class: 'A' },
   { table: 'cost_budgets', class: 'A' },

@@ -60,6 +60,19 @@ export const PG_ONLY_COLUMNS: readonly (readonly [string, string])[] = [
   ['memories', 'fts'], ['artifacts', 'fts'], ['workspace_docs', 'fts'],
 ]
 export const PG_ONLY_INDEXES: readonly string[] = ['memories_fts_gin', 'artifacts_fts_gin', 'workspace_docs_fts_gin']
+/** The one PG-only trigger (migration 0012, `name@table`): the SQLite side has no row-level security and no decision guard. Named,
+ *  not a wildcard: a second PG-only trigger, or this one on another table, stays in the model and fails the comparison. */
+export const PG_ONLY_TRIGGERS: readonly string[] = ['approvals_decision_guard@approvals']
+/** The six foreign keys of migration 0010 (PG-only: the SQLite side has none on these tables). Named one by one, not a
+ *  wildcard: a seventh key, a changed action or a changed column stays in the PG model and fails the comparison. */
+export const PG_ONLY_FOREIGN_KEYS: readonly (readonly [string, string])[] = [
+  ['kanban_card_events', 'card_id -> kanban_cards(id) ON DELETE CASCADE'],
+  ['kanban_card_labels', 'card_id -> kanban_cards(id) ON DELETE CASCADE'],
+  ['kanban_comments', 'card_id -> kanban_cards(id) ON DELETE CASCADE'],
+  ['idea_comments', 'idea_id -> idea_box(id) ON DELETE CASCADE'],
+  ['idea_status_log', 'idea_id -> idea_box(id) ON DELETE CASCADE'],
+  ['skill_revision_files', 'revision_id -> skill_revisions(id) ON DELETE CASCADE'],
+]
 
 /**
  * Column types that differ on purpose (named exception, phase 3 step 6c-2, migration 0008). The SQLite column is INTEGER
@@ -353,7 +366,7 @@ export async function actualFromPg(c: pg.ClientBase): Promise<SchemaModel> {
   }
 
   const tg = await c.query("SELECT t.tgname || '@' || c.relname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = 'public' ORDER BY 1")
-  return { tables, indexes, triggers: (tg.rows as { name: string }[]).map((r) => r.name).sort() }
+  return { tables, indexes, triggers: (tg.rows as { name: string }[]).map((r) => r.name).filter((n) => !PG_ONLY_TRIGGERS.includes(n)).sort() }
 }
 
 function diffLists(label: string, expected: string[], actual: string[], out: string[]): void {
@@ -394,6 +407,12 @@ export function diffSchemas(expected: SchemaModel, actual: SchemaModel): string[
   for (const [name, spec] of Object.entries(PG_ONLY_TABLE_MODELS)) {
     if (actualTables[name]) expectedTables[name] = spec
     else out.push(`PG-only table listed in PG_ONLY_TABLE_MODELS is missing in PG: ${name}`)
+  }
+  // The PG-only foreign keys of migration 0010 are EXPECTED in PG: they join the expected model of their table (a copy, the
+  // caller's model is not touched), so a dropped one is a difference ("only in expected"), never a silent gap.
+  for (const [table, fk] of PG_ONLY_FOREIGN_KEYS) {
+    const base = expectedTables[table]
+    if (base) expectedTables[table] = { ...base, fks: [...base.fks, fk].sort() }
   }
   diffLists('tables', Object.keys(expectedTables), Object.keys(actualTables), out)
   for (const [name, et] of Object.entries(expectedTables)) {

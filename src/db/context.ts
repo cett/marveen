@@ -110,6 +110,23 @@ export const D2_JOBS = {
   // context, and whether an agent is shared (serves two or more tenants) is only visible across tenants. Opened by the db function after the
   // route's authz (registered agent, own token); the statements keep their `agent_id` filter, see conversation-ledger.ts.
   ledgerRead: 'ledger-read',
+  // api_tokens, the write paths of the admin token routes (src/db/api-tokens.ts). Each db function reads the AMBIENT context first
+  // (`apiTokenScope`) and opens its job INSIDE: a tenant context writes only its own tenant (the scope is in the SQL), an admin or
+  // system context any tenant (the SQL still names it), every other context throws. The route never opens a job.
+  insertApiToken: 'api-token-insert',
+  rotateApiToken: 'api-token-rotate',
+  revokeApiToken: 'api-token-revoke',
+  // api_tokens, the revoke of every token an agent holds, when the agent is deleted (scope: the agent id AND the ambient tenant)
+  revokeApiTokensForAgent: 'api-token-revoke-for-agent',
+  // api_tokens, the one insert of POST /api/auth/enroll-browser. The caller is public (no credential); the job is entered only
+  // AFTER the single-use code was consumed, and its scope is fixed in code (tenant default, role admin), nothing from the request.
+  browserEnroll: 'browser-enroll',
+  // approvals, the DECISION write (`resolveApproval`, src/db/vault.ts): approved, rejected or timeout by a person or the main agent. The db
+  // function reads the AMBIENT context first (`approvalDecideScope`) and opens the job INSIDE: a tenant context decides only a row of its
+  // own tenant (the scope is in the SQL), an admin or system context any tenant (the SQL names the row's own), an agent, viewer or public
+  // context, or none, throws. The route keeps every check it has (fleet_agent 403, human-only session, self-approval, tenant IDOR) and
+  // enters the function only after them. The timeout sweeper is its own system job and does not use this one.
+  approvalDecide: 'approval-decide',
 } as const
 
 /**
@@ -430,12 +447,12 @@ export function noteTenantUnresolved(job: string): void {
   bump(tenantUnresolvedByJob, job, MAX_JOBS)
 }
 
-/** A request the database refused with 42501 was answered as 403 (see `DbContextStats.rlsRefusals`). `route` is already coarse, never an id. */
+/** A request the database refused with 42501 was answered as 403 (see `DbContextStats.rlsRefusals`). `route` is the method and the first three path segments (see `refusalRouteKey`): an id inside those segments (a skill or agent name on a legacy route) can be part of it; an id behind the third segment never is. */
 export function noteRlsRefusal(route: string): void {
   bump(rlsRefusalsByRoute, route, MAX_JOBS)
 }
 
-/** The admin-scope guard answered 403 admin_session_required (see `DbContextStats.adminScopeRefusals`). `route` is already coarse, never an id. */
+/** The admin-scope guard answered 403 admin_session_required (see `DbContextStats.adminScopeRefusals`). `route` is the method and the first three path segments, the same key as the database refusals: an id inside those segments can be part of it. */
 export function noteAdminScopeRefusal(route: string): void {
   bump(adminScopeRefusalsByRoute, route, MAX_JOBS)
 }

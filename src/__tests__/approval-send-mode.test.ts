@@ -7,6 +7,7 @@ import {
   initDatabase, getDb, createApproval, getApproval, resolveApproval, listApprovalEvents, claimApproval,
   CONSUME_REPLAY_WINDOW_S, SEND_ADOPT_WINDOW_S, GATE_SEND_REF_PREFIX, adoptReservation,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 const HASH = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -21,7 +22,7 @@ async function approved(opts: { agent?: string; hash?: string; tenant?: string; 
     id, agent_id: opts.agent ?? 'agent-a', category: 'email_send', action_description: 'x',
     tenant_id: opts.tenant ?? 'default', human_only: true, content_hash: opts.hash ?? HASH,
   })
-  expect(await resolveApproval(id, 'approved', 'human:session:owner', null, opts.via ?? 'dashboard_session')).toBe(true)
+  expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, opts.via ?? 'dashboard_session'))).toBe(true)
   getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(opts.resolvedAt ?? NOW - 10, id)
   return id
 }

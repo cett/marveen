@@ -662,23 +662,35 @@ function renderAgents() {
 }
 
 // === Agents: live "working" tint on Terminal buttons ===
-// Reuse the Activity page's data source (/api/agents/activity, same 3s poll,
-// same working/idle state derived from the tmux pane) to turn an agent card's
-// Terminal button green while that agent is actively working, and clear it when
-// it goes idle or stops. No new backend -- just a second consumer of the same
-// endpoint. The main (Marveen) card matches on mainAgentId(); sub-agent cards
-// match on their data-name.
+// Reuse the Activity page's data source (/api/agents/activity, same working/idle
+// state derived from the tmux pane) to turn an agent card's Terminal button
+// green while that agent is actively working, and clear it when it goes idle
+// or stops. No new backend -- just a second consumer of the same endpoint. The
+// main (Marveen) card matches on mainAgentId(); sub-agent cards match on their
+// data-name.
+//
+// Every request is a pass over the fleet's tmux sessions on the server, so a tab nobody is looking at must not ask:
+// no request while the tab is hidden, one refresh the moment it is visible again. The poll is every 5 s (it only
+// tints a button).
+const AGENTS_BUSY_POLL_MS = 5000
 let agentsBusyTimer = null
+function onAgentsBusyVisibility() {
+  if (!document.hidden && agentsBusyTimer) refreshAgentTerminalBusy()
+}
 export function startAgentsBusyPoll() {
   refreshAgentTerminalBusy()
   if (agentsBusyTimer) clearInterval(agentsBusyTimer)
-  agentsBusyTimer = setInterval(refreshAgentTerminalBusy, 3000)
+  agentsBusyTimer = setInterval(refreshAgentTerminalBusy, AGENTS_BUSY_POLL_MS)
+  document.removeEventListener('visibilitychange', onAgentsBusyVisibility)
+  document.addEventListener('visibilitychange', onAgentsBusyVisibility)
 }
 export function stopAgentsBusyPoll() {
   if (agentsBusyTimer) { clearInterval(agentsBusyTimer); agentsBusyTimer = null }
+  document.removeEventListener('visibilitychange', onAgentsBusyVisibility)
 }
 async function refreshAgentTerminalBusy() {
   if (!agentsGrid) return
+  if (document.hidden) return
   let entries
   try {
     const res = await fetch('/api/agents/activity')

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { adoptReservation, claimApproval, consumeApproval, createApprovalOnce } from '../db/vault.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
+import { seedRun } from './helpers/as-admin.js'
 
 const { dbx } = useTestDb()
 
@@ -21,13 +22,13 @@ const ADOPT = { principal: 'agent-a', tenant_id: 'default', content_hash: HASH, 
 async function approvedRow(id: string): Promise<void> {
   const c = await createApprovalOnce({ id, agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, max_pending: 10 })
   if (!c.ok) throw new Error('fixture: the approval was not created')
-  await dbx.run("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = ?", NOW - 10, id)
+  await seedRun("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = ?", NOW - 10, id)
 }
 
 /** The gate's reservation for the official sender: consumed by `by` under a gate-send ref, not yet sealed. */
 async function reservedRow(id: string, by: string, resolvedVia = 'dashboard_session'): Promise<void> {
   await approvedRow(id)
-  await dbx.run("UPDATE approvals SET consumed_at = ?, consumed_by = ?, consumed_ref = 'gate-send-1', resolved_via = ? WHERE id = ?", NOW, by, resolvedVia, id)
+  await seedRun("UPDATE approvals SET consumed_at = ?, consumed_by = ?, consumed_ref = 'gate-send-1', resolved_via = ? WHERE id = ?", NOW, by, resolvedVia, id)
 }
 
 describe('approval use under a race: the second write after a first write in flight', () => {

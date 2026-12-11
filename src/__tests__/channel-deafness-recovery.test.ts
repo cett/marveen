@@ -22,7 +22,8 @@ describe('buildMainSessionRespawnCmd', () => {
   it('always exports a PATH that includes $HOME/.bun/bin', () => {
     const cmd = buildMainSessionRespawnCmd({ ...base, continueSession: false })
     expect(cmd).toContain('$HOME/.bun/bin')
-    expect(cmd).toMatch(/^export PATH=/)
+    // the agent-session marker is the first export now; the PATH export follows it
+    expect(cmd).toMatch(/export PATH=/)
   })
 
   it('includes the channels plugin and skip-permissions flag', () => {

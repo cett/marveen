@@ -73,13 +73,15 @@ describe('PUT /api/skills/sql/:id creates a missing file-backed skill', () => {
 
   it('global/<dir>: creates a fleet global row, description from the frontmatter, then generates the file', async () => {
     const { ctx, out } = makeCtx('PUT', `/api/skills/sql/${enc('global/new-skill')}`, BODY)
+    // the global create is a global-admin token with a name (the guard grants it); the other cells keep the unauthenticated context
+    Object.assign(ctx, { auth: { kind: 'token', tokenName: 'probe-main' } })
     await tryHandleSkills(ctx)
     expect(out.status).toBe(201)
     // The body carries the created row (a Promise left in it would serialize as `{}`).
     expect(out.body.skill).toMatchObject({ id: 'global/new-skill', name: 'new-skill', tenant_id: 'fleet' })
     expect(mockCreateSkill).toHaveBeenCalledWith(expect.objectContaining({
       id: 'global/new-skill', name: 'new-skill', description: 'does x', content: BODY.content, tenant_id: 'fleet', is_global: true,
-    }), { kind: 'system', id: null }, {}, { gatePrivilege: true })   // no authenticated principal in this context: the trail says so, it names nobody
+    }), { kind: 'agent', id: 'probe-main' }, {}, { gatePrivilege: true })   // the named token of this context is the actor
     expect(mockRegen).toHaveBeenCalledWith('global/new-skill')
     expect(mockUpdateSkill).not.toHaveBeenCalled()
   })
@@ -99,6 +101,8 @@ describe('PUT /api/skills/sql/:id creates a missing file-backed skill', () => {
 
   it('requires content', async () => {
     const { ctx, out } = makeCtx('PUT', `/api/skills/sql/${enc('global/new-skill')}`, { description: 'x' })
+    // a global create reaches the content check only for a global admin: the token is the global admin here
+    Object.assign(ctx, { auth: { kind: 'token', tokenName: 'probe-main' } })
     await tryHandleSkills(ctx)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'required', field: 'content' })

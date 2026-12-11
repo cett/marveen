@@ -134,6 +134,11 @@ export function planSchema(sqlite: SqliteTable[], pg: PgTable[]): SchemaPlan {
       skipped.push({ table: st.name, reason })
       continue
     }
+    // a SQLite table with no columns is a virtual table whose module is not loaded: refused, never mapped with zero columns
+    if (st.columns.length === 0) {
+      refusals.push({ table: st.name, reason: 'a SQLite table with no columns (a virtual table whose module is not loaded): refused, not copied' })
+      continue
+    }
     sqliteNames.add(st.name)
     const pt = pgByName.get(st.name)
     if (!pt) {

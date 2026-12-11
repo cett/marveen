@@ -1,8 +1,8 @@
 import { readBody, json } from '../http-helpers.js'
 import { tenantSkillDirName } from '../skill-regen.js'
-import { frontmatterName } from '../skill-frontmatter-name.js'
+import { frontmatterNameOfHead } from '../skill-frontmatter-name.js'
 import {
-  getHookContext, getHookTenantFacts, getWatchdogHandoffFacts, listHookTenantSkills, recordHookContext,
+  getHookContext, getHookTenantFacts, getWatchdogHandoffFacts, listHookTenantSkills, readHookSkillContent, recordHookContext,
   type HookSource,
 } from '../../db/hook-tenant-reads.js'
 import { getPriorHandoff, recordWatchdogTelemetry, WATCHDOG_MAX_SPANS } from '../../db/hook-watchdog-record.js'
@@ -75,7 +75,7 @@ function parseSources(raw: unknown): HookSource[] | string {
   return out
 }
 
-// The same read as tenant_context_lib._frontmatter_name, in linear time (src/web/skill-frontmatter-name.ts).
+// The frontmatter name is read HERE only, in linear time (src/web/skill-frontmatter-name.ts); the hook receives it in `names`.
 
 interface Target { kind: 'skill' | 'dir'; value: string; folded: string }
 
@@ -144,7 +144,8 @@ export async function tryHandleHooksTenant(ctx: RouteContext): Promise<boolean> 
     const skills = []
     for (const s of await listHookTenantSkills()) {
       const dir = tenantSkillDirName(s.id)
-      const names = [s.name, frontmatterName(s.content), dir].filter((n): n is string => Boolean(n))
+      // the head decides almost every row; a row whose frontmatter may run past the cut is read in full (the same answer as a full read)
+      const names = [s.name, await frontmatterNameOfHead(s.head, s.truncated, () => readHookSkillContent(s.id)), dir].filter((n): n is string => Boolean(n))
       const hit = targets.some((t) => t.kind === 'skill'
         ? names.includes(t.value)
         : dir !== null && (dir === t.value || dir.toLowerCase() === t.folded))

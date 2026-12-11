@@ -249,6 +249,47 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     expect(notify).toHaveBeenCalledTimes(2)
   })
 
+  it('an undelivered WARNING (the soft branch) makes the run exit 1 and names the budget; the next run sends the warning again', async () => {
+    const db = await seededDb()
+    await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })
+    await addRaw(db, 'default', 'agent-a', 600, 0)
+    await addRaw(db, 'tenant-t1', 'agent-b', 300, 0) // 900 of 1000: the warning, not the hard alert
+    notify.mockResolvedValueOnce(false)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    expect(stderr.mock.calls.some((c) => String(c[0]).includes('the next run retries: global-monthly'))).toBe(true)
+    stderr.mockRestore()
+    expect(String(notify.mock.calls[0]?.[0])).toContain('Budget riasztás')
+
+    // no cooldown was set by the failed delivery: the warning goes out again
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
+    expect(notify).toHaveBeenCalledTimes(2)
+    expect(String(notify.mock.calls[1]?.[0])).toContain('Budget riasztás')
+  })
+
+  it('a throw after one budget was delivered keeps that budget\'s cooldown: the next run sends only the one that was not', async () => {
+    const db = await seededDb()
+    await addBudget(db, { id: 'agent-a-monthly', scope: 'agent', scope_ref: 'agent-a', amount: 1000 })
+    await addBudget(db, { id: 'agent-b-monthly', scope: 'agent', scope_ref: 'agent-b', amount: 500 })
+    await addRaw(db, 'default', 'agent-a', 1200, 0) // hard
+    await addRaw(db, 'tenant-t1', 'agent-b', 800, 0) // hard
+    // the first delivery is confirmed, the second throws (the channel call rejects, not false): the loop is cut short
+    notify.mockResolvedValueOnce(true)
+    notify.mockRejectedValueOnce(new Error('channel down on purpose'))
+
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    const sentFirst = String(notify.mock.calls[0]?.[0])
+    const failedSecond = String(notify.mock.calls[1]?.[0])
+    expect(sentFirst).not.toBe(failedSecond)
+
+    // the second run must send only the budget the first run did not deliver; the delivered one is still cooling down
+    notify.mockClear()
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(String(notify.mock.calls[0]?.[0])).toBe(failedSecond)
+  })
+
   it('the script run returns 0 on a clean PostgreSQL run, and a warning in it notifies once', async () => {
     const db = await seededDb()
     await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })

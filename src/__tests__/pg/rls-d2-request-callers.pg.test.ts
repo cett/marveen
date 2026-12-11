@@ -13,7 +13,7 @@ import { EventEmitter } from 'node:events'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
-import { runAs } from '../../db/context.js'
+import { D2_JOBS, getDbContextStats, resetDbContextStats, runAs } from '../../db/context.js'
 import { runAsRequest } from '../../db/background-jobs.js'
 import {
   deletePendingTaskRetryById, deletePendingTaskRetryByIdForTenant, insertPendingTaskRetryIfNew, listPendingTaskRetries,
@@ -21,6 +21,7 @@ import {
 } from '../../db/tasks.js'
 import { activatePlanForAgent, deactivatePlanForAgent, getActivePlanForAgent, listActivePlansForAgents } from '../../db/claude-plans.js'
 import { listPendingChannelRequests } from '../../db/misc.js'
+import { enrollBrowserApiToken, mintApiToken, revokeApiTokenInScope, revokeApiTokensForAgent, rotateApiTokenInScope } from '../../db/api-tokens.js'
 import { recordTokenShadow, resetTokenShadowForTests } from '../../web/token-shadow.js'
 import { tryHandleSchedules } from '../../web/routes/schedules.js'
 import { inflightKey, persistInflightUpsert, SCHEDULED_INFLIGHT_KEY } from '../../web/schedule-inflight-store.js'
@@ -280,5 +281,62 @@ describe('U9: the shadow counter written from a route handler of a fleet agent',
     const base = { method: 'POST', route: '/api/messages', client: 'other', caller: 'agent-t1', callerSource: 'none' } as const
     const err = await failure(runAs.agent('agent-t1', 'tenant-t1', () => recordTokenShadow(base, { category: 'shared_token_use', target: '' })))
     expect(err).toBeUndefined() // never throws, whatever the backend does
+  })
+})
+
+describe('U11: the api_tokens writers open their named job INSIDE the db function, sanctioned (no escalation counted)', () => {
+  const sha = (c: string): string => c.repeat(64)
+  /** Runs `fn` in the given context after a stats reset and returns what the counters saw. */
+  async function measured(open: (fn: () => Promise<unknown>) => Promise<unknown>, fn: () => Promise<unknown>): Promise<{ jobs: Record<string, number>; escalations: number }> {
+    resetDbContextStats()
+    await open(fn)
+    const stats = getDbContextStats()
+    return { jobs: stats.byJob, escalations: stats.escalations }
+  }
+  const asTenant = (fn: () => Promise<unknown>): Promise<unknown> => runAs.tenant('tenant-t1', fn)
+
+  async function seededToken(db: PgTestDb, agentId: string | null = null): Promise<number> {
+    const r = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id) VALUES ($1, 'probe-d2', 'admin', 'tenant-t1', 1, $2) RETURNING id", [sha('d'), agentId])
+    return r.rows[0].id as number
+  }
+
+  it('api-token-insert: a mint from a tenant context runs in its job', async () => {
+    await bootedDb()
+    const seen = await measured(asTenant, () => mintApiToken({ tokenHash: sha('a'), name: 'probe-d2', role: 'admin', tenantId: 'tenant-t1', createdAt: 1, expiresAt: null }))
+    expect(seen.jobs[D2_JOBS.insertApiToken]).toBeGreaterThan(0)
+    expect(seen.escalations).toBe(0)
+  })
+  it('api-token-rotate: a rotation from a tenant context runs in its job', async () => {
+    const db = await bootedDb()
+    const id = await seededToken(db)
+    const seen = await measured(asTenant, () => rotateApiTokenInScope(id, sha('b'), 2, null))
+    expect(seen.jobs[D2_JOBS.rotateApiToken]).toBeGreaterThan(0)
+    expect(seen.escalations).toBe(0)
+  })
+  it('api-token-revoke: a revoke from a tenant context runs in its job', async () => {
+    const db = await bootedDb()
+    const id = await seededToken(db)
+    const seen = await measured(asTenant, () => revokeApiTokenInScope(id, 2))
+    expect(seen.jobs[D2_JOBS.revokeApiToken]).toBeGreaterThan(0)
+    expect(seen.escalations).toBe(0)
+  })
+  it('api-token-revoke-for-agent: the agent delete from a tenant context runs in its job', async () => {
+    const db = await bootedDb()
+    await seededToken(db, 'agent-t1')
+    const seen = await measured(asTenant, () => revokeApiTokensForAgent('agent-t1', 2))
+    expect(seen.jobs[D2_JOBS.revokeApiTokensForAgent]).toBeGreaterThan(0)
+    expect(seen.escalations).toBe(0)
+  })
+  it('browser-enroll: the enrolment from a PUBLIC context runs in its job', async () => {
+    const db = await bootedDb()
+    await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('default', 'Default', 1) ON CONFLICT DO NOTHING")
+    const seen = await measured((fn) => runAs.public('http-public', fn), () => enrollBrowserApiToken({ tokenHash: sha('e'), name: 'probe-enroll', now: 1 }))
+    expect(seen.jobs[D2_JOBS.browserEnroll]).toBeGreaterThan(0)
+    expect(seen.escalations).toBe(0)
+  })
+  it('every name of the group is registered once and is the name the cells above look at', () => {
+    const names = [D2_JOBS.insertApiToken, D2_JOBS.rotateApiToken, D2_JOBS.revokeApiToken, D2_JOBS.revokeApiTokensForAgent, D2_JOBS.browserEnroll]
+    expect(new Set(names).size).toBe(5)
+    expect(names).toEqual(['api-token-insert', 'api-token-rotate', 'api-token-revoke', 'api-token-revoke-for-agent', 'browser-enroll'])
   })
 })

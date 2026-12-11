@@ -7,6 +7,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { dbx, type SqlOps, type Dbx, type Tx } from './facade.js'
 import { db } from './connection.js'
 import { advisoryKeyOf, advisoryLockKeyed } from './dialect.js'
+import { currentDbContext, D2_JOBS, runAs } from './context.js'
 
 export interface ApiTokenRow {
   id: number
@@ -134,9 +135,17 @@ export async function listActiveApiTokensByName(name: string, now: number, ops: 
        ORDER BY created_at DESC, id DESC`, name, now)
 }
 
-/** Revokes every active token that belongs to the agent (an agent that is deleted keeps no credential). */
+/**
+ * Revokes every active token that belongs to the agent (an agent that is deleted keeps no credential), in the named job
+ * `D2_JOBS.revokeApiTokensForAgent`. The scope is the AMBIENT context (`apiTokenScope`, read before the job opens): a tenant
+ * context revokes the tokens of that agent id IN ITS OWN TENANT only (a same-named agent of another tenant is untouched); an
+ * admin or system context (the CLI) revokes the agent's tokens in every tenant; an agent, viewer or public context, or none, throws.
+ */
 export async function revokeApiTokensForAgent(agentId: string, now: number): Promise<number> {
-  return (await dbx.run('UPDATE api_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL', now, agentId)).changes
+  const scope = apiTokenScope()
+  return runAs.system(D2_JOBS.revokeApiTokensForAgent, async () => (scope.kind === 'tenant'
+    ? await dbx.run('UPDATE api_tokens SET revoked_at = ? WHERE agent_id = ? AND tenant_id = ? AND revoked_at IS NULL', now, agentId, scope.tenantId)
+    : await dbx.run('UPDATE api_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL', now, agentId)).changes)
 }
 
 /**
@@ -190,6 +199,132 @@ export async function rotateApiToken(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, newTokenHash, old.name, old.role, old.tenant_id, now, expiresAt, old.id, old.agent_id)
   })
   return (await ops.get('SELECT * FROM api_tokens WHERE token_hash = ?', newTokenHash)) as ApiTokenRow
+}
+
+// ---- The scoped writers of the admin token routes -------------------------------------------------------------------
+//
+// The route writes (mint, rotate, revoke), the revoke of an agent's tokens and the browser enrolment do not run in the caller's
+// own database role: they open a NAMED system job (D2_JOBS) INSIDE the db function. A job that is simply privileged would lift
+// the wall between tenants, because the route reads the tenant_id from the request body and, until now, only the row-level
+// security policy stopped a tenant admin from naming another tenant. So the wall lives in the code and in the SQL:
+// `apiTokenScope()` reads the AMBIENT context at the moment the function is called, BEFORE the job opens (inside it the context
+// is `system`), and every statement of the job names its tenant. The context decides, never the request body.
+//
+//   tenant   -> that tenant only. An INSERT for another tenant throws; an UPDATE carries `AND tenant_id = <ambient>`, so the row
+//               of another tenant is "not found" and nothing changes.
+//   admin    -> any tenant (a global admin session); system -> any tenant (a job of the dashboard itself). The SQL still names the
+//               target tenant: an insert states it, an update uses the tenant of the row it has just read.
+//   agent, viewer, public, no context -> throws. An agent request must never reach the admin-token job.
+
+/** The tenant reach of the running db context for the api_tokens writers. */
+export type ApiTokenScope = { kind: 'tenant'; tenantId: string } | { kind: 'privileged' }
+
+/** Thrown by `apiTokenScope` when the running context may not use the admin-token writers at all. */
+export class ApiTokenScopeError extends Error {
+  constructor(readonly reason: string) {
+    super(`api token writers are not available in this db context (${reason})`)
+    this.name = 'ApiTokenScopeError'
+  }
+}
+
+/** Thrown when a tenant context asks to write a token of ANOTHER tenant. */
+export class ApiTokenTenantMismatchError extends Error {
+  constructor() {
+    super('the token tenant differs from the tenant of the calling context')
+    this.name = 'ApiTokenTenantMismatchError'
+  }
+}
+
+/** Thrown when the token id is not visible to the scope (no such row, or the row belongs to another tenant). */
+export class ApiTokenNotFoundError extends Error {
+  constructor(readonly tokenId: number) {
+    super(`api token ${tokenId} not found`)
+    this.name = 'ApiTokenNotFoundError'
+  }
+}
+
+/** The scope of the AMBIENT db context. Call it in the db function BEFORE the job opens. */
+export function apiTokenScope(): ApiTokenScope {
+  const ctx = currentDbContext()
+  if (!ctx) throw new ApiTokenScopeError('no_context')
+  if (ctx.role === 'tenant') {
+    if (!ctx.tenantId) throw new ApiTokenScopeError('tenant_without_id')
+    return { kind: 'tenant', tenantId: ctx.tenantId }
+  }
+  if (ctx.role === 'admin' || ctx.role === 'system') return { kind: 'privileged' }
+  throw new ApiTokenScopeError(`${ctx.role}_context`)
+}
+
+/** The row of `id` as the scope may see it: a tenant scope adds its tenant to the SELECT. */
+async function readTokenInScope(tx: Tx, id: number, scope: ApiTokenScope): Promise<ApiTokenRow | undefined> {
+  return scope.kind === 'tenant'
+    ? tx.get<ApiTokenRow>('SELECT * FROM api_tokens WHERE id = ? AND tenant_id = ?', id, scope.tenantId)
+    : tx.get<ApiTokenRow>('SELECT * FROM api_tokens WHERE id = ?', id)
+}
+
+/**
+ * The revoke statement of the scoped paths. It names the tenant itself (the scope's tenant, or the tenant of the row just read
+ * for a privileged scope) and only takes an ACTIVE row, so it never moves an earlier revoke time. Returns the rows changed.
+ */
+export async function revokeApiTokenRowInScope(tx: Tx, row: ApiTokenRow, scope: ApiTokenScope, now: number): Promise<number> {
+  const tenantId = scope.kind === 'tenant' ? scope.tenantId : row.tenant_id
+  return (await tx.run('UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL', now, row.id, tenantId)).changes
+}
+
+/**
+ * Mints a token for a route (POST /api/admin/tokens). The tenant of the row must be the tenant of the calling context when that
+ * is a tenant one (the route answers 403 first, this throws again so the route is not the only check); a privileged context may
+ * name any EXISTING tenant (checked inside the job, on the transaction handle).
+ */
+export async function mintApiToken(row: Parameters<typeof insertApiToken>[0]): Promise<ApiTokenRow> {
+  const scope = apiTokenScope()
+  if (scope.kind === 'tenant' && row.tenantId !== scope.tenantId) throw new ApiTokenTenantMismatchError()
+  return runAs.system(D2_JOBS.insertApiToken, () => dbx.tx((tx) => insertApiToken(row, tx)))
+}
+
+/**
+ * Rotates the token `id` for a route: reads the old row WITH the scope filter (another tenant's row is not found), revokes it and
+ * inserts the replacement in one transaction. `expiresInDays` null keeps the old expiry. Throws ApiTokenNotFoundError,
+ * ApiTokenAlreadyRevokedError (also when a concurrent call won the revoke) and InvalidTokenTenantError (the old row carries a
+ * tenant no token may have: it is left as it was).
+ */
+export async function rotateApiTokenInScope(id: number, newTokenHash: string, now: number, expiresInDays: number | null): Promise<ApiTokenRow> {
+  const scope = apiTokenScope()
+  return runAs.system(D2_JOBS.rotateApiToken, () => dbx.tx(async (tx) => {
+    const old = await readTokenInScope(tx, id, scope)
+    if (!old) throw new ApiTokenNotFoundError(id)
+    if (old.revoked_at !== null) throw new ApiTokenAlreadyRevokedError(id)
+    // The replacement copies the tenant of the old row: a row with a bad tenant is not carried forward (checked before the revoke).
+    await assertValidTokenTenant(old.tenant_id, tx)
+    if (await revokeApiTokenRowInScope(tx, old, scope, now) === 0) throw new ApiTokenAlreadyRevokedError(id)
+    const expiresAt = expiresInDays !== null ? now + expiresInDays * 86400 : old.expires_at
+    return (await tx.get(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, rotated_from, agent_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING *`, newTokenHash, old.name, old.role, old.tenant_id, now, expiresAt, old.id, old.agent_id)) as ApiTokenRow
+  }))
+}
+
+/** Revokes the token `id` for a route, with the scope filter. Returns the row as it was (the route logs its name). Throws ApiTokenNotFoundError / ApiTokenAlreadyRevokedError. */
+export async function revokeApiTokenInScope(id: number, now: number): Promise<ApiTokenRow> {
+  const scope = apiTokenScope()
+  return runAs.system(D2_JOBS.revokeApiToken, () => dbx.tx(async (tx) => {
+    const row = await readTokenInScope(tx, id, scope)
+    if (!row) throw new ApiTokenNotFoundError(id)
+    if (row.revoked_at !== null) throw new ApiTokenAlreadyRevokedError(id)
+    if (await revokeApiTokenRowInScope(tx, row, scope, now) === 0) throw new ApiTokenAlreadyRevokedError(id)
+    return row
+  }))
+}
+
+/**
+ * The one insert of the browser enrolment (a public request that holds a valid single-use code). The scope is FIXED here, nothing
+ * of it comes from the request: tenant `default`, role `admin`, no expiry, no agent. The caller must have consumed the code first.
+ * The tenants check runs inside the job (the public context cannot see the tenants table).
+ */
+export async function enrollBrowserApiToken(input: { tokenHash: string; name: string; now: number }): Promise<ApiTokenRow> {
+  return runAs.system(D2_JOBS.browserEnroll, () => dbx.tx((tx) => insertApiToken({
+    tokenHash: input.tokenHash, name: input.name, role: 'admin', tenantId: 'default', createdAt: input.now, expiresAt: null,
+  }, tx)))
 }
 
 /**

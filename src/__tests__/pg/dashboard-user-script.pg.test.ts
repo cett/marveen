@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
+import { skipOwnerOnlyCell } from '../helpers/inside-agent-session.js'
 import { verifyPassword } from '../../web/password-hash.js'
 
 const ROOT = join(__dirname, '..', '..', '..')
@@ -45,8 +46,12 @@ function cli(args: string[], stdin = '', pgUrl: string = db.appUrl) {
   })
 }
 
+// The add and reset-password verbs are mutating: inside an agent session the script refuses them by design (exit 77), so this cell is
+// skipped by name there, outside CI. In CI the skip is never silent (skipOwnerOnlyCell throws if the guard refuses there).
+const OWNER_ONLY = 'dashboard-user add and reset-password are refused inside an agent session'
+
 describe('npm run dashboard-user on PostgreSQL (the real script, a child process)', () => {
-  it('add, list and reset-password run against the database, exit 0, and the stored hash is the new password', async () => {
+  it.skipIf(skipOwnerOnlyCell(OWNER_ONLY))('add, list and reset-password run against the database, exit 0, and the stored hash is the new password', async () => {
     const added = await cli(['add', 'person-a', '--password-stdin'], PASSWORD)
     expect(added.status, added.stderr).toBe(0)
     expect(added.stdout).toBe('Created dashboard login "person-a".\n')

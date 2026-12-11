@@ -17,7 +17,7 @@
 // SECURITY NOTE: this key's value contains live peer bearer tokens
 // (inboundToken/outboundToken) -- the same sensitivity the file had at 0600.
 // system_config carries no per-row file permission of its own, but it lives
-// inside claudeclaw.db, which is unconditionally 0600 (src/db/connection.ts)
+// inside the database (on SQLite the file is created 0600 by src/db/connection.ts)
 // -- the same protection vault_bindings' migration note relies on.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

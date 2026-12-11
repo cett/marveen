@@ -81,6 +81,8 @@ export const BACKGROUND_JOBS = {
   'shutdown-flush': { file: 'src/web.ts', role: 'system', note: 'flushes the running state on SIGTERM' },
   'embeddings-stage': { file: 'src/db/pg-copy/embeddings.ts', role: 'system', note: 'PostgreSQL cutover only: the embeddings stage of the SQLite to PostgreSQL copy reads the memories and workspace documents that need a vector, across tenants' },
   'hook-tenant-reads': { file: 'src/db/hook-tenant-reads.ts', role: 'system', note: 'the tenant gates of the hooks (stdlib Python, no database driver) ask the dashboard for the facts of a prompt (messages, bindings, tasks, grants, the agent context) and for one upsert of the caller\'s own agent_tenant_context row. Cross-tenant by nature: a message stamped with another tenant, a skill grant, an unknown context row with an empty tenant. Fixed queries with bound parameters; the agent id is the caller\'s token and a message counts only when it is addressed to that agent (checked in the route and in the query result)' },
+  'orphan-children-count': { file: 'src/db/orphan-children.ts', role: 'system', note: 'the one-shot operator count of child rows whose parent is gone, per via_parent table: reads only, deletes nothing' },
+  'tenant-count': { file: 'src/db/tenant-counts.ts', role: 'system', note: 'the weekly per-tenant row count of memories, artifacts and workspace_docs (read only, one GROUP BY per table); WARN at 15 000 rows of one tenant (docs/pg-rls-performance)' },
   'budget-alert-check': { file: 'src/costops/budget-alert-job.ts', role: 'system', note: 'the one-shot budget check: reads the default tenant cost budgets and sums token_usage / token_usage_monthly across agents and tenants, writes nothing to the db (the cooldown is a file)' },
   'hook-watchdog-record': { file: 'src/db/hook-watchdog-record.ts', role: 'system', note: 'the context watchdog hook (stdlib Python, no database driver) sends the usage row, the agent.turn / model.call spans and the stale-turn close of one PostToolUse call in ONE request, and gets the restart-gate threshold back. The tenant stamps are computed here with the two server resolvers (token_usage: resolveAgentTenant, otel_spans: resolveWriteTenant), which a request tenant context cannot write for a shared or a no-tenant agent. Fixed statements with bound parameters; the agent is the token\'s, every span write and the close are filtered on it in SQL, the threshold read is fixed on agent_id and setting_key' },
   'hook-gate-audit': { file: 'src/db/hook-gate-audit.ts', role: 'system', note: 'the PreToolUse gates (stdlib Python, no database driver) send their decision counts and deny rows in ONE request; the job writes gate_decision_counts (D2, privileged only) and hook_audit_log rows with a NULL tenant (class B: a NULL tenant is writable by a privileged context only) in one transaction. Fixed statements with bound parameters; the agent id is the caller\'s token, every value was validated by the route against the fixed gate, decision and reason sets' },
@@ -106,6 +108,7 @@ export const NOT_DB_TIMER_FILES: Record<string, string> = {
   'src/agent.ts': 'typing indicator while the model runs',
   'src/web/db-context-report.ts': 'reads the counter, no db',
   'src/web/stuck-input-watcher.ts': 'tmux panes',
+  'src/web/tmux-callsite-stats.ts': 'opt-in tmux call-site counter: the 60 s flush only logs in-memory counts, never reaches the db (imports only the logger), and its timer is unref-ed',
   'src/web/update-checker.ts': 'git fetch',
   'src/web/worker-liveness.ts': 'worker session liveness',
 }
@@ -117,6 +120,16 @@ export const NOT_DB_TIMER_FILES: Record<string, string> = {
 // request is over. So the job openers below (systemJob, the tenant lookup and runAsAgentJob) open a context WITHOUT
 // a trace. The request opener (`runAsRequest`) and a `runAs` a route calls itself keep the default: the trace is inherited.
 const JOB_CONTEXT: RunAsOptions = { inheritTrace: false }
+
+/**
+ * The agent id a request opens its context with. Only a `fleet_agent` token runs as an agent. Any other role keeps its
+ * tenant context even when its token carries an agent id: the main agent's own token is an admin token bound to the main
+ * agent, and it must stay a tenant caller (an agent context cannot write the authority tables, migration 0013). The one
+ * place that decides this, so a simplification of the condition is a visible change with a cell against it.
+ */
+export function requestAgentId(role: string | undefined, tokenAgentId: string | undefined): string | undefined {
+  return role === 'fleet_agent' ? tokenAgentId : undefined
+}
 
 /**
  * The context of a request, from what the auth gate resolved: an agent token runs as that agent in its tenant, a

@@ -7,6 +7,7 @@ import {
   listApprovalEvents, consumeApproval, claimApproval, createApprovalOnce,
   CONSUME_REPLAY_WINDOW_S, approvalContentHash, isContentHash,
 } from '../db.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 const HASH = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -24,7 +25,7 @@ async function decided(opts: {
     tenant_id: opts.tenant ?? 'default', human_only: true, content_hash: opts.hash === undefined ? HASH : opts.hash,
   })
   const status = opts.status ?? 'approved'
-  expect(await resolveApproval(id, status, 'human:session:owner', null, opts.via === undefined ? 'dashboard_session' : opts.via)).toBe(true)
+  expect(await asAdmin(() => resolveApproval(id, status, 'human:session:owner', null, opts.via === undefined ? 'dashboard_session' : opts.via))).toBe(true)
   if (opts.resolvedAt !== undefined) getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(opts.resolvedAt, id)
   return id
 }
@@ -343,7 +344,7 @@ describe('createApprovalOnce', () => {
 
   it('a decided request is no longer open: the same hash again opens a new one', async () => {
     await createApprovalOnce({ ...req, id: 'a' })
-    await resolveApproval('a', 'rejected', 'human:session:owner', null, 'dashboard_session')
+    await asAdmin(() => resolveApproval('a', 'rejected', 'human:session:owner', null, 'dashboard_session'))
     expect(await createApprovalOnce({ ...req, id: 'b' })).toMatchObject({ ok: true, deduplicated: false, approval: { id: 'b' } })
   })
 

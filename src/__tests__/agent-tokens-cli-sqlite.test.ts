@@ -9,6 +9,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
+import { skipOwnerOnlyCell } from './helpers/inside-agent-session.js'
+
+// The cells spawn the real script with a mutating verb. Inside an agent session the script refuses those verbs by design (exit 77),
+// so the cells are skipped by name there, outside CI. The refusal cells in agent-session-guard.test.ts run in every session.
+const OWNER_ONLY = 'agent-tokens mutating verbs are refused inside an agent session'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -26,7 +31,7 @@ function cli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
 const operatorFile = () => join(storeDir, '.operator-token')
 const sharedFile = () => join(storeDir, '.dashboard-token')
 
-describe('agent-tokens on SQLite: one cell per verb', () => {
+describe.skipIf(skipOwnerOnlyCell(OWNER_ONLY))('agent-tokens on SQLite: one cell per verb', () => {
   it('issue-operator issues, then keeps; the file is 0600 and neither stream carries the value', () => {
     const a = cli(['issue-operator'])
     expect(a.status, a.stderr).toBe(0)

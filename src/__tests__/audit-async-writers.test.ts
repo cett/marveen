@@ -141,6 +141,7 @@ describe('audit writers: a driver failure reaches the caller (an audit row must 
 describe('audit prunes: every statement is awaited (slow driver)', () => {
   it('pruneAuditLogs clears the four audit tables, the hook table and the spans', async () => {
     await dbx.run("INSERT INTO config_change_log (key, old_value, new_value, actor, created_at) VALUES ('k', 'a', 'b', 'u', ?)", OLD)
+    await seedDbx(dbx).run("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('i', 'i', ?, ?, 'default') ON CONFLICT DO NOTHING", OLD, OLD) // the parent: idea_status_log has a foreign key
     await seedDbx(dbx).run("INSERT INTO idea_status_log (idea_id, from_status, to_status, actor, created_at) VALUES ('i', NULL, 'new', 'u', ?)", OLD)
     await dbx.run("INSERT INTO store_file_audit (rel_path, event_type, is_sensitive, created_at) VALUES ('p', 'create', 0, ?)", OLD)
     await dbx.run("INSERT INTO agent_audit_log (agent_id, entity, action, created_at) VALUES ('a', 'agent', 'create', ?)", OLD)
@@ -339,6 +340,7 @@ describe('queryAuditLog: the total of every source is a number (a lost await wou
 
   async function seedOneRowPerSource() {
     await logConfigChange('some.key', 'old', 'new', 'actor-a')
+    await seedDbx(dbx).run("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('i', 'i', ?, ?, 'default') ON CONFLICT DO NOTHING", NOW, NOW) // the parent: idea_status_log has a foreign key
     await seedDbx(dbx).run("INSERT INTO idea_status_log (idea_id, from_status, to_status, actor, created_at) VALUES ('i', NULL, 'new', 'u', ?)", NOW)
     await logStoreFileEvent('dir/file.md', 'create', 0, 12, 'agent-a', 'tenant-a')
     await dbx.run("INSERT INTO daily_logs (agent_id, date, content, created_at) VALUES ('agent-a', '2026-10-28', 'c', ?)", NOW)

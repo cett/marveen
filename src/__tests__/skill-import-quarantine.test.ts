@@ -39,6 +39,7 @@ import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import { inspectArchiveListing, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES } from '../web/skill-import-quarantine.js'
 import { regenSkillFilesFromSQL } from '../web/skill-regen.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { MAX_SKILL_CONTENT_BYTES } from '../skill-files.js'
 
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
 
@@ -371,5 +372,84 @@ describe('the archive listing is judged before anything is unzipped', () => {
   })
   it('header and footer lines of the listing are ignored', () => {
     expect(inspectArchiveListing(['Archive:  a.skill', 'Zip file size: 100 bytes, number of entries: 1', line('-', 10), '1 file, 10 bytes uncompressed'].join('\n'))).toBeNull()
+  })
+})
+
+// A SKILL.md over the text ceiling (MAX_SKILL_CONTENT_BYTES) is refused by the db layer before any row exists. The importer keeps
+// going per skill, so the refusal is named in `refused` with the limit, and nothing is recorded for that skill.
+describe('an archive whose SKILL.md is over the text ceiling', () => {
+  const OVER = SKILL_MD + 'x'.repeat(MAX_SKILL_CONTENT_BYTES)
+  const AT = SKILL_MD + 'x'.repeat(MAX_SKILL_CONTENT_BYTES - Buffer.byteLength(SKILL_MD))
+  const bigZip = (md: string, dir = 'demo-a') => zip([{ name: `${dir}/SKILL.md`, data: md }])
+
+  it.each([
+    ['global', (a: Buffer) => importGlobal(a), 'global/demo-a'],
+    ['agent', (a: Buffer) => importAgent('agent-a', a), 'agent/agent-a/demo-a'],
+  ] as Array<[string, (a: Buffer) => ReturnType<typeof importGlobal>, string]>)('%s import: refused with the limit in the hint, no row, no revision, no staging left', async (_n, run, id) => {
+    const r = await run(bigZip(OVER))
+    // the only skill of the archive is refused: the route answers 400 with that hint (not a 500, not "Recording the skill failed")
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ error: 'invalid_value', field: 'file', hint: expect.stringMatching(/too large.*max \d+ bytes/i) })
+    expect(skillRow(id)).toBeUndefined()
+    expect(revs(id)).toHaveLength(0)
+    expect(stagingDirs()).toEqual([])
+  })
+
+  it('a good skill next to an over-ceiling one is still recorded (the importer goes on per skill)', async () => {
+    const r = await importGlobal(zip([
+      { name: 'demo-a/SKILL.md', data: SKILL_MD },
+      { name: 'demo-b/SKILL.md', data: OVER.replace('demo-a', 'demo-b') },
+    ]))
+    expect(r.status).toBe(202)
+    expect(r.body.imported).toEqual(['demo-a'])
+    expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringMatching(/too large/i) }])
+    expect(skillRow('global/demo-b')).toBeUndefined()
+  })
+
+  it('a SKILL.md exactly at the ceiling is recorded', async () => {
+    expect(Buffer.byteLength(AT)).toBe(MAX_SKILL_CONTENT_BYTES)
+    const r = await importGlobal(bigZip(AT))
+    expect(r.status).toBe(202)
+    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
+  })
+})
+
+// A frontmatter name with a line terminator (CR, U+2028, U+2029) is refused by the db layer before any row exists; the importer goes on
+// per skill, so the refusal is named in `refused` with the character, as the over-ceiling one is.
+describe('an archive whose SKILL.md has a frontmatter name with a line terminator', () => {
+  const CHARS: Array<[string, string]> = [['CR', '\r'], ['U+2028', String.fromCharCode(0x2028)], ['U+2029', String.fromCharCode(0x2029)]]
+  const badMd = (ch: string, name = 'demo-a') => `---\nname: ${name}${ch}x\ndescription: does a thing\n---\n# body\n`
+
+  it.each(CHARS)('%s: the global import answers 400 with the character in the hint, no row, no revision', async (label, ch) => {
+    const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: badMd(ch) }]))
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ error: 'invalid_value', field: 'file', hint: expect.stringContaining(label) })
+    expect(skillRow('global/demo-a')).toBeUndefined()
+    expect(revs('global/demo-a')).toHaveLength(0)
+    expect(stagingDirs()).toEqual([])
+  })
+
+  it('the agent import refuses it the same way', async () => {
+    const r = await importAgent('agent-a', zip([{ name: 'demo-a/SKILL.md', data: badMd('\r') }]))
+    expect(r.status).toBe(400)
+    expect(r.body.hint).toContain('CR')
+    expect(skillRow('agent/agent-a/demo-a')).toBeUndefined()
+  })
+
+  it('a good skill next to a refused one is still recorded, and the refused one is named', async () => {
+    const r = await importGlobal(zip([
+      { name: 'demo-a/SKILL.md', data: SKILL_MD },
+      { name: 'demo-b/SKILL.md', data: badMd(String.fromCharCode(0x2028), 'demo-b') },
+    ]))
+    expect(r.status).toBe(202)
+    expect(r.body.imported).toEqual(['demo-a'])
+    expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringContaining('U+2028') }])
+    expect(skillRow('global/demo-b')).toBeUndefined()
+  })
+
+  it('a CRLF SKILL.md is recorded', async () => {
+    const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: SKILL_MD.replace(/\n/g, '\r\n') }]))
+    expect(r.status).toBe(202)
+    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
   })
 })

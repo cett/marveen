@@ -87,6 +87,10 @@ TOL_ABS="${PG_DRILL_TOL_ABS:-2}"
 TOL_PCT="${PG_DRILL_TOL_PCT:-10}"
 # The fixed list of key tables: the ones whose loss would hurt first, each populated on a live install.
 TABLES="${PG_DRILL_TABLES:-memories kanban_cards workspace_docs schedules dashboard_users agent_messages tenants system_config conversation_log}"
+# Small tables whose rows change only by operator action: ANY difference between the restored copy and the live database fails
+# (tolerance 0, a per-table override of the symmetric tolerance below). A config change between the backup and the drill is
+# reported as a failure on purpose: a fresh backup and a rerun settle it.
+ZERO_TOL_TABLES="tenants system_config dashboard_users"
 
 # --- the single summary line, printed by the EXIT trap so it is always the last line ----------------------------------
 RC=1
@@ -320,10 +324,13 @@ for t in ${TABLES}; do
   if ! [[ "${l}" =~ ^[0-9]+$ ]]; then PROBLEMS="${PROBLEMS}${t}: cannot be counted in the live database; "; continue; fi
   SUM_RESTORED=$((SUM_RESTORED + r)); SUM_LIVE=$((SUM_LIVE + l))
   allowed=$((r * TOL_PCT / 100)); [[ ${allowed} -lt ${TOL_ABS} ]] && allowed=${TOL_ABS}
+  zero_tol=0; case " ${ZERO_TOL_TABLES} " in *" ${t} "*) zero_tol=1 ;; esac
   if [[ ${r} -eq 0 && ${l} -gt 0 ]]; then
     PROBLEMS="${PROBLEMS}${t}: restored copy is empty, live has ${l}; "
   elif [[ ${l} -eq 0 && ${r} -gt 0 ]]; then
     PROBLEMS="${PROBLEMS}${t}: live table is empty, restored has ${r}: a wipe, or the backup role cannot see the rows; "
+  elif [[ ${zero_tol} -eq 1 && ${l} -ne ${r} ]]; then
+    PROBLEMS="${PROBLEMS}${t}: differs by $((l - r)) (live minus restored), zero tolerance for this table: the table changed after the backup; a fresh backup and a rerun settle it; "
   elif [[ $((l - r)) -gt ${allowed} ]]; then
     PROBLEMS="${PROBLEMS}${t}: live ${l} is ahead of restored ${r} by more than ${allowed}; "
   elif [[ $((r - l)) -gt ${allowed} ]]; then

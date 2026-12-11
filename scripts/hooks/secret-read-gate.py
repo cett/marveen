@@ -48,6 +48,35 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     on ripgrep skipping dotfiles, where the token files sit;
   * a grep whose pattern the parse cannot tell from its files (`-f`, `-m 5`, `-er`: an option with a value) reads every
     plain word as a path; a plain simple grep reads its first word as the pattern, which is not judged as a path;
+  * text built at run time that the gate cannot read: `bash -c "$X"`, `eval "$X"`, `env -S "$X"` and a `${x}` whose value the text
+    does not show (an expansion with a default or an alternative is read both ways, the rest is runtime-built text), what `cat FILE`
+    or any program other than echo and printf prints into a shell (`cat f | bash`, `bash <(cat f)`), `source FILE` of an ordinary
+    file (standard input and `<( echo ... )` are read), aliases, functions, `python -c`,
+    `ssh host cmd`, `perl system`, `parallel`, `watch`, `flock -c`, `script`, `su -c`;
+  * a word that is nothing but an expansion and the operand of a recursive reader (`grep -r foo $DIR`) is judged as typed, not as
+    empty: dropping it would turn the command into a search of the current directory (the glued forms, `grep -rn foo store$(true)`,
+    are read as empty);
+  * a shell that is handed TEXT (`echo 'cmd' | bash WORD`, `bash WORD <<< 'cmd'`, `. WORD`) is judged by the written WORD of its script
+    file; the gate keeps no state (no variable value, no link, no working directory), so these spellings of standard input are NOT
+    recognised, and a harmful text handed to the shell through them is not refused:
+      - a path built at run time: an expansion in the word (`x=dev; echo 'cmd' | bash /$x/stdin`, also without the assignment in the
+        same command), a leading tilde (`echo 'cmd' | bash ~/stdin`) and a bare variable (`echo 'cmd' | bash $P`);
+      - a link the agent makes itself (`ln -s /dev/stdin x; echo 'cmd' | bash x`);
+      - a relative word after a `cd` (`cd /dev; echo 'cmd' | bash stdin`).
+    What IS read as standard input: the literal names, the folded forms (`/dev/./stdin`, `//dev/stdin`, `/dev/../dev/stdin`), a glob or
+    a brace group that can reach them (`/dev/st?in`, `/dev/std{in,}`), and any path that lies under `/dev` or `/proc` once folded.
+    The gate is a TEXT + REALPATH denylist: it does not follow the value of a variable, a link or the working directory. The run-time
+    forms are handled in a separate change, not in this one;
+  * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
+  * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
+    being read (Python's own glob translation is quadratic on it);
+  * time: two size ceilings bound the work, both enforced at the top of `check_bash`: MAX_TEXT = 200000 characters (a longer command is
+    refused unread) and MAX_OPENERS = 4000 expansion openers (`$[`, `${`, `$(`, backtick: a linear count, refused above it). A flood of
+    GLOB words with no opener in them stays under both ceilings and costs one glob look-up per word: `echo` and 49000 times `[a] `
+    (196005 characters, the longest such text) measured 5.3 s to 10 s depending on the machine load; a flood of `*` words costs the size of the
+    directory per word and is NOT bounded by these ceilings (99000 times `* ` = 198005 characters did not finish in 300 s in a large
+    directory). Past the 10 s the harness gives a call, the harness timeout blocks the call (`onFailure: block`, proven live: a timeout
+    is a refusal): late, never a pass. The shapes the timing cells measure stay under 5 s, nothing more is claimed;
   * a process that is not a tool call of this session (a script the agent starts that reads the file);
   * the key staying readable by the same OS user: the owner chose a hook-level guard, not an OS permission.
 It stops the careless or lazily prompted read, not a determined bypass.
@@ -99,6 +128,11 @@ GREP_FAMILY = frozenset(('grep', 'egrep', 'fgrep', 'ggrep', 'zgrep', 'ugrep'))
 RG_FAMILY = frozenset(('rg', 'ag', 'ack'))
 FIND_EXEC = frozenset(('-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprintf', '-fls'))
 MAX_TEXT = 200000
+# Openers of an expansion (`$[`, `${`, `$(`, a backtick) one command may hold, counted in the text, closed or not. A real command has
+# a few dozen. Past the cap the passes behind (a glob look-up per word that holds an opener: measured 0.3 to 0.4 ms each, 20 s for
+# 66000 `$[` in one command) would run into the 10 s the harness gives a call, so the text is refused up front. Linear.
+MAX_OPENERS = 4000
+_OPENERS = ('$[', '${', '$(', '`')
 
 
 class Block(Exception):
@@ -116,7 +150,16 @@ def deny(why: str, protected=None) -> None:
 # ---------------------------------------------------------------------------------------------------
 
 def _real(path: str) -> str:
-    return os.path.realpath(path)
+    """The real path of `path`: every symlink and `..` followed. THE ONE PLACE the gate resolves a path (every other call goes through here).
+    When the kernel refuses to walk the path (`PermissionError` on `/proc/1/root`, `/proc/1/cwd`: the links of another user's process, a
+    path that vanished mid-walk: `FileNotFoundError`, any other `OSError` of the walk), the reader of the command cannot follow it either,
+    so the LEXICALLY folded absolute path is returned: no link is followed, which only means the protected-file test runs on the written
+    form. Nothing else is caught: any other exception is an internal error, which is exit 2 (fail closed). The rule for a script word under
+    `/dev` or `/proc` (`_is_stdin_path`) works on the text and does not call this."""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return os.path.normpath(os.path.abspath(path))
 
 
 STORE_REAL = _real(STORE)
@@ -495,15 +538,32 @@ def _shell_glob(pat: str) -> str:
     return re.sub(r'\[\^', '[!', pat)
 
 
+_MAX_OPEN_BRACKETS = 64      # `[` behind the last `]` of a glob that the gate still hands to a glob reader
+
+
+def _glob_too_wild(pat: str) -> bool:
+    """A glob with a long run of `[` that nothing closes (`$[$[$[...`). Python's own translation of a glob (fnmatch, so
+    glob.iglob too) looks for the closing `]` of every such `[` to the end of the word: quadratic, 16 s for 20000 of them, over
+    the 10 s of the harness. No glob a person types has more than a few; a word that has is judged as selecting the protected
+    file (the same answer as for a glob with too many matches), never read. Counted over the whole word AND over every path
+    segment: glob.iglob matches each segment on its own, so a `]` in a later segment (`[[[...[/]`) closes nothing of the first."""
+    if pat.count('[', pat.rfind(']') + 1) > _MAX_OPEN_BRACKETS:
+        return True
+    return any(seg.count('[', seg.rfind(']') + 1) > _MAX_OPEN_BRACKETS for seg in pat.split('/') if len(seg) > _MAX_OPEN_BRACKETS)
+
+
 def _may_match_name(pat: str, name: str) -> bool:
     """Could the shell glob `pat` select the file name `name`? A POSIX class ([[:lower:]]) is not translated: it is
-    judged as a match."""
-    return '[:' in pat or fnmatch.fnmatchcase(name, _shell_glob(pat))
+    judged as a match, and so is a glob that is too wild to translate (`_glob_too_wild`)."""
+    return '[:' in pat or _glob_too_wild(pat) or fnmatch.fnmatchcase(name, _shell_glob(pat))
 
 
 def _glob_regex(pat: str):
     """A path glob as a regex: `**` spans directories, `*` and `?` stay inside one segment and DO match a
-    leading dot (the conservative reading: a tool that skips dotfiles is not relied on)."""
+    leading dot (the conservative reading: a tool that skips dotfiles is not relied on). A glob that is too wild to read
+    (`_glob_too_wild`) is an unreadable pattern: re.error, which every caller judges as a match."""
+    if _glob_too_wild(pat):
+        raise re.error('too many unclosed brackets')
     i, out = 0, ''
     while i < len(pat):
         c = pat[i]
@@ -545,7 +605,7 @@ def _glob_matches_name(glob: str, rel_dir: str, name: str, any_depth: bool) -> b
         if not alt:
             continue
         if '/' not in alt.strip('/') and any_depth:
-            if fnmatch.fnmatchcase(name, alt.lstrip('!')):
+            if _glob_too_wild(alt) or fnmatch.fnmatchcase(name, alt.lstrip('!')):
                 return True
             continue
         try:
@@ -1034,28 +1094,114 @@ def _words(line: str) -> list:
     try:
         toks = shlex.split(line, posix=True)
     except ValueError:
+        # an unparsable line (a comment with an odd quote, `# it's`: shlex has no comment) is cut at spaces; a name that a quote or a
+        # backslash cuts short is braced in the TEXT first, so that `"$x"grep` is read as `${x}grep` here as well (never as `$xgrep`)
         out = []
-        for w in line.split():
+        for w in _raw_cut(line).split():
             q = _QWord(re.sub(r'[\\\'"]', '', w))
             out.append(q)
         return out
     scanned = _scan_masks(line)
     agree = scanned is not None and len(scanned) == len(toks) and all(t == s[0] for t, s in zip(toks, scanned))
+    hint = _CUT_NAME_HINT.search(line) is not None
+    view = _shlex_view(line) if hint else None
+    if view is not None and len(view) != len(toks):
+        view = None
+    if hint and view is None:
+        # the cut names could not be placed through the view of shlex (it did not parse, or read other words than the main reading):
+        # never a silent pass. The names are braced in the text and the line is split again; no quote state (it is unknown)
+        try:
+            toks = shlex.split(_raw_cut(line), posix=True)
+        except ValueError:
+            pass
+        agree = False
     out = []
     for k, t in enumerate(toks):
+        mask = scanned[k][1] if agree else None      # the scanner and shlex must read the same words, or the state is unknown
+        if view is not None:
+            t, mask = _brace_cut_names(t, view[k][0], mask)
         q = _QWord(t)
-        q.mask = scanned[k][1] if agree else None      # the scanner and shlex must read the same words, or the state is unknown
+        q.mask = mask
         out.append(q)
     return out
 
 
+# `"$x"grep`, `gr"$x"ep`, `$x'grep'`, `$x\grep`, `$x""grep`: the shell ends the name `x` at the quote or the backslash (the word is the
+# value of `x` and `grep`), but the word as shlex returns it, quotes removed, reads `$xgrep` (a variable of another name). A name that
+# a removed quote cuts is written `${x}` so that every rule that reads an expansion (an empty word, a word that may be the command
+# word) reads this one too.
+_CUT_NAME_HINT = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*["\'\\]')
+_RAW_CUT = re.compile(r'\$([A-Za-z_][A-Za-z0-9_]*)(?=["\'\\])')
+
+
+def _raw_cut(line: str) -> str:
+    """The line with every `$name` that a quote or a backslash follows written `${name}`, by the TEXT alone (no parse, no quote state):
+    the reading of a line that shlex does not parse or that the view does not fit. It braces a `$name` in single quotes too (a
+    superset: the word then reads as an expansion, which only adds readings)."""
+    return _RAW_CUT.sub(lambda m: '${' + m.group(1) + '}', line)
+_NAME_START = re.compile(r'[A-Za-z_]')
+_NAME_CHAR = re.compile(r'[A-Za-z0-9_]')
+
+
+def _brace_cut_names(text: str, kept: list, mask):
+    """`(text, mask)` of a word with every `$name` that a removed quote or backslash cuts short written as `${name}`. `kept[i]` is the
+    index in the command line of character i of `text` (a gap between two neighbours is a character that was removed). The braces
+    are marked quoted in the mask (literal to the brace expansion). The word itself when no name is cut."""
+    n = len(text)
+    if len(kept) != n or (mask is not None and len(mask) != n):
+        return text, mask
+    out, out_mask, i, changed = [], [], 0, False
+    while i < n:
+        if text[i] == '$' and i + 1 < n and _NAME_START.match(text[i + 1]) and kept[i + 1] == kept[i] + 1:
+            j = i + 2
+            while j < n and _NAME_CHAR.match(text[j]) and kept[j] == kept[j - 1] + 1:
+                j += 1
+            if j < n and _NAME_CHAR.match(text[j]):      # the name goes on in the text, but not in the line: a quote or a backslash was in between
+                changed = True
+                out.append('$' + '{' + text[i + 1:j] + '}')
+                if mask is not None:
+                    out_mask.extend([mask[i], True] + mask[i + 1:j] + [True])
+                i = j
+                continue
+        out.append(text[i])
+        if mask is not None:
+            out_mask.append(mask[i])
+        i += 1
+    if not changed:
+        return text, mask
+    return ''.join(out), (out_mask if mask is not None else None)
+
+
+# Where a shell text is cut into simple commands. The `&` of `>&2`, `2>&1`, `<&0` and the `|` of `>|file` belong to a redirection
+# operator: cutting there leaves the redirection's number or file as the "command word" (`2>&1 grep -r ...` would be judged as
+# the command `1 grep -r ...`). `&>` is a redirection too.
+_STATEMENT_SEPARATORS = r'[\n;]|&&|\|\||&(?!>)'
+_COMMAND_SEPARATORS = r'[\n;]|&&|\|\||\||&(?!>)'
+
+
+def _ends_in_redirect(piece: str) -> bool:
+    """A piece that ends in `>` or `<` was cut at the `&` of `>&2` / `2>&1` or at the `|` of `>|file`: the first word of the next
+    piece is the number or the file of that redirection. Not judged by the raw character in front of the cut (an escaped `\\>` is
+    no operator): the next piece is read BOTH ways, so no reading is lost."""
+    return piece.rstrip()[-1:] in ('>', '<')
+
+
 def _commands(text: str) -> list:
-    """The simple commands of a shell text as token lists. Never raises: an unparsable line is cut at spaces."""
+    """The simple commands of a shell text as token lists. Never raises: an unparsable line is cut at spaces. A piece behind a
+    cut that may be inside a redirection operator (see _ends_in_redirect) is also given without its first word."""
     out = []
-    for line in re.split(r'[\n;]|&&|\|\||\||&(?!>)', text[:MAX_TEXT]):
-        line = line.strip()
-        if line:
-            out.append(_words(line))
+    prev = ''
+    for line in re.split(_COMMAND_SEPARATORS, text[:MAX_TEXT]):
+        stripped = line.strip()
+        if stripped:
+            words = _words(stripped)
+            out.append(words)
+            if _ends_in_redirect(prev):
+                if len(words) > 1:
+                    out.append(words[1:])
+                if words[0][:1] == '-' and len(words[0]) > 1:
+                    out.append([_QWord(words[0][1:])] + words[1:])      # `>&-grep`: the descriptor is closed, `grep` follows
+        prev = line
     return out
 
 
@@ -1063,10 +1209,17 @@ def _pipelines(text: str) -> list:
     """The pipelines of a shell text: a list of segments (token lists) per pipeline. A pipeline ends at `;`, a newline,
     `&&`, `||` or `&`; its segments are cut at a single `|` (`|&` too)."""
     out = []
-    for stmt in re.split(r'[\n;]|&&|\|\||&(?!>)', text[:MAX_TEXT].replace('|&', '|')):
+    prev, prev_segs = '', []
+    for stmt in re.split(_STATEMENT_SEPARATORS, text[:MAX_TEXT].replace('|&', '|')):
         segs = [_words(s.strip()) for s in stmt.split('|') if s.strip()]
         if len(segs) > 1:
             out.append(segs)
+        if _ends_in_redirect(prev) and prev_segs and segs:
+            # `find STORE 2>&1 | xargs cat` was cut at the `&`: the pipeline goes on behind the redirection's number
+            merged = prev_segs[:-1] + [prev_segs[-1] + segs[0][1:]] + segs[1:]
+            if len(merged) > 1:
+                out.append(merged)
+        prev, prev_segs = stmt, segs
     return out
 
 
@@ -1102,24 +1255,327 @@ def _skip_wrappers(toks: list) -> list:
     return toks[i:]
 
 
-def _empty_head_variants(all_toks: list):
-    """The command as typed, then the same command with each leading word that holds a command substitution or a backtick pair
-    dropped, or cut back to the text behind its last `)` or backtick (`$(:)grep` is the word `grep`). Such a word can expand to
-    nothing at run time (`$(true) grep -rn foo .` runs the grep), which the text cannot show: the word behind it is then the
-    head, so it is judged as the head as well (a superset: a word that is never empty only makes the second reading an
-    over-refusal). At most BODY_MAX_DEPTH variants, the last one with every such word dropped."""
+# ---------------------------------------------------------------------------------------------------
+# Candidate heads (the command word of a simple command)
+# ---------------------------------------------------------------------------------------------------
+# The command word of a simple command is NOT always the first word: a redirection (`2>/dev/null grep ...`, `>eval grep ...`),
+# an assignment, a wrapper with its options (`sudo -n grep ...`, `env -i grep ...`) and a word that can expand to nothing (`$x grep`,
+# `$(true) grep`, `grep$(true)`) all come before or inside it. The text cannot show which of those words a shell drops, so the
+# gate does not pick ONE head: `_head_candidates` yields every word that could be the command word, given that everything in front
+# of it can be skipped, and each candidate is judged by the same head rules (`_judge_head`). A redirection never changes which
+# program runs, so reading it as skipped cannot over-refuse; an expansion read as empty is a superset, documented as such (a word
+# that is never empty only makes the extra reading an over-refusal, and only when a recursive reader of the store really follows).
+_NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_DEFAULT_OP = re.compile(r'[A-Za-z_][A-Za-z0-9_]*:?[-+=](.*)', re.S)
+_SPECIAL_PARAMS = '!?@*#$-0123456789'
+_EXPANSION_COMBOS = 5      # `${x:-V}` spans of one word whose empty / default readings are combined in full (2**5 words); more get the two uniform readings
+_DEFAULT_DEPTH = 6         # nesting of `${a:-${b:-V}}` that is followed; deeper reads as empty
+# a redirection word: an optional fd (`2`, `{var}`), the operator, and the target when it is glued to it (`2>/dev/null`, `>eval`).
+# `<(` and `>(` are process substitutions (an operand), not redirections.
+_REDIRECT = re.compile(r'^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(&>>?|>>|>\||>&|<&|<<<|<<-?|<>|>|<)(.*)$', re.S)
+
+
+def _is_redirect_word(w: str) -> bool:
+    """A word that is a redirection of its command (`2>/dev/null`, `>f`), not an argument that merely STARTS like one: the text
+    `'2>/dev/null grep -rn foo store'` handed to `echo` is one quoted word whose first characters are an operator, and it is the
+    text of the script. The operator characters must be unquoted (the quote state of the word, when it is known)."""
+    m = _REDIRECT.match(w)
+    if not m:
+        return False
+    mask = getattr(w, 'mask', None)
+    if mask is not None and len(mask) == len(w):
+        return not any(mask[:len(w) - len(m.group(2))])
+    # no quote state (a word of the quote-aware lexer): a word with a blank in it is read as text, which is judged on top of the
+    # command (a superset: only a redirection whose quoted target holds a blank, `>"a b"`, is read as an argument too)
+    return re.search(r'\s', w) is None
+
+
+_HEAD_WRAPPERS = frozenset(_WRAPPERS + ('timeout', 'xargs', 'ionice', 'stdbuf', 'setsid'))
+# the options of a wrapper that take a value (the next word, or attached): short letters and long names. Every other option
+# word of a wrapper is read as one without a value; a word behind an option is a candidate head in both readings only where the
+# option is listed here.
+_WRAPPER_VALUED = {
+    'sudo': ('ughpCDRTU', frozenset(('user', 'group', 'host', 'prompt', 'close-from', 'chdir', 'chroot', 'role', 'type', 'other-user'))),
+    'env': ('uCS', frozenset(('unset', 'chdir', 'split-string'))),
+    'nice': ('n', frozenset(('adjustment',))),
+    'timeout': ('sk', frozenset(('signal', 'kill-after'))),
+    'ionice': ('cnpPu', frozenset(('class', 'classdata', 'pid', 'pgid', 'uid'))),
+    'stdbuf': ('ioe', frozenset(('input', 'output', 'error'))),
+    'exec': ('a', frozenset()),
+    'time': ('fo', frozenset(('format', 'output'))),
+}
+_DURATION = re.compile(r'[0-9][0-9.]*[smhd]?')
+# the words whose head rules can deny: a candidate head outside this set is not judged (it cannot reach the store by itself)
+_READER_HEADS = GREP_FAMILY | RG_FAMILY | ARCHIVERS | COPIERS | frozenset(('find',))
+
+
+def _spans_end(w: str, i: int, opener: str, closer: str) -> int:
+    """The index just behind the closer that matches the opener at w[i] (nesting counted), or len(w) when there is none."""
+    depth = 0
+    for j in range(i, len(w)):
+        c = w[j]
+        if c == opener:
+            depth += 1
+        elif c == closer:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return len(w)
+
+
+def _expansion_spans(w: str, depth: int = 0) -> list:
+    """The expansions of a word as [(start, end, readings)]: `$(...)`, a backtick pair, `${...}`, `$name` and `$!`-like special
+    parameters. `readings` are what the span may be replaced by: the empty string, and for `${x:-V}`, `${x:+V}`, `${x-V}`,
+    `${x+V}` (and `=`) also V (its own expansions read by their last reading). One pass, linear: a span that does not close
+    runs to the end of the word, and a span inside another is part of it."""
+    spans, i, n = [], 0, len(w)
+    while i < n:
+        c = w[i]
+        if c == '`':
+            j = w.find('`', i + 1)
+            end = n if j < 0 else j + 1
+            spans.append((i, end, ('',)))
+            i = end
+        elif c == '$' and i + 1 < n:
+            d = w[i + 1]
+            if d == '(':
+                end = _spans_end(w, i + 1, '(', ')')
+                spans.append((i, end, ('',)))
+            elif d == '{':
+                end = _spans_end(w, i + 1, '{', '}')
+                m = _DEFAULT_OP.fullmatch(w[i + 2:end - 1]) if end - 1 > i + 2 and w[end - 1] == '}' else None
+                alts = ('', _render_default(m.group(1), depth + 1)) if m else ('',)
+                spans.append((i, end, alts))
+            else:
+                m = _NAME_RE.match(w, i + 1)
+                if m:
+                    end = m.end()
+                elif d in _SPECIAL_PARAMS:
+                    end = i + 2
+                else:
+                    i += 1
+                    continue
+                spans.append((i, end, ('',)))
+            i = end
+        else:
+            i += 1
+    return spans
+
+
+def _render_spans(w: str, spans: list, pick) -> '_QWord':
+    """The word with each expansion span replaced by `pick(k, readings)`. The quote state of the characters that stay is carried
+    over (`_QWord.mask`; the text put in is unquoted, a superset for a brace group), so a later brace judgment reads the new
+    word as it read the typed one. A word whose state was unknown stays unknown."""
+    mask = getattr(w, 'mask', None)
+    keep = mask is not None and len(mask) == len(w)
+    out, mout, pos = [], [], 0
+    for k, (s, e, alts) in enumerate(spans):
+        out.append(w[pos:s])
+        r = pick(k, alts)
+        out.append(r)
+        if keep:
+            mout.extend(mask[pos:s])
+            mout.extend([False] * len(r))
+        pos = e
+    out.append(w[pos:])
+    if keep:
+        mout.extend(mask[pos:])
+    q = _QWord(''.join(out))
+    q.mask = mout if keep else None
+    return q
+
+
+def _pure_expansion(w: str, spans: list) -> bool:
+    """True when the whole word is expansions (`$x`, `${x:-a}$(b)`): nothing literal is glued to them."""
+    return sum(e - s for s, e, _a in spans) == len(w)
+
+
+def _render_default(text: str, depth: int) -> str:
+    """The text of a `${x:-V}` default with its own expansions read by their last reading (`${a:-${b:-V}}` is V)."""
+    if depth > _DEFAULT_DEPTH or ('$' not in text and '`' not in text):
+        return text if depth <= _DEFAULT_DEPTH else ''
+    return _render_spans(text, _expansion_spans(text, depth), lambda k, alts: alts[-1])
+
+
+def _expansion_variants(w: str) -> list:
+    """The readings of a word whose expansions are empty or, for a `${x:-V}` form, hold V: the word with every expansion empty
+    (first), with every one by its last reading (second), and the mixtures of up to _EXPANSION_COMBOS default forms. Never the
+    word itself. A superset of what the shell makes of the word, so a path or a command name hidden behind an expansion
+    (`grep$(true)`, `STORE$(true)`, `agents/a/${x:+b}.agent-token`) is seen. [] for a word with no expansion."""
+    if '$' not in w and '`' not in w:
+        return []
+    spans = _expansion_spans(w)
+    if not spans:
+        return []
+    out = []
+
+    def add(v):
+        if v != w and v not in out:
+            out.append(v)
+    add(_render_spans(w, spans, lambda k, alts: alts[0]))
+    add(_render_spans(w, spans, lambda k, alts: alts[-1]))
+    multi = [k for k, s in enumerate(spans) if len(s[2]) > 1]
+    if 0 < len(multi) <= _EXPANSION_COMBOS:
+        for mask in range(1, (1 << len(multi)) - 1):
+            on = {multi[b] for b in range(len(multi)) if mask >> b & 1}
+            add(_render_spans(w, spans, lambda k, alts: alts[-1] if k in on else alts[0]))
+    return out
+
+
+def _option_width(wrapper: str, w: str) -> int:
+    """How many words an option word of a wrapper takes: 1, or 2 when its value is the next word; 0 for a word that is no option."""
+    if len(w) < 2 or w[0] != '-':
+        return 0
+    letters, longs = _WRAPPER_VALUED.get(wrapper) or ((_LAUNCHER_OPTS['xargs'][1], _LAUNCHER_OPTS['xargs'][4]) if wrapper == 'xargs' else ('', frozenset()))
+    if w.startswith('--'):
+        name, eq, _v = w[2:].partition('=')
+        return 2 if name in longs and not eq else 1
+    for j, ch in enumerate(w[1:]):
+        if ch in letters:
+            return 2 if j == len(w) - 2 else 1      # the last letter takes the next word, an earlier one has its value attached
+    return 1
+
+
+def _head_forms(w: str) -> list:
+    """The words a typed word may stand for when it is in front of, or is, the command word: itself, its expansion readings
+    (the empty one makes the word vanish) and, for `>&-name` / `<&-name`, the word `-name` that follows the closed descriptor."""
+    forms = [w]
+    forms.extend(_expansion_variants(w))
+    m = _REDIRECT.match(w)
+    if m and m.group(1) in ('>&', '<&') and len(m.group(2)) > 1 and m.group(2)[0] == '-':
+        rest = _QWord(m.group(2)[1:])
+        mask = getattr(w, 'mask', None)
+        rest.mask = mask[len(w) - len(rest):] if mask is not None and len(mask) == len(w) else None
+        forms.append(rest)
+    return forms
+
+
+def _charge(cost: int) -> None:
+    """Spend work from the budget the bodies share (the text of a command is judged once per candidate head)."""
+    _body_work[0] += cost
+    if _body_work[0] > BODY_MAX_WORK:
+        deny('the command nests command bodies deeper than the gate can look through')
+
+
+def _orphan_closer_end(w: str) -> int:
+    """The index after the last closer of `w` that closes nothing inside the word: a `)` with no `(` open before it, or the last
+    backtick of a word that holds an odd number of them. The command splitter cuts a text at `;`, `|` and `&` even inside a
+    substitution, so the piece behind the cut starts in the middle of one and its closing word is such a word. 0 when there is none."""
+    depth, end = 0, 0
+    for k, c in enumerate(w):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            if depth:
+                depth -= 1
+            else:
+                end = k + 1
+    if w.count('`') % 2:
+        end = max(end, w.rfind('`') + 1)
+    return end
+
+
+def _head_candidates(all_toks: list, names=None):
+    """Every reading of a simple command's word list in which a different word is the command word, as the word list FROM that
+    word on (the command as typed comes first, unchanged). A word can be skipped when it is
+      * a redirection (an fd, `&>`, `>&`, `>`, `<`, `<<`, `<<<`, glued target or not: with no target the next word is the
+        target and goes too; both readings are tried) or `>&-` glued to the next word (`>&--rcfile`: the word is `-rcfile`);
+      * an assignment, a reserved word of the `_KEYWORD_HEADS`, a case label, or a wrapper with its options (`sudo -n`, `env -i`,
+        `nice -n 5`, `timeout 5`, `xargs -n1`);
+      * a word that can expand to nothing (`$x`, `${...}`, `$!`, `$(...)`, a backtick pair, glued or not).
+    A position is reached by a set of reachable states (position, wrapper whose options are being read), so the work is linear
+    in the words however many redirections or expansions stand in front. Only candidates whose word names a reader are
+    yielded (the head rules deny for no other word), or one of `names` when the caller asks for other heads (a shell, an echo);
+    each one is charged to the work budget, and past it the gate refuses."""
     yield all_toks
-    toks, n = _skip_wrappers(all_toks), 0
-    while toks and re.search(r'\$\(|`', toks[0]):
-        n += 1
-        head = len(all_toks) - len(toks)
-        tail = re.split(r'[)`]', toks[0])[-1]
-        if len(tail) >= len(toks[0]):      # no closer in the word (`$(a`): nothing to cut back to, so the word goes (every round shortens the list or the word)
-            tail = ''
-        all_toks = all_toks[:head] + ([tail] if tail else []) + all_toks[head + 1:]
-        toks = _skip_wrappers(all_toks)
-        if n < BODY_MAX_DEPTH or not (toks and re.search(r'\$\(|`', toks[0])):
-            yield all_toks
+    n = len(all_toks)
+    if not n:
+        return
+    typed = _skip_wrappers(all_toks)
+    seen = {(n - len(typed), typed[0])} if typed else set()
+    states = [set() for _ in range(n + 2)]
+    states[0].add(None)
+    found = []
+    for i in range(n):
+        cut = _orphan_closer_end(all_toks[i])
+        if cut:
+            # a substitution that the splitter cut in two (`$(a; b) grep`, `` `a | b` grep ``): this word closes it, so the command
+            # word may follow it (or be the text glued behind the closer), whatever the words in front of it were
+            states[i + 1].add(None)
+            rest = all_toks[i][cut:]
+            if rest and os.path.basename(rest) in (names or _READER_HEADS) and (i, rest) not in seen:
+                seen.add((i, rest))
+                found.append((i, rest))
+        if not states[i]:
+            continue
+        w = all_toks[i]
+        forms = _head_forms(w)
+        for ctx in states[i]:
+            for f in forms:
+                m = _REDIRECT.match(f)
+                if f == '':
+                    states[i + 1].add(ctx)      # an expansion that is empty: the word is gone
+                elif m and not (m.group(1) in ('<', '>') and m.group(2)[:1] == '('):
+                    states[i + 1].add(ctx)
+                    if not m.group(2):
+                        states[i + 2].add(ctx)      # no target glued to the operator: the next word is the target
+                elif ctx and len(f) > 1 and f[0] == '-':
+                    if f == '--':
+                        states[i + 1].add(None)
+                    else:
+                        states[i + 1].add(ctx)
+                        if _option_width(ctx, f) == 2:
+                            states[i + 2].add(ctx)
+                elif ctx == 'timeout' and _DURATION.fullmatch(f):
+                    states[i + 1].add(None)
+                elif re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', f) or f in _KEYWORD_HEADS or (f.endswith(')') and not f.startswith('$') and '=' not in f):
+                    states[i + 1].add(None)
+                elif os.path.basename(f) in _HEAD_WRAPPERS:
+                    states[i + 1].add(os.path.basename(f))
+                else:
+                    if os.path.basename(f) in (names or _READER_HEADS) and (i, f) not in seen:
+                        seen.add((i, f))
+                        found.append((i, f))
+    for i, f in found:
+        tail = [f] + all_toks[i + 1:]
+        _charge(sum(len(x) for x in tail) + BODY_CALL_COST)
+        yield tail
+
+
+def _heads_named(toks: list, names):
+    """The word lists of the simple command `toks` that start at a word of `names` that could be its command word: the head as
+    typed (after the wrappers, the assignments and the reserved words) and every other candidate (`_head_candidates`: behind
+    redirections, wrapper options, expansions that can be empty)."""
+    typed = _skip_wrappers(toks)
+    if typed and os.path.basename(typed[0]) in names:
+        yield typed
+    for tail in _head_candidates(toks, names):
+        if tail is not toks:
+            yield tail
+
+
+def _tail_readings(tail: list):
+    """The word list of a command read three ways: as typed, with the expansions that are GLUED to literal text read as empty,
+    and with a `${x:-V}` form read as V. A flag, an operand or a pattern hidden behind a glued expansion (`STORE$(true)`,
+    `$(true)-rn`, `${x}STORE`) is then the plain word the shell would hand to the reader. A word that is nothing but expansions
+    (`$DIR`, `${x:-src}`) stays as typed: it is the operand or the pattern, and dropping it would turn `grep -r foo $DIR` into a
+    recursive grep of the current directory (a known limit of the gate, documented in the header; the glued case is the one a
+    reader is hidden behind)."""
+    yield tail
+    if not any('$' in x or '`' in x for x in tail):
+        return
+    for k in (0, -1):
+        out, changed = [], False
+        for x in tail:
+            spans = _expansion_spans(x) if ('$' in x or '`' in x) else []
+            # a word of nothing but expansions stays as typed in the empty reading; in the default reading it is its default text
+            if spans and (not _pure_expansion(x, spans) or (k == -1 and any(len(a) > 1 for _s, _e, a in spans))):
+                out.append(_render_spans(x, spans, lambda j, alts: alts[k]))
+                changed = True
+            else:
+                out.append(x)
+        if changed:
+            yield out
 
 
 def _expand_word(word: str, cwd: str) -> list:
@@ -1129,6 +1585,8 @@ def _expand_word(word: str, cwd: str) -> list:
         try:
             if '[:' in w and _inside(_real(_absolute(os.path.dirname(w) or '.', cwd)), STORE_REAL):
                 return [KEY_PATH]      # a POSIX class over the store directory: judged as selecting the key
+            if _glob_too_wild(w):
+                return [KEY_PATH]      # too wild for the glob reader to translate in time: judged as selecting the key
             found = list(itertools.islice(globlib.iglob(_shell_glob(_absolute(w, cwd)), include_hidden=True), MAX_GLOB + 1))
             return [KEY_PATH] if len(found) > MAX_GLOB else found      # too many matches to look through: judged as selecting the key
         except (OSError, ValueError):
@@ -1267,7 +1725,7 @@ def _grep_option_effects(toks: list) -> tuple:
     return recursive, unknown, consumed
 
 
-def _exclude_values(toks: list, strict: bool = False) -> list:
+def _exclude_values(toks: list, strict: bool = False, dir_only: bool = False) -> list:
     """The values of the `--exclude` / `--exclude-dir` options of a grep (`--exclude=V`, `--exclude V`). They count ONLY
     when the whole command parses without doubt: every option is a known one that takes no value (SAFE_SHORT / SAFE_LONG),
     a `-e` / `-f` / `--regexp` / `--file` whose value is consumed, or one of `--exclude` / `--exclude-dir` / `--include`.
@@ -1292,7 +1750,7 @@ def _exclude_values(toks: list, strict: bool = False) -> list:
             if name in ('exclude', 'exclude-dir', 'include'):
                 if strict and name != 'exclude':
                     return []      # tier B: an include or a directory exclude in the command, whatever its order
-                if name != 'include':
+                if name != 'include' and (name == 'exclude-dir' or not dir_only):
                     out.append(val if eq else (toks[i + 1] if i + 1 < len(toks) else ''))
                 if not eq:
                     consumed.add(i + 1)      # the value of a filter option is that value, not an option of ours
@@ -1312,7 +1770,8 @@ def _exclude_values(toks: list, strict: bool = False) -> list:
 
 
 def _excludes_store(toks: list) -> bool:
-    return any(re.fullmatch(r'(?:\./)?(?:\*/)?store/?', val.strip()) for val in _exclude_values(toks))
+    # only `--exclude-dir` excuses a recursive reader: `--exclude=store` excludes FILES named store, not the directory
+    return any(re.fullmatch(r'(?:\./)?(?:\*/)?store/?', val.strip()) for val in _exclude_values(toks, dir_only=True))
 
 
 def _excludes_file(toks: list, f: Protected, base_real: str) -> bool:
@@ -1803,12 +2262,14 @@ def _find_bodies(text: str):
     return out
 
 
-def _lex_commands(text: str):
+def _lex_commands(text: str, pipes=None):
     """The simple commands of a shell text as lists of words, split the way the shell splits (`_commands` cuts at `;`
     and `|` even inside quotes, which is fine for the head of a piece and useless for the ARGUMENT of `bash -c "a; b"`).
     Quotes are removed from the words; a command substitution or a `$[ ]` is kept in its word as it stands (its body is
     judged on its own); a comment and the body of a here-document are skipped. `;`, `&`, `|`, `(` and `)` end a command
-    (`>&2` and `<&3` do not). None when a quote or a substitution is not closed. One pass, linear."""
+    (`>&2` and `<&3` do not). None when a quote or a substitution is not closed. One pass, linear.
+    `pipes`, when a list is given, gets one entry per command: True when a single `|` (or `|&`) ends it, so the next command is
+    the next segment of the same pipeline (`_lex_pipelines`)."""
     n = len(text)
     quoted = [False] * n + [_SPAN_BUDGET * n + 10000]      # scratch of _bash_subst; the last cell: the budget of the span ends
     cmds, cur, word, has = [], [], [], False
@@ -1830,6 +2291,8 @@ def _lex_commands(text: str):
                 if cur:
                     cmds.append(cur)
                     cur = []
+                    if pipes is not None:
+                        pipes.append(c == '|' and text[i + 1:i + 2] != '|')      # `||` is no pipe; `|&` is one (its `&` ends nothing: no command is open)
                 if c == '(' and i >= arith_end and text.startswith('(', i + 1):
                     # `(( 1 << 2 ))`: a shift, no here-document starts inside; one scan per span: linear
                     depth, k = 0, i
@@ -1891,7 +2354,8 @@ def _lex_commands(text: str):
                     continue
                 word.append(d)
                 i += 1
-        elif c == '`' or (c == '$' and text.startswith('(', i + 1)):
+        elif c == '`' or (c in '$<>' and text.startswith('(', i + 1) and (c == '$' or i >= arith_end)):
+            # a command substitution, or a process substitution `<( )` / `>( )`: one word, the body is judged on its own
             j = _bash_subst(text, i + 1, '`', quoted, 0) if c == '`' else _bash_subst(text, i + 2, ')', quoted, 0)
             if j is None:
                 return None
@@ -1925,10 +2389,33 @@ def _lex_commands(text: str):
         cur.append(''.join(word))
     if cur:
         cmds.append(cur)
+        if pipes is not None:
+            pipes.append(False)
     return cmds
 
 
-_SHELLS = frozenset(('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'csh', 'tcsh', 'fish', 'rbash', 'rksh', 'rzsh', 'pdksh', 'yash', 'ksh93', 'busybox'))
+def _lex_pipelines(text: str):
+    """The pipelines of a shell text read the way the shell reads it (quotes first): a list of segments (word lists) per pipeline
+    that has more than one segment, as `_pipelines` returns them. `_pipelines` cuts the TEXT at `;`, `&&`, `||`, `&` and a newline
+    even inside quotes (a splitter that has to cut inside `$( )`), so `echo 'cmd;' | bash` is two pieces for it and the text the
+    producer hands the shell is lost; here a separator inside a quote is part of the word. None when the text cannot be read."""
+    pipes = []
+    cmds = _lex_commands(text, pipes)
+    if cmds is None:
+        return None
+    out, cur = [], []
+    for words, piped in zip(cmds, pipes):
+        cur.append([_QWord(w) for w in words])
+        if not piped:
+            if len(cur) > 1:
+                out.append(cur)
+            cur = []
+    if len(cur) > 1:
+        out.append(cur)
+    return out
+
+
+_SHELLS =frozenset(('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'csh', 'tcsh', 'fish', 'rbash', 'rksh', 'rzsh', 'pdksh', 'yash', 'ksh93', 'busybox'))
 _UNREADABLE_HEAD = re.compile(r'[$`*?\[{]')      # a variable, a substitution, a glob or a brace in the word that would be the shell
 _C_CLUSTER = re.compile(r'-[A-Za-z]*c[A-Za-z]*')
 # long options of a shell: without a value, and with a value (the next word, or `=V`); any other long option is not decided
@@ -1941,16 +2428,132 @@ _SHELL_WORD = re.compile(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh|ash|mksh|csh|tcsh|
 
 
 def _shell_c_texts(words: list, i: int) -> list:
-    """The command texts a shell word hands to `-c`: `words[i:]` are the words after the shell. The options are read as a
-    shell reads them (a cluster such as `-lc`, `-o NAME`, `+o NAME`, `-O NAME`, `--rcfile FILE`, `--` ends them); the first
-    word that is no option is the command string when a `-c` was seen, a script file otherwise. When the place of that
-    string is not decided (an unknown long option may take a value) every later word is a text: a superset."""
-    c_seen, n = False, len(words)
+    """The command texts a shell word hands to `-c`: `words[i:]` are the words after the shell. See `_shell_invocation`."""
+    return _shell_invocation(words, i)[0]
+
+
+_STDIN_PATH = re.compile(r'(?:-|/dev/stdin|/dev/fd/[0-9]+|/proc/(?:self|thread-self|[0-9]+)(?:/task/[0-9]+)?/fd/[0-9]+)', re.IGNORECASE)
+_DEV_ROOT = re.compile(r'^/(?:dev|proc)(?:/|$)', re.IGNORECASE)
+_DEV_THEN_DOTDOT = re.compile(r'(?:^|/)(?:dev|proc)/(?:[^/]+/)*\.\.(?:/|$)', re.IGNORECASE)      # read before the fold: a link may be followed by the kernel first
+_DOTDOT = re.compile(r'(?:^|/)\.\.(?:/|$)')
+_SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a script file into the running shell
+
+
+# The spellings a glob or a brace group in a script-file word is matched against (`/dev/st?in`, `/dev/fd/[0]`, `/d*/stdin`): the names of
+# standard input and of the first descriptors, the way the system lists them.
+_STDIN_SPELLINGS = (['/dev/stdin'] + ['/dev/fd/%d' % n for n in range(10)] + ['/proc/self/fd/%d' % n for n in range(10)]
+                    + ['/proc/thread-self/fd/%d' % n for n in range(10)])
+_WILD_CHARS = re.compile(r'[*?\[{$`\\]')
+_UNDER_DEV = re.compile(r'(?:^|/)(?:dev|proc)(?:/|$)', re.IGNORECASE)
+_GLOB_SET = re.compile(r'\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\]')      # a `]` right after `[`, `[!` or `[^` is a member, as in the shell
+
+
+def _normal_path(p: str) -> str:
+    """The path with `//` and `/./` folded and `..` resolved, lexically (a `..` in front of a relative path stays): `/dev/./stdin`,
+    `//dev/stdin`, `/dev//stdin` and `/dev/../dev/stdin` are all `/dev/stdin`. Symbolic links are not followed: `/dev/fd/..` is read
+    as `/dev`, which only adds readings (a superset)."""
+    absolute = p.startswith('/')
+    out = []
+    for part in p.split('/'):
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if out and out[-1] != '..':
+                out.pop()
+            elif not absolute:
+                out.append('..')
+            continue
+        out.append(part)
+    return ('/' if absolute else '') + '/'.join(out)
+
+
+def _is_stdin_path(w: str) -> bool:
+    """A script-file word that is standard input under another name: `-`, `/dev/stdin`, a descriptor in `/dev/fd` or `/proc/*/fd` (any
+    number: `bash /dev/fd/3 3<<< 'cmd'` hands the shell the text through descriptor 3). The shell reads its script from the pipe or the
+    here-string just as it does without a file word.
+    The WAY the path is written does not decide: it is folded first (`_normal_path`: `/dev/./stdin`, `//dev/stdin`, `/dev//stdin`,
+    `/dev/../dev/stdin`). A word with a glob or a brace group (`/dev/st?in`, `/dev/std{in,}`, `/dev/fd/[0]`, `/d?v/stdin`) is read as
+    standard input when it can match one of the spellings in `_STDIN_SPELLINGS` (every `[...]` set counts as any one character, `[]x]`
+    and `[!]x]` included: the shell's bracket syntax is richer than fnmatch's). ANY folded path under `/dev` or `/proc` is read as
+    standard input, whatever is behind it (`/dev/fd/0/x`, `/dev/null`, `/proc/self/task/1/fd/0`, `/proc/self/root/dev/stdin`, `/dev/std$x`,
+    `/dev/fd/[!1-9]`): no list of spellings there is complete, and nobody runs a script from there but through standard input; a link
+    that leads out of `/proc` (`/proc/self/cwd/../../dev/stdin`) folds under `/proc` or to the `/dev/...` its text names. The letters
+    are compared in either case.
+    Undecided is standard input (a superset: what is piped to the shell is then judged as a script, which a shell that
+    reads another file does not run). A link the agent made itself (`ln -s /dev/stdin x; bash x`) is not followed (a limit). A relative word is judged when it has a `..`
+    SEGMENT anywhere in it (`../x`, `./../x`, `dir/../../x`, `././../x`: it can lead to `/dev`, and the fold reads a `..` left in front as the root);
+    one that stays in the working directory once folded (`./run.sh`, `dir/../run.sh`) is a file there, and the bare `cd /dev; bash stdin`
+    is not followed (a limit)."""
+    if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
+        return True
+    # A word is judged when it can lead to `/dev` or `/proc`: an absolute one, a home-led one (`~/../../dev/stdin`: the start the fold does
+    # not know), one with a glob or an expansion, and a relative one with a `..` SEGMENT anywhere in it (`./../../dev/stdin`,
+    # `store/../../dev/stdin`, `././../dev/stdin`, `a/../../dev/stdin`): the fold below pops what it can and reads the `..` that is left in
+    # front as the root. NOT where the word STARTS decides: it used to look at the first characters only, and `./..`, `dir/..` and `././..`
+    # slipped past before the fold. A relative word with no `..` segment (`./run.sh`, `x.sh`, `dev/stdin`) cannot leave the working directory.
+    if not w or not (w.startswith(('/', '..', '~')) or _WILD_CHARS.search(w) or _DOTDOT.search(w)):
+        return False
+    alts = [w]
+    if '{' in w:
+        try:
+            alts = list(dict.fromkeys(_brace_all(w) + _bb_expand(w)))
+        except _BraceTooBig:
+            return _UNDER_DEV.search(w) is not None      # too many readings to list: standard input, when the word can lead to /dev or /proc
+    for alt in alts:
+        p = _normal_path(alt)
+        if p.startswith('..'):
+            p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)
+        # ANY path that lies under /dev or /proc once folded is standard input (undecided: the names there are links to descriptors, tasks,
+        # roots and working directories, `/dev/fd/0/x`, `/proc/self/task/1/fd/0`, `/proc/self/root/dev/stdin`, and no list of
+        # spellings is complete; nobody runs a script from there but through standard input). The fold is lexical, the kernel follows a
+        # link first: `/proc/self/cwd/../../../stdin` folds to `/stdin` and reaches `/dev/stdin` when the working directory lies under /dev.
+        # So the TEXT is read before the fold as well, whatever the link is called: a `dev` or `proc` part with a `..` part anywhere
+        # behind it (also behind a `..` in front of it, in any case of the letters), or a word with a glob or an expansion and a `..` part,
+        # is standard input
+        raw = re.sub(r'/+', '/', alt)
+        if (_STDIN_PATH.fullmatch(p) is not None or _DEV_ROOT.match(p) or _DEV_THEN_DOTDOT.search(raw)
+                or (_WILD_CHARS.search(raw) and _DOTDOT.search(raw))):      # a glob or an expansion and a `..` part: whatever the word starts with
+            return True
+        # a pattern elsewhere (`/d?v/stdin`, `/*/stdin`) is matched against the spellings of standard input, in either case of letters
+        if _WILD_CHARS.search(p):
+            q = _GLOB_SET.sub('?', p.lower())      # every `[...]` set (negated, a range, a class) is one character of any value: a superset
+            if any(fnmatch.fnmatchcase(s, q) for s in _STDIN_SPELLINGS):
+                return True
+            # the first part of an absolute pattern can be `dev` or `proc` (`/pr?c/$$/fd/0`, `/p*/1234/fd/0`): the descriptors of a
+            # process the list of spellings does not name, whatever follows is read as standard input
+            first = q[1:].split('/', 1)[0] if q.startswith('/') else ''
+            if first and _WILD_CHARS.search(first) and (fnmatch.fnmatchcase('dev', first) or fnmatch.fnmatchcase('proc', first)):
+                return True
+    return False
+
+
+def _process_substitution_scripts(words: list) -> list:
+    """The command texts that a shell reads as its script FILE when the file word is a process substitution: `bash <(echo 'cmd')`,
+    `. <(printf ...)`. The script is what the inner command prints, so the inner text is judged as the producer of a pipe into a shell
+    (`echo 'cmd' | sh`): the producers the gate can read (echo, printf) hand their text over. Words of the quote-aware lexer: the
+    whole `<( ... )` is one word."""
+    return [w[2:-1] + ' | sh' for w in words if w[:2] == '<(' and w[-1:] == ')']
+
+
+def _shell_invocation(words: list, i: int):
+    """`(texts, reads_stdin)` of a shell invocation: `words[i:]` are the words after the shell. `texts` are the command texts it
+    is handed by `-c`. The options are read as a shell reads them (a cluster such as `-lc`, `-o NAME`, `+o NAME`, `-O NAME`,
+    `--rcfile FILE`, `--` ends them); the first word that is no option is the command string when a `-c` was seen, a script file
+    otherwise. When the place of that string is not decided (an unknown long option may take a value) every later word is a
+    text: a superset. `reads_stdin`: the shell takes its commands from standard input (no `-c`, and no script file, or an
+    explicit `-s` / `-`): what a pipe or a here-string hands it is a script. Undecided is read as stdin (a superset)."""
+    c_seen = s_seen = False
+    n = len(words)
     while i < n:
         w = words[i]
         if w == '--':
-            return [words[i + 1]] if c_seen and i + 1 < n else []
+            return ([words[i + 1]] if c_seen and i + 1 < n else []), (s_seen and not c_seen) or (not c_seen and (i + 1 >= n or _is_stdin_path(words[i + 1])))
+        if w == '-':
+            return words[i + 1:], not c_seen      # a lone `-` ends the options like `--` does: which word is the string is not decided, so every later word is a text
         if len(w) > 1 and w[0] in '-+':
+            if w[0] == '-' and not w.startswith('--') and w[1:] in _SHELL_LONG_PLAIN | _SHELL_LONG_VALUED:
+                i += 2 if w[1:] in _SHELL_LONG_VALUED else 1      # bash takes a long option with ONE dash (`-noprofile`, `-norc`, `-rcfile FILE`)
+                continue
             if w.startswith('--'):
                 name, eq, _v = w[2:].partition('=')
                 if name in _SHELL_LONG_PLAIN and not eq:
@@ -1959,20 +2562,279 @@ def _shell_c_texts(words: list, i: int) -> list:
                     i += 1 if eq else 2
                 else:
                     # not decided: the value of `--name=VALUE` may be a text (fish `--init-command=CMD`), and so may every later word
-                    return ([_v] if eq else []) + words[i + 1:]
+                    return ([_v] if eq else []) + words[i + 1:], not c_seen
                 continue
+            letters = w[1:]
+            if len(letters) > 1 and (sum(ch in 'oO' for ch in letters) > 1 or any(ch in 'oO' for ch in letters[:-1])):
+                return words[i + 1:], not c_seen      # an `o` / `O` that is not the last letter (or a second one): which word is its value is not decided, every later word is a text
             takes = 0
             for ch in w[1:]:
                 if ch == 'c':
                     c_seen = True
+                elif ch == 's':
+                    s_seen = True
                 elif ch in 'oO':
                     takes += 1      # `-o NAME`, `-O SHOPT`: the next word is the value
                 elif ch in 'CRT':
-                    return words[i + 1:]      # fish `-C CMD` runs a command, ksh `-R FILE` takes a value: not decided
+                    return words[i + 1:], not c_seen      # fish `-C CMD` runs a command, ksh `-R FILE` takes a value: not decided
             i += 1 + takes
             continue
-        return [w] if c_seen else []
-    return []
+        return ([w] if c_seen else []), (s_seen and not c_seen) or (not c_seen and _is_stdin_path(w))      # `sh /dev/stdin`: the script file IS standard input
+    return [], not c_seen
+
+
+def _arg_readings(args: list):
+    """The argument list of a shell or `eval` as typed, then (when it holds a redirection word) with the redirections read away:
+    a redirection moves the options and the script word (`bash >&--rcfile /dev/null -c TEXT`). Two readings, both judged: the
+    redirection words dropped together with the target word of a redirection that has none glued to it; and the redirection words
+    dropped alone (the next word was no target), `>&-name` read as a closed descriptor followed by the word `-name`."""
+    yield args
+    if not any(_REDIRECT.match(w) for w in args):
+        return
+    for mode in ('with target', 'closed fd'):
+        out, skip = [], False
+        for w in args:
+            if skip:
+                skip = False
+                continue
+            m = _REDIRECT.match(w)
+            if m and not (m.group(1) in ('<', '>') and m.group(2)[:1] == '('):
+                if mode == 'closed fd' and m.group(1) in ('>&', '<&') and len(m.group(2)) > 1 and m.group(2)[0] == '-':
+                    out.append(m.group(2)[1:])
+                elif mode == 'with target' and not m.group(2):
+                    skip = True
+                continue
+            out.append(w)
+        yield out
+
+
+def _here_strings(args: list) -> list:
+    """The words of `args` that are the text of a here-string (`<<< TEXT`, `<<<TEXT`, `0<<< TEXT`)."""
+    out = []
+    for j, w in enumerate(args):
+        m = _REDIRECT.match(w)
+        if m and m.group(1) == '<<<':
+            target = m.group(2) or (args[j + 1] if j + 1 < len(args) else '')
+            if target:
+                out.append(target)
+    return out
+
+
+_ENV_VALUED = 'uCaP'      # the short options of env that take a value (`-u NAME`, `-C DIR`, `-a ARG`, BSD `-P PATH`)
+
+
+def _env_split_strings(args: list) -> list:
+    """The strings of `env -S STRING` / `--split-string=STRING` (and a cluster such as `-iS STRING`, or `-STRING` glued): env splits
+    each into words and runs them, so it is a command text. `args` are the words after `env`; only its options and `NAME=value`
+    words are read (the first other word is the command)."""
+    out, j, n = [], 0, len(args)
+    while j < n:
+        w = args[j]
+        if w == '--':
+            break
+        if w.startswith('--') and len(w) > 2:
+            name, eq, val = w[2:].partition('=')
+            if 'split-string'.startswith(name):      # getopt_long takes an unambiguous prefix (`--split`, `--s`)
+                if eq:
+                    out.append(val)
+                elif j + 1 < n:
+                    out.append(args[j + 1])
+                    j += 1
+            elif name in ('unset', 'chdir', 'argv0') and not eq:
+                j += 1      # the next word is the value
+        elif w.startswith('-') and len(w) > 1:
+            letters = w[1:]
+            for p, ch in enumerate(letters):
+                if ch == 'S' or ch in _ENV_VALUED:
+                    rest = letters[p + 1:]
+                    val = rest or (args[j + 1] if j + 1 < n else '')
+                    if ch == 'S' and val:
+                        out.append(val)
+                    if not rest:
+                        j += 1
+                    break
+        elif not re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', w):
+            break      # the command word
+        j += 1
+    return out
+
+
+_PRODUCERS = frozenset(('echo', 'printf'))
+_SIMPLE_ESCAPES = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v', '\\': '\\', '"': '"', "'": "'"}
+_ENV_ESCAPES = {'#': '#', '$': '$', '_': ' '}      # the escapes `env -S` adds: `\_` is a blank, `\#` and `\$` the plain character
+_OCTAL = '01234567'
+_HEXDIGITS_ALL = '0123456789abcdefABCDEF'
+_PRINTF_SPEC = re.compile(r'%(?:%|[-+ #0]*(?:\d+|\*)?(?:\.(\d*|\*))?[hlLqjzt]*([A-Za-z]))')      # group 1: the precision (None, digits or `*`), group 2: the conversion letter (None for `%%`)
+_PRINTF_STAR_PREFIXES = 64      # a `*` precision cuts a string to a length the gate cannot know: every length up to this one is tried
+_PRINTF_OUT_MAX = 50000      # characters of printf output that the gate writes out; more is refused
+
+
+def _decode_escapes(text: str, zero_prefixed: bool, env_split: bool = False) -> str:
+    r"""`text` with the backslash escapes that `echo -e`, printf (format and `%b`) and `env -S` write out: `\n`, `\t`, `\\`, `\xHH`,
+    `\uHHHH`, `\UHHHHHHHH`, octal, `\c` (the output stops), and for env `\_`, `\#`, `\$`. Octal is `\NNN` (up to three digits) or, when
+    `zero_prefixed`, `\0NNN` (a zero and up to three more: the reading of `echo -e` and `%b`); the caller tries both. An unknown escape
+    keeps its backslash. A NUL is dropped (a shell does not run the text behind one differently: it ignores the byte)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c != '\\' or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        d = text[i + 1]
+        if d == 'c':
+            break
+        if env_split and d in _ENV_ESCAPES:
+            out.append(_ENV_ESCAPES[d])
+            i += 2
+        elif d in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[d])
+            i += 2
+        elif d in _OCTAL:
+            start = i + 2 if (d == '0' and zero_prefixed) else i + 1
+            k = start
+            while k < n and k < start + 3 and text[k] in _OCTAL:
+                k += 1
+            out.append(chr(int(text[start:k] or '0', 8) & 0xFF))
+            i = k
+        elif d in 'xuU':
+            width = {'x': 2, 'u': 4, 'U': 8}[d]
+            k = i + 2
+            while k < n and k < i + 2 + width and text[k] in _HEXDIGITS_ALL:
+                k += 1
+            if k == i + 2:
+                out.append(c + d)      # no digit: the escape is literal
+                i += 2
+            else:
+                code = int(text[i + 2:k], 16)
+                out.append(chr(code) if code <= 0x10FFFF else '')
+                i = k
+        else:
+            out.append(c + d)
+            i += 2
+    return ''.join(out).replace('\x00', '')
+
+
+def _escape_readings(text: str, env_split: bool = False) -> list:
+    """`text` as typed and, when it holds a backslash, with its escapes written out under both octal readings."""
+    out = [text]
+    if '\\' in text:
+        for zero in (False, True):
+            decoded = _decode_escapes(text, zero, env_split)
+            if decoded not in out:
+                out.append(decoded)
+    return out
+
+
+def _printf_outputs(args: list) -> list:
+    """What `printf FORMAT ARGS...` can write (under both octal readings): the format with its escapes written out, each conversion
+    replaced by the next argument (`%b` with the argument's escapes written out, `%c` its first character, every other conversion
+    as the raw argument: a superset), the format reused while arguments remain, as printf does. Refused past _PRINTF_OUT_MAX."""
+    fmt, rest = args[0], args[1:]
+    outs = []
+    # a precision cuts a string argument (`%.4s` of `grepX` is `grep`): a literal one is applied, a `*` one is not known to the gate
+    # (its argument may be anything) and every cut length up to _PRINTF_STAR_PREFIXES is tried, a longer string being refused
+    star_precs = sum(1 for m in _PRINTF_SPEC.finditer(fmt) if m.group(1) == '*')
+    star_prec = star_precs > 0
+    if star_precs > 1:      # one cut length is tried for the format: several independent `*` precisions are not read
+        deny('the command pipes a printf with more than one `*` precision into a shell, which the gate does not read')
+    if star_prec and any(len(a) > _PRINTF_STAR_PREFIXES for a in rest):
+        deny('the command pipes a printf with a `*` precision over a long argument into a shell, which the gate does not read')
+    for zero, kstar in [(z, k) for z in (False, True) for k in (range(_PRINTF_STAR_PREFIXES + 1) if star_prec else (None,))]:
+        out, ai, size = [], 0, 0
+
+        def put(piece):
+            nonlocal size
+            out.append(piece)
+            size += len(piece)      # a running total: summing the pieces again for every pass is quadratic
+            if size > _PRINTF_OUT_MAX:
+                deny('the command pipes more printf output into a shell than the gate reads')
+
+        while True:
+            consumed, pos = 0, 0
+            _charge(len(fmt) + 20)      # every pass over the format is work of the shared budget
+            for m in _PRINTF_SPEC.finditer(fmt):
+                put(_decode_escapes(fmt[pos:m.start()], zero))
+                pos = m.end()
+                conv = m.group(2)
+                if conv is None:
+                    put('%')
+                    continue
+                ai += min(m.group(0).count('*'), len(rest) - ai)      # a `*` width or precision takes an argument of its own
+                arg = rest[ai] if ai < len(rest) else ''
+                ai += 1 if ai < len(rest) else 0
+                consumed += 1
+                text_arg = _decode_escapes(arg, True) if conv == 'b' else (arg[:1] if conv == 'c' else arg)
+                if conv in ('s', 'b') and m.group(1) is not None:
+                    if not text_arg.isascii():      # printf counts the precision in bytes, the gate in characters
+                        deny('the command pipes a printf precision over a non-ASCII argument into a shell, which the gate does not read')
+                    text_arg = text_arg[:kstar if m.group(1) == '*' else int(m.group(1) or '0')]
+                put(text_arg)
+            put(_decode_escapes(fmt[pos:], zero))
+            if star_prec and consumed and ai < len(rest):      # the format is reused: every pass has its own `*` length
+                deny('the command pipes a printf that reuses a `*` precision into a shell, which the gate does not read')
+            if ai >= len(rest) or not consumed:
+                break
+        text = ''.join(out)
+        if text not in outs:
+            outs.append(text)
+    return outs
+
+
+def _source_file(tail: list) -> str:
+    """The file word of `. FILE` / `source FILE` (`tail[0]` is the builtin; a leading `--` is no file), '' when there is none."""
+    args = [w for w in tail[1:] if not _is_redirect_word(w)]
+    if args[:1] == ['--']:
+        args = args[1:]
+    return args[0] if args else ''
+
+
+def _stdin_shell_at(seg: list) -> bool:
+    """Is the simple command `seg` a shell that reads its script from standard input (no `-c`, no script file)?"""
+    if any(_shell_invocation(reading, 0)[1] for tail in _heads_named(seg, _SHELLS) for reading in _arg_readings(list(tail[1:]))):
+        return True
+    # `. /dev/stdin`, `source /dev/stdin`: the builtin reads the pipe as a script file
+    return any(_is_stdin_path(_source_file(tail)) for tail in _heads_named(seg, _SOURCERS))
+
+
+def _piped_shell_texts(segs: list, seen=None) -> list:
+    r"""The texts that an `echo` / `printf` producer of a pipeline hands to a shell that reads standard input: `echo 'cmd' | bash`,
+    `printf '%s\n' 'cmd' | sh -s`, `echo 'cmd' | bash | tee log`. A shell at ANY place behind the first segment counts (no `-c`, no
+    script file: `_shell_invocation`); every producer in front of the LAST such shell is read (a `cat` or a filter between them passes
+    the text on). The texts of a producer are its literal arguments: for echo the arguments joined, for printf what it would write (the
+    conversions filled in, the format reused) and the arguments as typed, each with the backslash escapes written out too (`\x67rep`,
+    `\040`, `\n`: as `echo -e` and printf write them). What `cat FILE` or any other program prints is not known to the gate (accepted
+    limit, as before). `seen`: the texts already handed out (and charged) for this command, shared by the callers that read the same
+    pipeline twice (the text cut at its separators, and the text read quote by quote)."""
+    last = next((k for k in range(len(segs) - 1, 0, -1) if _stdin_shell_at(segs[k])), 0)
+    if not last:
+        return []
+    out = []
+    if seen is None:
+        seen = set()
+    for seg in segs[:last]:
+        for tail in _heads_named(seg, _PRODUCERS):
+            producer = os.path.basename(tail[0])
+            args = [w for w in tail[1:] if not _is_redirect_word(w)]
+            while producer == 'echo' and args and re.fullmatch(r'-[neE]+', args[0]):
+                args = args[1:]
+            if producer == 'printf':
+                if args[:1] == ['-v']:
+                    continue      # `printf -v VAR ...` writes a variable, nothing into the pipe
+                if args[:1] == ['--']:
+                    args = args[1:]      # the end of the options: the format follows
+            if not args:
+                continue
+            raw = [' '.join(args)] + (args if producer == 'printf' and len(args) <= 16 else [])
+            texts = (_printf_outputs(args) if producer == 'printf' else []) + [t for r in raw for t in _escape_readings(r)]
+            for text in texts:
+                if text not in seen:
+                    seen.add(text)
+                    out.append(text)
+                    # a text is judged on top of the command that holds it: a long one is charged heavily to the shared work
+                    # budget, so that a few tens of thousands of characters of words (3 s of judging each) are refused, not ground through
+                    _charge(8 * len(text))
+    return out
 
 
 def _exec_texts(words: list) -> list:
@@ -1986,13 +2848,33 @@ def _exec_texts(words: list) -> list:
         # a shell by name, or a word the gate cannot read (`$sh`, `/bin/ba?h`, a substitution) that is followed by a `-c` cluster
         unreadable = _UNREADABLE_HEAD.search(w) and k + 1 < len(words) and _C_CLUSTER.fullmatch(words[k + 1])
         if head in _SHELLS or unreadable:
-            out.extend(_shell_c_texts(words, k + 1))
+            stdin = has_text = False
+            for reading in _arg_readings(words[k + 1:]):
+                texts, reads = _shell_invocation(reading, 0)
+                out.extend(texts)
+                stdin = stdin or reads
+                has_text = has_text or bool(texts)
+            if stdin:
+                out.extend(_here_strings(words[k + 1:]))      # `bash <<< 'cmd'`: the shell reads its script from the here-string
+            if not has_text:
+                out.extend(_process_substitution_scripts(words[k + 1:]))      # `bash <(echo 'cmd')`: the script file is what the inner command prints
+        elif head in _SOURCERS:
+            if _is_stdin_path(_source_file(words[k:])):
+                out.extend(_here_strings(words[k + 1:]))      # `source /dev/stdin <<< 'cmd'`
+            out.extend(_process_substitution_scripts(words[k + 1:k + 3]))      # `. <(echo 'cmd')`: the file word (behind a possible `--`)
+        elif head == 'env':
+            texts = [r for t in _env_split_strings(words[k + 1:]) for r in _escape_readings(t, True)]      # `env -S 'cmd args'`: env splits the string (`\_` is a blank) and runs it
+            if not texts:
+                continue
+            out.extend(texts)
         elif head == 'eval':
-            args = words[k + 1:]
-            if args[:1] == ['--']:
-                args = args[1:]
-            if args:
-                out.append(' '.join(args))
+            for args in _arg_readings(words[k + 1:]):
+                if args[:1] == ['--']:
+                    args = args[1:]
+                if args:
+                    out.append(' '.join(args))
+                    if len(args[0]) > 1 and args[0][0] == '-':
+                        out.append(' '.join([args[0].lstrip('-')] + args[1:]))      # `eval -"cmd"`: a dash glued to the text
         else:
             continue
         seen += 1
@@ -2364,9 +3246,69 @@ def check_bash(cmd: str, cwd: str) -> None:
         # every scan below stops at MAX_TEXT characters: a reader behind that point is never seen, so the text is refused
         # (fail closed) rather than judged by its head alone. The reason does not quote the text.
         deny('the command is longer than %d characters, which the gate does not read to the end' % MAX_TEXT)
+    if sum(cmd.count(o) for o in _OPENERS) > MAX_OPENERS:
+        # str.count is linear and does no work per opener: the refusal costs the same on a flood as on a short command
+        deny('the command holds more than %d expansion openers, which the gate does not read in the time a call has' % MAX_OPENERS)
     if _names_key_in_text(cmd):
         deny('the command names the claim signing key (%s) or a glob that could match it' % KEY_NAME)
     _judge_text(cmd, cwd, 0)
+
+
+def _judge_head(toks: list, cwd: str) -> None:
+    """The head rules for ONE reading of a simple command (`toks[0]` is its command word): a recursive grep, a search of hidden
+    files, `find -exec`, an archiver or a recursive copier over a directory that holds a protected file. `_judge` calls it for the
+    command as typed and for every other candidate command word (`_head_candidates`), each read as typed and with its expansions
+    empty (`_tail_readings`)."""
+    if not toks:
+        return
+    head = os.path.basename(toks[0])
+    opt_recursive, opt_unknown, dir_values = _grep_option_effects(toks) if head in GREP_FAMILY else (False, False, set())
+    # the ACTION word of `-d ACTION` / `--directories ACTION` is the option's value, not a file operand
+    operands = [w for idx, w in enumerate(toks) if idx and w and not w.startswith('-') and idx not in dir_values]
+    covering = []
+    for w in operands:
+        # the operand COUNT above is the one of the typed words; the directories they cover include every brace alternative
+        pairs = [pr for alt in _brace_alternatives(w) for c in _expand_word(alt, cwd) for pr in _covered_dir_files(c, cwd)]
+        if pairs:
+            covering.append(pairs)
+    if opt_unknown and covering:
+        # a long option that is no known grep option nor a prefix of one: which reach it has is not decided
+        deny('a grep option the gate does not know, over a directory that holds a protected file', covering[0][0][1])
+    grep_recursive = head in GREP_FAMILY and (_has_flag(toks, 'rR', ('--recursive', '--dereference-recursive'))
+                                              or opt_recursive
+                                              # the former check, kept so no verdict loosens: `-d` and the word `recurse` anywhere
+                                              or ('-d' in toks and 'recurse' in toks))
+    if grep_recursive and len(operands) <= 1:
+        own = _covered_dir_files(cwd, cwd)
+        if own:
+            covering = [own]      # grep -r PATTERN searches the current directory
+    if head == 'find' and any(w in FIND_EXEC for w in toks):
+        f = _find_reach(toks, cwd)      # the same decision the find | xargs check uses
+        if f:
+            deny('find -exec over a directory that holds the store could read the claim signing key', f)
+    # a recursive reader reaches a protected file unless the command excludes it
+    reached = next((f for pairs in covering for base, f in pairs if not _excludes_file(toks, f, base)), None)
+    if reached is None:
+        return
+    if grep_recursive:
+        deny('a recursive grep over a directory that holds the store would read the claim signing key', reached)
+    if head in RG_FAMILY and any(w in ('--hidden', '--no-ignore', '--no-ignore-vcs', '--unrestricted') or re.fullmatch(r'-[A-Za-z]*u+[A-Za-z]*', w) for w in toks[1:]):
+        deny('a search that includes hidden or ignored files over a directory that holds the store would read the claim signing key', reached)
+    if head in ARCHIVERS or (head in COPIERS and _has_flag(toks, 'rRaA', ('--recursive', '--archive'))):
+        deny('copying or archiving a directory that holds the store would take the claim signing key', reached)
+
+
+def _judge_heads(typed: list, cwd: str) -> None:
+    """The head rules on every word that could be the command word of the simple command `typed`: the word as typed (after the
+    wrappers and assignments) and every other candidate (`_head_candidates`), each under its readings (`_tail_readings`)."""
+    toks = _skip_wrappers(typed)
+    if toks:
+        for reading in _tail_readings(toks):
+            _judge_head(reading, cwd)
+    for tail in _head_candidates(typed):
+        if tail is not typed:
+            for reading in _tail_readings(tail):
+                _judge_head(reading, cwd)
 
 
 def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
@@ -2380,60 +3322,37 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     _body_work[0] += len(plain_cmd) + BODY_CALL_COST
     if depth > BODY_MAX_DEPTH or _body_work[0] > BODY_MAX_WORK:
         deny('the command nests command bodies deeper than the gate can look through')
+    piped_seen = set()
     for segs in _pipelines(plain_cmd):
         _check_find_pipe(segs, cwd)
-    for all_toks in [v for typed in _commands(plain_cmd) for v in _empty_head_variants(typed)]:
-        toks = _skip_wrappers(all_toks)
-        skip = {i + len(all_toks) - len(toks) for i in _nonpath_words(toks)}
+        for text in _piped_shell_texts(segs, piped_seen):
+            _judge_text(text, cwd, depth + 1)      # `echo 'cmd' | bash`: the producer's literal text is the script the shell runs
+    # the same pipelines read quote by quote: `_pipelines` cuts the text at a `;`, `&&`, `||`, `&` or newline INSIDE a quote, so
+    # `echo 'cmd;' | bash` reached it as two pieces and the text of the producer (its separator included) was never judged
+    for segs in _lex_pipelines(plain_cmd[:MAX_TEXT]) or []:
+        for text in _piped_shell_texts(segs, piped_seen):
+            _judge_text(text, cwd, depth + 1)
+    for typed in _commands(plain_cmd):
+        toks = _skip_wrappers(typed)
+        skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
-        for idx, w in enumerate(all_toks):
+        for idx, w in enumerate(typed):
             if idx in skip:
                 continue
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
-                for v in _word_variants(alt):
-                    f = _word_reaches(v, cwd)
+                # a parameter expansion in a path word reads as empty or as its default / alternative text
+                # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
+                for reading in [alt] + _expansion_variants(alt):
+                    if reading is not alt:
+                        _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
+                    for v in _word_variants(reading):
+                        f = _word_reaches(v, cwd)
+                        if f:
+                            deny('a path in the command resolves to the claim signing key', f)
+                    f = _embedded_token(reading)
                     if f:
-                        deny('a path in the command resolves to the claim signing key', f)
-                f = _embedded_token(alt)
-                if f:
-                    deny('a path in the command names a token file', f)
-        if not toks:
-            continue
-        head = os.path.basename(toks[0])
-        opt_recursive, opt_unknown, dir_values = _grep_option_effects(toks) if head in GREP_FAMILY else (False, False, set())
-        # the ACTION word of `-d ACTION` / `--directories ACTION` is the option's value, not a file operand
-        operands = [w for idx, w in enumerate(toks) if idx and w and not w.startswith('-') and idx not in dir_values]
-        covering = []
-        for w in operands:
-            # the operand COUNT above is the one of the typed words; the directories they cover include every brace alternative
-            pairs = [pr for alt in _brace_alternatives(w) for c in _expand_word(alt, cwd) for pr in _covered_dir_files(c, cwd)]
-            if pairs:
-                covering.append(pairs)
-        if opt_unknown and covering:
-            # a long option that is no known grep option nor a prefix of one: which reach it has is not decided
-            deny('a grep option the gate does not know, over a directory that holds a protected file', covering[0][0][1])
-        grep_recursive = head in GREP_FAMILY and (_has_flag(toks, 'rR', ('--recursive', '--dereference-recursive'))
-                                                  or opt_recursive
-                                                  # the former check, kept so no verdict loosens: `-d` and the word `recurse` anywhere
-                                                  or ('-d' in toks and 'recurse' in toks))
-        if grep_recursive and len(operands) <= 1:
-            own = _covered_dir_files(cwd, cwd)
-            if own:
-                covering = [own]      # grep -r PATTERN searches the current directory
-        if head == 'find' and any(w in FIND_EXEC for w in toks):
-            f = _find_reach(toks, cwd)      # the same decision the find | xargs check uses
-            if f:
-                deny('find -exec over a directory that holds the store could read the claim signing key', f)
-        # a recursive reader reaches a protected file unless the command excludes it
-        reached = next((f for pairs in covering for base, f in pairs if not _excludes_file(toks, f, base)), None)
-        if reached is None:
-            continue
-        if grep_recursive:
-            deny('a recursive grep over a directory that holds the store would read the claim signing key', reached)
-        if head in RG_FAMILY and any(w in ('--hidden', '--no-ignore', '--no-ignore-vcs', '--unrestricted') or re.fullmatch(r'-[A-Za-z]*u+[A-Za-z]*', w) for w in toks[1:]):
-            deny('a search that includes hidden or ignored files over a directory that holds the store would read the claim signing key', reached)
-        if head in ARCHIVERS or (head in COPIERS and _has_flag(toks, 'rRaA', ('--recursive', '--archive'))):
-            deny('copying or archiving a directory that holds the store would take the claim signing key', reached)
+                        deny('a path in the command names a token file', f)
+        _judge_heads(typed, cwd)
     bodies = _find_bodies(plain_cmd[:MAX_TEXT])
     if bodies is None:
         # unread text: refused when it could hold a body (`(` or a backtick anywhere); a stray apostrophe in a text with

@@ -22,9 +22,6 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 /** Scripts whose type-check fails today (a Promise used as a row after the facade went asynchronous). */
 const KNOWN_BROKEN: readonly string[] = []
 
-/** A static or dynamic import of the database layer written from a script: `../src/db.js` or `../src/db/...`. */
-const DB_IMPORT = /(?:from\s+|import\s*\(\s*)['"]\.\.\/src\/db(?:\.js|\/[^'"]*)['"]/
-
 /** Every relative module specifier of a source text: `from '...'` and `import('...')`. */
 function relativeSpecifiers(text: string): string[] {
   const found: string[] = []
@@ -56,6 +53,9 @@ function dynamicSrcTargets(text: string): string[] {
   return out
 }
 
+// LIMITS, pinned by the cells at the end of this file (not widened on purpose): a db import reached through ANOTHER src module is
+// not seen (one hop only); existsSync resolves the .ts source only (a thin entry whose cli exists only as .js is not followed);
+// only the shape import('../src/<x>/cli.js') is a thin entry (a dynamic import of any other src module is not followed).
 function importsTheDb(rel: string): boolean {
   if (importsTheDbLayer(rel)) return true
   // a thin entry: one hop, into the src module it loads
@@ -100,6 +100,11 @@ describe('scripts that import the database layer are type-checked', () => {
     expect([...cfg.include].sort()).toEqual(scriptsImportingTheDb())
   })
 
+  it('a runner script that imports no database module is not in the list (the negative case at script level)', () => {
+    // not fixed here: a script that reaches src/db through another src module is only caught one hop away (see the cell below)
+    expect(scriptsImportingTheDb()).not.toContain('scripts/with-config.ts')
+  })
+
   it('the type-check reports no error outside the known broken scripts, and the known list only shrinks', () => {
     const failing = typecheckErrorFiles()
     expect(failing.filter((f) => !KNOWN_BROKEN.includes(f))).toEqual([])
@@ -107,12 +112,13 @@ describe('scripts that import the database layer are type-checked', () => {
   })
 
   it('the detector finds a db import and ignores other imports', () => {
-    expect(DB_IMPORT.test("import { x } from '../src/db.js'")).toBe(true)
-    expect(DB_IMPORT.test("import { x } from '../src/db/workspace.js'")).toBe(true)
-    expect(DB_IMPORT.test("import { x } from '../src/dbx-like.js'")).toBe(false)
-    expect(DB_IMPORT.test("import { x } from '../src/web/auth-sessions.js'")).toBe(false)
-    expect(DB_IMPORT.test("const { x } = await import('../src/db.js')")).toBe(true)
-    expect(DB_IMPORT.test("const { x } = await import('../src/dbx-like.js')")).toBe(false)
+    const dir = join(ROOT, 'scripts')
+    expect(textImportsTheDbLayer("import { x } from '../src/db.js'", dir)).toBe(true)
+    expect(textImportsTheDbLayer("import { x } from '../src/db/workspace.js'", dir)).toBe(true)
+    expect(textImportsTheDbLayer("import { x } from '../src/dbx-like.js'", dir)).toBe(false)
+    expect(textImportsTheDbLayer("import { x } from '../src/web/auth-sessions.js'", dir)).toBe(false)
+    expect(textImportsTheDbLayer("const { x } = await import('../src/db.js')", dir)).toBe(true)
+    expect(textImportsTheDbLayer("const { x } = await import('../src/dbx-like.js')", dir)).toBe(false)
   })
 
   it('a thin entry is followed one hop into the src module it loads; a module without the db is not a db module', () => {
@@ -137,3 +143,24 @@ describe('scripts that import the database layer are type-checked', () => {
     expect(textImportsTheDbLayer("const { x } = await import('../src/web/skill-regen.js')", scriptsDir)).toBe(false)
   })
 })
+
+// The limits of the detector, each stated as "not detected, on purpose": a reader of this guard knows what it does not see.
+describe('the detector limits (not detected, on purpose; widening them is a separate decision)', () => {
+  it('a db import reached through another src module (two hops) is NOT detected: one hop only', () => {
+    const script = "import { run } from '../src/web/helper.js'\nrun()\n"
+    expect(textImportsTheDbLayer(script, join(ROOT, 'scripts'))).toBe(false)
+  })
+
+  it('a thin entry is followed only in the cli.js shape: a dynamic import of another src module is NOT followed', () => {
+    const script = "const m = await import('../src/web/helper.js')\nm.run()\n"
+    expect(dynamicSrcTargets(script)).toEqual([])
+  })
+
+  it('a thin entry target is named with the .ts extension (the name the existsSync check looks for); a .js-only cli is not a target', () => {
+    const script = "await import('../src/costops/cli.js')\n"
+    const targets = dynamicSrcTargets(script)
+    expect(targets).toEqual(['src/costops/cli.ts'])
+    expect(targets.every((t) => t.endsWith('.ts'))).toBe(true)
+  })
+})
+

@@ -9,13 +9,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { verifyPassword } from '../../src/web/password-hash.js'
+import { skipOwnerOnlyCell } from '../../src/__tests__/helpers/inside-agent-session.js'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
 const PASSWORD = 'a-long-test-password-1'
 const NEW_PASSWORD = 'another-long-password-2'
 
-describe('the CLI add / reset-password / remove commands', () => {
+// add, reset-password, remove and sessions:clear are mutating: inside an agent session the real script refuses them (exit 77), so
+// the block is skipped by name there, outside CI. In CI the skip never happens silently (skipOwnerOnlyCell throws if the guard refuses).
+describe.skipIf(skipOwnerOnlyCell('the CLI add / reset-password / remove / sessions:clear commands are refused inside an agent session'))('the CLI add / reset-password / remove commands', () => {
   let storeDir: string
 
   beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'du-life-')) })

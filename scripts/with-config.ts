@@ -20,10 +20,12 @@ const SCRIPTS = [
   'agent-tokens',
   'install-seed-tenant',
   'budget-alert-check',
+  'orphan-children-count',
   'claude-plan-rotate-check',
   'materialize-skills',
   'migrate-sqlite-to-pg',
   'regen-skills',
+  'tenant-count',
   'eval/recall-eval',
   'eval/recall-eval-run',
   'eval/recall-eval-pg',
@@ -40,7 +42,14 @@ process.argv.splice(2, 1)
 process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
 // A command whose stdout is a JSON report sends its log lines to stderr. The logger reads this at import, so it is set here,
 // before the script is imported (nothing on the static import path of this file loads the logger).
-if (name === 'migrate-sqlite-to-pg') process.env['LOG_TO_STDERR'] ??= '1'
+if (name === 'migrate-sqlite-to-pg' || name === 'orphan-children-count') process.env['LOG_TO_STDERR'] ??= '1'
 
-await ensureConfigSnapshot()
+// A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack
+// trace of an uncaught top-level rejection. Only this step is caught; an error thrown by the script itself keeps its stack.
+try {
+  await ensureConfigSnapshot()
+} catch (err) {
+  console.error(`with-config: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
+}
 await import(`./${name}.ts`)

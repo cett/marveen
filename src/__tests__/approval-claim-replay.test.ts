@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { createApprovalOnce, claimApproval } from '../db/vault.js'
 import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
+import { seedRun } from './helpers/as-admin.js'
 
 const { dbx } = useTestDb()
 
@@ -19,7 +20,7 @@ describe('claim replay: the retry of a claim that is still in flight', () => {
   it('answers as the replay of the first claim, once that claim has committed', async () => {
     const created = await createApprovalOnce({ id: 'ap-replay', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, max_pending: 10 })
     if (!created.ok) throw new Error('fixture: the approval was not created')
-    await dbx.run("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = 'ap-replay'", NOW - 10)
+    await seedRun("UPDATE approvals SET status = 'approved', resolved_at = ?, resolved_via = 'dashboard_session' WHERE id = 'ap-replay'", NOW - 10)
     const il = interleave()
     il.hold('first-claim-in-flight')
     const first = dbx.tx(async (tx) => {

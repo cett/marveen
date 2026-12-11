@@ -12,6 +12,7 @@ import { redactParkedForLog } from './park-forensics.js'
 import { tryAcquireSessionSendLane, type SendLockMode, withSessionSendLock } from './session-send-lock.js'
 import { buildTmuxInvocation, classifyRunState, classifyRunStateFromExit, ensureControlDir, sessionInList, type AgentRunState } from './ssh-tmux.js'
 import { parseTelegramToken } from './telegram.js'
+import { callSiteStatsEnabled, createCallSiteStats, TMUX_CALLSITE_STATS_ENV } from './tmux-callsite-stats.js'
 import { execFileSync, execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { resolveAgentProvider } from './agent-process-config.js'
@@ -64,7 +65,13 @@ export function shSingleQuote(value: string): string {
 // byte-identical to the prior direct local tmux call. Remote calls get a larger
 // default timeout because an ssh round-trip (handshake + remote exec) is slower
 // than a local fork; ServerAlive/ConnectTimeout in SSH_OPTS bound a dead host.
+// Opt-in call-site counter (MARVEEN_TMUX_CALLSITE_STATS=1, read ONCE here). Unset: `callSiteStats` is null, the two
+// wrappers pay one null test, and no timer or stack capture exists. Covers only runTmux and captureTmux.
+const callSiteStats = callSiteStatsEnabled(process.env[TMUX_CALLSITE_STATS_ENV]) ? createCallSiteStats() : null
+const OWN_FILE = 'agent-process-session'
+
 export function runTmux(host: string | null, tmuxArgs: string[], opts: { timeout?: number } = {}): void {
+  if (callSiteStats) callSiteStats.record(String(tmuxArgs[0] ?? ''), OWN_FILE)
   // Ensure the private ControlMaster socket dir exists before ANY remote ssh
   // call (idempotent, ~free). Without this a watcher-first remote call after a
   // marveen restart would lose connection multiplexing and re-handshake each tick.
@@ -79,6 +86,7 @@ export function runTmux(host: string | null, tmuxArgs: string[], opts: { timeout
 }
 
 export function captureTmux(host: string | null, tmuxArgs: string[], opts: { timeout?: number } = {}): string {
+  if (callSiteStats) callSiteStats.record(String(tmuxArgs[0] ?? ''), OWN_FILE)
   if (host) ensureControlDir()
   const inv = buildTmuxInvocation(host, tmuxBin(), tmuxArgs)
   // stdout piped (we return it); stderr piped too so tmux's `can't find session`
@@ -109,6 +117,49 @@ export function agentRunState(name: string): AgentRunState {
 
 export function isAgentRunning(name: string): boolean {
   return agentRunState(name) === 'running'
+}
+
+// One `list-sessions` for the READ-ONLY polls (the activity route, the stuck-input sweep). N agents decided from one
+// snapshot cost one spawn instead of N. The snapshot lives SESSIONS_SNAPSHOT_TTL_MS per host and also remembers a
+// FAILED query (output null + the exit status), so a missing tmux server is not re-asked for every agent.
+//
+// Lifecycle code (start, stop, restart waits, the message router) must NOT use it: it keeps calling the uncached
+// agentRunState / sessionExistsOnHost, because a snapshot up to a second old would change what "stopped" means for a
+// restart wait. Remote agents keep their own remoteRunStateCache in the routes; this snapshot is host-aware only so
+// the failure mapping stays identical to agentRunState.
+export const SESSIONS_SNAPSHOT_TTL_MS = 1000
+export interface SessionsSnapshot { out: string | null; status: number | null | undefined }
+const sessionsSnapshots = new Map<string, { at: number; snap: SessionsSnapshot }>()
+
+export function sessionsSnapshot(host: string | null, now: number = Date.now()): SessionsSnapshot {
+  const key = host ?? ''
+  const hit = sessionsSnapshots.get(key)
+  // `now < hit.at` (a clock step backwards) counts as expired: never serve a snapshot from the future.
+  if (hit && now >= hit.at && now - hit.at < SESSIONS_SNAPSHOT_TTL_MS) return hit.snap
+  let snap: SessionsSnapshot
+  try {
+    snap = { out: captureTmux(host, ['list-sessions', '-F', '#{session_name}']), status: undefined }
+  } catch (err) {
+    const status = (err && typeof err === 'object' && 'status' in err)
+      ? (err as { status?: number | null }).status
+      : undefined
+    snap = { out: null, status }
+  }
+  sessionsSnapshots.set(key, { at: now, snap })
+  return snap
+}
+
+/** Test seam: forget every snapshot. */
+export function resetSessionsSnapshot(): void {
+  sessionsSnapshots.clear()
+}
+
+// The decision of agentRunState, made from a snapshot instead of its own spawn: the same mapping, line for line
+// (output -> classifyRunState; a failed query -> classifyRunStateFromExit, so "no server running" on a local host is
+// stopped and an ssh failure on a remote one is unreachable).
+export function agentRunStateFrom(snap: SessionsSnapshot, name: string, host: string | null): AgentRunState {
+  if (snap.out != null) return classifyRunState(snap.out, agentSessionName(name), host != null)
+  return classifyRunStateFromExit(snap.status, host != null)
 }
 
 // Host-aware "does this tmux session exist" check, shared by the message router
@@ -555,6 +606,33 @@ export function paneCurrentCommand(session: string, host: string | null = null):
   } catch {
     return null
   }
+}
+
+// The foreground command of EVERY local session from ONE spawn (`list-panes -a`), for the activity poll: N agents cost
+// one spawn instead of N paneCurrentCommand calls. Per session the answer is the one paneCurrentCommand(session) gives:
+// `list-panes -t <session>` lists the panes of the session's ACTIVE window in pane-index order (checked against a real
+// two-window tmux session), and paneCurrentCommand takes the first non-empty line. `-a` lists every window of every
+// session with its own `window_active` flag and its order is NOT a contract, so the pick is by flag and index, never by
+// position. A session absent from the map, or an empty map after a failed call, means "unknown": the caller reads
+// `get(session) ?? null`, the same degradation as paneCurrentCommand (an unreadable pane is never a false death sentence).
+// Local sessions only, as paneCurrentCommand is used today (a remote agent gets no command).
+export function paneCommandsSnapshot(): Map<string, string> {
+  const best = new Map<string, { index: number; command: string }>()
+  try {
+    const out = captureTmux(null, ['list-panes', '-a', '-F', '#{session_name}\t#{window_active}\t#{pane_index}\t#{pane_current_command}'])
+    for (const line of out.split('\n')) {
+      const [session, active, indexRaw, ...rest] = line.split('\t')
+      if (!session || active !== '1' || rest.length === 0) continue
+      const index = Number(indexRaw)
+      const command = rest.join('\t').trim()
+      if (!Number.isInteger(index) || command.length === 0) continue
+      const hit = best.get(session)
+      if (!hit || index < hit.index) best.set(session, { index, command })
+    }
+  } catch {
+    return new Map()
+  }
+  return new Map([...best].map(([session, v]) => [session, v.command]))
 }
 
 // Capture a pane for STUCK-INPUT detection, with the editor's dim "ghost

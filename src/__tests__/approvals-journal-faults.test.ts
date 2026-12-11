@@ -25,6 +25,7 @@ vi.mock('../notify.js', async (importOriginal) => ({
 import { initDatabase, getApproval, getPendingMessages, listApprovalEvents } from '../db.js'
 import { dbx } from '../db/facade.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string }
 // Opens requests for the fixtures: the operator's token names no agent.
@@ -46,7 +47,7 @@ async function call(method: string, path: string, caller: Caller, body?: object)
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  expect(await inRequestContext(ctx, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 

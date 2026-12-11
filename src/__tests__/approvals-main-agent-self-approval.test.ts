@@ -11,6 +11,7 @@ import { EventEmitter } from 'node:events'
 import type { RouteContext } from '../web/routes/types.js'
 import { initDatabase, createApproval, getApproval } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { inRequestContext } from './helpers/as-admin.js'
 
 const MAIN_TOKEN: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'> = {
   role: 'admin', auth: { kind: 'token', tokenName: 'main-agent:main-x' }, tokenAgentId: 'main-x',
@@ -30,7 +31,7 @@ async function patch(as: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'>, i
   } as any
   const url = new URL(`http://localhost:3420/api/approvals/${id}`)
   const ctx = { req, res, path: url.pathname, method: 'PATCH', url, ...as, agentId: as.tokenAgentId } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  expect(await inRequestContext(ctx, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 

@@ -12,7 +12,9 @@
     "scripts/install-seed-tenant.ts",
     "scripts/materialize-skills.ts",
     "scripts/migrate-sqlite-to-pg.ts",
-    "scripts/regen-skills.ts"
+    "scripts/orphan-children-count.ts",
+    "scripts/regen-skills.ts",
+    "scripts/tenant-count.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

@@ -33,8 +33,12 @@ vi.mock('../web/agent-config.js', () => ({
 const mockIsAgentRunning = vi.fn<(name: string) => boolean>()
 const mockCaptureParkedInputView = vi.fn<(session: string, host: string | null) => string | null>()
 const mockSendEnterToSession = vi.fn<(session: string, host: string | null) => boolean>()
+const mockSessionsSnapshot = vi.fn<(host: string | null) => { out: string | null; status: number | null | undefined }>()
 vi.mock('../web/agent-process.js', () => ({
-  isAgentRunning: (...a: unknown[]) => mockIsAgentRunning(...(a as [string])),
+  // The sweep decides every agent from the shared sessions snapshot (one list-sessions per host); the cells keep driving
+  // "is this agent running" through mockIsAgentRunning, now behind agentRunStateFrom.
+  sessionsSnapshot: (...a: unknown[]) => mockSessionsSnapshot(...(a as [string | null])),
+  agentRunStateFrom: (_snap: unknown, name: string) => (mockIsAgentRunning(name) ? 'running' : 'stopped'),
   captureParkedInputView: (...a: unknown[]) => mockCaptureParkedInputView(...(a as [string, string | null])),
   sendEnterToSession: (...a: unknown[]) => mockSendEnterToSession(...(a as [string, string | null])),
 }))
@@ -204,14 +208,15 @@ describe('startStuckInputWatcher: sweep orchestration', () => {
 
     // MAIN: normal (non-paste) path runs through recoverStuckInputForSession
     // with alertOnGiveUp=false and allowPlainReinject=false.
-    expect(mockRecoverStuckInputForSession).toHaveBeenCalledWith('marveen-channels', expect.anything(), expect.objectContaining({ maxAttempts: 5 }), false)
+    // The fifth argument is the pane the parked-paste check already read: no second capture for the same session.
+    expect(mockRecoverStuckInputForSession).toHaveBeenCalledWith('marveen-channels', expect.anything(), expect.objectContaining({ maxAttempts: 5 }), false, { pane: 'pane-main' })
 
     // sub-a is not running: its state is cleared and it is skipped entirely.
     expect(mockResolveAgentSession).toHaveBeenCalledWith('sub-a')
     expect(mockCaptureParkedInputView).not.toHaveBeenCalledWith('agent-sub-a', null)
 
     // sub-b: local sub-agent maxed out its recovery attempts -> one-shot alert.
-    expect(mockRecoverStuckInputForSession).toHaveBeenCalledWith('agent-sub-b', expect.anything(), expect.objectContaining({ maxAttempts: 5 }), true)
+    expect(mockRecoverStuckInputForSession).toHaveBeenCalledWith('agent-sub-b', expect.anything(), expect.objectContaining({ maxAttempts: 5 }), true, { pane: 'pane-b' })
     expect(mockSendAlert).toHaveBeenCalledTimes(1)
     expect(mockSendAlert.mock.calls[0][0]).toContain('sub-b')
 

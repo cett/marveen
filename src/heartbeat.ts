@@ -290,7 +290,9 @@ async function collectKanban(): Promise<HeartbeatData['kanban']> {
 }
 
 // The database size of the backend this process runs on (getDatabaseSizeBytes): on PostgreSQL the server's own number, never
-// the frozen SQLite file in the store. A failed read keeps the old zero-and-no-warning answer.
+// the frozen SQLite file in the store. A failed read keeps the old zero-and-no-warning answer. Note: getDatabaseSizeBytes itself
+// answers null for an unknown size (never 0). This prompt line still prints 0 MB with no warning in that case, the behaviour the
+// prompt has always had, kept so the prompt stays byte-identical; the privileged one-liner reports null.
 async function collectSystem(): Promise<SystemInfo> {
   try {
     const size = await getDatabaseSizeBytes()

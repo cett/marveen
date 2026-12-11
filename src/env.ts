@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { atomicWriteFileSync } from './web/atomic-write.js'
+import { errnoCode, type LayerRead } from './secret-resolver.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = join(__dirname, '..')
@@ -22,7 +23,27 @@ export function readEnvFile(keys?: string[]): Record<string, string> {
   } catch {
     return {}
   }
+  return parseEnvContent(content, keys)
+}
 
+/**
+ * One key of the install's .env file, with the three states (G2d). Absent: the file does not exist, the key is not in it,
+ * or its value is empty. Unreadable: any read error other than "the file does not exist" (EACCES, EISDIR, EIO, ...). The
+ * error carries its errno code only, never the path or the content.
+ */
+export function readEnvFileLayer(key: string): LayerRead {
+  let content: string
+  try {
+    content = readFileSync(join(resolveEnvRoot(), '.env'), 'utf-8')
+  } catch (err) {
+    const code = errnoCode(err)
+    return code === 'ENOENT' ? { state: 'absent' } : { state: 'unreadable', code }
+  }
+  const value = parseEnvContent(content, [key])[key]?.trim()
+  return value ? { state: 'found', value } : { state: 'absent' }
+}
+
+function parseEnvContent(content: string, keys?: string[]): Record<string, string> {
   const result: Record<string, string> = {}
   for (const line of content.split('\n')) {
     const trimmed = line.trim()

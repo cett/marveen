@@ -13,7 +13,8 @@ import { logger } from '../logger.js'
 import { STORE_DIR } from '../config.js'
 import type { ProposedFile, SkillActor } from '../db.js'
 import { getSkill, quarantineSkillImport } from '../db.js'
-import { MAX_SKILL_FILES_PER_SKILL, MAX_SKILL_FILE_BYTES, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
+import { MAX_SKILL_FILES_PER_SKILL, MAX_SKILL_FILE_BYTES, SkillContentTooLargeError, SkillFrontmatterNameError, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
+import { contentTooLargeHint, frontmatterNameHint } from './skill-content-response.js'
 
 /** Ceilings on what an archive may declare, checked before anything is unzipped (a declared size is a promise, unzip still enforces it). */
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
@@ -201,6 +202,16 @@ export async function quarantineStagedSkills(
         return out
       }
     } catch (err) {
+      // the writer refused the text (over the ceiling, or a frontmatter name with a line terminator) before any row existed:
+      // say why, the others go on
+      if (err instanceof SkillContentTooLargeError) {
+        out.refused.push({ skill: dirName, hint: contentTooLargeHint(err) })
+        continue
+      }
+      if (err instanceof SkillFrontmatterNameError) {
+        out.refused.push({ skill: dirName, hint: frontmatterNameHint(err) })
+        continue
+      }
       logger.warn({ dirName, err }, 'Failed to record the imported skill as a pending revision')
       out.refused.push({ skill: dirName, hint: 'Recording the skill failed' })
     }

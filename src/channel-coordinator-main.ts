@@ -12,7 +12,7 @@
 // This coordinator is a SILENT BACKFILL safety-net: while the native channel is
 // UP it does NOTHING (no getUpdates, so no 409, native owns inbound). Only when
 // the native is observed DOWN (process gone, or alive-but-wedged per a stale
-// keepalive) does it poll getUpdates, write to store/claudeclaw.db
+// keepalive) does it poll getUpdates, write to the database
 // (incoming_events), and hand off to Marveen via the existing agent_messages
 // queue + message-router (which delivers it as channel-inbound -- reply-
 // expected, body untrusted).
@@ -256,6 +256,53 @@ export function resetInsertFailuresForTests(): void {
   insertFailures.clear(); firstFailureAt.clear(); batchStoppedOnFailure = false; insertFailStreak = 0; poisonMinAgeMs = POISON_MIN_AGE_MS_DEFAULT
 }
 
+// ---- the sender list is closed: one alert to the owner (G2e) --------------------------------------------------------
+// The list is read once per batch, and a batch runs only when Telegram has an update. A closed list holds that update (the offset
+// stays below it, and the loop asks again with its backoff), and Telegram drops an update it has not seen confirmed after about a
+// day. So the owner is told ONCE, when the list has been closed for GATE_CLOSED_ALERT_MS without a good read in between: the clock
+// starts at the first read that found it closed, a good read resets it, and the next outage alerts again. The reason (missing,
+// unreadable, malformed) does not change the alert, and the text carries no value from the file.
+export const GATE_CLOSED_ALERT_MS = 10 * 60 * 1000
+const senderGateAlert = {
+  closedSince: null as number | null,
+  alerted: false,
+  now: (): number => Date.now(),
+  closedAlertMs: GATE_CLOSED_ALERT_MS,
+  send: (message: string): void => sendAlert(message),
+}
+
+/** One read of the sender list: `readable` = a list was read; otherwise the gate is closed for this batch. */
+function noteSenderGateRead(readable: boolean): void {
+  if (readable) {
+    senderGateAlert.closedSince = null
+    senderGateAlert.alerted = false
+    return
+  }
+  const now = senderGateAlert.now()
+  if (senderGateAlert.closedSince === null) senderGateAlert.closedSince = now
+  const closedForMs = now - senderGateAlert.closedSince
+  if (senderGateAlert.alerted || closedForMs < senderGateAlert.closedAlertMs) return
+  senderGateAlert.alerted = true
+  senderGateAlert.send(
+    `${BOT_NAME} channel-coordinator: az ertesito-lista (access.json) ${Math.round(closedForMs / 60_000)} perce nem olvashato; ` +
+      'a beerkezo uzenetek varnak, amig nem javitod.',
+  )
+}
+
+/** Test-only: the clock, the alert sink and the window of the sender list alert. */
+export function setSenderGateAlertForTests(opts: { now?: () => number; send?: (message: string) => void; closedAlertMs?: number }): void {
+  if (opts.now) senderGateAlert.now = opts.now
+  if (opts.send) senderGateAlert.send = opts.send
+  if (opts.closedAlertMs !== undefined) senderGateAlert.closedAlertMs = opts.closedAlertMs
+}
+export function resetSenderGateAlertForTests(): void {
+  senderGateAlert.closedSince = null
+  senderGateAlert.alerted = false
+  senderGateAlert.now = (): number => Date.now()
+  senderGateAlert.closedAlertMs = GATE_CLOSED_ALERT_MS
+  senderGateAlert.send = (message: string): void => sendAlert(message)
+}
+
 /** true when the database answers a read: a failing insert is then about the DATA, not an outage. */
 async function databaseAnswers(): Promise<boolean> {
   try { await getOffset(SOURCE); return true } catch { return false }
@@ -270,6 +317,7 @@ export async function processBatch(updates: { update_id: number }[]): Promise<nu
   const settled = (id: number): void => { maxUpdateId = maxUpdateId == null ? id : Math.max(maxUpdateId, id) }
   // default-deny: the access list of the native plugin, read once per batch (null = unreadable = nothing passes AND nothing is settled)
   const access = loadSenderAccess()
+  noteSenderGateRead(access !== null)
   let dropped = 0
   for (const raw of updates) {
     const ev = mapUpdate(raw as Parameters<typeof mapUpdate>[0])

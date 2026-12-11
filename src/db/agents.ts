@@ -66,6 +66,9 @@ export const HEARTBEAT_PLANNED_COUNT_SQL =
 /**
  * The tenant scope of a heartbeat statement. `null` is the unscoped read (an admin with no ?tenant=): every tenant, as
  * before. A tenant id adds `AND tenant_id = ?`, so a tenant-scoped caller sees only its own rows.
+ *
+ * Constraint: the statement it wraps must not end in ORDER BY, GROUP BY or LIMIT, because the filter is appended to its end and
+ * would land after that clause. Every HEARTBEAT_*_SQL constant is checked by heartbeat-scope-sql.test.ts; nothing throws at run time.
  */
 export function heartbeatScope(sql: string, tenantId: string | null): { sql: string; params: string[] } {
   return tenantId === null ? { sql, params: [] } : { sql: `${sql} AND tenant_id = ?`, params: [tenantId] }
@@ -916,6 +919,12 @@ export async function getServedTenantIds(agentId: string): Promise<string[]> {
   const primary = await getTenantForMainAgent(agentId)
   const ids = await getTenantsForAgent(agentId)
   return primary && !ids.includes(primary.id) ? [primary.id, ...ids] : ids
+}
+
+/** The one "shared agent" rule: an agent that serves two or more tenants, given the set getServedTenantIds returns. Every
+ *  caller (the conversation ledger, the in-flight turns) uses this, so the threshold lives in one place. */
+export function isSharedServedSet(served: readonly string[]): boolean {
+  return served.length >= 2
 }
 
 // Schedules (SQL-backed, replaces file-based scheduled-tasks-io)

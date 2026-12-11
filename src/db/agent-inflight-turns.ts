@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto'
 import { dbx } from './facade.js'
-import { getServedTenantIds } from './agents.js'
+import { getServedTenantIds, isSharedServedSet } from './agents.js'
 import { resolveWriteTenant } from './write-tenant.js'
 
 /** An unconsumed row older than this is an orphan, not an interrupted turn worth mentioning. */
@@ -68,7 +68,7 @@ export function buildPreview(head: string): string {
 
 /** A shared agent serves two or more tenants; its row never keeps prompt text (see inflightReplay). */
 async function isSharedAgent(agentId: string): Promise<boolean> {
-  return (await getServedTenantIds(agentId)).length >= 2
+  return isSharedServedSet(await getServedTenantIds(agentId))
 }
 
 export interface BeginInput {

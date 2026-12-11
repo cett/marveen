@@ -6,7 +6,7 @@ import path from 'node:path'
 import pg from 'pg'
 import {
   PG_TEST_URL_ENV, pgTestUrl, parseInt8Safe, pgTypes, listBaselineFiles, templateName,
-  createPgTestDb, dropPgTemplate, type PgTestDb,
+  createPgTestDb, dropPgTemplate, LOCK_KEY, type PgTestDb,
 } from '../helpers/pg-test-db.js'
 
 const dirs: string[] = []
@@ -166,7 +166,6 @@ describe('createPgTestDb', () => {
 // EMPTY baseline has the same name in every file, and one file's dropPgTemplate (which took no lock) landed between another
 // file's "the template exists" check and its CREATE DATABASE ... TEMPLATE.
 describe('dropPgTemplate and the template lock', () => {
-  const LOCK_KEY = 'marveen-pg-test-template' // the harness's advisory-lock key
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
   async function templateExists(name: string): Promise<boolean> {
@@ -197,11 +196,57 @@ describe('dropPgTemplate and the template lock', () => {
     }
   })
 
+  // The probe polls: the other test files of this run (vitest.pg.config.ts runs up to four in parallel) take the same key for a
+  // create or a drop, so one try can answer false while the drop has already released its own lock. A holder that stays past
+  // the deadline is a failure; a transient one is waited out. A drop that keeps its session open (and so the lock) is still
+  // caught: that probe never gets the lock. A drop that loses only its unlock is NOT caught here: dropPgTemplate ends its
+  // session in a finally, and the session end releases the lock, so that mutant is equivalent for this cell.
+  async function waitForFreeLock(probe: pg.Client, deadlineMs = 20_000): Promise<boolean> {
+    const until = Date.now() + deadlineMs
+    for (;;) {
+      const got = (await probe.query('SELECT pg_try_advisory_lock(hashtext($1)) AS got', [LOCK_KEY])).rows[0].got as boolean
+      if (got) {
+        await probe.query('SELECT pg_advisory_unlock(hashtext($1))', [LOCK_KEY])
+        return true
+      }
+      if (Date.now() >= until) return false
+      await sleep(100)
+    }
+  }
+
+  it('the probe waits out a transient holder of the key (another file inside a create or a drop), then takes it', async () => {
+    const holder = new pg.Client({ connectionString: pgTestUrl() })
+    await holder.connect()
+    const probe = new pg.Client({ connectionString: pgTestUrl() })
+    await probe.connect()
+    try {
+      await holder.query('SELECT pg_advisory_lock(hashtext($1))', [LOCK_KEY])
+      // released after 1 s, while the probe is polling: a single try would have answered false at once
+      const started = Date.now()
+      const release = sleep(1000).then(() => holder.query('SELECT pg_advisory_unlock(hashtext($1))', [LOCK_KEY]))
+      expect(await waitForFreeLock(probe), 'the transient holder was not waited out').toBe(true)
+      // the lower bound: a probe that returns true without waiting (an `if (true)` in the poll) must fail here. No upper bound:
+      // a loaded machine may take longer, and the deadline above already bounds the wait.
+      expect(Date.now() - started, 'the probe returned before the holder was released').toBeGreaterThanOrEqual(900)
+      await release
+    } finally {
+      await holder.end().catch(() => undefined)
+      await probe.end()
+    }
+  })
+
   it('a drop of a template that is not there is a no-op and releases the lock', async () => {
     await dropPgTemplate('marveen_tpl_does_not_exist_0000')
-    // the lock was released: a create right after is not blocked
+    // the lock is free: a fresh session takes it (a lock the drop had kept would hold this probe past the deadline)
+    const probe = new pg.Client({ connectionString: pgTestUrl() })
+    await probe.connect()
+    try {
+      expect(await waitForFreeLock(probe), 'the template lock stayed held for 20 s after the drop returned').toBe(true)
+    } finally {
+      await probe.end()
+    }
+    // and a create right after is not blocked
     const db = await make({ '0001_x.sql': `create table t (id bigint); -- ${Math.random()}` })
     expect((await db.pool.query('select 1 as one')).rows[0].one).toBe(1)
   })
-
 })

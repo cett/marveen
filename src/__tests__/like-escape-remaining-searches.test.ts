@@ -241,6 +241,8 @@ describe('queryAuditLog: every source searches the query literally, per column',
   const IDEA = ['idea_id', 'to_status', 'note', 'actor']
   it.each(IDEA)('idea_status_log.%s', async (column) => {
     const insert = async (v: string) => seedDbx(dbx).run('INSERT INTO idea_status_log (idea_id, to_status, note, actor, created_at) VALUES (?, ?, ?, ?, ?)', ...(['idea_id', 'to_status', 'note', 'actor'].map((c) => (c === column ? v : 'n'))), NOW)
+    // the parents: every idea_id this test writes (the other columns are written as 'n' into idea_id too) must exist, idea_status_log has a foreign key
+    for (const id of [HIT, DECOY, 'n']) await seedDbx(dbx).run("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES (?, ?, ?, ?, 'default') ON CONFLICT DO NOTHING", id, id, NOW, NOW)
     await insert(HIT); await insert(DECOY)
     const r = await q('idea', Q)
     expect(r.total).toBe(1)

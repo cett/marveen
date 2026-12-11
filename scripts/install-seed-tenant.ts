@@ -41,7 +41,15 @@ async function main(): Promise<void> {
 
   // The refusal comes before the first import of the database module (on PostgreSQL that import needs the config snapshot
   // and would throw a raw error at the operator) and before any connection is made.
-  if (resolvePgUrl() !== undefined) {
+  // An unreadable URL layer is the exit 75 of the refusal family, never a raw stack: the check is inside the try.
+  let pgUrl: string | undefined
+  try {
+    pgUrl = resolvePgUrl()
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`)
+    process.exit(refusalExitCode(err) ?? 1)
+  }
+  if (pgUrl !== undefined) {
     process.stderr.write(
       "install-seed-tenant: not for a PostgreSQL install: the default tenant's main agent follows MAIN_AGENT_ID of the .env\n",
     )

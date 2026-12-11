@@ -33,8 +33,12 @@ function reasonOf(err: unknown): string {
  * table yet); any other error throws with a message that carries the SQLSTATE and nothing else from the driver.
  */
 export async function loadSystemConfigSnapshot(url: string, connectTimeoutMs = 5000): Promise<Record<string, string>> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: connectTimeoutMs })
+  // Built INSIDE the try: the constructor parses the URL and reads the files it names (sslrootcert, sslcert, sslkey), so a
+  // missing file or a malformed URL throws here, and that raw message carries the path or the URL. Out here it would escape the
+  // fixed message below and reach the caller (the with-config runner) as it is.
+  let client: pg.Client | undefined
   try {
+    client = new pg.Client({ connectionString: url, connectionTimeoutMillis: connectTimeoutMs })
     await client.connect()
     const res = await client.query(SYSTEM_CONFIG_QUERY)
     const out: Record<string, string> = {}
@@ -44,6 +48,6 @@ export async function loadSystemConfigSnapshot(url: string, connectTimeoutMs = 5
     if (codeOf(err) === UNDEFINED_TABLE) return {}
     throw new Error(`system_config snapshot could not be read (${reasonOf(err)})`)
   } finally {
-    await client.end().catch(() => { /* never connected, or already closed */ })
+    await client?.end().catch(() => { /* never created, never connected, or already closed */ })
   }
 }
