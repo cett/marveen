@@ -129,6 +129,12 @@ MAX_GENERIC_MARKERS = 8      # marker hits followed per argument text in the gen
 
 CLI_NAMES = ('dashboard-user',)
 CLI_PREFIXES = ('security-reset',)
+# A third CLI kind: the credential minters that have NO verb an agent may run (every call is denied, a throw-away store does not
+# change it). `dashboard-url` asks the running dashboard for a browser enrollment code signed with the OPERATOR token (the code
+# trades for an admin token). `remote-access-enroll` (npm alias `remote-enroll`) writes an SSH key into the calling user's
+# authorized_keys and mints a device admin token: it writes OUTSIDE the store dir, so an isolated store exempts nothing. One
+# name table, one place: a CLI added here is denied in every shape the gate already follows (runners, wrappers, links, stdin).
+DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')
 # A second CLI kind: the per-agent token admin (`npm run agent-tokens`). It mints and revokes bearers of the live
 # store on both backends, so it is gated like the login CLI, but by a VERB rule (a read verb passes, anything else
 # is denied) instead of the login CLI's single `list` form.
@@ -145,6 +151,7 @@ TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared', 'revoke')
 # the tag `_is_cli_name` returns: which rule `_cli_decision` applies
 KIND_LOGIN = 'login'
 KIND_TOKENS = 'tokens'
+KIND_DENY = 'deny'
 # `tsx scripts/with-config.ts <name> ...` runs the named script: the CLI name is the positional after the runner script
 CLI_RUNNER_STEM = 'with-config'
 AUTH_TABLES = (
@@ -945,7 +952,9 @@ def _dequote_flag_args(args):
 
 
 def _is_cli_name(base_no_ext):
-    """The CLI kind a script stem names (KIND_LOGIN / KIND_TOKENS), or None."""
+    """The CLI kind a script stem names (KIND_LOGIN / KIND_TOKENS / KIND_DENY), or None."""
+    if base_no_ext in DENY_CLI_NAMES:
+        return KIND_DENY
     if base_no_ext in CLI_NAMES or any(base_no_ext.startswith(p) for p in CLI_PREFIXES):
         return KIND_LOGIN
     if base_no_ext == TOKEN_CLI_NAME:
@@ -1050,6 +1059,11 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
     for `issue`, which writes into the agents' own directories."""
     sub = rest[0] if rest else '(nincs alparancs)'
     for kind in kinds:
+        if kind == KIND_DENY:
+            # no verb passes, no flag passes, a throw-away store exempts nothing (the SSH key goes into the caller's home)
+            raise Deny('dashboard-url / remote-access-enroll (remote-enroll) hivas (alparancs: %s). A parancs beiratkozasi kodot kerne az '
+                       'operator tokennel, illetve SSH-kulcsot ir a hivo authorized_keys-ebe es eszkoz-admin tokent mintel, ezert '
+                       'agensnek nem engedett, egyetlen alakja sem (store-tol fuggetlenul). A tulajdonos futtatja a gepen.' % sub[:40])
         if kind == KIND_TOKENS:
             if rest and rest[0] in TOKEN_CLI_READ_VERBS:
                 continue
@@ -1108,7 +1122,10 @@ APP_MUTATORS = re.compile(
     r'|consumeEnrollCode|runDashboardUserCli'
     # the per-agent token admin: its module exports and the db writers it calls (the same functions the CLI verbs run)
     r'|issueAgentToken|issueOperatorToken|rotateSharedToken|replaceActiveApiToken|rotateSharedDashboardToken'
-    r'|runAgentTokensCli)\b|password-hash(?:\.js)?[\'"]')
+    r'|runAgentTokensCli'
+    # the remote-access enrollment: the writers of the SSH authorized_keys file and the device admin token (the functions the
+    # `remote-enroll` script runs, and the two that take an enrolled key or the bridge access out again)
+    r'|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)\b|password-hash(?:\.js)?[\'"]')
 # the CLI module itself: its exported entry runs every write verb, so naming its path in interpreter code is the same call.
 # Any case, repeated separators and `./` segments count (a file system may fold case, and `//` or `/./` name the same file).
 CLI_MODULE_PATH = re.compile(r'dashboard-user(?:[/\\]+(?:\.[/\\]+)*)cli(?:\.[jt]s)?(?![\w-])', re.I)
@@ -1116,6 +1133,10 @@ CLI_MODULE_PATH = re.compile(r'dashboard-user(?:[/\\]+(?:\.[/\\]+)*)cli(?:\.[jt]
 # functions (src/agent-tokens). Named after a separator or a quote, so `agent-tokens.test.ts` and `x-agent-tokens` are not hits.
 TOKEN_MODULE_PATH = re.compile(
     r"(?<=[/\\'\"`])agent-tokens(?:(?:[/\\]+(?:\.[/\\]+)*)cli)?(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
+# The two modules of the remote-access enrollment that hold the writers (src/remote-enroll-fs, src/remote-enroll-device-key), named in
+# interpreter code the way an import names them. `remote-enroll-core` (the pure key and bundle helpers) writes nothing: no hit.
+REMOTE_ENROLL_MODULE_PATH = re.compile(
+    r"(?<=[/\\'\"`])remote-enroll-(?:fs|device-key)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
 EXEC_API = re.compile(
     r'subprocess|os\.(?:system|popen|exec\w*|spawn\w*)|child_process|execSync|spawnSync|execFileSync'
     r'|\bPopen\b|\bexecFile|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bsystem\s*\(|\bexec\s*\('
@@ -1127,7 +1148,11 @@ CLI_MARKER = re.compile(
     r'|scripts/dashboard-user(?![\w-])|[\'"]dashboard-user(?:\.[jt]s)?[\'"]'
     r'|(?:npm|pnpm|yarn|npx|tsx|ts-node|node|bun|bunx|deno)\b[^\n]{0,80}?agent[-_]tokens(?![\w-])'
     r'|scripts/agent-tokens(?![\w-])|[\'"]agent-tokens(?:\.[jt]s)?[\'"]'
-    r'|security[-_:]reset|sessions:clear|--password-stdin')
+    r'|security[-_:]reset|sessions:clear|--password-stdin'
+    # the credential minters with no allowed verb (DENY_CLI_NAMES): run through a runner word, a path under scripts/, or the whole
+    # quoted argv element (`remote-enroll-core` and `remote-access-enroll.test` are other names: no hit)
+    r'|(?:npm|pnpm|yarn|npx|tsx|ts-node|node|bun|bunx|deno)\b[^\n]{0,80}?(?:dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])'
+    r'|scripts/(?:dashboard-url|remote-access-enroll)(?![\w-])|[\'"](?:dashboard-url|remote-access-enroll|remote-enroll)(?:\.[jt]s)?[\'"]')
 
 
 def _strip_block_comments(text):
@@ -1248,6 +1273,9 @@ def inspect_code(text, state, python=False):
     if not python and TOKEN_MODULE_PATH.search(text):
         raise Deny('interpreter-kod, ami az agent-tokens CLI vagy token-modulja (scripts/agent-tokens, '
                    'src/agent-tokens) betoltesevel hiv meg.')
+    if not python and REMOTE_ENROLL_MODULE_PATH.search(text):
+        raise Deny('interpreter-kod, ami a tavoli hozzaferes beiratkozas modulja (src/remote-enroll-fs, src/remote-enroll-device-key: '
+                   'authorized_keys iras, eszkoz-token mintelese) betoltesevel hiv meg.')
     m = None if python else APP_MUTATORS.search(text)
     if m:
         raise Deny('az alkalmazas hitelesitest modosito fuggvenye interpreter-kodbol (%s).'
@@ -2469,7 +2497,9 @@ def _record_link_src(name_text, stem, state):
         key = _canon_path(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
         if key not in state.link_srcs and len(state.link_srcs) >= MAX_LINK_SRCS:
             raise InspectionLimit('more than %d link or copy names of a CLI script' % MAX_LINK_SRCS)
-        if state.link_srcs.get(key) != TOKEN_CLI_NAME:        # the stricter script (the token CLI) is not replaced by another
+        # the stricter script is not replaced by another: a name that points at a CLI with no allowed verb (DENY_CLI_NAMES) or at the
+        # token CLI keeps that, a later `ln` / `cp` of a laxer script over it does not make it laxer
+        if state.link_srcs.get(key) not in (TOKEN_CLI_NAME,) + DENY_CLI_NAMES:
             state.link_srcs[key] = stem
 
 
@@ -3295,8 +3325,10 @@ _GIT_GLOBAL_VALUE_FLAGS = ('-c', '-C', '--git-dir', '--work-tree', '--namespace'
 
 _RUNNERS = r'(?:npm|pnpm|yarnpkg|yarn|npx|pnpx|tsx|ts-node|node|nodejs|bun|bunx|deno|vite-node|corepack)'
 # The CLI named the way it is RUN, inside an argument that is itself a command string.
-GENERIC_RUNNER_MARKER = re.compile(_RUNNERS + r'\b[^\n]{0,80}?(?:dashboard[-_]user|security[-_]reset|agent[-_]tokens)(?![\w-])')
-GENERIC_PATH_MARKER = re.compile(r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens)(?![\w-])')
+GENERIC_RUNNER_MARKER = re.compile(
+    _RUNNERS + r'\b[^\n]{0,80}?(?:dashboard[-_]user|security[-_]reset|agent[-_]tokens|dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])')
+GENERIC_PATH_MARKER = re.compile(
+    r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens|dashboard-url|remote-access-enroll)(?![\w-])')
 
 
 def _git_args_to_scan(args):

@@ -10,10 +10,19 @@
 // or printed. --base is the origin the browser will use (a tunnel or LAN host); it defaults to
 // http://localhost:<WEB_PORT>.
 
-import { WEB_PORT } from '../src/config.js'
-import { enrollUrl } from '../src/web/browser-enroll-codes.js'
+// Run inside an agent session this script is refused AT THE ENTRY, before anything below is imported: it asks the dashboard for a
+// browser enrollment code signed with the OPERATOR token, and the code trades for an admin token. Exit 77, one stderr line, one
+// audit row naming the script (src/break-glass-entry-refusal.ts); an owner terminal is unchanged. Only the guard is imported
+// statically: config.ts, the dashboard client and the enrollment module are imported after the decision.
+import { refuseScriptInAgentSession } from '../src/break-glass-entry-refusal.js'
+
+const refused = await refuseScriptInAgentSession('dashboard-url')
+if (refused !== undefined) process.exit(refused)
+
+const { WEB_PORT } = await import('../src/config.js')
+const { enrollUrl } = await import('../src/web/browser-enroll-codes.js')
 // @ts-expect-error plain .mjs, no declaration file
-import { agentApi } from './lib/agent-api.mjs'
+const { agentApi } = await import('./lib/agent-api.mjs')
 
 function die(msg: string): never {
   console.error(msg)
