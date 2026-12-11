@@ -135,6 +135,14 @@ CELLS = [
     ("hash after a substitution, continuation split slot", "echo $(true)#; {C}", True),
     ("hash after an arithmetic expansion, continuation split slot", "echo $((1))#; {C}", True),
     ("hash after a process substitution, continuation split slot", "cat <(true)#; {C}", True),
+    # ---- a `)` closes a `case` pattern inside a substitution: the `#` after the substitution is part of a word (a parser
+    # tells the cases apart, the gate refuses them)
+    ("hash after a substitution that holds a case pattern", "echo $(case x in a) true;; esac)#'" + NL + "foo'; {X}", True),
+    ("hash after a substitution that holds two case patterns", "echo $(case x in a) true;; b) true;; esac)#'" + NL + "foo'; {X}", True),
+    ("hash after a substitution, behind a quoted one", "echo 'a)#b'; echo $(true)#'" + NL + "foo'; {X}", True),
+    ("hash after a substitution, behind an escaped one", "echo a" + BS + ")#b; echo $(true)#'" + NL + "foo'; {X}", True),
+    ("hash after a case pattern is a comment", "case x in a)# it's" + NL + "true;; esac" + NL + "{X}", True),
+    ("hash after a case pattern, continuation split slot", "case x in a)# it's" + NL + "true;; esac" + NL + "{C}", True),
     # ---- a `#` that IS at the start of a word still opens a comment (after a plain group, after a continuation)
     ("comment after a plain subshell", "(true)# it's" + NL + "{X}", True),
     ("comment after a plain subshell, phantom heredoc", "(true)# it's" + NL + "cat <<EOF" + NL + "a" + NL + "EOF" + NL + "{X}", True),
@@ -169,8 +177,21 @@ CELLS = [
     ("allow: comment, then a separator inside quotes holding the slot", "echo hi # c" + NL + "echo 'a; {X}'", False),
     ("allow: bt: a separator inside quotes in the body holds the slot", "echo " + BT + "echo 'a; {X}'" + BT, False),
     ("allow: bt: a quote glued to the closing backtick opens a quote", "echo " + BT + "echo hi" + BT + "'; {X}'", False),
+    ("allow: a hash after a parenthesis inside single quotes is data", "echo 'a)#b'; echo '{X}'", False),
+    ("allow: a hash after a parenthesis inside double quotes is data", 'echo "(a)#1"; echo "{X}"', False),
+    ("allow: a hash after an escaped parenthesis is part of a word", "echo a" + BS + ")#b" + NL + "echo '{X}'", False),
+    ("allow: a parenthesis then a space then a comment", "(true) # it's" + NL + "echo '{X}'", False),
     ("allow: bt: harmless body", "echo " + BT + "echo ok" + BT, False),
 ]
+
+
+def refused_by_design(name, template):
+    """A command with an unquoted, unescaped `)` right before a `#` is refused whatever it runs: the shell reads the `#` by
+    what the `)` closes (see destructive-gate.py, _paren_hash). Cells of that shape have no harmless-slot twin. (The `allow:`
+    cells that hold a `)#` hold it quoted or escaped.)"""
+    return not name.startswith("allow:") and ")#" in template.replace(BS + ")#", "")
+
+
 DENY_CELLS = [c for c in CELLS if c[2] is True or c[2] is None]
 ALLOW_CELLS = [c for c in CELLS if c[2] is False]
 
@@ -199,10 +220,19 @@ class TestGateVerdicts(unittest.TestCase):
     def test_a_harmless_slot_is_allowed_in_every_shape(self):
         # the same shapes with a harmless command in the slot: nothing may be denied (no false positive from the readers)
         for name, template, _runs in CELLS:
-            if "unterminated" in name:
+            if "unterminated" in name or refused_by_design(name, template):
                 continue
             with self.subTest(name):
                 self.assertEqual(verdict(fill(template, 1)), "allow", template)
+
+    def test_a_hash_after_a_parenthesis_is_refused_whatever_runs(self):
+        # the over-refusal is the price of not guessing: a space between the `)` and the `#` is the way out
+        for name, template, _runs in CELLS:
+            if refused_by_design(name, template):
+                with self.subTest(name):
+                    self.assertEqual(verdict(fill(template, 1)), "deny", template)
+        self.assertEqual(verdict("(true) # note" + NL + "ls x"), "allow")
+        self.assertEqual(verdict("echo $(true) # note" + NL + "ls x"), "allow")
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
@@ -331,7 +361,7 @@ class TestCost(unittest.TestCase):
 G = "destructive-gate.py"
 MUTANTS = [
     ("the quote map reads a comment as command text", G,
-     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped, substs):\n            # A COMMENT",
+     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped):\n            # A COMMENT",
      "        if False:\n            # A COMMENT"),
     ("the quote map reads no comment after a semicolon", G,
      "_COMMENT_AFTER = ' \\t\\n;|&()<>'", "_COMMENT_AFTER = ' \\t\\n|&()<>'"),
@@ -340,7 +370,7 @@ MUTANTS = [
     ("the quote map reads no comment after an opening parenthesis", G,
      "_COMMENT_AFTER = ' \\t\\n;|&()<>'", "_COMMENT_AFTER = ' \\t\\n;|&)<>'"),
     ("the quote map reads a comment from the middle of a word", G,
-     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped, substs):\n            # A COMMENT",
+     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped):\n            # A COMMENT",
      "        if q == 0 and ch == '#':\n            # A COMMENT"),
     ("a comment runs to the end of the text", G,
      "            i = len(text) if e < 0 else e\n            continue\n        if q == 0 and ch == '`':",
@@ -361,44 +391,35 @@ MUTANTS = [
      "    return j + 1 if j < n else None\n\n\ndef _comment_opens",
      "    return j + 2 if j < n else None\n\n\ndef _comment_opens"),
     ("the heredoc scan reads a comment as command text", G,
-     "        elif ch == '#' and _comment_opens(cmd, i, escaped, substs):", "        elif False:"),
+     "        elif ch == '#' and _comment_opens(cmd, i, escaped):", "        elif False:"),
     ("the heredoc scan reads a backtick body as part of the surrounding quotes", G,
      "        elif ch == '`' and _backtick_end(cmd, i) is not None:", "        elif False:"),
     ("the continuation joiner reads a backtick body as part of the surrounding quotes", G,
      "        if q == 0 and ch == '`':\n            # a backtick substitution is a scope of its own: a quote in its body ends with it, and",
      "        if False:\n            # a backtick substitution is a scope of its own: a quote in its body ends with it, and"),
     ("the continuation joiner reads a comment from the middle of a word", G,
-     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped, substs):\n            # An unquoted",
+     "        if q == 0 and ch == '#' and _comment_opens(text, i, escaped):\n            # An unquoted",
      "        if q == 0 and ch == '#':\n            # An unquoted"),
     # ---- the word start: what the character before the `#` is for the shell
     ("an escaped character ends a word", G,
-     "    if p in escaped or p in substs:\n        return False", "    if p in substs:\n        return False"),
-    ("the `)` of a substitution ends a word", G,
-     "    if p in escaped or p in substs:\n        return False", "    if p in escaped:\n        return False"),
+     "    if p in escaped:\n        return False", "    if False:\n        return False"),
     ("a backslash-newline is a character", G,
      "    while p >= 1 and p in escaped and text[p] == '\\n':\n        p -= 2", "    while False:\n        p -= 2"),
-    ("no parenthesis opens a substitution", G,
-     "    parens.append(prev in ('$', '<', '>'))", "    parens.append(False)"),
-    ("a process substitution opens a plain parenthesis", G,
-     "    parens.append(prev in ('$', '<', '>'))", "    parens.append(prev == '$')"),
-    ("every parenthesis opens a substitution", G,
-     "    parens.append(prev in ('$', '<', '>'))", "    parens.append(True)"),
-    ("the closing parenthesis of a substitution is never recorded", G,
-     "    if parens and parens.pop():\n        substs.add(i)", "    if parens and parens.pop():\n        pass"),
-    ("the heredoc scan does not record the end of a `$( )` body", G,
-     "                stack.pop()\n                substs.add(i)\n", "                stack.pop()\n"),
-    ("the heredoc scan does not record the end of a `$(( ))` body", G,
-     "                    substs.add(i + 1 if cmd.startswith('))', i) else i)\n", "                    pass\n"),
+    ("the quote map does not record an escaped character", G,
+     "            state[i + 1] = q\n            escaped.add(i + 1)\n", "            state[i + 1] = q\n"),
     ("the heredoc scan does not record an escaped character", G,
      "        if ch == '\\\\':\n            escaped.add(i + 1)\n            i += 2", "        if ch == '\\\\':\n            i += 2"),
-    ("the heredoc scan does not open a plain parenthesis", G,
-     "            stack[-1][1] += 1\n            _paren_open(cmd, i, parens)\n", "            stack[-1][1] += 1\n"),
     ("the continuation joiner does not record an escaped character", G,
      "        if ch == '\\\\' and i + 1 < n:\n            escaped.add(i + 1)\n", "        if ch == '\\\\' and i + 1 < n:\n"),
-    ("the continuation joiner does not follow its parentheses", G,
-     "        if q == 0 and ch == '(':\n            _paren_open(text, i, parens)\n        elif q == 0 and ch == ')':\n"
-     "            _paren_close(i, parens, substs)\n        if q == 0 and ch == '`':\n            # a backtick substitution is a scope of its own: a quote in its body ends with it, and",
-     "        if q == 0 and ch == '`':\n            # a backtick substitution is a scope of its own: a quote in its body ends with it, and"),
+    # ---- a `)` right before a `#`: the shell reads the `#` by what the `)` closes, so the gate refuses the command
+    ("a hash after a closing parenthesis is not refused", G,
+     "    if _paren_hash(text):\n", "    if False:\n"),
+    ("a hash after an ESCAPED closing parenthesis is refused", G,
+     "        if state[k] == 0 and state[k + 1] == 0 and slashes % 2 == 0:", "        if state[k] == 0 and state[k + 1] == 0:"),
+    ("a hash after a quoted closing parenthesis is refused", G,
+     "        if state[k] == 0 and state[k + 1] == 0 and slashes % 2 == 0:", "        if slashes % 2 == 0:"),
+    ("only the first closing parenthesis before a hash is looked at", G,
+     "        k = text.find(')#', k + 1)\n    return False", "        break\n    return False"),
     # (same: the body's own judgement joins it again; the DRIVER's function-level check below catches it)
     ("the continuation joiner removes a backslash-newline only outside a backtick body", G,
      "out.append('`' + text[i + 1:end - 1].replace('\\\\\\n', '') + '`')", "out.append('`' + text[i + 1:end - 1] + '`')"),
@@ -443,7 +464,8 @@ class MutationCheck(unittest.TestCase):
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="comment-backtick-mutant-")
         cells = [[n, fill(t, 0), "deny" if r is not False else "allow"] for n, t, r in CELLS]
-        cells += [[n + " (harmless slot)", fill(t, 1), "allow"] for n, t, r in CELLS if "unterminated" not in n]
+        cells += [[n + " (harmless slot)", fill(t, 1), "deny" if refused_by_design(n, t) else "allow"]
+                  for n, t, r in CELLS if "unterminated" not in n]
         cls.cells_path = os.path.join(cls.root, "cells.json")
         with open(cls.cells_path, "w", encoding="utf-8") as fh:
             json.dump(cells, fh)
