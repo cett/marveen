@@ -64,7 +64,8 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     What IS read as standard input: the literal names, the folded forms (`/dev/./stdin`, `//dev/stdin`, `/dev/../dev/stdin`), a glob or
     a brace group that can reach them (`/dev/st?in`, `/dev/std{in,}`), any path that lies under `/dev` or `/proc` once folded, and a
     word that is decided at run time (the class rule, `_DYNAMIC_WORD`): an expansion in it (`x=dev; echo 'cmd' | bash /$x/stdin`,
-    `echo 'cmd' | bash $P`, `bash $(...)`), a backtick, or a leading tilde (`echo 'cmd' | bash ~/stdin`). The text handed over is then
+    `echo 'cmd' | bash $P`, `bash $(...)`), a backtick, or a leading tilde (`echo 'cmd' | bash ~/stdin`, also one that a brace group puts at the
+    start of a reading: `{~,}/stdin`). The text handed over is then
     judged as the script: a harmful one is refused, a harmless one is allowed as before; a script run by such a word with no text
     handed to the shell is not touched. One over-refusal comes with it: inside a substitution (`$( )`, backticks) ANY text piped to a
     shell that reads standard input is refused as unreadable, the literal `/dev/stdin` included, harmless text too, and a dynamic word
@@ -2509,8 +2510,11 @@ def _is_stdin_path(w: str) -> bool:
         try:
             alts = list(dict.fromkeys(_brace_all(w) + _bb_expand(w)))
         except _BraceTooBig:
-            return _UNDER_DEV.search(w) is not None      # too many readings to list: standard input, when the word can lead to /dev or /proc
+            # too many readings to list: standard input, when the word can lead to /dev or /proc, or when a tilde may start one of them
+            return _UNDER_DEV.search(w) is not None or '~' in w
     for alt in alts:
+        if _DYNAMIC_WORD.search(alt) is not None:      # `{~,}/stdin`, `{x,~}/stdin`: the brace puts the tilde at the start of a reading
+            return True
         p = _normal_path(alt)
         if p.startswith('..'):
             p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)

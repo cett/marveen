@@ -1206,7 +1206,9 @@ class OpenerFloodIsRefusedBeforeTheScan(Install):
 # with an expansion (`$`, `${}`, `$()`) or a backtick, or one that starts with a tilde, is read as standard input. Quotes do not change
 # it (a superset).
 DYNAMIC_WORDS = ['/$x/stdin', '/$x/$y', '$P', '${P}', '${P}/x', '$P/x.sh', '"$P"', '"/$x/stdin"', '~/stdin', '~/x.sh', '~root/stdin', '~+/x',
-                 '$(echo /dev/stdin)', '`echo /dev/stdin`', '/$(echo dev)/stdin', '/dev/$x', '$$', '$0']
+                 '$(echo /dev/stdin)', '`echo /dev/stdin`', '/$(echo dev)/stdin', '/dev/$x', '$$', '$0',
+                 # a brace group that puts the tilde at the START of one reading: the shell expands the braces first, then the tilde
+                 '{~,}/stdin', '{x,~}/stdin', '{~root,x}/stdin', '{a,{~,b}}/stdin']
 
 
 # The WAY the path of standard input is written. The literal `/dev/stdin` was the only spelling the gate knew; the shell reads the same
@@ -1349,8 +1351,15 @@ class DynamicScriptWordClassRule(Install):
 
     def test_a_script_file_without_an_expansion_is_still_no_standard_input(self):
         # the rule is the class (a `$`, a backtick, a leading tilde), not every word: a plain file word keeps the old reading
-        for w in ['x.sh', './x.sh', '/tmp/x.sh', 'a~b', '/tmp/a~', 'x.sh~', 'dev/stdin', '/tmp/dev/stdin', '/tmp/~', '/tmp/a~/b']:
+        for w in ['x.sh', './x.sh', '/tmp/x.sh', 'a~b', '/tmp/a~', 'x.sh~', 'dev/stdin', '/tmp/dev/stdin', '/tmp/~', '/tmp/a~/b',
+                  # a brace group whose readings are all plain files, a tilde in the middle of a reading
+                  '{a,b}/x.sh', 'x{a,b}.sh', '{a~,b}/x', '/tmp/{a,~b}/x']:
             self.assertFalse(self.refused(self.cmd("echo '%T' | bash %P", w, READERS[0][0])), w)
+
+    def test_a_brace_group_too_big_to_list_with_a_tilde_is_read_as_standard_input(self):
+        big = '{' + ','.join(str(i) for i in range(5000)) + '}{~,}/x'
+        self.assertTrue(self.mod._is_stdin_path(big))
+        self.assertFalse(self.mod._is_stdin_path('{' + ','.join(str(i) for i in range(5000)) + '}/x.sh'))
 
     def test_a_dynamic_word_with_no_text_handed_over_reads_nothing(self):
         # nothing is piped: the word alone is no refusal (the gate judges the text, and there is none)
