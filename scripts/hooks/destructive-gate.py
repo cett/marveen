@@ -349,6 +349,22 @@ def _dq_subst_end(text, i):
     return j if not frames and j <= n else None
 
 
+# the characters after which a `#` opens a comment: the start of a word (white space) or after an operator that ends a word
+_COMMENT_AFTER = ' \t\n;|&()<>'
+
+
+def _backtick_end(text, i):
+    """`text[i]` is a backtick that opens a command substitution outside every quote. Returns the index just past the closing
+    backtick, or None when there is none (the shell refuses such a command). The body ends at the NEXT backtick no backslash
+    escapes, whatever quotes it holds: `echo `echo 'a`; rm x` runs the `rm` (the single quote belongs to the body, whose own
+    syntax error does not stop the command around it)."""
+    n = len(text)
+    j = i + 1
+    while j < n and text[j] != '`':
+        j += 2 if text[j] == '\\' else 1
+    return j + 1 if j < n else None
+
+
 @functools.lru_cache(maxsize=4)
 def _quote_map(text):
     """For each character: inside a quote or not (0=no, 1=single, 2=double).
@@ -390,6 +406,23 @@ def _quote_map(text):
             ansi = False
             i += 2
             continue
+        if q == 0 and ch == '#' and (i == 0 or text[i - 1] in _COMMENT_AFTER):
+            # A COMMENT: it runs to the newline and opens no quote (`echo hi # it's` + newline + `rm x` runs the `rm`). Its characters
+            # keep state 0 on purpose: a banned word in a trailing comment is still judged (the conservative reading the module
+            # header names), only the quote characters in it no longer flip the state of the lines after it.
+            e = text.find('\n', i)
+            i = len(text) if e < 0 else e
+            continue
+        if q == 0 and ch == '`':
+            # A backtick substitution OUTSIDE quotes is a scope of its own: the quotes of its body are read inside it and end with it
+            # (the same reading as the one inside a double quote, `_dq_subst_end`). An unclosed quote in the body must not run on
+            # past the closing backtick and hide `; rm x` behind it. No closing backtick: read flat, as before (the shell refuses it).
+            end = _backtick_end(text, i)
+            if end is not None:
+                body = _quote_map(text[i + 1:end - 1])
+                state[i + 1:end - 1] = body
+                i = end
+                continue
         if regions and q == 2 and (ch == '`' or (ch == '$' and text.startswith('(', i + 1))):
             end = _dq_subst_end(text, i)
             if end is not None:
@@ -510,9 +543,13 @@ def _heredoc_body_ranges(cmd):
         elif ch == '"':
             stack.append(['d', 0])
             i += 1
-        elif ch == '#' and (i == 0 or cmd[i - 1] in ' \t\n;|&()'):
+        elif ch == '#' and (i == 0 or cmd[i - 1] in _COMMENT_AFTER):
             nl = cmd.find('\n', i)
             i = n if nl == -1 else nl  # the newline itself is still read below
+        elif ch == '`' and _backtick_end(cmd, i) is not None:
+            # a backtick body is a scope of its own: a quote in it ends with it (see _backtick_end). Its text is skipped whole: an
+            # opener inside it is missed, which is the safe error (the body is scanned as commands)
+            i = _backtick_end(cmd, i)
         elif ch == '$' and cmd.startswith('$((', i):
             stack.append(['a', 0])
             i += 3
@@ -896,7 +933,15 @@ def _join_continuations(text):
             out.append(text[i + 1])
             i += 2
             continue
-        if q == 0 and ch == '#' and (i == 0 or text[i - 1] in ' \t\n;|&()<>'):
+        if q == 0 and ch == '`':
+            # a backtick substitution is a scope of its own: a quote in its body ends with it, and a backslash-newline in it
+            # is removed like anywhere else (the body is joined as a text of its own, with its own quote state)
+            end = _backtick_end(text, i)
+            if end is not None:
+                out.append('`' + _join_continuations(text[i + 1:end - 1]) + '`')
+                i = end
+                continue
+        if q == 0 and ch == '#' and (i == 0 or text[i - 1] in _COMMENT_AFTER):
             # An unquoted `#` at the start of a word opens a comment that ends at the newline; a backslash
             # in front of that newline is just a character of the comment, NOT a continuation. Joining it
             # would swallow the next line (a command that really runs) into the comment's line.
