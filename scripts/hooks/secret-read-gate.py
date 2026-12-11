@@ -57,16 +57,21 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     empty: dropping it would turn the command into a search of the current directory (the glued forms, `grep -rn foo store$(true)`,
     are read as empty);
   * a shell that is handed TEXT (`echo 'cmd' | bash WORD`, `bash WORD <<< 'cmd'`, `. WORD`) is judged by the written WORD of its script
-    file; the gate keeps no state (no variable value, no link, no working directory), so these spellings of standard input are NOT
-    recognised, and a harmful text handed to the shell through them is not refused:
-      - a path built at run time: an expansion in the word (`x=dev; echo 'cmd' | bash /$x/stdin`, also without the assignment in the
-        same command), a leading tilde (`echo 'cmd' | bash ~/stdin`) and a bare variable (`echo 'cmd' | bash $P`);
+    file; the gate keeps no state (no link, no working directory), so two spellings of standard input are NOT recognised, and a
+    harmful text handed to the shell through them is not refused:
       - a link the agent makes itself (`ln -s /dev/stdin x; echo 'cmd' | bash x`);
       - a relative word after a `cd` (`cd /dev; echo 'cmd' | bash stdin`).
     What IS read as standard input: the literal names, the folded forms (`/dev/./stdin`, `//dev/stdin`, `/dev/../dev/stdin`), a glob or
-    a brace group that can reach them (`/dev/st?in`, `/dev/std{in,}`), and any path that lies under `/dev` or `/proc` once folded.
-    The gate is a TEXT + REALPATH denylist: it does not follow the value of a variable, a link or the working directory. The run-time
-    forms are handled in a separate change, not in this one;
+    a brace group that can reach them (`/dev/st?in`, `/dev/std{in,}`), any path that lies under `/dev` or `/proc` once folded, and a
+    word that is decided at run time (the class rule, `_DYNAMIC_WORD`): an expansion in it (`x=dev; echo 'cmd' | bash /$x/stdin`,
+    `echo 'cmd' | bash $P`, `bash $(...)`), a backtick, or a leading tilde (`echo 'cmd' | bash ~/stdin`, also one that a brace group puts at the
+    start of a reading: `{~,}/stdin`). The text handed over is then
+    judged as the script: a harmful one is refused, a harmless one is allowed as before; a script run by such a word with no text
+    handed to the shell is not touched. One over-refusal comes with it: inside a substitution (`$( )`, backticks) ANY text piped to a
+    shell that reads standard input is refused as unreadable, the literal `/dev/stdin` included, harmless text too, and a dynamic word
+    now counts as standard input there (`echo $(echo ls | bash $P)` is refused, was allowed); `echo $(bash $P)` with no text piped is
+    untouched. The gate is still a TEXT + REALPATH denylist: it does not follow the value of a variable, a link or the working
+    directory, it only reads a word it cannot know as the worst case;
   * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
   * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
     being read (Python's own glob translation is quadratic on it);
@@ -2444,6 +2449,7 @@ _SOURCERS = frozenset(('.', 'source'))      # the shell builtins that read a scr
 _STDIN_SPELLINGS = (['/dev/stdin'] + ['/dev/fd/%d' % n for n in range(10)] + ['/proc/self/fd/%d' % n for n in range(10)]
                     + ['/proc/thread-self/fd/%d' % n for n in range(10)])
 _WILD_CHARS = re.compile(r'[*?\[{$`\\]')
+_DYNAMIC_WORD = re.compile(r'^~|[$`]')      # a tilde that starts the word, a `$` (variable, `$(...)`, `${...}`) or a backtick anywhere in it
 _UNDER_DEV = re.compile(r'(?:^|/)(?:dev|proc)(?:/|$)', re.IGNORECASE)
 _GLOB_SET = re.compile(r'\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\]')      # a `]` right after `[`, `[!` or `[^` is a member, as in the shell
 
@@ -2483,8 +2489,14 @@ def _is_stdin_path(w: str) -> bool:
     reads another file does not run). A link the agent made itself (`ln -s /dev/stdin x; bash x`) is not followed (a limit). A relative word is judged when it has a `..`
     SEGMENT anywhere in it (`../x`, `./../x`, `dir/../../x`, `././../x`: it can lead to `/dev`, and the fold reads a `..` left in front as the root);
     one that stays in the working directory once folded (`./run.sh`, `dir/../run.sh`) is a file there, and the bare `cd /dev; bash stdin`
-    is not followed (a limit)."""
+    is not followed (a limit).
+    A word that is decided at run time is standard input too (the class rule, `_DYNAMIC_WORD`): a `$` anywhere in it (`/$x/stdin`,
+    `$P`, `${P}/x`, `$(...)`), a backtick, or a leading tilde (`~/stdin`). The gate keeps no state, so it cannot know what such a word
+    becomes, and a script file chosen at run time while the text goes to the shell is a rare thing to want: the text is judged as the
+    script, a harmful one is refused, a harmless one is allowed as before."""
     if w == '-' or _STDIN_PATH.fullmatch(w) is not None:
+        return True
+    if _DYNAMIC_WORD.search(w) is not None:
         return True
     # A word is judged when it can lead to `/dev` or `/proc`: an absolute one, a home-led one (`~/../../dev/stdin`: the start the fold does
     # not know), one with a glob or an expansion, and a relative one with a `..` SEGMENT anywhere in it (`./../../dev/stdin`,
@@ -2498,8 +2510,11 @@ def _is_stdin_path(w: str) -> bool:
         try:
             alts = list(dict.fromkeys(_brace_all(w) + _bb_expand(w)))
         except _BraceTooBig:
-            return _UNDER_DEV.search(w) is not None      # too many readings to list: standard input, when the word can lead to /dev or /proc
+            # too many readings to list: standard input, when the word can lead to /dev or /proc, or when a tilde may start one of them
+            return _UNDER_DEV.search(w) is not None or '~' in w
     for alt in alts:
+        if _DYNAMIC_WORD.search(alt) is not None:      # `{~,}/stdin`, `{x,~}/stdin`: the brace puts the tilde at the start of a reading
+            return True
         p = _normal_path(alt)
         if p.startswith('..'):
             p = re.sub(r'^(?:\.\.(?:/|$))+', '/', p)      # `../../dev/stdin`: read from the root (a superset of every depth)
