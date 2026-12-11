@@ -72,6 +72,13 @@ KNOWN LIMITS. This is a conservative TEXT + REALPATH denylist, not a sandbox, an
     now counts as standard input there (`echo $(echo ls | bash $P)` is refused, was allowed); `echo $(bash $P)` with no text piped is
     untouched. The gate is still a TEXT + REALPATH denylist: it does not follow the value of a variable, a link or the working
     directory, it only reads a word it cannot know as the worst case;
+  * text piped to a shell whose PRODUCER is not a plain `echo` / `printf` is NOT judged: the producer can be a brace group, a
+    parenthesised subshell or an if block (`{ echo 'cmd'; } | bash`, `( echo 'cmd' ) | bash`, `if true; then echo 'cmd'; fi | bash`:
+    all exit 0, with the literal `/dev/stdin` as the script word too). Measured, and unchanged by the change that added this line: the
+    gate reads the text of a direct `echo` / `printf` only;
+  * a shell whose NAME is a variable or a substitution is not recognised as a shell, so the text piped to it is not judged
+    (`S=bash; echo 'cmd' | $S`, `echo 'cmd' | $SHELL`, `echo 'cmd' | "$S"`, `echo 'cmd' | $(echo bash)`: exit 0). A direct `bash` and
+    `${SHELL:-bash}` are refused. Same status: measured, unchanged by the change that added this line;
   * `find ... | xargs READER` is checked on the FIRST segment of a pipeline only;
   * a glob with more than 64 unclosed `[` (in the word or in one path segment) is judged as selecting the protected file without
     being read (Python's own glob translation is quadratic on it);
@@ -762,6 +769,16 @@ _SPAN_BUDGET = 30      # characters (per character of the text) that the end fin
 _SCAN_DEPTH = 16      # nested command substitutions the quote scanner follows; deeper is "state unknown"
 
 
+def _quoted_cells(n: int) -> list:
+    """The scratch list that `_bash_subst` and the span end finders share for a text of `n` characters: one `False` per
+    character (set where the shell quotes or escapes it) and ONE EXTRA LAST CELL, the budget of the span ends
+    (`_no_heredoc_end` and `_resume_end` read it, `_no_heredoc_end` and `_quoted_end` charge it). EVERY caller builds it here: a list
+    without the last cell makes the first `${ }` / `$[ ]` span inside a `$( )` or backtick body that sits in double quotes
+    read one past the end (IndexError, an internal error, a block of an ordinary command). Nothing reads the last cell as a
+    quote flag: only the first `n` cells are the quote state."""
+    return [False] * n + [_SPAN_BUDGET * n + 10000]
+
+
 def _shlex_view(line: str):
     """What `shlex.split(posix=True)` makes of `line`, as raw indices: [(kept, shq, start, end)] per word, or None when
     it does not parse. The text of a word is the characters at its kept indices (a quote or the backslash of an escape is
@@ -1045,7 +1062,7 @@ def _bash_view(line: str):
     substitution inside double quotes is an unquoted context again (_bash_subst). `spans` are the words, split at spaces
     outside quotes. None when a quote or substitution is unterminated."""
     n, i = len(line), 0
-    quoted, spans = [False] * n, []
+    quoted, spans = _quoted_cells(n), []
     while i < n:
         if line[i] in _SPACE:
             i += 1
@@ -2169,7 +2186,7 @@ def _find_bodies(text: str):
     backticks, `<( )`, `>( )` and `( )`, in the open and inside double quotes. A single-quoted span is a literal. None
     when a quote or a body is not closed (the caller refuses it). One pass, linear in the text."""
     n = len(text)
-    quoted = [False] * n + [_SPAN_BUDGET * n + 10000]      # filled by _bash_subst; shared so that the pass stays linear; the last cell: _span_end budget
+    quoted = _quoted_cells(n)      # filled by _bash_subst; shared so that the pass stays linear; the last cell: _span_end budget
     out, i = [], 0
     ws, pending, arith_end = True, [], -1      # at the start of a word; here-documents waiting for their line; end of a `$[ ]`
     dup = 0      # 1: the word behind a `>&` or `<&` has not started; 2: inside it (up to an unquoted blank or operator)
@@ -2276,7 +2293,7 @@ def _lex_commands(text: str, pipes=None):
     `pipes`, when a list is given, gets one entry per command: True when a single `|` (or `|&`) ends it, so the next command is
     the next segment of the same pipeline (`_lex_pipelines`)."""
     n = len(text)
-    quoted = [False] * n + [_SPAN_BUDGET * n + 10000]      # scratch of _bash_subst; the last cell: the budget of the span ends
+    quoted = _quoted_cells(n)      # scratch of _bash_subst; the last cell: the budget of the span ends
     cmds, cur, word, has = [], [], [], False
     ws, pending, arith_end = True, [], -1
     i = 0
