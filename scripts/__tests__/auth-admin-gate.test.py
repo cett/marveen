@@ -2271,6 +2271,13 @@ _DATA_PRELOADS = (
     'node --import "data:text/javascript,mintDeviceToken()" scripts/plain.ts', 'node --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
     'node -r "data:text/javascript,enrollAuthorizedKey()" scripts/plain.ts', 'node --require "data:text/javascript,createDashboardUser()" -e 1',
     'tsx --import "data:text/javascript,issueEnrollCode()" scripts/plain.ts', 'node18 --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
+    # the URL parser cuts spaces and C0 controls at the ends and drops tab and line breaks anywhere; the lexer keeps a brace group after `--import=` as one word
+    'node --import " data:text/javascript,mintDeviceToken()" scripts/plain.ts', 'node --import "\tdata:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import "da\tta:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import "da\nta:text/javascript,import(\'./scripts/dashboard-url.ts\')" scripts/plain.ts',
+    'node --import "  DATA:text/javascript,issueAgentToken()  " scripts/plain.ts', 'node --import=" data:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import={./x.js,"data:text/javascript;mintDeviceToken()"} scripts/plain.ts', 'node --import={"data:text/javascript;mintDeviceToken()",./x.js} scripts/plain.ts',
+    'node --require={./x.js,"da\tta:text/javascript;issueAgentToken()"} -e 1', 'node -r {./x.js,"data:text/javascript;issueAgentToken()"} scripts/plain.ts',
 )
 PRINT_EVAL_ROWS += [('preload glued to the flag %d' % n, c) for n, c in enumerate(_PRELOAD_GLUED)]
 PRINT_EVAL_ROWS += [('data: URL preload %d' % n, c) for n, c in enumerate(_DATA_PRELOADS)]
@@ -2297,6 +2304,8 @@ ALLOWED.extend([
     ('print/eval fp: glued preload of a harmless module', 'node -r./x.js -e 1'),
     ('print/eval fp: glued preload with an equals sign', 'node -r=./x.js scripts/plain.ts'),
     ('print/eval fp: a data: URL preload of harmless code', 'node --import "data:text/javascript,console.log(1)" scripts/plain.ts'),
+    ('print/eval fp: a data: URL preload of harmless code, spaces at the ends', 'node --import "  data:text/javascript,console.log(1)  " scripts/plain.ts'),
+    ('print/eval fp: a brace group of harmless preloads', 'node --import={./x.js,./y.js} scripts/plain.ts'),
     ('print/eval fp: python reads plain text from a pipe', 'echo hello | python3 -c "import sys; print(sys.stdin.read())"'),
     ('print/eval fp: python reads plain text from a here-string', 'python3 -c "import sys; print(len(sys.stdin.read()))" <<< "a few plain words"'),
     ('print/eval fp: python reads prose from a heredoc', "python3.12 -c \"import sys; print(sys.stdin.read().upper())\" <<'EOF'\nrun the dashboard when the build is green\nEOF"),
@@ -3041,9 +3050,11 @@ MUTANTS = [
     ('print/eval: the next word of a cluster is jumped over', "            i += 1      # the next word is read again as a flag too", "            i += 2      # the next word is read again as a flag too"),
     ('preload: the value glued to the short flag is not read', "        if a.text.startswith('-r') and len(a.text) > 2:", "        if False:"),
     ('preload: the glued value is read from the wrong offset', "values.append(Word(a.text[2:].lstrip('='), a.dyn, [x[2:].lstrip('=') for x in a.alts]))", "values.append(Word(a.text[3:].lstrip('='), a.dyn, [x[3:].lstrip('=') for x in a.alts]))"),
-    ('preload: a data: URL is not code', "        if p.text[:5].lower() == 'data:':", "        if False:"),
-    ('preload: the data: scheme is case sensitive', "        if p.text[:5].lower() == 'data:':", "        if p.text[:5] == 'data:':"),
-    ('preload: the data: URL text is read as python code', "            inspect_code(p.text, state, False)\n    scripts = _script_words(rest_args, state)", "            inspect_code(p.text, state, True)\n    scripts = _script_words(rest_args, state)"),
+    ('preload: a data: URL is not code', "            if 'data:' in url.lower():", "            if False:"),
+    ('preload: the data: scheme is looked for at the start only', "            if 'data:' in url.lower():", "            if url.lower().startswith('data:'):"),
+    ('preload: tab and line breaks inside the URL are not dropped', "url = _URL_TAB_NL.sub('', text)", "url = text"),
+    ('preload: the data: scheme is case sensitive', "            if 'data:' in url.lower():", "            if 'data:' in url:"),
+    ('preload: the data: URL text is read as python code', "            inspect_code(url, state, False)\n    scripts = _script_words(rest_args, state)", "            inspect_code(url, state, True)\n    scripts = _script_words(rest_args, state)"),
     ('node names: a versioned name is no interpreter', "    if name in _NODEISH or _NODE_VERSIONED.match(name):", "    if name in _NODEISH:"),
     ('node names: the version digits are one digit only', "r'^(?:node|nodejs)[0-9][0-9.]*$|", "r'^(?:node|nodejs)[0-9]$|"),
     ('node names: the ts-node script entry is no interpreter', "ts-node-(?:script|cwd|transpile-only|esm)$", "ts-node-(?:cwd|transpile-only|esm)$"),

@@ -886,6 +886,7 @@ class State(object):
 
 _SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish')
 _PY = re.compile(r'^python[0-9.]*$')
+_URL_TAB_NL = re.compile(r'[\t\n\r]')      # a URL parser drops these anywhere in the text
 # a node binary with a version in its name (`node18`, `node22.3`, `nodejs18`) and the ts-node entry points (`ts-node-script`, `ts-node-cwd`,
 # `ts-node-transpile-only`): the same interpreters as their plain names. Other spellings (`n exec 18 node`, `volta run node`) are no name here.
 _NODE_VERSIONED = re.compile(r'^(?:node|nodejs)[0-9][0-9.]*$|^ts-node-(?:script|cwd|transpile-only|esm)$')
@@ -1934,9 +1935,16 @@ def _redispatch(words, seg, state, depth):
 def _handle_node(name, args, seg, state, depth):
     preloads, rest_args = _split_preloads(args)
     for p in preloads:
-        # a `data:` URL preload IS code (`--import 'data:text/javascript,import("./scripts/dashboard-url.ts")'`): judged like `-e` code
-        if p.text[:5].lower() == 'data:':
-            inspect_code(p.text, state, False)
+        # a `data:` URL preload IS code (`--import 'data:text/javascript,import("./scripts/dashboard-url.ts")'`): judged like `-e` code.
+        # The scheme is read the way the URL parser reads it: tab and line breaks inside the text are dropped (`da<TAB>ta:...` is the same
+        # URL), the scheme has no case, and it is looked for ANYWHERE in the value (so spaces or control characters in front change
+        # nothing), not only at its start: the lexer keeps a brace group that follows `--import=` as one word
+        # (`--import={./x.js,data:...}` is two preloads for the shell), so a start-only check would miss the second one. Every
+        # alternative of the word is judged. The code checks are a superset and cost nothing on a path that holds no `data:`.
+        for text in [p.text] + list(p.alts):
+            url = _URL_TAB_NL.sub('', text)      # the text as the URL parser sees it (tab / line break dropped in a path too)
+            if 'data:' in url.lower():
+                inspect_code(url, state, False)
     scripts = _script_words(rest_args, state)
     # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
     if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
