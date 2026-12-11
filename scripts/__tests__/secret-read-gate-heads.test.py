@@ -654,7 +654,7 @@ class TextHandedToAShellIsFastAndBounded(Install):
     """The pipe, here-string and `env -S` passes at the size limit. A text judged on top of its own command is charged to the shared
     work budget (8 per character), so a long `echo words | bash` is refused, not ground through."""
 
-    LIMIT = 4.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s), as the other timing cells
     ALARM = 8.0
 
     def cases(self):
@@ -893,7 +893,7 @@ class UnclosedBracketsCannotStallTheGlobReader(Install):
     run on the cache of the first and measure nothing. The limit is the REAL clock, far under the 10 s of the harness and far over
     the time of the fixed code (0.05 s at 12000 on a loaded machine)."""
 
-    LIMIT = 3.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s), as the other timing cells
     ALARM = 6.0
 
     def timed(self, cmd):
@@ -1388,7 +1388,7 @@ class DynamicScriptWordClassRule(Install):
 class DynamicScriptWordIsFastAndBounded(Install):
     """The new word test is one regex search per script word: a command with a very long run of shells that take a dynamic word stays
     linear (the openers `$[`, `${`, `$(` are counted at the top of `check_bash`; a bare `$P` is not one)."""
-    LIMIT = 4.0
+    LIMIT = LIMIT_SECONDS      # the one shared ceiling of the file (5 s): a shared runner under load measured 4.07 s against the old 4.0
     ALARM = 8.0
 
     def cases(self):
