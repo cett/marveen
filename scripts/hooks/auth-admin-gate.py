@@ -88,12 +88,28 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
   - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
     DENY_CLI_NAMES) are denied in every shape the gate follows for the other two CLIs, whatever the arguments and whatever
     MARVEEN_STORE_DIR says (`remote-access-enroll` writes the caller's authorized_keys, outside the store dir, so a throw-away
-    store exempts nothing). Named limits: the alias `remote-enroll` is known only as the npm script name (a bare `remote-enroll`
-    that is not an npm script is no file of the repo); a one-line node program that imports scripts/lib/agent-api.mjs and
-    calls the dashboard with the OPERATOR token passes this gate and the secret-read gate (the two gates share that root: the
-    operator token is readable by the same OS user; a separate decision, not covered here); and the scripts' own entry guard
-    (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that scrubs its environment and
-    detaches the process (the same residual as the other break-glass CLIs).
+    store exempts nothing). The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
+    `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
+    (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
+    `-r X`) the two entry scripts named by a PATH (`import('../scripts/dashboard-url.ts')`, `require`, `new URL(...)`, an absolute path)
+    are denied like the writers' names (`mintDeviceToken`, `enrollAuthorizedKey`, `removeEnrolledKey`, `removeBridgeSshAccess`,
+    `issueEnrollCode`, `issueAgentToken`, `createDashboardUser`). NAMED LIMITS, documented and not closed here (the same class is
+    open for the login and token CLIs, so none of it is new):
+      a) an interpreter exec string (python os.system / subprocess with shell=True, node execSync / spawnSync, perl, ruby) that
+         names the script by a non-canonical path (a double slash, `./scripts/./`, upper case, a brace group, an empty-quote gap);
+      b) an unknown wrapper (`watch`, `script -q /dev/null`) with a quoted or escaped name;
+      c) a name built at run time (string concatenation, join, a unicode escape, base64 + eval, a loop variable, a name computed with
+         `$( )`, `which npm`);
+      d) the script file copied elsewhere by a command of an earlier call and run from there;
+      e) a name fed by `find -exec` or `xargs`;
+      f) a node program started from python code that holds a writer's name;
+      g) `NODE_OPTIONS` with `--import` / `--require` (for every CLI);
+      h) a one-line node program that imports scripts/lib/agent-api.mjs and calls the dashboard with the OPERATOR token: it passes
+         this gate and the secret-read gate (the two gates share that root: the operator token is readable by the same OS user; a
+         separate decision, not covered here).
+    The scripts' own entry guard (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that
+    scrubs its environment and detaches the process (the same residual as the other break-glass CLIs). Not part of this gate: the
+    npm aliases read the config snapshot before the guard of the script runs (read only).
   - A script FILE of another language (python/node) that an agent wrote and then runs is
     not read: test fixtures in the repo legitimately contain INSERT INTO api_tokens ...
     and would be blocked. Shell script files ARE read (nothing in the repo calls the CLI).
@@ -1146,6 +1162,13 @@ TOKEN_MODULE_PATH = re.compile(
 # interpreter code the way an import names them. `remote-enroll-core` (the pure key and bundle helpers) writes nothing: no hit.
 REMOTE_ENROLL_MODULE_PATH = re.compile(
     r"(?<=[/\\'\"`])remote-enroll-(?:fs|device-key)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
+# A node / tsx option cluster that holds the eval or print flag: `-pe`, `-ep`, `-pe=code`, `-e"code"` (glued: the shell hands node the one word
+# `-ecode`). A single dash, then letters up to an `e` or a `p`; a long option (`--eval`) is judged by its own rule.
+NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep]')
+# The entry scripts of the two CLIs with no allowed verb, named by a PATH in interpreter code (`import('../scripts/dashboard-url.ts')`,
+# `new URL('./remote-access-enroll.ts', import.meta.url)`, an absolute path): the separator before the name is what makes it a path, so
+# `'dashboard-url'` as a plain string and `docs/remote-access-enroll.md` are no hit. The alias `remote-enroll` is no file and is not listed.
+DENY_SCRIPT_PATH = re.compile(r"(?<=[/\\])(?:dashboard-url|remote-access-enroll)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
 EXEC_API = re.compile(
     r'subprocess|os\.(?:system|popen|exec\w*|spawn\w*)|child_process|execSync|spawnSync|execFileSync'
     r'|\bPopen\b|\bexecFile|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bsystem\s*\(|\bexec\s*\('
@@ -1285,6 +1308,9 @@ def inspect_code(text, state, python=False):
     if not python and REMOTE_ENROLL_MODULE_PATH.search(text):
         raise Deny('interpreter-kod, ami a tavoli hozzaferes beiratkozas modulja (src/remote-enroll-fs, src/remote-enroll-device-key: '
                    'authorized_keys iras, eszkoz-token mintelese) betoltesevel hiv meg.')
+    if not python and DENY_SCRIPT_PATH.search(text):
+        raise Deny('interpreter-kod, ami a dashboard-url vagy a remote-access-enroll script utjat nevezi meg (import / require / new URL): '
+                   'a ket script agensnek egyetlen alakban sem engedett.')
     m = None if python else APP_MUTATORS.search(text)
     if m:
         raise Deny('az alkalmazas hitelesitest modosito fuggvenye interpreter-kodbol (%s).'
@@ -1718,12 +1744,23 @@ def _handle_interp(name, args, seg, state, depth, kind):
             continue
         if t.startswith('--eval=') or t.startswith('--print='):
             code.append(t.split('=', 1)[1])
+        elif kind == 'node' and NODE_SHORT_CLUSTER.match(t):
+            # a CLUSTER of short flags that holds the eval or print flag (`-pe`, `-ep`, `-pe=...`) or code glued to the flag
+            # (`-e"..."` reads as `-e...`): the code is the next word AND the rest of this word, from every cut of the cluster
+            # (the table of value flags is a guess, so both readings are judged: a superset)
+            # (the cuts reach past an `=`: `-pe=code` is cut to `code` too)
+            code.extend(t[k:] for k in range(1, min(len(t), 8)))
+            if i + 1 < len(args):
+                code.append(args[i + 1].text)
+            i += 2
+            continue
         i += 1
     for c in code:
         inspect_code(c, state, kind == 'python')
-    if not code:
-        for t in _stdin_texts(seg, state):
-            inspect_code(t, state, kind == 'python')
+    # the text on standard input is judged WHETHER OR NOT an eval flag was found: `node -e 1 - <<EOF` and `node -pe 1 - <<EOF` hand the
+    # interpreter code a second way (a reader that recognised the eval flag used to skip the stdin text: a superset costs nothing)
+    for t in _stdin_texts(seg, state):
+        inspect_code(t, state, kind == 'python')
 
 
 def _positional(args, value_flags):

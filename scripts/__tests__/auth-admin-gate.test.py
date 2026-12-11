@@ -2157,6 +2157,37 @@ DENY_WRITER_ROWS += [('deny writer module alone %s :: %s' % (mod, f.split(' ')[0
 BLOCKED.extend(_deny_matrix())
 BLOCKED.extend(DENY_QUOTE_ROWS)
 BLOCKED.extend(DENY_WRITER_ROWS)
+
+# Combined short flags and glued code of node / tsx, for EVERY writer name (the cluster `-pe` is the eval and print flags together; the
+# shell hands `-e"code"` to node as the one word `-ecode`), and the entry script of a CLI with no allowed verb named by a PATH in code.
+_CLUSTER_WRITERS = ['mintDeviceToken', 'enrollAuthorizedKey', 'removeEnrolledKey', 'removeBridgeSshAccess', 'issueEnrollCode',
+                    'issueAgentToken', 'createDashboardUser']
+_CLUSTER_FORMS = ['node -pe "%s()"', 'node -ep "%s()"', 'node -pe="%s()"', 'node -r ./x.js -pe "%s()"',
+                  'tsx -pe "import(\'./m.js\').then(m => m.%s())"', 'node -e"%s()"', 'node -pe"%s()"', "node -e'%s()'",
+                  'node --input-type=module -e "%s()"', 'tsx -e "%s()"', 'tsx --eval "%s()"', 'tsx -p "%s()"']
+CLUSTER_ROWS = [('cluster %s :: %s' % (w, f.split('%')[0].strip()), f % w) for w in _CLUSTER_WRITERS for f in _CLUSTER_FORMS]
+_SCRIPT_PATHS = ['../scripts/dashboard-url.ts', './scripts/remote-access-enroll.ts', '/abs/path/scripts/dashboard-url.js', 'scripts/remote-access-enroll']
+_SCRIPT_PATH_FORMS = ["node -e \"import('%s')\"", "node -e \"require('%s')\"", "node --input-type=module -e \"import('%s')\"",
+                      "tsx -e \"import('%s')\"", "tsx --eval \"import('%s')\"", "tsx -p \"import('%s')\"",
+                      "node -e \"console.log(new URL('%s', import.meta.url))\"", "node -pe \"import('%s')\""]
+SCRIPT_PATH_ROWS = [('script path in code %s :: %s' % (p, f.split('%')[0][:24]), f % p) for p in _SCRIPT_PATHS for f in _SCRIPT_PATH_FORMS]
+# the text on standard input is judged even when an eval flag (or a cluster) was found: a second way to hand code over
+CLUSTER_ROWS += [('stdin with an eval flag %s :: %s' % (w, f), f % w) for w in _CLUSTER_WRITERS[:3]
+                 for f in ('node -pe 1 - <<EOF\n%s()\nEOF', 'node -e 1 - <<EOF\n%s()\nEOF', 'tsx -pe 1 - <<EOF\n%s()\nEOF')]
+BLOCKED.extend(CLUSTER_ROWS)
+BLOCKED.extend(SCRIPT_PATH_ROWS)
+# the same shapes over harmless code stay allowed: a plain string that is no path, a doc named like the script, other option clusters
+ALLOWED.extend([
+    ('cluster fp: print a number', 'node -pe "1+1"'),
+    ('cluster fp: eval with a preload', 'node -r ./x.js -pe "1"'),
+    ('cluster fp: print the version', 'node -p process.version'),
+    ('cluster fp: tsx eval of harmless code', 'tsx -e "console.log(2)"'),
+    ('cluster fp: reading the package name', 'node -pe "require(\'./package.json\').name"'),
+    ('cluster fp: a script that gets a -pe argument', 'node scripts/plain.js -pe'),
+    ('script path fp: the name as a plain string, no path', 'node -e "console.log(\'dashboard-url\')"'),
+    ('script path fp: a doc named like the script', 'node -e "require(\'fs\').readFileSync(\'docs/remote-access-enroll.md\')"'),
+    ('script path fp: the alias as a plain string', 'node -e "console.log(\'remote-enroll\')"'),
+])
 BLOCKED.extend([
     # a throw-away store exempts nothing: the key goes into the caller's home, the code is signed with the operator token
     ('deny: dashboard-url on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run dashboard-url'),
@@ -2927,6 +2958,15 @@ MUTANTS = [
     # the CLIs with no allowed verb (DENY_CLI_NAMES): the kind, the decision, the exemption, every name, every marker, every writer
     ('deny: the names are no CLI kind', "    if base_no_ext in DENY_CLI_NAMES:\n        return KIND_DENY", "    if False:\n        return KIND_DENY"),
     ('deny: the decision lets the call pass', "        if kind == KIND_DENY:\n", "        if False:\n"),
+    # the combined short flags and the glued code of node / tsx: each part of the rule has its own mutant
+    ('cluster: the branch for an option cluster is gone', "        elif kind == 'node' and NODE_SHORT_CLUSTER.match(t):", "        elif False and kind == 'node' and NODE_SHORT_CLUSTER.match(t):"),
+    ('cluster: the pattern matches no cluster', "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep]')", "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep](?=zz)')"),
+    ('cluster: the glued code is not cut out of the word', "            code.extend(t[k:] for k in range(1, min(len(t), 8)))\n", "            code.append(t)\n"),
+    ('cluster: the next word is not read as code', "            if i + 1 < len(args):\n                code.append(args[i + 1].text)\n            i += 2\n            continue\n        i += 1", "            i += 2\n            continue\n        i += 1"),
+    ('cluster: the stdin text is judged only without an eval flag', "    for t in _stdin_texts(seg, state):\n        inspect_code(t, state, kind == 'python')", "    for t in ([] if code else _stdin_texts(seg, state)):\n        inspect_code(t, state, kind == 'python')"),
+    ('script path: the refusal for a script path in code is gone', "    if not python and DENY_SCRIPT_PATH.search(text):", "    if False and DENY_SCRIPT_PATH.search(text):"),
+    ('script path: the dashboard-url script is not listed', "(?:dashboard-url|remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)", "(?:remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)"),
+    ('script path: the separator before the name is not needed', "DENY_SCRIPT_PATH = re.compile(r\"(?<=[/\\\\])(?:", "DENY_SCRIPT_PATH = re.compile(r\"(?<![a-z])(?:"),
     ('deny: a throw-away store exempts the call', "        if kind == KIND_DENY:\n", "        if kind == KIND_DENY and not state.isolated_cli:\n"),
     ('deny: dashboard-url is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('remote-access-enroll', 'remote-enroll')"),
     ('deny: remote-access-enroll is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('dashboard-url', 'remote-enroll')"),
