@@ -63,6 +63,13 @@ differently by the e-mail gate: its own JS tokenizer (`scripts/email-send-gate.m
 where the shell runs the `sendmail`. That class (P1) was left out of the quoted-span fix for the shared reader and is
 parked, not closed here.
 
+The command string of a shell is read by ONE function (_shell_invocation), the way the shell reads its options: `bash -lc 'X'`,
+`sh -ec 'X'`, `bash -x -c 'X'`, `bash --norc -c 'X'`, `bash -c -- 'X'`, `bash -o pipefail -c 'X'`, `bash 2>/dev/null -c 'X'`
+(measured on bash 5.3, bash 3.2, zsh, sh, dash and ksh93; the rules are in the comment above the function). A script FILE
+(`bash script.sh`, `bash -- -c`) is not a command string and stays unread, so does the standard input (`echo X | bash`, parked).
+macOS ksh runs its first operand as a command line, `-c` or not, and is read that way. The older plain `-c` reading stays next
+to it and only adds.
+
 Wrapper-transparency (xargs, timeout, bash -c, find -exec, ...) is included:
 a banned command passed as an ARGUMENT to a wrapper is still a banned
 command. This only follows one level of nesting deep by design -- it guards
@@ -1108,11 +1115,135 @@ def _past_string_dollar(text, k):
     return k
 
 
+# --- How a shell is invoked ----------------------------------------------
+# ONE reader of the words after a shell's name: which one of them is the command string (`-c`), the script file,
+# or is there none and the shell reads its standard input. Everything that has to know where the script of
+# `bash -lc 'X'` is (the text scan that must keep it, the word scan that judges it, and the pipe into a shell
+# later) asks this function, so they cannot disagree.
+#
+# What it reads, measured on bash 5.3, bash 3.2, zsh 5.9, macOS sh, dash and ksh93 (the real shells decide, not the man pages):
+#   * options come first, and go on after `-c`: `-x -c`, `-c -x`, `-c -l`, `-c +x` all run the script
+#   * a CLUSTER holds `c` anywhere: `-lc`, `-ec`, `-xc`, `-cl`, `-euc`, `-lec`; `+c` sets it just the same (all six shells run
+#     `sh +c 'X'`: a `+c` never switches the command string off)
+#   * `o` and `O` in a cluster take the NEXT word as their value, however many of them there are and wherever `c` is:
+#     `-o errexit -c`, `-eo errexit -c`, `-co errexit`, `-oc errexit` (bash, dash, sh), `-O extglob -c`, `+O extglob -c`;
+#     bash's `--rcfile F` and `--init-file F` take one too, every other `--word` takes none (`--norc`, `--login`, zsh's `--no-rcs`)
+#   * `--` (and a lone `-`) ends the options: `-c -- 'X'` runs X, `-c -- -x 'X'` runs `-x`, `-- -c 'X'` runs a file called `-c`
+#   * the first operand after that is the command string when `c` was seen, else the script file, whatever follows it
+#     is $0 and the arguments; no operand and no `c` means the shell reads standard input (`-s` too: its operands are arguments)
+#   * a redirection is no word of the shell's own (`bash 2>/dev/null -c 'X'`, `bash -c 2>&1 'X'`, `-c > f 'X'`): the outer
+#     shell takes it out. `<<< x` and `> f` carry their target in the next word.
+# `words` is [(plain word, quoted)]: quoted is True / False when the text is at hand, None when only tokens are (the quotes
+# are gone from them): then a word that LOOKS like a redirection after `c` could be the script (`bash -c '>f; rm x'`), so it is
+# offered as a candidate too. `shell` is the shell's own name when it is known: macOS's ksh93 (/bin/ksh) runs its first operand as a
+# command line whether `-c` is there or not (`ksh 'echo a'` prints a, `ksh nofile` says "not found", exit 127), so for ksh that
+# operand is a command string, never a file. Returns (kind, candidates): kind is 'command', 'file' or 'stdin', candidates are the indexes
+# (into `words`) of the words that can be the command string. `words` may be an iterator, it is read only as far as needed.
+_SHELL_LONG_VALUE = ('--rcfile', '--init-file')
+_SHELL_REDIRECT = re.compile(r'^[0-9]*(?:&>>?|<<<|<<-?|>>|>&|<&|>\||<>|>|<)(.*)$', re.S)
+
+
+def _shell_invocation(words, shell=''):
+    c_set = s_set = ended = False
+    skip = 0
+    cands = []
+    for i, (w, q) in enumerate(words):
+        if skip:
+            skip -= 1
+            continue
+        if not ended and not q:
+            m = _SHELL_REDIRECT.match(w)
+            if m:
+                if (c_set or shell == 'ksh') and q is None:
+                    cands.append(i)
+                skip = 0 if m.group(1) else 1
+                continue
+        if not ended:
+            if w in ('--', '-'):
+                ended = True
+                continue
+            if w.startswith('--'):
+                skip = 1 if w in _SHELL_LONG_VALUE else 0
+                continue
+            if len(w) > 1 and w[0] in '-+':
+                body = w[1:]
+                c_set = c_set or 'c' in body
+                s_set = s_set or 's' in body
+                skip = body.count('o') + body.count('O')
+                continue
+        if c_set:
+            cands.append(i)
+            return 'command', cands
+        if shell == 'ksh' and not s_set:
+            return 'command', [i]
+        return ('stdin', []) if s_set else ('file', [i])
+    return ('command' if c_set or cands else 'stdin'), cands
+
+
+def _shell_words_after(text, state, p):
+    """The words of `text` from `p` to the end of the segment, as _shell_invocation reads them, lazily:
+    (plain word, quoted, start, end). Plain is the word with its quotes and escaping backslashes taken off;
+    quoted is whether it opens with a quote. The segment ends at an unquoted `;`, `|`, `&` (not the one of
+    `2>&1` or `&>`), `)` or newline."""
+    n = len(text)
+    i = p
+    while i < n:
+        while i < n and text[i] in ' \t':
+            i += 1
+        if i >= n:
+            return
+        s = i
+        quoted = text[i] in '"\'' and not state[i]
+        plain = []
+        while i < n:
+            ch = text[i]
+            if state[i]:
+                plain.append(ch)
+                i += 1
+                continue
+            if ch in ' \t\n;|)':
+                break
+            if ch == '&' and text[i + 1:i + 2] != '>' and (i == s or text[i - 1] not in '<>'):
+                break
+            if ch == '\\' and i + 1 < n:
+                plain.append(text[i + 1])
+                i += 2
+                continue
+            if ch not in '"\'':
+                plain.append(ch)
+            i += 1
+        if i == s:
+            return
+        yield ''.join(plain), quoted, s, i
+
+
+def _shell_script_ranges(text, state):
+    """Ranges of the quoted command strings of every shell in `text` (what `bash -lc "X"` runs): kept as
+    code, not blanked as prose."""
+    out = []
+    for m in re.finditer(r'(?<![\w.-])(?:bash|sh|zsh|dash|ksh)(?![\w-])', text):
+        seen = []
+
+        def feed():
+            for item in _shell_words_after(text, state, m.end()):
+                seen.append(item)
+                yield item[0], item[1]
+        kind, cands = _shell_invocation(feed(), m.group(0))
+        for c in cands if kind == 'command' else ():
+            if seen[c][1]:
+                k = j = seen[c][2] + 1
+                while j < len(text) and state[j]:
+                    j += 1
+                out.append((k, j))
+    return out
+
+
 def _script_arg_ranges(text):
     """Ranges of a quoted script passed to an interpreter via -c/-e: this is
     RUNNING CODE."""
     out = []
     state = _quote_map(text)
+    out.extend(_shell_script_ranges(text, state))
     for m in re.finditer(r'(?<![\w-])(python3?|bash|sh|zsh|node|perl|ruby|php)\s+(-\w|--\w+)', text):
         if m.group(2) not in SCRIPT_FLAGS:
             continue
@@ -1543,10 +1674,19 @@ def _sub_scripts(toks, idx):
         return []
     if os.path.basename(_plain(toks[idx][0])) not in _SHELLS:
         return []
+    out = []
     for k in range(idx + 1, len(toks)):
         if toks[k][0] in ('-c', '--command') and k + 1 < len(toks):
-            return [toks[k + 1][0]]
-    return []
+            out.append(toks[k + 1][0])
+            break
+    # The same words read the way a shell reads its options (_shell_invocation): `-lc`, `-x -c`, `--norc -c`,
+    # `-c --`, `-o pipefail -c`, a redirection between them. The plain `-c` reading above stays: it only adds.
+    rest = toks[idx + 1:]
+    kind, cands = _shell_invocation(((t, None) for t, _sp in rest), os.path.basename(_plain(toks[idx][0])))
+    for c in cands if kind == 'command' else ():
+        if rest[c][0] not in out:
+            out.append(rest[c][0])
+    return out
 
 
 _ECHO_UNREADABLE = object()
