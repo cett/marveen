@@ -480,7 +480,7 @@ MUTANTS = [
     ("the tokenizer reads no locale string", G,
      "            elif seg[i + 1] == '\"':\n                i += 1", "            elif False:\n                i += 1"),
     ("an ANSI-C string is not decoded", G,
-     "dec = _ansi_c_decode(seg[i + 2:end - 1])", "dec = seg[i + 2:end - 1]"),
+     "                        dec = _ansi_c_decode(seg[i + 2:end - 1])", "                        dec = seg[i + 2:end - 1]"),
     ("the second dollar of a pair opens an ANSI-C string", G,
      "i + 1 < len(seg) and dollars % 2 == 0:", "i + 1 < len(seg):"),
     ("an escaped dollar opens an ANSI-C string", G,
@@ -494,7 +494,7 @@ MUTANTS = [
      "        if ch == '$' and state[i] == 0 and i != escaped_at:\n            dollars += 1"),
     ("a decoded space is no space inside a quote", G,
      "                    if any(c in ' \\t\\n' for c in dec):\n                        had_space = True\n", ""),
-    ("the decoder keeps the text after a NUL", G, ".split('\\0', 1)[0]", ""),
+    ("the decoder keeps the text after a NUL", G, "return ''.join(out).split('\\0', 1)[0]", "return ''.join(out)"),
     ("the decoder reads no hex escape", G, "_ANSI_C_DIGITS = {'x': (", "_ANSI_C_DIGITS = {'X': ("),
     ("the decoder reads no short unicode escape", G, "'u': ('0123456789abcdefABCDEF', 4),", "'w': ('0123456789abcdefABCDEF', 4),"),
     ("the decoder reads no long unicode escape", G, "'U': ('0123456789abcdefABCDEF', 8)}", "'W': ('0123456789abcdefABCDEF', 8)}"),
@@ -517,11 +517,11 @@ MUTANTS = [
     ("the decoder takes any character for the closing brace of a brace hex escape", G,
      "            i = j + 1 if body[j:j + 1] == '}' else j\n", "            i = j + 1\n"),
     ("the decoder reads no octal escape", G, "        elif e in '01234567':\n            j = i + 1", "        elif False:\n            j = i + 1"),
-    ("the decoder reads an octal escape of two digits", G, "while j < n and j < i + 4 and body[j] in '01234567':",
-     "while j < n and j < i + 3 and body[j] in '01234567':"),
-    ("the decoder reads an octal escape of four digits", G, "while j < n and j < i + 4 and body[j] in '01234567':",
-     "while j < n and j < i + 5 and body[j] in '01234567':"),
-    ("the decoder keeps more than the low byte of an octal escape", G, "chr(int(body[i + 1:j], 8) & 0xff)", "chr(int(body[i + 1:j], 8))"),
+    ("the decoder reads an octal escape of two digits", G, "        elif e in '01234567':\n            j = i + 1\n            while j < n and j < i + 4 and body[j] in '01234567':",
+     "        elif e in '01234567':\n            j = i + 1\n            while j < n and j < i + 3 and body[j] in '01234567':"),
+    ("the decoder reads an octal escape of four digits", G, "        elif e in '01234567':\n            j = i + 1\n            while j < n and j < i + 4 and body[j] in '01234567':",
+     "        elif e in '01234567':\n            j = i + 1\n            while j < n and j < i + 5 and body[j] in '01234567':"),
+    ("the decoder keeps more than the low byte of an octal escape", G, "out.append(chr(int(body[i + 1:j], 8) & 0xff))", "out.append(chr(int(body[i + 1:j], 8)))"),
     ("the decoder reads a control escape as text", G, "        elif e == 'c' and i + 2 < n:", "        elif False:"),
     ("the decoder takes a control-backslash for one character", G,
      "            i += 4 if x == '\\\\' and body[i + 3:i + 4] == '\\\\' else 3", "            i += 3"),
@@ -551,7 +551,10 @@ def verdict(cmd):
 data = json.load(open(cells_json))
 failed = [n for n, cmd, want in data['cells'] if verdict(cmd) != want]
 # the decoder against what bash made of the same bodies (hex of the bytes)
+BS = chr(92)
 for body, hx in data['decoded']:
+    if any(b >= 0x80 for b in bytes.fromhex(hx)) and (BS + 'u' in body or BS + 'U' in body):
+        continue    # the bytes of a wide character depend on the locale of the shell
     try:
         mine = gate._ansi_c_decode(body)
     except Exception:
@@ -579,7 +582,7 @@ class MutationCheck(unittest.TestCase):
         cells += [[n + " (harmless slot)", t, "allow"] for n, _g, t, _s, _r in CELLS]
         cells += [["unterminated: no crash", "echo $'a; rm -rf /nonexistent-path-a", "deny"],
                   ["unterminated: opener alone", "$'rm", "allow"]]
-        bodies = [b for b in DECODE_TABLE if (BS + "u") not in b and (BS + "U") not in b]
+        bodies = [b for b in DECODE_TABLE if UNICODE_ESCAPES or ((BS + "u") not in b and (BS + "U") not in b)]
         decoded = []
         if shutil.which("bash"):
             for body, raw in zip(bodies, TestDecoder._bash_bytes(bodies)):

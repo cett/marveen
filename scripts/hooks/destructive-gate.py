@@ -323,6 +323,114 @@ def _ansi_c_decode(body):
     return ''.join(out).split('\0', 1)[0]
 
 
+_ZSH_SIMPLE = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t',
+               'v': '\v', '\\': '\\', "'": "'", '"': '"'}
+_HEX = '0123456789abcdefABCDEF'
+
+
+def _zsh_step(body, i):
+    r"""One unit of a zsh ANSI-C string from `body[i]`: (the text it makes, the index after it). A NUL in the text means
+    the string ends there (see _ansi_c_decode_zsh)."""
+    n = len(body)
+    c = body[i]
+    if c != '\\' or i + 1 >= n:
+        return c, i + 1
+    e = body[i + 1]
+    if e in _ZSH_SIMPLE:
+        return _ZSH_SIMPLE[e], i + 2
+    if e in '01234567':
+        j = i + 1
+        while j < n and j < i + 4 and body[j] in '01234567':
+            j += 1
+        return chr(int(body[i + 1:j], 8) & 0xff), j
+    if e == 'x':
+        # the next two characters are read like strtol(.., 16): white space, a sign, hex digits. No digit at all is a NUL
+        j = i + 2
+        end = min(n, i + 4)
+        while j < end and body[j] in ' \t\n\v\f\r':
+            j += 1
+        neg = j < end and body[j] == '-'
+        if j < end and body[j] in '+-':
+            j += 1
+        k = j
+        while k < end and body[k] in _HEX:
+            k += 1
+        if k == j:
+            return '\0', k
+        v = int(body[j:k], 16)
+        return chr((-v if neg else v) & 0xff), k
+    if e in 'uU':
+        j = i + 2
+        end = min(n, j + (4 if e == 'u' else 8))
+        while j < end and body[j] in _HEX:
+            j += 1
+        if j == i + 2:
+            return '\0', j
+        v = int(body[i + 2:j], 16)
+        return (chr(v) if v < 0x110000 else '\0'), j
+    if e in 'CM':
+        pre, ch, j = _zsh_ctl(body, i)
+        return pre + (ch or ''), j
+    return e, i + 2        # an escape zsh does not know loses its backslash (`\c`, `\8`, `\q`, `\$`)
+
+
+def _zsh_ctl(body, i):
+    r"""`\C-x` / `\M-x` at `body[i]` (the hyphen is optional): they take the NEXT unit and make a control or a meta character
+    of it. Returns (text written before the operand, the character made or None, the index after it). Nothing to take,
+    nothing is made: `rm\C` is `rm`. zsh does not make a control character of a `\u` / `\U` escape: it writes that escape as
+    it stands and the `\C` waits for the next unit."""
+    n = len(body)
+    e = body[i + 1]
+    j = i + 2
+    if body[j:j + 1] == '-':
+        j += 1
+    pre = ''
+    while body[j:j + 1] == '\\' and body[j + 1:j + 2] in ('u', 'U'):
+        s, j = _zsh_step(body, j)
+        pre += s
+        if '\0' in s:
+            return pre, None, j
+    if j >= n:
+        return pre, None, j
+    if body[j] == '\\' and body[j + 1:j + 2] in ('C', 'M'):
+        more, s, j = _zsh_ctl(body, j)
+        pre += more
+        if s is None:
+            return pre, None, j
+    else:
+        s, j = _zsh_step(body, j)
+        if not s:
+            return pre, None, j
+    v = ord(s[0])      # (a NUL taken as the operand is the value 0, not the end of the string: `\M-\0` is one 0x80)
+    if e == 'C':
+        return pre, chr(0x7f if s[0] in '?\x7f' else v & 0x9f), j
+    return pre, chr(v | 0x80), j
+
+
+def _ansi_c_decode_zsh(body):
+    r"""The characters ZSH makes of the text between the quotes of `$'...'`, the part the command name is built from: zsh's
+    escapes differ from bash's where it matters for a name. `\x`, `\u` and `\U` with no hex digit after them are a NUL (bash
+    keeps them as written), an unknown escape (`\q`, `\8`, `\c`) loses its backslash, `\x` reads two characters like
+    strtol(.., 16) (a sign or a space in front of the digits counts), and `\C-x` / `\M-x` make a control / meta character of
+    the next unit. A NUL ends the string (the name the shell hands to exec is a C string), so everything after one is cut.
+    Compared with zsh in the tests, an exec-visible oracle (the text cut at the first NUL)."""
+    return _zsh_decode(body)[0]
+
+
+def _zsh_decode(body):
+    """(the text, whether a NUL cut it). In zsh a NUL cuts the whole WORD the string sits in, not only the string: what
+    follows the closing quote is gone too (`$'rm\\x'zz` and `$'rm\\x'$(echo x)` run `rm`), so the caller drops the rest."""
+    out = []
+    i, n = 0, len(body)
+    while i < n:
+        s, i = _zsh_step(body, i)
+        if '\0' in s:
+            out.append(s.split('\0', 1)[0])
+            return ''.join(out), True
+        out.append(s)
+    return ''.join(out), False
+
+
 def _dq_subst_end(text, i):
     """`text[i]` opens a command substitution inside a double quote: `$(` (kind '(') or a backtick (kind '`').
     Returns the index just past its end, or None when the end cannot be found (no region). Inside it the
@@ -763,6 +871,16 @@ def _in_ranges(pos, ranges, starts):
     return k >= 0 and pos < ranges[k][1]
 
 
+def _ansi_c_name_candidate(text, i, span):
+    """`span` (text[i:...]) is the inside of an ANSI-C string `$'...'` that holds a backslash and that a shell reads, with
+    ONE of its two readings, as a text with no whitespace: a NUL cuts it before the space (`$'rm\\x '` is `rm` for zsh,
+    `$'rm\\0 zz'` is `rm` for bash), so it can be a command name and is not prose. Prose with an escape in it (`$'a\\tb c'`)
+    has whitespace in both readings and stays blanked."""
+    if '\\' not in span or text[i - 2:i] != "$'":
+        return False
+    return (not re.search(r'\s', _ansi_c_decode(span))) or (not re.search(r'\s', _ansi_c_decode_zsh(span)))
+
+
 def _prose_quote_ranges(text, keep_ranges, code_ranges=()):
     """Ranges of quoted text that contains whitespace -- prose or data (a
     message body, a JSON payload, a regex, a test case), not a path.
@@ -792,7 +910,7 @@ def _prose_quote_ranges(text, keep_ranges, code_ranges=()):
             # body, a backtick or $( is just a character in Python/Node text.
             in_code_body = _in_ranges(i, code_ranges, code_starts)
             runs_code = (not in_code_body) and ('$(' in span or chr(96) in span)
-            if not inside_keep and not runs_code and re.search(r'\s', span):
+            if not inside_keep and not runs_code and re.search(r'\s', span) and not _ansi_c_name_candidate(text, i, span):
                 out.append((i, j))
             i = j
         else:
@@ -1171,8 +1289,15 @@ def _tokens(seg, unescape=False):
     toks, cur, had_space, i = [], [], False, 0
     dollars = 0         # the unquoted, unescaped `$` characters right before i: an odd count ends in the `$` of a `$$`
     escaped_at = -1     # the index a backslash just escaped
+    cut = False         # a NUL of the zsh reading cut the word: the rest of the word is not part of the name
     while i < len(seg):
         ch = seg[i]
+        if cut:
+            if state[i] == 0 and ch in ' \t':
+                cut = False
+            else:
+                i += 1
+                continue
         if ch == '$' and state[i] == 0 and i != escaped_at and i + 1 < len(seg) and dollars % 2 == 0:
             # `$'...'` and `$"..."` are WORDS the shell builds, not a `$` and a quote: `$'rm'`, `$'\x72m'` and `$"rm"` run `rm`.
             # The ANSI-C string is decoded (`_ansi_c_decode`), the locale string is a double quote with its `$` dropped. An
@@ -1180,7 +1305,10 @@ def _tokens(seg, unescape=False):
             if seg[i + 1] == "'":
                 end = _ansi_c_end(seg, i)
                 if end is not None:
-                    dec = _ansi_c_decode(seg[i + 2:end - 1])
+                    if _reading['zsh']:
+                        dec, cut = _zsh_decode(seg[i + 2:end - 1])
+                    else:
+                        dec = _ansi_c_decode(seg[i + 2:end - 1])
                     cur.append(dec)
                     if any(c in ' \t\n' for c in dec):
                         had_space = True
@@ -1263,6 +1391,8 @@ MAX_SUBST_BODIES = 256
 MAX_SUBST_CHARS = 131072
 INSPECT_SECONDS = 4.0
 _budget = {'bodies': 0, 'chars': 0, 'deadline': None}
+# Which reading of an ANSI-C string the tokenizer uses in the pass that runs: bash's (False) or zsh's (True), see check_bash.
+_reading = {'zsh': False}
 
 
 def _blank_parens(seg):
@@ -1513,14 +1643,31 @@ def _is_coordinator_push_allowed():
 
 
 def check_bash(cmd, agent_id=None, _depth=0):
-    if _depth == 0:
-        if len(cmd) > MAX_CMD_CHARS:
-            block('A parancs tul nagy (%d karakter, a hatar %d): a kapu nem tudja '
-                  'atvizsgalni, ezert nem engedi at. Nagy szoveget fajlba ird a Write '
-                  'tool-lal.' % (len(cmd), MAX_CMD_CHARS), agent_id, 'Bash')
-        _budget['bodies'] = 0
-        _budget['chars'] = 0
-        _budget['deadline'] = time.monotonic() + INSPECT_SECONDS
+    """Judge a command. The fleet's Bash tool runs zsh and scripts run bash, and the two read an ANSI-C string `$'...'`
+    differently (`$'rm\\x'` is `rm` for zsh and not for bash), so a command that holds one is judged TWICE, once with each
+    reading of the strings: it is refused when either reading names a banned command. The over-refusal on the other shell is
+    the price (the same direction as the unicode escapes on bash 3.2). A nested script or body is judged under the reading of
+    the pass that found it."""
+    if _depth > 0:
+        return _check_bash(cmd, agent_id, _depth)
+    if len(cmd) > MAX_CMD_CHARS:
+        block('A parancs tul nagy (%d karakter, a hatar %d): a kapu nem tudja '
+              'atvizsgalni, ezert nem engedi at. Nagy szoveget fajlba ird a Write '
+              'tool-lal.' % (len(cmd), MAX_CMD_CHARS), agent_id, 'Bash')
+    _budget['bodies'] = 0
+    _budget['chars'] = 0
+    _budget['deadline'] = time.monotonic() + INSPECT_SECONDS
+    # only a `$` and a quote in the text can make an ANSI-C string (a backslash-newline between them is joined later)
+    passes = (False, True) if '$' in cmd and "'" in cmd else (False,)
+    try:
+        for zsh in passes:
+            _reading['zsh'] = zsh
+            _check_bash(cmd, agent_id, 0)
+    finally:
+        _reading['zsh'] = False
+
+
+def _check_bash(cmd, agent_id=None, _depth=0):
     text = scannable(cmd)
     if _paren_hash(text):
         block('A parancsban egy `)` kozvetlenul egy `#` elott all: a shell ezt attol fuggoen olvassa szokent vagy kommentkent, '
