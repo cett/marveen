@@ -31,7 +31,18 @@ import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { homedir, hostname, userInfo, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
-import {
+import type { ConnectionBundleInput } from '../src/remote-enroll-core.js'
+import type { DeviceTokenApi } from '../src/remote-enroll-device-key.js'
+import { refuseScriptInAgentSession } from '../src/break-glass-entry-refusal.js'
+
+// Run inside an agent session this script is refused AT THE ENTRY, before anything below is imported: it writes an SSH key into the
+// calling user's authorized_keys (outside the store dir) and mints a device admin token. Exit 77, one stderr line, one audit row naming
+// the script (src/break-glass-entry-refusal.ts); an owner terminal is unchanged. Only the guard is imported statically: the
+// enrollment modules, config.ts and the dashboard client are imported after the decision.
+const refused = await refuseScriptInAgentSession('remote-access-enroll')
+if (refused !== undefined) process.exit(refused)
+
+const {
   validatePublicKeyLine,
   buildRestrictedLine,
   buildBundle,
@@ -40,13 +51,12 @@ import {
   HOST_KEY_PUB_CANDIDATES,
   RemoteEnrollError,
   REMOTE_PORT,
-  type ConnectionBundleInput,
-} from '../src/remote-enroll-core.js'
-import { enrollAuthorizedKey } from '../src/remote-enroll-fs.js'
-import { deviceTokenName, mintDeviceToken, type DeviceTokenApi } from '../src/remote-enroll-device-key.js'
-import { WEB_PORT as ENV_WEB_PORT } from '../src/config.js'
+} = await import('../src/remote-enroll-core.js')
+const { enrollAuthorizedKey } = await import('../src/remote-enroll-fs.js')
+const { deviceTokenName, mintDeviceToken } = await import('../src/remote-enroll-device-key.js')
+const { WEB_PORT: ENV_WEB_PORT } = await import('../src/config.js')
 // @ts-expect-error plain .mjs, no declaration file
-import { agentApi } from './lib/agent-api.mjs'
+const { agentApi } = await import('./lib/agent-api.mjs')
 
 interface Args {
   keyLine?: string

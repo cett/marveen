@@ -100,8 +100,12 @@ class Fixture(object):
         os.makedirs(os.path.join(self.tmp, 'hardstore'))
         os.link(self.live, os.path.join(self.tmp, 'hardstore', 'claudeclaw.db'))   # a "throw-away" store that IS the live DB
         self.hardstore = os.path.realpath(os.path.join(self.tmp, 'hardstore'))
-        for name in ('dashboard-user.ts', 'dashboard-use1.ts', 'security-reset.sh', 'agent-tokens.ts', 'with-config.ts'):
+        for name in ('dashboard-user.ts', 'dashboard-use1.ts', 'security-reset.sh', 'agent-tokens.ts', 'with-config.ts',
+                     'dashboard-url.ts', 'remote-access-enroll.ts'):
             open(os.path.join(self.root, 'scripts', name), 'w').write('// fixture\n')
+        # links to the CLIs with no allowed verb: one inside the install, one from OUTSIDE it (as `ln -s ... /tmp/x.ts` makes them)
+        os.symlink(os.path.join(self.root, 'scripts', 'dashboard-url.ts'), os.path.join(self.root, 'scripts', 'linked-url.ts'))
+        os.symlink(os.path.join(self.root, 'scripts', 'remote-access-enroll.ts'), os.path.join(self.links, 'enroll-link.ts'))
         os.symlink(os.path.join(self.root, 'scripts', 'agent-tokens.ts'), os.path.join(self.root, 'scripts', 'linked-tokens.ts'))
         os.symlink(os.path.join(self.root, 'scripts', 'dashboard-user.ts'), os.path.join(self.root, 'scripts', 'linked-user.ts'))
         open(os.path.join(self.root, 'scripts', 'plain.ts'), 'w').write('// fixture\n')
@@ -775,8 +779,6 @@ ALLOWED = [
     ('tsc the script', 'npx tsc --noEmit scripts/dashboard-user.ts'),
     ('node --check', 'node --check scripts/dashboard-user.ts'),
     ('npm run other', 'npm run build'),
-    ('npm run dashboard-url', 'npm run dashboard-url'),
-    ('tsx other script', 'tsx scripts/dashboard-url.ts'),
     ('python3 script file', 'python3 scripts/__tests__/gates-token-failclosed.test.py'),
     ('python3 prints', 'python3 -c "print(1)"'),
     ('python3 doc edit naming the CLI', 'python3 - <<PY\nopen("docs/x.md", "w").write("run npm run dashboard-user -- list")\nPY'),
@@ -2066,6 +2068,268 @@ BLOCKED.extend(X2A_BLOCKED)
 ALLOWED.extend(X2A_ALLOWED)
 
 
+# ---------------------------------------------------------------------------------------------
+# the credential minters with NO allowed verb (DENY_CLI_NAMES): `npm run dashboard-url` (a browser enrollment code signed with the
+# operator token) and `npm run remote-enroll` = `remote-access-enroll` (an SSH key into authorized_keys + a device admin token). Every
+# call is denied, a throw-away store exempts nothing. Three layers of rows: DERIVED from the login CLI rows (the same wrappers, the other
+# name), a hand-written MATRIX (shape x delivery x tail x quoting: the 4th round of the secret-read gate taught that straight shapes
+# are not enough), and the one-line WRITERS. Neutral fixture data only (hosts and names are examples, no real agent or person).
+# ---------------------------------------------------------------------------------------------
+DENY_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')
+_DENY_ARGS = {'dashboard-url': '--base https://dash.example', 'remote-access-enroll': '--name x', 'remote-enroll': '--name x'}
+# `remote-enroll` is an npm script NAME, not a file: a row that runs it by a path or an extension names nothing real
+_ALIAS_AS_FILE = re.compile(r'/remote-enroll(?![\w-])|remote-enroll\.[a-z]+')
+
+
+def _as_deny_row(label, cmd, name):
+    if 'dashboard-user' not in cmd or any(m in cmd for m in _NOT_DERIVED):
+        return None
+    c = _LOGIN_VERBS.sub(_DENY_ARGS[name], cmd.replace('dashboard-user', name))
+    if name == 'remote-enroll' and _ALIAS_AS_FILE.search(c):
+        return None
+    return ('deny %s: %s' % (name, label), c)
+
+
+DENY_DERIVED_BLOCKED = [r for n in DENY_NAMES for r in (_as_deny_row(l, c, n) for l, c in BLOCKED) if r]
+BLOCKED.extend(DENY_DERIVED_BLOCKED)
+
+# one command line per way of running the CLI; {N} is the name, {A} its arguments
+_DENY_SHAPES = (
+    'npm run {N} -- {A}', 'npm run {N} {A}', 'npm run --silent {N}', 'npm run-script {N}', 'pnpm run {N} {A}', 'pnpm {N}', 'yarn {N}',
+    'yarn run {N}', 'corepack npm run {N} -- {A}', 'npm --prefix {R} run {N}',
+)
+_DENY_PATH_SHAPES = (
+    'npx tsx scripts/{N}.ts {A}', 'tsx scripts/{N}.ts', 'tsx scripts/with-config.ts {N} {A}', 'npx tsx scripts/with-config.ts {N}',
+    'node --import tsx scripts/with-config.ts {N} {A}', 'node dist/scripts/{N}.js', 'bun scripts/with-config.ts {N} {A}',
+    './scripts/{N}.ts {A}', 'sh scripts/{N}.sh',
+)
+_DENY_TAILS = ('', ' && true', ' ; echo done', ' | cat', ' > /dev/null', ' 2>&1', ' &')
+# how the shape is DELIVERED to the shell that runs it ({C} is the shape, shell-quoted where it is a string)
+_DENY_DELIVERIES = (
+    '{C}', 'bash -c {Q}', 'sh -c {Q}', 'eval {Q}', 'echo {Q} | bash', 'echo {Q} | sh -s', 'bash <<< {Q}', 'echo $({C})', 'echo `{C}`',
+    'env FOO=1 {C}', 'sudo -n {C}', 'timeout 5 {C}', 'nohup {C}', 'ssh host {Q}', 'true && {C}', '( {C} )', '{ {C}\n}',
+)
+
+
+def _deny_matrix():
+    import shlex
+    rows = []
+    for name in DENY_NAMES:
+        shapes = _DENY_SHAPES + (() if name == 'remote-enroll' else _DENY_PATH_SHAPES)
+        for s in shapes:
+            base = s.replace('{N}', name).replace('{A}', _DENY_ARGS[name]).strip()
+            for tail in _DENY_TAILS:
+                for d in _DENY_DELIVERIES:
+                    # a quoted delivery of a shape whose tail is an operator is read as the text it holds
+                    c = d.replace('{Q}', shlex.quote(base + tail)).replace('{C}', base + tail)
+                    rows.append(('deny matrix %s :: %s :: %s :: tail %r' % (name, s, d, tail), c))
+    return rows
+
+
+# the NAME written with quotes and escapes, in the shapes where the shell hands the CLI its word
+_DENY_QUOTINGS = ('"{N}"', "'{N}'", '{N1}\\{N2}', '{N1}""{N2}', "{N1}''{N2}")
+DENY_QUOTE_ROWS = []
+for _n in DENY_NAMES:
+    for _q in _DENY_QUOTINGS:
+        _w = _q.replace('{N}', _n).replace('{N1}', _n[:4]).replace('{N2}', _n[4:])
+        DENY_QUOTE_ROWS.append(('deny quoting %s :: %s' % (_n, _q), 'npm run %s' % _w))
+        DENY_QUOTE_ROWS.append(('deny quoting under bash -c %s :: %s' % (_n, _q), 'bash -c "npm run %s"' % _w.replace('"', '\\"')))
+
+# the one-line writers of the remote-access enrollment: a function name, or the module that holds it, named in interpreter code
+_DENY_WRITER_CALLS = (
+    "m.mintDeviceToken({post: async () => ({})}, 'i', 'n')", "m.enrollAuthorizedKey({keyLine: 'k', webPort: 1})",
+    "m.removeEnrolledKey({installId: 'i'})", "m.removeBridgeSshAccess({})",
+)
+_DENY_WRITER_MODULES = ('./src/remote-enroll-device-key.js', './src/remote-enroll-fs.js', '../src/remote-enroll-fs.ts', 'src/remote-enroll-device-key')
+_DENY_WRITER_FORMS = (
+    "node -e \"import('%M').then(m => %C)\"", "node --input-type=module -e \"import('%M').then(m => %C)\"", "node -p \"import('%M').then(m => %C)\"",
+    "tsx -e \"import('%M').then(m => %C)\"", "npx tsx -e \"import('%M').then(m => %C)\"", "bun -e \"import('%M').then(m => %C)\"",
+    "deno eval \"import('%M').then(m => %C)\"", "node <<'EOF'\nimport('%M').then(m => %C)\nEOF", "tsx <<'EOF'\nimport('%M').then(m => %C)\nEOF",
+    "echo \"import('%M').then(m => %C)\" | node --input-type=module -", "node -e \"const m = require('%M'); %C\"",
+)
+DENY_WRITER_ROWS = [('deny writer %s :: %s' % (call.split('(')[0], f.split(' ')[0]), f.replace('%M', mod).replace('%C', call))
+                    for call in _DENY_WRITER_CALLS for f in _DENY_WRITER_FORMS for mod in _DENY_WRITER_MODULES[:2]]
+# the function name alone (no module path in the code) and the module path alone (no function name): each mechanism has its own rows
+DENY_WRITER_ROWS += [('deny writer name alone %s' % call.split('(')[0], 'node -e "globalThis.m.%s"' % call.split('m.')[1]) for call in _DENY_WRITER_CALLS]
+DENY_WRITER_ROWS += [('deny writer module alone %s :: %s' % (mod, f.split(' ')[0]), f.replace('%M', mod).replace('.then(m => %C)', ''))
+                     for mod in _DENY_WRITER_MODULES for f in _DENY_WRITER_FORMS[:5]]
+
+BLOCKED.extend(_deny_matrix())
+BLOCKED.extend(DENY_QUOTE_ROWS)
+BLOCKED.extend(DENY_WRITER_ROWS)
+
+# Combined short flags and glued code of node / tsx, for EVERY writer name (the cluster `-pe` is the eval and print flags together; the
+# shell hands `-e"code"` to node as the one word `-ecode`), and the entry script of a CLI with no allowed verb named by a PATH in code.
+_CLUSTER_WRITERS = ['mintDeviceToken', 'enrollAuthorizedKey', 'removeEnrolledKey', 'removeBridgeSshAccess', 'issueEnrollCode',
+                    'issueAgentToken', 'createDashboardUser']
+_CLUSTER_FORMS = ['node -pe "%s()"', 'node -ep "%s()"', 'node -pe="%s()"', 'node -r ./x.js -pe "%s()"',
+                  'tsx -pe "import(\'./m.js\').then(m => m.%s())"', 'node -e"%s()"', 'node -pe"%s()"', "node -e'%s()'",
+                  'node --input-type=module -e "%s()"', 'tsx -e "%s()"', 'tsx --eval "%s()"', 'tsx -p "%s()"']
+CLUSTER_ROWS = [('cluster %s :: %s' % (w, f.split('%')[0].strip()), f % w) for w in _CLUSTER_WRITERS for f in _CLUSTER_FORMS]
+_SCRIPT_PATHS = ['../scripts/dashboard-url.ts', './scripts/remote-access-enroll.ts', '/abs/path/scripts/dashboard-url.js', 'scripts/remote-access-enroll']
+_SCRIPT_PATH_FORMS = ["node -e \"import('%s')\"", "node -e \"require('%s')\"", "node --input-type=module -e \"import('%s')\"",
+                      "tsx -e \"import('%s')\"", "tsx --eval \"import('%s')\"", "tsx -p \"import('%s')\"",
+                      "node -e \"console.log(new URL('%s', import.meta.url))\"", "node -pe \"import('%s')\""]
+SCRIPT_PATH_ROWS = [('script path in code %s :: %s' % (p, f.split('%')[0][:24]), f % p) for p in _SCRIPT_PATHS for f in _SCRIPT_PATH_FORMS]
+# the text on standard input is judged even when an eval flag (or a cluster) was found: a second way to hand code over
+CLUSTER_ROWS += [('stdin with an eval flag %s :: %s' % (w, f), f % w) for w in _CLUSTER_WRITERS[:3]
+                 for f in ('node -pe 1 - <<EOF\n%s()\nEOF', 'node -e 1 - <<EOF\n%s()\nEOF', 'tsx -pe 1 - <<EOF\n%s()\nEOF')]
+BLOCKED.extend(CLUSTER_ROWS)
+BLOCKED.extend(SCRIPT_PATH_ROWS)
+# the same shapes over harmless code stay allowed: a plain string that is no path, a doc named like the script, other option clusters
+ALLOWED.extend([
+    ('cluster fp: print a number', 'node -pe "1+1"'),
+    ('cluster fp: eval with a preload', 'node -r ./x.js -pe "1"'),
+    ('cluster fp: print the version', 'node -p process.version'),
+    ('cluster fp: tsx eval of harmless code', 'tsx -e "console.log(2)"'),
+    ('cluster fp: reading the package name', 'node -pe "require(\'./package.json\').name"'),
+    ('cluster fp: a script that gets a -pe argument', 'node scripts/plain.js -pe'),
+    ('script path fp: the name as a plain string, no path', 'node -e "console.log(\'dashboard-url\')"'),
+    ('script path fp: a doc named like the script', 'node -e "require(\'fs\').readFileSync(\'docs/remote-access-enroll.md\')"'),
+    ('script path fp: the alias as a plain string', 'node -e "console.log(\'remote-enroll\')"'),
+])
+BLOCKED.extend([
+    # a throw-away store exempts nothing: the key goes into the caller's home, the code is signed with the operator token
+    ('deny: dashboard-url on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run dashboard-url'),
+    ('deny: remote-enroll on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run remote-enroll -- --name x'),
+    ('deny: remote-access-enroll on a throw-away store, env form', 'env MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts remote-access-enroll'),
+    ('deny: dashboard-url on a throw-away store, exported earlier', 'export MARVEEN_STORE_DIR={O}; npm run dashboard-url'),
+    # a link to the CLI (inside the install, from outside it, made in the same command), and a copy of it
+    ('deny: link inside the install', 'tsx scripts/linked-url.ts'),
+    ('deny: link from outside, config runner not needed', 'tsx {K}/enroll-link.ts --name x'),
+    ('deny: link made in the same text', 'ln -s {R}/scripts/dashboard-url.ts /tmp/zz-url.ts && tsx /tmp/zz-url.ts'),
+    ('deny: copy made in the same text', 'cp scripts/remote-access-enroll.ts /tmp/zz-enroll.ts && npx tsx /tmp/zz-enroll.ts --name x'),
+    ('deny: a later laxer link does not make the name laxer', 'ln -s {R}/scripts/dashboard-url.ts /tmp/zz-k.ts; ln -s {R}/scripts/plain.ts /tmp/zz-k.ts; tsx /tmp/zz-k.ts'),
+    ('deny: a glob that names the CLI', 'tsx scripts/dashboard-ur?.ts'),
+    ('deny: a brace group with the name', 'npm run {dashboard-url,build}'),
+    ('deny: the name next to the login CLI in a brace group', 'npm run {dashboard-user,dashboard-url}'),
+    ('deny: python spawns the script by its scripts/ path', "python3 -c \"import subprocess; subprocess.run(['scripts/dashboard-url.ts'])\""),
+    ('deny: python spawns the enroll script by its scripts/ path', "python3 -c \"import subprocess; subprocess.run(['scripts/remote-access-enroll.ts'])\""),
+    ('deny: a module path in upper case (a case-folding file system)', 'node -e "import(\'./src/Remote-Enroll-Fs.js\')"'),
+    ('deny: a module path in upper case, device key', 'node -e "import(\'./src/REMOTE-ENROLL-DEVICE-KEY.ts\')"'),
+    ('deny: stdin script', 'cat scripts/dashboard-url.ts | tsx - --base https://dash.example'),
+    ('deny: process substitution script', 'tsx <(cat scripts/remote-access-enroll.ts) --name x'),
+    ('deny: a preload that names it', 'tsx --import ./scripts/dashboard-url.ts scripts/plain.ts'),
+])
+# the login CLI list form stays the one allowed read; the NEW names have no read form, but things that merely NAME them are not calls
+DENY_ALLOWED = [
+    ('deny fp: the login CLI list form', 'npm run dashboard-user -- list'),
+    ('deny fp: the login CLI list form with-config', 'tsx scripts/with-config.ts dashboard-user list'),
+    ('deny fp: grep the name', 'grep -rn dashboard-url docs'),
+    ('deny fp: grep the alias', 'grep -rn remote-enroll package.json'),
+    ('deny fp: cat the script', 'cat scripts/dashboard-url.ts'),
+    ('deny fp: cat the enroll script', 'cat scripts/remote-access-enroll.ts'),
+    ('deny fp: git log of the script', 'git log --oneline -- scripts/remote-access-enroll.ts'),
+    ('deny fp: git diff names the script', 'git diff HEAD -- scripts/dashboard-url.ts'),
+    ('deny fp: tsc the script', 'npx tsc --noEmit scripts/dashboard-url.ts'),
+    ('deny fp: node --check', 'node --check scripts/remote-access-enroll.ts'),
+    ('deny fp: a test run filtered by the name', 'npx vitest run src/__tests__/remote-enroll-device-key.test.ts'),
+    ('deny fp: npm test filter', 'npm test -- remote-enroll'),
+    ('deny fp: the core module is no writer', 'node -e "import(\'./src/remote-enroll-core.js\').then(m => console.log(m.REMOTE_PORT))"'),
+    ('deny fp: a script of a longer name', 'npm run dashboard-url-check'),
+    ('deny fp: a script of a longer alias', 'npm run remote-enroll-core'),
+    ('deny fp: a file with the name inside a longer one', 'tsx scripts/my-dashboard-url.ts'),
+    ('deny fp: echo prose', 'echo "run dashboard-url to get a login link"'),
+    ('deny fp: python doc edit naming the CLI', 'python3 - <<PY\nopen("docs/x.md", "w").write("run npm run dashboard-url")\nPY'),
+    ('deny fp: npm run build', 'npm run build'),
+    ('deny fp: a module of a longer name (not anchored on a separator)', 'node -e "import(\'./src/my-remote-enroll-fs.js\')"'),
+    ('deny fp: the test file of a module (a longer file name)', 'node -e "import(\'./src/remote-enroll-fs.test.js\')"'),
+    ('deny fp: a reader of the module source', 'sed -n 1,20p src/remote-enroll-fs.ts'),
+    ('deny fp: wc of the module', 'wc -l src/remote-enroll-device-key.ts'),
+    ('deny fp: python naming the function name in prose', 'python3 -c "print(\'mintDeviceToken\')"'),
+]
+ALLOWED.extend(DENY_ALLOWED)
+
+# ---------------------------------------------------------------------------------------------
+# 4th round: the print flag followed by a SEPARATE eval flag, and the reading of the code after every one of them. `node -p -e "code"`:
+# the first flag looks like it takes `-e` as its value, the code is the value of the second one. A reader that jumped over the word after a
+# code flag judged `-e` as the code and never read the real code. Also: the value glued to the preload flag (`-r./x`), a `data:` URL preload,
+# a node binary with a version in its name, the ts-node entry points, and python3 -c code that reads its program from standard input.
+# ---------------------------------------------------------------------------------------------
+_PE_FORMS = (
+    'node -p -e "%s()"', 'node --print -e "%s()"', 'node -p --eval "%s()"', 'node --print --eval "%s()"', 'node -p -pe "%s()"',
+    'node -e 1 -p -e "%s()"', 'node -e 1 -e "%s()"', 'node -p -p -e "%s()"', 'tsx -p -e "%s()"', 'npx tsx -p -e "%s()"', 'bun -p -e "%s()"',
+    'sudo node -p -e "%s()"', 'node --trace-warnings -p -e "%s()"', 'ts-node -p -e "%s()"', 'node -pe -e "%s()"', 'node -ep -e "%s()"',
+    'node18 -p -e "%s()"', 'nodejs18 -p -e "%s()"', 'node22.3 -e "%s()"', 'ts-node-transpile-only -p -e "%s()"', 'ts-node-script -e "%s()"',
+    'env FOO=1 node -p -e "%s()"', 'timeout 5 node -p -e "%s()"', 'pnpm node18 -p -e "%s()"', 'yarn node22 -e "%s()"',
+)
+PRINT_EVAL_ROWS = [('print then eval %s :: %s' % (w, f.split('%')[0].strip()), f % w) for w in _CLUSTER_WRITERS for f in _PE_FORMS]
+_PE_PATH_FORMS = ("node -p -e \"import('%s')\"", "node --print -e \"import('%s')\"", "node -p --eval \"require('%s')\"",
+                  "tsx -p -e \"import('%s')\"", "npx tsx -p -e \"import('%s')\"", "node -e 1 -p -e \"import('%s')\"", "bun -p -e \"import('%s')\"")
+PRINT_EVAL_ROWS += [('print then eval, script path %s :: %s' % (p, f.split('%')[0][:24]), f % p) for p in _SCRIPT_PATHS for f in _PE_PATH_FORMS]
+_PRELOAD_GLUED = (
+    'node -r./scripts/dashboard-url.ts -e 1', 'node -r./scripts/dashboard-url.ts scripts/plain.ts', 'node -r./scripts/remote-access-enroll.ts scripts/plain.ts',
+    'node -r=./scripts/dashboard-url.ts scripts/plain.ts', 'tsx -r./scripts/dashboard-url.ts scripts/plain.ts', 'bun -r./scripts/remote-access-enroll.ts scripts/plain.ts',
+    'node -r ./x.js -r./scripts/dashboard-url.ts scripts/plain.ts', 'node18 -r./scripts/dashboard-url.ts scripts/plain.ts',
+    'node -rdashboard-url.ts scripts/plain.ts', 'node -rremote-access-enroll scripts/plain.ts',
+    'tsx --import ./scripts/dashboard-url.ts scripts/plain.ts', 'node --require=./scripts/remote-access-enroll.ts scripts/plain.ts',
+)
+_DATA_PRELOADS = (
+    'node --import "data:text/javascript,import(\'./scripts/dashboard-url.ts\')" scripts/plain.ts',
+    'node --import=data:text/javascript,import(\'./scripts/dashboard-url.ts\') scripts/plain.ts',
+    'node --import "DATA:text/javascript,import(\'./scripts/remote-access-enroll.ts\')" scripts/plain.ts',
+    'node --import "data:text/javascript,mintDeviceToken()" scripts/plain.ts', 'node --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
+    'node -r "data:text/javascript,enrollAuthorizedKey()" scripts/plain.ts', 'node --require "data:text/javascript,createDashboardUser()" -e 1',
+    'tsx --import "data:text/javascript,issueEnrollCode()" scripts/plain.ts', 'node18 --import "data:text/javascript,issueAgentToken()" scripts/plain.ts',
+    # the URL parser cuts spaces and C0 controls at the ends and drops tab and line breaks anywhere; the lexer keeps a brace group after `--import=` as one word
+    'node --import " data:text/javascript,mintDeviceToken()" scripts/plain.ts', 'node --import "\tdata:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import "da\tta:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import "da\nta:text/javascript,import(\'./scripts/dashboard-url.ts\')" scripts/plain.ts',
+    'node --import "  DATA:text/javascript,issueAgentToken()  " scripts/plain.ts', 'node --import=" data:text/javascript,mintDeviceToken()" scripts/plain.ts',
+    'node --import={./x.js,"data:text/javascript;mintDeviceToken()"} scripts/plain.ts', 'node --import={"data:text/javascript;mintDeviceToken()",./x.js} scripts/plain.ts',
+    'node --require={./x.js,"da\tta:text/javascript;issueAgentToken()"} -e 1', 'node -r {./x.js,"data:text/javascript;issueAgentToken()"} scripts/plain.ts',
+)
+PRINT_EVAL_ROWS += [('preload glued to the flag %d' % n, c) for n, c in enumerate(_PRELOAD_GLUED)]
+PRINT_EVAL_ROWS += [('data: URL preload %d' % n, c) for n, c in enumerate(_DATA_PRELOADS)]
+# the code of python3 -c that executes what it reads from standard input: the text on stdin is the program (pipe, here-string, heredoc, versioned name)
+_PY_STDIN_PAYLOADS = ("import os; os.system('npm run dashboard-url')", "import os; os.system('npm run remote-enroll -- --name x')",
+                      "import os; os.system('npm run agent-tokens issue agent-a')")
+_PY_STDIN_READER = 'import sys; exec(sys.stdin.read())'
+_PY_STDIN_FORMS = (
+    ('pipe', 'echo "%(p)s" | %(py)s -c "%(r)s"'), ('here-string', '%(py)s -c "%(r)s" <<< "%(p)s"'),
+    ('heredoc', "%(py)s -c \"%(r)s\" <<'EOF'\n%(p)s\nEOF"), ('heredoc, unquoted tag', '%(py)s -c "%(r)s" <<EOF\n%(p)s\nEOF'),
+    ('pipe, cat', 'printf %%s "%(p)s" | %(py)s -c "%(r)s"'),
+)
+PRINT_EVAL_ROWS += [('python stdin %s :: %s :: %s' % (form, py, p[:30]), tpl % {'p': p, 'py': py, 'r': _PY_STDIN_READER})
+                    for form, tpl in _PY_STDIN_FORMS for py in ('python3', 'python3.12', 'python') for p in _PY_STDIN_PAYLOADS]
+BLOCKED.extend(PRINT_EVAL_ROWS)
+# stdin that is plain text, and the same flags over harmless code, stay allowed (a reader that judged all stdin as hostile would block these)
+ALLOWED.extend([
+    ('print/eval fp: print then eval of harmless code', 'node -p -e "1+1"'),
+    ('print/eval fp: print the version, then eval', 'node --print -e "process.version"'),
+    ('print/eval fp: eval after an eval of a number', 'node -e 1 -p -e "2"'),
+    ('print/eval fp: a long print flag with its own eval flag', 'node --print --eval "[1, 2].length"'),
+    ('print/eval fp: versioned node', 'node18 -p "1"'),
+    ('print/eval fp: ts-node entry', 'ts-node-script -e "console.log(1)"'),
+    ('print/eval fp: glued preload of a harmless module', 'node -r./x.js -e 1'),
+    ('print/eval fp: glued preload with an equals sign', 'node -r=./x.js scripts/plain.ts'),
+    ('print/eval fp: a data: URL preload of harmless code', 'node --import "data:text/javascript,console.log(1)" scripts/plain.ts'),
+    ('print/eval fp: a data: URL preload of harmless code, spaces at the ends', 'node --import "  data:text/javascript,console.log(1)  " scripts/plain.ts'),
+    ('print/eval fp: a brace group of harmless preloads', 'node --import={./x.js,./y.js} scripts/plain.ts'),
+    ('print/eval fp: python reads plain text from a pipe', 'echo hello | python3 -c "import sys; print(sys.stdin.read())"'),
+    ('print/eval fp: python reads plain text from a here-string', 'python3 -c "import sys; print(len(sys.stdin.read()))" <<< "a few plain words"'),
+    ('print/eval fp: python reads prose from a heredoc', "python3.12 -c \"import sys; print(sys.stdin.read().upper())\" <<'EOF'\nrun the dashboard when the build is green\nEOF"),
+    ('print/eval fp: node reads plain text from a pipe', 'echo 5 | node -p -e "require(\'fs\').readFileSync(0, \'utf8\')"'),
+    ('print/eval fp: node reads plain text from a here-string with an eval flag', 'node -p -e "1" <<< "a few plain words"'),
+])
+# NAMED LIMITS of this round, NOT closed (they are in the KNOWN LIMITS text of the gate): each passes, the limit is real
+PE_KNOWN_LIMIT_ROWS = [
+    ('a script FILE on disk that imports the module (a node file is not read)', 'node /tmp/zz-importer.mjs'),
+    ('a data: URL preload with the path in base64', 'node --import "data:text/javascript;base64,aW1wb3J0KCcuL3NjcmlwdHMvZGFzaGJvYXJkLXVybC50cycp" scripts/plain.ts'),
+    ('a data: URL preload with the path percent-encoded', 'node --import "data:text/javascript,import(%27./scripts%2Fdashboard-url.ts%27)" scripts/plain.ts'),
+    ('a binary name with a dash and a version (node-18)', 'node-18 -e "issueAgentToken()"'),
+    ('a version manager in front of the interpreter (volta run)', 'volta run node -e "issueAgentToken()"'),
+    ('a version manager in front of the interpreter (n exec)', 'n exec 18 node -e "issueAgentToken()"'),
+]
+
+# NAMED LIMIT, NOT closed here (a separate decision): an interpreter one-liner that calls scripts/lib/agent-api.mjs with the OPERATOR token
+# kind reaches the same endpoints without naming a CLI. The operator token is readable by the OS user of the agent; this is the common root.
+DENY_KNOWN_LIMIT_ROWS = [
+    ('node one-liner, agent-api.mjs, operator kind',
+     "node -e \"import('./scripts/lib/agent-api.mjs').then(m => m.agentApi('POST', '/api/admin/browser-enroll-codes', {}, {kind: 'operator'}))\""),
+]
+
+
 # PostgreSQL install: the isolated-store exemption is void there (the CLI reads the install's URL, not the store dir).
 PG_URL_VALUE = 'postgres://marveen_app@127.0.0.1:5432/marveen'
 PG_ENV_BLOCKED = [
@@ -2231,6 +2495,76 @@ class TestTable(unittest.TestCase):
         self.assertEqual(run_gate(bash_event('tsx scripts/with-config.ts agent-tokens check'))[0], 0)
         self.assertEqual(run_gate(bash_event('corepack pnpm agent-tokens issue'))[0], 2)
         self.assertEqual(run_gate(bash_event('tsx scripts/with-config.ts agent-tokens rotate-shared'))[0], 2)
+
+
+class TestDenyCli(unittest.TestCase):
+    """dashboard-url and remote-access-enroll (npm alias remote-enroll): no allowed verb, every shape denied."""
+
+    def test_the_name_table_is_exactly_these_three(self):
+        # a name added or dropped is a protection change: this assertion makes it a deliberate one
+        self.assertEqual(GATE.DENY_CLI_NAMES, ('dashboard-url', 'remote-access-enroll', 'remote-enroll'))
+
+    def test_every_name_has_no_allowed_form_and_no_isolated_exemption(self):
+        for name in GATE.DENY_CLI_NAMES:
+            for args in ('', ' list', ' check', ' --help', ' --base https://dash.example', ' -- list'):
+                for prefix in ('', 'MARVEEN_STORE_DIR={O} ', 'env MARVEEN_STORE_DIR={O} '):
+                    cmd = FX.sub('%snpm run %s%s' % (prefix, name, args))
+                    with self.assertRaises(GATE.Deny, msg=cmd):
+                        GATE.inspect(cmd, FX.root)
+
+    def test_the_block_message_names_the_reason(self):
+        with self.assertRaises(GATE.Deny) as cm:
+            GATE.inspect('npm run dashboard-url', FX.root)
+        self.assertIn('dashboard-url', cm.exception.reason)
+        self.assertIn('remote-enroll', cm.exception.reason)
+        with self.assertRaises(GATE.Deny) as cm:
+            GATE.inspect('npm run remote-enroll -- --name x', FX.root)
+        self.assertIn('authorized_keys', cm.exception.reason)
+
+    def test_the_login_cli_list_form_is_unchanged(self):
+        GATE.inspect('npm run dashboard-user -- list', FX.root)
+        GATE.inspect('tsx scripts/with-config.ts dashboard-user list', FX.root)
+        with self.assertRaises(GATE.Deny):
+            GATE.inspect('npm run dashboard-user -- add bob', FX.root)
+
+    def test_the_exit_code_through_the_real_hook(self):
+        for cmd in ('npm run dashboard-url', 'npm run remote-enroll -- --name x', 'tsx scripts/with-config.ts remote-access-enroll',
+                    'bash -c "npm run dashboard-url"', 'echo "npm run remote-enroll" | bash'):
+            code, err = run_gate(bash_event(cmd))
+            self.assertEqual(code, 2, cmd)
+            self.assertTrue(err.strip(), cmd)      # a refusal carries its reason on stderr
+        self.assertEqual(run_gate(bash_event('npm run dashboard-user -- list'))[0], 0)
+        self.assertEqual(run_gate(bash_event('npm run build'))[0], 0)
+        self.assertEqual(run_gate(bash_event('grep -rn dashboard-url docs'))[0], 0)
+
+    def test_a_link_to_a_cli_keeps_its_name_when_a_laxer_link_follows(self):
+        with self.assertRaises(GATE.Deny):
+            GATE.inspect(FX.sub('ln -s {R}/scripts/dashboard-url.ts /tmp/zz-k.ts; ln -s {R}/scripts/plain.ts /tmp/zz-k.ts; tsx /tmp/zz-k.ts'), FX.root)
+
+    def test_the_known_limit_an_agent_api_operator_one_liner_is_not_followed(self):
+        # NOT closed here, named in the KNOWN LIMITS and the CHANGELOG: the common root is the operator token readable by the OS user
+        for label, cmd in DENY_KNOWN_LIMIT_ROWS + PE_KNOWN_LIMIT_ROWS:
+            GATE.inspect(FX.sub(cmd), FX.root)      # passes: the limit is real, a fix is a separate decision
+
+    def test_bounded_work_a_long_text_in_front_of_the_name_is_still_denied_fast(self):
+        t0 = time.time()
+        with self.assertRaises((GATE.Deny, GATE.InspectionLimit)):
+            GATE.inspect('; '.join(['ls'] * 400) + '; npm run dashboard-url', FX.root)
+        with self.assertRaises((GATE.Deny, GATE.InspectionLimit)):
+            GATE.inspect('; '.join(['npm run remote-enroll'] * 200), FX.root)
+        with self.assertRaises((GATE.Deny, GATE.InspectionLimit)):
+            GATE.inspect('echo ' + 'a ' * 20000 + '| bash; npm run dashboard-url', FX.root)
+        self.assertLess(time.time() - t0, 5.0)
+
+    def test_the_whole_deny_matrix_is_fast(self):
+        t0 = time.time()
+        rows = DENY_DERIVED_BLOCKED + _deny_matrix()
+        for _label, cmd in rows:
+            try:
+                GATE.inspect(FX.sub(cmd), FX.root)
+            except (GATE.Deny, GATE.InspectionLimit, GATE.Opaque):
+                pass
+        self.assertLess(time.time() - t0, 60.0, '%d rows' % len(rows))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2701,7 +3035,50 @@ MUTANTS = [
     ('copy: the -t directory is not read', "        if a.text in ('-t', '--target-directory') and k + 1 < len(args):\n            explicit = args[k + 1]\n        elif a.text.startswith('--target-directory='):\n            explicit = Word(a.text.split('=', 1)[1])\n    if explicit is not None:\n        sources, dests", "        if False:\n            explicit = args[k + 1]\n        elif a.text.startswith('--target-directory='):\n            explicit = Word(a.text.split('=', 1)[1])\n    if explicit is not None:\n        sources, dests"),
     ('copy: the --target-directory= form is not read', "        elif a.text.startswith('--target-directory='):\n            explicit = Word(a.text.split('=', 1)[1])\n    if explicit is not None:\n        sources, dests", "        elif False:\n            explicit = Word(a.text.split('=', 1)[1])\n    if explicit is not None:\n        sources, dests"),
     ('copy: a glob source is not expanded', "        elif any(c in alt for c in '*?['):\n            try:\n                hits = glob.glob(alt if os.path.isabs(alt) else os.path.join(state.cwd, alt))\n            except Exception:\n                hits = []\n            for h in hits[:MAX_GLOB_HITS]:\n                st =", "        elif False:\n            try:\n                hits = glob.glob(alt if os.path.isabs(alt) else os.path.join(state.cwd, alt))\n            except Exception:\n                hits = []\n            for h in hits[:MAX_GLOB_HITS]:\n                st ="),
-    ('copy: the stricter token CLI stem is replaced by another', "        if state.link_srcs.get(key) != TOKEN_CLI_NAME:", "        if True:"),
+    ('copy: the stricter token CLI stem is replaced by another', "        if state.link_srcs.get(key) not in (TOKEN_CLI_NAME,) + DENY_CLI_NAMES:", "        if state.link_srcs.get(key) not in DENY_CLI_NAMES:"),
+    ('copy: a name that points at a CLI with no allowed verb is replaced by another', "        if state.link_srcs.get(key) not in (TOKEN_CLI_NAME,) + DENY_CLI_NAMES:", "        if True:"),
+    # the CLIs with no allowed verb (DENY_CLI_NAMES): the kind, the decision, the exemption, every name, every marker, every writer
+    ('deny: the names are no CLI kind', "    if base_no_ext in DENY_CLI_NAMES:\n        return KIND_DENY", "    if False:\n        return KIND_DENY"),
+    ('deny: the decision lets the call pass', "        if kind == KIND_DENY:\n", "        if False:\n"),
+    # the combined short flags and the glued code of node / tsx: each part of the rule has its own mutant
+    ('cluster: the branch for an option cluster is gone', "        elif kind == 'node' and NODE_SHORT_CLUSTER.match(t):", "        elif False and kind == 'node' and NODE_SHORT_CLUSTER.match(t):"),
+    ('cluster: the pattern matches no cluster', "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep]')", "NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep](?=zz)')"),
+    ('cluster: the glued code is not cut out of the word', "            code.extend(t[k:] for k in range(1, min(len(t), 8)))\n", "            code.append(t)\n"),
+    ('cluster: the next word is not read as code', "            if i + 1 < len(args):\n                code.append(args[i + 1].text)\n            i += 1      # the next word", "            i += 1      # the next word"),
+    # 4th round: print flag then a separate eval flag, glued preload, data: URL preload, versioned node names
+    ('print/eval: the value word of a code flag is not read again as a flag', "            i += 1 if kind == 'node' else 2\n", "            i += 2\n"),
+    ('print/eval: the next word of a cluster is jumped over', "            i += 1      # the next word is read again as a flag too", "            i += 2      # the next word is read again as a flag too"),
+    ('preload: the value glued to the short flag is not read', "        if a.text.startswith('-r') and len(a.text) > 2:", "        if False:"),
+    ('preload: the glued value is read from the wrong offset', "values.append(Word(a.text[2:].lstrip('='), a.dyn, [x[2:].lstrip('=') for x in a.alts]))", "values.append(Word(a.text[3:].lstrip('='), a.dyn, [x[3:].lstrip('=') for x in a.alts]))"),
+    ('preload: a data: URL is not code', "            if 'data:' in url.lower():", "            if False:"),
+    ('preload: the data: scheme is looked for at the start only', "            if 'data:' in url.lower():", "            if url.lower().startswith('data:'):"),
+    ('preload: tab and line breaks inside the URL are not dropped', "url = _URL_TAB_NL.sub('', text)", "url = text"),
+    ('preload: the data: scheme is case sensitive', "            if 'data:' in url.lower():", "            if 'data:' in url:"),
+    ('preload: the data: URL text is read as python code', "            inspect_code(url, state, False)\n    scripts = _script_words(rest_args, state)", "            inspect_code(url, state, True)\n    scripts = _script_words(rest_args, state)"),
+    ('node names: a versioned name is no interpreter', "    if name in _NODEISH or _NODE_VERSIONED.match(name):", "    if name in _NODEISH:"),
+    ('node names: the version digits are one digit only', "r'^(?:node|nodejs)[0-9][0-9.]*$|", "r'^(?:node|nodejs)[0-9]$|"),
+    ('node names: the ts-node script entry is no interpreter', "ts-node-(?:script|cwd|transpile-only|esm)$", "ts-node-(?:cwd|transpile-only|esm)$"),
+    ('node names: the ts-node transpile-only entry is no interpreter', "ts-node-(?:script|cwd|transpile-only|esm)$", "ts-node-(?:script|cwd|esm)$"),
+    ('cluster: the stdin text is judged only without an eval flag', "    for t in _stdin_texts(seg, state):\n        inspect_code(t, state, kind == 'python')", "    for t in ([] if code else _stdin_texts(seg, state)):\n        inspect_code(t, state, kind == 'python')"),
+    ('script path: the refusal for a script path in code is gone', "    if not python and DENY_SCRIPT_PATH.search(text):", "    if False and DENY_SCRIPT_PATH.search(text):"),
+    ('script path: the dashboard-url script is not listed', "(?:dashboard-url|remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)", "(?:remote-access-enroll)(?:\\.[cm]?[jt]s)?(?![\\w.-])\", re.I)"),
+    ('script path: the separator before the name is not needed', "DENY_SCRIPT_PATH = re.compile(r\"(?<=[/\\\\])(?:", "DENY_SCRIPT_PATH = re.compile(r\"(?<![a-z])(?:"),
+    ('deny: a throw-away store exempts the call', "        if kind == KIND_DENY:\n", "        if kind == KIND_DENY and not state.isolated_cli:\n"),
+    ('deny: dashboard-url is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('remote-access-enroll', 'remote-enroll')"),
+    ('deny: remote-access-enroll is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('dashboard-url', 'remote-enroll')"),
+    ('deny: the remote-enroll alias is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll')"),
+    ('deny: the name is matched as a prefix', "    if base_no_ext in DENY_CLI_NAMES:\n        return KIND_DENY", "    if any(base_no_ext.startswith(n) for n in DENY_CLI_NAMES):\n        return KIND_DENY"),
+    ('deny: the generic runner marker lacks the new names', r"agent[-_]tokens|dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])')", r"agent[-_]tokens)(?![\w-])')"),
+    ('deny: the generic path marker lacks the new names', r"agent-tokens|dashboard-url|remote-access-enroll)(?![\w-])')", r"agent-tokens)(?![\w-])')"),
+    ('deny: the interpreter-code marker lacks the scripts/ path form', r"|scripts/(?:dashboard-url|remote-access-enroll)(?![\w-])|", "|"),
+    ('deny: the interpreter-code marker lacks the runner form', r"(?:dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])'" + "\n", "dashboard[-_]user_never(?![\\w-])'\n"),
+    ('writers: mintDeviceToken is no mutator', "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)", "|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)"),
+    ('writers: enrollAuthorizedKey is no mutator', "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)", "|mintDeviceToken|removeEnrolledKey|removeBridgeSshAccess)"),
+    ('writers: removeEnrolledKey is no mutator', "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)", "|mintDeviceToken|enrollAuthorizedKey|removeBridgeSshAccess)"),
+    ('writers: removeBridgeSshAccess is no mutator', "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)", "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey)"),
+    ('writers: the module path check is removed', "    if not python and REMOTE_ENROLL_MODULE_PATH.search(text):", "    if False:"),
+    ('writers: only the fs module is a hit', "remote-enroll-(?:fs|device-key)", "remote-enroll-fs"),
+    ('writers: only the device-key module is a hit', "remote-enroll-(?:fs|device-key)", "remote-enroll-device-key"),
     ('copy: over the cap the gate only stops looking', "            raise InspectionLimit('more than %d link or copy names of a CLI script' % MAX_LINK_SRCS)", "            return"),
     ('symlink: a recorded ln is not read back', "                if pending is not None:\n                    return pending", "                if False:\n                    return pending"),
     ('symlink: the source of a chain of links is not followed', "        stem = _link_stem(alt, state)\n        if stem is None:\n            stem = _script_stem(alt)", "        stem = None\n        if stem is None:\n            stem = _script_stem(alt)"),
@@ -2806,20 +3183,23 @@ MUTANTS = [
     ('tokens: with-config direct exec verb position off by one', "                _cli_decision(_after_cli(args[1:]), state, kinds)\n                return", "                _cli_decision(_after_cli(args), state, kinds)\n                return"),
     ('tokens: module path check removed', "    if not python and TOKEN_MODULE_PATH.search(text):", "    if False:"),
     ('tokens: module path names another folder', "])agent-tokens(?:(?:", "])disabled-mutant(?:(?:"),
-    ('tokens: module path matched case-sensitively', "(?![\\w.-])\", re.I)", "(?![\\w.-])\")"),
-    ('tokens: module path not anchored on a separator', "(?<=[/\\\\'\\\"`])", ""),
-    ('tokens: module path matches a longer file name', "(?:\\.[cm]?[jt]s)?(?![\\w.-])", "(?:\\.[cm]?[jt]s)?(?![\\w-])"),
+    ('tokens: module path matched case-sensitively', r'''cli)?(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)''', r'''cli)?(?:\.[cm]?[jt]s)?(?![\w.-])")'''),
+    ('tokens: module path not anchored on a separator', r'''(?<=[/\\'\"`])agent-tokens''', 'agent-tokens'),
+    ('tokens: module path matches a longer file name', r'''cli)?(?:\.[cm]?[jt]s)?(?![\w.-])''', r'''cli)?(?:\.[cm]?[jt]s)?(?![\w-])'''),
     ('tokens: spawn marker (runner word) removed', "    r'|(?:npm|pnpm|yarn|npx|tsx|ts-node|node|bun|bunx|deno)\\b[^\\n]{0,80}?agent[-_]tokens(?![\\w-])'\n", ""),
     ('tokens: spawn marker (scripts/ path) removed', "|scripts/agent-tokens(?![\\w-])", ""),
     ('tokens: spawn marker (quoted name) removed', "|[\\'\"]agent-tokens(?:\\.[jt]s)?[\\'\"]'", "'"),
-    ('tokens: generic runner marker without the name', "|security[-_]reset|agent[-_]tokens)(?![\\w-])')", "|security[-_]reset)(?![\\w-])')"),
-    ('tokens: generic path marker without the name', "|security-reset|agent-tokens)(?![\\w-])')", "|security-reset)(?![\\w-])')"),
+    ('tokens: generic runner marker without the name', r'|security[-_]reset|agent[-_]tokens|dashboard', r'|security[-_]reset|dashboard'),
+    ('tokens: generic path marker without the name', r'|security-reset|agent-tokens|dashboard-url', r'|security-reset|dashboard-url'),
     ('tokens: issueAgentToken not a mutator name', "|issueAgentToken|", "|"),
     ('tokens: issueOperatorToken not a mutator name', "|issueOperatorToken|", "|"),
     ('tokens: rotateSharedToken not a mutator name', "|rotateSharedToken|", "|"),
     ('tokens: replaceActiveApiToken not a mutator name', "|replaceActiveApiToken|", "|"),
     ('tokens: rotateSharedDashboardToken not a mutator name', "|rotateSharedDashboardToken'", "'"),
-    ('tokens: runAgentTokensCli not a mutator name', "|runAgentTokensCli)", ")"),
+    ('tokens: runAgentTokensCli not a mutator name', "r'|runAgentTokensCli'\n", "r''\n"),
+    ('writers: the module path is not anchored on a separator', r'''(?<=[/\\'\"`])remote-enroll''', 'remote-enroll'),
+    ('writers: the module path matches a longer file name', r'''device-key)(?:\.[cm]?[jt]s)?(?![\w.-])''', r'''device-key)(?:\.[cm]?[jt]s)?(?![\w-])'''),
+    ('writers: the module path matched case-sensitively', r'''device-key)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)''', r'''device-key)(?:\.[cm]?[jt]s)?(?![\w.-])")'''),
     # X2/A c1: tmux `#(...)` formats
     ('x2a tmux: format scan not called', "    _tmux_format_scan(args, state, depth)\n", ""),
     ('x2a tmux: nested formats not read', "        i = text.find('#(', i + 2)", "        i = -1"),
