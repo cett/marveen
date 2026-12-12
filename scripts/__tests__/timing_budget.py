@@ -84,6 +84,18 @@ def best_of(fn, runs=3, cutoff=CUTOFF_SEC, cpu=False):
     return best
 
 
+# Wall cut-off of a CPU-timed call: a catastrophe guard only (a quadratic gate is minutes of CPU), wide enough that a busy
+# machine (a call of 1 s CPU needed over 30 s of wall time at load 80) never reaches it. The CPU ceiling decides.
+CPU_WALL_GUARD_SEC = 120.0
+
+
+def best_cpu(fn, runs=3):
+    """best_of() measured in CPU time (the child's own process time, so only for an fn that runs in-process) with the wide wall
+    cut-off. The wall clock of a gate call grows with the load of the machine (a CI runner, the other branches' tests), the CPU
+    time does not, so a ceiling on it is not flaky when the machine is busy. Use describe(t, CPU_WALL_GUARD_SEC) for the message."""
+    return best_of(fn, runs=runs, cutoff=CPU_WALL_GUARD_SEC, cpu=True)
+
+
 def describe(seconds, cutoff=CUTOFF_SEC):
     """'0.123 s', or the cut-off text for math.inf."""
     if seconds == math.inf:

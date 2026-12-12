@@ -32,7 +32,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
-from timing_budget import LINEAR_CEILING_SEC, best_of, describe  # noqa: E402
+from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_ansi_c_name", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -443,8 +443,8 @@ class TestCost(unittest.TestCase):
     SIZE = 250000
 
     def _budget(self, fn):
-        t = best_of(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t))
+        t = best_cpu(fn)
+        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
 
     def test_many_ansi_words(self):
         text = "$'" + BS + "x72m' " * (self.SIZE // 9)

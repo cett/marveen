@@ -34,7 +34,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 sys.path.insert(0, _HOOKS)
-from timing_budget import LINEAR_CEILING_SEC, best_of, describe  # noqa: E402
+from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
 import shell_subst  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_redirect_word", GATE)
@@ -465,8 +465,8 @@ class TestCost(unittest.TestCase):
     SIZE = 100000
 
     def _budget(self, fn):
-        t = best_of(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t))
+        t = best_cpu(fn)
+        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
 
     def test_many_attached_targets(self):
         self._budget(lambda: verdict(">'f g' " * (self.SIZE // 7) + "ls"))
