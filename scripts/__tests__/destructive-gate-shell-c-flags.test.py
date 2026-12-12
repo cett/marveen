@@ -33,7 +33,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 sys.path.insert(0, _HOOKS)
-from timing_budget import LINEAR_CEILING_SEC, best_of, describe  # noqa: E402
+from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_shell_c_flags", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -118,6 +118,7 @@ SCRIPT = "'%s -rf /nonexistent-path-a'" % FAKE_RM
 
 # the words between the shell and the command string: every one is measured, a shell that does not know an option runs nothing
 FLAG_PREFIXES = [
+    "2>|f -c", ">|f -lc", "-c -- 2>|f", "-l >|f -c", "-o >|f errexit -c",
     "-c", "-lc", "-ec", "-xc", "-ic", "-cl", "-cx", "-ce", "-c -x", "-x -c", "-l -c", "-e -c", "-lec", "-c --", "-c -l", "-c -",
     "--norc -c", "--noprofile -c", "--login -c", "--posix -c", "--verbose -c", "--noediting -c", "--debugger -c",
     "-o errexit -c", "-oc errexit", "-co errexit", "-eo errexit -c", "-eoc errexit", "-c -o errexit", "-o errexit -o nounset -c",
@@ -239,7 +240,8 @@ _QNAME_CASES = [      # (text, [(start, end, name)])
     ("env 'dash' -c", [(4, 10, "dash")]), ("'bashful' -c", []), ("'/bin/' x", []),
 ]
 VAR_PREFIXES = ["{v}>f -c", "-c {v}>f", "{v}>/dev/null -lc", "-lc {v}<f", "-o {v}>f errexit -c", "-c -- {v}>f", "-c - {v}<f", "{v}>>f -x -c",
-                "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c"]
+                "{ab_1}<>f -c", "{v}<<<x -c", "-c {v}<<<x", "{v}>&2 -ec", "-x {v}>f -c {v}>g", "-l {v}>f -o {w}>g errexit -c",
+                "-l {v}>|f -c", "{v}>|f -c", "-c {v}>|f"]
 
 
 def _outers_with_varredir():
@@ -615,8 +617,8 @@ class TestCost(unittest.TestCase):
     SIZE = 100000
 
     def _budget(self, fn):
-        t = best_of(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t))
+        t = best_cpu(fn)
+        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
 
     def test_a_very_long_option_list(self):
         self._budget(lambda: verdict("bash " + "-x " * (self.SIZE // 3) + "-c 'a b'"))

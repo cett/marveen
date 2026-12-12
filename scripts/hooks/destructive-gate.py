@@ -70,6 +70,19 @@ The command string of a shell is read by ONE function (_shell_invocation), the w
 macOS ksh runs its first operand as a command line, `-c` or not, and is read that way. The older plain `-c` reading stays next
 to it and only adds.
 
+REDIRECTIONS IN FRONT OF THE COMMAND NAME are skipped (_skip_redirects, in command_index): the shell takes `2>/dev/null rm x`,
+`>f rm x`, `<<< a rm x`, `3>&1 rm x`, `A=1 2>f rm x`, `env 2>f rm x` out before it looks for the command, and the command
+is `rm`. The clobbering `>|f rm x` is no pipe: the segment cutter leaves a `|` that follows a `>` alone (`>||` is cut at the
+`||`). Same operator reading as the options of a shell (_SHELL_REDIRECT); a word that STARTS inside a quote (_QWord) is text and
+no redirection.
+
+THE WORDS IN FRONT OF THE NAME ARE READ AS ONE WORD EACH: a blank inside a quote, after a backslash (`>f\\ g`), inside a `${ }` word
+(`x=${y:-a b}`, _param_spans) or inside a `$( )` does not end the word. `>'f g' rm x`, `>f\\ g rm x`, `{v}>"f g" rm x`, `x=a\\ b >f rm x`
+and `x=${y:-a b} rm x` all run `rm`. A top-level `$( )` is cut out and read as the one word `S` (_flat_text, _flat_extra_segments,
+and the same for eval's arguments and a here-string): `x=$(echo 1) rm x` and `>$(echo f) rm x` run `rm`, but the segment cutter
+leaves the text after the substitution's `)` in the tail of the BODY's segment, where `rm` was an argument. The word splits of
+_tokens and _word_ends agree on all of these (a test counts them).
+
 Wrapper-transparency (xargs, timeout, bash -c, find -exec, ...) is included:
 a banned command passed as an ARGUMENT to a wrapper is still a banned
 command. This only follows one level of nesting deep by design -- it guards
@@ -945,14 +958,68 @@ def _logical_spans(text, state=None):
     return out
 
 
+def _param_spans(seg, state):
+    """{start: end} of every unquoted `${ ... }` word of `seg`: the shell reads it as ONE word, a blank inside it
+    (`x=${y:-a b} rm`) does not end the word. It ends at the first `}` that no quote, backslash or nested `${ }` holds.
+    Not listed: a `${` an odd number of backslashes or `$` in front of it makes literal (`\\${`, `$${` is the process id and
+    a brace), one inside a quote, and one that is never closed (a syntax error: the shell runs nothing). Linear: the
+    scan of one word is never repeated for a `${` inside it. _tokens and _word_ends both read this table, so the two
+    word splits agree."""
+    out = {}
+    if '${' not in seg:
+        return out
+    n, k = len(seg), 0
+    while True:
+        k = seg.find('${', k)
+        if k < 0:
+            break
+        run = 0
+        while k - 1 - run >= 0 and seg[k - 1 - run] in '\\$':
+            run += 1
+        if state[k] or run % 2:
+            k += 2
+            continue
+        depth, j = 1, k + 2
+        while j < n and depth:
+            if seg[j] == '\\':
+                j += 2
+                continue
+            if not state[j]:
+                if seg.startswith('${', j):
+                    depth += 1
+                    j += 2
+                    continue
+                if seg[j] == '}':
+                    depth -= 1
+            j += 1
+        if depth == 0:
+            out[k] = j
+            k = j
+        else:
+            break
+    return out
+
+
 def _word_ends(seg):
     """End offset (in `seg`) of every word, split the way _bare_tokens() splits (same length, so offsets
-    carry over: `(` becomes a space, quotes are tracked, empty words are dropped)."""
+    carry over: `(` becomes a space, quotes are tracked, empty words are dropped; an escaped blank and a
+    `${ }` word are part of the word, as in _tokens)."""
     sp = seg.replace('(', ' ')
     state = _quote_map(sp)
-    ends, cur, i, n = [], False, 0, len(sp)
+    pspans = _param_spans(sp, state)
+    ends, cur, i, n, esc = [], False, 0, len(sp), -1
     while i < n:
         ch = sp[i]
+        if i in pspans:
+            cur = True
+            i = pspans[i]
+            continue
+        if ch == '\\' and i != esc and state[i] != 1 and i + 1 < n:
+            esc = i + 1
+            if state[i] == 0 and sp[i + 1] in ' \t':
+                cur = True
+                i += 2
+                continue
         if not state[i] and ch in ' \t':
             if cur:
                 ends.append(i)
@@ -1325,6 +1392,15 @@ def _script_arg_ranges(text):
     #   bash <<< 'X'  /  bash<<<'X'  /  bash -x <<< 'X'    a shell's here-string is its script, wherever the
     #                               `<<<` sits in the segment of a shell (or of source / `.`)
     out.extend(_herestring_ranges(text, state, spans))
+    #   The same two readings on the text with its top-level `$( )` cut out (_flat_view): `x=$(echo 1) eval 'X'` has eval for its
+    #   command, but the segment cut at the `$(` leaves it in the tail of the substitution's own segment. The ranges are mapped back.
+    view = _flat_view(text)
+    if view is not None:
+        flat, cuts = view
+        fstate = _quote_map(flat)
+        fspans = _logical_spans(flat, fstate)
+        for a, b in _eval_spans(flat, fstate, fspans)[1] + _herestring_ranges(flat, fstate, fspans):
+            out.append((_unflat(a, cuts), _unflat(b, cuts)))
     #   source <(echo 'X')  /  . <(printf 'X')    the quoted text inside the process substitution
     for m in re.finditer(r'(?<![\w-])(?:source|\.)\s+<\(', text):
         j = m.end()
@@ -1486,6 +1562,12 @@ def segments(text):
     return [p for p in (text[a:b].strip() for a, b in _segment_spans(text)) if p]
 
 
+class _QWord(str):
+    """A word the tokenizer read that STARTS inside a quote (`'>a b'`, `"> f"`, `$'>f'`): an operator character at its start is
+    text, not a redirection. An ordinary str otherwise; only _skip_redirects looks at the type."""
+    __slots__ = ()
+
+
 def _tokens(seg, unescape=False):
     """Quote-aware word splitting. Items: (text without quotes, had a
     whitespace inside a quote).
@@ -1494,7 +1576,9 @@ def _tokens(seg, unescape=False):
     before `$` `` ` `` `"` `\\`; none in single quotes): the words the command RECEIVES. eval needs them,
     it parses its joined arguments as a script again."""
     state = _quote_map(seg)
+    pspans = _param_spans(seg, state)
     toks, cur, had_space, i = [], [], False, 0
+    lead_quoted = False  # the word being read started inside a quote (or an ANSI-C string): see _QWord
     dollars = 0         # the unquoted, unescaped `$` characters right before i: an odd count ends in the `$` of a `$$`
     escaped_at = -1     # the index a backslash just escaped
     cut = False         # a NUL of the zsh reading cut the word: the rest of the word is not part of the name
@@ -1506,6 +1590,15 @@ def _tokens(seg, unescape=False):
             else:
                 i += 1
                 continue
+        if i in pspans:
+            # `${ ... }` is ONE word, a blank inside it does not end the word (`x=${y:-a b} rm`): kept as written.
+            chunk = seg[i:pspans[i]]
+            cur.append(chunk)
+            if any(c in ' \t\n' for c in chunk):
+                had_space = True
+            dollars = 0
+            i = pspans[i]
+            continue
         if ch == '$' and state[i] == 0 and i != escaped_at and i + 1 < len(seg) and dollars % 2 == 0:
             # `$'...'` and `$"..."` are WORDS the shell builds, not a `$` and a quote: `$'rm'`, `$'\x72m'` and `$"rm"` run `rm`.
             # The ANSI-C string is decoded (`_ansi_c_decode`), the locale string is a double quote with its `$` dropped. An
@@ -1517,6 +1610,8 @@ def _tokens(seg, unescape=False):
                         dec, cut = _zsh_decode(seg[i + 2:end - 1])
                     else:
                         dec = _ansi_c_decode(seg[i + 2:end - 1])
+                    if not cur:
+                        lead_quoted = True
                     cur.append(dec)
                     if any(c in ' \t\n' for c in dec):
                         had_space = True
@@ -1531,6 +1626,16 @@ def _tokens(seg, unescape=False):
             dollars += 1
         else:
             dollars = 0
+        if ch == '\\' and i != escaped_at and state[i] == 0 and not unescape and i + 1 < len(seg) and seg[i + 1] in ' \t':
+            # An escaped blank is a character of the word, not its end: `>f\ g` is ONE word (a redirection with the target
+            # `f g`), `x=a\ b` one assignment, `my\ cmd` one command name. The backslash is dropped, as the shell drops it, and
+            # the word counts as one that held a blank (like a quoted one). Only unquoted: inside quotes a blank never ends a
+            # word. (unescape=True does the same below, for every escaped character.)
+            cur.append(seg[i + 1])
+            had_space = True
+            dollars = 0
+            i += 2
+            continue
         if ch == '\\' and i != escaped_at and state[i] != 1 and i + 1 < len(seg):
             escaped_at = i + 1      # (a backslash an earlier backslash escaped escapes nothing: `\\$'rm'`)
         if unescape and ch == '\\' and i + 1 < len(seg) and state[i] != 1:
@@ -1544,11 +1649,14 @@ def _tokens(seg, unescape=False):
             continue
         if not state[i] and ch in ' \t':
             if cur:
-                toks.append((''.join(cur), had_space))
+                toks.append((_QWord(''.join(cur)) if lead_quoted else ''.join(cur), had_space))
                 cur, had_space = [], False
+            lead_quoted = False
             i += 1
             continue
         if not state[i] and ch in ('"', "'"):
+            if not cur:
+                lead_quoted = True
             i += 1
             continue
         if state[i] and ch in ' \t':
@@ -1556,7 +1664,7 @@ def _tokens(seg, unescape=False):
         cur.append(ch)
         i += 1
     if cur:
-        toks.append((''.join(cur), had_space))
+        toks.append((_QWord(''.join(cur)) if lead_quoted else ''.join(cur), had_space))
     return toks
 
 
@@ -1729,17 +1837,37 @@ def _skip_shell_syntax(toks, i):
     return i
 
 
+def _skip_redirects(toks, i):
+    """The shell takes a redirection out before it looks for the command: `2>/dev/null rm x`, `>f rm x`, `<<< a rm x`,
+    `3>&1 rm x` all run `rm`. Skip the redirection words (and the target word of one that has it separate) at `i`.
+    A word that holds whitespace is still a redirection when it STARTS with an unquoted operator: `>'f g' rm`, `>"f g" rm`,
+    `>$'f g' rm`, `>f\\ g rm`, `{v}>'f g' rm` take a target with a blank in it, and the quote or the escape belongs to ONE word with
+    the operator (a blank inside the word does not end it). A word that STARTS inside a quote (_QWord: `'>a b' rm`) is text, no
+    redirection. Same operator reading as a shell's own options (_SHELL_REDIRECT)."""
+    while i < len(toks) and not isinstance(toks[i][0], _QWord):
+        m = _SHELL_REDIRECT.match(toks[i][0])
+        if not m:
+            break
+        i += 1 if m.group(1) else 2
+    return i
+
+
 def command_index(toks):
     """Index of the segment's ACTUAL command name, seeing through wrappers.
 
-    Environment assignments (FOO=bar), transparent prefixes (exec, env, ...)
+    Environment assignments (FOO=bar), redirections (`2>/dev/null rm`), transparent prefixes (exec, env, ...)
     and wrappers (xargs, timeout, ...) are skipped. None if there is no
     command name.
     """
     i = _skip_shell_syntax(toks, 0)
     for _ in range(12):  # bounded chain length -- never loop forever
-        while i < len(toks) and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', toks[i][0]):
-            i += 1
+        while True:
+            before = i
+            while i < len(toks) and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', toks[i][0]):
+                i += 1
+            i = _skip_redirects(toks, i)
+            if i == before:
+                break
         if i >= len(toks):
             return None
         base = os.path.basename(_plain(toks[i][0]))
@@ -1876,6 +2004,59 @@ def _is_coordinator_push_allowed():
         return False
 
 
+def _flat_extra_segments(flat, known):
+    """The segments of `flat` (_flat_text of the command text, or None), the text read the way the OUTER shell sees it, with every
+    top-level unquoted `$( )` substitution cut out and replaced by one word (`S`), that `segments` did not already give
+    (`known`): `x=$(echo 1) rm y` is the assignment `x=S` in
+    front of the command `rm`, but `segments` cuts at the `$(` and the text after the closing `)` becomes the tail of the
+    BODY's segment (`echo 1) rm y`), where `rm` is an argument of echo. The same for a substitution as the target of a
+    redirection in front of the name (`>$(echo f) rm y`). Only the segments that differ are returned (the body of each
+    substitution is judged on its own by check_bash, and a segment without one is already read), so the work stays one
+    more linear pass. A word `S` is never a banned name, so a segment read this way can only add a refusal where a banned
+    name stands in command position after the substitution."""
+    return [] if flat is None else [s for s in segments(flat) if s not in known]
+
+
+def _flat_text(text):
+    """`text` with every top-level `$( )` substitution replaced by the one word `S` (the outer shell's view of the command line),
+    or None when there is none. The readings that work on the text and not on a segment (eval's arguments, a here-string next to a
+    shell) take this text too: `x=$(echo 1) eval 'X'` is the assignment, then eval, but the segment cut at the `$(` leaves
+    eval in the tail of the BODY's segment."""
+    view = _flat_view(text)
+    return None if view is None else view[0]
+
+
+def _flat_view(text):
+    """(`text` with every top-level `$( )` replaced by the one word `S`, the (start, end) spans that were cut out), or None when there
+    is no `$( )` to cut. The spans map a position of the flat text back to `text` (_unflat)."""
+    if '$(' not in text:
+        return None
+    spans = []
+    shell_subst.top_bodies(text, False, MAX_SUBST_BODIES + 1, None, spans)
+    if not spans or len(spans) > MAX_SUBST_BODIES:
+        # past the cap the substitution loop of _check_bash refuses the whole command: nothing to read in a flat copy of it
+        return None
+    out, last = [], 0
+    for a, b in spans:
+        out.append(text[last:a])
+        out.append('S')
+        last = b
+    out.append(text[last:])
+    return ''.join(out), spans
+
+
+def _unflat(pos, spans):
+    """The position in the original text of position `pos` of the flat text of _flat_view: a position at or before a cut-out `S`
+    is shifted by the cuts in front of it, one past it by that cut too (the end of a range that ends right after the `S` is the
+    end of the substitution)."""
+    delta = 0
+    for a, b in spans:
+        if pos <= a - delta:
+            break
+        delta += b - a - 1
+    return pos + delta
+
+
 def check_bash(cmd, agent_id=None, _depth=0):
     """Judge a command. The fleet's Bash tool runs zsh and scripts run bash, and the two read an ANSI-C string `$'...'`
     differently (`$'rm\\x'` is `rm` for zsh and not for bash), so a command that holds one is judged TWICE, once with each
@@ -1908,7 +2089,9 @@ def _check_bash(cmd, agent_id=None, _depth=0):
               'hogy a `)` mit zar (csoport, $( ), $(( )), <( ), case-minta), es a mogotte allo szoveg olvasata ezen mulik. '
               'A kapu ezt nem tudja egyertelmuen eldonteni, ezert nem engedi at. Irj szokozt a `)` es a `#` koze.',
               agent_id, 'Bash')
-    for seg in segments(text):
+    segs = segments(text)
+    flat = _flat_text(text)         # ONE reading of the substitutions of the text, for the segments below and for eval and here-strings
+    for seg in segs + _flat_extra_segments(flat, set(segs)):
         toks = _bare_tokens(seg)
         idx = command_index(toks)
 
@@ -1963,7 +2146,11 @@ def _check_bash(cmd, agent_id=None, _depth=0):
 
     # eval re-parses its arguments AFTER the outer shell's unescaping and joins ALL of them: judged here, on the
     # text, because a segment cut at an escaped `;` would hold only the first words of them.
-    for sub in _eval_scripts(text) + _herestring_scripts(text):
+    # The same reading on the text with its top-level `$( )` cut out (_flat_text): `x=$(echo 1) eval 'X'` is the assignment, then eval.
+    subs = _eval_scripts(text) + _herestring_scripts(text)
+    if flat is not None:
+        subs += [s for s in _eval_scripts(flat) + _herestring_scripts(flat) if s not in subs]
+    for sub in subs:
         if sub == cmd:
             continue
         if time.monotonic() > _budget['deadline']:
