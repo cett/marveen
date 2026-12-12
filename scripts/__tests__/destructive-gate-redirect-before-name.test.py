@@ -128,7 +128,7 @@ for _r in REDIRECTS:
 CELLS.append(("assignment between two redirections", "2>f A=1 >g B=2 %s" % NAME))
 CELLS.append(("a name in two parts", "2>/dev/null %s %s" % (FAKE_RM, ARGS)))
 # the clobbering bar: `>|f` is a redirection, `\\>|`, `'>'|` and `>>|` end in a real pipe (the review of 41ce71d19: `echo \\>| rm` ran rm)
-for _t in ("echo \\>| %s", "echo a\\>| %s", "echo '>'| %s", "echo \">\"| %s", "echo \\\\\\>| %s", "echo a >| f; %s", "echo a >|f | %s",
+for _t in ("\\>| %s", "\\>|%s", "\\> | %s", "echo \\>| %s", "echo a\\>| %s", "echo '>'| %s", "echo \">\"| %s", "echo \\\\\\>| %s", "echo a >| f; %s", "echo a >|f | %s",
            "echo a 2>| f | %s", "echo \\> | %s", "echo a >| f && %s"):
     CELLS.append(("bar after a greater-than: %s" % _t.replace("%s", "X"), _t % NAME))
 
@@ -157,9 +157,9 @@ SAFE = [
     "2>/dev/null ls rm.txt", "2>/dev/null man rm", "&>/dev/null true", "<&- true", "0<&- true", "<>f true", ">|f true", "2>&- true",
     "echo a | 2>/dev/null cat", "true && 2>/dev/null echo ok", "2>/dev/null xargs echo", "2>/dev/null find . -name rm", "2>/dev/null cd /tmp",
     "2>/dev/null export A=1", "2>/dev/null grep -c rm file",
-    "echo a >| f", "echo a >|f", "2>|f ls", ">|f echo hi", "{v}>f ls", "{v}<f cat", "2>/dev/null echo '{v}>f rm'", "echo {a,b}>f",
+    ">|rm -rf q", ">|rm", ">|zz echo hi", "echo a >| f", "echo a >|f", "2>|f ls", ">|f echo hi", "{v}>f ls", "{v}<f cat", "2>/dev/null echo '{v}>f rm'", "echo {a,b}>f",
 ]
-assert len(SAFE) == 48, len(SAFE)
+assert len(SAFE) == 51, len(SAFE)
 # `>>|`, `&>|` and `<>|` are syntax errors in bash and no clobber redirection (zsh reads them as redirections that WRITE the word after,
 # so they are not run against the fake rm here): the bar after them is cut, the word after it is judged as a command
 BAR_DENY = ["echo x>>| rm -rf /x", "echo a &>| rm -rf /x", "echo a <>| rm -rf /x", "echo a >>|rm -rf /x"]
@@ -231,6 +231,7 @@ class TestSkip(unittest.TestCase):
         for text, want in [
             ("a >| f", True), ("a >|f", True), ("a 2>| f", True), ("a \\>| f", False), ("a '>'| f", False), ("a \">\"| f", False),
             ("a >>| f", False), ("a &>| f", False), ("a <>| f", False), ("a \\\\>| f", True), ("a \\\\\\>| f", False), ("a | f", False), ("|", False),
+            ("\\>| f", False), (">| f", True), ("\\\\>| f", True), ("\\\\\\>| f", False), (">>| f", False), ("&>| f", False),
         ]:
             with self.subTest(text):
                 i = text.index("|")
@@ -294,6 +295,8 @@ MUTANTS = [
     ("a clobbering redirection is cut at its bar", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if False:"),
     ("every bar is taken for a clobbering redirection", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if hit == '|' and i > 0:"),
     ("an escaped greater-than makes a clobbering bar", G, "    if (i - 2 - k) % 2:", "    if False:"),
+    ("the bar at the second character is no bar", G, "    if i < 1 or text[i - 1] != '>':", "    if i <= 1 or text[i - 1] != '>':"),
+    ("a backslash at the start of the text is no escape", G, "    k = i - 2\n    while k >= 0 and text[k] == '\\\\':", "    k = i - 2\n    while k > 0 and text[k] == '\\\\':"),
     ("a doubled greater-than makes a clobbering bar", G, "    return k < 0 or text[k] not in '>&<'", "    return True"),
     ("the descriptor name is no descriptor", G, "r'^(?:[0-9]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})?(?:&>>?", "r'^(?:[0-9]+)?(?:&>>?"),
     ("the redirections after a wrapper are not skipped", G, "        while True:\n            before = i", "        if _ == 0:\n          while True:\n            before = i"),
@@ -328,7 +331,7 @@ for text, want in data['bars']:
 print(json.dumps(failed))
 """
 _BARS = [("a >| f", True), ("a \\>| f", False), ("a '>'| f", False), ("a >>| f", False), ("a &>| f", False), ("a <>| f", False),
-         ("a \\\\>| f", True), ("a \\\\\\>| f", False)]
+         ("a \\\\>| f", True), ("a \\\\\\>| f", False), ("\\>| f", False), (">| f", True), ("\\\\>| f", True)]
 _TABLE = [("{v}>f rm x", 1), ("{ab_1}> f rm x", 2), ("2>/dev/null rm x", 1), ("> f rm x", 2), ("<<< a rm x", 2), ("2>f >g rm x", 2), ("A=1 2>f rm x", 2), ("2>f A=1 rm x", 2),
           ("2>f A=1 >g B=2 rm x", 4), ("env 2>f rm x", 2), ("rm x", 0), ("2>f", None), ("'>a b' rm x", 0), ("timeout 5 2>f rm x", 3)]
 
