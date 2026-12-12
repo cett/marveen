@@ -164,7 +164,8 @@ ASSIGNS = ["x=$(echo 1)", "x=$(echo a b)", "x=$(echo 1)y", "x=y$(echo 1)", "x=\"
            # a long substitution (longer than the script after it): a position not mapped back from the flat text lands before the script
            "x=$(echo " + "1" * 400 + ")",
            # a `${ }` word with a blank in it is ONE word (nested, a quoted or escaped `}` in it)
-           "x=${y:-a b c}", "x=${y:-${z:-a b}}", "x=${y:-'}'}", "x=${y:-\"a }\"}", "x=${y:-a\\}b}", "x=${y:-a}${z:-b c}"]
+           "x=${y:-$(echo 1)}", "x=${y:-$(echo a b)}", "x=\"${y:-$(echo a b)}\"", "x=\"$(echo a b)\"y",
+           "x=${y:-a b c}","x=${y:-${z:-a b}}", "x=${y:-'}'}", "x=${y:-\"a }\"}", "x=${y:-a\\}b}", "x=${y:-a}${z:-b c}"]
 SHAPES = ["{A} {N}", "{A} >f {N}", ">f {A} {N}", "0<f {A} {N}", ">'f g' {A} {N}", "{A} >'f g' {N}", ">f\\ g {A} {N}", "{v}>f {A} {N}",
           "{A} >&2 {N}", "{A} 2>/dev/null {N}"]
 for _cname, _ctx in [CONTEXTS[i] for i in (0, 1, 2, 5, 7, 9)]:
@@ -371,7 +372,10 @@ class TestSpans(unittest.TestCase):
             ("x=$(echo 1) rm y", [(2, 11)]),
             ("$(a) $(b)", [(0, 4), (5, 9)]),
             ("$(a $(b) c) d", [(0, 11)]),                       # only the outermost
-            ("\"$(a)\" b", [(1, 5)]),                           # in a double quote it still runs
+            ("\"$(a)\" b", []),                                 # in a double quote it runs, but the quoted word is one word already
+            ("x=${y:-$(a)} z", [(7, 11)]),                      # in the word of a `${ }` that stands in command text it is cut out
+            ("\"${y:-$(a)}\" z", []),                           # the same word inside a double quote is not
+            ("\"a\"$(b)\"c\" d", [(3, 7)]),                     # between two quoted pieces it is command text again
             ("'$(a)' b", []),                                   # in single quotes it does not
             ("$((1+2)) b", [(0, 8)]),
             ("x=$(echo", [(2, 8)]),                             # not closed: to the end of the text
@@ -408,7 +412,7 @@ class TestSpans(unittest.TestCase):
         ]:
             with self.subTest(text):
                 segs = hook.segments(text)
-                got = hook._flat_extra_segments(text, set(segs))
+                got = hook._flat_extra_segments(hook._flat_text(text), set(segs))
                 self.assertEqual(got, want)
 
     def test_the_flat_view_maps_back(self):
@@ -438,7 +442,13 @@ class TestSpans(unittest.TestCase):
     def test_known_segments_are_not_repeated(self):
         text = "echo hi; x=$(echo 1) rm y"
         segs = hook.segments(text)
-        self.assertEqual(hook._flat_extra_segments(text, set(segs)), ["x=S rm y"])
+        self.assertEqual(hook._flat_extra_segments(hook._flat_text(text), set(segs)), ["x=S rm y"])
+        self.assertEqual(hook._flat_extra_segments(None, set(segs)), [])
+
+    def test_a_text_past_the_body_cap_is_not_read_flat(self):
+        # past MAX_SUBST_BODIES the substitution loop refuses the whole command: a flat copy of it would only cost time
+        self.assertIsNone(hook._flat_text("x=$(a) " * (hook.MAX_SUBST_BODIES + 1)))
+        self.assertIsNotNone(hook._flat_text("x=$(a) " * hook.MAX_SUBST_BODIES))
 
 
 class TestRealHook(unittest.TestCase):
@@ -479,6 +489,14 @@ class TestCost(unittest.TestCase):
     def test_many_escaped_blanks(self):
         self._budget(lambda: verdict("a\\ " * (self.SIZE // 3) + "ls"))
 
+    def test_many_quoted_and_unquoted_substitutions(self):
+        # the shape the develop CI measured on the first reading of this change: 2.6 times the cost of the gate before it
+        self._budget(lambda: verdict('echo "$(a)" ' * (self.SIZE // 12)))
+        self._budget(lambda: verdict('echo $(a) ' * (self.SIZE // 10)))
+        # under the body cap the flat copy is read too: still linear
+        self._budget(lambda: verdict('x=$(a) ' * 200 + 'ls; ' * (self.SIZE // 4)))
+        self._budget(lambda: verdict('x=$(a) ' * 200 + 'a & ' * (self.SIZE // 4)))
+
     def test_many_segments_with_substitutions(self):
         self._budget(lambda: verdict("x=$(a) ls; " * (self.SIZE // 11)))
 
@@ -517,10 +535,13 @@ MUTANTS = [
      "    return [] if flat is None else [s for s in segments(flat) if s in known]"),
     ("the cut stops before the closing parenthesis", S, "spans.append((body_start - 2, min(end + 1, n)))", "spans.append((body_start - 2, min(end, n)))"),
     ("the cut starts after the marker", S, "spans.append((body_start - 2, min(end + 1, n)))", "spans.append((body_start, min(end + 1, n)))"),
-    ("no span is recorded", S, "        if record and spans is not None and not heredoc_body and kind == 'sub':", "        if False:"),
-    ("a nested substitution is a span too", S, "        if record and spans is not None and not heredoc_body and kind == 'sub':", "        if spans is not None and not heredoc_body and kind == 'sub':"),
+    ("no span is recorded", S, "        if record and not quoted and spans is not None and not heredoc_body and kind == 'sub':", "        if False:"),
+    ("a nested substitution is a span too", S, "        if record and not quoted and spans is not None and not heredoc_body and kind == 'sub':",
+     "        if not quoted and spans is not None and not heredoc_body and kind == 'sub':"),
+    ("a quoted substitution is a span too", S, "        if record and not quoted and spans is not None and not heredoc_body and kind == 'sub':",
+     "        if record and spans is not None and not heredoc_body and kind == 'sub':"),
     ("a backquote is a span too", S, "and not heredoc_body and kind == 'sub':", "and not heredoc_body and kind in ('sub', 'bt'):"),
-    ("the flat segments are not judged", G, "    for seg in segs + _flat_extra_segments(text, set(segs)):", "    for seg in segs:"),
+    ("the flat segments are not judged", G, "    for seg in segs + _flat_extra_segments(flat, set(segs)):", "    for seg in segs:"),
     ("a ${ } word ends at its first blank", G, "    out = {}\n    if '${' not in seg:\n        return out", "    out = {}\n    if True:\n        return out"),
     ("a made-literal ${ } opens a word", G, "        if state[k] or run % 2:", "        if state[k]:"),
     ("a quoted brace closes a ${ } word", G, "            if not state[j]:\n                if seg.startswith('${', j):", "            if True:\n                if seg.startswith('${', j):"),
@@ -588,7 +609,8 @@ _INDEX = [(">'f g' rm x", 1), (">f\\ g rm x", 1), ("{v}>'f g' rm x", 1), ("x=a\\
 _PARAMS = [("x=${y:-a b} z", {"2": 11}), ("${a:-${b:-c d}} e", {"0": 15}), ("'${a b}' c", {}), ("\\${a b} c", {}), ("$${a b} c", {}), ("${a:-'}'}", {"0": 9}),
            ("${a:-\\}}", {"0": 8}), ("${a b", {})]
 _AGREE = ["x=${y:-a b} eval X", ">f\\ g eval X", "a\\\\ b eval X", "x=a\\ b >f eval X", "'a\\' eval X", "${a} ${b c} eval X"]
-_SPANS = [("a $(b) c", [[2, 6]]),("$(a $(b) c) d", [[0, 11]]), ("x=$(echo", [[2, 8]]), ("x=`a` b", []), ("$(a) $(b)", [[0, 4], [5, 9]]), ("'$(a)' b", [])]
+_SPANS = [("a $(b) c", [[2, 6]]),("$(a $(b) c) d", [[0, 11]]), ("x=$(echo", [[2, 8]]), ("x=`a` b", []), ("$(a) $(b)", [[0, 4], [5, 9]]), ("'$(a)' b", []),
+          ("\"$(a)\" b", []), ("\"${y:-$(a)}\" z", []), ("x=${y:-$(a)} z", [[7, 11]]), ("\"a\"$(b)\"c\" d", [[3, 7]])]
 
 
 class MutationCheck(unittest.TestCase):

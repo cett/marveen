@@ -107,7 +107,8 @@ def top_bodies(text, heredoc_body=False, limit=None, events=None, spans=None):
     here as well mistook the body of `$(cat <<'EOF' ... EOF)` for shell text (a measured false positive).
     NOT events: a backtick in a backquote body, `$( )` in an unquoted heredoc and `$( )` in a double-quoted
     string (the last two are everyday idioms). Positions are relative to `text`.
-    `spans`: an optional list. The (start, end) of every OUTERMOST `$( )` substitution of `text` (the `$(` included, end
+    `spans`: an optional list. The (start, end) of every OUTERMOST `$( )` substitution of `text` that stands in command text, not
+    inside a double quote (a quoted `"$(..)"` is one word already, there is nothing to cut out of it) (the `$(` included, end
     just past the closing `)`, or the end of the text when it is not closed) is appended: the places a caller can cut out
     to read what the outer shell sees around them. Not for a heredoc body (its positions are not those of `text`); a
     backquote or process substitution is not listed (a backquote is a command delimiter for the gates, a `)` is not).
@@ -125,16 +126,19 @@ def top_bodies(text, heredoc_body=False, limit=None, events=None, spans=None):
         # `context` is only read for a `${ }` frame and its quote runs: the kind of text the `${` stood in
         # ('cmd', 'dq' or 'hd')
         nonlocal cmd_frames
-        stack.append([kind, body_start, 1, cmd_frames == 0, context])
+        # last item: the frame stands in quoted text (a double quote, a quote run, a heredoc body, a `${ }` word of such text, or
+        # anything inside one): only `spans` reads it
+        quoted = bool(stack and stack[-1][5]) or kind in ('dq', 'hd', 'sqd', 'sqa') or (kind == 'par' and context != 'cmd')
+        stack.append([kind, body_start, 1, cmd_frames == 0, context, quoted])
         if kind not in _TEXT_FRAMES:
             cmd_frames += 1
 
     def close(end):
         nonlocal cmd_frames, full
-        kind, body_start, _parens, record, _context = stack.pop()
+        kind, body_start, _parens, record, _context, quoted = stack.pop()
         if kind not in _TEXT_FRAMES:
             cmd_frames -= 1
-        if record and spans is not None and not heredoc_body and kind == 'sub':
+        if record and not quoted and spans is not None and not heredoc_body and kind == 'sub':
             spans.append((body_start - 2, min(end + 1, n)))
         if record and kind not in _TEXT_FRAMES:
             body = text[body_start:end]

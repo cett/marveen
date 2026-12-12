@@ -2004,16 +2004,16 @@ def _is_coordinator_push_allowed():
         return False
 
 
-def _flat_extra_segments(text, known):
-    """The segments of `text` read the way the OUTER shell sees it, with every top-level `$( )` substitution cut
-    out and replaced by one word (`S`), that `segments` did not already give: `x=$(echo 1) rm y` is the assignment `x=S` in
+def _flat_extra_segments(flat, known):
+    """The segments of `flat` (_flat_text of the command text, or None), the text read the way the OUTER shell sees it, with every
+    top-level unquoted `$( )` substitution cut out and replaced by one word (`S`), that `segments` did not already give
+    (`known`): `x=$(echo 1) rm y` is the assignment `x=S` in
     front of the command `rm`, but `segments` cuts at the `$(` and the text after the closing `)` becomes the tail of the
     BODY's segment (`echo 1) rm y`), where `rm` is an argument of echo. The same for a substitution as the target of a
     redirection in front of the name (`>$(echo f) rm y`). Only the segments that differ are returned (the body of each
     substitution is judged on its own by check_bash, and a segment without one is already read), so the work stays one
     more linear pass. A word `S` is never a banned name, so a segment read this way can only add a refusal where a banned
     name stands in command position after the substitution."""
-    flat = _flat_text(text)
     return [] if flat is None else [s for s in segments(flat) if s not in known]
 
 
@@ -2033,7 +2033,8 @@ def _flat_view(text):
         return None
     spans = []
     shell_subst.top_bodies(text, False, MAX_SUBST_BODIES + 1, None, spans)
-    if not spans:
+    if not spans or len(spans) > MAX_SUBST_BODIES:
+        # past the cap the substitution loop of _check_bash refuses the whole command: nothing to read in a flat copy of it
         return None
     out, last = [], 0
     for a, b in spans:
@@ -2089,7 +2090,8 @@ def _check_bash(cmd, agent_id=None, _depth=0):
               'A kapu ezt nem tudja egyertelmuen eldonteni, ezert nem engedi at. Irj szokozt a `)` es a `#` koze.',
               agent_id, 'Bash')
     segs = segments(text)
-    for seg in segs + _flat_extra_segments(text, set(segs)):
+    flat = _flat_text(text)         # ONE reading of the substitutions of the text, for the segments below and for eval and here-strings
+    for seg in segs + _flat_extra_segments(flat, set(segs)):
         toks = _bare_tokens(seg)
         idx = command_index(toks)
 
@@ -2145,7 +2147,6 @@ def _check_bash(cmd, agent_id=None, _depth=0):
     # eval re-parses its arguments AFTER the outer shell's unescaping and joins ALL of them: judged here, on the
     # text, because a segment cut at an escaped `;` would hold only the first words of them.
     # The same reading on the text with its top-level `$( )` cut out (_flat_text): `x=$(echo 1) eval 'X'` is the assignment, then eval.
-    flat = _flat_text(text)
     subs = _eval_scripts(text) + _herestring_scripts(text)
     if flat is not None:
         subs += [s for s in _eval_scripts(flat) + _herestring_scripts(flat) if s not in subs]
