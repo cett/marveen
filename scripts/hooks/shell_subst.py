@@ -91,7 +91,7 @@ def _note_prompt_expand(text, i, events):
         events.append(('D_PROMPT_EXPAND', i))
 
 
-def top_bodies(text, heredoc_body=False, limit=None, events=None):
+def top_bodies(text, heredoc_body=False, limit=None, events=None, spans=None):
     """The outermost substitution bodies of `text`, in order of appearance.
 
     `heredoc_body=True` reads `text` as an unquoted heredoc body: only `$( )`,
@@ -107,6 +107,10 @@ def top_bodies(text, heredoc_body=False, limit=None, events=None):
     here as well mistook the body of `$(cat <<'EOF' ... EOF)` for shell text (a measured false positive).
     NOT events: a backtick in a backquote body, `$( )` in an unquoted heredoc and `$( )` in a double-quoted
     string (the last two are everyday idioms). Positions are relative to `text`.
+    `spans`: an optional list. The (start, end) of every OUTERMOST `$( )` substitution of `text` (the `$(` included, end
+    just past the closing `)`, or the end of the text when it is not closed) is appended: the places a caller can cut out
+    to read what the outer shell sees around them. Not for a heredoc body (its positions are not those of `text`); a
+    backquote or process substitution is not listed (a backquote is a command delimiter for the gates, a `)` is not).
     """
     n = len(text)
     out = []
@@ -130,6 +134,8 @@ def top_bodies(text, heredoc_body=False, limit=None, events=None):
         kind, body_start, _parens, record, _context = stack.pop()
         if kind not in _TEXT_FRAMES:
             cmd_frames -= 1
+        if record and spans is not None and not heredoc_body and kind == 'sub':
+            spans.append((body_start - 2, min(end + 1, n)))
         if record and kind not in _TEXT_FRAMES:
             body = text[body_start:end]
             out.append(_BT_UNESCAPE.sub(r'\1', body) if kind == 'bt' else body)

@@ -290,7 +290,7 @@ MUTANTS = [
     ("the redirections are not skipped", G, "            i = _skip_redirects(toks, i)\n            if i == before:", "            if i == before:"),
     ("the target of a separate redirection is a word", G, "        i += 1 if m.group(1) else 2", "        i += 1"),
     ("a redirection with its target attached takes two words", G, "        i += 1 if m.group(1) else 2", "        i += 2"),
-    ("a quoted word is a redirection", G, "    while i < len(toks) and not toks[i][1]:\n        m = _SHELL_REDIRECT", "    while i < len(toks):\n        m = _SHELL_REDIRECT"),
+    ("a quoted word is a redirection", G, "    while i < len(toks) and not isinstance(toks[i][0], _QWord):\n        m = _SHELL_REDIRECT", "    while i < len(toks):\n        m = _SHELL_REDIRECT"),
     ("redirections and assignments are read in one pass only", G, "        while True:\n            before = i", "        for _once in range(1):\n            before = i"),
     ("a clobbering redirection is cut at its bar", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if False:"),
     ("every bar is taken for a clobbering redirection", G, "        if hit == '|' and _is_clobber_bar(text, i):", "        if hit == '|' and i > 0:"),
