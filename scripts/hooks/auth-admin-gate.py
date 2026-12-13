@@ -85,6 +85,41 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     -d`, what a process substitution prints when it is sourced or run (`source <(echo "npm run x")`), a link that already exists or that an
     `ln` of the same command makes (the stem of its real path counts, for the CLI scripts and for the config runner, by a
     bare name too), the config runner form, shells and shell script files.
+  - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
+    DENY_CLI_NAMES) are denied in every shape the gate follows for the other two CLIs, whatever the arguments and whatever
+    MARVEEN_STORE_DIR says (`remote-access-enroll` writes the caller's authorized_keys, outside the store dir, so a throw-away
+    store exempts nothing). The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
+    `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
+    (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
+    `-r X`) the two entry scripts named by a PATH (`import('../scripts/dashboard-url.ts')`, `require`, `new URL(...)`, an absolute path)
+    are denied like the writers' names (`mintDeviceToken`, `enrollAuthorizedKey`, `removeEnrolledKey`, `removeBridgeSshAccess`,
+    `issueEnrollCode`, `issueAgentToken`, `createDashboardUser`). NAMED LIMITS, documented and not closed here (the same class is
+    open for the login and token CLIs, so none of it is new):
+      a) an interpreter exec string (python os.system / subprocess with shell=True, node execSync / spawnSync, perl, ruby) that
+         names the script by a non-canonical path (a double slash, `./scripts/./`, upper case, a brace group, an empty-quote gap);
+      b) an unknown wrapper (`watch`, `script -q /dev/null`) with a quoted or escaped name;
+      c) a name built at run time (string concatenation, join, a unicode escape, base64 + eval, a loop variable, a name computed with
+         `$( )`, `which npm`);
+      d) the script file copied elsewhere by a command of an earlier call and run from there;
+      e) a name fed by `find -exec` or `xargs`;
+      f) a node program started from python code that holds a writer's name;
+      g) `NODE_OPTIONS` with `--import` / `--require` (for every CLI);
+      h) a one-line node program that imports scripts/lib/agent-api.mjs and calls the dashboard with the OPERATOR token: it passes
+         this gate and the secret-read gate (the two gates share that root: the operator token is readable by the same OS user; a
+         separate decision, not covered here);
+      i) a script FILE on disk (node, python) that imports the module or an entry script: not read, like every script file of another
+         language (its test fixtures legitimately name the CLIs);
+      j) a `data:` URL preload whose path is base64 or percent-encoded (a plain `data:` URL preload is read as code);
+      k) an interpreter binary named in a way the gate does not know (`node-18`, a custom build name; `node` / `nodejs` with digits and
+         the ts-node entry points are known);
+      l) a version manager in front of the interpreter (`volta run node ...`, `n exec 18 node ...`): an unknown wrapper, as item b.
+    The gate judges NAMES, not use: node code that only PRINTS a string naming a writer or an entry script is denied too (strict
+    on purpose, the same price the dashboard-user rows pay).
+    In node code every `-e`, `--eval`, `-p`, `--print`, `-pe` and `-ep` is read, not the first one: `node -p -e "code"` carries its code
+    after the SECOND flag (the print flag only looks as if it took `-e` as its value). Standard input is judged next to the flag code.
+    The scripts' own entry guard (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that
+    scrubs its environment and detaches the process (the same residual as the other break-glass CLIs). Not part of this gate: the
+    npm aliases read the config snapshot before the guard of the script runs (read only).
   - A script FILE of another language (python/node) that an agent wrote and then runs is
     not read: test fixtures in the repo legitimately contain INSERT INTO api_tokens ...
     and would be blocked. Shell script files ARE read (nothing in the repo calls the CLI).
@@ -129,6 +164,12 @@ MAX_GENERIC_MARKERS = 8      # marker hits followed per argument text in the gen
 
 CLI_NAMES = ('dashboard-user',)
 CLI_PREFIXES = ('security-reset',)
+# A third CLI kind: the credential minters that have NO verb an agent may run (every call is denied, a throw-away store does not
+# change it). `dashboard-url` asks the running dashboard for a browser enrollment code signed with the OPERATOR token (the code
+# trades for an admin token). `remote-access-enroll` (npm alias `remote-enroll`) writes an SSH key into the calling user's
+# authorized_keys and mints a device admin token: it writes OUTSIDE the store dir, so an isolated store exempts nothing. One
+# name table, one place: a CLI added here is denied in every shape the gate already follows (runners, wrappers, links, stdin).
+DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')
 # A second CLI kind: the per-agent token admin (`npm run agent-tokens`). It mints and revokes bearers of the live
 # store on both backends, so it is gated like the login CLI, but by a VERB rule (a read verb passes, anything else
 # is denied) instead of the login CLI's single `list` form.
@@ -145,6 +186,7 @@ TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared', 'revoke')
 # the tag `_is_cli_name` returns: which rule `_cli_decision` applies
 KIND_LOGIN = 'login'
 KIND_TOKENS = 'tokens'
+KIND_DENY = 'deny'
 # `tsx scripts/with-config.ts <name> ...` runs the named script: the CLI name is the positional after the runner script
 CLI_RUNNER_STEM = 'with-config'
 AUTH_TABLES = (
@@ -844,6 +886,10 @@ class State(object):
 
 _SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish')
 _PY = re.compile(r'^python[0-9.]*$')
+_URL_TAB_NL = re.compile(r'[\t\n\r]')      # a URL parser drops these anywhere in the text
+# a node binary with a version in its name (`node18`, `node22.3`, `nodejs18`) and the ts-node entry points (`ts-node-script`, `ts-node-cwd`,
+# `ts-node-transpile-only`): the same interpreters as their plain names. Other spellings (`n exec 18 node`, `volta run node`) are no name here.
+_NODE_VERSIONED = re.compile(r'^(?:node|nodejs)[0-9][0-9.]*$|^ts-node-(?:script|cwd|transpile-only|esm)$')
 _NODEISH = ('node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'bun', 'deno', 'esno', 'swc-node',
             'babel-node', 'jiti', 'vite-node')
 _SCRIPT_LANGS = ('perl', 'ruby', 'php', 'lua', 'osascript')
@@ -945,7 +991,9 @@ def _dequote_flag_args(args):
 
 
 def _is_cli_name(base_no_ext):
-    """The CLI kind a script stem names (KIND_LOGIN / KIND_TOKENS), or None."""
+    """The CLI kind a script stem names (KIND_LOGIN / KIND_TOKENS / KIND_DENY), or None."""
+    if base_no_ext in DENY_CLI_NAMES:
+        return KIND_DENY
     if base_no_ext in CLI_NAMES or any(base_no_ext.startswith(p) for p in CLI_PREFIXES):
         return KIND_LOGIN
     if base_no_ext == TOKEN_CLI_NAME:
@@ -1050,6 +1098,11 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
     for `issue`, which writes into the agents' own directories."""
     sub = rest[0] if rest else '(nincs alparancs)'
     for kind in kinds:
+        if kind == KIND_DENY:
+            # no verb passes, no flag passes, a throw-away store exempts nothing (the SSH key goes into the caller's home)
+            raise Deny('dashboard-url / remote-access-enroll (remote-enroll) hivas (alparancs: %s). A parancs beiratkozasi kodot kerne az '
+                       'operator tokennel, illetve SSH-kulcsot ir a hivo authorized_keys-ebe es eszkoz-admin tokent mintel, ezert '
+                       'agensnek nem engedett, egyetlen alakja sem (store-tol fuggetlenul). A tulajdonos futtatja a gepen.' % sub[:40])
         if kind == KIND_TOKENS:
             if rest and rest[0] in TOKEN_CLI_READ_VERBS:
                 continue
@@ -1108,7 +1161,10 @@ APP_MUTATORS = re.compile(
     r'|consumeEnrollCode|runDashboardUserCli'
     # the per-agent token admin: its module exports and the db writers it calls (the same functions the CLI verbs run)
     r'|issueAgentToken|issueOperatorToken|rotateSharedToken|replaceActiveApiToken|rotateSharedDashboardToken'
-    r'|runAgentTokensCli)\b|password-hash(?:\.js)?[\'"]')
+    r'|runAgentTokensCli'
+    # the remote-access enrollment: the writers of the SSH authorized_keys file and the device admin token (the functions the
+    # `remote-enroll` script runs, and the two that take an enrolled key or the bridge access out again)
+    r'|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)\b|password-hash(?:\.js)?[\'"]')
 # the CLI module itself: its exported entry runs every write verb, so naming its path in interpreter code is the same call.
 # Any case, repeated separators and `./` segments count (a file system may fold case, and `//` or `/./` name the same file).
 CLI_MODULE_PATH = re.compile(r'dashboard-user(?:[/\\]+(?:\.[/\\]+)*)cli(?:\.[jt]s)?(?![\w-])', re.I)
@@ -1116,6 +1172,17 @@ CLI_MODULE_PATH = re.compile(r'dashboard-user(?:[/\\]+(?:\.[/\\]+)*)cli(?:\.[jt]
 # functions (src/agent-tokens). Named after a separator or a quote, so `agent-tokens.test.ts` and `x-agent-tokens` are not hits.
 TOKEN_MODULE_PATH = re.compile(
     r"(?<=[/\\'\"`])agent-tokens(?:(?:[/\\]+(?:\.[/\\]+)*)cli)?(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
+# The two modules of the remote-access enrollment that hold the writers (src/remote-enroll-fs, src/remote-enroll-device-key), named in
+# interpreter code the way an import names them. `remote-enroll-core` (the pure key and bundle helpers) writes nothing: no hit.
+REMOTE_ENROLL_MODULE_PATH = re.compile(
+    r"(?<=[/\\'\"`])remote-enroll-(?:fs|device-key)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
+# A node / tsx option cluster that holds the eval or print flag: `-pe`, `-ep`, `-pe=code`, `-e"code"` (glued: the shell hands node the one word
+# `-ecode`). A single dash, then letters up to an `e` or a `p`; a long option (`--eval`) is judged by its own rule.
+NODE_SHORT_CLUSTER = re.compile(r'-(?!-)[A-Za-z]*[ep]')
+# The entry scripts of the two CLIs with no allowed verb, named by a PATH in interpreter code (`import('../scripts/dashboard-url.ts')`,
+# `new URL('./remote-access-enroll.ts', import.meta.url)`, an absolute path): the separator before the name is what makes it a path, so
+# `'dashboard-url'` as a plain string and `docs/remote-access-enroll.md` are no hit. The alias `remote-enroll` is no file and is not listed.
+DENY_SCRIPT_PATH = re.compile(r"(?<=[/\\])(?:dashboard-url|remote-access-enroll)(?:\.[cm]?[jt]s)?(?![\w.-])", re.I)
 EXEC_API = re.compile(
     r'subprocess|os\.(?:system|popen|exec\w*|spawn\w*)|child_process|execSync|spawnSync|execFileSync'
     r'|\bPopen\b|\bexecFile|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bsystem\s*\(|\bexec\s*\('
@@ -1127,7 +1194,11 @@ CLI_MARKER = re.compile(
     r'|scripts/dashboard-user(?![\w-])|[\'"]dashboard-user(?:\.[jt]s)?[\'"]'
     r'|(?:npm|pnpm|yarn|npx|tsx|ts-node|node|bun|bunx|deno)\b[^\n]{0,80}?agent[-_]tokens(?![\w-])'
     r'|scripts/agent-tokens(?![\w-])|[\'"]agent-tokens(?:\.[jt]s)?[\'"]'
-    r'|security[-_:]reset|sessions:clear|--password-stdin')
+    r'|security[-_:]reset|sessions:clear|--password-stdin'
+    # the credential minters with no allowed verb (DENY_CLI_NAMES): run through a runner word, a path under scripts/, or the whole
+    # quoted argv element (`remote-enroll-core` and `remote-access-enroll.test` are other names: no hit)
+    r'|(?:npm|pnpm|yarn|npx|tsx|ts-node|node|bun|bunx|deno)\b[^\n]{0,80}?(?:dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])'
+    r'|scripts/(?:dashboard-url|remote-access-enroll)(?![\w-])|[\'"](?:dashboard-url|remote-access-enroll|remote-enroll)(?:\.[jt]s)?[\'"]')
 
 
 def _strip_block_comments(text):
@@ -1248,6 +1319,12 @@ def inspect_code(text, state, python=False):
     if not python and TOKEN_MODULE_PATH.search(text):
         raise Deny('interpreter-kod, ami az agent-tokens CLI vagy token-modulja (scripts/agent-tokens, '
                    'src/agent-tokens) betoltesevel hiv meg.')
+    if not python and REMOTE_ENROLL_MODULE_PATH.search(text):
+        raise Deny('interpreter-kod, ami a tavoli hozzaferes beiratkozas modulja (src/remote-enroll-fs, src/remote-enroll-device-key: '
+                   'authorized_keys iras, eszkoz-token mintelese) betoltesevel hiv meg.')
+    if not python and DENY_SCRIPT_PATH.search(text):
+        raise Deny('interpreter-kod, ami a dashboard-url vagy a remote-access-enroll script utjat nevezi meg (import / require / new URL): '
+                   'a ket script agensnek egyetlen alakban sem engedett.')
     m = None if python else APP_MUTATORS.search(text)
     if m:
         raise Deny('az alkalmazas hitelesitest modosito fuggvenye interpreter-kodbol (%s).'
@@ -1677,16 +1754,30 @@ def _handle_interp(name, args, seg, state, depth, kind):
         if t in flagset or (kind == 'python' and re.fullmatch(r'-[A-Za-z]*c', t)):
             if i + 1 < len(args):
                 code.append(args[i + 1].text)
-            i += 2
+            # node: the value word is judged as code AND read again as a flag. `node -p -e "code"` hands the interpreter the real code
+            # after the SECOND flag (the first one only looks like it takes `-e` as its value), so a reader that jumped over the value
+            # word skipped the code. A word that is no flag costs nothing here (it is not a cluster), the others are judged twice.
+            i += 1 if kind == 'node' else 2
             continue
         if t.startswith('--eval=') or t.startswith('--print='):
             code.append(t.split('=', 1)[1])
+        elif kind == 'node' and NODE_SHORT_CLUSTER.match(t):
+            # a CLUSTER of short flags that holds the eval or print flag (`-pe`, `-ep`, `-pe=...`) or code glued to the flag
+            # (`-e"..."` reads as `-e...`): the code is the next word AND the rest of this word, from every cut of the cluster
+            # (the table of value flags is a guess, so both readings are judged: a superset)
+            # (the cuts reach past an `=`: `-pe=code` is cut to `code` too)
+            code.extend(t[k:] for k in range(1, min(len(t), 8)))
+            if i + 1 < len(args):
+                code.append(args[i + 1].text)
+            i += 1      # the next word is read again as a flag too (`node -pe -e "code"`: see the single flag above)
+            continue
         i += 1
     for c in code:
         inspect_code(c, state, kind == 'python')
-    if not code:
-        for t in _stdin_texts(seg, state):
-            inspect_code(t, state, kind == 'python')
+    # the text on standard input is judged WHETHER OR NOT an eval flag was found: `node -e 1 - <<EOF` and `node -pe 1 - <<EOF` hand the
+    # interpreter code a second way (a reader that recognised the eval flag used to skip the stdin text: a superset costs nothing)
+    for t in _stdin_texts(seg, state):
+        inspect_code(t, state, kind == 'python')
 
 
 def _positional(args, value_flags):
@@ -1735,6 +1826,11 @@ def _split_preloads(args):
             continue
         if eq and head in _PRELOAD_FLAGS:
             values.append(Word(a.text.partition('=')[2], a.dyn, [x.partition('=')[2] for x in a.alts]))
+            i += 1
+            continue
+        if a.text.startswith('-r') and len(a.text) > 2:
+            # the value glued to the short flag (`-r./scripts/dashboard-url.ts`, `-r=./x`): the module after the `-r` is the preload
+            values.append(Word(a.text[2:].lstrip('='), a.dyn, [x[2:].lstrip('=') for x in a.alts]))
             i += 1
             continue
         rest.append(a)
@@ -1838,6 +1934,17 @@ def _redispatch(words, seg, state, depth):
 
 def _handle_node(name, args, seg, state, depth):
     preloads, rest_args = _split_preloads(args)
+    for p in preloads:
+        # a `data:` URL preload IS code (`--import 'data:text/javascript,import("./scripts/dashboard-url.ts")'`): judged like `-e` code.
+        # The scheme is read the way the URL parser reads it: tab and line breaks inside the text are dropped (`da<TAB>ta:...` is the same
+        # URL), the scheme has no case, and it is looked for ANYWHERE in the value (so spaces or control characters in front change
+        # nothing), not only at its start: the lexer keeps a brace group that follows `--import=` as one word
+        # (`--import={./x.js,data:...}` is two preloads for the shell), so a start-only check would miss the second one. Every
+        # alternative of the word is judged. The code checks are a superset and cost nothing on a path that holds no `data:`.
+        for text in [p.text] + list(p.alts):
+            url = _URL_TAB_NL.sub('', text)      # the text as the URL parser sees it (tab / line break dropped in a path too)
+            if 'data:' in url.lower():
+                inspect_code(url, state, False)
     scripts = _script_words(rest_args, state)
     # node's own -c / --check is no command, unless the script is a runner or a package manager's entry (`node npx-cli.js -c "..."`)
     if (any(a.text in ('--check', '-c') for a in args) and name in ('node', 'nodejs')
@@ -2469,7 +2576,9 @@ def _record_link_src(name_text, stem, state):
         key = _canon_path(name_text if os.path.isabs(name_text) else os.path.join(c, name_text))
         if key not in state.link_srcs and len(state.link_srcs) >= MAX_LINK_SRCS:
             raise InspectionLimit('more than %d link or copy names of a CLI script' % MAX_LINK_SRCS)
-        if state.link_srcs.get(key) != TOKEN_CLI_NAME:        # the stricter script (the token CLI) is not replaced by another
+        # the stricter script is not replaced by another: a name that points at a CLI with no allowed verb (DENY_CLI_NAMES) or at the
+        # token CLI keeps that, a later `ln` / `cp` of a laxer script over it does not make it laxer
+        if state.link_srcs.get(key) not in (TOKEN_CLI_NAME,) + DENY_CLI_NAMES:
             state.link_srcs[key] = stem
 
 
@@ -3295,8 +3404,10 @@ _GIT_GLOBAL_VALUE_FLAGS = ('-c', '-C', '--git-dir', '--work-tree', '--namespace'
 
 _RUNNERS = r'(?:npm|pnpm|yarnpkg|yarn|npx|pnpx|tsx|ts-node|node|nodejs|bun|bunx|deno|vite-node|corepack)'
 # The CLI named the way it is RUN, inside an argument that is itself a command string.
-GENERIC_RUNNER_MARKER = re.compile(_RUNNERS + r'\b[^\n]{0,80}?(?:dashboard[-_]user|security[-_]reset|agent[-_]tokens)(?![\w-])')
-GENERIC_PATH_MARKER = re.compile(r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens)(?![\w-])')
+GENERIC_RUNNER_MARKER = re.compile(
+    _RUNNERS + r'\b[^\n]{0,80}?(?:dashboard[-_]user|security[-_]reset|agent[-_]tokens|dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])')
+GENERIC_PATH_MARKER = re.compile(
+    r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens|dashboard-url|remote-access-enroll)(?![\w-])')
 
 
 def _git_args_to_scan(args):
@@ -3462,7 +3573,7 @@ def check_words(words, seg, state, depth):
     if _PY.match(name):
         _handle_interp(name, args, seg or Seg(), state, depth, 'python')
         return
-    if name in _NODEISH:
+    if name in _NODEISH or _NODE_VERSIONED.match(name):
         _handle_node(name, args, seg or Seg(), state, depth)
         if name in ('bun',):
             _handle_npm_like(name, args, seg or Seg(), state, depth)
