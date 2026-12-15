@@ -88,18 +88,18 @@ async function handleCreate(ctx: RouteContext): Promise<boolean> {
   // A fleet_agent token stores artifacts as its own agent only, and cannot take over (UPSERT on the
   // cloud URL) an artifact another agent stored.
   if (denyForeignAgent(ctx, body.agent_id.trim())) return true
-  if (ctx.role === 'fleet_agent' && cloudUrl !== undefined) {
-    const owner = await findCloudArtifact(cloudUrl, cloudSlug)
-    if (owner !== undefined && owner.agent_id !== ctx.tokenAgentId) {
-      json(ctx.res, { error: 'forbidden', hint: 'That cloud artifact belongs to another agent' }, 403)
-      return true
-    }
-  }
 
   const isAdmin = ctx.role === 'admin'
   const tenantId = isAdmin
     ? (body.tenant_id?.trim() || ctx.tenantId || 'default')
     : (ctx.tenantId ?? 'default')
+  if (ctx.role === 'fleet_agent' && cloudUrl !== undefined) {
+    const owner = await findCloudArtifact(tenantId, cloudUrl, cloudSlug)
+    if (owner !== undefined && owner.agent_id !== ctx.tokenAgentId) {
+      json(ctx.res, { error: 'forbidden', hint: 'That cloud artifact belongs to another agent' }, 403)
+      return true
+    }
+  }
 
   const kind = body.kind as ArtifactKind
   let contentBuf: Buffer

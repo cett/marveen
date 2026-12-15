@@ -1,4 +1,6 @@
 import { dbx, dbxDialect } from './facade.js'
+import { likeNoCase } from './dialect.js'
+import { likeContains } from './like.js'
 import { runAs } from './context.js'
 import { blobToVectorLiteral, floatsToBlob, generateEmbedding } from './vector.js'
 import { logger } from '../logger.js'
@@ -79,6 +81,7 @@ export const CLOUD_SLUG_PATTERN = /^[A-Za-z0-9-]{8,64}$/
 interface CloudArtifactRow {
   id: string
   agent_id: string
+  tenant_id: string
   source: string | null
   cloud_url: string | null
   meta: string
@@ -94,7 +97,9 @@ function parseMeta(meta: string): Record<string, unknown> {
 }
 
 function withSlug(meta: Record<string, unknown> | undefined, cloudSlug: string | undefined): Record<string, unknown> {
-  return cloudSlug ? { ...(meta ?? {}), slug: cloudSlug } : { ...(meta ?? {}) }
+  // The client's own meta.slug is never trusted: the slug that keys a cloud artifact comes only from the validated cloud_slug.
+  const { slug: _clientSlug, ...rest } = meta ?? {}
+  return cloudSlug ? { ...rest, slug: cloudSlug } : rest
 }
 
 /**
@@ -102,18 +107,21 @@ function withSlug(meta: Record<string, unknown> | undefined, cloudSlug: string |
  * slug UUID (the older /code/artifact/<UUID> URL form of the same artifact); the row with this cloud_url. The two URL forms of
  * one MCP artifact can both point at it, so the cloud_url alone does not identify an artifact.
  */
-export async function findCloudArtifact(cloudUrl: string, cloudSlug?: string): Promise<CloudArtifactRow | undefined> {
-  const cols = 'SELECT id, agent_id, source, cloud_url, meta FROM artifacts'
+export async function findCloudArtifact(tenantId: string, cloudUrl: string, cloudSlug?: string): Promise<CloudArtifactRow | undefined> {
+  const cols = 'SELECT id, agent_id, tenant_id, source, cloud_url, meta FROM artifacts'
   if (cloudSlug) {
     if (!CLOUD_SLUG_PATTERN.test(cloudSlug)) throw new Error('cloud_slug has an invalid format')
-    // The LIKE only narrows the candidates; the JSON check decides, so a slug never matches a different key by accident.
-    const candidates = await dbx.all<CloudArtifactRow>(`${cols} WHERE meta LIKE ?`, `%"slug":"${cloudSlug}"%`)
+    // The LIKE only narrows the candidates (ASCII-case-blind on both engines, so a superset of the exact match); the exact checks decide.
+    const candidates = await dbx.all<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND ${likeNoCase('meta', '?')}`, tenantId, likeContains(`"slug":"${cloudSlug}"`))
     const bySlug = candidates.find(r => parseMeta(r.meta).slug === cloudSlug)
     if (bySlug) return bySlug
-    const byUrl = await dbx.get<CloudArtifactRow>(`${cols} WHERE cloud_url LIKE ?`, `%${cloudSlug}%`)
+    // The older URL form ends in the slug. An exact suffix, not a substring: another URL that only contains the slug is not this artifact.
+    const oldForm = `/code/artifact/${cloudSlug}`
+    const oldRows = await dbx.all<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND ${likeNoCase('cloud_url', '?')}`, tenantId, likeContains(oldForm))
+    const byUrl = oldRows.find(r => r.cloud_url !== null && r.cloud_url.endsWith(oldForm))
     if (byUrl) return byUrl
   }
-  return dbx.get<CloudArtifactRow>(`${cols} WHERE cloud_url = ?`, cloudUrl)
+  return dbx.get<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND cloud_url = ?`, tenantId, cloudUrl)
 }
 
 export async function createArtifact(params: CreateArtifactParams): Promise<{ id: string; updated: boolean }> {
@@ -126,7 +134,7 @@ export async function createArtifact(params: CreateArtifactParams): Promise<{ id
     // The find and the write are two awaits, not one step. Two concurrent calls for the same artifact end in one row
     // (the unique cloud_url protects it), but `updated` can report false for both when neither saw the other's insert.
     // Accepted: the flag is advisory.
-    const existing = await findCloudArtifact(params.cloud_url, params.cloud_slug)
+    const existing = await findCloudArtifact(tenantId, params.cloud_url, params.cloud_slug)
     let id: string
     let updated: boolean
     let embedMeta: string
@@ -134,13 +142,17 @@ export async function createArtifact(params: CreateArtifactParams): Promise<{ id
       if (existing.source !== 'cloud:artifact') {
         throw new ArtifactConflictError('That cloud artifact is not cloud-synced, so it cannot be replaced')
       }
+      // Only the same agent in the same tenant may replace its row. Anything else gets the same answer as a URL taken by another row.
+      if (existing.tenant_id !== tenantId || existing.agent_id !== params.agent_id) {
+        throw new ArtifactConflictError('That cloud URL is already used by another artifact')
+      }
       const clash = await dbx.get<{ id: string }>('SELECT id FROM artifacts WHERE cloud_url = ? AND id <> ?', params.cloud_url, existing.id)
       if (clash) throw new ArtifactConflictError('Another artifact already has this cloud URL')
       embedMeta = JSON.stringify({ ...parseMeta(existing.meta), ...withSlug(params.meta, params.cloud_slug) })
       await dbx.run(`
-        UPDATE artifacts SET content = ?, title = ?, cloud_url = ?, meta = ?, updated_at = unixepoch()
+        UPDATE artifacts SET content = ?, title = ?, cloud_url = ?, meta = ?, updated_at = ?
         WHERE id = ?
-      `, params.content, params.title, params.cloud_url, embedMeta, existing.id)
+      `, params.content, params.title, params.cloud_url, embedMeta, Math.floor(Date.now() / 1000), existing.id)
       id = existing.id
       updated = true
     } else {
@@ -155,6 +167,8 @@ export async function createArtifact(params: CreateArtifactParams): Promise<{ id
           title      = excluded.title,
           updated_at = unixepoch()
         WHERE artifacts.source = 'cloud:artifact'
+          AND artifacts.tenant_id = excluded.tenant_id
+          AND artifacts.agent_id = excluded.agent_id
         RETURNING id
       `, params.agent_id, tenantId, params.title, params.kind, mime, params.content, embedMeta,
         params.source ?? 'cloud:artifact', params.cloud_url)
@@ -166,7 +180,7 @@ export async function createArtifact(params: CreateArtifactParams): Promise<{ id
     return { id, updated }
   }
 
-  const meta = JSON.stringify(params.meta ?? {})
+  const meta = JSON.stringify(withSlug(params.meta, undefined))
 
   // Standard insert path (no cloud_url)
   const row = (await dbx.get(`

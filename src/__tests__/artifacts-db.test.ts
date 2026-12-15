@@ -135,6 +135,67 @@ describe('createArtifact cloud_slug: the MCP slug is the key, not the URL', () =
   })
 })
 
+describe('createArtifact cloud_slug: no row of another tenant or agent is replaced, and the client does not pick the key', () => {
+  it('another tenant with the same URL is refused, and its row is untouched', async () => {
+    const URL_T = 'https://cloud.example.test/artifact/tenantUrl1'
+    const other = await createArtifact({
+      agent_id: 'agent-s', tenant_id: 'tenant-x', title: 'Tenant X', kind: 'text', content: Buffer.from('x-owned'),
+      source: 'cloud:artifact', cloud_url: URL_T,
+    })
+    await expect(createArtifact({
+      agent_id: 'agent-s', title: 'Intruder', kind: 'text', content: Buffer.from('taken'),
+      source: 'cloud:artifact', cloud_url: URL_T,
+    })).rejects.toThrow(ArtifactConflictError)
+    const full = await getArtifact(other.id)
+    expect(full!.title).toBe('Tenant X')
+    expect(full!.content.toString('utf-8')).toBe('x-owned')
+  })
+
+  it('another agent with the same slug is refused, and its row is untouched', async () => {
+    const SLUG_E = '8c9d0e1f-2a3b-4c4d-8e5f-6a7b8c9d0e1f'
+    const owner = await createArtifact({
+      agent_id: 'agent-owner', title: 'Owner', kind: 'html', content: Buffer.from('<o/>'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/ownerE1', cloud_slug: SLUG_E,
+    })
+    await expect(createArtifact({
+      agent_id: 'agent-other', title: 'Other', kind: 'html', content: Buffer.from('<x/>'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/otherE1', cloud_slug: SLUG_E,
+    })).rejects.toThrow(ArtifactConflictError)
+    const full = await getArtifact(owner.id)
+    expect(full!.content.toString('utf-8')).toBe('<o/>')
+  })
+
+  it('a URL that only contains the slug is not the older form of that artifact', async () => {
+    const SLUG_F = '9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a'
+    const lookalike = await createArtifact({
+      agent_id: 'agent-s', title: 'Lookalike', kind: 'text', content: Buffer.from('keep'),
+      source: 'cloud:artifact', cloud_url: `https://cloud.example.test/code/artifact/${SLUG_F}/extra`,
+    })
+    const fresh = await createArtifact({
+      agent_id: 'agent-s', title: 'Fresh', kind: 'text', content: Buffer.from('new'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/freshF1', cloud_slug: SLUG_F,
+    })
+    expect(fresh.id).not.toBe(lookalike.id)
+    expect(fresh.updated).toBe(false)
+    expect((await getArtifact(lookalike.id))!.content.toString('utf-8')).toBe('keep')
+  })
+
+  it('a meta.slug the client sends is not a cloud key: a manual row carrying it is not matched', async () => {
+    const SLUG_G = 'ae1f2a3b-4c5d-4e6f-9a7b-8c9d0e1f2a3b'
+    const manual = await createArtifact({
+      agent_id: 'agent-s', title: 'Manual', kind: 'text', content: Buffer.from('m'),
+      source: 'manual', meta: { slug: SLUG_G },
+    })
+    const cloud = await createArtifact({
+      agent_id: 'agent-s', title: 'Cloud', kind: 'text', content: Buffer.from('c'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/cloudG1', cloud_slug: SLUG_G,
+    })
+    expect(cloud.id).not.toBe(manual.id)
+    expect(cloud.updated).toBe(false)
+    expect(JSON.parse((await getArtifact(manual.id))!.meta).slug).toBeUndefined()
+  })
+})
+
 describe('createArtifact', () => {
   it('stores and retrieves a text artifact', async () => {
     const { id } = await createArtifact({
