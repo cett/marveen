@@ -196,6 +196,59 @@ describe('createArtifact cloud_slug: no row of another tenant or agent is replac
   })
 })
 
+describe('createArtifact cloud_slug: the URL clash and the tenant boundary', () => {
+  it('a slug match whose new URL is held by a second row is a conflict (not a unique-constraint error), and both rows stay as they were', async () => {
+    const SLUG_H = 'bf2a3b4c-5d6e-4f70-8a8b-9c0d1e2f3a4b'
+    const URL_FIRST = 'https://cloud.example.test/artifact/clashFirst1'
+    const URL_SECOND = 'https://cloud.example.test/artifact/clashSecond1'
+    const first = await createArtifact({
+      agent_id: 'agent-s', title: 'First', kind: 'text', content: Buffer.from('first'),
+      source: 'cloud:artifact', cloud_url: URL_FIRST, cloud_slug: SLUG_H,
+    })
+    const second = await createArtifact({
+      agent_id: 'agent-s', title: 'Second', kind: 'text', content: Buffer.from('second'),
+      source: 'cloud:artifact', cloud_url: URL_SECOND,
+    })
+    // The slug finds the first row; moving it to the second row's URL would make two rows with one cloud_url.
+    const attempt = createArtifact({
+      agent_id: 'agent-s', title: 'Move', kind: 'text', content: Buffer.from('moved'),
+      source: 'cloud:artifact', cloud_url: URL_SECOND, cloud_slug: SLUG_H,
+    })
+    await expect(attempt).rejects.toBeInstanceOf(ArtifactConflictError)
+    const a = await getArtifact(first.id)
+    const b = await getArtifact(second.id)
+    expect(a!.cloud_url).toBe(URL_FIRST)
+    expect(a!.content.toString('utf-8')).toBe('first')
+    expect(b!.cloud_url).toBe(URL_SECOND)
+    expect(b!.content.toString('utf-8')).toBe('second')
+  })
+
+  it('the same slug in another tenant is a different artifact: an insert, and the other tenant\'s row is untouched', async () => {
+    const SLUG_I = 'c03b4c5d-6e7f-4081-9b9c-0d1e2f3a4b5c'
+    const other = await createArtifact({
+      agent_id: 'agent-s', tenant_id: 'tenant-y', title: 'Tenant Y', kind: 'text', content: Buffer.from('y-owned'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/tenantYUrl1', cloud_slug: SLUG_I,
+    })
+    const mine = await createArtifact({
+      agent_id: 'agent-s', title: 'Default tenant', kind: 'text', content: Buffer.from('mine'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/defaultUrl1', cloud_slug: SLUG_I,
+    })
+    expect(mine.updated).toBe(false)
+    expect(mine.id).not.toBe(other.id)
+    const y = await getArtifact(other.id)
+    expect(y!.tenant_id).toBe('tenant-y')
+    expect(y!.title).toBe('Tenant Y')
+    expect(y!.content.toString('utf-8')).toBe('y-owned')
+    // A re-publish in the default tenant finds its own row, never the other tenant's.
+    const again = await createArtifact({
+      agent_id: 'agent-s', title: 'Default tenant v2', kind: 'text', content: Buffer.from('mine2'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/defaultUrl1', cloud_slug: SLUG_I,
+    })
+    expect(again).toEqual({ id: mine.id, updated: true })
+    expect((await getArtifact(other.id))!.title).toBe('Tenant Y')
+  })
+})
+
 describe('createArtifact', () => {
   it('stores and retrieves a text artifact', async () => {
     const { id } = await createArtifact({

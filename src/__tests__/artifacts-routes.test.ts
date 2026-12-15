@@ -35,6 +35,7 @@ import { signViewToken } from '../web/view-token.js'
 interface MakeCtxOpts {
   role?: string
   tenantId?: string | null
+  tokenAgentId?: string
 }
 
 function makeCtx(
@@ -63,6 +64,7 @@ function makeCtx(
     req, res, path: url.pathname, method, url,
     role: opts.role ?? 'viewer',
     tenantId: opts.tenantId !== undefined ? opts.tenantId : 'tenant-a',
+    tokenAgentId: opts.tokenAgentId,
   } as unknown as RouteContext
   return { ctx, out }
 }
@@ -200,6 +202,48 @@ describe('POST /api/artifacts', () => {
     await tryHandleArtifacts(ctx)
     expect(out.status).toBe(409)
     expect((out.body as { error: string }).error).toBe('conflict')
+  })
+
+  describe('a fleet_agent token and a cloud artifact of another agent', () => {
+    const CLOUD_URL = 'https://cloud.example.test/artifact/foreign1'
+    const SLUG = '5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f'
+    const body = { agent_id: 'agent-a', title: 'Take over', kind: 'html', content: '<p/>', source: 'cloud:artifact', cloud_url: CLOUD_URL, cloud_slug: SLUG }
+
+    it('is a 403 about the artifact (not about the agent id), looked up in the caller tenant, and nothing is written', async () => {
+      mockFindCloud.mockResolvedValue({ id: 'row-1', agent_id: 'agent-b', tenant_id: 'tenant-a', source: 'cloud:artifact', cloud_url: CLOUD_URL, meta: '{}' })
+      const { ctx, out } = makeCtx('POST', '/api/artifacts', body, { role: 'fleet_agent', tokenAgentId: 'agent-a' })
+      await tryHandleArtifacts(ctx)
+      expect(out.status).toBe(403)
+      // The own-agent check passed (agent_id is the token's agent): this 403 is the owner check, whose hint names the artifact.
+      expect((out.body as { hint: string }).hint).toContain('cloud artifact belongs to another agent')
+      expect(mockFindCloud).toHaveBeenCalledWith('tenant-a', CLOUD_URL, SLUG)
+      expect(mockCreate).not.toHaveBeenCalled()
+    })
+
+    it('the same request on the caller\'s own cloud artifact goes through', async () => {
+      mockFindCloud.mockResolvedValue({ id: 'row-2', agent_id: 'agent-a', tenant_id: 'tenant-a', source: 'cloud:artifact', cloud_url: CLOUD_URL, meta: '{}' })
+      mockCreate.mockResolvedValue({ id: 'row-2', updated: true })
+      const { ctx, out } = makeCtx('POST', '/api/artifacts', body, { role: 'fleet_agent', tokenAgentId: 'agent-a' })
+      await tryHandleArtifacts(ctx)
+      expect(out.status).toBe(200)
+      expect(mockCreate).toHaveBeenCalledTimes(1)
+    })
+
+    it('a cloud URL nobody holds yet is a plain insert for the fleet_agent', async () => {
+      mockFindCloud.mockResolvedValue(undefined)
+      mockCreate.mockResolvedValue({ id: 'row-3', updated: false })
+      const { ctx, out } = makeCtx('POST', '/api/artifacts', body, { role: 'fleet_agent', tokenAgentId: 'agent-a' })
+      await tryHandleArtifacts(ctx)
+      expect(out.status).toBe(201)
+    })
+
+    it('a fleet_agent naming another agent in the body is refused before the artifact lookup', async () => {
+      const { ctx, out } = makeCtx('POST', '/api/artifacts', { ...body, agent_id: 'agent-b' }, { role: 'fleet_agent', tokenAgentId: 'agent-a' })
+      await tryHandleArtifacts(ctx)
+      expect(out.status).toBe(403)
+      expect(mockFindCloud).not.toHaveBeenCalled()
+      expect(mockCreate).not.toHaveBeenCalled()
+    })
   })
 
   it('encodes binary content from base64', async () => {
