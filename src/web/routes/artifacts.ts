@@ -1,7 +1,7 @@
 import { readJsonBody, json } from '../http-helpers.js'
 import {
-  createArtifact, getArtifactAgentByCloudUrl, listArtifacts, countArtifacts, getArtifact, deleteArtifact, getArtifactStats,
-  renameArtifact, ARTIFACT_TITLE_MAX_LENGTH,
+  createArtifact, findCloudArtifact, ArtifactConflictError, CLOUD_SLUG_PATTERN, listArtifacts, countArtifacts, getArtifact,
+  deleteArtifact, getArtifactStats, renameArtifact, ARTIFACT_TITLE_MAX_LENGTH,
   ARTIFACT_KINDS, type ArtifactKind,
 } from '../../db/artifacts.js'
 import { denyForeignAgent } from '../fleet-agent-identity.js'
@@ -62,6 +62,7 @@ async function handleCreate(ctx: RouteContext): Promise<boolean> {
     meta?: Record<string, unknown>
     source?: string
     cloud_url?: string
+    cloud_slug?: string
   }>(ctx.req)
 
   if (!body.agent_id?.trim())   { json(res, { error: 'required', field: 'agent_id', hint: 'agent_id is required' },  400); return true }
@@ -74,13 +75,22 @@ async function handleCreate(ctx: RouteContext): Promise<boolean> {
   if (body.content === undefined || body.content === null) {
     json(res, { error: 'required', field: 'content', hint: 'content is required' }, 400); return true
   }
+  const cloudUrl = body.cloud_url?.trim() || undefined
+  const cloudSlug = body.cloud_slug?.trim() || undefined
+  if (cloudSlug !== undefined && !CLOUD_SLUG_PATTERN.test(cloudSlug)) {
+    json(res, { error: 'invalid_value', field: 'cloud_slug', hint: 'cloud_slug must be 8 to 64 letters, digits or dashes' }, 400)
+    return true
+  }
+  if (cloudSlug !== undefined && cloudUrl === undefined) {
+    json(res, { error: 'required', field: 'cloud_url', hint: 'cloud_slug needs cloud_url' }, 400); return true
+  }
 
   // A fleet_agent token stores artifacts as its own agent only, and cannot take over (UPSERT on the
   // cloud URL) an artifact another agent stored.
   if (denyForeignAgent(ctx, body.agent_id.trim())) return true
-  if (ctx.role === 'fleet_agent' && body.cloud_url?.trim()) {
-    const owner = await getArtifactAgentByCloudUrl(body.cloud_url.trim())
-    if (owner !== undefined && owner !== ctx.tokenAgentId) {
+  if (ctx.role === 'fleet_agent' && cloudUrl !== undefined) {
+    const owner = await findCloudArtifact(cloudUrl, cloudSlug)
+    if (owner !== undefined && owner.agent_id !== ctx.tokenAgentId) {
       json(ctx.res, { error: 'forbidden', hint: 'That cloud artifact belongs to another agent' }, 403)
       return true
     }
@@ -111,11 +121,16 @@ async function handleCreate(ctx: RouteContext): Promise<boolean> {
       content:   contentBuf,
       meta:      body.meta,
       source:    body.source,
-      cloud_url: body.cloud_url?.trim() || undefined,
+      cloud_url: cloudUrl,
+      cloud_slug: cloudSlug,
     })
-    // 200 when an existing cloud artifact was updated via UPSERT; 201 for new inserts.
+    // 200 when an existing cloud artifact was updated; 201 for new inserts.
     json(res, { ok: true, id: result.id }, result.updated ? 200 : 201)
   } catch (err) {
+    if (err instanceof ArtifactConflictError) {
+      json(res, { error: 'conflict', hint: err.message }, 409)
+      return true
+    }
     logger.error({ err }, 'artifact create failed')
     json(res, { error: 'internal_error', hint: 'Failed to save artifact' }, 500)
   }

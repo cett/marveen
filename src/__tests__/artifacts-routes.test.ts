@@ -10,11 +10,15 @@ const mockCount    = vi.fn()
 const mockGet      = vi.fn()
 const mockDelete   = vi.fn()
 const mockRename   = vi.fn()
+const mockFindCloud = vi.fn()
 
 vi.mock('../db/artifacts.js', () => ({
   ARTIFACT_KINDS: new Set(['html', 'markdown', 'json', 'text', 'binary']),
   ARTIFACT_TITLE_MAX_LENGTH: 250,
+  CLOUD_SLUG_PATTERN: /^[A-Za-z0-9-]{8,64}$/,
+  ArtifactConflictError: class ArtifactConflictError extends Error {},
   createArtifact:  (...a: unknown[]) => mockCreate(...a),
+  findCloudArtifact: (...a: unknown[]) => mockFindCloud(...a),
   listArtifacts:   (...a: unknown[]) => mockList(...a),
   countArtifacts:  (...a: unknown[]) => mockCount(...a),
   getArtifact:     (...a: unknown[]) => mockGet(...a),
@@ -150,6 +154,52 @@ describe('POST /api/artifacts', () => {
     const call = mockCreate.mock.calls[0][0] as { cloud_url: string; source: string }
     expect(call.cloud_url).toBe('https://cloud.example.test/art/1')
     expect(call.source).toBe('cloud:artifact')
+  })
+
+  it('passes cloud_slug through with cloud_url', async () => {
+    mockCreate.mockResolvedValue({ id: 'new-id', updated: false })
+    const slug = '5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f'
+    const { ctx, out } = makeCtx('POST', '/api/artifacts', {
+      agent_id: 'agent-a', title: 'Slugged', kind: 'html', content: '<p/>',
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/short1', cloud_slug: slug,
+    })
+    await tryHandleArtifacts(ctx)
+    expect(out.status).toBe(201)
+    const call = mockCreate.mock.calls[0][0] as { cloud_slug: string }
+    expect(call.cloud_slug).toBe(slug)
+  })
+
+  it('a slug that is not a plain key is a 400, and nothing is written', async () => {
+    const { ctx, out } = makeCtx('POST', '/api/artifacts', {
+      agent_id: 'agent-a', title: 'Bad', kind: 'html', content: '<p/>',
+      cloud_url: 'https://cloud.example.test/artifact/x', cloud_slug: 'bad%slug',
+    })
+    await tryHandleArtifacts(ctx)
+    expect(out.status).toBe(400)
+    expect((out.body as { field: string }).field).toBe('cloud_slug')
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it('a cloud_slug without a cloud_url is a 400', async () => {
+    const { ctx, out } = makeCtx('POST', '/api/artifacts', {
+      agent_id: 'agent-a', title: 'No url', kind: 'html', content: '<p/>', cloud_slug: '5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f',
+    })
+    await tryHandleArtifacts(ctx)
+    expect(out.status).toBe(400)
+    expect((out.body as { field: string }).field).toBe('cloud_url')
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it('a conflict from the write is a 409 with error conflict, not a 500', async () => {
+    const { ArtifactConflictError } = await import('../db/artifacts.js')
+    mockCreate.mockRejectedValueOnce(new ArtifactConflictError('That cloud artifact is not cloud-synced, so it cannot be replaced'))
+    const { ctx, out } = makeCtx('POST', '/api/artifacts', {
+      agent_id: 'agent-a', title: 'Clash', kind: 'html', content: '<p/>',
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/art/clash',
+    })
+    await tryHandleArtifacts(ctx)
+    expect(out.status).toBe(409)
+    expect((out.body as { error: string }).error).toBe('conflict')
   })
 
   it('encodes binary content from base64', async () => {
