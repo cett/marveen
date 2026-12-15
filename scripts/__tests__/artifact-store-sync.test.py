@@ -241,5 +241,249 @@ class TestMainSkipConditions(unittest.TestCase):
         self.assertEqual(self._run_hook(json.dumps(d)), 0)
 
 
+SLUG = "5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f"
+SHORT_URL = "https://claude.ai/artifact/ShortId123"
+
+
+def _mcp_response(slug=SLUG, url=SHORT_URL, title="T"):
+    """The shape the claude-artifacts tools answer with: a JSON object in a text block, then a plain sentence."""
+    import json
+    obj = {"contract": "0.0.0", "slug": slug, "title": title, "url": url, "version": "1700000000-abcd"}
+    return [{"type": "text", "text": json.dumps(obj) + " Once this session's watch on this artifact connects, a comment wakes it."}]
+
+
+class TestMcpTool(unittest.TestCase):
+    def test_the_three_publishing_tools(self):
+        for name in ("publish_version", "publish_files", "edit_version"):
+            self.assertEqual(hook._mcp_tool("mcp__claude-artifacts__" + name), name)
+
+    def test_other_tools_and_servers_are_not_matched(self):
+        for name in ("mcp__claude-artifacts__list_artifacts", "mcp__claude-artifacts__read_artifact", "mcp__other__publish_files",
+                     "publish_files", "Artifact", "mcp__claude-artifacts__publish_files__x", ""):
+            self.assertEqual(hook._mcp_tool(name), "", name)
+
+
+class TestParseMcpResponse(unittest.TestCase):
+    def test_text_block_list_with_a_trailing_sentence(self):
+        r = hook._parse_mcp_response(_mcp_response())
+        self.assertEqual((r["slug"], r["url"], r["title"]), (SLUG, SHORT_URL, "T"))
+
+    def test_plain_string_and_dict(self):
+        self.assertEqual(hook._parse_mcp_response(_mcp_response()[0]["text"])["slug"], SLUG)
+        self.assertEqual(hook._parse_mcp_response({"slug": SLUG, "url": SHORT_URL})["slug"], SLUG)
+        self.assertEqual(hook._parse_mcp_response({"content": _mcp_response()})["slug"], SLUG)
+
+    def test_garbage_gives_an_empty_dict(self):
+        for bad in (None, "", "no json here", [{"type": "text", "text": "{broken"}], 42, []):
+            self.assertEqual(hook._parse_mcp_response(bad), {}, repr(bad))
+
+    def test_slug_shape_matches_the_server(self):
+        self.assertEqual(hook._valid_slug(SLUG), SLUG)
+        for bad in ("short", "bad%slug-0000", "a" * 65, None, 12345678):
+            self.assertEqual(hook._valid_slug(bad), "", repr(bad))
+
+
+class TestIndexFile(unittest.TestCase):
+    def test_index_html_wins(self):
+        files = [{"as": "style.css", "path": "/p/style.css"}, {"as": "index.html", "path": "/p/page.html"}]
+        self.assertEqual(hook._index_file(files), "/p/page.html")
+
+    def test_a_single_other_html_is_used_two_are_ambiguous(self):
+        self.assertEqual(hook._index_file([{"as": "main.html", "path": "/p/m.html"}]), "/p/m.html")
+        self.assertEqual(hook._index_file([{"as": "a.html", "path": "/p/a.html"}, {"as": "b.html", "path": "/p/b.html"}]), "")
+
+    def test_nothing_usable(self):
+        for bad in (None, [], [{"as": "x.css", "path": "/p/x.css"}], [{"as": "index.html"}], "x"):
+            self.assertEqual(hook._index_file(bad), "", repr(bad))
+
+
+class TestApplyEdits(unittest.TestCase):
+    def test_edits_apply_in_order_each_on_the_text_as_it_stands(self):
+        out = hook._apply_edits("<p>one</p><p>two</p>", [
+            {"old_text": "one", "new_text": "1"}, {"old_text": "<p>1</p>", "new_text": "<h1>1</h1>"}])
+        self.assertEqual(out, "<h1>1</h1><p>two</p>")
+
+    def test_an_old_text_that_is_absent_or_repeated_applies_nothing(self):
+        self.assertIsNone(hook._apply_edits("a b a", [{"old_text": "a", "new_text": "x"}]))
+        self.assertIsNone(hook._apply_edits("a b", [{"old_text": "zz", "new_text": "x"}]))
+
+    def test_a_later_edit_failing_discards_the_whole_result(self):
+        self.assertIsNone(hook._apply_edits("a b", [{"old_text": "a", "new_text": "x"}, {"old_text": "q", "new_text": "y"}]))
+
+    def test_bad_shapes(self):
+        for bad in (None, [], [{"old_text": "", "new_text": "x"}], [{"old_text": "a"}], ["a"]):
+            self.assertIsNone(hook._apply_edits("a", bad), repr(bad))
+
+    def test_empty_replacement_deletes(self):
+        self.assertEqual(hook._apply_edits("a b", [{"old_text": " b", "new_text": ""}]), "a")
+
+
+class TestFindRow(unittest.TestCase):
+    def test_meta_slug_first_then_the_slug_in_an_older_url_then_the_url(self):
+        by_meta = {"id": "1", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": "https://claude.ai/artifact/Other"}
+        by_old_url = {"id": "2", "meta": "{}", "cloud_url": "https://claude.ai/code/artifact/" + SLUG}
+        by_url = {"id": "3", "meta": "{}", "cloud_url": SHORT_URL}
+        self.assertEqual(hook._find_row([by_url, by_old_url, by_meta], SLUG, SHORT_URL)["id"], "1")
+        self.assertEqual(hook._find_row([by_url, by_old_url], SLUG, SHORT_URL)["id"], "2")
+        self.assertEqual(hook._find_row([by_url], SLUG, SHORT_URL)["id"], "3")
+
+    def test_a_url_that_only_contains_the_slug_is_not_the_older_form(self):
+        lookalike = {"id": "9", "meta": "{}", "cloud_url": "https://claude.ai/code/artifact/" + SLUG + "/extra"}
+        other_host_form = {"id": "8", "meta": "{}", "cloud_url": "https://claude.ai/p/" + SLUG}
+        self.assertIsNone(hook._find_row([lookalike, other_host_form], SLUG, SHORT_URL))
+
+    def test_no_match_and_bad_input(self):
+        self.assertIsNone(hook._find_row([{"id": "1", "meta": "{}", "cloud_url": "https://claude.ai/artifact/x"}], SLUG, SHORT_URL))
+        self.assertIsNone(hook._find_row(None, SLUG, SHORT_URL))
+        self.assertIsNone(hook._find_row([{"id": "1", "meta": "not json", "cloud_url": None}], SLUG, ""))
+
+
+class TestExtractCloudUrlTrailingPunctuation(unittest.TestCase):
+    def test_a_closing_character_is_not_part_of_the_url(self):
+        self.assertEqual(hook._extract_cloud_url("see (https://claude.ai/artifact/ShortId123)."), "https://claude.ai/artifact/ShortId123")
+        self.assertEqual(hook._extract_cloud_url("https://claude.ai/artifact/ShortId123,"), "https://claude.ai/artifact/ShortId123")
+
+
+class TestMcpSyncAgainstAFakeDashboard(unittest.TestCase):
+    """The whole hook as a process, against a stand-in dashboard that records what it is asked."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import json
+        import tempfile
+        import threading
+
+        cls.requests = []
+        cls.rows = []        # what GET /api/artifacts lists
+        cls.contents = {}    # id -> stored row for GET /api/artifacts/<id>
+        outer = cls
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _reply(self, status, obj):
+                data = json.dumps(obj).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                outer.requests.append(("GET", self.path, None))
+                if self.path.startswith("/api/artifacts?"):
+                    return self._reply(200, {"items": outer.rows, "total": len(outer.rows)})
+                got = outer.contents.get(self.path.rsplit("/", 1)[-1])
+                return self._reply(200, got) if got else self._reply(404, {"error": "not_found"})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                outer.requests.append(("POST", self.path, body))
+                self._reply(201, {"ok": True, "id": "new"})
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.token_file = os.path.join(cls.tmp.name, "token")
+        with open(cls.token_file, "w") as f:
+            f.write("test-token\n")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        type(self).requests.clear()
+        type(self).rows = []
+        type(self).contents = {}
+
+    def _run(self, tool_name, tool_input, tool_response):
+        import json
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        payload = {"tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
+                   "cwd": os.path.join(root, "agents", "agent-a"), "session_id": "s1"}
+        env = dict(os.environ, WEB_PORT=str(self.server.server_address[1]), MARVEEN_AGENT_TOKEN_FILE=self.token_file)
+        r = subprocess.run([sys.executable, _HOOK_PATH], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [q for q in type(self).requests]
+
+    def _posts(self, reqs):
+        return [q[2] for q in reqs if q[0] == "POST"]
+
+    def test_publish_version_posts_the_content_keyed_by_the_slug(self):
+        reqs = self._run("mcp__claude-artifacts__publish_version", {"title": "T", "content": "<p>hello</p>"}, _mcp_response())
+        posts = self._posts(reqs)
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["cloud_slug"], SLUG)
+        self.assertEqual(posts[0]["cloud_url"], SHORT_URL)
+        self.assertEqual((posts[0]["agent_id"], posts[0]["title"], posts[0]["kind"], posts[0]["content"], posts[0]["source"]),
+                         ("agent-a", "T", "html", "<p>hello</p>", "cloud:artifact"))
+
+    def test_a_republish_by_slug_takes_the_slug_from_the_input_when_the_response_lacks_it(self):
+        resp = [{"type": "text", "text": '{"url": "%s", "title": "T2"}' % SHORT_URL}]
+        posts = self._posts(self._run("mcp__claude-artifacts__publish_version", {"slug": SLUG, "content": "<i/>"}, resp))
+        self.assertEqual((len(posts), posts[0]["cloud_slug"], posts[0]["title"]), (1, SLUG, "T2"))
+
+    def test_publish_files_posts_the_index_html_read_from_disk(self):
+        path = os.path.join(self.tmp.name, "page.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<h1>from disk</h1>\n")
+        files = [{"as": "index.html", "path": path}]
+        posts = self._posts(self._run("mcp__claude-artifacts__publish_files", {"files": files, "title": "T"}, _mcp_response()))
+        self.assertEqual(len(posts), 1)
+        self.assertEqual((posts[0]["content"], posts[0]["kind"], posts[0]["cloud_slug"]), ("<h1>from disk</h1>\n", "html", SLUG))
+
+    def test_publish_files_with_an_unreadable_source_posts_nothing(self):
+        files = [{"as": "index.html", "path": os.path.join(self.tmp.name, "gone.html")}]
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__publish_files", {"files": files}, _mcp_response())), [])
+
+    def test_a_response_with_no_url_or_no_slug_posts_nothing(self):
+        no_url = [{"type": "text", "text": '{"slug": "%s", "title": "T"}' % SLUG}]
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__publish_version", {"content": "<p/>"}, no_url)), [])
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__publish_version", {"content": "<p/>"}, "no json")), [])
+
+    def test_edit_version_applies_the_edits_to_the_stored_copy_and_updates_the_same_row(self):
+        type(self).rows = [{"id": "row1", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": "https://claude.ai/code/artifact/" + SLUG}]
+        type(self).contents = {"row1": {"id": "row1", "kind": "html", "title": "Old", "content": "<p>one</p><p>two</p>"}}
+        edits = [{"old_text": "one", "new_text": "1"}]
+        reqs = self._run("mcp__claude-artifacts__edit_version", {"slug": SLUG, "base_version": "v", "edits": edits}, _mcp_response(title="New"))
+        posts = self._posts(reqs)
+        self.assertEqual(len(posts), 1)
+        self.assertEqual((posts[0]["content"], posts[0]["title"], posts[0]["cloud_slug"], posts[0]["cloud_url"]),
+                         ("<p>1</p><p>two</p>", "New", SLUG, SHORT_URL))
+        self.assertEqual([q[1] for q in reqs if q[0] == "GET"][0].split("&")[0], "/api/artifacts?agent=agent-a")
+
+    def test_edit_version_with_no_stored_row_or_a_stale_copy_posts_nothing(self):
+        edits = [{"old_text": "one", "new_text": "1"}]
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__edit_version", {"slug": SLUG, "edits": edits}, _mcp_response())), [])
+        type(self).rows = [{"id": "row1", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": SHORT_URL}]
+        type(self).contents = {"row1": {"id": "row1", "kind": "html", "content": "<p>nothing matches</p>"}}
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__edit_version", {"slug": SLUG, "edits": edits}, _mcp_response())), [])
+
+    def test_an_error_response_and_other_tools_post_nothing(self):
+        self.assertEqual(self._run("mcp__claude-artifacts__publish_version", {"content": "<p/>"}, {"is_error": True}), [])
+        # an error answer that still carries a slug and a URL (a half-failed call) must not be mirrored either
+        failed = {"is_error": True, "slug": SLUG, "url": SHORT_URL, "title": "T"}
+        self.assertEqual(self._posts(self._run("mcp__claude-artifacts__publish_version", {"content": "<p/>"}, failed)), [])
+        self.assertEqual(self._run("mcp__claude-artifacts__list_artifacts", {}, _mcp_response()), [])
+        self.assertEqual(self._run("mcp__other__publish_version", {"content": "<p/>"}, _mcp_response()), [])
+
+    def test_the_legacy_artifact_tool_still_posts_by_url_without_a_slug(self):
+        path = os.path.join(self.tmp.name, "legacy.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<b>legacy</b>")
+        posts = self._posts(self._run("Artifact", {"action": "publish", "file_path": path, "title": "L"},
+                                      {"url": "https://claude.ai/code/artifact/" + SLUG}))
+        self.assertEqual(len(posts), 1)
+        self.assertEqual((posts[0]["content"], posts[0]["cloud_url"]), ("<b>legacy</b>", "https://claude.ai/code/artifact/" + SLUG))
+        self.assertNotIn("cloud_slug", posts[0])
+
+
 if __name__ == "__main__":
     unittest.main()

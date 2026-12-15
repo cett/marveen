@@ -37,18 +37,29 @@ with open(settings_path) as f:
 hooks = cfg.setdefault('hooks', {})
 post = hooks.setdefault('PostToolUse', [])
 
-# Idempotent + no-duplicate: skip if ANY Artifact matcher is already present.
-# This also covers the canonical entry shipped in the git-tracked root
-# settings.json (which uses the portable "$CLAUDE_PROJECT_DIR" path form) so we
-# never append a second, absolute-path Artifact hook alongside it.
+# The built-in Artifact tool and the three claude-artifacts MCP tools that publish.
+MATCHER = ('Artifact|mcp__claude-artifacts__publish_version|mcp__claude-artifacts__publish_files'
+           '|mcp__claude-artifacts__edit_version')
+
+# Idempotent + no-duplicate: an entry that already carries the current matcher is left alone.
+# An entry with only the old 'Artifact' matcher (this also covers the canonical entry shipped in
+# the git-tracked root settings.json, which uses the portable "$CLAUDE_PROJECT_DIR" path form)
+# is upgraded in place to the current matcher, so we never append a second hook alongside it.
 for entry in post:
-    if entry.get('matcher') == 'Artifact':
+    if entry.get('matcher') == MATCHER:
         print(f"  ⊙ already installed in {os.path.basename(settings_path)}")
+        sys.exit(0)
+    if entry.get('matcher') == 'Artifact':
+        entry['matcher'] = MATCHER
+        with open(settings_path, 'w') as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+            f.write('\n')
+        print(f"  ✓ matcher upgraded in {settings_path}")
         sys.exit(0)
 
 # Insert new matcher entry
 post.append({
-    'matcher': 'Artifact',
+    'matcher': MATCHER,
     'hooks': [{
         'type': 'command',
         'command': hook_cmd,
