@@ -29,7 +29,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 sys.path.insert(0, _HOOKS)
-from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
+from timing_budget import assert_linear_cpu  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_redirect_before_name", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -268,20 +268,24 @@ class TestCost(unittest.TestCase):
     # about 1.8 times slower than a developer machine; the quadratic readings this guards against need many seconds at 100 kB already.
     SIZE = 100000
 
-    def _budget(self, fn):
-        t = best_cpu(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
+    def _budget(self, make):
+        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        assert_linear_cpu(self, make, self.SIZE)
+
+    def test_the_doubled_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
+        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_many_redirections(self):
-        self._budget(lambda: verdict("2>a " * (self.SIZE // 4) + "ls"))
-        self._budget(lambda: verdict("2> " * (self.SIZE // 3) + "ls"))
-        self._budget(lambda: verdict(">f A=1 " * (self.SIZE // 7) + "ls"))
+        self._budget(lambda n: lambda: verdict("2>a " * (n // 4) + "ls"))
+        self._budget(lambda n: lambda: verdict("2> " * (n // 3) + "ls"))
+        self._budget(lambda n: lambda: verdict(">f A=1 " * (n // 7) + "ls"))
 
     def test_many_segments(self):
-        self._budget(lambda: verdict("2>a ls; " * (self.SIZE // 8)))
+        self._budget(lambda n: lambda: verdict("2>a ls; " * (n // 8)))
 
     def test_many_wrappers(self):
-        self._budget(lambda: verdict("env 2>a " * (self.SIZE // 7) + "ls"))
+        self._budget(lambda n: lambda: verdict("env 2>a " * (n // 7) + "ls"))
 
 
 # ----------------------------------------------------------------- mutation check

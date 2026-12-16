@@ -33,7 +33,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 sys.path.insert(0, _HOOKS)
-from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
+from timing_budget import assert_linear_cpu  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_shell_c_flags", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -613,47 +613,52 @@ class TestCost(unittest.TestCase):
     # 100 kB: the linear gate needs 0.3 to 0.6 s per shape here (measured on a quiet machine; the slowest shape, `bash -lc 'a b';`
     # repeated, judges every one of its command strings as a command of its own), the shared CI runner is about 1.8 times slower, and
     # the quadratic readings this file guards against need many seconds already at this size (`bash -o` repeated: 72 s at 64 kB).
-    # At 250 kB the same shapes took 0.8 to 1.4 s locally and one measured 2.2 s on the runner against the 2 s ceiling.
+    # At 250 kB the same shapes took 0.8 to 1.4 s locally and one measured 2.2 s on the runner against the old absolute 2 s ceiling;
+    # the check is now a growth ratio from SIZE to 2 * SIZE (timing_budget.assert_linear_cpu), which a slower runner does not change.
     SIZE = 100000
 
-    def _budget(self, fn):
-        t = best_cpu(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
+    def _budget(self, make):
+        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        assert_linear_cpu(self, make, self.SIZE)
+
+    def test_the_doubled_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
+        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_a_very_long_option_list(self):
-        self._budget(lambda: verdict("bash " + "-x " * (self.SIZE // 3) + "-c 'a b'"))
+        self._budget(lambda n: lambda: verdict("bash " + "-x " * (n // 3) + "-c 'a b'"))
 
     def test_many_value_options(self):
-        self._budget(lambda: verdict("bash " + "-o " * (self.SIZE // 3) + "-c 'a b'"))
+        self._budget(lambda n: lambda: verdict("bash " + "-o " * (n // 3) + "-c 'a b'"))
 
     def test_many_redirections(self):
-        self._budget(lambda: verdict("bash -c " + ">f " * (self.SIZE // 3) + "'a b'"))
+        self._budget(lambda n: lambda: verdict("bash -c " + ">f " * (n // 3) + "'a b'"))
 
     def test_many_shell_words(self):
-        self._budget(lambda: verdict("bash -x " * (self.SIZE // 8)))
-        self._budget(lambda: verdict("bash " * (self.SIZE // 5)))
+        self._budget(lambda n: lambda: verdict("bash -x " * (n // 8)))
+        self._budget(lambda n: lambda: verdict("bash " * (n // 5)))
 
     def test_many_invocations(self):
-        self._budget(lambda: verdict("bash -lc 'a b'; " * (self.SIZE // 16)))
+        self._budget(lambda n: lambda: verdict("bash -lc 'a b'; " * (n // 16)))
 
     def test_value_options_repeated(self):
-        self._budget(lambda: verdict("bash -o " * (self.SIZE // 8)))
-        self._budget(lambda: verdict("bash --rcfile " * (self.SIZE // 14)))
-        self._budget(lambda: verdict("bash -O " * (self.SIZE // 8)))
-        self._budget(lambda: verdict("bash -o 2>/dev/null " * (self.SIZE // 20)))
+        self._budget(lambda n: lambda: verdict("bash -o " * (n // 8)))
+        self._budget(lambda n: lambda: verdict("bash --rcfile " * (n // 14)))
+        self._budget(lambda n: lambda: verdict("bash -O " * (n // 8)))
+        self._budget(lambda n: lambda: verdict("bash -o 2>/dev/null " * (n // 20)))
 
     def test_shell_names_in_a_string(self):
-        self._budget(lambda: verdict("echo \"" + "bash " * (self.SIZE // 5) + "\""))
-        self._budget(lambda: verdict("echo '" + "bash -o " * (self.SIZE // 8) + "'"))
+        self._budget(lambda n: lambda: verdict("echo \"" + "bash " * (n // 5) + "\""))
+        self._budget(lambda n: lambda: verdict("echo '" + "bash -o " * (n // 8) + "'"))
 
     def test_shell_names_as_operands_and_values(self):
-        self._budget(lambda: verdict("bash -c " * (self.SIZE // 8)))
-        self._budget(lambda: verdict("bash -- " * (self.SIZE // 8)))
-        self._budget(lambda: verdict("bash -x -o " * (self.SIZE // 10)))
-        self._budget(lambda: verdict("bash 2> " * (self.SIZE // 7)))
+        self._budget(lambda n: lambda: verdict("bash -c " * (n // 8)))
+        self._budget(lambda n: lambda: verdict("bash -- " * (n // 8)))
+        self._budget(lambda n: lambda: verdict("bash -x -o " * (n // 10)))
+        self._budget(lambda n: lambda: verdict("bash 2> " * (n // 7)))
 
     def test_unterminated_quotes(self):
-        self._budget(lambda: verdict("bash -lc '" * (self.SIZE // 10)))
+        self._budget(lambda n: lambda: verdict("bash -lc '" * (n // 10)))
 
 
 # ----------------------------------------------------------------- mutation check
