@@ -2,14 +2,20 @@
 """Direct tests of timing_budget.assert_linear_cpu.
 
 The destructive-gate TestCost classes trust this helper to tell a linear gate from a superlinear one. Here it is checked on its own:
-a cubic function (growth about x60 against the limit of x8) fails with a readable AssertionError, and the decision rule (the
+a quadratic function whose work is done at C level (growth about x16 against the limit of x8) fails with a readable AssertionError,
+and the decision rule (the
 ratio and its boundary, the floor, the catastrophe limit, the rounds and the smallest reading of each size) is pinned on readings
 given by hand, with best_cpu replaced, so a boundary is exact and not a matter of timing.
 
 RULE for this file: a test on REAL time may only use a shape whose expected growth is at least twice the limit away from it (the
-cubic function: about x60 against x8). A linear function never goes in a real-time test: its growth (x4) is under the limit by a
-margin that a busy CI runner can eat (the earlier 2n -> 3.0 form measured x3.5 on a linear gate), so a real-time "linear passes"
-test is flaky by construction. Whatever has to pass runs on fake readings.
+quadratic function: about x16 against x8). A linear function never goes in a real-time test: its growth (x4) is under the limit by
+a margin that a busy CI runner can eat (the earlier 2n -> 3.0 form measured x3.5 on a linear gate), so a real-time "linear
+passes" test is flaky by construction. Whatever has to pass runs on fake readings.
+
+RULE for the size of a real-time reading: the largest one stays near 0.5 s on a developer machine, far under the 8 s catastrophe
+limit of the helper, so a slow or loaded runner cannot turn the test into a catastrophe failure instead of a "not linear" one. The
+quadratic function below reads t1 about 0.02 s at 2000 and t4 about 0.35 s at 8000 (growth about x16); a cubic shape was tried
+first and read 10 s at 4n on a CI runner, which is why this one is quadratic with the inner loop in C (sum over a range).
 
 Privacy: no data at all, only arithmetic loops.
 """
@@ -21,19 +27,19 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 import timing_budget as tb  # noqa: E402
 
-# The cubic function: a reading of about 0.015 s at n and about 1 s at 4n (growth about x64, limit x8). The floor is lowered to a
-# third of its reading at n, so the ratio is decided.
-CUBIC_N = 350
-LOW_FLOOR = 0.005
+# The quadratic function: t1 about 0.02 s at n and t4 about 0.35 s at 4n (growth about x16, limit x8). The floor is lowered to a
+# tenth of its reading at n, so the ratio is decided.
+QUAD_N = 2000
+LOW_FLOOR = 0.002
 
 
-def make_cubic(n):
-    """For every pair of items a pass over the items before the second one: the CPU time grows about x8 when n doubles."""
+def make_quad(n):
+    """For every item a pass over the items before it, the pass done at C level: the work is n*n/2 and the CPU time grows about
+    x16 when n grows x4."""
     def call():
         total = 0
         for i in range(n):
-            for j in range(i):
-                total += sum(range(j))
+            total += sum(range(i))
         return total
     return call
 
@@ -41,18 +47,26 @@ def make_cubic(n):
 class TestAssertLinearCpu(unittest.TestCase):
     """Real time, on a shape far over the limit (see the RULE in the file header)."""
 
-    def test_a_cubic_function_fails_with_the_growth_in_the_message(self):
+    def test_a_quadratic_function_fails_with_the_growth_in_the_message(self):
         with self.assertRaises(AssertionError) as caught:
-            tb.assert_linear_cpu(self, make_cubic, CUBIC_N, floor=LOW_FLOOR)
+            tb.assert_linear_cpu(self, make_quad, QUAD_N, floor=LOW_FLOOR)
         message = str(caught.exception)
+        # Only the ratio failure is accepted: a catastrophe-limit failure would also be an AssertionError, but it would mean the
+        # reading is far too large for this test and not that the ratio decided.
         self.assertIn("not linear", message)
-        self.assertIn("size %d" % CUBIC_N, message)
-        self.assertIn("size %d" % (tb.GROWTH_SIZE_FACTOR * CUBIC_N), message)
+        self.assertNotIn("catastrophe", message)
+        self.assertIn("size %d" % QUAD_N, message)
+        self.assertIn("size %d" % (tb.GROWTH_SIZE_FACTOR * QUAD_N), message)
 
-    def test_the_cubic_function_really_is_above_the_floor_so_the_ratio_decided(self):
+    def test_the_quadratic_function_really_is_above_the_floor_so_the_ratio_decided(self):
         # Guards the test above against going empty: if the reading at n were under the floor the helper would skip the ratio
-        # and the cubic case would pass for the wrong reason.
-        self.assertGreaterEqual(tb.best_cpu(make_cubic(CUBIC_N)), LOW_FLOOR)
+        # and the quadratic case would pass for the wrong reason.
+        self.assertGreaterEqual(tb.best_cpu(make_quad(QUAD_N)), LOW_FLOOR)
+
+    def test_the_largest_real_time_reading_stays_far_under_the_catastrophe_limit(self):
+        # The size of the real-time reading is a rule of this file: a quarter of the catastrophe limit at the most, on any machine
+        # that can run the suite (the developer reading is about 0.35 s, so this is a 20x margin before the guard trips).
+        self.assertLess(tb.best_cpu(make_quad(tb.GROWTH_SIZE_FACTOR * QUAD_N), runs=1), tb.CATASTROPHE_SEC / 4)
 
 
 class TestAssertLinearCpuBoundaries(unittest.TestCase):
