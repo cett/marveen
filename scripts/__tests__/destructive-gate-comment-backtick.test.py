@@ -31,7 +31,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
-from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
+from timing_budget import assert_linear_cpu  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_comment_backtick", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -318,37 +318,33 @@ class TestHelpers(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    """Each reader visits a character once: a 250 kB hostile text answers in linear time (the ceiling is timing_budget's)."""
+    """Each reader visits a character once: a hostile text of 250 kB, and one of 500 kB, answer in linear time (the CPU time of
+    the doubled text is at most 3 times that of the first: timing_budget.assert_linear_cpu)."""
 
     SIZE = 250000
 
-    def _budget(self, fn):
-        t = best_cpu(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
+    def _budget(self, build, *readers):
+        """build(size) -> the hostile text of about that size; each reader(text) is measured at SIZE and at 2 * SIZE."""
+        for reader in readers:
+            def make(n, reader=reader):
+                text = build(n)
+                return lambda: reader(text)
+            assert_linear_cpu(self, make, self.SIZE)
 
     def test_many_comments_with_quotes(self):
-        text = ("echo a # it's" + NL) * (self.SIZE // 14)
-        self._budget(lambda: hook._quote_map(text))
-        self._budget(lambda: hook.scannable(text))
+        self._budget(lambda n: ("echo a # it's" + NL) * (n // 14), hook._quote_map, hook.scannable)
 
     def test_one_long_comment(self):
-        text = "echo a # " + "it's \"x` " * (self.SIZE // 9)
-        self._budget(lambda: hook._quote_map(text))
-        self._budget(lambda: hook.scannable(text))
+        self._budget(lambda n: "echo a # " + "it's \"x` " * (n // 9), hook._quote_map, hook.scannable)
 
     def test_many_backtick_bodies(self):
-        text = ("echo " + BT + "echo 'a" + BT + "; ") * (self.SIZE // 20)
-        self._budget(lambda: hook._quote_map(text))
-        self._budget(lambda: hook.scannable(text))
+        self._budget(lambda n: ("echo " + BT + "echo 'a" + BT + "; ") * (n // 20), hook._quote_map, hook.scannable)
 
     def test_one_long_backtick_without_a_closing_backtick(self):
-        text = "echo " + BT + ("a" + BS + BT) * (self.SIZE // 3)
-        self._budget(lambda: hook._quote_map(text))
-        self._budget(lambda: hook.scannable(text))
+        self._budget(lambda n: "echo " + BT + ("a" + BS + BT) * (n // 3), hook._quote_map, hook.scannable)
 
     def test_an_unclosed_backtick_before_many_escaped_ones(self):
-        text = BT + ("x " + BS + BT) * (self.SIZE // 4)
-        self._budget(lambda: hook._quote_map(text))
+        self._budget(lambda n: BT + ("x " + BS + BT) * (n // 4), hook._quote_map)
 
     def test_a_hostile_command_is_denied_not_stalled(self):
         text = ("echo a # it's" + NL) * 50 + ("echo " + BT + "echo 'a" + BT + "; ") * 50 + X
