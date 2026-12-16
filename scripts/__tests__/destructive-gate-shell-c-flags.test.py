@@ -13,7 +13,7 @@ marker file, by absolute path, so that a login shell's PATH reset changes nothin
   * READER   the reader's table (kind and candidates), the text scanner and its ranges
   * SAFE     40 everyday shell invocations: nothing is refused
   * HOOK     the real entry point, exit code 2
-  * COST     hostile 250 kB texts answer in linear time
+  * COST     hostile texts of 50 kB and 200 kB answer in linear time
   * MUTANTS  the readings above, one at a time taken out of a copy of the hooks: every one must turn a check red
 """
 import atexit
@@ -614,16 +614,16 @@ class TestCost(unittest.TestCase):
     # repeated, judges every one of its command strings as a command of its own), the shared CI runner is about 1.8 times slower, and
     # the quadratic readings this file guards against need many seconds already at this size (`bash -o` repeated: 72 s at 64 kB).
     # At 250 kB the same shapes took 0.8 to 1.4 s locally and one measured 2.2 s on the runner against the old absolute 2 s ceiling;
-    # the check is now a growth ratio from SIZE to 2 * SIZE (timing_budget.assert_linear_cpu), which a slower runner does not change.
-    SIZE = 100000
+    # the check is now a growth ratio from SIZE to 4 * SIZE (timing_budget.assert_linear_cpu), which a slower runner does not change; SIZE is 50 kB, so the largest input is 200 kB.
+    SIZE = 50000
 
     def _budget(self, make):
-        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        # make(size) -> the call to measure at that size; read at SIZE and at 4 * SIZE (timing_budget.assert_linear_cpu)
         assert_linear_cpu(self, make, self.SIZE)
 
-    def test_the_doubled_size_stays_under_the_gate_cap(self):
-        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
-        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
+    def test_the_largest_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the largest reading would then measure the refusal, not the scan.
+        self.assertLess(4 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_a_very_long_option_list(self):
         self._budget(lambda n: lambda: verdict("bash " + "-x " * (n // 3) + "-c 'a b'"))

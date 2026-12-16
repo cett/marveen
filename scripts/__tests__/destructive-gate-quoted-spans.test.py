@@ -15,7 +15,7 @@ Groups (neutral fixtures only, the banned command is `rm -rf <nonexistent path>`
   * SHELL   every cell above is also run in a real bash with a marker command in the slot (`printf`, nothing else): the
             marker is printed exactly when the cell says the shell runs it
   * HOOK    the two original shapes through the real hook entry point (exit code 2), and a harmless one (exit code 0)
-  * COST    hostile input of about 250 kB: linear time
+  * COST    hostile input of 125 kB and 500 kB: linear time
   * MUTANTS the readings above, one at a time taken out of a copy of the hooks: every one must turn a cell red
 """
 import importlib.util
@@ -270,13 +270,13 @@ class TestSharedCases(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    """Each reader visits a character once: a hostile text of 250 kB, and one of 500 kB, answer in linear time (the CPU time of
-    the doubled text is at most 3 times that of the first: timing_budget.assert_linear_cpu)."""
+    """Each reader visits a character once: a hostile text of 125 kB, and one of 500 kB, answer in linear time (the CPU time of
+    the 4 times larger text is at most 8 times that of the first: timing_budget.assert_linear_cpu)."""
 
-    SIZE = 250000
+    SIZE = 125000
 
     def _budget(self, build, *readers):
-        """build(size) -> the hostile text of about that size; each reader(text) is measured at SIZE and at 2 * SIZE."""
+        """build(size) -> the hostile text of about that size; each reader(text) is measured at SIZE and at 4 * SIZE."""
         for reader in readers:
             def make(n, reader=reader):
                 text = build(n)

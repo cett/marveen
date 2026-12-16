@@ -10,7 +10,8 @@ earlier 0.3 s ceiling).
 Raise it only together with a measurement: the ceiling must stay far below the time of the quadratic pattern.
 
 The destructive-gate TestCost classes do not use that absolute ceiling any more: they call assert_linear_cpu(), which reads the CPU
-time at n and at 2n and fails on a growth above 3.0 (a linear gate doubles, a quadratic one quadruples). A fixed ceiling failed on
+time at n and at 4n (three alternating rounds, the smallest reading of each size) and fails on a growth above 8.0 (a linear gate
+grows x4, a quadratic one x16). A fixed ceiling failed on
 a loaded machine with the linear code (and a slower runner moves every reading up, not the ratio); an 8 s catastrophe limit
 remains as the second guard. The other tests in this tree still use LINEAR_CEILING_SEC.
 
@@ -101,13 +102,20 @@ def best_cpu(fn, runs=3):
     return best_of(fn, runs=runs, cutoff=CPU_WALL_GUARD_SEC, cpu=True)
 
 
-# The ratio check of assert_linear_cpu: a linear gate answers a doubled input in about twice the CPU time, a quadratic one in
-# about four times (a cubic one in eight). 3.0 sits between the two with room for the noise of a CPU-time reading.
-GROWTH_RATIO_MAX = 3.0
-# Below this CPU time the first reading (at n) is mostly start-up and timer noise, so its ratio says nothing; a call that small
-# is covered by the catastrophe limit alone.
-GROWTH_FLOOR_SEC = 0.2
-# The CPU time no reading may reach, at either size: the guard that does not depend on the ratio (a first reading under the
+# The ratio check of assert_linear_cpu reads the CPU time at n and at 4n: a linear gate answers 4n in about 4 times the CPU time of
+# n, a quadratic one in about 16 times (a cubic one in 64). 8.0 is the geometric middle between 4 and 16, a factor of 2 from
+# both, so a noisy reading (measured: a linear gate at x3.2 to x3.5 against a limit of 3.0 at n -> 2n) has room, and a quadratic
+# gate is still well over the limit.
+GROWTH_RATIO_MAX = 8.0
+# The size factor between the two readings.
+GROWTH_SIZE_FACTOR = 4
+# The readings are taken in this many rounds, each round one reading at n and one at 4n, alternately, and the smallest reading of
+# each size counts: a stall of the machine hits one round, not one size (the old order read all of one size first).
+GROWTH_ROUNDS = 3
+# Below this CPU time the reading at n is mostly start-up and timer noise, so its ratio says nothing; a call that small is
+# covered by the catastrophe limit alone.
+GROWTH_FLOOR_SEC = 0.05
+# The CPU time no reading may reach, at either size: the guard that does not depend on the ratio (a reading at n under the
 # floor, a shape that is slow from its first byte). Far above the linear time (well under 3 s at 500 kB on a loaded machine),
 # far below a quadratic one (seconds already at 40 kB, minutes at 550 kB).
 CATASTROPHE_SEC = 8.0
@@ -118,30 +126,30 @@ def _seconds(value):
 
 
 def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC):
-    """Fail `test` unless the gate's CPU time grows about linearly from input size n to 2n.
+    """Fail `test` unless the gate's CPU time grows about linearly from input size n to 4n.
 
     `make(size)` builds the input of that size and returns the zero-argument callable to measure (the same shape at both
-    sizes, only longer). The two sizes are read with best_cpu(), so only for a callable that runs in-process. It fails when
-      - either reading reaches CATASTROPHE_SEC (or never finishes), or
-      - the first reading is at least `floor` and the doubled input costs more than GROWTH_RATIO_MAX times as much, and it still
-        does when both sizes are read once more and the smaller reading of each size is taken (a noisy reading is not a regression;
-        the second pair is only read when the first one is over the limit).
+    sizes, only longer). The readings are best_cpu(..., runs=1), so only for a callable that runs in-process. There are
+    GROWTH_ROUNDS rounds, each one reading at n and then one at 4n, and the smallest reading of each size counts (t1, t2). It fails when
+      - t1 or t2 reaches CATASTROPHE_SEC (or a size never finishes in any round), or
+      - t1 is at least `floor` and t2 is more than GROWTH_RATIO_MAX times t1.
     A ratio, not an absolute ceiling, decides the linearity: the same shape costs more on a slower runner at both sizes, and
-    the ratio stays; a fixed 2 s ceiling failed on a loaded machine with the linear code. The 8 s limit only catches the
-    catastrophe. Keep 2 * n under any size cap of the gate, or the doubled input is refused at once and the ratio is empty."""
-    t1 = best_cpu(make(n))
+    the ratio stays; a fixed 2 s ceiling failed on a loaded machine with the linear code. The ratio is read from n to 4n and
+    against 8.0, a factor of 2 from the linear (4) and from the quadratic (16) growth, because 2n against 3.0 left a linear gate
+    only x1.2 from the limit on a busy runner (measured x3.2 and x3.5). The 8 s limit only catches the catastrophe. Keep 4 * n
+    under any size cap of the gate, or the largest input is refused at once and the ratio is empty."""
+    small, large = [], []
+    for _ in range(GROWTH_ROUNDS):
+        small.append(best_cpu(make(n), runs=1))
+        large.append(best_cpu(make(GROWTH_SIZE_FACTOR * n), runs=1))
+    t1, t2 = min(small), min(large)
     test.assertLess(t1, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit" % (n, _seconds(t1), CATASTROPHE_SEC))
-    t2 = best_cpu(make(2 * n))
-    test.assertLess(t2, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit" % (2 * n, _seconds(t2), CATASTROPHE_SEC))
-    if t1 >= floor and t2 > GROWTH_RATIO_MAX * t1:
-        # Over the limit on the first look. One noisy reading (a busy CI runner stalling one size) can do that to a linear gate
-        # (measured x3.2 once against x1.7 to x2.25 on five sizes), and a quadratic one stays over it, so both sizes are read
-        # ONE more time and the smaller reading of each size counts. Only a failure costs the second pair of readings.
-        t1 = min(t1, best_cpu(make(n)))
-        t2 = min(t2, best_cpu(make(2 * n)))
+    test.assertLess(t2, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit"
+                    % (GROWTH_SIZE_FACTOR * n, _seconds(t2), CATASTROPHE_SEC))
+    if t1 >= floor:
         test.assertLessEqual(t2, GROWTH_RATIO_MAX * t1,
-                             "not linear: %s at size %d, %s at size %d (x%.1f, limit x%.1f, the smaller of two readings of each)"
-                             % (_seconds(t1), n, _seconds(t2), 2 * n, t2 / t1 if t1 else math.inf, GROWTH_RATIO_MAX))
+                             "not linear: %s at size %d, %s at size %d (x%.1f, limit x%.1f, the smallest of %d readings of each)"
+                             % (_seconds(t1), n, _seconds(t2), GROWTH_SIZE_FACTOR * n, t2 / t1, GROWTH_RATIO_MAX, GROWTH_ROUNDS))
 
 
 def describe(seconds, cutoff=CUTOFF_SEC):
