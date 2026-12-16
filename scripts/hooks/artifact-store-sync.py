@@ -273,6 +273,8 @@ def _list_agent_rows(auth, agent_id: str) -> list:
 
     Stops at the reported total, at a short or empty page, or at the page ceiling. All pages are collected before the match,
     because _find_row's order is by key (slug first), not by page: a slug match on page 2 beats a URL match on page 1.
+    When the ceiling ends the walk while the route reports more rows, that is logged, so a "no stored row" that follows
+    is not mistaken for an artifact that was never stored.
     """
     rows: list = []
     for page in range(_LIST_MAX_PAGES):
@@ -286,6 +288,12 @@ def _list_agent_rows(auth, agent_id: str) -> list:
         total = listing.get('total')
         if len(items) < _LIST_PAGE_SIZE or (isinstance(total, int) and offset + len(items) >= total):
             break
+    else:
+        # The loop ran all _LIST_MAX_PAGES pages without a stop condition: the agent may hold more rows than were read.
+        total = listing.get('total') if isinstance(listing, dict) else None
+        if isinstance(total, int) and total > len(rows):
+            _log_error(f'artifact list ceiling reached: read {len(rows)} of {total} rows ({_LIST_MAX_PAGES} pages of '
+                       f'{_LIST_PAGE_SIZE}), the artifact may be beyond them')
     return rows
 
 

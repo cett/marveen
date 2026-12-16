@@ -527,6 +527,62 @@ class TestMcpSyncAgainstAFakeDashboard(unittest.TestCase):
         self.assertEqual([p["content"] for p in self._posts(reqs)], ["<p>S</p>"])
         self.assertIn("/api/artifacts/slugrow", [q[1] for q in reqs if q[0] == "GET"])
 
+    def _list_calls(self, reqs):
+        return [q[1] for q in reqs if q[0] == "GET" and q[1].startswith("/api/artifacts?")]
+
+    def _edit(self, target_index, rows=2100):
+        """An edit_version of the artifact that sits at target_index of `rows` stored rows."""
+        rows_list = self._filler(rows)
+        rows_list[target_index] = {"id": "target", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": "https://claude.ai/code/artifact/" + SLUG}
+        type(self).rows = rows_list
+        type(self).contents = {"target": {"id": "target", "kind": "html", "title": "Old", "content": "<p>one</p>"}}
+        return self._run("mcp__claude-artifacts__edit_version",
+                         {"slug": SLUG, "base_version": "v", "edits": [{"old_text": "one", "new_text": "1"}]}, _mcp_response())
+
+    def test_the_last_row_inside_the_page_ceiling_is_found(self):
+        # Row 1999 is the last of 20 pages of 100: a ceiling of 19 pages would miss it.
+        reqs = self._edit(1999)
+        self.assertEqual([p["content"] for p in self._posts(reqs)], ["<p>1</p>"])
+        self.assertEqual(len(self._list_calls(reqs)), 20)
+
+    def test_the_first_row_past_the_page_ceiling_is_not_read_and_the_walk_stops_at_20_calls(self):
+        # Row 2000 is on a 21st page: a ceiling of 21 pages (or none) would find it, and would cost more calls.
+        reqs = self._edit(2000)
+        self.assertEqual(self._posts(reqs), [])
+        lists = self._list_calls(reqs)
+        self.assertEqual(len(lists), 20, lists)
+        self.assertEqual(lists[-1].rsplit("offset=", 1)[1], "1900")
+
+    def test_a_walk_ended_by_the_ceiling_is_logged_with_the_counts(self):
+        import unittest.mock as mock
+        pages = []
+
+        def fake_api(method, path, auth, body=None, timeout=2):
+            offset = int(path.rsplit("offset=", 1)[1])
+            pages.append(offset)
+            return 200, {"items": self._filler(100), "total": 2100, "offset": offset, "limit": 100}
+
+        with mock.patch.object(hook, "_api", fake_api), mock.patch.object(hook, "_log_error") as log:
+            rows = hook._list_agent_rows(None, "agent-a")
+        self.assertEqual((len(rows), len(pages)), (2000, 20))
+        log.assert_called_once()
+        msg = log.call_args[0][0]
+        self.assertIn("ceiling", msg)
+        self.assertIn("2000 of 2100", msg)
+
+    def test_a_walk_that_reads_every_row_is_not_logged_as_a_ceiling(self):
+        import unittest.mock as mock
+
+        # Exactly 2000 rows: all 20 pages are full and the total is reached on the last one, so nothing is missing.
+        def fake_api(method, path, auth, body=None, timeout=2):
+            offset = int(path.rsplit("offset=", 1)[1])
+            return 200, {"items": self._filler(100), "total": 2000, "offset": offset, "limit": 100}
+
+        with mock.patch.object(hook, "_api", fake_api), mock.patch.object(hook, "_log_error") as log:
+            rows = hook._list_agent_rows(None, "agent-a")
+        self.assertEqual(len(rows), 2000)
+        log.assert_not_called()
+
     def test_exactly_100_rows_cost_one_list_call_and_a_missing_row_posts_nothing(self):
         type(self).rows = self._filler(100)
         reqs = self._run("mcp__claude-artifacts__edit_version",
