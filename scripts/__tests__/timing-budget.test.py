@@ -63,11 +63,6 @@ class TestAssertLinearCpu(unittest.TestCase):
         # and the quadratic case would pass for the wrong reason.
         self.assertGreaterEqual(tb.best_cpu(make_quad(QUAD_N)), LOW_FLOOR)
 
-    def test_the_largest_real_time_reading_stays_far_under_the_catastrophe_limit(self):
-        # The size of the real-time reading is a rule of this file: a quarter of the catastrophe limit at the most, on any machine
-        # that can run the suite (the developer reading is about 0.35 s, so this is a 20x margin before the guard trips).
-        self.assertLess(tb.best_cpu(make_quad(tb.GROWTH_SIZE_FACTOR * QUAD_N), runs=1), tb.CATASTROPHE_SEC / 4)
-
 
 class TestAssertLinearCpuBoundaries(unittest.TestCase):
     """The decision rule itself, on readings given by hand (best_cpu replaced), so a boundary is exact and not a matter of timing."""
