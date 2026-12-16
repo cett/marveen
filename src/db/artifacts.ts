@@ -103,6 +103,19 @@ function withSlug(meta: Record<string, unknown> | undefined, cloudSlug: string |
 }
 
 /**
+ * The meta of a replaced cloud row: the stored meta, overlaid with the incoming one. The `backfill` marker says "this page
+ * was written by the backfill, a newer live write has not replaced it yet" (the backfill loader replaces only such rows).
+ * It therefore survives only when the incoming write is itself a backfill write (a truthy `backfill`); any other write
+ * (a hook publish, an edit) makes the page newer than the reading, so the marker is dropped here, on the server, where
+ * every writer passes, and not left to each client to remember.
+ */
+function mergeCloudMeta(stored: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...stored, ...incoming }
+  if (!incoming.backfill) delete merged.backfill
+  return merged
+}
+
+/**
  * The row a cloud artifact is matched to, in this order: the row whose meta.slug is the slug; the row whose cloud_url holds the
  * slug UUID (the older /code/artifact/<UUID> URL form of the same artifact); the row with this cloud_url. The two URL forms of
  * one MCP artifact can both point at it, so the cloud_url alone does not identify an artifact.
@@ -148,7 +161,7 @@ export async function createArtifact(params: CreateArtifactParams): Promise<{ id
       }
       const clash = await dbx.get<{ id: string }>('SELECT id FROM artifacts WHERE cloud_url = ? AND id <> ?', params.cloud_url, existing.id)
       if (clash) throw new ArtifactConflictError('Another artifact already has this cloud URL')
-      embedMeta = JSON.stringify({ ...parseMeta(existing.meta), ...withSlug(params.meta, params.cloud_slug) })
+      embedMeta = JSON.stringify(mergeCloudMeta(parseMeta(existing.meta), withSlug(params.meta, params.cloud_slug)))
       await dbx.run(`
         UPDATE artifacts SET content = ?, title = ?, cloud_url = ?, meta = ?, updated_at = ?
         WHERE id = ?

@@ -133,6 +133,12 @@ class TestLoaderDecide(unittest.TestCase):
     def test_a_row_the_backfill_wrote_is_updated_when_the_reading_is_newer(self):
         self.assertEqual(load.decide(self._row(sha256="old", version="v1", backfill=True), self.ENTRY)[0], "UPDATE")
 
+    def test_a_row_a_live_publish_took_over_keeps_the_old_sha_and_is_still_a_skip(self):
+        # The server drops meta.backfill on a live write but keeps the loader's other keys: the old sha256 and version stay,
+        # differ from the new reading, and without the marker the loader must still not overwrite the newer page.
+        action, _reason = load.decide(self._row(slug="s", sha256="old", version="v1"), self.ENTRY)
+        self.assertEqual(action, "SKIP")
+
     def test_a_row_the_backfill_did_not_write_is_never_replaced_by_default(self):
         # a later publish (the hook) or a manual row is newer than the reading: an older page must not win
         action, reason = load.decide(self._row(slug="s"), self.ENTRY)

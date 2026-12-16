@@ -174,3 +174,28 @@ describe("createArtifact with a cloud URL, on PostgreSQL", () => {
     expect(await countRows(`meta::jsonb ->> 'slug' = $1`, slug)).toBe(1);
   });
 });
+
+describe("the backfill marker, on PostgreSQL", () => {
+  it("a backfill row, then a live write without the marker, leaves no marker, so the loader re-run skips it", async () => {
+    const slug = randomUUID();
+    const url = `https://cloud.example.test/artifact/${slug.slice(0, 8)}`;
+    const base = { agent_id: "agent-pg", kind: "html" as const, source: "cloud:artifact", cloud_url: url, cloud_slug: slug };
+    const loaded = await createArtifact({
+      ...base, title: "Read back", content: Buffer.from("<p>old reading</p>"),
+      meta: { version: 1, sha256: "a".repeat(64), backfill: true },
+    });
+    const marked = await db.pool.query(`SELECT meta::jsonb ->> 'backfill' AS b FROM artifacts WHERE id = $1`, [loaded.id]);
+    expect(marked.rows[0]?.b).toBe("true");
+
+    const live = await createArtifact({ ...base, title: "Live", content: Buffer.from("<p>live page</p>") });
+    expect(live).toEqual({ id: loaded.id, updated: true });
+    const after = await db.pool.query(
+      `SELECT meta::jsonb ? 'backfill' AS has_marker, meta::jsonb ->> 'slug' AS slug, meta::jsonb ->> 'sha256' AS sha FROM artifacts WHERE id = $1`,
+      [loaded.id],
+    );
+    expect(after.rows[0]?.has_marker).toBe(false);
+    expect(after.rows[0]?.slug).toBe(slug);
+    expect(after.rows[0]?.sha).toBe("a".repeat(64));
+  });
+});
+

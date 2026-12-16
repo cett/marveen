@@ -530,6 +530,52 @@ describe('getArtifactStats', () => {
   })
 })
 
+describe('createArtifact cloud_slug: the backfill marker does not outlive a newer write', () => {
+  // The backfill loader replaces only a row still marked meta.backfill. A live publish after the backfill makes the page
+  // newer than the reading, so the server merge must drop the marker, or the loader's re-run overwrites the newer page.
+  const SLUG_BF = '7b8c9d0e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'
+  const URL_BF = 'https://cloud.example.test/artifact/backfillBf1'
+  const base = { agent_id: 'agent-s', kind: 'html' as const, source: 'cloud:artifact', cloud_url: URL_BF, cloud_slug: SLUG_BF }
+  const metaOf = async (id: string) => JSON.parse((await getArtifact(id))!.meta) as Record<string, unknown>
+
+  it('backfill row -> a write without the marker (a hook publish) drops it, and the other keys stay', async () => {
+    const loaded = await createArtifact({
+      ...base, title: 'Read back', content: Buffer.from('<p>old reading</p>'),
+      meta: { version: 3, sha256: 'a'.repeat(64), backfill: true, shell_stripped: false },
+    })
+    expect((await metaOf(loaded.id)).backfill).toBe(true)
+
+    const published = await createArtifact({ ...base, title: 'Live', content: Buffer.from('<p>live page</p>') })
+    expect(published).toEqual({ id: loaded.id, updated: true })
+    const meta = await metaOf(loaded.id)
+    expect(meta).not.toHaveProperty('backfill')
+    // Only the marker goes; the slug and the loader's other keys are the merge's business as before.
+    expect(meta.slug).toBe(SLUG_BF)
+    expect(meta.version).toBe(3)
+    expect(meta.sha256).toBe('a'.repeat(64))
+  })
+
+  it('a backfill write sets the marker again, and an explicit backfill:false does not keep it', async () => {
+    const again = await createArtifact({
+      ...base, title: 'Read back again', content: Buffer.from('<p>second reading</p>'),
+      meta: { version: 4, sha256: 'b'.repeat(64), backfill: true },
+    })
+    expect((await metaOf(again.id)).backfill).toBe(true)
+
+    await createArtifact({ ...base, title: 'Explicit', content: Buffer.from('<p>x</p>'), meta: { backfill: false } })
+    expect(await metaOf(again.id)).not.toHaveProperty('backfill')
+  })
+
+  it('a write without any meta (the hook sends none) still drops the marker of a stored backfill row', async () => {
+    const row = await createArtifact({
+      ...base, title: 'Marked', content: Buffer.from('<p>m</p>'), meta: { backfill: true },
+    })
+    expect((await metaOf(row.id)).backfill).toBe(true)
+    await createArtifact({ ...base, title: 'Unmarked', content: Buffer.from('<p>u</p>') })
+    expect(await metaOf(row.id)).not.toHaveProperty('backfill')
+  })
+})
+
 describe('searchArtifactsByVector', () => {
   it('always returns an array (with or without Ollama)', async () => {
     const results = await searchArtifactsByVector('semantic query about reports')
