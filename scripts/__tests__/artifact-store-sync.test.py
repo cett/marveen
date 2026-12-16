@@ -10,6 +10,7 @@ import importlib.util
 import os
 import sys
 import unittest
+import urllib.parse
 
 _HOOK_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -374,7 +375,12 @@ class TestMcpSyncAgainstAFakeDashboard(unittest.TestCase):
             def do_GET(self):
                 outer.requests.append(("GET", self.path, None))
                 if self.path.startswith("/api/artifacts?"):
-                    return self._reply(200, {"items": outer.rows, "total": len(outer.rows)})
+                    # Like the real route: one page is at most 100 rows, whatever limit is asked, and offset skips rows.
+                    q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    limit = min(int(q.get("limit", ["25"])[0]), 100)
+                    offset = int(q.get("offset", ["0"])[0])
+                    return self._reply(200, {"items": outer.rows[offset:offset + limit], "total": len(outer.rows),
+                                             "offset": offset, "limit": limit})
                 got = outer.contents.get(self.path.rsplit("/", 1)[-1])
                 return self._reply(200, got) if got else self._reply(404, {"error": "not_found"})
 
@@ -483,6 +489,51 @@ class TestMcpSyncAgainstAFakeDashboard(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertEqual((posts[0]["content"], posts[0]["cloud_url"]), ("<b>legacy</b>", "https://claude.ai/code/artifact/" + SLUG))
         self.assertNotIn("cloud_slug", posts[0])
+
+    def test_the_slug_length_bounds_match_the_server_pattern(self):
+        # 8 to 64 characters: a 65-character slug would be a 400 from the route, so the hook must not send it either.
+        self.assertEqual(hook._valid_slug("a" * 64), "a" * 64)
+        self.assertEqual(hook._valid_slug("a" * 8), "a" * 8)
+        self.assertEqual(hook._valid_slug("a" * 65), "")
+        self.assertEqual(hook._valid_slug("a" * 7), "")
+
+    def _filler(self, n):
+        return [{"id": f"filler{i}", "meta": '{"slug": "filler-slug-%04d"}' % i, "cloud_url": f"https://claude.ai/artifact/f{i}"}
+                for i in range(n)]
+
+    def test_edit_version_finds_a_row_beyond_the_first_100_by_paging(self):
+        # 150 other rows first, the artifact is row 151: the route cuts a page at 100, so one call never sees it.
+        target = {"id": "row151", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": "https://claude.ai/code/artifact/" + SLUG}
+        type(self).rows = self._filler(150) + [target]
+        type(self).contents = {"row151": {"id": "row151", "kind": "html", "title": "Old", "content": "<p>one</p>"}}
+        edits = [{"old_text": "one", "new_text": "1"}]
+        reqs = self._run("mcp__claude-artifacts__edit_version", {"slug": SLUG, "base_version": "v", "edits": edits}, _mcp_response(title="New"))
+        posts = self._posts(reqs)
+        self.assertEqual([p["content"] for p in posts], ["<p>1</p>"])
+        lists = [q[1] for q in reqs if q[0] == "GET" and q[1].startswith("/api/artifacts?")]
+        # Never asks for more than the route returns, and walks the offsets 0 and 100 (the row is on the second page).
+        self.assertTrue(all("limit=100" in u for u in lists), lists)
+        self.assertEqual([u.rsplit("offset=", 1)[1] for u in lists], ["0", "100"])
+
+    def test_a_slug_match_on_a_later_page_beats_a_url_match_on_the_first(self):
+        # The server's order is by key, not by page: the slug row (page 2) is the artifact, the URL-only row (page 1) is not.
+        url_only = {"id": "urlrow", "meta": "{}", "cloud_url": SHORT_URL}
+        slug_row = {"id": "slugrow", "meta": '{"slug": "%s"}' % SLUG, "cloud_url": "https://claude.ai/artifact/other"}
+        type(self).rows = [url_only] + self._filler(120) + [slug_row]
+        type(self).contents = {"slugrow": {"id": "slugrow", "kind": "html", "title": "S", "content": "<p>s</p>"},
+                               "urlrow": {"id": "urlrow", "kind": "html", "title": "U", "content": "<p>u</p>"}}
+        edits = [{"old_text": "s", "new_text": "S"}]
+        reqs = self._run("mcp__claude-artifacts__edit_version", {"slug": SLUG, "base_version": "v", "edits": edits}, _mcp_response())
+        self.assertEqual([p["content"] for p in self._posts(reqs)], ["<p>S</p>"])
+        self.assertIn("/api/artifacts/slugrow", [q[1] for q in reqs if q[0] == "GET"])
+
+    def test_exactly_100_rows_cost_one_list_call_and_a_missing_row_posts_nothing(self):
+        type(self).rows = self._filler(100)
+        reqs = self._run("mcp__claude-artifacts__edit_version",
+                         {"slug": SLUG, "base_version": "v", "edits": [{"old_text": "a", "new_text": "b"}]}, _mcp_response())
+        self.assertEqual(self._posts(reqs), [])
+        lists = [q[1] for q in reqs if q[0] == "GET" and q[1].startswith("/api/artifacts?")]
+        self.assertEqual(len(lists), 1, lists)
 
 
 if __name__ == "__main__":

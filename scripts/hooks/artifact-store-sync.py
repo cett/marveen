@@ -48,6 +48,10 @@ _MCP_SERVER = 'claude-artifacts'
 _MCP_TOOLS = ('publish_version', 'publish_files', 'edit_version')
 # The settings entry allows the hook 10 s: the stored-copy lookup of an edit is two reads and a post.
 _READ_TIMEOUT = 2
+# The list route caps one page at 100 (maxLimit in src/web/routes/artifacts.ts): a larger limit is silently cut to it, so the
+# hook asks for exactly the cap and pages with offset. The page ceiling bounds the calls an agent with a huge store can cost.
+_LIST_PAGE_SIZE = 100
+_LIST_MAX_PAGES = 20
 _POST_TIMEOUT = 4
 _MAX_FILE_BYTES = 8 * 1024 * 1024
 
@@ -264,6 +268,27 @@ def _api(method: str, path: str, auth, body=None, timeout: int = _READ_TIMEOUT):
         return status, None
 
 
+def _list_agent_rows(auth, agent_id: str) -> list:
+    """Every stored row of the agent, page by page (the route returns at most _LIST_PAGE_SIZE per call).
+
+    Stops at the reported total, at a short or empty page, or at the page ceiling. All pages are collected before the match,
+    because _find_row's order is by key (slug first), not by page: a slug match on page 2 beats a URL match on page 1.
+    """
+    rows: list = []
+    for page in range(_LIST_MAX_PAGES):
+        offset = page * _LIST_PAGE_SIZE
+        _status, listing = _api(
+            'GET', f'/api/artifacts?agent={urllib.parse.quote(agent_id)}&limit={_LIST_PAGE_SIZE}&offset={offset}', auth)
+        items = listing.get('items') if isinstance(listing, dict) else None
+        if not isinstance(items, list) or not items:
+            break
+        rows.extend(items)
+        total = listing.get('total')
+        if len(items) < _LIST_PAGE_SIZE or (isinstance(total, int) and offset + len(items) >= total):
+            break
+    return rows
+
+
 def _post_artifact(auth, payload: dict) -> None:
     body = {k: v for k, v in payload.items() if v is not None}
     try:
@@ -314,8 +339,7 @@ def _sync_mcp(tool: str, payload: dict, auth, agent_id: str) -> None:
 
     # edit_version: the stored copy plus the edits
     try:
-        _status, listing = _api('GET', f'/api/artifacts?agent={urllib.parse.quote(agent_id)}&limit=200', auth)
-        row = _find_row((listing or {}).get('items') if isinstance(listing, dict) else None, slug, cloud_url)
+        row = _find_row(_list_agent_rows(auth, agent_id), slug, cloud_url)
         if row is None or not isinstance(row.get('id'), str):
             _log_error(f'edit_version: no stored row for slug {slug}, nothing to sync')
             return

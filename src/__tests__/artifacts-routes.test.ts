@@ -182,6 +182,28 @@ describe('POST /api/artifacts', () => {
     expect(mockCreate).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['65 characters, one over the cap', 'a'.repeat(65), 400],
+    ['7 characters, one under the floor', 'a'.repeat(7), 400],
+    ['64 characters, the cap', 'a'.repeat(64), 201],
+    ['8 characters, the floor', 'a'.repeat(8), 201],
+  ])('the slug length bounds: %s', async (_label, slug, status) => {
+    mockCreate.mockClear()
+    mockCreate.mockResolvedValue({ id: 'new-id', updated: false })
+    const { ctx, out } = makeCtx('POST', '/api/artifacts', {
+      agent_id: 'agent-a', title: 'Len', kind: 'html', content: '<p/>',
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/lenx', cloud_slug: slug,
+    })
+    await tryHandleArtifacts(ctx)
+    expect(out.status).toBe(status)
+    if (status === 400) {
+      expect((out.body as { field: string }).field).toBe('cloud_slug')
+      expect(mockCreate).not.toHaveBeenCalled()
+    } else {
+      expect((mockCreate.mock.calls[0][0] as { cloud_slug: string }).cloud_slug).toBe(slug)
+    }
+  })
+
   it('a cloud_slug without a cloud_url is a 400', async () => {
     const { ctx, out } = makeCtx('POST', '/api/artifacts', {
       agent_id: 'agent-a', title: 'No url', kind: 'html', content: '<p/>', cloud_slug: '5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f',
