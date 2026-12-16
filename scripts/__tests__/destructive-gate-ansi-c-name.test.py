@@ -32,7 +32,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
-from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
+from timing_budget import assert_linear_cpu  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_ansi_c_name", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -438,32 +438,31 @@ class TestHelpers(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    """Each reader visits a character once: a 250 kB hostile text answers in linear time (the ceiling is timing_budget's)."""
+    """Each reader visits a character once: a hostile text of 250 kB, and one of 500 kB, answer in linear time (the CPU time of
+    the doubled text is at most 3 times that of the first: timing_budget.assert_linear_cpu)."""
 
     SIZE = 250000
 
-    def _budget(self, fn):
-        t = best_cpu(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
+    def _budget(self, build, *readers):
+        """build(size) -> the hostile text of about that size; each reader(text) is measured at SIZE and at 2 * SIZE."""
+        for reader in readers:
+            def make(n, reader=reader):
+                text = build(n)
+                return lambda: reader(text)
+            assert_linear_cpu(self, make, self.SIZE)
 
     def test_many_ansi_words(self):
-        text = "$'" + BS + "x72m' " * (self.SIZE // 9)
-        self._budget(lambda: hook._tokens(text))
+        self._budget(lambda n: "$'" + BS + "x72m' " * (n // 9), hook._tokens)
 
     def test_one_long_ansi_string(self):
-        text = "$'" + (BS + "x72" + BS + "162" + BS + "u0072") * (self.SIZE // 16) + "'"
-        self._budget(lambda: hook._tokens(text))
-        self._budget(lambda: hook._quote_map(text))
+        self._budget(lambda n: "$'" + (BS + "x72" + BS + "162" + BS + "u0072") * (n // 16) + "'", hook._tokens, hook._quote_map)
 
     def test_many_unterminated_openers(self):
-        text = "$" * (self.SIZE // 2) + "'" + "x" * (self.SIZE // 2)
-        self._budget(lambda: hook._tokens(text))
-        text = ("x $" + BS + "'") * (self.SIZE // 5)
-        self._budget(lambda: hook._tokens(text))
+        self._budget(lambda n: "$" * (n // 2) + "'" + "x" * (n // 2), hook._tokens)
+        self._budget(lambda n: ("x $" + BS + "'") * (n // 5), hook._tokens)
 
     def test_many_dollars(self):
-        text = "$$$ " * (self.SIZE // 4)
-        self._budget(lambda: hook._tokens(text))
+        self._budget(lambda n: "$$$ " * (n // 4), hook._tokens)
 
     def test_a_hostile_command_is_denied_not_stalled(self):
         text = ("echo $'a" + BS + "x72' ") * 50 + "; $'rm' -rf /nonexistent-path-a"

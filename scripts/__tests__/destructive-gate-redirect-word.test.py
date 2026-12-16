@@ -34,7 +34,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 sys.path.insert(0, _HOOKS)
-from timing_budget import CPU_WALL_GUARD_SEC, LINEAR_CEILING_SEC, best_cpu, describe  # noqa: E402
+from timing_budget import assert_linear_cpu  # noqa: E402
 import shell_subst  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_redirect_word", GATE)
@@ -474,31 +474,35 @@ class TestRealHook(unittest.TestCase):
 class TestCost(unittest.TestCase):
     SIZE = 100000
 
-    def _budget(self, fn):
-        t = best_cpu(fn)
-        self.assertLess(t, LINEAR_CEILING_SEC, describe(t, CPU_WALL_GUARD_SEC))
+    def _budget(self, make):
+        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        assert_linear_cpu(self, make, self.SIZE)
+
+    def test_the_doubled_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
+        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_many_attached_targets(self):
-        self._budget(lambda: verdict(">'f g' " * (self.SIZE // 7) + "ls"))
-        self._budget(lambda: verdict(">f\\ g " * (self.SIZE // 6) + "ls"))
+        self._budget(lambda n: lambda: verdict(">'f g' " * (n // 7) + "ls"))
+        self._budget(lambda n: lambda: verdict(">f\\ g " * (n // 6) + "ls"))
 
     def test_many_assignments_with_substitutions(self):
-        self._budget(lambda: verdict("x=$(a) " * (self.SIZE // 7) + "ls"))
-        self._budget(lambda: verdict(">$(a) " * (self.SIZE // 6) + "ls"))
+        self._budget(lambda n: lambda: verdict("x=$(a) " * (n // 7) + "ls"))
+        self._budget(lambda n: lambda: verdict(">$(a) " * (n // 6) + "ls"))
 
     def test_many_escaped_blanks(self):
-        self._budget(lambda: verdict("a\\ " * (self.SIZE // 3) + "ls"))
+        self._budget(lambda n: lambda: verdict("a\\ " * (n // 3) + "ls"))
 
     def test_many_quoted_and_unquoted_substitutions(self):
         # the shape the develop CI measured on the first reading of this change: 2.6 times the cost of the gate before it
-        self._budget(lambda: verdict('echo "$(a)" ' * (self.SIZE // 12)))
-        self._budget(lambda: verdict('echo $(a) ' * (self.SIZE // 10)))
+        self._budget(lambda n: lambda: verdict('echo "$(a)" ' * (n // 12)))
+        self._budget(lambda n: lambda: verdict('echo $(a) ' * (n // 10)))
         # under the body cap the flat copy is read too: still linear
-        self._budget(lambda: verdict('x=$(a) ' * 200 + 'ls; ' * (self.SIZE // 4)))
-        self._budget(lambda: verdict('x=$(a) ' * 200 + 'a & ' * (self.SIZE // 4)))
+        self._budget(lambda n: lambda: verdict('x=$(a) ' * 200 + 'ls; ' * (n // 4)))
+        self._budget(lambda n: lambda: verdict('x=$(a) ' * 200 + 'a & ' * (n // 4)))
 
     def test_many_segments_with_substitutions(self):
-        self._budget(lambda: verdict("x=$(a) ls; " * (self.SIZE // 11)))
+        self._budget(lambda n: lambda: verdict("x=$(a) ls; " * (n // 11)))
 
 
 # ----------------------------------------------------------------- mutation check
