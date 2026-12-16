@@ -123,7 +123,9 @@ def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC):
     `make(size)` builds the input of that size and returns the zero-argument callable to measure (the same shape at both
     sizes, only longer). The two sizes are read with best_cpu(), so only for a callable that runs in-process. It fails when
       - either reading reaches CATASTROPHE_SEC (or never finishes), or
-      - the first reading is at least `floor` and the doubled input costs more than GROWTH_RATIO_MAX times as much.
+      - the first reading is at least `floor` and the doubled input costs more than GROWTH_RATIO_MAX times as much, and it still
+        does when both sizes are read once more and the smaller reading of each size is taken (a noisy reading is not a regression;
+        the second pair is only read when the first one is over the limit).
     A ratio, not an absolute ceiling, decides the linearity: the same shape costs more on a slower runner at both sizes, and
     the ratio stays; a fixed 2 s ceiling failed on a loaded machine with the linear code. The 8 s limit only catches the
     catastrophe. Keep 2 * n under any size cap of the gate, or the doubled input is refused at once and the ratio is empty."""
@@ -131,10 +133,15 @@ def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC):
     test.assertLess(t1, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit" % (n, _seconds(t1), CATASTROPHE_SEC))
     t2 = best_cpu(make(2 * n))
     test.assertLess(t2, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit" % (2 * n, _seconds(t2), CATASTROPHE_SEC))
-    if t1 >= floor:
-        test.assertLessEqual(t2 / t1, GROWTH_RATIO_MAX,
-                             "not linear: %s at size %d, %s at size %d (x%.1f, limit x%.1f)"
-                             % (_seconds(t1), n, _seconds(t2), 2 * n, t2 / t1, GROWTH_RATIO_MAX))
+    if t1 >= floor and t2 > GROWTH_RATIO_MAX * t1:
+        # Over the limit on the first look. One noisy reading (a busy CI runner stalling one size) can do that to a linear gate
+        # (measured x3.2 once against x1.7 to x2.25 on five sizes), and a quadratic one stays over it, so both sizes are read
+        # ONE more time and the smaller reading of each size counts. Only a failure costs the second pair of readings.
+        t1 = min(t1, best_cpu(make(n)))
+        t2 = min(t2, best_cpu(make(2 * n)))
+        test.assertLessEqual(t2, GROWTH_RATIO_MAX * t1,
+                             "not linear: %s at size %d, %s at size %d (x%.1f, limit x%.1f, the smaller of two readings of each)"
+                             % (_seconds(t1), n, _seconds(t2), 2 * n, t2 / t1 if t1 else math.inf, GROWTH_RATIO_MAX))
 
 
 def describe(seconds, cutoff=CUTOFF_SEC):
