@@ -10,7 +10,7 @@ Groups (neutral fixtures; the banned command is the FAKE external `rm`, an absol
              every text that ANY shell runs as the fake rm (0 fail-open)
   * SAFE     40 everyday commands with redirections in front: nothing is refused
   * SKIP     the skipping function and command_index on a table
-  * COST     250 kB hostile texts
+  * COST     hostile texts of 50 kB and 200 kB
   * MUTANTS  the readings taken out one at a time from a copy of the hooks: every one turns a check red
 """
 import atexit
@@ -264,17 +264,17 @@ class TestRealHook(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    # 100 kB, as in the shell-c-flags cost test: 250 kB of these shapes took 3 to 4 s on a loaded machine and the shared CI runner is
+    # SIZE 50 kB (the largest input, 4 * SIZE, is 200 kB), as in the shell-c-flags cost test: 250 kB of these shapes took 3 to 4 s on a loaded machine and the shared CI runner is
     # about 1.8 times slower than a developer machine; the quadratic readings this guards against need many seconds at 100 kB already.
-    SIZE = 100000
+    SIZE = 50000
 
     def _budget(self, make):
-        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        # make(size) -> the call to measure at that size; read at SIZE and at 4 * SIZE (timing_budget.assert_linear_cpu)
         assert_linear_cpu(self, make, self.SIZE)
 
-    def test_the_doubled_size_stays_under_the_gate_cap(self):
-        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
-        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
+    def test_the_largest_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the largest reading would then measure the refusal, not the scan.
+        self.assertLess(4 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_many_redirections(self):
         self._budget(lambda n: lambda: verdict("2>a " * (n // 4) + "ls"))

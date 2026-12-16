@@ -15,7 +15,7 @@ Groups (neutral fixtures; the banned command is the FAKE external `rm`, an absol
   * SAFE     everyday commands and quoted mentions with the same words: nothing is refused
   * TOKENS   the tokenizer on a table (escaped blank, escaped backslash, single quote, quote-led word)
   * SPANS    shell_subst.top_bodies(spans=) on a table, and _flat_extra_segments
-  * COST     100 kB hostile texts
+  * COST     hostile texts of 50 kB and 200 kB
   * MUTANTS  the readings taken out one at a time from a copy of the hooks: every one turns a check red
 """
 import atexit
@@ -472,15 +472,15 @@ class TestRealHook(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    SIZE = 100000
+    SIZE = 50000
 
     def _budget(self, make):
-        # make(size) -> the call to measure at that size; read at SIZE and at 2 * SIZE (timing_budget.assert_linear_cpu)
+        # make(size) -> the call to measure at that size; read at SIZE and at 4 * SIZE (timing_budget.assert_linear_cpu)
         assert_linear_cpu(self, make, self.SIZE)
 
-    def test_the_doubled_size_stays_under_the_gate_cap(self):
-        # Past MAX_CMD_CHARS the gate refuses a command at once: the doubled reading would then measure the refusal, not the scan.
-        self.assertLess(2 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
+    def test_the_largest_size_stays_under_the_gate_cap(self):
+        # Past MAX_CMD_CHARS the gate refuses a command at once: the largest reading would then measure the refusal, not the scan.
+        self.assertLess(4 * self.SIZE + 2000, hook.MAX_CMD_CHARS)
 
     def test_many_attached_targets(self):
         self._budget(lambda n: lambda: verdict(">'f g' " * (n // 7) + "ls"))
