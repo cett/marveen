@@ -17,6 +17,11 @@ Extract a version for release: `npm run release-notes -- <version>`
   with another tenant every gated route answers 403, and an `admin` token takes the `default` tenant only (create and
   rotate answer 400, revoke works). A scheduled task's admin author follows the same rule.
 
+### Bridge pairing
+
+- Bridge pairing writes the database before `authorized_keys`; when the file cannot be written, the new device key is
+  removed and the earlier pairing stays.
+
 ### Agent skills
 
 - **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** `PUT /api/admin/agent-availability` and

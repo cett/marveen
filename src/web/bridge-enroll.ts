@@ -181,19 +181,35 @@ export async function bridgeEnroll(
     )
   }
 
-  const enrollResult = await enrollAuthorizedKey({
-    sshDir: deps.sshDir,
-    // permitopen must target the actual dashboard port, not a hardcoded 3420
-    // (INSTUX1) -- the tunnel opens exactly this endpoint.
-    restrictedLine: buildRestrictedLine(parsed, WEB_PORT),
-    installId: parsed.installId,
-  })
+  // The database row is written FIRST and authorized_keys second: a database that
+  // refuses the row leaves the file untouched. `prior` is read before the new row
+  // exists, so it can only name an earlier pairing.
+  const prior = await findDeviceKeyByInstallId(parsed.installId)
+  const minted = await createDeviceKey(input.name, { installId: parsed.installId })
+
+  let enrollResult: EnrollResult
+  try {
+    enrollResult = await enrollAuthorizedKey({
+      sshDir: deps.sshDir,
+      // permitopen must target the actual dashboard port, not a hardcoded 3420
+      // (INSTUX1) -- the tunnel opens exactly this endpoint.
+      restrictedLine: buildRestrictedLine(parsed, WEB_PORT),
+      installId: parsed.installId,
+    })
+  } catch (err) {
+    // Take back the new row only: the earlier pairing (its key and its line) stays.
+    // A failed take-back is logged; the caller still gets the write error.
+    try {
+      await revokeDeviceKey(minted.id)
+    } catch (revokeErr) {
+      logger.error({ err: revokeErr, deviceKeyId: minted.id }, 'bridge enroll: could not remove the unused device key')
+    }
+    throw err
+  }
 
   // Replace-by-id on the device-key side too: a re-paired device must not
-  // keep its previous (possibly lost) key alive.
-  const prior = await findDeviceKeyByInstallId(parsed.installId)
+  // keep its previous (possibly lost) key alive. Only after both writes held.
   if (prior) await revokeDeviceKey(prior.id)
-  const minted = await createDeviceKey(input.name, { installId: parsed.installId })
 
   const host = input.host ?? primaryIPv4() ?? hostname()
   const bundle = encodeBundle(
