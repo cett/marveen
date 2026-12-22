@@ -5,10 +5,10 @@ import { vi } from 'vitest'
 
 export function fakeSkillHome(): Record<string, unknown> {
   return {
-    resolveSkillHomeTenant: vi.fn(async () => 'default'),
-    splitByHomeTenant: vi.fn(async (rows: unknown[]) => ({ home: [...rows], foreign: [] })),
-    mayGenerateCanonicalFile: vi.fn(async () => true),
-    resolveNewSkillRowTenant: vi.fn(async (id: string) => (id.startsWith('agent/') ? 'default' : 'fleet')),
-    skillRowExistsAnywhere: vi.fn(async () => false),
+    resolveSkillHomeTenant: vi.fn().mockResolvedValue('default'),
+    splitByHomeTenant: vi.fn((rows: unknown[]) => Promise.resolve({ home: [...rows], foreign: [] })),
+    mayGenerateCanonicalFile: vi.fn().mockResolvedValue(true),
+    resolveNewSkillRowTenant: vi.fn((id: string) => Promise.resolve(id.startsWith('agent/') ? 'default' : 'fleet')),
+    skillRowExistsAnywhere: vi.fn().mockResolvedValue(false),
   }
 }
