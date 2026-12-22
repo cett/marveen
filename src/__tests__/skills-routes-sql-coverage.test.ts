@@ -328,6 +328,19 @@ describe('tryHandleSkills SQL endpoints', () => {
       expect(out.status).toBe(200)
     })
 
+    it('says when the file stays on disk after the row is gone', async () => {
+      const { getSkill, deleteSkill } = await import('../db.js')
+      const { removeGeneratedSkillFile } = await import('../web/skill-regen.js')
+      for (const reason of ['modified_on_disk', 'unlink_error'] as const) {
+        ;(getSkill as any).mockResolvedValueOnce({ id: 'fleet-skill', tenant_id: 'fleet' })
+        ;(deleteSkill as any).mockResolvedValueOnce(true)
+        ;(removeGeneratedSkillFile as any).mockResolvedValueOnce({ removed: false, reason })
+        const { ctx, out } = makeCtx('DELETE', '/api/skills/sql/fleet-skill', undefined, { role: 'admin' })
+        expect(await tryHandleSkills(ctx)).toBe(true)
+        expect(out.body, reason).toEqual({ ok: true, file_kept: true })
+      }
+    })
+
     it('tenant user cannot delete other tenant skill', async () => {
       const { getSkill } = await import('../db.js')
       ;(getSkill as any).mockResolvedValueOnce({ id: 'other-skill', tenant_id: 'other' })

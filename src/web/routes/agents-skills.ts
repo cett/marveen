@@ -182,7 +182,9 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
 
   if (skillsMatch && method === 'POST') {
     const agentName = decodeURIComponent(skillsMatch[1])
-    if (!agentExistsFor(agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    // Exact spelling: a case-insensitive file system would take 'Agent-B' for the directory of 'agent-b'.
+    const exact = agentName === MAIN_AGENT_ID || agentName === sanitizeAgentName(agentName)
+    if (!exact || !agentExistsFor(agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
     const body = await readBody(req)
     const createBody = parseObjectBody<{ name: string; description: string }>(res, body)
     if (createBody === null) return true

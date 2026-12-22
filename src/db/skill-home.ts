@@ -11,13 +11,20 @@
 // named in the id. A `global/` row is generated only as 'fleet'. So a tenant cannot plant a file into the directory of
 // an agent of another tenant, whatever it managed to write into the table.
 
+import { MAIN_AGENT_ID } from '../config.js'
 import { parseCanonicalSkillId } from '../skill-class.js'
 import { getServedTenantIds } from './agents.js'
 import { runAs, SKILL_HOME_JOB } from './context.js'
 import { getSkill } from './tasks.js'
 
-/** The home tenant of an agent, or null for a shared agent. */
+/** The one spelling an agent id has (what sanitizeAgentName produces). */
+const AGENT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** The home tenant of an agent; null for a shared agent and for an id that is not spelled as an agent id. */
 export async function resolveSkillHomeTenant(agentId: string): Promise<string | null> {
+  // 'Agent-B' serves no tenant and would answer 'default', while on a case-insensitive file system its directory IS the
+  // one of 'agent-b'. Another spelling of a name has no home, so no row of it is stamped or generated.
+  if (agentId !== MAIN_AGENT_ID && !AGENT_ID.test(agentId)) return null
   // The served set spans tenants: a tenant or agent context sees its own tenant's rows only under row-level security and
   // would answer 'default' for an agent of another tenant. The narrow system context hands back ONE value.
   return runAs.system(SKILL_HOME_JOB, async () => {

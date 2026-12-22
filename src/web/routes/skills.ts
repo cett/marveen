@@ -27,8 +27,8 @@ import {
 } from '../../db.js'
 import { frontmatterBlock } from '../skill-frontmatter-name.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
-import { resolveNewSkillRowTenant } from '../../db/skill-home.js'
-import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT } from '../skill-write-refusal.js'
+import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
 
 function parseFrontmatterField(content: string, field: string): string {
   const fmBlock = frontmatterBlock(content)
@@ -558,14 +558,11 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       const agentSkillsDir = join(AGENTS_BASE_DIR, agentName, '.claude', 'skills')
       mkdirSync(agentSkillsDir, { recursive: true })
       const destDir = join(agentSkillsDir, skillName)
-      if (existsSync(destDir)) rmSync(destDir, { recursive: true, force: true })
-      execSync(`cp -r ${shellEscape(globalSkillDir)} ${shellEscape(destDir)}`, { timeout: 10000 })
-      // Companion files (scripts/, references/) still travel via the copy above
-      // until they live in the DB; SKILL.md is registered as the agent-local row
-      // so the DB, not the copy, is what the agent's skill is generated from.
+      // SKILL.md is registered as the agent-local row, so the DB, not the copy, is what the agent's skill is generated
+      // from. The row is written BEFORE the directory is replaced: a write the database refuses leaves the files as they were.
       const globalRow = await getSkill(`global/${skillName}`)
+      const localId = `agent/${agentName}/${skillName}`
       if (globalRow) {
-        const localId = `agent/${agentName}/${skillName}`
         if (await getSkill(localId)) await updateSkill(localId, { content: globalRow.content, description: globalRow.description }, actor)
         else {
           // null = shared, only when the agent became shared since the check above
@@ -579,18 +576,25 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
             return true
           }
         }
-        await regenSingleSkillFile(localId, true)
       }
+      // Companion files (scripts/, references/) still travel via this copy until they live in the DB.
+      if (existsSync(destDir)) rmSync(destDir, { recursive: true, force: true })
+      execSync(`cp -r ${shellEscape(globalSkillDir)} ${shellEscape(destDir)}`, { timeout: 10000 })
+      if (globalRow) await regenSingleSkillFile(localId, true)
     }
 
+    let kept = false
     for (const agentName of allAgentNames) {
       if (targetAgents.includes(agentName)) continue
       const agentSkillDir = join(AGENTS_BASE_DIR, agentName, '.claude', 'skills', skillName)
       if (existsSync(agentSkillDir)) {
+        const localId = `agent/${agentName}/${skillName}`
+        // As in DELETE /api/agents/:name/skills/:skill: a row the caller may not delete keeps its directory.
+        if (!await deleteSkill(localId, actor) && await skillRowExistsAnywhere(localId)) { kept = true; continue }
         rmSync(agentSkillDir, { recursive: true, force: true })
-        await deleteSkill(`agent/${agentName}/${skillName}`, actor)
       }
     }
+    if (kept) { json(res, { error: 'conflict', hint: SKILL_ROW_KEPT_HINT }, 409); return true }
 
     logger.info({ skillName, agents: targetAgents }, 'Skill assignment updated')
     json(res, { ok: true })
