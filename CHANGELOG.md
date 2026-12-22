@@ -21,6 +21,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   every other one; before, an agent token reached it.
 - **[Security]** An agent token reads its own and the `global/` skills, not the own skills of another agent of its
   tenant (an explicit grant still shows one): skill list, skill by id and the skill list of an agent.
+- **[Security]** **[PostgreSQL]** New reads that come with the home tenant (while agent rows were `fleet`, nobody below a
+  privileged context saw them): the main agent reads the skills of the `default` tenant's agents; the dashboard users of a
+  tenant see the names and descriptions of their tenant's agent skills (the skill list of an agent), and the tenant's
+  admin the content too.
 - **[API]** Named `409 conflict` for an own skill of an agent that serves more than one tenant, and for a create or a
   delete blocked by a record outside the caller's scope. `DELETE /api/skills/sql/{id}` answers `file_kept: true` when a
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.

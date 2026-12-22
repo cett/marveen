@@ -276,7 +276,8 @@ describe('the wall between tenants', () => {
     expect(await listedIds(E)).toEqual(['agent/agent-e/mine', 'global/everyone'])
     expect((await call('GET', sqlPath('agent/agent-d/private'), E)).status).toBe(404)
     expect((await call('GET', sqlPath('agent/agent-e/mine'), E)).status).toBe(200)
-    // the main-agent bearer (an admin token of the tenant) is not an agent token: it reads them as before
+    // the main-agent bearer (an admin token of the tenant) is not an agent token: it reads the rows of the tenant's
+    // agents. This is new on PostgreSQL: while those rows were 'fleet', the same read was a 404.
     expect((await call('GET', sqlPath('agent/agent-d/private'), MAIN_BEARER)).status).toBe(200)
   })
 
