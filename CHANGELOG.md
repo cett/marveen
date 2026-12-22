@@ -13,6 +13,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Agent skills
 
+- **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** a tenant admin writes only the agents whose home tenant
+  is its own. Skill assign and unassign, delete, create, agent-local edit and import answer `404` for another tenant's
+  agent, a shared agent and the main agent (in RBAC shadow mode too). Before, the on-disk skill of any agent could be
+  overwritten or deleted through them.
 - An agent saves and deletes its own skills in its own tenant. A new row is owned by the agent's home tenant, and a
   canonical file is generated only from a `fleet` row or a row of that tenant. Migration 0014 (PostgreSQL) moves the
   existing agent skills; it needs the owner database URL.
