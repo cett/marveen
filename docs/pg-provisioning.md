@@ -74,6 +74,77 @@ At start, before anything spawns a child, the process moves both keys out of its
 - It does not hide the URLs from a hostile process of the same OS user. The `.env` file is still readable by that user, and the process memory is not protected by a delete. On Linux the initial environment block of a process (`/proc/<pid>/environ`) is also not changed by the delete. This is a child-process and log hygiene measure, not an access boundary.
 - No log line contains a URL value. Errors name the key and the boot step, never the value.
 
+## Passwords: the wall in front of the server
+
+Until this step every line of `pg_hba.conf` says `trust`: any local program can connect as any role, the superuser included, with no password. The steps below replace that with password authentication. They are run by hand, in one window agreed in advance. Nothing here runs unattended.
+
+Three passwords, each with one home:
+
+| Password | Role or roles | Where it lives |
+|----------|---------------|----------------|
+| superuser | the cluster's superuser | the password manager only |
+| owner | `marveen_owner` (schema changes only) | the password manager only |
+| shared | `marveen_app`, `marveen_backup`, `marveen_drill` | `MARVEEN_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
+
+The three roles keep their own rights; only the password is shared. A rotation of the shared password touches three roles and three files, and a partial change makes the nightly dump or the restore drill fail without a visible error, so the change is done in one step (see Rotation). The serving role has no line in `~/.pgpass`: a fourth place to change would be one more chance to miss one.
+
+Set a password with the `\password` command of `psql`, which prompts twice and keeps the value out of the command line. Never use `ALTER ROLE ... PASSWORD '...'` typed into a shell or a script: the shell history keeps it, and with `log_statement` on, the server log does too. Do not export `PGPASSWORD` in any environment.
+
+### The six lines
+
+The stock `pg_hba.conf` has six rules that matter here: the local socket, IPv4 and IPv6 loopback for ordinary databases, and the same three for replication. Change the method on all six, not on some:
+
+```
+local   all          all                  scram-sha-256
+host    all          all   127.0.0.1/32   scram-sha-256
+host    all          all   ::1/128        scram-sha-256
+local   replication  all                  scram-sha-256
+host    replication  all   127.0.0.1/32   scram-sha-256
+host    replication  all   ::1/128        scram-sha-256
+```
+
+`SHOW hba_file;` gives the path. `SELECT type, database, user_name, address, auth_method FROM pg_hba_file_rules;` gives the rules as the server reads them. A rule left at `trust` or `peer` is a gap: check the list after the change, with the view above.
+
+### Order of steps
+
+1. Note the data directory (`SHOW data_directory;`) and copy `pg_hba.conf` to `pg_hba.conf.pre-wall`. The copy is the rollback. The superuser session of step 2 stays open until the reload of step 4 is done.
+2. Connect as the superuser over the local socket while the file still says `trust`. Set the superuser's own password, then `marveen_owner`, then `marveen_app`, `marveen_backup` and `marveen_drill` with the same shared password. Each `\password` prompts; nothing is typed on the command line.
+3. Update the consumers: the `MARVEEN_PG_URL` line in `.env` (the serving role's password in the URL), the backup and drill password files. The owner URL is not written to `.env`; `MARVEEN_PG_MIGRATE_URL` exists only for a migration run and is removed after it.
+4. Change all six rules in `pg_hba.conf` to `scram-sha-256`, then reload at OS level: `pg_ctl -D <data directory> reload`, run as the install's OS user. Do not use `SELECT pg_reload_conf();` here: a new SQL connection asks for the superuser password once the wall is up. A reload changes only new connections.
+5. Restart the dashboard and the coordinator. Their pools hold connections made under `trust`, and a restart is the only way to see a wrong password now, not at the next reconnect.
+6. Run the cutover checklist below.
+
+### Rotation
+
+Rotation happens on suspicion or after an incident; there is no calendar. For the shared password, in one window:
+
+1. `\password` for `marveen_app`, `marveen_backup` and `marveen_drill`, with the new password.
+2. Change the three places: `MARVEEN_PG_URL` in `.env`, `~/.pgpass-marveen-backup`, `~/.pgpass-marveen-drill`.
+3. Restart the dashboard and the coordinator.
+4. Before closing the window, run one manual dump and one restore drill.
+
+The superuser and owner passwords change with `\password` only, and the password manager is updated in the same window. Neither is read by the dashboard, so a change to them needs no restart.
+
+### Rollback to trust
+
+Use it when the wall locks out a process and the cause is not quick to fix. It needs no password, because the reload is at OS level and the copied file restores `trust`:
+
+1. Copy `pg_hba.conf.pre-wall` back over `pg_hba.conf`.
+2. Reload at OS level, with the data directory noted in step 1: `pg_ctl -D <data directory> reload`.
+3. Restart the dashboard and the coordinator.
+
+The passwords stay set on the roles; under `trust` they are not checked. No data changes.
+
+### Cutover checklist
+
+Run in the agreed window, in this order, and stop at the first failure:
+
+1. Boot: the dashboard and the coordinator start, and the schema check passes with the serving URL.
+2. One agent write: an agent saves a memory or a kanban card, and reads it back.
+3. A manual dump with the backup role, from its password file.
+4. The restore drill: `scripts/pg-restore-drill.sh` against that dump.
+5. Passwordless access refused: `psql -h 127.0.0.1 -U marveen_app -d marveen -w` exits with an error, because `-w` never prompts and the role now needs a password.
+
 ## The migration run
 
 The schema step is the only one that changes the database. It runs with the owner connection, once, deliberately (step 4):

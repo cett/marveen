@@ -500,6 +500,26 @@ with that one glob, so the default suite has no test that skips when there is no
 (`vitest.pg.config.ts`) runs them and fails before any test when `MARVEEN_PG_TEST_URL` is missing or the server does not
 answer. The variable is the admin URL of a throwaway server (the `pg-parity` CI job uses a `postgres:16` service container).
 
+Run the suite on a server of its own with `npm run test:pg:local`. Create the cluster once with
+`scripts/pg-test-cluster.sh init` (en_US.UTF-8, as CI has it: the collation and accent cells fail under C); the run starts
+it when it is stopped. `scripts/pg-test-cluster.sh` starts a PostgreSQL 16 with
+its own data directory and port (55432 by default; 5432 is refused), password-protected over TCP. The admin URL reaches
+the run through the environment and is never printed. `scripts/pg-test-cluster.sh destroy` deletes the directory, and
+only a directory that carries the script's marker. The module suites run on the same cluster:
+`bash scripts/pg-test-cluster.sh run -- npm run test:pg-modules`.
+
+The harness refuses a server that holds the live database, the one named `marveen`. `assertNotLiveCluster` reads
+`pg_database` once and throws `PgTestLiveClusterError` before any `CREATE ROLE`, `ALTER ROLE`, `CREATE DATABASE` or
+`DROP`. `ensurePgTestRoles`, `createPgTestDb` and `dropPgTemplate` call it before they take the advisory lock, and the
+global setup calls it before the sweep, which drops databases. Cells pin the decision against a fake client, and each
+entry point and the global setup against a spied client: a refused call must issue only the guard SELECT. The end-to-end
+check on a server that holds a database with the live name is done by hand, as follows.
+
+Checking the guard by hand, on the throwaway cluster only: create a database named `marveen` there, then call the three
+entry points with that server's URL. Each must throw `PgTestLiveClusterError`, and the `marveen*` roles and databases
+must not change. Drop the imitation database afterwards. With the check disabled in `assertNotLiveCluster`, the same run
+creates the three roles and the template, which is the failure the check exists to catch.
+
 `src/__tests__/helpers/pg-test-db.ts` gives every test file its own database, cloned from a template that holds the
 baseline (`src/migrations-pg/*.sql`, applied in file-name order). The template name carries a hash of that SQL, so a
 changed baseline builds a new template. Building and cloning run under one advisory lock (PostgreSQL refuses to clone
