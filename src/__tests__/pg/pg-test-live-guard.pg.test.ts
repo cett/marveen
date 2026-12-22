@@ -76,6 +76,10 @@ describe('live-cluster guard (assertNotLiveCluster)', () => {
     const { client } = fakeServer(false)
     await expect(assertNotLiveCluster(client)).resolves.toBeUndefined()
   })
+
+  it('pins the live database name to the literal "marveen", so a changed constant turns red', () => {
+    expect(LIVE_DATABASE).toBe('marveen')
+  })
 })
 
 describe('entry points refuse a server that holds the live database before any DDL', () => {

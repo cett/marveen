@@ -94,6 +94,9 @@ refused "55a32 (letters)" 55a32
 refused "space inside (55 432)" "55 432"
 refused "trailing space (55432 )" "55432 "
 refused "leading space ( 55432)" " 55432"
+refused "5432 with a trailing space (\"5432 \")" "5432 "
+refused "plus sign on the live port (+5432)" +5432
+refused "octal spelling of 55000 (055000)" 055000
 refused "plus sign (+55432)" +55432
 refused "zero (0)" 0
 refused "below range (1023)" 1023
