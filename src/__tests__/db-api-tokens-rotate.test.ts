@@ -278,7 +278,10 @@ describe('rotation nested in a larger transaction', () => {
   })
 
   it('a row of another tenant than default keeps that tenant when it rotates', async () => {
-    const old = await mint('dashboard', 'old-hash', 'admin', NOW - 100, null, 'other-tenant')
+    // Written by raw SQL: the writers refuse an admin row of another tenant, an older database may hold one.
+    await dbx.run('INSERT INTO tenants (id, display_name, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', 'other-tenant', 'other-tenant', NOW - 100)
+    await dbx.run('INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, ?, ?, ?, ?)', 'old-hash', 'dashboard', 'admin', 'other-tenant', NOW - 100)
+    const old = (await dbx.get<{ id: number }>('SELECT id FROM api_tokens WHERE token_hash = ?', 'old-hash'))!
     const { row, rotated } = await rotateSharedDashboardToken('rot-hash', NOW)
     expect(rotated).toBe(true)
     expect(row).toMatchObject({ tenant_id: 'other-tenant', rotated_from: old.id })
