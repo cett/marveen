@@ -180,7 +180,7 @@ async function emptyMigrationsDir(): Promise<string> {
 }
 
 describe('the OTLP gauges read what the coordinator wrote', () => {
-  // The twin of the SQLite cell in channel-coordinator-process-db.test.ts. incoming_events is a D2 table (privileged only), so the
+  // incoming_events is a D2 table (privileged only), so the
   // gauge sees the coordinator's rows only inside a system job (the exporter runs as otel-push-exporter); a tenant context reads an
   // empty table, and an empty gauge looks exactly like "nothing pending" on a dashboard, so the cell checks both sides.
   it('a delivered and a stranded event are counted per source and status, and the oldest pending one is its created_at', async () => {

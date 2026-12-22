@@ -62,9 +62,6 @@
   "src/__tests__/context-restart-gate-runner.test.ts": {
     "require-await": 1
   },
-  "src/__tests__/db-facade-tx.test.ts": {
-    "require-await": 6
-  },
   "src/__tests__/dispatcher.test.ts": {
     "require-await": 13
   },

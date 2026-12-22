@@ -19,7 +19,7 @@ describe('every useTestDb file is in exactly one list', () => {
 
   it('the scan finds the files at all (a broken marker would make every other cell vacuous)', () => {
     expect(files.length).toBeGreaterThan(40)
-    expect(files).toContain('src/__tests__/db-facade-tx.test.ts')
+    expect(files).toContain('src/__tests__/db-facade-backend.test.ts')
     expect(files).not.toContain('src/__tests__/artifacts-db.test.ts') // names the helper in a comment only
   })
 
