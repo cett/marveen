@@ -28,7 +28,7 @@ import {
 import { frontmatterBlock } from '../skill-frontmatter-name.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
 import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
-import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_UNASSIGN_KEPT_HINT } from '../skill-write-refusal.js'
 
 function parseFrontmatterField(content: string, field: string): string {
   const fmBlock = frontmatterBlock(content)
@@ -596,7 +596,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
         rmSync(agentSkillDir, { recursive: true, force: true })
       }
     }
-    if (kept) { json(res, { error: 'conflict', hint: SKILL_ROW_KEPT_HINT }, 409); return true }
+    if (kept) { json(res, { error: 'conflict', hint: SKILL_UNASSIGN_KEPT_HINT }, 409); return true }
 
     logger.info({ skillName, agents: targetAgents }, 'Skill assignment updated')
     json(res, { ok: true })

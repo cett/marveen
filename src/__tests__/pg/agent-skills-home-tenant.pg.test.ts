@@ -19,7 +19,7 @@ import { tryHandleAgentsSkills } from '../../web/routes/agents-skills.js'
 import { regenSkillFilesFromSQL } from '../../web/skill-regen.js'
 import { normalizePath } from '../../web/routes/versioning.js'
 import { runAs } from '../../db/context.js'
-import { SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_ROW_KEPT_HINT } from '../../web/skill-write-refusal.js'
+import { SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_ROW_KEPT_HINT, SKILL_UNASSIGN_KEPT_HINT } from '../../web/skill-write-refusal.js'
 
 const fake = vi.hoisted(() => ({ root: '/nonexistent-agent-skills-home' }))
 vi.mock('node:os', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:os')>()), homedir: () => `${fake.root}/home` }))
@@ -179,6 +179,38 @@ describe('the wall between tenants', () => {
     expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SKILL_ROW_KEPT_HINT } })
     expect(fileText('agent-a', 'mine')).toContain('own')
     expect(await rowOf(id)).toBeDefined()
+  })
+
+  it('unassign by a caller that cannot delete the row: 409, the directory and the row stay', async () => {
+    const source = join(fake.root, 'home', '.claude', 'skills', 'mine')
+    mkdirSync(source, { recursive: true })
+    writeFileSync(join(source, 'SKILL.md'), md('mine', 'shared source'))
+    try {
+      const out = await call('POST', '/api/skills/mine/assign', MAIN_BEARER, { agents: [] })
+      expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SKILL_UNASSIGN_KEPT_HINT } })
+      expect(fileText('agent-a', 'mine')).toContain('own')
+      expect(await rowOf(id)).toMatchObject({ tenant_id: 'co-a', status: 'live' })
+    } finally {
+      rmSync(source, { recursive: true, force: true })
+    }
+  })
+
+  it('assign to a shared agent: refused before the first copy, no directory and no row for any target', async () => {
+    const source = join(fake.root, 'home', '.claude', 'skills', 'handed')
+    mkdirSync(source, { recursive: true })
+    writeFileSync(join(source, 'SKILL.md'), md('handed', 'shared source'))
+    await db.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global) VALUES ('global/handed', 'handed', $1, 'fleet', 1)", [md('handed', 'shared source')])
+    try {
+      // agent-a alone would be assignable: it comes first, so a check made per target would leave it with a copy and a row
+      const out = await call('POST', '/api/skills/handed/assign', A, { agents: ['agent-a', 'agent-s'] })
+      expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT } })
+      for (const agentId of ['agent-a', 'agent-s']) {
+        expect(existsSync(skillDirOf(agentId, 'handed'))).toBe(false)
+        expect(await rowOf(`agent/${agentId}/handed`)).toBeUndefined()
+      }
+    } finally {
+      rmSync(source, { recursive: true, force: true })
+    }
   })
 
   it('a sub-agent cannot write the skill of another agent of its own tenant', async () => {

@@ -12,6 +12,9 @@ export const SKILL_ID_TAKEN_HINT = 'A record of this skill already exists outsid
 /** A delete that removed nothing although the row exists: the files stay, or the next regeneration would disagree. */
 export const SKILL_ROW_KEPT_HINT = 'The record of this skill cannot be deleted in your scope, so nothing was removed. Ask an administrator.'
 
+/** An assignment where some unassigned agent keeps the skill: the rest of the assignment HAS been carried out. */
+export const SKILL_UNASSIGN_KEPT_HINT = 'The assignment was saved, but an unassigned agent keeps this skill: its record cannot be deleted in your scope. Ask an administrator.'
+
 /**
  * True for the unique violation of a skill create: the id of the row, or the revision sequence of an earlier row of the
  * same id. SQLite reports a primary key violation under its own code, which isUniqueViolationOn does not take.
