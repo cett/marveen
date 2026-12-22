@@ -203,7 +203,9 @@ def lint_content(skill_id: str, row_name: str, content: str, list_files: Callabl
             present = any(p == rel or p.startswith(rel + "/") for p in companions)
         else:
             present = rel in companions or any(p.startswith(rel + "/") for p in companions)
-        if not present and not repo_exists(rel):
+        # a markdown link is resolved from the skill folder, so only the companion-file list can satisfy it;
+        # a plain path (a backticked or bare one) may name a file of the repository
+        if not present and (kind == "linked" or not repo_exists(rel)):
             label = "missing file" if kind == "linked" else "missing"
             suffix = " (linked)" if kind == "linked" else ""
             add("R1", number, f"{label} {ref!r}{suffix}")

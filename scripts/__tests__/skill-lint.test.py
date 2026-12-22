@@ -205,11 +205,23 @@ class ContentRules(unittest.TestCase):
         body = "[a](url) [b]([name]) [c](<file>) [d]({x}) [e](URL)\n"
         self.assertEqual(self.rules(skill_md("skill-a", body=body)), [])
 
-    def test_a_path_that_exists_relative_to_the_repository_is_not_a_finding(self):
-        body = "Run `scripts/agent-api.sh` and [the hook](scripts/hooks/x.py).\n"
+    def test_a_plain_path_that_exists_relative_to_the_repository_is_not_a_finding(self):
+        body = "Run `scripts/agent-api.sh` and scripts/hooks/x.py.\n"
         only_repo = lambda rel: rel in ("scripts/agent-api.sh", "scripts/hooks/x.py")
         self.assertEqual(mod.lint_content("global/skill-a", "skill-a", skill_md("skill-a", body=body), lambda: [], only_repo), [])
         self.assertEqual([r for r, _ in self.rules(skill_md("skill-a", body=body))], ["R1", "R1"])
+
+    def test_a_markdown_link_to_a_repository_file_is_still_a_finding(self):
+        # the link is resolved from the skill folder, so the repository does not satisfy it
+        body = "See [the hook](scripts/hooks/x.py).\n"
+        only_repo = lambda rel: rel == "scripts/hooks/x.py"
+        findings = mod.lint_content("global/skill-a", "skill-a", skill_md("skill-a", body=body), lambda: [], only_repo)
+        self.assertEqual([(f.rule, f.line) for f in findings], [("R1", 5)])
+
+    def test_a_missing_companion_readme_link_is_a_finding_even_if_the_repository_has_the_name(self):
+        body = "Read [the readme](README.md).\n"
+        findings = mod.lint_content("global/skill-a", "skill-a", skill_md("skill-a", body=body), lambda: [], lambda rel: rel == "README.md")
+        self.assertEqual([(f.rule, f.line) for f in findings], [("R1", 5)])
 
     def test_globs_templates_and_variables_are_not_paths(self):
         body = "Run scripts/*.py, open references/<name>.md, read $D/scripts/x.py and ~/scripts/y.sh\n"
