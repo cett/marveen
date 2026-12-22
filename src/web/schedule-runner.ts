@@ -89,6 +89,7 @@ import { recordDelivery } from './delivery-intent.js'
 import { withSessionSendLock } from './session-send-lock.js'
 import { withBlackboardLock } from './blackboard-lock.js'
 import { wasPromptRefused } from './send-result.js'
+import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
@@ -1349,6 +1350,8 @@ async function attemptFireTask(
       await recordTaskRun(task, agentName, 'fired')
     }
     logger.info({ task: task.name, agent: agentName, session }, 'Scheduled task fired')
+    const usageTenantId = taskTenantId(task)
+    await inTaskTenant(usageTenantId, () => recordScheduledSkillUse(task.name, agentName, usageTenantId))
 
     // Register the injection in the post-fire timeout watchdog. The watchdog
     // polls the target pane on each tick and alerts if the session stays busy
