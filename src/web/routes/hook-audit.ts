@@ -1,6 +1,6 @@
 import { insertHookAuditLog, listHookAuditLog, pruneHookAuditLogJournaled } from '../../db.js'
 import { readBody, json } from '../http-helpers.js'
-import { actingAgentId, denyForeignAgent } from '../fleet-agent-identity.js'
+import { actingAgentId, agentBoundAdminId, denyForeignAgent } from '../fleet-agent-identity.js'
 import { scheduleActor } from '../schedule-review-effects.js'
 import type { RouteContext } from './types.js'
 
@@ -51,7 +51,9 @@ export async function tryHandleHookAudit(ctx: RouteContext): Promise<boolean> {
     // A fleet_agent token records the verdicts of its own agent (an omitted agent_id is the token's).
     if (data.agent_id && denyForeignAgent(ctx, data.agent_id)) return true
     await insertHookAuditLog({
-      agent_id: actingAgentId(ctx, data.agent_id, '') || null,
+      // An agent-bound admin token names no agent in its body: the row is that agent's, so the tenant stamp
+      // and the dedup baseline both follow it. A caller with neither keeps NULL, as before.
+      agent_id: actingAgentId(ctx, data.agent_id, '') || agentBoundAdminId(ctx) || null,
       hook_type: data.hook_type,
       verdict: data.verdict,
       tool_name: data.tool_name ?? null,

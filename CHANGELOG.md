@@ -30,6 +30,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
 
 ### Fixed
+- **[API]** **[PostgreSQL]** `POST /api/hook-audit` files a row sent without an `agent_id` under the agent of an agent-bound
+  admin token (the main agent's token), as a fleet token already did. Such a row had a NULL agent and so a NULL tenant, which
+  row-level security refuses, and the handoff row's dedup read (`prior_handoff`) found nothing. An explicit `agent_id` and a
+  caller with no bound agent behave as before.
 - **[Ops]** **[PostgreSQL]** The restore drill no longer loses its failure line when a TERM, INT or HUP arrives while a
   redirected statement runs (the `CREATE DATABASE` call): it wrote the line into its own removed work file, so the run
   ended with exit 1 and nothing on stderr.
