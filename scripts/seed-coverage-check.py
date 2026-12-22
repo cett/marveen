@@ -11,7 +11,8 @@ folder (stale), and an exemption whose schedule is registered (redundant).
 
 Exit codes:
   0   every seed is covered and no exemption is stale or redundant
-  42  findings (the command-task "finding" code): the first line names the seeds
+  42  findings (the command-task "finding" code): stderr gets one compact line that names the seeds
+      (within ~200 chars, the alert's limit); stdout gets the full list for the task log
   2   the schedule list cannot be read, or the seed folder or the manifest is unreadable
 
 The API is reached through scripts/agent-api.sh. The default auth is `--token main` (the wrapper keeps the
@@ -32,6 +33,9 @@ from typing import Callable, Iterable, Mapping, Optional, Sequence
 EXIT_OK = 0
 EXIT_FINDING = 42
 EXIT_ERROR = 2
+
+# The command-task alert keeps only the first ~200 chars of stderr (see rbac-shadow-summary.py).
+ALERT_MAX_CHARS = 190
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED_DIR = os.path.join(REPO_ROOT, "seed-scheduled-tasks")
@@ -97,6 +101,21 @@ def render(findings: Findings) -> list[str]:
     return lines
 
 
+def compact(findings: Findings) -> str:
+    """The one-line alert for stderr: the seed names come first, within ALERT_MAX_CHARS."""
+    parts: list[str] = []
+    if findings.unregistered:
+        parts.append("not registered and not exempt: " + ", ".join(findings.unregistered))
+    if findings.stale:
+        parts.append("stale exemption: " + ", ".join(findings.stale))
+    if findings.redundant:
+        parts.append("redundant exemption: " + ", ".join(findings.redundant))
+    line = " ".join(("seed coverage: " + "; ".join(parts)).split())  # one line, whatever the folder names hold
+    if len(line) > ALERT_MAX_CHARS:
+        line = line[: ALERT_MAX_CHARS - 3] + "..."
+    return line
+
+
 def load_exemptions(path: str) -> dict[str, str]:
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -160,7 +179,8 @@ def main(
     findings = evaluate(seeds, registered_names(schedules), exemptions)
     if findings.any():
         for line in render(findings):
-            print(line)
+            print(line)  # the full list, for the task log
+        print(compact(findings), file=sys.stderr)  # the alert line: the command-task keeps stderr, not stdout
         return EXIT_FINDING
     registered = len(set(seeds) & registered_names(schedules))
     print(f"seed coverage: ok ({len(seeds)} seeds: {registered} registered, {len(seeds) - registered} exempt)")

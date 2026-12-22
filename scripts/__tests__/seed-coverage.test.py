@@ -68,6 +68,29 @@ class PureRule(unittest.TestCase):
         self.assertEqual(names, {"seed-b"})
 
 
+class CompactAlert(unittest.TestCase):
+    """The stderr line: one line, within the alert's first 200 chars, the seed names first."""
+
+    def test_the_seed_names_are_in_the_first_200_chars_even_with_many_findings(self):
+        many = [f"seed-{i:03d}" for i in range(60)]
+        line = mod.compact(mod.Findings(unregistered=many, stale=["gone"], redundant=["seed-x"]))
+        self.assertLessEqual(len(line), mod.ALERT_MAX_CHARS)
+        self.assertIn("seed-000", line[:200])
+        self.assertTrue(line.endswith("..."))
+
+    def test_a_short_list_keeps_every_kind_of_finding(self):
+        line = mod.compact(mod.Findings(unregistered=["seed-b"], stale=["gone"], redundant=["seed-a"]))
+        self.assertEqual(
+            line,
+            "seed coverage: not registered and not exempt: seed-b; stale exemption: gone; redundant exemption: seed-a",
+        )
+
+    def test_folder_names_with_newlines_do_not_break_the_line(self):
+        line = mod.compact(mod.Findings(unregistered=["seed\nb"]))
+        self.assertNotIn("\n", line)
+        self.assertIn("seed b", line)
+
+
 class MainWithFixtures(unittest.TestCase):
     """main() against a temporary seed folder and manifest; the schedule list is injected."""
 
@@ -106,10 +129,33 @@ class MainWithFixtures(unittest.TestCase):
         self.assertEqual(code, mod.EXIT_OK)
         self.assertIn("ok (2 seeds: 2 registered, 0 exempt)", out)
 
-    def test_an_unregistered_seed_exits_42_and_names_it(self):
-        code, out, _ = self.run_main([_live("seed-a")])
+    def test_an_unregistered_seed_exits_42_and_names_it_on_stderr(self):
+        code, _, err = self.run_main([_live("seed-a")])
         self.assertEqual(code, mod.EXIT_FINDING)
-        self.assertIn("seed-b", out.splitlines()[0])
+        self.assertIn("seed-b", err)
+        self.assertEqual(err.splitlines()[0], "seed coverage: not registered and not exempt: seed-b")
+
+    def test_the_alert_line_is_on_stderr_and_stdout_is_not_its_carrier(self):
+        # the mutant that prints the alert to stdout only leaves stderr empty
+        code, out, err = self.run_main([_live("seed-a")])
+        self.assertEqual(code, mod.EXIT_FINDING)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertLessEqual(len(err.splitlines()[0]), mod.ALERT_MAX_CHARS)
+        self.assertIn("seed-b", out)  # stdout keeps the full list for the task log
+
+    def test_the_default_auth_is_token_main_when_no_agent_is_given(self):
+        # the mutant "else []" (no auth flag by default) is caught here, not by the --agent tests
+        seen = []
+
+        def capture(api, auth):
+            seen.append(list(auth))
+            return [_live("seed-a"), _live("seed-b")]
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = mod.main([], fetch=capture)
+        self.assertEqual(code, mod.EXIT_OK)
+        self.assertEqual(seen, [["--token", "main"]])
 
     def test_an_exemption_makes_the_unregistered_seed_pass(self):
         self.write_manifest({"seed-b": "reason for seed-b"})
@@ -117,17 +163,17 @@ class MainWithFixtures(unittest.TestCase):
         self.assertEqual(code, mod.EXIT_OK)
         self.assertIn("1 registered, 1 exempt", out)
 
-    def test_a_stale_exemption_exits_42(self):
+    def test_a_stale_exemption_exits_42_and_names_it_on_stderr(self):
         self.write_manifest({"seed-b": "reason", "gone": "reason"})
-        code, out, _ = self.run_main([_live("seed-a"), _live("seed-b")])
+        code, _, err = self.run_main([_live("seed-a"), _live("seed-b")])
         self.assertEqual(code, mod.EXIT_FINDING)
-        self.assertIn("gone", out)
+        self.assertIn("stale exemption: gone", err.splitlines()[0])
 
-    def test_a_redundant_exemption_exits_42(self):
+    def test_a_redundant_exemption_exits_42_and_names_it_on_stderr(self):
         self.write_manifest({"seed-b": "reason"})
-        code, out, _ = self.run_main([_live("seed-a"), _live("seed-b")])
+        code, _, err = self.run_main([_live("seed-a"), _live("seed-b")])
         self.assertEqual(code, mod.EXIT_FINDING)
-        self.assertIn("redundant", out)
+        self.assertIn("redundant exemption: seed-b", err.splitlines()[0])
 
     def test_a_draft_schedule_satisfies_its_seed(self):
         code, _, _ = self.run_main([_live("seed-a"), _live("seed-b", status="draft")])
