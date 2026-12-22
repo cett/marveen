@@ -35,7 +35,7 @@ import { logger } from '../logger.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { AGENTS_BASE_DIR, listAgentNames } from './agent-config.js'
 import { PROJECT_ROOT, MAIN_AGENT_ID, SKILL_SQL_REGEN, TENANT_SKILL_FILES } from '../config.js'
-import { listAllSkills, getSkill, listSkillAccess, getEnabledAgentsForTenant, getTenantsForAgent, listSkillFiles, seedSkillFileIfAbsent, type SkillRow, type SkillFileRow, type SkillActor, type SkillWriteMeta } from '../db.js'
+import { listAllSkills, getSkill, listSkillAccess, getEnabledAgentsForTenant, getTenantsForAgent, getServedTenantIds, listSkillFiles, seedSkillFileIfAbsent, type SkillRow, type SkillFileRow, type SkillActor, type SkillWriteMeta } from '../db.js'
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
 import { addGeneratedHeader, stripGeneratedHeader, readGeneratedHeader } from '../skill-header.js'
 import { isInstallSkill, parseCanonicalSkillId } from '../skill-class.js'
@@ -712,8 +712,9 @@ async function tenantSkillQualifiers(row: SkillRow): Promise<string[]> {
   for (const a of agents) {
     if (a === MAIN_AGENT_ID || !SAFE_SEGMENT.test(a) || !isDir(join(AGENTS_BASE_DIR, a))) continue
     // An agent shared by several tenants would expose this tenant's skill (and its companion
-    // scripts) to requests of the other tenants: shared agents are DB-only, always.
-    if ((await getTenantsForAgent(a)).length === 1) qualifiers.push(a)
+    // scripts) to requests of the other tenants: shared agents are DB-only, always. Shared is
+    // judged on the served set, so the tenant the agent coordinates counts next to the enabled ones.
+    if ((await getServedTenantIds(a)).length === 1) qualifiers.push(a)
   }
   return qualifiers
 }

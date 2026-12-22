@@ -48,6 +48,7 @@ vi.mock('../db.js', () => ({
   listSkillFiles: vi.fn((id: string) => Promise.resolve(files.get(id) ?? [])),
   getEnabledAgentsForTenant: vi.fn((t: string) => Promise.resolve(avail.get(t) ?? [])),
   getTenantsForAgent: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
+  getServedTenantIds: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
   seedSkillFileIfAbsent: vi.fn(),
 }))
 

@@ -43,6 +43,8 @@ vi.mock('../db.js', () => ({
   listSkillAccess: vi.fn((id: string) => Promise.resolve((grants.get(id) ?? []).map(t => ({ skill_id: id, tenant_id: t })))),
   getEnabledAgentsForTenant: vi.fn((t: string) => Promise.resolve(avail.get(t) ?? [])),
   getTenantsForAgent: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
+  // no coordinator here: the served set is the enabled set (the coordinator is in tenant-skill-coordinator.test.ts)
+  getServedTenantIds: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
   listSkillFiles: vi.fn(() => Promise.resolve([])),
   seedSkillFileIfAbsent: vi.fn(() => Promise.resolve(true)),
 }))
@@ -51,7 +53,7 @@ import {
   findMissingSkillFiles, findSkillFileGaps, importCompanionFilesOfDir, importSkillCompanionFilesFromDisk,
   regenSingleSkillFile, regenSkillFilesFromSQL, regenTenantSkillFiles, regenTenantSkillFilesForAgentChange, removeGeneratedSkillFile, tenantSkillDirName,
 } from '../web/skill-regen.js'
-import { getEnabledAgentsForTenant, getTenantsForAgent, listAllSkills, listSkillAccess, listSkillFiles, seedSkillFileIfAbsent } from '../db.js'
+import { getEnabledAgentsForTenant, getServedTenantIds, getTenantsForAgent, listAllSkills, listSkillAccess, listSkillFiles, seedSkillFileIfAbsent } from '../db.js'
 import { currentDbContext, runAs } from '../db/context.js'
 
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
@@ -238,6 +240,8 @@ describe('the regen reads across tenants as the system context', () => {
     vi.mocked(listSkillAccess).mockImplementation((id: string) => { rec(); return origAccess(id) })
     vi.mocked(getEnabledAgentsForTenant).mockImplementation((t: string) => { rec(); return origAvail(t) })
     vi.mocked(getTenantsForAgent).mockImplementation((a: string) => { rec(); return origTenants(a) })
+    const origServed = vi.mocked(getServedTenantIds).getMockImplementation()!
+    vi.mocked(getServedTenantIds).mockImplementation((a: string) => { rec(); return origServed(a) })
     try {
       row(ID, 'tenant-a')
       grants.set(ID, ['tenant-b'])
@@ -253,6 +257,7 @@ describe('the regen reads across tenants as the system context', () => {
       vi.mocked(listSkillAccess).mockImplementation(origAccess)
       vi.mocked(getEnabledAgentsForTenant).mockImplementation(origAvail)
       vi.mocked(getTenantsForAgent).mockImplementation(origTenants)
+      vi.mocked(getServedTenantIds).mockImplementation(origServed)
     }
   })
 

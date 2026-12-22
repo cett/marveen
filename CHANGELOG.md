@@ -20,6 +20,8 @@ Extract a version for release: `npm run release-notes -- <version>`
   is its own. Skill assign and unassign, delete, create, agent-local edit and import answer `404` for another tenant's
   agent, a shared agent and the main agent (in RBAC shadow mode too). Before, the on-disk skill of any agent could be
   overwritten or deleted through them.
+- **[Security]** **PROTECTION TOUCHED (stricter only):** tenant skill files are generated only under an agent that serves
+  one tenant, counting the tenant it coordinates. The next regeneration removes an unedited copy that no longer qualifies.
 - When an agent gets its first tenant (assignment, coordinator, re-enabled tenant), its own skills and their revisions
   move from `default` to that tenant in the same transaction. Not for the main agent. A change between two tenants moves
   nothing that already has a tenant.
