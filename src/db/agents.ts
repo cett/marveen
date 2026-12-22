@@ -8,7 +8,7 @@ import { writeAgentAuditLog } from './audit.js'
 import { skipOnPg } from './sqlite-only-guard.js'
 import { deactivatePlanForAgent } from './claude-plans.js'
 import { db } from './connection.js'
-import { DB_FILENAME, STORE_DIR } from '../config.js'
+import { DB_FILENAME, MAIN_AGENT_ID, STORE_DIR } from '../config.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
@@ -17,7 +17,7 @@ import { KanbanCard } from './kanban.js'
 import { Tenant, getTenantForMainAgent, COMPLETION_REPORT_PREFIX } from './observability.js'
 import { getEffectiveSettingValue } from '../settings-store.js'
 import { assertNoReservedMarker } from '../server-markers.js'
-import { currentTraceColumns } from './context.js'
+import { currentDbContext, currentTraceColumns } from './context.js'
 import { logger } from '../logger.js'
 
 export interface HeartbeatKanbanSummary {
@@ -840,6 +840,7 @@ export async function setTenantAgentAvailability(tenantId: string, agentId: stri
     // Disabling the agent for the tenant ends its use-time context for that tenant at once (the skill gate
     // fails closed until the agent's next prompt re-resolves the source).
     if (!enabled) await tx.run('DELETE FROM agent_tenant_context WHERE agent_id = ? AND tenant_id = ?', agentId, tenantId)
+    else await moveOwnSkillsToHomeTenant(tx, agentId)
     return (await tx.get('SELECT tenant_id, agent_id, enabled, updated_at FROM tenant_agent_availability WHERE tenant_id = ? AND agent_id = ?', tenantId, agentId)) as TenantAgentAvailability
   })
 }
@@ -867,8 +868,8 @@ export async function listEnabledAgentAvailability(): Promise<{ tenant_id: strin
  *  getEnabledAgentsForTenant, used for the Agents screen's per-tenant
  *  visibility chips. An agent with no rows at all (e.g. a fleet-internal
  *  agent never opted into any tenant) returns an empty array. */
-export async function getTenantsForAgent(agentId: string): Promise<string[]> {
-  const rows = (await dbx.all('SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1', agentId)) as { tenant_id: string }[]
+export async function getTenantsForAgent(agentId: string, h: SqlOps = dbx): Promise<string[]> {
+  const rows = (await h.all('SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1', agentId)) as { tenant_id: string }[]
   return rows.map(r => r.tenant_id)
 }
 
@@ -915,10 +916,38 @@ export async function agentBelongsToTenant(agentId: string, tenantId: string): P
  *  agentBelongsToTenant and the "shared agent" rule of the conversation ledger (an agent serving
  *  two or more tenants), so a coordinator that is also enabled for a second tenant counts as
  *  shared everywhere. */
-export async function getServedTenantIds(agentId: string): Promise<string[]> {
-  const primary = await getTenantForMainAgent(agentId)
-  const ids = await getTenantsForAgent(agentId)
+export async function getServedTenantIds(agentId: string, h: SqlOps = dbx): Promise<string[]> {
+  const primary = await getTenantForMainAgent(agentId, h)
+  const ids = await getTenantsForAgent(agentId, h)
   return primary && !ids.includes(primary.id) ? [primary.id, ...ids] : ids
+}
+
+/** The one home rule (src/db/skill-home.ts), on the set getServedTenantIds returns: none served is 'default', one is that
+ *  tenant, a shared agent has no home. */
+export function homeTenantOfServedSet(served: readonly string[]): string | null {
+  if (served.length === 0) return 'default'
+  return served.length === 1 ? served[0]! : null
+}
+
+/**
+ * An agent's own skills follow its first tenant. Called inside the transaction of a write that can ADD a tenant to the
+ * agent: when its home tenant is now one tenant other than 'default', its own rows and their revisions (a deleted skill's
+ * too) move from 'default' to it. Only 'default' rows move, so a change from one tenant to another carries nothing, and a
+ * second run changes nothing.
+ *
+ * It moves only for a caller above the tenants. A tenant's admin that assigns an agent to itself must not pull that
+ * agent's skills in: row-level security hides them from it on PostgreSQL, and SQLite has none, so it is checked here.
+ * The main agent is left out: its own token runs in 'default' and would lose its own rows.
+ */
+export async function moveOwnSkillsToHomeTenant(h: SqlOps, agentId: string): Promise<void> {
+  const caller = currentDbContext()?.role
+  if (agentId === MAIN_AGENT_ID || caller === 'tenant' || caller === 'agent') return
+  const home = homeTenantOfServedSet(await getServedTenantIds(agentId, h))
+  if (home === null || home === 'default') return
+  // substr, not LIKE: an exact, case-sensitive prefix with one SQL text on both engines
+  const prefix = `agent/${agentId}/`
+  await h.run(`UPDATE skill_revisions SET tenant_id = ? WHERE tenant_id = 'default' AND substr(skill_id, 1, ?) = ?`, home, prefix.length, prefix)
+  await h.run(`UPDATE skills SET tenant_id = ? WHERE tenant_id = 'default' AND is_global = 0 AND substr(id, 1, ?) = ?`, home, prefix.length, prefix)
 }
 
 /** The one "shared agent" rule: an agent that serves two or more tenants, given the set getServedTenantIds returns. Every

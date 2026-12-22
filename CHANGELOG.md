@@ -20,6 +20,9 @@ Extract a version for release: `npm run release-notes -- <version>`
   is its own. Skill assign and unassign, delete, create, agent-local edit and import answer `404` for another tenant's
   agent, a shared agent and the main agent (in RBAC shadow mode too). Before, the on-disk skill of any agent could be
   overwritten or deleted through them.
+- When an agent gets its first tenant (assignment, coordinator, re-enabled tenant), its own skills and their revisions
+  move from `default` to that tenant in the same transaction. Not for the main agent. A change between two tenants moves
+  nothing that already has a tenant.
 - An agent saves and deletes its own skills in its own tenant. A new row is owned by the agent's home tenant, and a
   canonical file is generated only from a `fleet` row or a row of that tenant. Migration 0014 (PostgreSQL) moves the
   existing agent skills; it needs the owner database URL.

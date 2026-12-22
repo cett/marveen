@@ -13,7 +13,7 @@
 
 import { MAIN_AGENT_ID } from '../config.js'
 import { parseCanonicalSkillId } from '../skill-class.js'
-import { getServedTenantIds } from './agents.js'
+import { getServedTenantIds, homeTenantOfServedSet } from './agents.js'
 import { runAs, SKILL_HOME_JOB } from './context.js'
 import { getSkill } from './tasks.js'
 
@@ -29,8 +29,7 @@ export async function resolveSkillHomeTenant(agentId: string): Promise<string | 
   // would answer 'default' for an agent of another tenant. The narrow system context hands back ONE value.
   return runAs.system(SKILL_HOME_JOB, async () => {
     const served = await getServedTenantIds(agentId)
-    if (served.length === 0) return 'default'
-    return served.length === 1 ? served[0]! : null
+    return homeTenantOfServedSet(served)
   })
 }
 
