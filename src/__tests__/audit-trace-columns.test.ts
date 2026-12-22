@@ -1,7 +1,6 @@
 // The central audit writers: every journal row carries the trace of the context it was written in (NULL outside any traced
 // context), and the value is the server's own (the context), never an argument. These cells run on both engines
-// (useTestDb). The migration cells of migration 0088 (the ADD COLUMN statements, the column shape, the half-applied re-run)
-// are SQLite's and live in audit-trace-columns-migration.test.ts.
+// (useTestDb).
 //
 // Privacy: neutral fixtures only (agent-a, user-a, card-a, task-a).
 
