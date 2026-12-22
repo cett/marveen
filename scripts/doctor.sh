@@ -228,6 +228,21 @@ else
   fail "scripts/gate-onfailure-check.py missing"
 fi
 
+# --- Skill lint (WARN only) ---
+# scripts/skill-lint.py, read-only: a linked or scripts/, references/, assets/ file that a SKILL.md names and that
+# does not exist, a name that is not the folder name, a placeholder left in the name. A warning, never a failure.
+echo -e "\n${BOLD}Skill lint${RESET}"
+if [ -f scripts/skill-lint.py ]; then
+  SKILL_LINT_ERR=$(python3 scripts/skill-lint.py 2>&1 >/dev/null); SKILL_LINT_RC=$?
+  case "$SKILL_LINT_RC" in
+    0)  ok "skill-lint: no finding" ;;
+    42) warn "$SKILL_LINT_ERR (full list: python3 scripts/skill-lint.py)" ;;
+    *)  warn "skill-lint: could not run (exit $SKILL_LINT_RC)${SKILL_LINT_ERR:+: $SKILL_LINT_ERR}" ;;
+  esac
+else
+  warn "scripts/skill-lint.py missing"
+fi
+
 # --- .env keys ---
 echo -e "\n${BOLD}.env keys${RESET}"
 for key in MAIN_AGENT_ID BOT_NAME TELEGRAM_BOT_TOKEN ALLOWED_CHAT_ID; do
