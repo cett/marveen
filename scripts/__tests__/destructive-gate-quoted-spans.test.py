@@ -35,6 +35,7 @@ GATE = os.path.join(_HOOKS, "destructive-gate.py")
 SUBST = os.path.join(_HOOKS, "shell_subst.py")
 CASES = os.path.join(_HOOKS, "shell-subst-cases.json")
 sys.path.insert(0, _HERE)
+import hook_test_isolation  # noqa: E402  no launcher identity, no live dashboard: before any hook runs
 from timing_budget import assert_linear_cpu  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate_quoted_spans", GATE)

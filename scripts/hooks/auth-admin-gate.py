@@ -205,7 +205,9 @@ def _audit(agent_id, reason_hash):
         import agent_token  # noqa: E402
         import urllib.request  # noqa: E402
         root = _install_root()
-        auth = agent_token.resolve(agent_id=agent_id, store_dir=os.path.join(root, 'store'))
+        # The token and the body id of the send: the launcher's agent when it names one (see agent_token.send_identity).
+        sender = agent_token.send_identity(agent_id)
+        auth = agent_token.resolve(agent_id=sender, store_dir=os.path.join(root, 'store'))
         if not auth.token:
             return
         import dashboard_api  # noqa: E402  the shared resolver: DASHBOARD_BASE_URL, WEB_PORT, the install's .env
@@ -213,7 +215,7 @@ def _audit(agent_id, reason_hash):
         urllib.request.urlopen(
             urllib.request.Request(
                 base + '/api/hook-audit',
-                data=json.dumps({'agent_id': agent_id, 'hook_type': 'PreToolUse', 'verdict': 'deny',
+                data=json.dumps({'agent_id': sender, 'hook_type': 'PreToolUse', 'verdict': 'deny',
                                  'tool_name': 'Bash', 'reason': reason_hash,
                                  # The raw session id as the trace of the row (the server drops anything else).
                                  'trace_id': _EVENT['session_id'] if isinstance(_EVENT['session_id'], str) else None,

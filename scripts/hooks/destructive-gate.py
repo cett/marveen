@@ -225,10 +225,12 @@ _EVENT = {'session_id': None}
 
 
 def _notify_block(agent_id, tool_name, reason):
-    auth = agent_token.resolve(agent_id=agent_id, store_dir=os.path.join(_project_root(), 'store'))
+    # The token and the body id of the send: the launcher's agent when it names one (see agent_token.send_identity).
+    sender = agent_token.send_identity(agent_id)
+    auth = agent_token.resolve(agent_id=sender, store_dir=os.path.join(_project_root(), 'store'))
     base_url = f'http://localhost:{_web_port()}/api'
     _post(base_url, auth, '/hook-audit', {
-        'agent_id': agent_id,
+        'agent_id': sender,
         'hook_type': 'PreToolUse',
         'verdict': 'deny',
         'tool_name': tool_name,

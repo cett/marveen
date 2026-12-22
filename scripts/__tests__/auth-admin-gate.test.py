@@ -27,6 +27,10 @@ import warnings
 
 warnings.simplefilter('ignore', ResourceWarning)   # fixture files are written with open().write()
 
+# Isolation (the shared module, see hook_test_isolation.py): before any subprocess cell runs the gate.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_test_isolation  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # in the repo: scripts/__tests__ -> scripts/hooks/auth-admin-gate.py ; in the hand-off folder: next to this file
 _CANDIDATES = [
@@ -2237,6 +2241,8 @@ class TestTable(unittest.TestCase):
 # the exit-code contract through a real subprocess
 # ---------------------------------------------------------------------------------------------
 def run_gate(event, raw=None, env_extra=None, path=GATE_RUN, timeout=30):
+    # Isolation: hook_test_isolation (imported at the top) keeps the launcher's identity and the live dashboard away.
+    # NO_AUDIT below keeps the send off as well.
     env = dict(os.environ)
     env.update(FX.env)
     env['AUTH_ADMIN_GATE_NO_AUDIT'] = '1'

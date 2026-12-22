@@ -135,11 +135,13 @@ def _post(base_url: str, auth, endpoint: str, payload: dict) -> None:
 
 
 def _notify_block(agent_id, session_id, tool_name, reason, content_hash) -> None:
-    auth = agent_token.resolve(agent_id=agent_id, store_dir=os.path.join(_project_root(), 'store'))
+    # The token, the body id and the message sender of the send: the launcher's agent when it names one (agent_token.send_identity).
+    sender = agent_token.send_identity(agent_id)
+    auth = agent_token.resolve(agent_id=sender, store_dir=os.path.join(_project_root(), 'store'))
     base_url = f'http://localhost:{_web_port()}/api'
 
     _post(base_url, auth, '/hook-audit', {
-        'agent_id': agent_id,
+        'agent_id': sender,
         'hook_type': 'PostToolUse',
         'verdict': 'deny',
         'tool_name': tool_name,
@@ -153,10 +155,10 @@ def _notify_block(agent_id, session_id, tool_name, reason, content_hash) -> None
     # row. Jarvis is the fleet's supervision channel and relays urgent
     # inter-agent messages to Telegram itself.
     _post(base_url, auth, '/messages', {
-        'from': agent_id or 'unknown',
+        'from': sender or 'unknown',
         'to': 'jarvis',
         'content': (
-            f"[HOOK-ALERT] post-tool-injection-gate BLOKKOLT: agent={agent_id or '?'} "
+            f"[HOOK-ALERT] post-tool-injection-gate BLOKKOLT: agent={sender or '?'} "
             f"tool={tool_name} reason={reason} session={session_id or '?'}. "
             f"Reszletek: GET /api/hook-audit?verdict=deny"
         ),
