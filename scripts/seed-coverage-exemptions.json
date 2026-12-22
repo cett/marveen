@@ -1,0 +1,7 @@
+{
+  "exemptions": {
+    "auto-update": "Opt-in and off by default (AUTO_UPDATE_ENABLED in .env). Fork installs are updated by hand; the Claude CLI update is the claude-update schedule.",
+    "bumblebee-hygiene-scan": "Temporary: the bumblebee binary is missing (it needs a Go build from the upstream source), so the seed would exit silently. Register it once the binary is built.",
+    "rbac-shadow-monitor": "enforce mode; to be registered when the RBAC mode is switched to shadow"
+  }
+}
