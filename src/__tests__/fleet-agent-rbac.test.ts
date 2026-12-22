@@ -8,6 +8,7 @@ import {
   ALL_PERMISSIONS, ALL_ROLES, FLEET_AGENT_PERMISSIONS, ENDPOINT_PERMISSION_TABLE, hasPermission,
   resolveRequiredPermission, type Permission, type Role,
 } from '../web/rbac.js'
+import { normalizePath } from '../web/routes/versioning.js'
 
 const HUMAN_NON_ADMIN: Role[] = ['agent', 'read_only', 'viewer']
 
@@ -61,6 +62,22 @@ describe('the fleet_agent role', () => {
   it('keeps the listing and admin sub-resources admin-only', () => {
     for (const [m, p] of [['GET', '/api/hook-audit'], ['POST', '/api/hook-audit/prune'], ['GET', '/api/skills/sql/x/access'], ['PUT', '/api/skills/sql/x/access/t'], ['DELETE', '/api/skills/sql/x/access/t']] as const) {
       expect(resolveRequiredPermission(m, p) ?? 'admin:all', `${m} ${p}`).toBe('admin:all')
+    }
+  })
+
+  // The skills/sql rows are prefix rows. The file-based routes (/api/skills/<name>, with ?agent= for any agent's
+  // directory) must not fall under them: a name that starts with 'sql', or 'sql%2F..%2F<name>', did.
+  it('gives the skills/sql permissions to that segment only, not to a skill name that starts with sql', () => {
+    // as web.ts sees it: url.pathname keeps the percent-encoding, the version prefix is normalised away
+    const gatePath = (p: string): string => normalizePath(new URL(`http://localhost${p}`).pathname).path
+    for (const raw of ['/api/skills/sqlnotes', '/api/skills/sql%2F..%2Fnotes', '/api/v1/skills/sqlnotes', '/api/skills/sqlnotes/assign', '/api/skills/sql%2F..%2Fnotes/assign']) {
+      for (const m of ['GET', 'POST', 'PUT', 'DELETE']) {
+        expect(resolveRequiredPermission(m, gatePath(raw)), `${m} ${raw}`).toBe('admin:all')
+      }
+    }
+    for (const raw of ['/api/skills/sql', '/api/skills/sql/x', '/api/v1/skills/sql/agent%2Fa%2Fx']) {
+      expect(resolveRequiredPermission('GET', gatePath(raw)), raw).toBe('skills:read')
+      expect(resolveRequiredPermission('PUT', gatePath(raw)), raw).toBe('skills:write')
     }
   })
 })
