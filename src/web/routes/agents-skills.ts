@@ -15,6 +15,7 @@ import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractR
 import { skillActorFromRoute } from '../skill-actor.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
 import type { RouteContext } from './types.js'
+import { isInstallSkill } from '../../skill-class.js'
 import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, type SkillRow, type CreateSkillResult } from '../../db.js'
 
 // Marveen's skills live at the global ~/.claude/skills/ path (shared with
@@ -55,13 +56,12 @@ type AgentSkill = {
 }
 
 // Map a skills-table row to the dashboard's AgentSkill shape. Every row
-// reachable here has tenant_id 'fleet' (materialize-skills.ts / createSkill
-// only ever seed fleet rows for file-backed skills), and regen guarantees a
-// fleet row has a matching on-disk SKILL.md, so hasSkillMd is always true.
+// reachable here is an install skill (a canonical id), and regen keeps its
+// SKILL.md on disk.
 function skillRowToAgentSkill(row: SkillRow, source: 'agent' | 'global', deletable: boolean): AgentSkill {
   return {
     name: row.name,
-    hasSkillMd: row.tenant_id === 'fleet',
+    hasSkillMd: isInstallSkill(row),
     description: row.description,
     source,
     deletable,

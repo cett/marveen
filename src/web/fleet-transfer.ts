@@ -44,6 +44,7 @@ import { auditAutonomyLevelChange, resolveAutonomyAuditTenant } from './autonomy
 import type { SqlOps } from '../db/facade.js'
 import { isBlankContent } from '../blank-content.js'
 import { frontmatterBlock } from './skill-frontmatter-name.js'
+import { isInstallSkill } from '../skill-class.js'
 
 // ---------------------------------------------------------------------------
 // Schema version -- bump when the JSON shape changes incompatibly.
@@ -775,7 +776,8 @@ async function listGlobalSkillsFromSQL(): Promise<SkillExport[]> {
 async function listAgentSkillsFromSQL(agentId: string): Promise<SkillExport[]> {
   const prefix = `agent/${agentId}/`
   return (await listLiveSkills())
-    .filter(r => r.tenant_id === 'fleet' && r.id.startsWith(prefix))
+    // the agent's own skills belong to its home tenant, not to 'fleet' (src/skill-class.ts)
+    .filter(r => isInstallSkill(r) && r.id.startsWith(prefix))
     .map(r => ({ name: r.id.slice(prefix.length), skillMd: r.content }))
 }
 

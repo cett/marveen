@@ -6,6 +6,7 @@ import { runAs, SKILL_GRANTS_JOB } from './db/context.js'
 import type { SkillActor } from './db/skill-revisions.js'
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath } from './skill-files.js'
 import { stripGeneratedHeader } from './skill-header.js'
+import { isInstallSkill } from './skill-class.js'
 import { tenantSkillDirName } from './web/skill-regen.js'
 
 // DB side of scripts/hooks/skill-sql-sync.py: a skill file an agent edited on
@@ -81,7 +82,7 @@ export async function syncTenantSkill(headerId: string, agentId: string, dirName
   if (!SEGMENT.test(agentId)) return { ok: false, message: 'agent_id must be a plain agent name' }
   if (dirName !== tenantSkillDirName(headerId)) return ignored(`tenant header id ${headerId} does not match directory ${dirName}, ignored`)
   const row = await getSkill(headerId)
-  if (!row || row.tenant_id === 'fleet') return ignored(`no tenant skill ${headerId} in the DB, ignored`)
+  if (!row || isInstallSkill(row)) return ignored(`no tenant skill ${headerId} in the DB, ignored`)
   if (!await agentQualifies(headerId, row.tenant_id, agentId)) return ignored(`agent ${agentId} does not qualify for tenant skill ${headerId}, ignored`)
   const gated = await touchContent(headerId, content, actor)
   if (gated) return gated
@@ -101,7 +102,7 @@ export async function syncCompanionFile(
   if (!row) return ignored(`no skill ${skillId} in the DB yet, companion ignored`)
   if (tenantAgent !== null) {
     if (!SEGMENT.test(tenantAgent)) return { ok: false, message: 'tenant_agent must be a plain agent name' }
-    if (row.tenant_id === 'fleet' || !await agentQualifies(skillId, row.tenant_id, tenantAgent)) {
+    if (isInstallSkill(row) || !await agentQualifies(skillId, row.tenant_id, tenantAgent)) {
       return ignored(`agent ${tenantAgent} does not qualify for tenant skill ${skillId}, ignored`)
     }
   }

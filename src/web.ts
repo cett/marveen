@@ -880,6 +880,10 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       // Skills that are in the DB but not on disk (fresh restore, regen switched off, a failed write): say so once.
       const gaps = await findSkillFileGaps()
       const missing = gaps.skillFiles.length + gaps.companionFiles.length + gaps.tenantCopies.length
+      if (gaps.foreignRows) {
+        // A count only: the ids are the data of another tenant.
+        logger.warn({ rows: gaps.foreignRows.length }, 'Canonical skill rows belong to a tenant that is not the home tenant of their agent; no file is generated from them (see `npx tsx scripts/regen-skills.ts --check`)')
+      }
       if (missing > 0) {
         logger.warn(
           { skills: gaps.skillFiles.length, companionFiles: gaps.companionFiles.length, tenantCopies: gaps.tenantCopies.length, sample: [...gaps.skillFiles, ...gaps.companionFiles, ...gaps.tenantCopies].slice(0, 5) },

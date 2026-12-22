@@ -5,6 +5,8 @@ import {
   getHookContext, getHookTenantFacts, getWatchdogHandoffFacts, listHookTenantSkills, readHookSkillContent, recordHookContext,
   type HookSource,
 } from '../../db/hook-tenant-reads.js'
+import { resolveSkillHomeTenant } from '../../db/skill-home.js'
+import { parseCanonicalSkillId } from '../../skill-class.js'
 import { getPriorHandoff, recordWatchdogTelemetry, WATCHDOG_MAX_SPANS } from '../../db/hook-watchdog-record.js'
 import type { RouteContext } from './types.js'
 
@@ -142,8 +144,20 @@ export async function tryHandleHooksTenant(ctx: RouteContext): Promise<boolean> 
     const { context, serves } = await getHookContext(agentId)
     // Only the skills a target names: the hook never receives the catalog, and never a skill's content.
     const skills = []
+    let home: string | null | undefined
     for (const s of await listHookTenantSkills()) {
-      const dir = tenantSkillDirName(s.id)
+      let dir = tenantSkillDirName(s.id)
+      // An agent's own skills are canonical rows (agent/<agent>/<dir>) of its home tenant. Another agent's row is not
+      // loadable by this caller and must not match by name (it would refuse the caller's own skill of that name). The
+      // caller's own row of its home tenant is its own skill: never gated. Its own row of ANOTHER tenant (the agent moved,
+      // or serves two tenants now) stays gated, under the directory name its file has.
+      const canonical = parseCanonicalSkillId(s.id)
+      if (canonical?.scope === 'agent') {
+        if (canonical.agentId !== agentId) continue
+        if (home === undefined) home = await resolveSkillHomeTenant(agentId)
+        if (home === s.tenant_id) continue
+        dir = canonical.dir
+      }
       // the head decides almost every row; a row whose frontmatter may run past the cut is read in full (the same answer as a full read)
       const names = [s.name, await frontmatterNameOfHead(s.head, s.truncated, () => readHookSkillContent(s.id)), dir].filter((n): n is string => Boolean(n))
       const hit = targets.some((t) => t.kind === 'skill'

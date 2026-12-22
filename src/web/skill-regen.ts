@@ -20,9 +20,13 @@
  * regen, removed only by an explicit delete of the file or skill (and then only
  * while still byte-equal to the deleted row).
  *
- * Tenant skills (tenant_id != 'fleet') are generated only under the agents of
- * the owning tenant and of the tenants they are granted to (see the "tenant
- * skills" section below); a tenant with no agent keeps its skills DB-only.
+ * Two classes of rows (src/skill-class.ts). Install skills (tenant 'fleet', or a
+ * canonical id `agent/<agent>/<dir>` / `global/<dir>`) are generated at the one
+ * canonical path, and only while invariant I1 holds (src/db/skill-home.ts): the
+ * row is 'fleet' or belongs to the home tenant of the agent in the id.
+ * Tenant skills (all others) are generated only under the agents of the owning
+ * tenant and of the tenants they are granted to (see the "tenant skills" section
+ * below); a tenant with no agent keeps its skills DB-only.
  */
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs'
 import { dirname, join, normalize, sep } from 'node:path'
@@ -34,6 +38,8 @@ import { PROJECT_ROOT, MAIN_AGENT_ID, SKILL_SQL_REGEN, TENANT_SKILL_FILES } from
 import { listAllSkills, getSkill, listSkillAccess, getEnabledAgentsForTenant, getTenantsForAgent, listSkillFiles, seedSkillFileIfAbsent, type SkillRow, type SkillFileRow, type SkillActor, type SkillWriteMeta } from '../db.js'
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
 import { addGeneratedHeader, stripGeneratedHeader, readGeneratedHeader } from '../skill-header.js'
+import { isInstallSkill, parseCanonicalSkillId } from '../skill-class.js'
+import { mayGenerateCanonicalFile, splitByHomeTenant } from '../db/skill-home.js'
 import { createKeyedSerializer } from './keyed-serializer.js'
 import { runAs, SKILL_REGEN_JOB } from '../db/context.js'
 
@@ -144,12 +150,22 @@ async function regenSkillFilesFromSQLLocked(dryRun = false, forceEnabled = false
     logger.error({ err }, 'skill-regen: failed to query skills table')
     return { enabled: true, written: 0, skipped: 0, errors: 1 }
   }
-  // Only a live fleet skill is written. A fleet skill that is not live (revoked) has its generated files taken away
-  // instead, and a tenant skill goes through reconcileTenantSkill whatever its status: that one writes a live skill
-  // to its recipients and removes the copies of a skill that is not live.
-  const rows = allRows.filter(r => r.tenant_id === 'fleet' && r.status === 'live')
-  const retiredRows = allRows.filter(r => r.tenant_id === 'fleet' && r.status !== 'live')
-  const tenantRows = allRows.filter(r => r.tenant_id !== 'fleet')
+  // Only a live install skill is written. An install skill that is not live (revoked) has its generated files taken
+  // away instead, and a tenant skill goes through reconcileTenantSkill whatever its status: that one writes a live
+  // skill to its recipients and removes the copies of a skill that is not live.
+  const liveInstallRows = allRows.filter(r => isInstallSkill(r) && r.status === 'live')
+  // Removal is not held to I1: the id is the primary key, so the file at that path can only be a copy of this row.
+  const retiredRows = allRows.filter(r => isInstallSkill(r) && r.status !== 'live')
+  const tenantRows = allRows.filter(r => !isInstallSkill(r))
+  let rows: SkillRow[]
+  try {
+    const split = await splitByHomeTenant(liveInstallRows)
+    rows = split.home
+    skipped += split.foreign.length   // I1: not written; the gap check names them
+  } catch (err) {
+    logger.error({ err }, 'skill-regen: the home tenants of the agents could not be read')
+    return { enabled: true, written: 0, skipped: 0, errors: 1 }
+  }
 
   for (const row of retiredRows) {
     if (dryRun) {
@@ -249,7 +265,7 @@ export interface SingleRegenResult {
    * SKILL.md that differed from the row (edited by hand) was moved aside to a name the loader does not read; the new
    * paths are in `quarantined`.
    */
-  reason: 'disabled' | 'not_found' | 'not_file_backed' | 'unrecognized_id' | 'content_equal' | 'write_error' | 'not_live' | 'quarantined' | null
+  reason: 'disabled' | 'not_found' | 'not_file_backed' | 'unrecognized_id' | 'content_equal' | 'write_error' | 'not_live' | 'quarantined' | 'not_home_tenant' | null
   quarantined?: string[]
 }
 
@@ -260,8 +276,9 @@ export interface SingleRegenResult {
  * createSkill()/updateSkill() so an edit reaches disk (and therefore the
  * Claude Code loader) without waiting for the next startup regen.
  *
- * Tenant-scoped skills (tenant_id !== 'fleet') are reconciled across the agents
- * of their tenants; with no such agent the call is a no-op ('not_file_backed').
+ * Tenant skills are reconciled across the agents of their tenants; with no such
+ * agent the call is a no-op ('not_file_backed'). An install skill whose row is
+ * not of the home tenant of its agent (I1) is not written ('not_home_tenant').
  *
  * @param forceEnabled Bypass the SKILL_SQL_REGEN kill-switch (CLI/test use only).
  */
@@ -274,7 +291,7 @@ async function regenSingleSkillFileLocked(id: string, forceEnabled = false): Pro
   if (!row) return { written: false, skipped: false, reason: 'not_found' }
   if (row.status !== 'live') {
     // A skill that is not live is never written: its generated files are taken away instead (a revoke ends here).
-    if (row.tenant_id !== 'fleet') {
+    if (!isInstallSkill(row)) {
       const t = await reconcileTenantSkill(row, false)
       if (t.errors > 0) return { written: false, skipped: false, reason: 'write_error' }
       if (t.quarantined.length > 0) return { written: false, skipped: false, reason: 'quarantined', quarantined: t.quarantined }
@@ -286,7 +303,7 @@ async function regenSingleSkillFileLocked(id: string, forceEnabled = false): Pro
     if (r.removed) return { written: false, skipped: false, reason: null }
     return { written: false, skipped: true, reason: 'not_live' }
   }
-  if (row.tenant_id !== 'fleet') {
+  if (!isInstallSkill(row)) {
     const t = await reconcileTenantSkill(row, false)
     if (t.errors > 0) return { written: false, skipped: false, reason: 'write_error' }
     if (t.written > 0) return { written: true, skipped: false, reason: null }
@@ -298,6 +315,7 @@ async function regenSingleSkillFileLocked(id: string, forceEnabled = false): Pro
 
   const targetPath = resolveSkillPath(id)
   if (!targetPath) return { written: false, skipped: false, reason: 'unrecognized_id' }
+  if (!await mayGenerateCanonicalFile(row)) return { written: false, skipped: true, reason: 'not_home_tenant' }
 
   const outcome = writeSkillFileToDisk(id, targetPath, row.content, false)
   if (outcome === 'error') return { written: false, skipped: false, reason: 'write_error' }
@@ -343,12 +361,21 @@ function quarantineSkillFile(path: string, id: string): string | null {
  *
  * @param id       The deleted skill's SQL id.
  * @param content  The deleted row's content (read BEFORE the DB delete).
- * @param tenantId The deleted row's tenant_id; non-fleet skills are removed from every agent that holds a generated copy.
+ * @param tenantId The deleted row's tenant_id; tenant skills are removed from every agent that holds a generated copy.
  * @param files    The deleted skill's companion file rows (read BEFORE the DB delete); the ones still byte-equal on disk are removed too.
  */
 function removeGeneratedSkillFileLocked(id: string, content: string, tenantId: string, files: SkillFileRow[] = []): RemoveGeneratedResult {
   if (!SKILL_SQL_REGEN) return { removed: false, reason: 'disabled' }
   return removeGeneratedFilesOfSkill(id, content, tenantId, files)
+}
+
+/**
+ * The rows whose canonical file a removal may take away: a 'fleet' row, and an agent's own row of any tenant (the id is
+ * the primary key, so a file at that path can only be a copy of this row, also after the agent changed tenants). A
+ * `global/` file is 'fleet' only (I1): a tenant row with such an id never had it and never takes it away.
+ */
+function hasCanonicalFile(id: string, tenantId: string): boolean {
+  return tenantId === 'fleet' || parseCanonicalSkillId(id)?.scope === 'agent'
 }
 
 /**
@@ -360,7 +387,7 @@ function removeGeneratedSkillFileLocked(id: string, content: string, tenantId: s
  * tenant skill that is not live goes through reconcileTenantSkill.
  */
 function removeGeneratedFilesOfSkill(id: string, content: string, tenantId: string, files: SkillFileRow[], quarantineModified = false): RemoveGeneratedResult {
-  if (tenantId !== 'fleet') return removeTenantSkillFiles(id, content, files)
+  if (!hasCanonicalFile(id, tenantId)) return removeTenantSkillFiles(id, content, files)
   const targetPath = resolveSkillPath(id)
   if (!targetPath) return { removed: false, reason: 'unrecognized_id' }
   if (!existsSync(targetPath)) return { removed: false, reason: 'absent' }
@@ -520,7 +547,7 @@ function removeGeneratedCompanionFileLocked(id: string, relPath: string, content
   if (!SKILL_SQL_REGEN) return 0
   let removed = 0
   const taken = (r: ReturnType<typeof removeCompanionFile>): boolean => r === 'removed' || r === 'quarantined'
-  if (tenantId === 'fleet') {
+  if (hasCanonicalFile(id, tenantId)) {
     const skillMd = resolveSkillPath(id)
     if (skillMd && taken(removeCompanionFile(dirOfSkillMd(skillMd), relPath, content, quarantineModified))) removed++
     return removed
@@ -606,7 +633,8 @@ async function importCompanionFilesOfDirImpl(
 async function importSkillCompanionFilesFromDiskImpl(dryRun = false): Promise<CompanionImportResult> {
   const total: CompanionImportResult = { seeded: 0, skipped: 0, errors: 0 }
   let rows: SkillRow[]
-  try { rows = (await liveSkills()).filter(r => r.tenant_id === 'fleet') } catch (err) {
+  // I1 both ways: the files of an agent's directory are not read into a row of a tenant that is not the agent's.
+  try { rows = (await splitByHomeTenant((await liveSkills()).filter(isInstallSkill))).home } catch (err) {
     logger.error({ err }, 'skill-regen: failed to query skills table for companion import')
     return { ...total, errors: 1 }
   }
@@ -623,8 +651,8 @@ async function importSkillCompanionFilesFromDiskImpl(dryRun = false): Promise<Co
 
 // --- tenant skills ---------------------------------------------------------
 //
-// A skill with tenant_id != 'fleet' is generated under the agents of the tenant
-// that owns it and of every tenant it is granted to (skill_tenant_access), as
+// A tenant skill (not an install skill, src/skill-class.ts) is generated under the agents of
+// the tenant that owns it and of every tenant it is granted to (skill_tenant_access), as
 // <agents>/<agentId>/.claude/skills/<dir>/SKILL.md with a "tenant skill <id>"
 // header. Recipients are the agents with an enabled row in
 // tenant_agent_availability that exist on disk; a fleet/global skill granted to
@@ -835,7 +863,7 @@ async function generateTenantSkillFilesForAgentLocked(agentId: string, forceEnab
   const total = { written: 0, skipped: 0, errors: 0 }
   if (!SKILL_SQL_REGEN && !forceEnabled) return total
   for (const row of await liveSkills()) {
-    if (row.tenant_id === 'fleet' || !(await tenantSkillQualifiers(row)).includes(agentId)) continue
+    if (isInstallSkill(row) || !(await tenantSkillQualifiers(row)).includes(agentId)) continue
     const out: TenantReconcile = { written: 0, skipped: 0, errors: 0, removed: 0, recipients: 0, quarantined: [] }
     writeTenantCopy(row, agentId, await safeListSkillFiles(row.id), false, out)
     total.written += out.written; total.skipped += out.skipped; total.errors += out.errors
@@ -883,7 +911,7 @@ async function regenTenantSkillFilesLocked(tenantId: string, forceEnabled = fals
   const total = { written: 0, removed: 0, errors: 0 }
   if (!SKILL_SQL_REGEN && !forceEnabled) return total
   for (const row of await listAllSkills()) {
-    if (row.tenant_id === 'fleet') continue
+    if (isInstallSkill(row)) continue
     if (row.tenant_id !== tenantId && !(await listSkillAccess(row.id)).some(g => g.tenant_id === tenantId)) continue
     const t = await reconcileTenantSkill(row, false)
     total.written += t.written
@@ -922,7 +950,7 @@ async function findMissingSkillFilesImpl(): Promise<string[]> {
   const missing: string[] = []
   let rows
   try {
-    rows = (await liveSkills()).filter(r => r.tenant_id === 'fleet')
+    rows = (await splitByHomeTenant((await liveSkills()).filter(isInstallSkill))).home
   } catch (err) {
     // not "nothing is missing": a check that could not read the table says so (no caller outside the tests uses this one today)
     logger.error({ err }, 'skill-regen: the missing-file check could not read the skills table')
@@ -936,12 +964,14 @@ async function findMissingSkillFilesImpl(): Promise<string[]> {
 }
 
 export interface SkillFileGaps {
-  /** Fleet skill ids whose SKILL.md is missing. */
+  /** Install skill ids whose SKILL.md is missing. */
   skillFiles: string[]
   /** "<skill id>:<rel path>" of DB companion files missing (or with an unsafe path) on disk. */
   companionFiles: string[]
   /** "<tenant skill id>@<agent>" of expected tenant copies that are missing. */
   tenantCopies: string[]
+  /** Canonical skill ids whose row is not of the home tenant of the agent (I1): nothing is generated from them. Absent when there is none. */
+  foreignRows?: string[]
 }
 
 /**
@@ -955,6 +985,7 @@ async function findSkillFileGapsImpl(): Promise<SkillFileGaps> {
   for (const item of await findSkillFileGapItemsImpl()) {
     if (item.kind === 'skill') gaps.skillFiles.push(item.label)
     else if (item.kind === 'companion') gaps.companionFiles.push(item.label)
+    else if (item.kind === 'foreign') (gaps.foreignRows ??= []).push(item.label)
     else gaps.tenantCopies.push(item.label)
   }
   return gaps
@@ -962,7 +993,7 @@ async function findSkillFileGapsImpl(): Promise<SkillFileGaps> {
 
 /** One missing file, with the tenant that owns the skill (`fleet` for a global skill): the CLI decides what it may print. */
 export interface SkillFileGapItem {
-  kind: 'skill' | 'companion' | 'tenant'
+  kind: 'skill' | 'companion' | 'tenant' | 'foreign'
   /** The same label the string lists carry: the skill id, "<id>:<rel path>" or "<id>@<agent>". */
   label: string
   tenantId: string
@@ -1004,8 +1035,14 @@ async function findSkillFileGapItemsImpl(): Promise<SkillFileGapItem[]> {
       if (!t || !existsSync(t)) items.push({ kind: 'companion', label: `${row.id}:${f.rel_path}`, tenantId: row.tenant_id })
     }
   }
+  let foreign: Set<string>
+  try { foreign = new Set((await splitByHomeTenant(rows.filter(isInstallSkill))).foreign.map(r => r.id)) } catch (err) {
+    logger.error({ err }, 'skill-regen: the gap check could not read the home tenants of the agents')
+    throw new SkillFileGapCheckError('the home tenants of the agents could not be read', err)
+  }
   for (const row of rows) {
-    if (row.tenant_id === 'fleet') {
+    if (isInstallSkill(row)) {
+      if (foreign.has(row.id)) { items.push({ kind: 'foreign', label: row.id, tenantId: row.tenant_id }); continue }
       const p = resolveSkillPath(row.id)
       if (!p) continue
       if (!existsSync(p)) items.push({ kind: 'skill', label: row.id, tenantId: row.tenant_id })

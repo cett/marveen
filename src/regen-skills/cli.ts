@@ -73,6 +73,7 @@ const GAP_LABELS: Record<SkillFileGapItem['kind'], string> = {
   skill: 'SKILL.md missing',
   companion: 'companion file missing',
   tenant: 'tenant copy missing',
+  foreign: 'not generated, the row is not of the home tenant of the agent',
 }
 
 /**
@@ -90,14 +91,15 @@ async function reportGaps(io: CliIo): Promise<number> {
   const items = await findSkillFileGapItems()
   let hidden = 0
   // grouped as the old script printed them: every missing SKILL.md, then the companion files, then the tenant copies
-  for (const kind of ['skill', 'companion', 'tenant'] as const) {
+  for (const kind of ['skill', 'companion', 'tenant', 'foreign'] as const) {
     for (const item of items.filter((i) => i.kind === kind)) {
       if (LISTED_TENANTS.has(item.tenantId)) io.stderr(`  ${GAP_LABELS[kind]}: ${item.label}\n`)
       else hidden++
     }
   }
   if (hidden > 0) io.stderr(`  ${hidden} item(s) of other tenants (not listed)\n`)
-  return items.length
+  // A 'foreign' row is reported, not counted as missing: a run of the regen is not expected to produce its file.
+  return items.filter((i) => i.kind !== 'foreign').length
 }
 
 async function command(f: Flags, io: CliIo, backend: 'sqlite' | 'pg'): Promise<void> {

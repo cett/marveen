@@ -850,7 +850,8 @@ export function cascadeRevokeReason(globalId: string, reason: string): string {
 
 /**
  * The live agent-local copies of a global skill: ids of the exact shape `agent/<agent>/<name>` (three segments, the
- * name equal to the global's, the agent segment not empty), tenant 'fleet', status 'live'. The match is made in code on
+ * name equal to the global's, the agent segment not empty), of ANY tenant (a copy belongs to the home tenant of its
+ * agent), status 'live'. The match is made in code on
  * the split id, not with LIKE, so a name with `%` or `_` in it matches itself only and `a_b` never reaches `aXb`.
  * (The SQL only narrows to the agent-local prefix with a plain comparison.) Null when the id is not `global/<name>`.
  */
@@ -859,7 +860,7 @@ async function liveAgentCopiesOf(tx: SqlOps, globalId: string): Promise<string[]
   if (globalParts.length !== 2 || globalParts[0] !== 'global' || globalParts[1] === '') return null
   const name = globalParts[1]
   const candidates = await tx.all<{ id: string }>(
-    "SELECT id FROM skills WHERE tenant_id = 'fleet' AND status = 'live' AND substr(id, 1, 6) = 'agent/' ORDER BY id")
+    "SELECT id FROM skills WHERE status = 'live' AND substr(id, 1, 6) = 'agent/' ORDER BY id")
   return candidates.map(r => r.id).filter(id => {
     const parts = id.split('/')
     return parts.length === 3 && parts[0] === 'agent' && parts[1] !== '' && parts[2] === name
