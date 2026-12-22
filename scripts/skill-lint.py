@@ -60,7 +60,8 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MD_LINK = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 # A scripts/, references/ or assets/ path. The lookbehind keeps URLs and longer words out; the lookahead stops a
 # glob, a template or a variable (`scripts/*.py`, `references/<x>.md`, `$D/scripts/x`) from being read as a path.
-ASSET_PATH = re.compile(r"(?<![\w./-])((?:scripts|references|assets)/(?:[\w.-][\w./-]*)?)(?![\w./*<{$-])")
+# A leading `./` is allowed; a `../` or a `/./` inside a URL or a variable path is not (the lookbehind sees the dot).
+ASSET_PATH = re.compile(r"(?<![\w./-])(?:\./)?((?:scripts|references|assets)/(?:[\w.-][\w./-]*)?)(?![\w./*<{$-])")
 BARE_DIRS = ("scripts/", "references/", "assets/")
 PLACEHOLDER = re.compile(r"<[^<>]+>")
 FIELD = re.compile(r"^([A-Za-z_][\w-]*):(.*)$")  # top-level keys only: no leading space
@@ -243,7 +244,8 @@ def lint_mirror(skill_id: str, file_present: Optional[bool], content: str, path:
     if path is None:
         return [], False
     try:
-        with open(path, encoding="utf-8") as fh:
+        # newline="" keeps the file's own line ends: the DB content is compared with them unchanged (a CRLF file is not LF)
+        with open(path, encoding="utf-8", newline="") as fh:
             disk = fh.read()
     except OSError as exc:
         return [Finding("R4", skill_id, 1, f"the mirror SKILL.md cannot be read ({type(exc).__name__})")], True

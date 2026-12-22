@@ -231,6 +231,14 @@ class ContentRules(unittest.TestCase):
         body = "myscripts/x.py and https://example.com/scripts/x.py and foo-references/a.md\n"
         self.assertEqual(self.rules(skill_md("skill-a", body=body)), [])
 
+    def test_a_dot_slash_scripts_path_is_checked_against_the_list(self):
+        self.assertEqual(self.rules(skill_md("skill-a", body="Run ./scripts/run.py.\n")), [("R1", 5)])
+        self.assertEqual(self.rules(skill_md("skill-a", body="Run ./scripts/run.py.\n"), ["scripts/run.py"]), [])
+
+    def test_a_parent_variable_or_url_with_a_dot_slash_in_front_of_scripts_is_not_a_path(self):
+        body = "Read ../scripts/x.py, https://example.com/./scripts/x.py and $D/./scripts/x.py\n"
+        self.assertEqual(self.rules(skill_md("skill-a", body=body)), [])
+
     def test_the_same_path_twice_on_one_line_is_one_finding(self):
         self.assertEqual(self.rules(skill_md("skill-a", body="scripts/x.py then scripts/x.py\n")), [("R1", 5)])
 
@@ -270,6 +278,23 @@ class MirrorRule(Base):
         path = os.path.join(self.tmp, "SKILL.md")
         self.write(path, content.replace("\n---\n", "\n---\n" + HEADER + "\n", 1))
         self.assertEqual(mod.lint_mirror("global/skill-a", True, content, path), ([], True))
+
+    def test_a_crlf_mirror_equal_to_the_crlf_db_content_is_clean(self):
+        content = skill_md("skill-a", body="body\n").replace("\n", "\r\n")
+        path = os.path.join(self.tmp, "SKILL.md")
+        disk = content.replace("\r\n---\r\n", "\r\n---\r\n" + HEADER + "\r\n", 1)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(disk)
+        self.assertEqual(mod.lint_mirror("global/skill-a", True, content, path), ([], True))
+
+    def test_a_mirror_with_other_line_ends_than_the_db_content_is_r4(self):
+        content = skill_md("skill-a", body="body\n").replace("\n", "\r\n")
+        path = os.path.join(self.tmp, "SKILL.md")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(skill_md("skill-a", body="body\n"))  # LF on disk, CRLF in the DB
+        findings, judged = mod.lint_mirror("global/skill-a", True, content, path)
+        self.assertTrue(judged)
+        self.assertEqual([f.rule for f in findings], ["R4"])
 
     def test_a_mirror_that_differs_from_the_db_is_r4(self):
         path = os.path.join(self.tmp, "SKILL.md")
