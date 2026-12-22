@@ -61,6 +61,7 @@ MD_LINK = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 # A scripts/, references/ or assets/ path. The lookbehind keeps URLs and longer words out; the lookahead stops a
 # glob, a template or a variable (`scripts/*.py`, `references/<x>.md`, `$D/scripts/x`) from being read as a path.
 ASSET_PATH = re.compile(r"(?<![\w./-])((?:scripts|references|assets)/(?:[\w.-][\w./-]*)?)(?![\w./*<{$-])")
+BARE_DIRS = ("scripts/", "references/", "assets/")
 PLACEHOLDER = re.compile(r"<[^<>]+>")
 FIELD = re.compile(r"^([A-Za-z_][\w-]*):(.*)$")  # top-level keys only: no leading space
 
@@ -124,11 +125,12 @@ def field_value(block: Sequence[str], key: str) -> Optional[Tuple[str, int]]:
 
 
 def link_target(target: str) -> Optional[str]:
-    """The file part of a markdown link target, or None when the link is not a path inside the skill."""
+    """The file part of a markdown link target, or None when the link is not a path inside the skill.
+    A template target (a placeholder such as (url), [name] or <name>) is not a path."""
     path = target.split("#", 1)[0].split("?", 1)[0]
     if not path or "://" in path or path.startswith(("mailto:", "/", "~")):
         return None
-    if re.search(r"[<{$*]", path):
+    if re.search(r"[<>{}$*\[\]]", path) or path.lower() == "url":
         return None
     return path
 
@@ -141,8 +143,11 @@ def inside_skill(rel: str) -> Optional[str]:
     return norm
 
 
-def lint_content(skill_id: str, row_name: str, content: str, list_files: Callable[[], Iterable[str]]) -> List[Finding]:
-    """R1, R2, R3 for one DB row. list_files is called only when the content names a companion file."""
+def lint_content(skill_id: str, row_name: str, content: str, list_files: Callable[[], Iterable[str]],
+                 repo_exists: Callable[[str], bool] = lambda _rel: False) -> List[Finding]:
+    """R1, R2, R3 for one DB row. list_files is called only when the content names a companion file.
+    A path that exists relative to the repository root is not a finding (the skills are run from there),
+    and a bare folder name (scripts/, references/, assets/) names no file, so it is not checked."""
     lines = content.splitlines()
     findings: List[Finding] = []
 
@@ -183,18 +188,22 @@ def lint_content(skill_id: str, row_name: str, content: str, list_files: Callabl
                 seen.add(token)
                 refs.append((number, "dir" if token.endswith("/") else "path", token))
 
-    if not refs:
-        return findings
-    companions = {posixpath.normpath(p) for p in list_files() if p}
+    # a bare folder name names no file, and a path that leaves the skill is not checked: neither needs the list
+    checkable = []
     for number, kind, ref in refs:
         rel = inside_skill(ref)
-        if rel is None:
+        if rel is None or (kind == "dir" and ref in BARE_DIRS):
             continue
+        checkable.append((number, kind, ref, rel))
+    if not checkable:
+        return findings
+    companions = {posixpath.normpath(p) for p in list_files() if p}
+    for number, kind, ref, rel in checkable:
         if kind == "dir":
             present = any(p == rel or p.startswith(rel + "/") for p in companions)
         else:
             present = rel in companions or any(p.startswith(rel + "/") for p in companions)
-        if not present:
+        if not present and not repo_exists(rel):
             label = "missing file" if kind == "linked" else "missing"
             suffix = " (linked)" if kind == "linked" else ""
             add("R1", number, f"{label} {ref!r}{suffix}")
@@ -390,7 +399,10 @@ def run(install: str, client, roots: Optional[Sequence[str]], main_id: Optional[
                 cache.extend(client.files(sid))
             return cache
 
-        findings.extend(lint_content(sid, name, row["content"], list_files))
+        def repo_exists(rel: str, install=install) -> bool:
+            return os.path.exists(os.path.join(install, rel))
+
+        findings.extend(lint_content(sid, name, row["content"], list_files, repo_exists))
         path = mirror_path(sid, install, home, main_id)
         mirror_findings, judged = lint_mirror(sid, row.get("file_present"), row["content"], path)
         findings.extend(mirror_findings)

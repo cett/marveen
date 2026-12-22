@@ -191,8 +191,25 @@ class ContentRules(unittest.TestCase):
         self.assertEqual(self.rules(skill_md("skill-a", body="Run `scripts/run.py`.\n"), ["scripts/run.py"]), [])
 
     def test_a_directory_reference_is_clean_when_a_listed_file_sits_under_it(self):
-        self.assertEqual(self.rules(skill_md("skill-a", body="Put it in assets/\n"), ["assets/logo.png"]), [])
-        self.assertEqual([r for r, _ in self.rules(skill_md("skill-a", body="Put it in assets/\n"))], ["R1"])
+        self.assertEqual(self.rules(skill_md("skill-a", body="Put it in assets/img/\n"), ["assets/img/logo.png"]), [])
+        self.assertEqual([r for r, _ in self.rules(skill_md("skill-a", body="Put it in assets/img/\n"))], ["R1"])
+
+    def test_a_bare_folder_name_is_not_a_finding_and_the_list_is_not_fetched(self):
+        def boom():
+            raise AssertionError("a bare folder name must not fetch the file list")
+
+        body = "Put it in assets/, the scripts/ folder and references/.\n"
+        self.assertEqual(mod.lint_content("global/skill-a", "skill-a", skill_md("skill-a", body=body), boom), [])
+
+    def test_a_template_link_target_is_not_a_finding(self):
+        body = "[a](url) [b]([name]) [c](<file>) [d]({x}) [e](URL)\n"
+        self.assertEqual(self.rules(skill_md("skill-a", body=body)), [])
+
+    def test_a_path_that_exists_relative_to_the_repository_is_not_a_finding(self):
+        body = "Run `scripts/agent-api.sh` and [the hook](scripts/hooks/x.py).\n"
+        only_repo = lambda rel: rel in ("scripts/agent-api.sh", "scripts/hooks/x.py")
+        self.assertEqual(mod.lint_content("global/skill-a", "skill-a", skill_md("skill-a", body=body), lambda: [], only_repo), [])
+        self.assertEqual([r for r, _ in self.rules(skill_md("skill-a", body=body))], ["R1", "R1"])
 
     def test_globs_templates_and_variables_are_not_paths(self):
         body = "Run scripts/*.py, open references/<name>.md, read $D/scripts/x.py and ~/scripts/y.sh\n"
@@ -457,6 +474,20 @@ class Main(Base):
         self.write(os.path.join(self.home, ".claude", "skills", "skill-b", "SKILL.md"), skill_md("skill-b"))
         code, _, _ = self.run_main(FakeApi([row("global/skill-a")]), "--main-agent", "main-agent")
         self.assertEqual(code, mod.EXIT_CLEAN)
+
+
+class RepoPaths(Base):
+    def test_a_path_present_in_the_install_is_not_a_finding_through_the_run(self):
+        self.write(os.path.join(self.install, "scripts", "agent-api.sh"), "#!/bin/bash\n")
+        rows = [row("global/skill-a", content=skill_md("skill-a", body="Run `scripts/agent-api.sh`.\n"))]
+        code, out, _ = self.run_main(FakeApi(rows), "--main-agent", "main-agent")
+        self.assertEqual(code, mod.EXIT_CLEAN)
+
+    def test_a_path_missing_from_the_install_and_the_list_is_still_a_finding(self):
+        rows = [row("global/skill-a", content=skill_md("skill-a", body="Run `scripts/gone.sh`.\n"))]
+        code, out, _ = self.run_main(FakeApi(rows), "--main-agent", "main-agent")
+        self.assertEqual(code, mod.EXIT_FINDINGS)
+        self.assertIn("R1 global/skill-a:5", out)
 
 
 if __name__ == "__main__":
