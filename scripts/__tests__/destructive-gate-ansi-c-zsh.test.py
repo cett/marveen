@@ -34,6 +34,7 @@ _HOOKS = os.path.join(os.path.dirname(_HERE), "hooks")
 GATE = os.path.join(_HOOKS, "destructive-gate.py")
 sys.path.insert(0, _HERE)
 
+import hook_test_isolation  # noqa: E402  no launcher identity, no live dashboard: before the hook is loaded or run
 _spec = importlib.util.spec_from_file_location("destructive_gate_ansi_c_zsh", GATE)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(hook)  # type: ignore[union-attr]

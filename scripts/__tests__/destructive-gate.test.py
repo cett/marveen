@@ -28,21 +28,10 @@ _HOOK_PATH = os.path.join(
     "hooks", "destructive-gate.py",
 )
 
-# Isolation: the in-process checks below reach the send path (block -> _notify_block), and so do the subprocess runs. The
-# launcher's identity must not reach them (it would name a real agent with its token), and the dashboard address must be
-# a port nothing listens on (a checkout's .env says 3420, the live dashboard). Both are set here, before any test runs.
-def _closed_port():
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-for _launcher_key in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "MARVEEN_AGENT_ID"):
-    os.environ.pop(_launcher_key, None)
-_CLOSED_PORT = str(_closed_port())
-os.environ["WEB_PORT"] = _CLOSED_PORT
-os.environ["DASHBOARD_BASE_URL"] = "http://127.0.0.1:" + _CLOSED_PORT
+# Isolation (the shared module, see hook_test_isolation.py): the checks below reach the send path, and the launcher's
+# identity and the live dashboard address must not reach them. Imported before any hook is loaded or run.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_test_isolation  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("destructive_gate", _HOOK_PATH)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
@@ -164,10 +153,6 @@ class TestMainExitCodes(unittest.TestCase):
                 f.write(body)
             os.chmod(fake_tmux, 0o755)
             env = dict(os.environ)
-            # The launcher's own identity must not reach the hook (see the module-level isolation above): the closed
-            # dashboard port set there is kept, so the hook cannot reach the live dashboard from here either.
-            for launcher_key in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "MARVEEN_AGENT_ID"):
-                env.pop(launcher_key, None)
             env["PATH"] = d + os.pathsep + env.get("PATH", "")
             env["MAIN_AGENT_ID"] = main_agent_id
             if push_env is None:
