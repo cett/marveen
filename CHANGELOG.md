@@ -25,12 +25,9 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Agent skills
 
 - **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** `PUT /api/admin/agent-availability` and
-  `PATCH`/`DELETE /api/admin/tenants/:id` are for a global admin only. A tenant's own admin can no longer assign an agent
-  to its own tenant or rename its own tenant: these calls answer `403`.
-- **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** a tenant admin writes only the agents whose home tenant
-  is its own. Skill assign and unassign, delete, create, agent-local edit and import answer `404` for another tenant's
-  agent, a shared agent and the main agent (in RBAC shadow mode too). Before, the on-disk skill of any agent could be
-  overwritten or deleted through them.
+  `PATCH`/`DELETE /api/admin/tenants/:id` are for a global admin only.
+- **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** skill assign and unassign, delete, create, agent-local
+  edit and import write an agent's skills for a global admin only, in RBAC shadow mode too.
 - **[Security]** **PROTECTION TOUCHED (stricter only):** tenant skill files are generated only under an agent that serves
   one tenant, counting the tenant it coordinates. The next regeneration removes a copy that no longer qualifies, as long as
   its text still matches the skill.
