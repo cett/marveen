@@ -12,7 +12,7 @@ folder (stale), and an exemption whose schedule is registered (redundant).
 Exit codes:
   0   every seed is covered and no exemption is stale or redundant
   42  findings (the command-task "finding" code): stderr gets one compact line that names the seeds
-      (within ~200 chars, the alert's limit); stdout gets the full list for the task log
+      (within ~200 chars, the alert's limit); stdout gets the full list for a manual run (the command-task discards stdout)
   2   the schedule list cannot be read, or the seed folder or the manifest is unreadable
 
 The API is reached through scripts/agent-api.sh. The default auth is `--token main` (the wrapper keeps the
@@ -179,7 +179,7 @@ def main(
     findings = evaluate(seeds, registered_names(schedules), exemptions)
     if findings.any():
         for line in render(findings):
-            print(line)  # the full list, for the task log
+            print(line)  # the full list, for a manual run; the command-task discards stdout
         print(compact(findings), file=sys.stderr)  # the alert line: the command-task keeps stderr, not stdout
         return EXIT_FINDING
     registered = len(set(seeds) & registered_names(schedules))

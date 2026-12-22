@@ -141,7 +141,7 @@ class MainWithFixtures(unittest.TestCase):
         self.assertEqual(code, mod.EXIT_FINDING)
         self.assertEqual(len(err.splitlines()), 1)
         self.assertLessEqual(len(err.splitlines()[0]), mod.ALERT_MAX_CHARS)
-        self.assertIn("seed-b", out)  # stdout keeps the full list for the task log
+        self.assertIn("seed-b", out)  # stdout keeps the full list for a manual run
 
     def test_the_default_auth_is_token_main_when_no_agent_is_given(self):
         # the mutant "else []" (no auth flag by default) is caught here, not by the --agent tests
