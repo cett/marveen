@@ -5,7 +5,7 @@
 # Over TCP it asks for scram-sha-256, the way production does. The superuser password is generated at init, written
 # to a 0600 file in the base directory and never printed: `run` builds the URL with the current port and hands it to
 # the child process in the environment only.
-# The local socket is trust, so the doctor's pg_hba check can be exercised here; the URL the harness uses is TCP.
+# The local socket is trust; the URL the harness uses is TCP.
 #
 # This script never touches the live cluster: a port of 5432 and a base directory inside a Homebrew var directory
 # are refused, and every pg_ctl call names this server's own data directory.
