@@ -30,6 +30,7 @@ import { resolveDeviceKey } from './auth-device-keys.js'
 import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '../db.js'
 import { resolveWriteTenant } from '../db/write-tenant.js'
 import { logger } from '../logger.js'
+import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
 
 export type AuthResult =
@@ -95,6 +96,22 @@ export function answerInvalidTenantToken(auth: AuthResult, path: string, method:
   logger.warn({ path, method, token: auth.tokenName }, 'token refused: its stored tenant_id is empty')
   res.writeHead(403, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ error: 'forbidden', hint: 'This token has no valid tenant' }))
+  return true
+}
+
+/**
+ * The admin role is accepted only for a global account (no tenant, or 'default'). A token or session that resolves to
+ * 'admin' with any other tenant, a blank one included, gets a 403 on every gated route, reads included. Like
+ * answerInvalidTenantToken it runs before the RBAC gate (so it holds in shadow mode too) and before any route or
+ * request context. Returns true when it answered.
+ */
+export function answerScopedAdminRefusal(auth: AuthResult, path: string, method: string, res: http.ServerResponse): boolean {
+  if (!requiresAuth(path, method) || (auth.kind !== 'token' && auth.kind !== 'session')) return false
+  if (resolveRole(auth) !== 'admin' || isGlobalTenant(resolveTenantId(auth))) return false
+  const who = auth.kind === 'token' ? { token: auth.tokenName } : { user: auth.user }
+  logger.warn({ path, method, ...who }, 'admin role refused: the account is not global')
+  res.writeHead(403, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify({ error: 'forbidden', hint: 'The admin role is accepted only for a global account' }))
   return true
 }
 

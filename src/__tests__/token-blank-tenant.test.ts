@@ -96,10 +96,10 @@ describe('the writers: insertApiToken and rotateApiToken refuse a bad tenant the
   // transaction, DOES reach the facade with the same lookup, so the spy would see it.
   it('rotateApiToken looks the tenant up on the transaction handle, never on the facade', async () => {
     const tenantLookups = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => String(c[0]).includes('FROM tenants')).length
-    const old = await insertApiToken({ tokenHash: sha('rot-handle'), name: 'rot-handle', role: 'admin', tenantId: 'acme', createdAt: NOW, expiresAt: null })
+    const old = await insertApiToken({ tokenHash: sha('rot-handle'), name: 'rot-handle', role: 'agent', tenantId: 'acme', createdAt: NOW, expiresAt: null })
     const getSpy = vi.spyOn(dbx, 'get')
     try {
-      await insertApiToken({ tokenHash: sha('control'), name: 'control', role: 'admin', tenantId: 'acme', createdAt: NOW, expiresAt: null })
+      await insertApiToken({ tokenHash: sha('control'), name: 'control', role: 'agent', tenantId: 'acme', createdAt: NOW, expiresAt: null })
       expect(tenantLookups(getSpy)).toBe(1)
       getSpy.mockClear()
       await rotateApiToken(old, sha('rot-handle-next'), NOW, null)
@@ -110,7 +110,7 @@ describe('the writers: insertApiToken and rotateApiToken refuse a bad tenant the
   })
 
   it('rotateApiToken of a good row still rotates, tenant carried over', async () => {
-    const old = await insertApiToken({ tokenHash: sha('old-good'), name: 'old-good', role: 'admin', tenantId: 'acme', createdAt: NOW, expiresAt: null })
+    const old = await insertApiToken({ tokenHash: sha('old-good'), name: 'old-good', role: 'agent', tenantId: 'acme', createdAt: NOW, expiresAt: null })
     const next = await rotateApiToken(old, sha('new-good'), NOW, null)
     expect(next.tenant_id).toBe('acme')
     expect((await getApiTokenRowById(old.id))?.revoked_at).toBe(NOW)
@@ -152,7 +152,7 @@ describe('POST /api/admin/tokens and the rotate route', () => {
 
   it("'default' and an existing tenant (padded with spaces) work: 201 with the trimmed id", async () => {
     expect((await create({ name: 'def', role: 'admin', tenant_id: 'default' })).status).toBe(201)
-    const out = await create({ name: 'acme-admin', role: 'admin', tenant_id: '  acme  ' })
+    const out = await create({ name: 'acme-agent', role: 'agent', tenant_id: '  acme  ' })
     expect(out.status).toBe(201)
     expect(out.body.tenant_id).toBe('acme')
   })
@@ -167,7 +167,7 @@ describe('POST /api/admin/tokens and the rotate route', () => {
   })
 
   it('rotating a good row through the route still works: 200', async () => {
-    const old = await insertApiToken({ tokenHash: sha('rot-good'), name: 'rot-good', role: 'admin', tenantId: 'acme', createdAt: NOW, expiresAt: null })
+    const old = await insertApiToken({ tokenHash: sha('rot-good'), name: 'rot-good', role: 'agent', tenantId: 'acme', createdAt: NOW, expiresAt: null })
     const out = await call('POST', `/api/admin/tokens/${old.id}/rotate`, {})
     expect(out.status).toBe(200)
     expect(out.body.tenant_id).toBe('acme')
@@ -194,9 +194,9 @@ describe('a token row that already has a blank tenant (resolveAuth, RBAC)', () =
   })
 
   it('a good row is untouched: no tenantInvalid flag, its own tenant', async () => {
-    await insertApiToken({ tokenHash: sha('good-row'), name: 'good-row', role: 'admin', tenantId: 'acme', createdAt: NOW, expiresAt: null })
+    await insertApiToken({ tokenHash: sha('good-row'), name: 'good-row', role: 'agent', tenantId: 'acme', createdAt: NOW, expiresAt: null })
     const auth = await resolveAuth(bearerReq('good-row'), new URL('http://x/api/memories'), '/api/memories', 'GET', DASHBOARD_TOKEN, true)
-    expect(auth).toEqual({ kind: 'token', role: 'admin', tenantId: 'acme', tokenName: 'good-row' })
+    expect(auth).toEqual({ kind: 'token', role: 'agent', tenantId: 'acme', tokenName: 'good-row' })
   })
 
   it("a default-tenant token is untouched: it keeps the 'default' scope", async () => {

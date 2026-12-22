@@ -141,7 +141,7 @@ Marveen supports multi-user operation: each tenant's data (memories, kanban, age
 
 | Role | Access |
 |------|--------|
-| `admin` | Full access, all tenants, administration interface |
+| `admin` | Full access, all tenants, administration interface. Accepted for a global account only (no tenant, or the `default` tenant): with any other tenant every gated route is a `403`, reads included. An `admin` token takes the `default` tenant only: with another one create and rotate answer `400 invalid_value`, revoke still works |
 | `agent` | Full read/write access to one tenant's data, no admin |
 | `read_only` | One tenant's data, read-only |
 | `viewer` | List memories, kanban, agents (without blackboard) |

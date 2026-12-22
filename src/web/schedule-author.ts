@@ -1,6 +1,7 @@
 import * as config from '../config.js'
 import { getDashboardUserById } from '../db.js'
 import { hasPermission } from './rbac.js'
+import { isGlobalTenant } from './authz.js'
 
 // Run-time check of a task's author: before a live task fires, the dashboard user who last wrote its content (the
 // `author_user_id` of the row) must still be allowed to write schedules. The decision is pure (decideAuthor) and
@@ -10,11 +11,12 @@ import { hasPermission } from './rbac.js'
 //   the lookup fails           -> 'unverifiable'  (fail closed, but only for a task that has a user-bound author)
 //   user row gone / disabled   -> 'inactive'
 //   role without schedules:write (viewer, read_only) -> 'inactive'
-//   role admin                 -> 'ok': the tenant is NOT compared. A global admin has a NULL tenant and the tasks of
-//                                 the fleet are in 'default'; comparing the two would read as "another tenant" and
-//                                 stop everything. This branch has to stay ahead of the tenant branch.
-//   any other role (agent)     -> 'ok' only with a tenant of its own that is the task's tenant, and that tenant is
-//                                 not 'default' (only an admin writes the default tenant's tasks)
+//   global admin               -> 'ok' (no tenant, or 'default'): the task tenant is NOT compared. A global admin has a
+//                                 NULL tenant and the tasks of the fleet are in 'default'; comparing the two would read
+//                                 as "another tenant" and stop everything. This branch has to stay ahead of the tenant
+//                                 branch.
+//   anyone else (agent, or an  -> 'ok' only with a tenant of its own that is the task's tenant, and that tenant is
+//   admin with a tenant)          not 'default' (only a global admin writes the default tenant's tasks)
 
 export type AuthorVerdict = 'ok' | 'inactive' | 'unverifiable'
 export type AuthorBlock = Exclude<AuthorVerdict, 'ok'>
@@ -35,7 +37,7 @@ export function decideAuthor(
   if (user === undefined) return 'inactive'
   if (user.disabled !== 0) return 'inactive'
   if (!hasPermission(user.role as Parameters<typeof hasPermission>[0], 'schedules:write')) return 'inactive'
-  if (user.role === 'admin') return 'ok'
+  if (user.role === 'admin' && isGlobalTenant(user.tenant_id)) return 'ok'
   const taskTenant = task.tenantId ?? DEFAULT_TENANT
   if (user.tenant_id == null || user.tenant_id !== taskTenant || taskTenant === DEFAULT_TENANT) return 'inactive'
   return 'ok'

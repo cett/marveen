@@ -8,7 +8,7 @@ import { PROJECT_ROOT, WEB_HOST, DASHBOARD_PUBLIC_URL, DASHBOARD_ALLOWED_ORIGINS
 import { loadOrCreateDashboardToken } from './web/dashboard-auth.js'
 import { loadOrCreateClaimSigningKey } from './web/claim-signature.js'
 import { getRbacMode } from './web/rbac-mode.js'
-import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, type AuthResult } from './web/auth-gate.js'
+import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, answerScopedAdminRefusal, type AuthResult } from './web/auth-gate.js'
 import { isTenantContextBootstrapRoute } from './web/tenant-context-bootstrap.js'
 import { sweepExpiredSessions } from './web/auth-sessions.js'
 import { sweepExpiredDeviceKeys } from './web/auth-device-keys.js'
@@ -345,6 +345,9 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
     // tenant is resolved (resolveTenantId would map it to 'default'), instead of the 500 the route context's non-empty
     // id check used to throw.
     if (answerInvalidTenantToken(auth, path, method, res)) return
+    // The admin role is accepted only for a global account: 403 here, before the RBAC gate (so shadow mode does not
+    // open it) and before any route or request context.
+    if (answerScopedAdminRefusal(auth, path, method, res)) return
     // RBAC gate: role + permission enforcement, hard or shadow, controlled by
     // the RBAC_MODE system_config row (getRbacMode(), enforce unless shadow was asked for by name on
     // the Settings page). In shadow mode the gate only records would-deny entries and blocks nothing.
