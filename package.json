@@ -20,6 +20,8 @@
     "test": "vitest run",
     "test:guarded": "python3 scripts/vitest-guard.py -- run",
     "test:pg": "vitest run --config vitest.pg.config.ts",
+    "test:pg:local": "bash scripts/pg-test-cluster.sh run -- vitest run --config vitest.pg.config.ts",
+    "pg-test-cluster": "bash scripts/pg-test-cluster.sh",
     "test:pg-modules": "vitest run --config vitest.pg-modules.config.ts",
     "test:pg-modules-app": "MARVEEN_TEST_PG_ROLE=app vitest run --config vitest.pg-modules.config.ts",
     "coverage": "vitest run --coverage",

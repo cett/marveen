@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Throwaway PostgreSQL server for the PG test harness (src/__tests__/helpers/pg-test-db.ts).
+#
+# The server is its own: its own data directory, its own port (default 55432, never 5432), listening on 127.0.0.1 only.
+# Over TCP it asks for scram-sha-256, the way production does. The superuser password is generated at init, written
+# to a 0600 URL file in the base directory and never printed: `run` hands it to the child process in the environment.
+# The local socket is trust, so the doctor's pg_hba check can be exercised here; the URL the harness uses is TCP.
+#
+# This script never touches the live cluster: a port of 5432 and a base directory inside a Homebrew var directory
+# are refused, and every pg_ctl call names this server's own data directory.
+#
+# Usage:
+#   scripts/pg-test-cluster.sh init           create the cluster (once; an existing base directory is refused)
+#   scripts/pg-test-cluster.sh start          start it
+#   scripts/pg-test-cluster.sh stop           fast stop; the data stays
+#   scripts/pg-test-cluster.sh status         running or stopped
+#   scripts/pg-test-cluster.sh run -- CMD...  start if needed, set MARVEEN_PG_TEST_URL for CMD, run CMD
+#   scripts/pg-test-cluster.sh destroy        stop and delete the base directory (only one that holds this script's marker)
+#
+# Environment:
+#   MARVEEN_PG_TEST_DIR   base directory (default: $HOME/.cache/marveen-pg-test)
+#   MARVEEN_PG_TEST_PORT  port (default: 55432)
+#   MARVEEN_PG_TEST_BIN   directory with initdb and pg_ctl (default: Homebrew postgresql@16, else pg_config --bindir)
+set -euo pipefail
+
+LIVE_PORT=5432
+PORT="${MARVEEN_PG_TEST_PORT:-55432}"
+BASE="${MARVEEN_PG_TEST_DIR:-$HOME/.cache/marveen-pg-test}"
+DATA="$BASE/data"
+URL_FILE="$BASE/admin-url"
+LOG="$BASE/server.log"
+MARKER="$BASE/.marveen-pg-test-cluster"
+REQUIRED_MAJOR=16 # CI runs PostgreSQL 16; the harness is tested against that major only
+
+die() { echo "pg-test-cluster: $*" >&2; exit 1; }
+
+if [ "$PORT" = "$LIVE_PORT" ]; then
+  die "port $LIVE_PORT is the live cluster's port: refused (set MARVEEN_PG_TEST_PORT to another port)"
+fi
+case "$BASE" in
+  /opt/homebrew/var/*|/usr/local/var/*) die "base directory $BASE is inside a Homebrew var directory (the live cluster's home): refused" ;;
+esac
+
+find_bin() {
+  if [ -n "${MARVEEN_PG_TEST_BIN:-}" ]; then echo "$MARVEEN_PG_TEST_BIN"; return; fi
+  for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin; do
+    if [ -x "$d/initdb" ]; then echo "$d"; return; fi
+  done
+  if command -v pg_config >/dev/null 2>&1; then pg_config --bindir; return; fi
+  die "no initdb found: set MARVEEN_PG_TEST_BIN to the PostgreSQL $REQUIRED_MAJOR bin directory"
+}
+
+BIN="$(find_bin)"
+check_major() {
+  local major
+  major="$("$BIN/initdb" --version | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+  [ "$major" = "$REQUIRED_MAJOR" ] || die "PostgreSQL $major found in $BIN, the harness needs $REQUIRED_MAJOR (set MARVEEN_PG_TEST_BIN)"
+}
+
+is_running() { [ -f "$DATA/postmaster.pid" ] && "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; }
+
+cmd_init() {
+  check_major
+  [ ! -e "$BASE" ] || die "base directory $BASE already exists: refused (use destroy first, or another MARVEEN_PG_TEST_DIR)"
+  mkdir -p "$BASE"
+  chmod 700 "$BASE"
+  touch "$MARKER"
+  local pwfile="$BASE/.superuser-pw" pw
+  pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  (umask 077 && printf '%s\n' "$pw" > "$pwfile")
+  "$BIN/initdb" -D "$DATA" -U postgres --auth-local=trust --auth-host=scram-sha-256 --pwfile="$pwfile" \
+    --encoding=UTF8 --locale=C >/dev/null
+  rm -f "$pwfile"
+  (umask 077 && printf 'postgres://postgres:%s@127.0.0.1:%s/postgres\n' "$pw" "$PORT" > "$URL_FILE")
+  echo "pg-test-cluster: initialised $DATA (port $PORT, scram-sha-256 over TCP)"
+}
+
+cmd_start() {
+  [ -d "$DATA" ] || die "no cluster at $DATA: run init first"
+  if is_running; then echo "pg-test-cluster: already running on port $PORT"; return; fi
+  rm -f "$DATA/postmaster.pid"
+  "$BIN/pg_ctl" -D "$DATA" -l "$LOG" -w -t 30 \
+    -o "-p $PORT -k $BASE -c listen_addresses=127.0.0.1" start >/dev/null
+  echo "pg-test-cluster: started on 127.0.0.1:$PORT"
+}
+
+cmd_stop() {
+  if is_running; then
+    "$BIN/pg_ctl" -D "$DATA" -m fast -w stop >/dev/null
+    echo "pg-test-cluster: stopped"
+  else
+    echo "pg-test-cluster: not running"
+  fi
+}
+
+cmd_status() {
+  if is_running; then echo "running on 127.0.0.1:$PORT ($DATA)"; else echo "stopped ($DATA)"; fi
+}
+
+cmd_run() {
+  [ "${1:-}" = "--" ] || die "usage: run -- CMD [ARGS...]"
+  shift
+  [ $# -gt 0 ] || die "run: no command given"
+  [ -f "$URL_FILE" ] || die "no URL file at $URL_FILE: run init first"
+  cmd_start
+  MARVEEN_PG_TEST_URL="$(cat "$URL_FILE")" "$@"
+}
+
+cmd_destroy() {
+  [ -f "$MARKER" ] || die "$BASE has no marker: not a pg-test-cluster base directory, refused"
+  cmd_stop
+  rm -rf "$BASE"
+  echo "pg-test-cluster: deleted $BASE"
+}
+
+case "${1:-}" in
+  init) cmd_init ;;
+  start) check_major; cmd_start ;;
+  stop) check_major; cmd_stop ;;
+  status) cmd_status ;;
+  run) shift; check_major; cmd_run "$@" ;;
+  destroy) check_major; cmd_destroy ;;
+  *) die "usage: $0 {init|start|stop|status|run -- CMD...|destroy}" ;;
+esac
