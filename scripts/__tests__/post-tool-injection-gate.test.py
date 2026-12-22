@@ -166,16 +166,33 @@ class TestFakeTurnMarkerLinear(unittest.TestCase):
                              repr(text))
 
 
+def _closed_port() -> int:
+    """A local port nothing listens on: the dashboard address of a hook run here (see TestMainExitCodes._run_hook)."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 class TestMainExitCodes(unittest.TestCase):
     """main()'s exit-code contract via subprocess: 0=allow, 2=block."""
 
     def _run_hook(self, stdin_data: str):
+        # The launcher's own identity must not reach the hook: it would name a real agent, and a block would send its
+        # audit row and alert to the live dashboard with that agent's token. The tests name the agent themselves.
+        env = dict(os.environ)
+        for launcher_key in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "MARVEEN_AGENT_ID"):
+            env.pop(launcher_key, None)
+        # The dashboard address is a port nothing listens on: without WEB_PORT the hook would read the checkout's .env (3420).
+        env["WEB_PORT"] = str(_closed_port())
+        env["DASHBOARD_BASE_URL"] = "http://127.0.0.1:" + env["WEB_PORT"]
         r = subprocess.run(
             [sys.executable, _HOOK_PATH],
             input=stdin_data,
             capture_output=True,
             text=True,
             timeout=10,
+            env=env,
         )
         return r.returncode, r.stderr
 

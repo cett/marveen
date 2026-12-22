@@ -178,6 +178,13 @@ class SendIdentityFromLauncher(unittest.TestCase):
                 env = {"CLAUDE_PROJECT_DIR": FX.install}
                 self._check_sent_as(hook, "main-agent", MAIN_TOKEN, env, FX.worktree)
 
+    def test_the_config_dir_wins_over_the_project_dir_for_the_send(self):
+        # Both set, the project dir names the main agent: the sub-agent's config dir is the launcher's own identity and wins.
+        for hook in BLOCK_EVENTS:
+            with self.subTest(hook=hook):
+                env = {"CLAUDE_CONFIG_DIR": FX.agent_config("agent-a"), "CLAUDE_PROJECT_DIR": FX.install}
+                self._check_sent_as(hook, "agent-a", A_TOKEN, env, FX.worktree)
+
     def test_the_injection_gate_sends_its_alert_message_from_a_worktree(self):
         hook = "post-tool-injection-gate.py"
         env = {"CLAUDE_CONFIG_DIR": FX.agent_config("agent-a")}
@@ -270,6 +277,16 @@ class TrustedAgentIdUnits(unittest.TestCase):
     def test_the_project_dir_of_the_install_names_the_main_agent(self):
         os.environ["CLAUDE_PROJECT_DIR"] = FX.install
         self.assertEqual(self.at.trusted_agent_id(FX.install), "main-agent")
+
+    def test_the_config_dir_wins_over_the_project_dir(self):
+        os.environ["CLAUDE_CONFIG_DIR"] = FX.agent_config("agent-a")
+        os.environ["CLAUDE_PROJECT_DIR"] = FX.install
+        self.assertEqual(self.at.trusted_agent_id(FX.install), "agent-a")
+
+    def test_the_config_dir_wins_over_a_conflicting_project_dir_of_another_agent(self):
+        os.environ["CLAUDE_CONFIG_DIR"] = FX.agent_config("agent-a")
+        os.environ["CLAUDE_PROJECT_DIR"] = os.path.join(FX.install, "agents", "agent-b")
+        self.assertEqual(self.at.trusted_agent_id(FX.install), "agent-a")
 
     def test_the_project_dir_of_a_sub_agent_names_it(self):
         os.environ["CLAUDE_PROJECT_DIR"] = os.path.join(FX.install, "agents", "agent-b")

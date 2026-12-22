@@ -2238,6 +2238,10 @@ class TestTable(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------
 def run_gate(event, raw=None, env_extra=None, path=GATE_RUN, timeout=30):
     env = dict(os.environ)
+    # The launcher's own identity is not the test's: NO_AUDIT below keeps the send off, and these keys are removed too,
+    # so a future cell that lifts NO_AUDIT still cannot send as a real agent.
+    for launcher_key in ('CLAUDE_CONFIG_DIR', 'CLAUDE_PROJECT_DIR', 'MARVEEN_AGENT_ID', 'WEB_PORT', 'DASHBOARD_BASE_URL'):
+        env.pop(launcher_key, None)
     env.update(FX.env)
     env['AUTH_ADMIN_GATE_NO_AUDIT'] = '1'
     env.update(env_extra or {})
