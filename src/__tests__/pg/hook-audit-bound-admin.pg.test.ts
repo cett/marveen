@@ -24,7 +24,11 @@ async function bootedDb(): Promise<PgTestDb> {
   return db
 }
 
-/** The route as the web server runs it for an agent-bound admin token (role admin, kind token, a token that names an agent). */
+/**
+ * The route as the web server runs it for an agent-bound admin token (role admin, kind token, a token that names an agent).
+ * The token's tenant is `default`: the request runs as the tenant (runAs.tenant), not as the admin context, which bypasses
+ * row-level security (runAsRequest with tenantId null and role admin is runAs.admin).
+ */
 async function askAsBoundAdmin(body: unknown, tokenAgentId: string): Promise<{ status: number; body: unknown }> {
   const req = new EventEmitter() as unknown as RouteContext['req']
   Object.assign(req, { method: 'POST', headers: {}, destroy: () => {} })
@@ -41,9 +45,9 @@ async function askAsBoundAdmin(body: unknown, tokenAgentId: string): Promise<{ s
   const url = new URL('http://localhost:3420/api/hook-audit')
   const ctx = {
     req, res, path: url.pathname, method: 'POST', url,
-    role: 'admin', auth: { kind: 'token', tokenName: 'main-agent' }, tokenAgentId, tenantId: null,
+    role: 'admin', auth: { kind: 'token', tokenName: 'main-agent' }, tokenAgentId, tenantId: 'default',
   } as unknown as RouteContext
-  await runAsRequest({ authenticated: true, role: 'admin', tenantId: null }, () => tryHandleHookAudit(ctx))
+  await runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' }, () => tryHandleHookAudit(ctx))
   return out
 }
 
