@@ -160,10 +160,14 @@ describe('the wall between tenants', () => {
     expect(fileText('agent-a', 'mine')).toContain('own')
   })
 
-  it('the admin of another tenant cannot create a skill for an agent: refused by the database, no row, no file, no tenant named', async () => {
+  it('the admin of another tenant cannot create a skill for an agent: not found at the route, no row, no file, no tenant named', async () => {
     const out = await call('PUT', sqlPath('agent/agent-a/planted'), ADMIN_OF_B, { content: md('planted', 'x') })
-    expect(out.status).toBe(403)
+    expect(out.status).toBe(404)
     expect(JSON.stringify(out.body)).not.toContain('co-a')
+    // a caller the route lets through is still stopped by the database
+    const bearer = await call('PUT', sqlPath('agent/agent-a/planted'), MAIN_BEARER, { content: md('planted', 'x') })
+    expect(bearer.status).toBe(403)
+    expect(JSON.stringify(bearer.body)).not.toContain('co-a')
     expect(await rowOf('agent/agent-a/planted')).toBeUndefined()
     expect(fileText('agent-a', 'planted')).toBeNull()
   })
@@ -176,7 +180,9 @@ describe('the wall between tenants', () => {
   })
 
   it('DELETE on the agent route by another tenant removes nothing and says so', async () => {
-    const out = await call('DELETE', '/api/agents/agent-a/skills/mine', ADMIN_OF_B, undefined, tryHandleAgentsSkills)
+    expect((await call('DELETE', '/api/agents/agent-a/skills/mine', ADMIN_OF_B, undefined, tryHandleAgentsSkills)).status).toBe(404)
+    // a caller the route lets through but the database does not is told that the row stays
+    const out = await call('DELETE', '/api/agents/agent-a/skills/mine', MAIN_BEARER, undefined, tryHandleAgentsSkills)
     expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SKILL_ROW_KEPT_HINT } })
     expect(fileText('agent-a', 'mine')).toContain('own')
     expect(await rowOf(id)).toBeDefined()
@@ -203,7 +209,8 @@ describe('the wall between tenants', () => {
     await db.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global) VALUES ('global/handed', 'handed', $1, 'fleet', 1)", [md('handed', 'shared source')])
     try {
       // agent-a alone would be assignable: it comes first, so a check made per target would leave it with a copy and a row
-      const out = await call('POST', '/api/skills/handed/assign', A, { agents: ['agent-a', 'agent-s'] })
+      expect((await call('POST', '/api/skills/handed/assign', A, { agents: ['agent-a', 'agent-s'] })).status).toBe(404)
+      const out = await call('POST', '/api/skills/handed/assign', MAIN_BEARER, { agents: ['agent-a', 'agent-s'] })
       expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT } })
       for (const agentId of ['agent-a', 'agent-s']) {
         expect(existsSync(skillDirOf(agentId, 'handed'))).toBe(false)

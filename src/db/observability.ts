@@ -2,6 +2,7 @@
 // re-export surface and boot orchestration).
 
 import { vecExtensionLoaded } from './connection.js'
+import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forUpdate, groupConcatDistinct, orderBytes, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
@@ -424,8 +425,8 @@ export async function listTenants(includeDisabled = false): Promise<Tenant[]> {
 
 /** The tenant, if any, whose main_agent_id is this agent -- drives the
  *  Agents screen's tenant-main-agent badge. */
-export async function getTenantForMainAgent(agentId: string): Promise<Tenant | undefined> {
-  return dbx.get<Tenant>('SELECT * FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL', agentId)
+export async function getTenantForMainAgent(agentId: string, h: SqlOps = dbx): Promise<Tenant | undefined> {
+  return h.get<Tenant>('SELECT * FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL', agentId)
 }
 
 export async function updateTenant(id: string, patch: { display_name?: string; disabled?: boolean; main_agent_id?: string }): Promise<Tenant | null> {
@@ -463,6 +464,9 @@ export async function updateTenant(id: string, patch: { display_name?: string; d
     if (patch.disabled === true || (patch.main_agent_id !== undefined && patch.main_agent_id !== existing.main_agent_id)) {
       await tx.run('DELETE FROM agent_tenant_context WHERE tenant_id = ?', id)
     }
+    // A new main agent, or the main agent of a re-enabled tenant, is served from now on: its own skills follow its first tenant.
+    const served = patch.main_agent_id ?? (patch.disabled === false ? existing.main_agent_id : null)
+    if (served) await moveOwnSkillsToHomeTenant(tx, served)
     return (await tx.get('SELECT * FROM tenants WHERE id = ?', id)) as Tenant
   })
 }

@@ -49,6 +49,7 @@ vi.mock('../db.js', () => ({
   listSkillAccess: vi.fn().mockResolvedValue([]),
   getEnabledAgentsForTenant: vi.fn((t: string) => Promise.resolve(avail.get(t) ?? [])),
   getTenantsForAgent: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
+  getServedTenantIds: vi.fn((a: string) => Promise.resolve([...avail.entries()].filter(([, agents]) => agents.includes(a)).map(([t]) => t))),
   listSkillFiles: vi.fn((id: string) => Promise.resolve([...files.values()].filter(f => f.skill_id === id).sort((a, b) => a.rel_path.localeCompare(b.rel_path)))),
   getSkillFile: vi.fn((id: string, rel: string) => Promise.resolve(files.get(fk(id, rel)))),
   putSkillFile: vi.fn((id: string, rel: string, content: Buffer, mode?: number) => {

@@ -15,6 +15,7 @@ import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractR
 import { skillActorFromRoute } from '../skill-actor.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
 import type { RouteContext } from './types.js'
+import { callerMayWriteAgent } from './agent-tenant-scope.js'
 import { isInstallSkill } from '../../skill-class.js'
 import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
 import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
@@ -79,7 +80,8 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
   if (skillImportMatch && method === 'POST') {
     const name = sanitizeAgentName(decodeURIComponent(skillImportMatch[1]))
     if (!name) { json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid agent name' }, 400); return true }
-    if (!agentExistsFor(name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    // an agent the caller may not write answers as an agent that is not there
+    if (!agentExistsFor(name) || !await callerMayWriteAgent(ctx, name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
 
     const body = await readBody(req)
     const contentType = req.headers['content-type'] || ''
@@ -134,7 +136,7 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     const name = sanitizeAgentName(decodeURIComponent(skillActionMatch[1]))
     const skillName = sanitizeSkillName(decodeURIComponent(skillActionMatch[2]))
     if (!name || !skillName) { json(res, { error: 'invalid_value', hint: 'Invalid agent or skill name' }, 400); return true }
-    if (!agentExistsFor(name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    if (!agentExistsFor(name) || !await callerMayWriteAgent(ctx, name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
     let skillDir: string
     try {
       skillDir = safeJoin(skillsRootFor(name), skillName)
@@ -190,7 +192,7 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     const agentName = decodeURIComponent(skillsMatch[1])
     // Exact spelling: a case-insensitive file system would take 'Agent-B' for the directory of 'agent-b'.
     const exact = agentName === MAIN_AGENT_ID || agentName === sanitizeAgentName(agentName)
-    if (!exact || !agentExistsFor(agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    if (!exact || !agentExistsFor(agentName) || !await callerMayWriteAgent(ctx, agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
     const body = await readBody(req)
     const createBody = parseObjectBody<{ name: string; description: string }>(res, body)
     if (createBody === null) return true

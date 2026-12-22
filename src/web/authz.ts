@@ -135,6 +135,14 @@ export function checkPermission(
 //   as the bypass condition, since null also covers the initial null-default
 //   for non-admin viewer users before their tenant is assigned.
 
+/**
+ * The one definition of a global account: no tenant, or the 'default' tenant. A blank string is NOT global. The admin
+ * role is accepted only for such an account (answerScopedAdminRefusal, isGlobalAdmin, decideAuthor).
+ */
+export function isGlobalTenant(tenantId: string | null | undefined): boolean {
+  return tenantId === undefined || tenantId === null || tenantId === 'default'
+}
+
 export function resolveTenantId(auth: AuthResult): string | null {
   if (auth.kind === 'token' && 'tenantId' in auth && typeof (auth as { tenantId?: unknown }).tenantId === 'string') {
     return (auth as { tenantId: string }).tenantId

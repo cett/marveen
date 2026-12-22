@@ -66,7 +66,8 @@ function fakeCtxWithBody(path: string, method: string, bodyObj: object): { ctx: 
     destroy() {},
   }
   const url = new URL(`http://localhost:3420${path}`)
-  const ctx = { req, res, path: url.pathname, method, url } as RouteContext
+  // the caller of an agent-local write: the main-agent / operator token (a global admin), as the web server resolves it
+  const ctx = { req, res, path: url.pathname, method, url, role: 'admin', auth: { kind: 'token', tokenName: 'probe' } } as unknown as RouteContext
   return { ctx, out }
 }
 

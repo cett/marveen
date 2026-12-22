@@ -17,6 +17,7 @@ import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath 
 import { skillActorFromRoute } from '../skill-actor.js'
 import type { RouteContext } from './types.js'
 import { isGlobalAdmin, requireGlobalSkillWriter } from './global-admin.js'
+import { callerMayWriteAgent } from './agent-tenant-scope.js'
 import {
   createSkill, getSkill, updateSkill, deleteSkill, deleteGlobalSkill, seedSkillIfAbsent,
   listSkillsForTenant, listAllSkills, listLiveSkills,
@@ -541,6 +542,14 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
 
     const allAgentNames = listAgentNames()
 
+    // Every target is checked before the first write: one agent the caller may not write refuses the whole request.
+    for (const agentName of targetAgents) {
+      if (allAgentNames.includes(agentName) && !await callerMayWriteAgent(ctx, agentName)) {
+        json(res, { error: 'not_found', hint: 'Agent not found' }, 404)
+        return true
+      }
+    }
+
     // Refused BEFORE the first copy: an agent that serves more than one tenant and has no row of this skill yet gets
     // none, and a copy left on disk without a row would be the half of an assignment nobody can manage. Only when the
     // global skill has a row: without one the assignment is a directory copy and writes no row at all.
@@ -590,6 +599,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       if (targetAgents.includes(agentName)) continue
       const agentSkillDir = join(AGENTS_BASE_DIR, agentName, '.claude', 'skills', skillName)
       if (existsSync(agentSkillDir)) {
+        // "Not in the list" unassigns only within what the caller may write: the others keep their copy and row.
+        if (!await callerMayWriteAgent(ctx, agentName)) continue
         const localId = `agent/${agentName}/${skillName}`
         // As in DELETE /api/agents/:name/skills/:skill: a row the caller may not delete keeps its directory.
         if (!await deleteSkill(localId, actor) && await skillRowExistsAnywhere(localId)) { kept = true; continue }
@@ -614,7 +625,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const agentPutParam = ctx.url.searchParams.get('agent')
     if (agentPutParam) {
       const validPutAgentIds = new Set([MAIN_AGENT_ID, ...listAgentNames()])
-      if (!validPutAgentIds.has(agentPutParam)) {
+      if (!validPutAgentIds.has(agentPutParam) || !await callerMayWriteAgent(ctx, agentPutParam)) {
         json(res, { error: 'not_found', hint: 'Skill not found' }, 404)
         return true
       }
@@ -759,6 +770,23 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
   const sqlRevokeBase = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/revoke$/)
   const sqlAccessBase = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/access$/)
   const sqlAccessItem = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/access\/([^/]+)$/)
+
+  // An agent/<agent>/ row is written by an admin who may write that agent (callerMayWriteAgent): ONE check for every
+  // non-GET route below, before any of them reads or writes. The checks further down do not hold an admin to its tenant,
+  // and SQLite has no row-level security. A decision on a revision counts as a write of its skill. A refusal is the
+  // not-there answer. A fleet agent token is not an admin: its own narrowing is further down, unchanged.
+  if (isAdmin && method !== 'GET') {
+    const segment = (sqlSkillIdMatch ?? sqlFilesBase ?? sqlFilesItem ?? sqlRevokeBase ?? sqlAccessBase ?? sqlAccessItem)?.[1]
+    let targetId = segment === undefined ? null : decodeSegment(segment)
+    if (sqlRevisionDecide) {
+      const revisionId = Number(decodeSegment(sqlRevisionDecide[1]))
+      targetId = Number.isInteger(revisionId) && revisionId > 0 ? (await getRevisionDetail(revisionId))?.skill_id ?? null : null
+    }
+    if (targetId?.startsWith('agent/') && !await callerMayWriteAgent(ctx, targetId.split('/')[1] ?? '')) {
+      json(res, { error: 'not_found' }, 404)
+      return true
+    }
+  }
 
   if (sqlSkillsBase && method === 'GET') {
     let rows = isAdmin ? await listAllSkills() : (callerTenantId ? await listSkillsForTenant(callerTenantId) : [])

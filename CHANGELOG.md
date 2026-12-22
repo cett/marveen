@@ -11,8 +11,29 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Admin role
+
+- **[Security]** **[API]** The admin role is accepted only for a global account (no tenant, or the `default` tenant):
+  with another tenant every gated route answers 403, and an `admin` token takes the `default` tenant only (create and
+  rotate answer 400, revoke works). A scheduled task's admin author follows the same rule.
+
+### Bridge pairing
+
+- Bridge pairing writes the database before `authorized_keys`; when the file cannot be written, the new device key is
+  removed and the earlier pairing stays.
+
 ### Agent skills
 
+- **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** `PUT /api/admin/agent-availability` and
+  `PATCH`/`DELETE /api/admin/tenants/:id` are for a global admin only.
+- **[Security]** **[API]** **PROTECTION TOUCHED (stricter only):** skill assign and unassign, delete, create, agent-local
+  edit and import write an agent's skills for a global admin only, in RBAC shadow mode too.
+- **[Security]** **PROTECTION TOUCHED (stricter only):** tenant skill files are generated only under an agent that serves
+  one tenant, counting the tenant it coordinates. The next regeneration removes a copy that no longer qualifies, as long as
+  its text still matches the skill.
+- When an agent gets its first tenant (assignment, coordinator, re-enabled tenant), its own skills and their revisions
+  move from `default` to that tenant in the same transaction. Not for the main agent. A change between two tenants moves
+  nothing that already has a tenant.
 - An agent saves and deletes its own skills in its own tenant. A new row is owned by the agent's home tenant, and a
   canonical file is generated only from a `fleet` row or a row of that tenant. Migration 0014 (PostgreSQL) moves the
   existing agent skills; it needs the owner database URL.

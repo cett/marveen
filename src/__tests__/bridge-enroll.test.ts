@@ -27,7 +27,7 @@ const TOKEN = 'a'.repeat(64)
 
 /** Build a VALID `ssh-ed25519 <base64> marveen-remote:<uuid>` line: the blob
  *  is the real OpenSSH wire format around 32 random key bytes. */
-function makeKeyLine(installId = randomUUID()): { line: string; installId: string } {
+function makeKeyLine(installId: string = randomUUID()): { line: string; installId: string } {
   const type = Buffer.from('ssh-ed25519', 'utf8')
   const key = randomBytes(32)
   const blob = Buffer.concat([
@@ -140,6 +140,80 @@ describe('bridgeEnroll', () => {
       bridgeEnroll({ keyLine: 'ssh-rsa AAAA nope', name: 'x' }, testDeps()),
     ).rejects.toThrow(RemoteEnrollError)
     expect(await listDeviceKeys()).toHaveLength(0)
+  })
+
+  const gateOf = async (bundle: string) => resolveAuth(
+    { headers: { authorization: `Bearer ${decodeBundle(bundle).dashboardToken!}` } } as unknown as http.IncomingMessage,
+    new URL('http://127.0.0.1:3420/api/agents'), '/api/agents', 'GET', TOKEN,
+    false,
+  )
+
+  /** A trigger makes the database refuse one kind of write on device_keys for the duration of `run`. */
+  async function refusingDb(write: 'INSERT' | 'DELETE', run: () => Promise<void>): Promise<void> {
+    getDb().exec(`CREATE TRIGGER refuse_device_key BEFORE ${write} ON device_keys BEGIN SELECT RAISE(ABORT, 'refused by the database'); END`)
+    try { await run() } finally { getDb().exec('DROP TRIGGER refuse_device_key') }
+  }
+
+  /** An sshDir that cannot be written: a regular file sits where the directory should be. */
+  function unwritableSshDir(): string {
+    const p = join(sshDir, 'not-a-directory')
+    writeFileSync(p, '')
+    return p
+  }
+
+  it('a database refusal leaves authorized_keys as it was, on a first pairing and on a re-pairing', async () => {
+    const { line } = makeKeyLine()
+    await refusingDb('INSERT', async () => {
+      await expect(bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps())).rejects.toThrow('refused by the database')
+    })
+    expect(existsSync(join(sshDir, 'authorized_keys'))).toBe(false)
+
+    const first = await bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps())
+    const before = authKeysContent()
+    const newKeyLine = makeKeyLine(first.installId).line
+    await refusingDb('INSERT', async () => {
+      await expect(bridgeEnroll({ keyLine: newKeyLine, name: 'device-a2' }, testDeps())).rejects.toThrow('refused by the database')
+    })
+    expect(authKeysContent()).toBe(before)
+    expect((await gateOf(first.bundle)).kind).toBe('device')
+  })
+
+  it('a failed authorized_keys write leaves no new device key and keeps the earlier pairing', async () => {
+    const { line } = makeKeyLine()
+    await expect(bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps({ sshDir: unwritableSshDir() }))).rejects.toThrow('not a directory')
+    expect(await listDeviceKeys()).toHaveLength(0)
+
+    const first = await bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps())
+    const before = authKeysContent()
+    await expect(bridgeEnroll({ keyLine: line, name: 'device-a2' }, testDeps({ sshDir: unwritableSshDir() }))).rejects.toThrow('not a directory')
+    expect((await listDeviceKeys()).map((k) => k.name)).toEqual(['device-a'])
+    expect(authKeysContent()).toBe(before)
+    expect((await gateOf(first.bundle)).kind).toBe('device')
+  })
+
+  it('the caller gets the write error even when the unused key cannot be removed', async () => {
+    const { line } = makeKeyLine()
+    await refusingDb('DELETE', async () => {
+      await expect(bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps({ sshDir: unwritableSshDir() }))).rejects.toThrow('not a directory')
+    })
+  })
+
+  it('a re-pairing revokes every earlier key of the install id, a leftover one included, and no other install', async () => {
+    const { line } = makeKeyLine()
+    const other = await bridgeEnroll({ keyLine: makeKeyLine().line, name: 'device-b' }, testDeps())
+    const first = await bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps())
+    // A revoke that fails leaves a second row behind for this install id.
+    await refusingDb('DELETE', async () => {
+      await expect(bridgeEnroll({ keyLine: line, name: 'device-a2' }, testDeps())).rejects.toThrow('refused by the database')
+    })
+    expect(await listDeviceKeys()).toHaveLength(3)
+
+    const last = await bridgeEnroll({ keyLine: line, name: 'device-a3' }, testDeps())
+    expect(last.replacedDeviceKey).toBe(true)
+    expect((await listDeviceKeys()).map((k) => k.name).sort()).toEqual(['device-a3', 'device-b'])
+    expect((await gateOf(first.bundle)).kind).toBe('none')
+    expect((await gateOf(last.bundle)).kind).toBe('device')
+    expect((await gateOf(other.bundle)).kind).toBe('device')
   })
 
   it('preserves foreign authorized_keys lines byte-for-byte', async () => {

@@ -88,8 +88,11 @@ export async function getApiTokenRowById(id: number): Promise<ApiTokenRow | unde
   return dbx.get<ApiTokenRow>('SELECT * FROM api_tokens WHERE id = ?', id)
 }
 
-/** Why a token's tenant was refused: not a string, empty / whitespace only, or the id of no tenant. */
-export type InvalidTokenTenantReason = 'not_string' | 'blank' | 'unknown'
+/**
+ * Why a token's tenant was refused: not a string, empty / whitespace only, the id of no tenant, or a tenant other than
+ * 'default' on an admin token.
+ */
+export type InvalidTokenTenantReason = 'not_string' | 'blank' | 'unknown' | 'admin_not_default'
 
 /** Thrown by assertValidTokenTenant (and so by every token writer) for a tenant a token must not carry. */
 export class InvalidTokenTenantError extends Error {
@@ -113,6 +116,11 @@ export async function assertValidTokenTenant(tenantId: unknown, ops: SqlOps = db
   return tenantId
 }
 
+/** An admin token takes the 'default' tenant only: the gate accepts the admin role for a global account alone. */
+function assertAdminTokenTenant(role: string, tenantId: string): void {
+  if (role === 'admin' && tenantId !== 'default') throw new InvalidTokenTenantError('admin_not_default')
+}
+
 export async function insertApiToken(row: {
   tokenHash: string
   name: string
@@ -123,6 +131,7 @@ export async function insertApiToken(row: {
   agentId?: string | null
 }, ops: SqlOps = dbx): Promise<ApiTokenRow> {
   await assertValidTokenTenant(row.tenantId, ops)
+  assertAdminTokenTenant(row.role, row.tenantId)
   return (await ops.get(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, agent_id)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        RETURNING *`, row.tokenHash, row.name, row.role, row.tenantId, row.createdAt, row.expiresAt, row.agentId ?? null)) as ApiTokenRow
@@ -296,6 +305,7 @@ export async function rotateApiTokenInScope(id: number, newTokenHash: string, no
     if (old.revoked_at !== null) throw new ApiTokenAlreadyRevokedError(id)
     // The replacement copies the tenant of the old row: a row with a bad tenant is not carried forward (checked before the revoke).
     await assertValidTokenTenant(old.tenant_id, tx)
+    assertAdminTokenTenant(old.role, old.tenant_id)
     if (await revokeApiTokenRowInScope(tx, old, scope, now) === 0) throw new ApiTokenAlreadyRevokedError(id)
     const expiresAt = expiresInDays !== null ? now + expiresInDays * 86400 : old.expires_at
     return (await tx.get(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, rotated_from, agent_id)

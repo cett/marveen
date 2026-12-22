@@ -45,6 +45,13 @@ const mockGrant = vi.mocked(grantSkillAccess)
 const mockRevoke = vi.mocked(revokeSkillAccess)
 const mockRegen = vi.mocked(regenSingleSkillFile)
 
+// These cells are about ids and creation, with a context that carries no identity: who may write an agent/ row is
+// covered by agent-write-scope.test.ts.
+vi.mock('../web/routes/agent-tenant-scope.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../web/routes/agent-tenant-scope.js')>()),
+  callerMayWriteAgent: vi.fn(() => Promise.resolve(true)),
+}))
+
 function makeCtx(method: string, rawPath: string, body?: object) {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
   const req = new EventEmitter() as any
