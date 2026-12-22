@@ -75,9 +75,17 @@ describe('the fleet_agent role', () => {
         expect(resolveRequiredPermission(m, gatePath(raw)), `${m} ${raw}`).toBe('admin:all')
       }
     }
-    for (const raw of ['/api/skills/sql', '/api/skills/sql/x', '/api/v1/skills/sql/agent%2Fa%2Fx']) {
-      expect(resolveRequiredPermission('GET', gatePath(raw)), raw).toBe('skills:read')
-      expect(resolveRequiredPermission('PUT', gatePath(raw)), raw).toBe('skills:write')
+    // a skill named exactly 'sql': the file-based PUT and assign routes match these two paths
+    for (const [m, raw] of [['PUT', '/api/skills/sql'], ['PUT', '/api/v1/skills/sql'], ['POST', '/api/skills/sql/assign'], ['POST', '/api/v1/skills/sql/assign']] as const) {
+      expect(resolveRequiredPermission(m, gatePath(raw)), `${m} ${raw}`).toBe('admin:all')
+    }
+    // the SQL skill routes keep their rows
+    for (const [m, raw, need] of [
+      ['GET', '/api/skills/sql', 'skills:read'], ['POST', '/api/skills/sql', 'skills:write'],
+      ['GET', '/api/skills/sql/x', 'skills:read'], ['PUT', '/api/skills/sql/x', 'skills:write'],
+      ['DELETE', '/api/v1/skills/sql/agent%2Fa%2Fx', 'skills:write'], ['PUT', '/api/skills/sql/x/files/a.md', 'skills:write'],
+    ] as const) {
+      expect(resolveRequiredPermission(m, gatePath(raw)), `${m} ${raw}`).toBe(need)
     }
   })
 })
