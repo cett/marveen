@@ -254,7 +254,7 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
   })
   afterAll(async () => { setBackend(db.appDbx(), 'pg'); await before.close(); rmSync(dir, { recursive: true, force: true }) })
 
-  it('moves rows and revisions, keeps shared and global ones fleet, leaves the content alone and the sequence goes on', async () => {
+  it('moves rows and revisions, keeps shared and global ones fleet, leaves the content alone, the sequence goes on, and the reverse of the header undoes it', async () => {
     await seedTenants(before)
     const skill = (id: string, isGlobal = 0) => before.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global, updated_at) VALUES ($1, 'n', $2, 'fleet', $3, 7)", [id, `text of ${id}`, isGlobal])
     const rev = (id: string, seq: number) => before.pool.query("INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, author_kind) VALUES ($1, 'fleet', $2, 'create', 'old', 'system')", [id, seq])
@@ -278,5 +278,22 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
     expect((await call('PUT', sqlPath('agent/agent-b/deleted'), B, { content: md('deleted', 'back') })).status).toBe(201)
     const seq = (await before.pool.query("SELECT max(seq)::int AS m FROM skill_revisions WHERE skill_id = 'agent/agent-b/deleted'")).rows[0].m
     expect(seq).toBe(3)
+
+    // the reverse block exactly as the header gives it, pasted by the OWNER (no superuser, row-level security forced on it)
+    const header = readFileSync(join(source, '0014_agent_skills_home_tenant.sql'), 'utf-8').split('\n')
+    const [first, last] = [header.indexOf('--   BEGIN;'), header.indexOf('--   COMMIT;')]
+    expect(first).toBeGreaterThan(-1)
+    expect(last).toBeGreaterThan(first)
+    const count = async (from: string) => (await before.pool.query(`SELECT count(*)::int AS n FROM ${from}`)).rows[0].n as number
+    const skillRows = await count("skills WHERE is_global = 0 AND id LIKE 'agent/%/%'")
+    const revisionRows = await count("skill_revisions WHERE skill_id LIKE 'agent/%/%'")
+    expect(Math.min(skillRows, revisionRows)).toBeGreaterThan(0)
+    // one query of several statements answers one result per statement
+    const results = await before.ownerPool.query(header.slice(first, last + 1).map((line) => line.replace(/^--/, '')).join('\n')) as unknown as { command: string; rowCount: number; rows: { count?: unknown }[] }[]
+    expect(results.filter((r) => r.command === 'UPDATE').map((r) => r.rowCount)).toEqual([skillRows, revisionRows])
+    // the two counts the header shows to the operator are the numbers to compare with
+    expect(results.filter((r) => r.command === 'SELECT' && r.rows[0]!.count !== undefined).map((r) => Number(r.rows[0]!.count))).toEqual([skillRows, revisionRows])
+    expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skills')).rows).toEqual([{ tenant_id: 'fleet' }])
+    expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skill_revisions')).rows).toEqual([{ tenant_id: 'fleet' }])
   })
 })

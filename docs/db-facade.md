@@ -502,7 +502,7 @@ covered: `rm` or a shell write on a skill file does not reach the database, the 
 the row; a skill is deleted through the API.
 
 Migration 0014 moves the existing `fleet` agent skills to the home tenant. It needs the owner database URL, as every
-schema step does. A code rollback alone is not enough, run the reverse `UPDATE` in the header of the migration file.
+schema step does. A code rollback alone is not enough, run the whole reverse block in the header of the migration file.
 
 ## PostgreSQL test harness
 

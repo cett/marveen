@@ -12,11 +12,20 @@
 -- availability rows. 0 served -> 'default', 1 -> that tenant, 2 or more -> the row stays 'fleet' (a shared agent; named below).
 -- An agent part that is not spelled as an agent id (and is no main agent) stays 'fleet' as well.
 --
--- Reverse (for a code rollback, run by the owner in the system context):
+-- Reverse (for a code rollback, run by the owner as one block):
+--   BEGIN;
+--   SET LOCAL app.role = 'system';
+--   SELECT count(*) FROM skills WHERE is_global = 0 AND id LIKE 'agent/%/%';
+--   SELECT count(*) FROM skill_revisions WHERE skill_id LIKE 'agent/%/%'
+--     AND NOT EXISTS (SELECT 1 FROM skills k WHERE k.id = skill_revisions.skill_id AND k.is_global = 1);
 --   UPDATE skills          SET tenant_id = 'fleet' WHERE is_global = 0 AND id LIKE 'agent/%/%';
 --   UPDATE skill_revisions SET tenant_id = 'fleet' WHERE skill_id LIKE 'agent/%/%'
 --     AND NOT EXISTS (SELECT 1 FROM skills k WHERE k.id = skill_revisions.skill_id AND k.is_global = 1);
--- (Before this migration every agent/ row was 'fleet'.)
+--   COMMIT;
+-- What to expect: the first UPDATE reports the number the first count gave (all agent/ skills), the second UPDATE the
+-- number of the second count (all their revisions, of deleted skills too). Rows of shared agents are 'fleet' already and
+-- are counted as well. The SET LOCAL line is needed: row-level security is forced on the owner too, and without it the
+-- counts and the UPDATEs all answer 0 with no error. (Before this migration every agent/ row was 'fleet'.)
 
 CREATE TEMP TABLE agent_skill_home ON COMMIT DROP AS
 WITH served AS (
