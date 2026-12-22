@@ -20,13 +20,15 @@
 #
 # Environment:
 #   MARVEEN_PG_TEST_DIR   base directory (default: $HOME/.cache/marveen-pg-test)
-#   MARVEEN_PG_TEST_PORT  port (default: 55432)
+#   MARVEEN_PG_TEST_PORT  port (default: 55432): plain decimal, 1024..65535, not 5432; a running server must be on it
 #   MARVEEN_PG_TEST_BIN   directory with initdb and pg_ctl (default: Homebrew postgresql@16, else pg_config --bindir)
 #   MARVEEN_PG_TEST_LOCALE  cluster locale (default: en_US.UTF-8, as in CI; C fails the collation cells)
 set -euo pipefail
 
 LIVE_PORT=5432
-PORT="${MARVEEN_PG_TEST_PORT:-55432}"
+PORT_RE='^[1-9][0-9]{0,4}$'
+# An unset variable takes the default; a set-but-empty one stays empty and is refused below.
+PORT="${MARVEEN_PG_TEST_PORT-55432}"
 BASE="${MARVEEN_PG_TEST_DIR:-$HOME/.cache/marveen-pg-test}"
 DATA="$BASE/data"
 PW_FILE="$BASE/superuser-password" # 0600; the URL is built from it at run time, with the port in use then
@@ -38,6 +40,12 @@ LOCALE="${MARVEEN_PG_TEST_LOCALE:-en_US.UTF-8}"
 
 die() { echo "pg-test-cluster: $*" >&2; exit 1; }
 
+# A port is plain decimal: no sign, no leading zero, no hex, no spaces, 1024..65535. The text is matched, not the number,
+# so 05432 and 0x1538 are refused here instead of meaning 5432 to the server.
+valid_port() {
+  [[ "$1" =~ $PORT_RE ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
+}
+valid_port "$PORT" || die "port '$PORT' is not a plain decimal port (1024..65535, no leading zero, sign, hex or spaces): refused"
 if [ "$PORT" = "$LIVE_PORT" ]; then
   die "port $LIVE_PORT is the live cluster's port: refused (set MARVEEN_PG_TEST_PORT to another port)"
 fi
@@ -63,6 +71,23 @@ check_major() {
 
 is_running() { [ -f "$DATA/postmaster.pid" ] && "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; }
 
+# The port the running server listens on: line 4 of its postmaster.pid. Empty when nothing runs.
+running_port() {
+  is_running || return 0
+  sed -n 4p "$DATA/postmaster.pid"
+}
+
+# The port of the running server, checked before anything is built from it: canonical, not the live port, and the
+# port this call asked for. `run` takes its URL from this value, so the URL names the server that was started.
+served_port() {
+  local actual
+  actual="$(running_port)"
+  valid_port "$actual" || die "cannot read a valid port from $DATA/postmaster.pid (got '$actual'): refused"
+  [ "$actual" != "$LIVE_PORT" ] || die "the server runs on $LIVE_PORT, the live cluster's port: refused"
+  [ "$actual" = "$PORT" ] || die "a server already runs on port $actual, not $PORT: refused (stop it, or set MARVEEN_PG_TEST_PORT=$actual)"
+  echo "$actual"
+}
+
 cmd_init() {
   check_major
   [ ! -e "$BASE" ] || die "base directory $BASE already exists: refused (use destroy first, or another MARVEEN_PG_TEST_DIR)"
@@ -78,8 +103,13 @@ cmd_init() {
 }
 
 cmd_start() {
+  local actual
   [ -d "$DATA" ] || die "no cluster at $DATA: run init first"
-  if is_running; then echo "pg-test-cluster: already running on port $PORT"; return; fi
+  if is_running; then
+    actual="$(served_port)" || exit 1
+    echo "pg-test-cluster: already running on port $actual"
+    return
+  fi
   "$BIN/pg_ctl" -D "$DATA" -l "$LOG" -w -t 30 \
     -o "-p $PORT -k $BASE -c listen_addresses=127.0.0.1" start >/dev/null
   echo "pg-test-cluster: started on 127.0.0.1:$PORT"
@@ -95,7 +125,7 @@ cmd_stop() {
 }
 
 cmd_status() {
-  if is_running; then echo "running on 127.0.0.1:$PORT ($DATA)"; else echo "stopped ($DATA)"; fi
+  if is_running; then echo "running on 127.0.0.1:$(running_port) ($DATA)"; else echo "stopped ($DATA)"; fi
 }
 
 cmd_run() {
@@ -104,9 +134,10 @@ cmd_run() {
   [ $# -gt 0 ] || die "run: no command given"
   [ -f "$PW_FILE" ] || die "no password file at $PW_FILE: run init first"
   cmd_start
-  local pw
+  local actual pw
+  actual="$(served_port)" || exit 1
   pw="$(cat "$PW_FILE")"
-  MARVEEN_PG_TEST_URL="postgres://postgres:${pw}@127.0.0.1:${PORT}/postgres" "$@"
+  MARVEEN_PG_TEST_URL="postgres://postgres:${pw}@127.0.0.1:${actual}/postgres" "$@"
 }
 
 cmd_destroy() {
