@@ -1,7 +1,10 @@
 // Cells for "the served set of an agent is the same whoever starts the regen". The regen is started by a request of
 // tenant co-a, whose context sees neither the availability rows nor the tenant row of co-b under row-level security:
-// an agent shared with co-b (enabled there, or its coordinator) must still get no copy of a co-a skill. The requests go
-// through the server's gate in its order (token lookup, RBAC in enforce mode, request context, admin scope guard, route).
+// an agent shared with co-b (enabled there, or its coordinator) must still get no copy of a co-a skill. A token request
+// goes through the server's gate in its order (token lookup, the two tenant refusals, RBAC in enforce mode, request
+// context, admin scope guard, route). The admin role is accepted only for a global account, so the gate refuses an admin
+// of co-a; the regen cells enter behind the gate, with the request context of tenant co-a, to hold the route and the
+// regen to the same answer on their own.
 // Shared by the SQLite run (__tests__/tenant-skill-context.test.ts) and the PostgreSQL run as the app role
 // (__tests__/pg/tenant-skill-context.pg.test.ts). Neutral fixtures. The caller of this module provides the mocks.
 import { createHash, randomBytes } from 'node:crypto'
@@ -12,7 +15,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createSkill, createTenant, dbx, setTenantAgentAvailability, updateTenant } from '../../db.js'
 import { runAs } from '../../db/context.js'
 import { runAsRequest } from '../../db/background-jobs.js'
-import { answerInvalidTenantToken, requiresAuth, resolveAuth } from '../../web/auth-gate.js'
+import { answerInvalidTenantToken, answerScopedAdminRefusal, requiresAuth, resolveAuth } from '../../web/auth-gate.js'
 import { resolveRole, resolveTenantId } from '../../web/authz.js'
 import { runRbacGate } from '../../web/rbac-shadow-log.js'
 import { dispatchBehindAdminScopeGuard } from '../../web/admin-scope-guard.js'
@@ -43,38 +46,63 @@ async function mintToken(role: 'admin' | 'fleet_agent', tenantId: string, agentI
   return raw
 }
 
-/** One request in the order src/web.ts serves it: the whole handler in the gate's system context, the route in the
- *  caller's. 599 = no route took it. */
+/** One token request in the order src/web.ts serves it: the whole handler in the gate's system context, the route in
+ *  the caller's. 599 = no route took it. */
 function request(token: string, method: string, target: string, body?: unknown): Promise<number> {
-  return runAs.system('http-gate', () => handle(token, method, target, body))
+  return runAs.system('http-gate', async () => {
+    const http = exchange(token, method, target, body)
+    const { req, res, out, url, path } = http
+    try {
+      const auth = await resolveAuth(req as never, url, path, method, 'unused-token', true)
+      if (requiresAuth(path, method) && auth.kind === 'none') return 401
+      if (answerInvalidTenantToken(auth, path, method, res)) return out.status
+      if (answerScopedAdminRefusal(auth, path, method, res)) return out.status
+      if (auth.kind !== 'token') return 598
+      if (!await runRbacGate(auth, method, path, res, 'enforce')) return out.status
+      const role = resolveRole(auth)
+      const agentId = role === 'fleet_agent' ? auth.agentId : undefined
+      await route(http, method, { role, tenantId: resolveTenantId(auth), agentId, tokenAgentId: auth.agentId, auth: { kind: 'token', tokenName: auth.tokenName } })
+    } catch (err) {
+      if (!answerRlsRefusal(err, res, method, path)) throw err
+    }
+    return out.status
+  })
 }
 
-async function handle(token: string, method: string, target: string, body?: unknown): Promise<number> {
+/** The route alone, in the request context of an admin of co-a: what it and the regen do without the gate in front. */
+function behindGate(method: string, target: string, body?: unknown): Promise<number> {
+  return runAs.system('http-gate', async () => {
+    const http = exchange('unused', method, target, body)
+    try {
+      await route(http, method, { role: 'admin', tenantId: 'co-a', auth: { kind: 'token', tokenName: 'probe' } })
+    } catch (err) {
+      if (!answerRlsRefusal(err, http.res, method, http.path)) throw err
+    }
+    return http.out.status
+  })
+}
+
+function exchange(token: string, method: string, target: string, body?: unknown) {
   const data = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
   const req = Object.assign(Readable.from(data), { method, url: target, headers: { authorization: `Bearer ${token}`, host: 'localhost' } as Record<string, string>, socket: {} })
   const out = { status: 200 }
   const res = { writeHead(s: number) { out.status = s }, end() {}, setHeader() {}, headersSent: false } as never
   const url = new URL(`http://localhost${target}`)
   const { path } = normalizePath(url.pathname)
-  try {
-    const auth = await resolveAuth(req as never, url, path, method, 'unused-token', true)
-    if (requiresAuth(path, method) && auth.kind === 'none') return 401
-    if (answerInvalidTenantToken(auth, path, method, res)) return out.status
-    if (auth.kind !== 'token') return 598
-    if (!await runRbacGate(auth, method, path, res, 'enforce')) return out.status
-    const role = resolveRole(auth)
-    const tenantId = resolveTenantId(auth)
-    const agentId = role === 'fleet_agent' ? auth.agentId : undefined
-    const ctx = { req, res, path, method, url, role, tenantId, agentId, tokenAgentId: auth.agentId, auth: { kind: 'token', tokenName: auth.tokenName } } as unknown as RouteContext
-    await runAsRequest({ authenticated: true, role, tenantId, agentId }, () => dispatchBehindAdminScopeGuard(ctx, async () => {
-      if (await tryHandleSkills(ctx)) return true
-      out.status = 599
-      return false
-    }))
-  } catch (err) {
-    if (!answerRlsRefusal(err, res, method, path)) throw err
-  }
-  return out.status
+  return { req, res, out, url, path }
+}
+
+async function route(
+  { req, res, out, url, path }: ReturnType<typeof exchange>,
+  method: string,
+  who: { role: string; tenantId: string | null; agentId?: string | null; tokenAgentId?: string | null; auth: unknown },
+): Promise<void> {
+  const ctx = { req, res, path, method, url, ...who } as unknown as RouteContext
+  await runAsRequest({ authenticated: true, role: who.role, tenantId: who.tenantId, agentId: who.agentId ?? undefined }, () => dispatchBehindAdminScopeGuard(ctx, async () => {
+    if (await tryHandleSkills(ctx)) return true
+    out.status = 599
+    return false
+  }))
 }
 
 /**
@@ -104,24 +132,42 @@ export function defineTenantSkillContextCells(root: () => string, reset: () => P
     for (const a of CONTEXT_CELL_AGENTS) await enable('co-a', a)
   })
 
-  const writes: [string, boolean, (token: string) => Promise<number>, number][] = [
-    ['POST /api/skills/sql', false, (t) => request(t, 'POST', '/api/skills/sql', { name: 'notes', content: md('one') }), 201],
-    ['PUT /api/skills/sql/<id>', true, (t) => request(t, 'PUT', `/api/skills/sql/${SKILL}`, { content: md('two') }), 200],
-    ['PUT of a companion file', true, (t) => request(t, 'PUT', `/api/skills/sql/${SKILL}/files/${encodeURIComponent('references/a.md')}`, { content: 'x' }), 201],
+  type Send = (method: string, target: string, body?: unknown) => Promise<number>
+  const writes: [string, boolean, (send: Send) => Promise<number>, number][] = [
+    ['POST /api/skills/sql', false, (send) => send('POST', '/api/skills/sql', { name: 'notes', content: md('one') }), 201],
+    ['PUT /api/skills/sql/<id>', true, (send) => send('PUT', `/api/skills/sql/${SKILL}`, { content: md('two') }), 200],
+    ['PUT of a companion file', true, (send) => send('PUT', `/api/skills/sql/${SKILL}/files/${encodeURIComponent('references/a.md')}`, { content: 'x' }), 201],
   ]
+
+  describe('the gate: an admin token of co-a', () => {
+    const stored = () => inSystem(async () => ({
+      skills: await dbx.all('SELECT id, tenant_id, name, content FROM skills ORDER BY id'),
+      files: await dbx.all('SELECT skill_id, rel_path FROM skill_files ORDER BY skill_id, rel_path'),
+    }))
+
+    it.each(writes)('%s: refused, nothing is written', async (_name, seeded, write) => {
+      await share()
+      if (seeded) await seedSkill()
+      const before = await stored()
+      const token = await mintToken('admin', 'co-a', null)
+      expect(await write((method, target, body) => request(token, method, target, body))).toBe(403)
+      expect(await stored()).toEqual(before)
+      expect(holders()).toEqual([])
+    })
+  })
 
   describe('a regen started by a request of tenant co-a', () => {
     it.each(writes)('%s: only the agent that serves co-a alone gets the skill', async (_name, seeded, write, status) => {
       await share()
       if (seeded) await seedSkill()
-      expect(await write(await mintToken('admin', 'co-a', null))).toBe(status)
+      expect(await write(behindGate)).toBe(status)
       expect(holders()).toEqual(['agent-b'])
     })
 
     // Writes that leave the text alone: a copy is taken away only while it still equals the row, so a write that changes
     // the text leaves the old copy in place (read as hand-edited by reconcileTenantSkill, whatever the caller).
-    const sameText: [string, (token: string) => Promise<number>, number][] = [
-      ['PUT /api/skills/sql/<id> of the name', (t) => request(t, 'PUT', `/api/skills/sql/${SKILL}`, { name: 'renamed' }), 200],
+    const sameText: [string, (send: Send) => Promise<number>, number][] = [
+      ['PUT /api/skills/sql/<id> of the name', (send) => send('PUT', `/api/skills/sql/${SKILL}`, { name: 'renamed' }), 200],
       ['PUT of a companion file', writes[2]![2], 201],
     ]
 
@@ -130,7 +176,7 @@ export function defineTenantSkillContextCells(root: () => string, reset: () => P
       await inSystem(() => regenSingleSkillFile(SKILL, true))
       expect(holders()).toEqual(CONTEXT_CELL_AGENTS)
       await share()
-      expect(await write(await mintToken('admin', 'co-a', null))).toBe(status)
+      expect(await write(behindGate)).toBe(status)
       expect(holders()).toEqual(['agent-b'])
     })
 

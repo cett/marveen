@@ -3,6 +3,8 @@
 // row-level security (__tests__/pg/agent-write-scope.pg.test.ts). The real route handlers run inside `runAsRequest`,
 // with real files under a temp home and project. Each refused cell compares a snapshot of disk, skill rows and
 // revisions before and after. Neutral fixtures. The caller of this module provides the mocks (home, config, agents).
+// The handlers are called without the server's gate. A tenant admin here tests the route's own guard: in the served order
+// the gate refuses that account first, because the admin role is accepted only for a global account (admin-global-cells.ts).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { Readable } from 'node:stream'
