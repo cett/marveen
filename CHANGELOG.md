@@ -34,6 +34,9 @@ Extract a version for release: `npm run release-notes -- <version>`
   admin token (the main agent's token), as a fleet token already did. Such a row had a NULL agent and so a NULL tenant, which
   row-level security refuses, and the handoff row's dedup read (`prior_handoff`) found nothing. An explicit `agent_id` and a
   caller with no bound agent behave as before.
+- **[Security]** The four gate hooks (destructive, auth-admin, post-tool-injection, browser-content notice) send their
+  audit row and their alert as the agent the launcher started, not as the name of a worktree directory. Before, a hook run
+  from a worktree found no token and sent nothing. The verdict, the exit code and the message text are unchanged.
 - **[Ops]** **[PostgreSQL]** The restore drill no longer loses its failure line when a TERM, INT or HUP arrives while a
   redirected statement runs (the `CREATE DATABASE` call): it wrote the line into its own removed work file, so the run
   ended with exit 1 and nothing on stderr.
