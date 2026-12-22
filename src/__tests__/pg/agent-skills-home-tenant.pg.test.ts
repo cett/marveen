@@ -28,7 +28,8 @@ vi.mock('../../config.js', async (importOriginal) => {
   Object.defineProperty(actual, 'PROJECT_ROOT', { get: () => `${fake.root}/project`, enumerable: true })
   return actual
 })
-const AGENTS = ['agent-a', 'agent-b', 'agent-c', 'agent-s']
+// agent-d and agent-e have no tenant assignment: their home is 'default'
+const AGENTS = ['agent-a', 'agent-b', 'agent-c', 'agent-s', 'agent-d', 'agent-e']
 vi.mock('../../web/agent-config.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../web/agent-config.js')>()
   const mocked = { ...actual, listAgentNames: () => AGENTS, agentDir: (name: string) => `${fake.root}/project/agents/${name}` }
@@ -234,6 +235,47 @@ describe('the wall between tenants', () => {
     } finally {
       await db.pool.query("UPDATE tenant_agent_availability SET tenant_id = 'co-a' WHERE agent_id = 'agent-a'")
     }
+  })
+
+  const seedRow = (rowId: string, tenant: string, isGlobal = 0) =>
+    db.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global) VALUES ($1, $1, 'seeded', $2, $3)", [rowId, tenant, isGlobal])
+  const listedIds = async (who: Who) => ((await call('GET', '/api/skills/sql', who)).body['skills'] as { id: string }[]).map((r) => r.id).sort()
+  const agentSkillNames = async (who: Who, agentId: string) =>
+    ((await call('GET', `/api/agents/${agentId}/skills`, who, undefined, tryHandleAgentsSkills)).body as unknown as { name: string; source: string }[])
+      .filter((s) => s.source === 'agent').map((s) => s.name)
+
+  it('an agent token does not read the own skill of another agent of its tenant: list, by id, agent route', async () => {
+    const C = agent('agent-c', 'co-a')
+    expect((await call('PUT', sqlPath('agent/agent-c/own'), C, { content: md('own', 'c') })).status).toBe(201)
+    await seedRow('global/everyone', 'fleet', 1)
+    await seedRow('co-a-house', 'co-a') // a tenant-level skill: readable by the agents of the tenant, as before
+
+    expect(await listedIds(C)).toEqual(['agent/agent-c/own', 'co-a-house', 'global/everyone'])
+    expect((await call('GET', sqlPath(id), C)).status).toBe(404)
+    expect((await call('GET', sqlPath('agent/agent-c/own'), C)).status).toBe(200)
+    expect((await call('GET', sqlPath('global/everyone'), C)).status).toBe(200)
+    expect(await agentSkillNames(C, 'agent-a')).toEqual([])
+    expect(await agentSkillNames(C, 'agent-c')).toEqual(['own'])
+    // the owner itself and an admin of the tenant see it as before
+    expect(await agentSkillNames(A, 'agent-a')).toEqual(['mine'])
+    expect(await listedIds({ role: 'admin', tenantId: 'co-a' })).toContain(id)
+
+    // an explicit grant to the tenant is an administrator's decision, and it still shows the skill
+    await db.pool.query("INSERT INTO skill_tenant_access (skill_id, tenant_id, granted_at) VALUES ($1, 'co-a', 1)", [id])
+    expect(await listedIds(C)).toContain(id)
+    expect((await call('GET', sqlPath(id), C)).status).toBe(200)
+    expect(await agentSkillNames(C, 'agent-a')).toEqual(['mine'])
+  })
+
+  it('the same in the default tenant, where every agent without an assignment lives', async () => {
+    const E = agent('agent-e', 'default')
+    await seedRow('agent/agent-d/private', 'default')
+    await seedRow('agent/agent-e/mine', 'default')
+    await seedRow('global/everyone', 'fleet', 1)
+
+    expect(await listedIds(E)).toEqual(['agent/agent-e/mine', 'global/everyone'])
+    expect((await call('GET', sqlPath('agent/agent-d/private'), E)).status).toBe(404)
+    expect((await call('GET', sqlPath('agent/agent-e/mine'), E)).status).toBe(200)
   })
 
   it('a shared agent: a new skill of its own is refused by name, and no row is written', async () => {

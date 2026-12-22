@@ -18,7 +18,7 @@ import type { RouteContext } from './types.js'
 import { isInstallSkill } from '../../skill-class.js'
 import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
 import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
-import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, type SkillRow, type CreateSkillResult } from '../../db.js'
+import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, listSkillIdsGrantedTo, type SkillRow, type CreateSkillResult } from '../../db.js'
 
 // Marveen's skills live at the global ~/.claude/skills/ path (shared with
 // the operator's Claude Code install); sub-agents under their own
@@ -169,7 +169,13 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
       // at runtime ALSO inherit every global ~/.claude/skills entry. List both;
       // the inherited ones are not deletable from a single agent's view (they
       // are shared) and a local skill shadows a global one of the same name.
-      const local = (await listAgentOwnedSkills(name)).map((row) => skillRowToAgentSkill(row, 'agent', true))
+      let own = await listAgentOwnedSkills(name)
+      // An agent token and ANOTHER agent: the same rule as the SQL skill list, an explicit grant only.
+      if (ctx.role === 'fleet_agent' && name !== ctx.tokenAgentId) {
+        const granted = ctx.tenantId ? await listSkillIdsGrantedTo(ctx.tenantId) : new Set<string>()
+        own = own.filter((row) => granted.has(row.id))
+      }
+      const local = own.map((row) => skillRowToAgentSkill(row, 'agent', true))
       const localNames = new Set(local.map((s) => s.name))
       const inherited = (await listGlobalFleetSkills())
         .map((row) => skillRowToAgentSkill(row, 'global', false))

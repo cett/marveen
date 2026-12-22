@@ -20,7 +20,7 @@ import { isGlobalAdmin, requireGlobalSkillWriter } from './global-admin.js'
 import {
   createSkill, getSkill, updateSkill, deleteSkill, deleteGlobalSkill, seedSkillIfAbsent,
   listSkillsForTenant, listAllSkills, listLiveSkills,
-  grantSkillAccess, revokeSkillAccess, listSkillAccess,
+  grantSkillAccess, revokeSkillAccess, listSkillAccess, listSkillIdsGrantedTo,
   listSkillFiles, getSkillFile, putSkillFile, deleteSkillFile, countSkillFiles,
   listSkillRevisions, revokeSkill, MAX_REVOKE_REASON_CHARS, type CreateSkillResult,
   listPendingRevisions, decideSkillRevision, getRevisionDetail,
@@ -730,6 +730,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     fleetAgent && !!ctx.tokenAgentId && skillId.startsWith(`agent/${ctx.tokenAgentId}/`) && fileBackedSkillSpec(skillId) !== null
   const fleetReadable = (skillId: string, skillTenant: string): boolean =>
     fleetAgent && skillTenant === 'fleet' && (skillId.startsWith('global/') || isOwnAgentSkill(skillId))
+  // Another agent's own row. It is owned by that agent's home tenant, so the tenant match alone would show it to every
+  // agent token of the tenant (in 'default': the fleet). An agent token reads it through an explicit grant only.
+  const otherAgentRow = (skillId: string): boolean => fleetAgent && skillId.startsWith('agent/') && !isOwnAgentSkill(skillId)
   // Phase T2 shadow counter: a skill write this narrowing refuses is counted (never changes the answer).
   const countFleetSkillDenial = async (skillId: string): Promise<void> => recordFleetSkillWriteDenied(req, ctx.tokenAgentId, method, path, skillId)
 
@@ -760,6 +763,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
   if (sqlSkillsBase && method === 'GET') {
     let rows = isAdmin ? await listAllSkills() : (callerTenantId ? await listSkillsForTenant(callerTenantId) : [])
     if (fleetAgent) {
+      const granted = callerTenantId ? await listSkillIdsGrantedTo(callerTenantId) : new Set<string>()
+      rows = rows.filter(r => !otherAgentRow(r.id) || granted.has(r.id))
       const have = new Set(rows.map(r => r.id))
       rows = [...rows, ...(await listLiveSkills()).filter(r => fleetReadable(r.id, r.tenant_id) && !have.has(r.id))]
     }
@@ -818,7 +823,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!isAdmin && row.status !== 'live') { json(res, { error: 'not_found' }, 404); return true }
     if (!isAdmin && !fleetReadable(id, row.tenant_id)) {
       if (!callerTenantId) { json(res, { error: 'not_found' }, 404); return true }
-      if (row.tenant_id !== callerTenantId) {
+      if (row.tenant_id !== callerTenantId || otherAgentRow(id)) {
         const grants = await listSkillAccess(id)
         if (!grants.some(g => g.tenant_id === callerTenantId)) { json(res, { error: 'not_found' }, 404); return true }
       }

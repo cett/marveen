@@ -16,7 +16,9 @@ Extract a version for release: `npm run release-notes -- <version>`
 - An agent saves and deletes its own skills in its own tenant. A new row is owned by the agent's home tenant, and a
   canonical file is generated only from a `fleet` row or a row of that tenant. Migration 0014 (PostgreSQL) moves the
   existing agent skills; it needs the owner database URL.
-- **[API]** Named `409 conflict` for a new skill of an agent that serves more than one tenant, and for a create or a
+- **[Security]** An agent token reads its own and the `global/` skills, not the own skills of another agent of its
+  tenant (an explicit grant still shows one): skill list, skill by id and the skill list of an agent.
+- **[API]** Named `409 conflict` for an own skill of an agent that serves more than one tenant, and for a create or a
   delete blocked by a record outside the caller's scope. `DELETE /api/skills/sql/{id}` answers `file_kept: true` when a
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
 

@@ -1176,6 +1176,12 @@ export async function listSkillAccess(skillId: string): Promise<SkillTenantAcces
   return dbx.all<SkillTenantAccessRow>('SELECT * FROM skill_tenant_access WHERE skill_id = ?', skillId)
 }
 
+/** The ids of the skills explicitly granted to a tenant: one read for a whole list, instead of one per row. */
+export async function listSkillIdsGrantedTo(tenantId: string): Promise<Set<string>> {
+  const rows = await dbx.all<{ skill_id: string }>('SELECT skill_id FROM skill_tenant_access WHERE tenant_id = ?', tenantId)
+  return new Set(rows.map((r) => r.skill_id))
+}
+
 // ON CONFLICT DO NOTHING: materialize a file-based skill only if no row with this id
 // exists yet. Safe to run repeatedly -- never overwrites hand-edited DB rows.
 export async function seedSkillIfAbsent(opts: {
