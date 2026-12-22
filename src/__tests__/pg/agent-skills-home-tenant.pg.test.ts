@@ -337,5 +337,12 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
     expect(results.filter((r) => r.command === 'SELECT' && r.rows[0]!.count !== undefined).map((r) => Number(r.rows[0]!.count))).toEqual([skillRows, revisionRows])
     expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skills')).rows).toEqual([{ tenant_id: 'fleet' }])
     expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skill_revisions')).rows).toEqual([{ tenant_id: 'fleet' }])
+
+    // the next deploy of the new build: 0014 runs again and the rows are in their home tenant again. The skill that the
+    // save above brought back on the deleted id is a live row of agent-b by now.
+    await applyPgMigrations(before.ownerPool, { dir })
+    const again = { ...expected, 'agent/agent-b/deleted': 'co-b' }
+    expect(await tenants('SELECT id, tenant_id FROM skills')).toEqual(again)
+    expect(await tenants('SELECT DISTINCT skill_id AS id, tenant_id FROM skill_revisions')).toEqual(again)
   })
 })

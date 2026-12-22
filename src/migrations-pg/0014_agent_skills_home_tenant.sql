@@ -12,7 +12,9 @@
 -- availability rows. 0 served -> 'default', 1 -> that tenant, 2 or more -> the row stays 'fleet' (a shared agent; named below).
 -- An agent part that is not spelled as an agent id (and is no main agent) stays 'fleet' as well.
 --
--- Reverse (for a code rollback, run by the owner as one block):
+-- Reverse (for a code rollback, run by the owner as one block). VALID ONLY WHILE 14 IS THE HIGHEST APPLIED VERSION
+-- (SELECT max(version) FROM schema_version;): the block takes the row of 14 out, so that the next deploy runs this file
+-- again, and a row removed from under a later version is not such a state.
 --   BEGIN;
 --   SET LOCAL app.role = 'system';
 --   SELECT count(*) FROM skills WHERE is_global = 0 AND id LIKE 'agent/%/%';
@@ -21,7 +23,10 @@
 --   UPDATE skills          SET tenant_id = 'fleet' WHERE is_global = 0 AND id LIKE 'agent/%/%';
 --   UPDATE skill_revisions SET tenant_id = 'fleet' WHERE skill_id LIKE 'agent/%/%'
 --     AND NOT EXISTS (SELECT 1 FROM skills k WHERE k.id = skill_revisions.skill_id AND k.is_global = 1);
+--   DELETE FROM schema_version WHERE version = 14;
 --   COMMIT;
+-- Without the DELETE a later deploy skips this file: the agent/ rows stay 'fleet' and an agent cannot save its own skills
+-- again, with no error at deploy time. With it the older build also starts without MARVEEN_PG_ALLOW_NEWER_DATABASE.
 -- What to expect: the first UPDATE reports the number the first count gave (all agent/ skills), the second UPDATE the
 -- number of the second count (all their revisions, of deleted skills too). Rows of shared agents are 'fleet' already and
 -- are counted as well. The SET LOCAL line is needed: row-level security is forced on the owner too, and without it the
