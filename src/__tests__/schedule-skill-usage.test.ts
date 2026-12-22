@@ -12,6 +12,7 @@ import type { ScheduledTask } from '../web/scheduled-tasks-io.js'
 import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import { createTenant, setTenantAgentAvailability, getSkillUsageSummary } from '../db.js'
 import { logger } from '../logger.js'
+import { runAsRequest } from '../db/background-jobs.js'
 import { runScheduledTaskNow } from '../web/schedule-runner.js'
 
 const state = vi.hoisted(() => ({
@@ -125,6 +126,19 @@ describe('a delivered scheduled run of a skill-named task', () => {
     await setTenantAgentAvailability('tenant-b', 'agent-a', true)
     expect(await fire(task('skill-global', { tenantId: 'tenant-b' }))).toBe('agent-a: fired')
     expect((await usageRows()).map((r) => r.tenant_id)).toEqual(['tenant-b'])
+  })
+
+  // "Run now" comes in on a request: its db context carries the caller's tenant, not the task's. The write needs the
+  // task's tenant block of its own, or row-level security refuses the row and it is lost with only a log line.
+  it('a run started by a request of another tenant: the row is written, with the tenant of the TASK', async () => {
+    await createTenant('tenant-b', 'Tenant B')
+    await setTenantAgentAvailability('tenant-b', 'agent-a', true)
+    const warn = vi.spyOn(logger, 'warn')
+    const result = await runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' },
+      () => fire(task('skill-global', { tenantId: 'tenant-b' })))
+    expect(result).toBe('agent-a: fired')
+    expect((await usageRows()).map((r) => r.tenant_id)).toEqual(['tenant-b'])
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), 'schedule-runner: skill usage row not written')
   })
 })
 
