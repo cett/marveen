@@ -476,6 +476,24 @@ class Main(Base):
         self.assertEqual(code, mod.EXIT_CLEAN)
 
 
+class Coverage(Base):
+    """The last line (the doctor's line) always says what the DB showed and what is on disk unchecked."""
+
+    def test_zero_findings_still_says_how_many_disk_only_skills_were_not_checked(self):
+        self.write(os.path.join(self.home, ".claude", "skills", "skill-b", "SKILL.md"), skill_md("skill-b"))
+        code, out, _ = self.run_main(FakeApi([row("global/skill-a")]), "--main-agent", "main-agent")
+        self.assertEqual(code, mod.EXIT_CLEAN)
+        self.assertEqual(
+            out.splitlines()[-1],
+            "skill-lint: 0 finding(s) in 0 of 1 skill(s) in the DB; 1 skill(s) on disk only, not checked",
+        )
+
+    def test_the_count_of_disk_only_skills_is_zero_when_every_folder_is_in_the_db(self):
+        self.write(os.path.join(self.home, ".claude", "skills", "skill-a", "SKILL.md"), skill_md("skill-a"))
+        code, out, _ = self.run_main(FakeApi([row("global/skill-a")]), "--main-agent", "main-agent")
+        self.assertTrue(out.splitlines()[-1].endswith("; 0 skill(s) on disk only, not checked"))
+
+
 class RepoPaths(Base):
     def test_a_path_present_in_the_install_is_not_a_finding_through_the_run(self):
         self.write(os.path.join(self.install, "scripts", "agent-api.sh"), "#!/bin/bash\n")

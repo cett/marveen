@@ -380,8 +380,9 @@ def compact(findings: Sequence[Finding], skills_with: int, checked: int) -> str:
     return line
 
 
-def run(install: str, client, roots: Optional[Sequence[str]], main_id: Optional[str], home: str) -> Tuple[List[str], List[Finding], int, int, int]:
-    """(stdout lines, findings, rows checked, rows not judged by R4, rows skipped as not live). Raises ApiError."""
+def run(install: str, client, roots: Optional[Sequence[str]], main_id: Optional[str], home: str) -> Tuple[List[str], List[Finding], int, int, int, List[str]]:
+    """(stdout lines, findings, rows checked, rows not judged by R4, rows skipped as not live, disk-only labels).
+    Raises ApiError or DiskError."""
     rows = client.skills()
     live = [r for r in rows if r.get("status") in (None, "live")]
     skipped = len(rows) - len(live)
@@ -419,7 +420,7 @@ def run(install: str, client, roots: Optional[Sequence[str]], main_id: Optional[
 
     out = [f"disk: {scanned} folder(s) under {len(disk_roots)} root(s); disk-only (not in the DB, not judged): {len(labels)}"]
     out += [f"  disk-only: {label}" for label in labels]
-    return out, findings, len(live), not_judged, skipped
+    return out, findings, len(live), not_judged, skipped, labels
 
 
 def main(argv: Optional[Sequence[str]] = None, client=None) -> int:
@@ -442,7 +443,7 @@ def main(argv: Optional[Sequence[str]] = None, client=None) -> int:
         main_id = args.main_agent or os.environ.get("MAIN_AGENT_ID") or None
         if main_id is None and hasattr(client, "main_agent"):
             main_id = client.main_agent()
-        head, findings, checked, not_judged, skipped = run(install, client, args.root, main_id, home)
+        head, findings, checked, not_judged, skipped, labels = run(install, client, args.root, main_id, home)
     except ApiError as exc:
         print(f"skill-lint: cannot read the skill DB: {_one_line(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -458,7 +459,10 @@ def main(argv: Optional[Sequence[str]] = None, client=None) -> int:
     ]
     lines += head
     lines += [f.text() for f in findings]
-    lines.append(f"skill-lint: {len(findings)} finding(s) in {skills_with} of {checked} skill(s)")
+    # the last line is the one the doctor shows: it always says how many skills the DB showed and how many sit on disk unchecked,
+    # so zero findings never reads as full coverage
+    lines.append(f"skill-lint: {len(findings)} finding(s) in {skills_with} of {checked} skill(s) in the DB; "
+                 f"{len(labels)} skill(s) on disk only, not checked")
     print("\n".join(lines))
     if findings:
         print(compact(findings, skills_with, checked), file=sys.stderr)
