@@ -85,6 +85,10 @@ export async function runMemoryMaintenance(opts: {
   const minAgents = opts.minAgents ?? 2
   const versionCutoff = Math.floor(Date.now() / 1000) - (opts.versionTtlDays ?? 180) * 86400
   const now = Math.floor(Date.now() / 1000)
+  // The cutoffs are computed here and bound as one parameter each. A `? - ?` in the SQL has no type on PostgreSQL
+  // (operator is not unique, SQLSTATE 42725); SQLite accepts it, so the failure showed only after the move to PostgreSQL.
+  const warmCutoff = now - warmToColdSecs
+  const coldCutoff = now - coldToWarmSecs
 
   return dbx.tx(async (tx) => {
     // Only warm -> cold: hot is manually managed; shared belongs to all agents.
@@ -97,13 +101,13 @@ export async function runMemoryMaintenance(opts: {
     const warmToColdCandidates = await tx.all<CandRow>(`
       SELECT id, content, keywords FROM memories
       WHERE category = 'warm'
-        AND created_at < ? - ?
+        AND created_at < ?
         AND NOT EXISTS (
           SELECT 1 FROM span_reads
           WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ? - ?
+            AND span_reads.read_at > ?
         )
-    `, now, warmToColdSecs, now, warmToColdSecs)
+    `, warmCutoff, warmCutoff)
 
     if (warmToColdCandidates.length > 0) {
       for (const c of warmToColdCandidates) {
@@ -118,13 +122,13 @@ export async function runMemoryMaintenance(opts: {
       UPDATE memories
       SET category = 'cold', updated_at = ?
       WHERE category = 'warm'
-        AND created_at < ? - ?
+        AND created_at < ?
         AND NOT EXISTS (
           SELECT 1 FROM span_reads
           WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ? - ?
+            AND span_reads.read_at > ?
         )
-    `, now, now, warmToColdSecs, now, warmToColdSecs)).changes
+    `, now, warmCutoff, warmCutoff)).changes
 
     // Log cold->warm transitions before UPDATE.
     const coldToWarmCandidates = await tx.all<CandRow>(`
@@ -132,11 +136,11 @@ export async function runMemoryMaintenance(opts: {
       WHERE category = 'cold'
         AND id IN (
           SELECT memory_id FROM span_reads
-          WHERE read_at > ? - ?
+          WHERE read_at > ?
           GROUP BY memory_id
           HAVING COUNT(DISTINCT agent_id) >= ?
         )
-    `, now, coldToWarmSecs, minAgents)
+    `, coldCutoff, minAgents)
 
     if (coldToWarmCandidates.length > 0) {
       for (const c of coldToWarmCandidates) {
@@ -153,11 +157,11 @@ export async function runMemoryMaintenance(opts: {
       WHERE category = 'cold'
         AND id IN (
           SELECT memory_id FROM span_reads
-          WHERE read_at > ? - ?
+          WHERE read_at > ?
           GROUP BY memory_id
           HAVING COUNT(DISTINCT agent_id) >= ?
         )
-    `, now, now, coldToWarmSecs, minAgents)).changes
+    `, now, coldCutoff, minAgents)).changes
 
     const prunedVersions = (await tx.run('DELETE FROM memory_versions WHERE changed_at < ?', versionCutoff)).changes
 

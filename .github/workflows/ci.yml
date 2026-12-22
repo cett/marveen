@@ -578,7 +578,8 @@ jobs:
     # A missing or unreachable server fails the job, it never skips the tests. No other job depends on it, but the
     # required context `test` aggregates it: a red pg-parity is a red `test`, a flaky service container is a re-run.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 35, not 25: recent runs took 18.7-21.2 min, and one run hit 25 in the final reporting step after every test passed.
+    timeout-minutes: 35
     permissions:
       contents: read
     env:
