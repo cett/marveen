@@ -1,16 +1,32 @@
-// Pins the live-cluster guard of the PG test harness: a server that holds the live database is refused at the
-// first admin call, before any CREATE ROLE, ALTER ROLE, CREATE DATABASE or DROP. The decision is one read-only SELECT on
-// pg_database, so the cells here run it against a fake client that answers "the live database is there" or "it is not":
-// nothing is created on any server, and the live cluster is never a target of this file.
+// Pins the live-cluster guard of the PG test harness: a server that holds the live database is refused at the first admin
+// call, before any CREATE ROLE, ALTER ROLE, CREATE DATABASE, DROP or advisory lock. The decision is one read-only SELECT on
+// pg_database.
+//
+// The entry-point cells spy on pg.Client.prototype (connect, query, end) and answer "the live database is there" to the
+// guard SELECT. Nothing is created on any server, no database named like the live one is needed, and no other test file
+// can see the imitation. A refused call must issue exactly the guard SELECT: a removed guard call issues the next statement
+// (a lock, a role query) and the cell goes red.
 //
 // The last cell runs the same check on the real server the run was given (MARVEEN_PG_TEST_URL, the throwaway one): it
 // passes there, and it is the reason a run pointed at the live cluster stops in globalSetup, before the sweep.
 //
-// Entry-point coverage (ensurePgTestRoles, createPgTestDb, dropPgTemplate) is a manual run on a throwaway server with a
-// database named like the live one, documented in docs/db-facade.md (PostgreSQL test harness, checking the guard by hand).
+// The end-to-end check on a server with a database named like the live one stays a manual run, documented in
+// docs/db-facade.md (PostgreSQL test harness, checking the guard by hand).
 import pg from 'pg'
-import { describe, expect, it } from 'vitest'
-import { LIVE_DATABASE, PgTestLiveClusterError, assertNotLiveCluster, pgTestUrl } from '../helpers/pg-test-db.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import setup from './global-setup.js'
+import {
+  LIVE_DATABASE,
+  PgTestLiveClusterError,
+  assertNotLiveCluster,
+  createPgTestDb,
+  dropPgTemplate,
+  ensurePgTestRoles,
+  pgTestUrl,
+} from '../helpers/pg-test-db.js'
+
+const GUARD_SQL = 'SELECT 1 FROM pg_database WHERE datname = $1'
+const FAKE_URL = 'postgres://fake-admin@127.0.0.1:1/postgres' // never connected: connect is spied
 
 interface FakeCall { sql: string; params: unknown[] }
 
@@ -23,6 +39,21 @@ function fakeServer(liveDatabasePresent: boolean): { client: pg.Client; calls: F
     },
   } as unknown as pg.Client
   return { client, calls }
+}
+
+// Spies every Client the harness creates. Returns the list of SQL text sent, in order.
+function spyOnClients(liveDatabasePresent: boolean): string[] {
+  const sent: string[] = []
+  vi.spyOn(pg.Client.prototype, 'connect').mockResolvedValue(undefined)
+  vi.spyOn(pg.Client.prototype, 'end').mockResolvedValue(undefined)
+  vi.spyOn(pg.Client.prototype, 'query').mockImplementation(((sql: string) => {
+    sent.push(sql)
+    if (sql === GUARD_SQL) return Promise.resolve({ rowCount: liveDatabasePresent ? 1 : 0, rows: [] })
+    if (sql === 'SELECT 1') return Promise.resolve({ rowCount: 1, rows: [{ '?column?': 1 }] })
+    // any other statement: a lock, a role or database statement. A refused call must never reach one.
+    return Promise.resolve({ rowCount: 0, rows: [] })
+  }) as never)
+  return sent
 }
 
 describe('live-cluster guard (assertNotLiveCluster)', () => {
@@ -45,7 +76,46 @@ describe('live-cluster guard (assertNotLiveCluster)', () => {
     const { client } = fakeServer(false)
     await expect(assertNotLiveCluster(client)).resolves.toBeUndefined()
   })
+})
 
+describe('entry points refuse a server that holds the live database before any DDL', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('ensurePgTestRoles issues only the guard SELECT', async () => {
+    const sent = spyOnClients(true)
+    await expect(ensurePgTestRoles(FAKE_URL)).rejects.toBeInstanceOf(PgTestLiveClusterError)
+    expect(sent).toEqual([GUARD_SQL])
+  })
+
+  it('createPgTestDb issues only the guard SELECT', async () => {
+    const sent = spyOnClients(true)
+    await expect(createPgTestDb({ url: FAKE_URL })).rejects.toBeInstanceOf(PgTestLiveClusterError)
+    expect(sent).toEqual([GUARD_SQL])
+  })
+
+  it('dropPgTemplate issues only the guard SELECT', async () => {
+    const sent = spyOnClients(true)
+    await expect(dropPgTemplate('marveen_tpl_0000000000000000', FAKE_URL)).rejects.toBeInstanceOf(PgTestLiveClusterError)
+    expect(sent).toEqual([GUARD_SQL])
+  })
+
+  it('the global setup refuses before the sweep (only its server check and the guard SELECT)', async () => {
+    const before = process.env.MARVEEN_PG_TEST_URL
+    process.env.MARVEEN_PG_TEST_URL = FAKE_URL
+    try {
+      const sent = spyOnClients(true)
+      await expect(setup()).rejects.toBeInstanceOf(PgTestLiveClusterError)
+      expect(sent).toEqual(['SELECT 1', GUARD_SQL])
+    } finally {
+      if (before === undefined) delete process.env.MARVEEN_PG_TEST_URL
+      else process.env.MARVEEN_PG_TEST_URL = before
+    }
+  })
+})
+
+describe('the run server', () => {
   it('the run server (the throwaway one) does not hold the live database', async () => {
     const client = new pg.Client({ connectionString: pgTestUrl(), connectionTimeoutMillis: 10000 })
     await client.connect()

@@ -103,14 +103,14 @@ host    replication  all   127.0.0.1/32   scram-sha-256
 host    replication  all   ::1/128        scram-sha-256
 ```
 
-`SHOW hba_file;` gives the path. `SELECT type, database, user_name, address, auth_method FROM pg_hba_file_rules;` gives the rules as the server reads them. A rule left at `trust` or `peer` is a gap; `scripts/doctor.sh` warns about it.
+`SHOW hba_file;` gives the path. `SELECT type, database, user_name, address, auth_method FROM pg_hba_file_rules;` gives the rules as the server reads them. A rule left at `trust` or `peer` is a gap: check the list after the change, with the view above.
 
 ### Order of steps
 
-1. Copy `pg_hba.conf` to `pg_hba.conf.pre-wall`. The copy is the rollback.
+1. Note the data directory (`SHOW data_directory;`) and copy `pg_hba.conf` to `pg_hba.conf.pre-wall`. The copy is the rollback. The superuser session of step 2 stays open until the reload of step 4 is done.
 2. Connect as the superuser over the local socket while the file still says `trust`. Set the superuser's own password, then `marveen_owner`, then `marveen_app`, `marveen_backup` and `marveen_drill` with the same shared password. Each `\password` prompts; nothing is typed on the command line.
 3. Update the consumers: the `MARVEEN_PG_URL` line in `.env` (the serving role's password in the URL), the backup and drill password files. The owner URL is not written to `.env`; `MARVEEN_PG_MIGRATE_URL` exists only for a migration run and is removed after it.
-4. Change all six rules in `pg_hba.conf` to `scram-sha-256`, then reload: `SELECT pg_reload_conf();` as the superuser. A reload changes only new connections.
+4. Change all six rules in `pg_hba.conf` to `scram-sha-256`, then reload at OS level: `pg_ctl -D <data directory> reload`, run as the install's OS user. Do not use `SELECT pg_reload_conf();` here: a new SQL connection asks for the superuser password once the wall is up. A reload changes only new connections.
 5. Restart the dashboard and the coordinator. Their pools hold connections made under `trust`, and a restart is the only way to see a wrong password now, not at the next reconnect.
 6. Run the cutover checklist below.
 
@@ -127,10 +127,10 @@ The superuser and owner passwords change with `\password` only, and the password
 
 ### Rollback to trust
 
-Use it when the wall locks out a process and the cause is not quick to fix. It needs no password:
+Use it when the wall locks out a process and the cause is not quick to fix. It needs no password, because the reload is at OS level and the copied file restores `trust`:
 
 1. Copy `pg_hba.conf.pre-wall` back over `pg_hba.conf`.
-2. Reload: `SELECT pg_reload_conf();`.
+2. Reload at OS level, with the data directory noted in step 1: `pg_ctl -D <data directory> reload`.
 3. Restart the dashboard and the coordinator.
 
 The passwords stay set on the roles; under `trust` they are not checked. No data changes.
