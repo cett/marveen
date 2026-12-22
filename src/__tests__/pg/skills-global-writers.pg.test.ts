@@ -26,7 +26,7 @@ vi.mock('../../web/agent-scaffold.js', () => ({
 }))
 vi.mock('../../web/skill-regen.js', () => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
-  removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
+  removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }),
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 // The decide route reads the revision before it decides. On PostgreSQL a tenant context does not see the revision of a global skill

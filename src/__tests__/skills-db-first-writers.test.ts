@@ -78,6 +78,16 @@ function call(method: string, path: string, body?: object, role = 'admin') {
 
 const globalDir = (n: string) => join(FAKE_HOME, '.claude', 'skills', n)
 const agentSkillDir = (a: string, n: string) => join(FAKE_PROJECT, 'agents', a, '.claude', 'skills', n)
+// macOS would take 'Name' for the directory 'name'; the assign route asks for the exact name, so the row ids it builds are
+// the ones the rows have.
+describe('POST /api/skills/:name/assign takes the exact directory name only', () => {
+  it('answers not found for another spelling and touches nothing', async () => {
+    mkdirSync(join(FAKE_HOME, '.claude', 'skills', 'exact-name'), { recursive: true })
+    const out = await call('POST', '/api/skills/Exact-Name/assign', { agents: [] })
+    expect(out.status).toBe(404)
+  })
+})
+
 const row = (id: string, content: string) => ({ id, name: id.split('/').pop(), description: '', content, tenant_id: 'fleet', is_global: 1, created_by: null, created_at: 0, updated_at: 0, status: 'live' })
 function seedGlobal(n: string, content: string) {
   mkdirSync(globalDir(n), { recursive: true })

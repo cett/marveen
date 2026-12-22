@@ -524,7 +524,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       return true
     }
 
-    if (!existsSync(globalSkillDir)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
+    // The exact directory name: a case-insensitive file system would take 'Name' for 'name', and the row ids built from it
+    // below would then name no row while the paths hit the real directories.
+    if (!existsSync(globalSkillDir) || !readdirSync(GLOBAL_SKILLS_DIR).includes(skillName)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
     // A global skill that is not live (revoked) is not a source: copying it would give an agent the withdrawn text again,
     // as a new live skill under another id. Same answer as for a skill that is not there.
     const sourceRow = await getSkill(`global/${skillName}`)
