@@ -708,23 +708,25 @@ export type InsertFleetSkillFromFileResult =
 /** Write-back of a SKILL.md that has no row yet: creates it as a fleet skill (global/... ids are global). */
 export async function insertFleetSkillFromFile(
   skillId: string, name: string, content: string, isGlobal: boolean, now: number, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {},
+  // the owner of the new row: 'fleet', or the home tenant of the agent in the id (src/db/skill-home.ts, the caller resolves it)
+  tenantId = 'fleet',
 ): Promise<InsertFleetSkillFromFileResult> {
   assertSkillContentAcceptable(content)
   return dbx.tx(async (tx) => {
     if (guard.gatePrivilege && skillTouchesPrivilege(null, { content, files: [] }).touches) {
       await tx.run(`
         INSERT INTO skills (id, name, description, content, tenant_id, is_global, created_by, created_at, updated_at, status)
-        VALUES (?, ?, '', ?, 'fleet', ?, NULL, ?, ?, 'pending_review')
-      `, skillId, name, content, isGlobal ? 1 : 0, now, now)
+        VALUES (?, ?, '', ?, ?, ?, NULL, ?, ?, 'pending_review')
+      `, skillId, name, content, tenantId, isGlobal ? 1 : 0, now, now)
       const { revision } = await submitPendingRevision(tx, {
-        skill: { id: skillId, tenant_id: 'fleet' }, action: 'create', content, files: [], actor, touchesPrivilege: true, ...meta,
+        skill: { id: skillId, tenant_id: tenantId }, action: 'create', content, files: [], actor, touchesPrivilege: true, ...meta,
       })
       return { outcome: 'pending', revision }
     }
     await tx.run(`
       INSERT INTO skills (id, name, description, content, tenant_id, is_global, created_by, created_at, updated_at)
-      VALUES (?, ?, '', ?, 'fleet', ?, NULL, ?, ?)
-    `, skillId, name, content, isGlobal ? 1 : 0, now, now)
+      VALUES (?, ?, '', ?, ?, ?, NULL, ?, ?)
+    `, skillId, name, content, tenantId, isGlobal ? 1 : 0, now, now)
     const row = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId) as SkillRow
     await writeSkillRevision(tx, { skill: row, action: 'create', actor, ...meta })
     return { outcome: 'created' }
@@ -850,7 +852,8 @@ export function cascadeRevokeReason(globalId: string, reason: string): string {
 
 /**
  * The live agent-local copies of a global skill: ids of the exact shape `agent/<agent>/<name>` (three segments, the
- * name equal to the global's, the agent segment not empty), tenant 'fleet', status 'live'. The match is made in code on
+ * name equal to the global's, the agent segment not empty), of ANY tenant (a copy belongs to the home tenant of its
+ * agent), status 'live'. The match is made in code on
  * the split id, not with LIKE, so a name with `%` or `_` in it matches itself only and `a_b` never reaches `aXb`.
  * (The SQL only narrows to the agent-local prefix with a plain comparison.) Null when the id is not `global/<name>`.
  */
@@ -859,7 +862,7 @@ async function liveAgentCopiesOf(tx: SqlOps, globalId: string): Promise<string[]
   if (globalParts.length !== 2 || globalParts[0] !== 'global' || globalParts[1] === '') return null
   const name = globalParts[1]
   const candidates = await tx.all<{ id: string }>(
-    "SELECT id FROM skills WHERE tenant_id = 'fleet' AND status = 'live' AND substr(id, 1, 6) = 'agent/' ORDER BY id")
+    "SELECT id FROM skills WHERE status = 'live' AND substr(id, 1, 6) = 'agent/' ORDER BY id")
   return candidates.map(r => r.id).filter(id => {
     const parts = id.split('/')
     return parts.length === 3 && parts[0] === 'agent' && parts[1] !== '' && parts[2] === name
@@ -1171,6 +1174,12 @@ export async function revokeSkillAccess(skillId: string, tenantId: string): Prom
 
 export async function listSkillAccess(skillId: string): Promise<SkillTenantAccessRow[]> {
   return dbx.all<SkillTenantAccessRow>('SELECT * FROM skill_tenant_access WHERE skill_id = ?', skillId)
+}
+
+/** The ids of the skills explicitly granted to a tenant: one read for a whole list, instead of one per row. */
+export async function listSkillIdsGrantedTo(tenantId: string): Promise<Set<string>> {
+  const rows = await dbx.all<{ skill_id: string }>('SELECT skill_id FROM skill_tenant_access WHERE tenant_id = ?', tenantId)
+  return new Set(rows.map((r) => r.skill_id))
 }
 
 // ON CONFLICT DO NOTHING: materialize a file-based skill only if no row with this id

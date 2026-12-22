@@ -75,6 +75,9 @@ export const SKILL_REGEN_JOB = 'skill-regen'
 /** The write-back qualification of `src/skill-sync.ts`: does this agent serve the owner tenant or a grantee tenant of a skill. It answers ONE boolean; the grantee list never leaves the context. */
 export const SKILL_GRANTS_JOB = 'skill-grants'
 
+/** The two narrow reads of `src/db/skill-home.ts`: the home tenant of an agent (ONE tenant id or null) and whether a skill id has a row in any tenant (ONE boolean). Read only; nothing else leaves the context. */
+export const SKILL_HOME_JOB = 'skill-home'
+
 /**
  * The narrow system contexts that a request or an agent job opens to reach a D2 table (global, privileged only: the policy
  * gives a tenant, an agent or a viewer context ZERO rows and refuses every write). One name per db function, opened INSIDE the
@@ -135,7 +138,8 @@ export const D2_JOBS = {
  * is a decision of its own; a new name here needs a reason next to it. The sanction is for `runAs.system` ONLY: an ADMIN
  * context that carries the same name is still counted, or a label alone would defeat the detector.
  */
-const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, ...Object.values(D2_JOBS)])
+const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, SKILL_HOME_JOB, ...Object.values(D2_JOBS)])
+// `skill-home`: the served set of an agent and the rows of a skill id span tenants; each answer is one value (src/db/skill-home.ts).
 // `skill-grants` is sanctioned for the same reason as `skill-regen`: the write-back qualification reads every grantee of a
 // skill and the tenants an agent serves, and answers one boolean (`agentQualifies` in src/skill-sync.ts).
 

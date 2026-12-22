@@ -20,7 +20,7 @@ import type { RouteContext } from '../../web/routes/types.js'
 
 vi.mock('../../web/skill-regen.js', () => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
-  removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
+  removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }),
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../web/agent-config.js', async (importOriginal) => ({

@@ -11,6 +11,29 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Agent skills
+
+- An agent saves and deletes its own skills in its own tenant. A new row is owned by the agent's home tenant, and a
+  canonical file is generated only from a `fleet` row or a row of that tenant. Migration 0014 (PostgreSQL) moves the
+  existing agent skills; it needs the owner database URL.
+- **[Security]** **PROTECTION TOUCHED (stricter only):** the permission rows of `/api/skills/sql` cover that path
+  segment only. A file-based route whose skill name starts with `sql` (or an encoded `sql%2F..`) needs `admin:all` like
+  every other one; before, an agent token reached it.
+- **[Security]** An agent token reads its own and the `global/` skills, not the own skills of another agent of its
+  tenant (an explicit grant still shows one): skill list, skill by id and the skill list of an agent.
+- **[Security]** **[PostgreSQL]** New reads that come with the home tenant (while agent rows were `fleet`, nobody below a
+  privileged context saw them): the main agent reads the skills of the `default` tenant's agents; the dashboard users of a
+  tenant see the names and descriptions of their tenant's agent skills (the skill list of an agent), and the tenant's
+  admin the content too.
+- **[API]** Named `409 conflict` for an own skill of an agent that serves more than one tenant, and for a create or a
+  delete blocked by a record outside the caller's scope. `DELETE /api/skills/sql/{id}` answers `file_kept: true` when a
+  hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
+
+### Fixed
+- **[Ops]** **[PostgreSQL]** The restore drill no longer loses its failure line when a TERM, INT or HUP arrives while a
+  redirected statement runs (the `CREATE DATABASE` call): it wrote the line into its own removed work file, so the run
+  ended with exit 1 and nothing on stderr.
+
 ### Added
 - **[PostgreSQL]** `npm run test:pg:local` runs the PostgreSQL suite on a throwaway PostgreSQL 16 of its own: `scripts/pg-test-cluster.sh` (`init`, `start`, `stop`, `status`, `run -- CMD`, `destroy`) with its own data directory and port 55432 (5432 is refused), scram-sha-256 over TCP and en_US.UTF-8. The harness refuses a server that holds the live database (`marveen`): `assertNotLiveCluster` runs before any CREATE, ALTER or DROP on the role, template and sweep paths. The password wall, its rollback and the cutover checklist are in `docs/pg-provisioning.md`.
 

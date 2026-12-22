@@ -8,6 +8,7 @@ import {
   grantSkillAccess, setTenantAgentAvailability,
 } from '../db.js'
 import { tryHandleSkillSync } from '../web/routes/skill-sync.js'
+import { SHARED_AGENT_SKILL_HINT } from '../web/skill-write-refusal.js'
 import type { RouteContext } from '../web/routes/types.js'
 
 beforeEach(() => {
@@ -42,13 +43,29 @@ async function post(body: unknown): Promise<{ status: number; body: any }> {
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 
 describe('kind: skill', () => {
-  it('creates a fleet row for an unknown file-backed id, global flag from the prefix', async () => {
+  it('creates the row for an unknown file-backed id: a global one as fleet, an agent one in its home tenant', async () => {
     const res = await post({ kind: 'skill', skill_id: 'global/my-skill', content: '---\nname: my-skill\n---\nbody' })
     expect(res.body).toEqual({ ok: true, message: 'upserted global/my-skill' })
     expect(await getSkill('global/my-skill')).toMatchObject({ name: 'my-skill', tenant_id: 'fleet', is_global: 1, content: '---\nname: my-skill\n---\nbody' })
 
     await post({ kind: 'skill', skill_id: 'agent/zed/other', content: 'x' })
-    expect(await getSkill('agent/zed/other')).toMatchObject({ is_global: 0, tenant_id: 'fleet' })
+    expect(await getSkill('agent/zed/other')).toMatchObject({ is_global: 0, tenant_id: 'default' })
+  })
+
+  it('stamps the one tenant the agent serves, and refuses a new skill of an agent that serves two by name', async () => {
+    await createTenant('co-x', 'Co X')
+    await createTenant('co-y', 'Co Y')
+    await setTenantAgentAvailability('co-x', 'agent-a', true)
+    expect((await post({ kind: 'skill', skill_id: 'agent/agent-a/one', content: 'x' })).status).toBe(200)
+    expect(await getSkill('agent/agent-a/one')).toMatchObject({ tenant_id: 'co-x' })
+
+    await setTenantAgentAvailability('co-y', 'agent-a', true)
+    const res = await post({ kind: 'skill', skill_id: 'agent/agent-a/two', content: 'x' })
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'conflict', hint: SHARED_AGENT_SKILL_HINT })
+    expect(await getSkill('agent/agent-a/two')).toBeUndefined()
+    // neither tenant is named in the refusal
+    expect(JSON.stringify(res.body)).not.toMatch(/co-x|co-y/)
   })
 
   it('updates only content and updated_at of an existing row, and strips the generated header', async () => {
@@ -139,14 +156,16 @@ describe('kind: companion', () => {
 
   it('does not create a skill row for a companion', async () => {
     const res = await post({ kind: 'companion', skill_id: 'global/ghost', rel_path: 'a.txt', content_base64: b64('x') })
-    expect(res.body).toMatchObject({ ok: true, ignored: true })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({ error: 'invalid_value', hint: 'no skill global/ghost in the DB yet, companion ignored' })
     expect(await getSkill('global/ghost')).toBeUndefined()
   })
 
-  it('refuses a bad rel path (and SKILL.md itself) without an error status', async () => {
+  it('does not answer ok for a bad rel path (and SKILL.md itself): the file is not stored', async () => {
     for (const rel of ['../x', '/abs', 'SKILL.md', 'a//b']) {
       const res = await post({ kind: 'companion', skill_id: 'global/s', rel_path: rel, content_base64: b64('x') })
-      expect(res.body.ignored, rel).toBe(true)
+      expect(res.status, rel).toBe(400)
+      expect(res.body.ok, rel).toBeUndefined()
     }
   })
 
@@ -154,7 +173,8 @@ describe('kind: companion', () => {
     const ins = db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, 420, 0, 0)')
     for (let i = 0; i < 200; i++) ins.run('global/s', `f${i}.txt`, Buffer.from('x'))
     const over = await post({ kind: 'companion', skill_id: 'global/s', rel_path: 'one-too-many.txt', content_base64: b64('x') })
-    expect(over.body.ignored).toBe(true)
+    expect(over.status).toBe(400)
+    expect(await getSkillFile('global/s', 'one-too-many.txt')).toBeUndefined()
     const again = await post({ kind: 'companion', skill_id: 'global/s', rel_path: 'f0.txt', content_base64: b64('new') })
     expect(again.body.ignored).toBeUndefined()
     expect((await getSkillFile('global/s', 'f0.txt'))!.content.toString()).toBe('new')
@@ -170,13 +190,13 @@ describe('kind: companion', () => {
     await createTenant('co-x', 'Co X')
     await createSkill({ id: 'co-x-helper', name: 'helper', content: 'c', tenant_id: 'co-x' }, { kind: 'system', id: null })
     const denied = await post({ kind: 'companion', skill_id: 'co-x-helper', rel_path: 'a.txt', content_base64: b64('x'), tenant_agent: 'agent-a' })
-    expect(denied.body.ignored).toBe(true)
+    expect(denied.status).toBe(400)
     await setTenantAgentAvailability('co-x', 'agent-a', true)
     const ok = await post({ kind: 'companion', skill_id: 'co-x-helper', rel_path: 'a.txt', content_base64: b64('x'), tenant_agent: 'agent-a' })
     expect(ok.body.ignored).toBeUndefined()
     expect(await getSkillFile('co-x-helper', 'a.txt')).toBeDefined()
     // a fleet skill never takes a tenant-agent write
-    expect((await post({ kind: 'companion', skill_id: 'global/s', rel_path: 'b.txt', content_base64: b64('x'), tenant_agent: 'agent-a' })).body.ignored).toBe(true)
+    expect((await post({ kind: 'companion', skill_id: 'global/s', rel_path: 'b.txt', content_base64: b64('x'), tenant_agent: 'agent-a' })).status).toBe(400)
   })
 })
 

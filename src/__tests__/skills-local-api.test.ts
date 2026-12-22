@@ -10,6 +10,8 @@ import { join } from 'node:path'
 // it), so the fake DB has to remember what the route stored.
 const { skillStore } = vi.hoisted(() => ({ skillStore: new Map<string, any>() }))
 
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
+
 vi.mock('../db.js', () => ({
   getSkill: vi.fn().mockImplementation((id: string) => Promise.resolve(skillStore.get(id))),
   createSkill: vi.fn().mockImplementation((opts: any) => {

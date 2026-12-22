@@ -605,6 +605,29 @@ describe('pg-restore-drill.sh', () => {
     }
   }, 120000)
 
+  it('FAIL: a signal that arrives during a redirected statement still ends with the failure line on stderr', async () => {
+    // A psql that runs the real one and then, on the CREATE DATABASE of the throwaway database, sends TERM to the drill:
+    // bash handles it when the call returns, while the redirections of that line are still in effect. No timing involved.
+    const real = toolPath.split(':').map((d) => join(d || '.', 'psql')).find((p) => existsSync(p))
+    expect(real).toBeDefined()
+    const bin = join(work, 'psql-term')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'psql'), [
+      '#!/usr/bin/env bash',
+      `'${real}' "$@"`,
+      'rc=$?',
+      `for a in "$@"; do case "$a" in 'CREATE DATABASE "marveen_drill_'*) kill -TERM "$PPID" ;; esac; done`,
+      'exit "$rc"',
+      '',
+    ].join('\n'))
+    chmodSync(join(bin, 'psql'), 0o755)
+
+    const r = runDrill(dumpSeeded, { PATH: `${bin}:${toolPath}` })
+    expect(r.status).toBe(1)
+    expect(lastLine(r.stderr)).toBe('pg-restore-drill: FAIL -- interrupted by a signal')
+    expect(await leftovers()).toEqual([])
+  }, 120000)
+
   it('no password appears in any output, and the script holds no URL, PGPASSWORD or -W', () => {
     const outputs = [runDrill(dumpSeeded), runDrill(dumpSeeded, { PG_DRILL_PASSFILE: join(work, 'does-not-exist') })]
     for (const o of outputs) {

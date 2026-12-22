@@ -493,6 +493,18 @@ context for that one read and hands back only what the caller is allowed to know
 name that may be opened from a tenant or agent request without being counted as an escalation is listed in
 `SANCTIONED_ESCALATIONS` (`src/db/context.ts`) with the reason next to it, for the `system` kind only.
 
+**An agent's own skills belong to the agent's home tenant** (rows `agent/<agent>/<dir>`). The home tenant is `default` for
+an agent that serves no tenant, the tenant for one that serves one, and none for a shared agent, which gets no new skill
+of its own (`src/db/skill-home.ts`). A canonical file is generated only from a `fleet` row or a row of the home tenant of
+the agent in the id, so a tenant cannot plant a file into the directory of an agent of another tenant. The `skill-home`
+system context only reads (one tenant id, or whether a row exists); every write runs in the caller's context. Not
+covered: `rm` or a shell write on a skill file does not reach the database, the next regeneration restores the file from
+the row; a skill is deleted through the API.
+
+Migration 0014 moves the existing `fleet` agent skills to the home tenant. It needs the owner database URL, as every
+schema step does. A code rollback alone is not enough, run the whole reverse block in the header of the migration file. It also removes the `schema_version` row of 14, so
+that the next deploy moves the rows again, and is valid only while 14 is the highest applied version.
+
 ## PostgreSQL test harness
 
 The tests that need a PostgreSQL server are the `src/**/*.pg.test.ts` files. The default `vitest run` excludes them

@@ -99,7 +99,7 @@ _OUTER = "/bin/bash" if os.path.exists("/bin/bash") else shutil.which("bash")
 
 def runs(cmd, shell):
     """True when the shell kind of `shell` ran the fake rm: `cmd` goes through an outer bash that finds the named shell first."""
-    with tempfile.TemporaryDirectory(prefix="shell-c-flags-w-", dir=_ROOT) as work:
+    with tempfile.TemporaryDirectory(prefix="shell-c-flags-w-", dir=_ROOT, ignore_cleanup_errors=True) as work:
         mark = os.path.join(work, "M")
         env = {"PATH": shell[2] + os.pathsep + "/usr/bin:/bin", "HOME": _HOME, "XQZ_MARK": mark, "TERM": "dumb"}
         try:
@@ -249,7 +249,7 @@ def _outers_with_varredir():
     for label, exe in (("bash5", shutil.which("bash")), ("bash5b", "/opt/homebrew/bin/bash"), ("ksh", "/bin/ksh"), ("zsh", "/bin/zsh")):
         if not exe or not os.path.exists(exe) or any(e == exe for _l, e in out):
             continue
-        with tempfile.TemporaryDirectory(prefix="shell-c-flags-p-", dir=_ROOT) as work:
+        with tempfile.TemporaryDirectory(prefix="shell-c-flags-p-", dir=_ROOT, ignore_cleanup_errors=True) as work:
             mark = os.path.join(work, "M")
             try:
                 subprocess.run([exe, "-c", "{v}>/dev/null " + FAKE_RM + " x"], cwd=work, env={"PATH": "/usr/bin:/bin", "XQZ_MARK": mark},
@@ -303,7 +303,7 @@ class TestVarRedirect(unittest.TestCase):
             for sh in SHELLS:
                 for pre in VAR_PREFIXES:
                     text = "%s %s %s" % (sh[1], pre, SCRIPT)
-                    with tempfile.TemporaryDirectory(prefix="shell-c-flags-v-", dir=_ROOT) as work:
+                    with tempfile.TemporaryDirectory(prefix="shell-c-flags-v-", dir=_ROOT, ignore_cleanup_errors=True) as work:
                         mark = os.path.join(work, "M")
                         env = {"PATH": sh[2] + os.pathsep + "/usr/bin:/bin", "HOME": _HOME, "XQZ_MARK": mark, "TERM": "dumb"}
                         subprocess.run([outer[1], "-c", text], cwd=work, env=env, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)

@@ -53,6 +53,7 @@ import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { MAX_SKILL_CONTENT_BYTES } from '../skill-files.js'
 import { addGeneratedHeader } from '../skill-header.js'
+import { SHARED_AGENT_SKILL_HINT } from '../web/skill-write-refusal.js'
 
 function makeCtx(opts: { method: string; path: string; body?: Buffer; contentType?: string; role?: string }): {
   ctx: RouteContext; status: () => number; body: () => unknown
@@ -179,6 +180,20 @@ describe('DELETE /api/agents/:name/skills/:skillName', () => {
 
 describe('POST /api/agents/:name/skills (create)', () => {
   function jsonBody(o: unknown): Buffer { return Buffer.from(JSON.stringify(o)) }
+
+  it('refuses a new skill of an agent that serves two tenants by name, before the text is generated', async () => {
+    const { createTenant, setTenantAgentAvailability } = await import('../db.js')
+    for (const t of ['co-x', 'co-y']) {
+      await createTenant(t, t)
+      await setTenantAgentAvailability(t, 'agent-b', true)
+    }
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/agents/agent-b/skills', body: jsonBody({ name: 'x', description: 'y' }) })
+    await tryHandleAgentsSkills(ctx)
+    expect(status()).toBe(409)
+    expect(body()).toEqual({ error: 'conflict', hint: SHARED_AGENT_SKILL_HINT })
+    expect(vi.mocked(generateSkillMd)).not.toHaveBeenCalled()
+    expect(await getSkill('agent/agent-b/x')).toBeUndefined()
+  })
 
   it('returns 404 for an unknown agent', async () => {
     const { ctx, status } = makeCtx({ method: 'POST', path: '/api/agents/nobody/skills', body: jsonBody({ name: 'x', description: 'y' }) })

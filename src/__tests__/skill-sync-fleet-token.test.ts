@@ -96,10 +96,10 @@ describe('a fleet_agent token writes back the skills of its own agent', () => {
     expect(shadowRows()).toEqual([])
   })
 
-  it('a new skill of its own agent is created as a fleet row', async () => {
+  it('a new skill of its own agent is created in the home tenant of the agent', async () => {
     const r = await callAs(await tokenAuth('tok-alpha'), { kind: 'skill', skill_id: 'agent/alpha/fresh', content: 'new' })
     expect(r.status).toBe(200)
-    expect(await getSkill('agent/alpha/fresh')).toMatchObject({ tenant_id: 'fleet', is_global: 0, content: 'new' })
+    expect(await getSkill('agent/alpha/fresh')).toMatchObject({ tenant_id: 'default', is_global: 0, content: 'new' })
   })
 
   it('a companion file of its own skill: stored', async () => {

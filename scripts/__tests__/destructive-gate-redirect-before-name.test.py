@@ -87,7 +87,7 @@ SHELLS = _find_shells()
 
 def runs(cmd, shell):
     """True when the shell, given `cmd` as its command line, ran the fake rm."""
-    with tempfile.TemporaryDirectory(prefix="redirect-name-w-", dir=_ROOT) as work:
+    with tempfile.TemporaryDirectory(prefix="redirect-name-w-", dir=_ROOT, ignore_cleanup_errors=True) as work:
         mark = os.path.join(work, "M")
         env = {"PATH": "/usr/bin:/bin", "HOME": work, "XQZ_MARK": mark, "TERM": "dumb"}
         try:

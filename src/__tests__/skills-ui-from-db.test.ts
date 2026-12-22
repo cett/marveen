@@ -15,7 +15,7 @@ import type { RouteContext } from '../web/routes/types.js'
 vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/skill-regen.js')>()),
   regenSingleSkillFile: vi.fn().mockResolvedValue({ reason: 'ok' }),
-  removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
+  removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }),
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 
