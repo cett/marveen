@@ -29,6 +29,7 @@ import {
   listDeviceKeyRows,
   getDeviceKeyRowById,
   getDeviceKeyRowByInstallId,
+  listDeviceKeyIdsBefore,
   deleteDeviceKeyById,
   deleteAllDeviceKeys,
   deleteExpiredDeviceKeys,
@@ -179,6 +180,17 @@ export async function revokeDeviceKey(id: number): Promise<boolean> {
   }
   removalEpoch++
   return changes > 0
+}
+
+/** Bridge re-pairing: revoke EVERY key of this install id that is older than `keepId`, not one remembered row: a
+ *  leftover row (a failed or overlapping enrollment) must not keep an earlier key alive. Only older ones, so two
+ *  overlapping enrollments cannot remove each other's newest key. Returns the number of keys revoked. */
+export async function revokeEarlierDeviceKeys(installId: string, keepId: number): Promise<number> {
+  let revoked = 0
+  for (const id of await listDeviceKeyIdsBefore(installId, keepId)) {
+    if (await revokeDeviceKey(id)) revoked++
+  }
+  return revoked
 }
 
 // Nuclear option for the security:reset break-glass path (#5): every device

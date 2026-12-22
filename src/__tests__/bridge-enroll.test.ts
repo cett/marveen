@@ -198,6 +198,24 @@ describe('bridgeEnroll', () => {
     })
   })
 
+  it('a re-pairing revokes every earlier key of the install id, a leftover one included, and no other install', async () => {
+    const { line } = makeKeyLine()
+    const other = await bridgeEnroll({ keyLine: makeKeyLine().line, name: 'device-b' }, testDeps())
+    const first = await bridgeEnroll({ keyLine: line, name: 'device-a' }, testDeps())
+    // A revoke that fails leaves a second row behind for this install id.
+    await refusingDb('DELETE', async () => {
+      await expect(bridgeEnroll({ keyLine: line, name: 'device-a2' }, testDeps())).rejects.toThrow('refused by the database')
+    })
+    expect(await listDeviceKeys()).toHaveLength(3)
+
+    const last = await bridgeEnroll({ keyLine: line, name: 'device-a3' }, testDeps())
+    expect(last.replacedDeviceKey).toBe(true)
+    expect((await listDeviceKeys()).map((k) => k.name).sort()).toEqual(['device-a3', 'device-b'])
+    expect((await gateOf(first.bundle)).kind).toBe('none')
+    expect((await gateOf(last.bundle)).kind).toBe('device')
+    expect((await gateOf(other.bundle)).kind).toBe('device')
+  })
+
   it('preserves foreign authorized_keys lines byte-for-byte', async () => {
     mkdirSync(sshDir, { recursive: true })
     const foreign = 'ssh-ed25519 AAAAforeignkey user@host\n'

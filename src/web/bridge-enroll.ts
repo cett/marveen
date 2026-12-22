@@ -36,7 +36,7 @@ import {
   RemoteEnrollError,
 } from '../remote-enroll-core.js'
 import { enrollAuthorizedKey, type EnrollResult } from '../remote-enroll-fs.js'
-import { createDeviceKey, findDeviceKeyByInstallId, revokeDeviceKey } from './auth-device-keys.js'
+import { createDeviceKey, revokeDeviceKey, revokeEarlierDeviceKeys } from './auth-device-keys.js'
 
 export { RemoteEnrollError }
 
@@ -182,9 +182,7 @@ export async function bridgeEnroll(
   }
 
   // The database row is written FIRST and authorized_keys second: a database that
-  // refuses the row leaves the file untouched. `prior` is read before the new row
-  // exists, so it can only name an earlier pairing.
-  const prior = await findDeviceKeyByInstallId(parsed.installId)
+  // refuses the row leaves the file untouched.
   const minted = await createDeviceKey(input.name, { installId: parsed.installId })
 
   let enrollResult: EnrollResult
@@ -209,7 +207,7 @@ export async function bridgeEnroll(
 
   // Replace-by-id on the device-key side too: a re-paired device must not
   // keep its previous (possibly lost) key alive. Only after both writes held.
-  if (prior) await revokeDeviceKey(prior.id)
+  const replaced = await revokeEarlierDeviceKeys(parsed.installId, minted.id)
 
   const host = input.host ?? primaryIPv4() ?? hostname()
   const bundle = encodeBundle(
@@ -230,7 +228,7 @@ export async function bridgeEnroll(
     warnings: enrollResult.warnings,
     installId: parsed.installId,
     deviceKeyId: minted.id,
-    replacedDeviceKey: prior !== null,
+    replacedDeviceKey: replaced > 0,
     host,
     hostKeySource: resolved.source,
     bundle,
