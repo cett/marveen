@@ -21,7 +21,8 @@ Extract a version for release: `npm run release-notes -- <version>`
   agent, a shared agent and the main agent (in RBAC shadow mode too). Before, the on-disk skill of any agent could be
   overwritten or deleted through them.
 - **[Security]** **PROTECTION TOUCHED (stricter only):** tenant skill files are generated only under an agent that serves
-  one tenant, counting the tenant it coordinates. The next regeneration removes an unedited copy that no longer qualifies.
+  one tenant, counting the tenant it coordinates. The next regeneration removes a copy that no longer qualifies, as long as
+  its text still matches the skill.
 - When an agent gets its first tenant (assignment, coordinator, re-enabled tenant), its own skills and their revisions
   move from `default` to that tenant in the same transaction. Not for the main agent. A change between two tenants moves
   nothing that already has a tenant.
