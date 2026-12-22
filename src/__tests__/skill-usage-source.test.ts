@@ -92,7 +92,8 @@ describe('POST /api/skill-usage with a source', () => {
     expect(rows('src-a')[0].source).toBeNull()
   })
 
-  it.each(['nope', '', 'BASH_READ', 'toString', '__proto__', 'constructor'])('rejects the unknown source %j with 400 invalid_value on source', async (source) => {
+  // 'schedule' is a stored value, but only the schedule runner writes it: a client may not post it
+  it.each(['nope', '', 'BASH_READ', 'toString', '__proto__', 'constructor', 'schedule'])('rejects the unknown source %j with 400 invalid_value on source', async (source) => {
     const out = await post({ agent_id: 'src-a', skill_name: 'x', trigger_type: 'skill_read', source })
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')

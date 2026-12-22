@@ -169,11 +169,13 @@ export async function analyzeWorkflowCandidates(sinceSecs = 3600, minToolCalls =
 }
 
 export type SkillUsageTrigger = 'tool_call' | 'skill_read'
-export type SkillUsageSource = 'skill_tool' | 'read_tool' | 'bash_read' | 'bash_script' | 'api_read' | 'slash'
+// What a client (the capture hook) may post. 'schedule' is written by the schedule runner only, never accepted by the route.
+export type ClientSkillUsageSource = 'skill_tool' | 'read_tool' | 'bash_read' | 'bash_script' | 'api_read' | 'slash'
+export type SkillUsageSource = ClientSkillUsageSource | 'schedule'
 
 // The trigger_type each source maps to: skill_tool and slash invoke a skill, every other path reads the
 // skill's files. The route rejects a pair that disagrees, so the legacy values derived below stay coherent.
-export const SKILL_USAGE_SOURCES: Record<SkillUsageSource, SkillUsageTrigger> = {
+export const SKILL_USAGE_SOURCES: Record<ClientSkillUsageSource, SkillUsageTrigger> = {
   skill_tool: 'tool_call',
   read_tool: 'skill_read',
   bash_read: 'skill_read',
@@ -217,13 +219,15 @@ export async function logSkillUsage(
   triggerType: SkillUsageTrigger,
   sessionId?: string | null,
   source?: SkillUsageSource | null,
+  // A writer that already knows whose work this is (a scheduled task) stamps the row with it; others leave it out.
+  rowTenantId?: string,
 ): Promise<boolean> {
   const now = Math.floor(Date.now() / 1000)
   const effectiveSource = source ?? (triggerType === 'tool_call' ? 'skill_tool' : 'read_tool')
   // The tenant is resolved first: the dedup check and the insert are ONE statement. As a SELECT followed by an
   // INSERT with an await between them, two concurrent calls for the same invocation both saw no row and both
   // wrote one (the sync driver made that sequence atomic before the facade).
-  const tenantId = await resolveWriteTenant(agentId)
+  const tenantId = rowTenantId ?? await resolveWriteTenant(agentId)
   // A missing session is matched with IS NULL and a given one with =, chosen when the SQL is built: the SQLite-only
   // `session_id IS ?` is a syntax error on PostgreSQL.
   const sessionCond = sessionId == null ? 'session_id IS NULL' : 'session_id = ?'
