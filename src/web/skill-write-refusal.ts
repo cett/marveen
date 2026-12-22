@@ -7,7 +7,7 @@ import { isUniqueViolationOn } from './unique-violation.js'
  * An own skill of an agent that serves more than one tenant (no home tenant, src/db/skill-home.ts). The same text for a
  * new skill and for an existing one the caller does not see, so the answer does not say whether a record is there.
  */
-export const SHARED_AGENT_SKILL_HINT = 'This agent serves more than one tenant, so its own skills cannot be saved or changed here.'
+export const SHARED_AGENT_SKILL_HINT = 'This agent serves more than one tenant, so its own skills cannot be saved here. Ask an administrator.'
 
 /** A create that hit a row the caller does not see (a record of this id already exists outside the caller's scope). */
 export const SKILL_ID_TAKEN_HINT = 'A record of this skill already exists outside your scope, so it cannot be created here. Ask an administrator.'

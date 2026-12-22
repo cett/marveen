@@ -276,6 +276,8 @@ describe('the wall between tenants', () => {
     expect(await listedIds(E)).toEqual(['agent/agent-e/mine', 'global/everyone'])
     expect((await call('GET', sqlPath('agent/agent-d/private'), E)).status).toBe(404)
     expect((await call('GET', sqlPath('agent/agent-e/mine'), E)).status).toBe(200)
+    // the main-agent bearer (an admin token of the tenant) is not an agent token: it reads them as before
+    expect((await call('GET', sqlPath('agent/agent-d/private'), MAIN_BEARER)).status).toBe(200)
   })
 
   it('a shared agent: a new skill of its own is refused by name, and no row is written', async () => {
@@ -338,9 +340,12 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
     expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skills')).rows).toEqual([{ tenant_id: 'fleet' }])
     expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skill_revisions')).rows).toEqual([{ tenant_id: 'fleet' }])
 
+    // the version row of 14 is gone, as the header says it must be
+    expect(results.filter((r) => r.command === 'DELETE').map((r) => r.rowCount)).toEqual([1])
+
     // the next deploy of the new build: 0014 runs again and the rows are in their home tenant again. The skill that the
     // save above brought back on the deleted id is a live row of agent-b by now.
-    await applyPgMigrations(before.ownerPool, { dir })
+    expect((await applyPgMigrations(before.ownerPool, { dir })).applied).toEqual([14])
     const again = { ...expected, 'agent/agent-b/deleted': 'co-b' }
     expect(await tenants('SELECT id, tenant_id FROM skills')).toEqual(again)
     expect(await tenants('SELECT DISTINCT skill_id AS id, tenant_id FROM skill_revisions')).toEqual(again)
