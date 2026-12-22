@@ -99,7 +99,7 @@ def runs(cmd, shell):
     key = (cmd, shell[0])
     if key in _RAN:
         return _RAN[key]
-    with tempfile.TemporaryDirectory(prefix="redirect-word-w-", dir=_ROOT) as work:
+    with tempfile.TemporaryDirectory(prefix="redirect-word-w-", dir=_ROOT, ignore_cleanup_errors=True) as work:
         for existing in ("f", "f g"):
             with open(os.path.join(work, existing), "w", encoding="utf-8") as fh:
                 fh.write("x\n")
