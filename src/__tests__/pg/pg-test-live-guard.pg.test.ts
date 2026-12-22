@@ -7,7 +7,7 @@
 // passes there, and it is the reason a run pointed at the live cluster stops in globalSetup, before the sweep.
 //
 // Entry-point coverage (ensurePgTestRoles, createPgTestDb, dropPgTemplate) is a manual run on a throwaway server with a
-// database named like the live one, documented in docs/pg-provisioning.md (the local live-cluster guard check).
+// database named like the live one, documented in docs/db-facade.md (PostgreSQL test harness, checking the guard by hand).
 import pg from 'pg'
 import { describe, expect, it } from 'vitest'
 import { LIVE_DATABASE, PgTestLiveClusterError, assertNotLiveCluster, pgTestUrl } from '../helpers/pg-test-db.js'
