@@ -29,7 +29,7 @@ async function bootedDb(): Promise<PgTestDb> {
  * The token's tenant is `default`: the request runs as the tenant (runAs.tenant), not as the admin context, which bypasses
  * row-level security (runAsRequest with tenantId null and role admin is runAs.admin).
  */
-async function askAsBoundAdmin(body: unknown, tokenAgentId: string): Promise<{ status: number; body: unknown }> {
+async function askAsBoundAdmin(body: unknown, tokenAgentId: string, tenantId = 'default'): Promise<{ status: number; body: unknown }> {
   const req = new EventEmitter() as unknown as RouteContext['req']
   Object.assign(req, { method: 'POST', headers: {}, destroy: () => {} })
   setImmediate(() => { (req as unknown as EventEmitter).emit('data', Buffer.from(JSON.stringify(body))); (req as unknown as EventEmitter).emit('end') })
@@ -45,9 +45,9 @@ async function askAsBoundAdmin(body: unknown, tokenAgentId: string): Promise<{ s
   const url = new URL('http://localhost:3420/api/hook-audit')
   const ctx = {
     req, res, path: url.pathname, method: 'POST', url,
-    role: 'admin', auth: { kind: 'token', tokenName: 'main-agent' }, tokenAgentId, tenantId: 'default',
+    role: 'admin', auth: { kind: 'token', tokenName: 'main-agent' }, tokenAgentId, tenantId,
   } as unknown as RouteContext
-  await runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' }, () => tryHandleHookAudit(ctx))
+  await runAsRequest({ authenticated: true, role: 'admin', tenantId }, () => tryHandleHookAudit(ctx))
   return out
 }
 
@@ -60,6 +60,26 @@ describe('POST /api/hook-audit as an agent-bound admin token, under row-level se
     expect(out.status).toBe(200)
     expect(await auditRows(db)).toEqual([{ agent_id: 'agent-main', verdict: 'handoff', trigger_source: 'watchdog', session_id: 'sess-1', tenant_id: 'default' }])
     const prior = await runAsRequest({ authenticated: true, role: 'fleet_agent', agentId: 'agent-main', tenantId: 'default' }, () => getPriorHandoff('agent-main', 'sess-1'))
+    expect(prior).not.toBeNull()
+  })
+
+  // Characterization, not a fix: the token's tenant (default) differs from the one tenant the bound agent is enabled for
+  // (tenant-t1). The served-tenant lookup runs under the request's tenant, and row-level security hides the tenant-t1
+  // availability row from it, so the lookup finds no served tenant and the row takes the request's tenant (default).
+  // Today the row has a NULL agent, so a NULL tenant, and is refused (42501). After the route fix it is accepted under
+  // default, and it stays there: the watchdog's dedup read runs under the same token in the default context and would not see
+  // a row filed under tenant-t1, so the same handoff would be injected again.
+  it('a token tenant that differs from the bound agent\'s enabled tenant: the handoff row lands under the token tenant (recorded, not changed)', async () => {
+    const db = await createPgTestDb()
+    made.push(db)
+    await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-t1', 'Tenant 1', 1) ON CONFLICT DO NOTHING")
+    await db.pool.query("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('tenant-t1', 'agent-main', 1)")
+    await bootPgBackend({ url: db.appUrl })
+    const out = await askAsBoundAdmin({ hook_type: 'PostToolUse', verdict: 'handoff', trigger_source: 'watchdog', session_id: 'sess-3' }, 'agent-main', 'default')
+    expect(out.status).toBe(200)
+    expect((await auditRows(db)).map((r) => [r.agent_id, r.session_id, r.tenant_id])).toEqual([['agent-main', 'sess-3', 'default']])
+    // The dedup read of the watchdog runs under the same token, in the default context: it finds the row.
+    const prior = await runAsRequest({ authenticated: true, role: 'fleet_agent', agentId: 'agent-main', tenantId: 'default' }, () => getPriorHandoff('agent-main', 'sess-3'))
     expect(prior).not.toBeNull()
   })
 
