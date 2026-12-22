@@ -1,7 +1,6 @@
 // The backend behind `dbx` is replaceable (test side): useDbxBackend / dbxDialect, the delegation of the five
 // operations, the reset between tests, and the rule that the facade never imports the PostgreSQL driver. No server:
-// the other backend here is a recording fake. The SQLite behaviour itself is pinned by db-facade.test.ts and
-// db-facade-tx.test.ts, which must stay green unchanged.
+// the other backend here is a recording fake.
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'

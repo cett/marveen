@@ -11,9 +11,9 @@
 //   vec               needs sqlite-vec / vec0: Phase 3
 //   p2-4-concurrency  the test is about SQLite's one-connection concurrency semantics: replaced in P2-4
 //   boot-twin         the boot chain (synchronous, 14 twins): P2-5
-//   sqlite-only       the files whose SUBJECT is the SQLite facade, handle or migration chain itself (db-facade*,
-//                     with-test-db: own DDL, AUTOINCREMENT, transaction semantics), and a file that asserts the SQLite
-//                     query planner or catalog (audit-log-trace-index: EXPLAIN QUERY PLAN): they stay SQLite by design
+//   sqlite-only       the files whose subject is the SQLite side of the facade or of the test harness itself
+//                     (db-facade-backend, with-test-db), and a file that asserts the SQLite query planner or catalog
+//                     (audit-log-trace-index: EXPLAIN QUERY PLAN): they stay SQLite by design
 //   sync-cache        the synchronous in-memory cache and its loader (db-config-cache, db-model-profile-map-cache):
 //                     they move with the async cache load, not with a module
 //   (the codes of the first run are assigned from the file text and the failure classes, not file by file: a
@@ -150,8 +150,6 @@ export const PORTED: readonly string[] = [
 export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
   'src/__tests__/vector-memory-facade.test.ts': 'vec',
   'src/__tests__/db-facade-backend.test.ts': 'sqlite-only',
-  'src/__tests__/db-facade-tx.test.ts': 'sqlite-only',
-  'src/__tests__/db-facade.test.ts': 'sqlite-only',
   'src/__tests__/with-test-db.test.ts': 'sqlite-only',
   // two cells assert the SQLite planner (EXPLAIN QUERY PLAN) and the SQLite catalog (sqlite_master) of the trace indexes;
   // on PostgreSQL a tiny test table gets a sequential scan whatever the index says, so the same assertion would need a
@@ -160,7 +158,7 @@ export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
 }
 
 /** The number of EXCLUDED files the partition test accepts. It only goes down. */
-export const EXCLUDED_BASELINE = 6
+export const EXCLUDED_BASELINE = 4
 
 /** A file uses useTestDb when it imports the helper AND calls useTestDb( (a file that only imports resetDbTestState or testDbMode does not). */
 const IMPORT = /from\s+['"][^'"]*helpers\/with-test-db(\.js)?['"]/

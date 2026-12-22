@@ -1,7 +1,7 @@
 // The synchronous write-through cache of model_profile_map, on BOTH engines (useTestDb), mirroring db-config-cache.test.ts:
 // reads come from memory (no statement goes through the facade), an (async) write is visible at once, a table written
-// behind the cache is seen after the ASYNCHRONOUS load. The SQLite-handle cells are in
-// db-model-profile-map-cache-sqlite-handle.test.ts; the PostgreSQL owner (the backend epoch) is in pg/pg-boot.pg.test.ts.
+// behind the cache is seen after the ASYNCHRONOUS load. The PostgreSQL owner (the backend epoch) is in
+// pg/pg-boot.pg.test.ts.
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   dbx, dbxDialect,
