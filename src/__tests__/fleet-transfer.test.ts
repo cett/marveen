@@ -107,8 +107,10 @@ vi.mock('../db/fleet-transfer.js', () => ({
   inFleetImportTransaction: vi.fn((fn: (tx: Tx) => Promise<void>) => fn(FAKE_TX)),
 }))
 
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
+
 // The caches the import re-reads after the commit belong to the real connection, which these tests do not open.
-vi.mock('../db/config-cache.js', () => ({ loadSystemConfigCacheAsync: vi.fn(() => Promise.resolve()) }))
+vi.mock('../db/config-cache.js',() => ({ loadSystemConfigCacheAsync: vi.fn(() => Promise.resolve()) }))
 vi.mock('../db/model-profile-map-cache.js', () => ({ loadModelProfileMapCacheAsync: vi.fn(() => Promise.resolve()) }))
 vi.mock('../db/agent-settings-cache.js', () => ({ loadAgentSettingsCacheAsync: vi.fn(() => Promise.resolve()) }))
 
@@ -543,7 +545,7 @@ describe('importFleet: skill import writes SQL rows (not just files)', () => {
       id: 'agent/testbot/agent-skill',
       name: 'agent-skill',
       content: '# Agent Skill',
-      tenant_id: 'fleet',
+      tenant_id: 'default',
       is_global: false,
     })
   })

@@ -45,6 +45,7 @@ import type { SqlOps } from '../db/facade.js'
 import { isBlankContent } from '../blank-content.js'
 import { frontmatterBlock } from './skill-frontmatter-name.js'
 import { isInstallSkill } from '../skill-class.js'
+import { resolveNewSkillRowTenant } from '../db/skill-home.js'
 
 // ---------------------------------------------------------------------------
 // Schema version -- bump when the JSON shape changes incompatibly.
@@ -1571,16 +1572,19 @@ type SkillSeed = Parameters<typeof seedSkillIfAbsent>[0]
  * materialize it. Pure: the rows are decided here and written inside the import transaction, where a failure
  * fails the import instead of leaving a file without its row.
  */
-function skillSqlSeeds(fleet: FleetJson): SkillSeed[] {
+async function skillSqlSeeds(fleet: FleetJson): Promise<SkillSeed[]> {
   const seeds: SkillSeed[] = []
   for (const agent of fleet.agents ?? []) {
     for (const skill of agent.agentSkills ?? []) {
+      const id = `agent/${agent.name}/${skill.name}`
       seeds.push({
-        id: `agent/${agent.name}/${skill.name}`,
+        id,
         name: skill.name,
         description: extractSkillDescription(skill.skillMd),
         content: skill.skillMd,
-        tenant_id: 'fleet',
+        // The agent's home tenant on THIS install. A shared agent has none: its row stays 'fleet' (the import is the
+        // admin's takeover of a whole fleet, and the skill files are written above whatever the row says).
+        tenant_id: await resolveNewSkillRowTenant(id) ?? 'fleet',
         is_global: false,
       })
     }
@@ -1907,7 +1911,8 @@ async function runImportFleet(
     }
   }
 
-  const skillSeeds = skillSqlSeeds(fleet)
+  // Resolved here, before the import transaction: the home-tenant lookup runs on the facade, which its body may not call.
+  const skillSeeds = await skillSqlSeeds(fleet)
 
   // The grantee lists of the secrets, read here (async) because the reference restore in the staging phase is
   // sync. Read only when the bundle carries a reference at all. A failed read is NOT a fail-open: the lists stay

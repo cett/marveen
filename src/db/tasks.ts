@@ -708,23 +708,25 @@ export type InsertFleetSkillFromFileResult =
 /** Write-back of a SKILL.md that has no row yet: creates it as a fleet skill (global/... ids are global). */
 export async function insertFleetSkillFromFile(
   skillId: string, name: string, content: string, isGlobal: boolean, now: number, actor: SkillActor, meta: SkillWriteMeta = {}, guard: SkillWriteGuard = {},
+  // the owner of the new row: 'fleet', or the home tenant of the agent in the id (src/db/skill-home.ts, the caller resolves it)
+  tenantId = 'fleet',
 ): Promise<InsertFleetSkillFromFileResult> {
   assertSkillContentAcceptable(content)
   return dbx.tx(async (tx) => {
     if (guard.gatePrivilege && skillTouchesPrivilege(null, { content, files: [] }).touches) {
       await tx.run(`
         INSERT INTO skills (id, name, description, content, tenant_id, is_global, created_by, created_at, updated_at, status)
-        VALUES (?, ?, '', ?, 'fleet', ?, NULL, ?, ?, 'pending_review')
-      `, skillId, name, content, isGlobal ? 1 : 0, now, now)
+        VALUES (?, ?, '', ?, ?, ?, NULL, ?, ?, 'pending_review')
+      `, skillId, name, content, tenantId, isGlobal ? 1 : 0, now, now)
       const { revision } = await submitPendingRevision(tx, {
-        skill: { id: skillId, tenant_id: 'fleet' }, action: 'create', content, files: [], actor, touchesPrivilege: true, ...meta,
+        skill: { id: skillId, tenant_id: tenantId }, action: 'create', content, files: [], actor, touchesPrivilege: true, ...meta,
       })
       return { outcome: 'pending', revision }
     }
     await tx.run(`
       INSERT INTO skills (id, name, description, content, tenant_id, is_global, created_by, created_at, updated_at)
-      VALUES (?, ?, '', ?, 'fleet', ?, NULL, ?, ?)
-    `, skillId, name, content, isGlobal ? 1 : 0, now, now)
+      VALUES (?, ?, '', ?, ?, ?, NULL, ?, ?)
+    `, skillId, name, content, tenantId, isGlobal ? 1 : 0, now, now)
     const row = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId) as SkillRow
     await writeSkillRevision(tx, { skill: row, action: 'create', actor, ...meta })
     return { outcome: 'created' }

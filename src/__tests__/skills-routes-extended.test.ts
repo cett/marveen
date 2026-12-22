@@ -57,6 +57,7 @@ vi.mock('../web/atomic-write.js', () => ({
     require('node:fs').writeFileSync(path, content)
   }),
 }))
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
 vi.mock('../web/multipart.js', () => ({
   parseMultipart: vi.fn().mockReturnValue({ file: null }),
 }))

@@ -14,6 +14,7 @@
 import { parseCanonicalSkillId } from '../skill-class.js'
 import { getServedTenantIds } from './agents.js'
 import { runAs, SKILL_HOME_JOB } from './context.js'
+import { getSkill } from './tasks.js'
 
 /** The home tenant of an agent, or null for a shared agent. */
 export async function resolveSkillHomeTenant(agentId: string): Promise<string | null> {
@@ -50,4 +51,22 @@ export async function splitByHomeTenant<T extends { id: string; tenant_id: strin
 /** I1 for one install-class row. */
 export async function mayGenerateCanonicalFile(row: { id: string; tenant_id: string }): Promise<boolean> {
   return (await splitByHomeTenant([row])).home.length === 1
+}
+
+/**
+ * The tenant a writer stamps on a NEW row of this id: the home tenant of the agent in an `agent/` id, 'fleet' for any
+ * other id. null = the agent is shared, and nobody stamps a row for it: the writer refuses by name. The value goes into
+ * the row only, never into an error message.
+ */
+export async function resolveNewSkillRowTenant(id: string): Promise<string | null> {
+  const canonical = parseCanonicalSkillId(id)
+  return canonical?.scope === 'agent' ? resolveSkillHomeTenant(canonical.agentId) : 'fleet'
+}
+
+/**
+ * Whether a row with this id exists in ANY tenant: one boolean. For a delete that removed nothing in the caller's scope,
+ * to tell "there is no row" (a skill that lives on disk only) from "there is a row the caller may not delete".
+ */
+export async function skillRowExistsAnywhere(id: string): Promise<boolean> {
+  return runAs.system(SKILL_HOME_JOB, async () => await getSkill(id) !== undefined)
 }

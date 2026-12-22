@@ -16,6 +16,8 @@ import { skillActorFromRoute } from '../skill-actor.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
 import type { RouteContext } from './types.js'
 import { isInstallSkill } from '../../skill-class.js'
+import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
 import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, type SkillRow, type CreateSkillResult } from '../../db.js'
 
 // Marveen's skills live at the global ~/.claude/skills/ path (shared with
@@ -104,6 +106,7 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
         // An archive import is traced as an import (source: the skill directory name in the archive), by whoever sent it.
         actor: { kind: 'import', id: actor.id },
       })
+      if (outcome.shared) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
       if (outcome.conflict) {
         json(res, { error: 'conflict', hint: `Skill already exists: ${outcome.conflict}. Delete it first if you want to overwrite.` }, 409)
         return true
@@ -141,7 +144,12 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     }
     if (!existsSync(skillDir)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
     const deleteSqlId = name === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${name}/${skillName}`
-    await deleteSkill(deleteSqlId, actor)
+    // Nothing deleted is one of two things. No row anywhere: a skill that lives on disk only, the directory goes. A row
+    // the caller may not delete: the directory stays, the next regeneration would write it back anyway.
+    if (!await deleteSkill(deleteSqlId, actor) && await skillRowExistsAnywhere(deleteSqlId)) {
+      json(res, { error: 'conflict', hint: SKILL_ROW_KEPT_HINT }, 409)
+      return true
+    }
     rmSync(skillDir, { recursive: true, force: true })
     json(res, { ok: true })
     return true
@@ -187,6 +195,12 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     const skillDir = join(skillsRootFor(agentName), skillName)
     if (existsSync(skillDir)) { json(res, { error: 'conflict', hint: 'Skill already exists' }, 409); return true }
 
+    const agentSqlId = agentName === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${agentName}/${skillName}`
+    const agentIsGlobal = agentName === MAIN_AGENT_ID
+    // Decided before the text is generated: a refused create should not cost a model call.
+    const tenantId = await resolveNewSkillRowTenant(agentSqlId)
+    if (tenantId === null) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
+
     let skillMd: string
     try {
       skillMd = await generateSkillMd(skillName, description)
@@ -195,14 +209,14 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
       return true
     }
 
-    const agentSqlId = agentName === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${agentName}/${skillName}`
-    const agentIsGlobal = agentName === MAIN_AGENT_ID
     let createResult: CreateSkillResult
     try {
-      createResult = await createSkill({ id: agentSqlId, name: skillName, description, content: skillMd, tenant_id: 'fleet', is_global: agentIsGlobal }, actor, {}, { gatePrivilege: true })
+      createResult = await createSkill({ id: agentSqlId, name: skillName, description, content: skillMd, tenant_id: tenantId, is_global: agentIsGlobal }, actor, {}, { gatePrivilege: true })
     } catch (err) {
       // over the text ceiling is a 413 with the limit, not "already exists"
       if (answerSkillContentRefused(err, res)) return true
+      // Only a taken id is a conflict: a database refusal (403) and a real failure (500) are answered as what they are.
+      if (!isSkillIdTakenError(err)) throw err
       json(res, { error: 'conflict', hint: 'Skill already exists' }, 409)
       return true
     }

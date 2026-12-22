@@ -13,6 +13,7 @@ vi.mock('../config.js', async (importOriginal) => {
 })
 vi.mock('../web/agent-scaffold.js', () => ({ generateSkillMd: vi.fn() }))
 vi.mock('../web/multipart.js', () => ({ parseMultipart: vi.fn().mockReturnValue({ file: null }) }))
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
 vi.mock('../web/skill-regen.js', () => ({ regenSingleSkillFile: vi.fn(), removeGeneratedSkillFile: vi.fn() }))
 vi.mock('../web/agent-config.js', () => ({
   AGENTS_BASE_DIR: '/nonexistent-agents', listAgentNames: () => ['zed'], readFileOr: vi.fn(), agentDir: vi.fn(),

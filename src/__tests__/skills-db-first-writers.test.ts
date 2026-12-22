@@ -37,6 +37,7 @@ vi.mock('../web/agent-config.js', () => ({
   readFileOr: (p: string, d: string) => { try { return readFileSync(p, 'utf-8') } catch { return d } },
 }))
 vi.mock('../web/agent-scaffold.js', () => ({ generateSkillMd: vi.fn() }))
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
 vi.mock('../web/multipart.js', () => ({ parseMultipart: vi.fn().mockReturnValue({ file: null }) }))
 vi.mock('../logger.js', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }))
 vi.mock('../db.js', () => ({
