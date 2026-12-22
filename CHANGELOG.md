@@ -24,6 +24,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 - **[API]** Named `409 conflict` for an own skill of an agent that serves more than one tenant, and for a create or a
   delete blocked by a record outside the caller's scope. `DELETE /api/skills/sql/{id}` answers `file_kept: true` when a
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
+
+### Fixed
+- **[Ops]** **[PostgreSQL]** The restore drill no longer loses its failure line when a TERM, INT or HUP arrives while a
+  redirected statement runs (the `CREATE DATABASE` call): it wrote the line into its own removed work file, so the run
+  ended with exit 1 and nothing on stderr.
+
 ### Added
 - **[PostgreSQL]** `npm run test:pg:local` runs the PostgreSQL suite on a throwaway PostgreSQL 16 of its own: `scripts/pg-test-cluster.sh` (`init`, `start`, `stop`, `status`, `run -- CMD`, `destroy`) with its own data directory and port 55432 (5432 is refused), scram-sha-256 over TCP and en_US.UTF-8. The harness refuses a server that holds the live database (`marveen`): `assertNotLiveCluster` runs before any CREATE, ALTER or DROP on the role, template and sweep paths. The password wall, its rollback and the cutover checklist are in `docs/pg-provisioning.md`.
 
