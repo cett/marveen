@@ -1,7 +1,7 @@
 // The stream client of the fleet live view (web/modules/fleet-live-stream.js): the SSE parser and the connect / reconnect
 // rules. fetch and the sleep timer are injected, so no network and no real waiting is involved.
 import { describe, it, expect } from 'vitest'
-import { backoffDelay, openFleetLive, streamUrl, takeSseEvents, MAX_BACKOFF_MS } from '../../web/modules/fleet-live-stream.js'
+import { backoffDelay, openFleetLive, streamUrl, takeSseEvents, BUSY_RETRY_MS, STALL_MS } from '../../web/modules/fleet-live-stream.js'
 
 const enc = new TextEncoder()
 
@@ -68,10 +68,12 @@ describe('takeSseEvents', () => {
 
 describe('backoff and url', () => {
   it('doubles the delay from one second and stops at the ceiling', () => {
-    expect([0, 1, 2, 3].map(backoffDelay)).toEqual([1000, 2000, 4000, 8000])
-    expect(backoffDelay(5)).toBe(MAX_BACKOFF_MS)
-    expect(backoffDelay(50)).toBe(MAX_BACKOFF_MS)
+    expect([0, 1, 2, 3, 4].map(backoffDelay)).toEqual([1000, 2000, 5000, 10000, 30000])
+    expect(backoffDelay(5)).toBe(30000)
+    expect(backoffDelay(50)).toBe(30000)
     expect(backoffDelay(-3)).toBe(1000)
+    expect(BUSY_RETRY_MS).toBe(30000)
+    expect(STALL_MS).toBe(45000)
   })
 
   it('has no query without a tenant, and encodes the tenant id when given', () => {
@@ -86,7 +88,7 @@ describe('openFleetLive', () => {
     const frames: { type: string; data: any }[] = []
     const statuses: string[] = []
     const body = bodyOf('event: snapshot\ndata: {"generatedAt":1}\n\n', 'event: message\ndata: {"id":2}\n\n')
-    const { fetchImpl, calls } = fetchQueue([response(200, body), response(429)])
+    const { fetchImpl, calls } = fetchQueue([response(200, body), response(401)])
     const live = openFleetLive({
       tenant: 'tenant-one',
       onFrame: (f) => frames.push(f),
@@ -109,7 +111,7 @@ describe('openFleetLive', () => {
 
   it('reconnects at once after the server ends a stream (five-minute close), without a back-off', async () => {
     const sleeps: number[] = []
-    const { fetchImpl, calls } = fetchQueue([response(200, bodyOf('event: ping\n\n')), response(429)])
+    const { fetchImpl, calls } = fetchQueue([response(200, bodyOf('event: ping\n\n')), response(401)])
     const live = openFleetLive({
       onFrame: () => {},
       onStatus: () => {},
@@ -124,7 +126,7 @@ describe('openFleetLive', () => {
 
   it('backs off after a failed connect and tries again', async () => {
     const sleeps: number[] = []
-    const { fetchImpl, calls } = fetchQueue([new Error('network down'), new Error('still down'), response(429)])
+    const { fetchImpl, calls } = fetchQueue([new Error('network down'), new Error('still down'), response(401)])
     const statuses: string[] = []
     const live = openFleetLive({
       onFrame: () => {},
@@ -141,7 +143,7 @@ describe('openFleetLive', () => {
 
   it('reports a 500 as a failed connect and does not hand over a body', async () => {
     const sleeps: number[] = []
-    const { fetchImpl } = fetchQueue([response(500), response(429)])
+    const { fetchImpl } = fetchQueue([response(500), response(401)])
     const statuses: string[] = []
     const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: async (ms) => { sleeps.push(ms) } })
     await settle()
@@ -150,21 +152,55 @@ describe('openFleetLive', () => {
     expect(statuses).not.toContain('live')
   })
 
-  it('stops on 429 (too many watchers) and on 401 or 403, without a retry', async () => {
-    for (const status of [429, 401, 403]) {
+  it('waits 30 s after a 429 (too many watchers) and tries again', async () => {
+    const sleeps: number[] = []
+    const statuses: string[] = []
+    const { fetchImpl, calls } = fetchQueue([response(429), response(401)])
+    const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: async (ms) => { sleeps.push(ms) } })
+    await settle()
+    live.close()
+    expect(calls).toHaveLength(2)
+    expect(sleeps).toEqual([BUSY_RETRY_MS])
+    expect(statuses).toContain('busy')
+  })
+
+  it('stops on 401 or 403 (no access), without a retry', async () => {
+    for (const status of [401, 403]) {
       const { fetchImpl, calls } = fetchQueue([response(status)])
       const statuses: string[] = []
       const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: async () => {} })
       await settle()
       live.close()
       expect(calls, String(status)).toHaveLength(1)
-      expect(statuses, String(status)).toContain(status === 429 ? 'busy' : 'denied')
+      expect(statuses, String(status)).toContain('denied')
     }
+  })
+
+  it('closes a connection that sends no bytes for 45 s, then reconnects through the back-off', async () => {
+    const armed: { fn: () => void; ms: number }[] = []
+    const timers = { set: (fn: () => void, ms: number) => { armed.push({ fn, ms }); return armed.length - 1 }, clear: () => {} }
+    const signals: AbortSignal[] = []
+    const sleeps: number[] = []
+    const fetchImpl = (_url: string, init: any) => {
+      signals.push(init.signal)
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    }
+    const live = openFleetLive({ onFrame: () => {}, onStatus: () => {}, fetchImpl: fetchImpl as any, sleep: async (ms) => { sleeps.push(ms) }, timers })
+    await settle()
+    expect(armed[0].ms).toBe(STALL_MS)
+    armed[0].fn() // 45 s of silence
+    await settle()
+    live.close()
+    expect(signals[0].aborted).toBe(true)
+    expect(sleeps).toEqual([1000])
+    expect(signals).toHaveLength(2)
   })
 
   it('drops a malformed frame and applies the next one', async () => {
     const frames: any[] = []
-    const { fetchImpl } = fetchQueue([response(200, bodyOf('event: message\ndata: {broken\n\n', 'event: message\ndata: {"id":3}\n\n')), response(429)])
+    const { fetchImpl } = fetchQueue([response(200, bodyOf('event: message\ndata: {broken\n\n', 'event: message\ndata: {"id":3}\n\n')), response(401)])
     const live = openFleetLive({ onFrame: (f) => frames.push(f), onStatus: () => {}, fetchImpl, sleep: async () => {} })
     await settle()
     live.close()
@@ -191,7 +227,7 @@ describe('openFleetLive', () => {
 
   it('close() during a back-off sleep ends the loop: no further request', async () => {
     let release: () => void = () => {}
-    const { fetchImpl, calls } = fetchQueue([new Error('down'), response(429)])
+    const { fetchImpl, calls } = fetchQueue([new Error('down'), response(401)])
     const live = openFleetLive({
       onFrame: () => {},
       onStatus: () => {},

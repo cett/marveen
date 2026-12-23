@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest'
 import {
   FEED_MAX,
   MESSAGE_MAX_CHARS,
+  SEEN_MESSAGES_MAX,
   TOOL_CHIP_HIDE_SECONDS,
   applyFrame,
   applySnapshot,
@@ -53,7 +54,7 @@ describe('applySnapshot', () => {
 
   it('replaces the picture but keeps the feed, so a reconnect does not empty what the user reads', () => {
     const view = viewWith()
-    applyFrame(view, { type: 'message', data: { id: 1, from: 'a', to: 'b', content: 'hi', at: NOW } })
+    applyFrame(view, { type: 'message', data: { messageId: 1, from: 'a', to: 'b', text: 'hi', at: NOW } })
     applySnapshot(view, snapshot({ nodes: [{ id: 'b', label: 'B', state: 'idle' }] }))
     expect(view.order).toEqual(['b'])
     expect(view.mainId).toBeNull()
@@ -84,43 +85,78 @@ describe('applySnapshot', () => {
 })
 
 describe('message frames', () => {
-  it('adds a feed line, counts the edge up, sets the last message of both ends and asks for a packet', () => {
+  it('adds a feed line, sets the last message of both ends and asks for a packet, and does not count it into the edges', () => {
     const view = viewWith()
-    const effects = applyFrame(view, { type: 'message', data: { id: 7, from: 'main', to: 'a', content: 'status', at: NOW } })
-    expect(effects).toEqual([{ kind: 'packet', from: 'main', to: 'a', key: 'm:7:main:a' }])
+    const before = view.edges.get('main>a').count
+    const effects = applyFrame(view, { type: 'message', data: { messageId: 7, from: 'main', to: 'a', text: 'status', at: NOW, truncated: false } })
+    expect(effects).toEqual([{ kind: 'packet', from: 'main', to: 'a', key: 'm:7' }])
     expect(view.feed.at(-1)).toMatchObject({ kind: 'message', from: 'main', to: 'a', text: 'status', at: NOW })
-    expect(view.edges.get('main>a').count).toBe(4)
+    expect(view.edges.get('main>a').count).toBe(before)
     expect(view.nodes.get('main').lastMessage).toMatchObject({ text: 'status', from: 'main', to: 'a' })
     expect(view.nodes.get('a').lastMessage).toMatchObject({ text: 'status' })
     expect(view.nodes.get('b').lastMessage).toBeNull()
   })
 
-  it('creates the edge of a pair that had no traffic in the snapshot', () => {
+  it('a message does not create an edge: the edges event carries them', () => {
     const view = viewWith()
-    applyFrame(view, { type: 'message', data: { id: 8, from: 'b', to: 'a', content: 'x', at: NOW } })
-    expect(view.edges.get('b>a')).toMatchObject({ count: 1, lastAt: NOW })
+    applyFrame(view, { type: 'message', data: { messageId: 8, from: 'b', to: 'a', text: 'x', at: NOW } })
+    expect(view.edges.has('b>a')).toBe(false)
+  })
+
+  it('shows a repeated messageId once, and ignores a message from an agent to itself', () => {
+    const view = viewWith()
+    const frame = { type: 'message', data: { messageId: 'dup-1', from: 'main', to: 'a', text: 'once', at: NOW } }
+    expect(applyFrame(view, frame)).toHaveLength(1)
+    expect(applyFrame(view, frame)).toEqual([])
+    expect(applyFrame(view, { type: 'message', data: { messageId: 'self', from: 'a', to: 'a', text: 'me', at: NOW } })).toEqual([])
+    expect(view.feed.filter((f: { text?: string }) => f.text === 'once')).toHaveLength(1)
+  })
+
+  it('forgets the oldest message ids past the memory cap, so the set stays bounded', () => {
+    const view = viewWith()
+    for (let i = 0; i < SEEN_MESSAGES_MAX + 5; i += 1) {
+      applyFrame(view, { type: 'message', data: { messageId: `m${i}`, from: 'main', to: 'a', text: 'x', at: NOW + i } })
+    }
+    expect(view.seenIds.size).toBe(SEEN_MESSAGES_MAX)
+    expect(view.seenIds.has('m0')).toBe(false)
+  })
+
+  it('replaces the whole edge list with an edges event', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'edges', data: { edges: [{ from: 'b', to: 'a', count: 9, lastAt: NOW }] } })
+    expect([...view.edges.keys()]).toEqual(['b>a'])
+    expect(view.edges.get('b>a')).toMatchObject({ count: 9, lastAt: NOW })
+    applyFrame(view, { type: 'edges', data: { edges: [] } })
+    expect(view.edges.size).toBe(0)
+  })
+
+  it('keeps the newest tool call on a node: an older one that arrives late does not replace it', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'tool_end', data: { id: 'a', name: 'Read', summary: 'new', at: NOW, ok: true } })
+    applyFrame(view, { type: 'tool_end', data: { id: 'a', name: 'Bash', summary: 'old', at: NOW - 30, ok: true } })
+    expect(view.nodes.get('a').lastTool).toMatchObject({ name: 'Read', at: NOW })
   })
 
   it('cuts a text longer than the server cap, and keeps a message whose ends are not in the picture', () => {
     const view = viewWith()
     const long = 'x'.repeat(MESSAGE_MAX_CHARS + 500)
-    applyFrame(view, { type: 'message', data: { id: 9, from: 'main', to: 'a', content: long, at: NOW } })
+    applyFrame(view, { type: 'message', data: { messageId: 9, from: 'main', to: 'a', text: long, at: NOW } })
     expect(view.feed.at(-1).text).toHaveLength(MESSAGE_MAX_CHARS)
-    const effects = applyFrame(view, { type: 'message', data: { id: 10, from: 'ghost', to: 'a', content: 'hi', at: NOW } })
+    const effects = applyFrame(view, { type: 'message', data: { messageId: 10, from: 'ghost', to: 'a', text: 'hi', at: NOW } })
     expect(effects).toHaveLength(1) // the renderer decides whether a packet has two ends to draw between
     expect(view.feed.at(-1).from).toBe('ghost')
   })
 
   it('ignores a frame without both ends', () => {
     const view = viewWith()
-    expect(applyFrame(view, { type: 'message', data: { id: 1, content: 'no ends', at: NOW } })).toEqual([])
+    expect(applyFrame(view, { type: 'message', data: { messageId: 1, text: 'no ends', at: NOW } })).toEqual([])
     expect(view.feed).toHaveLength(0)
   })
 
   it('keeps only the newest FEED_MAX items', () => {
     const view = viewWith()
     for (let i = 0; i < FEED_MAX + 5; i += 1) {
-      applyFrame(view, { type: 'message', data: { id: i, from: 'main', to: 'a', content: `n${i}`, at: NOW + i } })
+      applyFrame(view, { type: 'message', data: { messageId: i, from: 'main', to: 'a', text: `n${i}`, at: NOW + i } })
     }
     expect(view.feed).toHaveLength(FEED_MAX)
     expect(view.feed[0].text).toBe('n5')
@@ -131,7 +167,7 @@ describe('message frames', () => {
 describe('tool and node frames', () => {
   it('sets the last tool of the agent, adds a feed line and asks for a flash', () => {
     const view = viewWith()
-    const effects = applyFrame(view, { type: 'tool_end', data: { agentId: 'a', name: 'Read', summary: 'a file', at: NOW, ok: false } })
+    const effects = applyFrame(view, { type: 'tool_end', data: { id: 'a', name: 'Read', summary: 'a file', at: NOW, ok: false } })
     expect(effects).toEqual([{ kind: 'tool', agentId: 'a' }])
     expect(view.nodes.get('a').lastTool).toEqual({ name: 'Read', summary: 'a file', at: NOW, ok: false })
     expect(view.feed.at(-1)).toMatchObject({ kind: 'tool', from: 'a', text: 'Read', ok: false })
@@ -139,9 +175,9 @@ describe('tool and node frames', () => {
 
   it('treats a tool frame without an ok flag as ok, and a tool of an unknown agent only goes to the feed', () => {
     const view = viewWith()
-    applyFrame(view, { type: 'tool_end', data: { agentId: 'a', name: 'Bash', at: NOW } })
+    applyFrame(view, { type: 'tool_end', data: { id: 'a', name: 'Bash', at: NOW } })
     expect(view.nodes.get('a').lastTool.ok).toBe(true)
-    applyFrame(view, { type: 'tool_end', data: { agentId: 'ghost', name: 'Bash', at: NOW } })
+    applyFrame(view, { type: 'tool_end', data: { id: 'ghost', name: 'Bash', at: NOW } })
     expect(view.feed.at(-1).from).toBe('ghost')
     expect(view.nodes.has('ghost')).toBe(false)
   })
@@ -232,8 +268,8 @@ describe('preview and counters', () => {
       ],
       edges: [],
     }))
-    applyFrame(view, { type: 'message', data: { id: 1, from: 'w', to: 'i', content: 'new', at: NOW - 10 } })
-    applyFrame(view, { type: 'message', data: { id: 2, from: 'w', to: 'i', content: 'old', at: NOW - 61 } })
+    applyFrame(view, { type: 'message', data: { messageId: 1, from: 'w', to: 'i', text: 'new', at: NOW - 10 } })
+    applyFrame(view, { type: 'message', data: { messageId: 2, from: 'w', to: 'i', text: 'old', at: NOW - 61 } })
     expect(kpis(view, NOW)).toEqual({ active: 1, blocked: 1, idle: 1, perMinute: 1 })
   })
 
@@ -266,7 +302,7 @@ describe('the fixture', () => {
   it('takes every fixture frame of a full cycle without a throw', () => {
     const view = viewWith(fixtureSnapshot({ now: NOW }))
     for (let i = 0; i < 60; i += 1) {
-      applyFrame(view, { type: 'message', data: { id: i, from: `agent-${'abcdefghij'[i % 10]}`, to: 'agent-main', content: 'x', at: NOW + i } })
+      applyFrame(view, { type: 'message', data: { messageId: i, from: `agent-${'abcdefghij'[i % 10]}`, to: 'agent-main', text: 'x', at: NOW + i } })
     }
     expect(view.feed.length).toBeGreaterThan(0)
   })

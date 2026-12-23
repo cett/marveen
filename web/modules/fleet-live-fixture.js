@@ -67,16 +67,18 @@ export function fixtureSnapshot(opts = {}) {
 
 // The scripted events of the cycle. Each step: a frame type and its data, relative to the cycle start.
 function script(now, tenant) {
-  const ids = fixtureSnapshot({ tenant, now }).nodes.map((n) => n.id)
+  const snap = fixtureSnapshot({ tenant, now })
+  const ids = snap.nodes.map((n) => n.id)
   const pick = (i) => ids[i % ids.length]
   const steps = []
   for (let i = 0; i < 24; i += 1) {
     const from = pick(i)
     const to = pick(i * 3 + 1)
     if (from !== to) {
-      steps.push({ type: 'message', data: { id: `fx-${i}`, from, to, content: `Sample message ${i}: a short status line for the review, nothing real.`, at: now + i } })
+      steps.push({ type: 'message', data: { messageId: `fx-${i}`, from, to, at: now + i, text: `Sample message ${i}: a short status line for the review, nothing real.`, truncated: false } })
     }
-    if (i % 3 === 0) steps.push({ type: 'tool_end', data: { agentId: pick(i + 2), name: i % 2 ? 'Read' : 'Bash', summary: 'sample', at: now + i, ok: i % 6 !== 0 } })
+    if (i % 3 === 0) steps.push({ type: 'tool_end', data: { id: pick(i + 2), name: i % 2 ? 'Read' : 'Bash', summary: 'sample', at: now + i, ok: i % 6 !== 0 } })
+    if (i % 6 === 5) steps.push({ type: 'edges', data: { edges: snap.edges.map((e) => ({ ...e, count: e.count + i, lastAt: now + i })) } })
     if (i % 8 === 4) steps.push({ type: 'node', data: { id: pick(i + 5), blackboard: { status: 'blocked', summary: 'Sample block', taskRef: null, blockedBy: null, blockedReason: 'Sample block', updatedAt: now + i } } })
     if (i % 8 === 7) steps.push({ type: 'node', data: { id: pick(i + 5), state: 'idle', blackboard: null } })
   }

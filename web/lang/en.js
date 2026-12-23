@@ -1503,7 +1503,6 @@ window._i18n.en = {
   'fleet.live.tenant_all':       'All tenants',
   'fleet.live.pause':            '⏸ Pause',
   'fleet.live.resume':           '▶ Resume',
-  'fleet.live.paused_count':     'Paused: {n} new events waiting',
   'fleet.live.speed.normal':     '1×',
   'fleet.live.speed.double':     '2× speed',
   'fleet.live.status.connecting':   'connecting…',

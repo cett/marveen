@@ -5,14 +5,18 @@
 // Lifecycle rules (the plan, S3):
 //   - the server sends a snapshot first on every connect, so a reconnect needs no separate request;
 //   - the server closes each connection after 5 minutes: a normal close reconnects at once;
-//   - a failed connect backs off 1, 2, 4 ... up to 30 seconds;
-//   - 429 (too many watchers) and 401/403 (no access) stop the loop and report it, they are not retried;
+//   - a failed connect or an unexpected end waits 1, 2, 5, 10, then 30 seconds before it tries again;
+//   - 429 (too many watchers) is reported as busy and retried after 30 seconds;
+//   - 401/403 (no access) stop the loop and report it, they are not retried;
+//   - no bytes (ping every 15 s) for 45 seconds = a dead connection: it is closed and the normal back-off follows;
 //   - close() stops everything, including a read in progress.
 
-/** the back-off ceiling of a failed connect, in ms */
-export const MAX_BACKOFF_MS = 30000
-/** the first back-off step, in ms */
-export const BASE_BACKOFF_MS = 1000
+/** the back-off steps of a failed connect or an unexpected end, in ms; the last one repeats */
+export const BACKOFF_MS = Object.freeze([1000, 2000, 5000, 10000, 30000])
+/** the wait after a 429 (too many watchers), in ms */
+export const BUSY_RETRY_MS = 30000
+/** no bytes for this long = a dead connection, in ms */
+export const STALL_MS = 45000
 
 /**
  * Split the text received so far into complete SSE events. A block ends with an empty line. Lines starting with ':'
@@ -47,7 +51,8 @@ export function takeSseEvents(buffer) {
 
 /** The delay before attempt `attempt` (0-based) of a failed connect. */
 export function backoffDelay(attempt) {
-  return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempt))
+  const step = Math.min(Math.max(0, attempt), BACKOFF_MS.length - 1)
+  return BACKOFF_MS[step]
 }
 
 /** The URL of the stream for one tenant filter ('' or null = every tenant the caller may see). */
@@ -65,10 +70,26 @@ export function openFleetLive(opts) {
   const { tenant = null, onFrame, onStatus } = opts
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+  const timers = opts.timers ?? { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h) }
   const url = streamUrl(tenant)
   let closed = false
   let controller = null
   let attempt = 0
+  let watchdog = null
+
+  // every byte (a ping is one) pushes the stall deadline back; silence past it aborts the read
+  function armWatchdog() {
+    clearWatchdog()
+    watchdog = timers.set(() => {
+      watchdog = null
+      if (controller) controller.abort()
+    }, STALL_MS)
+  }
+
+  function clearWatchdog() {
+    if (watchdog !== null) timers.clear(watchdog)
+    watchdog = null
+  }
 
   function dispatch(event) {
     if (closed) return // a read that resolved just before close() must not deliver its frames
@@ -88,6 +109,7 @@ export function openFleetLive(opts) {
     for (;;) {
       const { value, done } = await reader.read()
       if (done) return
+      armWatchdog()
       buffer += decoder.decode(value, { stream: true })
       const taken = takeSseEvents(buffer)
       buffer = taken.rest
@@ -100,6 +122,7 @@ export function openFleetLive(opts) {
       controller = new AbortController()
       onStatus('connecting')
       let outcome = 'failed'
+      armWatchdog()
       try {
         const res = await fetchImpl(url, {
           headers: { Accept: 'text/event-stream' },
@@ -108,7 +131,8 @@ export function openFleetLive(opts) {
         })
         if (res.status === 429) {
           onStatus('busy')
-          return
+          await sleep(BUSY_RETRY_MS)
+          continue
         }
         if (res.status === 401 || res.status === 403) {
           onStatus('denied')
@@ -121,6 +145,8 @@ export function openFleetLive(opts) {
         outcome = 'closed' // the server ends each stream after five minutes
       } catch {
         if (closed) return
+      } finally {
+        clearWatchdog()
       }
       if (closed) return
       if (outcome === 'closed') {
@@ -139,6 +165,7 @@ export function openFleetLive(opts) {
     close() {
       if (closed) return
       closed = true
+      clearWatchdog()
       if (controller) controller.abort()
       onStatus('closed')
     },

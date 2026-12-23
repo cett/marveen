@@ -2,10 +2,11 @@
 //
 // Input: the snapshot of GET /api/fleet-live and the frames of GET /api/fleet-live/stream:
 //   snapshot  FleetSnapshot (sent first on every connect)
-//   message   { id, from, to, content, at }   one inter-agent message; content is capped server side
-//   tool_end  { agentId, name, summary, at, ok }   the last finished tool call of an agent
-//   node      { id, ...changed fields }      a partial update of one node, merged into it
-//   ping      keep-alive, ignored here
+//   message   { messageId, from, to, at, text, truncated }   one inter-agent message; text is capped server side
+//   tool_end  { id, name, summary, at, ok }   the last finished tool call of an agent (id = node id)
+//   node      { id, ...changed fields }      a partial update of one node: a present field replaces the whole value
+//   edges     { edges: FleetEdge[] }         replaces the whole edge list; messages are never counted into edges
+//   ping      keep-alive; the stream client uses it for its 45 s watchdog, the reducer ignores it
 // Times are unix seconds, like the server. Text from agents (messages, tool summaries, task text) is stored as data
 // only; the renderer writes it with textContent.
 //
@@ -37,6 +38,7 @@ export function emptyView() {
     edges: new Map(),
     clusters: [],
     feed: [],
+    seenIds: new Set(),
   }
 }
 
@@ -99,10 +101,7 @@ export function applySnapshot(view, snap) {
     view.order.push(node.id)
     if (node.isMain) view.mainId = node.id
   }
-  view.edges = new Map()
-  for (const e of Array.isArray(snap.edges) ? snap.edges : []) {
-    addEdge(view, String(e.from), String(e.to), finiteOr(Number(e.count), 0), finiteOr(Number(e.lastAt), 0))
-  }
+  applyEdges(view, { edges: snap.edges })
   return view
 }
 
@@ -111,25 +110,32 @@ function pushFeed(view, item) {
   if (view.feed.length > FEED_MAX) view.feed.splice(0, view.feed.length - FEED_MAX)
 }
 
+/** How many message ids the view remembers for dedupe: a repeated frame must not reach the feed twice. */
+export const SEEN_MESSAGES_MAX = 500
+
 function applyMessage(view, data) {
-  if (!data || data.from == null || data.to == null) return []
+  if (!data || data.messageId == null || data.from == null || data.to == null) return []
   const from = String(data.from)
   const to = String(data.to)
+  if (from === to) return []
+  const id = String(data.messageId)
+  if (view.seenIds.has(id)) return []
+  view.seenIds.add(id)
+  if (view.seenIds.size > SEEN_MESSAGES_MAX) view.seenIds.delete(view.seenIds.values().next().value)
   const at = finiteOr(Number(data.at), 0)
-  const text = String(data.content ?? '').slice(0, MESSAGE_MAX_CHARS)
-  const item = { kind: 'message', key: `m:${data.id ?? at}:${from}:${to}`, at, from, to, text }
+  const text = String(data.text ?? '').slice(0, MESSAGE_MAX_CHARS)
+  const item = { kind: 'message', key: `m:${id}`, at, from, to, text }
   pushFeed(view, item)
-  addEdge(view, from, to, 1, at)
-  for (const id of [from, to]) {
-    const node = view.nodes.get(id)
+  for (const nid of [from, to]) {
+    const node = view.nodes.get(nid)
     if (node) node.lastMessage = { at, from, to, text }
   }
   return [{ kind: 'packet', from, to, key: item.key }]
 }
 
 function applyToolEnd(view, data) {
-  if (!data || data.agentId == null) return []
-  const agentId = String(data.agentId)
+  if (!data || data.id == null) return []
+  const agentId = String(data.id)
   const at = finiteOr(Number(data.at), 0)
   const tool = {
     name: String(data.name ?? 'tool'),
@@ -138,9 +144,21 @@ function applyToolEnd(view, data) {
     ok: data.ok !== false,
   }
   const node = view.nodes.get(agentId)
-  if (node) node.lastTool = tool
+  // the chip shows the newest tool call: an older one that arrives late does not replace it
+  if (node && (!node.lastTool || at >= node.lastTool.at)) node.lastTool = tool
   pushFeed(view, { kind: 'tool', key: `t:${agentId}:${at}:${tool.name}`, at, from: agentId, to: null, text: tool.name, ok: tool.ok })
   return [{ kind: 'tool', agentId }]
+}
+
+/** The edge list of the server, whole: it replaces what was there. */
+function applyEdges(view, data) {
+  const list = data && Array.isArray(data.edges) ? data.edges : []
+  view.edges = new Map()
+  for (const e of list) {
+    if (e == null || e.from == null || e.to == null) continue
+    addEdge(view, String(e.from), String(e.to), finiteOr(Number(e.count), 0), finiteOr(Number(e.lastAt), 0))
+  }
+  return []
 }
 
 function applyNodePatch(view, data) {
@@ -148,7 +166,7 @@ function applyNodePatch(view, data) {
   const node = view.nodes.get(String(data.id))
   if (!node) return [] // a node the snapshot did not list: the next snapshot brings it
   for (const key of Object.keys(data)) {
-    if (key === 'id') continue
+    if (key === 'id' || key === 'lastTool') continue // lastTool never travels in a node patch (tool_end carries it)
     node[key] = key === 'contextPercent' ? contextOf(data[key]) : data[key]
   }
   return []
@@ -172,6 +190,8 @@ export function applyFrame(view, frame) {
       return applyToolEnd(view, frame.data)
     case 'node':
       return applyNodePatch(view, frame.data)
+    case 'edges':
+      return applyEdges(view, frame.data)
     default:
       return [] // ping and unknown frame types
   }

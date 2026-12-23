@@ -1000,7 +1000,6 @@ window._i18n.hu = {
   'fleet.live.tenant_all':       'Minden tenant',
   'fleet.live.pause':            '⏸ Szünet',
   'fleet.live.resume':           '▶ Folytatás',
-  'fleet.live.paused_count':     'Szünet: {n} új esemény vár',
   'fleet.live.speed.normal':     '1×',
   'fleet.live.speed.double':     '2× sebesség',
   'fleet.live.status.connecting':   'kapcsolódás…',

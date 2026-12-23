@@ -16,8 +16,6 @@ import { layoutFleet } from './fleet-live-layout.js'
 import { createGraph } from './fleet-live-graph.js'
 import { t, getLang } from './i18n.js'
 
-/** frames held while paused; the oldest go first */
-export const PENDING_MAX = 500
 /** the feed shows this many newest lines */
 export const FEED_SHOWN = 60
 /** the card shows the message text of a node this long at most when it is in the card's message row */
@@ -66,7 +64,6 @@ export function mountFleetLive(root, deps = {}) {
   let pinned = null
   let lastFocus = null
   let shownMessageKey = null
-  let pending = []
   let dirty = true
   let layoutKey = ''
   let feedKeysShown = ''
@@ -153,12 +150,6 @@ export function mountFleetLive(root, deps = {}) {
 
   function onFrame(frame) {
     if (!frame) return
-    if (paused) {
-      pending.push(frame)
-      if (pending.length > PENDING_MAX) pending.splice(0, pending.length - PENDING_MAX)
-      setText(el(root, 'status'), t('fleet.live.paused_count', { n: pending.length }))
-      return
-    }
     process(frame, true)
   }
 
@@ -171,7 +162,7 @@ export function mountFleetLive(root, deps = {}) {
   }
 
   function startStream() {
-    if (stream) return
+    if (stream || paused) return // a paused view keeps its picture and no connection
     // a frame of a stream that was already replaced (tenant change, hidden tab) must not reach the new view
     const token = {}
     current = token
@@ -200,7 +191,6 @@ export function mountFleetLive(root, deps = {}) {
     tenant = next
     view = emptyView()
     view.tenant = next || null
-    pending = []
     pinned = null
     lastFocus = null
     shownMessageKey = null
@@ -358,20 +348,19 @@ export function mountFleetLive(root, deps = {}) {
   }
 
   // --- controls ---
+  // Pause closes the stream and keeps the picture; resume opens it again, and the server's snapshot replaces the picture.
   function setPaused(next) {
     paused = next
     if (pauseBtn) {
       pauseBtn.setAttribute('aria-pressed', String(paused))
       setText(pauseBtn, paused ? t('fleet.live.resume') : t('fleet.live.pause'))
     }
-    if (!paused && pending.length) {
-      const held = pending
-      pending = []
-      for (const frame of held) process(frame, false)
-      dirty = true
-      render()
+    if (paused) {
+      stopStream()
+      onStatus('closed')
+    } else if (shown) {
+      startStream()
     }
-    if (!paused) setText(el(root, 'status'), t(`fleet.live.status.${el(root, 'status')?.dataset.state || 'connecting'}`))
   }
 
   function setSpeed(next) {
