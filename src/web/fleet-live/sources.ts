@@ -18,6 +18,7 @@ import { readContextGuardConfig } from '../context-guard-store.js'
 import { collectActivityPassAsync } from '../routes/agents-activity.js'
 import { buildTenantViews, compareAgentsForView } from '../routes/team-tenant-view-data.js'
 import type { FleetStreamSources } from './hub.js'
+import { runningTools } from './running-tools.js'
 import type { AgentRuntime, FleetCluster, FleetTopology } from './snapshot.js'
 
 export const RUNTIME_TTL_MS = 10_000
@@ -130,4 +131,5 @@ export const fleetLiveSources: FleetStreamSources = {
   pendingApprovals: () => listApprovals({ status: 'pending', limit: APPROVAL_LIMIT }),
   lastTools: getLastToolSpans,
   messageEdges,
+  runningTools: (idleAgents, now) => Promise.resolve(runningTools.view(idleAgents, now)),
 }

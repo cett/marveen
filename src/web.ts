@@ -25,7 +25,7 @@ import { normalizePath, applyDeprecationHeaders } from './web/routes/versioning.
 import { instrumentHttpRequest, assignRequestTrace, type HttpTrust } from './otel-http.js'
 import { AGENTS_BASE_DIR, listAgentNames } from './web/agent-config.js'
 import { backfillQuarantineReaders } from './web/quarantine-backfill.js'
-import { ensureAgentHooks, ensureAgentStalenessHook, ensureEgressGate, ensureBashEgressParser, ensureDestructiveGate, ensureAuthAdminGate, ensureShellRescanGuard, ensureTenantHooks, ensureGovernanceGateCommands, ensureGateOnFailure, ensureHookPolicySection, ensureSkillUsageMatcher, ensureQuarantineReader, ensureContextWatchdogHook, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureWorkDocSection, ensureKanbanProgressSection } from './web/agent-scaffold.js'
+import { ensureAgentHooks, ensureAgentStalenessHook, ensureEgressGate, ensureBashEgressParser, ensureDestructiveGate, ensureAuthAdminGate, ensureShellRescanGuard, ensureTenantHooks, ensureGovernanceGateCommands, ensureGateOnFailure, ensureHookPolicySection, ensureSkillUsageMatcher, ensureQuarantineReader, ensureContextWatchdogHook, ensureToolLogHooks, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureWorkDocSection, ensureKanbanProgressSection } from './web/agent-scaffold.js'
 import { watchEgressAllowlistBaseline, queueAllowlistReport } from './web/egress-allowlist-baseline.js'
 import { shouldRegisterHooks, pruneStaleHooksFromSettingsFile } from './web/hook-registration-guard.js'
 import { refreshMarveenBotUsername } from './web/telegram.js'
@@ -764,6 +764,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       const policyLeftManual: string[] = []
       const skillUsagePatched: string[] = []
       const watchdogPatched: string[] = []
+      const toolLogPatched: string[] = []
       const quarantineAgents: string[] = []
       const pruned: string[] = []
       // Include the main agent (MAIN_AGENT_ID) so the voice hook is also seeded
@@ -790,6 +791,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
         // No-op for MAIN_AGENT_ID (already covered via the project-tracked
         // .claude/settings.json) -- see ensureContextWatchdogHook's own comment.
         if (ensureContextWatchdogHook(agentName)) watchdogPatched.push(agentName)
+        if (ensureToolLogHooks(agentName)) toolLogPatched.push(agentName)
         quarantineAgents.push(agentName)
       }
       // ensureQuarantineReader is asynchronous (egress allowlist from the db facade) and this function stays
@@ -816,6 +818,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       if (onFailurePatched.length) logger.info({ patched: onFailurePatched }, 'onFailure:block set on the gate hook entries of agent settings (a respawn applies it)')
       if (skillUsagePatched.length) logger.info({ patched: skillUsagePatched }, 'skill-usage-capture PostToolUse matcher widened to Skill|Read|Bash in agent settings.json')
       if (watchdogPatched.length) logger.info({ patched: watchdogPatched }, 'context-watchdog PostToolUse hook backfilled into sub-agent settings.json')
+      if (toolLogPatched.length) logger.info({ patched: toolLogPatched }, 'tool-log-capture tool call hooks backfilled into sub-agent settings.json')
     } catch (err) {
       logger.warn({ err }, 'Agent hook backfill skipped')
     }

@@ -54,6 +54,15 @@ Extract a version for release: `npm run release-notes -- <version>`
   the first 200 characters of that call's input) can contain such text. A session, an operator token and the shared
   token see every tenant (a named, read-only system context); a token bound to an agent stays at its own tenant.
 
+### Fleet live view: running tool
+
+- **[API]** Each node of the live view carries `runningTool` and `runningToolKnown` (snapshot and `node` frames), fed
+  by the new `POST /api/tool-log/start`. A tenant user sees calls tagged with its tenant, a shared agent without summary.
+  The endpoint takes agent tokens only: a signed-in session or the shared dashboard token gets 403.
+- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate, and on a failed call
+  (`PostToolUseFailure`), which ends the running tool and is now in the tool log as not successful. Sub-agents get the
+  missing entries at dashboard start; a session picks them up when it starts.
+
 ### Fleet live view: kanban phase and percent
 
 - **[API]** **[PostgreSQL]** A kanban card carries a phase (`plan`, `dev`, `gates`, `ci`, `review`, `qa`, `merge`, `measure`, or null: not stated) and a percent (a whole number 0..100, or null). Migration 0015 adds both as nullable columns with no default and no backfill, so every existing card reads null until someone writes it. `POST /api/kanban` and `PUT /api/kanban/{id}` take `phase` and `progress`: null clears a value, an absent field keeps it, and any other value is a 400 `invalid_value` (field `phase` or `progress`) before anything is written: no rounding, no clamping. The card view and the card editor show both. Fleet export carries both fields; a fleet import keeps them, and a value the route would refuse is imported as not stated (with a log line) instead of failing the import. A bundle from before this change imports with both empty. The previous build does not start once migration 0015 is applied (its boot check refuses a migration it has no file for): for a code rollback start it with `MARVEEN_PG_ALLOW_NEWER_DATABASE=1` in the process environment, which keeps the data, or have the database owner run the reverse block from the migration file first, which drops both columns and their values.

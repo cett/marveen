@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: log every tool call to /api/tool-log for the activity dashboard."""
+"""Logging hook, never a gate (always exit 0).
+
+PostToolUse, PostToolUseFailure: log every finished tool call to /api/tool-log for the activity dashboard.
+PreToolUse (registered "async"): announce the call to /api/tool-log/start for the fleet live view.
+"""
 import sys
 import os
 import json
@@ -72,10 +76,40 @@ def _input_summary(tool_input: dict, tool_name: str) -> str:
     return ''
 
 
+def report_start(payload: dict) -> None:
+    tool_name = payload.get('tool_name') or ''
+    tool_use_id = payload.get('tool_use_id') or ''
+    if not tool_name or not tool_use_id:
+        return
+    cwd = payload.get('cwd') or ''
+    auth = agent_token.resolve(cwd=cwd, store_dir=os.path.join(_project_root(), 'store'))
+    if not auth.token:
+        return
+    body = json.dumps({
+        'agent_id': ledger_lib.agent_id_from_cwd(cwd),
+        'tool_use_id': tool_use_id,
+        'tool_name': tool_name,
+        'input_summary': _input_summary(payload.get('tool_input') or {}, tool_name),
+    }).encode()
+    urllib.request.urlopen(
+        urllib.request.Request(f'http://localhost:{_web_port()}/api/tool-log/start', data=body,
+                               headers=auth.headers({'Content-Type': 'application/json'}), method='POST'),
+        timeout=2,
+    )
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
     except Exception:
+        sys.exit(0)
+
+    # Before the logging below: a PreToolUse payload must never write a tool call.
+    if isinstance(payload, dict) and payload.get('hook_event_name') == 'PreToolUse':
+        try:
+            report_start(payload)
+        except Exception:
+            pass
         sys.exit(0)
 
     session_id = payload.get('session_id') or ''
@@ -89,7 +123,11 @@ def main():
     duration_ms = payload.get('duration_ms')
     if not isinstance(duration_ms, int):
         duration_ms = None
+    # A failed call raises PostToolUseFailure INSTEAD of PostToolUse, and that payload has no tool_response: the event
+    # name is what says it failed.
     success = not bool(payload.get('tool_response', {}).get('is_error') if isinstance(payload.get('tool_response'), dict) else False)
+    if payload.get('hook_event_name') == 'PostToolUseFailure':
+        success = False
 
     if not session_id or not tool_name:
         sys.exit(0)

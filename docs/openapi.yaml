@@ -3937,7 +3937,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, label, isMain, state, runningSince, model, contextPercent, blackboard, approvals, lastTool]
+                      required: [id, label, isMain, state, runningSince, model, contextPercent, blackboard, approvals, lastTool, runningTool, runningToolKnown]
                       properties:
                         id:
                           type: string
@@ -4011,6 +4011,24 @@ paths:
                               type: integer
                             ok:
                               type: boolean
+                        runningTool:
+                          type: object
+                          nullable: true
+                          description: The newest tool call running now; `at` is its start. Same tenant rules as `lastTool`.
+                          required: [name, summary, at]
+                          properties:
+                            name:
+                              type: string
+                            summary:
+                              type: string
+                              nullable: true
+                            at:
+                              type: integer
+                        runningToolKnown:
+                          type: boolean
+                          description: |
+                            False until a start was announced since the dashboard booted: whether a tool runs is then unknown,
+                            not "none". For a tenant user a shared agent has true only while `runningTool` is not null.
                   edges:
                     type: array
                     items:
@@ -4043,7 +4061,7 @@ paths:
         - `snapshot`: the body of `GET /fleet-live`. The first frame of every connection, and again when the set of
           agents, a cluster or a label changes. Replace the whole view state.
         - `node`: `id` plus only the changed keys out of `state, runningSince, model, contextPercent, blackboard,
-          approvals`. A present key replaces the old value. Never `lastTool`.
+          approvals, runningTool, runningToolKnown`. A present key replaces the old value. Never `lastTool`.
         - `message`: `{ messageId, from, to, at, text, truncated }`. `from` and `to` are node ids of this view; messages
           to oneself or to a non-node are not sent. `text` is at most 4000 characters. Not counted into the edges. For a
           tenant user the text is redacted, and `null` when the SENDER is a shared agent, in the `default` tenant (its tag
@@ -7559,6 +7577,40 @@ paths:
                 type: array
                 items:
                   type: object
+
+  /tool-log/start:
+    post:
+      tags: [internal]
+      operationId: startToolCall
+      summary: Announce a tool call that is starting (PreToolUse logging hook)
+      x-internal: true
+      description: |
+        Kept in memory for the live view until the `POST /tool-log` of the same `tool_use_id`, the agent turning idle
+        or 10 minutes. A fleet agent announces its own calls only. Only a token that names an agent is accepted: a signed-in
+        session, the shared dashboard token and a device key are refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id, tool_use_id, tool_name]
+              properties:
+                agent_id:
+                  type: string
+                tool_use_id:
+                  type: string
+                tool_name:
+                  type: string
+                input_summary:
+                  type: string
+      responses:
+        "200":
+          description: Noted
+        "400":
+          description: agent_id, tool_use_id or tool_name is missing
+        "403":
+          description: Not an agent token, or the token may not act for this agent
 
   /tool-log:
     get:

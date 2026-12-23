@@ -11,6 +11,7 @@ import {
 } from '../web/fleet-live/hub.js'
 import type { MessageEdgeRow, StreamMessageRow, StreamSpanRow } from '../db/fleet-live.js'
 import { memberScope, type FleetScope } from '../web/fleet-live/snapshot.js'
+import { RunningTools } from '../web/fleet-live/running-tools.js'
 import { currentDbContext } from '../db/context.js'
 
 const START = 1_800_000_000_000
@@ -58,6 +59,7 @@ function fleet() {
     exclusiveBroken: false,
     model: null as string | null,
     board: [] as Array<Awaited<ReturnType<FleetStreamSources['blackboard']>>[number]>,
+    running: new RunningTools(),
     /** The db context every read ran in. */
     contexts: new Set<string>(),
   }
@@ -90,6 +92,7 @@ function fleet() {
     pendingApprovals: () => read('approvals', () => []),
     lastTools: () => read('lastTools', () => []),
     messageEdges: () => read('edges', () => world.edges),
+    runningTools: (idle, now) => Promise.resolve(world.running.view(idle, now)),
     messageHead: () => read('messageHead', () => world.head),
     messagesAfter: (id) => read('messagesAfter', () => world.messages.filter((m) => m.id > id)),
     spanHead: () => read('spanHead', () => 0),
@@ -719,5 +722,45 @@ describe('a client that left, over real HTTP', () => {
     await new Promise((r) => setTimeout(r, 1.5 * TICK_MS))
     expect(world.calls).toEqual([])
     hub.stop()
+  })
+})
+
+describe('the running tool', () => {
+  const call = (tenantId: string | null, agentId: string, id = 'call-1') =>
+    ({ agentId, toolUseId: id, name: 'Bash', summary: `running for ${tenantId}`, tenantId, startedAt: START })
+  const nodeFrames = (s: Sink) => s.changes.filter((f) => f.type === 'node').map((f) => f.data)
+
+  it('a start and its end each come as a node frame', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    expect(sink.frames[0]!.data.nodes[1]).toMatchObject({ runningTool: null, runningToolKnown: false })
+    world.states['agent-a'] = 'working'
+    world.running.start(call('tenant-a', 'agent-a'))
+    await tick()
+    world.running.end('agent-a', 'call-1')
+    await tick()
+    expect(nodeFrames(sink)).toEqual([
+      { id: 'agent-a', state: 'working', runningTool: { name: 'Bash', summary: 'running for tenant-a', at: START / 1000 }, runningToolKnown: true },
+      { id: 'agent-a', runningTool: null },
+    ])
+  })
+
+  it('a tenant user: the own tag only; a shared agent without summary, and known only while its own call shows', async () => {
+    const f = fleet()
+    const all = new FleetLiveHubs(f.sources)
+    const sink = new Sink()
+    await all.subscribe(memberScope('tenant-a'), sink)
+    f.world.running.start(call('tenant-b', 'agent-b', 'foreign'))
+    f.world.running.start(call(null, 'agent-b', 'untagged'))
+    await tick(2)
+    expect(sink.changes).toEqual([])
+    f.world.running.start(call('tenant-a', 'agent-b', 'own'))
+    await tick()
+    expect(nodeFrames(sink)).toEqual([{ id: 'agent-b', runningTool: { name: 'Bash', summary: null, at: START / 1000 }, runningToolKnown: true }])
+    f.world.running.end('agent-b', 'own')
+    await tick()
+    expect(nodeFrames(sink).at(-1)).toEqual({ id: 'agent-b', runningTool: null, runningToolKnown: false })
+    expect(sink.chunks.join('')).not.toContain('running for')
+    all.stop()
   })
 })
