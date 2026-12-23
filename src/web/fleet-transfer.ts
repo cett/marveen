@@ -46,6 +46,7 @@ import { isBlankContent } from '../blank-content.js'
 import { frontmatterBlock } from './skill-frontmatter-name.js'
 import { isInstallSkill } from '../skill-class.js'
 import { resolveNewSkillRowTenant } from '../db/skill-home.js'
+import { KANBAN_PHASES } from '../db/kanban.js'
 
 // ---------------------------------------------------------------------------
 // Schema version -- bump when the JSON shape changes incompatibly.
@@ -1153,6 +1154,23 @@ export function breaksTableRules(row: Record<string, unknown>, notNull: string[]
   return Object.entries(enums).some(([col, allowed]) => !allowed.includes(row[col] as string))
 }
 
+/**
+ * A bundle's card phase and percent are optional metadata, so a value the route would refuse (an unknown phase, a percent
+ * that is not a whole number 0..100) is imported as "not stated" (null) and logged, instead of dropping the card or letting
+ * the column CHECK fail the whole import. Mutates the card; the same rules as refuseUnusablePhase / refuseUnusableProgress.
+ */
+export function clearUnusablePhaseProgress(card: { id?: unknown; phase?: unknown; progress?: unknown }): void {
+  if (card.phase != null && !(KANBAN_PHASES as readonly unknown[]).includes(card.phase)) {
+    logger.warn({ id: card.id, phase: card.phase }, 'Fleet import: kanban card phase is not a known phase, imported as not stated')
+    card.phase = null
+  }
+  const p = card.progress
+  if (p != null && !(typeof p === 'number' && Number.isInteger(p) && p >= 0 && p <= 100)) {
+    logger.warn({ id: card.id, progress: p }, 'Fleet import: kanban card progress is not a whole number 0..100, imported as not stated')
+    card.progress = null
+  }
+}
+
 function importedScheduleTenant(localTenants: ReadonlySet<string>, raw: unknown): string {
   return typeof raw === 'string' && localTenants.has(raw) ? raw : 'default'
 }
@@ -2059,6 +2077,7 @@ async function runImportFleet(
           })) {
           logger.warn({ id: c.id }, 'Fleet import: skipping kanban card with missing required fields'); return false
         }
+        clearUnusablePhaseProgress(c)
         return true
       }), tx)
 
