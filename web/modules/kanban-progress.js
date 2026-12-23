@@ -17,3 +17,14 @@ export function progressFromInput(input) {
   if (raw === '') return { ok: true, value: null }
   return { ok: true, value: Number(raw) }
 }
+
+/**
+ * The percent the board shows for a card. The stored value is never changed: a done card with a stated percent
+ * shows 100% (the rule of the board), any other card shows its stated percent, and no stated percent shows nothing.
+ * @param {{ status?: string, progress?: unknown }} card
+ * @returns {number | null} null: show no percent
+ */
+export function displayedProgress(card) {
+  if (card.status === 'done' && Number.isInteger(card.progress)) return 100
+  return Number.isInteger(card.progress) ? card.progress : null
+}

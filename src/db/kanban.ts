@@ -59,7 +59,7 @@ export interface KanbanCard {
   blocked_by: string | null
   blocked_reason: string | null
   // The phase and the percent a person or the coordinator writes by hand (S4b). null = not stated; a status change
-  // does not write them (the view shows a done card as 100%). Optional in the type: a row read before the columns
+  // does not write them (the view shows a done card with a stated percent as 100%). Optional in the type: a row read before the columns
   // existed, or a test fixture, may not carry them.
   phase?: KanbanPhase | null
   progress?: number | null

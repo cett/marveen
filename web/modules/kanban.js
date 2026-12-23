@@ -19,7 +19,7 @@ import { liveAgentIdForAssignee, agentLiveState } from './kanban-agent-state.js'
 import { t, getLang } from './i18n.js'
 import { showToast } from './toast.js'
 import { getErrorMessage } from './error-message.js'
-import { progressFromInput } from './kanban-progress.js'
+import { progressFromInput, displayedProgress } from './kanban-progress.js'
 import { initTenantSelector } from './tenant-selector.js'
 import { can } from './rbac-client.js'
 import { sumInProgressSeconds, formatActiveTime } from './kanban-active-time.js'
@@ -1017,7 +1017,8 @@ function createCardEl(card, embeddedTrees = []) {
 
   // The phase and the percent, shown only when they are stated (S4b).
   const phaseText = kanbanPhaseKey(card.phase) ? kanbanPhaseLabel(card.phase) : ''
-  const pctText = Number.isInteger(card.progress) ? `${card.progress}%` : ''
+  const shownPct = displayedProgress(card)
+  const pctText = shownPct === null ? '' : `${shownPct}%`
   const phaseHtml = phaseText || pctText
     ? `<span class="kanban-card-phase">${escapeHtml([phaseText, pctText].filter(Boolean).join(' '))}</span>`
     : ''
@@ -1493,7 +1494,7 @@ export async function showCardDetail(card) {
     </div>
     <div class="meta-item">
       <span class="meta-label">${t('kanban.meta.progress')}</span>
-      <span class="meta-value">${Number.isInteger(card.progress) ? `${card.progress}%` : '-'}</span>
+      <span class="meta-value">${displayedProgress(card) === null ? '-' : `${displayedProgress(card)}%`}</span>
     </div>
     <div class="meta-item">
       <span class="meta-label">${t('kanban.meta.project')}</span>

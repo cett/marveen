@@ -52,8 +52,8 @@ would overwrite a newer one.
 - Set the phase when a card or subtask starts, not when it ends.
 - Move to the next phase when the previous one is actually finished (for example, `gates` only after the local checks
   pass, `ci` only after the change is pushed and the remote checks are running).
-- A card that is `done` keeps its last phase and percent. The board shows a done card as 100%, so you do not need to
-  set `progress` to 100 when you close it.
+- A card that is `done` keeps its last phase and percent. The board shows a done card with a stated percent as 100%, so
+  you do not need to set `progress` to 100 when you close it. A done card with no percent stated shows no percent.
 
 ## Subtasks
 

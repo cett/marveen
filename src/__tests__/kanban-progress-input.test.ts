@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { progressFromInput } from '../../web/modules/kanban-progress.js'
+import { progressFromInput, displayedProgress } from '../../web/modules/kanban-progress.js'
 
 const ROOT = join(__dirname, '..', '..')
 const KANBAN = readFileSync(join(ROOT, 'web/modules/kanban.js'), 'utf-8')
@@ -33,7 +33,7 @@ describe('progressFromInput: the percent field on save', () => {
 
 describe('kanban.js save: the guard runs before the request', () => {
   it('imports the helper and reads the field through it', () => {
-    expect(KANBAN).toContain("import { progressFromInput } from './kanban-progress.js'")
+    expect(KANBAN).toContain("import { progressFromInput, displayedProgress } from './kanban-progress.js'")
     expect(KANBAN).toContain("progressFromInput(document.getElementById('cardProgress'))")
   })
 
@@ -53,5 +53,42 @@ describe('kanban.js save: the guard runs before the request', () => {
   it('the body sends the value the guard returned, not a fresh read of the field', () => {
     expect(KANBAN).toContain('progress: progress.value,')
     expect(KANBAN).not.toMatch(/progress: document\.getElementById\('cardProgress'\)\.value/)
+  })
+})
+
+describe('displayedProgress: the percent the board shows (PR 1027 F3)', () => {
+  it('a done card with a stated percent shows 100%, whatever the stored value (0 included)', () => {
+    expect(displayedProgress({ status: 'done', progress: 75 })).toBe(100)
+    expect(displayedProgress({ status: 'done', progress: 0 })).toBe(100)
+    expect(displayedProgress({ status: 'done', progress: 100 })).toBe(100)
+  })
+
+  it('a done card with no percent stated shows nothing', () => {
+    expect(displayedProgress({ status: 'done', progress: null })).toBeNull()
+    expect(displayedProgress({ status: 'done' })).toBeNull()
+  })
+
+  it('any other card shows its stated percent, and nothing when none is stated', () => {
+    expect(displayedProgress({ status: 'in_progress', progress: 75 })).toBe(75)
+    expect(displayedProgress({ status: 'testing', progress: 0 })).toBe(0)
+    expect(displayedProgress({ status: 'planned', progress: null })).toBeNull()
+  })
+
+  it('does not change the stored value: the card object keeps its 75 on a done card', () => {
+    const card = { status: 'done', progress: 75 }
+    displayedProgress(card)
+    expect(card.progress).toBe(75)
+  })
+})
+
+describe('kanban.js shows the board rule, not the raw stored value', () => {
+  it('the card footer and the detail view both go through displayedProgress', () => {
+    expect(KANBAN).toContain('const shownPct = displayedProgress(card)')
+    expect(KANBAN).toContain("${displayedProgress(card) === null ? '-' : `${displayedProgress(card)}%`}")
+    expect(KANBAN).not.toContain('`${card.progress}%`')
+  })
+
+  it('the editor still fills the field from the stored value (not the displayed one)', () => {
+    expect(KANBAN).toContain("document.getElementById('cardProgress').value = Number.isInteger(card.progress) ? String(card.progress) : ''")
   })
 })
