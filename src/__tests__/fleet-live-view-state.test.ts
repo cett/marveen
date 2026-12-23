@@ -14,7 +14,11 @@ import {
   emptyView,
   formatAge,
   kpis,
+  normalizeNode,
   preview,
+  runningChip,
+  runningLine,
+  runningToolOf,
   tenantSelectorVisible,
   toneOf,
   toolChip,
@@ -368,5 +372,74 @@ describe('the fixture', () => {
       applyFrame(view, { type: 'message', data: { messageId: i, from: `agent-${'abcdefghij'[i % 10]}`, to: 'agent-main', text: 'x', at: NOW + i } })
     }
     expect(view.feed.length).toBeGreaterThan(0)
+  })
+})
+
+describe('the running tool (S4): the chip, the card line, and the rules for an unknown state', () => {
+  const U = { sec: 's', min: 'm' }
+  const TEXTS = { none: 'none', unknown: 'not known' }
+  const at = (over: Record<string, unknown>) => ({ state: 'working', blackboard: null, lastTool: null, runningTool: null, runningToolKnown: false, ...over }) as any
+
+  it('keeps a well-formed running call and drops a malformed one (no name, no finite start, a non-text summary becomes null)', () => {
+    expect(runningToolOf({ name: 'Bash', summary: 'ls -la', at: NOW })).toEqual({ name: 'Bash', summary: 'ls -la', at: NOW })
+    expect(runningToolOf({ name: 'Bash', summary: null, at: NOW })).toEqual({ name: 'Bash', summary: null, at: NOW })
+    expect(runningToolOf({ name: 'Bash', summary: 42, at: NOW })).toEqual({ name: 'Bash', summary: null, at: NOW })
+    expect(runningToolOf({ summary: 'x', at: NOW })).toBeNull()
+    expect(runningToolOf({ name: '', at: NOW })).toBeNull()
+    expect(runningToolOf({ name: 'Bash', at: null })).toBeNull()
+    expect(runningToolOf({ name: 'Bash', at: '12' })).toBeNull()
+    expect(runningToolOf(null)).toBeNull()
+    expect(runningToolOf('Bash')).toBeNull()
+  })
+
+  it('a server without the fields (an older dashboard) reads as running-state unknown, with no running call', () => {
+    const n = normalizeNode({ id: 'a', label: 'A', state: 'idle', lastTool: null })
+    expect(n.runningTool).toBeNull()
+    expect(n.runningToolKnown).toBe(false)
+  })
+
+  it('a node frame sets the running call and the known flag, a null clears the call, and a frame without the keys keeps them', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'node', data: { id: 'a', runningTool: { name: 'Edit', summary: 'src/x.ts', at: NOW - 5 }, runningToolKnown: true } })
+    expect(view.nodes.get('a').runningTool).toEqual({ name: 'Edit', summary: 'src/x.ts', at: NOW - 5 })
+    expect(view.nodes.get('a').runningToolKnown).toBe(true)
+    applyFrame(view, { type: 'node', data: { id: 'a', state: 'idle' } })
+    expect(view.nodes.get('a').runningTool).toEqual({ name: 'Edit', summary: 'src/x.ts', at: NOW - 5 })
+    applyFrame(view, { type: 'node', data: { id: 'a', runningTool: null } })
+    expect(view.nodes.get('a').runningTool).toBeNull()
+    expect(view.nodes.get('a').runningToolKnown).toBe(true)
+    applyFrame(view, { type: 'node', data: { id: 'a', runningTool: 'garbage', runningToolKnown: 'yes' } })
+    expect(view.nodes.get('a').runningTool).toBeNull()
+    expect(view.nodes.get('a').runningToolKnown).toBe(false)
+  })
+
+  it('the chip shows the running name only, and nothing when no call runs', () => {
+    expect(runningChip(at({ runningTool: { name: 'Bash', summary: 'secret text', at: NOW }, runningToolKnown: true }))).toEqual({ text: 'Bash' })
+    expect(runningChip(at({ runningTool: null, runningToolKnown: true }))).toBeNull()
+  })
+
+  it('the card line of a running call: name, age, and the summary only when there is one', () => {
+    expect(runningLine(at({ runningTool: { name: 'Bash', summary: 'npm test', at: NOW - 12 }, runningToolKnown: true }), NOW, U, TEXTS))
+      .toEqual({ text: 'Bash · 12 s · npm test', state: 'running' })
+    expect(runningLine(at({ runningTool: { name: 'Bash', summary: null, at: NOW - 12 }, runningToolKnown: true }), NOW, U, TEXTS))
+      .toEqual({ text: 'Bash · 12 s', state: 'running' })
+  })
+
+  it('an unknown state is never written as "none": the card says "not known" whatever the last tool was', () => {
+    const unknown = runningLine(at({ runningTool: null, runningToolKnown: false, lastTool: { name: 'Read', summary: null, at: NOW - 3, ok: true } }), NOW, U, TEXTS)
+    expect(unknown).toEqual({ text: 'not known', state: 'unknown' })
+    expect(unknown.text).not.toBe('none')
+  })
+
+  it('a known state with no call says "none", the one place that claim is made', () => {
+    expect(runningLine(at({ runningTool: null, runningToolKnown: true }), NOW, U, TEXTS)).toEqual({ text: 'none', state: 'none' })
+  })
+
+  it('a summary is kept as text (not cut at the view limit for a line of 200 characters) and a long one is cut with an ellipsis', () => {
+    const long = 'x'.repeat(260)
+    const line = runningLine(at({ runningTool: { name: 'Bash', summary: long, at: NOW }, runningToolKnown: true }), NOW, U, TEXTS)
+    expect(line.text.startsWith('Bash · 0 s · ')).toBe(true)
+    expect(line.text.length).toBeLessThan(260)
+    expect(line.text.endsWith('…')).toBe(true)
   })
 })
