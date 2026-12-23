@@ -11,6 +11,18 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: tenant users
+
+- **[API]** `GET /api/fleet-live` and `/stream` are no longer global-admin only: a signed-in tenant user (role `agent`,
+  `read_only` or `viewer`) sees the agents of its own tenant. Agents it shares with another tenant show as running or
+  stopped only, without blackboard row, tool summary or the text of a message they sent. A tenant admin, a device key, an agent token and a session without a tenant stay refused.
+- **[Security]** The RBAC row of `/api/fleet-live` is `agents:read` instead of `admin:all`; the route's own check is
+  the gate. New data reaching these users: tool summaries and inter-agent message texts tagged with their tenant,
+  redacted. The `default` tenant gets no message text. The tag says which request the agent was serving, not what the
+  text contains, so free text of a shared agent is not sent at all. An agent of one tenant can still quote what a shared
+  agent told it earlier.
+- **[Security]** Tool summaries are redacted again when served, for every viewer.
+
 ### Fleet live view: stream
 
 - **[API]** New `GET /api/fleet-live/stream` (global admin only): the fleet live picture followed by its changes, as

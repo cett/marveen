@@ -9,10 +9,12 @@ import type { AddressInfo } from 'node:net'
 import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  createDashboardUser, createTenant, dbx, insertApiToken, setTenantAgentAvailability,
+  createDashboardUser, createTenant, dbx, insertApiToken, setTenantAgentAvailability, updateTenant,
 } from '../../db.js'
+import { logToolCall } from '../../db/audit.js'
+import { getExclusiveAgentsOfTenant } from '../../db/fleet-live.js'
 import { MAIN_AGENT_ID } from '../../config.js'
-import { runAs } from '../../db/context.js'
+import { getDbContextStats, resetDbContextStats, runAs } from '../../db/context.js'
 import { runAsRequest, requestAgentId } from '../../db/background-jobs.js'
 import {
   resolveAuth, requiresAuth, answerInvalidTenantToken, answerScopedAdminRefusal, SESSION_COOKIE_NAME,
@@ -24,7 +26,7 @@ import { createDeviceKey, _clearDeviceKeyCacheForTest } from '../../web/auth-dev
 import { normalizePath } from '../../web/routes/versioning.js'
 import { fleetLiveSources, resetFleetLiveCaches } from '../../web/fleet-live/sources.js'
 import { LIVE_EDGE_WINDOW_SECONDS, type FleetSnapshot } from '../../web/fleet-live/snapshot.js'
-import { FleetLiveHub, MAX_SUBSCRIBERS, type FleetStreamSources } from '../../web/fleet-live/hub.js'
+import { FleetLiveHubs, MAX_SUBSCRIBERS, type FleetStreamSources } from '../../web/fleet-live/hub.js'
 import { tryHandleFleetLive } from '../../web/routes/fleet-live.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
@@ -157,15 +159,15 @@ export interface FleetLiveServer {
 }
 
 /** A server per test; call inside a describe. */
-export function fleetLiveServer(): FleetLiveServer {
+export function fleetLiveServer(sources: FleetStreamSources = fakeHostSources): FleetLiveServer {
   let server: http.Server
   let port: number
   let mode: RbacMode = 'enforce'
-  let hub: FleetLiveHub
+  let hub: FleetLiveHubs
   let open: OpenStream[] = []
 
   beforeEach(async () => {
-    hub = new FleetLiveHub(fakeHostSources)
+    hub = new FleetLiveHubs(sources)
     open = []
     _clearSessionCacheForTest()
     _clearDeviceKeyCacheForTest()
@@ -192,7 +194,7 @@ export function fleetLiveServer(): FleetLiveServer {
         const ctx = { req, res, path, method, url, apiVersion, auth: ctxAuth, role, tenantId, tokenAgentId, fedPeer: null, identityEnforced: false } as RouteContext
         const handled = await runAsRequest(
           { authenticated: auth.kind !== 'none', role, agentId: requestAgentId(role, tokenAgentId), tenantId: tenantId ?? null },
-          () => tryHandleFleetLive(ctx, fakeHostSources, hub),
+          () => tryHandleFleetLive(ctx, sources, hub),
         )
         if (!handled) { res.writeHead(404); res.end('{}') }
       }).catch((err: unknown) => {
@@ -294,7 +296,214 @@ export async function writeAfterConnect(): Promise<void> {
 const nodeOf = (s: FleetSnapshot, id: string) => s.nodes.find((n) => n.id === id)!
 const edgeList = (s: FleetSnapshot) => s.edges.map((e) => `${e.from}>${e.to}:${e.count}`)
 
+/** As fakeHostSources, with a run start, a model and a context fill for every agent: what a shared node must not show. */
+export const busyHostSources: FleetStreamSources = {
+  ...fakeHostSources,
+  activity: async () => ({
+    ...await fakeHostSources.activity(),
+    runningSince: new Map([MAIN_AGENT_ID, ...FLEET_AGENTS].map((id) => [id, NOW - 100])),
+  }),
+  runtime: (id) => Promise.resolve({ label: id, model: 'model-1', contextPercent: 40 }),
+}
+
+/**
+ * Canaries: every kind of row of the shared agent that tenant-a must NOT see, each with a text of its own. agent-a serves
+ * tenant-a alone, agent-s serves tenant-a and tenant-b.
+ */
+async function seedForeignRows(suffix: string): Promise<void> {
+  const nowMs = Date.now()
+  await system(async () => {
+    for (const [tag, tenant] of [['tb', 'tenant-b'], ['multi', '_multi_'], ['none', null]] as const) {
+      await dbx.run(
+        "INSERT INTO otel_spans (trace_id, span_id, agent_id, operation, start_ms, end_ms, status, attributes, tenant_id) VALUES ('trace-canary', ?, 'agent-s', ?, ?, ?, 'ok', ?, ?)",
+        `canary-${tag}-${suffix}`, `tool.CanaryTool${tag}`, nowMs, nowMs,
+        JSON.stringify({ tool_name: `CanaryTool${tag}`, input_summary: `canary-input-${tag}` }), tenant,
+      )
+      if (tenant === null) continue // agent_messages.tenant_id is NOT NULL
+      for (const [from, to] of [['agent-s', 'agent-a'], ['agent-a', 'agent-s']]) {
+        await dbx.run(
+          "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES (?, ?, ?, 'done', ?, ?)",
+          from!, to!, `canary-message-${tag}`, Math.floor(nowMs / 1000), tenant,
+        )
+      }
+    }
+  })
+}
+
+const CANARY = /canary|CanaryTool|summary of agent-[bs]|ap-b|input s-b|input s-none|tenant-b|agent-b/i
+
+function tenantUserCells(): void {
+  describe('a tenant user', () => {
+    const api = fleetLiveServer(busyHostSources)
+    beforeEach(seedFleet)
+    const userOf = (tenantId: string, role = 'agent') => sessionHeaders(`user-${role}-${tenantId}-${Math.random()}`, role, tenantId)
+
+    it.each(['agent', 'read_only', 'viewer'])('a %s session reads its tenant, on both routes and in both RBAC modes', async (role) => {
+      const headers = await userOf('tenant-a', role)
+      for (const mode of ['enforce', 'shadow'] as const) {
+        api.setMode(mode)
+        for (const path of ['/api/fleet-live', '/api/v1/fleet-live?tenant=tenant-a']) {
+          const r = await api.get(path, headers)
+          expect(r.status, JSON.stringify(r.body)).toBe(200)
+          expect(r.body.tenant).toBe('tenant-a')
+          expect(r.body.nodes.map((n) => n.id)).toEqual(['agent-a', 'agent-s'])
+        }
+        const stream = await api.stream('/api/v1/fleet-live/stream', headers)
+        expect(stream.status).toBe(200)
+        await stream.until((f) => f.length > 0)
+        expect(stream.frames[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['agent-a', 'agent-s'])
+        stream.close()
+      }
+    })
+
+    it.each(['enforce', 'shadow'] as const)('asking for another tenant is 403, RBAC %s', async (mode) => {
+      const headers = await userOf('tenant-a')
+      api.setMode(mode)
+      for (const path of ['/api/fleet-live?tenant=tenant-b', '/api/fleet-live/stream?tenant=tenant-b', '/api/v1/fleet-live?tenant=default']) {
+        const r = await api.get(path, headers)
+        expect(r.status, path).toBe(403)
+        expect(r.body.nodes).toBeUndefined()
+      }
+      expect(api.subscribers()).toBe(0)
+    })
+
+    it('the exclusive agent in full, the shared one as running only', async () => {
+      const r = await api.get('/api/fleet-live', await userOf('tenant-a'))
+      expect(nodeOf(r.body, 'agent-a')).toMatchObject({ isMain: false, state: 'idle', runningSince: NOW - 100, model: 'model-1', contextPercent: 40 })
+      expect(nodeOf(r.body, 'agent-s')).toMatchObject({ isMain: false, state: 'running', runningSince: null, model: null, contextPercent: null })
+      // the own rows of both kinds are there, of the shared agent without any free text
+      expect(nodeOf(r.body, 'agent-a').blackboard).toMatchObject({ summary: 'summary of agent-a' })
+      expect(nodeOf(r.body, 'agent-s').approvals.map((a) => a.id)).toEqual(['ap-a'])
+      expect(nodeOf(r.body, 'agent-s').lastTool).toMatchObject({ name: 'Read', summary: null, ok: false })
+      expect(JSON.stringify(r.body)).not.toContain('input s-a')
+      expect(edgeList(r.body)).toEqual(['agent-a>agent-s:2'])
+    })
+
+    it('a shared agent with newer foreign tool calls and messages: snapshot and stream carry none of it', async () => {
+      const headers = await userOf('tenant-a')
+      await seedForeignRows('before')
+      resetFleetLiveCaches()
+      const snapshot = await api.get('/api/fleet-live', headers)
+      expect(JSON.stringify(snapshot.body)).not.toMatch(CANARY)
+      expect(nodeOf(snapshot.body, 'agent-s').lastTool).toMatchObject({ name: 'Read', summary: null })
+      expect(edgeList(snapshot.body)).toEqual(['agent-a>agent-s:2'])
+
+      const stream = await api.stream('/api/fleet-live/stream', headers)
+      await stream.until((f) => f.length > 0)
+      await seedForeignRows('after')
+      await writeAfterConnect()
+      // tagged with the own tenant: a message the SHARED agent sent, and a tool call of the exclusive one
+      await system(async () => {
+        await dbx.run(
+          "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-s', 'agent-a', 'canary-from-shared', 'done', ?, 'tenant-a')",
+          Math.floor(Date.now() / 1000),
+        )
+        await dbx.run(
+          "INSERT INTO otel_spans (trace_id, span_id, agent_id, operation, start_ms, end_ms, status, attributes, tenant_id) VALUES ('trace-2', 'new-own', 'agent-a', 'tool.Bash', ?, ?, 'ok', ?, 'tenant-a')",
+          Date.now(), Date.now(), JSON.stringify({ tool_name: 'Bash', input_summary: 'input new-own' }),
+        )
+      })
+      const seen = (type: string) => stream.frames.filter((f) => f.type === type).map((f) => f.data)
+      await stream.until(() => seen('tool_end').length >= 2 && seen('message').length >= 2)
+      expect(seen('message').map((d) => [d.from, d.text])).toEqual([['agent-a', 'new in tenant-a'], ['agent-s', null]])
+      expect(seen('tool_end').map((d) => [d.id, d.summary]).sort()).toEqual([['agent-a', 'input new-own'], ['agent-s', null]])
+      expect(JSON.stringify(stream.frames)).not.toMatch(CANARY)
+      expect(JSON.stringify(stream.frames)).not.toMatch(/input new-a|input s-a/)
+    })
+
+    it('no blackboard row of the shared agent shows, whatever tenant it is tagged with', async () => {
+      const row = (tenant: string) => system(() => dbx.run(
+        "UPDATE fleet_blackboard SET tenant_id = ?, summary = 'canary-board', blocked_reason = 'canary-reason' WHERE agent_id = 'agent-s'", tenant,
+      ))
+      const headers = await userOf('tenant-a')
+      for (const tenant of ['tenant-b', '_multi_', 'tenant-a']) {
+        await row(tenant)
+        const r = await api.get('/api/fleet-live', headers)
+        expect(nodeOf(r.body, 'agent-s').blackboard, tenant).toBeNull()
+        expect(JSON.stringify(r.body), tenant).not.toMatch(/canary-board|canary-reason/)
+      }
+    })
+
+    it('a call the shared agent logs with no tenant context is stored untagged, and no tenant sees it', async () => {
+      await system(() => logToolCall('session-canary', 'CanaryWriterTool', 'canary-writer-input', true, 'agent-s', 'span-canary-writer'))
+      const stored = await system(() => dbx.get<{ tenant_id: string | null }>("SELECT tenant_id FROM otel_spans WHERE span_id = 'span-canary-writer'"))
+      expect(stored).toEqual({ tenant_id: null })
+      for (const tenant of ['tenant-a', 'tenant-b']) {
+        const r = await api.get('/api/fleet-live', await userOf(tenant))
+        expect(JSON.stringify(r.body), tenant).not.toMatch(/CanaryWriter|canary-writer/)
+      }
+    })
+
+    it('the main agent is never a node, also when the tenant names it as its own main agent', async () => {
+      await system(async () => {
+        await updateTenant('tenant-a', { main_agent_id: MAIN_AGENT_ID })
+        await setTenantAgentAvailability('tenant-a', MAIN_AGENT_ID, true)
+      })
+      const r = await api.get('/api/fleet-live', await userOf('tenant-a'))
+      expect(r.body.nodes.map((n) => n.id)).toEqual(['agent-a', 'agent-s'])
+      expect(r.body.tenants[0]!.rootId).toBeNull()
+    })
+
+    it('an agent that is also the main agent of another tenant is shared', async () => {
+      await system(async () => {
+        await createTenant('tenant-c', 'Tenant C')
+        await updateTenant('tenant-b', { main_agent_id: 'agent-a' })
+        await updateTenant('tenant-c', { main_agent_id: 'agent-a' })
+      })
+      expect(await getExclusiveAgentsOfTenant(['agent-a', 'agent-s', 'agent-f'], 'tenant-a')).toEqual([])
+      const r = await api.get('/api/fleet-live', await userOf('tenant-a'))
+      expect(nodeOf(r.body, 'agent-a')).toMatchObject({ state: 'running', model: null })
+    })
+
+    it('the exclusivity read answers with a subset of the ids it was given', async () => {
+      await system(() => setTenantAgentAvailability('tenant-a', 'agent-b', false))
+      const asked = ['agent-a', 'agent-s', 'agent-f', 'agent-b']
+      expect(await runAs.tenant('tenant-a', () => getExclusiveAgentsOfTenant(asked, 'tenant-a'))).toEqual(['agent-a'])
+      expect(await runAs.tenant('tenant-b', () => getExclusiveAgentsOfTenant(asked, 'tenant-b'))).toEqual(['agent-b'])
+    })
+
+    it('reads in its own tenant context, with exactly one named system read beside the request gate', async () => {
+      const headers = await userOf('tenant-a')
+      resetDbContextStats()
+      expect((await api.get('/api/fleet-live', headers)).status).toBe(200)
+      const stats = getDbContextStats()
+      expect(Object.keys(stats.byJob).sort()).toEqual(['fleet-live-exclusive', 'http-gate'])
+      expect(stats.byRole.tenant).toBeGreaterThan(0)
+      expect([stats.escalations, stats.withoutContext]).toEqual([0, 0])
+    })
+
+    it('a default-tenant user gets message packets without text', async () => {
+      await system(async () => {
+        await setTenantAgentAvailability('default', 'agent-f', true)
+        await setTenantAgentAvailability('default', 'agent-a', true)
+      })
+      const headers = await userOf('default')
+      const stream = await api.stream('/api/fleet-live/stream', headers)
+      await stream.until((f) => f.length > 0)
+      expect(stream.frames[0]!.data.nodes.map((n: { id: string; state: string }) => [n.id, n.state]).sort())
+        .toEqual([['agent-a', 'running'], ['agent-f', 'idle']])
+      await system(() => dbx.run(
+        "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-f', 'agent-a', 'canary-default', 'done', ?, 'default')",
+        Math.floor(Date.now() / 1000),
+      ))
+      await stream.until((f) => f.some((x) => x.type === 'message'))
+      expect(stream.frames.find((f) => f.type === 'message')!.data).toMatchObject({ from: 'agent-f', to: 'agent-a', text: null, truncated: false })
+      expect(JSON.stringify(stream.frames)).not.toContain('canary-default')
+    })
+
+    it('a disabled tenant gives an empty picture; a removed agent is no node', async () => {
+      const headers = await userOf('tenant-a')
+      await system(() => setTenantAgentAvailability('tenant-a', 'agent-s', false))
+      expect((await api.get('/api/fleet-live', headers)).body.nodes.map((n) => n.id)).toEqual(['agent-a'])
+      await system(() => updateTenant('tenant-a', { disabled: true }))
+      expect((await api.get('/api/fleet-live', headers)).body).toMatchObject({ tenants: [], nodes: [], edges: [] })
+    })
+  })
+}
+
 export function fleetLiveCells(): void {
+  tenantUserCells()
+
   describe('GET /api/fleet-live: who may read it', () => {
     const api = fleetLiveServer()
     beforeEach(seedFleet)
@@ -314,10 +523,8 @@ export function fleetLiveCells(): void {
     const refused: Array<[string, () => Promise<Record<string, string>>]> = [
       ['a tenant admin token', () => storedToken('tok-ta', 'admin', 'tenant-a')],
       ['a tenant admin session', () => sessionHeaders('user-ta', 'admin', 'tenant-a')],
-      ['a tenant user session', () => sessionHeaders('user-agent', 'agent', 'tenant-a')],
-      ['a read_only session', () => sessionHeaders('user-ro', 'read_only', 'tenant-a')],
-      ['a viewer session', () => sessionHeaders('user-view', 'viewer', 'default')],
-      ['a default-tenant user session', () => sessionHeaders('user-dflt', 'agent', 'default')],
+      ['a session without a tenant', () => sessionHeaders('user-nobody', 'viewer', null)],
+      ['a token with a tenant user role', () => storedToken('tok-user', 'agent', 'tenant-a')],
       ['a device key', async () => bearer((await system(() => createDeviceKey('device-a'))).key)],
       ['a fleet_agent token', () => token('tok-fleet', 'fleet_agent', 'default', 'agent-f')],
     ]
