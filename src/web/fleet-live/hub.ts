@@ -10,6 +10,7 @@
 import type { StreamMessageRow, StreamSpanRow, LastToolSpanRow } from '../../db/fleet-live.js'
 import { systemJob } from '../../db/background-jobs.js'
 import { logger } from '../../logger.js'
+import { encodeFrame, NODE_DELTA_FIELDS, type FleetFrame, type NodeDelta } from './frames.js'
 import {
   composeSnapshot, LAST_TOOL_LOOKBACK_MS, readFleetState, scopeTenant, toolOf,
   type FleetLiveSources, type FleetNode, type FleetScope, type FleetSnapshot, type FleetState,
@@ -25,8 +26,8 @@ export const STREAM_LIFETIME_MS = 5 * 60_000
 export const MAX_BUFFERED_BYTES = 4 * 1024 * 1024
 /** This many failed ticks in a row close every stream, so that no client keeps watching a frozen picture. */
 export const MAX_FAILED_TICKS = 5
-/** How many ticks a cursor trails behind what it has seen, see Follower. */
-export const CURSOR_LAG_TICKS = 5
+/** How far below the highest number seen a cursor reads again, see Follower. */
+export const CURSOR_OVERLAP = 50
 const END_GRACE_MS = 5000
 
 export interface FleetStreamSources extends FleetLiveSources {
@@ -51,31 +52,34 @@ export interface StreamSink {
 
 /**
  * New rows of an append-only table, by their insertion number. PostgreSQL hands the numbers out at insert time, not at
- * commit, so a row can appear BELOW the highest one already read. The read therefore starts CURSOR_LAG_TICKS behind
- * and the numbers already delivered are remembered.
+ * commit, so a lower number can appear after a higher one. Every read therefore starts CURSOR_OVERLAP below the highest
+ * number seen, and what was seen is remembered.
  */
 class Follower<T> {
-  private floor: number
   private top: number
-  private readonly tops: number[] = []
   private readonly seen = new Set<number>()
 
   constructor(head: number, private readonly read: (after: number) => Promise<T[]>, private readonly keyOf: (row: T) => number) {
-    this.floor = head
     this.top = head
   }
 
+  private after(): number {
+    return Math.max(0, this.top - CURSOR_OVERLAP)
+  }
+
+  /** Call once before the first poll: what is already there at the head is not news. */
+  async prime(): Promise<void> {
+    const head = this.top
+    for (const row of await this.read(this.after())) if (this.keyOf(row) <= head) this.seen.add(this.keyOf(row))
+  }
+
   async poll(): Promise<T[]> {
-    const fresh = (await this.read(this.floor)).filter((row) => !this.seen.has(this.keyOf(row)))
+    const fresh = (await this.read(this.after())).filter((row) => !this.seen.has(this.keyOf(row)))
     for (const row of fresh) {
       this.seen.add(this.keyOf(row))
       this.top = Math.max(this.top, this.keyOf(row))
     }
-    this.tops.push(this.top)
-    if (this.tops.length > CURSOR_LAG_TICKS) {
-      this.floor = this.tops.shift()!
-      for (const key of this.seen) if (key <= this.floor) this.seen.delete(key)
-    }
+    for (const key of this.seen) if (key <= this.after()) this.seen.delete(key)
     return fresh
   }
 }
@@ -93,16 +97,14 @@ interface Running {
   spans: Follower<StreamSpanRow>
 }
 
-const NODE_FIELDS = ['label', 'state', 'runningSince', 'model', 'contextPercent', 'blackboard', 'approvals'] as const
-
-/** The changed fields of a node, null when none. lastTool is left out: tool_end carries it. */
-function nodeDelta(prev: FleetNode, next: FleetNode): Record<string, unknown> | null {
-  const changed = NODE_FIELDS.filter((f) => JSON.stringify(prev[f]) !== JSON.stringify(next[f]))
+/** The changed fields of a node, null when none. */
+function nodeDelta(prev: FleetNode, next: FleetNode): NodeDelta | null {
+  const changed = NODE_DELTA_FIELDS.filter((f) => JSON.stringify(prev[f]) !== JSON.stringify(next[f]))
   return changed.length === 0 ? null : { id: next.id, ...Object.fromEntries(changed.map((f) => [f, next[f]])) }
 }
 
-/** The agents and clusters of a picture: a change here cannot be told field by field, so it is a new snapshot. */
-const shapeOf = (s: FleetSnapshot): string => JSON.stringify([s.tenants, s.nodes.map((n) => n.id)])
+/** The node set, the labels and the clusters of a picture: a change here is a new snapshot, not a node frame. */
+const shapeOf = (s: FleetSnapshot): string => JSON.stringify([s.tenants, s.nodes.map((n) => [n.id, n.label])])
 
 const toolKey = (row: LastToolSpanRow): string => JSON.stringify([row.agent_id, row.tenant_id])
 const endOf = (row: LastToolSpanRow): number => Number(row.end_ms ?? row.start_ms)
@@ -167,14 +169,14 @@ export class FleetLiveHub {
     // From here to the end of the method nothing awaits, see the file header.
     sink.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-store',
+      'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     })
     const added: Subscriber = { scope, sink, lifetime: setTimeout(() => this.end(added), STREAM_LIFETIME_MS) }
     subscriber = added
     this.subscribers.add(added)
-    this.send(added, 'snapshot', this.compose(running.state, scope, Date.now()))
+    this.send(added, ['snapshot', this.compose(running.state, scope, Date.now())])
     return true
   }
 
@@ -196,20 +198,18 @@ export class FleetLiveHub {
     const starting = inSystemContext(async (): Promise<Running> => {
       // The cursors first: what arrives during the state read is then delivered, not lost.
       const [messageHead, spanHead] = await Promise.all([this.sources.messageHead(), this.sources.spanHead()])
+      const messages = new Follower(messageHead, (id) => this.sources.messagesAfter(id), (m) => Number(m.id))
+      const spans = new Follower(spanHead, (seq) => this.sources.toolSpansAfter(seq), (s) => Number(s.seq))
+      await Promise.all([messages.prime(), spans.prime()])
       const now = Date.now()
-      return {
-        state: await readFleetState(this.sources, now),
-        topologyAt: now,
-        messages: new Follower(messageHead, (id) => this.sources.messagesAfter(id), (m) => Number(m.id)),
-        spans: new Follower(spanHead, (seq) => this.sources.toolSpansAfter(seq), (s) => Number(s.seq)),
-      }
+      return { state: await readFleetState(this.sources, now), topologyAt: now, messages, spans }
     }).then((running) => {
       if (generation !== this.generation) throw new Error('fleet live hub stopped while starting')
       this.running = running
       this.failures = 0
       this.schedule(generation)
       this.pingTimer = setInterval(() => {
-        for (const s of [...this.subscribers]) this.send(s, 'ping', { at: Math.floor(Date.now() / 1000) })
+        for (const s of [...this.subscribers]) this.send(s, ['ping', { at: Math.floor(Date.now() / 1000) }])
       }, PING_MS)
       return running
     }).finally(() => {
@@ -262,7 +262,7 @@ export class FleetLiveHub {
     previous: FleetState, next: FleetState, messages: StreamMessageRow[], spans: StreamSpanRow[], now: number,
   ): void {
     // Subscribers with the same scope see the same frames: compose once for them.
-    const frames = new Map<string, Array<[string, unknown]>>()
+    const frames = new Map<string, FleetFrame[]>()
     for (const s of [...this.subscribers]) {
       const key = JSON.stringify([s.scope.tenantId, s.scope.confine])
       let list = frames.get(key)
@@ -270,18 +270,18 @@ export class FleetLiveHub {
         list = this.framesFor(s.scope, previous, next, messages, spans, now)
         frames.set(key, list)
       }
-      for (const [type, data] of list) this.send(s, type, data)
+      for (const frame of list) this.send(s, frame)
     }
   }
 
   private framesFor(
     scope: FleetScope, previous: FleetState, next: FleetState, messages: StreamMessageRow[], spans: StreamSpanRow[], now: number,
-  ): Array<[string, unknown]> {
+  ): FleetFrame[] {
     const scoped = scopeTenant(scope)
     if (scoped === 'nothing') return []
     const before = this.compose(previous, scope, now)
     const after = this.compose(next, scope, now)
-    const out: Array<[string, unknown]> = []
+    const out: FleetFrame[] = []
     if (shapeOf(before) !== shapeOf(after)) {
       out.push(['snapshot', after])
     } else {
@@ -289,6 +289,7 @@ export class FleetLiveHub {
         const delta = nodeDelta(before.nodes[i]!, node)
         if (delta) out.push(['node', delta])
       })
+      if (JSON.stringify(before.edges) !== JSON.stringify(after.edges)) out.push(['edges', { edges: after.edges }])
     }
 
     // The same rule as for the snapshot: an item that carries its own tenant must name the filtered one.
@@ -299,15 +300,15 @@ export class FleetLiveHub {
       const from = byLower.get(m.from_agent.toLowerCase())
       const to = byLower.get(m.to_agent.toLowerCase())
       if (!mine(m) || from === undefined || to === undefined || from === to) continue
-      out.push(['message', { id: Number(m.id), from, to, at: Number(m.created_at), text: m.text, truncated: Boolean(m.truncated) }])
+      out.push(['message', { messageId: Number(m.id), from, to, at: Number(m.created_at), text: m.text, truncated: Boolean(m.truncated) }])
     }
     for (const span of spans) {
-      if (mine(span) && ids.has(span.agent_id)) out.push(['tool_end', { agent: span.agent_id, ...toolOf(span) }])
+      if (mine(span) && ids.has(span.agent_id)) out.push(['tool_end', { id: span.agent_id, ...toolOf(span) }])
     }
     return out
   }
 
-  private send(s: Subscriber, type: string, data: unknown): void {
+  private send(s: Subscriber, frame: FleetFrame): void {
     if (!this.subscribers.has(s)) return
     // Checked before the write, so one large frame goes out and an unread backlog does not grow.
     if (s.sink.writableLength > MAX_BUFFERED_BYTES) {
@@ -315,7 +316,7 @@ export class FleetLiveHub {
       this.cut(s)
       return
     }
-    s.sink.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
+    s.sink.write(encodeFrame(frame))
   }
 
   /** A clean end; a reader that never drains it is destroyed after a grace period. */

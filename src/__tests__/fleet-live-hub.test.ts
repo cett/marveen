@@ -3,10 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import {
-  CURSOR_LAG_TICKS, FleetLiveHub, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS, MAX_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS,
+  CURSOR_OVERLAP, FleetLiveHub, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS, MAX_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS,
   TICK_MS, TOPOLOGY_TTL_MS, type FleetStreamSources, type StreamSink,
 } from '../web/fleet-live/hub.js'
-import type { StreamMessageRow, StreamSpanRow } from '../db/fleet-live.js'
+import type { MessageEdgeRow, StreamMessageRow, StreamSpanRow } from '../db/fleet-live.js'
 import type { FleetScope } from '../web/fleet-live/snapshot.js'
 
 const START = 1_800_000_000_000
@@ -44,6 +44,8 @@ function fleet() {
     calls: [] as string[],
     broken: false,
     head: 0,
+    edges: [] as MessageEdgeRow[],
+    labels: {} as Record<string, string>,
   }
   const read = <T>(name: string, value: () => T): Promise<T> => {
     world.calls.push(name)
@@ -62,11 +64,11 @@ function fleet() {
         { id: 'tenant-b', name: 'B', rootId: 'main-x', nodeIds: ['main-x', 'agent-b'] },
       ],
     })),
-    runtime: (id) => read('runtime', () => ({ label: id, model: null, contextPercent: null })),
+    runtime: (id) => read('runtime', () => ({ label: world.labels[id] ?? id, model: null, contextPercent: null })),
     blackboard: () => read('blackboard', () => []),
     pendingApprovals: () => read('approvals', () => []),
     lastTools: () => read('lastTools', () => []),
-    messageEdges: () => read('edges', () => []),
+    messageEdges: () => read('edges', () => world.edges),
     messageHead: () => read('messageHead', () => world.head),
     messagesAfter: (id) => read('messagesAfter', () => world.messages.filter((m) => m.id > id)),
     spanHead: () => read('spanHead', () => 0),
@@ -83,6 +85,8 @@ const span = (seq: number, agent: string, tenant: string | null): StreamSpanRow 
   attributes: JSON.stringify({ tool_name: 'Bash', input_summary: `input ${seq}` }),
 })
 const tick = (n = 1) => vi.advanceTimersByTimeAsync(n * TICK_MS)
+const label = (f: { type: string; data: any }): string =>
+  `${f.type} ${f.type === 'tool_end' ? f.data.summary : f.data.messageId ?? f.data.id}`
 
 async function join(hub: FleetLiveHub, scope: FleetScope = ALL): Promise<Sink> {
   const sink = new Sink()
@@ -148,7 +152,9 @@ describe('frames', () => {
     const { hub } = fleet()
     const sink = await join(hub)
     expect(sink.status).toBe(200)
-    expect(sink.headers).toMatchObject({ 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' })
+    expect(sink.headers).toMatchObject({
+      'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no',
+    })
     expect(sink.frames[0]!.type).toBe('snapshot')
     expect(sink.frames[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['main-x', 'agent-a', 'agent-b'])
   })
@@ -183,8 +189,8 @@ describe('frames', () => {
     world.spans.push(span(1, 'agent-a', 'tenant-a'), span(2, 'dashboard', 'tenant-a'))
     await tick()
     expect(sink.changes).toEqual([
-      { type: 'message', data: { id: 1, from: 'agent-a', to: 'main-x', at: 101, text: 'text 1', truncated: false } },
-      { type: 'tool_end', data: { agent: 'agent-a', name: 'Bash', summary: 'input 1', at: Math.floor((START + 1) / 1000), ok: true } },
+      { type: 'message', data: { messageId: 1, from: 'agent-a', to: 'main-x', at: 101, text: 'text 1', truncated: false } },
+      { type: 'tool_end', data: { id: 'agent-a', name: 'Bash', summary: 'input 1', at: Math.floor((START + 1) / 1000), ok: true } },
     ])
   })
 
@@ -211,7 +217,7 @@ describe('frames', () => {
     )
     world.spans.push(span(1, 'main-x', 'tenant-a'), span(2, 'main-x', 'tenant-b'), span(3, 'main-x', null))
     await tick()
-    const seen = (s: Sink) => s.changes.map((f) => `${f.type} ${f.data.id ?? f.data.summary}`)
+    const seen = (s: Sink) => s.changes.map(label)
     expect(seen(all)).toEqual([
       'node agent-a', 'node agent-b', 'message 1', 'message 2', 'message 3', 'message 4',
       'tool_end input 1', 'tool_end input 2', 'tool_end input 3',
@@ -231,9 +237,41 @@ describe('frames', () => {
     // committed late: its number was handed out before the one already read
     world.messages.unshift(message(1, 'agent-a', 'main-x', 'tenant-a'))
     world.spans.unshift(span(1, 'agent-a', 'tenant-a'))
-    await tick(CURSOR_LAG_TICKS * 2)
-    expect(sink.changes.map((f) => `${f.type} ${f.data.id ?? f.data.summary}`))
-      .toEqual(['message 2', 'tool_end input 2', 'message 1', 'tool_end input 1'])
+    await tick(3)
+    expect(sink.changes.map(label)).toEqual(['message 2', 'tool_end input 2', 'message 1', 'tool_end input 1'])
+  })
+
+  it('what was there at the start is not sent; a row below the head that commits later is', async () => {
+    const { world, hub } = fleet()
+    world.head = 100
+    world.messages.push(message(100 - CURSOR_OVERLAP + 1, 'agent-a', 'main-x', 'tenant-a'), message(100, 'agent-a', 'main-x', 'tenant-a'))
+    const sink = await join(hub)
+    await tick()
+    world.messages.splice(1, 0, message(99, 'agent-a', 'main-x', 'tenant-a'))
+    world.messages.push(message(101, 'agent-a', 'main-x', 'tenant-a'))
+    await tick(3)
+    expect(sink.changes.map(label)).toEqual(['message 99', 'message 101'])
+  })
+
+  it('changed edge counts come as the whole list; a message alone does not change them', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.messages.push(message(1, 'agent-a', 'main-x', 'tenant-a'))
+    await tick()
+    world.edges = [{ from_agent: 'agent-a', to_agent: 'main-x', tenant_id: 'tenant-a', n: 2, last_at: 5 }]
+    await tick()
+    await tick()
+    expect(sink.changes.map((f) => f.type)).toEqual(['message', 'edges'])
+    expect(sink.changes[1]!.data).toEqual({ edges: [{ from: 'agent-a', to: 'main-x', count: 2, lastAt: 5 }] })
+  })
+
+  it('a changed label is a new snapshot, never a node frame', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.labels['agent-a'] = 'Renamed'
+    await tick()
+    expect(sink.changes.map((f) => f.type)).toEqual(['snapshot'])
+    expect(sink.changes[0]!.data.nodes[1].label).toBe('Renamed')
   })
 
   it('pings every 15 seconds', async () => {
