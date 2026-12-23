@@ -58,6 +58,11 @@ export interface KanbanCard {
   // here, when known (kanban has no 'blocked' status, only 'waiting').
   blocked_by: string | null
   blocked_reason: string | null
+  // The phase and the percent a person or the coordinator writes by hand (S4b). null = not stated; a status change
+  // does not write them (the view shows a done card with a stated percent as 100%). Optional in the type: a row read before the columns
+  // existed, or a test fixture, may not carry them.
+  phase?: KanbanPhase | null
+  progress?: number | null
   // Free-text description of what the card is actually waiting on right now
   // (e.g. "PR review", "external API access") -- distinct from blocked_by/
   // blocked_reason above. Only meaningful while status === 'waiting'.
@@ -116,6 +121,10 @@ export async function getKanbanCard(id: string, ops: SqlOps = dbx): Promise<Kanb
   return ops.get<KanbanCard>(`SELECT ${kanbanSelectList()} FROM kanban_cards WHERE id = ?`, id)
 }
 
+/** The phase of a card: where the work of the card stands. The same set as the CHECK on kanban_cards.phase. */
+export const KANBAN_PHASES = ['plan', 'dev', 'gates', 'ci', 'review', 'qa', 'merge', 'measure'] as const
+export type KanbanPhase = (typeof KANBAN_PHASES)[number]
+
 export interface NewKanbanCard {
   id: string
   title: string
@@ -126,6 +135,9 @@ export interface NewKanbanCard {
   project?: string
   parent_id?: string
   due_date?: number | string | null
+  // The route checks both before it calls this (a 400 for anything else); absent = null, as before the columns existed.
+  phase?: KanbanPhase | null
+  progress?: number | null
   tenant_id?: string
 }
 
@@ -164,11 +176,11 @@ export async function insertKanbanCardRows(card: NewKanbanCard, ops: Dbx | Tx = 
   const sortOrder = (maxRow?.m ?? -1) + 1
 
   await ops.tx(async (tx) => {
-    await tx.run(`INSERT INTO kanban_cards (id, title, description, status, assignee, priority, project, parent_id, depth, due_date, sort_order, created_at, updated_at, tenant_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, card.id, card.title, card.description ?? null, status,
+    await tx.run(`INSERT INTO kanban_cards (id, title, description, status, assignee, priority, project, parent_id, depth, due_date, sort_order, created_at, updated_at, tenant_id, phase, progress)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, card.id, card.title, card.description ?? null, status,
       card.assignee ?? null, card.priority ?? 'normal',
       card.project ?? null, card.parent_id ?? null, depth, dueDate, sortOrder, now, now,
-      tenantId,
+      tenantId, card.phase ?? null, card.progress ?? null,
     )
     // A card BORN in a status other than 'planned' gets its opening event row
     // here, because nothing else will ever write one for it: kanban_card_events
@@ -384,10 +396,10 @@ export async function updateKanbanCard(
   const guarded = opts?.expectedUpdatedAt !== undefined
   // The row update and the depth cascade over its subtree are one transaction (they ran without a yield before).
   const ok = await dbx.tx(async (tx) => {
-    const updated = (await tx.run(`UPDATE kanban_cards SET title=?, description=?, status=?, assignee=?, priority=?, project=?, parent_id=?, depth=?, due_date=?, sort_order=?, updated_at=?, archived_at=?, blocked_by=?, blocked_reason=?, waiting_for=?, resolved_by=?,
+    const updated = (await tx.run(`UPDATE kanban_cards SET title=?, description=?, status=?, assignee=?, priority=?, project=?, parent_id=?, depth=?, due_date=?, sort_order=?, updated_at=?, archived_at=?, blocked_by=?, blocked_reason=?, waiting_for=?, resolved_by=?, phase=?, progress=?,
      dispatched_at=${kanbanWriteClearsDispatch(f.status) ? 'NULL' : 'dispatched_at'}
      WHERE id=?${guarded ? ' AND updated_at=?' : ''}`, f.title, f.description, f.status, f.assignee, f.priority, f.project, f.parent_id, f.depth, f.due_date, f.sort_order, f.updated_at, f.archived_at,
-    f.blocked_by, f.blocked_reason, f.waiting_for, f.resolved_by,
+    f.blocked_by, f.blocked_reason, f.waiting_for, f.resolved_by, f.phase ?? null, f.progress ?? null,
     // The clear is part of the SQL text (`dispatched_at=NULL` or the column itself), not a value read earlier and not
     // a bare parameter in a CASE (untyped on PostgreSQL): a stamp set between the read and the write is not overwritten.
     id,

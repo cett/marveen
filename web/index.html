@@ -2910,6 +2910,24 @@
               <option value="urgent" data-i18n="kanban.priority.urgent">Sürgős</option>
             </select>
           </div>
+          <div class="form-group form-half">
+            <label for="cardPhase" data-i18n="kanban.field.phase">Fázis</label>
+            <select id="cardPhase">
+              <option value="" data-i18n="kanban.phase.none">Nincs megadva</option>
+              <option value="plan" data-i18n="kanban.phase.plan">Terv</option>
+              <option value="dev" data-i18n="kanban.phase.dev">Fejlesztés</option>
+              <option value="gates" data-i18n="kanban.phase.gates">Kapuk</option>
+              <option value="ci" data-i18n="kanban.phase.ci">CI</option>
+              <option value="review" data-i18n="kanban.phase.review">Review</option>
+              <option value="qa" data-i18n="kanban.phase.qa">QA</option>
+              <option value="merge" data-i18n="kanban.phase.merge">Merge</option>
+              <option value="measure" data-i18n="kanban.phase.measure">Mérés</option>
+            </select>
+          </div>
+          <div class="form-group form-half">
+            <label for="cardProgress" data-i18n="kanban.field.progress">Haladás (0-100)</label>
+            <input type="number" id="cardProgress" min="0" max="100" step="1" inputmode="numeric">
+          </div>
         </div>
         <div class="form-row">
           <div class="form-group form-half">
