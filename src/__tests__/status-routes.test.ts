@@ -37,15 +37,6 @@ function makeCtx(method: string, path: string): { ctx: RouteContext; status: () 
   }
 }
 
-function rssWith(items: string): string {
-  return `<?xml version="1.0"?><rss><channel>${items}</channel></rss>`
-}
-
-function rssItem(opts: { title?: string; description?: string; pubDate?: string; link?: string } = {}): string {
-  const { title = 'Some incident', description = 'We are investigating.', pubDate = 'Mon, 01 Sep 2026 10:00:00 +0000', link = 'https://status.claude.com/incidents/1' } = opts
-  return `<item><title>${title}</title><description>${description}</description><pubDate>${pubDate}</pubDate><link>${link}</link></item>`
-}
-
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
@@ -57,13 +48,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mockFetchSequence(rssText: string, componentsResponse: { ok: boolean; body?: unknown }) {
-  fetchMock
-    .mockResolvedValueOnce({ text: async () => rssText } as any)
-    .mockResolvedValueOnce({
-      ok: componentsResponse.ok,
-      json: async () => componentsResponse.body,
-    } as any)
+const COMPONENTS_URL = 'https://status.claude.com/api/v2/components.json'
+
+function component(name: string, status: string, group = false) {
+  return { name, status, group }
+}
+
+async function statusFor(response: { ok: boolean; json?: () => Promise<unknown> }): Promise<any> {
+  fetchMock.mockResolvedValueOnce(response as any)
+  const { ctx, status, body } = makeCtx('GET', '/api/status')
+  await tryHandleStatus(ctx)
+  expect(status()).toBe(200)
+  return body()
+}
+
+function statusOf(components: unknown): Promise<any> {
+  return statusFor({ ok: true, json: async () => ({ components }) })
 }
 
 describe('status route -- unrelated path', () => {
@@ -74,192 +74,83 @@ describe('status route -- unrelated path', () => {
 })
 
 describe('GET /api/status', () => {
-  it('parses RSS items and reports degraded when an incident is active', async () => {
-    mockFetchSequence(
-      rssWith(rssItem({ description: 'We are currently investigating this issue.' })),
-      { ok: true, body: { components: [{ name: 'API', status: 'operational', group: false }] } },
-    )
-    const { ctx, status, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(status()).toBe(200)
-    const out = body()
+  it('asks for the components only and answers without an incident list', async () => {
+    const out = await statusOf([component('API', 'operational')])
+    expect(fetchMock.mock.calls.map(c => c[0])).toEqual([COMPONENTS_URL])
+    expect(Object.keys(out).sort()).toEqual(['components', 'fetchedAt', 'overall'])
+  })
+
+  it('reports operational when every service is operational', async () => {
+    const out = await statusOf([component('API', 'operational'), component('Console', 'operational')])
+    expect(out.overall).toBe('operational')
+    expect(out.components).toEqual([{ name: 'API', status: 'operational' }, { name: 'Console', status: 'operational' }])
+  })
+
+  it.each(['degraded_performance', 'partial_outage', 'major_outage', 'under_maintenance', 'a_state_added_later', ''])(
+    'reports degraded when one service is "%s"',
+    async (state) => {
+      const out = await statusOf([component('API', 'operational'), component('Console', state), component('Code', 'operational')])
+      expect(out.overall).toBe('degraded')
+    },
+  )
+
+  it('reports degraded when a service carries no state at all', async () => {
+    const out = await statusOf([component('API', 'operational'), { name: 'Console' }])
     expect(out.overall).toBe('degraded')
-    expect(out.incidents).toHaveLength(1)
-    expect(out.incidents[0].status).toBe('investigating')
-    expect(out.components).toEqual([{ name: 'API', status: 'operational' }])
   })
 
-  it('reports operational when every incident is resolved', async () => {
-    mockFetchSequence(
-      rssWith(rssItem({ description: 'This incident has been resolved.' })),
-      { ok: true, body: { components: [] } },
-    )
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(body().overall).toBe('operational')
-    expect(body().incidents[0].status).toBe('resolved')
+  it.each([
+    ['before', [{ name: 'API' }, component('API', 'operational')]],
+    ['after', [component('API', 'operational'), { name: 'API' }]],
+  ])('does not let an operational duplicate stand in for an entry without a state listed %s it', async (_name, components) => {
+    const out = await statusOf(components)
+    expect(out.components).toEqual([{ name: 'API' }])
+    expect(out.overall).toBe('degraded')
   })
 
-  it('classifies monitoring and identified statuses', async () => {
-    mockFetchSequence(
-      rssWith(rssItem({ description: 'A fix has been identified.' }) + rssItem({ title: 'Second', description: 'We are monitoring the fix.' })),
-      { ok: true, body: { components: [] } },
-    )
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    const statuses = body().incidents.map((i: any) => i.status)
-    expect(statuses).toEqual(['identified', 'monitoring'])
+  it('drops group containers, and a group does not decide the overall state', async () => {
+    const out = await statusOf([component('Group', 'major_outage', true), component('Leaf', 'operational')])
+    expect(out.components).toEqual([{ name: 'Leaf', status: 'operational' }])
+    expect(out.overall).toBe('operational')
   })
 
-  it('decodes HTML entities and strips real tags from the description', async () => {
-    mockFetchSequence(
-      rssWith(rssItem({ description: '<p>Status: ok &amp; slow &apos;API&apos;</p>' })),
-      { ok: true, body: { components: [] } },
-    )
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(body().incidents[0].description).toBe("Status: ok & slow 'API'")
+  it.each([
+    ['after', ['operational', 'operational', 'degraded_performance']],
+    ['before', ['degraded_performance', 'operational', 'operational']],
+  ])('merges same-named services into one, and the outage listed %s its duplicates survives', async (_name, states) => {
+    const out = await statusOf(states.map(s => component('API', s)))
+    expect(out.components).toEqual([{ name: 'API', status: 'degraded_performance' }])
+    expect(out.overall).toBe('degraded')
   })
 
-  it('drops group containers and keeps only leaf components', async () => {
-    mockFetchSequence(
-      rssWith(''),
-      { ok: true, body: { components: [{ name: 'Group', status: 'operational', group: true }, { name: 'Leaf', status: 'operational', group: false }] } },
-    )
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(body().components).toEqual([{ name: 'Leaf', status: 'operational' }])
+  it.each([
+    ['an empty list', []],
+    ['only group containers', [component('Group', 'operational', true)]],
+    ['no list at all', undefined],
+    ['a string instead of a list', 'x'],
+    ['an object instead of a list', { API: 'operational' }],
+  ])('reports unknown, not green, for %s', async (_name, components) => {
+    const out = await statusOf(components)
+    expect(out.components).toEqual([])
+    expect(out.overall).toBe('unknown')
   })
 
-  it('de-duplicates leaf components that share a name across parent groups', async () => {
-    mockFetchSequence(
-      rssWith(''),
-      {
-        ok: true,
-        body: {
-          components: [
-            { name: 'API', status: 'operational', group: false },
-            { name: 'API', status: 'operational', group: false },
-            { name: 'API', status: 'degraded_performance', group: false },
-          ],
-        },
-      },
-    )
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(body().components).toEqual([{ name: 'API', status: 'operational' }])
+  it('reports unknown when the answer is not ok, without reading its body', async () => {
+    const json = vi.fn(async () => ({ components: [component('API', 'operational')] }))
+    const out = await statusFor({ ok: false, json })
+    expect(out).toMatchObject({ overall: 'unknown', components: [] })
+    expect(out).not.toHaveProperty('error')
+    expect(json).not.toHaveBeenCalled()
   })
 
-  it('returns empty components (not a failure) when the components fetch response is not ok', async () => {
-    mockFetchSequence(rssWith(''), { ok: false })
+  it.each([
+    ['the fetch fails', () => fetchMock.mockRejectedValueOnce(new Error('network down'))],
+    ['the body is not JSON', () => fetchMock.mockResolvedValueOnce({ ok: true, json: async () => { throw new SyntaxError('bad') } } as any)],
+  ])('reports unknown with the error fields when %s', async (_name, arrange) => {
+    arrange()
     const { ctx, status, body } = makeCtx('GET', '/api/status')
     await tryHandleStatus(ctx)
     expect(status()).toBe(200)
-    expect(body().components).toEqual([])
-  })
-
-  it('returns empty components when the components fetch itself throws', async () => {
-    fetchMock
-      .mockResolvedValueOnce({ text: async () => rssWith('') } as any)
-      .mockRejectedValueOnce(new Error('network down'))
-    const { ctx, status, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(status()).toBe(200)
-    expect(body().components).toEqual([])
-    expect(body().overall).toBe('operational')
-  })
-
-  it('falls back to an "unknown" status payload when the RSS fetch itself fails', async () => {
-    fetchMock.mockRejectedValueOnce(new Error('DNS failure'))
-    const { ctx, status, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(status()).toBe(200)
-    expect(body()).toMatchObject({ overall: 'unknown', components: [], incidents: [], error: 'internal_error' })
-  })
-
-  it('caps incidents to the 15 most recent', async () => {
-    const items = Array.from({ length: 20 }, (_, i) => rssItem({ title: `Incident ${i}`, description: 'We are investigating.' })).join('')
-    mockFetchSequence(rssWith(items), { ok: true, body: { components: [] } })
-    const { ctx, body } = makeCtx('GET', '/api/status')
-    await tryHandleStatus(ctx)
-    expect(body().incidents).toHaveLength(15)
-  })
-})
-
-// The route reads the feed with plain string searches (literalBlocks) and strips tags with
-// stripAngleTags; the lazy patterns they replaced were quadratic. These tests go through
-// tryHandleStatus, so they protect the WIRING (items, fields, trim, entity decode, tag strip,
-// status classification), not just the helpers. The old parser is kept as the oracle.
-function oldParseFeed(rssText: string) {
-  const items: any[] = []
-  const itemRegex = /<item>([\s\S]*?)<\/item>/g
-  let match
-  while ((match = itemRegex.exec(rssText)) !== null) {
-    const itemXml = match[1]
-    const title = itemXml.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.trim() || ''
-    const description = itemXml.match(/<description>([\s\S]*?)<\/description>/)?.[1]?.trim() || ''
-    const pubDate = itemXml.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]?.trim() || ''
-    const link = itemXml.match(/<link>([\s\S]*?)<\/link>/)?.[1]?.trim() || ''
-    const cleanDesc = description
-      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&apos;/g, "'")
-      .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-    let status = 'investigating'
-    if (cleanDesc.toLowerCase().includes('resolved')) status = 'resolved'
-    else if (cleanDesc.toLowerCase().includes('monitoring')) status = 'monitoring'
-    else if (cleanDesc.toLowerCase().includes('identified')) status = 'identified'
-    items.push({ title, description: cleanDesc, pubDate, link, status })
-  }
-  return items.slice(0, 15)
-}
-
-async function incidentsFor(rssText: string): Promise<any[]> {
-  mockFetchSequence(rssText, { ok: true, body: { components: [] } })
-  const { ctx, body } = makeCtx('GET', '/api/status')
-  await tryHandleStatus(ctx)
-  return body().incidents
-}
-
-describe('GET /api/status feed parsing (wiring)', () => {
-  const feeds: Record<string, string> = {
-    'every field, padded with whitespace': rssWith(
-      '<item><title>\n  Padded title \n</title><description> <p>Body &amp; more</p> </description><pubDate> Mon, 01 Sep 2026 </pubDate><link> https://x.test/1 </link></item>',
-    ),
-    'missing fields': rssWith('<item><title>Only a title</title></item><item></item>'),
-    'escaped tags in the description': rssWith(rssItem({ description: '&lt;b&gt;Resolved&lt;/b&gt; the issue' })),
-    'a field with no closer': rssWith('<item><title>No closer<description>d</description></item>'),
-    'an unclosed item after a closed one': rssWith(rssItem() + '<item><title>Never closed</title>'),
-    'a nested opener inside an item': rssWith('<item><item><title>Inner</title></item>'),
-    'text outside items': 'junk<item><title>A</title></item>junk<item><title>B</title></item>tail',
-    'not a feed': 'plain text, no markup',
-    'empty': '',
-  }
-
-  for (const [name, feed] of Object.entries(feeds)) {
-    it(`gives what the old parser gave: ${name}`, async () => {
-      expect(await incidentsFor(feed)).toEqual(oldParseFeed(feed))
-    })
-  }
-
-  it('reads title, pubDate and link trimmed and the description cleaned, through the route', async () => {
-    const [i] = await incidentsFor(feeds['every field, padded with whitespace'])
-    expect(i).toMatchObject({
-      title: 'Padded title',
-      description: 'Body & more',
-      pubDate: 'Mon, 01 Sep 2026',
-      link: 'https://x.test/1',
-      status: 'investigating',
-    })
-  })
-
-  it('answers a 550 kB feed of openers and no closer in under 300 ms', async () => {
-    const shapes = ['<item>'.repeat(91_700), '<item><title>'.repeat(42_300), '<item>' + '<description>'.repeat(42_300) + '</item>', '<a '.repeat(183_400)]
-    for (const feed of shapes) {
-      mockFetchSequence(feed, { ok: true, body: { components: [] } })
-      const { ctx, status } = makeCtx('GET', '/api/status')
-      const t = performance.now()
-      await tryHandleStatus(ctx)
-      expect(performance.now() - t).toBeLessThan(300)
-      expect(status()).toBe(200)
-    }
+    expect(body()).toMatchObject({ overall: 'unknown', components: [], error: 'internal_error' })
   })
 })

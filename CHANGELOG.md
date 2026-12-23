@@ -28,6 +28,13 @@ Extract a version for release: `npm run release-notes -- <version>`
   (`src/web/agent-channel-presence.ts`) that the launch also uses. Presence only, the token value is never returned.
   The restart confirm for a running channel agent reads this field.
 
+### Claude status block
+
+- **[API]** The Overview no longer lists Claude incidents. `GET /api/status` has no `incidents` field and no longer
+  reads the status RSS feed; `overall` comes from the services: all operational → `operational`, any other state →
+  `degraded`, an empty or failed list → `unknown`. Services that share a name are one entry, and a non-operational
+  state wins.
+
 ### Admin role
 
 - **[Security]** **[API]** The admin role is accepted only for a global account (no tenant, or the `default` tenant):

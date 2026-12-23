@@ -93,21 +93,3 @@ export function stripAngleTags(text: string): string {
   }
   return out + text.slice(copied)
 }
-
-/** The text between each `open` and the first `close` after it, left to right, as plain
- *  string searches (case-sensitive). Same result as exec-ing /open([\s\S]*?)close/g, at most
- *  `limit` blocks; an `open` with no `close` after it ends the scan. */
-export function literalBlocks(text: string, open: string, close: string, limit = Infinity): string[] {
-  const out: string[] = []
-  let pos = 0
-  while (out.length < limit) {
-    const o = text.indexOf(open, pos)
-    if (o === -1) break
-    const bodyStart = o + open.length
-    const c = text.indexOf(close, bodyStart)
-    if (c === -1) break // none after the first opener means none after any later one
-    out.push(text.slice(bodyStart, c))
-    pos = c + close.length
-  }
-  return out
-}
