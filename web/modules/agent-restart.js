@@ -67,10 +67,15 @@ export function applyProcessControl(els, agent, mainAgentId, tFn) {
     return
   }
   const running = agent.running || false
+  // While this agent's restart runs, Start and Stop are disabled: a Stop pressed now would be undone by the restart
+  // (which starts the agent and records it again).
+  const busy = inFlight.has(agent.name)
   els.dot.className = 'process-dot ' + (running ? 'running' : 'stopped')
   els.label.textContent = tFn(running ? 'agents.status.running' : 'agents.status.stopped')
   els.startBtn.hidden = running
   els.stopBtn.hidden = !running
+  els.startBtn.disabled = busy
+  els.stopBtn.disabled = busy
   els.uptime.textContent = running && agent.session ? `tmux: ${agent.session}` : ''
 }
 

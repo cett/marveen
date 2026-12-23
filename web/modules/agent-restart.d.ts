@@ -23,8 +23,8 @@ export function applyProcessControl(
     dot: { className: string }
     label: { textContent: string }
     uptime: { textContent: string }
-    startBtn: { hidden: boolean }
-    stopBtn: { hidden: boolean }
+    startBtn: { hidden: boolean; disabled?: boolean }
+    stopBtn: { hidden: boolean; disabled?: boolean }
   },
   agent: { name: string; running?: boolean; session?: string },
   mainAgentId: string,

@@ -112,8 +112,8 @@ function fakeControls() {
     dot: { className: '' },
     label: { textContent: '' },
     uptime: { textContent: '' },
-    startBtn: { hidden: false },
-    stopBtn: { hidden: true },
+    startBtn: { hidden: false, disabled: false },
+    stopBtn: { hidden: true, disabled: false },
   }
 }
 const tFn = (key: string) => key
@@ -152,6 +152,25 @@ describe('applyProcessControl', () => {
     expect(els.dot.className).toBe('process-dot stopped')
     expect(els.label.textContent).toBe('agents.status.stopped')
     expect(els.uptime.textContent).toBe('')
+  })
+})
+
+describe('applyProcessControl while a restart runs', () => {
+  afterEach(() => clearRestarting('agent-a'))
+
+  it('disables Start and Stop of that agent only, until its restart ends', () => {
+    const a = fakeControls()
+    const b = fakeControls()
+    markRestarting('agent-a')
+    applyProcessControl(a, { name: 'agent-a', running: true, session: 's' }, MAIN, tFn)
+    applyProcessControl(b, { name: 'agent-b', running: true, session: 's' }, MAIN, tFn)
+    expect(a.startBtn.disabled).toBe(true)
+    expect(a.stopBtn.disabled).toBe(true)
+    expect(b.startBtn.disabled).toBe(false)
+    expect(b.stopBtn.disabled).toBe(false)
+    clearRestarting('agent-a')
+    applyProcessControl(a, { name: 'agent-a', running: true, session: 's' }, MAIN, tFn)
+    expect(a.stopBtn.disabled).toBe(false)
   })
 })
 
