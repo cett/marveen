@@ -3994,6 +3994,49 @@ paths:
         "403":
           description: Not a global admin
 
+  /fleet-live/stream:
+    get:
+      tags: [agents]
+      operationId: streamFleetLive
+      summary: The live view picture followed by its changes (server-sent events)
+      description: |
+        Same access rules and `?tenant=` narrowing as `GET /fleet-live`. Read it with `fetch` (the `Authorization`
+        header), not with `EventSource`. Every frame is `event: <type>` and one `data:` line of JSON; times are unix
+        seconds. Ignore unknown types.
+
+        - `snapshot`: the body of `GET /fleet-live`. The first frame of every connection, and again when the set of
+          agents, a cluster or a label changes. Replace the whole view state.
+        - `node`: `id` plus only the changed keys out of `state, runningSince, model, contextPercent, blackboard,
+          approvals`. A present key replaces the old value. Never `lastTool`.
+        - `message`: `{ messageId, from, to, at, text, truncated }`. `from` and `to` are node ids of this view; messages
+          to oneself or to a non-node are not sent. `text` is at most 4000 characters. Not counted into the edges.
+        - `tool_end`: `{ id, name, summary, at, ok }`, `id` is the node. Set its `lastTool` unless it already holds a
+          newer one. The server sends no removal: the client hides a tool call older than 1 hour.
+        - `edges`: `{ edges }`, replaces the whole list; sent when the counts change (read every 60 s).
+        - `ping`: `{ at }`, every 15 s.
+
+        The server closes each connection after 5 minutes, and a reader that does not keep up. A new connection
+        starts with a fresh `snapshot`; earlier events are not sent again. At most 10 open streams.
+      parameters:
+        - name: tenant
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: No credential
+        "403":
+          description: Not a global admin
+        "429":
+          description: Too many open streams (`limit_exceeded`), see `Retry-After`
+
   /agents/activity:
     get:
       tags: [agents]

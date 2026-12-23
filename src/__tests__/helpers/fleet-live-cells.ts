@@ -7,7 +7,7 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash } from 'node:crypto'
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createDashboardUser, createTenant, dbx, insertApiToken, setTenantAgentAvailability,
 } from '../../db.js'
@@ -23,7 +23,8 @@ import { createSession, _clearSessionCacheForTest } from '../../web/auth-session
 import { createDeviceKey, _clearDeviceKeyCacheForTest } from '../../web/auth-device-keys.js'
 import { normalizePath } from '../../web/routes/versioning.js'
 import { fleetLiveSources, resetFleetLiveCaches } from '../../web/fleet-live/sources.js'
-import { LIVE_EDGE_WINDOW_SECONDS, type FleetLiveSources, type FleetSnapshot } from '../../web/fleet-live/snapshot.js'
+import { LIVE_EDGE_WINDOW_SECONDS, type FleetSnapshot } from '../../web/fleet-live/snapshot.js'
+import { FleetLiveHub, MAX_SUBSCRIBERS, type FleetStreamSources } from '../../web/fleet-live/hub.js'
 import { tryHandleFleetLive } from '../../web/routes/fleet-live.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
@@ -58,7 +59,7 @@ export async function sessionHeaders(name: string, role: string, tenantId: strin
 }
 
 /** tmux and the transcripts: every agent idle, no model known. */
-export const fakeHostSources: FleetLiveSources = {
+export const fakeHostSources: FleetStreamSources = {
   ...fleetLiveSources,
   activity: () => Promise.resolve({
     entries: [MAIN_AGENT_ID, ...FLEET_AGENTS].map((name) => ({
@@ -138,7 +139,19 @@ export async function seedFleet(): Promise<void> {
   })
 }
 
+export interface OpenStream {
+  status: number
+  headers: http.IncomingHttpHeaders
+  /** The JSON body of an answer that is not a stream. */
+  body: { error?: string }
+  frames: Array<{ type: string; data: any }>
+  until(done: (frames: Array<{ type: string; data: any }>) => boolean): Promise<void>
+  close(): void
+}
+
 export interface FleetLiveServer {
+  stream(path: string, headers: Record<string, string>): Promise<OpenStream>
+  subscribers(): number
   get(path: string, headers: Record<string, string>): Promise<{ status: number; body: FleetSnapshot & { error?: string; hint?: string } }>
   setMode(mode: RbacMode): void
 }
@@ -148,8 +161,12 @@ export function fleetLiveServer(): FleetLiveServer {
   let server: http.Server
   let port: number
   let mode: RbacMode = 'enforce'
+  let hub: FleetLiveHub
+  let open: OpenStream[] = []
 
   beforeEach(async () => {
+    hub = new FleetLiveHub(fakeHostSources)
+    open = []
     _clearSessionCacheForTest()
     _clearDeviceKeyCacheForTest()
     resetFleetLiveCaches()
@@ -175,7 +192,7 @@ export function fleetLiveServer(): FleetLiveServer {
         const ctx = { req, res, path, method, url, apiVersion, auth: ctxAuth, role, tenantId, tokenAgentId, fedPeer: null, identityEnforced: false } as RouteContext
         const handled = await runAsRequest(
           { authenticated: auth.kind !== 'none', role, agentId: requestAgentId(role, tokenAgentId), tenantId: tenantId ?? null },
-          () => tryHandleFleetLive(ctx, fakeHostSources),
+          () => tryHandleFleetLive(ctx, fakeHostSources, hub),
         )
         if (!handled) { res.writeHead(404); res.end('{}') }
       }).catch((err: unknown) => {
@@ -188,12 +205,56 @@ export function fleetLiveServer(): FleetLiveServer {
   })
 
   afterEach(async () => {
+    for (const s of open) s.close()
+    hub.stop()
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   })
 
   return {
     setMode: (m) => { mode = m },
+    subscribers: () => hub.subscriberCount,
+    stream: (path, headers) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+        let buffer = ''
+        const waiters = new Set<() => void>()
+        const stream: OpenStream = {
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          body: {},
+          frames: [],
+          until: (done) => new Promise((ok, fail) => {
+            const timer = setTimeout(() => fail(new Error(`no such frame: ${JSON.stringify(stream.frames.map((f) => f.type))}`)), 8000)
+            const check = (): void => {
+              if (!done(stream.frames)) return
+              clearTimeout(timer)
+              waiters.delete(check)
+              ok()
+            }
+            waiters.add(check)
+            check()
+          }),
+          close: () => { req.destroy() },
+        }
+        open.push(stream)
+        res.on('error', () => {})
+        res.on('data', (chunk) => {
+          buffer += chunk
+          if (stream.status !== 200) return
+          let end: number
+          while ((end = buffer.indexOf('\n\n')) >= 0) {
+            const m = /^event: (\S+)\ndata: (.*)$/.exec(buffer.slice(0, end))!
+            buffer = buffer.slice(end + 2)
+            stream.frames.push({ type: m[1]!, data: JSON.parse(m[2]!) })
+          }
+          for (const check of [...waiters]) check()
+        })
+        if (stream.status === 200) resolve(stream)
+        else res.on('end', () => { stream.body = JSON.parse(buffer || '{}') as never; resolve(stream) })
+      })
+      req.on('error', reject)
+      req.end()
+    }),
     get: (path, headers) => new Promise((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
         let body = ''
@@ -204,6 +265,30 @@ export function fleetLiveServer(): FleetLiveServer {
       req.end()
     }),
   }
+}
+
+/** Rows that arrive while a stream is open: the messages and the tool call of tenant-b BEFORE those of tenant-a. */
+export async function writeAfterConnect(): Promise<void> {
+  const nowMs = Date.now()
+  await system(async () => {
+    const message = async (tenant: string, from: string, content: string): Promise<void> => {
+      await dbx.run(
+        "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES (?, 'agent-s', ?, 'done', ?, ?)",
+        from, content, Math.floor(nowMs / 1000), tenant,
+      )
+    }
+    const span = async (id: string, tenant: string): Promise<void> => {
+      await dbx.run(
+        "INSERT INTO otel_spans (trace_id, span_id, agent_id, operation, start_ms, end_ms, status, attributes, tenant_id) VALUES ('trace-2', ?, 'agent-s', 'tool.Bash', ?, ?, 'ok', ?, ?)",
+        id, nowMs, nowMs, JSON.stringify({ tool_name: 'Bash', input_summary: `input ${id}` }), tenant,
+      )
+    }
+    await message('tenant-b', 'agent-b', 'new in tenant-b')
+    await message('tenant-b', 'agent-a', 'x'.repeat(5000))
+    await span('new-b', 'tenant-b')
+    await message('tenant-a', 'agent-a', 'new in tenant-a')
+    await span('new-a', 'tenant-a')
+  })
 }
 
 const nodeOf = (s: FleetSnapshot, id: string) => s.nodes.find((n) => n.id === id)!
@@ -241,7 +326,7 @@ export function fleetLiveCells(): void {
     it.each(cells)('%s, RBAC %s: 403 and no data', async (_label, m, make) => {
       const headers = await make()
       api.setMode(m)
-      for (const path of ['/api/fleet-live', '/api/v1/fleet-live', '/api/fleet-live?tenant=tenant-a']) {
+      for (const path of ['/api/fleet-live', '/api/v1/fleet-live', '/api/fleet-live?tenant=tenant-a', '/api/fleet-live/stream', '/api/v1/fleet-live/stream?tenant=tenant-a']) {
         const r = await api.get(path, headers)
         expect(r.status, JSON.stringify(r.body)).toBe(403)
         expect(r.body.nodes).toBeUndefined()
@@ -250,6 +335,54 @@ export function fleetLiveCells(): void {
 
     it('no credential: 401', async () => {
       expect((await api.get('/api/fleet-live', {})).status).toBe(401)
+      expect((await api.get('/api/fleet-live/stream', {})).status).toBe(401)
+      expect(api.subscribers()).toBe(0)
+    })
+  })
+
+  describe('GET /api/fleet-live/stream', () => {
+    const api = fleetLiveServer()
+    beforeEach(seedFleet)
+    const admin = () => token('tok-stream', 'admin', 'default')
+
+    it('200 as an event stream, and the first frame is the body of the snapshot route', async () => {
+      const headers = await admin()
+      const stream = await api.stream('/api/v1/fleet-live/stream', headers)
+      expect([stream.status, stream.headers['content-type']]).toEqual([200, 'text/event-stream; charset=utf-8'])
+      await stream.until((f) => f.length > 0)
+      const get = await api.get('/api/fleet-live', headers)
+      expect(stream.frames[0]!.type).toBe('snapshot')
+      expect({ ...stream.frames[0]!.data, generatedAt: 0 }).toEqual({ ...get.body, generatedAt: 0 })
+    })
+
+    it('a tenant filtered stream carries its own tenant only; the unfiltered one carries both', async () => {
+      const headers = await admin()
+      const one = await api.stream('/api/fleet-live/stream?tenant=tenant-a', headers)
+      const all = await api.stream('/api/fleet-live/stream', headers)
+      await one.until((f) => f.length > 0)
+      await all.until((f) => f.length > 0)
+      await writeAfterConnect()
+
+      const texts = (frames: OpenStream['frames']) => frames.filter((f) => f.type === 'message').map((f) => f.data.text)
+      await one.until((f) => texts(f).includes('new in tenant-a') && f.some((x) => x.type === 'tool_end'))
+      await all.until((f) => texts(f).length === 3 && f.filter((x) => x.type === 'tool_end').length === 2)
+      expect(texts(all.frames)).toEqual(['new in tenant-b', 'x'.repeat(4000), 'new in tenant-a'])
+      expect(all.frames.filter((f) => f.type === 'message').map((f) => f.data.truncated)).toEqual([false, true, false])
+
+      expect(texts(one.frames)).toEqual(['new in tenant-a'])
+      expect(one.frames.filter((f) => f.type === 'tool_end').map((f) => f.data.summary)).toEqual(['input new-a'])
+      expect(JSON.stringify(one.frames.slice(1))).not.toMatch(/tenant-b|input new-b|agent-b/)
+    })
+
+    it(`number ${MAX_SUBSCRIBERS + 1} gets 429 with Retry-After; a closed client frees its place`, async () => {
+      const headers = await admin()
+      const streams: OpenStream[] = []
+      for (let i = 0; i < MAX_SUBSCRIBERS; i++) streams.push(await api.stream('/api/fleet-live/stream', headers))
+      const over = await api.stream('/api/fleet-live/stream', headers)
+      expect([over.status, over.headers['retry-after'], over.body.error]).toEqual([429, '30', 'limit_exceeded'])
+      streams[0]!.close()
+      await vi.waitFor(() => expect(api.subscribers()).toBe(MAX_SUBSCRIBERS - 1))
+      expect((await api.stream('/api/fleet-live/stream', headers)).status).toBe(200)
     })
   })
 
