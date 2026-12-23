@@ -1,7 +1,8 @@
 // buildFleetSnapshot with fake sources: the joins and the filters, no database, tmux or files.
 import { describe, expect, it } from 'vitest'
 import {
-  buildFleetSnapshot, LAST_TOOL_LOOKBACK_MS, LIVE_EDGE_WINDOW_SECONDS, type FleetLiveSources,
+  buildFleetSnapshot, composeSnapshot, LAST_TOOL_LOOKBACK_MS, LIVE_EDGE_WINDOW_SECONDS, memberScope, memberSources,
+  readFleetState, type FleetLiveSources,
 } from '../web/fleet-live/snapshot.js'
 import { tryHandleFleetLive } from '../web/routes/fleet-live.js'
 import type { RouteContext } from '../web/routes/types.js'
@@ -25,6 +26,8 @@ function sources(over: Partial<FleetLiveSources> = {}): FleetLiveSources {
         { id: 'tenant-b', name: 'B', rootId: 'main-x', nodeIds: ['main-x'] },
       ],
     }),
+    memberTopology: () => Promise.reject(new Error('not a tenant user')),
+    exclusiveAgents: () => Promise.reject(new Error('not a tenant user')),
     runtime: (id, running) => Promise.resolve({ label: `L ${id}`, model: running ? 'model-1' : null, contextPercent: null }),
     blackboard: () => Promise.resolve([]),
     pendingApprovals: () => Promise.resolve([]),
@@ -135,16 +138,134 @@ describe('buildFleetSnapshot', () => {
   })
 })
 
+// A tenant user's picture. The sources answer as if nothing were filtered before them (SQLite has no row-level security),
+// and name the main agent in the tenant's cluster, so that every rule here is the composition's own.
+describe('a tenant user', () => {
+  const AGENTS = ['main-x', 'agent-own', 'agent-shared']
+  const member = (over: Partial<FleetLiveSources> = {}, exclusive: string[] = ['agent-own']) => sources({
+    activity: () => Promise.resolve({
+      entries: AGENTS.map((name) => ({ name, isMain: name === 'main-x', running: true, state: 'working', mode: null, tail: [] })),
+      runningSince: new Map(AGENTS.map((name) => [name, 1_799_999_000])),
+    }),
+    topology: () => Promise.reject(new Error('the admin topology must not be read')),
+    memberTopology: (t) => Promise.resolve({ agentIds: [...AGENTS], clusters: [{ id: t, name: 'A', rootId: 'main-x', nodeIds: [...AGENTS] }] }),
+    exclusiveAgents: () => Promise.resolve(exclusive),
+    runtime: (id) => Promise.resolve({ label: `L ${id}`, model: 'model-1', contextPercent: 40 }),
+    ...over,
+  })
+  const see = (s: FleetLiveSources, tenantId = 'tenant-a') =>
+    buildFleetSnapshot(memberScope(tenantId), memberSources(s, tenantId))
+  const detail = (s: Awaited<ReturnType<typeof see>>) =>
+    s.nodes.map((n) => [n.id, n.isMain, n.state, n.runningSince, n.model, n.contextPercent])
+
+  it('an exclusive agent in full, a shared one as running only; the main agent is no node and no centre', async () => {
+    const s = await see(member())
+    expect(detail(s)).toEqual([
+      ['agent-own', false, 'working', 1_799_999_000, 'model-1', 40],
+      ['agent-shared', false, 'running', null, null, null],
+    ])
+    expect(s.tenants).toEqual([{ id: 'tenant-a', name: 'A', rootId: null, nodeIds: ['agent-own', 'agent-shared'] }])
+    expect(JSON.stringify(s)).not.toContain('main-x')
+  })
+
+  it('a shared agent with no running session is stopped, whatever its pane state says', async () => {
+    const s = await see(member({
+      activity: () => Promise.resolve({
+        entries: [{ name: 'agent-shared', isMain: false, running: false, state: 'unreachable', mode: null, tail: [] }],
+        runningSince: new Map(),
+      }),
+    }, []))
+    expect(s.nodes.map((n) => [n.id, n.state])).toEqual([['agent-own', 'stopped'], ['agent-shared', 'stopped']])
+  })
+
+  it('when the exclusive agents cannot be read, every agent is shared', async () => {
+    const s = await see(member({ exclusiveAgents: () => Promise.reject(new Error('down')) }))
+    expect(detail(s)).toEqual([
+      ['agent-own', false, 'running', null, null, null],
+      ['agent-shared', false, 'running', null, null, null],
+    ])
+  })
+
+  it('a member state without the exclusive set shows nobody in full', async () => {
+    const s = member()
+    const state = await readFleetState({ ...s, topology: () => s.memberTopology('tenant-a') }, NOW)
+    const picture = composeSnapshot(state, memberScope('tenant-a'), 'main-x', NOW)
+    expect(picture.nodes.map((n) => [n.state, n.model])).toEqual([['running', null], ['running', null]])
+  })
+
+  it('rows of every kind: only the ones tagged with the own tenant, on exclusive and shared agents alike', async () => {
+    const board = (agent_id: string, tenant_id: string | null) => ({
+      id: agent_id, agent_id, status: 'active' as const, summary: `canary of ${tenant_id}`, task_ref: null, blocked_by: null,
+      blocked_reason: null, updated_at: 1, tenant_id: tenant_id as string,
+    })
+    const s = await see(member({
+      blackboard: () => Promise.resolve([board('agent-own', 'tenant-b'), board('agent-shared', '_multi_')]),
+      pendingApprovals: () => Promise.resolve(['tenant-b', '_multi_', null].map((tenant_id) => ({
+        id: `canary-${tenant_id}`, agent_id: 'agent-shared', category: 'email_send', action_description: 'private',
+        action_payload: 'private', status: 'pending' as const, timeout_at: null, telegram_message_id: null, requested_at: 7,
+        resolved_at: null, resolved_by: null, tenant_id: tenant_id as string,
+      }))),
+      lastTools: () => Promise.resolve(['tenant-b', '_multi_', null].flatMap((tenant_id) => ['agent-own', 'agent-shared'].map((agent_id) => ({
+        agent_id, tenant_id, operation: 'tool.CanaryTool', status: 'ok', start_ms: NOW, end_ms: NOW,
+        attributes: JSON.stringify({ tool_name: 'CanaryTool', input_summary: `canary of ${tenant_id}` }),
+      })))),
+      messageEdges: () => Promise.resolve(['tenant-b', '_multi_', null].map((tenant_id) => (
+        { from_agent: 'agent-own', to_agent: 'agent-shared', tenant_id, n: 1, last_at: 1 }
+      ))),
+    }))
+    expect(s.nodes.map((n) => [n.blackboard, n.approvals, n.lastTool])).toEqual([[null, [], null], [null, [], null]])
+    expect(s.edges).toEqual([])
+    expect(JSON.stringify(s)).not.toMatch(/canary|CanaryTool/)
+  })
+
+  it('a tool summary is redacted before it is cut', async () => {
+    const secret = `ghp_${'a1B2'.repeat(10)}`
+    const summary = `${'x'.repeat(185)} ${secret}`
+    const s = await see(member({
+      lastTools: () => Promise.resolve([{
+        agent_id: 'agent-own', tenant_id: 'tenant-a', operation: 'tool.Bash', status: 'ok', start_ms: NOW, end_ms: NOW,
+        attributes: JSON.stringify({ tool_name: 'Bash', input_summary: summary }),
+      }]),
+    }))
+    const shown = s.nodes[0]!.lastTool!.summary!
+    expect(shown).not.toContain('ghp_')
+    expect(shown.length).toBeLessThanOrEqual(200)
+  })
+
+  it('a shared agent sends no free text, its own tagged rows included: no board row, no tool summary', async () => {
+    const own = ['agent-own', 'agent-shared']
+    const s = await see(member({
+      blackboard: () => Promise.resolve(own.map((agent_id) => ({
+        id: agent_id, agent_id, status: 'blocked' as const, summary: `board of ${agent_id}`, task_ref: `ref of ${agent_id}`,
+        blocked_by: `by of ${agent_id}`, blocked_reason: `reason of ${agent_id}`, updated_at: 1, tenant_id: 'tenant-a',
+      }))),
+      lastTools: () => Promise.resolve(own.map((agent_id) => ({
+        agent_id, tenant_id: 'tenant-a', operation: 'tool.Bash', status: 'ok', start_ms: NOW, end_ms: NOW,
+        attributes: JSON.stringify({ tool_name: 'Bash', input_summary: `input of ${agent_id}` }),
+      }))),
+    }))
+    const [mine, shared] = s.nodes
+    expect([mine!.blackboard?.summary, mine!.lastTool?.summary]).toEqual(['board of agent-own', 'input of agent-own'])
+    expect([shared!.blackboard, shared!.lastTool]).toEqual([null, { name: 'Bash', summary: null, at: Math.floor(NOW / 1000), ok: true }])
+    expect(JSON.stringify(s)).not.toContain('of agent-shared')
+  })
+})
+
 // The route's OWN check, without the gate in front of it: web.ts refuses a tenant admin earlier, so only a direct call
 // shows that the route does not rely on that.
-describe('tryHandleFleetLive: global admin only', () => {
-  async function call(role: string | undefined, tenantId: string | null | undefined, kind: string | undefined) {
+describe('tryHandleFleetLive: a global admin, or a signed-in tenant user', () => {
+  const tenantSources = () => sources({
+    memberTopology: (t) => Promise.resolve({ agentIds: ['agent-a'], clusters: [{ id: t, name: 'A', rootId: null, nodeIds: ['agent-a'] }] }),
+    exclusiveAgents: () => Promise.resolve([]),
+  })
+
+  async function call(role: string | undefined, tenantId: string | null | undefined, kind: string | undefined, query = '') {
     let status = 200
     let body = ''
     const res = { writeHead: (s: number) => { status = s }, setHeader: () => {}, end: (b?: unknown) => { body = String(b ?? '') } }
-    const url = new URL('http://localhost/api/fleet-live')
+    const url = new URL(`http://localhost/api/fleet-live${query}`)
     const ctx = { req: { headers: {} }, res, path: url.pathname, method: 'GET', url, role, tenantId, auth: kind ? { kind } : undefined } as unknown as RouteContext
-    expect(await tryHandleFleetLive(ctx, sources())).toBe(true)
+    expect(await tryHandleFleetLive(ctx, tenantSources())).toBe(true)
     return { status, body }
   }
 
@@ -153,14 +274,34 @@ describe('tryHandleFleetLive: global admin only', () => {
     ['a tenant admin session', 'admin', 'tenant-a', 'session'],
     ['an admin with a blank tenant', 'admin', '', 'session'],
     ['a device key with the admin role', 'admin', 'default', 'device'],
+    ['a device key', 'agent', 'default', 'device'],
+    ['a token with a tenant user role', 'agent', 'tenant-a', 'token'],
+    ['a federation peer', 'agent', 'default', 'federation'],
     ['a fleet agent', 'fleet_agent', 'default', 'token'],
-    ['a tenant user', 'agent', 'default', 'session'],
+    ['a session of a fleet agent role', 'fleet_agent', 'tenant-a', 'session'],
+    ['a session without a tenant', 'viewer', null, 'session'],
+    ['a session with a blank tenant', 'agent', '', 'session'],
     ['nobody', undefined, undefined, undefined],
   ])('%s: 403 and no data', async (_label, role, tenantId, kind) => {
     const r = await call(role, tenantId, kind)
     expect(r.status).toBe(403)
     expect(r.body).not.toContain('nodes')
   })
+
+  it.each(['agent', 'read_only', 'viewer'])('a signed-in %s gets its tenant, with or without naming it', async (role) => {
+    for (const query of ['', '?tenant=', '?tenant=tenant-a']) {
+      const r = await call(role, 'tenant-a', 'session', query)
+      expect(r.status, query).toBe(200)
+      expect(JSON.parse(r.body), query).toMatchObject({ tenant: 'tenant-a', nodes: [{ id: 'agent-a', state: 'stopped' }] })
+    }
+  })
+
+  it.each(['?tenant=tenant-b', '?tenant=default', '?tenant=tenant-a&tenant=tenant-b', '?tenant=TENANT-A', '?tenant=_multi_'])(
+    'a tenant user asking %s: 403', async (query) => {
+      const r = await call('agent', 'tenant-a', 'session', query)
+      expect(r.status).toBe(403)
+      expect(r.body).not.toContain('nodes')
+    })
 
   it('a global admin is answered', async () => {
     const r = await call('admin', null, 'session')

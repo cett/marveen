@@ -19,8 +19,8 @@ export interface MessageData {
   from: string
   to: string
   at: number
-  /** At most STREAM_TEXT_MAX_CHARS characters. */
-  text: string
+  /** At most STREAM_TEXT_MAX_CHARS characters. null = not shown to this viewer: a packet with no text. */
+  text: string | null
   truncated: boolean
 }
 

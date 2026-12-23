@@ -1,8 +1,30 @@
 // Reads of the fleet live view (src/web/fleet-live/). They run under the caller's db context: on PostgreSQL the
 // row-level-security policies narrow them like any other read of these tables. The view opens a named system context
-// after its global-admin check (src/web/routes/fleet-live.ts) and narrows by tenant itself.
+// after its global-admin check (src/web/routes/fleet-live.ts) and narrows by tenant itself. A tenant user's view reads in
+// its tenant context and opens one system read, getExclusiveAgentsOfTenant.
+import { listEnabledAgentAvailability } from './agents.js'
 import { spanInsertionColumn } from './audit.js'
+import { FLEET_LIVE_EXCLUSIVE_JOB, runAs } from './context.js'
 import { dbx } from './facade.js'
+import { listTenants } from './observability.js'
+
+/**
+ * Of `agentIds`, those that serve `tenantId` and NO other tenant: by an enabled availability row or as the main agent of
+ * an enabled tenant (the rule of getServedTenantIds). Read here over all rows, not per agent through that function: it
+ * names only one tenant for an agent that is the main agent of two, and nothing in the schema forbids that.
+ */
+export async function getExclusiveAgentsOfTenant(agentIds: string[], tenantId: string): Promise<string[]> {
+  if (agentIds.length === 0) return []
+  return runAs.system(FLEET_LIVE_EXCLUSIVE_JOB, async () => {
+    const served = new Map<string, Set<string>>(agentIds.map((id) => [id, new Set<string>()]))
+    for (const row of await listEnabledAgentAvailability()) served.get(row.agent_id)?.add(row.tenant_id)
+    for (const t of await listTenants()) if (t.main_agent_id !== null) served.get(t.main_agent_id)?.add(t.id)
+    return agentIds.filter((id) => {
+      const tenants = served.get(id)!
+      return tenants.size === 1 && tenants.has(tenantId)
+    })
+  })
+}
 
 export interface MessageEdgeRow {
   from_agent: string
@@ -42,11 +64,16 @@ export async function getMessageHead(): Promise<number> {
   return Number(row?.n ?? 0)
 }
 
+// What the query reads, far past what is sent: a redaction has to see the whole text. A secret cut in two is not
+// recognised, and redactions before it shorten the text and would pull the cut piece into the sent part. A text that
+// reaches this length counts as cut, and a tenant user gets none of it (hub.ts).
+export const STREAM_TEXT_READ_CHARS = 64_000
+
 /** Messages inserted after `id`, oldest first. The text is cut in the query: a huge body never leaves the database. */
 export async function getMessagesAfter(id: number): Promise<StreamMessageRow[]> {
   return dbx.all<StreamMessageRow>(`
     SELECT id, from_agent, to_agent, tenant_id, created_at,
-           substr(content, 1, ${STREAM_TEXT_MAX_CHARS}) AS text, length(content) > ${STREAM_TEXT_MAX_CHARS} AS truncated
+           substr(content, 1, ${STREAM_TEXT_READ_CHARS}) AS text, length(content) > ${STREAM_TEXT_MAX_CHARS} AS truncated
       FROM agent_messages
      WHERE id > ?
      ORDER BY id

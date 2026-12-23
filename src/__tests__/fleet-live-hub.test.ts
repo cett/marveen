@@ -5,11 +5,13 @@ import { EventEmitter } from 'node:events'
 import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import {
-  CURSOR_OVERLAP, FleetLiveHub, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS, MAX_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS,
-  TICK_MS, TOPOLOGY_TTL_MS, type FleetStreamSources, type StreamSink,
+  CURSOR_OVERLAP, FleetLiveHub, FleetLiveHubs, MAX_ALL_TENANT_SUBSCRIBERS, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS,
+  MAX_SUBSCRIBERS, MAX_TENANT_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS, TICK_MS, TOPOLOGY_TTL_MS,
+  type FleetStreamSources, type StreamSink,
 } from '../web/fleet-live/hub.js'
 import type { MessageEdgeRow, StreamMessageRow, StreamSpanRow } from '../db/fleet-live.js'
-import type { FleetScope } from '../web/fleet-live/snapshot.js'
+import { memberScope, type FleetScope } from '../web/fleet-live/snapshot.js'
+import { currentDbContext } from '../db/context.js'
 
 const START = 1_800_000_000_000
 
@@ -50,10 +52,20 @@ function fleet() {
     head: 0,
     edges: [] as MessageEdgeRow[],
     labels: {} as Record<string, string>,
+    // the tenant users' view
+    members: { 'tenant-a': ['agent-a', 'agent-b'], 'tenant-b': ['agent-b'], 'tenant-c': ['agent-a'], default: ['agent-a', 'agent-b'] } as Record<string, string[]>,
+    exclusive: ['agent-a'] as string[],
+    exclusiveBroken: false,
+    model: null as string | null,
+    board: [] as Array<Awaited<ReturnType<FleetStreamSources['blackboard']>>[number]>,
+    /** The db context every read ran in. */
+    contexts: new Set<string>(),
   }
   const read = <T>(name: string, value: () => T): Promise<T> => {
     world.calls.push(name)
-    return world.broken || world.failing === name ?Promise.reject(new Error('source down')) : Promise.resolve(value())
+    const ctx = currentDbContext()
+    world.contexts.add(`${ctx?.role}:${ctx?.tenantId ?? ctx?.name}`)
+    return world.broken || world.failing === name ? Promise.reject(new Error('source down')) : Promise.resolve(value())
   }
   const sources: FleetStreamSources = {
     mainAgentId: 'main-x',
@@ -68,8 +80,13 @@ function fleet() {
         { id: 'tenant-b', name: 'B', rootId: 'main-x', nodeIds: ['main-x', 'agent-b'] },
       ],
     })),
-    runtime: (id) => read('runtime', () => ({ label: world.labels[id] ?? id, model: null, contextPercent: null })),
-    blackboard: () => read('blackboard', () => []),
+    memberTopology: (tenantId) => read('memberTopology', () => {
+      const ids = world.members[tenantId] ?? []
+      return { agentIds: [...ids], clusters: ids.length ? [{ id: tenantId, name: tenantId, rootId: null, nodeIds: [...ids] }] : [] }
+    }),
+    exclusiveAgents: () => (world.exclusiveBroken ? Promise.reject(new Error('down')) : Promise.resolve([...world.exclusive])),
+    runtime: (id) => read('runtime', () => ({ label: world.labels[id] ?? id, model: world.model, contextPercent: null })),
+    blackboard: () => read('blackboard', () => world.board),
     pendingApprovals: () => read('approvals', () => []),
     lastTools: () => read('lastTools', () => []),
     messageEdges: () => read('edges', () => world.edges),
@@ -78,7 +95,7 @@ function fleet() {
     spanHead: () => read('spanHead', () => 0),
     toolSpansAfter: (seq) => read('spansAfter', () => world.spans.filter((s) => Number(s.seq) > seq)),
   }
-  return { world, hub: new FleetLiveHub(sources) }
+  return { world, sources, hub: new FleetLiveHub(sources) }
 }
 
 const ALL: FleetScope = { tenantId: null, confine: null }
@@ -378,6 +395,238 @@ describe('confinement of the frames after the first', () => {
     expect(later).toHaveLength(1)
     expect(later[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['main-x', 'agent-b'])
     expect(later[0]!.data.tenants.map((t: { id: string }) => t.id)).toEqual(['tenant-b'])
+  })
+})
+
+// Tenant users: one hub per tenant, in that tenant's context, under one cap with the admins.
+describe('tenant users', () => {
+  const hubs = () => {
+    const f = fleet()
+    return { world: f.world, hubs: new FleetLiveHubs(f.sources) }
+  }
+  async function watch(all: FleetLiveHubs, tenantId: string): Promise<Sink> {
+    const sink = new Sink()
+    expect(await all.subscribe(memberScope(tenantId), sink)).toBe(true)
+    return sink
+  }
+  const nodes = (s: Sink) => s.frames[0]!.data.nodes.map((n: { id: string; state: string }) => [n.id, n.state])
+
+  it('every read of a tenant hub runs in that tenant context, the first one and the ticks', async () => {
+    const { world, hubs: all } = hubs()
+    await watch(all, 'tenant-a')
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS + TICK_MS)
+    expect([...world.contexts]).toEqual(['tenant:tenant-a'])
+    all.stop()
+  })
+
+  it('an admin stays on the system hub, beside a tenant user', async () => {
+    const { world, hubs: all } = hubs()
+    const admin = new Sink()
+    await all.subscribe(ALL, admin)
+    expect([...world.contexts]).toEqual(['system:fleet-live'])
+    expect(admin.frames[0]!.data.nodes).toHaveLength(3)
+    all.stop()
+  })
+
+  it('a member scope without a tenant is refused, and reads nothing', async () => {
+    const { world, hubs: all } = hubs()
+    await expect(all.subscribe({ tenantId: null, confine: null, member: true }, new Sink())).rejects.toThrow('without a tenant')
+    expect(world.calls).toEqual([])
+  })
+
+  it('a working or idle change of a shared agent sends nothing; an exclusive agent keeps its full state', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'tenant-a')
+    expect(nodes(sink)).toEqual([['agent-a', 'idle'], ['agent-b', 'running']])
+    world.states['agent-b'] = 'working'
+    await tick(2)
+    expect(sink.changes).toEqual([])
+    world.states['agent-a'] = 'working'
+    await tick()
+    expect(sink.changes).toEqual([{ type: 'node', data: { id: 'agent-a', state: 'working' } }])
+    all.stop()
+  })
+
+  it('an agent that turns shared loses its detail at the next topology read', async () => {
+    const { world, hubs: all } = hubs()
+    world.model = 'model-1'
+    const sink = await watch(all, 'tenant-a')
+    expect(sink.frames[0]!.data.nodes[0]).toMatchObject({ state: 'idle', model: 'model-1' })
+    world.exclusive = []
+    await tick()
+    expect(sink.changes).toEqual([])
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS)
+    expect(sink.changes).toEqual([{ type: 'node', data: { id: 'agent-a', state: 'running', model: null } }])
+    all.stop()
+  })
+
+  it('a failing exclusivity read turns everyone shared, and does not end the stream', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'tenant-a')
+    world.exclusiveBroken = true
+    await vi.advanceTimersByTimeAsync((MAX_FAILED_TICKS + 1) * TOPOLOGY_TTL_MS)
+    expect(sink.changes).toEqual([{ type: 'node', data: { id: 'agent-a', state: 'running' } }])
+    expect(sink.ended).toBe(false)
+    all.stop()
+  })
+
+  const boardRow = (agent: string) => ({
+    id: agent, agent_id: agent, status: 'blocked' as const, summary: `board of ${agent}`, task_ref: null, blocked_by: null,
+    blocked_reason: `reason of ${agent}`, updated_at: 1, tenant_id: 'tenant-a',
+  })
+
+  it('a shared agent sends no free text: not in a node, tool_end or message frame, nor in a later snapshot', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'tenant-a')
+    world.board = [boardRow('agent-b')]
+    world.messages.push(message(1, 'agent-b', 'agent-a', 'tenant-a'), message(2, 'agent-a', 'agent-b', 'tenant-a'))
+    world.spans.push(span(1, 'agent-b', 'tenant-a'), span(2, 'agent-a', 'tenant-a'))
+    await tick()
+    // the board row of the shared agent changes nothing, so no node frame
+    expect(sink.changes.map((f) => [f.type, f.data.from ?? f.data.id, f.type === 'message' ? f.data.text : f.data.summary]))
+      .toEqual([
+        ['message', 'agent-b', null], ['message', 'agent-a', 'text 2'],
+        ['tool_end', 'agent-b', null], ['tool_end', 'agent-a', 'input 2'],
+      ])
+    expect(sink.changes[0]!.data.truncated).toBe(false)
+
+    world.labels['agent-b'] = 'Renamed'
+    await tick()
+    const later = sink.changes.filter((f) => f.type === 'snapshot')
+    expect(later).toHaveLength(1)
+    expect(later[0]!.data.nodes[1]).toMatchObject({ id: 'agent-b', blackboard: null, lastTool: { name: 'Bash', summary: null } })
+    expect(sink.chunks.join('')).not.toMatch(/board of agent-b|reason of agent-b|text 1|input 1/)
+    all.stop()
+  })
+
+  it('an agent that turns shared: its board row is cleared, and the texts of that same tick are already withheld', async () => {
+    const { world, hubs: all } = hubs()
+    world.board = [boardRow('agent-a')]
+    const sink = await watch(all, 'tenant-a')
+    expect(sink.frames[0]!.data.nodes[0].blackboard).toMatchObject({ summary: 'board of agent-a' })
+    world.exclusive = []
+    await tick(TOPOLOGY_TTL_MS / TICK_MS - 1)
+    expect(sink.changes).toEqual([])
+    world.messages.push(message(1, 'agent-a', 'agent-b', 'tenant-a'))
+    world.spans.push(span(1, 'agent-a', 'tenant-a'))
+    await tick() // the tick that reads the topology again
+    expect(sink.changes[0]).toEqual({ type: 'node', data: { id: 'agent-a', state: 'running', blackboard: null } })
+    expect(sink.changes.slice(1).map((f) => [f.type, f.type === 'message' ? f.data.text : f.data.summary]))
+      .toEqual([['message', null], ['tool_end', null]])
+    all.stop()
+  })
+
+  it('messages and tool calls: the own tag only, on a shared agent too', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'tenant-a')
+    const foreign = ['tenant-b', '_multi_', null]
+    foreign.forEach((tenant, i) => {
+      world.messages.push(message(i + 1, 'agent-a', 'agent-b', tenant), message(i + 11, 'agent-b', 'agent-a', tenant))
+      world.spans.push(span(i + 1, 'agent-b', tenant), span(i + 11, 'agent-a', tenant))
+    })
+    world.messages.push(message(20, 'agent-b', 'agent-a', 'tenant-a'))
+    world.spans.push(span(20, 'agent-b', 'tenant-a'))
+    await tick()
+    expect(sink.changes.map(label)).toEqual(['message 20', 'tool_end null'])
+    expect(sink.changes[0]!.data.text).toBeNull()
+    all.stop()
+  })
+
+  it('the default tenant gets packets without text: its tag is also the stamp of an unattributed message', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'default')
+    const admin = new Sink()
+    await all.subscribe(ALL, admin)
+    world.messages.push({ ...message(1, 'agent-a', 'agent-b', 'default'), truncated: 1 })
+    await tick()
+    expect(sink.changes).toEqual([{ type: 'message', data: { messageId: 1, from: 'agent-a', to: 'agent-b', at: 101, text: null, truncated: false } }])
+    expect(sink.chunks.join('')).not.toContain('text 1')
+    // the rule is the tenant user's: an admin still reads the text of the same message
+    expect(admin.changes.filter((f) => f.type === 'message').map((f) => f.data.text)).toEqual(['text 1'])
+    all.stop()
+  })
+
+  it('a message text is redacted for a tenant user, also across the cut, and cut for everyone', async () => {
+    const { world, hubs: all } = hubs()
+    const user = await watch(all, 'tenant-a')
+    const admin = new Sink()
+    await all.subscribe(ALL, admin)
+    const secret = `ghp_${'a1B2'.repeat(10)}`
+    world.messages.push({ ...message(1, 'agent-a', 'agent-b', 'tenant-a'), text: `${'x'.repeat(3990)} ${secret}`, truncated: 1 })
+    await tick()
+    const textOf = (s: Sink): string => s.changes.find((f) => f.type === 'message')!.data.text
+    expect(textOf(user)).not.toContain('ghp_')
+    expect(textOf(user).length).toBeLessThanOrEqual(4000)
+    expect(textOf(admin)).toHaveLength(4000)
+
+    // Cut by the query: what is left of a secret at the end is not recognisable, so a tenant user gets no text.
+    world.messages.push({ ...message(2, 'agent-a', 'agent-b', 'tenant-a'), text: `${secret} ${'y'.repeat(64_000 - 50)} ghp_a1`.slice(0, 64_000), truncated: 1 })
+    await tick()
+    const second = (s: Sink): unknown => s.changes.filter((f) => f.type === 'message')[1]!.data.text
+    expect(second(user)).toBeNull()
+    expect(second(admin)).toHaveLength(4000)
+    all.stop()
+  })
+
+  it('a removed membership drops the node; a disabled tenant empties the picture', async () => {
+    const { world, hubs: all } = hubs()
+    const sink = await watch(all, 'tenant-a')
+    world.members['tenant-a'] = ['agent-a']
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS + TICK_MS)
+    expect(sink.changes.map((f) => [f.type, f.data.nodes.map((n: { id: string }) => n.id)])).toEqual([['snapshot', ['agent-a']]])
+    world.members['tenant-a'] = []
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS)
+    expect(sink.changes.at(-1)!.data).toMatchObject({ tenants: [], nodes: [], edges: [] })
+    all.stop()
+  })
+
+  it(`caps: ${MAX_TENANT_SUBSCRIBERS} per tenant, ${MAX_ALL_TENANT_SUBSCRIBERS} for all tenants, ${MAX_SUBSCRIBERS} in all`, async () => {
+    const { hubs: all } = hubs()
+    const full = async (tenantId: string) => all.subscribe(memberScope(tenantId), new Sink())
+    // at once: the places are taken before the first read returns
+    const first = await Promise.all(Array.from({ length: MAX_TENANT_SUBSCRIBERS + 1 }, () => full('tenant-a')))
+    expect(first).toEqual([true, true, true, false])
+    const second = [await watch(all, 'tenant-b'), await watch(all, 'tenant-b'), await watch(all, 'tenant-b')]
+    expect(await full('tenant-c')).toBe(false)
+    const admins = await Promise.all(Array.from({ length: MAX_SUBSCRIBERS - MAX_ALL_TENANT_SUBSCRIBERS + 1 }, () => all.subscribe(ALL, new Sink())))
+    expect(admins).toEqual([true, true, true, true, false])
+    expect(all.subscriberCount).toBe(MAX_SUBSCRIBERS)
+    second[0]!.emit('close')
+    expect(await full('tenant-c')).toBe(true)
+    all.stop()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([all.subscriberCount, vi.getTimerCount()]).toEqual([0, 0])
+  })
+
+  it('admins can fill every place, and then no tenant user gets in', async () => {
+    const { hubs: all } = hubs()
+    for (let i = 0; i < MAX_SUBSCRIBERS; i++) expect(await all.subscribe(ALL, new Sink())).toBe(true)
+    expect(await all.subscribe(memberScope('tenant-a'), new Sink())).toBe(false)
+    all.stop()
+  })
+
+  it('a tenant user who left without a close event frees the place on the next tick', async () => {
+    const { hubs: all } = hubs()
+    const sinks = [await watch(all, 'tenant-a'), await watch(all, 'tenant-a'), await watch(all, 'tenant-a')]
+    sinks[0]!.req.socket.destroyed = true
+    await tick()
+    expect(all.subscriberCount).toBe(MAX_TENANT_SUBSCRIBERS - 1)
+    await watch(all, 'tenant-a')
+    all.stop()
+  })
+
+  it('the last user of a tenant stops its hub, the others go on', async () => {
+    const { world, hubs: all } = hubs()
+    const a = await watch(all, 'tenant-a')
+    const b = await watch(all, 'tenant-b')
+    a.emit('close')
+    world.contexts.clear()
+    await tick(3)
+    expect([...world.contexts]).toEqual(['tenant:tenant-b'])
+    b.emit('close')
+    world.calls.length = 0
+    await tick(60)
+    expect([world.calls, vi.getTimerCount()]).toEqual([[], 0])
   })
 })
 

@@ -82,8 +82,16 @@ export const SKILL_HOME_JOB = 'skill-home'
  * The reads of the fleet live view: the whole fleet in one picture, across tenants. READ ONLY. Opened by
  * src/web/routes/fleet-live.ts after its global-admin check, and by the stream hub it starts (src/web/fleet-live/hub.ts).
  * A token bound to an agent reads through it too and is confined to its own tenant in code (composeSnapshot).
+ * A tenant USER never does: that view reads in its own tenant context.
  */
 export const FLEET_LIVE_JOB = 'fleet-live'
+
+/**
+ * The one system read of a tenant user's live view (src/db/fleet-live.ts): which of the agents it already sees serve ITS
+ * tenant and no other. A tenant context cannot see other tenants' availability rows, so it cannot tell. It hands back a
+ * subset of the ids it was given, no tenant id and no other agent.
+ */
+export const FLEET_LIVE_EXCLUSIVE_JOB = 'fleet-live-exclusive'
 
 /**
  * The narrow system contexts that a request or an agent job opens to reach a D2 table (global, privileged only: the policy
@@ -145,7 +153,7 @@ export const D2_JOBS = {
  * is a decision of its own; a new name here needs a reason next to it. The sanction is for `runAs.system` ONLY: an ADMIN
  * context that carries the same name is still counted, or a label alone would defeat the detector.
  */
-const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, SKILL_HOME_JOB, FLEET_LIVE_JOB, ...Object.values(D2_JOBS)])
+const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, SKILL_HOME_JOB, FLEET_LIVE_JOB, FLEET_LIVE_EXCLUSIVE_JOB, ...Object.values(D2_JOBS)])
 // `skill-home`: the served set of an agent and the rows of a skill id span tenants; each answer is one value (src/db/skill-home.ts).
 // `skill-grants` is sanctioned for the same reason as `skill-regen`: the write-back qualification reads every grantee of a
 // skill and the tenants an agent serves, and answers one boolean (`agentQualifies` in src/skill-sync.ts).

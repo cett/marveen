@@ -12,9 +12,18 @@
 // CONFINEMENT. A caller that may see one tenant only (a token bound to an agent) is narrowed to it here, after the
 // membership was derived from the full rows: a membership read under row-level security does not see the other
 // tenants' availability rows, and would put their agents into the default cluster.
+//
+// TENANT USERS (scope.member, see memberScope and memberSources). The state is read in the tenant's own database context.
+// The global main agent is never a node. An agent that serves this tenant alone is shown in full; every other one is
+// SHARED: only running or stopped, no runningSince, model or context fill, so its work for another tenant cannot be
+// inferred from the picture. Whether an agent is shared is decided before the frames are compared (hub.ts): a working or
+// idle change of a shared agent produces no frame at all.
+// No free text of a shared agent goes out either: no blackboard row, no tool summary, no text of a message it sent
+// (hub.ts). The tag says which request it was serving, not what the text holds: it keeps one session memory for all.
 
 import type { Approval, BlackboardRow } from '../../db.js'
 import type { LastToolSpanRow, MessageEdgeRow } from '../../db/fleet-live.js'
+import { logger, redactLogMessage } from '../../logger.js'
 import type { ActivityPass } from '../routes/agents-activity.js'
 
 /** How far back a message still draws an edge between two agents. */
@@ -34,6 +43,8 @@ export interface FleetTopology {
   /** The agents of the picture, in its stable order. */
   agentIds: string[]
   clusters: FleetCluster[]
+  /** A tenant user's picture only: the agents that serve that tenant and no other. Absent = none. */
+  exclusive?: ReadonlySet<string>
 }
 
 export interface AgentRuntime {
@@ -48,6 +59,10 @@ export interface FleetLiveSources {
   activity(): Promise<ActivityPass>
   /** Every agent, and the cluster of every tenant. */
   topology(): Promise<FleetTopology>
+  /** What a user of this tenant may see: its cluster and that cluster's agents. Empty for a disabled tenant. */
+  memberTopology(tenantId: string): Promise<FleetTopology>
+  /** Of these agents, those that serve this tenant and no other. */
+  exclusiveAgents(agentIds: string[], tenantId: string): Promise<string[]>
   runtime(agentId: string, running: boolean, runningSince: number | null): Promise<AgentRuntime>
   blackboard(): Promise<BlackboardRow[]>
   pendingApprovals(): Promise<Approval[]>
@@ -110,6 +125,30 @@ export interface FleetScope {
   tenantId: string | null
   /** The only tenant this caller may see, null when it may see all of them. */
   confine: string | null
+  /** A tenant user, not an admin: the rules under TENANT USERS above. Build it with memberScope. */
+  member?: boolean
+}
+
+export const memberScope = (tenantId: string): FleetScope => ({ tenantId, confine: tenantId, member: true })
+
+/**
+ * The sources of a tenant user's picture: the same reads, over the topology that tenant may see, with the exclusive
+ * agents marked. When they cannot be determined, every agent counts as shared.
+ */
+export function memberSources<S extends FleetLiveSources>(base: S, tenantId: string): S {
+  return {
+    ...base,
+    topology: async (): Promise<FleetTopology> => {
+      const topology = await base.memberTopology(tenantId)
+      let exclusive: string[] = []
+      try {
+        exclusive = await base.exclusiveAgents(topology.agentIds, tenantId)
+      } catch (err) {
+        logger.warn({ err }, 'fleet live: the exclusive agents could not be read, every agent is shown as shared')
+      }
+      return { ...topology, exclusive: new Set(exclusive) }
+    },
+  }
 }
 
 /** The tenant filter that applies to a caller, or 'nothing' when it asked for a tenant it may not see. */
@@ -119,12 +158,18 @@ export function scopeTenant(scope: FleetScope): { tenantId: string | null } | 'n
   return tenantId === null || tenantId === confine ? { tenantId: confine } : 'nothing'
 }
 
-export function toolOf(row: LastToolSpanRow): NonNullable<FleetNode['lastTool']> {
+/** Whether this viewer gets the agent in full: an admin always, a tenant user an agent of its tenant alone. */
+export const isDetailed = (state: FleetState, scope: FleetScope, agentId: string): boolean =>
+  scope.member !== true || state.topology.exclusive?.has(agentId) === true
+
+/** `detailed` (isDetailed): the summary is free text, a shared agent sends none. */
+export function toolOf(row: LastToolSpanRow, detailed: boolean): NonNullable<FleetNode['lastTool']> {
   let attrs: { tool_name?: unknown; input_summary?: unknown } = {}
   try { attrs = row.attributes ? JSON.parse(row.attributes) as typeof attrs : {} } catch { /* malformed: the operation names the tool */ }
   return {
     name: typeof attrs.tool_name === 'string' ? attrs.tool_name : row.operation.replace(/^tool\./, ''),
-    summary: typeof attrs.input_summary === 'string' ? attrs.input_summary.slice(0, TOOL_SUMMARY_MAX_CHARS) : null,
+    // Redacted again here (the writing hook does it too), and before the cut: half a token would not match.
+    summary: detailed && typeof attrs.input_summary === 'string' ?redactLogMessage(attrs.input_summary).slice(0, TOOL_SUMMARY_MAX_CHARS) : null,
     at: Math.floor(Number(row.end_ms ?? row.start_ms) / 1000),
     ok: row.status !== 'error',
   }
@@ -176,7 +221,11 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
   const scoped = scopeTenant(scope)
   if (scoped === 'nothing') return { ...head, tenant: scope.tenantId, tenants: [], nodes: [], edges: [] }
   const { tenantId } = scoped
-  const clusters = state.topology.clusters.filter((t) => tenantId === null || t.id === tenantId)
+  const member = scope.member === true
+  const hidden = (id: string | null): boolean => member && id === mainAgentId
+  const clusters = state.topology.clusters
+    .filter((t) => tenantId === null || t.id === tenantId)
+    .map((t) => (member ? { ...t, rootId: hidden(t.rootId) ? null : t.rootId, nodeIds: t.nodeIds.filter((id) => !hidden(id)) } : t))
   const ids = tenantId === null ? state.topology.agentIds : clusters[0]?.nodeIds ?? []
   const mine = (row: { tenant_id?: string | null }): boolean => tenantId === null || row.tenant_id === tenantId
 
@@ -195,15 +244,17 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
     const runtime = state.runtime.get(id)
     const row = boardOf.get(id.toLowerCase())
     const tool = toolOfAgent.get(id)
+    const detailed = isDetailed(state, scope, id)
+    const coarse = activity.get(id)?.running === true ? 'running' : 'stopped'
     return {
       id,
       label: runtime?.label ?? id,
-      isMain: id === mainAgentId,
-      state: activity.get(id)?.state ?? 'unknown',
-      runningSince: state.pass.runningSince.get(id) ?? null,
-      model: runtime?.model ?? null,
-      contextPercent: runtime?.contextPercent ?? null,
-      blackboard: row
+      isMain: !member && id === mainAgentId,
+      state: detailed ? activity.get(id)?.state ?? 'unknown' : coarse,
+      runningSince: detailed ? state.pass.runningSince.get(id) ?? null : null,
+      model: detailed ? runtime?.model ?? null : null,
+      contextPercent: detailed ? runtime?.contextPercent ?? null : null,
+      blackboard: detailed && row
         ? {
             status: row.status,
             summary: row.summary,
@@ -221,7 +272,7 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
           requestedAt: Number(a.requested_at),
           timeoutAt: a.timeout_at === null || a.timeout_at === undefined ? null : Number(a.timeout_at),
         })),
-      lastTool: tool ? toolOf(tool) : null,
+      lastTool: tool ? toolOf(tool, detailed) : null,
     }
   })
 
@@ -229,10 +280,11 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
 }
 
 export async function buildFleetSnapshot(
-  opts: { tenantId: string | null; confine?: string | null; now?: number },
+  opts: { tenantId: string | null; confine?: string | null; member?: boolean; now?: number },
   sources: FleetLiveSources,
 ): Promise<FleetSnapshot> {
   const now = opts.now ?? Date.now()
   const state = await readFleetState(sources, now)
-  return composeSnapshot(state, { tenantId: opts.tenantId, confine: opts.confine ?? null }, sources.mainAgentId, now)
+  const scope = { tenantId: opts.tenantId, confine: opts.confine ?? null, member: opts.member === true }
+  return composeSnapshot(state, scope, sources.mainAgentId, now)
 }

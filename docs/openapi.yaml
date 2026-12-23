@@ -3850,9 +3850,17 @@ paths:
       operationId: getFleetLiveSnapshot
       summary: One picture of the fleet for the live view
       description: |
-        GLOBAL admin only: a tenant admin has role `admin` too and is refused. A session, an operator token and the
-        shared token see every tenant. A token bound to an agent reads in its own database context, so on PostgreSQL
-        the row-level-security policies keep it at its tenant's rows. All times are unix seconds.
+        Two kinds of caller. A GLOBAL admin (a session, an operator token, the shared token) sees every tenant; a token
+        bound to an agent is confined to its own tenant. A TENANT USER (a signed-in session with the role `agent`,
+        `read_only` or `viewer`, and a tenant) sees its own tenant only. Everyone else is refused: a tenant admin, a device
+        key, any other token and a session without a tenant.
+
+        A tenant user's picture: the nodes are the agents enabled for the tenant, never the global main agent, and
+        `isMain` is false. An agent that serves this tenant alone is shown in full. A shared agent has `state` `running`
+        or `stopped` only and `null` for `runningSince`, `model` and `contextPercent`, and sends no free text: its
+        `blackboard` and `lastTool.summary` are `null`. A blackboard row, approval, tool call and edge count is shown
+        only when it is tagged with this tenant. Tool summaries are redacted.
+        All times are unix seconds.
       parameters:
         - name: tenant
           in: query
@@ -3862,7 +3870,8 @@ paths:
           description: |
             Narrow every list to one tenant: the nodes are the members and the centre of that tenant's picture (as
             `GET /api/team/graph?view=tenants`), and a blackboard row, approval, tool call or message counts only when
-            it belongs to this tenant. An unknown tenant gives empty lists.
+            it belongs to this tenant. An unknown tenant gives empty lists. A tenant user may leave it out or name its
+            own tenant; anything else is 403.
       responses:
         "200":
           description: The snapshot
@@ -3992,7 +4001,7 @@ paths:
         "401":
           description: No credential
         "403":
-          description: Not a global admin
+          description: Neither a global admin nor a tenant user, or a tenant user that asked for another tenant
 
   /fleet-live/stream:
     get:
@@ -4009,14 +4018,18 @@ paths:
         - `node`: `id` plus only the changed keys out of `state, runningSince, model, contextPercent, blackboard,
           approvals`. A present key replaces the old value. Never `lastTool`.
         - `message`: `{ messageId, from, to, at, text, truncated }`. `from` and `to` are node ids of this view; messages
-          to oneself or to a non-node are not sent. `text` is at most 4000 characters. Not counted into the edges.
+          to oneself or to a non-node are not sent. `text` is at most 4000 characters. Not counted into the edges. For a
+          tenant user the text is redacted, and `null` when the SENDER is a shared agent, in the `default` tenant (its tag
+          also marks unattributed messages) and for a body of 64000 characters or more (too long to redact as a whole).
+          For a tenant user a shared agent's `tool_end.summary` is `null` too.
         - `tool_end`: `{ id, name, summary, at, ok }`, `id` is the node. Set its `lastTool` unless it already holds a
           newer one. The server sends no removal: the client hides a tool call older than 1 hour.
         - `edges`: `{ edges }`, replaces the whole list; sent when the counts change (read every 60 s).
         - `ping`: `{ at }`, every 15 s.
 
         The server closes each connection after 5 minutes, and a reader that does not keep up. A new connection
-        starts with a fresh `snapshot`; earlier events are not sent again. At most 10 open streams.
+        starts with a fresh `snapshot`; earlier events are not sent again. At most 10 open streams, of which tenant users
+        hold at most 6 together and 3 per tenant.
       parameters:
         - name: tenant
           in: query
@@ -4033,7 +4046,7 @@ paths:
         "401":
           description: No credential
         "403":
-          description: Not a global admin
+          description: Neither a global admin nor a tenant user, or a tenant user that asked for another tenant
         "429":
           description: Too many open streams (`limit_exceeded`), see `Retry-After`
 

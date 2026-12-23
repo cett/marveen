@@ -1,18 +1,21 @@
 // The shared poller behind GET /api/fleet-live/stream. Frame shapes: docs/openapi.yaml, /fleet-live/stream.
 //
-// ONE state for all subscribers, read unfiltered in a named system context; what a subscriber gets is narrowed per
-// frame from its own FleetScope (composeSnapshot, scopeTenant). Nothing runs without a subscriber: the first one
-// starts the timers and the last one to leave stops them and drops the state.
+// ONE state per database scope (FleetLiveHubs). The global one is read unfiltered in a named system context and serves
+// the admins; each tenant with a watching user has its own, read in that tenant's context, with its own cursors. Only the
+// host reads (tmux, transcripts) are shared between them. What a subscriber gets is narrowed per frame from its own
+// FleetScope (composeSnapshot, scopeTenant). Nothing runs without a subscriber: the first one of a scope starts its
+// timers and the last one to leave stops them and drops the state.
 //
 // No gap between the first frame and the next ones: a new subscriber gets the snapshot composed from the CURRENT state
 // and is added in the same synchronous step, and a tick replaces the state and publishes in one synchronous step too.
 
-import type { StreamMessageRow, StreamSpanRow, LastToolSpanRow } from '../../db/fleet-live.js'
+import { STREAM_TEXT_MAX_CHARS, STREAM_TEXT_READ_CHARS, type StreamMessageRow, type StreamSpanRow, type LastToolSpanRow } from '../../db/fleet-live.js'
 import { systemJob } from '../../db/background-jobs.js'
-import { logger } from '../../logger.js'
+import { runAs } from '../../db/context.js'
+import { logger, redactLogMessage } from '../../logger.js'
 import { encodeFrame, NODE_DELTA_FIELDS, type FleetFrame, type NodeDelta } from './frames.js'
 import {
-  composeSnapshot, LAST_TOOL_LOOKBACK_MS, readFleetState, scopeTenant, toolOf,
+  composeSnapshot, isDetailed, LAST_TOOL_LOOKBACK_MS, memberSources, readFleetState, scopeTenant, toolOf,
   type FleetLiveSources, type FleetNode, type FleetScope, type FleetSnapshot, type FleetState,
 } from './snapshot.js'
 
@@ -20,6 +23,14 @@ export const TICK_MS = 1000
 export const PING_MS = 15_000
 export const TOPOLOGY_TTL_MS = 10_000
 export const MAX_SUBSCRIBERS = 10
+/** Of those, the streams of tenant users: of one tenant, and of all tenants together. The rest stays for the admins. */
+export const MAX_TENANT_SUBSCRIBERS = 3
+export const MAX_ALL_TENANT_SUBSCRIBERS = 6
+/**
+ * A message of this tenant reaches its users without its text: it is also the stamp of every message that could not be
+ * attributed (getDelegationTenant), so here it means "untagged" rather than "this tenant's".
+ */
+const UNATTRIBUTED_MESSAGE_TENANT = 'default'
 /** A stream outlives logout and token revocation, so every connection ends and the client is authorized again. */
 export const STREAM_LIFETIME_MS = 5 * 60_000
 /** A reader that leaves this much unread is closed: the server never buffers without bound. */
@@ -132,8 +143,13 @@ function mergeTools(held: LastToolSpanRow[], fresh: StreamSpanRow[], now: number
   return [...newest.values()].filter((row) => Number(row.start_ms) >= now - LAST_TOOL_LOOKBACK_MS)
 }
 
+/** How a hub runs its reads: in a database context of its own. */
+export type FleetContextRunner = <T>(fn: () => Promise<T>) => Promise<T>
+
 // A job context: the timers are armed inside a request, and the reads must not carry its trace or its caller.
-const inSystemContext = <T>(fn: () => Promise<T>): Promise<T> => systemJob('fleet-live', fn)()
+const inSystemContext: FleetContextRunner = <T>(fn: () => Promise<T>): Promise<T> => systemJob('fleet-live', fn)()
+const inTenantContext = (tenantId: string): FleetContextRunner =>
+  <T>(fn: () => Promise<T>): Promise<T> => runAs.tenant(tenantId, fn, { inheritTrace: false })
 
 export class FleetLiveHub {
   private readonly subscribers = new Set<Subscriber>()
@@ -147,10 +163,15 @@ export class FleetLiveHub {
   // Bumped on every stop: a read that was in flight then is dropped.
   private generation = 0
 
-  constructor(private readonly sources: FleetStreamSources) {}
+  constructor(private readonly sources: FleetStreamSources, private readonly run: FleetContextRunner = inSystemContext) {}
 
   get subscriberCount(): number {
     return this.subscribers.size
+  }
+
+  /** The places taken: open streams and those waiting for the first read. */
+  get load(): number {
+    return this.subscribers.size + this.pending
   }
 
   /**
@@ -160,7 +181,7 @@ export class FleetLiveHub {
   async subscribe(scope: FleetScope, sink: StreamSink): Promise<boolean> {
     // No await between this check and the listener below: a client that leaves later is seen by one of the two.
     if (isGone(sink)) return true
-    if(this.subscribers.size + this.pending >= MAX_SUBSCRIBERS) return false
+    if (this.load >= MAX_SUBSCRIBERS) return false
     let gone = false
     let subscriber: Subscriber | null = null
     sink.once('close', () => {
@@ -210,7 +231,7 @@ export class FleetLiveHub {
     if (this.running) return Promise.resolve(this.running)
     if (this.starting) return this.starting
     const generation = this.generation
-    const starting = inSystemContext(async (): Promise<Running> => {
+    const starting = this.run(async (): Promise<Running> => {
       // The cursors first: what arrives during the state read is then delivered, not lost.
       const [messageHead, spanHead] = await Promise.all([this.sources.messageHead(), this.sources.spanHead()])
       const messages = new Follower(messageHead, (id) => this.sources.messagesAfter(id), (m) => Number(m.id))
@@ -246,7 +267,7 @@ export class FleetLiveHub {
     if (!running || generation !== this.generation) return
     try {
       const now = Date.now()
-      const read = await inSystemContext(async () => {
+      const read = await this.run(async () => {
         const fresh = now - running.topologyAt < TOPOLOGY_TTL_MS && now >= running.topologyAt
         const topology = fresh ? running.state.topology : await this.sources.topology()
         const sameAgents = JSON.stringify(topology.agentIds) === JSON.stringify(running.state.topology.agentIds)
@@ -284,7 +305,7 @@ export class FleetLiveHub {
     // Subscribers with the same scope see the same frames: compose once for them.
     const frames = new Map<string, FleetFrame[]>()
     for (const s of [...this.subscribers]) {
-      const key = JSON.stringify([s.scope.tenantId, s.scope.confine])
+      const key = JSON.stringify([s.scope.tenantId, s.scope.confine, s.scope.member === true])
       let list = frames.get(key)
       if (!list) {
         list = this.framesFor(s.scope, previous, next, messages, spans, now)
@@ -320,10 +341,21 @@ export class FleetLiveHub {
       const from = byLower.get(m.from_agent.toLowerCase())
       const to = byLower.get(m.to_agent.toLowerCase())
       if (!mine(m) || from === undefined || to === undefined || from === to) continue
-      out.push(['message', { messageId: Number(m.id), from, to, at: Number(m.created_at), text: m.text, truncated: Boolean(m.truncated) }])
+      const withheld = scope.member === true && scoped.tenantId === UNATTRIBUTED_MESSAGE_TENANT
+      // Redacted for a tenant user, the whole text and BEFORE the cut to the sent length. A text the query itself cut is
+      // not sent to them at all (STREAM_TEXT_READ_CHARS).
+      const unreadable = scope.member === true && m.text.length >= STREAM_TEXT_READ_CHARS
+      // A shared SENDER's text may quote its work for another tenant, whatever the tag says: the packet goes, no text.
+      const hidden = withheld || unreadable || !isDetailed(next, scope, from)
+      const text = scope.member === true && !hidden ? redactLogMessage(m.text) : m.text
+      out.push(['message', {
+        messageId: Number(m.id), from, to, at: Number(m.created_at),
+        text: hidden ? null : text.slice(0, STREAM_TEXT_MAX_CHARS), truncated: !hidden && Boolean(m.truncated),
+      }])
     }
     for (const span of spans) {
-      if (mine(span) && ids.has(span.agent_id)) out.push(['tool_end', { id: span.agent_id, ...toolOf(span) }])
+      if (!mine(span) || !ids.has(span.agent_id)) continue
+      out.push(['tool_end', { id: span.agent_id, ...toolOf(span, isDetailed(next, scope, span.agent_id)) }])
     }
     return out
   }
@@ -368,5 +400,46 @@ export class FleetLiveHub {
     this.pingTimer = null
     this.running = null
     this.starting = null
+  }
+}
+
+/**
+ * The hubs of the dashboard process, one per database scope, under one cap. An admin is served by the global hub, a
+ * tenant user by the hub of its tenant: a member scope never reaches the hub that reads across tenants.
+ */
+export class FleetLiveHubs {
+  private readonly global: FleetLiveHub
+  private readonly tenants = new Map<string, FleetLiveHub>()
+
+  constructor(private readonly sources: FleetStreamSources) {
+    this.global = new FleetLiveHub(sources)
+  }
+
+  get subscriberCount(): number {
+    return [this.global, ...this.tenants.values()].reduce((n, hub) => n + hub.subscriberCount, 0)
+  }
+
+  /** As FleetLiveHub.subscribe. Nothing is awaited between the cap checks and the hub taking the place. */
+  subscribe(scope: FleetScope, sink: StreamSink): Promise<boolean> {
+    const tenantLoad = [...this.tenants.values()].reduce((n, hub) => n + hub.load, 0)
+    if (this.global.load + tenantLoad >= MAX_SUBSCRIBERS) return Promise.resolve(false)
+    if (scope.member !== true) return this.global.subscribe(scope, sink)
+    const tenantId = scope.confine
+    if (!tenantId) return Promise.reject(new Error('fleet live: a tenant user scope without a tenant'))
+    if (tenantLoad >= MAX_ALL_TENANT_SUBSCRIBERS) return Promise.resolve(false)
+    let hub = this.tenants.get(tenantId)
+    if (!hub) {
+      hub = new FleetLiveHub(memberSources(this.sources, tenantId), inTenantContext(tenantId))
+      this.tenants.set(tenantId, hub)
+    }
+    if (hub.load >= MAX_TENANT_SUBSCRIBERS) return Promise.resolve(false)
+    return hub.subscribe(scope, sink)
+  }
+
+  /** Server shutdown. */
+  stop(): void {
+    this.global.stop()
+    for (const hub of this.tenants.values()) hub.stop()
+    this.tenants.clear()
   }
 }
