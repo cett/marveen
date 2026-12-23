@@ -211,6 +211,10 @@ export const ENDPOINT_PERMISSION_TABLE: readonly EndpointPermissionEntry[] = [
   // RBAC observability (shadow-log). Listed explicitly even though the unmapped-path
   // fallback is also admin:all, so a later broad /api/* entry cannot widen it by accident.
   { method: '*', pathPattern: '/api/rbac/', prefix: true, permission: 'admin:all' },
+  // The fleet live view shows the whole fleet. The table only keeps non-admin roles out; a tenant admin has role
+  // 'admin' too, so the route itself requires a GLOBAL admin (routes/fleet-live.ts). Listed here on purpose, and as a
+  // prefix for the sub-paths of the view.
+  { method: 'GET', pathPattern: '/api/fleet-live', prefix: true, permission: 'admin:all' },
 
   // Federation: every POST is admin-only EXCEPT the wire endpoint. The default for a POST under the
   // federation prefix is admin:all (fail closed), so a config route added later is admin-only until

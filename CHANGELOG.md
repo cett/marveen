@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: snapshot
+
+- **[API]** New `GET /api/fleet-live` (global admin only; a tenant admin is refused): one picture of the fleet for the
+  live view, with each agent's state, blackboard row, model, context fill, pending approvals and last tool call, and the
+  message counts between agents over the last 24 hours. `?tenant=<id>` narrows every list to one tenant. It returns no
+  message text, pane text or approval description.
+
 ### Overview turn count
 
 - Overview: the user turn count reads only the session log bytes added since the previous request, in chunks, so `GET /api/overview` no longer holds up the server. The numbers are unchanged.

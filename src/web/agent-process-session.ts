@@ -13,7 +13,7 @@ import { tryAcquireSessionSendLane, type SendLockMode, withSessionSendLock } fro
 import { buildTmuxInvocation, classifyRunState, classifyRunStateFromExit, ensureControlDir, sessionInList, type AgentRunState } from './ssh-tmux.js'
 import { parseTelegramToken } from './telegram.js'
 import { callSiteStatsEnabled, createCallSiteStats, TMUX_CALLSITE_STATS_ENV } from './tmux-callsite-stats.js'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFile, execFileSync, execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { resolveAgentProvider } from './agent-process-config.js'
 import { alertExternalImportsDialogOnce, dismissModelConsentDialogIfPresent, dismissResumeSummaryModalIfPresent, dismissSurveyModalIfPresent } from './agent-process-identity.js'
@@ -92,6 +92,22 @@ export function captureTmux(host: string | null, tmuxArgs: string[], opts: { tim
   // stdout piped (we return it); stderr piped too so tmux's `can't find session`
   // noise lands in err.stderr on failure rather than the parent stderr / dashboard.log.
   return execFileSync(inv.file, inv.args, { timeout: opts.timeout ?? (host ? 8000 : 3000), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] })
+}
+
+/**
+ * captureTmux without blocking the event loop, for the live view's reads. Same invocation and timeouts; a failure
+ * rejects with the exit status in `status`, as execFileSync's error carries it (classifyRunStateFromExit).
+ */
+export function captureTmuxAsync(host: string | null, tmuxArgs: string[], opts: { timeout?: number } = {}): Promise<string> {
+  if (callSiteStats) callSiteStats.record(String(tmuxArgs[0] ?? ''), OWN_FILE)
+  if (host) ensureControlDir()
+  const inv = buildTmuxInvocation(host, tmuxBin(), tmuxArgs)
+  return new Promise((resolve, reject) => {
+    execFile(inv.file, inv.args, { timeout: opts.timeout ?? (host ? 8000 : 3000), encoding: 'utf-8' }, (err, stdout) => {
+      if (!err) { resolve(String(stdout)); return }
+      reject(Object.assign(new Error(err.message), { status: typeof err.code === 'number' ? err.code : null }))
+    })
+  })
 }
 
 // Tri-state run state. For a remote agent a failed list-sessions query is
@@ -617,20 +633,26 @@ export function paneCurrentCommand(session: string, host: string | null = null):
 // `get(session) ?? null`, the same degradation as paneCurrentCommand (an unreadable pane is never a false death sentence).
 // Local sessions only, as paneCurrentCommand is used today (a remote agent gets no command).
 export function paneCommandsSnapshot(): Map<string, string> {
-  const best = new Map<string, { index: number; command: string }>()
   try {
-    const out = captureTmux(null, ['list-panes', '-a', '-F', '#{session_name}\t#{window_active}\t#{pane_index}\t#{pane_current_command}'])
-    for (const line of out.split('\n')) {
-      const [session, active, indexRaw, ...rest] = line.split('\t')
-      if (!session || active !== '1' || rest.length === 0) continue
-      const index = Number(indexRaw)
-      const command = rest.join('\t').trim()
-      if (!Number.isInteger(index) || command.length === 0) continue
-      const hit = best.get(session)
-      if (!hit || index < hit.index) best.set(session, { index, command })
-    }
+    return parsePaneCommands(captureTmux(null, PANE_COMMANDS_ARGS))
   } catch {
     return new Map()
+  }
+}
+
+export const PANE_COMMANDS_ARGS = ['list-panes', '-a', '-F', '#{session_name}\t#{window_active}\t#{pane_index}\t#{pane_current_command}']
+
+/** The pick of paneCommandsSnapshot, from the output of `list-panes -a` (PANE_COMMANDS_ARGS). */
+export function parsePaneCommands(out: string): Map<string, string> {
+  const best = new Map<string, { index: number; command: string }>()
+  for (const line of out.split('\n')) {
+    const [session, active, indexRaw, ...rest] = line.split('\t')
+    if (!session || active !== '1' || rest.length === 0) continue
+    const index = Number(indexRaw)
+    const command = rest.join('\t').trim()
+    if (!Number.isInteger(index) || command.length === 0) continue
+    const hit = best.get(session)
+    if (!hit || index < hit.index) best.set(session, { index, command })
   }
   return new Map([...best].map(([session, v]) => [session, v.command]))
 }

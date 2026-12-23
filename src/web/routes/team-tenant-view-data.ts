@@ -20,7 +20,11 @@ export function compareAgentsForView(a: { id: string; label: string }, b: { id: 
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
-export async function buildTenantViews(ctx: Pick<RouteContext, 'role' | 'tenantId'>): Promise<{ tenants: TenantView[]; mainAgentId: string | null }> {
+export async function buildTenantViews(
+  ctx: Pick<RouteContext, 'role' | 'tenantId'>,
+  // isAgentRunning asks tmux synchronously, once per agent; a caller that must not block passes its own answer.
+  isRunning: (id: string) => boolean = isAgentRunning,
+): Promise<{ tenants: TenantView[]; mainAgentId: string | null }> {
   const visible = await visibleAgentSet(ctx)
   const admin = isAdminCaller(ctx)
 
@@ -33,7 +37,7 @@ export async function buildTenantViews(ctx: Pick<RouteContext, 'role' | 'tenantI
       label: readAgentDisplayName(id),
       title: team.title ?? null,
       reportsTo: visible === null || (team.reportsTo && visible.has(team.reportsTo)) ? team.reportsTo : null,
-      running: isAgentRunning(id),
+      running: isRunning(id),
     })
   }
   agents.sort(compareAgentsForView)

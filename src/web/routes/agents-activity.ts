@@ -13,6 +13,7 @@
 import { MAIN_AGENT_ID } from '../../config.js'
 import { detectPermissionMode } from '../../pane-state.js'
 import { agentRunStateFrom, agentSessionName, capturePane, paneCommandsSnapshot, sessionsSnapshot, type SessionsSnapshot } from '../agent-process.js'
+import { captureTmuxAsync, PANE_COMMANDS_ARGS, parsePaneCommands } from '../agent-process-session.js'
 import { listAgentNames, readAgentRemoteHost } from '../agent-config.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
 import { activityState, type ActivityState } from '../pane-liveness.js'
@@ -34,6 +35,8 @@ let cached: { at: number; entries: ActivityEntry[] } | null = null
 /** Test seam: forget the cached pass. */
 export function resetActivityCache(): void {
   cached = null
+  cachedPass = null
+  passInFlight = null
 }
 
 // A session that still exists is not an agent that still answers: when the CLI exits, tmux leaves a bare shell in
@@ -59,51 +62,154 @@ const tailOf = (pane: string | null): string[] =>
 const modeOf = (running: boolean, pane: string | null): string | null =>
   running && pane !== null ? detectPermissionMode(pane) : null
 
-function buildActivityEntries(): ActivityEntry[] {
+/** Where one pass reads tmux from: spawned on demand (the polled route) or gathered beforehand (the live view). */
+interface ActivityProbe {
+  mainPane(): string | null
+  runState(name: string, host: string | null): AgentRunState
+  agentPane(name: string, host: string | null): string | null
+  /** Foreground command of a LOCAL session, null when unknown. */
+  command(session: string): string | null
+}
+
+function assembleEntries(probe: ActivityProbe): ActivityEntry[] {
   const entries: ActivityEntry[] = []
-  // Both shared snapshots are taken lazily, at most once per pass: a fleet with nothing running spawns neither.
-  let paneCommands: Map<string, string> | null = null
-  const commandOf = (session: string): string | null => {
-    paneCommands ??= paneCommandsSnapshot()
-    return paneCommands.get(session) ?? null
-  }
-  let sessions: SessionsSnapshot | null = null
 
   // Main agent runs in the --channels session, not agent-<name>.
-  const mainPane = capturePane(MAIN_CHANNELS_SESSION)
+  const mainPane = probe.mainPane()
   const mainRunning = mainPane !== null
   entries.push({
     name: MAIN_AGENT_ID,
     isMain: true,
     running: mainRunning,
-    state: label(mainRunning, mainPane, mainRunning ? commandOf(MAIN_CHANNELS_SESSION) : null),
+    state: label(mainRunning, mainPane, mainRunning ? probe.command(MAIN_CHANNELS_SESSION) : null),
     mode: modeOf(mainRunning, mainPane),
     tail: tailOf(mainPane),
   })
 
   for (const name of listAgentNames()) {
-    // Remote agents: resolve run state + pane through the short-TTL caches so this polled endpoint never blocks the
-    // event loop on an ssh timeout. Local agents decide from the one shared list-sessions snapshot.
     const host = readAgentRemoteHost(name)
-    let runState: AgentRunState
-    if (host) {
-      runState = agentRunStateCached(name, true)
-    } else {
-      sessions ??= sessionsSnapshot(null)
-      runState = agentRunStateFrom(sessions, name, null)
-    }
+    const runState = probe.runState(name, host)
     const running = runState === 'running'
-    let pane: string | null = null
-    if (running) {
-      pane = host
-        ? remotePaneCache.getOrRefresh(name, Date.now(), () => capturePane(agentSessionName(name), host), null)
-        : capturePane(agentSessionName(name))
-    }
-    const paneCommand = running && !host ? commandOf(agentSessionName(name)) : null
+    const pane = running ? probe.agentPane(name, host) : null
+    const paneCommand = running && !host ? probe.command(agentSessionName(name)) : null
     const state = runState === 'unreachable' ? 'unreachable' : label(running, pane, paneCommand)
     entries.push({ name, isMain: false, running, state, mode: modeOf(running, pane), tail: tailOf(pane) })
   }
   return entries
+}
+
+function buildActivityEntries(): ActivityEntry[] {
+  // Both shared snapshots are taken lazily, at most once per pass: a fleet with nothing running spawns neither.
+  let paneCommands: Map<string, string> | null = null
+  let sessions: SessionsSnapshot | null = null
+  return assembleEntries({
+    mainPane: () => capturePane(MAIN_CHANNELS_SESSION),
+    // Remote agents: resolve run state + pane through the short-TTL caches so this polled endpoint never blocks the
+    // event loop on an ssh timeout. Local agents decide from the one shared list-sessions snapshot.
+    runState: (name, host) => {
+      if (host) return agentRunStateCached(name, true)
+      sessions ??= sessionsSnapshot(null)
+      return agentRunStateFrom(sessions, name, null)
+    },
+    agentPane: (name, host) => host
+      ? remotePaneCache.getOrRefresh(name, Date.now(), () => capturePane(agentSessionName(name), host), null)
+      : capturePane(agentSessionName(name)),
+    command: (session) => {
+      paneCommands ??= paneCommandsSnapshot()
+      return paneCommands.get(session) ?? null
+    },
+  })
+}
+
+// ── The same pass without blocking the event loop (live view) ────────────────
+
+export interface ActivityPass {
+  entries: ActivityEntry[]
+  /** Agent name -> start of its running session, unix seconds. Absent when not running or unknown. */
+  runningSince: Map<string, number>
+}
+
+// Each spawn costs the event loop a few milliseconds even when its result is awaited, so they go out a few at a time.
+const ASYNC_PASS_CONCURRENCY = 4
+// The creation time comes first and a space separates: digits cannot contain it, a session name may.
+const SESSIONS_WITH_CREATED_ARGS = ['list-sessions', '-F', '#{session_created} #{session_name}']
+
+async function inBatches<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+  for (let i = 0; i < items.length; i += ASYNC_PASS_CONCURRENCY) {
+    await Promise.all(items.slice(i, i + ASYNC_PASS_CONCURRENCY).map(work))
+  }
+}
+
+async function sessionsAsync(host: string | null): Promise<{ snap: SessionsSnapshot; created: Map<string, number> }> {
+  const created = new Map<string, number>()
+  try {
+    const names: string[] = []
+    for (const line of (await captureTmuxAsync(host, SESSIONS_WITH_CREATED_ARGS)).split('\n')) {
+      const space = line.indexOf(' ')
+      if (space < 0) continue
+      const name = line.slice(space + 1).trim()
+      if (!name) continue
+      names.push(name)
+      const at = Number(line.slice(0, space))
+      if (Number.isInteger(at) && at > 0) created.set(name, at)
+    }
+    return { snap: { out: names.join('\n'), status: undefined }, created }
+  } catch (err) {
+    return { snap: { out: null, status: (err as { status?: number | null }).status }, created }
+  }
+}
+
+const paneAsync = (session: string, host: string | null): Promise<string | null> =>
+  captureTmuxAsync(host, ['capture-pane', '-t', session, '-p']).catch(() => null)
+
+async function buildActivityPassAsync(): Promise<ActivityPass> {
+  const agents = listAgentNames().map((name) => ({ name, host: readAgentRemoteHost(name) }))
+
+  const perHost = new Map<string | null, Awaited<ReturnType<typeof sessionsAsync>>>()
+  await inBatches([...new Set([null, ...agents.map((a) => a.host)])], async (host) => {
+    perHost.set(host, await sessionsAsync(host))
+  })
+  const commands = await captureTmuxAsync(null, PANE_COMMANDS_ARGS)
+    .then(parsePaneCommands, () => new Map<string, string>())
+  const mainPane = await paneAsync(MAIN_CHANNELS_SESSION, null)
+
+  const runState = (name: string, host: string | null): AgentRunState =>
+    agentRunStateFrom(perHost.get(host)!.snap, name, host)
+  const panes = new Map<string, string | null>()
+  await inBatches(agents.filter((a) => runState(a.name, a.host) === 'running'), async (a) => {
+    panes.set(a.name, await paneAsync(agentSessionName(a.name), a.host))
+  })
+
+  const runningSince = new Map<string, number>()
+  const mainSince = perHost.get(null)!.created.get(MAIN_CHANNELS_SESSION)
+  if (mainSince !== undefined) runningSince.set(MAIN_AGENT_ID, mainSince)
+  for (const a of agents) {
+    const since = perHost.get(a.host)!.created.get(agentSessionName(a.name))
+    if (since !== undefined) runningSince.set(a.name, since)
+  }
+
+  const entries = assembleEntries({
+    mainPane: () => mainPane,
+    runState,
+    agentPane: (name) => panes.get(name) ?? null,
+    command: (session) => commands.get(session) ?? null,
+  })
+  return { entries, runningSince }
+}
+
+let cachedPass: { at: number; pass: ActivityPass } | null = null
+let passInFlight: Promise<ActivityPass> | null = null
+
+/** The unfiltered pass for the live view: shared for ACTIVITY_CACHE_TTL_MS, and by callers that arrive while it runs. */
+export function collectActivityPassAsync(now: number = Date.now()): Promise<ActivityPass> {
+  if (cachedPass && now >= cachedPass.at && now - cachedPass.at < ACTIVITY_CACHE_TTL_MS) return Promise.resolve(cachedPass.pass)
+  passInFlight ??= buildActivityPassAsync()
+    .then((pass) => {
+      cachedPass = { at: now, pass }
+      return pass
+    })
+    .finally(() => { passInFlight = null })
+  return passInFlight
 }
 
 /** The unfiltered entries of the current pass: built at most once per ACTIVITY_CACHE_TTL_MS. */
