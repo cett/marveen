@@ -479,7 +479,24 @@ case "$CHANNEL_PROVIDER" in
   discord)  STATE_ENV_VAR="DISCORD_STATE_DIR" ;;
   *)        STATE_ENV_VAR="TELEGRAM_STATE_DIR" ;;
 esac
+
+# Both passes below only NOMINATE pids. What may be killed is what this returns: the processes that are provably this
+# install's main-channel processes (our tmux socket AND the main state dir). The rule lives in one place
+# (src/web/process-ownership.ts) and is asked through a small CLI. No node, no build or any failure = no pid.
+own_main_pids() {
+  local _node
+  [ "$#" -gt 0 ] || return 0
+  _node="$(command -v node || true)"
+  if [ -z "$_node" ] || [ ! -f "$INSTALL_DIR/dist/web/reap-own-cli.js" ]; then
+    echo "channels.sh: WARN cannot tell whose leftover processes these are (no node or no build), killing none" >&2
+    return 0
+  fi
+  "$_node" "$INSTALL_DIR/dist/web/reap-own-cli.js" "$TMUX" "$CHANNEL_PROVIDER" "$@" | grep -E '^[0-9]+$' || true
+}
+
 ORPHAN_PIDS="$(/bin/ps eww -e 2>/dev/null | awk -v needle="${STATE_ENV_VAR}=${MAIN_CHAN_DIR}" '$0 ~ needle { print $1 }')"
+# shellcheck disable=SC2086
+ORPHAN_PIDS="$(own_main_pids $ORPHAN_PIDS)"
 if [ -n "$ORPHAN_PIDS" ]; then
   # shellcheck disable=SC2086
   /bin/kill -TERM $ORPHAN_PIDS 2>/dev/null || true
@@ -507,6 +524,9 @@ fi
 # is named `subdir` (not `sub`) because `sub` is a reserved awk function name and
 # BSD/macOS awk syntax-errors on it.
 ORPHAN_PIDS2="$(/bin/ps eww -e 2>/dev/null | awk -v needle="CLAUDE_PLUGIN_ROOT=" -v prov="/${CHANNEL_PROVIDER}" -v subdir="${INSTALL_DIR}/agents/" '$0 ~ needle && $0 ~ prov && index($0, subdir) == 0 { print $1 }')"
+# The awk pass matches every provider plugin on the machine that is not under our agents/: another install's included.
+# shellcheck disable=SC2086
+ORPHAN_PIDS2="$(own_main_pids $ORPHAN_PIDS2)"
 if [ -n "$ORPHAN_PIDS2" ]; then
   # shellcheck disable=SC2086
   /bin/kill -TERM $ORPHAN_PIDS2 2>/dev/null || true
