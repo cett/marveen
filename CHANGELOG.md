@@ -16,7 +16,8 @@ Extract a version for release: `npm run release-notes -- <version>`
 - **[API]** New `GET /api/fleet-live` (global admin only; a tenant admin is refused): one picture of the fleet for the
   live view, with each agent's state, blackboard row, model, context fill, pending approvals and last tool call, and the
   message counts between agents over the last 24 hours. `?tenant=<id>` narrows every list to one tenant. It returns no
-  message text, pane text or approval description.
+  message text, pane text or approval description. A session, an operator token and the shared token see every tenant
+  (a named, read-only system context); a token bound to an agent stays under row-level security at its own tenant.
 
 ### Overview turn count
 

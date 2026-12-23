@@ -29,15 +29,15 @@ import type { RouteContext } from '../../web/routes/types.js'
 
 export const FLEET_AGENTS = ['agent-a', 'agent-b', 'agent-f', 'agent-s']
 
-const FILE_TOKEN = 'f'.repeat(64)
+export const FILE_TOKEN = 'f'.repeat(64)
 const HASH = '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5'
 const NOW = 1_800_000_000
 
 const sha = (raw: string) => createHash('sha256').update(raw).digest('hex')
 const system = <T>(fn: () => Promise<T>): Promise<T> => runAs.system('test-seed', fn)
-const bearer = (raw: string): Record<string, string> => ({ authorization: `Bearer ${raw}` })
+export const bearer = (raw: string): Record<string, string> => ({ authorization: `Bearer ${raw}` })
 
-async function token(raw: string, role: string, tenantId: string, agentId: string | null = null): Promise<Record<string, string>> {
+export async function token(raw: string, role: string, tenantId: string, agentId: string | null = null): Promise<Record<string, string>> {
   await system(() => insertApiToken({ tokenHash: sha(raw), name: raw, role, tenantId, createdAt: NOW, expiresAt: null, agentId }))
   return bearer(raw)
 }

@@ -3850,9 +3850,9 @@ paths:
       operationId: getFleetLiveSnapshot
       summary: One picture of the fleet for the live view
       description: |
-        GLOBAL admin only: a tenant admin has role `admin` too and is refused. Read in the caller's own database
-        context, so on PostgreSQL the row-level-security policies apply: an admin of the `default` tenant gets that
-        tenant's rows, a global admin session every tenant's. All times are unix seconds.
+        GLOBAL admin only: a tenant admin has role `admin` too and is refused. A session, an operator token and the
+        shared token see every tenant. A token bound to an agent reads in its own database context, so on PostgreSQL
+        the row-level-security policies keep it at its tenant's rows. All times are unix seconds.
       parameters:
         - name: tenant
           in: query
