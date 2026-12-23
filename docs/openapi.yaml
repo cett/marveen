@@ -4001,7 +4001,7 @@ paths:
                           type: boolean
                           description: |
                             False until a start was announced since the dashboard booted: whether a tool runs is then unknown,
-                            not "none". For a tenant user a shared agent counts only the starts of that tenant.
+                            not "none". For a tenant user a shared agent has true only while `runningTool` is not null.
                   edges:
                     type: array
                     items:

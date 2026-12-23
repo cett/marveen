@@ -12,6 +12,11 @@ export const MAX_RUNNING_PER_AGENT = 20
 export const MAX_REMEMBERED_ENDS = 1000
 /** The ids come from the request body: the memory they take is bounded whatever is posted. */
 export const MAX_AGENTS = 500
+/** A longer agent id or tool_use_id is ignored, not cut: a slice would keep the whole posted string alive. */
+export const MAX_ID_CHARS = 200
+
+const oversized = (agentId: string, toolUseId: string): boolean =>
+  agentId.length > MAX_ID_CHARS || toolUseId.length > MAX_ID_CHARS
 
 export interface RunningCall {
   agentId: string
@@ -25,21 +30,21 @@ export interface RunningCall {
 
 export interface RunningView {
   calls: RunningCall[]
-  /** Per agent id (lower case): the tenant tags it has announced a start with since boot. */
-  known: ReadonlyMap<string, ReadonlySet<string | null>>
+  /** The agent ids (lower case) that have announced a start since boot. */
+  known: ReadonlySet<string>
 }
 
 export class RunningTools {
   // Keyed by lower-case agent id, then by tool_use_id: one agent cannot end another's call.
   private readonly calls = new Map<string, Map<string, RunningCall>>()
-  private readonly tags = new Map<string, Set<string | null>>()
+  private readonly seen = new Set<string>()
   private readonly ended = new Set<string>()
 
   start(call: RunningCall): void {
+    if (oversized(call.agentId, call.toolUseId)) return
     const agent = call.agentId.toLowerCase()
-    if (!this.tags.has(agent) && this.tags.size >= MAX_AGENTS) return
-    const tags = this.tags.get(agent) ?? new Set()
-    this.tags.set(agent, tags.add(call.tenantId))
+    if (!this.seen.has(agent) && this.seen.size >= MAX_AGENTS) return
+    this.seen.add(agent)
     if (this.ended.has(JSON.stringify([agent, call.toolUseId]))) return
     const held = this.calls.get(agent) ?? new Map<string, RunningCall>()
     this.calls.set(agent, held.set(call.toolUseId, call))
@@ -48,6 +53,7 @@ export class RunningTools {
   }
 
   end(agentId: string, toolUseId: string): void {
+    if (oversized(agentId, toolUseId)) return
     const agent = agentId.toLowerCase()
     this.calls.get(agent)?.delete(toolUseId)
     this.ended.add(JSON.stringify([agent, toolUseId]))
@@ -66,13 +72,13 @@ export class RunningTools {
       }
       if (held.size === 0) this.calls.delete(agent)
     }
-    return { calls, known: new Map([...this.tags].map(([agent, tags]) => [agent, new Set(tags)])) }
+    return { calls, known: new Set(this.seen) }
   }
 
   /** Tests only. */
   reset(): void {
     this.calls.clear()
-    this.tags.clear()
+    this.seen.clear()
     this.ended.clear()
   }
 }

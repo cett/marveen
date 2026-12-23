@@ -745,7 +745,7 @@ describe('the running tool', () => {
     ])
   })
 
-  it('a tenant user: the own tag only, a shared agent without summary and unknown until a start for that tenant', async () => {
+  it('a tenant user: the own tag only; a shared agent without summary, and known only while its own call shows', async () => {
     const f = fleet()
     const all = new FleetLiveHubs(f.sources)
     const sink = new Sink()
@@ -757,6 +757,9 @@ describe('the running tool', () => {
     f.world.running.start(call('tenant-a', 'agent-b', 'own'))
     await tick()
     expect(nodeFrames(sink)).toEqual([{ id: 'agent-b', runningTool: { name: 'Bash', summary: null, at: START / 1000 }, runningToolKnown: true }])
+    f.world.running.end('agent-b', 'own')
+    await tick()
+    expect(nodeFrames(sink).at(-1)).toEqual({ id: 'agent-b', runningTool: null, runningToolKnown: false })
     expect(sink.chunks.join('')).not.toContain('running for')
     all.stop()
   })

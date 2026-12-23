@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import {
-  IDLE_GRACE_MS, MAX_AGENTS, MAX_REMEMBERED_ENDS, MAX_RUNNING_PER_AGENT, RUNNING_TTL_MS, RunningTools, runningTools,
+  IDLE_GRACE_MS, MAX_AGENTS, MAX_ID_CHARS, MAX_REMEMBERED_ENDS, MAX_RUNNING_PER_AGENT, RUNNING_TTL_MS, RunningTools, runningTools,
   type RunningCall,
 } from '../web/fleet-live/running-tools.js'
 import { resolveRequiredPermission } from '../web/rbac.js'
@@ -38,7 +38,7 @@ describe('the register', () => {
     r.end('agent-a', 'call-1')
     r.start(call())
     expect(ids(r)).toEqual([])
-    expect([...r.view([], 1000).known.get('agent-a')!]).toEqual(['tenant-a'])
+    expect([...r.view([], 1000).known]).toEqual(['agent-a'])
   })
 
   it('drops the call of an idle agent after the grace, and any call after the TTL', () => {
@@ -49,6 +49,20 @@ describe('the register', () => {
     expect(ids(r, ['Agent-A'], 1000 + IDLE_GRACE_MS)).toEqual(['call-2'])
     expect(ids(r, [], 1000 + RUNNING_TTL_MS - 1)).toEqual(['call-2'])
     expect(ids(r, [], 1000 + RUNNING_TTL_MS)).toEqual([])
+  })
+
+  it('takes no oversized id, at the start or at the end', () => {
+    const r = new RunningTools()
+    const long = 'x'.repeat(MAX_ID_CHARS)
+    r.start(call({ toolUseId: `${long}y` }))
+    r.start(call({ agentId: `${long}y`, toolUseId: 'call-2' }))
+    expect(ids(r)).toEqual([])
+    r.end('agent-a', 'oldest')
+    for (let i = 0; i < MAX_REMEMBERED_ENDS; i++) r.end('agent-a', `${long}${i}`)
+    r.start(call({ toolUseId: 'oldest' }))
+    expect(ids(r)).toEqual([])
+    r.start(call({ toolUseId: long }))
+    expect(ids(r)).toEqual([long])
   })
 
   it('is bounded: calls per agent, remembered ends and agents', () => {
@@ -105,6 +119,11 @@ describe('POST /api/tool-log/start', () => {
     ['not JSON', 'nope'], ['null', 'null'],
   ])('400 and nothing registered: %s', async (_label, body) => {
     expect(await post('/api/tool-log/start', body)).toBe(400)
+    expect(running()).toEqual([])
+  })
+
+  it.each(['/api/tool-log/start', '/api/tool-log'])('%s refuses a body over 64 KiB', async (path) => {
+    await expect(post(path, { ...start, ...log, input_summary: 'x'.repeat(70_000) }, 'agent-a')).rejects.toThrow()
     expect(running()).toEqual([])
   })
 

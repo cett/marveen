@@ -33,7 +33,7 @@ function sources(over: Partial<FleetLiveSources> = {}): FleetLiveSources {
     pendingApprovals: () => Promise.resolve([]),
     lastTools: () => Promise.resolve([]),
     messageEdges: () => Promise.resolve([]),
-    runningTools: () => Promise.resolve({ calls: [], known: new Map() }),
+    runningTools: () => Promise.resolve({ calls: [], known: new Set<string>() }),
     ...over,
   }
 }
@@ -308,5 +308,20 @@ describe('tryHandleFleetLive: a global admin, or a signed-in tenant user', () =>
     const r = await call('admin', null, 'session')
     expect(r.status).toBe(200)
     expect(r.body).toContain('nodes')
+  })
+})
+
+describe('the running tools that are dropped', () => {
+  it('those of idle and of stopped agents', async () => {
+    let dropped: string[] = []
+    const entry = (name: string, running: boolean, state: string) => ({ name, isMain: false, running, state, mode: null, tail: [] })
+    await readFleetState(sources({
+      activity: () => Promise.resolve({
+        entries: [entry('agent-idle', true, 'idle'), entry('agent-off', false, 'stopped'), entry('agent-busy', true, 'working')],
+        runningSince: new Map(),
+      }),
+      runningTools: (idle) => { dropped = idle; return Promise.resolve({ calls: [], known: new Set<string>() }) },
+    }), NOW)
+    expect(dropped).toEqual(['agent-idle', 'agent-off'])
   })
 })

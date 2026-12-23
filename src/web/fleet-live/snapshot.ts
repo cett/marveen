@@ -209,7 +209,8 @@ function edgesOf(rows: MessageEdgeRow[], nodeIds: ReadonlyMap<string, string>, t
 export async function readFleetState(sources: FleetLiveSources, now: number, known?: FleetTopology): Promise<FleetState> {
   const [pass, topology] = await Promise.all([sources.activity(), known ?? sources.topology()])
   const ids = topology.agentIds
-  const idle = pass.entries.filter((e) => e.state === 'idle').map((e) => e.name)
+  // Idle or stopped: whatever was announced and never logged is over.
+  const idle = pass.entries.filter((e) => e.state === 'idle' || !e.running).map((e) => e.name)
   const [board, approvals, tools, edgeRows, running] = await Promise.all([
     sources.blackboard(),
     sources.pendingApprovals(),
@@ -266,8 +267,6 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
     const detailed = isDetailed(state, scope, id)
     const coarse = activity.get(id)?.running === true ? 'running' : 'stopped'
     const call = runningOf.get(id.toLowerCase())
-    // A shared agent is "known" to a tenant user by its starts for that tenant only: another tenant's must not show.
-    const tags = state.running.known.get(id.toLowerCase())
     return {
       id,
       label: runtime?.label ?? id,
@@ -302,7 +301,9 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
             at: Math.floor(call.startedAt / 1000),
           }
         : null,
-      runningToolKnown: tags !== undefined && (detailed || tags.has(tenantId)),
+      // The seen flag is learned from calls of ANY tenant: for a shared agent a tenant user gets it only while one of
+      // its own calls shows, so that a foreign call changes nothing in the picture.
+      runningToolKnown: detailed ? state.running.known.has(id.toLowerCase()) : call !== undefined,
     }
   })
 
