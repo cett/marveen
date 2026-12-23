@@ -126,3 +126,26 @@ describe('ensureKanbanProgressSection', () => {
     expect(body).not.toContain(String.fromCharCode(0x2014)) // no em dash in generated text
   })
 })
+
+// The two places that write the rule (PR 1027 review: removing either call survived every test). The writer is tested
+// above; these pin that the startup and the agent spawn still call it, so a rule removed there is caught.
+describe('ensureKanbanProgressSection is called where the rule must reach CLAUDE.md', () => {
+  const REPO = join(__dirname, '..', '..')
+  const webSrc = readFileSync(join(REPO, 'src', 'web.ts'), 'utf-8')
+  const spawnSrc = readFileSync(join(REPO, 'src', 'web', 'agent-process-spawn.ts'), 'utf-8')
+
+  it('the startup calls it for the main agent, inside the live-instance (not webOnly) block', () => {
+    const call = webSrc.indexOf('ensureKanbanProgressSection(MAIN_AGENT_ID)')
+    expect(call).toBeGreaterThan(-1)
+    // the nearest live-instance block opened above the call, and its closing brace below it
+    const start = webSrc.lastIndexOf('if (!webOnly) {', call)
+    const end = webSrc.indexOf('\n  }\n', call)
+    expect(start).toBeGreaterThan(-1)
+    expect(webSrc.slice(start, call)).not.toContain('\n  }\n')
+    expect(call).toBeLessThan(end)
+  })
+
+  it('the agent spawn calls it for every agent it starts', () => {
+    expect(spawnSrc).toContain('\n    ensureKanbanProgressSection(name)\n')
+  })
+})
