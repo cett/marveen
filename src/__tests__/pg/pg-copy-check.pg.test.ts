@@ -157,7 +157,7 @@ describe('check: the schema agreement and the SQLite side', () => {
   it('a newer SQLite schema than the loader knows is refused until the PostgreSQL chain has its twin', async () => {
     const t = await freshTarget()
     const report = await runCheck({
-      sqlitePath: buildSqlite((db) => { db.exec("INSERT INTO schema_version (version, applied_at, description, checksum) VALUES (97, 0, 'future', 'x')") }),
+      sqlitePath: buildSqlite((db) => { db.exec("INSERT INTO schema_version (version, applied_at, description, checksum) VALUES (98, 0, 'future', 'x')") }),
       pgUrl: t.ownerUrl,
     })
     expect(report.refusals).toEqual([expect.objectContaining({ table: '(database)', reason: expect.stringMatching(/newer than this copy loader knows/) })])

@@ -25,7 +25,7 @@ import { normalizePath, applyDeprecationHeaders } from './web/routes/versioning.
 import { instrumentHttpRequest, assignRequestTrace, type HttpTrust } from './otel-http.js'
 import { AGENTS_BASE_DIR, listAgentNames } from './web/agent-config.js'
 import { backfillQuarantineReaders } from './web/quarantine-backfill.js'
-import { ensureAgentHooks, ensureAgentStalenessHook, ensureEgressGate, ensureBashEgressParser, ensureDestructiveGate, ensureAuthAdminGate, ensureShellRescanGuard, ensureTenantHooks, ensureGovernanceGateCommands, ensureGateOnFailure, ensureHookPolicySection, ensureSkillUsageMatcher, ensureQuarantineReader, ensureContextWatchdogHook, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureWorkDocSection } from './web/agent-scaffold.js'
+import { ensureAgentHooks, ensureAgentStalenessHook, ensureEgressGate, ensureBashEgressParser, ensureDestructiveGate, ensureAuthAdminGate, ensureShellRescanGuard, ensureTenantHooks, ensureGovernanceGateCommands, ensureGateOnFailure, ensureHookPolicySection, ensureSkillUsageMatcher, ensureQuarantineReader, ensureContextWatchdogHook, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureWorkDocSection, ensureKanbanProgressSection } from './web/agent-scaffold.js'
 import { watchEgressAllowlistBaseline, queueAllowlistReport } from './web/egress-allowlist-baseline.js'
 import { shouldRegisterHooks, pruneStaleHooksFromSettingsFile } from './web/hook-registration-guard.js'
 import { refreshMarveenBotUsername } from './web/telegram.js'
@@ -99,7 +99,7 @@ import { tryHandleApprovals, startApprovalTimeoutSweeper } from './web/routes/ap
 import { tryHandleTokenUsage } from './web/routes/token-usage.js'
 import { tryHandleIdeas } from './web/routes/ideas.js'
 import { tryHandleToolLog } from './web/routes/tool-log.js'
-import { tryHandleFleetLive } from './web/routes/fleet-live.js'
+import { fleetLiveHubs, tryHandleFleetLive } from './web/routes/fleet-live.js'
 import { tryHandleSpans } from './web/routes/spans.js'
 import { tryHandleSkillUsage } from './web/routes/skill-usage.js'
 import { tryHandleSettings } from './web/routes/settings.js'
@@ -711,6 +711,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
     ensureFederationClaudeMdSection()
     ensureAutonomySection(MAIN_AGENT_ID)
     ensureWorkDocSection(MAIN_AGENT_ID)
+    ensureKanbanProgressSection(MAIN_AGENT_ID)
   }
 
   // ADR-001: on startup, reconnect agents whose tmux sessions survived the
@@ -931,6 +932,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
     clearInterval(authSessionSweepInterval)
     clearInterval(dbContextReportInterval)
     stopImportCrawler()
+    fleetLiveHubs.stop()
     clearInterval(updateCheckerInterval)
     if (blackboardStaleInterval) clearInterval(blackboardStaleInterval)
     if (channelDriftInterval) clearInterval(channelDriftInterval)

@@ -52,6 +52,7 @@ vi.mock('../web/agent-scaffold.js', () => ({
   ensureNoReaderSection: vi.fn(),
   ensureWorkDocSection: vi.fn(),
   ensureCheckpointSection: vi.fn(),
+  ensureKanbanProgressSection: vi.fn(),
   ensureHookPolicySection: vi.fn(),
   writeAgentSettingsFromProfile: vi.fn(),
 }))

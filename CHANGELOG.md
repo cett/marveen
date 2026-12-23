@@ -11,6 +11,32 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: tenant users
+
+- **[API]** `GET /api/fleet-live` and `/stream` are no longer global-admin only: a signed-in tenant user (role `agent`,
+  `read_only` or `viewer`) sees the agents of its own tenant. Agents it shares with another tenant show as running or
+  stopped only, without blackboard row, tool summary or the text of a message they sent. A tenant admin, a device key, an agent token and a session without a tenant stay refused.
+- **[Security]** The RBAC row of `/api/fleet-live` is `agents:read` instead of `admin:all`; the route's own check is
+  the gate. New data reaching these users: tool summaries and inter-agent message texts tagged with their tenant,
+  redacted. The `default` tenant gets no message text. The tag says which request the agent was serving, not what the
+  text contains, so free text of a shared agent is not sent at all. An agent of one tenant can still quote what a shared
+  agent told it earlier.
+- **[Security]** Tool summaries are redacted again when served, for every viewer.
+
+### Fleet live view: stream
+
+- **[API]** New `GET /api/fleet-live/stream` (global admin only): the fleet live picture followed by its changes, as
+  server-sent events (`snapshot`, `node`, `message`, `tool_end`, `edges`, `ping`; shapes in `docs/openapi.yaml`). One shared
+  poller serves all viewers and runs only while somebody watches. At most 10 streams (429), a reader that does not keep
+  up is closed, every connection ends after 5 minutes, and five failed polls in a row end all of them. A `message` frame
+  carries the message text, cut at 4000 characters.
+- **[Security]** A token bound to an agent reads the live view (snapshot and stream) from the unfiltered state and is
+  confined to its own tenant by the server code. Before, row-level security hid the membership rows of other tenants and
+  their agents showed up in the default tenant's picture (name, state, model, context). Row-level security is no longer
+  a second layer for that token on these two routes.
+- **[Performance]** A remote (ssh) host that does not answer no longer delays the live view: its state comes from the
+  last finished probe, and reads `unknown` until the first one.
+
 ### Fleet live view: snapshot
 
 - **[API]** New `GET /api/fleet-live` (global admin only; a tenant admin is refused): one picture of the fleet for the
@@ -18,8 +44,11 @@ Extract a version for release: `npm run release-notes -- <version>`
   message counts between agents over the last 24 hours. `?tenant=<id>` narrows every list to one tenant. It has no
   field of its own for message text, pane text or an approval description, but the summary of the last tool call (up to
   the first 200 characters of that call's input) can contain such text. A session, an operator token and the shared
-  token see every tenant (a named, read-only system context); a token bound to an agent stays under row-level security
-  at its own tenant.
+  token see every tenant (a named, read-only system context); a token bound to an agent stays at its own tenant.
+
+### Fleet live view: kanban phase and percent
+
+- **[API]** **[PostgreSQL]** A kanban card carries a phase (`plan`, `dev`, `gates`, `ci`, `review`, `qa`, `merge`, `measure`, or null: not stated) and a percent (a whole number 0..100, or null). Migration 0015 adds both as nullable columns with no default and no backfill, so every existing card reads null until someone writes it. `POST /api/kanban` and `PUT /api/kanban/{id}` take `phase` and `progress`: null clears a value, an absent field keeps it, and any other value is a 400 `invalid_value` (field `phase` or `progress`) before anything is written: no rounding, no clamping. The card view and the card editor show both. Fleet export carries both fields; a fleet import keeps them, and a value the route would refuse is imported as not stated (with a log line) instead of failing the import. A bundle from before this change imports with both empty. The previous build does not start once migration 0015 is applied (its boot check refuses a migration it has no file for): for a code rollback start it with `MARVEEN_PG_ALLOW_NEWER_DATABASE=1` in the process environment, which keeps the data, or have the database owner run the reverse block from the migration file first, which drops both columns and their values.
 
 ### Overview turn count
 

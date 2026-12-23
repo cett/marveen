@@ -34,8 +34,9 @@ import { readUserTriggers } from './triggers.js'
 /** The SQLite schema version the PostgreSQL chain was cut from (the baseline 0001 and the seed of 0002 come from it). */
 export const PG_CHAIN_SQLITE_CUT = 96
 
-/** The highest SQLite schema version this copy loader knows. A newer SQLite is refused until the PostgreSQL chain has its twin. */
-export const COPY_LOADER_SQLITE_MAX = 96
+/** The highest SQLite schema version this copy loader knows. A newer SQLite is refused until the PostgreSQL chain has its twin.
+ *  97 = kanban phase and percent: SQLite 0097 has its PostgreSQL twin in migration 0015 (kanban_cards.phase, progress). */
+export const COPY_LOADER_SQLITE_MAX = 97
 
 export interface CheckReport {
   /** the first line of the report when it says something the counts do not: orphans left out by `--orphans skip` */

@@ -111,6 +111,9 @@ function toolCallRowFromSpan(span: OtelSpanRow, id: number): ToolCallLogRow {
   }
 }
 
+/** The column that orders otel_spans by insertion: SQLite's rowid, the identity column on PostgreSQL (which has no rowid). */
+export const spanInsertionColumn = (): string => (dbxDialect() === 'pg' ? 'seq' : 'rowid')
+
 export async function getRecentToolCalls(sinceSecs: number): Promise<ToolCallLogRow[]> {
   const cutoffMs = Date.now() - sinceSecs * 1000
   // Ordered by the insertion order of the row, not the derived start_ms:
@@ -119,7 +122,7 @@ export async function getRecentToolCalls(sinceSecs: number): Promise<ToolCallLog
   // alone. The rowid (SQLite) or the identity column seq (PostgreSQL, the table
   // has no rowid) matches the old tool_call_log's autoincrement-id ordering,
   // which is what callers actually rely on (calls in the order they happened).
-  const insertionOrder = dbxDialect() === 'pg' ? 'seq' : 'rowid'
+  const insertionOrder = spanInsertionColumn()
   const rows = await dbx.all<OtelSpanRow>(`SELECT trace_id, span_id, agent_id, operation, start_ms, end_ms, status, attributes
        FROM otel_spans
       WHERE operation LIKE 'tool.%' AND start_ms >= ?

@@ -11,6 +11,7 @@
 // triggered by a tenant caller must not hide anything from the admin who asks next.
 
 import { MAIN_AGENT_ID } from '../../config.js'
+import { logger } from '../../logger.js'
 import { detectPermissionMode } from '../../pane-state.js'
 import { agentRunStateFrom, agentSessionName, capturePane, paneCommandsSnapshot, sessionsSnapshot, type SessionsSnapshot } from '../agent-process.js'
 import { captureTmuxAsync, PANE_COMMANDS_ARGS, parsePaneCommands } from '../agent-process-session.js'
@@ -37,6 +38,9 @@ export function resetActivityCache(): void {
   cached = null
   cachedPass = null
   passInFlight = null
+  remoteViews.clear()
+  remoteProbing.clear()
+  remoteGeneration += 1
 }
 
 // A session that still exists is not an agent that still answers: when the CLI exits, tmux leaves a bare shell in
@@ -65,7 +69,8 @@ const modeOf = (running: boolean, pane: string | null): string | null =>
 /** Where one pass reads tmux from: spawned on demand (the polled route) or gathered beforehand (the live view). */
 interface ActivityProbe {
   mainPane(): string | null
-  runState(name: string, host: string | null): AgentRunState
+  /** 'unknown': a remote host that no probe has answered yet. */
+  runState(name: string, host: string | null): AgentRunState | 'unknown'
   agentPane(name: string, host: string | null): string | null
   /** Foreground command of a LOCAL session, null when unknown. */
   command(session: string): string | null
@@ -92,7 +97,7 @@ function assembleEntries(probe: ActivityProbe): ActivityEntry[] {
     const running = runState === 'running'
     const pane = running ? probe.agentPane(name, host) : null
     const paneCommand = running && !host ? probe.command(agentSessionName(name)) : null
-    const state = runState === 'unreachable' ? 'unreachable' : label(running, pane, paneCommand)
+    const state = runState === 'unreachable' || runState === 'unknown' ? runState : label(running, pane, paneCommand)
     entries.push({ name, isMain: false, running, state, mode: modeOf(running, pane), tail: tailOf(pane) })
   }
   return entries
@@ -162,36 +167,79 @@ async function sessionsAsync(host: string | null): Promise<{ snap: SessionsSnaps
 const paneAsync = (session: string, host: string | null): Promise<string | null> =>
   captureTmuxAsync(host, ['capture-pane', '-t', session, '-p']).catch(() => null)
 
+// ── Remote hosts: last-known value, refreshed in the background ──────────────
+//
+// An ssh host that does not answer costs seconds (the connect timeout). A pass therefore never waits for a remote host:
+// it reads what the last FINISHED probe of that host saw, and starts the next probe once that answer is older than
+// REMOTE_PROBE_TTL_MS. One probe per host at a time. Until the first one finishes, the host's agents are 'unknown'.
+
+export const REMOTE_PROBE_TTL_MS = 3000
+
+interface RemoteView {
+  /** When the probe FINISHED: a slow probe must not leave an answer that is already expired. */
+  at: number
+  snap: SessionsSnapshot
+  created: Map<string, number>
+  panes: Map<string, string | null>
+}
+const remoteViews = new Map<string, RemoteView>()
+const remoteProbing = new Set<string>()
+// Bumped by resetActivityCache: the answer of a probe started before a reset must not come back after it.
+let remoteGeneration = 0
+
+function refreshRemoteHost(host: string, names: readonly string[]): void {
+  const view = remoteViews.get(host)
+  const age = view ? Date.now() - view.at : null
+  if (remoteProbing.has(host) || (age !== null && age >= 0 && age < REMOTE_PROBE_TTL_MS)) return
+  remoteProbing.add(host)
+  const generation = remoteGeneration
+  void (async () => {
+    const { snap, created } = await sessionsAsync(host)
+    const panes = new Map<string, string | null>()
+    await inBatches(names.filter((n) => agentRunStateFrom(snap, n, host) === 'running'), async (n) => {
+      panes.set(n, await paneAsync(agentSessionName(n), host))
+    })
+    if (generation === remoteGeneration) remoteViews.set(host, { at: Date.now(), snap, created, panes })
+  })()
+    .catch((err: unknown) => { logger.warn({ err, host }, 'activity pass: remote probe failed') })
+    .finally(() => { if (generation === remoteGeneration) remoteProbing.delete(host) })
+}
+
 async function buildActivityPassAsync(): Promise<ActivityPass> {
   const agents = listAgentNames().map((name) => ({ name, host: readAgentRemoteHost(name) }))
 
-  const perHost = new Map<string | null, Awaited<ReturnType<typeof sessionsAsync>>>()
-  await inBatches([...new Set([null, ...agents.map((a) => a.host)])], async (host) => {
-    perHost.set(host, await sessionsAsync(host))
-  })
+  const remoteAgents = new Map<string, string[]>()
+  for (const a of agents) if (a.host) remoteAgents.set(a.host, [...(remoteAgents.get(a.host) ?? []), a.name])
+  for (const [host, names] of remoteAgents) refreshRemoteHost(host, names)
+
+  const local = await sessionsAsync(null)
   const commands = await captureTmuxAsync(null, PANE_COMMANDS_ARGS)
     .then(parsePaneCommands, () => new Map<string, string>())
   const mainPane = await paneAsync(MAIN_CHANNELS_SESSION, null)
 
-  const runState = (name: string, host: string | null): AgentRunState =>
-    agentRunStateFrom(perHost.get(host)!.snap, name, host)
+  const runState = (name: string, host: string | null): AgentRunState | 'unknown' => {
+    if (!host) return agentRunStateFrom(local.snap, name, null)
+    const view = remoteViews.get(host)
+    return view ? agentRunStateFrom(view.snap, name, host) : 'unknown'
+  }
   const panes = new Map<string, string | null>()
-  await inBatches(agents.filter((a) => runState(a.name, a.host) === 'running'), async (a) => {
-    panes.set(a.name, await paneAsync(agentSessionName(a.name), a.host))
+  await inBatches(agents.filter((a) => !a.host && runState(a.name, null) === 'running'), async (a) => {
+    panes.set(a.name, await paneAsync(agentSessionName(a.name), null))
   })
 
   const runningSince = new Map<string, number>()
-  const mainSince = perHost.get(null)!.created.get(MAIN_CHANNELS_SESSION)
+  const mainSince = local.created.get(MAIN_CHANNELS_SESSION)
   if (mainSince !== undefined) runningSince.set(MAIN_AGENT_ID, mainSince)
   for (const a of agents) {
-    const since = perHost.get(a.host)!.created.get(agentSessionName(a.name))
+    const created = a.host ? remoteViews.get(a.host)?.created : local.created
+    const since = created?.get(agentSessionName(a.name))
     if (since !== undefined) runningSince.set(a.name, since)
   }
 
   const entries = assembleEntries({
     mainPane: () => mainPane,
     runState,
-    agentPane: (name) => panes.get(name) ?? null,
+    agentPane: (name, host) => (host ? remoteViews.get(host)?.panes.get(name) : panes.get(name)) ?? null,
     command: (session) => commands.get(session) ?? null,
   })
   return { entries, runningSince }
@@ -200,12 +248,16 @@ async function buildActivityPassAsync(): Promise<ActivityPass> {
 let cachedPass: { at: number; pass: ActivityPass } | null = null
 let passInFlight: Promise<ActivityPass> | null = null
 
-/** The unfiltered pass for the live view: shared for ACTIVITY_CACHE_TTL_MS, and by callers that arrive while it runs. */
-export function collectActivityPassAsync(now: number = Date.now()): Promise<ActivityPass> {
+/**
+ * The unfiltered pass for the live view: shared for ACTIVITY_CACHE_TTL_MS counted from the END of the pass, and by
+ * callers that arrive while it runs.
+ */
+export function collectActivityPassAsync(): Promise<ActivityPass> {
+  const now = Date.now()
   if (cachedPass && now >= cachedPass.at && now - cachedPass.at < ACTIVITY_CACHE_TTL_MS) return Promise.resolve(cachedPass.pass)
   passInFlight ??= buildActivityPassAsync()
     .then((pass) => {
-      cachedPass = { at: now, pass }
+      cachedPass = { at: Date.now(), pass }
       return pass
     })
     .finally(() => { passInFlight = null })

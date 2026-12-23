@@ -7,14 +7,18 @@ import { calibrateLimit, contextLimitForModel } from '../../context-guard.js'
 import { listApprovals, listBlackboardRows } from '../../db.js'
 import { currentDbContext } from '../../db/context.js'
 import { dbxBackendEpoch } from '../../db/facade.js'
-import { getLastToolSpans, getMessageEdgeRows, type MessageEdgeRow } from '../../db/fleet-live.js'
+import {
+  getExclusiveAgentsOfTenant, getLastToolSpans, getMessageEdgeRows, getMessageHead, getMessagesAfter, getSpanHead,
+  getToolSpansAfter, type MessageEdgeRow,
+} from '../../db/fleet-live.js'
 import { readTranscriptTail } from '../active-model.js'
 import { agentDir, listAgentNames, readAgentDisplayName, readAgentModel, readAgentRemoteHost } from '../agent-config.js'
 import { resolveAgentConfigDir } from '../claude-plans.js'
 import { readContextGuardConfig } from '../context-guard-store.js'
 import { collectActivityPassAsync } from '../routes/agents-activity.js'
 import { buildTenantViews, compareAgentsForView } from '../routes/team-tenant-view-data.js'
-import type { AgentRuntime, FleetLiveSources, FleetTopology } from './snapshot.js'
+import type { FleetStreamSources } from './hub.js'
+import type { AgentRuntime, FleetCluster, FleetTopology } from './snapshot.js'
 
 export const RUNTIME_TTL_MS = 10_000
 export const EDGE_TTL_MS = 60_000
@@ -64,15 +68,25 @@ async function runtime(id: string, running: boolean, runningSince: number | null
   return value
 }
 
-async function topology(tenantId: string | null): Promise<FleetTopology> {
+const clusterOf = (t: { id: string; name: string; rootId: string | null; nodes: { id: string }[] }): FleetCluster =>
+  ({ id: t.id, name: t.name, rootId: t.rootId, nodeIds: t.nodes.map((n) => n.id) })
+
+/**
+ * The agents a user of this tenant sees on the Agents screen, in its own cluster only. The derivation is the same for
+ * every non-admin role; the least privileged one is passed, so one shared state serves them all.
+ */
+async function memberTopology(tenantId: string): Promise<FleetTopology> {
+  const { tenants } = await buildTenantViews({ role: 'viewer', tenantId }, () => false)
+  const clusters = tenants.map(clusterOf)
+  return { agentIds: clusters[0]?.nodeIds ?? [], clusters }
+}
+
+async function topology(): Promise<FleetTopology> {
   // The route has already decided that the caller is a global admin. The view derivation asks "is this agent
   // running" only for a field the live view does not use, and the default answer spawns tmux synchronously.
   const { tenants } = await buildTenantViews({ role: 'admin', tenantId: null }, () => false)
-  const clusters = tenants
-    .filter((t) => tenantId === null || t.id === tenantId)
-    .map((t) => ({ id: t.id, name: t.name, rootId: t.rootId, nodeIds: t.nodes.map((n) => n.id) }))
-  if (tenantId !== null) return { agentIds: clusters[0]?.nodeIds ?? [], clusters }
-  // Unfiltered: every agent, also one that is in no enabled tenant's picture.
+  const clusters = tenants.map(clusterOf)
+  // Every agent, also one that is in no enabled tenant's picture.
   const agents = listAgentNames()
     .map((id) => ({ id, label: readAgentDisplayName(id) }))
     .sort(compareAgentsForView)
@@ -101,13 +115,19 @@ export function resetFleetLiveCaches(): void {
   edgeCache.clear()
 }
 
-export const fleetLiveSources: FleetLiveSources = {
+export const fleetLiveSources: FleetStreamSources = {
+  messageHead: getMessageHead,
+  messagesAfter: getMessagesAfter,
+  spanHead: getSpanHead,
+  toolSpansAfter: getToolSpansAfter,
   mainAgentId: MAIN_AGENT_ID,
   activity: () => collectActivityPassAsync(),
   topology,
+  memberTopology,
+  exclusiveAgents: getExclusiveAgentsOfTenant,
   runtime,
-  blackboard: (tenantId) => listBlackboardRows(BLACKBOARD_LIMIT, tenantId),
-  pendingApprovals: (tenantId) => listApprovals({ status: 'pending', tenantId: tenantId ?? undefined, limit: APPROVAL_LIMIT }),
+  blackboard: () => listBlackboardRows(BLACKBOARD_LIMIT),
+  pendingApprovals: () => listApprovals({ status: 'pending', limit: APPROVAL_LIMIT }),
   lastTools: getLastToolSpans,
   messageEdges,
 }

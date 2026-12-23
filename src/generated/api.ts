@@ -225,6 +225,10 @@ export interface KanbanCard {
   created_at?: number;
   updated_at?: number;
   dispatched_at?: number | null;
+  /** Where the work of the card stands. null = not stated (the default, and every card before the column existed). */
+  phase?: 'plan' | 'dev' | 'gates' | 'ci' | 'review' | 'qa' | 'merge' | 'measure' | null;
+  /** Whole-number percent of the card's work, 0..100. null = not stated. Anything else is refused, never rounded. */
+  progress?: number | null;
   /** Who/why a status="waiting" card stalled getting here, when known. Mirrors the blackboard's blocked_by. */
   blocked_by?: string | null;
   blocked_reason?: string | null;

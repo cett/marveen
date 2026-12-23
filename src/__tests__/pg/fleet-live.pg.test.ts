@@ -14,7 +14,9 @@ vi.mock('../../web/agent-config.js', async (importOriginal) => {
 import { MAIN_AGENT_ID } from '../../config.js'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
-import { bearer, FILE_TOKEN, fleetLiveCells, fleetLiveServer, seedFleet, sessionHeaders, token } from '../helpers/fleet-live-cells.js'
+import {
+  bearer, FILE_TOKEN, fleetLiveCells, fleetLiveServer, seedFleet, sessionHeaders, token, writeAfterConnect,
+} from '../helpers/fleet-live-cells.js'
 
 let db: PgTestDb | undefined
 beforeEach(async () => {
@@ -68,6 +70,32 @@ describe('row-level security under the route', () => {
     assertDefaultOnly(r.body)
     // the default tenant's own rows are there, so the cell is not passing on an empty answer
     expect(JSON.stringify(r.body)).toContain(`summary of ${MAIN_AGENT_ID}`)
+  })
+
+  // Under the policies this caller does not see the other tenants' availability rows, so a membership read in its own
+  // context would put agent-a, agent-b and agent-s into the default cluster.
+  it('an agent token gets no node of an agent that belongs only to another tenant, filtered or not', async () => {
+    const agent = await agentBound()
+    for (const path of ['/api/fleet-live', '/api/fleet-live?tenant=default']) {
+      const r = await api.get(path, agent)
+      expect(r.body.nodes.map((n) => n.id), path).toEqual([MAIN_AGENT_ID, 'agent-f'])
+      expect(r.body.tenants.map((t) => t.id), path).toEqual(['default'])
+    }
+    const other = await api.get('/api/fleet-live?tenant=tenant-a', agent)
+    expect(other.status).toBe(200)
+    expect(other.body).toMatchObject({ nodes: [], tenants: [], edges: [] })
+  })
+
+  it('the stream of an agent token stays confined, beside an operator stream that sees the same rows', async () => {
+    const agent = await api.stream('/api/fleet-live/stream', await agentBound())
+    const operator = await api.stream('/api/fleet-live/stream', await token('tok-op', 'admin', 'default'))
+    await agent.until((f) => f.length > 0)
+    await operator.until((f) => f.length > 0)
+    await writeAfterConnect()
+    await operator.until((f) => f.filter((x) => x.type === 'message').length === 3 && f.some((x) => x.type === 'tool_end'))
+    expect(agent.frames.filter((f) => f.type !== 'ping').map((f) => f.type)).toEqual(['snapshot'])
+    expect(agent.frames[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual([MAIN_AGENT_ID, 'agent-f'])
+    expect(JSON.stringify(agent.frames)).not.toMatch(/new in tenant|input new-/)
   })
 
   it('the message counts of the lifted read are not served to the agent token, nor the other way round', async () => {
