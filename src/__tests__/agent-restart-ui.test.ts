@@ -2,10 +2,19 @@
 // late answer may overwrite the detail page. Plain objects stand in for the DOM button.
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   applyProcessControl, clearRestarting, isRestarting, isStillShown, markRestarting, restartLosesConversation,
   restartTargetOf, runAgentRestart, syncRestartButton,
 } from '../../web/modules/agent-restart.js'
+import { loadLang, makeT } from './restart-lang-helper.js'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const DETAIL_MOD = readFileSync(join(__dirname, '../../web/modules/agents-detail.js'), 'utf-8')
+const FEDERATION_MOD = readFileSync(join(__dirname, '../../web/modules/federation.js'), 'utf-8')
+const TOAST_MOD = readFileSync(join(__dirname, '../../web/modules/toast.js'), 'utf-8')
 
 const MAIN = 'main-agent'
 
@@ -116,7 +125,8 @@ function fakeControls() {
     stopBtn: { hidden: true, disabled: false },
   }
 }
-const tFn = (key: string) => key
+// Keys in, with the variables after them: 'agents.toast.agent_restarted|agent-a'. Without variables it is the key itself.
+const tFn = (key: string, vars: Record<string, string> = {}) => [key, ...Object.values(vars)].join('|')
 
 describe('applyProcessControl', () => {
   it('main agent: Start and Stop stay hidden, the status and the tmux line are left alone', () => {
@@ -210,7 +220,7 @@ describe('runAgentRestart: channel confirm', () => {
   it('running channel agent: asks the channel question, declined posts nothing', async () => {
     const h = run('agent-a', true, false)
     await h.done
-    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context')
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context|agent-a')
     expect(h.postGated).not.toHaveBeenCalled()
     expect(isRestarting('agent-a')).toBe(false)
   })
@@ -218,7 +228,7 @@ describe('runAgentRestart: channel confirm', () => {
   it('running channel agent: accepted goes on to the restart', async () => {
     const h = run('agent-a', true, true)
     await h.done
-    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context')
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context|agent-a')
     expect(h.postGated).toHaveBeenCalledWith('/api/agents/agent-a/restart')
   })
 
@@ -233,7 +243,7 @@ describe('runAgentRestart: channel confirm', () => {
     const h = run(MAIN, true, true)
     await h.done
     expect(h.confirmFn).toHaveBeenCalledTimes(1)
-    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.hard_restart')
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.hard_restart|main-agent')
     expect(h.postGated).toHaveBeenCalledWith('/api/marveen/restart')
   })
 })
@@ -270,7 +280,7 @@ describe('runAgentRestart', () => {
     expect(h.els.startBtn.hidden).toBe(true)
     expect(h.els.stopBtn.hidden).toBe(true)
     expect(h.els.uptime.textContent).toBe('tmux: main-session')
-    expect(h.toasts).toEqual(['agents.toast.marveen_restarted'])
+    expect(h.toasts).toEqual(['agents.toast.marveen_restarted|main-agent'])
     expect(h.calls.detail).toEqual([])
     expect(h.calls.reload).toBe(1)
   })
@@ -280,7 +290,7 @@ describe('runAgentRestart', () => {
     await h.run
     expect(h.els.startBtn.hidden).toBe(true)
     expect(h.els.stopBtn.hidden).toBe(true)
-    expect(h.toasts).toEqual(['error-text'])
+    expect(h.toasts).toEqual(['agents.toast.restart_failed|main-agent|error-text'])
     expect(h.calls.reload).toBe(0)
     expect(h.calls.detail).toEqual([])
   })
@@ -290,7 +300,7 @@ describe('runAgentRestart', () => {
     await h.run
     expect(h.els.startBtn.hidden).toBe(true)
     expect(h.els.stopBtn.hidden).toBe(true)
-    expect(h.toasts).toEqual(['agents.toast.restart_cancelled'])
+    expect(h.toasts).toEqual(['agents.toast.restart_cancelled|main-agent'])
     expect(h.calls.reload).toBe(0)
   })
 
@@ -309,7 +319,7 @@ describe('runAgentRestart', () => {
     await h.run
     expect(h.calls.detail).toEqual(['agent-a'])
     expect(h.calls.reload).toBe(1)
-    expect(h.toasts).toEqual(['agents.toast.restarted'])
+    expect(h.toasts).toEqual(['agents.toast.agent_restarted|agent-a'])
     expect(isRestarting('agent-a')).toBe(false)
   })
 
@@ -318,7 +328,7 @@ describe('runAgentRestart', () => {
     await h.run
     expect(isRestarting('agent-a')).toBe(false)
     expect(h.els.stopBtn.hidden).toBe(false)
-    expect(h.toasts).toEqual(['error-text'])
+    expect(h.toasts).toEqual(['agents.toast.restart_failed|agent-a|error-text'])
     // a failed restart can leave the agent stopped: the detail is re-read and the list reloaded
     expect(h.calls.detail).toEqual(['agent-a'])
     expect(h.calls.reload).toBe(1)
@@ -352,5 +362,66 @@ describe('runAgentRestart', () => {
     expect(post).toHaveBeenCalledTimes(1)
     release()
     await h.run
+  })
+})
+
+// Every question and toast about one agent's restart names that agent. The keys below are the ones the restart
+// path shows for a named agent (the main agent's own success toast names it through the brand token {bot}).
+const NAMED_KEYS = [
+  'agents.confirm.restart_channel_context',
+  'agents.confirm.restart_force_busy',
+  'agents.confirm.restart_force_no_pane',
+  'agents.toast.restart_cancelled',
+  'agents.toast.agent_restarted',
+  'agents.toast.restart_failed',
+  'agents.toast.model_restart_busy',
+  'agents.restart_failed',
+]
+
+describe('restart wording names the agent (the real lang files)', () => {
+  for (const lang of ['hu', 'en'] as const) {
+    it(`${lang}: every named key has the {agent} placeholder and shows the name as plain text`, async () => {
+      const dict = await loadLang(lang)
+      const text = makeT(dict)
+      for (const key of NAMED_KEYS) {
+        expect(dict[key], `${lang} ${key}`).toContain('{agent}')
+        const shown = text(key, { agent: 'agent-a', msg: 'error-text' })
+        expect(shown, `${lang} ${key}`).toContain('agent-a')
+        expect(shown, `${lang} ${key}`).not.toMatch(/\{\w+\}/)
+      }
+    })
+  }
+
+  it('hu: the wording stays gender-neutral, no pronoun that would need the agent to have a sex', async () => {
+    const dict = await loadLang('hu')
+    for (const key of NAMED_KEYS) {
+      expect(dict[key], key).not.toMatch(/\b(ő|őt|őket|neki|nála|vele|hozzá)\b/i)
+    }
+  })
+
+  it('hu: the busy question reads as one sentence with the agent name as its subject', async () => {
+    const text = makeT(await loadLang('hu'))
+    expect(text('agents.confirm.restart_force_busy', { agent: 'agent-a' })).toBe(
+      'agent-a épp dolgozik, az újraindítás megszakítaná a futó feladatot. Újraindítod mégis?',
+    )
+  })
+})
+
+// The callers. Each one passes the name of the agent its click was for; the page modules are DOM code, so the
+// wiring is checked on their source.
+describe('restart callers pass the agent name', () => {
+  it('agent detail: the gate gets the clicked agent, and the model-save restart toast names the agent', () => {
+    expect(DETAIL_MOD).toMatch(/postGatedRestart\(url, \{[^}]*agentName: name \}\)/)
+    expect(DETAIL_MOD).toMatch(/'agents\.toast\.model_restart_busy' : 'agents\.restart_failed', \{ agent: name \}\)/)
+  })
+
+  it('federation apply: the gate and the cancel toast name the main agent it restarts', () => {
+    expect(FEDERATION_MOD).toMatch(/postGatedRestart\('\/api\/federation\/apply', \{[^\n]*agentName: agent \}\)/)
+    expect(FEDERATION_MOD).toMatch(/t\('agents\.toast\.restart_cancelled', \{ agent \}\)/)
+  })
+
+  it('toasts are set as text, never as HTML, so the name cannot be read as markup', () => {
+    expect(TOAST_MOD).toMatch(/el\.textContent = msg/)
+    expect(TOAST_MOD).not.toMatch(/el\.innerHTML/)
   })
 })

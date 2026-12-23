@@ -359,16 +359,19 @@ async function refreshAgentDetail(name) {
 // own route. A stopped agent is started by the same call. The request is tied to the agent it was clicked for.
 document.getElementById('agentRestartBtn').addEventListener('click', () => {
   if (!currentAgent) return
+  // The agent the click was for: the questions and toasts name it, whatever page is on screen when they appear.
+  const name = currentAgent.name
   // The controls refreshed are the ones of the agent on screen now, which may not be the one that was restarted.
-  return runAgentRestart(currentAgent.name, {
+  return runAgentRestart(name, {
     mainAgentId: mainAgentId(),
     losesConversation: restartLosesConversation(currentAgent, mainAgentId()),
-    postGated: (url) => postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t }),
+    postGated: (url) => postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t, agentName: name }),
     confirmFn: (message) => confirm(message),
     tFn: t,
     toast: showToast,
-    // apiData carries the full response object for getErrorMessage(); do NOT use err.message
-    errorText: (apiData) => getErrorMessage(apiData, t('agents.toast.restart_failed')),
+    // apiData carries the full response object for getErrorMessage(); do NOT use err.message. The toast wording
+    // (with the agent name) is added by runAgentRestart around this text.
+    errorText: (apiData) => getErrorMessage(apiData),
     refreshDetail: refreshAgentDetail,
     reloadList: () => loadAgents(),
     refreshControls: () => { if (currentAgent) updateProcessControl(currentAgent) },
@@ -824,7 +827,7 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
       document.getElementById('agentDetailModelRestarting').hidden = true
       if (currentAgent) updateProcessControl(currentAgent)
       // The saved model applies at the next start; a busy agent is not cut for it.
-      showToast(t(restartRes.status === 409 ? 'agents.toast.model_restart_busy' : 'agents.restart_failed'))
+      showToast(t(restartRes.status === 409 ? 'agents.toast.model_restart_busy' : 'agents.restart_failed', { agent: name }))
       return
     }
     startModelRestartPolling(name, newModel, triggeredAt)

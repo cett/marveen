@@ -43,7 +43,7 @@ export function runAgentRestart(
     losesConversation?: boolean
     postGated: (url: string) => Promise<{ res: { ok: boolean }; data: unknown; cancelled: boolean }>
     confirmFn: (message: string) => boolean
-    tFn: (key: string) => string
+    tFn: (key: string, vars?: Record<string, string>) => string
     toast: (message: string) => void
     errorText: (apiData: unknown) => string
     refreshDetail: (agentName: string) => Promise<void>

@@ -117,24 +117,27 @@ export async function runAgentRestart(agentName, deps) {
   const { mainAgentId, postGated, confirmFn, tFn, toast, errorText, refreshDetail, reloadList, refreshControls, losesConversation } = deps
   if (isRestarting(agentName)) return
   const { url, isMain } = restartTargetOf(agentName, mainAgentId)
-  if (isMain && !confirmFn(tFn('agents.confirm.hard_restart'))) return
-  if (!isMain && losesConversation && !confirmFn(tFn('agents.confirm.restart_channel_context'))) return
+  // Every question and toast names the agent it is about: the operator may have opened another agent's page by the
+  // time one of them appears. The name goes in as plain text (confirm and toast take text, never HTML).
+  if (isMain && !confirmFn(tFn('agents.confirm.hard_restart', { agentId: agentName }))) return
+  if (!isMain && losesConversation && !confirmFn(tFn('agents.confirm.restart_channel_context', { agent: agentName }))) return
 
   markRestarting(agentName)
   refreshControls()
   try {
     const { res, data, cancelled } = await postGated(url)
     if (cancelled) {
-      toast(tFn('agents.toast.restart_cancelled'))
+      toast(tFn('agents.toast.restart_cancelled', { agent: agentName }))
       return
     }
     // apiData carries the full response body for the error text; a bare network error has none
     if (!res.ok) throw Object.assign(new Error('api call failed'), { apiData: data })
-    toast(tFn(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.restarted'))
+    // The main agent's success toast names it through the brand token {bot} (its display name), not the agent id.
+    toast(tFn(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.agent_restarted', { agent: agentName }))
     if (!isMain) await refreshDetail(agentName).catch((err) => console.warn('agent detail refresh after restart failed', err))
     reloadList()
   } catch (err) {
-    toast(errorText(err?.apiData))
+    toast(tFn('agents.toast.restart_failed', { agent: agentName, msg: errorText(err?.apiData) }))
     // A failed restart can still have stopped the agent (the stop went through, the start did not): re-read it, or the
     // page keeps showing the state from before the click.
     if (!isMain) {

@@ -1,4 +1,4 @@
-import { escapeHtml } from './util.js'
+import { escapeHtml, mainAgentId } from './util.js'
 import { t } from './i18n.js'
 import { showToast } from './toast.js'
 import { getErrorMessage } from './error-message.js'
@@ -210,8 +210,10 @@ async function fedDeletePeer(peerId) {
 async function fedApplyToMainAgent() {
   if (!confirm(t('federation.confirm.apply'))) return
   try {
-    const { res, data, cancelled } = await postGatedRestart('/api/federation/apply', { fetchFn: fetch, confirmFn: confirm, tFn: t, plainBody: '{}' })
-    if (cancelled) { showToast(t('agents.toast.restart_cancelled')); return }
+    // Apply restarts the main agent's channels session (the server's MAIN_CHANNELS_SESSION), so the name is the main agent's.
+    const agent = mainAgentId()
+    const { res, data, cancelled } = await postGatedRestart('/api/federation/apply', { fetchFn: fetch, confirmFn: confirm, tFn: t, plainBody: '{}', agentName: agent })
+    if (cancelled) { showToast(t('agents.toast.restart_cancelled', { agent })); return }
     if (!res.ok) { showToast(t('federation.toast.error', { msg: getErrorMessage(data, 'HTTP ' + res.status) })); return }
     showToast(t('federation.toast.applied'))
   } catch (err) { showToast(t('federation.toast.error', { msg: String(err.message || err) })) }
