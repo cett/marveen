@@ -43,12 +43,21 @@ export interface FleetStreamSources extends FleetLiveSources {
 export interface StreamSink {
   readonly writableLength: number
   readonly writableFinished: boolean
+  readonly destroyed: boolean
+  /** The request this answers: its socket tells what 'close' does not, see isGone. */
+  readonly req: { readonly socket: { readonly destroyed: boolean } }
   writeHead(status: number, headers: Record<string, string>): unknown
   write(chunk: string): boolean
   end(): unknown
   destroy(): unknown
   once(event: 'close', listener: () => void): unknown
 }
+
+/**
+ * The client has left. The 'close' listener alone does not tell: the event may have fired before we listened (the
+ * request is authorized first), and a pipelined response that never got the socket does not get one at all.
+ */
+const isGone = (sink: StreamSink): boolean => sink.destroyed || sink.req.socket.destroyed
 
 /**
  * New rows of an append-only table, by their insertion number. PostgreSQL hands the numbers out at insert time, not at
@@ -73,14 +82,18 @@ class Follower<T> {
     for (const row of await this.read(this.after())) if (this.keyOf(row) <= head) this.seen.add(this.keyOf(row))
   }
 
-  async poll(): Promise<T[]> {
-    const fresh = (await this.read(this.after())).filter((row) => !this.seen.has(this.keyOf(row)))
-    for (const row of fresh) {
+  /** The rows not delivered yet. Nothing moves until commit, so a tick that fails later reads them again. */
+  async peek(): Promise<T[]> {
+    return (await this.read(this.after())).filter((row) => !this.seen.has(this.keyOf(row)))
+  }
+
+  /** The rows of peek are being delivered now. */
+  commit(rows: T[]): void {
+    for (const row of rows) {
       this.seen.add(this.keyOf(row))
       this.top = Math.max(this.top, this.keyOf(row))
     }
     for (const key of this.seen) if (key <= this.after()) this.seen.delete(key)
-    return fresh
   }
 }
 
@@ -142,10 +155,12 @@ export class FleetLiveHub {
 
   /**
    * Answers the request with the stream. False when the cap is reached: nothing was written. Throws when the first
-   * read fails, also with nothing written.
+   * read fails, also with nothing written. A client that has already left is answered with nothing, and true.
    */
   async subscribe(scope: FleetScope, sink: StreamSink): Promise<boolean> {
-    if (this.subscribers.size + this.pending >= MAX_SUBSCRIBERS) return false
+    // No await between this check and the listener below: a client that leaves later is seen by one of the two.
+    if (isGone(sink)) return true
+    if(this.subscribers.size + this.pending >= MAX_SUBSCRIBERS) return false
     let gone = false
     let subscriber: Subscriber | null = null
     sink.once('close', () => {
@@ -162,7 +177,7 @@ export class FleetLiveHub {
       throw err
     }
     this.pending -= 1
-    if (gone) {
+    if (gone || isGone(sink)) {
       this.stopWhenEmpty()
       return true
     }
@@ -225,6 +240,8 @@ export class FleetLiveHub {
   }
 
   private async tick(generation: number): Promise<void> {
+    // Before the reads: those that left without a 'close' go here, and the last of them stops the hub.
+    for (const s of [...this.subscribers]) if (isGone(s.sink)) this.cut(s)
     const running = this.running
     if (!running || generation !== this.generation) return
     try {
@@ -236,12 +253,15 @@ export class FleetLiveHub {
         // The held tools are kept up by the span cursor; only new agents need the full read again.
         const sources = sameAgents ? { ...this.sources, lastTools: () => Promise.resolve(running.state.tools) } : this.sources
         const state = await readFleetState(sources, now, topology)
-        const messages = await running.messages.poll()
-        const spans = await running.spans.poll()
+        const messages = await running.messages.peek()
+        const spans = await running.spans.peek()
         state.tools = mergeTools(state.tools, spans, now)
         return { state, messages, spans, topologyAt: fresh ? running.topologyAt : now }
       })
       if (generation !== this.generation) return
+      // Every read succeeded. Nothing awaits from here to the publish, so what is committed is also sent.
+      running.messages.commit(read.messages)
+      running.spans.commit(read.spans)
       const previous = running.state
       running.state = read.state
       running.topologyAt = read.topologyAt

@@ -2,6 +2,8 @@
 // frame, and how a connection ends. The real reads and the route are in helpers/fleet-live-cells.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import http from 'node:http'
+import net, { type AddressInfo } from 'node:net'
 import {
   CURSOR_OVERLAP, FleetLiveHub, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS, MAX_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS,
   TICK_MS, TOPOLOGY_TTL_MS, type FleetStreamSources, type StreamSink,
@@ -14,11 +16,12 @@ const START = 1_800_000_000_000
 class Sink extends EventEmitter implements StreamSink {
   writableLength = 0
   writableFinished = false
+  destroyed = false
+  req = { socket: { destroyed: false } }
   status: number | null = null
   headers: Record<string, string> = {}
   chunks: string[] = []
   ended = false
-  destroyed = false
   writeHead(status: number, headers: Record<string, string>): void { this.status = status; this.headers = headers }
   write(chunk: string): boolean { this.chunks.push(chunk); return true }
   end(): void { this.ended = true }
@@ -43,13 +46,14 @@ function fleet() {
     spans: [] as StreamSpanRow[],
     calls: [] as string[],
     broken: false,
+    failing: null as string | null,
     head: 0,
     edges: [] as MessageEdgeRow[],
     labels: {} as Record<string, string>,
   }
   const read = <T>(name: string, value: () => T): Promise<T> => {
     world.calls.push(name)
-    return world.broken ? Promise.reject(new Error('source down')) : Promise.resolve(value())
+    return world.broken || world.failing === name ?Promise.reject(new Error('source down')) : Promise.resolve(value())
   }
   const sources: FleetStreamSources = {
     mainAgentId: 'main-x',
@@ -253,6 +257,19 @@ describe('frames', () => {
     expect(sink.changes.map(label)).toEqual(['message 99', 'message 101'])
   })
 
+  it('what a failed tick had already read is delivered by the next one, once', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.messages.push(message(1, 'agent-a', 'main-x', 'tenant-a'))
+    world.spans.push(span(1, 'agent-a', 'tenant-a'))
+    world.failing = 'spansAfter'
+    await tick()
+    expect(sink.changes).toEqual([])
+    world.failing = null
+    await tick(3)
+    expect(sink.changes.map(label)).toEqual(['message 1', 'tool_end input 1'])
+  })
+
   it('changed edge counts come as the whole list; a message alone does not change them', async () => {
     const { world, hub } = fleet()
     const sink = await join(hub)
@@ -361,5 +378,97 @@ describe('confinement of the frames after the first', () => {
     expect(later).toHaveLength(1)
     expect(later[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['main-x', 'agent-b'])
     expect(later[0]!.data.tenants.map((t: { id: string }) => t.id)).toEqual(['tenant-b'])
+  })
+})
+
+// A client that left is not always announced: 'close' can fire before the hub listens, and a pipelined response never
+// gets one. Such a subscriber would hold a place and keep the poller running until the lifetime ends.
+describe('a client that left without a close event', () => {
+  it('already gone at subscribe: nothing is read, written or armed', async () => {
+    const { world, hub } = fleet()
+    for (const leave of [(s: Sink) => { s.destroyed = true }, (s: Sink) => { s.req.socket.destroyed = true }]) {
+      const sink = new Sink()
+      leave(sink)
+      expect(await hub.subscribe(ALL, sink)).toBe(true)
+      expect([sink.status, sink.chunks, hub.subscriberCount, world.calls, vi.getTimerCount()]).toEqual([null, [], 0, [], 0])
+    }
+  })
+
+  it('gone during the first read: nothing is written and nothing stays running', async () => {
+    const { hub } = fleet()
+    const sink = new Sink()
+    const joined = hub.subscribe(ALL, sink)
+    sink.req.socket.destroyed = true
+    await joined
+    expect([sink.status, sink.chunks, hub.subscriberCount, vi.getTimerCount()]).toEqual([null, [], 0, 0])
+  })
+
+  it('gone later: the next tick drops it, and the hub stops with the last one', async () => {
+    const { world, hub } = fleet()
+    const lost = await join(hub)
+    const fine = await join(hub)
+    lost.req.socket.destroyed = true
+    await tick()
+    expect([lost.destroyed, hub.subscriberCount]).toEqual([true, 1])
+    fine.req.socket.destroyed = true
+    world.calls.length = 0
+    await tick(60)
+    expect([world.calls, vi.getTimerCount(), hub.subscriberCount]).toEqual([[], 0, 0])
+  })
+})
+
+describe('a client that left, over real HTTP', () => {
+  let server: http.Server
+  let port: number
+  let handle: (res: http.ServerResponse) => Promise<void>
+
+  beforeEach(async () => {
+    vi.useRealTimers()
+    server = http.createServer((_req, res) => { void handle(res) })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    port = (server.address() as AddressInfo).port
+  })
+  afterEach(async () => {
+    server.closeAllConnections()
+    await new Promise((done) => server.close(done))
+  })
+
+  const request = 'GET /stream HTTP/1.1\r\nHost: localhost\r\n\r\n'
+  const connect = (data: string): Promise<net.Socket> => new Promise((done) => {
+    const socket = net.connect(port, '127.0.0.1', () => { socket.write(data, () => done(socket)) })
+    socket.on('data', () => {})
+  })
+
+  it('left while the request was still being authorized', async () => {
+    const { world, hub } = fleet()
+    let client: net.Socket | undefined
+    let answered = false
+    handle = async (res) => {
+      const closed = new Promise((r) => res.once('close', r))
+      await vi.waitFor(() => expect(client).toBeDefined())
+      client!.destroy()
+      await closed // the route reaches the hub only after the 'close' event
+      await hub.subscribe(ALL, res)
+      answered = true
+    }
+    client = await connect(request)
+    await vi.waitFor(() => expect(answered).toBe(true))
+    expect([hub.subscriberCount, world.calls]).toEqual([0, []])
+    hub.stop()
+  })
+
+  it('pipelined responses that never got the socket are dropped too', async () => {
+    const { world, hub } = fleet()
+    let joined = 0
+    handle = async (res) => { await hub.subscribe(ALL, res); joined += 1 }
+    const client = await connect(request + request)
+    await vi.waitFor(() => expect(joined).toBe(2))
+    expect(hub.subscriberCount).toBe(2)
+    client.destroy()
+    await vi.waitFor(() => expect(hub.subscriberCount).toBe(0), { timeout: 3 * TICK_MS })
+    world.calls.length = 0
+    await new Promise((r) => setTimeout(r, 1.5 * TICK_MS))
+    expect(world.calls).toEqual([])
+    hub.stop()
   })
 })
