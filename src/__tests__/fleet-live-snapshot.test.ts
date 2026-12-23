@@ -18,7 +18,13 @@ function sources(over: Partial<FleetLiveSources> = {}): FleetLiveSources {
       ],
       runningSince: new Map([['main-x', 1_799_999_000]]),
     }),
-    topology: () => Promise.resolve({ agentIds: ['main-x', 'agent-a', 'agent-new'], clusters: [] }),
+    topology: () => Promise.resolve({
+      agentIds: ['main-x', 'agent-a', 'agent-new'],
+      clusters: [
+        { id: 'tenant-a', name: 'A', rootId: 'main-x', nodeIds: ['main-x', 'agent-a', 'agent-new'] },
+        { id: 'tenant-b', name: 'B', rootId: 'main-x', nodeIds: ['main-x'] },
+      ],
+    }),
     runtime: (id, running) => Promise.resolve({ label: `L ${id}`, model: running ? 'model-1' : null, contextPercent: null }),
     blackboard: () => Promise.resolve([]),
     pendingApprovals: () => Promise.resolve([]),
@@ -40,20 +46,50 @@ describe('buildFleetSnapshot', () => {
     ])
   })
 
-  it('asks each source for the windows and the tenant of the request', async () => {
+  it('asks each source once for the windows, unfiltered', async () => {
     const asked: unknown[] = []
     await build(sources({
-      blackboard: (t) => { asked.push(['board', t]); return Promise.resolve([]) },
-      pendingApprovals: (t) => { asked.push(['approvals', t]); return Promise.resolve([]) },
-      lastTools: (ids, since, t) => { asked.push(['tools', ids.length, since, t]); return Promise.resolve([]) },
+      lastTools: (ids, since) => { asked.push(['tools', ids.length, since]); return Promise.resolve([]) },
       messageEdges: (since) => { asked.push(['edges', since]); return Promise.resolve([]) },
     }), 'tenant-a')
     expect(asked).toEqual([
-      ['board', 'tenant-a'],
-      ['approvals', 'tenant-a'],
-      ['tools', 3, NOW - LAST_TOOL_LOOKBACK_MS, 'tenant-a'],
+      ['tools', 3, NOW - LAST_TOOL_LOOKBACK_MS],
       ['edges', NOW / 1000 - LIVE_EDGE_WINDOW_SECONDS],
     ])
+  })
+
+  const tool = (tenant_id: string | null, end_ms: number, name: string) =>
+    ({ agent_id: 'main-x', tenant_id, operation: `tool.${name}`, status: 'ok', start_ms: end_ms, end_ms, attributes: null })
+  const boardRow = (agent_id: string, tenant_id: string) =>
+    ({ id: agent_id, agent_id, status: 'active' as const, summary: `of ${agent_id}`, task_ref: null, blocked_by: null, blocked_reason: null, updated_at: 1, tenant_id })
+  const approval = (id: string, tenant_id: string) => ({
+    id, agent_id: 'main-x', category: 'email_send', action_description: 'private', action_payload: 'private',
+    status: 'pending' as const, timeout_at: null, telegram_message_id: null, requested_at: 7, resolved_at: null, resolved_by: null, tenant_id,
+  })
+  const shared = () => sources({
+    blackboard: () => Promise.resolve([boardRow('main-x', 'tenant-b'), boardRow('agent-a', 'tenant-a')]),
+    pendingApprovals: () => Promise.resolve([approval('ap-a', 'tenant-a'), approval('ap-b', 'tenant-b')]),
+    lastTools: () => Promise.resolve([tool('tenant-b', 9000, 'Newer'), tool('tenant-a', 5000, 'Older'), tool(null, 12_000, 'None')]),
+  })
+  const shape = (n: { blackboard: { summary: string } | null; approvals: { id: string }[]; lastTool: { name: string } | null }) =>
+    [n.blackboard?.summary ?? null, n.approvals.map((x) => x.id), n.lastTool?.name ?? null]
+
+  it('a tenant filter keeps that tenant only, and the newest tool of that tenant; unfiltered takes the newest of all', async () => {
+    expect(shape((await build(shared())).nodes[0]!)).toEqual(['of main-x', ['ap-a', 'ap-b'], 'None'])
+    const a = await build(shared(), 'tenant-a')
+    expect(shape(a.nodes[0]!)).toEqual([null, ['ap-a'], 'Older'])
+    expect(a.tenants.map((t) => t.id)).toEqual(['tenant-a'])
+    const b = await build(shared(), 'tenant-b')
+    expect(b.nodes.map((n) => n.id)).toEqual(['main-x'])
+    expect(shape(b.nodes[0]!)).toEqual(['of main-x', ['ap-b'], 'Newer'])
+  })
+
+  it('a confined caller gets its tenant whatever it asks, and nothing when it asks for another', async () => {
+    const confined = (tenantId: string | null) => buildFleetSnapshot({ tenantId, confine: 'tenant-b', now: NOW }, shared())
+    const own = await confined(null)
+    expect(own).toEqual(await build(shared(), 'tenant-b'))
+    expect(await confined('tenant-b')).toEqual(own)
+    expect(await confined('tenant-a')).toMatchObject({ tenant: 'tenant-a', tenants: [], nodes: [], edges: [] })
   })
 
   it('edges: summed over tenants and spellings, strangers and self-messages left out; a tenant keeps its own only', async () => {
@@ -75,9 +111,9 @@ describe('buildFleetSnapshot', () => {
   it('last tool: seconds, cut summary, the operation names it when the attributes are broken', async () => {
     const s = await build(sources({
       lastTools: () => Promise.resolve([
-        { agent_id: 'agent-a', operation: 'tool.Grep', status: 'ok', start_ms: 5000, end_ms: null, attributes: '{broken' },
+        { agent_id: 'agent-a', tenant_id: null, operation: 'tool.Grep', status: 'ok', start_ms: 5000, end_ms: null, attributes: '{broken' },
         {
-          agent_id: 'main-x', operation: 'tool.Bash', status: 'error', start_ms: 1000, end_ms: 9999,
+          agent_id: 'main-x', tenant_id: null, operation: 'tool.Bash', status: 'error', start_ms: 1000, end_ms: 9999,
           attributes: JSON.stringify({ tool_name: 'Bash', input_summary: 'x'.repeat(500) }),
         },
       ]),

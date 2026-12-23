@@ -64,15 +64,12 @@ async function runtime(id: string, running: boolean, runningSince: number | null
   return value
 }
 
-async function topology(tenantId: string | null): Promise<FleetTopology> {
+async function topology(): Promise<FleetTopology> {
   // The route has already decided that the caller is a global admin. The view derivation asks "is this agent
   // running" only for a field the live view does not use, and the default answer spawns tmux synchronously.
   const { tenants } = await buildTenantViews({ role: 'admin', tenantId: null }, () => false)
-  const clusters = tenants
-    .filter((t) => tenantId === null || t.id === tenantId)
-    .map((t) => ({ id: t.id, name: t.name, rootId: t.rootId, nodeIds: t.nodes.map((n) => n.id) }))
-  if (tenantId !== null) return { agentIds: clusters[0]?.nodeIds ?? [], clusters }
-  // Unfiltered: every agent, also one that is in no enabled tenant's picture.
+  const clusters = tenants.map((t) => ({ id: t.id, name: t.name, rootId: t.rootId, nodeIds: t.nodes.map((n) => n.id) }))
+  // Every agent, also one that is in no enabled tenant's picture.
   const agents = listAgentNames()
     .map((id) => ({ id, label: readAgentDisplayName(id) }))
     .sort(compareAgentsForView)
@@ -106,8 +103,8 @@ export const fleetLiveSources: FleetLiveSources = {
   activity: () => collectActivityPassAsync(),
   topology,
   runtime,
-  blackboard: (tenantId) => listBlackboardRows(BLACKBOARD_LIMIT, tenantId),
-  pendingApprovals: (tenantId) => listApprovals({ status: 'pending', tenantId: tenantId ?? undefined, limit: APPROVAL_LIMIT }),
+  blackboard: () => listBlackboardRows(BLACKBOARD_LIMIT),
+  pendingApprovals: () => listApprovals({ status: 'pending', limit: APPROVAL_LIMIT }),
   lastTools: getLastToolSpans,
   messageEdges,
 }

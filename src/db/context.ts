@@ -79,8 +79,9 @@ export const SKILL_GRANTS_JOB = 'skill-grants'
 export const SKILL_HOME_JOB = 'skill-home'
 
 /**
- * The read of GET /api/fleet-live: the whole fleet in one picture, across tenants. READ ONLY. Opened by the route only,
- * after its global-admin check, and never for a token that is bound to an agent (src/web/routes/fleet-live.ts).
+ * The reads of the fleet live view: the whole fleet in one picture, across tenants. READ ONLY. Opened by
+ * src/web/routes/fleet-live.ts after its global-admin check, and by the stream hub it starts (src/web/fleet-live/hub.ts).
+ * A token bound to an agent reads through it too and is confined to its own tenant in code (composeSnapshot).
  */
 export const FLEET_LIVE_JOB = 'fleet-live'
 
