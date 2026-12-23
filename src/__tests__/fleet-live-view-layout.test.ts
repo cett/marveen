@@ -2,7 +2,7 @@
 // capacity and the cluster rules are cells. The main agent is in the centre; the others sit on the ellipse, grouped by
 // tenant cluster.
 import { describe, it, expect } from 'vitest'
-import { BOX, LABEL_BOTTOM, LABEL_TOP, LABEL_W, RING_CAPACITY, layoutFleet, overlap } from '../../web/modules/fleet-live-layout.js'
+import { BOX, CHIP_BOX, LABEL_W, NAME_BOX, RING_CAPACITY, layoutFleet, overlap } from '../../web/modules/fleet-live-layout.js'
 
 function ids(n: number, prefix = 'agent-') {
   return Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(2, '0')}`)
@@ -22,11 +22,20 @@ describe('layoutFleet', () => {
     expect(hidden).toEqual([])
     expect(overlap(positions)).toBeNull()
     for (const [id, p] of positions) {
-      expect(p.x - LABEL_W / 2, id).toBeGreaterThanOrEqual(0)
-      expect(p.x + LABEL_W / 2, id).toBeLessThanOrEqual(BOX.w)
-      expect(p.y - LABEL_TOP, id).toBeGreaterThanOrEqual(0)
-      expect(p.y + LABEL_BOTTOM, id).toBeLessThanOrEqual(BOX.h)
+      expect(p.x + NAME_BOX.x0, id).toBeGreaterThanOrEqual(0)
+      expect(p.x + NAME_BOX.x1, id).toBeLessThanOrEqual(BOX.w)
+      expect(p.y + NAME_BOX.y0, id).toBeGreaterThanOrEqual(0)
+      expect(p.y + CHIP_BOX.y1, id).toBeLessThanOrEqual(BOX.h)
     }
+  })
+
+  it('keeps the fourteen of the all-tenant view clear when they form two clusters (the gap between clusters costs room)', () => {
+    const order = ['main', ...ids(13)]
+    const clusters = [{ id: 'one', nodeIds: order.slice(0, 9) }, { id: 'two', nodeIds: order.slice(9) }]
+    const { positions, hidden } = layoutFleet({ order, clusters, mainId: 'main' })
+    expect(positions.size).toBe(14)
+    expect(hidden).toEqual([])
+    expect(overlap(positions)).toBeNull()
   })
 
   it('draws no more than the ring capacity, names the rest as hidden in snapshot order, and still never overlaps', () => {
@@ -100,7 +109,12 @@ describe('overlap', () => {
     expect(overlap(touching)).toEqual(['a', 'b'])
     const apart = new Map([['a', { x: 100, y: 100 }], ['b', { x: 100 + LABEL_W, y: 100 }]])
     expect(overlap(apart)).toBeNull()
-    const stacked = new Map([['a', { x: 100, y: 100 }], ['b', { x: 100, y: 100 + LABEL_TOP + LABEL_BOTTOM }]])
+    // the name box of b starts where the name box of a ends: they touch and do not overlap
+    // b's name box starts where a's chip ends: stacked exactly that far apart, they touch and do not overlap
+    const stacked = new Map([['a', { x: 100, y: 100 }], ['b', { x: 100, y: 100 + CHIP_BOX.y1 + Math.abs(NAME_BOX.y0) }]])
     expect(overlap(stacked)).toBeNull()
+    // a chip under a and a name box of b collide when b starts inside the chip's band
+    const chipHit = new Map([['a', { x: 100, y: 100 }], ['b', { x: 100, y: 100 + CHIP_BOX.y0 + 5 }]])
+    expect(overlap(chipHit)).toEqual(['a', 'b'])
   })
 })

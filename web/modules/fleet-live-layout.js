@@ -12,19 +12,23 @@
 // line take a label box of LABEL_W x LABEL_TOP/LABEL_BOTTOM; overlap() checks that label boxes never touch.
 
 /** the view box the layout is computed for */
-export const BOX = Object.freeze({ w: 1150, h: 790 })
-/** the ellipse of the ring (radii in view-box units) */
-export const OUTER = Object.freeze({ rx: 430, ry: 300 })
+export const BOX = Object.freeze({ w: 1150, h: 860 })
+/** the ellipse of the ring (radii in view-box units); the chips under the bottom nodes must stay inside BOX.h */
+export const OUTER = Object.freeze({ rx: 470, ry: 330 })
 /** agents on the ring besides the main agent; more are hidden, see the header */
 export const RING_CAPACITY = 13
 /** the avatar radius of a node */
 export const NODE_RADIUS = 30
-/** the box one node and its label take, centred on the node centre (x - W/2 .. x + W/2, y - top .. y + bottom) */
+/**
+ * The boxes one node takes, relative to its centre. The name box is the avatar, the name and the state line; the chip box
+ * is the tool or block chip under it, which is never wider than CHIP_W (the renderer enforces it). overlap() checks both.
+ */
 export const LABEL_W = 150
-export const LABEL_TOP = 40
-export const LABEL_BOTTOM = 70
+export const NAME_BOX = Object.freeze({ x0: -LABEL_W / 2, x1: LABEL_W / 2, y0: -40, y1: 74 })
+export const CHIP_W = 90
+export const CHIP_BOX = Object.freeze({ x0: -CHIP_W / 2, x1: CHIP_W / 2, y0: 78, y1: 96 })
 /** the empty angle (radians) between two tenant clusters on the ring */
-export const CLUSTER_GAP = 0.12
+export const CLUSTER_GAP = 0.08
 
 /**
  * Lay out the agents.
@@ -86,13 +90,16 @@ function round(n) {
  */
 export function overlap(positions) {
   const ids = [...positions.keys()]
+  const boxesOf = (p) => [NAME_BOX, CHIP_BOX].map((b) => ({ x0: p.x + b.x0, x1: p.x + b.x1, y0: p.y + b.y0, y1: p.y + b.y1 }))
   for (let i = 0; i < ids.length; i += 1) {
     for (let j = i + 1; j < ids.length; j += 1) {
-      const a = positions.get(ids[i])
-      const b = positions.get(ids[j])
-      const separateX = Math.abs(a.x - b.x) >= LABEL_W
-      const separateY = a.y + LABEL_BOTTOM <= b.y - LABEL_TOP || b.y + LABEL_BOTTOM <= a.y - LABEL_TOP
-      if (!separateX && !separateY) return [ids[i], ids[j]]
+      const pa = boxesOf(positions.get(ids[i]))
+      const pb = boxesOf(positions.get(ids[j]))
+      for (const a of pa) {
+        for (const b of pb) {
+          if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) return [ids[i], ids[j]]
+        }
+      }
     }
   }
   return null

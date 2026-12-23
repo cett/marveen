@@ -13,3 +13,6 @@ export function initialsOf(label: string | null | undefined): string
 export function packetWidth(text: string): number
 export function arcDash(percent: number | null, length: number): string
 export function createGraph(svg: any, handlers: { onNodeClick(id: string): void; onPacketClick(key: string): void; reduced: boolean }): any
+export const CHIP_MAX: number
+export const CHIP_TEXT_MAX: number
+export function chipWidth(text: string): number

@@ -2,7 +2,8 @@
 // avatar colour and initials, the packet chip width and the dash of the context arc. The DOM part is checked in the
 // browser by the QA pass; these helpers are pure.
 import { describe, it, expect } from 'vitest'
-import { arcDash, avatarHue, curveControl, curvePath, initialsOf, packetWidth, pointOnCurve } from '../../web/modules/fleet-live-graph.js'
+import { arcDash, avatarHue, chipWidth, CHIP_MAX, CHIP_TEXT_MAX, curveControl, curvePath, initialsOf, packetWidth, pointOnCurve } from '../../web/modules/fleet-live-graph.js'
+import { CHIP_W } from '../../web/modules/fleet-live-layout.js'
 
 describe('the curve of an edge', () => {
   it('starts at a and ends at b, and the middle is bent to one side only', () => {
@@ -59,6 +60,14 @@ describe('chips and arcs', () => {
     expect(packetWidth('')).toBeCloseTo(14)
     expect(packetWidth('x'.repeat(10))).toBeCloseTo(10 * 4.9 + 14)
     expect(packetWidth('x'.repeat(500))).toBe(440)
+  })
+
+  it('never makes a node chip wider than a node label box, and cuts its text so the text fits', () => {
+    expect(chipWidth('')).toBeCloseTo(12)
+    expect(chipWidth('x'.repeat(CHIP_TEXT_MAX))).toBeLessThanOrEqual(CHIP_W)
+    expect(chipWidth('x'.repeat(500))).toBe(CHIP_MAX)
+    expect(CHIP_MAX).toBe(CHIP_W)
+    expect(chipWidth('x'.repeat(CHIP_TEXT_MAX + 1))).toBe(CHIP_W) // the cut text is always this long at most
   })
 
   it('draws the context arc as a dash of the percent, and an unknown percent as a short dash', () => {

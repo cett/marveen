@@ -140,8 +140,8 @@
 .fl-tool-error rect { stroke: var(--danger, #c0392b); }
 .fl-block rect { fill: var(--warning-soft, rgba(245, 158, 11, 0.16)); stroke: var(--warning, #b45309); }
 .fl-block text { fill: var(--text); }
-.fl-appr rect { fill: var(--info-soft, rgba(37, 99, 235, 0.14)); stroke: var(--info, #2563eb); }
-.fl-appr text { fill: var(--info, #2563eb); font-size: 10px; pointer-events: none; }
+.fl-appr circle { fill: var(--info, #2563eb); stroke: var(--bg-card); stroke-width: 2; }
+.fl-appr text { fill: #fff; font-size: 10px; font-weight: 600; pointer-events: none; }
 .fl-flash rect { stroke: var(--success, #1f8a4c); stroke-width: 2; }
 
 .fl-packet { cursor: pointer; outline: none; }

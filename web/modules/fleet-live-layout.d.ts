@@ -3,8 +3,9 @@ export const OUTER: { readonly rx: number; readonly ry: number }
 export const RING_CAPACITY: number
 export const NODE_RADIUS: number
 export const LABEL_W: number
-export const LABEL_TOP: number
-export const LABEL_BOTTOM: number
+export const NAME_BOX: { readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number }
+export const CHIP_W: number
+export const CHIP_BOX: { readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number }
 export const CLUSTER_GAP: number
 export function layoutFleet(input: {
   order: string[]

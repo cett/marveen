@@ -14,6 +14,7 @@
 // of its edge for PACKET_STATIC_MS. Pause stops tick(), so nothing moves while the user reads.
 
 import { contextTone, edgeKey, edgeList, edgeWidth, preview, PREVIEW_CHARS, toneOf, toolChip } from './fleet-live-state.js'
+import { CHIP_W } from './fleet-live-layout.js'
 
 const NS = 'http://www.w3.org/2000/svg'
 /** the state ring around an avatar */
@@ -85,6 +86,16 @@ export function packetWidth(text) {
   return Math.min(440, [...String(text)].length * 4.9 + 14)
 }
 
+/** A node chip (tool, block, approval) is never wider than the label box of a node, so two neighbours never collide. */
+export const CHIP_MAX = CHIP_W
+/** the characters a node chip shows (about 6 px each at the chip's font size, with 12 px of padding) */
+export const CHIP_TEXT_MAX = Math.floor((CHIP_MAX - 12) / 6)
+
+/** The width of a node chip for its text. */
+export function chipWidth(text) {
+  return Math.min(CHIP_MAX, [...String(text)].length * 6 + 12)
+}
+
 /** The dash pattern of a context arc of `percent` (circumference `length`); unknown gets a short dash. */
 export function arcDash(percent, length) {
   if (percent == null) return '2.5 7'
@@ -127,9 +138,10 @@ export function createGraph(svg, handlers) {
     const blockRect = el('rect', { x: -110, y: 78, width: 220, height: 18, rx: 4 })
     const blockText = el('text', { x: 0, y: 90.5, 'text-anchor': 'middle' })
     blockGroup.append(blockRect, blockText)
-    const apprGroup = el('g', { class: 'fl-chip fl-appr', visibility: 'hidden' })
-    const apprRect = el('rect', { x: -70, y: -62, width: 140, height: 16, rx: 4 })
-    const apprText = el('text', { x: 0, y: -50.5, 'text-anchor': 'middle' })
+    // a waiting approval is a small badge beside the avatar (its count), inside the node's label box
+    const apprGroup = el('g', { class: 'fl-appr', visibility: 'hidden' })
+    const apprRect = el('circle', { cx: 30, cy: -34, r: 9 })
+    const apprText = el('text', { x: 30, y: -30.5, 'text-anchor': 'middle' })
     apprGroup.append(apprRect, apprText)
     const title = el('title')
     g.append(ring, arc, avatar, initials, name, state, toolGroup, blockGroup, apprGroup, title)
@@ -141,7 +153,10 @@ export function createGraph(svg, handlers) {
       }
     })
     layers.nodes.appendChild(g)
-    const entry = { g, ring, arc, avatar, initials, name, state, toolGroup, toolText, blockGroup, blockText, apprGroup, apprText, title, toolFlashUntil: 0 }
+    const entry = {
+      g, ring, arc, avatar, initials, name, state, toolGroup, toolText, toolRect, blockGroup, blockText, blockRect,
+      apprGroup, apprText, apprRect, title, toolFlashUntil: 0,
+    }
     nodes.set(id, entry)
     return entry
   }
@@ -296,15 +311,30 @@ export function createGraph(svg, handlers) {
     const blocked = node.blackboard && node.blackboard.status === 'blocked'
     const tool = blocked ? null : toolChip(node, ctx.nowSec, ctx.units)
     entry.blockGroup.setAttribute('visibility', blocked ? 'visible' : 'hidden')
-    if (blocked) setText(entry.blockText, preview(node.blackboard.blockedReason || node.blackboard.summary || '', 34))
+    if (blocked) {
+      setText(entry.blockText, preview(node.blackboard.blockedReason || node.blackboard.summary || '', CHIP_TEXT_MAX))
+      sizeChip(entry.blockRect, entry.blockText.textContent)
+    }
     entry.toolGroup.setAttribute('visibility', tool ? 'visible' : 'hidden')
     entry.toolGroup.setAttribute('opacity', tool ? tool.opacity.toFixed(2) : '1')
     entry.toolGroup.classList.toggle('fl-tool-error', Boolean(tool && !tool.ok))
-    if (tool) setText(entry.toolText, tool.text)
+    if (tool) {
+      setText(entry.toolText, preview(tool.text, CHIP_TEXT_MAX))
+      sizeChip(entry.toolRect, entry.toolText.textContent)
+    }
 
     const approvals = node.approvals.length
     entry.apprGroup.setAttribute('visibility', approvals > 0 ? 'visible' : 'hidden')
-    if (approvals > 0) setText(entry.apprText, ctx.t('fleet.live.approvals', { n: approvals }))
+    if (approvals > 0) {
+      setText(entry.apprText, approvals > 9 ? '9+' : String(approvals))
+      entry.apprGroup.setAttribute('aria-label', ctx.t('fleet.live.approvals', { n: approvals }))
+    }
+  }
+
+  function sizeChip(rect, text) {
+    const width = chipWidth(text)
+    rect.setAttribute('x', String(-width / 2))
+    rect.setAttribute('width', String(width))
   }
 
   function paintEdges(view) {

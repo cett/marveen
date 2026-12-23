@@ -37,7 +37,7 @@ function keysUsed(source: string): string[] {
 describe('the markup of the live view', () => {
   it('has one root with the id the Agents page toggle uses, and the graph inside it', () => {
     expect(HTML).toMatch(/<section class="fleet-live" id="agentsLiveView" data-fl="root" hidden/)
-    expect(HTML).toMatch(/<svg class="fleet-graph" data-fl="graph" viewBox="0 0 1150 790"/)
+    expect(HTML).toMatch(/<svg class="fleet-graph" data-fl="graph" viewBox="0 0 1150 860"/)
     expect(HTML).toContain('id="agentsViewLive" data-view="live"')
   })
 
