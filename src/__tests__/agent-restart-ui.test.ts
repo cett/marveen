@@ -177,23 +177,21 @@ describe('applyProcessControl while a restart runs', () => {
 // A running sub-agent with a channel loses its conversation on restart: the restart asks first. A stopped agent,
 // a channel-less agent and the main agent (its own confirm already says so) do not get the extra question.
 describe('restartLosesConversation', () => {
-  it('true for a running sub-agent with any channel', () => {
-    for (const flag of ['hasTelegram', 'hasSlack', 'hasDiscord', 'hasTeams']) {
-      expect(restartLosesConversation({ name: 'agent-a', running: true, [flag]: true }, MAIN)).toBe(true)
-    }
+  it('true for a running sub-agent with a channel (the server says so, whatever the provider)', () => {
+    expect(restartLosesConversation({ name: 'agent-a', running: true, hasChannel: true }, MAIN)).toBe(true)
   })
 
   it('false for a running sub-agent without a channel', () => {
+    expect(restartLosesConversation({ name: 'agent-a', running: true, hasChannel: false }, MAIN)).toBe(false)
     expect(restartLosesConversation({ name: 'agent-a', running: true }, MAIN)).toBe(false)
-    expect(restartLosesConversation({ name: 'agent-a', running: true, hasTelegram: false }, MAIN)).toBe(false)
   })
 
   it('false for a stopped agent, even with a channel', () => {
-    expect(restartLosesConversation({ name: 'agent-a', running: false, hasTelegram: true }, MAIN)).toBe(false)
+    expect(restartLosesConversation({ name: 'agent-a', running: false, hasChannel: true }, MAIN)).toBe(false)
   })
 
   it('false for the main agent, even running with a channel', () => {
-    expect(restartLosesConversation({ name: MAIN, running: true, hasTelegram: true }, MAIN)).toBe(false)
+    expect(restartLosesConversation({ name: MAIN, running: true, hasChannel: true }, MAIN)).toBe(false)
   })
 })
 

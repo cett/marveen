@@ -32,7 +32,7 @@ export function applyProcessControl(
 ): void
 
 export function restartLosesConversation(
-  agent: { name: string; running?: boolean; hasTelegram?: boolean; hasSlack?: boolean; hasDiscord?: boolean; hasTeams?: boolean },
+  agent: { name: string; running?: boolean; hasChannel?: boolean },
   mainAgentId: string,
 ): boolean
 

@@ -23,6 +23,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 - **[API]** `POST /api/agents/:name/restart` records the agent's desired run state the way `POST /api/agents/:name/start`
   does (`addDesiredAgent` on success or conflict). A restarted stopped agent is brought back by the monitor after a
   shared tmux-server restart or a reboot. A refused or failed restart records nothing.
+- **[API]** Agent responses (`GET /api/agents`, `GET /api/agents/:name`) carry `hasChannel`: the launch's own channel rule
+  (a token of the agent's provider, or the legacy Telegram token for a Telegram agent), from one shared function
+  (`src/web/agent-channel-presence.ts`) that the launch also uses. Presence only, the token value is never returned.
+  The restart confirm for a running channel agent reads this field.
 
 ### Admin role
 

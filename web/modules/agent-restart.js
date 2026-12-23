@@ -15,19 +15,18 @@ export function restartTargetOf(agentName, mainAgentId) {
   return { url: `/api/agents/${encodeURIComponent(agentName)}/restart`, isMain: false }
 }
 
-const CHANNEL_FLAGS = ['hasTelegram', 'hasSlack', 'hasDiscord', 'hasTeams']
-
 /**
  * True when restarting this agent drops the conversation in progress: a running sub-agent with a channel. A channel
  * agent always starts a fresh session (--continue does not load the channel plugin). The main agent is left out:
- * its own confirm already says so. A stopped agent has no conversation to lose.
+ * its own confirm already says so. A stopped agent has no conversation to lose. `hasChannel` is the server's own
+ * rule (the launch decides with the same one), the page does not guess it from the per-provider flags.
  *
- * @param {{ name: string, running?: boolean, hasTelegram?: boolean, hasSlack?: boolean, hasDiscord?: boolean, hasTeams?: boolean }} agent
+ * @param {{ name: string, running?: boolean, hasChannel?: boolean }} agent
  * @param {string} mainAgentId
  */
 export function restartLosesConversation(agent, mainAgentId) {
   if (!agent || agent.name === mainAgentId || !agent.running) return false
-  return CHANNEL_FLAGS.some((flag) => !!agent[flag])
+  return !!agent.hasChannel
 }
 
 export function markRestarting(agentName) { inFlight.add(agentName) }

@@ -3806,6 +3806,9 @@ paths:
                       type: string
                     running:
                       type: boolean
+                    hasChannel:
+                      type: boolean
+                      description: The launch's own channel rule (a token of the agent's provider, or the legacy Telegram token). Presence only, never the token value.
     post:
       tags: [agents]
       operationId: createAgent

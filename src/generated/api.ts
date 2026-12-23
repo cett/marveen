@@ -640,6 +640,8 @@ export type ListAgentsResponse = {
   display_name?: string;
   model?: string;
   running?: boolean;
+  /** The launch's own channel rule (a token of the agent's provider, or the legacy Telegram token). Presence only, never the token value. */
+  hasChannel?: boolean;
 }[]
 
 export type ListAgentActivityResponse = {
