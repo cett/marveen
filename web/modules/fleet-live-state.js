@@ -69,8 +69,22 @@ export function normalizeNode(raw) {
     blackboard: raw.blackboard ?? null,
     approvals: Array.isArray(raw.approvals) ? raw.approvals : [],
     lastTool: raw.lastTool ?? null,
+    runningTool: runningToolOf(raw.runningTool),
+    // a server without the field (an older dashboard) reads as not known: the view never says "nothing is running" then
+    runningToolKnown: raw.runningToolKnown === true,
     lastMessage: null,
   }
+}
+
+/**
+ * The call running now, as the view keeps it: {name, summary, at}, or null. A malformed value is null, so a broken frame
+ * cannot put a chip on a node. The summary is null when the server sends none (the chip then shows the name only).
+ */
+export function runningToolOf(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  if (typeof raw.name !== 'string' || raw.name === '') return null
+  if (typeof raw.at !== 'number' || !Number.isFinite(raw.at)) return null
+  return { name: raw.name, summary: typeof raw.summary === 'string' ? raw.summary : null, at: raw.at }
 }
 
 function addEdge(view, from, to, count, lastAt) {
@@ -169,6 +183,8 @@ function applyNodePatch(view, data) {
   for (const key of Object.keys(data)) {
     if (key === 'id' || key === 'lastTool') continue // lastTool never travels in a node patch (tool_end carries it)
     if (key === 'contextPercent') node[key] = contextOf(data[key])
+    else if (key === 'runningTool') node[key] = runningToolOf(data[key]) // null clears it
+    else if (key === 'runningToolKnown') node[key] = data[key] === true
     else if (key === 'approvals') node[key] = Array.isArray(data[key]) ? data[key] : [] // a null list reads as none
     else node[key] = data[key]
   }
@@ -249,6 +265,36 @@ export function toolChip(node, nowSec, units) {
     opacity: Math.min(1, Math.max(0.25, 1 - age / TOOL_CHIP_HIDE_SECONDS)),
     ok: node.lastTool.ok,
   }
+}
+
+/**
+ * The running call of a node as a chip: its name, pulsing. null when no call is running now (the last-tool chip is shown
+ * then, and it is grey when the server does not know the running state, see toolChip's callers).
+ */
+export function runningChip(node) {
+  if (!node.runningTool) return null
+  return { text: node.runningTool.name }
+}
+
+/**
+ * The card's running-tool line. A running call shows its name, its age and its summary when there is one. Without a call:
+ * "none" only when the server knows nothing is running; otherwise "unknown", never "none" (an older server or a mixed
+ * fleet does not tell us, so we do not claim it).
+ * @param {{runningTool: object|null, runningToolKnown: boolean}} node
+ * @param {number} nowSec
+ * @param {{sec: string, min: string}} units
+ * @param {{none: string, unknown: string}} texts
+ * @returns {{text: string, state: 'running'|'none'|'unknown'}}
+ */
+export function runningLine(node, nowSec, units, texts) {
+  const run = node.runningTool
+  if (run) {
+    const parts = [run.name, formatAge(nowSec - run.at, units), run.summary ? preview(run.summary, 200) : null]
+    return { text: parts.filter(Boolean).join(' · '), state: 'running' }
+  }
+  return node.runningToolKnown
+    ? { text: texts.none, state: 'none' }
+    : { text: texts.unknown, state: 'unknown' }
 }
 
 /**

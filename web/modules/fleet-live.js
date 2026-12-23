@@ -10,7 +10,7 @@
 // come from t() on every refresh, so a language change shows at the next refresh (at most a second).
 
 import { openFleetLive } from './fleet-live-stream.js'
-import { applyFrame, contextTone, emptyView, formatAge, kpis, preview, toneOf, applySnapshot, toolLineText, tenantSelectorVisible } from './fleet-live-state.js'
+import { applyFrame, contextTone, emptyView, formatAge, kpis, preview, toneOf, applySnapshot, toolLineText, tenantSelectorVisible, runningLine } from './fleet-live-state.js'
 import { layoutFleet } from './fleet-live-layout.js'
 import { createGraph } from './fleet-live-graph.js'
 import { t, getLang } from './i18n.js'
@@ -254,6 +254,12 @@ export function mountFleetLive(root, deps = {}) {
       el(root, 'card-tool'),
       tool ? toolLineText(tool, now, u, t('fleet.live.tool.error')) : t('fleet.live.tool.none'),
     )
+    // the running call: its name, age and summary (textContent, a null summary is left out), or "none" only when the
+    // server knows; an unknown state is never written as "none"
+    const running = runningLine(node, now, u, { none: t('fleet.live.running.none'), unknown: t('fleet.live.running.unknown') })
+    const runEl = el(root, 'card-running')
+    setText(runEl, running.text)
+    if (runEl) runEl.dataset.state = running.state
     const board = node.blackboard
     // the block reason is shown here only when it says something the summary does not
     const reason = board && board.status === 'blocked' && board.blockedReason !== board.summary ? board.blockedReason : null

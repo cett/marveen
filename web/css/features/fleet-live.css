@@ -139,6 +139,11 @@
 .fl-chip rect { fill: var(--bg-card-hover, var(--surface-2)); stroke: var(--border); }
 .fl-chip text { fill: var(--text-secondary); font-size: 10px; font-family: var(--font-mono, ui-monospace, monospace); pointer-events: none; }
 .fl-tool-error rect { stroke: var(--danger, #c0392b); }
+/* a call running now: a pulsing blue chip; the last tool of a node whose running state is not known: grey, dashed */
+.fl-tool-running rect { fill: var(--info-soft, rgba(37, 99, 235, 0.14)); stroke: var(--info, #2563eb); stroke-width: 1.5; }
+.fl-tool-running text { fill: var(--text); }
+.fl-tool-unknown rect { stroke: var(--text-muted); stroke-dasharray: 3 2; }
+.fl-tool-unknown text { fill: var(--text-muted); }
 .fl-block rect { fill: var(--warning-soft, rgba(245, 158, 11, 0.16)); stroke: var(--warning, #b45309); }
 .fl-block text { fill: var(--text); }
 .fl-appr circle { fill: var(--info, #2563eb); stroke: var(--bg-card); stroke-width: 2; }
@@ -155,8 +160,14 @@
   50% { stroke-opacity: 0.35; }
 }
 .fl-tone-active .fl-ring { animation: fl-pulse 1.6s ease-in-out infinite; }
+@keyframes fl-chip-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.fl-tool-running { animation: fl-chip-pulse 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .fl-tone-active .fl-ring,
+  .fl-tool-running,
   .fl-edge { animation: none; transition: none; }
 }
 

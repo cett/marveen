@@ -13,7 +13,7 @@
 // Motion: a packet moves over PACKET_MS (half that at 2x). With reduced motion it does not move: it sits at the middle
 // of its edge for PACKET_STATIC_MS. Pause stops tick(), so nothing moves while the user reads.
 
-import { contextTone, edgeKey, edgeList, edgeWidth, preview, PREVIEW_CHARS, toneOf, toolChip } from './fleet-live-state.js'
+import { contextTone, edgeKey, edgeList, edgeWidth, preview, PREVIEW_CHARS, runningChip, toneOf, toolChip } from './fleet-live-state.js'
 import { CHIP_W } from './fleet-live-layout.js'
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -309,17 +309,23 @@ export function createGraph(svg, handlers) {
     entry.arc.setAttribute('stroke-dashoffset', '0')
 
     const blocked = node.blackboard && node.blackboard.status === 'blocked'
-    const tool = blocked ? null : toolChip(node, ctx.nowSec, ctx.units)
+    // a running call (pulsing) takes the tool slot over the last tool; a blocked node shows its block chip instead
+    const running = blocked ? null : runningChip(node)
+    const tool = blocked || running ? null : toolChip(node, ctx.nowSec, ctx.units)
+    const chip = running || tool
     entry.blockGroup.setAttribute('visibility', blocked ? 'visible' : 'hidden')
     if (blocked) {
       setText(entry.blockText, preview(node.blackboard.blockedReason || node.blackboard.summary || '', CHIP_TEXT_MAX))
       sizeChip(entry.blockRect, entry.blockText.textContent)
     }
-    entry.toolGroup.setAttribute('visibility', tool ? 'visible' : 'hidden')
+    entry.toolGroup.setAttribute('visibility', chip ? 'visible' : 'hidden')
     entry.toolGroup.setAttribute('opacity', tool ? tool.opacity.toFixed(2) : '1')
     entry.toolGroup.classList.toggle('fl-tool-error', Boolean(tool && !tool.ok))
-    if (tool) {
-      setText(entry.toolText, preview(tool.text, CHIP_TEXT_MAX))
+    entry.toolGroup.classList.toggle('fl-tool-running', Boolean(running))
+    // the last tool is grey while the server does not know whether a call is running: no claim either way
+    entry.toolGroup.classList.toggle('fl-tool-unknown', Boolean(tool && node.runningToolKnown !== true))
+    if (chip) {
+      setText(entry.toolText, preview(chip.text, CHIP_TEXT_MAX))
       sizeChip(entry.toolRect, entry.toolText.textContent)
     }
 
