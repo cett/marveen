@@ -11,6 +11,27 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Doctor: PostgreSQL password wall check
+
+- When MARVEEN_PG_URL is set in .env, the doctor checks whether the PostgreSQL server still lets a local program in without a
+  password. It makes passwordless connections as the URL's role, the two marveen roles, a drill role and the OS superuser, on
+  the URL's database and on postgres, plus a replication connection as the OS superuser. For a loopback host it does this on
+  the URL's host, the default socket, 127.0.0.1 and ::1. A connection that gets in, or gets past authentication without a
+  password (a missing role or database, a role not allowed to log in, a peer mismatch), is a warning that names the path,
+  role and database. Refusals on every path give the OK, which names the paths that refused. A path with no server is named
+  as not reachable and does not change the OK; no server on the URL's own host is a warning that the wall was not tested.
+- Only the listed role and database pairs are tested, not every role, database or address. Without superuser the rule view
+  is refused too, and the OK then says the pg_hba rules were not inspected. Where the view can be read, the doctor also warns
+  about trust or peer rules, rules with an error, and a pg_hba.conf file newer than the last reload.
+- The URL is read the way the app reads it: quotes are dropped. If the secret mount or the environment holds the URL, the
+  check does not run, and a URL given more than once in .env is refused. A raw '#' or '?' in the password is refused, because
+  the app's parser reads such a URL as another host; a raw '/' or '@' gives a parse warning. Neither prints any part of the
+  value. The app's own parser (pg-connection-string, run through node) must read the same host, port, role and database, so a query
+  parameter that moves the app to another host, role, database or address is caught (?host=, ?port=, ?user=, ?dbname=, ?hostaddr=):
+  the check warns that it did not run. If node cannot run, the check says it could not be cross-checked.
+  Percent-encode special characters in the password.
+- Credentials are never printed.
+
 ### Fleet live view: page
 
 - The Agents page has a live view of the fleet in place of the radial chart: each agent with its state, context use and
