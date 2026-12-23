@@ -17,3 +17,31 @@ export function syncRestartButton(
 ): void
 
 export function isStillShown(shownAgentName: string | null | undefined, requestedAgentName: string): boolean
+
+export function applyProcessControl(
+  els: {
+    dot: { className: string }
+    label: { textContent: string }
+    uptime: { textContent: string }
+    startBtn: { hidden: boolean }
+    stopBtn: { hidden: boolean }
+  },
+  agent: { name: string; running?: boolean; session?: string },
+  mainAgentId: string,
+  tFn: (key: string) => string,
+): void
+
+export function runAgentRestart(
+  agentName: string,
+  deps: {
+    mainAgentId: string
+    postGated: (url: string) => Promise<{ res: { ok: boolean }; data: unknown; cancelled: boolean }>
+    confirmFn: (message: string) => boolean
+    tFn: (key: string) => string
+    toast: (message: string) => void
+    errorText: (apiData: unknown) => string
+    refreshDetail: (agentName: string) => Promise<void>
+    reloadList: () => void
+    refreshControls: () => void
+  },
+): Promise<void>

@@ -12,7 +12,7 @@ import { getErrorMessage } from './error-message.js'
 import { selectorModelFor, fallbackModelOf, isNoopModelSave } from './agent-model-selection.js'
 import { postGatedRestart } from './restart-gate.js'
 import {
-  clearRestarting, isRestarting, isStillShown, markRestarting, restartTargetOf, syncRestartButton,
+  applyProcessControl, isStillShown, runAgentRestart, syncRestartButton,
 } from './agent-restart.js'
 import {
   AVATARS, _closeModal, _loadSkills, _openModal, _renderTeamEditor,
@@ -335,24 +335,13 @@ document.getElementById('avatarChangeBtn').addEventListener('click', () => {
 
 // === Process control ===
 function updateProcessControl(agent) {
-  const running = agent.running || false
-  const dot = document.getElementById('processDot')
-  const label = document.getElementById('processLabel')
-  const uptime = document.getElementById('processUptime')
-  const startBtn = document.getElementById('agentStartBtn')
-  const stopBtn = document.getElementById('agentStopBtn')
-
-  dot.className = 'process-dot ' + (running ? 'running' : 'stopped')
-  label.textContent = running ? t('agents.status.running') : t('agents.status.stopped')
-  startBtn.hidden = running
-  stopBtn.hidden = !running
-
-  if (running && agent.session) {
-    uptime.textContent = `tmux: ${agent.session}`
-  } else {
-    uptime.textContent = ''
-  }
-
+  applyProcessControl({
+    dot: document.getElementById('processDot'),
+    label: document.getElementById('processLabel'),
+    uptime: document.getElementById('processUptime'),
+    startBtn: document.getElementById('agentStartBtn'),
+    stopBtn: document.getElementById('agentStopBtn'),
+  }, agent, mainAgentId(), t)
   syncRestartButton(document.getElementById('agentRestartBtn'), agent.name)
 }
 
@@ -368,33 +357,21 @@ async function refreshAgentDetail(name) {
 
 // Restart: the main agent goes through its channels route (with the confirm it always had), a sub-agent through its
 // own route. A stopped agent is started by the same call. The request is tied to the agent it was clicked for.
-document.getElementById('agentRestartBtn').addEventListener('click', async () => {
+document.getElementById('agentRestartBtn').addEventListener('click', () => {
   if (!currentAgent) return
-  const name = currentAgent.name
-  if (isRestarting(name)) return
-  const { url, isMain } = restartTargetOf(name, mainAgentId())
-  if (isMain && !confirm(t('agents.confirm.hard_restart'))) return
-
-  markRestarting(name)
-  updateProcessControl(currentAgent)
-  try {
-    const { res, data, cancelled } = await postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t })
-    if (cancelled) {
-      showToast(t('agents.toast.restart_cancelled'))
-      return
-    }
+  // The controls refreshed are the ones of the agent on screen now, which may not be the one that was restarted.
+  return runAgentRestart(currentAgent.name, {
+    mainAgentId: mainAgentId(),
+    postGated: (url) => postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t }),
+    confirmFn: (message) => confirm(message),
+    tFn: t,
+    toast: showToast,
     // apiData carries the full response object for getErrorMessage(); do NOT use err.message
-    if (!res.ok) throw Object.assign(new Error('api call failed'), { apiData: data })
-    showToast(t(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.restarted'))
-    if (!isMain) await refreshAgentDetail(name).catch((err) => console.warn('agent detail refresh after restart failed', err))
-    loadAgents()
-  } catch (err) {
-    showToast(getErrorMessage(err.apiData, t('agents.toast.restart_failed')))
-  } finally {
-    clearRestarting(name)
-    // The button shows whichever agent is on screen now, which may not be the one that was restarted.
-    syncRestartButton(document.getElementById('agentRestartBtn'), currentAgent?.name)
-  }
+    errorText: (apiData) => getErrorMessage(apiData, t('agents.toast.restart_failed')),
+    refreshDetail: refreshAgentDetail,
+    reloadList: () => loadAgents(),
+    refreshControls: () => { if (currentAgent) updateProcessControl(currentAgent) },
+  })
 })
 
 document.getElementById('agentStartBtn').addEventListener('click', async () => {

@@ -47,3 +47,75 @@ export function syncRestartButton(btn, agentName) {
 export function isStillShown(shownAgentName, requestedAgentName) {
   return shownAgentName === requestedAgentName
 }
+
+/**
+ * Writes the process-control block (status dot and label, Start, Stop, uptime line) for `agent`. The main agent is
+ * always running and has no Start or Stop: its two buttons stay hidden and its status and uptime, which
+ * openMarveenDetail sets from the main agent's own data, are left alone. Its API record has `running: true` and no
+ * `session`, so the sub-agent rule would show Stop (a 400 on the main agent) and blank the tmux line.
+ *
+ * @param {{ dot: { className: string }, label: { textContent: string }, uptime: { textContent: string },
+ *           startBtn: { hidden: boolean }, stopBtn: { hidden: boolean } }} els
+ * @param {{ name: string, running?: boolean, session?: string }} agent
+ * @param {string} mainAgentId
+ * @param {(key: string) => string} tFn
+ */
+export function applyProcessControl(els, agent, mainAgentId, tFn) {
+  if (agent.name === mainAgentId) {
+    els.startBtn.hidden = true
+    els.stopBtn.hidden = true
+    return
+  }
+  const running = agent.running || false
+  els.dot.className = 'process-dot ' + (running ? 'running' : 'stopped')
+  els.label.textContent = tFn(running ? 'agents.status.running' : 'agents.status.stopped')
+  els.startBtn.hidden = running
+  els.stopBtn.hidden = !running
+  els.uptime.textContent = running && agent.session ? `tmux: ${agent.session}` : ''
+}
+
+/**
+ * The restart click, without the DOM. `deps` carries the page's side effects: the posting (with the busy gate), the
+ * confirm for the main agent, the toast, the detail refresh, the list reload and the control refresh. The controls
+ * are refreshed when the restart starts and when it ends, whatever the outcome; the process-control refresh is the
+ * one that must leave the main agent's Start and Stop hidden.
+ *
+ * @param {string} agentName the agent the button was clicked for
+ * @param {{
+ *   mainAgentId: string,
+ *   postGated: (url: string) => Promise<{ res: { ok: boolean }, data: unknown, cancelled: boolean }>,
+ *   confirmFn: (message: string) => boolean,
+ *   tFn: (key: string) => string,
+ *   toast: (message: string) => void,
+ *   errorText: (apiData: unknown) => string,
+ *   refreshDetail: (agentName: string) => Promise<void>,
+ *   reloadList: () => void,
+ *   refreshControls: () => void,
+ * }} deps
+ */
+export async function runAgentRestart(agentName, deps) {
+  const { mainAgentId, postGated, confirmFn, tFn, toast, errorText, refreshDetail, reloadList, refreshControls } = deps
+  if (isRestarting(agentName)) return
+  const { url, isMain } = restartTargetOf(agentName, mainAgentId)
+  if (isMain && !confirmFn(tFn('agents.confirm.hard_restart'))) return
+
+  markRestarting(agentName)
+  refreshControls()
+  try {
+    const { res, data, cancelled } = await postGated(url)
+    if (cancelled) {
+      toast(tFn('agents.toast.restart_cancelled'))
+      return
+    }
+    // apiData carries the full response body for the error text; a bare network error has none
+    if (!res.ok) throw Object.assign(new Error('api call failed'), { apiData: data })
+    toast(tFn(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.restarted'))
+    if (!isMain) await refreshDetail(agentName).catch((err) => console.warn('agent detail refresh after restart failed', err))
+    reloadList()
+  } catch (err) {
+    toast(errorText(err?.apiData))
+  } finally {
+    clearRestarting(agentName)
+    refreshControls()
+  }
+}

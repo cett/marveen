@@ -1,9 +1,10 @@
 // The agent detail page's restart button: which route an agent gets, the loading state per agent name, and whether a
 // late answer may overwrite the detail page. Plain objects stand in for the DOM button.
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  clearRestarting, isRestarting, isStillShown, markRestarting, restartTargetOf, syncRestartButton,
+  applyProcessControl, clearRestarting, isRestarting, isStillShown, markRestarting, restartTargetOf,
+  runAgentRestart, syncRestartButton,
 } from '../../web/modules/agent-restart.js'
 
 const MAIN = 'main-agent'
@@ -101,5 +102,152 @@ describe('isStillShown', () => {
     expect(isStillShown('agent-b', 'agent-a')).toBe(false)
     expect(isStillShown(null, 'agent-a')).toBe(false)
     expect(isStillShown(undefined, 'agent-a')).toBe(false)
+  })
+})
+
+// The process-control block (dot, label, Start, Stop, uptime line). The main agent's API record says running: true
+// with no session, so the sub-agent rule would show Stop (a 400 on the main agent) and blank the tmux line.
+function fakeControls() {
+  return {
+    dot: { className: '' },
+    label: { textContent: '' },
+    uptime: { textContent: '' },
+    startBtn: { hidden: false },
+    stopBtn: { hidden: true },
+  }
+}
+const tFn = (key: string) => key
+
+describe('applyProcessControl', () => {
+  it('main agent: Start and Stop stay hidden, the status and the tmux line are left alone', () => {
+    const els = fakeControls()
+    els.startBtn.hidden = true
+    els.stopBtn.hidden = true
+    els.dot.className = 'process-dot running'
+    els.label.textContent = 'Fut'
+    els.uptime.textContent = 'tmux: main-session'
+    applyProcessControl(els, { name: MAIN, running: true }, MAIN, tFn)
+    expect(els.startBtn.hidden).toBe(true)
+    expect(els.stopBtn.hidden).toBe(true)
+    expect(els.dot.className).toBe('process-dot running')
+    expect(els.label.textContent).toBe('Fut')
+    expect(els.uptime.textContent).toBe('tmux: main-session')
+  })
+
+  it('running sub-agent: Stop shown, Start hidden, tmux line from the session', () => {
+    const els = fakeControls()
+    applyProcessControl(els, { name: 'agent-a', running: true, session: 'agent-agent-a' }, MAIN, tFn)
+    expect(els.startBtn.hidden).toBe(true)
+    expect(els.stopBtn.hidden).toBe(false)
+    expect(els.dot.className).toBe('process-dot running')
+    expect(els.label.textContent).toBe('agents.status.running')
+    expect(els.uptime.textContent).toBe('tmux: agent-agent-a')
+  })
+
+  it('stopped sub-agent: Start shown, Stop hidden, no tmux line', () => {
+    const els = fakeControls()
+    applyProcessControl(els, { name: 'agent-a', running: false }, MAIN, tFn)
+    expect(els.startBtn.hidden).toBe(false)
+    expect(els.stopBtn.hidden).toBe(true)
+    expect(els.dot.className).toBe('process-dot stopped')
+    expect(els.label.textContent).toBe('agents.status.stopped')
+    expect(els.uptime.textContent).toBe('')
+  })
+})
+
+// The restart click end to end, with the page's controls refresh wired as the page wires it. For the main agent
+// the Start and Stop buttons must stay hidden through the start, a success, an error and a cancel.
+describe('runAgentRestart', () => {
+  function harness(opts: { name: string; running: boolean; post: () => Promise<unknown>; confirm?: boolean }) {
+    const els = fakeControls()
+    const agent = { name: opts.name, running: opts.running }
+    // the main agent starts with Start and Stop hidden, as openMarveenDetail leaves them
+    if (opts.name === MAIN) { els.startBtn.hidden = true; els.stopBtn.hidden = true }
+    const toasts: string[] = []
+    const calls = { reload: 0, detail: [] as string[] }
+    const run = runAgentRestart(opts.name, {
+      mainAgentId: MAIN,
+      postGated: opts.post as never,
+      confirmFn: () => opts.confirm ?? true,
+      tFn,
+      toast: (m) => { toasts.push(m) },
+      errorText: () => 'error-text',
+      refreshDetail: (n) => { calls.detail.push(n); return Promise.resolve() },
+      reloadList: () => { calls.reload++ },
+      refreshControls: () => applyProcessControl(els, agent, MAIN, tFn),
+    })
+    return { run, els, toasts, calls }
+  }
+  const ok = () => Promise.resolve({ res: { ok: true }, data: {}, cancelled: false })
+
+  it('main agent, running, success: Start and Stop stay hidden and the tmux line stays', async () => {
+    const h = harness({ name: MAIN, running: true, post: ok })
+    h.els.uptime.textContent = 'tmux: main-session'
+    await h.run
+    expect(h.els.startBtn.hidden).toBe(true)
+    expect(h.els.stopBtn.hidden).toBe(true)
+    expect(h.els.uptime.textContent).toBe('tmux: main-session')
+    expect(h.toasts).toEqual(['agents.toast.marveen_restarted'])
+    expect(h.calls.detail).toEqual([])
+    expect(h.calls.reload).toBe(1)
+  })
+
+  it('main agent, error: Start and Stop stay hidden, the error is shown, the list is not reloaded', async () => {
+    const h = harness({ name: MAIN, running: true, post: () => Promise.resolve({ res: { ok: false }, data: { error: 'internal_error' }, cancelled: false }) })
+    await h.run
+    expect(h.els.startBtn.hidden).toBe(true)
+    expect(h.els.stopBtn.hidden).toBe(true)
+    expect(h.toasts).toEqual(['error-text'])
+    expect(h.calls.reload).toBe(0)
+  })
+
+  it('main agent, cancelled at the busy confirm: Start and Stop stay hidden, nothing reloads', async () => {
+    const h = harness({ name: MAIN, running: true, post: () => Promise.resolve({ res: { ok: false }, data: {}, cancelled: true }) })
+    await h.run
+    expect(h.els.startBtn.hidden).toBe(true)
+    expect(h.els.stopBtn.hidden).toBe(true)
+    expect(h.toasts).toEqual(['agents.toast.restart_cancelled'])
+    expect(h.calls.reload).toBe(0)
+  })
+
+  it('main agent, declined at the hard-restart confirm: nothing is posted, nothing changes', async () => {
+    const post = vi.fn(ok)
+    const h = harness({ name: MAIN, running: true, post, confirm: false })
+    await h.run
+    expect(post).not.toHaveBeenCalled()
+    expect(isRestarting(MAIN)).toBe(false)
+    expect(h.els.startBtn.hidden).toBe(true)
+    expect(h.els.stopBtn.hidden).toBe(true)
+  })
+
+  it('stopped sub-agent, success: refreshes its detail and the list, the controls show Start', async () => {
+    const h = harness({ name: 'agent-a', running: false, post: ok })
+    await h.run
+    expect(h.calls.detail).toEqual(['agent-a'])
+    expect(h.calls.reload).toBe(1)
+    expect(h.toasts).toEqual(['agents.toast.restarted'])
+    expect(isRestarting('agent-a')).toBe(false)
+  })
+
+  it('running sub-agent, error: the in-flight mark is cleared and the controls are refreshed', async () => {
+    const h = harness({ name: 'agent-a', running: true, post: () => Promise.resolve({ res: { ok: false }, data: {}, cancelled: false }) })
+    await h.run
+    expect(isRestarting('agent-a')).toBe(false)
+    expect(h.els.stopBtn.hidden).toBe(false)
+    expect(h.toasts).toEqual(['error-text'])
+  })
+
+  it('a second click while one runs for the same agent posts nothing', async () => {
+    let release: () => void = () => {}
+    const post = vi.fn(() => new Promise<never>((resolve) => { release = () => resolve({ res: { ok: true }, data: {}, cancelled: false } as never) }))
+    const h = harness({ name: 'agent-a', running: true, post })
+    const second = runAgentRestart('agent-a', {
+      mainAgentId: MAIN, postGated: post as never, confirmFn: () => true, tFn, toast: () => {},
+      errorText: () => '', refreshDetail: () => Promise.resolve(), reloadList: () => {}, refreshControls: () => {},
+    })
+    await second
+    expect(post).toHaveBeenCalledTimes(1)
+    release()
+    await h.run
   })
 })
