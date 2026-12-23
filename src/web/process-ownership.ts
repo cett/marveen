@@ -2,13 +2,16 @@
 // (channel-poller-reap.ts, and scripts/channels.sh through reap-own-cli.ts).
 //
 // A process is ours only when BOTH hold:
-//   1. socket: the socket path of its TMUX variable is the socket of OUR tmux server;
+//   1. socket (always): the socket path of its TMUX variable is the socket of OUR tmux server;
 //   2. home: its <PROVIDER>_STATE_DIR is exactly a channel state dir of this install (no prefix or substring match).
+//      A process that HAS a state dir is judged by it alone. Only one with none at all (the main channels session, which
+//      is launched without it) may be ours by MARVEEN_INSTALL_ROOT, the marker every main launch path sets. Children
+//      inherit the marker, which is why it never outranks the socket or a state dir.
 // Anything that cannot be established (environment not readable, a variable missing or ambiguous, the socket query
 // failed) is "unknown", and a reaper treats unknown like foreign: no signal is sent. A leftover that stays alive costs
 // a 409 loop; a signal sent to another install stops its agents.
 //
-// The environment of another process holds tokens. Only the two kinds of value above are ever taken out of it; the raw
+// The environment of another process holds tokens. Only the three kinds of value above are ever taken out of it; the raw
 // text is never returned, stored, logged or put into an error.
 //
 // A leaf module: no logger, no config (the shell path runs it in a small CLI whose stdout is a contract).
@@ -20,6 +23,9 @@ import { basename, dirname, join, sep } from 'node:path'
 /** The channel providers with a state dir variable. `whatsapp` exists in channels.sh only. */
 export const STATE_DIR_PROVIDERS = ['telegram', 'slack', 'discord', 'googlechat', 'teams', 'whatsapp'] as const
 
+/** The marker of the main agent's launch paths: the real path of the install it belongs to. */
+export const INSTALL_ROOT_ENV = 'MARVEEN_INSTALL_ROOT'
+
 export function stateDirVar(provider: string): string {
   return `${provider.toUpperCase()}_STATE_DIR`
 }
@@ -27,7 +33,7 @@ export function stateDirVar(provider: string): string {
 /** The only values taken out of another process' environment. A key that is absent (or ambiguous) is not set. */
 export type ProcessIdentity = Record<string, string>
 
-const IDENTITY_KEYS = ['TMUX', ...STATE_DIR_PROVIDERS.map(stateDirVar)]
+const IDENTITY_KEYS = ['TMUX', INSTALL_ROOT_ENV, ...STATE_DIR_PROVIDERS.map(stateDirVar)]
 
 export interface OwnershipDeps {
   platform: NodeJS.Platform
@@ -107,8 +113,9 @@ export function readProcessIdentity(pid: number, deps: OwnershipDeps = realOwner
 export type Home =
   /** Any channel state dir of this install: the main one or one of an agent under <root>/agents/. */
   | { kind: 'install'; projectRoot: string }
-  /** Exactly one state dir, for a reaper that works on one agent. */
-  | { kind: 'dir'; envVar: string; stateDir: string }
+  /** Exactly one state dir, for a reaper that works on one agent. `mainOfRoot` is set when that agent is the MAIN one:
+   *  then a process with no state dir at all is at home by the marker of this install. */
+  | { kind: 'dir'; envVar: string; stateDir: string; mainOfRoot?: string }
 
 export type Verdict = 'own' | 'foreign' | 'unknown'
 
@@ -121,13 +128,18 @@ function isInstallStateDir(value: string, provider: string, projectRoot: string)
   return name !== '' && value === join(projectRoot, 'agents', name, '.claude', 'channels', provider)
 }
 
-/** `/tmp/...` and `/private/tmp/...` name one socket. The directory is resolved: the socket file itself may be gone. */
-function canonicalSocket(path: string, realpath: OwnershipDeps['realpath']): string | undefined {
+function tryRealpath(path: string, realpath: OwnershipDeps['realpath']): string | undefined {
   try {
-    return join(realpath(dirname(path)), basename(path))
+    return realpath(path)
   } catch {
     return undefined
   }
+}
+
+/** `/tmp/...` and `/private/tmp/...` name one socket. The directory is resolved: the socket file itself may be gone. */
+function canonicalSocket(path: string, realpath: OwnershipDeps['realpath']): string | undefined {
+  const dir = tryRealpath(dirname(path), realpath)
+  return dir === undefined ? undefined : join(dir, basename(path))
 }
 
 /** Pure: the verdict for one identity. `mySocket` is the answer of the own tmux server, undefined when it gave none. */
@@ -145,19 +157,21 @@ export function judgeOwnership(
   if (mine === undefined || theirs === undefined) return 'unknown'
   if (mine !== theirs) return 'foreign'
 
+  // an empty state dir variable is still one: the marker does not get to decide for such a process
+  const stateDirs = STATE_DIR_PROVIDERS.filter((p) => identity[stateDirVar(p)] !== undefined)
+  if (stateDirs.length === 0) {
+    const root = home.kind === 'install' ? home.projectRoot : home.mainOfRoot
+    const marker = identity[INSTALL_ROOT_ENV]
+    if (!marker) return 'unknown'
+    if (root === undefined) return 'foreign'
+    const realRoot = tryRealpath(root, realpath)
+    if (realRoot === undefined) return 'unknown'
+    return marker === realRoot ? 'own' : 'foreign'
+  }
   if (home.kind === 'dir') {
-    const value = identity[home.envVar]
-    if (!value) return 'unknown'
-    return value === home.stateDir ? 'own' : 'foreign'
+    return identity[home.envVar] === home.stateDir ? 'own' : 'foreign'
   }
-  let anyStateDir = false
-  for (const provider of STATE_DIR_PROVIDERS) {
-    const value = identity[stateDirVar(provider)]
-    if (!value) continue
-    anyStateDir = true
-    if (isInstallStateDir(value, provider, home.projectRoot)) return 'own'
-  }
-  return anyStateDir ? 'foreign' : 'unknown'
+  return stateDirs.some((p) => isInstallStateDir(identity[stateDirVar(p)]!, p, home.projectRoot)) ? 'own' : 'foreign'
 }
 
 /**

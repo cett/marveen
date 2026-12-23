@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, statSync, writeFileSync, utimesSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, utimesSync } from 'node:fs'
+import { INSTALL_ROOT_ENV } from './process-ownership.js'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
@@ -898,6 +899,8 @@ export function buildMainSessionRespawnCmd(opts: {
     // respawn-pane starts a new process, which does not inherit the environment, so the
     // agent-session marker is exported by the builder itself (every caller of this builder gets it)
     `export MARVEEN_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&`,
+    // whose main session this is, for the process reapers (process-ownership.ts): the main claude has no state dir
+    `export ${INSTALL_ROOT_ENV}=${shSingleQuote(realpathSync(PROJECT_ROOT))} &&`,
     'export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"',
     // MCP startup-batch tuning (parity with channels.sh + startAgentProcess):
     // the --channels plugin is a stdio MCP server; the main session runs the

@@ -355,6 +355,9 @@ TMUX="$(command -v tmux)"
 # environment never carries it.
 MCP_BATCH_ENV="export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 DISABLE_AUTOUPDATER=1 MCP_SERVER_CONNECTION_BATCH_SIZE=10 MCP_CONNECTION_NONBLOCKING=1 MCP_TIMEOUT=60000 MARVEEN_COORDINATOR_PUSH_ALLOWED=1 && "
 
+# The process reapers' marker of the MAIN agent (src/web/process-ownership.ts): which install this claude belongs to.
+INSTALL_ROOT_ENV="export MARVEEN_INSTALL_ROOT='$(cd "$INSTALL_DIR" && pwd -P | sed "s/'/'\\\\''/g")' && "
+
 # Resolve the main agent's model so we can pass --model explicitly. Without
 # --model claude-code falls back to its built-in default, which can drift
 # across versions. Passing the flag makes the choice deterministic and visible
@@ -621,7 +624,7 @@ $TMUX kill-session -t "$SESSION" 2>/dev/null || true
 # X2/B (review): the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). The channel session is not
 # always named by the patterns (a headless claude -p child, an overridden name), so it carries the marker too.
 $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
-  "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
 
 # Session startup guard: a Claude Code first-run dialogusait auto-accept-eljuk
 # kulonben a headless session orokre parkolna a prompton es a Telegram plugin
@@ -662,7 +665,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         $TMUX new-session -d -s "$SESSION" -c "$_CHANNELS_STARTDIR" \
-          "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
         unset _CHANNELS_STARTDIR
       fi
       continue

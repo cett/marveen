@@ -15,7 +15,8 @@
 //     file, the older orphan is no longer in bot.pid - we miss it.
 //
 // Every reaper here sends a signal only to a process that process-ownership.ts proves to be this install's (same tmux
-// socket AND a state dir of this install). The identifiers below only pick the candidates; anything unprovable stays.
+// socket AND a state dir, or the main marker, of this install). The identifiers below only pick the candidates;
+// anything unprovable stays.
 //
 // Strategy: combine two identifiers.
 //   1. bot.pid (cheap, works for the supervised process).
@@ -254,7 +255,8 @@ export function reapChannelOrphans(
 
   // Deduplicate while preserving order so the bot.pid path is logged first.
   const candidates = [...new Set([fromBotPid, ...fromEnvScan])].filter((pid): pid is number => !!pid)
-  const own = ownOnly(candidates, { kind: 'dir', envVar, stateDir: chanDir }, deps.tmuxPath(), deps)
+  const mainOfRoot = agentDirPath === deps.projectRoot ? deps.projectRoot : undefined
+  const own = ownOnly(candidates, { kind: 'dir', envVar, stateDir: chanDir, mainOfRoot }, deps.tmuxPath(), deps)
   terminate(own, deps)
 
   if (own.length > 0) {

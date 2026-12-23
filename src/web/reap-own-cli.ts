@@ -33,7 +33,7 @@ export function runReapOwnCli(
   const own = ownPids(
     pids,
     // the main session only: an agent's state dir is another one, so a sub-agent's live poller never comes back
-    { kind: 'dir', envVar: stateDirVar(provider), stateDir: join(projectRoot, '.claude', 'channels', provider) },
+    { kind: 'dir', envVar: stateDirVar(provider), stateDir: join(projectRoot, '.claude', 'channels', provider), mainOfRoot: projectRoot },
     {
       tmuxPath,
       deps,
