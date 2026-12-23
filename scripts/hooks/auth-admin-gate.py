@@ -43,7 +43,8 @@ WHAT IS BLOCKED (exit 2):
      ruby / php code (-c / -e / heredoc / here-string / pipe) has no visible path, so a
      write to those tables there is blocked wherever it points. The app's own mutators
      (createDashboardUser, securityReset, insertApiToken, ...) in interpreter code are
-     blocked too, and so is interpreter code that spawns the CLI.
+     blocked too, and so is interpreter code that starts the CLI by a call the gate knows (not every call: see OPEN COMMAND
+     FORMS further down).
   4. Base64/xxd/openssl-decoded text handed to a shell or eval (the decoded text cannot be
      inspected, so it is not let through).
 READS ARE ALLOWED: SELECT, `.dump`, `.schema`, `.tables`, `npm run dashboard-user -- list`,
@@ -74,7 +75,7 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     written with the Write tool, a module
     path or a function name built from strings, `npm --script-shell`, NODE_OPTIONS (`--import X` / `--require X` in it); likewise a COMMAND word that is itself
     built at run time (`$V run agent-tokens issue`, `{npm,yarn} run agent-tokens issue`: the package manager is not named). The
-    gate is not a sandbox. What it does see is every form a normal operator or tool would type: package-manager wrappers
+    gate is not a sandbox. Forms it does see: package-manager wrappers
     (corepack, also with a pinned version, npx, pnpm, yarn, yarnpkg, bun), their workspace selectors (`pnpm --filter x`,
     `yarn workspace x`; a word after a flag is read both as the flag's value and as the command, and so it is on a node / tsx / bun
     line: `tsx --any-flag value scripts/x.ts`), their run shorthands (`pnpm tsx scripts/x.ts`,
@@ -91,16 +92,17 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A command embedded in another
     language is read without what closes it in the forms the test lists (awk, sed's `e` flag after `/`, `screen -X stuff`,
     an editor's `!command`), for all five CLI names. That is not every form: see OPEN COMMAND FORMS below, and SECOND LAYER
-    for what still refuses some of them. The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
-    `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
+    for what still refuses some of them. The alias `remote-enroll` is denied wherever the gate reads it as part of a command (an npm script, a
+    command word, a path such as `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
     (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
     `-r X`) the two entry scripts named by a PATH (`import('../scripts/dashboard-url.ts')`, `require`, `new URL(...)`, an absolute path)
     are denied like the writers' names (`mintDeviceToken`, `enrollAuthorizedKey`, `removeEnrolledKey`, `removeBridgeSshAccess`,
     `issueEnrollCode`, `issueAgentToken`, `createDashboardUser`). NAMED LIMITS, documented and not closed here (the same class is
     open for the login and token CLIs, so none of it is new):
-      a) an interpreter exec string (python os.system / subprocess with shell=True, node execSync / spawnSync, perl, ruby) that
-         names the script by a non-canonical path (a double slash, `./scripts/./`, upper case, a brace group, an empty-quote gap);
-         for forms that are not followed at all see m to p;
+      a) from interpreter code only known call forms of an exec are followed (item o lists ones that are not), and a followed
+         one (python os.system / subprocess with shell=True, node execSync / spawnSync, perl or ruby with parentheses) still
+         misses a script named by a non-canonical path (a double slash, `./scripts/./`, upper case, a brace group, an
+         empty-quote gap);
       b) an unknown wrapper (`watch`, `script -q /dev/null`) with a quoted or escaped name;
       c) a name built at run time (string concatenation, join, a unicode escape, base64 + eval, a loop variable, a name computed with
          `$( )`, `which npm`);
@@ -117,13 +119,17 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
       k) an interpreter binary named in a way the gate does not know (`node-18`, a custom build name; `node` / `nodejs` with digits and
          the ts-node entry points are known);
       l) a version manager in front of the interpreter (`volta run node ...`, `n exec 18 node ...`): an unknown wrapper, as item b.
-    OPEN COMMAND FORMS (the gate passes them; m, n and p measured with the login CLI too, o with the two credential minters):
-      m) sed with another delimiter (such as `:`, `~`, `+`, `=`), or with `e` written as a command of its own (`;e`), when the
-         CLI name is the last word;
+    OPEN COMMAND FORMS (the gate passes them; m, n and p measured with the login CLI too, o and q with the two credential
+    minters):
+      m) sed with another delimiter (such as `:`, `~`, `+`, `=`), with `e` written as a command of its own (`;e`), or with `e`
+         next to another flag as in `/ew`, when the CLI name is the last word;
       n) an editor's ex command that names the entry script by a path (`:!./scripts/...`, `+!./scripts/...`) as the last word;
-      o) an `npm run` command started by perl or ruby `system` without parentheses, perl `exec` without parentheses, perl, ruby
-         or php backticks, perl's pipe `open`, php's `popen` / `proc_open` or lua's `io.popen`;
-      p) a command handed to `at`, `batch` or `crontab -` through a pipe.
+      o) an `npm run` command started from interpreter code by perl or ruby `system` without parentheses, perl `exec` without
+         parentheses, perl, ruby or php backticks, ruby `spawn` / `PTY.spawn`, python `pty.spawn`, perl's pipe `open`, php's
+         `popen` / `proc_open` or lua's `io.popen` (ruby `IO.popen(...)`, python `os.popen(...)` and node `spawn` are followed);
+      p) a command handed to `at`, `batch` or `crontab -` through a pipe;
+      q) a git alias given on the command line that runs the script by its path (`git -c alias.x='!./scripts/...'`); the two
+         scripts are not executable files, so this starts nothing today.
     The gate judges NAMES, not use: node code that only PRINTS a string naming a writer or an entry script is denied too (strict
     on purpose, the same price the dashboard-user rows pay).
     In node code every `-e`, `--eval`, `-p`, `--print`, `-pe` and `-ep` is read, not the first one: `node -p -e "code"` carries its code
@@ -132,8 +138,9 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     the pane process of an agent session among the ancestors; exit 77, one audit row). `dashboard-url` and
     `remote-access-enroll` refuse every call, `dashboard-user` and `agent-tokens` their mutating verbs only. It acts on a
     process started from an agent session (measured through sh -c, vim, perl and ruby for the two credential minters). It does
-    NOT protect a command that `crontab`, `at` or `batch` runs later (no agent session around it), nor one started by an agent
-    that scrubs its environment and detaches the process. Not part of this gate: the npm aliases read the config snapshot
+    NOT protect a command that `crontab` runs later (measured: no agent session around it), nor one started by an agent that
+    scrubs its environment and detaches the process. `at` and `batch` are not measured: their jobs inherit the environment, so
+    by the code the refusal applies there. Not part of this gate: the npm aliases read the config snapshot
     before the guard of the script runs (read only).
   - A script FILE of another language (python/node) that an agent wrote and then runs is
     not read: test fixtures in the repo legitimately contain INSERT INTO api_tokens ...
