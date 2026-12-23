@@ -86,9 +86,12 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     `ln` of the same command makes (the stem of its real path counts, for the CLI scripts and for the config runner, by a
     bare name too), the config runner form, shells and shell script files.
   - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
-    DENY_CLI_NAMES) are denied in every shape the gate follows for the other two CLIs, whatever the arguments and whatever
-    MARVEEN_STORE_DIR says (`remote-access-enroll` writes the caller's authorized_keys, outside the store dir, so a throw-away
-    store exempts nothing). The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
+    DENY_CLI_NAMES) are denied, with an argument and with none, in the shapes the test derives from the login CLI's rows and
+    from its own matrix, whatever the arguments and whatever MARVEEN_STORE_DIR says (`remote-access-enroll` writes the
+    caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A name that ends where another
+    language closes the command (awk, a sed execute flag, `screen -X stuff`, an editor's shell escape) is read without what
+    closes it, for all five CLI names. NOT closed, as for the other CLIs: a command handed to `at`, `batch` or `crontab -`
+    through a pipe. The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
     `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
     (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
     `-r X`) the two entry scripts named by a PATH (`import('../scripts/dashboard-url.ts')`, `require`, `new URL(...)`, an absolute path)
@@ -3409,7 +3412,17 @@ _RUNNERS = r'(?:npm|pnpm|yarnpkg|yarn|npx|pnpx|tsx|ts-node|node|nodejs|bun|bunx|
 GENERIC_RUNNER_MARKER = re.compile(
     _RUNNERS + r'\b[^\n]{0,80}?(?:dashboard[-_]user|security[-_]reset|agent[-_]tokens|dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])')
 GENERIC_PATH_MARKER = re.compile(
-    r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens|dashboard-url|remote-access-enroll)(?![\w-])')
+    r'(?<![\w./-])(?:\./|/)[\w./-]*(?:dashboard-user|security-reset|agent-tokens|dashboard-url|remote-access-enroll|remote-enroll)(?![\w-])')
+
+
+# A CLI name can be the last word of a command that stands inside another language: what closes the wrapper then sticks to
+# it (`system("npm run x")`, `stuff "npm run x\n"`, the sed `s/^/npm run x/e`). After the name (and its extension): a quote,
+# bracket, escape or comma, or a sed delimiter with flags that execute.
+_NAME_CLOSED = re.compile(
+    r'(?:\.[cm]?[jt]sx?|\.sh)?(?:(?=["\'`\\)\]},])|(?=[/#@!%][0-9gpiImM]{0,4}e[0-9gpiImM]{0,4}(?![\w./-])))')
+_SCREEN_ENTER = re.compile(r'\\(?:n|r|012|015)|\^M|\^J')
+# an argument without whitespace can still hold code: a quoted or parenthesized string, or an editor's `!command`
+_HOLDS_CODE = re.compile(r'["\'`()]|^!')
 
 
 def _git_args_to_scan(args):
@@ -3486,6 +3499,9 @@ def _follow_markers(text, markers, state, depth):
             if n > MAX_GENERIC_MARKERS:
                 raise InspectionLimit('more than %d command shapes in one argument' % MAX_GENERIC_MARKERS)
             check_command(text[m.start():], state, depth + 1)
+            closed = _NAME_CLOSED.match(text, m.end())
+            if closed:      # the same command cut where the wrapper closes it: every CLI's own rule reads it, no argument
+                check_command(text[m.start():closed.end()], state, depth + 1)
 
 
 def _generic_fallback(name, args, seg, state, depth):
@@ -3497,7 +3513,7 @@ def _generic_fallback(name, args, seg, state, depth):
         scan = _git_args_to_scan(args)
     for w in scan:
         for alt in w.alts:
-            if re.search(r'\s', alt):       # a command string handed over as one argument
+            if re.search(r'\s', alt) or _HOLDS_CODE.search(alt):   # a command string handed over as one argument
                 _charge(state, len(alt))
                 _follow_markers(alt, (GENERIC_RUNNER_MARKER, GENERIC_PATH_MARKER), state, depth)
     texts = [' '.join(w.text for w in scan)]
@@ -3601,7 +3617,12 @@ def check_words(words, seg, state, depth):
             _handle_screen(args, seg or Seg(), state, depth)
             for k, a in enumerate(args):
                 if a.text == 'stuff' and k + 1 < len(args):
-                    check_command(args[k + 1].text, state, depth + 1)
+                    typed = args[k + 1].text
+                    check_command(typed, state, depth + 1)
+                    # screen reads these spellings as the Enter key: left in, they stick to the last word of the command
+                    entered = _SCREEN_ENTER.sub('\n', typed)
+                    if entered != typed:
+                        check_command(entered, state, depth + 1)
         return
     if name in ('ssh', 'mosh'):
         _handle_ssh(args, seg, state, depth)

@@ -2085,17 +2085,38 @@ _DENY_ARGS = {'dashboard-url': '--base https://dash.example', 'remote-access-enr
 _ALIAS_AS_FILE = re.compile(r'/remote-enroll(?![\w-])|remote-enroll\.[a-z]+')
 
 
-def _as_deny_row(label, cmd, name):
+def _as_deny_row(label, cmd, name, args):
     if 'dashboard-user' not in cmd or any(m in cmd for m in _NOT_DERIVED):
         return None
-    c = _LOGIN_VERBS.sub(_DENY_ARGS[name], cmd.replace('dashboard-user', name))
+    c = _LOGIN_VERBS.sub(args, cmd.replace('dashboard-user', name))
     if name == 'remote-enroll' and _ALIAS_AS_FILE.search(c):
         return None
-    return ('deny %s: %s' % (name, label), c)
+    return ('deny %s: %s%s' % (name, label, '' if args else ' (no argument)'), c)
 
 
-DENY_DERIVED_BLOCKED = [r for n in DENY_NAMES for r in (_as_deny_row(l, c, n) for l, c in BLOCKED) if r]
+# every login row for every name, with an argument and with none
+DENY_DERIVED_BLOCKED = [r for n in DENY_NAMES for a in (_DENY_ARGS[n], '')
+                        for r in (_as_deny_row(l, c, n, a) for l, c in BLOCKED) if r]
+
+# a command that stands inside another language: what closes it sticks to the last word, the name when there is no argument
+_WRAPPERS = (
+    ('awk system', 'awk \'BEGIN{system("npm run {N}{A}")}\''),
+    ('awk getline', 'gawk \'BEGIN { "npm run {N}{A}" | getline }\''),
+    ('awk system path', 'awk \'BEGIN{system("./scripts/{N}.ts{A}")}\''),
+    ('sed execute flag', "sed 's/^/npm run {N}{A}/e' file"),
+    ('screen stuff', 'screen -X stuff "npm run {N}{A}\\n"'),
+    ('vim shell command', "vim -c '!./scripts/{N}.ts{A}'"),
+    ('emacs shell-command', 'emacs --batch --eval \'(shell-command "npm run {N}{A}")\''),
+)
+_WRAPPER_ARGS = {'dashboard-user': ' set-password x', 'security-reset': ' x', 'agent-tokens': ' issue x',
+                 **{n: ' ' + a for n, a in _DENY_ARGS.items()}}
+DENY_WRAPPER_ROWS = [
+    ('deny wrapper %s :: %s%s' % (n, label, '' if a else ' (no argument)'), tpl.replace('{N}', n).replace('{A}', a))
+    # the alias path form stays in: it names no file of the repo, and the docstring says it is denied there all the same
+    for n in _WRAPPER_ARGS for label, tpl in _WRAPPERS for a in (_WRAPPER_ARGS[n], '')
+]
 BLOCKED.extend(DENY_DERIVED_BLOCKED)
+BLOCKED.extend(DENY_WRAPPER_ROWS)
 
 # one command line per way of running the CLI; {N} is the name, {A} its arguments
 _DENY_SHAPES = (
@@ -2121,8 +2142,10 @@ def _deny_matrix():
     for name in DENY_NAMES:
         shapes = _DENY_SHAPES + (() if name == 'remote-enroll' else _DENY_PATH_SHAPES)
         for s in shapes:
-            base = s.replace('{N}', name).replace('{A}', _DENY_ARGS[name]).strip()
-            for tail in _DENY_TAILS:
+            bases = [s.replace('{N}', name).replace('{A}', a).strip() for a in (_DENY_ARGS[name], '')]
+            if bases[1].endswith(' --'):
+                bases[1] = bases[1][:-3]
+            for base, tail in ((b, t) for b in dict.fromkeys(bases) for t in _DENY_TAILS):
                 for d in _DENY_DELIVERIES:
                     # a quoted delivery of a shape whose tail is an operator is read as the text it holds
                     c = d.replace('{Q}', shlex.quote(base + tail)).replace('{C}', base + tail)
@@ -2158,6 +2181,10 @@ DENY_WRITER_ROWS += [('deny writer name alone %s' % call.split('(')[0], 'node -e
 DENY_WRITER_ROWS += [('deny writer module alone %s :: %s' % (mod, f.split(' ')[0]), f.replace('%M', mod).replace('.then(m => %C)', ''))
                      for mod in _DENY_WRITER_MODULES for f in _DENY_WRITER_FORMS[:5]]
 
+# the NAMED LIMIT the docstring states, measured: a command handed to a job scheduler through a pipe is not followed
+ALLOWED.extend([('limit: %s fed through a pipe' % to.split()[0], "echo '%s' | %s" % (line, to))
+                for to, line in (('at now', 'npm run dashboard-url'), ('batch', 'npm run dashboard-url'),
+                                 ('crontab -', '* * * * * npm run dashboard-url'))])
 BLOCKED.extend(_deny_matrix())
 BLOCKED.extend(DENY_QUOTE_ROWS)
 BLOCKED.extend(DENY_WRITER_ROWS)
@@ -2232,6 +2259,9 @@ DENY_ALLOWED = [
     ('deny fp: the core module is no writer', 'node -e "import(\'./src/remote-enroll-core.js\').then(m => console.log(m.REMOTE_PORT))"'),
     ('deny fp: a script of a longer name', 'npm run dashboard-url-check'),
     ('deny fp: a script of a longer alias', 'npm run remote-enroll-core'),
+    ('deny fp: a longer script name inside a wrapper', 'awk \'BEGIN{system("npm run dashboard-url-check")}\''),
+    ('deny fp: a namespaced script inside a wrapper', 'awk \'BEGIN{system("npm run dashboard-url:check")}\''),
+    ('deny fp: a formatter on the script path', 'npx prettier --check ./scripts/dashboard-url.ts'),
     ('deny fp: a file with the name inside a longer one', 'tsx scripts/my-dashboard-url.ts'),
     ('deny fp: echo prose', 'echo "run dashboard-url to get a login link"'),
     ('deny fp: python doc edit naming the CLI', 'python3 - <<PY\nopen("docs/x.md", "w").write("run npm run dashboard-url")\nPY'),
@@ -3075,7 +3105,12 @@ MUTANTS = [
     ('deny: the remote-enroll alias is not in the table', "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll', 'remote-enroll')", "DENY_CLI_NAMES = ('dashboard-url', 'remote-access-enroll')"),
     ('deny: the name is matched as a prefix', "    if base_no_ext in DENY_CLI_NAMES:\n        return KIND_DENY", "    if any(base_no_ext.startswith(n) for n in DENY_CLI_NAMES):\n        return KIND_DENY"),
     ('deny: the generic runner marker lacks the new names', r"agent[-_]tokens|dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])')", r"agent[-_]tokens)(?![\w-])')"),
-    ('deny: the generic path marker lacks the new names', r"agent-tokens|dashboard-url|remote-access-enroll)(?![\w-])')", r"agent-tokens)(?![\w-])')"),
+    ('deny: the generic path marker lacks the new names', r"agent-tokens|dashboard-url|remote-access-enroll|remote-enroll)(?![\w-])')", r"agent-tokens)(?![\w-])')"),
+    ('deny: the generic path marker lacks the alias', r"|remote-access-enroll|remote-enroll)(?![\w-])')", r"|remote-access-enroll)(?![\w-])')"),
+    ('wrapped name: no cut where the wrapper closes it', "            if closed:      # the same command cut", "            if False:      # the same command cut"),
+    ('wrapped name: a sed delimiter does not close it', r"|(?=[/#@!%][0-9gpiImM]{0,4}e[0-9gpiImM]{0,4}(?![\w./-])))')", "|(?!))')"),
+    ('wrapped name: an argument without whitespace is never followed', "if re.search(r'\\s', alt) or _HOLDS_CODE.search(alt):", "if re.search(r'\\s', alt):"),
+    ('wrapped name: the screen Enter spellings stay glued', "                    if entered != typed:", "                    if False:"),
     ('deny: the interpreter-code marker lacks the scripts/ path form', r"|scripts/(?:dashboard-url|remote-access-enroll)(?![\w-])|", "|"),
     ('deny: the interpreter-code marker lacks the runner form', r"(?:dashboard[-_]url|remote[-_]access[-_]enroll|remote[-_]enroll)(?![\w-])'" + "\n", "dashboard[-_]user_never(?![\\w-])'\n"),
     ('writers: mintDeviceToken is no mutator', "|mintDeviceToken|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)", "|enrollAuthorizedKey|removeEnrolledKey|removeBridgeSshAccess)"),
