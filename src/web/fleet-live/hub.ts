@@ -8,7 +8,7 @@
 // and is added in the same synchronous step, and a tick replaces the state and publishes in one synchronous step too.
 
 import type { StreamMessageRow, StreamSpanRow, LastToolSpanRow } from '../../db/fleet-live.js'
-import { FLEET_LIVE_JOB, runAs } from '../../db/context.js'
+import { systemJob } from '../../db/background-jobs.js'
 import { logger } from '../../logger.js'
 import {
   composeSnapshot, LAST_TOOL_LOOKBACK_MS, readFleetState, scopeTenant, toolOf,
@@ -117,7 +117,8 @@ function mergeTools(held: LastToolSpanRow[], fresh: StreamSpanRow[], now: number
   return [...newest.values()].filter((row) => Number(row.start_ms) >= now - LAST_TOOL_LOOKBACK_MS)
 }
 
-const inSystemContext = <T>(fn: () => Promise<T>): Promise<T> => runAs.system(FLEET_LIVE_JOB, fn, { inheritTrace: false })
+// A job context: the timers are armed inside a request, and the reads must not carry its trace or its caller.
+const inSystemContext = <T>(fn: () => Promise<T>): Promise<T> => systemJob('fleet-live', fn)()
 
 export class FleetLiveHub {
   private readonly subscribers = new Set<Subscriber>()
