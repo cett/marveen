@@ -548,6 +548,33 @@ export function ensureContextWatchdogHook(name: string): boolean {
   return true
 }
 
+// The PreToolUse half of tool-log-capture.py (the running tool of the fleet live view), for the sub-agents already
+// scaffolded. A logging hook: async, no onFailure, silent when the script is missing. The main agent's entry is in
+// the tracked .claude/settings.json. A running session does not re-read settings: it applies from the next start.
+const _toolLogScript = join(SCRIPTS_DIR, 'scripts', 'hooks', 'tool-log-capture.py')
+const TOOL_START_HOOK_CMD = `bash -c '[ -f ${_toolLogScript} ] && exec python3 ${_toolLogScript}; exit 0'`
+
+export function ensureToolStartHook(name: string): boolean {
+  if (name === MAIN_AGENT_ID) return false
+  const settingsPath = agentSettingsPath(name)
+  let settings: Record<string, unknown> = {}
+  if (existsSync(settingsPath)) {
+    try { settings = JSON.parse(readFileSync(settingsPath, 'utf-8')) } catch { return false }
+  }
+  const hooks = (settings.hooks && typeof settings.hooks === 'object')
+    ? settings.hooks as Record<string, unknown>
+    : {}
+  const pre = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse as unknown[] : []
+  if (JSON.stringify(pre).includes('tool-log-capture.py')) return false
+  if (isUnsafeHookCommand(TOOL_START_HOOK_CMD)) return false
+  pre.push({ matcher: '*', hooks: [{ type: 'command', command: TOOL_START_HOOK_CMD, async: true, timeout: 10 }] })
+  hooks.PreToolUse = pre
+  settings.hooks = hooks
+  mkdirSync(join(agentDir(name), '.claude'), { recursive: true })
+  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))
+  return true
+}
+
 export function writeAgentSettingsFromProfile(name: string, profile: ProfileTemplate): void {
   const agentRoot = agentDir(name)
   const settingsDir = join(agentRoot, '.claude')

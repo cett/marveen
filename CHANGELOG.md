@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: running tool
+
+- **[API]** Each node of the live view carries `runningTool` and `runningToolKnown` (snapshot and `node` frames), fed
+  by the new `POST /api/tool-log/start`. A tenant user sees calls tagged with its tenant, a shared agent without summary.
+- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate. Sub-agents get the entry
+  at dashboard start; a session picks it up when it starts.
+
 ### Fleet live view: tenant users
 
 - **[API]** `GET /api/fleet-live` and `/stream` are no longer global-admin only: a signed-in tenant user (role `agent`,

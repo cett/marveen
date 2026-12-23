@@ -308,6 +308,7 @@ export const ENDPOINT_PERMISSION_TABLE: readonly EndpointPermissionEntry[] = [
   { method: 'POST', pathPattern: '/api/spans', prefix: false, permission: 'telemetry:write' },
   { method: 'POST', pathPattern: '/api/skill-usage', prefix: false, permission: 'telemetry:write' },
   { method: 'POST', pathPattern: '/api/tool-log', prefix: false, permission: 'telemetry:write' },
+  { method: 'POST', pathPattern: '/api/tool-log/start', prefix: false, permission: 'telemetry:write' },
   { method: 'GET', pathPattern: '/api/artifacts', prefix: true, permission: 'artifacts:read' },
   { method: 'POST', pathPattern: '/api/artifacts', prefix: false, permission: 'artifacts:write' },
   { method: 'GET', pathPattern: '/api/skills/sql', prefix: true, permission: 'skills:read' },

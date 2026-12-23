@@ -41,7 +41,7 @@ type Hooks = Record<string, Entry[]>
 // PreToolUse hooks that are NOT gates: they transform or observe and must not block on failure. A new
 // PreToolUse hook that is in neither this list nor GATE_HOOK_SCRIPTS fails the walk below, so it has to be
 // classified on purpose.
-const NON_GATE_PRE_TOOL_USE = ['channel-image-resize.sh']
+const NON_GATE_PRE_TOOL_USE = ['channel-image-resize.sh', 'tool-log-capture.py']
 
 function allPreToolUse(hooks: Hooks): Hook[] {
   return (hooks.PreToolUse ?? []).flatMap((e) => e.hooks ?? [])

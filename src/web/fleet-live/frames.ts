@@ -5,7 +5,7 @@
 import type { FleetEdge, FleetNode, FleetSnapshot } from './snapshot.js'
 
 /** The node fields that travel in a `node` frame. lastTool never does: `tool_end` carries it. */
-export const NODE_DELTA_FIELDS = ['state', 'runningSince', 'model', 'contextPercent', 'blackboard', 'approvals'] as const
+export const NODE_DELTA_FIELDS = ['state', 'runningSince', 'model', 'contextPercent', 'blackboard', 'approvals', 'runningTool', 'runningToolKnown'] as const
 
 /** A present field replaces the whole value, null = unknown or cleared, absent = unchanged. */
 export type NodeDelta = Pick<FleetNode, 'id'> & Partial<Pick<FleetNode, (typeof NODE_DELTA_FIELDS)[number]>>

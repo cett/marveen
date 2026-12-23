@@ -25,6 +25,7 @@ import type { Approval, BlackboardRow } from '../../db.js'
 import type { LastToolSpanRow, MessageEdgeRow } from '../../db/fleet-live.js'
 import { logger, redactLogMessage } from '../../logger.js'
 import type { ActivityPass } from '../routes/agents-activity.js'
+import type { RunningCall, RunningView } from './running-tools.js'
 
 /** How far back a message still draws an edge between two agents. */
 export const LIVE_EDGE_WINDOW_SECONDS = 24 * 3600
@@ -69,6 +70,8 @@ export interface FleetLiveSources {
   /** The newest tool span of each agent PER TENANT, so that every tenant filter has its own newest. */
   lastTools(agentIds: string[], sinceMs: number): Promise<LastToolSpanRow[]>
   messageEdges(sinceSec: number): Promise<MessageEdgeRow[]>
+  /** The tool calls running now (running-tools.ts); those of the idle agents are dropped first. */
+  runningTools(idleAgents: string[], now: number): Promise<RunningView>
 }
 
 export interface FleetNode {
@@ -90,6 +93,10 @@ export interface FleetNode {
   } | null
   approvals: { id: string; category: string; requestedAt: number; timeoutAt: number | null }[]
   lastTool: { name: string; summary: string | null; at: number; ok: boolean } | null
+  /** The newest call running now; `at` is its start. */
+  runningTool: { name: string; summary: string | null; at: number } | null
+  /** false = no start was announced since boot: whether a tool runs is unknown, not "none". */
+  runningToolKnown: boolean
 }
 
 export interface FleetEdge {
@@ -118,6 +125,7 @@ export interface FleetState {
   approvals: Approval[]
   tools: LastToolSpanRow[]
   edgeRows: MessageEdgeRow[]
+  running: RunningView
 }
 
 export interface FleetScope {
@@ -162,14 +170,16 @@ export function scopeTenant(scope: FleetScope): { tenantId: string | null } | 'n
 export const isDetailed = (state: FleetState, scope: FleetScope, agentId: string): boolean =>
   scope.member !== true || state.topology.exclusive?.has(agentId) === true
 
+/** Redacted again when served (the writing hook does it too), and before the cut: half a token would not match. */
+const servedSummary = (summary: string): string => redactLogMessage(summary).slice(0, TOOL_SUMMARY_MAX_CHARS)
+
 /** `detailed` (isDetailed): the summary is free text, a shared agent sends none. */
 export function toolOf(row: LastToolSpanRow, detailed: boolean): NonNullable<FleetNode['lastTool']> {
   let attrs: { tool_name?: unknown; input_summary?: unknown } = {}
   try { attrs = row.attributes ? JSON.parse(row.attributes) as typeof attrs : {} } catch { /* malformed: the operation names the tool */ }
   return {
     name: typeof attrs.tool_name === 'string' ? attrs.tool_name : row.operation.replace(/^tool\./, ''),
-    // Redacted again here (the writing hook does it too), and before the cut: half a token would not match.
-    summary: detailed && typeof attrs.input_summary === 'string' ?redactLogMessage(attrs.input_summary).slice(0, TOOL_SUMMARY_MAX_CHARS) : null,
+    summary: detailed && typeof attrs.input_summary === 'string' ? servedSummary(attrs.input_summary) : null,
     at: Math.floor(Number(row.end_ms ?? row.start_ms) / 1000),
     ok: row.status !== 'error',
   }
@@ -199,11 +209,13 @@ function edgesOf(rows: MessageEdgeRow[], nodeIds: ReadonlyMap<string, string>, t
 export async function readFleetState(sources: FleetLiveSources, now: number, known?: FleetTopology): Promise<FleetState> {
   const [pass, topology] = await Promise.all([sources.activity(), known ?? sources.topology()])
   const ids = topology.agentIds
-  const [board, approvals, tools, edgeRows] = await Promise.all([
+  const idle = pass.entries.filter((e) => e.state === 'idle').map((e) => e.name)
+  const [board, approvals, tools, edgeRows, running] = await Promise.all([
     sources.blackboard(),
     sources.pendingApprovals(),
     sources.lastTools(ids, now - LAST_TOOL_LOOKBACK_MS),
     sources.messageEdges(Math.floor(now / 1000) - LIVE_EDGE_WINDOW_SECONDS),
+    sources.runningTools(idle, now),
   ])
   const activity = new Map(pass.entries.map((e) => [e.name, e]))
   const runtime = new Map<string, AgentRuntime>()
@@ -211,7 +223,7 @@ export async function readFleetState(sources: FleetLiveSources, now: number, kno
   for (const id of ids) {
     runtime.set(id, await sources.runtime(id, activity.get(id)?.running === true, pass.runningSince.get(id) ?? null))
   }
-  return { pass, topology, runtime, board, approvals, tools, edgeRows }
+  return { pass, topology, runtime, board, approvals, tools, edgeRows, running }
 }
 
 const endOf = (row: LastToolSpanRow): number => Number(row.end_ms ?? row.start_ms)
@@ -239,6 +251,13 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
     if (!held || endOf(row) > endOf(held)) toolOfAgent.set(row.agent_id, row)
   }
   const approvals = state.approvals.filter(mine)
+  const runningOf = new Map<string, RunningCall>()
+  for (const call of state.running.calls) {
+    if (tenantId !== null && call.tenantId !== tenantId) continue
+    const agent = call.agentId.toLowerCase()
+    const held = runningOf.get(agent)
+    if (!held || call.startedAt >= held.startedAt) runningOf.set(agent, call)
+  }
 
   const nodes: FleetNode[] = ids.map((id) => {
     const runtime = state.runtime.get(id)
@@ -246,6 +265,9 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
     const tool = toolOfAgent.get(id)
     const detailed = isDetailed(state, scope, id)
     const coarse = activity.get(id)?.running === true ? 'running' : 'stopped'
+    const call = runningOf.get(id.toLowerCase())
+    // A shared agent is "known" to a tenant user by its starts for that tenant only: another tenant's must not show.
+    const tags = state.running.known.get(id.toLowerCase())
     return {
       id,
       label: runtime?.label ?? id,
@@ -273,6 +295,14 @@ export function composeSnapshot(state: FleetState, scope: FleetScope, mainAgentI
           timeoutAt: a.timeout_at === null || a.timeout_at === undefined ? null : Number(a.timeout_at),
         })),
       lastTool: tool ? toolOf(tool, detailed) : null,
+      runningTool: call
+        ? {
+            name: call.name,
+            summary: detailed && call.summary !== null ? servedSummary(call.summary) : null,
+            at: Math.floor(call.startedAt / 1000),
+          }
+        : null,
+      runningToolKnown: tags !== undefined && (detailed || tags.has(tenantId)),
     }
   })
 

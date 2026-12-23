@@ -33,6 +33,7 @@ function sources(over: Partial<FleetLiveSources> = {}): FleetLiveSources {
     pendingApprovals: () => Promise.resolve([]),
     lastTools: () => Promise.resolve([]),
     messageEdges: () => Promise.resolve([]),
+    runningTools: () => Promise.resolve({ calls: [], known: new Map() }),
     ...over,
   }
 }
