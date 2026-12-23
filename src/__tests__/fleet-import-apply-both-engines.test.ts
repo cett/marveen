@@ -203,4 +203,20 @@ describe('importFleet apply on both engines', () => {
     expect(after['audit']).toEqual([])
     expect(testDbMode()).toMatch(/sqlite|pg/)
   })
+
+  it('a card whose bundle phase or percent the route would refuse lands with both as not stated (the column CHECK is never hit)', async () => {
+    // a percent of 101 and an unknown phase: without the import sanitizer the progress CHECK refuses the row and the whole apply fails
+    const fleet = bundle()
+    fleet.kanban!.cards.push({
+      id: 'card-bad-pct', title: 'Card bad percent', description: '', status: 'planned', priority: 'normal', sort_order: 2,
+      created_at: 1, updated_at: 1, phase: 'bogus-phase', progress: 101,
+    } as never)
+    await apply(fleet)
+    const row = await dbx.get<{ phase: string | null; progress: number | string | null }>(
+      "SELECT phase, progress FROM kanban_cards WHERE id = 'card-bad-pct'",
+    )
+    expect(row).toBeDefined()
+    expect(row!.phase).toBeNull()
+    expect(row!.progress == null ? null : Number(row!.progress)).toBeNull()
+  })
 })

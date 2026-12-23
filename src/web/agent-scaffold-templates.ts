@@ -263,6 +263,55 @@ export function ensureCheckpointSection(name: string): void {
   atomicWriteFileSync(claudeMdPath, updated)
 }
 
+// The kanban phase and percent rule (S4b). A generated block only: the rule in one short section, the details in the
+// kanban-progress skill. Same contract as ensureCheckpointSection: no file = skip; block present = replace only the
+// block; the heading already there outside the markers (hand-written) = leave it alone; no heading = append; identical =
+// no write; atomic. The main agent is not skipped: its root CLAUDE.md gets the section (ensureWorkDocSection does the same).
+const KANBAN_PROGRESS_HEADING = '## Kanban fázis és haladás'
+const KANBAN_PROGRESS_BEGIN = '<!-- BEGIN GENERATED: kanban-progress (auto-generated, do not edit by hand) -->'
+const KANBAN_PROGRESS_END = '<!-- END GENERATED: kanban-progress -->'
+const KANBAN_PROGRESS_BLOCK_RE = new RegExp(
+  `${KANBAN_PROGRESS_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${KANBAN_PROGRESS_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+)
+
+/** The body of the section; the coordinator is the name the instance is known by (BOT_NAME). */
+export function buildKanbanProgressBody(coordinator: string): string {
+  return [
+    KANBAN_PROGRESS_HEADING,
+    '',
+    '- Alkártya indításakor töltsd ki a fázist. A haladást (0-100) csak egy szakasz lezárásakor frissítsd (kb. 25 / 50 / 75). Ha nem tudod megbecsülni, hagyd üresen, számot ne találj ki.',
+    '- Alkártyát csak valódi munkára hozz létre: az `in_progress` állapotba tett kártya felébreszti a felelőst.',
+    `- A CI és merge alkártyát ${coordinator} vezeti. Részletek: \`kanban-progress\` skill.`,
+  ].join('\n')
+}
+
+export function ensureKanbanProgressSection(name: string): void {
+  const claudeMdPath = name === MAIN_AGENT_ID
+    ? join(PROJECT_ROOT, 'CLAUDE.md')
+    : join(agentDir(name), 'CLAUDE.md')
+  if (!existsSync(claudeMdPath)) return
+
+  const block = `${KANBAN_PROGRESS_BEGIN}\n${buildKanbanProgressBody(BOT_NAME)}\n${KANBAN_PROGRESS_END}`
+
+  let existing: string
+  try {
+    existing = readFileSync(claudeMdPath, 'utf-8')
+  } catch {
+    return
+  }
+
+  const hasBlock = KANBAN_PROGRESS_BLOCK_RE.test(existing)
+  if (!hasBlock && existing.includes(KANBAN_PROGRESS_HEADING)) return
+
+  // A replacer function, not a string: an install path containing "$&" must never be read as a replacement pattern.
+  const updated = hasBlock
+    ? existing.replace(KANBAN_PROGRESS_BLOCK_RE, () => block)
+    : existing.trimEnd() + '\n\n' + block + '\n'
+
+  if (updated === existing) return
+  atomicWriteFileSync(claudeMdPath, updated)
+}
+
 // The hook policy text. The old wording said every hook is fail-closed on a timeout, a crash or any non-zero
 // exit and that this cannot be configured; the host does not do that: without onFailure "block" on the entry a
 // timeout, a hook that does not start and a non-zero exit other than 2 are non-blocking errors. The text now

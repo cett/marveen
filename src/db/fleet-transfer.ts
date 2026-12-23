@@ -31,7 +31,7 @@ const IMPORT_TABLES = {
   labels: { columns: ['id', 'name', 'color', 'created_at'], dedupeBy: [] },
   kanban_cards: {
     columns: ['id', 'title', 'description', 'status', 'assignee', 'priority', 'project',
-      'due_date', 'sort_order', 'created_at', 'updated_at', 'archived_at', 'parent_id', 'dispatched_at'],
+      'due_date', 'sort_order', 'created_at', 'updated_at', 'archived_at', 'parent_id', 'dispatched_at', 'phase', 'progress'],
     dedupeBy: [],
   },
   kanban_comments: { columns: ['card_id', 'author', 'content', 'created_at'], dedupeBy: ['card_id', 'content'] },
