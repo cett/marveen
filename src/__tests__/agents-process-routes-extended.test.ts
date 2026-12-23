@@ -493,6 +493,59 @@ describe('agents-process routes -- extended coverage', () => {
     })
   })
 
+  // The restart route records the same operator intent as /start. A stopped agent's restart starts it, so without this
+  // the monitor would not bring it back after a shared tmux-server restart or a reboot.
+  describe('POST /api/agents/:name/restart -- addDesiredAgent desired-state guard', () => {
+    beforeEach(() => {
+      vi.mocked(addDesiredAgent).mockClear()
+      vi.mocked(gateManualRestart).mockResolvedValue({ allow: true, reason: 'no-session' })
+      vi.mocked(restartAgentProcess).mockResolvedValue({ ok: true })
+    })
+
+    it('records the desired state when a stopped agent is restarted (restart starts it)', async () => {
+      const { ctx, statusCode } = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart' })
+      await tryHandleAgentsProcess(ctx)
+      expect(statusCode()).toBe(200)
+      expect(vi.mocked(addDesiredAgent)).toHaveBeenCalledWith('agent-d')
+    })
+
+    it('records the desired state on a running agent restart (forced too)', async () => {
+      const { ctx, statusCode } = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart', body: '{"force":true}' })
+      await tryHandleAgentsProcess(ctx)
+      expect(statusCode()).toBe(200)
+      expect(vi.mocked(addDesiredAgent)).toHaveBeenCalledWith('agent-d')
+    })
+
+    it('records it on the conflict path too, the same as /start', async () => {
+      vi.mocked(restartAgentProcess).mockResolvedValueOnce({ ok: false, error: 'conflict', hint: 'Agent is already running' })
+      const { ctx, statusCode } = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart' })
+      await tryHandleAgentsProcess(ctx)
+      expect(statusCode()).toBe(409)
+      expect(vi.mocked(addDesiredAgent)).toHaveBeenCalledWith('agent-d')
+    })
+
+    it('does NOT record anything when the restart fails with not_found or internal_error', async () => {
+      vi.mocked(restartAgentProcess).mockResolvedValueOnce({ ok: false, error: 'internal_error', hint: 'boom' })
+      const first = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart' })
+      await tryHandleAgentsProcess(first.ctx)
+      expect(first.statusCode()).toBe(500)
+      vi.mocked(restartAgentProcess).mockResolvedValueOnce({ ok: false, error: 'not_found' })
+      const second = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart' })
+      await tryHandleAgentsProcess(second.ctx)
+      expect(second.statusCode()).toBe(404)
+      expect(vi.mocked(addDesiredAgent)).not.toHaveBeenCalled()
+    })
+
+    it('does NOT record anything when the busy gate refuses the restart', async () => {
+      vi.mocked(gateManualRestart).mockResolvedValueOnce({ allow: false, reason: 'busy' })
+      const { ctx, statusCode } = makeCtx({ method: 'POST', path: '/api/agents/agent-d/restart' })
+      await tryHandleAgentsProcess(ctx)
+      expect(statusCode()).toBe(409)
+      expect(restartAgentProcess).not.toHaveBeenCalled()
+      expect(vi.mocked(addDesiredAgent)).not.toHaveBeenCalled()
+    })
+  })
+
   // Regression guard: PUT auto-restart and context-guard error codes must be
   // stable machine tokens. Before this fix the routes passed cgFields.message /
   // arFields.message (prose) as `error`, plus bespoke `rejected`+`known` arrays.

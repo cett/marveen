@@ -39,6 +39,7 @@ import {
 } from './agents-detail.js'
 import { agentIsConnected, updateChannelTab, updateProviderUI } from './agents-channels.js'
 import { setAgentsView } from './agents-org-chart.js'
+import { syncRestartButton } from './agent-restart.js'
 import { can } from './rbac-client.js'
 
 export { loadAvailableModels, setAgentsView }
@@ -364,9 +365,8 @@ export async function openMarveenDetail() {
   // Populate the model dropdown groups (auto/manual) AND surface the OpenRouter
   // curation button -- this is the main agent, the only place curation lives.
   loadAvailableModels()
-  // Surface the "channels restart" button -- destructive, but mobile-safe
-  // when the Telegram plugin wedges and you're away from a terminal.
-  document.getElementById('marveenRestartBtn').hidden = false
+  // The restart button is offered for the main agent too (mobile-safe when the Telegram plugin wedges).
+  syncRestartButton(document.getElementById('agentRestartBtn'), mainAgentId())
 
   // Settings tab - load real CLAUDE.md / SOUL.md / .mcp.json (read-only).
   // Editing the main agent's identity files via the dashboard is intentionally

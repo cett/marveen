@@ -253,6 +253,9 @@ export async function tryHandleAgentsProcess(ctx: RouteContext): Promise<boolean
     let restartFresh = false
     try { restartFresh = JSON.parse(body.toString() || '{}').fresh === true } catch {}
     const result = await restartAgentProcess(name, { fresh: restartFresh })
+    // Same operator-intent record as /start: a restart of a stopped agent starts it, and the monitor must keep it up
+    // across shared tmux-server restarts (see agent-desired-state.ts). A refused or failed restart records nothing.
+    if (result.ok || result.error === 'conflict') await addDesiredAgent(name)
     if (result.ok) { json(res, { ok: true }); return true }
     json(res, { error: result.error, ...(result.hint ? { hint: result.hint } : {}) }, result.error === 'not_found' ? 404 : result.error === 'conflict' ? 409 : result.error === 'internal_error' ? 500 : 400)
     return true

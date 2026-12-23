@@ -86,6 +86,8 @@ bash scripts/agent-api.sh --token operator POST /api/agents/<name>/start
 bash scripts/agent-api.sh --token operator POST /api/agents/<name>/stop
 ```
 
+The agent detail page of the dashboard has a Restart button next to Start and Stop, for every agent, the main agent included. It calls the same endpoint: `POST /api/agents/<name>/restart` (for the main agent `POST /api/marveen/restart`). It does not cut a running turn: if the agent is working, the dashboard asks a second time, and only a yes sends the `{"force": true}` body. For a sub-agent without a channel the conversation is kept and the session resumes. A channel agent (Telegram, Slack and so on) always starts a fresh session: a `--continue` resume does not load the channel plugin, so the conversation in progress is lost and the memory is kept. So the button asks first for a running agent with a channel; a stopped agent or one without a channel is not asked. Restarting a stopped agent starts it and records the desired run state the same way Start does, so the monitor brings it back after a stop or a restart. For the main agent the restart is a hard restart of the channels session: the Telegram conversation in progress is lost, the memory is kept.
+
 Or directly via the tmux session:
 
 ```bash

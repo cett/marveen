@@ -1,6 +1,6 @@
 // Split from the former monolithic src/web/agent-process.ts (775).
 
-import { channelStateDir, getProvider, readChannelToken } from '../channel-provider.js'
+import { channelStateDir, getProvider } from '../channel-provider.js'
 import { MAIN_AGENT_ID, SUBAGENT_INBOX_TEE } from '../config.js'
 import { logger } from '../logger.js'
 import { detectPaneState } from '../pane-state.js'
@@ -19,7 +19,7 @@ import { resolveOpenRouterModel } from './openrouter-models.js'
 import { loadProfileTemplate } from './profiles.js'
 import { buildProviderEnv } from './provider-dispatch.js'
 import { buildContinueProbeCommand, buildRemoteLaunchCommand, buildSshExec, cleanStaleSshSockets, ensureControlDir } from './ssh-tmux.js'
-import { parseTelegramToken } from './telegram.js'
+import { resolveAgentChannelPresence } from './agent-channel-presence.js'
 import { getSecret } from './vault.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -134,14 +134,12 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
   const agentProvider = resolveAgentProvider(name)
   const provider = getProvider(agentProvider)
   const agentChannelDir = channelStateDir(agentProvider, dir)
-  const token = readChannelToken(agentProvider, join(agentChannelDir, '.env'))
-  // Backward compat: try legacy Telegram token if provider-aware lookup misses
-  let hasChannel = !!token
-  if (!token && agentProvider === 'telegram') {
-    const legacyToken = parseTelegramToken(name)
-    hasChannel = !!legacyToken
-    // Channel-less agents (inter-agent only, no direct Telegram/Slack) are allowed to start
-  }
+  // The channel presence rule is shared with the agent API (agent-channel-presence.ts), so the launch and the
+  // dashboard cannot disagree about whether an agent has a channel.
+  const channel = resolveAgentChannelPresence(name)
+  const token = channel.tokenPresent
+  const hasChannel = channel.hasChannel
+  // Channel-less agents (inter-agent only, no direct Telegram/Slack) are allowed to start
 
   // Teams name-sync (companion to make-teams-manifest.sh): keep
   // TEAMS_BOT_DISPLAY_NAME in the agent's teams .env equal to the agent's

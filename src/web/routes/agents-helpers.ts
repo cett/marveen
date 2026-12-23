@@ -41,6 +41,7 @@ import {
   capturePane,
 } from '../agent-process.js'
 import { RemoteStatusCache } from '../remote-status-cache.js'
+import { resolveAgentChannelPresence } from '../agent-channel-presence.js'
 import type { AgentRunState } from '../ssh-tmux.js'
 import { getFallbackOverride, type FallbackOverride } from '../model-fallback-state.js'
 import { readActiveModelFromProjectDir, readContextTokensFromProjectDir } from '../active-model.js'
@@ -178,6 +179,8 @@ export interface AgentSummary {
   hasDiscord: boolean
   hasGooglechat: boolean
   hasTeams: boolean
+  /** The launch's own channel rule (agent-channel-presence.ts): any provider's token, or the legacy Telegram one. */
+  hasChannel: boolean
   status: 'configured' | 'draft'
   running: boolean
   /** Tri-state: 'running' | 'stopped' | 'unreachable' (remote ssh failure). */
@@ -277,6 +280,7 @@ export async function getAgentSummary(name: string): Promise<AgentSummary> {
     hasDiscord: dc.hasDiscord,
     hasGooglechat: gc.hasGooglechat,
     hasTeams: tc.hasTeams,
+    hasChannel: resolveAgentChannelPresence(name).hasChannel,
     status: hasClaudeMd && hasSoulMd ? 'configured' : 'draft',
     running,
     runState,
