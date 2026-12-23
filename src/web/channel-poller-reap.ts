@@ -26,7 +26,7 @@
 //      of how its argv was rendered. macOS BSD ps emits each process's full
 //      environment when invoked with `e`; we grep that.
 
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, type ExecSyncOptionsWithStringEncoding } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChannelProviderType } from '../channel-provider.js'
@@ -34,7 +34,7 @@ import { channelStateDir } from '../channel-provider.js'
 import { logger } from '../logger.js'
 import { PROJECT_ROOT } from '../paths.js'
 import { tmuxBin } from '../platform.js'
-import { ownPids, realOwnershipDeps, type Home, type OwnershipDeps } from './process-ownership.js'
+import { ownPids, psLocale, realOwnershipDeps, type Home, type OwnershipDeps } from './process-ownership.js'
 
 const STATE_ENV_VAR: Record<ChannelProviderType, string> = {
   telegram: 'TELEGRAM_STATE_DIR',
@@ -70,9 +70,16 @@ export function parsePollerPidsFromPs(
   return out
 }
 
-function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
+export function listPollerPidsByStateDir(
+  envVar: string,
+  chanDir: string,
+  exec: (command: string, options: ExecSyncOptionsWithStringEncoding) => string = execSync,
+): number[] {
   try {
-    const out = execSync('/bin/ps eww -e', { timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024 })
+    const out = exec('/bin/ps eww -e', {
+      timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, ...psLocale(process.platform) },
+    })
     return parsePollerPidsFromPs(out, envVar, chanDir)
   } catch (err) {
     // never the error object: a failed `ps eww` carries its output, and that is every process' environment

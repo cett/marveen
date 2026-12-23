@@ -41,19 +41,30 @@ const IDENTITY_KEYS = ['TMUX', INSTALL_ROOT_ENV, ...STATE_DIR_PROVIDERS.map(stat
 
 export interface OwnershipDeps {
   platform: NodeJS.Platform
-  /** Runs a binary with an argument vector (no shell) and returns its stdout; throws on a non-zero exit. */
-  run: (file: string, args: string[]) => string
+  /** Runs a binary with an argument vector (no shell) and returns its stdout; throws on a non-zero exit. `env` is added
+   *  to the environment of the call. */
+  run: (file: string, args: string[], env?: Record<string, string>) => string
   readFile: (path: string) => string
   realpath: (path: string) => string
 }
 
 export const realOwnershipDeps: OwnershipDeps = {
   platform: process.platform,
-  run: (file, args) => execFileSync(file, args, {
+  run: (file, args, env) => execFileSync(file, args, {
     timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, ...env },
   }),
   readFile: (path) => readFileSync(path, 'utf-8'),
   realpath: (path) => realpathSync(path),
+}
+
+/**
+ * What a `ps` call that reads another process' environment adds to its own. macOS `ps` escapes non-ASCII values without a
+ * UTF-8 locale, so an accented install path would never match. Elsewhere nothing is forced: a locale that is not
+ * installed there would turn a working one into the C locale.
+ */
+export function psLocale(platform: NodeJS.Platform): Record<string, string> {
+  return platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {}
 }
 
 // --- reading the identity ---------------------------------------------------------------------------------------
@@ -103,8 +114,9 @@ export function parsePsEnv(withEnv: string, argvOnly: string): ProcessIdentity |
 export function readProcessIdentity(pid: number, deps: OwnershipDeps = realOwnershipDeps): ProcessIdentity | undefined {
   try {
     if (deps.platform === 'linux') return parseEnviron(deps.readFile(`/proc/${pid}/environ`))
-    const argvOnly = deps.run('/bin/ps', ['-ww', '-o', 'command=', '-p', String(pid)])
-    const withEnv = deps.run('/bin/ps', ['eww', '-o', 'command=', '-p', String(pid)])
+    const locale = psLocale(deps.platform)
+    const argvOnly = deps.run('/bin/ps', ['-ww', '-o', 'command=', '-p', String(pid)], locale)
+    const withEnv = deps.run('/bin/ps', ['eww', '-o', 'command=', '-p', String(pid)], locale)
     return parsePsEnv(withEnv, argvOnly)
   } catch {
     // The error of a failed `ps eww` may carry its output, that is, the environment: it is dropped, not reported.

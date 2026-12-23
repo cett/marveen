@@ -497,7 +497,11 @@ own_main_pids() {
   "$_node" "$INSTALL_DIR/dist/web/reap-own-cli.js" "$TMUX" "$CHANNEL_PROVIDER" "$@" | grep -E '^[0-9]+$' || true
 }
 
-ORPHAN_PIDS="$(/bin/ps eww -e 2>/dev/null | awk -v needle="${STATE_ENV_VAR}=${MAIN_CHAN_DIR}" '$0 ~ needle { print $1 }')"
+# macOS ps escapes non-ASCII values without a UTF-8 locale, and an accented install path would never match below.
+# Elsewhere the caller's locale stays (an empty LC_ALL counts as unset).
+PS_LC_ALL="${LC_ALL:-}"
+[ "$(uname -s)" = "Darwin" ] && PS_LC_ALL="en_US.UTF-8"
+ORPHAN_PIDS="$(LC_ALL="$PS_LC_ALL" /bin/ps eww -e 2>/dev/null | awk -v needle="${STATE_ENV_VAR}=${MAIN_CHAN_DIR}" '$0 ~ needle { print $1 }')"
 # shellcheck disable=SC2086
 ORPHAN_PIDS="$(own_main_pids $ORPHAN_PIDS)"
 if [ -n "$ORPHAN_PIDS" ]; then
@@ -526,7 +530,7 @@ fi
 # an install path with regex metacharacters can't break the exclusion. The var
 # is named `subdir` (not `sub`) because `sub` is a reserved awk function name and
 # BSD/macOS awk syntax-errors on it.
-ORPHAN_PIDS2="$(/bin/ps eww -e 2>/dev/null | awk -v needle="CLAUDE_PLUGIN_ROOT=" -v prov="/${CHANNEL_PROVIDER}" -v subdir="${INSTALL_DIR}/agents/" '$0 ~ needle && $0 ~ prov && index($0, subdir) == 0 { print $1 }')"
+ORPHAN_PIDS2="$(LC_ALL="$PS_LC_ALL" /bin/ps eww -e 2>/dev/null | awk -v needle="CLAUDE_PLUGIN_ROOT=" -v prov="/${CHANNEL_PROVIDER}" -v subdir="${INSTALL_DIR}/agents/" '$0 ~ needle && $0 ~ prov && index($0, subdir) == 0 { print $1 }')"
 # The awk pass matches every provider plugin on the machine that is not under our agents/: another install's included.
 # shellcheck disable=SC2086
 ORPHAN_PIDS2="$(own_main_pids $ORPHAN_PIDS2)"

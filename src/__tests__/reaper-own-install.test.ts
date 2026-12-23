@@ -35,11 +35,15 @@ function envText(env: Record<string, string>): string {
   return Object.entries({ HOME: '/home/u', ...env, API_TOKEN: SECRET }).map(([k, v]) => `${k}=${v}`).join(' ')
 }
 
+/** The extra environment of every `ps` call the fakes saw. */
+const psEnvs: Array<Record<string, string> | undefined> = []
+
 function ownershipDeps(procs: Record<number, Fake>, opts: { socket?: string | null; platform?: NodeJS.Platform } = {}): OwnershipDeps {
   const socket = opts.socket === undefined ? SOCKET : opts.socket
   return {
     platform: opts.platform ?? 'darwin',
-    run: (file, args) => {
+    run: (file, args, env) => {
+      if (file === '/bin/ps') psEnvs.push(env)
       if (file === '/fake/tmux') {
         if (socket === null) throw new Error('no server')
         return `${socket}\n`
