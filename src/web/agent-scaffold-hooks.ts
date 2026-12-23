@@ -548,27 +548,40 @@ export function ensureContextWatchdogHook(name: string): boolean {
   return true
 }
 
-// The PreToolUse half of tool-log-capture.py (the running tool of the fleet live view), for the sub-agents already
-// scaffolded. A logging hook: async, no onFailure, silent when the script is missing. The main agent's entry is in
-// the tracked .claude/settings.json. A running session does not re-read settings: it applies from the next start.
+// tool-log-capture.py on the three events of a tool call, for the sub-agents already scaffolded: PreToolUse announces
+// the running tool (fleet live view), PostToolUse and PostToolUseFailure log the call and end it. A failed call raises
+// only the failure event, so an agent with the start entry but not both end entries would show calls as still running.
+// Each event is checked on its own: an event that already names the script is left as it is (a hand-made entry too), and
+// so is an event whose value is not a list. A logging hook: no onFailure, silent when the script is missing. The main
+// agent's entries are in the tracked .claude/settings.json. A running session does not re-read settings: it applies from
+// the next start.
 const _toolLogScript = join(SCRIPTS_DIR, 'scripts', 'hooks', 'tool-log-capture.py')
-const TOOL_START_HOOK_CMD = `bash -c '[ -f ${_toolLogScript} ] && exec python3 ${_toolLogScript}; exit 0'`
+const TOOL_LOG_HOOK_CMD = `bash -c '[ -f ${_toolLogScript} ] && exec python3 ${_toolLogScript}; exit 0'`
+const TOOL_LOG_EVENTS = [
+  // async: the call does not wait for the announcement
+  { event: 'PreToolUse', extra: { async: true } },
+  { event: 'PostToolUse', extra: {} },
+  { event: 'PostToolUseFailure', extra: {} },
+]
 
-export function ensureToolStartHook(name: string): boolean {
+export function ensureToolLogHooks(name: string): boolean {
   if (name === MAIN_AGENT_ID) return false
   const settingsPath = agentSettingsPath(name)
   let settings: Record<string, unknown> = {}
   if (existsSync(settingsPath)) {
     try { settings = JSON.parse(readFileSync(settingsPath, 'utf-8')) } catch { return false }
   }
-  const hooks = (settings.hooks && typeof settings.hooks === 'object')
-    ? settings.hooks as Record<string, unknown>
-    : {}
-  const pre = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse as unknown[] : []
-  if (JSON.stringify(pre).includes('tool-log-capture.py')) return false
-  if (isUnsafeHookCommand(TOOL_START_HOOK_CMD)) return false
-  pre.push({ matcher: '*', hooks: [{ type: 'command', command: TOOL_START_HOOK_CMD, async: true, timeout: 10 }] })
-  hooks.PreToolUse = pre
+  const hooks = (settings.hooks ?? {}) as Record<string, unknown>
+  if (typeof hooks !== 'object' || Array.isArray(hooks)) return false
+  if (isUnsafeHookCommand(TOOL_LOG_HOOK_CMD)) return false
+  let changed = false
+  for (const { event, extra } of TOOL_LOG_EVENTS) {
+    const entries = hooks[event] ?? []
+    if (!Array.isArray(entries) || JSON.stringify(entries).includes('tool-log-capture.py')) continue
+    hooks[event] = [...entries, { matcher: '*', hooks: [{ type: 'command', command: TOOL_LOG_HOOK_CMD, ...extra, timeout: 10 }] }]
+    changed = true
+  }
+  if (!changed) return false
   settings.hooks = hooks
   mkdirSync(join(agentDir(name), '.claude'), { recursive: true })
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2))

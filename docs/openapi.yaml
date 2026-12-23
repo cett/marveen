@@ -7559,7 +7559,8 @@ paths:
       x-internal: true
       description: |
         Kept in memory for the live view until the `POST /tool-log` of the same `tool_use_id`, the agent turning idle
-        or 10 minutes. A fleet agent announces its own calls only.
+        or 10 minutes. A fleet agent announces its own calls only. Only a token that names an agent is accepted: a signed-in
+        session, the shared dashboard token and a device key are refused.
       requestBody:
         required: true
         content:
@@ -7582,7 +7583,7 @@ paths:
         "400":
           description: agent_id, tool_use_id or tool_name is missing
         "403":
-          description: The token may not act for this agent
+          description: Not an agent token, or the token may not act for this agent
 
   /tool-log:
     get:

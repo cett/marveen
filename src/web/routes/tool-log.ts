@@ -38,6 +38,12 @@ export async function tryHandleToolLog(ctx: RouteContext): Promise<boolean> {
 
   // POST /api/tool-log/start -- a tool call began (from the PreToolUse hook). Kept in memory for the live view.
   if (path === '/api/tool-log/start' && method === 'POST') {
+    // The caller is a hook with the agent's own token. A signed-in session, the shared dashboard token or a device key
+    // names no agent, so it could put any text under any agent's running tool: refused whatever the RBAC mode says.
+    if (ctx.auth?.kind !== 'token' || !ctx.tokenAgentId) {
+      json(res, { error: 'forbidden', hint: 'An agent token is required' }, 403)
+      return true
+    }
     const body = await readBody(req, { maxBytes: MAX_BODY_BYTES })
     let data: Record<string, unknown>
     try { data = JSON.parse(body.toString()) as Record<string, unknown> } catch { data = {} }

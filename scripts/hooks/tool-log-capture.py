@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Logging hook, never a gate (always exit 0).
 
-PostToolUse: log every tool call to /api/tool-log for the activity dashboard.
+PostToolUse, PostToolUseFailure: log every finished tool call to /api/tool-log for the activity dashboard.
 PreToolUse (registered "async"): announce the call to /api/tool-log/start for the fleet live view.
 """
 import sys
@@ -123,7 +123,11 @@ def main():
     duration_ms = payload.get('duration_ms')
     if not isinstance(duration_ms, int):
         duration_ms = None
+    # A failed call raises PostToolUseFailure INSTEAD of PostToolUse, and that payload has no tool_response: the event
+    # name is what says it failed.
     success = not bool(payload.get('tool_response', {}).get('is_error') if isinstance(payload.get('tool_response'), dict) else False)
+    if payload.get('hook_event_name') == 'PostToolUseFailure':
+        success = False
 
     if not session_id or not tool_name:
         sys.exit(0)

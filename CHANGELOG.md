@@ -15,8 +15,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - **[API]** Each node of the live view carries `runningTool` and `runningToolKnown` (snapshot and `node` frames), fed
   by the new `POST /api/tool-log/start`. A tenant user sees calls tagged with its tenant, a shared agent without summary.
-- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate. Sub-agents get the entry
-  at dashboard start; a session picks it up when it starts.
+  The endpoint takes agent tokens only: a signed-in session or the shared dashboard token gets 403.
+- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate, and on a failed call
+  (`PostToolUseFailure`), which ends the running tool and is now in the tool log as not successful. Sub-agents get the
+  missing entries at dashboard start; a session picks them up when it starts.
 
 ### Fleet live view: tenant users
 

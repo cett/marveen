@@ -81,13 +81,14 @@ describe('the register', () => {
   })
 })
 
-async function post(path: string, body: unknown, tokenAgentId?: string): Promise<number> {
+/** A caller as web.ts puts it on the context. Default: an agent token of `tokenAgentId`, else the shared admin token. */
+async function post(path: string, body: unknown, tokenAgentId?: string, caller: Partial<RouteContext> = {}): Promise<number> {
   let status = 200
   const res = { writeHead: (s: number) => { status = s }, setHeader: () => {}, end: () => {} }
   const req = Object.assign(Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]), { headers: {} })
   const url = new URL(`http://localhost${path}`)
   const ctx = {
-    req, res, path, method: 'POST', url, tokenAgentId, role: tokenAgentId ? 'fleet_agent' : 'admin', auth: { kind: 'token' },
+    req, res, path, method: 'POST', url, tokenAgentId, role: tokenAgentId ? 'fleet_agent' : 'admin', auth: { kind: 'token' }, ...caller,
   } as unknown as RouteContext
   expect(await tryHandleToolLog(ctx)).toBe(true)
   return status
@@ -114,11 +115,37 @@ describe('POST /api/tool-log/start', () => {
     expect(running()).toHaveLength(1)
   })
 
+  // An agent-bound admin token (the main agent's) falls back to no agent when the body names none.
   it.each([
     ['no id', { ...start, tool_use_id: '' }], ['no name', { ...start, tool_name: 1 }], ['no agent', { ...start, agent_id: undefined }],
     ['not JSON', 'nope'], ['null', 'null'],
   ])('400 and nothing registered: %s', async (_label, body) => {
-    expect(await post('/api/tool-log/start', body)).toBe(400)
+    expect(await post('/api/tool-log/start', body, 'agent-a', { role: 'admin' })).toBe(400)
+    expect(running()).toEqual([])
+  })
+
+  it.each([
+    ['a signed-in admin', undefined, { auth: { kind: 'session', user: 'user-a' }, role: 'admin' }],
+    ['a signed-in tenant admin', undefined, { auth: { kind: 'session', user: 'user-a' }, role: 'tenant_admin' }],
+    ['a session with no role', undefined, { auth: { kind: 'session', user: 'user-a' }, role: undefined }],
+    ['the shared dashboard token', undefined, {}],
+    ['a device key', undefined, { auth: { kind: 'device', device: 'device-a' }, role: undefined }],
+    ['a federation peer', undefined, { auth: { kind: 'federation', peer: 'peer-a' }, role: undefined }],
+    // defence in depth: web.ts puts tokenAgentId on token callers only
+    ['a session that carries an agent id', 'agent-a', { auth: { kind: 'session', user: 'user-a' }, role: 'admin' }],
+  ])('403 and nothing registered: %s', async (_label, tokenAgentId, caller) => {
+    expect(await post('/api/tool-log/start', start, tokenAgentId, caller as Partial<RouteContext>)).toBe(403)
+    expect(running()).toEqual([])
+  })
+
+  it('takes the agent-bound admin token of the main agent', async () => {
+    expect(await post('/api/tool-log/start', start, 'agent-a', { role: 'admin' })).toBe(200)
+    expect(running()).toHaveLength(1)
+  })
+
+  it('a failed call ends like a finished one', async () => {
+    await post('/api/tool-log/start', start, 'agent-a')
+    expect(await post('/api/tool-log', { ...log, success: false }, 'agent-a')).toBe(200)
     expect(running()).toEqual([])
   })
 
@@ -173,6 +200,17 @@ describe('tool-log-capture.py', () => {
     expect(await run(payload)).toEqual({ code: 0, stdout: '' })
     expect(seen.map((s) => s.url)).toEqual(['/api/tool-log/start'])
     expect(seen[0]!.body).toMatchObject({ tool_use_id: 'call-1', tool_name: 'Bash', input_summary: 'echo token=[REDACTED]' })
+  })
+
+  it.each([
+    // the failure event has no tool_response: its name alone says the call failed
+    ['PostToolUseFailure', { error: 'boom' }, false],
+    ['PostToolUse', { tool_response: { is_error: false } }, true],
+    ['PostToolUse', { tool_response: { is_error: true } }, false],
+  ])('%s logs the call and names it with its tool_use_id (%j)', async (event, extra, success) => {
+    expect(await run({ ...payload, ...extra, hook_event_name: event })).toEqual({ code: 0, stdout: '' })
+    expect(seen.map((s) => s.url)).toEqual(['/api/tool-log'])
+    expect(seen[0]!.body).toMatchObject({ trace_id: 'call-1', success })
   })
 
   it('never blocks: exit 0 and silent on a dead dashboard and on a broken payload', async () => {
