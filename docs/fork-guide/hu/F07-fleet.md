@@ -86,6 +86,8 @@ bash scripts/agent-api.sh --token operator POST /api/agents/<name>/start
 bash scripts/agent-api.sh --token operator POST /api/agents/<name>/stop
 ```
 
+A dashboard ágens-adatlapján az Indítás és a Leállítás mellett Újraindítás gomb is van, minden ágensnél, a fő ágensnél is. Ugyanaz a végpont: `POST /api/agents/<name>/restart` (a fő ágensnél `POST /api/marveen/restart`). A futó turnt nem vágja meg: ha az ágens épp dolgozik, a dashboard második megerősítést kér, és csak az erre adott igen küldi a `{"force": true}` törzset. Sub-agentnél a beszélgetés megmarad, friss session nem indul. Leállított ágensnél az újraindítás elindítja, és ugyanúgy rögzíti a kívánt futási állapotot, mint az indítás, így a monitor a leállás vagy újraindulás után is visszahozza. A fő ágensnél az újraindítás a channels session hard restartja: a folyamatban lévő Telegram-beszélgetés elvész, a memória megmarad.
+
 Vagy közvetlenül a tmux session-t is kezelheted:
 
 ```bash

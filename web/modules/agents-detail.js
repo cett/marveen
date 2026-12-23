@@ -12,6 +12,9 @@ import { getErrorMessage } from './error-message.js'
 import { selectorModelFor, fallbackModelOf, isNoopModelSave } from './agent-model-selection.js'
 import { postGatedRestart } from './restart-gate.js'
 import {
+  clearRestarting, isRestarting, isStillShown, markRestarting, restartTargetOf, syncRestartButton,
+} from './agent-restart.js'
+import {
   AVATARS, _closeModal, _loadSkills, _openModal, _renderTeamEditor,
   agentDetailOverlay, agentName, agents, applyMarveenReadonlyMode,
   avatarBust, bumpAvatarEpoch, currentAgent, setCurrentAgent,
@@ -123,11 +126,8 @@ export async function openAgentDetail(agentName) {
     console.error('MCP scope tab load failed:', err)
   }
 
-  // Process control
+  // Process control (the restart button is synced there too)
   updateProcessControl(currentAgent)
-
-  // Channels restart button is Marveen-only -- hide on normal agents.
-  document.getElementById('marveenRestartBtn').hidden = true
 
   // Restore editable Settings (Marveen detail flips this to read-only).
   applyMarveenReadonlyMode(false)
@@ -352,25 +352,48 @@ function updateProcessControl(agent) {
   } else {
     uptime.textContent = ''
   }
+
+  syncRestartButton(document.getElementById('agentRestartBtn'), agent.name)
 }
 
-document.getElementById('marveenRestartBtn').addEventListener('click', async () => {
-  if (!confirm(t('agents.confirm.hard_restart'))) return
-  const btn = document.getElementById('marveenRestartBtn')
-  btn.disabled = true
+// Re-reads one agent and writes it into the detail page, but only while that agent is still the one on screen.
+async function refreshAgentDetail(name) {
+  const res = await fetch(`/api/agents/${encodeURIComponent(name)}`)
+  if (!res.ok) return
+  const fresh = await res.json()
+  if (!isStillShown(currentAgent?.name, name)) return
+  setCurrentAgent(fresh)
+  updateProcessControl(currentAgent)
+}
+
+// Restart: the main agent goes through its channels route (with the confirm it always had), a sub-agent through its
+// own route. A stopped agent is started by the same call. The request is tied to the agent it was clicked for.
+document.getElementById('agentRestartBtn').addEventListener('click', async () => {
+  if (!currentAgent) return
+  const name = currentAgent.name
+  if (isRestarting(name)) return
+  const { url, isMain } = restartTargetOf(name, mainAgentId())
+  if (isMain && !confirm(t('agents.confirm.hard_restart'))) return
+
+  markRestarting(name)
+  updateProcessControl(currentAgent)
   try {
-    const { res, data, cancelled } = await postGatedRestart('/api/marveen/restart', { fetchFn: fetch, confirmFn: confirm, tFn: t })
+    const { res, data, cancelled } = await postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t })
     if (cancelled) {
       showToast(t('agents.toast.restart_cancelled'))
       return
     }
     // apiData carries the full response object for getErrorMessage(); do NOT use err.message
     if (!res.ok) throw Object.assign(new Error('api call failed'), { apiData: data })
-    showToast(t('agents.toast.marveen_restarted'))
+    showToast(t(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.restarted'))
+    if (!isMain) await refreshAgentDetail(name).catch((err) => console.warn('agent detail refresh after restart failed', err))
+    loadAgents()
   } catch (err) {
     showToast(getErrorMessage(err.apiData, t('agents.toast.restart_failed')))
   } finally {
-    btn.disabled = false
+    clearRestarting(name)
+    // The button shows whichever agent is on screen now, which may not be the one that was restarted.
+    syncRestartButton(document.getElementById('agentRestartBtn'), currentAgent?.name)
   }
 })
 

@@ -11,6 +11,16 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Agent restart button
+
+- **[API]** The agent detail page has one Restart button for every agent, the main agent included. It replaces the
+  Marveen-only "Channels restart" button. Restart calls `POST /api/agents/:name/restart` (the main agent keeps
+  `POST /api/marveen/restart`), so a stopped agent is started by it, the same as Start. A running turn is not cut: the
+  busy gate asks a second time, and only the forced body `{"force": true}` restarts past it.
+- **[API]** `POST /api/agents/:name/restart` records the agent's desired run state the way `POST /api/agents/:name/start`
+  does (`addDesiredAgent` on success or conflict). A restarted stopped agent is brought back by the monitor after a
+  shared tmux-server restart or a reboot. A refused or failed restart records nothing.
+
 ### Admin role
 
 - **[Security]** **[API]** The admin role is accepted only for a global account (no tenant, or the `default` tenant):
