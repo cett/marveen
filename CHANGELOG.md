@@ -21,6 +21,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   token see every tenant (a named, read-only system context); a token bound to an agent stays under row-level security
   at its own tenant.
 
+### Fleet live view: kanban phase and percent
+
+- **[API]** **[PostgreSQL]** A kanban card carries a phase (`plan`, `dev`, `gates`, `ci`, `review`, `qa`, `merge`, `measure`, or null: not stated) and a percent (a whole number 0..100, or null). Migration 0015 adds both as nullable columns with no default and no backfill, so every existing card reads null until someone writes it. `POST /api/kanban` and `PUT /api/kanban/{id}` take `phase` and `progress`: null clears a value, an absent field keeps it, and any other value is a 400 `invalid_value` (field `phase` or `progress`) before anything is written: no rounding, no clamping. The card view and the card editor show both. Fleet export carries both fields; a fleet import keeps them, and a value the route would refuse is imported as not stated (with a log line) instead of failing the import. A bundle from before this change imports with both empty. The previous build keeps running on the new schema (the migration is additive); the reverse block for a code rollback is in the migration file.
+
 ### Overview turn count
 
 - Overview: the user turn count reads only the session log bytes added since the previous request, in chunks, so `GET /api/overview` no longer holds up the server. The numbers are unchanged.
