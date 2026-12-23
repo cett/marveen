@@ -19,6 +19,7 @@ import { liveAgentIdForAssignee, agentLiveState } from './kanban-agent-state.js'
 import { t, getLang } from './i18n.js'
 import { showToast } from './toast.js'
 import { getErrorMessage } from './error-message.js'
+import { progressFromInput } from './kanban-progress.js'
 import { initTenantSelector } from './tenant-selector.js'
 import { can } from './rbac-client.js'
 import { sumInProgressSeconds, formatActiveTime } from './kanban-active-time.js'
@@ -1179,6 +1180,10 @@ document.getElementById('saveCardBtn').addEventListener('click', async () => {
   const title = document.getElementById('cardTitle').value.trim()
   if (!title) { document.getElementById('cardTitle').focus(); return }
 
+  // half-typed percent (text that is not a number): stop here with the save error, nothing is sent or cleared
+  const progress = progressFromInput(document.getElementById('cardProgress'))
+  if (!progress.ok) { showToast(t('kanban.toast.save_error')); return }
+
   const data = {
     title,
     description: document.getElementById('cardDesc').value.trim() || null,
@@ -1190,7 +1195,7 @@ document.getElementById('saveCardBtn').addEventListener('click', async () => {
       : null,
     // An empty field is null (not stated). A value the server refuses (400) is shown as an error, not clamped here.
     phase: document.getElementById('cardPhase').value || null,
-    progress: document.getElementById('cardProgress').value === '' ? null : Number(document.getElementById('cardProgress').value),
+    progress: progress.value,
   }
 
   const editId = document.getElementById('cardEditId').value

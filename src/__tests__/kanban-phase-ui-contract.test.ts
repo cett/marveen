@@ -35,7 +35,8 @@ describe('the card editor: phase and percent', () => {
 
   it('the save body sends both fields, and an empty percent is null, never 0', () => {
     expect(KANBAN).toContain("phase: document.getElementById('cardPhase').value || null")
-    expect(KANBAN).toMatch(/progress: document\.getElementById\('cardProgress'\)\.value === '' \? null : Number\(/)
+    // the empty-is-null rule lives in progressFromInput (kanban-progress-input.test.ts); the body sends its value
+    expect(KANBAN).toContain('progress: progress.value,')
   })
 
   it('editing fills both inputs from the card, and a new card starts with both empty', () => {
