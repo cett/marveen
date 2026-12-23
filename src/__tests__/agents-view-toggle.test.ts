@@ -1,6 +1,7 @@
-// The Agents page view toggle (web/modules/agents-org-chart.js): TWO views, the card grid and the radial org chart. The radial
-// chart replaced the old tree view, so a "tree" (the #team alias, an old in-memory choice) must land on the radial view.
-// Runs the real module against a stub DOM, like team-tab-save-handler.test.ts.
+// The Agents page view toggle (web/modules/agents-org-chart.js): TWO views, the card grid and the live fleet view. The live
+// view replaced the radial org chart, and the old tree view before it: a "tree" (the #team alias, an old in-memory choice)
+// and any unknown name land on the live view. Runs the real module against a stub DOM, like team-tab-save-handler.test.ts.
+// The stub has no live-view skeleton, so the mount is a no-op here: the stream and the drawing have their own cells.
 //
 // Privacy: neutral fixtures only.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
@@ -28,7 +29,7 @@ const el = (id: string) => { if (!elements.has(id)) elements.set(id, makeEl(id))
 const installDom = () => {
   vi.stubGlobal('document', {
     getElementById: (id: string) => el(id), querySelector: () => null, querySelectorAll: () => [], createElement: () => makeEl('created'),
-    addEventListener() {}, body: makeEl('body'), documentElement: makeEl('html'), readyState: 'complete',
+    addEventListener() {}, removeEventListener() {}, body: makeEl('body'), documentElement: makeEl('html'), readyState: 'complete',
   })
   vi.stubGlobal('window', { _marveen: { agentId: 'agent-main', name: 'Main' }, addEventListener() {}, location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
@@ -46,7 +47,7 @@ describe('the Agents page view toggle', () => {
   beforeAll(async () => {
     installDom()
     // the buttons must exist when the module registers its click handlers
-    for (const id of ['agentsGridView', 'agentsRadialView', 'agentsViewGrid', 'agentsViewRadial', 'radialGraph']) el(id)
+    for (const id of ['agentsGridView', 'agentsLiveView', 'agentsViewGrid', 'agentsViewLive']) el(id)
     chart = await import(/* @vite-ignore */ CHART)
     agents = await import(/* @vite-ignore */ AGENTS)
   })
@@ -55,57 +56,57 @@ describe('the Agents page view toggle', () => {
     installDom()
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       urls.push(url)
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ tenants: [], mainAgentId: null }) })
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) })
     }))
   })
   afterEach(() => { vi.unstubAllGlobals() })
   const settle = () => new Promise((r) => setTimeout(r, 20))
 
-  it('grid shows the grid and hides the radial view, with no graph request', async () => {
+  it('grid shows the grid and hides the live view, with no request', async () => {
     chart.setAgentsView('grid')
     await settle()
     expect(el('agentsGridView').hidden).toBe(false)
-    expect(el('agentsRadialView').hidden).toBe(true)
+    expect(el('agentsLiveView').hidden).toBe(true)
     expect(el('agentsViewGrid').active).toBe(true)
-    expect(el('agentsViewRadial').active).toBe(false)
+    expect(el('agentsViewLive').active).toBe(false)
     expect(agents.getAgentsActiveView()).toBe('grid')
     expect(urls).toEqual([])
   })
 
-  it('radial shows the radial view, hides the grid and fetches the per-tenant graph', async () => {
-    chart.setAgentsView('radial')
+  it('live shows the live view and hides the grid', async () => {
+    chart.setAgentsView('live')
     await settle()
     expect(el('agentsGridView').hidden).toBe(true)
-    expect(el('agentsRadialView').hidden).toBe(false)
-    expect(el('agentsViewRadial').active).toBe(true)
+    expect(el('agentsLiveView').hidden).toBe(false)
+    expect(el('agentsViewLive').active).toBe(true)
     expect(el('agentsViewGrid').active).toBe(false)
-    expect(agents.getAgentsActiveView()).toBe('radial')
-    expect(urls).toEqual(['/api/team/graph?view=tenants'])
+    expect(agents.getAgentsActiveView()).toBe('live')
   })
 
-  it('the removed "tree" view (the #team alias, an old choice) lands on radial, and an unknown name too', async () => {
-    for (const old of ['tree', 'something-else', undefined]) {
-      urls.length = 0
+  it('the removed radial and tree views (the #team alias, an old choice) land on live, and an unknown name too', async () => {
+    for (const old of ['radial', 'tree', 'something-else', undefined]) {
       chart.setAgentsView(old)
       await settle()
-      expect(agents.getAgentsActiveView(), String(old)).toBe('radial')
-      expect(el('agentsRadialView').hidden).toBe(false)
+      expect(agents.getAgentsActiveView(), String(old)).toBe('live')
+      expect(el('agentsLiveView').hidden).toBe(false)
       expect(el('agentsGridView').hidden).toBe(true)
-      expect(urls).toEqual(['/api/team/graph?view=tenants'])
     }
   })
 
-  it('the two buttons switch the view', async () => {
+  it('the two buttons switch the view, and the old chart endpoint is never called', async () => {
     el('agentsViewGrid').handlers.get('click')!()
     await settle()
     expect(el('agentsGridView').hidden).toBe(false)
-    el('agentsViewRadial').handlers.get('click')!()
+    el('agentsViewLive').handlers.get('click')!()
     await settle()
-    expect(el('agentsRadialView').hidden).toBe(false)
+    expect(el('agentsLiveView').hidden).toBe(false)
+    expect(urls.filter((u) => u.includes('/api/team/graph'))).toEqual([])
   })
 
-  it('there is no tree button, container or loader any more', () => {
-    expect(chart.setAgentsView).toBeTypeOf('function')
-    expect(el('agentsViewTree').handlers.size).toBe(0) // nothing registers on the removed button
+  it('hiding the live view from outside (the page is left) leaves the grid choice alone', async () => {
+    chart.setAgentsView('live')
+    await settle()
+    expect(() => chart.hideAgentsLiveView()).not.toThrow()
+    expect(agents.getAgentsActiveView()).toBe('live')
   })
 })

@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: page
+
+- The Agents page has a live view of the fleet in place of the radial chart: each agent with its state, context use and
+  last tool call, the connections between agents, messages in transit, counters and a feed. It can be paused, and it opens the
+  stream only while it is shown.
+- An agent's running tool call pulses on its node once the server reports it. Until then the view says "not known".
+- The radial chart, its stylesheet and its modules are removed.
+
 ### Fleet live view: tenant users
 
 - **[API]** `GET /api/fleet-live` and `/stream` are no longer global-admin only: a signed-in tenant user (role `agent`,

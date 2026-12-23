@@ -512,9 +512,9 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
                 Kártyák
               </button>
-              <button class="btn view-toggle-btn" data-variant="secondary" data-size="compact" id="agentsViewRadial" data-view="radial" title="Radial">
+              <button class="btn view-toggle-btn" data-variant="secondary" data-size="compact" id="agentsViewLive" data-view="live" title="Élő nézet">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="3.5" r="1.8"/><circle cx="20.5" cy="12" r="1.8"/><circle cx="12" cy="20.5" r="1.8"/><circle cx="3.5" cy="12" r="1.8"/><path d="M12 9.5V5.3M14.5 12h4.2M12 14.5v4.2M9.5 12H5.3"/></svg>
-                <span data-i18n="team.view.radial">Sugaras</span>
+                <span data-i18n="team.view.live">Élő nézet</span>
               </button>
             </div>
             <button class="btn" data-variant="secondary" data-size="compact" id="exportAllAgentsBtn">Összes exportálása</button>
@@ -538,10 +538,65 @@
           </button>
         </div>
       </div>
-      <!-- Radial org-chart view: one SVG per tenant -->
-      <div id="agentsRadialView" hidden>
-        <div id="radialGraph" class="org-radial"></div>
-      </div>
+      <!-- Live fleet view (replaces the radial org chart): graph, card and feed. Mounted by agents-org-chart.js -->
+      <section class="fleet-live" id="agentsLiveView" data-fl="root" hidden aria-labelledby="fleetLiveTitle">
+        <h2 class="fleet-sr-only" id="fleetLiveTitle" data-i18n="fleet.live.title">Flotta élő nézet</h2>
+        <div class="fleet-live-bar">
+          <div class="fleet-kpis" aria-live="polite">
+            <span class="fleet-kpi"><span class="fleet-dot fl-dot-active"></span><span data-i18n="fleet.live.kpi.active">aktív</span> <b data-fl="kpi-active">0</b></span>
+            <span class="fleet-kpi"><span class="fleet-dot fl-dot-blocked"></span><span data-i18n="fleet.live.kpi.blocked">blokkolt</span> <b data-fl="kpi-blocked">0</b></span>
+            <span class="fleet-kpi"><span class="fleet-dot fl-dot-idle"></span><span data-i18n="fleet.live.kpi.idle">pihen</span> <b data-fl="kpi-idle">0</b></span>
+            <span class="fleet-kpi"><span class="fleet-dot fl-dot-msg"></span><span data-i18n="fleet.live.kpi.msg">üzenet/perc</span> <b data-fl="kpi-msg">0</b></span>
+            <span class="fleet-kpi fleet-count" data-fl="count"></span>
+          </div>
+          <div class="fleet-controls">
+            <label class="fleet-tenant"><span data-i18n="fleet.live.tenant">Tenant</span>
+              <select data-fl="tenant"><option value="" data-i18n="fleet.live.tenant_all">Minden tenant</option></select>
+            </label>
+            <button type="button" class="btn" data-variant="secondary" data-size="compact" data-fl="pause" aria-pressed="false" data-i18n="fleet.live.pause">Szünet</button>
+            <button type="button" class="btn" data-variant="secondary" data-size="compact" data-fl="speed" aria-pressed="false" data-i18n="fleet.live.speed.normal">1×</button>
+            <span class="fleet-status" data-fl="status" role="status" data-state="connecting"></span>
+          </div>
+        </div>
+        <div class="fleet-live-body">
+          <div class="fleet-stage">
+            <svg class="fleet-graph" data-fl="graph" viewBox="0 0 1150 860" role="group" aria-labelledby="fleetLiveTitle"></svg>
+            <p class="fleet-hidden" data-fl="hidden" hidden></p>
+            <ul class="fleet-legend">
+              <li><span class="fleet-dot fl-dot-active"></span><span data-i18n="fleet.live.legend.active">dolgozik (pulzál)</span></li>
+              <li><span class="fleet-dot fl-dot-blocked"></span><span data-i18n="fleet.live.legend.blocked">blokkolt</span></li>
+              <li><span class="fleet-dot fl-dot-idle"></span><span data-i18n="fleet.live.legend.idle">pihen</span></li>
+              <li><span class="fleet-legend-line"></span><span data-i18n="fleet.live.legend.edge">él = forgalom</span></li>
+              <li><span class="fleet-legend-ctx"></span><span data-i18n="fleet.live.legend.ctx">kontextus (szaggatott: ismeretlen)</span></li>
+              <li><span class="fleet-legend-chip"></span><span data-i18n="fleet.live.legend.chip">utolsó eszköz, halványul</span></li>
+            </ul>
+          </div>
+          <aside class="fleet-side">
+            <article class="fleet-card" data-fl="card">
+              <h3 class="fleet-card-mode" data-fl="card-mode"></h3>
+              <div class="fleet-card-head">
+                <span class="fleet-card-name" data-fl="card-name"></span>
+                <span class="fleet-pill" data-fl="card-tone"></span>
+              </div>
+              <dl class="fleet-rows">
+                <dt data-i18n="fleet.live.card.tool">Utolsó eszköz</dt><dd data-fl="card-tool"></dd>
+                <dt data-i18n="fleet.live.card.running">Futó eszköz</dt><dd data-fl="card-running"></dd>
+                <dt data-i18n="fleet.live.card.task">Feladat</dt><dd data-fl="card-task"></dd>
+                <dt data-i18n="fleet.live.card.model">Modell</dt><dd data-fl="card-model"></dd>
+                <dt data-i18n="fleet.live.card.ctx">Kontextus</dt><dd><span class="fleet-ctxbar"><i data-fl="card-ctx-bar"></i></span> <span data-fl="card-ctx"></span></dd>
+                <dt data-i18n="fleet.live.card.seen">Utolsó jel</dt><dd data-fl="card-seen"></dd>
+                <dt data-i18n="fleet.live.card.message">Üzenet</dt><dd class="fleet-card-message" data-fl="card-message"></dd>
+              </dl>
+              <p class="fleet-card-approvals" data-fl="card-approvals"></p>
+              <button type="button" class="btn" data-variant="secondary" data-size="compact" data-fl="card-open" data-i18n="fleet.live.open">Részletek</button>
+            </article>
+            <section class="fleet-feed-panel">
+              <h3 data-i18n="fleet.live.feed.title">Élő folyam</h3>
+              <ol class="fleet-feed" data-fl="feed" aria-live="polite"></ol>
+            </section>
+          </aside>
+        </div>
+      </section>
     </div>
 
     <!-- === Activity (live agent status) Page === -->

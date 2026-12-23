@@ -6,7 +6,7 @@ import { loadKanban, startKanbanRefresh, stopKanbanRefresh, initKanban, kanbanSt
 import { wireKanbanColumnDnD, wireKanbanCardTouchDnD } from './modules/kanban-dnd.js'
 import {
   initAgents, loadAgents, startAgentsBusyPoll, stopAgentsBusyPoll, openMarveenDetail,
-  setAgentsView, getAgentsActiveView, setAgentsActiveView,
+  setAgentsView, getAgentsActiveView, setAgentsActiveView, hideAgentsLiveView,
   getFederatedPeerStatus, setFederatedPeerStatus, federatedAgentEntries,
   avatarBust, agentApiName, populateAvatarGrid, loadAvailableModels,
 } from './modules/agents.js'
@@ -781,7 +781,7 @@ document.getElementById('deepseekConfigLink')?.addEventListener('click', (e) => 
 // ── Page registration + boot ──────────────────────────────────────────────────
 // Alias: '#team' hash -> 'agents' page, tree view. Must be registered before boot()
 // so the alias is available when routeFromHash() resolves the initial URL.
-registerAlias('team', 'agents', () => setAgentsActiveView('radial'))
+registerAlias('team', 'agents', () => setAgentsActiveView('live'))
 
 // The Status page (Claude service status) merged into Overview as its
 // "Rendszer" section. 'status' stays as an alias so old #status links still
@@ -804,7 +804,7 @@ async function loadOverviewPage() {
 // Static pages (modules loaded at boot).
 registerPage('overview',  { enter: loadOverviewPage })
 registerPage('kanban',    { enter: () => { window._initGanttViewSwitcher?.(); loadKanban(); startKanbanRefresh() }, leave: stopKanbanRefresh })
-registerPage('agents',    { enter: () => { loadAgents().then(() => setAgentsView(getAgentsActiveView() || 'grid')); startAgentsBusyPoll() }, leave: stopAgentsBusyPoll })
+registerPage('agents',    { enter: () => { loadAgents().then(() => setAgentsView(getAgentsActiveView() || 'grid')); startAgentsBusyPoll() }, leave: () => { stopAgentsBusyPoll(); hideAgentsLiveView() } })
 registerPage('skills',    { enter: loadGlobalSkills })
 registerPage('messages',  { enter: loadMessagesPage })
 registerPage('updates',   { enter: loadUpdates })
