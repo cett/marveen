@@ -116,8 +116,10 @@ describe('the wiring and the text rule', () => {
     expect(GRAPH).not.toMatch(/innerHTML/)
   })
 
-  it('keeps the fixture behind a page flag, not the default', () => {
-    expect(CHART).toContain("has('fleetFixture')")
-    expect(VIEW).toContain('useFixture')
+  it('ships no fixture: no page switch, no fixture module in the served web folder, no fixture mark on the page', () => {
+    expect(CHART).not.toContain('fleetFixture')
+    expect(VIEW).not.toMatch(/fixture/i)
+    expect(() => read('web/modules/fleet-live-fixture.js')).toThrow()
+    expect(() => read('web/modules/fleet-live-fixture.d.ts')).toThrow()
   })
 })

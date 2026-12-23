@@ -4,19 +4,22 @@
 // grouped by tenant cluster: a cluster is one arc, and a wider gap separates two clusters. Nothing is force-directed,
 // so the picture does not move between two frames.
 //
-// One ring holds RING_CAPACITY agents besides the main agent, with no label overlap: 13 + the main agent is the 14 of
-// the plan. An inner ring would come into the centre where the main agent sits, so an agent beyond the capacity is not
+// The ring holds the agents besides the main agent. RING_BASE agents fit at the base radii with no label overlap. When
+// there are more, the ring and the box grow with the count (scale = count / RING_BASE, so the spacing between two
+// neighbours stays the same), up to MAX_RING agents; the SVG is scaled down to fit. Beyond MAX_RING an agent is not
 // drawn: layoutFleet names it in `hidden`, and the view says how many are hidden.
 //
-// The box is the 1150 x 790 view box of the graph. A node is drawn with a radius of NODE_RADIUS, and its name and state
+// The box is the 1150 x 860 view box of the graph at the base scale. A node is drawn with a radius of NODE_RADIUS, and its name and state
 // line take a label box of LABEL_W x LABEL_TOP/LABEL_BOTTOM; overlap() checks that label boxes never touch.
 
 /** the view box the layout is computed for */
 export const BOX = Object.freeze({ w: 1150, h: 860 })
 /** the ellipse of the ring (radii in view-box units); the chips under the bottom nodes must stay inside BOX.h */
 export const OUTER = Object.freeze({ rx: 470, ry: 330 })
-/** agents on the ring besides the main agent; more are hidden, see the header */
-export const RING_CAPACITY = 13
+/** agents that fit on the ring at the base radii, besides the main agent; the ring grows with the count above it */
+export const RING_BASE = 13
+/** the most agents drawn on the ring, besides the main agent; more are hidden, see the header */
+export const MAX_RING = 24
 /** the avatar radius of a node */
 export const NODE_RADIUS = 30
 /**
@@ -36,13 +39,14 @@ export const CLUSTER_GAP = 0.08
  * @returns {{positions: Map<string, {x: number, y: number}>, hidden: string[]}} the centre of every drawn agent, and the
  *   agents that do not fit on the ring, in snapshot order
  */
+/** The scale of the ring for `count` agents on it: 1 up to RING_BASE, then count / RING_BASE. */
+export function ringScale(count) {
+  return Math.max(1, count / RING_BASE)
+}
+
 export function layoutFleet(input) {
   const { order, clusters = [], mainId = null } = input
   const positions = new Map()
-  const cx = BOX.w / 2
-  const cy = BOX.h / 2
-  if (mainId != null && order.includes(mainId)) positions.set(mainId, { x: cx, y: cy })
-
   const others = order.filter((id) => id !== mainId)
   // cluster index of each agent; an agent in no cluster forms its own group after the named ones
   const clusterOf = new Map()
@@ -53,13 +57,18 @@ export function layoutFleet(input) {
     .map((id, index) => ({ id, index, group: clusterOf.get(id) ?? clusters.length }))
     .sort((a, b) => a.group - b.group || a.index - b.index)
 
-  const placed = grouped.slice(0, RING_CAPACITY)
-  const hidden = grouped.slice(RING_CAPACITY).map((m) => m.id)
-  placeRing(placed, positions, cx, cy)
-  return { positions, hidden }
+  const placed = grouped.slice(0, MAX_RING)
+  const hidden = grouped.slice(MAX_RING).map((m) => m.id)
+  const k = ringScale(placed.length)
+  const box = { w: round(BOX.w * k), h: round(BOX.h * k) }
+  const cx = box.w / 2
+  const cy = box.h / 2
+  if (mainId != null && order.includes(mainId)) positions.set(mainId, { x: cx, y: cy })
+  placeRing(placed, positions, cx, cy, k)
+  return { positions, hidden, box }
 }
 
-function placeRing(members, positions, cx, cy) {
+function placeRing(members, positions, cx, cy, k) {
   const groupCount = new Set(members.map((m) => m.group)).size
   const gaps = groupCount > 1 ? groupCount * CLUSTER_GAP : 0
   const step = (2 * Math.PI - gaps) / Math.max(1, members.length)
@@ -72,8 +81,8 @@ function placeRing(members, positions, cx, cy) {
       previousGroup = member.group
     }
     positions.set(member.id, {
-      x: round(cx + OUTER.rx * Math.cos(angle)),
-      y: round(cy + OUTER.ry * Math.sin(angle)),
+      x: round(cx + OUTER.rx * k * Math.cos(angle)),
+      y: round(cy + OUTER.ry * k * Math.sin(angle)),
     })
     angle += step
   }

@@ -19,9 +19,7 @@ function mountLive() {
   if (live) return live
   const root = liveRoot()
   if (!root) return null
-  // ?fleetFixture=1 shows the test data instead of the server stream, for looking at the view before the stream exists
-  const fixture = new URLSearchParams(window.location.search).has('fleetFixture')
-  live = mountFleetLive(root, { openAgentDetail, fixture })
+  live = mountFleetLive(root, { openAgentDetail })
   return live
 }
 

@@ -10,7 +10,6 @@
 // come from t() on every refresh, so a language change shows at the next refresh (at most a second).
 
 import { openFleetLive } from './fleet-live-stream.js'
-import { openFixtureLive } from './fleet-live-fixture.js'
 import { applyFrame, contextTone, emptyView, formatAge, kpis, preview, toneOf, applySnapshot, toolLineText, tenantSelectorVisible } from './fleet-live-state.js'
 import { layoutFleet } from './fleet-live-layout.js'
 import { createGraph } from './fleet-live-graph.js'
@@ -41,15 +40,13 @@ function units() {
 /**
  * Mount the live view on its skeleton.
  * @param {HTMLElement} root the element with data-fl="root", in index.html
- * @param {{openAgentDetail?: (id: string) => void, fixture?: boolean, reduced?: boolean}} deps
- *   fixture: use the test data instead of the stream (the page passes it for ?fleetFixture=1)
+ * @param {{openAgentDetail?: (id: string) => void, reduced?: boolean}} deps
  * @returns {{show(): void, hide(): void, destroy(): void}}
  */
 export function mountFleetLive(root, deps = {}) {
   // no skeleton (an older page, or a stub root): there is nothing to mount, and nothing must open
   if (!el(root, 'graph')) return { show() {}, hide() {}, destroy() {} }
   const openAgentDetail = deps.openAgentDetail ?? (() => {})
-  const useFixture = deps.fixture === true
   const motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false }
   const reducedNow = () => Boolean(deps.reduced ?? motion.matches)
 
@@ -100,8 +97,11 @@ export function mountFleetLive(root, deps = {}) {
     const key = `${view.order.join(',')}|${view.mainId ?? ''}|${view.clusters.map((c) => c.id).join(',')}`
     if (key === layoutKey) return
     layoutKey = key
-    const { positions, hidden } = layoutFleet({ order: view.order, clusters: view.clusters, mainId: view.mainId })
+    const { positions, hidden, box } = layoutFleet({ order: view.order, clusters: view.clusters, mainId: view.mainId })
     graph.setPositions(positions)
+    // the box grows with the ring (more agents), the SVG scales down to fit the panel
+    const svg = el(root, 'graph')
+    if (svg) svg.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`)
     const note = el(root, 'hidden')
     if (note) {
       note.hidden = hidden.length === 0
@@ -178,7 +178,7 @@ export function mountFleetLive(root, deps = {}) {
         if (current === token) onStatus(status)
       },
     }
-    stream = useFixture ? openFixtureLive(handlers) : openFleetLive(handlers)
+    stream = openFleetLive(handlers)
   }
 
   function stopStream() {
@@ -225,6 +225,8 @@ export function mountFleetLive(root, deps = {}) {
   function paintCard() {
     const id = focusId()
     const node = id ? view.nodes.get(id) : null
+    // the node the card shows is the one the graph highlights
+    graph.setFocus(node ? id : null)
     const card = el(root, 'card')
     if (card) card.dataset.pinned = pinned ? 'true' : 'false'
     setText(el(root, 'card-mode'), pinned && node ? t('fleet.live.focus.pinned', { name: node.label }) : t('fleet.live.focus.follow'))
@@ -415,7 +417,6 @@ export function mountFleetLive(root, deps = {}) {
       if (shown) return
       shown = true
       root.hidden = false
-      if (useFixture) root.dataset.fixture = 'true'
       startStream()
       startLoops()
       dirty = true

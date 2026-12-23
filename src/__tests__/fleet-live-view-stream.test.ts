@@ -1,6 +1,6 @@
 // The stream client of the fleet live view (web/modules/fleet-live-stream.js): the SSE parser and the connect / reconnect
 // rules. fetch and the sleep timer are injected, so no network and no real waiting is involved.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { backoffDelay, openFleetLive, streamUrl, takeSseEvents, BUSY_RETRY_MS, STALL_MS } from '../../web/modules/fleet-live-stream.js'
 
 const enc = new TextEncoder()
@@ -109,19 +109,49 @@ describe('openFleetLive', () => {
     expect(calls[0].init.cache).toBe('no-store')
   })
 
-  it('reconnects at once after the server ends a stream (five-minute close), without a back-off', async () => {
+  // the clock: the first read of Date.now is the connect time, the next one the end of the connection
+  function connectionLasting(ms: number) {
+    let n = 0
+    return vi.spyOn(Date, 'now').mockImplementation(() => (n++ === 0 ? 0 : ms))
+  }
+
+  it('reconnects at once after the server ends a stable stream (five-minute close), without a back-off', async () => {
     const sleeps: number[] = []
-    const { fetchImpl, calls } = fetchQueue([response(200, bodyOf('event: ping\n\n')), response(401)])
-    const live = openFleetLive({
-      onFrame: () => {},
-      onStatus: () => {},
-      fetchImpl,
-      sleep: async (ms) => { sleeps.push(ms) },
-    })
-    await settle()
-    live.close()
-    expect(calls).toHaveLength(2)
-    expect(sleeps).toEqual([])
+    const clock = connectionLasting(11000)
+    try {
+      const { fetchImpl, calls } = fetchQueue([response(200, bodyOf('event: ping\n\n')), response(401)])
+      const live = openFleetLive({
+        onFrame: () => {},
+        onStatus: () => {},
+        fetchImpl,
+        sleep: async (ms) => { sleeps.push(ms) },
+      })
+      await settle()
+      live.close()
+      expect(calls).toHaveLength(2)
+      expect(sleeps).toEqual([])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('a stream that ends within 10 s of connecting (the server closing after the snapshot) backs off like a failure', async () => {
+    const sleeps: number[] = []
+    const clock = connectionLasting(3000)
+    try {
+      const { fetchImpl } = fetchQueue([response(200, bodyOf('event: ping\n\n')), response(401)])
+      const live = openFleetLive({
+        onFrame: () => {},
+        onStatus: () => {},
+        fetchImpl,
+        sleep: async (ms) => { sleeps.push(ms) },
+      })
+      await settle()
+      live.close()
+      expect(sleeps).toEqual([1000])
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('backs off after a failed connect and tries again', async () => {

@@ -1,6 +1,5 @@
-// Fleet live view: test data. Used by the unit tests and, only when the page is opened with ?fleetFixture=1, in place of
-// the stream, so the view can be looked at before the server stream exists. Names are neutral (agent-a ...), no real
-// agent or person appears here.
+// Fleet live view: test data for the unit tests only. It is not in the served web folder and no page can switch to it.
+// Names are neutral (agent-a ...), no real agent or person appears here.
 //
 // The snapshot has the shape of GET /api/fleet-live (FleetSnapshot). The script is a fixed cycle of frames, so a run is
 // the same every time.

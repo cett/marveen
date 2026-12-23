@@ -4,7 +4,8 @@
 //
 // Lifecycle rules (the plan, S3):
 //   - the server sends a snapshot first on every connect, so a reconnect needs no separate request;
-//   - the server closes each connection after 5 minutes: a normal close reconnects at once;
+//   - the server closes each connection after 5 minutes: a normal close reconnects at once, but only after a connection
+//     that lived longer than STABLE_MS; a shorter one (the server closing right after the snapshot) backs off like a failure;
 //   - a failed connect or an unexpected end waits 1, 2, 5, 10, then 30 seconds before it tries again;
 //   - 429 (too many watchers) is reported as busy and retried after 30 seconds;
 //   - 401/403 (no access) stop the loop and report it, they are not retried;
@@ -13,6 +14,8 @@
 
 /** the back-off steps of a failed connect or an unexpected end, in ms; the last one repeats */
 export const BACKOFF_MS = Object.freeze([1000, 2000, 5000, 10000, 30000])
+/** a connection that held this long (ms) counts as stable: its normal end reconnects at once and resets the back-off */
+export const STABLE_MS = 10000
 /** the wait after a 429 (too many watchers), in ms */
 export const BUSY_RETRY_MS = 30000
 /** no bytes for this long = a dead connection, in ms */
@@ -75,6 +78,7 @@ export function openFleetLive(opts) {
   let closed = false
   let controller = null
   let attempt = 0
+  let connectedAt = null
   let watchdog = null
 
   // every byte (a ping is one) pushes the stall deadline back; silence past it aborts the read
@@ -120,6 +124,7 @@ export function openFleetLive(opts) {
   async function run() {
     while (!closed) {
       controller = new AbortController()
+      connectedAt = null
       onStatus('connecting')
       let outcome = 'failed'
       armWatchdog()
@@ -140,7 +145,7 @@ export function openFleetLive(opts) {
         }
         if (!res.ok || !res.body) throw new Error('HTTP ' + res.status)
         onStatus('live')
-        attempt = 0
+        connectedAt = Date.now()
         await readBody(res)
         outcome = 'closed' // the server ends each stream after five minutes
       } catch {
@@ -149,10 +154,10 @@ export function openFleetLive(opts) {
         clearWatchdog()
       }
       if (closed) return
-      if (outcome === 'closed') {
-        attempt = 0
-        continue
-      }
+      const lived = connectedAt == null ? 0 : Date.now() - connectedAt
+      // only a connection that held counts as good: it resets the back-off, and its normal end reconnects at once
+      if (lived > STABLE_MS) attempt = 0
+      if (outcome === 'closed' && lived > STABLE_MS) continue
       onStatus('reconnecting')
       await sleep(backoffDelay(attempt))
       attempt += 1

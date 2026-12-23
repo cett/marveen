@@ -21,7 +21,7 @@ import {
   toolLineText,
 } from '../../web/modules/fleet-live-state.js'
 import { layoutFleet } from '../../web/modules/fleet-live-layout.js'
-import { fixtureSnapshot } from '../../web/modules/fleet-live-fixture.js'
+import { fixtureSnapshot } from './helpers/fleet-live-fixture.js'
 
 const NOW = 1798000000
 
@@ -334,6 +334,14 @@ describe('the S3 supplement: unknown values, missing text, no main node, one ten
     const { positions, hidden } = layoutFleet({ order, clusters: [], mainId: null })
     expect([...positions.keys()].sort()).toEqual(['a', 'b', 'c'])
     expect(hidden).toHaveLength(0)
+  })
+
+  it('a node patch with null approvals reads as an empty list, so the card can take its length', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'node', data: { id: 'a', approvals: null } })
+    expect(view.nodes.get('a').approvals).toEqual([])
+    applyFrame(view, { type: 'node', data: { id: 'a', approvals: [{ id: 'p1' }] } })
+    expect(view.nodes.get('a').approvals).toEqual([{ id: 'p1' }])
   })
 
   it('the tenant selector is shown only when there is more than one tenant', () => {

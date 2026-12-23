@@ -2,7 +2,7 @@
 // capacity and the cluster rules are cells. The main agent is in the centre; the others sit on the ellipse, grouped by
 // tenant cluster.
 import { describe, it, expect } from 'vitest'
-import { BOX, CHIP_BOX, LABEL_W, NAME_BOX, RING_CAPACITY, layoutFleet, overlap } from '../../web/modules/fleet-live-layout.js'
+import { BOX, CHIP_BOX, LABEL_W, MAX_RING, NAME_BOX, RING_BASE, layoutFleet, overlap } from '../../web/modules/fleet-live-layout.js'
 
 function ids(n: number, prefix = 'agent-') {
   return Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(2, '0')}`)
@@ -38,13 +38,35 @@ describe('layoutFleet', () => {
     expect(overlap(positions)).toBeNull()
   })
 
-  it('draws no more than the ring capacity, names the rest as hidden in snapshot order, and still never overlaps', () => {
-    const count = RING_CAPACITY + 6
+  it('draws no more than MAX_RING, names the rest as hidden in snapshot order, and still never overlaps', () => {
+    const count = MAX_RING + 6
     const order = ['main', ...ids(count - 1)]
     const { positions, hidden } = layoutFleet({ order, clusters: [], mainId: 'main' })
-    expect(positions.size).toBe(RING_CAPACITY + 1) // the main agent and the ring
-    expect(hidden).toEqual(ids(count - 1).slice(RING_CAPACITY))
+    expect(positions.size).toBe(MAX_RING + 1) // the main agent and the ring
+    expect(hidden).toEqual(ids(count - 1).slice(MAX_RING))
     expect(overlap(positions)).toBeNull()
+  })
+
+  it.each([14, 20, 24])('with %i agents on the ring none is hidden, no label overlaps, and the box grows with the count', (n) => {
+    const order = ['main', ...ids(n)]
+    const { positions, hidden, box } = layoutFleet({ order, clusters: [], mainId: 'main' })
+    expect(positions.size).toBe(n + 1)
+    expect(hidden).toEqual([])
+    expect(overlap(positions)).toBeNull()
+    expect(box.w).toBeCloseTo(BOX.w * Math.max(1, n / RING_BASE), 1)
+    expect(box.h).toBeCloseTo(BOX.h * Math.max(1, n / RING_BASE), 1)
+    for (const p of positions.values()) {
+      expect(p.x).toBeGreaterThanOrEqual(0)
+      expect(p.x).toBeLessThanOrEqual(box.w)
+      expect(p.y).toBeGreaterThanOrEqual(0)
+      expect(p.y).toBeLessThanOrEqual(box.h)
+    }
+  })
+
+  it('the base case keeps the base box, so the 13-agent picture is unchanged', () => {
+    const order = ['main', ...ids(RING_BASE)]
+    const { box } = layoutFleet({ order, clusters: [], mainId: 'main' })
+    expect(box).toEqual({ w: BOX.w, h: BOX.h })
   })
 
   it('gives the same positions for the same input every time (no force, no drift between frames)', () => {

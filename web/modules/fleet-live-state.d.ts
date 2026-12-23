@@ -32,6 +32,7 @@ export const MESSAGE_WINDOW_SECONDS: number
 export const TOOL_CHIP_HIDE_SECONDS: number
 export const MESSAGE_MAX_CHARS: number
 export const SEEN_MESSAGES_MAX: number
+export const SEEN_MESSAGES_MAX: number
 export function emptyView(): FleetView
 export function normalizeNode(raw: any): FleetViewNode
 export function applySnapshot(view: FleetView, snap: any): FleetView

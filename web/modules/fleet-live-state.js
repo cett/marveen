@@ -168,7 +168,9 @@ function applyNodePatch(view, data) {
   if (!node) return [] // a node the snapshot did not list: the next snapshot brings it
   for (const key of Object.keys(data)) {
     if (key === 'id' || key === 'lastTool') continue // lastTool never travels in a node patch (tool_end carries it)
-    node[key] = key === 'contextPercent' ? contextOf(data[key]) : data[key]
+    if (key === 'contextPercent') node[key] = contextOf(data[key])
+    else if (key === 'approvals') node[key] = Array.isArray(data[key]) ? data[key] : [] // a null list reads as none
+    else node[key] = data[key]
   }
   return []
 }

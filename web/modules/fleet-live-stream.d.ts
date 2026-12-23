@@ -1,6 +1,7 @@
 export interface FleetFrameEvent { event: string; data: string }
 export const BACKOFF_MS: readonly number[]
 export const BUSY_RETRY_MS: number
+export const STABLE_MS: number
 export const STALL_MS: number
 export function takeSseEvents(buffer: string): { events: FleetFrameEvent[]; rest: string }
 export function backoffDelay(attempt: number): number
