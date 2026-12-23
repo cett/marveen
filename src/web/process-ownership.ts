@@ -30,8 +30,12 @@ export function stateDirVar(provider: string): string {
   return `${provider.toUpperCase()}_STATE_DIR`
 }
 
-/** The only values taken out of another process' environment. A key that is absent (or ambiguous) is not set. */
+/** The only values taken out of another process' environment. A key that is absent is not set. */
 export type ProcessIdentity = Record<string, string>
+
+/** The value of a key that occurs more than once. Not the same as absent: the identity cannot be judged then. A NUL
+ *  cannot be part of an environment value, so no real value equals it. */
+export const AMBIGUOUS = '\0ambiguous'
 
 const IDENTITY_KEYS = ['TMUX', INSTALL_ROOT_ENV, ...STATE_DIR_PROVIDERS.map(stateDirVar)]
 
@@ -57,15 +61,12 @@ export const realOwnershipDeps: OwnershipDeps = {
 /** Linux: /proc/<pid>/environ is NUL separated, so every entry is exact. A repeated key is ambiguous. */
 export function parseEnviron(environ: string): ProcessIdentity {
   const found: ProcessIdentity = {}
-  const seen = new Set<string>()
   for (const entry of environ.split('\0')) {
     const eq = entry.indexOf('=')
     if (eq <= 0) continue
     const key = entry.slice(0, eq)
     if (!IDENTITY_KEYS.includes(key)) continue
-    if (seen.has(key)) delete found[key]
-    else found[key] = entry.slice(eq + 1)
-    seen.add(key)
+    found[key] = key in found ? AMBIGUOUS : entry.slice(eq + 1)
   }
   return found
 }
@@ -73,7 +74,7 @@ export function parseEnviron(environ: string): ProcessIdentity {
 /**
  * macOS: `ps eww` prints the argv and then the environment, space separated. The argv is cut off first (it is what
  * `ps -ww` without `e` prints), so a `TMUX=` written on a command line never poses as a variable. A value runs to the
- * next ` NAME=`, so a path with spaces stays whole. A key that occurs more than once is ambiguous and left out.
+ * next ` NAME=`, so a path with spaces stays whole. A key that occurs more than once is marked AMBIGUOUS.
  * Returns undefined when there is no environment to read (another user's process, or the two reads disagree).
  */
 export function parsePsEnv(withEnv: string, argvOnly: string): ProcessIdentity | undefined {
@@ -86,7 +87,11 @@ export function parsePsEnv(withEnv: string, argvOnly: string): ProcessIdentity |
     const starts: number[] = []
     const needle = ` ${key}=`
     for (let at = env.indexOf(needle); at >= 0; at = env.indexOf(needle, at + 1)) starts.push(at + needle.length)
-    if (starts.length !== 1) continue
+    if (starts.length === 0) continue
+    if (starts.length > 1) {
+      found[key] = AMBIGUOUS
+      continue
+    }
     const rest = env.slice(starts[0])
     const next = / [A-Za-z_][A-Za-z0-9_]*=/.exec(rest)
     found[key] = next ? rest.slice(0, next.index) : rest
@@ -150,6 +155,8 @@ export function judgeOwnership(
   realpath: OwnershipDeps['realpath'],
 ): Verdict {
   if (identity === undefined || !mySocket) return 'unknown'
+  // a doubled state dir must not read as "no state dir", or the marker would decide for it
+  if (Object.values(identity).includes(AMBIGUOUS)) return 'unknown'
   const theirSocket = (identity['TMUX'] ?? '').split(',')[0]
   if (!theirSocket) return 'unknown'
   const mine = canonicalSocket(mySocket, realpath)

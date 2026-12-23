@@ -12,7 +12,7 @@ vi.mock('../logger.js', () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: 
 import { logger } from '../logger.js'
 import { reapChannelOrphans, reapDetachedChannelClaudes, type ReapDeps } from '../web/channel-poller-reap.js'
 import {
-  judgeOwnership, ownTmuxSocket, parseEnviron, parsePsEnv, readProcessIdentity, type OwnershipDeps,
+  AMBIGUOUS, judgeOwnership, ownTmuxSocket, parseEnviron, parsePsEnv, readProcessIdentity, type OwnershipDeps,
 } from '../web/process-ownership.js'
 import { runReapOwnCli } from '../web/reap-own-cli.js'
 
@@ -239,9 +239,17 @@ describe('reading the two values', () => {
     expect(found).toEqual({ TELEGRAM_STATE_DIR: dir, TMUX: TMUX_VALUE })
   })
 
-  it('a key that occurs twice is ambiguous and left out', () => {
-    expect(parsePsEnv(`cmd NOTE=x TMUX=/a,1,0 TMUX=/b,1,0`, 'cmd')).toEqual({})
-    expect(parseEnviron(`TMUX=/a,1,0\0TMUX=/b,1,0\0TMUX=/c,1,0`)).toEqual({})
+  it('a key that occurs twice is marked ambiguous, not dropped', () => {
+    expect(parsePsEnv(`cmd NOTE=x TMUX=/a,1,0 TMUX=/b,1,0`, 'cmd')).toEqual({ TMUX: AMBIGUOUS })
+    expect(parseEnviron(`TMUX=/a,1,0\0TMUX=/b,1,0\0TMUX=/c,1,0`)).toEqual({ TMUX: AMBIGUOUS })
+  })
+
+  it('a doubled state dir with our marker is unknown, from both parsers', () => {
+    const entries = [`TMUX=${TMUX_VALUE}`, `MARVEEN_INSTALL_ROOT=${ROOT}`,
+      `TELEGRAM_STATE_DIR=${mainState(OTHER_ROOT)}`, `TELEGRAM_STATE_DIR=${mainState()}`]
+    for (const identity of [parseEnviron(entries.join('\0')), parsePsEnv(`cmd ${entries.join(' ')}`, 'cmd')]) {
+      expect(judgeOwnership(identity, SOCKET, { kind: 'install', projectRoot: ROOT }, (p) => p)).toBe('unknown')
+    }
   })
 
   it('no environment to read is undefined, not an empty one', () => {

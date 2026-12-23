@@ -34,7 +34,11 @@ describe('the launch paths of the main channel claude', () => {
   })
 
   it.each(Object.keys(MAIN_SHELL))('%s puts the marker on every launch command', (file) => {
-    for (const line of launchLines(join(REPO, file))) expect(line).toContain('${INSTALL_ROOT_ENV}')
+    for (const line of launchLines(join(REPO, file))) {
+      expect(line).toContain('${INSTALL_ROOT_ENV}')
+      // the binary stays a word of its own: an edit next to it must not glue a flag onto the path
+      expect(line).toMatch(/\$CLAUDE(_Q)? --dangerously-skip-permissions /)
+    }
   })
 
   // the assignment of each script, run for real: a symlinked install path with a space and a quote in it
