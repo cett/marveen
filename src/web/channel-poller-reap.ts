@@ -14,6 +14,10 @@
 //     happy path but if a new poller crashed and a later one overwrote the
 //     file, the older orphan is no longer in bot.pid - we miss it.
 //
+// Every reaper here sends a signal only to a process that process-ownership.ts proves to be this install's (same tmux
+// socket AND a state dir, or the main marker, of this install). The identifiers below only pick the candidates;
+// anything unprovable stays.
+//
 // Strategy: combine two identifiers.
 //   1. bot.pid (cheap, works for the supervised process).
 //   2. `ps eww -e` scan for the *_STATE_DIR=<chanDir> env-var match. This
@@ -22,12 +26,15 @@
 //      of how its argv was rendered. macOS BSD ps emits each process's full
 //      environment when invoked with `e`; we grep that.
 
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, type ExecSyncOptionsWithStringEncoding } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChannelProviderType } from '../channel-provider.js'
 import { channelStateDir } from '../channel-provider.js'
 import { logger } from '../logger.js'
+import { PROJECT_ROOT } from '../paths.js'
+import { tmuxBin } from '../platform.js'
+import { ownPids, psLocale, realOwnershipDeps, type Home, type OwnershipDeps } from './process-ownership.js'
 
 const STATE_ENV_VAR: Record<ChannelProviderType, string> = {
   telegram: 'TELEGRAM_STATE_DIR',
@@ -63,12 +70,20 @@ export function parsePollerPidsFromPs(
   return out
 }
 
-function listPollerPidsByStateDir(envVar: string, chanDir: string): number[] {
+export function listPollerPidsByStateDir(
+  envVar: string,
+  chanDir: string,
+  exec: (command: string, options: ExecSyncOptionsWithStringEncoding) => string = execSync,
+): number[] {
   try {
-    const out = execSync('/bin/ps eww -e', { timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024 })
+    const out = exec('/bin/ps eww -e', {
+      timeout: 5000, encoding: 'utf-8', maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, ...psLocale(process.platform) },
+    })
     return parsePollerPidsFromPs(out, envVar, chanDir)
   } catch (err) {
-    logger.warn({ err, chanDir }, 'channel-poller-reap: ps scan failed')
+    // never the error object: a failed `ps eww` carries its output, and that is every process' environment
+    logger.warn({ code: (err as { code?: unknown }).code, chanDir }, 'channel-poller-reap: ps scan failed')
     return []
   }
 }
@@ -190,48 +205,71 @@ export function collectPollerEvidence(
   )
 }
 
+/** Everything the reapers touch outside this process, so a test can run them without ps, tmux or a real signal. */
+export interface ReapDeps {
+  snapshot: () => ProcRow[]
+  pollerPids: (envVar: string, chanDir: string) => number[]
+  botPid: (chanDir: string) => number | null
+  livePanes: (tmuxPath: string) => Set<number>
+  bunChildren: (pid: number) => number[]
+  kill: (pid: number, signal: NodeJS.Signals | 0) => void
+  /** The grace period between SIGTERM and SIGKILL. */
+  grace: () => void
+  tmuxPath: () => string
+  projectRoot: string
+  ownership: OwnershipDeps
+}
+
+function ownOnly(pids: number[], home: Home, tmuxPath: string, deps: ReapDeps): number[] {
+  return ownPids(pids, home, {
+    tmuxPath,
+    deps: deps.ownership,
+    onUnknown: (pid) => logger.warn({ pid }, 'channel-poller-reap: cannot tell whose process this is, not killing it'),
+  })
+}
+
+// SIGTERM, give bun/node a moment to flush, then SIGKILL stragglers.
+function terminate(pids: number[], deps: ReapDeps): void {
+  if (pids.length === 0) return
+  for (const pid of pids) {
+    try { deps.kill(pid, 'SIGTERM') } catch { /* already gone */ }
+  }
+  deps.grace()
+  for (const pid of pids) {
+    try { deps.kill(pid, 0) /* probe */; deps.kill(pid, 'SIGKILL') } catch { /* gone */ }
+  }
+}
+
 /**
  * Reap every channel-plugin poller process associated with this agent.
  * Combines bot.pid (cheap, supervised pid) with a `ps eww -e` env-var scan
- * (catches orphans whose pid is no longer in bot.pid). SIGTERM first; after
- * a short grace period, SIGKILL any survivor. Safe to call multiple times
- * (process.kill on a missing pid is caught).
+ * (catches orphans whose pid is no longer in bot.pid). Both only nominate:
+ * a candidate is killed when it runs on our tmux socket with exactly this
+ * agent's state dir, so a reused bot.pid or a poller of another install on the
+ * same checkout stays. SIGTERM first; after a short grace period, SIGKILL any
+ * survivor. Safe to call multiple times (kill on a missing pid is caught).
  */
 export function reapChannelOrphans(
   provider: ChannelProviderType,
   agentDirPath: string,
+  deps: ReapDeps = realReapDeps,
 ): ReapResult {
   const chanDir = channelStateDir(provider, agentDirPath)
   const envVar = STATE_ENV_VAR[provider]
 
-  const fromBotPid = readBotPid(chanDir)
-  const fromEnvScan = listPollerPidsByStateDir(envVar, chanDir)
+  const fromBotPid = deps.botPid(chanDir)
+  const fromEnvScan = deps.pollerPids(envVar, chanDir)
 
   // Deduplicate while preserving order so the bot.pid path is logged first.
-  const all: number[] = []
-  const seen = new Set<number>()
-  for (const pid of [fromBotPid, ...fromEnvScan]) {
-    if (pid && !seen.has(pid)) {
-      seen.add(pid)
-      all.push(pid)
-    }
-  }
+  const candidates = [...new Set([fromBotPid, ...fromEnvScan])].filter((pid): pid is number => !!pid)
+  const mainOfRoot = agentDirPath === deps.projectRoot ? deps.projectRoot : undefined
+  const own = ownOnly(candidates, { kind: 'dir', envVar, stateDir: chanDir, mainOfRoot }, deps.tmuxPath(), deps)
+  terminate(own, deps)
 
-  // SIGTERM, give bun/node ~300ms to flush, then SIGKILL stragglers.
-  for (const pid of all) {
-    try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ }
+  if (own.length > 0) {
+    logger.info({ provider, chanDir, reaped: own, fromBotPid, fromEnvScan }, 'channel-poller-reap: orphans killed')
   }
-  if (all.length > 0) {
-    try { execFileSync('/bin/sleep', ['0.3'], { timeout: 2000 }) } catch { /* ignore */ }
-    for (const pid of all) {
-      try { process.kill(pid, 0) /* probe */; process.kill(pid, 'SIGKILL') } catch { /* gone */ }
-    }
-  }
-
-  if (all.length > 0) {
-    logger.info({ provider, chanDir, reaped: all, fromBotPid, fromEnvScan }, 'channel-poller-reap: orphans killed')
-  }
-  return { reaped: all, source: { fromBotPid, fromEnvScan } }
+  return { reaped: own, source: { fromBotPid, fromEnvScan } }
 }
 
 // ---------------------------------------------------------------------------
@@ -341,48 +379,64 @@ function livePanePids(tmuxPath: string): Set<number> {
   }
 }
 
-function killBunChildren(claudePid: number): void {
+function bunChildren(claudePid: number): number[] {
   try {
     const out = execSync(`/usr/bin/pgrep -P ${claudePid} bun`, { timeout: 3000, encoding: 'utf-8' })
-    for (const line of out.split('\n')) {
-      const pid = parseInt(line.trim(), 10)
-      if (Number.isFinite(pid) && pid > 1) {
-        try { process.kill(pid, 'SIGTERM') } catch { /* gone */ }
-      }
-    }
-  } catch { /* no bun children (pgrep exits 1) */ }
+    return out.split('\n').map((line) => parseInt(line.trim(), 10)).filter((pid) => Number.isFinite(pid) && pid > 1)
+  } catch {
+    return [] // no bun children (pgrep exits 1)
+  }
+}
+
+const realReapDeps: ReapDeps = {
+  snapshot: snapshotProcs,
+  pollerPids: listPollerPidsByStateDir,
+  botPid: readBotPid,
+  livePanes: livePanePids,
+  bunChildren,
+  kill: (pid, signal) => { process.kill(pid, signal) },
+  grace: () => {
+    try { execFileSync('/bin/sleep', ['0.3'], { timeout: 2000 }) } catch { /* ignore */ }
+  },
+  tmuxPath: () => tmuxBin(),
+  projectRoot: PROJECT_ROOT,
+  ownership: realOwnershipDeps,
 }
 
 /**
  * Reap detached `claude --channels` orphans (parent-process leak). SAFE to call
  * before any (re)spawn: it spares every claude attached to a live tmux pane, so
- * it never kills the active session or a live sibling agent -- only truly
- * detached leftovers. Kills each orphan's bun poller children first, then the
- * claude (SIGTERM, ~300ms grace, SIGKILL stragglers). Returns reaped pids.
+ * it never kills the active session or a live sibling agent, and of the detached
+ * ones it takes only this install's (a caller on another tmux socket sees every
+ * live claude of this one as detached). Kills each orphan's bun poller children
+ * first, then the claude (SIGTERM, ~300ms grace, SIGKILL stragglers). Returns
+ * reaped pids.
  *
- * tmuxPath defaults to a bare `tmux` (resolved on PATH); callers that already
- * hold an absolute path should pass it.
+ * tmuxPath defaults to the resolved tmux binary; callers that already hold an
+ * absolute path should pass it.
  */
-export function reapDetachedChannelClaudes(opts: { channelNeedle?: string; tmuxPath?: string } = {}): number[] {
-  const tmuxPath = opts.tmuxPath ?? 'tmux'
-  const procs = snapshotProcs()
-  const live = livePanePids(tmuxPath)
+export function reapDetachedChannelClaudes(
+  opts: { channelNeedle?: string; tmuxPath?: string } = {},
+  deps: ReapDeps = realReapDeps,
+): number[] {
+  const tmuxPath = opts.tmuxPath ?? deps.tmuxPath()
+  const procs = deps.snapshot()
+  const live = deps.livePanes(tmuxPath)
   // No live panes resolved (tmux query failed) -> refuse to reap: without the
   // live set we cannot tell orphans from the active session. Fail safe.
   if (live.size === 0) {
     logger.warn('channel-poller-reap: no live panes resolved, skipping detached-claude reap (fail-safe)')
     return []
   }
-  const orphans = findOrphanChannelClaudes(procs, live, opts.channelNeedle)
+  const detached = findOrphanChannelClaudes(procs, live, opts.channelNeedle)
+  const orphans = ownOnly(detached, { kind: 'install', projectRoot: deps.projectRoot }, tmuxPath, deps)
   for (const pid of orphans) {
-    killBunChildren(pid)
-    try { process.kill(pid, 'SIGTERM') } catch { /* gone */ }
-  }
-  if (orphans.length > 0) {
-    try { execFileSync('/bin/sleep', ['0.3'], { timeout: 2000 }) } catch { /* ignore */ }
-    for (const pid of orphans) {
-      try { process.kill(pid, 0); process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+    for (const child of deps.bunChildren(pid)) {
+      try { deps.kill(child, 'SIGTERM') } catch { /* gone */ }
     }
+  }
+  terminate(orphans, deps)
+  if (orphans.length > 0) {
     logger.info({ reaped: orphans, channelNeedle: opts.channelNeedle ?? '(all)' }, 'channel-poller-reap: detached channel claudes killed')
   }
   return orphans

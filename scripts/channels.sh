@@ -355,6 +355,9 @@ TMUX="$(command -v tmux)"
 # environment never carries it.
 MCP_BATCH_ENV="export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 DISABLE_AUTOUPDATER=1 MCP_SERVER_CONNECTION_BATCH_SIZE=10 MCP_CONNECTION_NONBLOCKING=1 MCP_TIMEOUT=60000 MARVEEN_COORDINATOR_PUSH_ALLOWED=1 && "
 
+# The process reapers' marker of the MAIN agent (src/web/process-ownership.ts): which install this claude belongs to.
+INSTALL_ROOT_ENV="export MARVEEN_INSTALL_ROOT='$(cd "$INSTALL_DIR" && pwd -P | sed "s/'/'\\\\''/g")' && "
+
 # Resolve the main agent's model so we can pass --model explicitly. Without
 # --model claude-code falls back to its built-in default, which can drift
 # across versions. Passing the flag makes the choice deterministic and visible
@@ -479,7 +482,28 @@ case "$CHANNEL_PROVIDER" in
   discord)  STATE_ENV_VAR="DISCORD_STATE_DIR" ;;
   *)        STATE_ENV_VAR="TELEGRAM_STATE_DIR" ;;
 esac
-ORPHAN_PIDS="$(/bin/ps eww -e 2>/dev/null | awk -v needle="${STATE_ENV_VAR}=${MAIN_CHAN_DIR}" '$0 ~ needle { print $1 }')"
+
+# Both passes below only NOMINATE pids. What may be killed is what this returns: the processes that are provably this
+# install's main-channel processes (our tmux socket AND the main state dir). The rule lives in one place
+# (src/web/process-ownership.ts) and is asked through a small CLI. No node, no build or any failure = no pid.
+own_main_pids() {
+  local _node
+  [ "$#" -gt 0 ] || return 0
+  _node="$(command -v node || true)"
+  if [ -z "$_node" ] || [ ! -f "$INSTALL_DIR/dist/web/reap-own-cli.js" ]; then
+    echo "channels.sh: WARN cannot tell whose leftover processes these are (no node or no build), killing none" >&2
+    return 0
+  fi
+  "$_node" "$INSTALL_DIR/dist/web/reap-own-cli.js" "$TMUX" "$CHANNEL_PROVIDER" "$@" | grep -E '^[0-9]+$' || true
+}
+
+# macOS ps escapes non-ASCII values without a UTF-8 locale, and an accented install path would never match below.
+# Elsewhere the caller's locale stays (an empty LC_ALL counts as unset).
+PS_LC_ALL="${LC_ALL:-}"
+[ "$(uname -s)" = "Darwin" ] && PS_LC_ALL="en_US.UTF-8"
+ORPHAN_PIDS="$(LC_ALL="$PS_LC_ALL" /bin/ps eww -e 2>/dev/null | awk -v needle="${STATE_ENV_VAR}=${MAIN_CHAN_DIR}" '$0 ~ needle { print $1 }')"
+# shellcheck disable=SC2086
+ORPHAN_PIDS="$(own_main_pids $ORPHAN_PIDS)"
 if [ -n "$ORPHAN_PIDS" ]; then
   # shellcheck disable=SC2086
   /bin/kill -TERM $ORPHAN_PIDS 2>/dev/null || true
@@ -506,7 +530,10 @@ fi
 # an install path with regex metacharacters can't break the exclusion. The var
 # is named `subdir` (not `sub`) because `sub` is a reserved awk function name and
 # BSD/macOS awk syntax-errors on it.
-ORPHAN_PIDS2="$(/bin/ps eww -e 2>/dev/null | awk -v needle="CLAUDE_PLUGIN_ROOT=" -v prov="/${CHANNEL_PROVIDER}" -v subdir="${INSTALL_DIR}/agents/" '$0 ~ needle && $0 ~ prov && index($0, subdir) == 0 { print $1 }')"
+ORPHAN_PIDS2="$(LC_ALL="$PS_LC_ALL" /bin/ps eww -e 2>/dev/null | awk -v needle="CLAUDE_PLUGIN_ROOT=" -v prov="/${CHANNEL_PROVIDER}" -v subdir="${INSTALL_DIR}/agents/" '$0 ~ needle && $0 ~ prov && index($0, subdir) == 0 { print $1 }')"
+# The awk pass matches every provider plugin on the machine that is not under our agents/: another install's included.
+# shellcheck disable=SC2086
+ORPHAN_PIDS2="$(own_main_pids $ORPHAN_PIDS2)"
 if [ -n "$ORPHAN_PIDS2" ]; then
   # shellcheck disable=SC2086
   /bin/kill -TERM $ORPHAN_PIDS2 2>/dev/null || true
@@ -601,7 +628,7 @@ $TMUX kill-session -t "$SESSION" 2>/dev/null || true
 # X2/B (review): the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). The channel session is not
 # always named by the patterns (a headless claude -p child, an overridden name), so it carries the marker too.
 $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
-  "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
 
 # Session startup guard: a Claude Code first-run dialogusait auto-accept-eljuk
 # kulonben a headless session orokre parkolna a prompton es a Telegram plugin
@@ -642,7 +669,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         $TMUX new-session -d -s "$SESSION" -c "$_CHANNELS_STARTDIR" \
-          "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
         unset _CHANNELS_STARTDIR
       fi
       continue
