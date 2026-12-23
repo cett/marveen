@@ -31,12 +31,10 @@ export function loadStatus() {
 async function loadStatusOnce() {
   const overallEl = document.getElementById('statusOverall')
   const gridEl = document.getElementById('statusServiceGrid')
-  const listEl = document.getElementById('statusIncidentList')
 
   overallEl.className = 'status-overall unknown'
   overallEl.textContent = t('status.loading')
   gridEl.innerHTML = ''
-  listEl.innerHTML = ''
 
   try {
     const res = await fetch('/api/status')
@@ -53,9 +51,8 @@ async function loadStatusOnce() {
     overallEl.textContent = overallLabelRaw ? (typeof overallLabelRaw === 'function' ? overallLabelRaw() : overallLabelRaw) : data.overall
 
     // Services grid: real per-service status from the Statuspage components API
-    // (data.components). No more inventing a service list and substring-matching
-    // incident text -- if the components feed is unavailable we say so honestly
-    // instead of rendering a fake all-green grid.
+    // (data.components). If the components feed is unavailable we say so
+    // honestly instead of rendering a fake all-green grid.
     const components = Array.isArray(data.components) ? data.components : []
     if (components.length === 0) {
       gridEl.innerHTML = `<div class="status-service-empty" style="color:var(--text-muted);font-size:13px">${t('status.no_components')}</div>`
@@ -70,32 +67,6 @@ async function loadStatusOnce() {
           ${ok ? '' : `<span class="status-service-state" style="margin-left:auto;font-size:11px;color:var(--text-muted)">${escapeHtml((typeof STATUS_COMPONENT_LABELS[c.status] === 'function' ? STATUS_COMPONENT_LABELS[c.status]() : STATUS_COMPONENT_LABELS[c.status]) || c.status)}</span>`}
         `
         gridEl.appendChild(div)
-      }
-    }
-
-    // Incidents
-    if (data.incidents.length === 0) {
-      listEl.innerHTML = `<div class="status-loading">${t('status.no_incidents')}</div>`
-    } else {
-      for (const inc of data.incidents) {
-        const statusLabels = {
-          resolved: () => t('status.incident.resolved'),
-          monitoring: () => t('status.incident.monitoring'),
-          identified: () => t('status.incident.identified'),
-          investigating: () => t('status.incident.investigating'),
-        }
-        const div = document.createElement('div')
-        div.className = `status-incident ${inc.status}`
-        const date = new Date(inc.pubDate).toLocaleString('hu-HU', { timeZone: 'Europe/Budapest' })
-        div.innerHTML = `
-          <div class="status-incident-header">
-            <span class="status-incident-title">${escapeHtml(inc.title)}</span>
-            <span class="status-incident-badge ${inc.status}">${(typeof statusLabels[inc.status] === 'function' ? statusLabels[inc.status]() : statusLabels[inc.status]) || inc.status}</span>
-          </div>
-          <div class="status-incident-desc">${escapeHtml(inc.description.slice(0, 300))}</div>
-          <div class="status-incident-date">${date}</div>
-        `
-        listEl.appendChild(div)
       }
     }
   } catch {

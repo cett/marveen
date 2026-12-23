@@ -7048,7 +7048,11 @@ paths:
     get:
       tags: [internal]
       operationId: getStatus
-      summary: Dashboard process and service status
+      summary: Claude service status
+      description: >
+        Per-service state of the Claude services. `overall` is `operational` when every
+        service is operational, `degraded` when any is not, and `unknown` when the
+        service list is empty or could not be fetched (the answer is 200 either way).
       x-internal: true
       security: []
       responses:
@@ -7058,6 +7062,28 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  overall:
+                    type: string
+                    enum: [operational, degraded, unknown]
+                  components:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        status:
+                          type: string
+                  fetchedAt:
+                    type: integer
+                    description: Epoch milliseconds.
+                  error:
+                    type: string
+                    description: Present when the fetch failed.
+                  hint:
+                    type: string
+                    description: Present when the fetch failed.
 
   /overview:
     get:

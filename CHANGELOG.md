@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Claude status block
+
+- **[API]** The Overview no longer lists Claude incidents. `GET /api/status` has no `incidents` field and no longer
+  reads the status RSS feed; `overall` comes from the services: all operational → `operational`, any other state →
+  `degraded`, an empty or failed list → `unknown`. Services that share a name are one entry, and a non-operational
+  state wins.
+
 ### Admin role
 
 - **[Security]** **[API]** The admin role is accepted only for a global account (no tenant, or the `default` tenant):
