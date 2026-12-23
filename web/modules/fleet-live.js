@@ -11,7 +11,7 @@
 
 import { openFleetLive } from './fleet-live-stream.js'
 import { openFixtureLive } from './fleet-live-fixture.js'
-import { applyFrame, contextTone, emptyView, formatAge, kpis, preview, toneOf, applySnapshot } from './fleet-live-state.js'
+import { applyFrame, contextTone, emptyView, formatAge, kpis, preview, toneOf, applySnapshot, toolLineText, tenantSelectorVisible } from './fleet-live-state.js'
 import { layoutFleet } from './fleet-live-layout.js'
 import { createGraph } from './fleet-live-graph.js'
 import { t, getLang } from './i18n.js'
@@ -112,6 +112,9 @@ export function mountFleetLive(root, deps = {}) {
   function refreshTenants() {
     for (const c of view.clusters) knownTenants.set(c.id, c.name)
     if (!tenantSelect) return
+    // one tenant (or none): nothing to choose, so the selector is not shown
+    const wrap = tenantSelect.closest('.fleet-tenant')
+    if (wrap) wrap.hidden = !tenantSelectorVisible(knownTenants.size)
     const want = [['', t('fleet.live.tenant_all')], ...knownTenants.entries()]
     const current = [...tenantSelect.options].map((o) => o.value + '\u0000' + o.textContent).join('|')
     const next = want.map(([v, label]) => v + '\u0000' + label).join('|')
@@ -247,9 +250,7 @@ export function mountFleetLive(root, deps = {}) {
     const tool = node.lastTool
     setText(
       el(root, 'card-tool'),
-      tool
-        ? [tool.name, tool.summary ? preview(tool.summary, 60) : null, formatAge(now - tool.at, u), tool.ok ? null : t('fleet.live.tool.error')].filter(Boolean).join(' · ')
-        : t('fleet.live.tool.none'),
+      tool ? toolLineText(tool, now, u, t('fleet.live.tool.error')) : t('fleet.live.tool.none'),
     )
     const board = node.blackboard
     // the block reason is shown here only when it says something the summary does not

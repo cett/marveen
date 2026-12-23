@@ -15,9 +15,12 @@ import {
   formatAge,
   kpis,
   preview,
+  tenantSelectorVisible,
   toneOf,
   toolChip,
+  toolLineText,
 } from '../../web/modules/fleet-live-state.js'
+import { layoutFleet } from '../../web/modules/fleet-live-layout.js'
 import { fixtureSnapshot } from '../../web/modules/fleet-live-fixture.js'
 
 const NOW = 1798000000
@@ -218,7 +221,8 @@ describe('the state of a node', () => {
     expect(toneOf(node({ state: 'dead' }))).toBe('off')
     expect(toneOf(node({ state: 'error' }))).toBe('error')
     expect(toneOf(node({ state: 'unreachable' }))).toBe('unreachable')
-    expect(toneOf(node({ state: 'unknown' }))).toBe('idle')
+    expect(toneOf(node({ state: 'unknown' }))).toBe('active')
+    expect(toneOf(node({ state: 'idle' }))).toBe('idle')
     expect(toneOf(node({ state: 'idle', blackboard: { status: 'active' } }))).toBe('idle')
   })
 
@@ -285,6 +289,57 @@ describe('preview and counters', () => {
     expect(edgeWidth(9, 9)).toBe(6)
     expect(edgeWidth(4.5, 9)).toBeCloseTo(3.5)
     expect(edgeWidth(5, 0)).toBe(1)
+  })
+})
+
+describe('the S3 supplement: unknown values, missing text, no main node, one tenant', () => {
+  const U = { sec: 's', min: 'm' }
+  const node = (over: Record<string, unknown>) => ({ state: 'idle', blackboard: null, ...over }) as any
+
+  it('an unknown state value is drawn as a neutral running node, not as an error or an idle one', () => {
+    expect(toneOf(node({ state: 'something-new' }))).toBe('active')
+    expect(toneOf(node({ state: undefined }))).toBe('active')
+    expect(toneOf(node({ state: 'error' }))).toBe('error')
+  })
+
+  it('a message without text (null) keeps no text: the last message is empty and the word "null" never reaches the feed', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'message', data: { messageId: 31, from: 'a', to: 'b', text: null, at: NOW } })
+    expect(view.nodes.get('a').lastMessage.text).toBe('')
+    expect(JSON.stringify(view.feed)).not.toMatch(/\bnull\b/)
+  })
+
+  it('a message with text still keeps its text (the null rule does not swallow real text)', () => {
+    const view = viewWith()
+    applyFrame(view, { type: 'message', data: { messageId: 32, from: 'a', to: 'b', text: 'ok', at: NOW } })
+    expect(view.nodes.get('a').lastMessage.text).toBe('ok')
+  })
+
+  it('a tool with a null summary shows its name and its age only', () => {
+    expect(toolLineText({ name: 'deploy', summary: null, at: NOW - 5, ok: true }, NOW, U, 'ERR')).toBe(`deploy · ${formatAge(5, U)}`)
+  })
+
+  it('a tool with a summary shows the summary, and a failed call adds the error mark', () => {
+    expect(toolLineText({ name: 'test', summary: 'ran 3', at: NOW - 5, ok: true }, NOW, U, 'ERR')).toBe(`test · ran 3 · ${formatAge(5, U)}`)
+    expect(toolLineText({ name: 'test', summary: null, at: NOW - 5, ok: false }, NOW, U, 'ERR')).toBe(`test · ${formatAge(5, U)} · ERR`)
+  })
+
+  it('no tool yet gives an empty line, and no tool is never the word "null"', () => {
+    expect(toolLineText(null, NOW, U, 'ERR')).toBe('')
+    expect(toolLineText(undefined, NOW, U, 'ERR')).toBe('')
+  })
+
+  it('without a main node the layout still places every node, and nothing is hidden by the missing centre', () => {
+    const order = ['a', 'b', 'c']
+    const { positions, hidden } = layoutFleet({ order, clusters: [], mainId: null })
+    expect([...positions.keys()].sort()).toEqual(['a', 'b', 'c'])
+    expect(hidden).toHaveLength(0)
+  })
+
+  it('the tenant selector is shown only when there is more than one tenant', () => {
+    expect(tenantSelectorVisible(0)).toBe(false)
+    expect(tenantSelectorVisible(1)).toBe(false)
+    expect(tenantSelectorVisible(2)).toBe(true)
   })
 })
 

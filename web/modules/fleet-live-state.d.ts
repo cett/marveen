@@ -40,6 +40,8 @@ export function toneOf(node: FleetViewNode): 'active' | 'blocked' | 'off' | 'err
 export function contextTone(percent: number | null): 'ok' | 'warn' | 'danger' | 'unknown'
 export function formatAge(seconds: number, units?: { sec: string; min: string }): string
 export function toolChip(node: FleetViewNode, nowSec: number, units?: { sec: string; min: string }): { text: string; opacity: number; ok: boolean } | null
+export function toolLineText(tool: { name: string; summary?: string | null; at: number; ok: boolean } | null | undefined, nowSec: number, units: { sec: string; min: string }, errorText: string): string
+export function tenantSelectorVisible(tenantCount: number): boolean
 export function preview(text: unknown, max?: number): string
 export function kpis(view: FleetView, nowSec: number): { active: number; blocked: number; idle: number; perMinute: number }
 export function edgeList(view: FleetView): FleetViewEdge[]

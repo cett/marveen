@@ -123,7 +123,8 @@ function applyMessage(view, data) {
   view.seenIds.add(id)
   if (view.seenIds.size > SEEN_MESSAGES_MAX) view.seenIds.delete(view.seenIds.values().next().value)
   const at = finiteOr(Number(data.at), 0)
-  const text = String(data.text ?? '').slice(0, MESSAGE_MAX_CHARS)
+  // a package without text (null) is drawn and listed without any text; it is never the word "null"
+  const text = data.text == null ? '' : String(data.text).slice(0, MESSAGE_MAX_CHARS)
   const item = { kind: 'message', key: `m:${id}`, at, from, to, text }
   pushFeed(view, item)
   for (const nid of [from, to]) {
@@ -210,8 +211,11 @@ export function toneOf(node) {
       return 'error'
     case 'unreachable':
       return 'unreachable'
-    default:
+    case 'idle':
       return 'idle'
+    default:
+      // A state value this client does not know is drawn as a neutral running node ("fut"), not as an error.
+      return 'active'
   }
 }
 
@@ -243,6 +247,26 @@ export function toolChip(node, nowSec, units) {
     opacity: Math.min(1, Math.max(0.25, 1 - age / TOOL_CHIP_HIDE_SECONDS)),
     ok: node.lastTool.ok,
   }
+}
+
+/**
+ * The line of a node's last tool call: the name, the age, and the summary only when there is one (a null summary shows
+ * the name and the age and nothing else), and the error mark when the call failed.
+ */
+export function toolLineText(tool, nowSec, units, errorText) {
+  if (!tool) return ''
+  const parts = [
+    tool.name,
+    tool.summary ? preview(tool.summary, 60) : null,
+    formatAge(nowSec - tool.at, units),
+    tool.ok ? null : errorText,
+  ]
+  return parts.filter(Boolean).join(' · ')
+}
+
+/** The tenant selector is shown only when there is more than one tenant to choose from. */
+export function tenantSelectorVisible(tenantCount) {
+  return tenantCount > 1
 }
 
 /** One line of text, cut to `max` characters with an ellipsis. The whole text stays in the data. */

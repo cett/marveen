@@ -51,6 +51,7 @@
 .fl-dot-msg { background: var(--info, #2563eb); }
 
 .fleet-tenant { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.fleet-tenant[hidden] { display: none; }
 .fleet-tenant select {
   font: inherit;
   padding: 2px 6px;
