@@ -16,7 +16,7 @@ permission mode (see destructive-gate.py for why a settings.json deny list is no
 
 WHAT IS BLOCKED (exit 2):
   1. The CLI: any invocation of dashboard-user / security-reset except the read-only
-     `list`. Every shape of getting there is followed: npm/pnpm/yarn run, npx/bunx/pnpm dlx,
+     `list`. Shapes followed (for what is not, see the limits further down): npm/pnpm/yarn run, npx/bunx/pnpm dlx,
      tsx/ts-node/node/bun/deno/vite-node (compiled dist/ too), a direct ./scripts/ path,
      shell globs and brace expansions of the name, bash/sh/zsh -c, eval, env -S, xargs, find
      -exec, timeout/nice/nohup/... wrappers, heredocs and here-strings, `echo ... | bash`,
@@ -90,9 +90,8 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     from its own matrix, whatever the arguments and whatever MARVEEN_STORE_DIR says (`remote-access-enroll` writes the
     caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A command embedded in another
     language is read without what closes it in the forms the test lists (awk, sed's `e` flag after `/`, `screen -X stuff`,
-    an editor's `!command`), for all five CLI names. NOT every way of closing it is recognised: where one is not, what
-    protects these two CLIs is the refusal at their own entry inside an agent session. NOT closed, as for the other CLIs: a command handed to `at`, `batch` or `crontab -`
-    through a pipe. The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
+    an editor's `!command`), for all five CLI names. That is not every form: see OPEN COMMAND FORMS below, and SECOND LAYER
+    for what still refuses some of them. The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
     `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
     (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
     `-r X`) the two entry scripts named by a PATH (`import('../scripts/dashboard-url.ts')`, `require`, `new URL(...)`, an absolute path)
@@ -101,6 +100,7 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     open for the login and token CLIs, so none of it is new):
       a) an interpreter exec string (python os.system / subprocess with shell=True, node execSync / spawnSync, perl, ruby) that
          names the script by a non-canonical path (a double slash, `./scripts/./`, upper case, a brace group, an empty-quote gap);
+         for forms that are not followed at all see m to p;
       b) an unknown wrapper (`watch`, `script -q /dev/null`) with a quoted or escaped name;
       c) a name built at run time (string concatenation, join, a unicode escape, base64 + eval, a loop variable, a name computed with
          `$( )`, `which npm`);
@@ -117,13 +117,24 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
       k) an interpreter binary named in a way the gate does not know (`node-18`, a custom build name; `node` / `nodejs` with digits and
          the ts-node entry points are known);
       l) a version manager in front of the interpreter (`volta run node ...`, `n exec 18 node ...`): an unknown wrapper, as item b.
+    OPEN COMMAND FORMS (the gate passes them; m, n and p measured with the login CLI too, o with the two credential minters):
+      m) sed with another delimiter (such as `:`, `~`, `+`, `=`), or with `e` written as a command of its own (`;e`), when the
+         CLI name is the last word;
+      n) an editor's ex command that names the entry script by a path (`:!./scripts/...`, `+!./scripts/...`) as the last word;
+      o) an `npm run` command started by perl or ruby `system` without parentheses, perl `exec` without parentheses, perl, ruby
+         or php backticks, perl's pipe `open`, php's `popen` / `proc_open` or lua's `io.popen`;
+      p) a command handed to `at`, `batch` or `crontab -` through a pipe.
     The gate judges NAMES, not use: node code that only PRINTS a string naming a writer or an entry script is denied too (strict
     on purpose, the same price the dashboard-user rows pay).
     In node code every `-e`, `--eval`, `-p`, `--print`, `-pe` and `-ep` is read, not the first one: `node -p -e "code"` carries its code
     after the SECOND flag (the print flag only looks as if it took `-e` as its value). Standard input is judged next to the flag code.
-    The scripts' own entry guard (src/break-glass-entry-refusal.ts) refuses an agent session but is bypassed by an agent that
-    scrubs its environment and detaches the process (the same residual as the other break-glass CLIs). Not part of this gate: the
-    npm aliases read the config snapshot before the guard of the script runs (read only).
+    SECOND LAYER: the CLIs refuse at their own entry (src/agent-session-guard.ts: the agent-session environment marker, or
+    the pane process of an agent session among the ancestors; exit 77, one audit row). `dashboard-url` and
+    `remote-access-enroll` refuse every call, `dashboard-user` and `agent-tokens` their mutating verbs only. It acts on a
+    process started from an agent session (measured through sh -c, vim, perl and ruby for the two credential minters). It does
+    NOT protect a command that `crontab`, `at` or `batch` runs later (no agent session around it), nor one started by an agent
+    that scrubs its environment and detaches the process. Not part of this gate: the npm aliases read the config snapshot
+    before the guard of the script runs (read only).
   - A script FILE of another language (python/node) that an agent wrote and then runs is
     not read: test fixtures in the repo legitimately contain INSERT INTO api_tokens ...
     and would be blocked. Shell script files ARE read (nothing in the repo calls the CLI).
