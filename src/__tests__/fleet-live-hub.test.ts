@@ -343,3 +343,23 @@ describe('how a connection is bounded', () => {
     expect([a.destroyed, b.destroyed, hub.subscriberCount, vi.getTimerCount()]).toEqual([true, true, 0, 0])
   })
 })
+
+// A confined caller reads in a system context: the narrowing in code is all there is, for every kind of frame.
+describe('confinement of the frames after the first', () => {
+  it('a later snapshot and an edges frame are confined too', async () => {
+    const { world, hub } = fleet()
+    const confined = await join(hub, { tenantId: null, confine: 'tenant-b' })
+    world.edges = [
+      { from_agent: 'agent-b', to_agent: 'main-x', tenant_id: 'tenant-b', n: 1, last_at: 5 },
+      { from_agent: 'main-x', to_agent: 'agent-b', tenant_id: 'tenant-a', n: 9, last_at: 9 },
+    ]
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS)
+    expect(confined.changes).toEqual([{ type: 'edges', data: { edges: [{ from: 'agent-b', to: 'main-x', count: 1, lastAt: 5 }] } }])
+    world.labels['agent-b'] = 'Renamed'
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS)
+    const later = confined.changes.filter((f) => f.type === 'snapshot')
+    expect(later).toHaveLength(1)
+    expect(later[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['main-x', 'agent-b'])
+    expect(later[0]!.data.tenants.map((t: { id: string }) => t.id)).toEqual(['tenant-b'])
+  })
+})
