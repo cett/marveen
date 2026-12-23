@@ -6,8 +6,8 @@
 --           the app driver parses int8 to a number.
 --
 -- The CHECK constraints are the last line of defence: the route refuses any other value with a 400 before it writes
--- (no rounding, no clamping). A rollout note for the owner: this migration is additive, so the previous build keeps
--- running on the new schema (its SELECT * simply carries two more columns it does not read).
+-- (no rounding, no clamping). A rollout note for the owner: the previous build does NOT start on the new schema. Its
+-- boot check finds migration 15 applied without a file for it and refuses. A code rollback needs the block below first.
 --
 -- Reverse (for a code rollback, run by the owner as one block). VALID ONLY WHILE 15 IS THE HIGHEST APPLIED VERSION:
 -- the block takes the row of 15 out, so the next deploy runs this file again.
