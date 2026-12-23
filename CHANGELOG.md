@@ -11,15 +11,6 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
-### Fleet live view: running tool
-
-- **[API]** Each node of the live view carries `runningTool` and `runningToolKnown` (snapshot and `node` frames), fed
-  by the new `POST /api/tool-log/start`. A tenant user sees calls tagged with its tenant, a shared agent without summary.
-  The endpoint takes agent tokens only: a signed-in session or the shared dashboard token gets 403.
-- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate, and on a failed call
-  (`PostToolUseFailure`), which ends the running tool and is now in the tool log as not successful. Sub-agents get the
-  missing entries at dashboard start; a session picks them up when it starts.
-
 ### Fleet live view: tenant users
 
 - **[API]** `GET /api/fleet-live` and `/stream` are no longer global-admin only: a signed-in tenant user (role `agent`,
@@ -54,6 +45,15 @@ Extract a version for release: `npm run release-notes -- <version>`
   field of its own for message text, pane text or an approval description, but the summary of the last tool call (up to
   the first 200 characters of that call's input) can contain such text. A session, an operator token and the shared
   token see every tenant (a named, read-only system context); a token bound to an agent stays at its own tenant.
+
+### Fleet live view: running tool
+
+- **[API]** Each node of the live view carries `runningTool` and `runningToolKnown` (snapshot and `node` frames), fed
+  by the new `POST /api/tool-log/start`. A tenant user sees calls tagged with its tenant, a shared agent without summary.
+  The endpoint takes agent tokens only: a signed-in session or the shared dashboard token gets 403.
+- **[Hook]** `tool-log-capture.py` also runs before a tool call, `async` and never as a gate, and on a failed call
+  (`PostToolUseFailure`), which ends the running tool and is now in the tool log as not successful. Sub-agents get the
+  missing entries at dashboard start; a session picks them up when it starts.
 
 ### Fleet live view: kanban phase and percent
 
