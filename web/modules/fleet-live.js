@@ -260,6 +260,10 @@ export function mountFleetLive(root, deps = {}) {
     const runEl = el(root, 'card-running')
     setText(runEl, running.text)
     if (runEl) runEl.dataset.state = running.state
+    // no flag from the server (absent): the row is hidden, the card looks as it did before the field existed
+    const runLabel = runEl ? runEl.previousElementSibling : null
+    if (runEl) runEl.hidden = running.state === 'absent'
+    if (runLabel) runLabel.hidden = running.state === 'absent'
     const board = node.blackboard
     // the block reason is shown here only when it says something the summary does not
     const reason = board && board.status === 'blocked' && board.blockedReason !== board.summary ? board.blockedReason : null

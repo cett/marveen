@@ -13,7 +13,7 @@
 // Motion: a packet moves over PACKET_MS (half that at 2x). With reduced motion it does not move: it sits at the middle
 // of its edge for PACKET_STATIC_MS. Pause stops tick(), so nothing moves while the user reads.
 
-import { contextTone, edgeKey, edgeList, edgeWidth, preview, PREVIEW_CHARS, runningChip, toneOf, toolChip } from './fleet-live-state.js'
+import { contextTone, edgeKey, edgeList, edgeWidth, lastToolStyle, preview, PREVIEW_CHARS, runningChip, toneOf, toolChip } from './fleet-live-state.js'
 import { CHIP_W } from './fleet-live-layout.js'
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -322,8 +322,9 @@ export function createGraph(svg, handlers) {
     entry.toolGroup.setAttribute('opacity', tool ? tool.opacity.toFixed(2) : '1')
     entry.toolGroup.classList.toggle('fl-tool-error', Boolean(tool && !tool.ok))
     entry.toolGroup.classList.toggle('fl-tool-running', Boolean(running))
-    // the last tool is grey while the server does not know whether a call is running: no claim either way
-    entry.toolGroup.classList.toggle('fl-tool-unknown', Boolean(tool && node.runningToolKnown !== true))
+    // the last tool is grey only when the server says it does not know whether a call runs (false); an absent flag
+    // (null, a dashboard without the field) keeps the plain chip
+    entry.toolGroup.classList.toggle('fl-tool-unknown', Boolean(tool && lastToolStyle(node) === 'unknown'))
     if (chip) {
       setText(entry.toolText, preview(chip.text, CHIP_TEXT_MAX))
       sizeChip(entry.toolRect, entry.toolText.textContent)

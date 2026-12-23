@@ -10,7 +10,7 @@ export interface FleetViewNode {
   approvals: { id: string; category: string; requestedAt: number; timeoutAt: number | null }[]
   lastTool: { name: string; summary: string | null; at: number; ok: boolean } | null
   runningTool: { name: string; summary: string | null; at: number } | null
-  runningToolKnown: boolean
+  runningToolKnown: boolean | null
   lastMessage: { at: number; from: string; to: string; text: string } | null
 }
 export interface FleetViewEdge { from: string; to: string; count: number; lastAt: number }
@@ -50,7 +50,9 @@ export function runningLine(
   nowSec: number,
   units: { sec: string; min: string },
   texts: { none: string; unknown: string },
-): { text: string; state: 'running' | 'none' | 'unknown' }
+): { text: string; state: 'running' | 'none' | 'unknown' | 'absent' }
+export function knownOf(raw: any): boolean | null
+export function lastToolStyle(node: FleetViewNode): 'unknown' | 'plain'
 export function toolLineText(tool: { name: string; summary?: string | null; at: number; ok: boolean } | null | undefined, nowSec: number, units: { sec: string; min: string }, errorText: string): string
 export function tenantSelectorVisible(tenantCount: number): boolean
 export function preview(text: unknown, max?: number): string

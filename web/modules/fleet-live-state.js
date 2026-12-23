@@ -70,10 +70,17 @@ export function normalizeNode(raw) {
     approvals: Array.isArray(raw.approvals) ? raw.approvals : [],
     lastTool: raw.lastTool ?? null,
     runningTool: runningToolOf(raw.runningTool),
-    // a server without the field (an older dashboard) reads as not known: the view never says "nothing is running" then
-    runningToolKnown: raw.runningToolKnown === true,
+    runningToolKnown: knownOf(raw.runningToolKnown),
     lastMessage: null,
   }
+}
+
+/**
+ * The running-state flag as the view keeps it: true, false, or null when the server sent no boolean (a dashboard without
+ * the field). null is not false: a null node looks as it did before the field existed, and a false node is grey.
+ */
+export function knownOf(raw) {
+  return typeof raw === 'boolean' ? raw : null
 }
 
 /**
@@ -184,7 +191,7 @@ function applyNodePatch(view, data) {
     if (key === 'id' || key === 'lastTool') continue // lastTool never travels in a node patch (tool_end carries it)
     if (key === 'contextPercent') node[key] = contextOf(data[key])
     else if (key === 'runningTool') node[key] = runningToolOf(data[key]) // null clears it
-    else if (key === 'runningToolKnown') node[key] = data[key] === true
+    else if (key === 'runningToolKnown') node[key] = knownOf(data[key])
     else if (key === 'approvals') node[key] = Array.isArray(data[key]) ? data[key] : [] // a null list reads as none
     else node[key] = data[key]
   }
@@ -280,11 +287,11 @@ export function runningChip(node) {
  * The card's running-tool line. A running call shows its name, its age and its summary when there is one. Without a call:
  * "none" only when the server knows nothing is running; otherwise "unknown", never "none" (an older server or a mixed
  * fleet does not tell us, so we do not claim it).
- * @param {{runningTool: object|null, runningToolKnown: boolean}} node
+ * @param {{runningTool: object|null, runningToolKnown: boolean|null}} node
  * @param {number} nowSec
  * @param {{sec: string, min: string}} units
  * @param {{none: string, unknown: string}} texts
- * @returns {{text: string, state: 'running'|'none'|'unknown'}}
+ * @returns {{text: string, state: 'running'|'none'|'unknown'|'absent'}} 'absent' = the server sent no flag: no line at all
  */
 export function runningLine(node, nowSec, units, texts) {
   const run = node.runningTool
@@ -292,9 +299,18 @@ export function runningLine(node, nowSec, units, texts) {
     const parts = [run.name, formatAge(nowSec - run.at, units), run.summary ? preview(run.summary, 200) : null]
     return { text: parts.filter(Boolean).join(' · '), state: 'running' }
   }
+  if (node.runningToolKnown === null || node.runningToolKnown === undefined) return { text: '', state: 'absent' }
   return node.runningToolKnown
     ? { text: texts.none, state: 'none' }
     : { text: texts.unknown, state: 'unknown' }
+}
+
+/**
+ * The style of a node's last-tool chip: 'unknown' (grey, dashed) only when the server said false, 'plain' otherwise.
+ * An absent flag (null) keeps the S3 picture: no dashed style.
+ */
+export function lastToolStyle(node) {
+  return node.runningToolKnown === false ? 'unknown' : 'plain'
 }
 
 /**
