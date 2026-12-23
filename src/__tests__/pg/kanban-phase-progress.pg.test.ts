@@ -1,5 +1,5 @@
 // The phase and the percent of a kanban card on PostgreSQL (S4b, migration 0015). The columns exist with the types the code
-// expects (text, integer: the driver returns integer as a number), a card written before the migration has no value
+// expects (text, bigint: the driver parses int8 to a number), a card written before the migration has no value
 // (no backfill), the CHECK constraints refuse what the route refuses, and a valid value comes back as it was written.
 // Neutral fixtures (agent-a, tenant-x). Runs only on the disposable test cluster (scripts/pg-test-cluster.sh).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -32,13 +32,13 @@ const insert = (id: string, phase: unknown, progress: unknown) =>
   )
 
 describe('kanban_cards phase and progress on PostgreSQL', () => {
-  it('the columns exist: phase is text, progress is integer', async () => {
+  it('the columns exist: phase is text, progress is bigint', async () => {
     const r = await db.pool.query(
       "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'kanban_cards' AND column_name IN ('phase', 'progress') ORDER BY column_name",
     )
     expect(r.rows).toEqual([
       { column_name: 'phase', data_type: 'text', is_nullable: 'YES' },
-      { column_name: 'progress', data_type: 'integer', is_nullable: 'YES' },
+      { column_name: 'progress', data_type: 'bigint', is_nullable: 'YES' },
     ])
   })
 
