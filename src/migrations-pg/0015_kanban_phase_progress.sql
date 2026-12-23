@@ -2,7 +2,8 @@
 -- default and no backfill: an existing card reads NULL ("not stated") until someone writes it.
 --
 -- phase     one of plan, dev, gates, ci, review, qa, merge, measure, or NULL.
--- progress  a whole number 0..100, or NULL. integer (int4), not bigint: the driver returns bigint as text.
+-- progress  a whole number 0..100, or NULL. bigint, the baseline rule for an SQLite INTEGER (the parity test checks it);
+--           the app driver parses int8 to a number.
 --
 -- The CHECK constraints are the last line of defence: the route refuses any other value with a 400 before it writes
 -- (no rounding, no clamping). A rollout note for the owner: this migration is additive, so the previous build keeps
@@ -24,7 +25,7 @@
 
 ALTER TABLE kanban_cards
   ADD COLUMN phase text,
-  ADD COLUMN progress integer,
+  ADD COLUMN progress bigint,
   ADD CONSTRAINT kanban_cards_phase_check CHECK (
     phase IS NULL OR phase IN ('plan', 'dev', 'gates', 'ci', 'review', 'qa', 'merge', 'measure')
   ),
