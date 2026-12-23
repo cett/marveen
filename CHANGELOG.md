@@ -14,7 +14,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Fleet live view: stream
 
 - **[API]** New `GET /api/fleet-live/stream` (global admin only): the fleet live picture followed by its changes, as
-  server-sent events (`snapshot`, `node`, `message`, `tool_end`, `ping`; shapes in `docs/openapi.yaml`). One shared
+  server-sent events (`snapshot`, `node`, `message`, `tool_end`, `edges`, `ping`; shapes in `docs/openapi.yaml`). One shared
   poller serves all viewers and runs only while somebody watches. At most 10 streams (429), a reader that does not keep
   up is closed, every connection ends after 5 minutes, and five failed polls in a row end all of them. A `message` frame
   carries the message text, cut at 4000 characters.

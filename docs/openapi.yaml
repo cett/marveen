@@ -4005,13 +4005,14 @@ paths:
         seconds. Ignore unknown types.
 
         - `snapshot`: the body of `GET /fleet-live`. The first frame of every connection, and again when the set of
-          agents or clusters changes. Replace the whole view state.
-        - `node`: `id` plus only the changed keys out of `label, state, runningSince, model, contextPercent,
-          blackboard, approvals`. A present key replaces the old value. Never `lastTool`.
-        - `message`: `{ id, from, to, at, text, truncated }`. `from` and `to` are node ids of this view; messages to
-          oneself or to a non-node are not sent. `text` is at most 4000 characters.
-        - `tool_end`: `{ agent, name, summary, at, ok }`. Set the node's `lastTool` unless it already holds a newer
-          one. The server sends no removal: the client hides a tool call older than 1 hour.
+          agents, a cluster or a label changes. Replace the whole view state.
+        - `node`: `id` plus only the changed keys out of `state, runningSince, model, contextPercent, blackboard,
+          approvals`. A present key replaces the old value. Never `lastTool`.
+        - `message`: `{ messageId, from, to, at, text, truncated }`. `from` and `to` are node ids of this view; messages
+          to oneself or to a non-node are not sent. `text` is at most 4000 characters. Not counted into the edges.
+        - `tool_end`: `{ id, name, summary, at, ok }`, `id` is the node. Set its `lastTool` unless it already holds a
+          newer one. The server sends no removal: the client hides a tool call older than 1 hour.
+        - `edges`: `{ edges }`, replaces the whole list; sent when the counts change (read every 60 s).
         - `ping`: `{ at }`, every 15 s.
 
         The server closes each connection after 5 minutes, and a reader that does not keep up. A new connection
