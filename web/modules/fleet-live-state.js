@@ -203,19 +203,23 @@ export function contextTone(percent) {
   return 'ok'
 }
 
-/** "42 mp" below a minute, "7 p" above. */
-export function formatAge(seconds) {
+/**
+ * "42 s" below a minute, "7 m" above, in the units given (the view passes the translated ones).
+ * @param {number} seconds
+ * @param {{sec: string, min: string}} [units]
+ */
+export function formatAge(seconds, units = { sec: 's', min: 'm' }) {
   const s = Math.max(0, seconds)
-  return s < 60 ? `${Math.round(s)} mp` : `${Math.round(s / 60)} p`
+  return s < 60 ? `${Math.round(s)} ${units.sec}` : `${Math.round(s / 60)} ${units.min}`
 }
 
 /** The last tool of a node as a chip, or null once it is too old to show. Opacity fades with age. */
-export function toolChip(node, nowSec) {
+export function toolChip(node, nowSec, units) {
   if (!node.lastTool) return null
   const age = nowSec - node.lastTool.at
   if (age >= TOOL_CHIP_HIDE_SECONDS) return null
   return {
-    text: `${node.lastTool.name} · ${formatAge(age)}`,
+    text: `${node.lastTool.name} · ${formatAge(age, units)}`,
     opacity: Math.min(1, Math.max(0.25, 1 - age / TOOL_CHIP_HIDE_SECONDS)),
     ok: node.lastTool.ok,
   }

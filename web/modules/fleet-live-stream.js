@@ -71,6 +71,7 @@ export function openFleetLive(opts) {
   let attempt = 0
 
   function dispatch(event) {
+    if (closed) return // a read that resolved just before close() must not deliver its frames
     let data
     try {
       data = JSON.parse(event.data)

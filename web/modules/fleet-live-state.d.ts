@@ -37,8 +37,8 @@ export function applySnapshot(view: FleetView, snap: any): FleetView
 export function applyFrame(view: FleetView, frame: FleetFrame | undefined | null): FleetEffect[]
 export function toneOf(node: FleetViewNode): 'active' | 'blocked' | 'off' | 'error' | 'unreachable' | 'idle'
 export function contextTone(percent: number | null): 'ok' | 'warn' | 'danger' | 'unknown'
-export function formatAge(seconds: number): string
-export function toolChip(node: FleetViewNode, nowSec: number): { text: string; opacity: number; ok: boolean } | null
+export function formatAge(seconds: number, units?: { sec: string; min: string }): string
+export function toolChip(node: FleetViewNode, nowSec: number, units?: { sec: string; min: string }): { text: string; opacity: number; ok: boolean } | null
 export function preview(text: unknown, max?: number): string
 export function kpis(view: FleetView, nowSec: number): { active: number; blocked: number; idle: number; perMinute: number }
 export function edgeList(view: FleetView): FleetViewEdge[]

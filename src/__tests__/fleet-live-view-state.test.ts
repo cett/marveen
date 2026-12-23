@@ -196,18 +196,19 @@ describe('the state of a node', () => {
 
   it('shows the last tool with its age, fades it, and drops it after the hide window', () => {
     const n = node({ lastTool: { name: 'Bash', summary: null, at: NOW - 30, ok: true } })
-    expect(toolChip(n, NOW)).toEqual({ text: 'Bash · 30 mp', opacity: 1 - 30 / TOOL_CHIP_HIDE_SECONDS, ok: true })
+    expect(toolChip(n, NOW)).toEqual({ text: 'Bash · 30 s', opacity: 1 - 30 / TOOL_CHIP_HIDE_SECONDS, ok: true })
     expect(toolChip(node({ lastTool: { name: 'Bash', at: NOW - 300, ok: true } }), NOW)?.opacity).toBe(0.5)
     expect(toolChip(node({ lastTool: { name: 'Bash', at: NOW - TOOL_CHIP_HIDE_SECONDS, ok: true } }), NOW)).toBeNull()
     expect(toolChip(node({ lastTool: null }), NOW)).toBeNull()
   })
 
-  it('formats an age in seconds below a minute and in minutes above', () => {
-    expect(formatAge(0)).toBe('0 mp')
-    expect(formatAge(59.4)).toBe('59 mp')
-    expect(formatAge(60)).toBe('1 p')
-    expect(formatAge(600)).toBe('10 p')
-    expect(formatAge(-5)).toBe('0 mp')
+  it('formats an age in seconds below a minute and in minutes above, in the units it is given', () => {
+    expect(formatAge(0)).toBe('0 s')
+    expect(formatAge(59.4)).toBe('59 s')
+    expect(formatAge(60)).toBe('1 m')
+    expect(formatAge(600)).toBe('10 m')
+    expect(formatAge(-5)).toBe('0 s')
+    expect(formatAge(30, { sec: 'mp', min: 'p' })).toBe('30 mp')
   })
 })
 
