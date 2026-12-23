@@ -1,7 +1,7 @@
 // Reads of the fleet live view (src/web/fleet-live/). They run under the caller's db context: on PostgreSQL the
 // row-level-security policies narrow them like any other read of these tables. The view opens a named system context
 // after its global-admin check (src/web/routes/fleet-live.ts) and narrows by tenant itself.
-import { dbx } from './facade.js'
+import { dbx, dbxDialect } from './facade.js'
 
 export interface MessageEdgeRow {
   from_agent: string
@@ -19,6 +19,62 @@ export async function getMessageEdgeRows(sinceSec: number): Promise<MessageEdgeR
      WHERE created_at >= ?
      GROUP BY from_agent, to_agent, tenant_id
   `, sinceSec)
+}
+
+/** The longest message text the stream carries, in characters. */
+export const STREAM_TEXT_MAX_CHARS = 4000
+// One poll reads at most this many new rows; the rest follows with the next polls.
+const STREAM_ROW_LIMIT = 500
+
+export interface StreamMessageRow {
+  id: number
+  from_agent: string
+  to_agent: string
+  tenant_id: string | null
+  created_at: number
+  text: string
+  truncated: boolean | number
+}
+
+export async function getMessageHead(): Promise<number> {
+  const row = await dbx.get<{ n: number | string | null }>('SELECT MAX(id) AS n FROM agent_messages')
+  return Number(row?.n ?? 0)
+}
+
+/** Messages inserted after `id`, oldest first. The text is cut in the query: a huge body never leaves the database. */
+export async function getMessagesAfter(id: number): Promise<StreamMessageRow[]> {
+  return dbx.all<StreamMessageRow>(`
+    SELECT id, from_agent, to_agent, tenant_id, created_at,
+           substr(content, 1, ${STREAM_TEXT_MAX_CHARS}) AS text, length(content) > ${STREAM_TEXT_MAX_CHARS} AS truncated
+      FROM agent_messages
+     WHERE id > ?
+     ORDER BY id
+     LIMIT ${STREAM_ROW_LIMIT}
+  `, id)
+}
+
+// The insertion number of a span: otel_spans has no id column of its own on SQLite (rowid), and PostgreSQL has no rowid.
+const spanSeq = (): string => (dbxDialect() === 'pg' ? 'seq' : 'rowid')
+
+export async function getSpanHead(): Promise<number> {
+  const row = await dbx.get<{ n: number | string | null }>(`SELECT MAX(${spanSeq()}) AS n FROM otel_spans`)
+  return Number(row?.n ?? 0)
+}
+
+export interface StreamSpanRow extends LastToolSpanRow {
+  seq: number | string
+}
+
+/** Tool spans inserted after `seq`, in insertion order. */
+export async function getToolSpansAfter(seq: number): Promise<StreamSpanRow[]> {
+  const column = spanSeq()
+  return dbx.all<StreamSpanRow>(`
+    SELECT ${column} AS seq, agent_id, tenant_id, operation, status, start_ms, end_ms, attributes
+      FROM otel_spans
+     WHERE ${column} > ? AND substr(operation, 1, 5) = 'tool.'
+     ORDER BY ${column}
+     LIMIT ${STREAM_ROW_LIMIT}
+  `, seq)
 }
 
 export interface LastToolSpanRow {

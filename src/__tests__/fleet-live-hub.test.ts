@@ -1,0 +1,307 @@
+// The stream hub of the fleet live view with fake sources, fake sockets and a fake clock: when it runs, who gets which
+// frame, and how a connection ends. The real reads and the route are in helpers/fleet-live-cells.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import {
+  CURSOR_LAG_TICKS, FleetLiveHub, MAX_BUFFERED_BYTES, MAX_FAILED_TICKS, MAX_SUBSCRIBERS, PING_MS, STREAM_LIFETIME_MS,
+  TICK_MS, TOPOLOGY_TTL_MS, type FleetStreamSources, type StreamSink,
+} from '../web/fleet-live/hub.js'
+import type { StreamMessageRow, StreamSpanRow } from '../db/fleet-live.js'
+import type { FleetScope } from '../web/fleet-live/snapshot.js'
+
+const START = 1_800_000_000_000
+
+class Sink extends EventEmitter implements StreamSink {
+  writableLength = 0
+  writableFinished = false
+  status: number | null = null
+  headers: Record<string, string> = {}
+  chunks: string[] = []
+  ended = false
+  destroyed = false
+  writeHead(status: number, headers: Record<string, string>): void { this.status = status; this.headers = headers }
+  write(chunk: string): boolean { this.chunks.push(chunk); return true }
+  end(): void { this.ended = true }
+  destroy(): void { this.destroyed = true; this.emit('close') }
+  get frames(): Array<{ type: string; data: any }> {
+    return this.chunks.map((c) => {
+      const m = /^event: (\S+)\ndata: (.*)\n\n$/.exec(c)!
+      return { type: m[1]!, data: JSON.parse(m[2]!) }
+    })
+  }
+  /** The frames after the first snapshot, pings left out. */
+  get changes(): Array<{ type: string; data: any }> {
+    return this.frames.slice(1).filter((f) => f.type !== 'ping')
+  }
+}
+
+function fleet() {
+  const world = {
+    states: { 'main-x': 'idle', 'agent-a': 'idle', 'agent-b': 'idle' } as Record<string, string>,
+    agents: ['main-x', 'agent-a', 'agent-b'],
+    messages: [] as StreamMessageRow[],
+    spans: [] as StreamSpanRow[],
+    calls: [] as string[],
+    broken: false,
+    head: 0,
+  }
+  const read = <T>(name: string, value: () => T): Promise<T> => {
+    world.calls.push(name)
+    return world.broken ? Promise.reject(new Error('source down')) : Promise.resolve(value())
+  }
+  const sources: FleetStreamSources = {
+    mainAgentId: 'main-x',
+    activity: () => read('activity', () => ({
+      entries: world.agents.map((name) => ({ name, isMain: name === 'main-x', running: true, state: world.states[name] ?? 'idle', mode: null, tail: [] })),
+      runningSince: new Map(),
+    })),
+    topology: () => read('topology', () => ({
+      agentIds: [...world.agents],
+      clusters: [
+        { id: 'tenant-a', name: 'A', rootId: 'main-x', nodeIds: world.agents.filter((a) => a !== 'agent-b') },
+        { id: 'tenant-b', name: 'B', rootId: 'main-x', nodeIds: ['main-x', 'agent-b'] },
+      ],
+    })),
+    runtime: (id) => read('runtime', () => ({ label: id, model: null, contextPercent: null })),
+    blackboard: () => read('blackboard', () => []),
+    pendingApprovals: () => read('approvals', () => []),
+    lastTools: () => read('lastTools', () => []),
+    messageEdges: () => read('edges', () => []),
+    messageHead: () => read('messageHead', () => world.head),
+    messagesAfter: (id) => read('messagesAfter', () => world.messages.filter((m) => m.id > id)),
+    spanHead: () => read('spanHead', () => 0),
+    toolSpansAfter: (seq) => read('spansAfter', () => world.spans.filter((s) => Number(s.seq) > seq)),
+  }
+  return { world, hub: new FleetLiveHub(sources) }
+}
+
+const ALL: FleetScope = { tenantId: null, confine: null }
+const message = (id: number, from: string, to: string, tenant: string | null): StreamMessageRow =>
+  ({ id, from_agent: from, to_agent: to, tenant_id: tenant, created_at: 100 + id, text: `text ${id}`, truncated: 0 })
+const span = (seq: number, agent: string, tenant: string | null): StreamSpanRow => ({
+  seq, agent_id: agent, tenant_id: tenant, operation: 'tool.Bash', status: 'ok', start_ms: START + seq, end_ms: START + seq,
+  attributes: JSON.stringify({ tool_name: 'Bash', input_summary: `input ${seq}` }),
+})
+const tick = (n = 1) => vi.advanceTimersByTimeAsync(n * TICK_MS)
+
+async function join(hub: FleetLiveHub, scope: FleetScope = ALL): Promise<Sink> {
+  const sink = new Sink()
+  expect(await hub.subscribe(scope, sink)).toBe(true)
+  return sink
+}
+
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(START) })
+afterEach(() => vi.useRealTimers())
+
+describe('nothing runs without a subscriber', () => {
+  it('no read and no timer before the first one and after the last one', async () => {
+    const { world, hub } = fleet()
+    expect([world.calls, vi.getTimerCount()]).toEqual([[], 0])
+    const a = await join(hub)
+    const b = await join(hub)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    a.emit('close')
+    world.calls.length = 0
+    await tick()
+    expect(world.calls).toContain('activity')
+    b.emit('close')
+    world.calls.length = 0
+    await tick(60)
+    expect([world.calls, vi.getTimerCount(), hub.subscriberCount]).toEqual([[], 0, 0])
+  })
+
+  it('a client that leaves during the first read gets nothing and leaves nothing running', async () => {
+    const { hub } = fleet()
+    const sink = new Sink()
+    const joined = hub.subscribe(ALL, sink)
+    sink.emit('close')
+    await joined
+    expect([sink.status, sink.chunks, hub.subscriberCount, vi.getTimerCount()]).toEqual([null, [], 0, 0])
+  })
+
+  it('a failed first read throws with nothing written, and the next subscriber starts afresh', async () => {
+    const { world, hub } = fleet()
+    world.broken = true
+    const sink = new Sink()
+    await expect(hub.subscribe(ALL, sink)).rejects.toThrow('source down')
+    expect([sink.status, sink.chunks, vi.getTimerCount()]).toEqual([null, [], 0])
+    world.broken = false
+    expect((await join(hub)).frames[0]!.type).toBe('snapshot')
+  })
+
+  it('reconnect: the cursors start at the current head, so nothing from before is sent again', async () => {
+    const { world, hub } = fleet()
+    const first = await join(hub)
+    world.messages.push(message(1, 'agent-a', 'main-x', 'tenant-a'))
+    await tick()
+    expect(first.changes.map((f) => f.type)).toEqual(['message'])
+    first.emit('close')
+    world.head = 1
+    const second = await join(hub)
+    await tick()
+    expect(second.frames.map((f) => f.type)).toEqual(['snapshot'])
+  })
+})
+
+describe('frames', () => {
+  it('the answer is an event stream that starts with the snapshot', async () => {
+    const { hub } = fleet()
+    const sink = await join(hub)
+    expect(sink.status).toBe(200)
+    expect(sink.headers).toMatchObject({ 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' })
+    expect(sink.frames[0]!.type).toBe('snapshot')
+    expect(sink.frames[0]!.data.nodes.map((n: { id: string }) => n.id)).toEqual(['main-x', 'agent-a', 'agent-b'])
+  })
+
+  it('a node frame holds the id and the changed fields only; an unchanged tick sends nothing', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    await tick(3)
+    expect(sink.changes).toEqual([])
+    world.states['agent-a'] = 'working'
+    await tick()
+    expect(sink.changes).toEqual([{ type: 'node', data: { id: 'agent-a', state: 'working' } }])
+  })
+
+  it('a changed set of agents comes as a new snapshot, after the topology is read again', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.agents.push('agent-new')
+    await tick()
+    expect(sink.changes).toEqual([])
+    await vi.advanceTimersByTimeAsync(TOPOLOGY_TTL_MS)
+    expect(sink.changes.map((f) => f.type)).toEqual(['snapshot'])
+    expect(sink.changes[0]!.data.nodes.map((n: { id: string }) => n.id)).toContain('agent-new')
+  })
+
+  it('message and tool_end: nodes only, self-messages and strangers left out, ids in the spelling of the node', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.messages.push(
+      message(1, 'AGENT-A', 'main-x', 'tenant-a'), message(2, 'agent-a', 'agent-a', 'tenant-a'), message(3, 'owner', 'agent-a', 'tenant-a'),
+    )
+    world.spans.push(span(1, 'agent-a', 'tenant-a'), span(2, 'dashboard', 'tenant-a'))
+    await tick()
+    expect(sink.changes).toEqual([
+      { type: 'message', data: { id: 1, from: 'agent-a', to: 'main-x', at: 101, text: 'text 1', truncated: false } },
+      { type: 'tool_end', data: { agent: 'agent-a', name: 'Bash', summary: 'input 1', at: Math.floor((START + 1) / 1000), ok: true } },
+    ])
+  })
+
+  it('the held last tool follows the spans, so a later snapshot has it', async () => {
+    const { world, hub } = fleet()
+    await join(hub)
+    world.spans.push(span(1, 'agent-a', 'tenant-a'))
+    await tick()
+    const late = await join(hub)
+    expect(late.frames[0]!.data.nodes[1].lastTool).toMatchObject({ name: 'Bash', summary: 'input 1' })
+  })
+
+  it('subscribers of one hub get their own scope only', async () => {
+    const { world, hub } = fleet()
+    const all = await join(hub)
+    const a = await join(hub, { tenantId: 'tenant-a', confine: null })
+    const confined = await join(hub, { tenantId: null, confine: 'tenant-b' })
+    const refused = await join(hub, { tenantId: 'tenant-a', confine: 'tenant-b' })
+    world.states['agent-a'] = 'working'
+    world.states['agent-b'] = 'working'
+    world.messages.push(
+      message(1, 'agent-a', 'main-x', 'tenant-a'), message(2, 'agent-b', 'main-x', 'tenant-b'),
+      message(3, 'main-x', 'agent-a', 'tenant-b'), message(4, 'agent-b', 'main-x', null),
+    )
+    world.spans.push(span(1, 'main-x', 'tenant-a'), span(2, 'main-x', 'tenant-b'), span(3, 'main-x', null))
+    await tick()
+    const seen = (s: Sink) => s.changes.map((f) => `${f.type} ${f.data.id ?? f.data.summary}`)
+    expect(seen(all)).toEqual([
+      'node agent-a', 'node agent-b', 'message 1', 'message 2', 'message 3', 'message 4',
+      'tool_end input 1', 'tool_end input 2', 'tool_end input 3',
+    ])
+    expect(seen(a)).toEqual(['node agent-a', 'message 1', 'tool_end input 1'])
+    expect(seen(confined)).toEqual(['node agent-b', 'message 2', 'tool_end input 2'])
+    expect(refused.frames).toHaveLength(1)
+    expect(refused.frames[0]!.data).toMatchObject({ nodes: [], edges: [], tenants: [] })
+  })
+
+  it('a row that appears below the newest one is delivered once, and no row twice', async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.messages.push(message(2, 'agent-a', 'main-x', 'tenant-a'))
+    world.spans.push(span(2, 'agent-a', 'tenant-a'))
+    await tick()
+    // committed late: its number was handed out before the one already read
+    world.messages.unshift(message(1, 'agent-a', 'main-x', 'tenant-a'))
+    world.spans.unshift(span(1, 'agent-a', 'tenant-a'))
+    await tick(CURSOR_LAG_TICKS * 2)
+    expect(sink.changes.map((f) => `${f.type} ${f.data.id ?? f.data.summary}`))
+      .toEqual(['message 2', 'tool_end input 2', 'message 1', 'tool_end input 1'])
+  })
+
+  it('pings every 15 seconds', async () => {
+    const { hub } = fleet()
+    const sink = await join(hub)
+    await vi.advanceTimersByTimeAsync(PING_MS * 2)
+    expect(sink.frames.filter((f) => f.type === 'ping').map((f) => f.data.at))
+      .toEqual([(START + PING_MS) / 1000, (START + 2 * PING_MS) / 1000])
+  })
+})
+
+describe('how a connection is bounded', () => {
+  it(`refuses number ${MAX_SUBSCRIBERS + 1}, also while the first read is still running, and takes one after a leave`, async () => {
+    const { hub } = fleet()
+    const sinks = Array.from({ length: MAX_SUBSCRIBERS + 1 }, () => new Sink())
+    const answers = await Promise.all(sinks.map((s) => hub.subscribe(ALL, s)))
+    expect(answers.filter(Boolean)).toHaveLength(MAX_SUBSCRIBERS)
+    expect([answers.at(-1), sinks.at(-1)!.status, sinks.at(-1)!.chunks]).toEqual([false, null, []])
+    const late = new Sink()
+    expect(await hub.subscribe(ALL, late)).toBe(false)
+    sinks[0]!.emit('close')
+    expect(await hub.subscribe(ALL, late)).toBe(true)
+  })
+
+  it('closes a slow reader and goes on for the others', async () => {
+    const { world, hub } = fleet()
+    const slow = await join(hub)
+    const fine = await join(hub)
+    slow.writableLength = MAX_BUFFERED_BYTES + 1
+    world.states['agent-a'] = 'working'
+    await tick()
+    expect([slow.destroyed, slow.changes, hub.subscriberCount]).toEqual([true, [], 1])
+    expect(fine.changes.map((f) => f.type)).toEqual(['node'])
+  })
+
+  it('ends a connection after 5 minutes, and destroys it when the reader never drains the end', async () => {
+    const { hub } = fleet()
+    const drained = await join(hub)
+    const stuck = await join(hub)
+    await vi.advanceTimersByTimeAsync(STREAM_LIFETIME_MS - 1)
+    expect([drained.ended, stuck.ended]).toEqual([false, false])
+    drained.writableFinished = true
+    await vi.advanceTimersByTimeAsync(1)
+    expect([drained.ended, stuck.ended, hub.subscriberCount]).toEqual([true, true, 0])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([drained.destroyed, stuck.destroyed, vi.getTimerCount()]).toEqual([false, true, 0])
+  })
+
+  it(`ends every stream after ${MAX_FAILED_TICKS} failed ticks in a row, not after fewer`, async () => {
+    const { world, hub } = fleet()
+    const sink = await join(hub)
+    world.broken = true
+    await tick(MAX_FAILED_TICKS - 1)
+    world.broken = false
+    await tick()
+    world.broken = true
+    await tick(MAX_FAILED_TICKS - 1)
+    expect(sink.ended).toBe(false)
+    await tick()
+    expect([sink.ended, hub.subscriberCount]).toEqual([true, 0])
+  })
+
+  it('stop cuts every stream and leaves no timer', async () => {
+    const { hub } = fleet()
+    const a = await join(hub)
+    const b = await join(hub)
+    hub.stop()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([a.destroyed, b.destroyed, hub.subscriberCount, vi.getTimerCount()]).toEqual([true, true, 0, 0])
+  })
+})

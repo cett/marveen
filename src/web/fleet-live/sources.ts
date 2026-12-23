@@ -7,14 +7,17 @@ import { calibrateLimit, contextLimitForModel } from '../../context-guard.js'
 import { listApprovals, listBlackboardRows } from '../../db.js'
 import { currentDbContext } from '../../db/context.js'
 import { dbxBackendEpoch } from '../../db/facade.js'
-import { getLastToolSpans, getMessageEdgeRows, type MessageEdgeRow } from '../../db/fleet-live.js'
+import {
+  getLastToolSpans, getMessageEdgeRows, getMessageHead, getMessagesAfter, getSpanHead, getToolSpansAfter, type MessageEdgeRow,
+} from '../../db/fleet-live.js'
 import { readTranscriptTail } from '../active-model.js'
 import { agentDir, listAgentNames, readAgentDisplayName, readAgentModel, readAgentRemoteHost } from '../agent-config.js'
 import { resolveAgentConfigDir } from '../claude-plans.js'
 import { readContextGuardConfig } from '../context-guard-store.js'
 import { collectActivityPassAsync } from '../routes/agents-activity.js'
 import { buildTenantViews, compareAgentsForView } from '../routes/team-tenant-view-data.js'
-import type { AgentRuntime, FleetLiveSources, FleetTopology } from './snapshot.js'
+import type { FleetStreamSources } from './hub.js'
+import type { AgentRuntime, FleetTopology } from './snapshot.js'
 
 export const RUNTIME_TTL_MS = 10_000
 export const EDGE_TTL_MS = 60_000
@@ -98,7 +101,11 @@ export function resetFleetLiveCaches(): void {
   edgeCache.clear()
 }
 
-export const fleetLiveSources: FleetLiveSources = {
+export const fleetLiveSources: FleetStreamSources = {
+  messageHead: getMessageHead,
+  messagesAfter: getMessagesAfter,
+  spanHead: getSpanHead,
+  toolSpansAfter: getToolSpansAfter,
   mainAgentId: MAIN_AGENT_ID,
   activity: () => collectActivityPassAsync(),
   topology,
