@@ -136,6 +136,12 @@ export async function runAgentRestart(agentName, deps) {
     reloadList()
   } catch (err) {
     toast(errorText(err?.apiData))
+    // A failed restart can still have stopped the agent (the stop went through, the start did not): re-read it, or the
+    // page keeps showing the state from before the click.
+    if (!isMain) {
+      await refreshDetail(agentName).catch((e) => console.warn('agent detail refresh after failed restart failed', e))
+      reloadList()
+    }
   } finally {
     clearRestarting(agentName)
     refreshControls()

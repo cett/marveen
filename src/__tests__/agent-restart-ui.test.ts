@@ -284,6 +284,7 @@ describe('runAgentRestart', () => {
     expect(h.els.stopBtn.hidden).toBe(true)
     expect(h.toasts).toEqual(['error-text'])
     expect(h.calls.reload).toBe(0)
+    expect(h.calls.detail).toEqual([])
   })
 
   it('main agent, cancelled at the busy confirm: Start and Stop stay hidden, nothing reloads', async () => {
@@ -320,6 +321,25 @@ describe('runAgentRestart', () => {
     expect(isRestarting('agent-a')).toBe(false)
     expect(h.els.stopBtn.hidden).toBe(false)
     expect(h.toasts).toEqual(['error-text'])
+    // a failed restart can leave the agent stopped: the detail is re-read and the list reloaded
+    expect(h.calls.detail).toEqual(['agent-a'])
+    expect(h.calls.reload).toBe(1)
+  })
+
+  it('running sub-agent, error where the stop went through: the re-read shows the stopped state', async () => {
+    const els = fakeControls()
+    const agent = { name: 'agent-a', running: true }
+    await runAgentRestart('agent-a', {
+      mainAgentId: MAIN,
+      postGated: () => Promise.resolve({ res: { ok: false }, data: {}, cancelled: false }),
+      confirmFn: () => true, tFn, toast: () => {}, errorText: () => '',
+      // the agent was stopped, the start failed: the fresh record says not running
+      refreshDetail: () => { agent.running = false; return Promise.resolve() },
+      reloadList: () => {},
+      refreshControls: () => applyProcessControl(els, agent, MAIN, tFn),
+    })
+    expect(els.startBtn.hidden).toBe(false)
+    expect(els.stopBtn.hidden).toBe(true)
   })
 
   it('a second click while one runs for the same agent posts nothing', async () => {
