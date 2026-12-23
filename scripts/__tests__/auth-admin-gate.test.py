@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -3382,6 +3383,70 @@ class TestMutation(unittest.TestCase):
         if name == 'inspection limit allowed':
             return run_gate(bash_event('echo ' + 'a' * 140000), path=mut)[0] != 2
         return False
+
+
+# ---------------------------------------------------------------------------------------------
+# a second install, found by walking up from the cwd: by its database file or by its PostgreSQL marker
+# ---------------------------------------------------------------------------------------------
+_WALK_LINE = "            marked.append(os.path.realpath(os.path.join(cur, 'store')))\n"
+
+
+class TestSecondInstallStore(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix='aag-walk-')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.outer = os.path.join(os.path.realpath(tmp), 'outer')
+        self.inner = os.path.join(self.outer, 'inner')
+        self.cwd = os.path.join(self.inner, 'agents', 'agent-a')
+        for d in (self.cwd, os.path.join(self.outer, 'store'), os.path.join(self.inner, 'store')):
+            os.makedirs(d)
+
+    def _put(self, install, name):
+        open(os.path.join(install, 'store', name), 'w').close()
+
+    def _blocked(self, cmd, mod):
+        try:
+            mod.inspect(cmd, self.cwd)
+            return False
+        except (mod.Deny, mod.InspectionLimit, mod.Opaque):
+            return True
+
+    def _verdicts(self, install, mod=GATE):
+        db = os.path.join(install, 'store', 'claudeclaw.db')
+        return [self._blocked(c, mod) for c in ('cp /dev/null %s' % db, 'sqlite3 %s "DELETE FROM device_keys"' % db)]
+
+    def test_database_file_alone_is_enough_as_before(self):
+        self._put(self.inner, 'claudeclaw.db')
+        self.assertEqual(self._verdicts(self.inner), [True, True])
+
+    def test_marker_protects_when_the_database_file_is_gone(self):
+        self._put(self.inner, '.pg-installed')
+        self.assertEqual(self._verdicts(self.inner), [True, True])
+
+    def test_marker_protects_when_the_database_file_is_renamed(self):
+        self._put(self.inner, '.pg-installed')
+        self._put(self.inner, 'claudeclaw.db.frozen')
+        self.assertEqual(self._verdicts(self.inner), [True, True])
+
+    def test_no_marker_and_no_database_file_is_not_an_install(self):
+        self._put(self.inner, 'claudeclaw.db.frozen')
+        self.assertEqual(self._verdicts(self.inner), [False, False])
+
+    def test_marker_does_not_hide_a_database_file_further_up(self):
+        self._put(self.inner, '.pg-installed')
+        self._put(self.outer, 'claudeclaw.db')
+        self.assertEqual(self._verdicts(self.outer), [True, True])
+        self.assertEqual(self._verdicts(self.inner), [True, True])
+
+    def test_dangling_marker_link_counts(self):
+        os.symlink(os.path.join(self.inner, 'nowhere'), os.path.join(self.inner, 'store', '.pg-installed'))
+        self.assertEqual(self._verdicts(self.inner), [True, True])
+
+    def test_without_the_marker_rule_the_protection_is_lost(self):
+        self.assertEqual(GATE_SRC.count(_WALK_LINE), 1)
+        mutant = load_gate(GATE_SRC.replace(_WALK_LINE, '            pass\n', 1), name='mutant_walk')
+        self._put(self.inner, '.pg-installed')
+        self.assertEqual(self._verdicts(self.inner, mutant), [False, False])
 
 
 if __name__ == '__main__':

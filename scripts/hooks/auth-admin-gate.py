@@ -1513,22 +1513,32 @@ def _dir_shares_live_files(real, state):
 def _store_dirs(state):
     if state.store_dirs is not None:
         return state.store_dirs
-    dirs = set()
+    # A dict used as an ordered set: _live_inodes() keeps a bounded number of inodes, so the directories found through
+    # the marker are added LAST and cannot push the files of the others out of that bound.
+    dirs = {}
     for root in (_install_root(), os.environ.get('CLAUDE_PROJECT_DIR'), os.path.dirname(os.path.dirname(_hooks_dir()))):
         if root:
-            dirs.add(os.path.realpath(os.path.join(root, 'store')))
+            dirs[os.path.realpath(os.path.join(root, 'store'))] = None
     sd = os.environ.get('MARVEEN_STORE_DIR')
     if sd:
-        dirs.add(os.path.realpath(sd))
+        dirs[os.path.realpath(sd)] = None
     cur = os.path.realpath(state.cwd)
+    marked = []
     for _ in range(12):
+        # A PostgreSQL install has no database file, only the marker its boot writes (lexists: a dangling link counts,
+        # as in hook_pg_mode). The marker does NOT end the walk: an install further up that still has its database file
+        # must stay protected.
+        if os.path.lexists(os.path.join(cur, 'store', '.pg-installed')):
+            marked.append(os.path.realpath(os.path.join(cur, 'store')))
         if os.path.exists(os.path.join(cur, 'store', 'claudeclaw.db')):
-            dirs.add(os.path.join(cur, 'store'))
+            dirs[os.path.join(cur, 'store')] = None
             break
         parent = os.path.dirname(cur)
         if parent == cur:
             break
         cur = parent
+    for d in marked:
+        dirs[d] = None
     state.store_dirs = dirs
     return dirs
 
