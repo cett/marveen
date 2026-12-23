@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -28,6 +29,31 @@ export function projectsDirFor(workingDir: string, configDir?: string, homeDirOv
   return join(base, 'projects', encoded)
 }
 
+// The readings of ONE transcript entry, shared by the synchronous readers below and the asynchronous tail reader.
+
+/** The model that answered this entry, or null (not an assistant turn, or a synthetic `<...>` model). */
+function modelOfEntry(entry: unknown): string | null {
+  const model = (entry as { message?: { model?: unknown } } | null)?.message?.model
+  return typeof model === 'string' && !model.startsWith('<') ? model : null
+}
+
+/** The context size recorded by this entry (input + cache read + cache creation), 0 when it records none. */
+function contextTokensOfEntry(entry: unknown): number {
+  const u = (entry as { message?: { usage?: Record<string, unknown> } } | null)?.message?.usage
+  if (!u || typeof u !== 'object') return 0
+  return (Number(u.input_tokens) || 0)
+    + (Number(u.cache_read_input_tokens) || 0)
+    + (Number(u.cache_creation_input_tokens) || 0)
+}
+
+/** Whole seconds of the entry's own timestamp, or null when it has none. */
+function unixSecOfEntry(entry: unknown): number | null {
+  const ts = (entry as { timestamp?: unknown } | null)?.timestamp
+  if (typeof ts !== 'string') return null
+  const sec = Math.floor(new Date(ts).getTime() / 1000)
+  return Number.isFinite(sec) ? sec : null
+}
+
 export function readActiveModelFromProjectDir(workingDir: string, sinceUnixSec?: number, configDir?: string): string | null {
   const now = Date.now()
   const cacheKey = `${workingDir}:${sinceUnixSec ?? ''}:${configDir ?? ''}`
@@ -55,14 +81,11 @@ export function readActiveModelFromProjectDir(workingDir: string, sinceUnixSec?:
       if (!line) continue
       try {
         const entry = JSON.parse(line)
-        const msg = entry?.message
-        const model = msg?.model
-        if (typeof model !== 'string' || model.startsWith('<')) continue
+        const model = modelOfEntry(entry)
+        if (model === null) continue
         if (sinceUnixSec !== undefined) {
-          const ts = entry?.timestamp
-          if (typeof ts !== 'string') continue
-          const lineUnix = Math.floor(new Date(ts).getTime() / 1000)
-          if (!Number.isFinite(lineUnix) || lineUnix < sinceUnixSec) continue
+          const lineUnix = unixSecOfEntry(entry)
+          if (lineUnix === null || lineUnix < sinceUnixSec) continue
         }
         value = model
         break
@@ -157,13 +180,8 @@ function measureContext(workingDir: string, configDir: string | undefined, sessi
     try {
       const entry = JSON.parse(line)
       parsed++
-      const u = entry?.message?.usage
-      if (u && typeof u === 'object') {
-        const total = (Number(u.input_tokens) || 0)
-          + (Number(u.cache_read_input_tokens) || 0)
-          + (Number(u.cache_creation_input_tokens) || 0)
-        if (total > 0) return { tokens: total, unmeasurableReason: null }
-      }
+      const total = contextTokensOfEntry(entry)
+      if (total > 0) return { tokens: total, unmeasurableReason: null }
     } catch { /* skip malformed JSON line */ }
   }
   if (nonEmpty > 0 && parsed === 0) return unmeasurable(`newest transcript ${jsonls[0].f} is not parseable`)
@@ -205,4 +223,95 @@ export function readTranscriptMtimeFromProjectDir(workingDir: string, configDir?
     }
     return newest
   } catch { return null }
+}
+
+// ── Asynchronous tail reader (live view) ─────────────────────────────────────
+//
+// The synchronous readers above load the whole transcript. A long session's file is tens of megabytes, and a caller
+// that reads every agent's transcript in one pass would stall the event loop. This reader takes the END of the newest
+// transcript only, growing the window while the answer is not in it, and never blocks on file I/O.
+
+export const TRANSCRIPT_TAIL_START_BYTES = 256 * 1024
+export const TRANSCRIPT_TAIL_MAX_BYTES = 4 * 1024 * 1024
+
+export interface TranscriptTail {
+  model: string | null
+  /** Context size in tokens; null when unknown (never 0). */
+  tokens: number | null
+}
+
+async function newestTranscript(dir: string): Promise<{ path: string; mtimeMs: number } | null> {
+  let newest: { path: string; mtimeMs: number } | null = null
+  for (const f of await readdir(dir)) {
+    if (!f.endsWith('.jsonl')) continue
+    const path = join(dir, f)
+    const { mtimeMs } = await stat(path)
+    if (!newest || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs }
+  }
+  return newest
+}
+
+/**
+ * Model and context size of the live session. `sinceUnixSec` is the session start: a newest transcript last written
+ * before it belongs to an earlier session (both answers null), and a model named by an older line is ignored (a
+ * `--continue` session appends to the same file). The context size has no line filter: a continued conversation
+ * carries its context over. Every failure reads as unknown.
+ */
+export async function readTranscriptTail(
+  workingDir: string,
+  sinceUnixSec: number | null,
+  configDir?: string,
+): Promise<TranscriptTail> {
+  const found: TranscriptTail = { model: null, tokens: null }
+  try {
+    const newest = await newestTranscript(projectsDirFor(workingDir, configDir))
+    if (!newest) return found
+    if (sinceUnixSec !== null && Math.floor(newest.mtimeMs / 1000) < sinceUnixSec) return found
+    const handle = await open(newest.path, 'r')
+    try {
+      const { size } = await handle.stat()
+      const limit = Math.min(size, TRANSCRIPT_TAIL_MAX_BYTES)
+      for (let window = TRANSCRIPT_TAIL_START_BYTES; ; window *= 4) {
+        const length = Math.min(window, limit)
+        const buffer = Buffer.alloc(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, size - length)
+        const lines = buffer.toString('utf-8', 0, bytesRead).split('\n')
+        if (length < size) lines.shift() // cut in the middle of a line
+        const olderModel = readTailLines(lines, sinceUnixSec, found)
+        const complete = found.tokens !== null && (found.model !== null || olderModel)
+        if (complete || length >= limit) return found
+      }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return found
+  }
+}
+
+/**
+ * Fills the missing fields of `found` from the lines, newest first. True when a line older than the session was reached:
+ * then no earlier byte can name the model of this session.
+ */
+function readTailLines(lines: string[], sinceUnixSec: number | null, found: TranscriptTail): boolean {
+  let olderModel = false
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (found.tokens !== null && (found.model !== null || olderModel)) break
+    const line = lines[i]!.trim()
+    if (!line) continue
+    let entry: unknown
+    try { entry = JSON.parse(line) } catch { continue }
+    if (found.tokens === null) {
+      const total = contextTokensOfEntry(entry)
+      if (total > 0) found.tokens = total
+    }
+    if (found.model !== null || olderModel) continue
+    if (sinceUnixSec !== null) {
+      const sec = unixSecOfEntry(entry)
+      if (sec === null) continue
+      if (sec < sinceUnixSec) { olderModel = true; continue }
+    }
+    found.model = modelOfEntry(entry)
+  }
+  return olderModel
 }

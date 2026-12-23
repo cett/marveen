@@ -3844,6 +3844,156 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /fleet-live:
+    get:
+      tags: [agents]
+      operationId: getFleetLiveSnapshot
+      summary: One picture of the fleet for the live view
+      description: |
+        GLOBAL admin only: a tenant admin has role `admin` too and is refused. A session, an operator token and the
+        shared token see every tenant. A token bound to an agent reads in its own database context, so on PostgreSQL
+        the row-level-security policies keep it at its tenant's rows. All times are unix seconds.
+      parameters:
+        - name: tenant
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Narrow every list to one tenant: the nodes are the members and the centre of that tenant's picture (as
+            `GET /api/team/graph?view=tenants`), and a blackboard row, approval, tool call or message counts only when
+            it belongs to this tenant. An unknown tenant gives empty lists.
+      responses:
+        "200":
+          description: The snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generatedAt, tenant, edgeWindowSeconds, tenants, nodes, edges]
+                properties:
+                  generatedAt:
+                    type: integer
+                  tenant:
+                    type: string
+                    nullable: true
+                  edgeWindowSeconds:
+                    type: integer
+                    description: How far back a message counts into `edges`.
+                  tenants:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, rootId, nodeIds]
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        rootId:
+                          type: string
+                          nullable: true
+                        nodeIds:
+                          type: array
+                          items:
+                            type: string
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label, isMain, state, runningSince, model, contextPercent, blackboard, approvals, lastTool]
+                      properties:
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        isMain:
+                          type: boolean
+                        state:
+                          type: string
+                          enum: [stopped, dead, working, idle, unknown, error, unreachable]
+                        runningSince:
+                          type: integer
+                          nullable: true
+                        model:
+                          type: string
+                          nullable: true
+                        contextPercent:
+                          type: integer
+                          nullable: true
+                          minimum: 1
+                          maximum: 100
+                          description: Null when unknown, never 0.
+                        blackboard:
+                          type: object
+                          nullable: true
+                          required: [status, summary, taskRef, blockedBy, blockedReason, updatedAt]
+                          properties:
+                            status:
+                              type: string
+                            summary:
+                              type: string
+                            taskRef:
+                              type: string
+                              nullable: true
+                            blockedBy:
+                              type: string
+                              nullable: true
+                            blockedReason:
+                              type: string
+                              nullable: true
+                            updatedAt:
+                              type: integer
+                        approvals:
+                          type: array
+                          description: Pending approval requests of this agent.
+                          items:
+                            type: object
+                            required: [id, category, requestedAt, timeoutAt]
+                            properties:
+                              id:
+                                type: string
+                              category:
+                                type: string
+                              requestedAt:
+                                type: integer
+                              timeoutAt:
+                                type: integer
+                                nullable: true
+                        lastTool:
+                          type: object
+                          nullable: true
+                          description: The newest tool call of the last hour.
+                          required: [name, summary, at, ok]
+                          properties:
+                            name:
+                              type: string
+                            summary:
+                              type: string
+                              nullable: true
+                            at:
+                              type: integer
+                            ok:
+                              type: boolean
+                  edges:
+                    type: array
+                    items:
+                      type: object
+                      required: [from, to, count, lastAt]
+                      properties:
+                        from:
+                          type: string
+                        to:
+                          type: string
+                        count:
+                          type: integer
+                        lastAt:
+                          type: integer
+        "401":
+          description: No credential
+        "403":
+          description: Not a global admin
+
   /agents/activity:
     get:
       tags: [agents]

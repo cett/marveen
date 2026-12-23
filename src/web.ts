@@ -99,6 +99,7 @@ import { tryHandleApprovals, startApprovalTimeoutSweeper } from './web/routes/ap
 import { tryHandleTokenUsage } from './web/routes/token-usage.js'
 import { tryHandleIdeas } from './web/routes/ideas.js'
 import { tryHandleToolLog } from './web/routes/tool-log.js'
+import { tryHandleFleetLive } from './web/routes/fleet-live.js'
 import { tryHandleSpans } from './web/routes/spans.js'
 import { tryHandleSkillUsage } from './web/routes/skill-usage.js'
 import { tryHandleSettings } from './web/routes/settings.js'
@@ -225,6 +226,7 @@ const dispatcher = new RouteDispatcher()
   .add(tryHandleSenderRouteAudit)
   .add(tryHandleFleetQ)
   .add(tryHandleFleet)
+  .add(tryHandleFleetLive)
   .add(ctx => tryHandleStatic(ctx, WEB_DIR))
 
 function ensureDirs() {

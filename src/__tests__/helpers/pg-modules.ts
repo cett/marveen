@@ -146,6 +146,8 @@ export const PORTED: readonly string[] = [
   'src/__tests__/schedule-skill-usage.test.ts',
   'src/__tests__/skill-home.test.ts',
   'src/__tests__/admin-global-only.test.ts',
+  'src/__tests__/fleet-live-route.test.ts',
+  'src/__tests__/fleet-live-sources.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */

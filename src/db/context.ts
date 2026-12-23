@@ -79,6 +79,12 @@ export const SKILL_GRANTS_JOB = 'skill-grants'
 export const SKILL_HOME_JOB = 'skill-home'
 
 /**
+ * The read of GET /api/fleet-live: the whole fleet in one picture, across tenants. READ ONLY. Opened by the route only,
+ * after its global-admin check, and never for a token that is bound to an agent (src/web/routes/fleet-live.ts).
+ */
+export const FLEET_LIVE_JOB = 'fleet-live'
+
+/**
  * The narrow system contexts that a request or an agent job opens to reach a D2 table (global, privileged only: the policy
  * gives a tenant, an agent or a viewer context ZERO rows and refuses every write). One name per db function, opened INSIDE the
  * function, and the function takes the scope the caller decided as a parameter and filters on it in SQL: the system context
@@ -138,7 +144,7 @@ export const D2_JOBS = {
  * is a decision of its own; a new name here needs a reason next to it. The sanction is for `runAs.system` ONLY: an ADMIN
  * context that carries the same name is still counted, or a label alone would defeat the detector.
  */
-const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, SKILL_HOME_JOB, ...Object.values(D2_JOBS)])
+const SANCTIONED_ESCALATIONS: ReadonlySet<string> = new Set([SKILL_REGEN_JOB, SKILL_GRANTS_JOB, SKILL_HOME_JOB, FLEET_LIVE_JOB, ...Object.values(D2_JOBS)])
 // `skill-home`: the served set of an agent and the rows of a skill id span tenants; each answer is one value (src/db/skill-home.ts).
 // `skill-grants` is sanctioned for the same reason as `skill-regen`: the write-back qualification reads every grantee of a
 // skill and the tenants an agent serves, and answers one boolean (`agentQualifies` in src/skill-sync.ts).
