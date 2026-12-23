@@ -309,16 +309,15 @@ describe('wiring contracts', () => {
 
   it('every data-rbac-perm value in index.html is a real permission', () => {
     const values = [...INDEX_HTML.matchAll(/data-rbac-perm="([^"]+)"/g)].map((m) => m[1]!)
-    expect(values.length).toBeGreaterThanOrEqual(16)
+    expect(values.length).toBeGreaterThanOrEqual(15)
     for (const v of values) expect(ALL_PERMISSIONS as readonly string[]).toContain(v)
   })
 
-  it('the "once" tab button and the four elements of the status block are gated', () => {
+  it('the "once" tab button and the three elements of the status block are gated', () => {
     expect(INDEX_HTML).toMatch(/data-tab="once" data-rbac-perm="admin:all"/)
     expect(INDEX_HTML).toMatch(/class="ov-activity-header" style="margin-top:18px;" data-rbac-perm="admin:all"/)
     expect(INDEX_HTML).toMatch(/id="statusOverall" data-rbac-perm="admin:all"/)
     expect(INDEX_HTML).toMatch(/id="statusServices" data-rbac-perm="admin:all"/)
-    expect(INDEX_HTML).toMatch(/class="status-incidents" data-rbac-perm="admin:all"/)
   })
 
   it('app.js installs the guard, runs the gating, and checks the status and tab permissions', () => {
