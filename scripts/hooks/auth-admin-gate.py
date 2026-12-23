@@ -88,9 +88,10 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
   - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
     DENY_CLI_NAMES) are denied, with an argument and with none, in the shapes the test derives from the login CLI's rows and
     from its own matrix, whatever the arguments and whatever MARVEEN_STORE_DIR says (`remote-access-enroll` writes the
-    caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A name that ends where another
-    language closes the command (awk, a sed execute flag, `screen -X stuff`, an editor's shell escape) is read without what
-    closes it, for all five CLI names. NOT closed, as for the other CLIs: a command handed to `at`, `batch` or `crontab -`
+    caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A command embedded in another
+    language is read without what closes it in the forms the test lists (awk, sed's `e` flag after `/`, `screen -X stuff`,
+    an editor's `!command`), for all five CLI names. NOT every way of closing it is recognised: where one is not, what
+    protects these two CLIs is the refusal at their own entry inside an agent session. NOT closed, as for the other CLIs: a command handed to `at`, `batch` or `crontab -`
     through a pipe. The alias `remote-enroll` is denied wherever it stands (an npm script, a command word, a path such as
     `./scripts/remote-enroll.ts`, which is no file of the repo): stricter than the table above says, on purpose. In interpreter code
     (node, tsx: `-e`, `-p`, `--eval`, the clusters `-pe` / `-ep` / `-pe=...`, code glued to the flag as `-e"..."`, behind a preload
