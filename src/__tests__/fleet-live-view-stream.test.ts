@@ -21,11 +21,11 @@ function response(status: number, body?: ReadableStream) {
 /** a fetch that answers from a queue; the last answer repeats */
 function fetchQueue(answers: Array<ReturnType<typeof response> | Error>) {
   const calls: { url: string; init: any }[] = []
-  const fetchImpl = async (url: string, init: any) => {
+  // not async: it answers with a promise (rejected for an Error), which is what the code under test awaits
+  const fetchImpl = (url: string, init: any) => {
     calls.push({ url, init })
     const next = answers.length > 1 ? answers.shift()! : answers[0]
-    if (next instanceof Error) throw next
-    return next
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next)
   }
   return { calls, fetchImpl: fetchImpl as any }
 }
@@ -124,7 +124,7 @@ describe('openFleetLive', () => {
         onFrame: () => {},
         onStatus: () => {},
         fetchImpl,
-        sleep: async (ms) => { sleeps.push(ms) },
+        sleep: (ms) => { sleeps.push(ms); return Promise.resolve() },
       })
       await settle()
       live.close()
@@ -144,7 +144,7 @@ describe('openFleetLive', () => {
         onFrame: () => {},
         onStatus: () => {},
         fetchImpl,
-        sleep: async (ms) => { sleeps.push(ms) },
+        sleep: (ms) => { sleeps.push(ms); return Promise.resolve() },
       })
       await settle()
       live.close()
@@ -162,7 +162,7 @@ describe('openFleetLive', () => {
       onFrame: () => {},
       onStatus: (s) => statuses.push(s),
       fetchImpl,
-      sleep: async (ms) => { sleeps.push(ms) },
+      sleep: (ms) => { sleeps.push(ms); return Promise.resolve() },
     })
     await settle()
     live.close()
@@ -175,7 +175,7 @@ describe('openFleetLive', () => {
     const sleeps: number[] = []
     const { fetchImpl } = fetchQueue([response(500), response(401)])
     const statuses: string[] = []
-    const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: async (ms) => { sleeps.push(ms) } })
+    const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: (ms) => { sleeps.push(ms); return Promise.resolve() } })
     await settle()
     live.close()
     expect(sleeps).toEqual([1000])
@@ -186,7 +186,7 @@ describe('openFleetLive', () => {
     const sleeps: number[] = []
     const statuses: string[] = []
     const { fetchImpl, calls } = fetchQueue([response(429), response(401)])
-    const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: async (ms) => { sleeps.push(ms) } })
+    const live = openFleetLive({ onFrame: () => {}, onStatus: (s) => statuses.push(s), fetchImpl, sleep: (ms) => { sleeps.push(ms); return Promise.resolve() } })
     await settle()
     live.close()
     expect(calls).toHaveLength(2)
@@ -217,7 +217,7 @@ describe('openFleetLive', () => {
         init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
       })
     }
-    const live = openFleetLive({ onFrame: () => {}, onStatus: () => {}, fetchImpl: fetchImpl as any, sleep: async (ms) => { sleeps.push(ms) }, timers })
+    const live = openFleetLive({ onFrame: () => {}, onStatus: () => {}, fetchImpl: fetchImpl as any, sleep: (ms) => { sleeps.push(ms); return Promise.resolve() }, timers })
     await settle()
     expect(armed[0].ms).toBe(STALL_MS)
     armed[0].fn() // 45 s of silence
