@@ -262,7 +262,9 @@ export function mountFleetLive(root, deps = {}) {
         : t('fleet.live.tool.none'),
     )
     const board = node.blackboard
-    const taskText = board ? [board.summary, board.status === 'blocked' ? board.blockedReason : null].filter(Boolean).join(' · ') : ''
+    // the block reason is shown here only when it says something the summary does not
+    const reason = board && board.status === 'blocked' && board.blockedReason !== board.summary ? board.blockedReason : null
+    const taskText = board ? [board.summary, reason].filter(Boolean).join(' · ') : ''
     setText(el(root, 'card-task'), taskText || '-')
     const seen = Math.max(board ? board.updatedAt || 0 : 0, tool ? tool.at || 0 : 0, node.lastMessage ? node.lastMessage.at || 0 : 0)
     setText(el(root, 'card-seen'), seen > 0 ? t('fleet.live.seen', { age: formatAge(now - seen, u) }) : '-')

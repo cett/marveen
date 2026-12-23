@@ -32,7 +32,7 @@ const AGENT_SPECS = [
  * @param {{tenant?: string|null, now?: number}} [opts] now: unix seconds used for every time field
  */
 export function fixtureSnapshot(opts = {}) {
-  const now = opts.now ?? 1798000000
+  const now = opts.now ?? Math.floor(Date.now() / 1000)
   const tenant = opts.tenant ?? null
   const specs = AGENT_SPECS.filter((s) => tenant === null || s.tenant === tenant)
   const ids = new Set(specs.map((s) => s.id))
@@ -90,7 +90,7 @@ function script(now, tenant) {
  */
 export function openFixtureLive(opts) {
   const { tenant = null, onFrame, onStatus } = opts
-  const now = opts.now ?? 1798000000
+  const now = opts.now ?? Math.floor(Date.now() / 1000)
   const steps = script(now, tenant)
   let cursor = 0
   onStatus('live')
