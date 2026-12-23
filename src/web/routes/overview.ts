@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { PROJECT_ROOT, STORE_DIR, MAIN_AGENT_ID, currentBotName } from '../../config.js'
@@ -17,56 +17,11 @@ import { isAgentRunning } from '../agent-process.js'
 import { logger } from '../../logger.js'
 import { jsonMaybeGzip } from '../http-helpers.js'
 import { readQuotaSnapshot, DEFAULT_MAX_AGE_SEC } from '../quota.js'
+import { countUserTurns } from '../user-turn-counter.js'
 import type { RouteContext } from './types.js'
 
 // How many of the 4-hour error spans the Overview warning lists (the warning's count is the full total).
 const ERROR_SPANS_SHOWN = 20
-
-// Count "real" user turns (operator prompts, Telegram messages) in every
-// Claude Code session JSONL under ~/.claude/projects/. Filters out
-// tool_result, local-command, and synthetic system events so a task-heavy
-// hour doesn't inflate the counter.
-function countUserTurns(fromMs: number, toMs: number = Number.POSITIVE_INFINITY): number {
-  const root = join(homedir(), '.claude', 'projects')
-  if (!existsSync(root)) return 0
-  let total = 0
-  try {
-    for (const projectDir of readdirSync(root)) {
-      const absDir = join(root, projectDir)
-      let stat: ReturnType<typeof statSync>
-      try { stat = statSync(absDir) } catch { continue }
-      if (!stat.isDirectory()) continue
-      for (const fname of readdirSync(absDir)) {
-        if (!fname.endsWith('.jsonl')) continue
-        const absFile = join(absDir, fname)
-        let fstat: ReturnType<typeof statSync>
-        try { fstat = statSync(absFile) } catch { continue }
-        if (fstat.mtimeMs < fromMs) continue
-        try {
-          const data = readFileSync(absFile, 'utf-8')
-          for (const line of data.split('\n')) {
-            if (!line) continue
-            let e: any
-            try { e = JSON.parse(line) } catch { continue }
-            if (e.type !== 'user' || e.isMeta) continue
-            const ts = e.timestamp ? Date.parse(e.timestamp) : 0
-            if (!ts || ts < fromMs || ts >= toMs) continue
-            const content = e.message?.content
-            if (typeof content === 'string') {
-              if (content.startsWith('<local-command') || content.startsWith('<command-name>')) continue
-              total++
-            } else if (Array.isArray(content)) {
-              const hasToolResult = content.some((b: any) => b && b.type === 'tool_result')
-              if (hasToolResult) continue
-              total++
-            }
-          }
-        } catch { /* skip unreadable file */ }
-      }
-    }
-  } catch { /* ignore */ }
-  return total
-}
 
 export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
   const { req, res, path, method, url } = ctx
@@ -106,8 +61,9 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
     const tenantScope = effectiveTenantId ?? undefined
     const schedToday = await countTaskRunsBetween(startTs, undefined, tenantScope)
     const schedYesterday = await countTaskRunsBetween(yesterday, startTs, tenantScope)
-    const userTurns = effectiveTenantId ? 0 : countUserTurns(startTs)
-    const userTurnsPrev = effectiveTenantId ? 0 : countUserTurns(yesterday, startTs)
+    const [userTurns, userTurnsPrev] = effectiveTenantId
+      ? [0, 0]
+      : await Promise.all([countUserTurns(startTs), countUserTurns(yesterday, startTs)])
     const tasksToday = schedToday + userTurns
     const tasksYesterday = schedYesterday + userTurnsPrev
 

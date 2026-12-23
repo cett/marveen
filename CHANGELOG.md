@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Overview turn count
+
+- Overview: the user turn count reads only the session log bytes added since the previous request, in chunks, so `GET /api/overview` no longer holds up the server. The numbers are unchanged.
+
 ### Agent restart button
 
 - **[API]** The agent detail page has one Restart button for every agent, the main agent included. It replaces the
