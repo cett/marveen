@@ -22,6 +22,7 @@ import {
   writeAgentAuditLog, createKanbanSubtasks,
   type KanbanCard,
   type KanbanAuditActor,
+  KANBAN_PHASES,
 } from '../../db.js'
 import { isKanbanIdTaken } from '../../db/kanban-id-taken.js'
 import { HEARTBEAT_AGENT_NAME } from '../heartbeat-principal.js'
@@ -90,6 +91,22 @@ function refuseValueOutsideSet(res: http.ServerResponse, field: string, value: u
 function refuseUnusableSortOrder(res: http.ServerResponse, value: unknown): boolean {
   if (typeof value === 'number' && Number.isFinite(value)) return false
   json(res, { error: 'invalid_value', field: 'sort_order', hint: 'sort_order must be a finite number' }, 400)
+  return true
+}
+
+// phase (S4b): null clears it, one of KANBAN_PHASES is kept. Anything else would fail the CHECK on the column (a 500).
+// The text of the hint is the same for POST and PUT. Returns true when it has answered (nothing is written then).
+function refuseUnusablePhase(res: http.ServerResponse, value: unknown): boolean {
+  if (value === null || (typeof value === 'string' && (KANBAN_PHASES as readonly string[]).includes(value))) return false
+  json(res, { error: 'invalid_value', field: 'phase', hint: `Allowed: ${KANBAN_PHASES.join(', ')}, or null` }, 400)
+  return true
+}
+
+// progress (S4b): null clears it, otherwise a whole number 0..100. No rounding and no clamping: 12.5, "50", 101 and -1
+// are refused before anything is written, so the value the caller sent is the value stored or nothing is.
+function refuseUnusableProgress(res: http.ServerResponse, value: unknown): boolean {
+  if (value === null || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100)) return false
+  json(res, { error: 'invalid_value', field: 'progress', hint: 'progress must be a whole number from 0 to 100, or null' }, 400)
   return true
 }
 
@@ -589,6 +606,8 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     // values: anything else failed the column CHECK with a 500. A null is the default, as before (planned / normal).
     if (data.status !== undefined && data.status !== null && refuseValueOutsideSet(res, 'status', data.status, KANBAN_STATUSES)) return true
     if (data.priority !== undefined && data.priority !== null && refuseValueOutsideSet(res, 'priority', data.priority, KANBAN_PRIORITIES)) return true
+    if ('phase' in data && refuseUnusablePhase(res, data.phase)) return true
+    if ('progress' in data && refuseUnusableProgress(res, data.progress)) return true
     // The id is always generated here: an `id` in the body is ignored. A caller-picked id could take a
     // route word (`labels`, `search`, ...) and shadow a static route, and an id that exists in another
     // tenant would answer differently from one that does not.
@@ -700,6 +719,9 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     }
     if ('priority' in data && refuseValueOutsideSet(res, 'priority', data.priority, KANBAN_PRIORITIES)) return true
     if ('sort_order' in data && refuseUnusableSortOrder(res, data.sort_order)) return true
+    // A field absent from the body stays as it is; an explicit null clears it (updateKanbanCard keeps the stored value).
+    if ('phase' in data && refuseUnusablePhase(res, data.phase)) return true
+    if ('progress' in data && refuseUnusableProgress(res, data.progress)) return true
     // updateKanbanCard writes the audit row itself, attributed to the caller.
     const updated = expectedUpdatedAt !== undefined
       ? await updateKanbanCard(id, data, kanbanAuditActor(ctx), { expectedUpdatedAt })
