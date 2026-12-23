@@ -685,6 +685,10 @@ const KANBAN_STATUS_DEFS = [
   { status: 'testing', title: () => t('kanban.col.testing') },
   { status: 'done', title: () => t('kanban.col.done') },
 ]
+// The phase of a card (S4b): one of these, or none. The labels come from the lang files; the server checks the same set.
+const KANBAN_PHASE_KEYS = ['plan', 'dev', 'gates', 'ci', 'review', 'qa', 'merge', 'measure']
+function kanbanPhaseKey(phase) { return KANBAN_PHASE_KEYS.includes(phase) ? phase : null }
+function kanbanPhaseLabel(phase) { return t(`kanban.phase.${phase}`) }
 const KANBAN_PRIORITY_LABELS = { urgent: () => t('kanban.priority.urgent'), high: () => t('kanban.priority.high'), normal: () => t('kanban.priority.normal'), low: () => t('kanban.priority.low') }
 const KANBAN_PRIORITY_ORDER = ['urgent', 'high', 'normal', 'low']
 
@@ -1010,10 +1014,17 @@ function createCardEl(card, embeddedTrees = []) {
     embeddedHtml = `<div class="kanban-embedded-subtasks">${items}</div>`
   }
 
+  // The phase and the percent, shown only when they are stated (S4b).
+  const phaseText = kanbanPhaseKey(card.phase) ? kanbanPhaseLabel(card.phase) : ''
+  const pctText = Number.isInteger(card.progress) ? `${card.progress}%` : ''
+  const phaseHtml = phaseText || pctText
+    ? `<span class="kanban-card-phase">${escapeHtml([phaseText, pctText].filter(Boolean).join(' '))}</span>`
+    : ''
+
   el.innerHTML = `
     ${projectHtml}
     <div class="kanban-card-title">${seqHtml}${escapeHtml(card.title)}</div>
-    <div class="kanban-card-footer">${assigneeHtml}${dueHtml}</div>
+    <div class="kanban-card-footer">${phaseHtml}${assigneeHtml}${dueHtml}</div>
     ${labelsHtml}
     <div class="kanban-card-actions">
       <button class="card-breakdown-btn" title="${t('kanban.btn.breakdown')}" aria-label="${t('kanban.btn.breakdown')}">⚡</button>
@@ -1138,6 +1149,8 @@ function openNewCardModal(status) {
   document.getElementById('cardModalTitle').textContent = t('kanban.modal.title_new')
   document.getElementById('cardTitle').value = ''
   document.getElementById('cardDesc').value = ''
+  document.getElementById('cardPhase').value = ''
+  document.getElementById('cardProgress').value = ''
   document.getElementById('cardPriority').value = 'normal'
   document.getElementById('cardProject').value = ''
   document.getElementById('cardDue').value = ''
@@ -1175,6 +1188,9 @@ document.getElementById('saveCardBtn').addEventListener('click', async () => {
     due_date: document.getElementById('cardDue').value
       ? Math.floor(new Date(document.getElementById('cardDue').value).getTime() / 1000)
       : null,
+    // An empty field is null (not stated). A value the server refuses (400) is shown as an error, not clamped here.
+    phase: document.getElementById('cardPhase').value || null,
+    progress: document.getElementById('cardProgress').value === '' ? null : Number(document.getElementById('cardProgress').value),
   }
 
   const editId = document.getElementById('cardEditId').value
@@ -1467,6 +1483,14 @@ export async function showCardDetail(card) {
       <span class="meta-value">${priorityLabels[card.priority]}</span>
     </div>
     <div class="meta-item">
+      <span class="meta-label">${t('kanban.meta.phase')}</span>
+      <span class="meta-value">${kanbanPhaseKey(card.phase) ? escapeHtml(kanbanPhaseLabel(card.phase)) : '-'}</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">${t('kanban.meta.progress')}</span>
+      <span class="meta-value">${Number.isInteger(card.progress) ? `${card.progress}%` : '-'}</span>
+    </div>
+    <div class="meta-item">
       <span class="meta-label">${t('kanban.meta.project')}</span>
       <span class="meta-value">${card.project ? escapeHtml(card.project) : t('kanban.meta.none')}</span>
     </div>
@@ -1691,6 +1715,8 @@ export async function showCardDetail(card) {
     document.getElementById('cardTitle').value = card.title
     document.getElementById('cardDesc').value = card.description || ''
     document.getElementById('cardPriority').value = card.priority
+    document.getElementById('cardPhase').value = kanbanPhaseKey(card.phase) || ''
+    document.getElementById('cardProgress').value = Number.isInteger(card.progress) ? String(card.progress) : ''
     document.getElementById('cardProject').value = card.project || ''
     document.getElementById('cardDue').value = card.due_date
       ? new Date(card.due_date * 1000).toISOString().split('T')[0]
