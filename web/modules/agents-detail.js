@@ -12,7 +12,7 @@ import { getErrorMessage } from './error-message.js'
 import { selectorModelFor, fallbackModelOf, isNoopModelSave } from './agent-model-selection.js'
 import { postGatedRestart } from './restart-gate.js'
 import {
-  applyProcessControl, isStillShown, runAgentRestart, syncRestartButton,
+  applyProcessControl, isStillShown, restartLosesConversation, runAgentRestart, syncRestartButton,
 } from './agent-restart.js'
 import {
   AVATARS, _closeModal, _loadSkills, _openModal, _renderTeamEditor,
@@ -362,6 +362,7 @@ document.getElementById('agentRestartBtn').addEventListener('click', () => {
   // The controls refreshed are the ones of the agent on screen now, which may not be the one that was restarted.
   return runAgentRestart(currentAgent.name, {
     mainAgentId: mainAgentId(),
+    losesConversation: restartLosesConversation(currentAgent, mainAgentId()),
     postGated: (url) => postGatedRestart(url, { fetchFn: fetch, confirmFn: confirm, tFn: t }),
     confirmFn: (message) => confirm(message),
     tFn: t,

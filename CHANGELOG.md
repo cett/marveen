@@ -18,7 +18,8 @@ Extract a version for release: `npm run release-notes -- <version>`
   `POST /api/marveen/restart`), so a stopped agent is started by it, the same as Start. A running turn is not cut: the
   busy gate asks a second time, and only the forced body `{"force": true}` restarts past it.
   A channel agent (one with a channel token) always restarts into a fresh session: the conversation in progress is lost, the
-  memory is kept, because `--continue` does not load the channel plugin.
+  memory is kept, because `--continue` does not load the channel plugin. The dashboard button asks first for a running
+  channel agent; a stopped agent or one without a channel is not asked.
 - **[API]** `POST /api/agents/:name/restart` records the agent's desired run state the way `POST /api/agents/:name/start`
   does (`addDesiredAgent` on success or conflict). A restarted stopped agent is brought back by the monitor after a
   shared tmux-server restart or a reboot. A refused or failed restart records nothing.

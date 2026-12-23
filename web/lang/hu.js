@@ -541,6 +541,7 @@ window._i18n.hu = {
   'agents.confirm.delete':         'Biztosan törlöd: {name}?',
   'agents.toast.marveen_restarted': '{bot} channels újraindítva',
   'agents.toast.restart_failed':   'Restart sikertelen',
+  'agents.confirm.restart_channel_context': 'A folyamatban lévő beszélgetés elvész, a memória megmarad. Újraindítod?',
   'agents.confirm.restart_force_busy':   'Az ügynök épp dolgozik, az újraindítás megszakítaná a futó feladatot. Újraindítod mégis?',
   'agents.confirm.restart_force_no_pane': 'Az ügynök panelje nem olvasható, nem látszik, hogy dolgozik-e. Újraindítod mégis?',
   'agents.toast.restart_cancelled': 'Újraindítás megszakítva, nem történt semmi',

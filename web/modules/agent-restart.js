@@ -15,6 +15,21 @@ export function restartTargetOf(agentName, mainAgentId) {
   return { url: `/api/agents/${encodeURIComponent(agentName)}/restart`, isMain: false }
 }
 
+const CHANNEL_FLAGS = ['hasTelegram', 'hasSlack', 'hasDiscord', 'hasTeams']
+
+/**
+ * True when restarting this agent drops the conversation in progress: a running sub-agent with a channel. A channel
+ * agent always starts a fresh session (--continue does not load the channel plugin). The main agent is left out:
+ * its own confirm already says so. A stopped agent has no conversation to lose.
+ *
+ * @param {{ name: string, running?: boolean, hasTelegram?: boolean, hasSlack?: boolean, hasDiscord?: boolean, hasTeams?: boolean }} agent
+ * @param {string} mainAgentId
+ */
+export function restartLosesConversation(agent, mainAgentId) {
+  if (!agent || agent.name === mainAgentId || !agent.running) return false
+  return CHANNEL_FLAGS.some((flag) => !!agent[flag])
+}
+
 export function markRestarting(agentName) { inFlight.add(agentName) }
 export function clearRestarting(agentName) { inFlight.delete(agentName) }
 export function isRestarting(agentName) { return inFlight.has(agentName) }
@@ -88,6 +103,7 @@ export function applyProcessControl(els, agent, mainAgentId, tFn) {
  * @param {string} agentName the agent the button was clicked for
  * @param {{
  *   mainAgentId: string,
+ *   losesConversation?: boolean,
  *   postGated: (url: string) => Promise<{ res: { ok: boolean }, data: unknown, cancelled: boolean }>,
  *   confirmFn: (message: string) => boolean,
  *   tFn: (key: string) => string,
@@ -99,10 +115,11 @@ export function applyProcessControl(els, agent, mainAgentId, tFn) {
  * }} deps
  */
 export async function runAgentRestart(agentName, deps) {
-  const { mainAgentId, postGated, confirmFn, tFn, toast, errorText, refreshDetail, reloadList, refreshControls } = deps
+  const { mainAgentId, postGated, confirmFn, tFn, toast, errorText, refreshDetail, reloadList, refreshControls, losesConversation } = deps
   if (isRestarting(agentName)) return
   const { url, isMain } = restartTargetOf(agentName, mainAgentId)
   if (isMain && !confirmFn(tFn('agents.confirm.hard_restart'))) return
+  if (!isMain && losesConversation && !confirmFn(tFn('agents.confirm.restart_channel_context'))) return
 
   markRestarting(agentName)
   refreshControls()

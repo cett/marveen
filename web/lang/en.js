@@ -1330,6 +1330,7 @@ window._i18n.en = {
   'agents.confirm.delete':         'Delete agent: {name}?',
   'agents.toast.marveen_restarted': '{bot} channels restarted',
   'agents.toast.restart_failed':   'Restart failed',
+  'agents.confirm.restart_channel_context': 'The conversation in progress will be lost, the memory is kept. Restart?',
   'agents.confirm.restart_force_busy':   'The agent is working; restarting now would cut the running task. Restart anyway?',
   'agents.confirm.restart_force_no_pane': 'The agent pane cannot be read, so it is unknown whether it is working. Restart anyway?',
   'agents.toast.restart_cancelled': 'Restart cancelled, nothing was changed',

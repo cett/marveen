@@ -3,8 +3,8 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  applyProcessControl, clearRestarting, isRestarting, isStillShown, markRestarting, restartTargetOf,
-  runAgentRestart, syncRestartButton,
+  applyProcessControl, clearRestarting, isRestarting, isStillShown, markRestarting, restartLosesConversation,
+  restartTargetOf, runAgentRestart, syncRestartButton,
 } from '../../web/modules/agent-restart.js'
 
 const MAIN = 'main-agent'
@@ -171,6 +171,72 @@ describe('applyProcessControl while a restart runs', () => {
     clearRestarting('agent-a')
     applyProcessControl(a, { name: 'agent-a', running: true, session: 's' }, MAIN, tFn)
     expect(a.stopBtn.disabled).toBe(false)
+  })
+})
+
+// A running sub-agent with a channel loses its conversation on restart: the restart asks first. A stopped agent,
+// a channel-less agent and the main agent (its own confirm already says so) do not get the extra question.
+describe('restartLosesConversation', () => {
+  it('true for a running sub-agent with any channel', () => {
+    for (const flag of ['hasTelegram', 'hasSlack', 'hasDiscord', 'hasTeams']) {
+      expect(restartLosesConversation({ name: 'agent-a', running: true, [flag]: true }, MAIN)).toBe(true)
+    }
+  })
+
+  it('false for a running sub-agent without a channel', () => {
+    expect(restartLosesConversation({ name: 'agent-a', running: true }, MAIN)).toBe(false)
+    expect(restartLosesConversation({ name: 'agent-a', running: true, hasTelegram: false }, MAIN)).toBe(false)
+  })
+
+  it('false for a stopped agent, even with a channel', () => {
+    expect(restartLosesConversation({ name: 'agent-a', running: false, hasTelegram: true }, MAIN)).toBe(false)
+  })
+
+  it('false for the main agent, even running with a channel', () => {
+    expect(restartLosesConversation({ name: MAIN, running: true, hasTelegram: true }, MAIN)).toBe(false)
+  })
+})
+
+describe('runAgentRestart: channel confirm', () => {
+  function run(name: string, losesConversation: boolean, confirmAnswer: boolean) {
+    const postGated = vi.fn(() => Promise.resolve({ res: { ok: true }, data: {}, cancelled: false }))
+    const confirmFn = vi.fn(() => confirmAnswer)
+    const done = runAgentRestart(name, {
+      mainAgentId: MAIN, losesConversation, postGated, confirmFn, tFn,
+      toast: () => {}, errorText: () => '', refreshDetail: () => Promise.resolve(),
+      reloadList: () => {}, refreshControls: () => {},
+    })
+    return { done, postGated, confirmFn }
+  }
+
+  it('running channel agent: asks the channel question, declined posts nothing', async () => {
+    const h = run('agent-a', true, false)
+    await h.done
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context')
+    expect(h.postGated).not.toHaveBeenCalled()
+    expect(isRestarting('agent-a')).toBe(false)
+  })
+
+  it('running channel agent: accepted goes on to the restart', async () => {
+    const h = run('agent-a', true, true)
+    await h.done
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.restart_channel_context')
+    expect(h.postGated).toHaveBeenCalledWith('/api/agents/agent-a/restart')
+  })
+
+  it('running agent without a channel: no channel question', async () => {
+    const h = run('agent-a', false, true)
+    await h.done
+    expect(h.confirmFn).not.toHaveBeenCalled()
+    expect(h.postGated).toHaveBeenCalledTimes(1)
+  })
+
+  it('main agent: only its own hard-restart confirm, never the channel question', async () => {
+    const h = run(MAIN, true, true)
+    await h.done
+    expect(h.confirmFn).toHaveBeenCalledTimes(1)
+    expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.hard_restart')
+    expect(h.postGated).toHaveBeenCalledWith('/api/marveen/restart')
   })
 })
 
