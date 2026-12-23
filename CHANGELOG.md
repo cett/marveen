@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The store stays guarded without the SQLite file
+
+- **[Security]** The admin gate also recognises an install above the working directory by its PostgreSQL marker
+  (`store/.pg-installed`), so that store stays protected after the old SQLite file is renamed or deleted. The file
+  alone still counts as before.
+- Renaming the SQLite files aside with a `.frozen` suffix no longer adds rows to the store file audit.
+
 ### Fleet live view: page
 
 - The Agents page has a live view of the fleet in place of the radial chart: each agent with its state, context use and

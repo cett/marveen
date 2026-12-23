@@ -142,6 +142,20 @@ describe('watch callback: event classification', () => {
     expect(mockLogStoreFileEvent).not.toHaveBeenCalled()
   })
 
+  it('skips the database files renamed to .frozen, and no other .frozen file', async () => {
+    mockStatSync.mockReturnValue({ size: 10 })
+    const { startStoreWatcher } = await loadWatcher()
+    startStoreWatcher()
+    for (const name of ['claudeclaw.db.frozen', 'claudeclaw.db-wal.frozen', 'claudeclaw.db-shm.frozen']) {
+      capturedCallback!('rename', name)
+    }
+    expect(mockLogStoreFileEvent).not.toHaveBeenCalled()
+
+    const audited = ['notes.frozen', 'claudeclaw.db.frozen.json', 'x-claudeclaw.db.frozen']
+    for (const name of audited) capturedCallback!('rename', name)
+    expect(mockLogStoreFileEvent.mock.calls.map((c) => c[0])).toEqual(audited)
+  })
+
   // S8B retired config-overrides.json: it is no longer a Marveen-managed
   // settings-write target, so an event for it is now audited like any other
   // unknown file rather than silently denylisted.
