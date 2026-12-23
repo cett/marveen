@@ -15,6 +15,8 @@ import type { ProposedFile, SkillActor } from '../db.js'
 import { getSkill, quarantineSkillImport } from '../db.js'
 import { MAX_SKILL_FILES_PER_SKILL, MAX_SKILL_FILE_BYTES, SkillContentTooLargeError, SkillFrontmatterNameError, normalizeSkillRelPath, sanitizeSkillFileMode } from '../skill-files.js'
 import { contentTooLargeHint, frontmatterNameHint } from './skill-content-response.js'
+import { resolveNewSkillRowTenant } from '../db/skill-home.js'
+import { isSkillIdTakenError, SKILL_ID_TAKEN_HINT } from './skill-write-refusal.js'
 
 /** Ceilings on what an archive may declare, checked before anything is unzipped (a declared size is a promise, unzip still enforces it). */
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
@@ -168,6 +170,8 @@ export interface QuarantineImportOutcome {
   conflict: string | null
   /** Skills the archive could not be read for (a file refused by the rules above). */
   refused: Array<{ skill: string; hint: string }>
+  /** Set when the target agent serves more than one tenant: nobody stamps a row for it, nothing is recorded. */
+  shared?: true
 }
 
 /**
@@ -182,8 +186,13 @@ export async function quarantineStagedSkills(
   const out: QuarantineImportOutcome = { quarantined: [], conflict: null, refused: [] }
   // A name that is taken (a live skill, a disabled one, one waiting for review) is a conflict, as it is on disk: decided
   // for the whole archive before anything is written.
+  const tenants = new Map<string, string>()
   for (const dirName of staged.skills) {
     if (await getSkill(opts.idFor(dirName))) { out.conflict = dirName; return out }
+    // The owner of the new row follows from its id (a global skill 'fleet', an agent's own the agent's home tenant).
+    const tenantId = await resolveNewSkillRowTenant(opts.idFor(dirName))
+    if (tenantId === null) { out.shared = true; return out }
+    tenants.set(dirName, tenantId)
   }
   for (const dirName of staged.skills) {
     const skillDir = join(staged.root, dirName)
@@ -193,7 +202,7 @@ export async function quarantineStagedSkills(
     try { content = readFileSync(join(skillDir, 'SKILL.md'), 'utf-8') } catch { out.refused.push({ skill: dirName, hint: 'SKILL.md could not be read' }); continue }
     try {
       const r = await quarantineSkillImport(
-        { id: opts.idFor(dirName), name: dirName, description: opts.describe(skillDir), content, tenant_id: 'fleet', is_global: opts.isGlobal, files: read.files },
+        { id: opts.idFor(dirName), name: dirName, description: opts.describe(skillDir), content, tenant_id: tenants.get(dirName)!, is_global: opts.isGlobal, files: read.files },
         opts.actor, { sourceRef: `skill-archive:${dirName}` })
       if (r.outcome === 'quarantined') {
         out.quarantined.push({ name: dirName, revision: r.revision.seq, touches_privilege: r.revision.touches_privilege === 1, has_scripts: r.revision.has_scripts === 1 })
@@ -210,6 +219,10 @@ export async function quarantineStagedSkills(
       }
       if (err instanceof SkillFrontmatterNameError) {
         out.refused.push({ skill: dirName, hint: frontmatterNameHint(err) })
+        continue
+      }
+      if (isSkillIdTakenError(err)) {
+        out.refused.push({ skill: dirName, hint: SKILL_ID_TAKEN_HINT })
         continue
       }
       logger.warn({ dirName, err }, 'Failed to record the imported skill as a pending revision')

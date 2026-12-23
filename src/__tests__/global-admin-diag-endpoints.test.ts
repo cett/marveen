@@ -28,6 +28,7 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 
 import { initDatabase, createTenant, insertApiToken } from '../db.js'
+import { dbx } from '../db/facade.js'
 import { issueAgentToken, issueOperatorToken } from '../agent-tokens.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { resolveRole, resolveTenantId } from '../web/authz.js'
@@ -203,7 +204,8 @@ describe('the credentials the supervisor really uses', () => {
 
   it('a tenant admin token (role admin, tenant-a) is refused on every endpoint', async () => {
     const raw = 'c'.repeat(64)
-    await insertApiToken({ tokenHash: sha(raw), name: 'tenant-a-admin', role: 'admin', tenantId: 'tenant-a', createdAt: Math.floor(Date.now() / 1000), expiresAt: null })
+    // Written directly: the writers refuse an admin row with this tenant, a row from before that rule must still be refused.
+    await dbx.run("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, 'tenant-a-admin', 'admin', 'tenant-a', ?)", sha(raw), Math.floor(Date.now() / 1000))
     const caller = await resolve(raw)
     expect(caller).toEqual({ role: 'admin', tenantId: 'tenant-a' })
     expect(isGlobalAdmin(asCtx(caller))).toBe(false)

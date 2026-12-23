@@ -76,7 +76,9 @@ function isFleetAgentId(agentId: string): boolean {
 }
 
 function invalidTenantBody(e: InvalidTokenTenantError): { error: string; field: string; hint: string } {
-  const hint = e.reason === 'unknown' ? 'tenant_id is not the id of an existing tenant' : 'tenant_id must be the id of an existing tenant (not empty or whitespace)'
+  const hint = e.reason === 'unknown' ? 'tenant_id is not the id of an existing tenant'
+    : e.reason === 'admin_not_default' ? 'an admin token takes the default tenant only'
+    : 'tenant_id must be the id of an existing tenant (not empty or whitespace)'
   return { error: 'invalid_value', field: 'tenant_id', hint }
 }
 

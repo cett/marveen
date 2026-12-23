@@ -37,7 +37,7 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/skill-regen.js')>()),
   regenSingleSkillFile: () => Promise.resolve({ written: false, reason: 'test' }),
-  removeGeneratedSkillFile: () => {},
+  removeGeneratedSkillFile: () => ({ removed: true, reason: null }),
   removeGeneratedCompanionFile: () => {},
 }))
 vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../config.js')>()), MAIN_AGENT_ID: 'main-agent' }))

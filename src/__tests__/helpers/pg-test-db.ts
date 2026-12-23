@@ -39,6 +39,26 @@ export function pgTestUrl(): string {
   return url
 }
 
+/**
+ * The database name the live cluster serves. A test server never holds it: the harness refuses to create, alter or drop
+ * anything on a server that does, so a URL that points at the live cluster by mistake stops at the first
+ * admin call, before any CREATE ROLE, ALTER ROLE, CREATE DATABASE or DROP.
+ */
+export const LIVE_DATABASE = 'marveen'
+
+export class PgTestLiveClusterError extends Error {
+  constructor() {
+    super(`the PG test harness refuses this server: it holds the live database "${LIVE_DATABASE}", nothing is created, altered or dropped here. Point ${PG_TEST_URL_ENV} at a throwaway server (scripts/pg-test-cluster.sh).`)
+    this.name = 'PgTestLiveClusterError'
+  }
+}
+
+/** Throws PgTestLiveClusterError when the server holds the live database. Read-only: one SELECT on pg_database. */
+export async function assertNotLiveCluster(admin: Pick<pg.Client, 'query'>): Promise<void> {
+  const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [LIVE_DATABASE])
+  if (rowCount) throw new PgTestLiveClusterError()
+}
+
 // The int8 parser lives with the adapter now (src/db/pg/types.ts); the tests keep importing it from here.
 export { parseInt8Safe, pgTypes }
 
@@ -211,6 +231,7 @@ export async function ensurePgTestRoles(adminUrl: string = pgTestUrl()): Promise
   const admin = new pg.Client({ connectionString: adminUrl })
   await admin.connect()
   try {
+    await assertNotLiveCluster(admin)
     await admin.query('SELECT pg_advisory_lock(hashtext($1))', [LOCK_KEY])
     try { await ensureRoles(admin) } finally { await admin.query('SELECT pg_advisory_unlock(hashtext($1))', [LOCK_KEY]) }
   } finally {
@@ -228,6 +249,7 @@ export async function createPgTestDb(opts: PgTestDbOptions = {}): Promise<PgTest
   const admin = new pg.Client({ connectionString: adminUrl })
   await admin.connect()
   try {
+    await assertNotLiveCluster(admin)
     await admin.query('SELECT pg_advisory_lock(hashtext($1))', [LOCK_KEY])
     try {
       await ensureRoles(admin)
@@ -279,6 +301,7 @@ export async function dropPgTemplate(template: string, url: string = pgTestUrl()
   const a = new pg.Client({ connectionString: url })
   await a.connect()
   try {
+    await assertNotLiveCluster(a)
     await a.query('SELECT pg_advisory_lock(hashtext($1))', [LOCK_KEY])
     try {
       await a.query(`DROP DATABASE IF EXISTS ${quote(template)} WITH (FORCE)`)

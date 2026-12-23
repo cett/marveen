@@ -19,6 +19,9 @@ import sys
 import time
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_test_isolation  # noqa: E402  isolation first: before the hook is loaded or run
+
 _HOOK_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "hooks", "post-tool-injection-gate.py",
@@ -170,12 +173,15 @@ class TestMainExitCodes(unittest.TestCase):
     """main()'s exit-code contract via subprocess: 0=allow, 2=block."""
 
     def _run_hook(self, stdin_data: str):
+        # Isolation: hook_test_isolation (imported above) keeps the launcher's identity and the live dashboard away.
+        env = dict(os.environ)
         r = subprocess.run(
             [sys.executable, _HOOK_PATH],
             input=stdin_data,
             capture_output=True,
             text=True,
             timeout=10,
+            env=env,
         )
         return r.returncode, r.stderr
 

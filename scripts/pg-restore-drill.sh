@@ -133,10 +133,13 @@ cleanup() {
   if [[ ${RC} -eq 0 ]]; then
     printf '%s\n' "${SUMMARY}"
   else
-    printf '%s\n' "${SUMMARY}" >&2
+    printf '%s\n' "${SUMMARY}" >&3
   fi
   exit "${RC}"
 }
+# The failure line goes to a copy of stderr taken here: a signal that arrives while a redirected shell function runs
+# (psql_as ... 2>file) runs the traps inside that redirection, where stderr is a file the EXIT trap has just removed.
+exec 3>&2
 trap cleanup EXIT
 # a signal ends the run through the EXIT trap, with the failure summary
 trap 'SUMMARY="pg-restore-drill: FAIL -- interrupted by a signal"; RC=1; exit 1' INT TERM HUP

@@ -26,7 +26,7 @@ vi.mock('../../web/agent-scaffold.js', () => ({
 }))
 vi.mock('../../web/skill-regen.js', () => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
-  removeGeneratedSkillFile: vi.fn().mockResolvedValue(undefined),
+  removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }),
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 // The decide route reads the revision before it decides. On PostgreSQL a tenant context does not see the revision of a global skill
@@ -343,10 +343,16 @@ describe('the main bearer on every writer of a global skill: 403 forbidden with 
   })
 
   it('the hint is for a GLOBAL write only: the database refusal of a write that targets no global skill keeps the generic hint', async () => {
-    // a tenant admin session on the agent-local branch (the row is not global): the generic refusal, as before
-    const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, TENANT_ADMIN_SESSION, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
-    expect(r.status, JSON.stringify(r.body)).toBe(403)
-    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    // the main bearer on the agent-local branch of an agent of a tenant (the row is not global, and the route lets this
+    // caller through): the database refuses its 'default' context, with the generic hint
+    await db.pool.query("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('tenant-t2', 'agent-b', 1)")
+    try {
+      const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, MAIN_BEARER, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
+      expect(r.status, JSON.stringify(r.body)).toBe(403)
+      expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    } finally {
+      await db.pool.query("DELETE FROM tenant_agent_availability WHERE agent_id = 'agent-b'")
+    }
   })
 
   it('a tenant admin session and a fleet token get their OWN answers on the same write, not the way-out hint', async () => {
@@ -368,11 +374,10 @@ describe('the main bearer on every writer of a global skill: 403 forbidden with 
   })
 })
 
-// The agent-local branch of the PUT (?agent=<id>): a tenant admin session writes the agent's own row in the fleet tenant. The
-// row is not global (is_global = 0), so no route guard applies; the database is the lock (the RLS check of the skills table refuses a
-// fleet-tenant insert from a tenant context). Pinned on PostgreSQL: the tenant admin gets a refusal, no row appears; the global admin
-// gets 200 on the same request.
-describe('the agent-local PUT (?agent=) on PostgreSQL: the database refuses a tenant admin, the global admin is answered 200', () => {
+// The agent-local branch of the PUT (?agent=<id>) writes the agent's own row. A tenant admin writes only an agent whose home
+// tenant is its own; agent-b has none here, so the route answers "not found". Pinned on PostgreSQL: the tenant admin gets a
+// refusal, no row appears; the global admin gets 200 on the same request.
+describe('the agent-local PUT (?agent=) on PostgreSQL: a tenant admin is refused, the global admin is answered 200', () => {
   const agentRows = async (): Promise<number> => Number((await db.pool.query("SELECT count(*) AS n FROM skills WHERE id LIKE 'agent/agent-b/gz-agent-probe%'")).rows[0].n)
   beforeEach(async () => {
     await db.pool.query("DELETE FROM skill_revisions WHERE skill_id LIKE 'agent/agent-b/gz-agent-probe%'")
@@ -382,8 +387,8 @@ describe('the agent-local PUT (?agent=) on PostgreSQL: the database refuses a te
   it('tenant admin session PUT ?agent=agent-b: not 200, no agent row is written', async () => {
     const before = await agentRows()
     const r = await call('PUT', `/api/skills/${encodeURIComponent('gz-agent-probe')}?agent=agent-b`, TENANT_ADMIN_SESSION, { content: '---\nname: gz-agent-probe\ndescription: probe\n---\nbody' })
-    expect(r.status, JSON.stringify(r.body)).toBe(403)
-    expect(r.body).toEqual({ error: 'forbidden', hint: "The database refused this operation for the caller's scope." })
+    expect(r.status, JSON.stringify(r.body)).toBe(404)
+    expect(r.body).toEqual({ error: 'not_found', hint: 'Skill not found' })
     expect(await agentRows()).toBe(before)
   })
 

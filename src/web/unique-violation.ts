@@ -31,6 +31,9 @@ export const PG_UNIQUE_CONSTRAINTS: Readonly<Record<string, { table: string; con
   // No production caller asks about this column today: the entry is exercised by the tests only (the app-role cell and the
   // catalog cell). It stays as the second, plain-UNIQUE example next to the expression index above; drop it if that changes.
   'device_keys.key_hash': { table: 'device_keys', constraint: 'device_keys_key_hash_key' },
+  // the two keys a skill create can lose to a row the caller does not see (web/skill-write-refusal.ts)
+  'skills.id': { table: 'skills', constraint: 'skills_pkey' },
+  'skill_revisions.skill_id, skill_revisions.seq': { table: 'skill_revisions', constraint: 'skill_revisions_skill_id_seq_key' },
 }
 
 function isPgUniqueOn(err: Error, code: unknown, column: string): boolean {

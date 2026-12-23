@@ -68,7 +68,8 @@ export async function tryHandleSkillSync(ctx: RouteContext): Promise<boolean> {
     return true
   }
   const reply = (r: SkillSyncResult): true => {
-    if (!r.ok) json(res, { error: 'invalid_value', hint: r.message }, 400)
+    if (r.conflict) json(res, { error: 'conflict', hint: r.message }, 409)
+    else if (!r.ok) json(res, { error: 'invalid_value', hint: r.message }, 400)
     else json(res, r)
     return true
   }

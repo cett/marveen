@@ -213,7 +213,7 @@ inside a savepoint body, not the handle of the enclosing transaction` (`PARENT_H
 sends nothing to the connection. Why: there is one connection and the server has no notion of which handle sent a
 statement, so such a statement landed IN the open savepoint and was undone by its `ROLLBACK`, and a nested `tx` on the
 parent handle waits for ever for the lock the running savepoint holds. It was allowed and pinned before; it is the same on
-SQLite and on PostgreSQL, and it fails closed on both (`db-facade-tx.test.ts`, `pg-dbx-flow.test.ts`, `pg/dbx.pg.test.ts`).
+SQLite and on PostgreSQL, and it fails closed on both (`pg-dbx-flow.test.ts`, `pg/dbx.pg.test.ts`).
 The check is exact, by the scope the call runs in: a handle of a deeper savepoint, the savepoint's OWN handle, a sibling
 savepoint that queues on the parent handle from the parent's own body, the parent handle AFTER the savepoint ended and a
 late call that still carries a finished savepoint are not refused. Not covered, by design: a statement started on the
@@ -493,12 +493,44 @@ context for that one read and hands back only what the caller is allowed to know
 name that may be opened from a tenant or agent request without being counted as an escalation is listed in
 `SANCTIONED_ESCALATIONS` (`src/db/context.ts`) with the reason next to it, for the `system` kind only.
 
+**An agent's own skills belong to the agent's home tenant** (rows `agent/<agent>/<dir>`). The home tenant is `default` for
+an agent that serves no tenant, the tenant for one that serves one, and none for a shared agent, which gets no new skill
+of its own (`src/db/skill-home.ts`). A canonical file is generated only from a `fleet` row or a row of the home tenant of
+the agent in the id, so a tenant cannot plant a file into the directory of an agent of another tenant. The `skill-home`
+system context only reads (one tenant id, or whether a row exists); every write runs in the caller's context. Not
+covered: `rm` or a shell write on a skill file does not reach the database, the next regeneration restores the file from
+the row; a skill is deleted through the API.
+
+Migration 0014 moves the existing `fleet` agent skills to the home tenant. It needs the owner database URL, as every
+schema step does. A code rollback alone is not enough, run the whole reverse block in the header of the migration file. It also removes the `schema_version` row of 14, so
+that the next deploy moves the rows again, and is valid only while 14 is the highest applied version.
+
 ## PostgreSQL test harness
 
 The tests that need a PostgreSQL server are the `src/**/*.pg.test.ts` files. The default `vitest run` excludes them
 with that one glob, so the default suite has no test that skips when there is no server; `npm run test:pg`
 (`vitest.pg.config.ts`) runs them and fails before any test when `MARVEEN_PG_TEST_URL` is missing or the server does not
 answer. The variable is the admin URL of a throwaway server (the `pg-parity` CI job uses a `postgres:16` service container).
+
+Run the suite on a server of its own with `npm run test:pg:local`. Create the cluster once with
+`scripts/pg-test-cluster.sh init` (en_US.UTF-8, as CI has it: the collation and accent cells fail under C); the run starts
+it when it is stopped. `scripts/pg-test-cluster.sh` starts a PostgreSQL 16 with
+its own data directory and port (55432 by default; 5432 is refused), password-protected over TCP. The admin URL reaches
+the run through the environment and is never printed. `scripts/pg-test-cluster.sh destroy` deletes the directory, and
+only a directory that carries the script's marker. The module suites run on the same cluster:
+`bash scripts/pg-test-cluster.sh run -- npm run test:pg-modules`.
+
+The harness refuses a server that holds the live database, the one named `marveen`. `assertNotLiveCluster` reads
+`pg_database` once and throws `PgTestLiveClusterError` before any `CREATE ROLE`, `ALTER ROLE`, `CREATE DATABASE` or
+`DROP`. `ensurePgTestRoles`, `createPgTestDb` and `dropPgTemplate` call it before they take the advisory lock, and the
+global setup calls it before the sweep, which drops databases. Cells pin the decision against a fake client, and each
+entry point and the global setup against a spied client: a refused call must issue only the guard SELECT. The end-to-end
+check on a server that holds a database with the live name is done by hand, as follows.
+
+Checking the guard by hand, on the throwaway cluster only: create a database named `marveen` there, then call the three
+entry points with that server's URL. Each must throw `PgTestLiveClusterError`, and the `marveen*` roles and databases
+must not change. Drop the imitation database afterwards. With the check disabled in `assertNotLiveCluster`, the same run
+creates the three roles and the template, which is the failure the check exists to catch.
 
 `src/__tests__/helpers/pg-test-db.ts` gives every test file its own database, cloned from a template that holds the
 baseline (`src/migrations-pg/*.sql`, applied in file-name order). The template name carries a hash of that SQL, so a
@@ -634,13 +666,13 @@ job); `MARVEEN_PG_MODULES_ALL=1` runs every file instead, to re-measure what is 
 | `p2-4-concurrency` | 0 | the test is about SQLite's one-connection concurrency semantics: replaced in P2-4 |
 | `raw-db` | 0 | the test or the module under test still reads the raw SQLite handle |
 | `vec` | 1 | needs sqlite-vec: Phase 3 |
-| `sqlite-only` | 5 | the subject is the SQLite facade, handle or migration chain itself, or the file asserts the SQLite query planner (an EXPLAIN QUERY PLAN cell) |
+| `sqlite-only` | 2 | the subject is the SQLite side of the facade or of the test harness itself |
 | `unported-sql` | 0 | SQL that has no common text for both dialects yet |
 | `sync-cache` | 0 | the synchronous cache and its loader (they move with the async cache load) |
 | `boot-twin` | 0 | the synchronous boot chain |
 | `fts` | 0 | needs FTS5: Phase 3 |
 
-108 files are ported, 6 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
+116 files are ported, 3 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
 
 ### Moving a test onto the facade
 

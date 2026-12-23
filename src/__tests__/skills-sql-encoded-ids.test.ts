@@ -14,7 +14,7 @@ vi.mock('../config.js', async (importOriginal) => {
 })
 vi.mock('../web/agent-scaffold.js', () => ({ generateSkillMd: vi.fn() }))
 vi.mock('../web/multipart.js', () => ({ parseMultipart: vi.fn().mockReturnValue({ file: null }) }))
-vi.mock('../web/skill-regen.js', () => ({ regenSingleSkillFile: vi.fn(), removeGeneratedSkillFile: vi.fn() }))
+vi.mock('../web/skill-regen.js', () => ({ regenSingleSkillFile: vi.fn(), removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }) }))
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }))
@@ -44,6 +44,13 @@ const mockListAccess = vi.mocked(listSkillAccess)
 const mockGrant = vi.mocked(grantSkillAccess)
 const mockRevoke = vi.mocked(revokeSkillAccess)
 const mockRegen = vi.mocked(regenSingleSkillFile)
+
+// These cells are about ids and creation, with a context that carries no identity: who may write an agent/ row is
+// covered by agent-write-scope.test.ts.
+vi.mock('../web/routes/agent-tenant-scope.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../web/routes/agent-tenant-scope.js')>()),
+  callerMayWriteAgent: vi.fn(() => Promise.resolve(true)),
+}))
 
 function makeCtx(method: string, rawPath: string, body?: object) {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)

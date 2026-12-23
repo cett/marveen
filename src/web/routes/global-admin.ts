@@ -1,4 +1,5 @@
 import { json } from '../http-helpers.js'
+import { isGlobalTenant } from '../authz.js'
 import { markGlobalSkillWrite } from '../rls-refusal-response.js'
 import type { RouteContext } from './types.js'
 
@@ -20,8 +21,7 @@ import type { RouteContext } from './types.js'
 // the 'default' tenant is global. A viewer with a null tenant is NOT global: the role is checked too.
 export function isGlobalAdmin(ctx: RouteContext): boolean {
   const kindOk = ctx.auth?.kind === 'token' || ctx.auth?.kind === 'session'
-  const tenantOk = ctx.tenantId === undefined || ctx.tenantId === null || ctx.tenantId === 'default'
-  return kindOk && ctx.role === 'admin' && tenantOk
+  return kindOk && ctx.role === 'admin' && isGlobalTenant(ctx.tenantId)
 }
 
 /**

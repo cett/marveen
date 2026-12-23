@@ -28,6 +28,11 @@ _HOOK_PATH = os.path.join(
     "hooks", "destructive-gate.py",
 )
 
+# Isolation (the shared module, see hook_test_isolation.py): the checks below reach the send path, and the launcher's
+# identity and the live dashboard address must not reach them. Imported before any hook is loaded or run.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_test_isolation  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("destructive_gate", _HOOK_PATH)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(hook)  # type: ignore[union-attr]

@@ -17,16 +17,19 @@ import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath 
 import { skillActorFromRoute } from '../skill-actor.js'
 import type { RouteContext } from './types.js'
 import { isGlobalAdmin, requireGlobalSkillWriter } from './global-admin.js'
+import { callerMayWriteAgent } from './agent-tenant-scope.js'
 import {
   createSkill, getSkill, updateSkill, deleteSkill, deleteGlobalSkill, seedSkillIfAbsent,
   listSkillsForTenant, listAllSkills, listLiveSkills,
-  grantSkillAccess, revokeSkillAccess, listSkillAccess,
+  grantSkillAccess, revokeSkillAccess, listSkillAccess, listSkillIdsGrantedTo,
   listSkillFiles, getSkillFile, putSkillFile, deleteSkillFile, countSkillFiles,
   listSkillRevisions, revokeSkill, MAX_REVOKE_REASON_CHARS, type CreateSkillResult,
   listPendingRevisions, decideSkillRevision, getRevisionDetail,
 } from '../../db.js'
 import { frontmatterBlock } from '../skill-frontmatter-name.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
+import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT, SKILL_UNASSIGN_KEPT_HINT } from '../skill-write-refusal.js'
 
 function parseFrontmatterField(content: string, field: string): string {
   const fmBlock = frontmatterBlock(content)
@@ -522,7 +525,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
       return true
     }
 
-    if (!existsSync(globalSkillDir)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
+    // The exact directory name: a case-insensitive file system would take 'Name' for 'name', and the row ids built from it
+    // below would then name no row while the paths hit the real directories.
+    if (!existsSync(globalSkillDir) || !readdirSync(GLOBAL_SKILLS_DIR).includes(skillName)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
     // A global skill that is not live (revoked) is not a source: copying it would give an agent the withdrawn text again,
     // as a new live skill under another id. Same answer as for a skill that is not there.
     const sourceRow = await getSkill(`global/${skillName}`)
@@ -537,33 +542,72 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
 
     const allAgentNames = listAgentNames()
 
+    // Every target is checked before the first write: one agent the caller may not write refuses the whole request.
+    for (const agentName of targetAgents) {
+      if (allAgentNames.includes(agentName) && !await callerMayWriteAgent(ctx, agentName)) {
+        json(res, { error: 'not_found', hint: 'Agent not found' }, 404)
+        return true
+      }
+    }
+
+    // Refused BEFORE the first copy: an agent that serves more than one tenant and has no row of this skill yet gets
+    // none, and a copy left on disk without a row would be the half of an assignment nobody can manage. Only when the
+    // global skill has a row: without one the assignment is a directory copy and writes no row at all.
+    if (sourceRow) {
+      for (const agentName of targetAgents) {
+        if (!allAgentNames.includes(agentName)) continue
+        const localId = `agent/${agentName}/${skillName}`
+        if (!await getSkill(localId) && await resolveNewSkillRowTenant(localId) === null) {
+          json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409)
+          return true
+        }
+      }
+    }
+
     for (const agentName of targetAgents) {
       if (!allAgentNames.includes(agentName)) continue
       const agentSkillsDir = join(AGENTS_BASE_DIR, agentName, '.claude', 'skills')
       mkdirSync(agentSkillsDir, { recursive: true })
       const destDir = join(agentSkillsDir, skillName)
+      // SKILL.md is registered as the agent-local row, so the DB, not the copy, is what the agent's skill is generated
+      // from. The row is written BEFORE the directory is replaced: a write the database refuses leaves the files as they were.
+      const globalRow = await getSkill(`global/${skillName}`)
+      const localId = `agent/${agentName}/${skillName}`
+      if (globalRow) {
+        if (await getSkill(localId)) await updateSkill(localId, { content: globalRow.content, description: globalRow.description }, actor)
+        else {
+          // null = shared, only when the agent became shared since the check above
+          const tenantId = await resolveNewSkillRowTenant(localId)
+          if (tenantId === null) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
+          try {
+            await createSkill({ id: localId, name: skillName, description: globalRow.description, content: globalRow.content, tenant_id: tenantId, is_global: false }, actor)
+          } catch (err) {
+            if (!isSkillIdTakenError(err)) throw err
+            json(res, { error: 'conflict', hint: SKILL_ID_TAKEN_HINT }, 409)
+            return true
+          }
+        }
+      }
+      // Companion files (scripts/, references/) still travel via this copy until they live in the DB.
       if (existsSync(destDir)) rmSync(destDir, { recursive: true, force: true })
       execSync(`cp -r ${shellEscape(globalSkillDir)} ${shellEscape(destDir)}`, { timeout: 10000 })
-      // Companion files (scripts/, references/) still travel via the copy above
-      // until they live in the DB; SKILL.md is registered as the agent-local row
-      // so the DB, not the copy, is what the agent's skill is generated from.
-      const globalRow = await getSkill(`global/${skillName}`)
-      if (globalRow) {
-        const localId = `agent/${agentName}/${skillName}`
-        if (await getSkill(localId)) await updateSkill(localId, { content: globalRow.content, description: globalRow.description }, actor)
-        else await createSkill({ id: localId, name: skillName, description: globalRow.description, content: globalRow.content, tenant_id: 'fleet', is_global: false }, actor)
-        await regenSingleSkillFile(localId, true)
-      }
+      if (globalRow) await regenSingleSkillFile(localId, true)
     }
 
+    let kept = false
     for (const agentName of allAgentNames) {
       if (targetAgents.includes(agentName)) continue
       const agentSkillDir = join(AGENTS_BASE_DIR, agentName, '.claude', 'skills', skillName)
       if (existsSync(agentSkillDir)) {
+        // "Not in the list" unassigns only within what the caller may write: the others keep their copy and row.
+        if (!await callerMayWriteAgent(ctx, agentName)) continue
+        const localId = `agent/${agentName}/${skillName}`
+        // As in DELETE /api/agents/:name/skills/:skill: a row the caller may not delete keeps its directory.
+        if (!await deleteSkill(localId, actor) && await skillRowExistsAnywhere(localId)) { kept = true; continue }
         rmSync(agentSkillDir, { recursive: true, force: true })
-        await deleteSkill(`agent/${agentName}/${skillName}`, actor)
       }
     }
+    if (kept) { json(res, { error: 'conflict', hint: SKILL_UNASSIGN_KEPT_HINT }, 409); return true }
 
     logger.info({ skillName, agents: targetAgents }, 'Skill assignment updated')
     json(res, { ok: true })
@@ -581,7 +625,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     const agentPutParam = ctx.url.searchParams.get('agent')
     if (agentPutParam) {
       const validPutAgentIds = new Set([MAIN_AGENT_ID, ...listAgentNames()])
-      if (!validPutAgentIds.has(agentPutParam)) {
+      if (!validPutAgentIds.has(agentPutParam) || !await callerMayWriteAgent(ctx, agentPutParam)) {
         json(res, { error: 'not_found', hint: 'Skill not found' }, 404)
         return true
       }
@@ -609,7 +653,16 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
         }
         if (result.outcome === 'not_found') { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
       } else {
-        const created = await createSkill({ id: agentSqlId, name: skillName, description: agentDesc, content, tenant_id: 'fleet', is_global: false }, actor, {}, { gatePrivilege: true })
+        const tenantId = await resolveNewSkillRowTenant(agentSqlId)
+        if (tenantId === null) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
+        let created: CreateSkillResult
+        try {
+          created = await createSkill({ id: agentSqlId, name: skillName, description: agentDesc, content, tenant_id: tenantId, is_global: false }, actor, {}, { gatePrivilege: true })
+        } catch (err) {
+          if (!isSkillIdTakenError(err)) throw err
+          json(res, { error: 'conflict', hint: SKILL_ID_TAKEN_HINT }, 409)
+          return true
+        }
         if (created.outcome === 'pending') {
           json(res, { ok: true, status: 'pending_review', revision: created.revision.seq, touches_privilege: created.revision.touches_privilege === 1 }, 202)
           return true
@@ -688,6 +741,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     fleetAgent && !!ctx.tokenAgentId && skillId.startsWith(`agent/${ctx.tokenAgentId}/`) && fileBackedSkillSpec(skillId) !== null
   const fleetReadable = (skillId: string, skillTenant: string): boolean =>
     fleetAgent && skillTenant === 'fleet' && (skillId.startsWith('global/') || isOwnAgentSkill(skillId))
+  // Another agent's own row. It is owned by that agent's home tenant, so the tenant match alone would show it to every
+  // agent token of the tenant (in 'default': the fleet). An agent token reads it through an explicit grant only.
+  const otherAgentRow = (skillId: string): boolean => fleetAgent && skillId.startsWith('agent/') && !isOwnAgentSkill(skillId)
   // Phase T2 shadow counter: a skill write this narrowing refuses is counted (never changes the answer).
   const countFleetSkillDenial = async (skillId: string): Promise<void> => recordFleetSkillWriteDenied(req, ctx.tokenAgentId, method, path, skillId)
 
@@ -715,9 +771,28 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
   const sqlAccessBase = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/access$/)
   const sqlAccessItem = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/access\/([^/]+)$/)
 
+  // An agent/<agent>/ row is written by an admin who may write that agent (callerMayWriteAgent): ONE check for every
+  // non-GET route below, before any of them reads or writes. The checks further down do not hold an admin to its tenant,
+  // and SQLite has no row-level security. A decision on a revision counts as a write of its skill. A refusal is the
+  // not-there answer. A fleet agent token is not an admin: its own narrowing is further down, unchanged.
+  if (isAdmin && method !== 'GET') {
+    const segment = (sqlSkillIdMatch ?? sqlFilesBase ?? sqlFilesItem ?? sqlRevokeBase ?? sqlAccessBase ?? sqlAccessItem)?.[1]
+    let targetId = segment === undefined ? null : decodeSegment(segment)
+    if (sqlRevisionDecide) {
+      const revisionId = Number(decodeSegment(sqlRevisionDecide[1]))
+      targetId = Number.isInteger(revisionId) && revisionId > 0 ? (await getRevisionDetail(revisionId))?.skill_id ?? null : null
+    }
+    if (targetId?.startsWith('agent/') && !await callerMayWriteAgent(ctx, targetId.split('/')[1] ?? '')) {
+      json(res, { error: 'not_found' }, 404)
+      return true
+    }
+  }
+
   if (sqlSkillsBase && method === 'GET') {
     let rows = isAdmin ? await listAllSkills() : (callerTenantId ? await listSkillsForTenant(callerTenantId) : [])
     if (fleetAgent) {
+      const granted = callerTenantId ? await listSkillIdsGrantedTo(callerTenantId) : new Set<string>()
+      rows = rows.filter(r => !otherAgentRow(r.id) || granted.has(r.id))
       const have = new Set(rows.map(r => r.id))
       rows = [...rows, ...(await listLiveSkills()).filter(r => fleetReadable(r.id, r.tenant_id) && !have.has(r.id))]
     }
@@ -776,7 +851,7 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (!isAdmin && row.status !== 'live') { json(res, { error: 'not_found' }, 404); return true }
     if (!isAdmin && !fleetReadable(id, row.tenant_id)) {
       if (!callerTenantId) { json(res, { error: 'not_found' }, 404); return true }
-      if (row.tenant_id !== callerTenantId) {
+      if (row.tenant_id !== callerTenantId || otherAgentRow(id)) {
         const grants = await listSkillAccess(id)
         if (!grants.some(g => g.tenant_id === callerTenantId)) { json(res, { error: 'not_found' }, 404); return true }
       }
@@ -790,8 +865,9 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (id === null) return badSegment()
     const existing = await getSkill(id)
     // A file-backed id (global/<dir>, agent/<agent>/<dir>) that has no row yet is CREATED by
-    // the PUT (admin only, fleet tenant): the skill writers are DB-first, so an agent that
-    // has the content must be able to create the row, not just patch an existing one.
+    // the PUT (the admin, or the agent for its own id): the skill writers are DB-first, so an agent that
+    // has the content must be able to create the row, not just patch an existing one. A global row is
+    // 'fleet'; an agent row carries the agent's home tenant (src/db/skill-home.ts).
     const createSpec = existing ? null : fileBackedSkillSpec(id)
     if (fleetAgent && !isOwnAgentSkill(id)) { await countFleetSkillDenial(id); json(res, { error: 'forbidden', hint: 'A fleet agent token changes its own agent skills only' }, 403); return true }
     if (!existing && !(createSpec && (isAdmin || isOwnAgentSkill(id)))) { json(res, { error: 'not_found' }, 404); return true }
@@ -814,11 +890,20 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if (parsed.is_global === true && !requireGlobalSkillWriter(ctx)) return true
     if (createSpec) {
       if (typeof parsed.content !== 'string' || !parsed.content.trim()) { json(res, { error: 'required', field: 'content', hint: 'content is required to create a skill' }, 400); return true }
-      const result = await createSkill({
-        id, name: createSpec.name, description: parsed.description ?? parseSkillDescription(parsed.content),
-        content: parsed.content, tenant_id: 'fleet', is_global: createSpec.isGlobal,
-        created_by: ctx.auth?.kind === 'session' ? (ctx.auth.user ?? null) : null,
-      }, actor, {}, { gatePrivilege: true })
+      const tenantId = await resolveNewSkillRowTenant(id)
+      if (tenantId === null) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
+      let result: CreateSkillResult
+      try {
+        result = await createSkill({
+          id, name: createSpec.name, description: parsed.description ?? parseSkillDescription(parsed.content),
+          content: parsed.content, tenant_id: tenantId, is_global: createSpec.isGlobal,
+          created_by: ctx.auth?.kind === 'session' ? (ctx.auth.user ?? null) : null,
+        }, actor, {}, { gatePrivilege: true })
+      } catch (err) {
+        if (!isSkillIdTakenError(err)) throw err
+        json(res, { error: 'conflict', hint: SKILL_ID_TAKEN_HINT }, 409)
+        return true
+      }
       if (result.outcome === 'pending') {
         json(res, { ok: true, status: 'pending_review', revision: result.revision.seq, touches_privilege: result.revision.touches_privilege === 1 }, 202)
         return true
@@ -877,8 +962,11 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     if ((viaGlobalJob || !isAdmin) && !deleted) { json(res, { error: 'not_found' }, 404); return true }
     // The file is only a generated cache of the row: drop it too, or the loader
     // keeps serving a skill the DB no longer has (a hand-edited file is kept).
-    await removeGeneratedSkillFile(id, existing.content, existing.tenant_id, companionFiles)
-    json(res, { ok: true })
+    const file = await removeGeneratedSkillFile(id, existing.content, existing.tenant_id, companionFiles)
+    // The row is gone but the file stays (edited by hand, or it could not be removed): the loader goes on serving it,
+    // and the answer says so.
+    const fileKept = file.reason === 'modified_on_disk' || file.reason === 'unlink_error'
+    json(res, fileKept ? { ok: true, file_kept: true } : { ok: true })
     return true
   }
 

@@ -449,6 +449,13 @@ const ENDPOINT_PERMISSION_REGEX_TABLE: readonly RegexPermissionEntry[] = [
   // Taking over a task whose author may no longer run it (adopt) is an admin decision as well: it moves the
   // run-time authorisation of the task to the caller. The route also requires a signed-in admin.
   { method: 'POST', regex: /^\/api\/schedules\/[^/]+\/adopt$/, permission: 'admin:all' },
+  // The file-based skill routes (/api/skills/<name>...) are the admin's. The skills/sql rows further down are PREFIX
+  // rows, so a skill name that starts with 'sql', or 'sql%2F..%2F<name>', fell under them and an agent token reached
+  // those routes, which write another agent's skill. Only the segment 'sql' itself goes on to those rows.
+  { method: '*', regex: /^\/api\/skills\/(?!sql(\/|$))/, permission: 'admin:all' },
+  // The same for a skill named exactly 'sql': these two paths are file-based routes, not SQL skill routes.
+  { method: 'PUT', regex: /^\/api\/skills\/sql$/, permission: 'admin:all' },
+  { method: 'POST', regex: /^\/api\/skills\/sql\/assign$/, permission: 'admin:all' },
   // Which tenants may see a skill is the admin's decision: the access sub-resource stays admin-only
   // even though the skill itself (the skills:read/write rows above) is reachable by a fleet agent.
   { method: '*', regex: /^\/api\/skills\/sql\/[^/]+\/access(\/|$)/, permission: 'admin:all' },

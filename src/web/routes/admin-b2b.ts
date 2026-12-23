@@ -43,6 +43,7 @@ import { readBody, json } from '../http-helpers.js'
 import { hashPassword } from '../password-hash.js'
 import { secretsExistForTenant } from '../vault.js'
 import { sanitizeAgentIdent } from '../../prompt-safety.js'
+import { requireGlobalAdmin } from './global-admin.js'
 import { isKnownAgent, listAgentNames } from '../agent-config.js'
 import { getHighRiskMcpServersForAgent } from '../mcp-risk-policy.js'
 import { regenTenantSkillFilesForAgentChange } from '../skill-regen.js'
@@ -157,7 +158,10 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
+  // DELETE, PATCH and the availability PUT below change a tenant, or which tenant an agent serves (the agent write
+  // checks decide on that): a tenant's own admin (admin:all too) is refused before anything is read or written.
   if (tenantByIdMatch && method === 'DELETE') {
+    if (!requireGlobalAdmin(ctx)) return true
     const tenantId = tenantByIdMatch[1]
     if (tenantId === 'default') {
       json(res, { error: 'forbidden', hint: 'Default tenant cannot be deleted' }, 403)
@@ -193,6 +197,7 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
   }
 
   if (tenantByIdMatch && method === 'PATCH') {
+    if (!requireGlobalAdmin(ctx)) return true
     const tenantId = tenantByIdMatch[1]
     const existing = await getTenant(tenantId)
     if (!existing) { json(res, { error: 'not_found', field: 'id', hint: 'Tenant not found' }, 404); return true }
@@ -570,6 +575,7 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
   }
 
   if (path === '/api/admin/agent-availability' && method === 'PUT') {
+    if (!requireGlobalAdmin(ctx)) return true
     const body = JSON.parse((await readBody(req)).toString()) as Record<string, unknown>
     const tenantId = typeof body.tenant_id === 'string' ? body.tenant_id.trim() : ''
     const agentId = typeof body.agent_id === 'string' ? body.agent_id.trim() : ''

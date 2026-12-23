@@ -164,52 +164,15 @@ def _install_dir():
     return os.path.dirname(os.path.dirname(here))
 
 
-def _main_agent_id():
-    """MAIN_AGENT_ID from the environment or the install's env file, or None. Silent (ledger_lib's resolver
-    warns on stderr, which a gate's output must not gain) and without ledger_lib's import cost (urllib)."""
-    value = os.environ.get('MAIN_AGENT_ID')
-    if value:
-        return value.strip() or None
-    try:
-        with open(os.path.join(_install_dir(), '.' + 'env')) as fh:
-            for line in fh:
-                if line.startswith('MAIN_AGENT_ID='):
-                    return line.split('=', 1)[1].strip() or None
-    except BaseException:  # noqa: BLE001
-        pass
-    return None
-
-
-def _agent_under(path, install):
-    """The id when `path` is <install>/agents/<id>[/...]; '' when it is the install itself; None otherwise."""
-    path = os.path.normpath(path)
-    agents_root = os.path.join(install, 'agents')
-    if path.startswith(agents_root + os.sep):
-        return path[len(agents_root) + 1:].split(os.sep)[0] or None
-    if path == install:
-        return ''
-    return None
-
-
 def _trusted_agent_id():
-    """The agent this hook process runs for, from the launcher's environment (see the module docstring).
-    CLAUDE_CONFIG_DIR first (a sub-agent has its own under agents/<id>), then CLAUDE_PROJECT_DIR (the directory
-    the session started in: agents/<id>, or the install itself for the main agent). Never raises."""
+    """The agent this hook process runs for, from the launcher's environment (see the module docstring): the shared
+    agent_token.trusted_agent_id, the one resolver every hook's send uses. Never raises (rule 2 in the module docstring)."""
     try:
-        install = os.path.normpath(_install_dir())
-        config = os.environ.get('CLAUDE_CONFIG_DIR')
-        if config:
-            found = _agent_under(config, install)
-            if found:
-                return found
-        project = os.environ.get('CLAUDE_PROJECT_DIR')
-        if project:
-            found = _agent_under(project, install)
-            if found:
-                return found
-            if found == '':
-                return _main_agent_id()
-        return None
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import agent_token  # noqa: E402
+        return agent_token.trusted_agent_id(_install_dir())
     except BaseException:  # noqa: BLE001 -- see rule 2 in the module docstring
         return None
 

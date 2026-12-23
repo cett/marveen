@@ -2,6 +2,7 @@
 // re-export surface and boot orchestration).
 
 import { vecExtensionLoaded } from './connection.js'
+import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forUpdate, groupConcatDistinct, orderBytes, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
@@ -85,6 +86,10 @@ export async function runMemoryMaintenance(opts: {
   const minAgents = opts.minAgents ?? 2
   const versionCutoff = Math.floor(Date.now() / 1000) - (opts.versionTtlDays ?? 180) * 86400
   const now = Math.floor(Date.now() / 1000)
+  // The cutoffs are computed here and bound as one parameter each. A `? - ?` in the SQL has no type on PostgreSQL
+  // (operator is not unique, SQLSTATE 42725); SQLite accepts it, so the failure showed only after the move to PostgreSQL.
+  const warmCutoff = now - warmToColdSecs
+  const coldCutoff = now - coldToWarmSecs
 
   return dbx.tx(async (tx) => {
     // Only warm -> cold: hot is manually managed; shared belongs to all agents.
@@ -97,13 +102,13 @@ export async function runMemoryMaintenance(opts: {
     const warmToColdCandidates = await tx.all<CandRow>(`
       SELECT id, content, keywords FROM memories
       WHERE category = 'warm'
-        AND created_at < ? - ?
+        AND created_at < ?
         AND NOT EXISTS (
           SELECT 1 FROM span_reads
           WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ? - ?
+            AND span_reads.read_at > ?
         )
-    `, now, warmToColdSecs, now, warmToColdSecs)
+    `, warmCutoff, warmCutoff)
 
     if (warmToColdCandidates.length > 0) {
       for (const c of warmToColdCandidates) {
@@ -118,13 +123,13 @@ export async function runMemoryMaintenance(opts: {
       UPDATE memories
       SET category = 'cold', updated_at = ?
       WHERE category = 'warm'
-        AND created_at < ? - ?
+        AND created_at < ?
         AND NOT EXISTS (
           SELECT 1 FROM span_reads
           WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ? - ?
+            AND span_reads.read_at > ?
         )
-    `, now, now, warmToColdSecs, now, warmToColdSecs)).changes
+    `, now, warmCutoff, warmCutoff)).changes
 
     // Log cold->warm transitions before UPDATE.
     const coldToWarmCandidates = await tx.all<CandRow>(`
@@ -132,11 +137,11 @@ export async function runMemoryMaintenance(opts: {
       WHERE category = 'cold'
         AND id IN (
           SELECT memory_id FROM span_reads
-          WHERE read_at > ? - ?
+          WHERE read_at > ?
           GROUP BY memory_id
           HAVING COUNT(DISTINCT agent_id) >= ?
         )
-    `, now, coldToWarmSecs, minAgents)
+    `, coldCutoff, minAgents)
 
     if (coldToWarmCandidates.length > 0) {
       for (const c of coldToWarmCandidates) {
@@ -153,11 +158,11 @@ export async function runMemoryMaintenance(opts: {
       WHERE category = 'cold'
         AND id IN (
           SELECT memory_id FROM span_reads
-          WHERE read_at > ? - ?
+          WHERE read_at > ?
           GROUP BY memory_id
           HAVING COUNT(DISTINCT agent_id) >= ?
         )
-    `, now, now, coldToWarmSecs, minAgents)).changes
+    `, now, coldCutoff, minAgents)).changes
 
     const prunedVersions = (await tx.run('DELETE FROM memory_versions WHERE changed_at < ?', versionCutoff)).changes
 
@@ -420,8 +425,8 @@ export async function listTenants(includeDisabled = false): Promise<Tenant[]> {
 
 /** The tenant, if any, whose main_agent_id is this agent -- drives the
  *  Agents screen's tenant-main-agent badge. */
-export async function getTenantForMainAgent(agentId: string): Promise<Tenant | undefined> {
-  return dbx.get<Tenant>('SELECT * FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL', agentId)
+export async function getTenantForMainAgent(agentId: string, h: SqlOps = dbx): Promise<Tenant | undefined> {
+  return h.get<Tenant>('SELECT * FROM tenants WHERE main_agent_id = ? AND disabled_at IS NULL', agentId)
 }
 
 export async function updateTenant(id: string, patch: { display_name?: string; disabled?: boolean; main_agent_id?: string }): Promise<Tenant | null> {
@@ -459,6 +464,9 @@ export async function updateTenant(id: string, patch: { display_name?: string; d
     if (patch.disabled === true || (patch.main_agent_id !== undefined && patch.main_agent_id !== existing.main_agent_id)) {
       await tx.run('DELETE FROM agent_tenant_context WHERE tenant_id = ?', id)
     }
+    // A new main agent, or the main agent of a re-enabled tenant, is served from now on: its own skills follow its first tenant.
+    const served = patch.main_agent_id ?? (patch.disabled === false ? existing.main_agent_id : null)
+    if (served) await moveOwnSkillsToHomeTenant(tx, served)
     return (await tx.get('SELECT * FROM tenants WHERE id = ?', id)) as Tenant
   })
 }

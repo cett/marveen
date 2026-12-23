@@ -63,9 +63,10 @@ beforeEach(() => {
   vi.stubEnv('CLAUDECLAW_ENV_DIR', state.root)
   vi.stubEnv('DASHBOARD_TOKEN', '')
 })
+// Closing the throwaway databases can take longer than the default hook timeout on a loaded CI runner.
 afterAll(async () => {
   for (const d of made) await d.close()
-})
+}, 180_000)
 afterEach(async () => {
   await closePgBackend()
   vi.unstubAllEnvs()

@@ -6,6 +6,8 @@
 // what a command substitution runs (`echo "$(rm -rf x)"`), so it needs the bodies, judged as
 // commands of their own.
 //
+// A `${ ... }` word is a frame of its own: it ends at the first `}` that no quote or nested `${ }` / `$( )`
+// holds, so a `)` inside it (`${x:-)}`) does NOT close the `$( )` body around it.
 // Where the shell expands: unquoted text and double quotes (`$( )`, backticks, `<( )`/`>( )`
 // in command position, an unquoted heredoc body). Where it does not: single quotes, $'...',
 // a heredoc with a quoted or backslashed delimiter, a comment, a backslash-escaped marker.
@@ -21,6 +23,8 @@
 const HEREDOC_WORD = /(-?)[ \t]*((?:[^\s;&|<>()'"\\]|\\[\s\S]|'[^']*'|"[^"]*")+)/y
 const BT_UNESCAPE = /\\([\\$`])/g
 const COMMENT_AFTER = ' \t\n;&|('
+// Frames that are text, not command context: a double quote, the word of a `${ }` and a quote run in it.
+const TEXT_FRAMES = ['dq', 'par', 'sqd', 'sqa']
 
 function delimOf(word) {
   const quoted = word.includes("'") || word.includes('"') || word.includes('\\')
@@ -57,20 +61,21 @@ function heredocBodies(text, start, pending) {
 export function topBodies(text, heredocBody = false, limit = Infinity) {
   const n = text.length
   const out = []
-  const stack = [] // frames: { kind, bodyStart, parens, record }
-  let cmdFrames = 0 // frames that are command context (everything but a double quote)
+  const stack = [] // frames: { kind, bodyStart, parens, record, context }
+  let cmdFrames = 0 // frames that are command context (everything but a double quote, a `${ }` word and a quote run in it)
   let pending = [] // heredocs opened on the current line
   const base = heredocBody ? 'hd' : 'cmd'
   let full = false
   let i = 0
 
-  const push = (kind, bodyStart) => {
-    stack.push({ kind, bodyStart, parens: 1, record: cmdFrames === 0 })
-    if (kind !== 'dq') cmdFrames++
+  // `context` is only read for a `${ }` frame and its quote runs: the kind of text the `${` stood in ('cmd', 'dq' or 'hd')
+  const push = (kind, bodyStart, context = 'cmd') => {
+    stack.push({ kind, bodyStart, parens: 1, record: cmdFrames === 0, context })
+    if (!TEXT_FRAMES.includes(kind)) cmdFrames++
   }
   const close = (end) => {
     const f = stack.pop()
-    if (f.kind === 'dq') return
+    if (TEXT_FRAMES.includes(f.kind)) return
     cmdFrames--
     if (f.record) {
       const body = text.slice(f.bodyStart, end)
@@ -91,10 +96,54 @@ export function topBodies(text, heredocBody = false, limit = Infinity) {
       continue
     }
 
+    if (kind === 'par') {
+      // The word of a `${ ... }`: it ends at the first `}` that nothing quotes or nests, NOT at a `)`. A single
+      // quote and `$'..'` quote also inside a double quote (measured: bash 5.3 finds the end of `"${x:-'}'}"`
+      // after the quoted `}`), and a double quote opens a string of its own. The two readings of a quote run part
+      // where the `${` stands: in command text it is text nothing expands (skipped whole); in a double quote or a
+      // heredoc body it only hides a `}` from the search for the end of the word, while a `$( )`, backtick or
+      // `${ }` in it still RUNS (`"${x:-'$(echo a)'}"` prints 'a'): that run is a frame of its own.
+      const context = stack[stack.length - 1].context
+      if (c === '\\') i += 2
+      else if (c === '}') { stack.pop(); i++ }
+      else if (c === '"') { push('dq', i + 1); i++ }
+      else if (c === "'" && context !== 'cmd') { push('sqd', i + 1, context); i++ }
+      else if (c === "'") {
+        const j = text.indexOf("'", i + 1)
+        i = j < 0 ? n : j + 1
+      } else if (c === '$' && text[i + 1] === '$' && text[i + 2] !== '(') {
+        i += 2 // the process id: its second `$` must not open `$'..'`
+      } else if (c === '$' && text[i + 1] === "'" && context !== 'cmd') { push('sqa', i + 2, context); i += 2 }
+      else if (c === '$' && text[i + 1] === "'") {
+        let j = i + 2
+        while (j < n && text[j] !== "'") j += text[j] === '\\' ? 2 : 1
+        i = j + 1
+      } else if (c === '$' && text[i + 1] === '(') { push('sub', i + 2); i += 2 }
+      else if (c === '$' && text[i + 1] === '{') { push('par', i + 2, context); i += 2 }
+      else if (c === '`') { push('bt', i + 1); i++ }
+      else i++
+      continue
+    }
+
+    if (kind === 'sqd' || kind === 'sqa') {
+      // A quote run inside a `${ }` word that stands in a double quote or a heredoc body: it ends at the next single
+      // quote, a `}` and a `"` in it are plain text, and the substitutions in it run. A backslash protects `$`, a
+      // backtick and a backslash from expansion, but never a plain run's closing quote; in an ANSI-C run it escapes any
+      // character.
+      if (c === "'") { stack.pop(); i++ }
+      else if (c === '\\') i += kind === 'sqa' || '$`\\'.includes(text[i + 1] ?? '\0') ? 2 : 1
+      else if (c === '$' && text[i + 1] === '(') { push('sub', i + 2); i += 2 }
+      else if (c === '$' && text[i + 1] === '{') { push('par', i + 2, stack[stack.length - 1].context); i += 2 }
+      else if (c === '`') { push('bt', i + 1); i++ }
+      else i++
+      continue
+    }
+
     if (kind === 'dq' || kind === 'hd') {
       if (c === '\\') i += 2
       else if (c === '"' && kind === 'dq') { stack.pop(); i++ }
       else if (c === '$' && text[i + 1] === '(') { push('sub', i + 2); i += 2 }
+      else if (c === '$' && text[i + 1] === '{') { push('par', i + 2, kind); i += 2 }
       else if (c === '`') { push('bt', i + 1); i++ }
       else i++
       continue
@@ -112,6 +161,9 @@ export function topBodies(text, heredocBody = false, limit = Infinity) {
     } else if (c === '$') {
       const nxt = text[i + 1]
       if (nxt === '(') { push('sub', i + 2); i += 2 }
+      else if (nxt === '{') { push('par', i + 2); i += 2 }
+      // The process id: its second `$` must not open `$'...'`. `$$(` is left to the next turn, which reads the `$(`.
+      else if (nxt === '$' && text[i + 2] !== '(') i += 2
       else if (nxt === "'") {
         let j = i + 2
         while (j < n && text[j] !== "'") j += text[j] === '\\' ? 2 : 1

@@ -1,4 +1,6 @@
 import { dbx, dbxDialect } from './facade.js'
+import { likeNoCase } from './dialect.js'
+import { likeContains } from './like.js'
 import { runAs } from './context.js'
 import { blobToVectorLiteral, floatsToBlob, generateEmbedding } from './vector.js'
 import { logger } from '../logger.js'
@@ -50,6 +52,8 @@ export interface CreateArtifactParams {
   meta?: Record<string, unknown>
   source?: string
   cloud_url?: string
+  /** The MCP slug (UUID) of a cloud artifact; stored as meta.slug, the key an edit or a re-publish is matched by. */
+  cloud_slug?: string
 }
 
 const DEFAULT_MIME: Record<ArtifactKind, string> = {
@@ -60,40 +64,136 @@ const DEFAULT_MIME: Record<ArtifactKind, string> = {
   binary:   'application/octet-stream',
 }
 
-/** The agent that stored the artifact with this cloud URL, if any. */
-export async function getArtifactAgentByCloudUrl(cloudUrl: string): Promise<string | undefined> {
-  return (await dbx.get<{ agent_id: string }>('SELECT agent_id FROM artifacts WHERE cloud_url = ?', cloudUrl))?.agent_id
+/**
+ * The write was refused because the cloud URL (or the slug) belongs to an artifact this write may not replace: a row that is
+ * not cloud-synced, or a second row that already has the URL. The route answers 409 for it.
+ */
+export class ArtifactConflictError extends Error {
+  constructor(hint: string) {
+    super(hint)
+    this.name = 'ArtifactConflictError'
+  }
+}
+
+/** A cloud artifact's slug (its MCP id, a UUID) is kept in meta.slug; this is the format a slug must have. */
+export const CLOUD_SLUG_PATTERN = /^[A-Za-z0-9-]{8,64}$/
+
+interface CloudArtifactRow {
+  id: string
+  agent_id: string
+  tenant_id: string
+  source: string | null
+  cloud_url: string | null
+  meta: string
+}
+
+function parseMeta(meta: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(meta)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+  } catch {
+    return {}
+  }
+}
+
+function withSlug(meta: Record<string, unknown> | undefined, cloudSlug: string | undefined): Record<string, unknown> {
+  // The client's own meta.slug is never trusted: the slug that keys a cloud artifact comes only from the validated cloud_slug.
+  const { slug: _clientSlug, ...rest } = meta ?? {}
+  return cloudSlug ? { ...rest, slug: cloudSlug } : rest
+}
+
+/**
+ * The meta of a replaced cloud row: the stored meta, overlaid with the incoming one. The `backfill` marker says "this page
+ * was written by the backfill, a newer live write has not replaced it yet" (the backfill loader replaces only such rows).
+ * It therefore survives only when the incoming write is itself a backfill write (a truthy `backfill`); any other write
+ * (a hook publish, an edit) makes the page newer than the reading, so the marker is dropped here, on the server, where
+ * every writer passes, and not left to each client to remember.
+ */
+function mergeCloudMeta(stored: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...stored, ...incoming }
+  if (!incoming.backfill) delete merged.backfill
+  return merged
+}
+
+/**
+ * The row a cloud artifact is matched to, in this order: the row whose meta.slug is the slug; the row whose cloud_url holds the
+ * slug UUID (the older /code/artifact/<UUID> URL form of the same artifact); the row with this cloud_url. The two URL forms of
+ * one MCP artifact can both point at it, so the cloud_url alone does not identify an artifact.
+ */
+export async function findCloudArtifact(tenantId: string, cloudUrl: string, cloudSlug?: string): Promise<CloudArtifactRow | undefined> {
+  const cols = 'SELECT id, agent_id, tenant_id, source, cloud_url, meta FROM artifacts'
+  if (cloudSlug) {
+    if (!CLOUD_SLUG_PATTERN.test(cloudSlug)) throw new Error('cloud_slug has an invalid format')
+    // The LIKE only narrows the candidates (ASCII-case-blind on both engines, so a superset of the exact match); the exact checks decide.
+    const candidates = await dbx.all<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND ${likeNoCase('meta', '?')}`, tenantId, likeContains(`"slug":"${cloudSlug}"`))
+    const bySlug = candidates.find(r => parseMeta(r.meta).slug === cloudSlug)
+    if (bySlug) return bySlug
+    // The older URL form ends in the slug. An exact suffix, not a substring: another URL that only contains the slug is not this artifact.
+    const oldForm = `/code/artifact/${cloudSlug}`
+    const oldRows = await dbx.all<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND ${likeNoCase('cloud_url', '?')}`, tenantId, likeContains(oldForm))
+    const byUrl = oldRows.find(r => r.cloud_url !== null && r.cloud_url.endsWith(oldForm))
+    if (byUrl) return byUrl
+  }
+  return dbx.get<CloudArtifactRow>(`${cols} WHERE tenant_id = ? AND cloud_url = ?`, tenantId, cloudUrl)
 }
 
 export async function createArtifact(params: CreateArtifactParams): Promise<{ id: string; updated: boolean }> {
   const mime = params.mime ?? DEFAULT_MIME[params.kind]
-  const meta = JSON.stringify(params.meta ?? {})
-
   const tenantId = params.tenant_id ?? 'default'
 
   if (params.cloud_url) {
-    // UPSERT path: dedup on cloud_url; only updates rows that are already
-    // cloud-sourced (WHERE source = 'cloud:artifact') to prevent accidental
-    // overwrites of locally-created artifacts that happen to share a URL.
-    // The existing-row read and the UPSERT are two awaits, no longer one synchronous step. Two concurrent calls
-    // for the same cloud_url both end in one row (the unique cloud_url protects it, the last writer wins), but
-    // `updated` can report false for both when neither saw the other's insert. Accepted: the flag is advisory.
-    const existing = await dbx.get<{ id: string }>('SELECT id FROM artifacts WHERE cloud_url = ?', params.cloud_url)
-    const source = params.source ?? 'cloud:artifact'
-    const row = (await dbx.get(`
-      INSERT INTO artifacts (agent_id, tenant_id, title, kind, mime, content, meta, source, cloud_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(cloud_url) DO UPDATE SET
-        content    = excluded.content,
-        title      = excluded.title,
-        updated_at = unixepoch()
-      WHERE source = 'cloud:artifact'
-      RETURNING id
-    `, params.agent_id, tenantId, params.title, params.kind, mime, params.content, meta, source, params.cloud_url,
-    )) as { id: string }
-    storeArtifactEmbedding(row.id, params.title, meta).catch(() => { /* non-critical */ })
-    return { id: row.id, updated: !!existing }
+    // A cloud artifact is matched by its slug, then by its URL (findCloudArtifact), and only a cloud-synced row is replaced:
+    // a row that is not cloud-sourced, or a second row that already holds the URL, is a 409, not an overwrite.
+    // The find and the write are two awaits, not one step. Two concurrent calls for the same artifact end in one row
+    // (the unique cloud_url protects it), but `updated` can report false for both when neither saw the other's insert.
+    // Accepted: the flag is advisory.
+    const existing = await findCloudArtifact(tenantId, params.cloud_url, params.cloud_slug)
+    let id: string
+    let updated: boolean
+    let embedMeta: string
+    if (existing) {
+      if (existing.source !== 'cloud:artifact') {
+        throw new ArtifactConflictError('That cloud artifact is not cloud-synced, so it cannot be replaced')
+      }
+      // Only the same agent in the same tenant may replace its row. Anything else gets the same answer as a URL taken by another row.
+      if (existing.tenant_id !== tenantId || existing.agent_id !== params.agent_id) {
+        throw new ArtifactConflictError('That cloud URL is already used by another artifact')
+      }
+      const clash = await dbx.get<{ id: string }>('SELECT id FROM artifacts WHERE cloud_url = ? AND id <> ?', params.cloud_url, existing.id)
+      if (clash) throw new ArtifactConflictError('Another artifact already has this cloud URL')
+      embedMeta = JSON.stringify(mergeCloudMeta(parseMeta(existing.meta), withSlug(params.meta, params.cloud_slug)))
+      await dbx.run(`
+        UPDATE artifacts SET content = ?, title = ?, cloud_url = ?, meta = ?, updated_at = ?
+        WHERE id = ?
+      `, params.content, params.title, params.cloud_url, embedMeta, Math.floor(Date.now() / 1000), existing.id)
+      id = existing.id
+      updated = true
+    } else {
+      embedMeta = JSON.stringify(withSlug(params.meta, params.cloud_slug))
+      // The unique cloud_url guards a concurrent insert: the conflict updates only a cloud-synced row. No row back means
+      // the URL is taken by a row that is not cloud-synced.
+      const row = await dbx.get<{ id: string }>(`
+        INSERT INTO artifacts (agent_id, tenant_id, title, kind, mime, content, meta, source, cloud_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(cloud_url) DO UPDATE SET
+          content    = excluded.content,
+          title      = excluded.title,
+          updated_at = unixepoch()
+        WHERE artifacts.source = 'cloud:artifact'
+          AND artifacts.tenant_id = excluded.tenant_id
+          AND artifacts.agent_id = excluded.agent_id
+        RETURNING id
+      `, params.agent_id, tenantId, params.title, params.kind, mime, params.content, embedMeta,
+        params.source ?? 'cloud:artifact', params.cloud_url)
+      if (!row) throw new ArtifactConflictError('That cloud URL belongs to an artifact that is not cloud-synced')
+      id = row.id
+      updated = false
+    }
+    storeArtifactEmbedding(id, params.title, embedMeta).catch(() => { /* non-critical */ })
+    return { id, updated }
   }
+
+  const meta = JSON.stringify(withSlug(params.meta, undefined))
 
   // Standard insert path (no cloud_url)
   const row = (await dbx.get(`

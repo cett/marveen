@@ -15,7 +15,11 @@ import { extractSkillArchive, quarantineStagedSkills, removeStage, type ExtractR
 import { skillActorFromRoute } from '../skill-actor.js'
 import { answerSkillContentRefused } from '../skill-content-response.js'
 import type { RouteContext } from './types.js'
-import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, type SkillRow, type CreateSkillResult } from '../../db.js'
+import { callerMayWriteAgent } from './agent-tenant-scope.js'
+import { isInstallSkill } from '../../skill-class.js'
+import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill-home.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
+import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, listSkillIdsGrantedTo, type SkillRow, type CreateSkillResult } from '../../db.js'
 
 // Marveen's skills live at the global ~/.claude/skills/ path (shared with
 // the operator's Claude Code install); sub-agents under their own
@@ -55,13 +59,12 @@ type AgentSkill = {
 }
 
 // Map a skills-table row to the dashboard's AgentSkill shape. Every row
-// reachable here has tenant_id 'fleet' (materialize-skills.ts / createSkill
-// only ever seed fleet rows for file-backed skills), and regen guarantees a
-// fleet row has a matching on-disk SKILL.md, so hasSkillMd is always true.
+// reachable here is an install skill (a canonical id), and regen keeps its
+// SKILL.md on disk.
 function skillRowToAgentSkill(row: SkillRow, source: 'agent' | 'global', deletable: boolean): AgentSkill {
   return {
     name: row.name,
-    hasSkillMd: row.tenant_id === 'fleet',
+    hasSkillMd: isInstallSkill(row),
     description: row.description,
     source,
     deletable,
@@ -77,7 +80,8 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
   if (skillImportMatch && method === 'POST') {
     const name = sanitizeAgentName(decodeURIComponent(skillImportMatch[1]))
     if (!name) { json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid agent name' }, 400); return true }
-    if (!agentExistsFor(name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    // an agent the caller may not write answers as an agent that is not there
+    if (!agentExistsFor(name) || !await callerMayWriteAgent(ctx, name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
 
     const body = await readBody(req)
     const contentType = req.headers['content-type'] || ''
@@ -104,6 +108,7 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
         // An archive import is traced as an import (source: the skill directory name in the archive), by whoever sent it.
         actor: { kind: 'import', id: actor.id },
       })
+      if (outcome.shared) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
       if (outcome.conflict) {
         json(res, { error: 'conflict', hint: `Skill already exists: ${outcome.conflict}. Delete it first if you want to overwrite.` }, 409)
         return true
@@ -131,7 +136,7 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     const name = sanitizeAgentName(decodeURIComponent(skillActionMatch[1]))
     const skillName = sanitizeSkillName(decodeURIComponent(skillActionMatch[2]))
     if (!name || !skillName) { json(res, { error: 'invalid_value', hint: 'Invalid agent or skill name' }, 400); return true }
-    if (!agentExistsFor(name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    if (!agentExistsFor(name) || !await callerMayWriteAgent(ctx, name)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
     let skillDir: string
     try {
       skillDir = safeJoin(skillsRootFor(name), skillName)
@@ -141,7 +146,12 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     }
     if (!existsSync(skillDir)) { json(res, { error: 'not_found', hint: 'Skill not found' }, 404); return true }
     const deleteSqlId = name === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${name}/${skillName}`
-    await deleteSkill(deleteSqlId, actor)
+    // Nothing deleted is one of two things. No row anywhere: a skill that lives on disk only, the directory goes. A row
+    // the caller may not delete: the directory stays, the next regeneration would write it back anyway.
+    if (!await deleteSkill(deleteSqlId, actor) && await skillRowExistsAnywhere(deleteSqlId)) {
+      json(res, { error: 'conflict', hint: SKILL_ROW_KEPT_HINT }, 409)
+      return true
+    }
     rmSync(skillDir, { recursive: true, force: true })
     json(res, { ok: true })
     return true
@@ -161,7 +171,13 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
       // at runtime ALSO inherit every global ~/.claude/skills entry. List both;
       // the inherited ones are not deletable from a single agent's view (they
       // are shared) and a local skill shadows a global one of the same name.
-      const local = (await listAgentOwnedSkills(name)).map((row) => skillRowToAgentSkill(row, 'agent', true))
+      let own = await listAgentOwnedSkills(name)
+      // An agent token and ANOTHER agent: the same rule as the SQL skill list, an explicit grant only.
+      if (ctx.role === 'fleet_agent' && name !== ctx.tokenAgentId) {
+        const granted = ctx.tenantId ? await listSkillIdsGrantedTo(ctx.tenantId) : new Set<string>()
+        own = own.filter((row) => granted.has(row.id))
+      }
+      const local = own.map((row) => skillRowToAgentSkill(row, 'agent', true))
       const localNames = new Set(local.map((s) => s.name))
       const inherited = (await listGlobalFleetSkills())
         .map((row) => skillRowToAgentSkill(row, 'global', false))
@@ -174,7 +190,9 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
 
   if (skillsMatch && method === 'POST') {
     const agentName = decodeURIComponent(skillsMatch[1])
-    if (!agentExistsFor(agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
+    // Exact spelling: a case-insensitive file system would take 'Agent-B' for the directory of 'agent-b'.
+    const exact = agentName === MAIN_AGENT_ID || agentName === sanitizeAgentName(agentName)
+    if (!exact || !agentExistsFor(agentName) || !await callerMayWriteAgent(ctx, agentName)) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
     const body = await readBody(req)
     const createBody = parseObjectBody<{ name: string; description: string }>(res, body)
     if (createBody === null) return true
@@ -187,6 +205,12 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
     const skillDir = join(skillsRootFor(agentName), skillName)
     if (existsSync(skillDir)) { json(res, { error: 'conflict', hint: 'Skill already exists' }, 409); return true }
 
+    const agentSqlId = agentName === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${agentName}/${skillName}`
+    const agentIsGlobal = agentName === MAIN_AGENT_ID
+    // Decided before the text is generated: a refused create should not cost a model call.
+    const tenantId = await resolveNewSkillRowTenant(agentSqlId)
+    if (tenantId === null) { json(res, { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT }, 409); return true }
+
     let skillMd: string
     try {
       skillMd = await generateSkillMd(skillName, description)
@@ -195,14 +219,14 @@ export async function tryHandleAgentsSkills(ctx: RouteContext): Promise<boolean>
       return true
     }
 
-    const agentSqlId = agentName === MAIN_AGENT_ID ? `global/${skillName}` : `agent/${agentName}/${skillName}`
-    const agentIsGlobal = agentName === MAIN_AGENT_ID
     let createResult: CreateSkillResult
     try {
-      createResult = await createSkill({ id: agentSqlId, name: skillName, description, content: skillMd, tenant_id: 'fleet', is_global: agentIsGlobal }, actor, {}, { gatePrivilege: true })
+      createResult = await createSkill({ id: agentSqlId, name: skillName, description, content: skillMd, tenant_id: tenantId, is_global: agentIsGlobal }, actor, {}, { gatePrivilege: true })
     } catch (err) {
       // over the text ceiling is a 413 with the limit, not "already exists"
       if (answerSkillContentRefused(err, res)) return true
+      // Only a taken id is a conflict: a database refusal (403) and a real failure (500) are answered as what they are.
+      if (!isSkillIdTakenError(err)) throw err
       json(res, { error: 'conflict', hint: 'Skill already exists' }, 409)
       return true
     }

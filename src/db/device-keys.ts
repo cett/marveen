@@ -59,6 +59,12 @@ export async function getDeviceKeyRowByInstallId(installId: string): Promise<Dev
   return dbx.get<DeviceKeyRow>(`SELECT ${INFO_COLUMNS} FROM device_keys WHERE install_id = ?`, installId)
 }
 
+/** The ids of the keys of this install id that were minted before `beforeId` (install_id is not unique). */
+export async function listDeviceKeyIdsBefore(installId: string, beforeId: number): Promise<number[]> {
+  const rows = await dbx.all<{ id: number }>('SELECT id FROM device_keys WHERE install_id = ? AND id < ?', installId, beforeId)
+  return rows.map((r) => Number(r.id))
+}
+
 export async function deleteDeviceKeyById(id: number): Promise<number> {
   return (await dbx.run('DELETE FROM device_keys WHERE id = ?', id)).changes
 }

@@ -218,7 +218,7 @@ function migrateTaskRunsFromJson(): void {
  * runner as initDatabase(), and nothing else. initDatabase() also truncates the WAL, folds the federation prefixes of
  * agent_messages and renames the legacy task-run file; those are the dashboard's boot work and do not belong in a process that
  * only backfills inbound events. A second connection to the file is safe in WAL mode as long as each sets busy_timeout, which
- * is why the pragma list is the same (a cell compares the two). initDatabase() is left as it is: the dashboard boot path is
+ * is why the pragma list is the same. initDatabase() is left as it is: the dashboard boot path is
  * not touched by this function.
  *
  * Like initDatabase(), the install entry (no path) is refused when the install is configured for PostgreSQL; a path (a test's

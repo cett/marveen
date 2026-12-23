@@ -1,5 +1,8 @@
 import type { RouteContext } from './types.js'
 import { getEnabledAgentsForTenant, isTenantAgentEnabled } from '../../db.js'
+import { MAIN_AGENT_ID } from '../../config.js'
+import { resolveSkillHomeTenant } from '../../db/skill-home.js'
+import { isGlobalAdmin } from './global-admin.js'
 
 // One definition of "which agents may this caller see", shared by every
 // agent-reading endpoint so the Agents grid, the org chart and the per-agent
@@ -27,6 +30,20 @@ export async function visibleAgentSet(ctx: Caller): Promise<Set<string> | null> 
 export async function callerCanSeeAgent(ctx: Caller, name: string): Promise<boolean> {
   if (isAdminCaller(ctx)) return true
   return isTenantAgentEnabled(ctx.tenantId ?? 'default', name)
+}
+
+/**
+ * May the caller WRITE the skills of this agent (its skills directory and its agent/ rows)? Seeing an agent is not enough:
+ * the write routes replace and delete files, which no database policy protects.
+ *
+ * A global admin may write any agent. A tenant admin may write an agent whose home tenant is its own (the tenant that owns
+ * the agent's own skills, src/db/skill-home.ts). A shared agent has no home tenant, so only a global admin writes it. The
+ * main agent is a global admin's too, whatever tenant it is enabled for: its directory is the fleet-wide ~/.claude/skills.
+ */
+export async function callerMayWriteAgent(ctx: RouteContext, agentId: string): Promise<boolean> {
+  if (isGlobalAdmin(ctx)) return true
+  if (ctx.role !== 'admin' || agentId === MAIN_AGENT_ID) return false
+  return await resolveSkillHomeTenant(agentId) === ctx.tenantId
 }
 
 /** Narrow the tenant-membership fields of an agent summary to what the caller

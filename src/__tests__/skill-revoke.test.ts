@@ -446,11 +446,13 @@ describe('a revoke of a global skill cascades to the agent-local skills of the s
     expect(status('agent//demo-a')).toBe('live')
   })
 
-  it('a skill row of another tenant whose id looks like an agent copy is left alone (only the fleet rows are copies)', async () => {
+  it("an agent copy of any tenant is revoked with the global (a copy belongs to its agent's home tenant), a tenant skill is not", async () => {
     const id = await liveSkill()
     await createSkill({ id: 'agent/agent-a/demo-a', name: 'demo-a', content: BODY, tenant_id: 'tenant-a', is_global: false }, SYSTEM)
-    expect((await revoke(id, { reason: 'because' })).body.cascaded).toEqual([])
-    expect(status('agent/agent-a/demo-a')).toBe('live')
+    await createSkill({ id: 'tenant-a-demo-a', name: 'demo-a', content: BODY, tenant_id: 'tenant-a', is_global: false }, SYSTEM)
+    expect((await revoke(id, { reason: 'because' })).body.cascaded).toEqual(['agent/agent-a/demo-a'])
+    expect(status('agent/agent-a/demo-a')).toBe('disabled')
+    expect(status('tenant-a-demo-a')).toBe('live')
   })
 
   it('the name matches exactly, LIKE wildcards in it included: a_b does not reach aXb, a%b does not reach aZZb', async () => {

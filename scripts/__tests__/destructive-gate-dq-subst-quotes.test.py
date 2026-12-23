@@ -30,6 +30,9 @@ _HOOK_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "hooks", "destructive-gate.py",
 )
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_test_isolation  # noqa: E402  no launcher identity, no live dashboard: before the hook is loaded or run
 _spec = importlib.util.spec_from_file_location("destructive_gate_dq_subst", _HOOK_PATH)
 hook = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(hook)  # type: ignore[union-attr]
@@ -190,6 +193,16 @@ class TestParenInAParameterWord(unittest.TestCase):
                 self.assertEqual(hook._dq_subst_end(text, text.index('$(')), text.index(' )"') + 2)
                 hook._quote_map.cache_clear()
                 self.assertEqual(hook._quote_map(text)[text.index(';')], 0)
+
+    def test_region_reader_reads_an_ansi_c_string_like_the_shell(self):
+        # `$'...'` ends at the first quote no backslash escapes: `\'` inside it does NOT close it. A plain single-quote scan closes
+        # at that quote, pairs the later quotes the other way round and finds no end (None): the ANSI-C branch of the reader is
+        # what finds the real end. Pinned on the returned index: the verdict of the gate is the same either way (the flat fallback
+        # reads ANSI-C too), so only this cell shows the branch is alive.
+        for body in ("echo $'a\\'b' ", "echo $'\\'' ", "echo $'\\'\\'' ", "echo x $'a\\'' y "):
+            text = 'echo "$(%s)" ; x' % body
+            with self.subTest(body):
+                self.assertEqual(hook._dq_subst_end(text, text.index('$(')), text.index(')" ;') + 1)
 
     def test_unterminated_is_no_region(self):
         for text in ['echo "$(echo a', 'echo "$(echo ${x:-(} ', 'echo "$(echo ${x', 'echo "$(echo "a', "echo \"$(echo 'a",

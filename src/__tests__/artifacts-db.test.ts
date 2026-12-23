@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { initDatabase, searchArtifactsByVector } from '../db.js'
 import {
   createArtifact, listArtifacts, getArtifact, deleteArtifact, storeArtifactEmbedding,
-  getArtifactStats, renameArtifact, ARTIFACT_TITLE_MAX_LENGTH,
+  getArtifactStats, renameArtifact, ARTIFACT_TITLE_MAX_LENGTH, ArtifactConflictError,
 } from '../db/artifacts.js'
 // One database for the whole file: the cases build on each other (an UPSERT after the first insert), so the
 // per-test reset of useTestDb does not fit here.
@@ -60,6 +60,192 @@ describe('createArtifact cloud_url UPSERT', () => {
     })
     const full = await getArtifact(r.id)
     expect(full!.cloud_url).toBe('https://cloud.example.test/artifacts/url-check')
+  })
+})
+
+describe('createArtifact cloud_slug: the MCP slug is the key, not the URL', () => {
+  // The slug is the MCP id (a UUID). Its two URL forms are both the same artifact: the older /code/artifact/<UUID> and the
+  // newer /artifact/<short id>. A re-publish with the other form must update the row, not add one.
+  const SLUG_A = '5f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f'
+  const OLD_A = `https://cloud.example.test/code/artifact/${SLUG_A}`
+  const NEW_A = 'https://cloud.example.test/artifact/shortA1'
+
+  it('a re-publish under the other URL form, with the same slug, updates the one row', async () => {
+    const first = await createArtifact({
+      agent_id: 'agent-s', title: 'Slug v1', kind: 'html', content: Buffer.from('<p>v1</p>'),
+      source: 'cloud:artifact', cloud_url: OLD_A, cloud_slug: SLUG_A,
+    })
+    expect(first.updated).toBe(false)
+
+    const second = await createArtifact({
+      agent_id: 'agent-s', title: 'Slug v2', kind: 'html', content: Buffer.from('<p>v2</p>'),
+      source: 'cloud:artifact', cloud_url: NEW_A, cloud_slug: SLUG_A,
+    })
+    expect(second).toEqual({ id: first.id, updated: true })
+
+    const full = await getArtifact(first.id)
+    expect(full!.cloud_url).toBe(NEW_A)
+    expect(full!.content.toString('utf-8')).toBe('<p>v2</p>')
+    expect(JSON.parse(full!.meta).slug).toBe(SLUG_A)
+    const rows = (await listArtifacts({ agent: 'agent-s' })).filter(r => r.id === first.id || r.cloud_url === NEW_A || r.cloud_url === OLD_A)
+    expect(rows).toHaveLength(1)
+  })
+
+  it('a row with only the UUID in its old URL, and no meta.slug, is matched by the slug', async () => {
+    const SLUG_B = '6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d'
+    const oldRow = await createArtifact({
+      agent_id: 'agent-s', title: 'Before slugs', kind: 'html', content: Buffer.from('<p>old</p>'),
+      source: 'cloud:artifact', cloud_url: `https://cloud.example.test/code/artifact/${SLUG_B}`,
+    })
+    const again = await createArtifact({
+      agent_id: 'agent-s', title: 'After slugs', kind: 'html', content: Buffer.from('<p>new</p>'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/shortB1', cloud_slug: SLUG_B,
+    })
+    expect(again).toEqual({ id: oldRow.id, updated: true })
+  })
+
+  it('a URL that belongs to a row which is not cloud-synced is a conflict, and that row is left alone', async () => {
+    const LOCAL_URL = 'https://cloud.example.test/artifact/localConflict1'
+    const local = await createArtifact({
+      agent_id: 'agent-s', title: 'Local keeper', kind: 'text', content: Buffer.from('keep me'), source: 'manual', cloud_url: LOCAL_URL,
+    })
+    await expect(createArtifact({
+      agent_id: 'agent-s', title: 'Try to overwrite', kind: 'text', content: Buffer.from('overwritten'),
+      source: 'cloud:artifact', cloud_url: LOCAL_URL,
+    })).rejects.toThrow(ArtifactConflictError)
+    const full = await getArtifact(local.id)
+    expect(full!.title).toBe('Local keeper')
+    expect(full!.content.toString('utf-8')).toBe('keep me')
+  })
+
+  it('a second identical publish is idempotent: updated, one row', async () => {
+    const SLUG_C = '7b8c9d0e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'
+    const url = 'https://cloud.example.test/artifact/shortC1'
+    const a = await createArtifact({ agent_id: 'agent-s', title: 'Same', kind: 'html', content: Buffer.from('<i/>'), source: 'cloud:artifact', cloud_url: url, cloud_slug: SLUG_C })
+    const b = await createArtifact({ agent_id: 'agent-s', title: 'Same', kind: 'html', content: Buffer.from('<i/>'), source: 'cloud:artifact', cloud_url: url, cloud_slug: SLUG_C })
+    expect(a.updated).toBe(false)
+    expect(b).toEqual({ id: a.id, updated: true })
+  })
+
+  it('a slug that is not a plain UUID-like key is refused', async () => {
+    await expect(createArtifact({
+      agent_id: 'agent-s', title: 'Bad slug', kind: 'text', content: Buffer.from('x'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/badSlug1', cloud_slug: 'bad%slug',
+    })).rejects.toThrow('invalid format')
+  })
+})
+
+describe('createArtifact cloud_slug: no row of another tenant or agent is replaced, and the client does not pick the key', () => {
+  it('another tenant with the same URL is refused, and its row is untouched', async () => {
+    const URL_T = 'https://cloud.example.test/artifact/tenantUrl1'
+    const other = await createArtifact({
+      agent_id: 'agent-s', tenant_id: 'tenant-x', title: 'Tenant X', kind: 'text', content: Buffer.from('x-owned'),
+      source: 'cloud:artifact', cloud_url: URL_T,
+    })
+    await expect(createArtifact({
+      agent_id: 'agent-s', title: 'Intruder', kind: 'text', content: Buffer.from('taken'),
+      source: 'cloud:artifact', cloud_url: URL_T,
+    })).rejects.toThrow(ArtifactConflictError)
+    const full = await getArtifact(other.id)
+    expect(full!.title).toBe('Tenant X')
+    expect(full!.content.toString('utf-8')).toBe('x-owned')
+  })
+
+  it('another agent with the same slug is refused, and its row is untouched', async () => {
+    const SLUG_E = '8c9d0e1f-2a3b-4c4d-8e5f-6a7b8c9d0e1f'
+    const owner = await createArtifact({
+      agent_id: 'agent-owner', title: 'Owner', kind: 'html', content: Buffer.from('<o/>'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/ownerE1', cloud_slug: SLUG_E,
+    })
+    await expect(createArtifact({
+      agent_id: 'agent-other', title: 'Other', kind: 'html', content: Buffer.from('<x/>'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/otherE1', cloud_slug: SLUG_E,
+    })).rejects.toThrow(ArtifactConflictError)
+    const full = await getArtifact(owner.id)
+    expect(full!.content.toString('utf-8')).toBe('<o/>')
+  })
+
+  it('a URL that only contains the slug is not the older form of that artifact', async () => {
+    const SLUG_F = '9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a'
+    const lookalike = await createArtifact({
+      agent_id: 'agent-s', title: 'Lookalike', kind: 'text', content: Buffer.from('keep'),
+      source: 'cloud:artifact', cloud_url: `https://cloud.example.test/code/artifact/${SLUG_F}/extra`,
+    })
+    const fresh = await createArtifact({
+      agent_id: 'agent-s', title: 'Fresh', kind: 'text', content: Buffer.from('new'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/freshF1', cloud_slug: SLUG_F,
+    })
+    expect(fresh.id).not.toBe(lookalike.id)
+    expect(fresh.updated).toBe(false)
+    expect((await getArtifact(lookalike.id))!.content.toString('utf-8')).toBe('keep')
+  })
+
+  it('a meta.slug the client sends is not a cloud key: a manual row carrying it is not matched', async () => {
+    const SLUG_G = 'ae1f2a3b-4c5d-4e6f-9a7b-8c9d0e1f2a3b'
+    const manual = await createArtifact({
+      agent_id: 'agent-s', title: 'Manual', kind: 'text', content: Buffer.from('m'),
+      source: 'manual', meta: { slug: SLUG_G },
+    })
+    const cloud = await createArtifact({
+      agent_id: 'agent-s', title: 'Cloud', kind: 'text', content: Buffer.from('c'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/cloudG1', cloud_slug: SLUG_G,
+    })
+    expect(cloud.id).not.toBe(manual.id)
+    expect(cloud.updated).toBe(false)
+    expect(JSON.parse((await getArtifact(manual.id))!.meta).slug).toBeUndefined()
+  })
+})
+
+describe('createArtifact cloud_slug: the URL clash and the tenant boundary', () => {
+  it('a slug match whose new URL is held by a second row is a conflict (not a unique-constraint error), and both rows stay as they were', async () => {
+    const SLUG_H = 'bf2a3b4c-5d6e-4f70-8a8b-9c0d1e2f3a4b'
+    const URL_FIRST = 'https://cloud.example.test/artifact/clashFirst1'
+    const URL_SECOND = 'https://cloud.example.test/artifact/clashSecond1'
+    const first = await createArtifact({
+      agent_id: 'agent-s', title: 'First', kind: 'text', content: Buffer.from('first'),
+      source: 'cloud:artifact', cloud_url: URL_FIRST, cloud_slug: SLUG_H,
+    })
+    const second = await createArtifact({
+      agent_id: 'agent-s', title: 'Second', kind: 'text', content: Buffer.from('second'),
+      source: 'cloud:artifact', cloud_url: URL_SECOND,
+    })
+    // The slug finds the first row; moving it to the second row's URL would make two rows with one cloud_url.
+    const attempt = createArtifact({
+      agent_id: 'agent-s', title: 'Move', kind: 'text', content: Buffer.from('moved'),
+      source: 'cloud:artifact', cloud_url: URL_SECOND, cloud_slug: SLUG_H,
+    })
+    await expect(attempt).rejects.toBeInstanceOf(ArtifactConflictError)
+    const a = await getArtifact(first.id)
+    const b = await getArtifact(second.id)
+    expect(a!.cloud_url).toBe(URL_FIRST)
+    expect(a!.content.toString('utf-8')).toBe('first')
+    expect(b!.cloud_url).toBe(URL_SECOND)
+    expect(b!.content.toString('utf-8')).toBe('second')
+  })
+
+  it('the same slug in another tenant is a different artifact: an insert, and the other tenant\'s row is untouched', async () => {
+    const SLUG_I = 'c03b4c5d-6e7f-4081-9b9c-0d1e2f3a4b5c'
+    const other = await createArtifact({
+      agent_id: 'agent-s', tenant_id: 'tenant-y', title: 'Tenant Y', kind: 'text', content: Buffer.from('y-owned'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/tenantYUrl1', cloud_slug: SLUG_I,
+    })
+    const mine = await createArtifact({
+      agent_id: 'agent-s', title: 'Default tenant', kind: 'text', content: Buffer.from('mine'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/defaultUrl1', cloud_slug: SLUG_I,
+    })
+    expect(mine.updated).toBe(false)
+    expect(mine.id).not.toBe(other.id)
+    const y = await getArtifact(other.id)
+    expect(y!.tenant_id).toBe('tenant-y')
+    expect(y!.title).toBe('Tenant Y')
+    expect(y!.content.toString('utf-8')).toBe('y-owned')
+    // A re-publish in the default tenant finds its own row, never the other tenant's.
+    const again = await createArtifact({
+      agent_id: 'agent-s', title: 'Default tenant v2', kind: 'text', content: Buffer.from('mine2'),
+      source: 'cloud:artifact', cloud_url: 'https://cloud.example.test/artifact/defaultUrl1', cloud_slug: SLUG_I,
+    })
+    expect(again).toEqual({ id: mine.id, updated: true })
+    expect((await getArtifact(other.id))!.title).toBe('Tenant Y')
   })
 })
 
@@ -341,6 +527,52 @@ describe('getArtifactStats', () => {
     expect(typeof stats.artifact_count).toBe('number')
     expect(typeof stats.vec_count).toBe('number')
     expect(typeof stats.vec_rebuild_suggested).toBe('boolean')
+  })
+})
+
+describe('createArtifact cloud_slug: the backfill marker does not outlive a newer write', () => {
+  // The backfill loader replaces only a row still marked meta.backfill. A live publish after the backfill makes the page
+  // newer than the reading, so the server merge must drop the marker, or the loader's re-run overwrites the newer page.
+  const SLUG_BF = '7b8c9d0e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'
+  const URL_BF = 'https://cloud.example.test/artifact/backfillBf1'
+  const base = { agent_id: 'agent-s', kind: 'html' as const, source: 'cloud:artifact', cloud_url: URL_BF, cloud_slug: SLUG_BF }
+  const metaOf = async (id: string) => JSON.parse((await getArtifact(id))!.meta) as Record<string, unknown>
+
+  it('backfill row -> a write without the marker (a hook publish) drops it, and the other keys stay', async () => {
+    const loaded = await createArtifact({
+      ...base, title: 'Read back', content: Buffer.from('<p>old reading</p>'),
+      meta: { version: 3, sha256: 'a'.repeat(64), backfill: true, shell_stripped: false },
+    })
+    expect((await metaOf(loaded.id)).backfill).toBe(true)
+
+    const published = await createArtifact({ ...base, title: 'Live', content: Buffer.from('<p>live page</p>') })
+    expect(published).toEqual({ id: loaded.id, updated: true })
+    const meta = await metaOf(loaded.id)
+    expect(meta).not.toHaveProperty('backfill')
+    // Only the marker goes; the slug and the loader's other keys are the merge's business as before.
+    expect(meta.slug).toBe(SLUG_BF)
+    expect(meta.version).toBe(3)
+    expect(meta.sha256).toBe('a'.repeat(64))
+  })
+
+  it('a backfill write sets the marker again, and an explicit backfill:false does not keep it', async () => {
+    const again = await createArtifact({
+      ...base, title: 'Read back again', content: Buffer.from('<p>second reading</p>'),
+      meta: { version: 4, sha256: 'b'.repeat(64), backfill: true },
+    })
+    expect((await metaOf(again.id)).backfill).toBe(true)
+
+    await createArtifact({ ...base, title: 'Explicit', content: Buffer.from('<p>x</p>'), meta: { backfill: false } })
+    expect(await metaOf(again.id)).not.toHaveProperty('backfill')
+  })
+
+  it('a write without any meta (the hook sends none) still drops the marker of a stored backfill row', async () => {
+    const row = await createArtifact({
+      ...base, title: 'Marked', content: Buffer.from('<p>m</p>'), meta: { backfill: true },
+    })
+    expect((await metaOf(row.id)).backfill).toBe(true)
+    await createArtifact({ ...base, title: 'Unmarked', content: Buffer.from('<p>u</p>') })
+    expect(await metaOf(row.id)).not.toHaveProperty('backfill')
   })
 })
 

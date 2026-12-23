@@ -37,6 +37,7 @@ vi.mock('../web/agent-config.js', () => ({
   readFileOr: (p: string, d: string) => { try { return readFileSync(p, 'utf-8') } catch { return d } },
 }))
 vi.mock('../web/agent-scaffold.js', () => ({ generateSkillMd: vi.fn() }))
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
 vi.mock('../web/multipart.js', () => ({ parseMultipart: vi.fn().mockReturnValue({ file: null }) }))
 vi.mock('../logger.js', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }))
 vi.mock('../db.js', () => ({
@@ -77,6 +78,16 @@ function call(method: string, path: string, body?: object, role = 'admin') {
 
 const globalDir = (n: string) => join(FAKE_HOME, '.claude', 'skills', n)
 const agentSkillDir = (a: string, n: string) => join(FAKE_PROJECT, 'agents', a, '.claude', 'skills', n)
+// macOS would take 'Name' for the directory 'name'; the assign route asks for the exact name, so the row ids it builds are
+// the ones the rows have.
+describe('POST /api/skills/:name/assign takes the exact directory name only', () => {
+  it('answers not found for another spelling and touches nothing', async () => {
+    mkdirSync(join(FAKE_HOME, '.claude', 'skills', 'exact-name'), { recursive: true })
+    const out = await call('POST', '/api/skills/Exact-Name/assign', { agents: [] })
+    expect(out.status).toBe(404)
+  })
+})
+
 const row = (id: string, content: string) => ({ id, name: id.split('/').pop(), description: '', content, tenant_id: 'fleet', is_global: 1, created_by: null, created_at: 0, updated_at: 0, status: 'live' })
 function seedGlobal(n: string, content: string) {
   mkdirSync(globalDir(n), { recursive: true })

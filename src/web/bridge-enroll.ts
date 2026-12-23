@@ -36,7 +36,7 @@ import {
   RemoteEnrollError,
 } from '../remote-enroll-core.js'
 import { enrollAuthorizedKey, type EnrollResult } from '../remote-enroll-fs.js'
-import { createDeviceKey, findDeviceKeyByInstallId, revokeDeviceKey } from './auth-device-keys.js'
+import { createDeviceKey, revokeDeviceKey, revokeEarlierDeviceKeys } from './auth-device-keys.js'
 
 export { RemoteEnrollError }
 
@@ -181,19 +181,33 @@ export async function bridgeEnroll(
     )
   }
 
-  const enrollResult = await enrollAuthorizedKey({
-    sshDir: deps.sshDir,
-    // permitopen must target the actual dashboard port, not a hardcoded 3420
-    // (INSTUX1) -- the tunnel opens exactly this endpoint.
-    restrictedLine: buildRestrictedLine(parsed, WEB_PORT),
-    installId: parsed.installId,
-  })
+  // The database row is written FIRST and authorized_keys second: a database that
+  // refuses the row leaves the file untouched.
+  const minted = await createDeviceKey(input.name, { installId: parsed.installId })
+
+  let enrollResult: EnrollResult
+  try {
+    enrollResult = await enrollAuthorizedKey({
+      sshDir: deps.sshDir,
+      // permitopen must target the actual dashboard port, not a hardcoded 3420
+      // (INSTUX1) -- the tunnel opens exactly this endpoint.
+      restrictedLine: buildRestrictedLine(parsed, WEB_PORT),
+      installId: parsed.installId,
+    })
+  } catch (err) {
+    // Take back the new row only: the earlier pairing (its key and its line) stays.
+    // A failed take-back is logged; the caller still gets the write error.
+    try {
+      await revokeDeviceKey(minted.id)
+    } catch (revokeErr) {
+      logger.error({ err: revokeErr, deviceKeyId: minted.id }, 'bridge enroll: could not remove the unused device key')
+    }
+    throw err
+  }
 
   // Replace-by-id on the device-key side too: a re-paired device must not
-  // keep its previous (possibly lost) key alive.
-  const prior = await findDeviceKeyByInstallId(parsed.installId)
-  if (prior) await revokeDeviceKey(prior.id)
-  const minted = await createDeviceKey(input.name, { installId: parsed.installId })
+  // keep its previous (possibly lost) key alive. Only after both writes held.
+  const replaced = await revokeEarlierDeviceKeys(parsed.installId, minted.id)
 
   const host = input.host ?? primaryIPv4() ?? hostname()
   const bundle = encodeBundle(
@@ -214,7 +228,7 @@ export async function bridgeEnroll(
     warnings: enrollResult.warnings,
     installId: parsed.installId,
     deviceKeyId: minted.id,
-    replacedDeviceKey: prior !== null,
+    replacedDeviceKey: replaced > 0,
     host,
     hostKeySource: resolved.source,
     bundle,

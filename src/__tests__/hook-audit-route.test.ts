@@ -238,3 +238,57 @@ describe('unrelated paths', () => {
     expect(handled).toBe(false)
   })
 })
+
+describe('POST /api/hook-audit: agent_id of an agent-bound admin token', () => {
+  function boundAdminCtx(body: object, tokenAgentId: string | undefined) {
+    const { ctx, out } = makeCtx('POST', '/api/hook-audit', body)
+    const bound = ctx as unknown as RouteContext
+    bound.role = 'admin'
+    bound.auth = { kind: 'token', tokenName: 'main-agent' }
+    bound.tokenAgentId = tokenAgentId
+    return { ctx: bound, out }
+  }
+
+  it('stamps the token agent when the body names none (watchdog handoff row)', async () => {
+    const { ctx, out } = boundAdminCtx(
+      { hook_type: 'PostToolUse', verdict: 'handoff', trigger_source: 'watchdog' },
+      'agent-main',
+    )
+    await tryHandleHookAudit(ctx)
+    expect(out.status).toBe(200)
+    const rows = await listHookAuditLog()
+    expect(rows).toHaveLength(1)
+    expect(rows[0].agent_id).toBe('agent-main')
+  })
+
+  it('keeps an explicit agent_id from the body', async () => {
+    const { ctx, out } = boundAdminCtx(
+      { hook_type: 'PostToolUse', verdict: 'deny', agent_id: 'agent-b' },
+      'agent-main',
+    )
+    await tryHandleHookAudit(ctx)
+    expect(out.status).toBe(200)
+    const rows = await listHookAuditLog()
+    expect(rows[0].agent_id).toBe('agent-b')
+  })
+
+  it('leaves agent_id null for an admin with no bound agent (operator token)', async () => {
+    const { ctx, out } = boundAdminCtx({ hook_type: 'PostToolUse', verdict: 'deny' }, undefined)
+    await tryHandleHookAudit(ctx)
+    expect(out.status).toBe(200)
+    const rows = await listHookAuditLog()
+    expect(rows[0].agent_id).toBeNull()
+  })
+
+  it('a fleet_agent token without agent_id still acts as itself (unchanged)', async () => {
+    const { ctx, out } = makeCtx('POST', '/api/hook-audit', { hook_type: 'PostToolUse', verdict: 'handoff' })
+    const fleet = ctx as unknown as RouteContext
+    fleet.role = 'fleet_agent'
+    fleet.auth = { kind: 'token', tokenName: 'agent-a' }
+    fleet.tokenAgentId = 'agent-a'
+    await tryHandleHookAudit(fleet)
+    expect(out.status).toBe(200)
+    const rows = await listHookAuditLog()
+    expect(rows[0].agent_id).toBe('agent-a')
+  })
+})

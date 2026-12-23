@@ -141,7 +141,7 @@ A Marveen többfelhasználós működésre is alkalmas: az egyes tenantok adatai
 
 | Szerepkör | Hozzáférés |
 |-----------|-----------|
-| `admin` | Teljes hozzáférés, minden tenant, adminisztrációs felület |
+| `admin` | Teljes hozzáférés, minden tenant, adminisztrációs felület. Csak globális fiók lehet (tenant nélküli, vagy `default` tenantú): más tenant esetén minden védett útvonal `403`, az olvasások is. `admin` token csak a `default` tenantot kaphatja: mással a létrehozás és a rotálás `400 invalid_value`, a visszavonás működik |
 | `agent` | Egy tenant összes adata (olvasás + írás), nincs admin |
 | `read_only` | Egy tenant adatai csak olvasásra |
 | `viewer` | Memóriák, kanban, ágensek listázása (blackboard nélkül) |

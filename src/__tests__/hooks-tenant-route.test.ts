@@ -283,6 +283,32 @@ describe('skill-gate', () => {
     expect((out.body as { skills: unknown[] }).skills).toEqual([])
   })
 
+  // An agent's own skills are canonical rows of its home tenant. agent-a serves tenant-x alone (seed), so that is its home.
+  describe('canonical rows of agents', () => {
+    beforeEach(async () => {
+      const ins = (id: string, name: string, tenant: string) =>
+        dbx.run('INSERT INTO skills (id, name, content, tenant_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', id, name, 'x', tenant)
+      await ins('agent/agent-b/shared-name', 'shared-name', 'tenant-y')
+      await ins('agent/agent-a/mine', 'mine', 'tenant-x')
+      await ins('agent/agent-a/stale', 'stale', 'tenant-y')
+    })
+    const listed = async (name: string) => ((await gate([target('skill', name)])).body as { skills: { id: string; names: string[] }[] }).skills
+
+    it('the row of another agent does not match the caller\'s call of that name', async () => {
+      expect(await listed('shared-name')).toEqual([])
+    })
+
+    it('the caller\'s own row of its home tenant is not gated', async () => {
+      expect(await listed('mine')).toEqual([])
+    })
+
+    it('the caller\'s own row of another tenant stays gated, under the directory name of its file', async () => {
+      const rows = await listed('stale')
+      expect(rows.map((s) => s.id)).toEqual(['agent/agent-a/stale'])
+      expect(rows[0]!.names).toContain('stale')
+    })
+  })
+
   // The gate reads a bounded head of every skill (HOOK_SKILL_HEAD_CHARS) and the full content only when the head cannot decide.
   // These cells pin that the answer stays EXACTLY the one a full read gives: a long frontmatter is not a way past the gate.
   describe('the bounded head read', () => {

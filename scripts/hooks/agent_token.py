@@ -138,6 +138,48 @@ def agent_id_from_env(install=None):
     return None
 
 
+def _agent_under(path, install):
+    """The id when `path` is <install>/agents/<id>[/...]; '' when it is the install itself; None otherwise."""
+    path = os.path.normpath(path)
+    agents_root = os.path.join(install, "agents")
+    if path.startswith(agents_root + os.sep):
+        return path[len(agents_root) + 1:].split(os.sep)[0] or None
+    if path == install:
+        return ""
+    return None
+
+
+def trusted_agent_id(install=None):
+    """The agent the launcher started this process for, or None when the environment names nobody. CLAUDE_CONFIG_DIR
+    first (a sub-agent has its own under agents/<id>), then CLAUDE_PROJECT_DIR (the directory the session started in:
+    agents/<id>, or the install itself for the main agent). A tool call cannot change the environment of a hook process,
+    so this does not follow the event's cwd. Never raises."""
+    try:
+        install = os.path.normpath(install or install_dir())
+        config = os.environ.get(_ENV_CONFIG_DIR)
+        if config:
+            found = _agent_under(config, install)
+            if found:
+                return found
+        project = os.environ.get("CLAUDE_PROJECT_DIR")
+        if project:
+            found = _agent_under(project, install)
+            if found:
+                return found
+            if found == "":
+                return main_agent_id(install)
+        return None
+    except BaseException:  # noqa: BLE001 -- a failure here names nobody; the caller keeps its own identity
+        return None
+
+
+def send_identity(cwd_id, install=None):
+    """The agent a hook SENDS as: the launcher's agent (trusted_agent_id) when it names one, else the id the event's cwd
+    gave (cwd_id), as before. The token and the body id of a send both come from this one value. The decision of the
+    gate (the agent its checks judge) is not this: a gate keeps its own identity for that."""
+    return trusted_agent_id(install) or cwd_id
+
+
 def agent_token_path(agent_id, install=None):
     install = install or install_dir()
     if agent_id and agent_id == main_agent_id(install):

@@ -390,7 +390,9 @@ def _notify_hook_audit(agent_id, session_id, tool_name, reason, content_hash):
     pattern actually matched -- see the FORK ADAPTATION docstring section for
     why a clean page gets no dashboard row. Never raises, never affects the
     hook's own exit code (this hook never blocks)."""
-    auth = agent_token.resolve(agent_id=agent_id, store_dir=os.path.join(_project_root(), "store"))
+    # The token and the body id of the send: the launcher's agent when it names one (see agent_token.send_identity).
+    sender = agent_token.send_identity(agent_id)
+    auth = agent_token.resolve(agent_id=sender, store_dir=os.path.join(_project_root(), "store"))
     if not auth.token:
         return
     try:
@@ -398,7 +400,7 @@ def _notify_hook_audit(agent_id, session_id, tool_name, reason, content_hash):
             urllib.request.Request(
                 f"http://localhost:{_web_port()}/api/hook-audit",
                 data=json.dumps({
-                    "agent_id": agent_id,
+                    "agent_id": sender,
                     "hook_type": "PostToolUse",
                     "verdict": "allow",
                     "tool_name": tool_name,

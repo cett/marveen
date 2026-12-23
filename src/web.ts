@@ -8,7 +8,7 @@ import { PROJECT_ROOT, WEB_HOST, DASHBOARD_PUBLIC_URL, DASHBOARD_ALLOWED_ORIGINS
 import { loadOrCreateDashboardToken } from './web/dashboard-auth.js'
 import { loadOrCreateClaimSigningKey } from './web/claim-signature.js'
 import { getRbacMode } from './web/rbac-mode.js'
-import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, type AuthResult } from './web/auth-gate.js'
+import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, answerScopedAdminRefusal, type AuthResult } from './web/auth-gate.js'
 import { isTenantContextBootstrapRoute } from './web/tenant-context-bootstrap.js'
 import { sweepExpiredSessions } from './web/auth-sessions.js'
 import { sweepExpiredDeviceKeys } from './web/auth-device-keys.js'
@@ -345,6 +345,9 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
     // tenant is resolved (resolveTenantId would map it to 'default'), instead of the 500 the route context's non-empty
     // id check used to throw.
     if (answerInvalidTenantToken(auth, path, method, res)) return
+    // The admin role is accepted only for a global account: 403 here, before the RBAC gate (so shadow mode does not
+    // open it) and before any route or request context.
+    if (answerScopedAdminRefusal(auth, path, method, res)) return
     // RBAC gate: role + permission enforcement, hard or shadow, controlled by
     // the RBAC_MODE system_config row (getRbacMode(), enforce unless shadow was asked for by name on
     // the Settings page). In shadow mode the gate only records would-deny entries and blocks nothing.
@@ -880,6 +883,10 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       // Skills that are in the DB but not on disk (fresh restore, regen switched off, a failed write): say so once.
       const gaps = await findSkillFileGaps()
       const missing = gaps.skillFiles.length + gaps.companionFiles.length + gaps.tenantCopies.length
+      if (gaps.foreignRows) {
+        // A count only: the ids are the data of another tenant.
+        logger.warn({ rows: gaps.foreignRows.length }, 'Canonical skill rows belong to a tenant that is not the home tenant of their agent; no file is generated from them (see `npx tsx scripts/regen-skills.ts --check`)')
+      }
       if (missing > 0) {
         logger.warn(
           { skills: gaps.skillFiles.length, companionFiles: gaps.companionFiles.length, tenantCopies: gaps.tenantCopies.length, sample: [...gaps.skillFiles, ...gaps.companionFiles, ...gaps.tenantCopies].slice(0, 5) },

@@ -57,6 +57,7 @@ vi.mock('../web/atomic-write.js', () => ({
     require('node:fs').writeFileSync(path, content)
   }),
 }))
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
 vi.mock('../web/multipart.js', () => ({
   parseMultipart: vi.fn().mockReturnValue({ file: null }),
 }))
@@ -250,6 +251,7 @@ describe('tryHandleSkills', () => {
 
   it('PUT /api/skills/project-skill?agent=marveen updates main-agent local skill', async () => {
     const { ctx, out } = makeCtx('PUT', '/api/skills/project-skill?agent=marveen', { content: '---\nname: project-skill\ndescription: Updated\n---\n# Updated\n' })
+    Object.assign(ctx, { role: 'admin', auth: { kind: 'token', tokenName: 'probe' } })
     expect(await tryHandleSkills(ctx)).toBe(true)
     expect(out.body.ok).toBe(true)
   })

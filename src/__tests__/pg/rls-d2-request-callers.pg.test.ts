@@ -295,21 +295,24 @@ describe('U11: the api_tokens writers open their named job INSIDE the db functio
   }
   const asTenant = (fn: () => Promise<unknown>): Promise<unknown> => runAs.tenant('tenant-t1', fn)
 
-  async function seededToken(db: PgTestDb, agentId: string | null = null): Promise<number> {
-    const r = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id) VALUES ($1, 'probe-d2', 'admin', 'tenant-t1', 1, $2) RETURNING id", [sha('d'), agentId])
+  // An admin token takes the default tenant only, so the cells that write an admin row run in that tenant's context.
+  const asDefaultTenant = (fn: () => Promise<unknown>): Promise<unknown> => runAs.tenant('default', fn)
+
+  async function seededToken(db: PgTestDb, agentId: string | null = null, tenant = 'tenant-t1'): Promise<number> {
+    const r = await db.pool.query("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id) VALUES ($1, 'probe-d2', 'admin', $2, 1, $3) RETURNING id", [sha('d'), tenant, agentId])
     return r.rows[0].id as number
   }
 
   it('api-token-insert: a mint from a tenant context runs in its job', async () => {
     await bootedDb()
-    const seen = await measured(asTenant, () => mintApiToken({ tokenHash: sha('a'), name: 'probe-d2', role: 'admin', tenantId: 'tenant-t1', createdAt: 1, expiresAt: null }))
+    const seen = await measured(asDefaultTenant, () => mintApiToken({ tokenHash: sha('a'), name: 'probe-d2', role: 'admin', tenantId: 'default', createdAt: 1, expiresAt: null }))
     expect(seen.jobs[D2_JOBS.insertApiToken]).toBeGreaterThan(0)
     expect(seen.escalations).toBe(0)
   })
   it('api-token-rotate: a rotation from a tenant context runs in its job', async () => {
     const db = await bootedDb()
-    const id = await seededToken(db)
-    const seen = await measured(asTenant, () => rotateApiTokenInScope(id, sha('b'), 2, null))
+    const id = await seededToken(db, null, 'default')
+    const seen = await measured(asDefaultTenant, () => rotateApiTokenInScope(id, sha('b'), 2, null))
     expect(seen.jobs[D2_JOBS.rotateApiToken]).toBeGreaterThan(0)
     expect(seen.escalations).toBe(0)
   })

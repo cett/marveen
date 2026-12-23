@@ -10,6 +10,8 @@ import { join } from 'node:path'
 // it), so the fake DB has to remember what the route stored.
 const { skillStore } = vi.hoisted(() => ({ skillStore: new Map<string, any>() }))
 
+vi.mock('../db/skill-home.js', async () => (await import('./helpers/skill-home-fake.js')).fakeSkillHome())
+
 vi.mock('../db.js', () => ({
   getSkill: vi.fn().mockImplementation((id: string) => Promise.resolve(skillStore.get(id))),
   createSkill: vi.fn().mockImplementation((opts: any) => {
@@ -64,7 +66,8 @@ function fakeCtxWithBody(path: string, method: string, bodyObj: object): { ctx: 
     destroy() {},
   }
   const url = new URL(`http://localhost:3420${path}`)
-  const ctx = { req, res, path: url.pathname, method, url } as RouteContext
+  // the caller of an agent-local write: the main-agent / operator token (a global admin), as the web server resolves it
+  const ctx = { req, res, path: url.pathname, method, url, role: 'admin', auth: { kind: 'token', tokenName: 'probe' } } as unknown as RouteContext
   return { ctx, out }
 }
 

@@ -6,6 +6,9 @@ import { runAs, SKILL_GRANTS_JOB } from './db/context.js'
 import type { SkillActor } from './db/skill-revisions.js'
 import { MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES_PER_SKILL, normalizeSkillRelPath } from './skill-files.js'
 import { stripGeneratedHeader } from './skill-header.js'
+import { isInstallSkill } from './skill-class.js'
+import { resolveNewSkillRowTenant } from './db/skill-home.js'
+import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ID_TAKEN_HINT } from './web/skill-write-refusal.js'
 import { tenantSkillDirName } from './web/skill-regen.js'
 
 // DB side of scripts/hooks/skill-sql-sync.py: a skill file an agent edited on
@@ -27,12 +30,17 @@ export interface SkillSyncResult {
   /** True when the write-back was queued for review instead of landing live (a distinct outcome from `ignored`: the
    *  hook surfaces this one to the agent as additionalContext, the way it already does for a failed write-back). */
   pending?: boolean
+  /** True for a named refusal of a new row (shared agent, id taken): the route answers 409. */
+  conflict?: boolean
   message: string
 }
 
 const done = (message: string): SkillSyncResult => ({ ok: true, message })
 const ignored = (message: string): SkillSyncResult => ({ ok: true, ignored: true, message })
 const pending = (message: string): SkillSyncResult => ({ ok: true, pending: true, message })
+const conflict = (message: string): SkillSyncResult => ({ ok: false, conflict: true, message })
+/** A companion file that is not stored is not a success: the file on disk and the row differ, and the caller is told. */
+const notStored = (message: string): SkillSyncResult => ({ ok: false, ignored: true, message })
 
 /** True when the agent has an enabled availability row for the skill's owning
  *  tenant or for a tenant it is granted to (the recipients regen writes to).
@@ -58,7 +66,8 @@ async function touchContent(skillId: string, content: string, actor: SkillActor)
   return null
 }
 
-/** A plain SKILL.md (global/<dir> or agent/<id>/<dir>): update the row, or create it as a fleet skill. */
+/** A plain SKILL.md (global/<dir> or agent/<id>/<dir>): update the row, or create it (a global skill as 'fleet', an
+ *  agent's own in the agent's home tenant). */
 export async function syncSkillContent(skillId: string, content: string, actor: SkillActor): Promise<SkillSyncResult> {
   if (!SKILL_ID.test(skillId)) return { ok: false, message: 'skill_id is not a file-backed skill id' }
   if (await getSkill(skillId)) {
@@ -67,7 +76,15 @@ export async function syncSkillContent(skillId: string, content: string, actor: 
   } else {
     const now = Math.floor(Date.now() / 1000)
     const name = skillId.slice(skillId.lastIndexOf('/') + 1)
-    const created = await insertFleetSkillFromFile(skillId, name, stripGeneratedHeader(content), skillId.startsWith('global/'), now, actor, SYNC_SOURCE, { gatePrivilege: true })
+    const tenantId = await resolveNewSkillRowTenant(skillId)
+    if (tenantId === null) return conflict(SHARED_AGENT_SKILL_HINT)
+    let created
+    try {
+      created = await insertFleetSkillFromFile(skillId, name, stripGeneratedHeader(content), skillId.startsWith('global/'), now, actor, SYNC_SOURCE, { gatePrivilege: true }, tenantId)
+    } catch (err) {
+      if (!isSkillIdTakenError(err)) throw err
+      return conflict(SKILL_ID_TAKEN_HINT)
+    }
     if (created.outcome === 'pending') return pending(`new skill ${skillId} queued for review (touches privilege), not yet live in the DB`)
   }
   return done(`upserted ${skillId}`)
@@ -81,7 +98,7 @@ export async function syncTenantSkill(headerId: string, agentId: string, dirName
   if (!SEGMENT.test(agentId)) return { ok: false, message: 'agent_id must be a plain agent name' }
   if (dirName !== tenantSkillDirName(headerId)) return ignored(`tenant header id ${headerId} does not match directory ${dirName}, ignored`)
   const row = await getSkill(headerId)
-  if (!row || row.tenant_id === 'fleet') return ignored(`no tenant skill ${headerId} in the DB, ignored`)
+  if (!row || isInstallSkill(row)) return ignored(`no tenant skill ${headerId} in the DB, ignored`)
   if (!await agentQualifies(headerId, row.tenant_id, agentId)) return ignored(`agent ${agentId} does not qualify for tenant skill ${headerId}, ignored`)
   const gated = await touchContent(headerId, content, actor)
   if (gated) return gated
@@ -95,19 +112,19 @@ export async function syncCompanionFile(
   skillId: string, relPath: string, content: Buffer, mode: number | undefined, tenantAgent: string | null, actor: SkillActor,
 ): Promise<SkillSyncResult> {
   const rel = normalizeSkillRelPath(relPath)
-  if (!rel) return ignored(`companion path ${relPath} not accepted, ignored`)
-  if (content.length > MAX_SKILL_FILE_BYTES) return ignored(`companion ${rel} over the size limit, ignored`)
+  if (!rel) return notStored(`companion path ${relPath} not accepted, ignored`)
+  if (content.length > MAX_SKILL_FILE_BYTES) return notStored(`companion ${rel} over the size limit, ignored`)
   const row = await getSkill(skillId)
-  if (!row) return ignored(`no skill ${skillId} in the DB yet, companion ignored`)
+  if (!row) return notStored(`no skill ${skillId} in the DB yet, companion ignored`)
   if (tenantAgent !== null) {
     if (!SEGMENT.test(tenantAgent)) return { ok: false, message: 'tenant_agent must be a plain agent name' }
-    if (row.tenant_id === 'fleet' || !await agentQualifies(skillId, row.tenant_id, tenantAgent)) {
-      return ignored(`agent ${tenantAgent} does not qualify for tenant skill ${skillId}, ignored`)
+    if (isInstallSkill(row) || !await agentQualifies(skillId, row.tenant_id, tenantAgent)) {
+      return notStored(`agent ${tenantAgent} does not qualify for tenant skill ${skillId}, ignored`)
     }
   }
   if (!await getSkillFile(skillId, rel)) {
     const n = await countSkillFiles(skillId)
-    if (n >= MAX_SKILL_FILES_PER_SKILL) return ignored(`skill ${skillId} already has ${n} companion files, ignored`)
+    if (n >= MAX_SKILL_FILES_PER_SKILL) return notStored(`skill ${skillId} already has ${n} companion files, ignored`)
   }
   const result = await putSkillFile(skillId, rel, content, mode, actor, SYNC_SOURCE, { gatePrivilege: true })
   if (result.outcome === 'pending') return pending(`companion ${rel} of ${skillId} queued for review (touches privilege), not yet live in the DB`)

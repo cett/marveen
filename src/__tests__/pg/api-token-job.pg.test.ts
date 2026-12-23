@@ -95,11 +95,14 @@ describe('the db functions THROW in an agent, viewer, public or missing context 
 // ---- a tenant context: its own tenant only -------------------------------------------------------------------------------
 
 describe('a tenant context writes its own tenant and nothing else', () => {
-  it('mint for its own tenant: the admin token lands (the job carries it)', async () => {
-    const input = mintInput('tenant-t1', 'admin')
+  it('mint for its own tenant: the token lands (the job carries it); an admin token takes the default tenant only', async () => {
+    const input = mintInput('tenant-t1', 'read_only')
     const row = await runAs.tenant('tenant-t1', () => mintApiToken(input))
-    expect(row).toMatchObject({ tenant_id: 'tenant-t1', role: 'admin' })
+    expect(row).toMatchObject({ tenant_id: 'tenant-t1', role: 'read_only' })
     expect(await countByName(input.name)).toBe(1)
+    const admin = mintInput('tenant-t1', 'admin')
+    expect(await failure(runAs.tenant('tenant-t1', () => mintApiToken(admin)))).toMatchObject({ reason: 'admin_not_default' })
+    expect(await countByName(admin.name)).toBe(0)
   })
 
   it.each(['admin', 'read_only'])('mint a %s token for ANOTHER tenant: throws ApiTokenTenantMismatchError, no row', async (role) => {
@@ -116,13 +119,25 @@ describe('a tenant context writes its own tenant and nothing else', () => {
     expect(await replacementsOf(target.id)).toBe(0)
   })
 
-  it('rotate and revoke of its OWN admin token work, and the replacement keeps tenant, name and role', async () => {
-    const own = await seed('tenant-t1', 'admin')
+  it('rotate and revoke of its OWN token work, and the replacement keeps tenant, name and role', async () => {
+    const own = await seed('tenant-t1', 'read_only')
     const next = await runAs.tenant('tenant-t1', () => rotateApiTokenInScope(own.id, hashOf(), NOW, null))
-    expect(next).toMatchObject({ tenant_id: 'tenant-t1', role: 'admin', name: own.name, rotated_from: own.id })
+    expect(next).toMatchObject({ tenant_id: 'tenant-t1', role: 'read_only', name: own.name, rotated_from: own.id })
     expect((await rowOf(own.id))?.revoked_at).toBe(NOW)
     const revoked = await runAs.tenant('tenant-t1', () => revokeApiTokenInScope(next.id, NOW + 5))
     expect(revoked.id).toBe(next.id)
+    expect((await rowOf(next.id))?.revoked_at).toBe(NOW + 5)
+  })
+
+  // An admin row is writable by a privileged context only (migration 0011): these writes succeed through the job alone.
+  it("an admin token of the default tenant, from that tenant's context: mint, rotate and revoke work (the job carries the admin row)", async () => {
+    const input = mintInput('default', 'admin')
+    const minted = await runAs.tenant('default', () => mintApiToken(input))
+    expect(minted).toMatchObject({ tenant_id: 'default', role: 'admin' })
+    const next = await runAs.tenant('default', () => rotateApiTokenInScope(minted.id, hashOf(), NOW, null))
+    expect(next).toMatchObject({ tenant_id: 'default', role: 'admin', name: input.name, rotated_from: minted.id })
+    expect((await rowOf(minted.id))?.revoked_at).toBe(NOW)
+    await runAs.tenant('default', () => revokeApiTokenInScope(next.id, NOW + 5))
     expect((await rowOf(next.id))?.revoked_at).toBe(NOW + 5)
   })
 
@@ -152,13 +167,21 @@ describe('an admin session (no tenant) and a system job act on any tenant, with 
     ['a system job', (fn) => runAs.system('probe-job', fn)],
   ]
 
-  it.each(OPENERS)('%s: mints, rotates and revokes a tenant-t2 admin token', async (_label, open) => {
-    const input = mintInput('tenant-t2', 'admin')
+  it.each(OPENERS)('%s: mints, rotates and revokes a tenant-t2 token', async (_label, open) => {
+    const input = mintInput('tenant-t2', 'read_only')
     const minted = await open(() => mintApiToken(input)) as { id: number; tenant_id: string }
     expect(minted.tenant_id).toBe('tenant-t2')
     const rotated = await open(() => rotateApiTokenInScope(minted.id, hashOf(), NOW, null)) as { id: number; tenant_id: string }
     expect(rotated.tenant_id).toBe('tenant-t2')
     expect((await rowOf(minted.id))?.revoked_at).toBe(NOW)
+    await open(() => revokeApiTokenInScope(rotated.id, NOW + 1))
+    expect((await rowOf(rotated.id))?.revoked_at).toBe(NOW + 1)
+  })
+
+  it.each(OPENERS)('%s: mints, rotates and revokes a default-tenant admin token', async (_label, open) => {
+    const minted = await open(() => mintApiToken(mintInput('default', 'admin'))) as { id: number }
+    const rotated = await open(() => rotateApiTokenInScope(minted.id, hashOf(), NOW, null)) as { id: number; role: string }
+    expect(rotated.role).toBe('admin')
     await open(() => revokeApiTokenInScope(rotated.id, NOW + 1))
     expect((await rowOf(rotated.id))?.revoked_at).toBe(NOW + 1)
   })
@@ -197,8 +220,8 @@ describe('rotation edge cases', () => {
   })
 
   it('two rotations of the same token at once: exactly one wins, the other is "already revoked", one replacement exists', async () => {
-    const target = await seed('tenant-t1', 'admin')
-    const results = await Promise.all([1, 2].map(() => failure(runAs.tenant('tenant-t1', () => rotateApiTokenInScope(target.id, hashOf(), NOW, null)))))
+    const target = await seed('default', 'admin')
+    const results = await Promise.all([1, 2].map(() => failure(runAs.tenant('default', () => rotateApiTokenInScope(target.id, hashOf(), NOW, null)))))
     expect(results.filter((r) => r === undefined)).toHaveLength(1)
     expect(results.filter((r) => r instanceof ApiTokenAlreadyRevokedError)).toHaveLength(1)
     expect(await replacementsOf(target.id)).toBe(1)
@@ -274,19 +297,33 @@ async function call(method: string, path: string, who: Who, body?: unknown): Pro
   return out
 }
 
-describe('the token routes as a tenant-t1 admin bearer: an admin token can be minted, rotated and revoked', () => {
-  it('mint, rotate and revoke an ADMIN token of its own tenant: 201, 200, 200, with the rows as the oracle', async () => {
-    const name = nameOf('probe-route-admin')
-    const minted = await call('POST', '/api/admin/tokens', TENANT_1_ADMIN, { name, role: 'admin', tenant_id: 'tenant-t1' })
+describe('the token routes as a tenant-t1 admin bearer: its own tenant; an admin token takes the default tenant only', () => {
+  it('mint, rotate and revoke a token of its own tenant: 201, 200, 200, with the rows as the oracle', async () => {
+    const name = nameOf('probe-route-own')
+    const minted = await call('POST', '/api/admin/tokens', TENANT_1_ADMIN, { name, role: 'read_only', tenant_id: 'tenant-t1' })
     expect(minted.status, JSON.stringify(minted.body)).toBe(201)
-    expect(await rowOf(minted.body.id)).toMatchObject({ tenant_id: 'tenant-t1', role: 'admin', revoked_at: null })
+    expect(await rowOf(minted.body.id)).toMatchObject({ tenant_id: 'tenant-t1', role: 'read_only', revoked_at: null })
     const rotated = await call('POST', `/api/admin/tokens/${minted.body.id}/rotate`, TENANT_1_ADMIN, {})
     expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
     expect((await rowOf(minted.body.id))?.revoked_at).not.toBeNull()
-    expect(await rowOf(rotated.body.id)).toMatchObject({ tenant_id: 'tenant-t1', role: 'admin', revoked_at: null })
+    expect(await rowOf(rotated.body.id)).toMatchObject({ tenant_id: 'tenant-t1', role: 'read_only', revoked_at: null })
     const revoked = await call('DELETE', `/api/admin/tokens/${rotated.body.id}/revoke`, TENANT_1_ADMIN)
     expect(revoked.status, JSON.stringify(revoked.body)).toBe(200)
     expect((await rowOf(rotated.body.id))?.revoked_at).not.toBeNull()
+  })
+
+  it('an admin token of its own tenant: mint and rotate are 400 with nothing written, revoke works', async () => {
+    const name = nameOf('probe-route-admin')
+    const minted = await call('POST', '/api/admin/tokens', TENANT_1_ADMIN, { name, role: 'admin', tenant_id: 'tenant-t1' })
+    expect(minted.status, JSON.stringify(minted.body)).toBe(400)
+    expect(minted.body).toMatchObject({ error: 'invalid_value', field: 'tenant_id' })
+    expect(await countByName(name)).toBe(0)
+    const stored = await seed('tenant-t1', 'admin')
+    const rotated = await call('POST', `/api/admin/tokens/${stored.id}/rotate`, TENANT_1_ADMIN, {})
+    expect(rotated.status, JSON.stringify(rotated.body)).toBe(400)
+    expect(await rowOf(stored.id)).toMatchObject({ revoked_at: null })
+    expect(await replacementsOf(stored.id)).toBe(0)
+    expect((await call('DELETE', `/api/admin/tokens/${stored.id}/revoke`, TENANT_1_ADMIN)).status).toBe(200)
   })
 
   it('an omitted tenant_id means the NEUTRAL default, which is not the tenant of a tenant-t1 admin: 403, no row', async () => {
@@ -305,10 +342,10 @@ describe('the token routes as a tenant-t1 admin bearer: an admin token can be mi
   })
 
   it('a global admin session (no tenant) acts on any tenant through the same path', async () => {
-    const t2 = await seed('tenant-t2', 'admin')
+    const t2 = await seed('tenant-t2', 'read_only')
     const rotated = await call('POST', `/api/admin/tokens/${t2.id}/rotate`, GLOBAL_ADMIN, {})
     expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
-    expect(await rowOf(rotated.body.id)).toMatchObject({ tenant_id: 'tenant-t2', role: 'admin' })
+    expect(await rowOf(rotated.body.id)).toMatchObject({ tenant_id: 'tenant-t2', role: 'read_only' })
     expect((await call('DELETE', `/api/admin/tokens/${rotated.body.id}/revoke`, GLOBAL_ADMIN)).status).toBe(200)
   })
 
