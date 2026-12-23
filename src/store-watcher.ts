@@ -43,7 +43,9 @@ const SYSTEM_FILES = new Set([
 // \.deprecated$ covers config-overrides.json.deprecated (S8B): the file gets
 // renamed to this suffix as the one-time retirement migration runs, and that
 // rename must not surface as a "new agent-created file" audit row.
-const SYSTEM_RE = /\.pid$|\.tmp$|\.tmp\.[a-f0-9]+$|\.migrated$|\.bak$|\.deprecated$|^\.DS_Store$/
+// The database files renamed aside (claudeclaw.db, -wal, -shm with a .frozen suffix) are not new agent files. Only
+// these three names: any other *.frozen file stays audited.
+const SYSTEM_RE = /^claudeclaw\.db(?:-wal|-shm)?\.frozen$|\.pid$|\.tmp$|\.tmp\.[a-f0-9]+$|\.migrated$|\.bak$|\.deprecated$|^\.DS_Store$/
 
 // Filenames whose presence is sensitive; the audit row is flagged so the UI
 // can show a sanitised label instead of hinting at secret values.
