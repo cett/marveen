@@ -99,6 +99,15 @@ describe('GET /api/status', () => {
     expect(out.overall).toBe('degraded')
   })
 
+  it.each([
+    ['before', [{ name: 'API' }, component('API', 'operational')]],
+    ['after', [component('API', 'operational'), { name: 'API' }]],
+  ])('does not let an operational duplicate stand in for an entry without a state listed %s it', async (_name, components) => {
+    const out = await statusOf(components)
+    expect(out.components).toEqual([{ name: 'API' }])
+    expect(out.overall).toBe('degraded')
+  })
+
   it('drops group containers, and a group does not decide the overall state', async () => {
     const out = await statusOf([component('Group', 'major_outage', true), component('Leaf', 'operational')])
     expect(out.components).toEqual([{ name: 'Leaf', status: 'operational' }])
@@ -130,6 +139,7 @@ describe('GET /api/status', () => {
     const json = vi.fn(async () => ({ components: [component('API', 'operational')] }))
     const out = await statusFor({ ok: false, json })
     expect(out).toMatchObject({ overall: 'unknown', components: [] })
+    expect(out).not.toHaveProperty('error')
     expect(json).not.toHaveBeenCalled()
   })
 

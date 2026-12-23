@@ -7080,10 +7080,13 @@ paths:
                     description: Epoch milliseconds.
                   error:
                     type: string
-                    description: Present when the fetch failed.
+                    description: >
+                      Present only when the fetch threw (network error, timeout or an
+                      unreadable body). A non-2xx answer from the status service gives
+                      `unknown` with an empty list and no `error`.
                   hint:
                     type: string
-                    description: Present when the fetch failed.
+                    description: Present together with `error`.
 
   /overview:
     get:

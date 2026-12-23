@@ -46,9 +46,11 @@ async function loadStatusOnce() {
       degraded: () => t('status.overall.degraded'),
       unknown: () => t('status.overall.unknown'),
     }
+    // A refused or failed request also answers with JSON ({ error }), and a body
+    // without a known state would leave the status line empty: both are failures.
+    if (!res.ok || !Object.hasOwn(overallLabels, data.overall)) throw new Error('no status in the answer')
     overallEl.className = `status-overall ${data.overall}`
-    const overallLabelRaw = overallLabels[data.overall]
-    overallEl.textContent = overallLabelRaw ? (typeof overallLabelRaw === 'function' ? overallLabelRaw() : overallLabelRaw) : data.overall
+    overallEl.textContent = overallLabels[data.overall]()
 
     // Services grid: real per-service status from the Statuspage components API
     // (data.components). If the components feed is unavailable we say so

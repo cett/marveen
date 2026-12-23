@@ -23,8 +23,9 @@ export async function tryHandleStatus(ctx: RouteContext): Promise<boolean> {
         // walked character by character and reported as degraded).
         for (const c of Array.isArray(compData.components) ? compData.components : []) {
           if (c.group) continue // group containers are not services
-          const seen = byName.get(c.name)
-          if (seen === undefined || seen === 'operational') byName.set(c.name, c.status)
+          // has(), not a test on the value: a service listed without a state is not
+          // operational, and a later operational duplicate must not replace it.
+          if (!byName.has(c.name) || byName.get(c.name) === 'operational') byName.set(c.name, c.status)
         }
         components = Array.from(byName, ([name, status]) => ({ name, status }))
       }
