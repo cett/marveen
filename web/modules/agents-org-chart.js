@@ -1,107 +1,56 @@
-// Agents page: grid / radial org-chart view toggle (split out of agents.js).
-// Page-level view-toggle, not a modal tab. The radial chart REPLACED the old tree view (drag-and-drop included): who reports
-// to whom is edited on the Team tab of the agent card.
+// Agents page: grid / live fleet view toggle (split out of agents.js).
+// Page-level view-toggle, not a modal tab. The live view REPLACED the radial org chart: it shows the fleet as a graph of
+// state, the last tool, messages in transit and context use, with a card and a feed (see fleet-live.js). Who reports to
+// whom is edited on the Team tab of the agent card.
+//
+// The live view opens its stream only while it is shown: leaving the agents page or switching to the grid closes it.
 
-import { t } from './i18n.js'
-import { escapeHtml } from './util.js'
-import { avatarBust, setAgentsActiveView } from './agents.js'
+import { setAgentsActiveView } from './agents.js'
 import { openAgentDetail } from './agents-detail.js'
-import { layoutRadial } from './org-radial-layout.js'
-import { renderRadialSvg } from './org-radial-svg.js'
-import { wireRadialEvents } from './org-radial-events.js'
+import { mountFleetLive } from './fleet-live.js'
 
-// === Radial org chart: one SVG per tenant ===
-// Display only (no drag-and-drop): the reporting lines are edited on the Team tab of the agent card. The geometry is
-// org-radial-layout.js, the markup org-radial-svg.js; this part fetches, builds the headers and wires the events.
-let radialMainAgentId = null
-let radialWired = false
+let live = null
 
-async function loadRadialGraph() {
-  const container = document.getElementById('radialGraph')
-  if (!container) return
-  container.innerHTML = '<div class="team-empty">' + t('team.loading') + '</div>'
-  try {
-    const res = await fetch('/api/team/graph?view=tenants')
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    renderRadialGraph(container, await res.json())
-  } catch (err) {
-    container.innerHTML = `<div class="team-empty">${escapeHtml(t('team.error', { msg: (err && err.message) || err }))}</div>`
-  }
+function liveRoot() {
+  return document.getElementById('agentsLiveView')
 }
 
-function radialAvatarUrl(id) {
-  return id === radialMainAgentId
-    ? `/api/marveen/avatar${avatarBust()}`
-    : `/api/agents/${encodeURIComponent(id)}/avatar${avatarBust()}`
+function mountLive() {
+  if (live) return live
+  const root = liveRoot()
+  if (!root) return null
+  // ?fleetFixture=1 shows the test data instead of the server stream, for looking at the view before the stream exists
+  const fixture = new URLSearchParams(window.location.search).has('fleetFixture')
+  live = mountFleetLive(root, { openAgentDetail, fixture })
+  return live
 }
 
-function renderRadialGraph(container, data) {
-  radialMainAgentId = data.mainAgentId || null
-  container.innerHTML = ''
-  const tenants = (data.tenants || []).filter((tn) => Array.isArray(tn.nodes) && tn.nodes.length > 0)
-  if (!tenants.length) {
-    container.innerHTML = `<div class="team-empty">${escapeHtml(t('team.radial.empty'))}</div>`
-    return
-  }
-  tenants.forEach((tn, index) => {
-    const name = tn.name || tn.id
-    const section = document.createElement('section')
-    section.className = 'org-radial-tenant'
-    const head = document.createElement('div')
-    head.className = 'org-radial-head'
-    const h = document.createElement('h3')
-    h.className = 'org-radial-name'
-    h.textContent = name
-    const count = document.createElement('span')
-    count.className = 'org-radial-count'
-    count.textContent = t('team.radial.count', { n: tn.nodes.length })
-    head.append(h, count)
-    section.appendChild(head)
-    const layout = layoutRadial({ rootId: tn.rootId, nodes: tn.nodes, edges: tn.edges || [] })
-    if (!layout.clean) {
-      // never draw a picture with overlapping boxes: say so instead
-      const warn = document.createElement('div')
-      warn.className = 'team-empty'
-      warn.textContent = t('team.radial.layout_error')
-      section.appendChild(warn)
-    } else {
-      const holder = document.createElement('div')
-      // renderRadialSvg escapes every value it writes
-      holder.innerHTML = renderRadialSvg(tn, layout, {
-        index,
-        avatarUrl: radialAvatarUrl,
-        a11yLabel: ({ label, title, running }) =>
-          [label, title, running ? t('team.radial.state_running') : t('team.radial.state_stopped')].filter(Boolean).join(', '),
-        hiddenLabel: (n) => t('team.radial.hidden', { n }),
-        ariaLabel: t('team.radial.picture', { tenant: name, n: tn.nodes.length }),
-      })
-      section.appendChild(holder)
-    }
-    container.appendChild(section)
-  })
-  if (!radialWired) {
-    radialWired = true // the container survives every reload, so the delegated handlers are added once
-    wireRadialEvents(container, { open: openAgentDetail, isMain: (id) => id === radialMainAgentId })
-  }
-}
-
-// === Agents page: grid / radial view toggle ===
-// 'tree' (the removed view, still the name the #team alias and an old in-memory choice may carry) falls back to radial.
+// === Agents page: grid / live view toggle ===
+// 'radial' (the name the #team alias and an old in-memory choice may carry) and 'tree' (removed earlier) fall back to live.
 export function setAgentsView(view) {
-  const active = view === 'grid' ? 'grid' : 'radial'
+  const active = view === 'grid' ? 'grid' : 'live'
   setAgentsActiveView(active)
-  const views = { grid: 'agentsGridView', radial: 'agentsRadialView' }
-  const buttons = { grid: 'agentsViewGrid', radial: 'agentsViewRadial' }
-  if (!document.getElementById(views.grid) || !document.getElementById(views.radial)) return
+  const views = { grid: 'agentsGridView', live: 'agentsLiveView' }
+  const buttons = { grid: 'agentsViewGrid', live: 'agentsViewLive' }
+  if (!document.getElementById(views.grid) || !document.getElementById(views.live)) return
   for (const key of Object.keys(views)) {
     document.getElementById(views[key]).hidden = key !== active
     const btn = document.getElementById(buttons[key])
     if (btn) btn.classList.toggle('active', key === active)
   }
-  if (active === 'radial') loadRadialGraph()
+  if (active === 'live') {
+    mountLive()?.show()
+  } else {
+    live?.hide()
+  }
 }
 
-for (const [id, view] of [['agentsViewGrid', 'grid'], ['agentsViewRadial', 'radial']]) {
+/** Close the live view's stream and hide it: called when the agents page is left. */
+export function hideAgentsLiveView() {
+  live?.hide()
+}
+
+for (const [id, view] of [['agentsViewGrid', 'grid'], ['agentsViewLive', 'live']]) {
   const btn = document.getElementById(id)
   if (btn) btn.addEventListener('click', () => setAgentsView(view))
 }

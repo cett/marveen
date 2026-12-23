@@ -38,11 +38,11 @@ import {
   currentChannelProvider, loadAvailableModels, openAgentDetail, setCurrentChannelProvider, switchAgentTab,
 } from './agents-detail.js'
 import { agentIsConnected, updateChannelTab, updateProviderUI } from './agents-channels.js'
-import { setAgentsView } from './agents-org-chart.js'
+import { setAgentsView, hideAgentsLiveView } from './agents-org-chart.js'
 import { syncRestartButton } from './agent-restart.js'
 import { can } from './rbac-client.js'
 
-export { loadAvailableModels, setAgentsView }
+export { loadAvailableModels, setAgentsView, hideAgentsLiveView }
 
 export function setCurrentAgent(v) { currentAgent = v }
 export function setSelectedAvatar(v) { selectedAvatar = v }
