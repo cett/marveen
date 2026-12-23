@@ -15,6 +15,7 @@ import {
   formatAge,
   kpis,
   normalizeNode,
+  lastToolStyle,
   preview,
   runningChip,
   runningLine,
@@ -392,10 +393,42 @@ describe('the running tool (S4): the chip, the card line, and the rules for an u
     expect(runningToolOf('Bash')).toBeNull()
   })
 
-  it('a server without the fields (an older dashboard) reads as running-state unknown, with no running call', () => {
+  it('a server without the fields (an older dashboard) reads as ABSENT (null), not as false: no running call, no claim', () => {
     const n = normalizeNode({ id: 'a', label: 'A', state: 'idle', lastTool: null })
     expect(n.runningTool).toBeNull()
-    expect(n.runningToolKnown).toBe(false)
+    expect(n.runningToolKnown).toBeNull()
+  })
+
+  it('the running flag has three states: true, false, and null for anything that is not a boolean', () => {
+    expect(normalizeNode({ id: 'a', runningToolKnown: true }).runningToolKnown).toBe(true)
+    expect(normalizeNode({ id: 'a', runningToolKnown: false }).runningToolKnown).toBe(false)
+    expect(normalizeNode({ id: 'a', runningToolKnown: 'yes' }).runningToolKnown).toBeNull()
+    expect(normalizeNode({ id: 'a', runningToolKnown: 1 }).runningToolKnown).toBeNull()
+    expect(normalizeNode({ id: 'a', runningToolKnown: null }).runningToolKnown).toBeNull()
+  })
+
+  it('a snapshot without the fields draws the S3 picture: no dashed chip, no card row, the last tool as before', () => {
+    const view = viewWith(snapshot({
+      nodes: [
+        { id: 'main', label: 'Main', isMain: true, state: 'working', contextPercent: 40, approvals: [], blackboard: null,
+          lastTool: { name: 'Bash', summary: null, at: NOW - 20, ok: true } },
+        { id: 'a', label: 'A', isMain: false, state: 'idle', contextPercent: null, approvals: [], blackboard: null, lastTool: null },
+      ],
+    }))
+    const main = view.nodes.get('main')
+    const a = view.nodes.get('a')
+    expect(main.runningToolKnown).toBeNull()
+    expect(a.runningToolKnown).toBeNull()
+    expect(lastToolStyle(main)).toBe('plain')
+    expect(toolChip(main, NOW)).toMatchObject({ text: 'Bash · 20 s' })
+    expect(runningLine(main, NOW, U, TEXTS)).toEqual({ text: '', state: 'absent' })
+    expect(runningLine(a, NOW, U, TEXTS).state).toBe('absent')
+  })
+
+  it('a false flag keeps the grey style of the last tool, and a true or absent flag does not', () => {
+    expect(lastToolStyle({ runningToolKnown: false } as any)).toBe('unknown')
+    expect(lastToolStyle({ runningToolKnown: true } as any)).toBe('plain')
+    expect(lastToolStyle({ runningToolKnown: null } as any)).toBe('plain')
   })
 
   it('a node frame sets the running call and the known flag, a null clears the call, and a frame without the keys keeps them', () => {
@@ -410,7 +443,11 @@ describe('the running tool (S4): the chip, the card line, and the rules for an u
     expect(view.nodes.get('a').runningToolKnown).toBe(true)
     applyFrame(view, { type: 'node', data: { id: 'a', runningTool: 'garbage', runningToolKnown: 'yes' } })
     expect(view.nodes.get('a').runningTool).toBeNull()
+    expect(view.nodes.get('a').runningToolKnown).toBeNull()
+    applyFrame(view, { type: 'node', data: { id: 'a', runningToolKnown: false } })
     expect(view.nodes.get('a').runningToolKnown).toBe(false)
+    applyFrame(view, { type: 'node', data: { id: 'a', runningToolKnown: null } })
+    expect(view.nodes.get('a').runningToolKnown).toBeNull()
   })
 
   it('the chip shows the running name only, and nothing when no call runs', () => {
