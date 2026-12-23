@@ -1,0 +1,260 @@
+// Fleet live view: the client state as a pure reducer. No DOM, no fetch, no timers, so every rule is a unit-test cell.
+//
+// Input: the snapshot of GET /api/fleet-live and the frames of GET /api/fleet-live/stream:
+//   snapshot  FleetSnapshot (sent first on every connect)
+//   message   { id, from, to, content, at }   one inter-agent message; content is capped server side
+//   tool_end  { agentId, name, summary, at, ok }   the last finished tool call of an agent
+//   node      { id, ...changed fields }      a partial update of one node, merged into it
+//   ping      keep-alive, ignored here
+// Times are unix seconds, like the server. Text from agents (messages, tool summaries, task text) is stored as data
+// only; the renderer writes it with textContent.
+//
+// applyFrame mutates the view and returns the effects the renderer animates (packets, tool flashes). Keeping the
+// mutation in one place makes the feed, the counters and the edge weights agree with each other.
+
+/** the feed keeps this many newest items */
+export const FEED_MAX = 200
+/** a packet on the graph and the feed line show this many characters; the full text sits on the card */
+export const PREVIEW_CHARS = 80
+/** the window of the "messages per minute" counter */
+export const MESSAGE_WINDOW_SECONDS = 60
+/** the last-tool chip fades out and disappears after this many seconds */
+export const TOOL_CHIP_HIDE_SECONDS = 600
+/** a message text longer than this is cut here, as the server does (defensive: a frame is never trusted for size) */
+export const MESSAGE_MAX_CHARS = 4000
+
+/**
+ * A fresh, empty view.
+ * @returns {object} the view: tenant, generatedAt, mainId, order, nodes (Map), edges (Map), clusters, feed
+ */
+export function emptyView() {
+  return {
+    tenant: null,
+    generatedAt: 0,
+    mainId: null,
+    order: [],
+    nodes: new Map(),
+    edges: new Map(),
+    clusters: [],
+    feed: [],
+  }
+}
+
+function edgeKey(from, to) {
+  return `${from}>${to}`
+}
+
+function finiteOr(value, fallback) {
+  return Number.isFinite(value) ? value : fallback
+}
+
+function contextOf(value) {
+  // null is "unknown" and stays null; a number is clamped to 1..100 (the server never sends 0)
+  if (!Number.isFinite(value)) return null
+  return Math.min(100, Math.max(1, Math.round(value)))
+}
+
+/** One node as the view keeps it. Missing optional fields become null or an empty list. */
+export function normalizeNode(raw) {
+  return {
+    id: String(raw.id),
+    label: String(raw.label ?? raw.id),
+    isMain: raw.isMain === true,
+    state: typeof raw.state === 'string' ? raw.state : 'unknown',
+    runningSince: finiteOr(raw.runningSince, null),
+    model: typeof raw.model === 'string' ? raw.model : null,
+    contextPercent: contextOf(raw.contextPercent),
+    blackboard: raw.blackboard ?? null,
+    approvals: Array.isArray(raw.approvals) ? raw.approvals : [],
+    lastTool: raw.lastTool ?? null,
+    lastMessage: null,
+  }
+}
+
+function addEdge(view, from, to, count, lastAt) {
+  const key = edgeKey(from, to)
+  const edge = view.edges.get(key)
+  if (edge) {
+    edge.count += count
+    edge.lastAt = Math.max(edge.lastAt, lastAt)
+  } else {
+    view.edges.set(key, { from, to, count, lastAt })
+  }
+}
+
+/** Replace the picture with a snapshot. The feed is kept: a reconnect must not empty what the user is reading. */
+export function applySnapshot(view, snap) {
+  view.tenant = snap.tenant ?? null
+  view.generatedAt = finiteOr(Number(snap.generatedAt), 0)
+  view.clusters = Array.isArray(snap.tenants)
+    ? snap.tenants.map((c) => ({ id: String(c.id), name: String(c.name ?? c.id), rootId: c.rootId ?? null, nodeIds: [...(c.nodeIds || [])].map(String) }))
+    : []
+  view.nodes = new Map()
+  view.order = []
+  view.mainId = null
+  for (const raw of Array.isArray(snap.nodes) ? snap.nodes : []) {
+    const node = normalizeNode(raw)
+    if (view.nodes.has(node.id)) continue
+    view.nodes.set(node.id, node)
+    view.order.push(node.id)
+    if (node.isMain) view.mainId = node.id
+  }
+  view.edges = new Map()
+  for (const e of Array.isArray(snap.edges) ? snap.edges : []) {
+    addEdge(view, String(e.from), String(e.to), finiteOr(Number(e.count), 0), finiteOr(Number(e.lastAt), 0))
+  }
+  return view
+}
+
+function pushFeed(view, item) {
+  view.feed.push(item)
+  if (view.feed.length > FEED_MAX) view.feed.splice(0, view.feed.length - FEED_MAX)
+}
+
+function applyMessage(view, data) {
+  if (!data || data.from == null || data.to == null) return []
+  const from = String(data.from)
+  const to = String(data.to)
+  const at = finiteOr(Number(data.at), 0)
+  const text = String(data.content ?? '').slice(0, MESSAGE_MAX_CHARS)
+  const item = { kind: 'message', key: `m:${data.id ?? at}:${from}:${to}`, at, from, to, text }
+  pushFeed(view, item)
+  addEdge(view, from, to, 1, at)
+  for (const id of [from, to]) {
+    const node = view.nodes.get(id)
+    if (node) node.lastMessage = { at, from, to, text }
+  }
+  return [{ kind: 'packet', from, to, key: item.key }]
+}
+
+function applyToolEnd(view, data) {
+  if (!data || data.agentId == null) return []
+  const agentId = String(data.agentId)
+  const at = finiteOr(Number(data.at), 0)
+  const tool = {
+    name: String(data.name ?? 'tool'),
+    summary: data.summary == null ? null : String(data.summary),
+    at,
+    ok: data.ok !== false,
+  }
+  const node = view.nodes.get(agentId)
+  if (node) node.lastTool = tool
+  pushFeed(view, { kind: 'tool', key: `t:${agentId}:${at}:${tool.name}`, at, from: agentId, to: null, text: tool.name, ok: tool.ok })
+  return [{ kind: 'tool', agentId }]
+}
+
+function applyNodePatch(view, data) {
+  if (!data || data.id == null) return []
+  const node = view.nodes.get(String(data.id))
+  if (!node) return [] // a node the snapshot did not list: the next snapshot brings it
+  for (const key of Object.keys(data)) {
+    if (key === 'id') continue
+    node[key] = key === 'contextPercent' ? contextOf(data[key]) : data[key]
+  }
+  return []
+}
+
+/**
+ * Apply one stream frame to the view.
+ * @param {object} view the view from emptyView() or a previous applyFrame
+ * @param {{type: string, data?: any}} frame
+ * @returns {Array<object>} the effects to animate: {kind:'packet', from, to, key} or {kind:'tool', agentId}
+ */
+export function applyFrame(view, frame) {
+  if (!frame || typeof frame !== 'object') return []
+  switch (frame.type) {
+    case 'snapshot':
+      applySnapshot(view, frame.data || {})
+      return []
+    case 'message':
+      return applyMessage(view, frame.data)
+    case 'tool_end':
+      return applyToolEnd(view, frame.data)
+    case 'node':
+      return applyNodePatch(view, frame.data)
+    default:
+      return [] // ping and unknown frame types
+  }
+}
+
+/** The state class of a node: what the ring says. Blocked wins over the pane state. */
+export function toneOf(node) {
+  if (node.blackboard && node.blackboard.status === 'blocked') return 'blocked'
+  switch (node.state) {
+    case 'working':
+      return 'active'
+    case 'stopped':
+    case 'dead':
+      return 'off'
+    case 'error':
+      return 'error'
+    case 'unreachable':
+      return 'unreachable'
+    default:
+      return 'idle'
+  }
+}
+
+/** The colour class of the context arc. null (unknown) gets its own dashed grey, never 0. */
+export function contextTone(percent) {
+  if (percent == null) return 'unknown'
+  if (percent >= 85) return 'danger'
+  if (percent >= 70) return 'warn'
+  return 'ok'
+}
+
+/** "42 mp" below a minute, "7 p" above. */
+export function formatAge(seconds) {
+  const s = Math.max(0, seconds)
+  return s < 60 ? `${Math.round(s)} mp` : `${Math.round(s / 60)} p`
+}
+
+/** The last tool of a node as a chip, or null once it is too old to show. Opacity fades with age. */
+export function toolChip(node, nowSec) {
+  if (!node.lastTool) return null
+  const age = nowSec - node.lastTool.at
+  if (age >= TOOL_CHIP_HIDE_SECONDS) return null
+  return {
+    text: `${node.lastTool.name} · ${formatAge(age)}`,
+    opacity: Math.min(1, Math.max(0.25, 1 - age / TOOL_CHIP_HIDE_SECONDS)),
+    ok: node.lastTool.ok,
+  }
+}
+
+/** One line of text, cut to `max` characters with an ellipsis. The whole text stays in the data. */
+export function preview(text, max = PREVIEW_CHARS) {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
+  const chars = [...flat]
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : flat
+}
+
+/** The four counters of the header. */
+export function kpis(view, nowSec) {
+  let active = 0
+  let blocked = 0
+  let idle = 0
+  for (const node of view.nodes.values()) {
+    const tone = toneOf(node)
+    if (tone === 'blocked') blocked += 1
+    else if (tone === 'active') active += 1
+    else if (tone === 'idle') idle += 1
+  }
+  let perMinute = 0
+  for (const item of view.feed) {
+    if (item.kind === 'message' && item.at >= nowSec - MESSAGE_WINDOW_SECONDS) perMinute += 1
+  }
+  return { active, blocked, idle, perMinute }
+}
+
+/** The edges as a list, the heaviest first (for the width scale and the tests). */
+export function edgeList(view) {
+  return [...view.edges.values()].sort((a, b) => b.count - a.count || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0))
+}
+
+/** Edge stroke width in px: 1 for the lightest, 6 for the heaviest, linear in between. */
+export function edgeWidth(count, maxCount) {
+  if (!(maxCount > 0) || !(count > 0)) return 1
+  return 1 + (5 * Math.min(count, maxCount)) / maxCount
+}
+
+export { edgeKey }
