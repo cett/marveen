@@ -9,6 +9,8 @@ export interface FleetViewNode {
   blackboard: { status: string; summary: string; taskRef: string | null; blockedBy: string | null; blockedReason: string | null; updatedAt: number } | null
   approvals: { id: string; category: string; requestedAt: number; timeoutAt: number | null }[]
   lastTool: { name: string; summary: string | null; at: number; ok: boolean } | null
+  runningTool: { name: string; summary: string | null; at: number } | null
+  runningToolKnown: boolean
   lastMessage: { at: number; from: string; to: string; text: string } | null
 }
 export interface FleetViewEdge { from: string; to: string; count: number; lastAt: number }
@@ -41,6 +43,14 @@ export function toneOf(node: FleetViewNode): 'active' | 'blocked' | 'off' | 'err
 export function contextTone(percent: number | null): 'ok' | 'warn' | 'danger' | 'unknown'
 export function formatAge(seconds: number, units?: { sec: string; min: string }): string
 export function toolChip(node: FleetViewNode, nowSec: number, units?: { sec: string; min: string }): { text: string; opacity: number; ok: boolean } | null
+export function runningToolOf(raw: any): { name: string; summary: string | null; at: number } | null
+export function runningChip(node: FleetViewNode): { text: string } | null
+export function runningLine(
+  node: FleetViewNode,
+  nowSec: number,
+  units: { sec: string; min: string },
+  texts: { none: string; unknown: string },
+): { text: string; state: 'running' | 'none' | 'unknown' }
 export function toolLineText(tool: { name: string; summary?: string | null; at: number; ok: boolean } | null | undefined, nowSec: number, units: { sec: string; min: string }, errorText: string): string
 export function tenantSelectorVisible(tenantCount: number): boolean
 export function preview(text: unknown, max?: number): string
