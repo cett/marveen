@@ -97,6 +97,9 @@ describe('the real scripts: exit 77 at the entry, a throw-away store and ssh dir
       ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, MARVEEN_SSH_DIR: sshDir, DASHBOARD_TOKEN: '', WEB_PORT: '1', ...extraEnv,
     }
     delete env['MARVEEN_PG_URL']
+    // the client reads these two BEFORE WEB_PORT: inherited from the shell, they would point the owner-path run at a live dashboard
+    delete env['DASHBOARD_BASE_URL']
+    delete env['MARVEEN_WEB_PORT']
     delete env[AGENT_SESSION_ENV]
     Object.assign(env, extraEnv)
     return spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), [`scripts/${script}.ts`, ...args],
