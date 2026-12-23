@@ -1,7 +1,8 @@
 // Reads of the fleet live view (src/web/fleet-live/). They run under the caller's db context: on PostgreSQL the
 // row-level-security policies narrow them like any other read of these tables. The view opens a named system context
 // after its global-admin check (src/web/routes/fleet-live.ts) and narrows by tenant itself.
-import { dbx, dbxDialect } from './facade.js'
+import { spanInsertionColumn } from './audit.js'
+import { dbx } from './facade.js'
 
 export interface MessageEdgeRow {
   from_agent: string
@@ -53,11 +54,9 @@ export async function getMessagesAfter(id: number): Promise<StreamMessageRow[]> 
   `, id)
 }
 
-// The insertion number of a span: otel_spans has no id column of its own on SQLite (rowid), and PostgreSQL has no rowid.
-const spanSeq = (): string => (dbxDialect() === 'pg' ? 'seq' : 'rowid')
 
 export async function getSpanHead(): Promise<number> {
-  const row = await dbx.get<{ n: number | string | null }>(`SELECT MAX(${spanSeq()}) AS n FROM otel_spans`)
+  const row = await dbx.get<{ n: number | string | null }>(`SELECT MAX(${spanInsertionColumn()}) AS n FROM otel_spans`)
   return Number(row?.n ?? 0)
 }
 
@@ -67,7 +66,7 @@ export interface StreamSpanRow extends LastToolSpanRow {
 
 /** Tool spans inserted after `seq`, in insertion order. */
 export async function getToolSpansAfter(seq: number): Promise<StreamSpanRow[]> {
-  const column = spanSeq()
+  const column = spanInsertionColumn()
   return dbx.all<StreamSpanRow>(`
     SELECT ${column} AS seq, agent_id, tenant_id, operation, status, start_ms, end_ms, attributes
       FROM otel_spans

@@ -11,6 +11,20 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet live view: stream
+
+- **[API]** New `GET /api/fleet-live/stream` (global admin only): the fleet live picture followed by its changes, as
+  server-sent events (`snapshot`, `node`, `message`, `tool_end`, `ping`; shapes in `docs/openapi.yaml`). One shared
+  poller serves all viewers and runs only while somebody watches. At most 10 streams (429), a reader that does not keep
+  up is closed, every connection ends after 5 minutes, and five failed polls in a row end all of them. A `message` frame
+  carries the message text, cut at 4000 characters.
+- **[Security]** A token bound to an agent reads the live view (snapshot and stream) from the unfiltered state and is
+  confined to its own tenant by the server code. Before, row-level security hid the membership rows of other tenants and
+  their agents showed up in the default tenant's picture (name, state, model, context). Row-level security is no longer
+  a second layer for that token on these two routes.
+- **[Performance]** A remote (ssh) host that does not answer no longer delays the live view: its state comes from the
+  last finished probe, and reads `unknown` until the first one.
+
 ### Fleet live view: snapshot
 
 - **[API]** New `GET /api/fleet-live` (global admin only; a tenant admin is refused): one picture of the fleet for the
@@ -18,8 +32,7 @@ Extract a version for release: `npm run release-notes -- <version>`
   message counts between agents over the last 24 hours. `?tenant=<id>` narrows every list to one tenant. It has no
   field of its own for message text, pane text or an approval description, but the summary of the last tool call (up to
   the first 200 characters of that call's input) can contain such text. A session, an operator token and the shared
-  token see every tenant (a named, read-only system context); a token bound to an agent stays under row-level security
-  at its own tenant.
+  token see every tenant (a named, read-only system context); a token bound to an agent stays at its own tenant.
 
 ### Overview turn count
 
