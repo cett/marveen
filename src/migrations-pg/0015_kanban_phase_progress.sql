@@ -7,7 +7,9 @@
 --
 -- The CHECK constraints are the last line of defence: the route refuses any other value with a 400 before it writes
 -- (no rounding, no clamping). A rollout note for the owner: the previous build does NOT start on the new schema. Its
--- boot check finds migration 15 applied without a file for it and refuses. A code rollback needs the block below first.
+-- boot check finds migration 15 applied without a file for it and refuses. For a code rollback either start that build with
+-- MARVEEN_PG_ALLOW_NEWER_DATABASE=1 in the process environment (no data is lost: it does not read the two columns), or run
+-- the block below first (it drops them).
 --
 -- Reverse (for a code rollback, run by the owner as one block). VALID ONLY WHILE 15 IS THE HIGHEST APPLIED VERSION:
 -- the block takes the row of 15 out, so the next deploy runs this file again.
