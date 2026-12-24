@@ -249,6 +249,53 @@ run_in "$R" "BACKUP_KEEP=10"
 [ "$(archives "$R")" = "10" ] && pass "k: the next single surplus archive is pruned at once (10 archives)" || fail "k: next surplus: $(archives "$R") archives, expected 10"
 [ ! -e "$R/notify.log" ] && pass "k: the next surplus deletion sends no notice" || fail "k: next surplus notified: $(cat "$R/notify.log")"
 
+# Multi-day simulation of the state table in scripts/backup.sh. One day = one run (which adds one archive) and then the
+# pending count, if any, is aged by a day, as the next morning's run would find it.
+age_pending() {
+  local f="$1/backups/.pending-keep" c
+  if [ -f "$f" ]; then read -r c _ < "$f"; echo "$c $(( $(date +%s) - 86400 ))" > "$f"; fi
+}
+notices() { if [ -f "$1/notify.log" ]; then wc -l < "$1/notify.log" | tr -d ' '; else echo 0; fi; }
+# sim_day <repo> <keep> <day> <archives expected after the run> <notices expected in total>
+sim_day() {
+  sleep 1  # one-second archive stamp
+  run_in "$1" "BACKUP_KEEP=$2"
+  age_pending "$1"
+  local a n
+  a="$(archives "$1")"; n="$(notices "$1")"
+  [ "$a" = "$4" ] && pass "sim $1 day $3 (K=$2): $a archives" || fail "sim $1 day $3 (K=$2): $a archives, expected $4"
+  [ "$n" = "$5" ] && pass "sim $1 day $3: $n notice(s) in total" || fail "sim $1 day $3: $n notices in total, expected $5"
+}
+
+R="$(mkrepo sim-30-to-29 30)"
+echo 30 > "$R/backups/.applied-keep"
+sim_day "$R" 29 1 31 1   # the first lower run: announced once, held
+sim_day "$R" 29 2 29 1   # the next day, the held count has waited: pruned to 29, recorded as applied
+sim_day "$R" 29 3 29 1   # daily rotation from here on: no notice
+sim_day "$R" 29 4 29 1
+sim_day "$R" 29 5 29 1
+sim_day "$R" 29 6 29 1
+[ "$(cat "$R/backups/.applied-keep")" = "29" ] && pass "sim 30->29: the applied count is 29 after the confirmed prune" || fail "sim 30->29 applied: $(cat "$R/backups/.applied-keep")"
+
+R="$(mkrepo sim-30-to-keep1 30)"
+echo 30 > "$R/backups/.applied-keep"
+sim_day "$R" 1 1 31 1
+sim_day "$R" 1 2 1 1
+sim_day "$R" 1 3 1 1
+sim_day "$R" 1 4 1 1
+sim_day "$R" 1 5 1 1
+sim_day "$R" 1 6 1 1
+[ "$(cat "$R/backups/.applied-keep")" = "1" ] && pass "sim keep=1: the applied count is 1 after the confirmed prune" || fail "sim keep=1 applied: $(cat "$R/backups/.applied-keep")"
+
+R="$(mkrepo sim-raise-then-lower 29)"
+echo 29 > "$R/backups/.applied-keep"
+sim_day "$R" 30 1 30 0   # a raise: nothing to prune, recorded as applied 30
+[ "$(cat "$R/backups/.applied-keep")" = "30" ] && pass "sim raise: the raised count 30 is recorded" || fail "sim raise applied: $(cat "$R/backups/.applied-keep")"
+sim_day "$R" 29 2 31 1   # lowered again: announced once, held
+sim_day "$R" 29 3 29 1   # waited: pruned to 29
+sim_day "$R" 29 4 29 1   # daily rotation, no notice
+sim_day "$R" 29 5 29 1
+
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
