@@ -300,9 +300,10 @@ Use the dashboard Settings > Vault page to create entries, rotate (replace the v
 
 ## Keys that ignore the dashboard
 
-A value saved on the dashboard Settings page has no effect on these keys. Each one is read from one place only:
+A value saved on the dashboard Settings page has no effect on these keys. Each one is read at startup from a fixed source, not from the dashboard:
 
-- **`.env`, read at startup:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **`.env`, read at startup:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **Environment variable, else `.env`, read at startup:** `WEB_PORT` (the `WEB_PORT` process environment variable wins over the `.env` line).
 - **`.env`, read by a script:** `HEARTBEAT_CALENDAR_ID` (the morning briefing script).
 - **Process environment only** (the service unit or plist; the Node process does not load `.env` into its environment): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (the Model fallback tab keeps its own value), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
 - **Shell environment of the backup script:** `BACKUP_KEEP`.

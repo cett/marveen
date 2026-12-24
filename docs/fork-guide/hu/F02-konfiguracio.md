@@ -300,9 +300,10 @@ A Vault tartalmát a dashboard Beállítások > Vault oldalán kezelheted: új b
 
 ## Dashboardot figyelmen kívül hagyó kulcsok
 
-A dashboard Beállítások oldalán elmentett érték ezeknél a kulcsoknál nincs hatással. Mindegyiket csak egy helyről olvassa a kód:
+A dashboard Beállítások oldalán elmentett érték ezeknél a kulcsoknál nincs hatással. Mindegyiket indításkor, rögzített forrásból olvassa a kód, nem a dashboardról:
 
-- **`.env`, indításkor olvasva:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **`.env`, indításkor olvasva:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **Környezeti változó, különben `.env`, indításkor olvasva:** `WEB_PORT` (a `WEB_PORT` folyamat-környezeti változó felülírja a `.env` sorát).
 - **`.env`, egy szkript olvassa:** `HEARTBEAT_CALENDAR_ID` (a reggeli összefoglaló szkript).
 - **Csak a folyamat környezete** (a szolgáltatás unit- vagy plist-fájlja; a Node-folyamat a `.env`-et nem tölti be a környezetébe): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fül saját értéket tart), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
 - **A mentő szkript shell környezete:** `BACKUP_KEEP`.
