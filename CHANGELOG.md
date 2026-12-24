@@ -37,10 +37,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
   deleted. A value in the environment of the backup script still overrides the saved one.
 - **[Ops]** A `BACKUP_KEEP` line in `.env` takes effect now. Before, the backup script ignored it. A `.env` that sets
-  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When that run would delete more than one archive, nothing is
-  deleted: the run names the number and notifies the main agent, and the same count prunes on a later run once it has waited
-  six hours. If the main agent cannot be notified, the run keeps every archive and exits with status 3. A lower count set
-  later on the dashboard gets the same hold. Check the value before you upgrade.
+  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When the count is new or lower and that run would delete
+  an archive, nothing is deleted: the run names the number and notifies the main agent, and the same count prunes on a later
+  run once it has waited six hours. If the main agent cannot be notified, the run keeps every archive and exits with status 3.
+  A lower count set later on the dashboard gets the same hold. Check the value before you upgrade.
 - Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
   always showed 30.
 
