@@ -23,6 +23,8 @@ async function apiFetch(url, opts = {}) {
 }
 
 let pendingDeleteName = null
+// the retention value as the server last reported it: the Save button sends nothing when the selection still matches it
+let loadedRetention = null
 
 // .modal-overlay only becomes visible via the .active class -- [hidden]
 // alone toggles display:none/block but never restores opacity/visibility.
@@ -147,6 +149,7 @@ async function loadRetentionSetting() {
   const data = await apiFetch('/api/settings?keys=BACKUP_KEEP')
   const row = data && Array.isArray(data.settings) ? data.settings.find((s) => s.key === 'BACKUP_KEEP') : null
   const val = row && row.value ? String(row.value) : '30'
+  loadedRetention = val
   const stat = document.getElementById('backupsRetentionStat')
   if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')
@@ -194,8 +197,13 @@ async function deleteBackup(name) {
 async function saveRetention() {
   const sel = document.getElementById('backupsKeepSelect')
   if (!sel) return
-  const val = sel.value
-  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ key: 'BACKUP_KEEP', value: String(parseInt(val, 10)) }) })
+  const val = String(parseInt(sel.value, 10))
+  // an unchanged value is not sent: saving it again would write the row (and its audit entry) for nothing
+  if (val === loadedRetention) {
+    showToast('Nincs változás.')
+    return
+  }
+  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ key: 'BACKUP_KEEP', value: val }) })
   showToast(r && (r.ok || r.saved) ? 'Beállítás mentve.' : 'Hiba a mentéskor.')
   loadRetentionSetting()
 }
