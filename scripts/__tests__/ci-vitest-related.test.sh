@@ -112,6 +112,57 @@ R="$(new_repo deffail)"; commit_change "$R" 'echo "export const b = 2" >> src/a.
 export STUB_EXIT=3; default_run_in "$R"; unset STUB_EXIT
 [ "$RC" -eq 3 ] && pass "default runner: the vitest exit code passes through the wrapper" || fail "default failing: rc=$RC"
 
+# Workflow files are in no import graph, so the tests that read them as text are searched for: without that a pull
+# request that changes only a workflow ran no vitest, and a broken shard list was red only on develop after the merge.
+# wf_repo <name>: new_repo whose base also holds a workflow, a test that reads it by its path string, one that reads it
+# by joined path segments, and (from new_repo) a test that does not read it.
+wf_repo() {
+  local r; r="$(new_repo "$1")"
+  ( cd "$r" && mkdir -p .github/workflows && echo "jobs: {}" > .github/workflows/ci.yml \
+    && echo "read('.github/workflows/ci.yml')" > src/__tests__/wf.test.ts \
+    && echo "join(ROOT, '.github', 'workflows', 'ci.yml')" > src/__tests__/wfjoin.test.ts \
+    && git add -A && git commit -q --amend -m base )
+  echo "$r"
+}
+BOTH="src/__tests__/wf.test.ts src/__tests__/wfjoin.test.ts"
+
+R="$(wf_repo wfonly)"; commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml'
+run_in "$R"
+[ "$CALL" = "related $BOTH --run --passWithNoTests" ] && pass "a workflow-only change runs every test that reads the workflows" || fail "workflow only: rc=$RC call='$CALL' out='$OUT'"
+
+R="$(wf_repo wfnew)"; commit_change "$R" 'echo "jobs: {}" > .github/workflows/other.yml'
+run_in "$R"
+[ "$CALL" = "related $BOTH --run --passWithNoTests" ] && pass "a new workflow file counts as a workflow change" || fail "new workflow: rc=$RC call='$CALL' out='$OUT'"
+
+R="$(wf_repo wfsrc)"; commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml; echo "export const b = 2" >> src/a.ts'
+run_in "$R"
+[ "$CALL" = "related $BOTH src/a.ts --run --passWithNoTests" ] && pass "a workflow and a source change: both are passed" || fail "workflow+source: call='$CALL'"
+
+R="$(wf_repo wfdup)"; commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml; echo "// x" >> src/__tests__/wf.test.ts'
+run_in "$R"
+[ "$CALL" = "related $BOTH --run --passWithNoTests" ] && pass "a changed workflow test is passed once" || fail "workflow+its test: call='$CALL'"
+
+R="$(wf_repo wfpkg)"; commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml; echo "{\"a\":1}" > package.json'
+run_in "$R"
+[ "$CALL" = "run" ] && pass "a workflow and package.json: still the whole suite" || fail "workflow+package.json: call='$CALL'"
+
+R="$(new_repo wfnotest)"; commit_change "$R" 'mkdir -p .github/workflows && echo "jobs: {}" > .github/workflows/ci.yml'
+run_in "$R"
+[ "$RC" -eq 1 ] && [ -z "$CALL" ] && pass "a workflow change with no test reading the workflows fails, it is not a silent skip" || fail "no workflow test: rc=$RC call='$CALL'"
+
+# The repository's own pins of the shard list, the matrix legs and the PostgreSQL gate are among the files the search
+# finds: a test that reaches the workflow in a way the search does not know would drop out, and this cell is red.
+PINS="ci-pg-client-tools ci-pg-parity-gate ci-python-shards pg-modules-partition"
+R="$(new_repo wfpins)"
+( cd "$R" && mkdir -p .github/workflows && echo "jobs: {}" > .github/workflows/ci.yml \
+  && for t in $PINS; do cp "$INSTALL_DIR/src/__tests__/$t.test.ts" src/__tests__/; done \
+  && git add -A && git commit -q --amend -m base )
+commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml'
+run_in "$R"
+missing=""
+for t in $PINS; do case " $CALL " in *" src/__tests__/$t.test.ts "*) ;; *) missing="$missing $t" ;; esac; done
+[ -z "$missing" ] && pass "the repository's own workflow pin tests are selected" || fail "pin tests not selected:$missing call='$CALL'"
+
 echo ""
 echo "ci-vitest-related: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

@@ -7,9 +7,11 @@
 # graph and runs every test that reaches them (and the changed test files themselves).
 #
 #   changed files = merge-base(BASE_SHA, HEAD)..HEAD, added/copied/modified/renamed only
-#   - nothing TypeScript/JavaScript among them (docs, shell, python, workflows): skip cleanly, exit 0
+#   - nothing TypeScript/JavaScript or workflow among them (docs, shell, python): skip cleanly, exit 0
 #   - vitest config/setup, package.json, the lockfile or a tsconfig changed: the whole suite (fallback;
 #     the import graph cannot say what such a change reaches)
+#   - a file under .github/workflows/ changed: the *.test.ts files that read the workflows are added to the list
+#     (none found is a failure)
 #   - otherwise: `vitest related <files> --run --passWithNoTests` (no test reaching the files is no failure)
 #
 # Usage: scripts/ci-vitest-related.sh <base-sha>
@@ -44,6 +46,19 @@ fi
 
 # TypeScript/JavaScript sources and tests only; node_modules/dist never appear in a diff, agents/ is excluded by vitest.
 FILES="$(grep -E '^(src|scripts|tests)/.*\.(ts|tsx|mts|cts|js|mjs|cjs)$' <<<"${CHANGED}" || true)"
+
+# A workflow is in no import graph either, but only the tests that read it as text depend on it: they are searched for
+# (no hand-kept list), by the path written as one string or as joined segments. They pin what makes CI skip a part of
+# the tests and stay green (a shard missing from the matrix, a continue-on-error on the PostgreSQL matrix job).
+if grep -qE '^\.github/workflows/' <<<"${CHANGED}"; then
+  WORKFLOW_TESTS="$(git grep -lE "\.github(/|['\"], *['\"])workflows" -- '*.test.ts' || true)"
+  if [[ -z "${WORKFLOW_TESTS}" ]]; then
+    echo "ci-vitest-related: a workflow changed, but no test that reads the workflows was found." >&2
+    exit 1
+  fi
+  FILES="$(printf '%s\n%s\n' "${FILES}" "${WORKFLOW_TESTS}" | grep . | LC_ALL=C sort -u)"
+fi
+
 if [[ -z "${FILES}" ]]; then
   echo "ci-vitest-related: no TypeScript or JavaScript among the changed files, skipping."
   exit 0
