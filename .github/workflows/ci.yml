@@ -372,6 +372,12 @@ jobs:
           node tools/eslint/summarize.mjs "$RUNNER_TEMP/eslint-async.json" 15
           exit $status
 
+      - name: Configuration reference is current (settings registry and environment reads)
+        # Fails on an unexplained environment read in src/, an unexplained MARVEEN_ name in scripts/, a stale exception, or a
+        # docs/config-reference.md that the generator would change. Run `npm run generate:config-reference` and commit the result.
+        # The generator reads the sources with the TypeScript of tools/eslint, so it runs after the steps that install it.
+        run: node scripts/generate-config-reference.mjs --check
+
       - name: Async lint ratchet for the tests (FAILS the build on a new finding)
         # The test files are still warnings (ESLINT_ASYNC_TESTS=1), but a finding above tools/eslint/tests-baseline.json
         # fails the build. no-floating-promises and await-thenable are at zero in the tests: a new one is a dropped
