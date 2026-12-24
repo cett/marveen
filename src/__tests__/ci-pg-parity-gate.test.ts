@@ -39,6 +39,22 @@ describe('the PostgreSQL gate job pg-parity', () => {
     expect(doc.jobs['pg-parity'].strategy, 'the gate has no matrix of its own').toBeUndefined()
   })
 
+  it('has no continue-on-error on the gate job or on its decision step, and the decision step has no if of its own', () => {
+    const gateJob = doc.jobs['pg-parity'] as unknown as { 'continue-on-error'?: unknown }
+    expect(gateJob['continue-on-error']).toBeUndefined()
+    const decide = (doc.jobs['pg-parity'].steps ?? []).find((s) => s.name === 'Decide the PostgreSQL gate') as unknown as Record<string, unknown>
+    expect(decide).toBeDefined()
+    expect(decide).not.toHaveProperty('continue-on-error')
+    expect(decide).not.toHaveProperty('if')
+  })
+
+  it('the decision step spells out the green conditions: pg-decide success and (pg=true and pg-suite success, or pg=false and pg-suite skipped)', () => {
+    const run = stepRun('pg-parity', 'Decide the PostgreSQL gate')
+    expect(run).toContain('if [ "$PG_DECIDE_RESULT" != "success" ]; then')
+    expect(run).toContain('if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_SUITE_RESULT" = "success" ]; then')
+    expect(run).toContain('if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_SUITE_RESULT" = "skipped" ]; then')
+  })
+
   it('the matrix job is pg-suite with its three PostgreSQL legs, and it is the job that decide skips', () => {
     expect(doc.jobs['pg-suite'], 'the matrix job is named pg-suite').toBeDefined()
     expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(3)
@@ -81,7 +97,7 @@ describe('the gate decides pg-parity from pg-decide and pg-suite', () => {
 
 describe('the test job is red unless the gate is green', () => {
   const test = stepRun('test', 'Both halves succeeded')
-  const green = { VITEST_RESULT: 'success', GATES_RESULT: 'success', GATES_SLOW_RESULT: 'success', PG_DECIDE_RESULT: 'success', PG_DECIDE_OUTPUT: 'true' }
+  const green = { VITEST_RESULT: 'success', GATES_RESULT: 'success', GATES_SLOW_RESULT: 'success', PYTHON_TESTS_RESULT: 'success', PG_DECIDE_RESULT: 'success', PG_DECIDE_OUTPUT: 'true' }
   it('green when the gate is success', () => {
     expect(exitOf(test, { ...green, PG_PARITY_RESULT: 'success' })).toBe(0)
   })
@@ -93,4 +109,9 @@ describe('the test job is red unless the gate is green', () => {
   it('red when a needed job did not succeed, even with a green gate', () => {
     expect(exitOf(test, { ...green, GATES_RESULT: 'failure', PG_PARITY_RESULT: 'success' })).not.toBe(0)
   })
+  for (const shardResult of ['failure', 'cancelled', 'skipped']) {
+    it(`red when a python-tests shard is ${shardResult}, even with a green gate`, () => {
+      expect(exitOf(test, { ...green, PYTHON_TESTS_RESULT: shardResult, PG_PARITY_RESULT: 'success' })).not.toBe(0)
+    })
+  }
 })

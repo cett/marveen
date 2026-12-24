@@ -27,7 +27,7 @@ import { parseArgs, resolveRoot, emit } from './lib/common.mjs'
 // advisory/report-only, never part of what a QA agent reruns by hand) and `qa-scanners` (the promise-misuse
 // and vacuous-notThrow scanners, already automated on their own CI job since the 10-29 plan/qa-speedup-cost
 // work -- see tools/qa/check-scanners.mjs) are deliberately out of scope for this tool.
-export const CHECKED_JOBS = ['build-checks', 'vitest', 'gates', 'test']
+export const CHECKED_JOBS = ['build-checks', 'vitest', 'gates', 'python-tests', 'test']
 
 // A `run:` step of a checked job that t1 does not cover, and why. Checked by name, not by exact command text
 // (ci.yml reformats whitespace harmlessly); a renamed or deleted step is simply gone from ci.yml's own list,
@@ -43,7 +43,11 @@ export const EXCLUDED_STEPS = [
   { job: 'gates', name: 'Install zsh (the second shell oracle of the secret-read gate tests)', reason: 'an apt install on the CI runner (no zsh there); a worktree has zsh, and the secret-read gate tests that need it run in the vitest step itself.' },
   { job: 'gates', name: 'Source tree guards', reason: 'a subset of the Python tests that CI runs only when it skips the full Python run; the python-tests row runs all of them.' },
   { job: 'gates', name: 'Changed paths (scripts group)', reason: 'decides on the CI runner whether the Python and shell tests run for this change (a skip optimisation, true whenever it cannot tell); t1 always runs them, so there is nothing to repeat.' },
-  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `gates-slow` and `pg-parity` (needs.<job>.result), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
+  { job: 'python-tests', name: 'Install dependencies', reason: 'see build-checks/"Install dependencies" above.' },
+  { job: 'python-tests', name: 'Stub external binaries (claude, tmux) for module-load resolution', reason: 'a CI-runner-only workaround for a missing claude/tmux binary; a worktree has the real ones.' },
+  { job: 'python-tests', name: 'Install zsh (the second shell oracle of the secret-read gate tests)', reason: 'an apt install on the CI runner (no zsh there); a worktree has zsh, and the secret-read gate tests run with it.' },
+  { job: 'python-tests', name: 'Changed paths (scripts group)', reason: 'decides on the CI runner whether the Python tests run for this change (a skip optimisation, true whenever it cannot tell); t1 always runs them, so there is nothing to repeat.' },
+  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `gates-slow`, `python-tests` and `pg-parity` (needs.<job>.result), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
 ]
 
 /** The `run:` steps of the checked jobs, as {job, name} pairs, read from the real ci.yml (no guessing). */
@@ -265,7 +269,7 @@ const CI_PROFILE = [
   { id: 'eslint-fixture-selftest', label: 'Async lint fixture self-test', covers: [{ job: 'gates', name: 'Async lint self-test (fixture, FAILS the build)' }], run: (ctx) => { const a = run('node', [path.join(ctx.root, 'tools/eslint/check-fixture.mjs')], { root: ctx.root }); if (a.rc !== 0) return a; return run('node', [path.join(ctx.root, 'tools/eslint/tests-ratchet-selftest.mjs')], { root: ctx.root }) } },
   { id: 'codemod-selftest', label: 'Db codemod self-test', covers: [{ job: 'gates', name: 'Db codemod self-test (fixture, FAILS the build)' }], run: (ctx) => run('node', [path.join(ctx.root, 'tools/codemod/selftest.mjs')], { root: ctx.root }) },
   { id: 'shell-tests', label: 'Shell tests', covers: [{ job: 'gates', name: 'Shell tests' }], run: (ctx) => run('bash', ['-c', shellTestsScript], { root: ctx.root }) },
-  { id: 'python-tests', label: 'Python tests', covers: [{ job: 'gates', name: 'Python tests' }], run: bashStep('scripts/run-python-tests.sh', ['-j', '4']) },
+  { id: 'python-tests', label: 'Python tests (all files, one run)', covers: [{ job: 'python-tests', name: 'Python tests (shard)' }], run: bashStep('scripts/run-python-tests.sh', ['-j', '4']) },
 ]
 
 // The two multi-line ci.yml `run:` blocks reproduced verbatim where a single execFileSync call does not fit the
