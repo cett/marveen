@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +68,14 @@ BASH_REFUSED = [
     "rg --iglob 'PG_HBA.CONF' x /nowhere",
     "rg -g '.pgpass*' x /nowhere",
     'rg -ng.pgpass x /nowhere',
+    'rg -A3g .pgpass x /nowhere',
+    # the filter is judged behind a wrapper and behind xargs as well
+    'timeout 5 grep -r --include=.pgpass x /nowhere',
+    "find /nowhere -type d | xargs rg -g '.pgpass' x",
+    # a suffixed password file, and a real character class
+    'cat /nowhere/.p*-marveen-backup',
+    'cat /nowhere/*pgpass.ol?',
+    'cat /nowhere/.[[:punct:]]gpass',
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -107,6 +116,7 @@ BASH_ALLOWED = [
     "sed 's/.*s//' docs/pg-provisioning.md",
     "python3 - <<'EOF'\nrows = [l.strip()[:120] for l in open('docs/pg-provisioning.md')]\nEOF",
     'ls /nowhere/.*',
+    'rm /nowhere/.*.swp',
     'cat $HOMEDIR/.*',
     "grep -r --include='*.md' x docs",
     'grep -r --exclude=.pgpass x docs',
@@ -138,6 +148,10 @@ TOOLS_REFUSED = [
     # the glob says nothing by its text: what it matches in the searched directory does
     ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '.*s*'}),
     ('Grep', {'pattern': '.', 'path': 'data', 'glob': '*.conf'}),
+    # a filter takes dotfiles without a written dot
+    ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '*ss*'}),
+    # a comma inside braces: both readings
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '{zz},.pgpass'}),
 ]
 
 TOOLS_ALLOWED = [
@@ -209,6 +223,12 @@ class TierC(unittest.TestCase):
         for cmd in BASH_ALLOWED:
             with self.subTest(cmd=cmd):
                 self.assert_allowed('Bash', {'command': cmd})
+
+    def test_a_filter_too_wild_to_read_is_refused_in_time(self):
+        # a long run of unclosed brackets: read as a glob it would outlast the time the harness gives a call
+        start = time.monotonic()
+        self.assert_refused('Bash', {'command': "grep -r --include='%s' x /nowhere" % ('[' * 60000)})
+        self.assertLess(time.monotonic() - start, 8)
 
     def test_file_tools_are_refused(self):
         for tool, tool_input in TOOLS_REFUSED:

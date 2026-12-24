@@ -14,7 +14,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Security: database credential and access files are guarded from agent tool calls
 
 - The read guard for secret files now also covers the database password files and the database access configuration:
-  agent tool calls can neither read nor change them. The install's own scripts, which use these files without naming
+  it refuses agent tool calls that read or change them. The install's own scripts, which use these files without naming
   them, work as before. A command that names such a file, also only to select it for a client, is refused.
 
 ### CI: the Python tests run only when a change can reach them
