@@ -5,7 +5,8 @@
 //   - the English descriptions: web/lang/en.js, the 'settings.desc.<KEY>' entries;
 //   - the environment reads of src/: process.env.NAME, process.env['NAME'], destructuring of process.env, and the
 //     reads that cannot be named (process.env[expr], a bare process.env, which is also what an alias of it looks like).
-// Scope of round 1: non-test files under src/ only. scripts/, web/ and the test files are not scanned here.
+// Scope: non-test files under src/ are parsed for environment reads. scripts/ is searched textually for MARVEEN_ names
+// (see scanScripts). web/ and the test files are not scanned.
 // A variable read by the code must be a registry key, or a named entry of scripts/config-reference-exceptions.json.
 // An operator-facing entry (class operator, secret, url or switch) has effect, default, allowed and source; a system,
 // test or internal entry has a reason. A dynamic or whole-environment read needs an entry with file, expression, reason
@@ -278,6 +279,32 @@ function readExceptions(root) {
 
 // ---- the whole check ---------------------------------------------------------------------------------------------
 
+// The MARVEEN_ names written anywhere in scripts/ (shell, Python, JavaScript, TypeScript, plists). A textual search on
+// purpose: the scripts are not parsed. Each name must be a registry key, a documented variable, or a named entry of the
+// "scripts" list of the exceptions file, and a named entry that no longer occurs is stale.
+const SCRIPT_NAME_RE = /MARVEEN_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
+export function scanScripts(root) {
+  const names = new Map() // name -> [{ file }]
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile()) {
+        const text = readFileSync(full, 'utf-8')
+        const rel = path.relative(root, full).split(path.sep).join('/')
+        // the exceptions file lists the names itself, so it is not evidence that a script mentions one
+        if (rel === EXCEPTIONS_FILE) continue
+        for (const m of new Set(text.match(SCRIPT_NAME_RE) ?? [])) {
+          if (!names.has(m)) names.set(m, [])
+          names.get(m).push({ file: rel })
+        }
+      }
+    }
+  }
+  walk(path.join(root, 'scripts'))
+  return names
+}
+
 export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
   const registry = parseRegistry(ts, readFileSync(path.join(root, REGISTRY_FILE), 'utf-8'))
   const english = parseEnglish(ts, readFileSync(path.join(root, ENGLISH_FILE), 'utf-8'))
@@ -357,9 +384,32 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
     if (!dynSites.has(id)) problems.push(`stale dynamic exception ${d.file} ${d.expression}: no such read in the source`)
   }
 
+  const scriptsExc = new Map()
+  for (const s of Array.isArray(exceptions.scripts) ? exceptions.scripts : []) {
+    if (!s || typeof s.name !== 'string' || !/^MARVEEN_[A-Z0-9_]+$/.test(s.name)) {
+      problems.push(`script exception with a bad name: ${JSON.stringify(s?.name)}`)
+      continue
+    }
+    if (scriptsExc.has(s.name)) problems.push(`duplicate script exception ${s.name}`)
+    if (!CLASSES.includes(s.class)) problems.push(`script exception ${s.name} needs a class: one of ${CLASSES.join(', ')}`)
+    if (typeof s.reason !== 'string' || s.reason.trim() === '') problems.push(`script exception ${s.name} has no reason`)
+    if (registryKeys.has(s.name) || varExc.has(s.name)) problems.push(`script exception ${s.name} is already documented: remove it`)
+    scriptsExc.set(s.name, s)
+  }
+  const scriptNames = scanScripts(root)
+  for (const [name, sites] of [...scriptNames].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (registryKeys.has(name) || varExc.has(name) || scriptsExc.has(name)) continue
+    problems.push(`unexplained script variable ${name} (${sites.map((s) => s.file).join(', ')}): add it to the scripts list of ${EXCEPTIONS_FILE}`)
+  }
+  for (const name of scriptsExc.keys()) {
+    if (!scriptNames.has(name)) problems.push(`stale script exception ${name}: no script mentions it`)
+  }
+
   return {
     registry,
     english,
+    scriptVariables: [...scriptsExc.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+    scriptSites: scriptNames,
     variables: [...varExc.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     variableSites: scan.names,
     dynamic: [...scan.dynamic].sort((a, b) => (a.file + a.expression < b.file + b.expression ? -1 : 1)),
@@ -441,6 +491,21 @@ export function render(model) {
     out.push('| Name | Class | Reason | Read in |')
     out.push('|---|---|---|---|')
     for (const v of shortList) out.push(`| \`${v.name}\` | ${v.class} | ${cell(v.reason)} | ${cell(sitesOf(v.name))} |`)
+  } else {
+    out.push('None.')
+  }
+  out.push('')
+  out.push('## Script variables')
+  out.push('')
+  out.push('MARVEEN_ names that the scripts in `scripts/` mention and the application does not read (a textual search, not a parse).')
+  out.push('')
+  if (model.scriptVariables.length) {
+    out.push('| Name | Class | Reason | Mentioned in |')
+    out.push('|---|---|---|---|')
+    for (const s of model.scriptVariables) {
+      const files = [...new Set((model.scriptSites.get(s.name) ?? []).map((x) => x.file))].sort()
+      out.push(`| \`${s.name}\` | ${s.class} | ${cell(s.reason)} | ${cell(files.join(', '))} |`)
+    }
   } else {
     out.push('None.')
   }

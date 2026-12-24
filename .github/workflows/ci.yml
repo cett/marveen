@@ -317,8 +317,8 @@ jobs:
         if: steps.paths.outputs.python == 'false'
         run: bash scripts/ci-tree-guards.sh
       - name: Configuration reference is current (settings registry and environment reads)
-        # Fails on an unexplained environment read, a stale exception, or a docs/config-reference.md that the generator would
-        # change. Run `npm run generate:config-reference` and commit the result.
+        # Fails on an unexplained environment read in src/, an unexplained MARVEEN_ name in scripts/, a stale exception, or a
+        # docs/config-reference.md that the generator would change. Run `npm run generate:config-reference` and commit the result.
         run: node scripts/generate-config-reference.mjs --check
 
       - name: SQLite dialect ratchet

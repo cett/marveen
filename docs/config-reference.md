@@ -251,6 +251,50 @@ Set by the operating system, the test runner or Marveen itself. Not operator set
 | `XDG_RUNTIME_DIR` | system | Base directory for the ssh control sockets when non-blank; otherwise a per-user temporary directory. | src/web/ssh-tmux.ts |
 | `XDG_SESSION_TYPE` | system | Presence check together with DISPLAY and WAYLAND_DISPLAY for a graphical session on Linux. | src/platform.ts |
 
+## Script variables
+
+MARVEEN_ names that the scripts in `scripts/` mention and the application does not read (a textual search, not a parse).
+
+| Name | Class | Reason | Mentioned in |
+|---|---|---|---|
+| `MARVEEN_AGENT_CAP` | operator | Maximum number of agents the memory gate allows; default 12. | scripts/fleet-memory-gate.sh |
+| `MARVEEN_AGENT_ID` | internal | Agent identity the API wrapper uses when no agent flag is given. | scripts/__tests__/agent-api-mjs.test.ts, scripts/__tests__/agent-api.test.sh, scripts/__tests__/agent-token.test.py, scripts/__tests__/approval-consume.test.py, scripts/__tests__/email-approval-gate.test.py, scripts/__tests__/gate-audit-lib-pg.test.py, scripts/__tests__/gate_audit_stub.py, scripts/__tests__/hook-send-identity.test.py, scripts/__tests__/hook_test_isolation.py, scripts/__tests__/prod-tree-guard-hook.test.sh, scripts/__tests__/workspace-put.test.py, scripts/agent-api.sh, scripts/agent-tokens.ts, scripts/approval-consume.py, scripts/dashboard-user.ts, scripts/hooks/agent_token.py, scripts/install-prod-tree-guard-hook.sh, scripts/lib/agent-api.mjs, scripts/workspace-put.py |
+| `MARVEEN_AGENT_TOKEN_FILE` | internal | Path of the agent's token file for the API wrapper. The token itself is never printed. | scripts/__tests__/agent-api-mjs.test.ts, scripts/__tests__/agent-api.test.sh, scripts/__tests__/agent-token.test.py, scripts/__tests__/approval-consume.test.py, scripts/__tests__/artifact-store-sync.test.py, scripts/__tests__/blackboard-hygiene.test.py, scripts/__tests__/cmdsubst-gate-shapes.test.py, scripts/__tests__/context-watchdog-pg.test.py, scripts/__tests__/context-watchdog.test.py, scripts/__tests__/conversation-ledger.test.sh, scripts/__tests__/dashboard-api-token.test.py, scripts/__tests__/fleet-helper-kanban.test.py, scripts/__tests__/gate-audit-lib-pg.test.py, scripts/__tests__/gate-audit-lib.test.py, scripts/__tests__/gate_audit_stub.py, scripts/__tests__/gates-token-failclosed.test.py, scripts/__tests__/hook-audit-trace.test.py, scripts/__tests__/hook-pg-reads.test.py, scripts/__tests__/hook-send-identity.test.py, scripts/__tests__/hooks-agent-token.test.py, scripts/__tests__/prod-tree-guard-hook.test.sh, scripts/__tests__/rbac-shadow-summary.test.py, scripts/__tests__/send-digest-email.test.py, scripts/__tests__/tenant_route_stub.py, scripts/agent-api.sh, scripts/approval-consume.py, scripts/hooks/agent_token.py, scripts/install-prod-tree-guard-hook.sh, scripts/lib/agent-api.mjs |
+| `MARVEEN_ALERT_CHAT_ID` | operator | Chat id that the memory gate sends its alerts to; empty means no alert. | scripts/fleet-memory-gate.sh, scripts/host-restart-watchdog.sh, scripts/unit-fail-notify.sh |
+| `MARVEEN_COORDINATOR_PUSH_ALLOWED` | test | Test switch that allows coordinator pushes in the destructive-gate tests. | scripts/__tests__/destructive-gate.test.py, scripts/channels.sh, scripts/hooks/destructive-gate.py |
+| `MARVEEN_CORE_AGENTS` | operator | Comma-separated core agents the memory gate keeps; default the main agent. | scripts/fleet-memory-gate.sh, scripts/fleet-safe-start.sh |
+| `MARVEEN_DASHBOARD_BASE` | test | Dashboard address the blackboard hygiene tests use in place of a literal address. | scripts/__tests__/blackboard-hygiene.test.py, scripts/__tests__/gmail-send.test.py, scripts/__tests__/tenant-gate-rollout-check.test.py, scripts/blackboard-hygiene.py, scripts/rbac-shadow-summary.py, scripts/send-digest-email.py, scripts/tenant-gate-rollout-check.py, scripts/token-shadow-gate.py |
+| `MARVEEN_DASHBOARD_ORIGIN` | test | Origin the production tree guard test uses for the dashboard. | scripts/__tests__/prod-tree-guard-hook.test.sh, scripts/install-prod-tree-guard-hook.sh |
+| `MARVEEN_DASHBOARD_URL` | operator | Dashboard address the safe-start script checks; default the local dashboard port. | scripts/fleet-safe-start.sh |
+| `MARVEEN_DIGEST_TO` | test | Recipient key that the digest email test clears from its environment. | scripts/__tests__/send-digest-email.test.py |
+| `MARVEEN_ENV_FILE` | operator | Path of the .env file the launchd label helper reads; default the install's .env. | scripts/launchd-label.sh |
+| `MARVEEN_GUARD_ALERT_TO` | test | Alert recipient fixture of the production tree guard test. | scripts/__tests__/prod-tree-guard-hook.test.sh, scripts/install-prod-tree-guard-hook.sh |
+| `MARVEEN_HOMOGLYPH_BIN` | test | Path of the homoglyph checker the agent message test replaces with an empty one. | scripts/__tests__/agent-msg-homoglyph.test.sh, scripts/agent-msg.sh |
+| `MARVEEN_INSTALL_ROOT` | internal | Install root the channel watchdog exports into the service environment; the ownership check reads it from other processes. | scripts/channel-watchdog.sh, scripts/channels.sh, scripts/stuck-modal-guard.sh |
+| `MARVEEN_LANG` | operator | Language of the migration script's messages; default hu, or the install's language file. | scripts/migrate.sh, scripts/pg-installer-step.sh, scripts/start.sh, scripts/stop.sh |
+| `MARVEEN_LIVE_STORE` | operator | Path of the live store database the recall evaluation script reads; default the store directory. | scripts/eval/recall-eval.ts |
+| `MARVEEN_MEM_GATE_DISABLE` | switch | When 1, the memory gate is turned off. | scripts/fleet-memory-gate.sh |
+| `MARVEEN_MEM_GATE_OBSERVE` | switch | When 1, the memory gate only observes and does not act. | scripts/fleet-memory-gate.sh |
+| `MARVEEN_MEM_HARD_PCT` | operator | Memory percentage at which the memory gate acts hard; default 90. | scripts/fleet-memory-gate.sh |
+| `MARVEEN_MEM_WARN_PCT` | operator | Memory percentage at which the memory gate warns; default 80. | scripts/fleet-memory-gate.sh |
+| `MARVEEN_NOTIFY_TO` | test | Recipient key that the digest email test clears from its environment. | scripts/__tests__/send-digest-email.test.py |
+| `MARVEEN_PG` | test | Prefix the tests use to remove every PostgreSQL variable from a child environment. It is not a variable. | scripts/__tests__/context-watchdog-pg.test.py, scripts/__tests__/context-watchdog.test.py, scripts/__tests__/doctor-pg-env.test.sh, scripts/__tests__/hook-pg-reads.test.py, scripts/__tests__/tenant_route_stub.py, scripts/doctor.sh, scripts/hooks/auth-admin-gate.py, scripts/pg-installer-step.sh |
+| `MARVEEN_PG_EVAL_URL` | secret | Admin connection URL of the PostgreSQL recall evaluation. The value is never shown. | scripts/eval/README.md, scripts/eval/recall-eval-pg.ts |
+| `MARVEEN_PG_TEST_BIN` | test | Path of the PostgreSQL binaries for the local test cluster; the cluster test replaces it with a stub. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
+| `MARVEEN_PG_TEST_DIR` | test | Directory of the local PostgreSQL test cluster. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
+| `MARVEEN_PG_TEST_LOCALE` | test | Locale of the local PostgreSQL test cluster; default en_US.UTF-8. | scripts/pg-test-cluster.sh |
+| `MARVEEN_PG_TEST_PORT` | test | Port of the local PostgreSQL test cluster. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
+| `MARVEEN_PG_TEST_URL` | test | Connection URL of the PostgreSQL test server. The value is never shown. | scripts/__tests__/hook-send-identity.test.py, scripts/__tests__/pg-test-cluster.test.sh, scripts/eval/recall-eval-pg.ts, scripts/pg-test-cluster.sh |
+| `MARVEEN_PROBE_URL` | internal | URL the PostgreSQL installer step passes to its probe script. | scripts/pg-installer-step.sh, scripts/pg-probe.mjs |
+| `MARVEEN_PROD_CHECKOUT_OK` | switch | When 1, lets a checkout run in the production tree (guard hook override). | scripts/install-prod-tree-guard-hook.sh |
+| `MARVEEN_PROD_COMMIT_OK` | switch | When 1, lets a commit go into the production tree (guard hook override). | scripts/install-prod-tree-guard-hook.sh |
+| `MARVEEN_PROD_ROOT` | operator | Production tree that the guard hook protects; default the main worktree of the repository. | scripts/install-prod-tree-guard-hook.sh |
+| `MARVEEN_REPO` | operator | Repository directory for the skill sync hook installer; default the repository root. | scripts/install-skill-sql-sync-hook.sh |
+| `MARVEEN_ROOT` | internal | Install root key of the launchd plist written by the Telegram progress installer. | scripts/__tests__/install-telegram-progress-retire.test.sh, scripts/__tests__/skill-sql-sync.test.py, scripts/__tests__/telegram-watchdog-root.test.sh, scripts/__tests__/telegram-watchdog-wake.test.sh, scripts/__tests__/telegram-watchdog-wedged.test.sh, scripts/hooks/auto-skillify.py, scripts/hooks/skill-sql-sync.py, scripts/hooks/telegram_progress_watchdog.py, scripts/install-telegram-progress-hook.sh, scripts/skill-migrate-placeholders.py |
+| `MARVEEN_STAGGER_SEC` | operator | Seconds between agent starts in the safe-start script; default 20. | scripts/fleet-memory-gate.sh, scripts/fleet-safe-start.sh |
+| `MARVEEN_STORE` | operator | Store directory the memory gate reads. The application reads MARVEEN_STORE_DIR. | scripts/fleet-memory-gate.sh, scripts/fleet-safe-start.sh, scripts/host-restart-watchdog.sh, scripts/systemd/marveen-host-watchdog.service |
+| `MARVEEN_WEB_PORT` | operator | Dashboard port the API wrapper and the scripts use. The application reads WEB_PORT. | scripts/__tests__/agent-api.test.sh, scripts/__tests__/blackboard-hygiene.test.py, scripts/__tests__/fleet-heartbeat-sweep.test.sh, scripts/__tests__/fleet-helper-kanban.test.py, scripts/__tests__/prod-tree-guard-hook.test.sh, scripts/agent-api.sh, scripts/agent-msg.sh, scripts/blackboard-hygiene.py, scripts/fleet-heartbeat-sweep.sh, scripts/lib/agent-api.mjs, scripts/status.ts |
+
 ## Whole-environment and dynamic reads
 
 A read whose name is not a literal: `process.env[expr]`, or `process.env` used as a whole (spread, passed on,
