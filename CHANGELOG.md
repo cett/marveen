@@ -11,6 +11,15 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Configuration: saved settings apply again on PostgreSQL
+
+- On PostgreSQL, a setting saved on the dashboard was not applied at start: the boot read of the saved values ran without the
+  privileged context that the table requires, so the saved value was ignored and the .env value or the default was used. The
+  read now runs in a privileged context. After the upgrade, a value saved earlier takes effect at the next start, and it
+  overrides the .env value for these eight keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
+  HEARTBEAT_CALENDAR_ACCOUNT, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED. Check these eight
+  values on the Settings page before the first start after the upgrade.
+
 ### CI: the Python tests run only when a change can reach them
 
 - A pull request that touches only the application sources, the web files or the documentation skips the full Python test
