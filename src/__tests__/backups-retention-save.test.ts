@@ -112,6 +112,13 @@ describe('backups retention Save button', () => {
     expect(JSON.parse(posts[0].body ?? '{}')).toEqual({ key: 'BACKUP_KEEP', value: '30' })
   })
 
+  // the page shows no value after a failed load, so a Save without a choice must not send the default 30 (or NaN)
+  it('after a network error on load, a Save without a choice sends nothing', async () => {
+    settingsFailure = 'network'
+    const posts = await openAndSave('90', '')
+    expect(posts).toHaveLength(0)
+  })
+
   it('after an HTTP error on load, saving 30 sends the POST', async () => {
     settingsFailure = 'http'
     const posts = await openAndSave('7', '30')

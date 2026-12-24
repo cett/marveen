@@ -13,7 +13,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Backups: retention Save after a failed load
 
-- If the Backups page could not read the stored retention, its Save now sends the chosen count. Before, a Save of 30 answered "no change" and sent nothing.
+- If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice instead of sending a count the page never read. A count chosen by hand is sent. Before, the page showed 30 and a Save of that default answered "no change" and sent nothing.
 
 ### Backups: the held-retention error names the archive
 

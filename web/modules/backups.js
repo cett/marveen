@@ -150,10 +150,10 @@ async function loadRetentionSetting() {
   const failed = !data || !Array.isArray(data.settings)
   const row = failed ? null : data.settings.find((s) => s.key === 'BACKUP_KEEP')
   const val = row && row.value ? String(row.value) : '30'
-  // a failed load leaves the stored value unknown: the next Save must then send the choice, not answer "no change"
+  // a failed load leaves the stored value unknown: nothing is shown as the value in force, and the next Save must wait for a choice
   loadedRetention = failed ? null : val
   const stat = document.getElementById('backupsRetentionStat')
-  if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
+  if (stat) stat.textContent = failed ? '-' : t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')
   if (sel) {
     // the value in force is selected even when it is off the list (a .env count such as 7; see settings-enum-options.js)
@@ -162,9 +162,11 @@ async function loadRetentionSetting() {
       const o = document.createElement('option')
       o.value = v
       o.textContent = v
-      o.selected = v === val
+      o.selected = !failed && v === val
       return o
     }))
+    // no option selected: a browser would otherwise show the first one, a value the page does not know
+    if (failed) sel.selectedIndex = -1
   }
 }
 
@@ -199,7 +201,13 @@ async function deleteBackup(name) {
 async function saveRetention() {
   const sel = document.getElementById('backupsKeepSelect')
   if (!sel) return
-  const val = String(parseInt(sel.value, 10))
+  const parsed = parseInt(sel.value, 10)
+  // nothing chosen (a failed load selects nothing): asking for a choice beats sending NaN or a default the page never read
+  if (Number.isNaN(parsed)) {
+    showToast('Válassz egy értéket.')
+    return
+  }
+  const val = String(parsed)
   // an unchanged value is not sent: saving it again would write the row (and its audit entry) for nothing
   if (val === loadedRetention) {
     showToast('Nincs változás.')
