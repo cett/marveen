@@ -42,7 +42,7 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene, a dashboard saját értesítéseihez. A fő agent csatornabotja a saját csatorna-konfigurációjából olvassa a tokent, ezért ennek módosítása azt nem változtatja meg |
 | `ALLOWED_CHAT_ID` | A Telegram chat-azonosító, amelyre a rendszer a saját üzeneteit küldi (dashboard-értesítések, csatorna-próbák). Ki küldhet parancsot a botnak, azt a csatorna engedélyezett feladóinak listája dönti el, nem ez az érték. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Megadott `MAIN_AGENT_CONFIG_DIR` esetén az elsőbbséget élvez. Újraindítás után lép életbe |
-| `MAIN_AGENT_CONFIG_DIR` | A fő agent opcionális, explicit `CLAUDE_CONFIG_DIR`-je (például `~/.claude-bot`), saját Claude-loginhoz. Üresen a közös `~/.claude` a használt. Megadva elsőbbséget élvez a `MAIN_AGENT_ISOLATED_CONFIG`-gal szemben |
+| `MAIN_AGENT_CONFIG_DIR` | A fő agent opcionális, explicit `CLAUDE_CONFIG_DIR`-je (például `~/.claude-bot`), saját Claude-loginhoz. Üresen, ha a `MAIN_AGENT_ISOLATED_CONFIG` ki van kapcsolva, a közös `~/.claude` a használt; bekapcsolva a plan- vagy az izolált channels-config könyvtár nyer. Megadva elsőbbséget élvez a `MAIN_AGENT_ISOLATED_CONFIG`-gal szemben |
 
 ### Bejelentkezési kártya
 

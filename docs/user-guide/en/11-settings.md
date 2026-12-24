@@ -42,7 +42,7 @@ Communication channel and security settings. The **Login card** is shown at the 
 | `TELEGRAM_BOT_TOKEN` | Telegram bot API token for the dashboard's own notifications. The main agent's channel bot reads its token from the channel configuration, so changing this value does not change that bot |
 | `ALLOWED_CHAT_ID` | The Telegram chat ID the system uses for its own messages (dashboard notifications, channel probes). Who may send commands to the bot is decided by the channel allowed-senders list, not by this value. Read from `.env` at startup; a value saved on this tab has no effect |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect, except with plan rotation: with two or more registered plans and a recorded active plan, the main agent uses that plan's config directory and needs no token. A set `MAIN_AGENT_CONFIG_DIR` takes precedence over this switch. Takes effect after a restart |
-| `MAIN_AGENT_CONFIG_DIR` | Optional explicit `CLAUDE_CONFIG_DIR` of the main agent (for example `~/.claude-bot`), for a bot with its own Claude login. Empty means the shared `~/.claude`. When set, it takes precedence over `MAIN_AGENT_ISOLATED_CONFIG` |
+| `MAIN_AGENT_CONFIG_DIR` | Optional explicit `CLAUDE_CONFIG_DIR` of the main agent (for example `~/.claude-bot`), for a bot with its own Claude login. Empty means the shared `~/.claude` only while `MAIN_AGENT_ISOLATED_CONFIG` is off; with it on, the plan or the isolated channels config directory wins. When set, it takes precedence over `MAIN_AGENT_ISOLATED_CONFIG` |
 
 ### Login card
 
