@@ -3,7 +3,7 @@
 # (0, abc, 010, -1, 1.5, " 5") must be refused BEFORE anything is written: with the old code `tail -n +$((KEEP + 1))` then
 # pruned the archive that was just written (0), failed in arithmetic (abc), or read the number as octal (010 = 8), and the
 # run still ended with exit 0 and no backup. A value of 10 or more digits is refused too: 2^64 wrapped to 0 in the
-# retention line (KEEP + 1), so the retention deleted every archive, exit 0 (2^63 wraps the same way). An unset or empty BACKUP_KEEP keeps the default (30).
+# retention line (KEEP + 1), so the retention deleted every archive, exit 0 (2^63 wraps the same way). An unset or empty BACKUP_KEEP takes the stored or .env count (else 30); with no count source at all nothing is pruned.
 # Run: bash scripts/__tests__/backup-keep.test.sh
 #
 # Every scenario runs in a temp "repo" holding a copy of the script and its own HOME, so the real store/, backups/ and home
@@ -33,10 +33,13 @@ mkrepo() {
   cp "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
   sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE a(x); INSERT INTO a VALUES (1),(2);' >/dev/null
   chmod 600 "$r/store/claudeclaw.db"
+  # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
   for ((i = 1; i <= $2; i++)); do
-    : > "$r/backups/claudeclaw-2020010${i}-000000.tar.gz"
-    : > "$r/backups/claudeclaw-2020010${i}-000000.sha256"
-    touch -t "2020010${i}0000" "$r/backups/claudeclaw-2020010${i}-000000.tar.gz" "$r/backups/claudeclaw-2020010${i}-000000.sha256"
+    local stamp
+    stamp="2020$(printf '%02d' $(( (i - 1) / 28 + 1 )))$(printf '%02d' $(( (i - 1) % 28 + 1 )))"
+    : > "$r/backups/claudeclaw-${stamp}-000000.tar.gz"
+    : > "$r/backups/claudeclaw-${stamp}-000000.sha256"
+    touch -t "${stamp}0000" "$r/backups/claudeclaw-${stamp}-000000.tar.gz" "$r/backups/claudeclaw-${stamp}-000000.sha256"
   done
   echo "$r"
 }
@@ -55,7 +58,7 @@ for bad in 0 abc 010 -1 1.5 " 5" "5 " "1e2" "+3" 18446744073709551616 9223372036
   [ -f "$R/backups/claudeclaw-20200101-000000.sha256" ] && pass "BACKUP_KEEP='$bad' leaves the old checksum sidecar" || fail "BACKUP_KEEP='$bad' removed an old sidecar"
 done
 
-echo "(b) an unset or empty BACKUP_KEEP keeps the default 30 (a run with 3 old archives keeps all 4)"
+echo "(b) an unset or empty BACKUP_KEEP prunes nothing below the count (a run with 3 old archives keeps all 4)"
 R="$(mkrepo unset 3)"
 run_in "$R"
 [ "$RC" -eq 0 ] && pass "unset: exits 0" || fail "unset: exit $RC: $OUT"
@@ -85,6 +88,13 @@ R="$(mkrepo keep9 3)"
 run_in "$R" "BACKUP_KEEP=999999999"
 [ "$RC" -eq 0 ] && pass "BACKUP_KEEP=999999999 exits 0" || fail "BACKUP_KEEP=999999999 exit $RC: $OUT"
 [ "$(archives "$R")" = "4" ] && pass "BACKUP_KEEP=999999999: 3 old + 1 new = 4 archives (nothing pruned)" || fail "BACKUP_KEEP=999999999: $(archives "$R") archives, expected 4"
+
+echo "(e) no BACKUP_KEEP in the environment and no stored or .env count (the runner is not in this temp repo): nothing is pruned, the 30 default is not applied"
+R="$(mkrepo no-count-source 40)"
+run_in "$R"
+[ "$RC" -eq 0 ] && pass "no count source: exits 0 (the archive is written)" || fail "no count source: exit $RC: $OUT"
+[ "$(archives "$R")" = "41" ] && pass "no count source: 40 old + 1 new = 41 archives (no prune to 30)" || fail "no count source: $(archives "$R") archives, expected 41"
+case "$OUT" in *"no retention this run"*) pass "no count source: a notice says retention did not run" ;; *) fail "no count source: no notice: $OUT" ;; esac
 
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"

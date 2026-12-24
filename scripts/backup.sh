@@ -48,7 +48,7 @@
 # Output: backups/claudeclaw-YYYYmmdd-HHMMSS.tar.gz
 #         backups/claudeclaw-YYYYmmdd-HHMMSS.sha256      (archive checksum)
 #         backups/claudeclaw-YYYYmmdd-HHMMSS.vault-key   (only when a vault exists)
-# Retention: keeps the most recent BACKUP_KEEP archives (default 30), prunes the rest.
+# Retention: keeps the most recent archives (the BACKUP_KEEP count, see below), prunes the rest. No valid count: nothing is pruned.
 #
 # Restore (preserve modes so the 0600 token files stay private):
 #   tar -xpzf <archive> -C /tmp/restore        # inspect first
@@ -73,17 +73,30 @@ fi
 BACKUP_DIR="${REPO_ROOT}/backups"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ARCHIVE="${BACKUP_DIR}/claudeclaw-${STAMP}.tar.gz"
-# Retention count: override with BACKUP_KEEP env var (default 30).
-KEEP="${BACKUP_KEEP:-30}"
-# Refuse a bad count BEFORE anything is written. 0 would make the retention below prune the archive just written (exit 0,
-# no backup); a non-number breaks the arithmetic after the archive exists; 010 would be read as octal (8). Only a positive
-# whole number without leading zeros is a retention count (an empty BACKUP_KEEP already fell back to the default above).
-# At most 9 digits: bash arithmetic is 64-bit, so a 19 or 20 digit value passes a bare digit check, wraps in the
-# KEEP + 1 of the retention line below (2^64 becomes 0, so `tail -n +1`), and the retention then deletes EVERY archive
-# and still exits 0. 999999999 is far above any real retention count.
-if ! [[ "${KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then
-  echo "backup: ABORT -- BACKUP_KEEP must be a positive whole number without leading zeros, at most 9 digits (the default is 30), got '${KEEP}'" >&2
-  exit 2
+# Retention count. A BACKUP_KEEP set in the shell environment wins. Otherwise the count comes from the stored value, then the
+# .env value, then 30: scripts/backup-keep.ts decides it (run through the config runner). When no valid count comes out
+# (no database, the one-time settings purge has not run yet, a bad value), the archive is still written and NOT pruned:
+# a fallback to 30 could delete archives the operator meant to keep.
+KEEP=""
+if [[ -n "${BACKUP_KEEP:-}" ]]; then
+  KEEP="${BACKUP_KEEP}"
+  # Refuse a bad count BEFORE anything is written. 0 would make the retention below prune the archive just written (exit 0,
+  # no backup); a non-number breaks the arithmetic after the archive exists; 010 would be read as octal (8). Only a positive
+  # whole number without leading zeros is a retention count (an empty BACKUP_KEEP takes the stored or default count below).
+  # At most 9 digits: bash arithmetic is 64-bit, so a 19 or 20 digit value passes a bare digit check, wraps in the
+  # KEEP + 1 of the retention line below (2^64 becomes 0, so `tail -n +1`), and the retention then deletes EVERY archive
+  # and still exits 0. 999999999 is far above any real retention count.
+  if ! [[ "${KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "backup: ABORT -- BACKUP_KEEP must be a positive whole number without leading zeros, at most 9 digits (the default is 30), got '${KEEP}'" >&2
+    exit 2
+  fi
+else
+  if [[ -x "${REPO_ROOT}/node_modules/.bin/tsx" ]] && STORE_KEEP="$(cd "${REPO_ROOT}" && "${REPO_ROOT}/node_modules/.bin/tsx" scripts/with-config.ts backup-keep)"; then
+    if [[ "${STORE_KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then KEEP="${STORE_KEEP}"; fi
+  fi
+  if [[ -z "${KEEP}" ]]; then
+    echo "backup: NOTICE -- no retention this run: no valid BACKUP_KEEP in the database, the .env file or the environment; the archive is kept and nothing is pruned" >&2
+  fi
 fi
 VAULT_KEY_OUT="${ARCHIVE%.tar.gz}.vault-key"
 # Keychain item of the vault master key. Keep in sync with src/web/keychain.ts
@@ -393,8 +406,10 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 
 # Keep the newest ${KEEP} archives, drop the rest. while-read (not mapfile)
 # for macOS bash 3.2 compatibility. Remove the .sha256 sidecar alongside.
-ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
-  [[ -z "${f}" ]] && continue
-  rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
-  echo "backup: pruned $(basename "${f}")"
-done
+if [[ -n "${KEEP}" ]]; then
+  ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+    [[ -z "${f}" ]] && continue
+    rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
+    echo "backup: pruned $(basename "${f}")"
+  done
+fi

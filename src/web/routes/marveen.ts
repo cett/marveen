@@ -4,9 +4,9 @@ import { join, extname } from 'node:path'
 import {
   PROJECT_ROOT, STORE_DIR, MAIN_AGENT_ID, CHANNEL_PROVIDER,
   currentBotName, currentBrandName, currentOwnerName,
-  KANBAN_LABEL_COLORS,
 } from '../../config.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
+import { getKanbanLabelColors } from '../../kanban-label-colors.js'
 import { readMarveenTelegramConfig, readMarveenDiscordConfig, readMarveenSlackConfig, readMarveenGooglechatConfig, readMarveenTeamsConfig, sendMarveenAvatarChange } from '../telegram.js'
 import { hardRestartMarveenChannels } from '../channel-monitor.js'
 import { gateManualRestart, restartRefusal, wantsForceRestart } from '../manual-restart-gate.js'
@@ -134,7 +134,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
         separatorColor: getEffectiveSettingValue('KANBAN_SWIMLANE_SEPARATOR_COLOR') || null,
       },
       kanbanLabels: {
-        colors: KANBAN_LABEL_COLORS,
+        colors: getKanbanLabelColors(),
       },
     }
     // Every session reads this at boot (brand and agent name). Only the admin gets the instruction files,

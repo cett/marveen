@@ -40,6 +40,16 @@ export function getEffectiveSettingValue(key: string): string | number {
   return def.default
 }
 
+// The stored or .env value of a registered key, undefined when neither layer has one. No registry default here: a caller
+// that has its own next layer (the process environment) falls through to it before its own default. Read on every call.
+export function getConfiguredSettingValue(key: string): string | undefined {
+  const def = getSettingDefinition(key)
+  if (!def) throw new Error(`Unknown setting key: ${key}`)
+  const dbValue = def.envOnly ? undefined : tryGetSystemConfigValue(key)
+  if (dbValue !== undefined) return dbValue
+  return readEnvFile([key])[key]
+}
+
 export interface SetOverrideResult {
   ok: boolean
   error?: string

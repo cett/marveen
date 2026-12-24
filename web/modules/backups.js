@@ -142,8 +142,10 @@ async function loadBackups() {
 }
 
 async function loadRetentionSetting() {
+  // GET /api/settings answers { settings: [{ key, value, ... }] }; the value is the one the retention reads (stored or .env)
   const data = await apiFetch('/api/settings?keys=BACKUP_KEEP')
-  const val = data && data.BACKUP_KEEP ? String(data.BACKUP_KEEP) : '30'
+  const row = data && Array.isArray(data.settings) ? data.settings.find((s) => s.key === 'BACKUP_KEEP') : null
+  const val = row && row.value ? String(row.value) : '30'
   const stat = document.getElementById('backupsRetentionStat')
   if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')
@@ -186,7 +188,7 @@ async function saveRetention() {
   const sel = document.getElementById('backupsKeepSelect')
   if (!sel) return
   const val = sel.value
-  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ BACKUP_KEEP: parseInt(val, 10) }) })
+  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ key: 'BACKUP_KEEP', value: String(parseInt(val, 10)) }) })
   showToast(r && (r.ok || r.saved) ? 'Beállítás mentve.' : 'Hiba a mentéskor.')
   loadRetentionSetting()
 }

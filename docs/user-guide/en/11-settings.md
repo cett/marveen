@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `DEFAULT_REVERT_AFTER_MINUTES` is read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for it. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
 
 | Key | Description |
 |-----|-------------|
@@ -27,7 +27,7 @@ Core system configuration: agent identifiers, network settings, and operating mo
 | `DASHBOARD_PUBLIC_URL` | Publicly reachable URL of the dashboard (e.g. via Tailscale) |
 | `DASHBOARD_LANG` | Default dashboard language (`hu` or `en`) |
 | `SCHEDULER_TZ` | Time zone for the scheduler (e.g. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour). Service environment only, not `.env` |
+| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour; minimum 60000). Takes effect without a restart. Source order: the saved value, then `.env`, then the service environment |
 | `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Service environment only, not `.env` |
 
 ---
@@ -106,7 +106,7 @@ The `KANBAN_AGING_*` keys control the aging visualization (cards change color wh
 |-----|-------------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | Grouping of the board when it loads: `none` (flat view, default), `assignee` or `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | Background color of swimlane dividers |
-| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so this tab does not accept a value for it |
+| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Takes effect at the next request, without a restart |
 
 ### Ideas
 
@@ -210,7 +210,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run). The backup script reads it from the shell environment only, so this tab does not accept a value for it |
+| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30). Takes effect at the next backup run, without a restart. A value in the environment of the backup script overrides it, and a bad value there makes the backup refuse to run. A bad saved or `.env` value prunes nothing |
 
 ---
 

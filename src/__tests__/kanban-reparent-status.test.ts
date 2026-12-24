@@ -56,7 +56,6 @@ vi.mock('../config.js', () => ({
   STORE_DIR: '/tmp',
   WEB_HOST: 'localhost',
   WEB_PORT: 3420,
-  KANBAN_LABEL_COLORS: [],
 }))
 vi.mock('../web/agent-process.js', () => ({ isAgentRunning: vi.fn().mockReturnValue(false) }))
 vi.mock('../kanban-dispatch.js', () => ({ resolveKanbanDispatchTarget: vi.fn().mockReturnValue(null) }))
