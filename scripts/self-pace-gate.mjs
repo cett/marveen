@@ -1102,7 +1102,7 @@ export function spliceEnvSplit(words, depth = 0) {
   for (;;) {
     const w = words[k]
     if (w === undefined) return words
-    if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w) || (KEYWORD_SKIP && HEAD_KEYWORDS.has(w))) { k++; continue }
+    if (/^[A-Za-z_]\w*=/.test(w) || (KEYWORD_SKIP && HEAD_KEYWORDS.has(w))) { k++; continue }
     const base = w.split('/').pop()
     if (!WRAPPER_WORDS.has(base)) return words
     k++
@@ -1233,12 +1233,23 @@ const STRUCTURE_WORDS = new Set(['for', 'while', 'until', 'if', 'case', 'select'
 function firstStructure(segs, groupAt) {
   return segs.findIndex((s, k) => groupAt[k] || /[({]/.test(s) || s.trim().split(/\s+/).some((w) => STRUCTURE_WORDS.has(w)))
 }
+// `NAME+=v` and `NAME[i]=v` are read as an assignment in front of a command only directly before a git word and without a parenthesis.
+// Anywhere else the word stays the command word: in a script text `n+=open(file, "w")` is a call, not an assignment to skip.
+const EXT_ASSIGN_RX = /^[A-Za-z_]\w*(?:\[[^\]()]*\]\+?|\+)=[^()]*$/
+// The index of that git word, or -1.
+function gitAfterExtAssign(words, k) {
+  let n = k
+  while (n < words.length && EXT_ASSIGN_RX.test(words[n])) n++
+  return n > k && n < words.length && words[n].split('/').pop() === 'git' ? n : -1
+}
 function commandWordIndex(words) {
   let k = 0
   for (;;) {
     const w = words[k]
     if (w === undefined) return -1
-    if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) { k++; continue }
+    if (/^[A-Za-z_]\w*=/.test(w)) { k++; continue }
+    const git = gitAfterExtAssign(words, k)
+    if (git !== -1) return git
     if (KEYWORD_SKIP && HEAD_KEYWORDS.has(w)) { k++; continue }
     if (WRAPPER_WORDS.has(w.split('/').pop())) {
       k++
