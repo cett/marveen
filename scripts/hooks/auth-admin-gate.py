@@ -337,11 +337,12 @@ class Word(object):
 
 
 class Seg(object):
-    __slots__ = ('words', 'assigns', 'heredocs', 'herestr', 'stdin_files', 'prev', 'subs', 'out_files')
+    __slots__ = ('words', 'assigns', 'unread', 'heredocs', 'herestr', 'stdin_files', 'prev', 'subs', 'out_files')
 
     def __init__(self):
         self.words = []
         self.assigns = []
+        self.unread = []       # names of `assigns` whose value has a part built at run time
         self.heredocs = []     # (body, quoted_delimiter)
         self.herestr = []
         self.stdin_files = []
@@ -585,6 +586,8 @@ def lex(cmd, state):
         if not cur.words and word.assign:
             name, _, val = word.text.partition('=')
             cur.assigns.append((name, val))
+            if word.dyn or word.stale:
+                cur.unread.append(name)
             return
         cur.words.append(word)
 
@@ -907,6 +910,8 @@ def _apply_assigns(seg, state):
         names = head[1:2] if head[0].text != 'read' else head[1:]
         state.stale.update(w.text for w in names if _NAME.fullmatch(w.text))
     if seg.assigns and not seg.words:
+        # a value built at run time: what is read of it is kept, and the variable counts as run-time from here on
+        state.stale.update(seg.unread)
         for name, val in seg.assigns:
             if len(state.vars) < 256:
                 state.vars[name] = val
@@ -915,6 +920,8 @@ def _apply_assigns(seg, state):
             if _ASSIGN.match(w.text) and len(state.vars) < 256:
                 name, _, val = w.text.partition('=')
                 state.vars[name] = val
+                if w.dyn or w.stale:
+                    state.stale.add(name)
 
 
 # --------------------------------------------------------------------------------------
@@ -2146,7 +2153,9 @@ def _unreadable_command(word):
         return True
     name = os.path.basename(tokens[0]).lower()
     if name not in _PKG_RUNNERS:
-        return False
+        # `bash -c 'npx $T'` inside the string: a shell that is told to run a runner, with a part built at run time
+        return (name in _SHELLS and any(_dynamic_token(t) for t in tokens[1:])
+                and any(os.path.basename(t.strip('\'"')) in _PKG_RUNNERS for t in tokens[1:]))
     words, definite = _runner_target(name, [Word(t, _dynamic_token(t)) for t in tokens[1:]])
     return not definite or any(w.dyn for w in words)
 
@@ -2160,6 +2169,10 @@ def _input_names_target(name, args, words):
         elif w.text[:2] in ('-I', '-J') and len(w.text) > 2:
             tokens.add(w.text[2:])
     found, definite = _runner_target(name, args)
+    if definite and name in ('npm', 'pnpm', 'yarn', 'bun') and found[-1].text in ('run', 'run-script', 'rum', 'urn'):
+        # `run` is not the target: the script name behind it is
+        more, _rest, definite = _runner_words(name, args[args.index(found[-1]) + 1:])
+        found = found + more
     return not definite or any(t and t in found[-1].text for t in tokens)
 
 

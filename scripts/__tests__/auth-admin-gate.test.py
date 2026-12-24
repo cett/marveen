@@ -2023,6 +2023,11 @@ RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
     'npx -c "npx $T"', 'npx -c "$T scripts/x.ts"',
     't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI,
     't=vitest; for t in tsx; do npx ${t} %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx "${t}" %s' % _RT_CLI,
+    # a variable given a run-time value is read as run-time, whatever it held before
+    'C=$(cat c); npx -c "$C"', 'export C=$(cat c); env -S "$C"', 'C=$X; npx -c "$C"', 't=vitest; t=$(cat c); npx $t run', 't=build; t=$(cat c); npm run $t',
+    'env -S "bash -c \'npx $T\'"',
+    # the script name of `run` comes from the input
+    'cat l | xargs npm run', 'cat l | xargs pnpm run', 'cat l | xargs yarn run', 'cat l | xargs -I{} npm run {}',
     # the earlier literal still counts: a loop or a `read` does not clear a protected name
     'f=scripts/agent-tokens.ts; for f in $f; do npx tsx $f issue; done', 'f=scripts/agent-tokens.ts; read f < /dev/null; npx tsx "$f" issue',
     'f=scripts/agent-tokens.ts; read f; tsx ${f} issue',
@@ -2035,6 +2040,8 @@ RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
     'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',
     'env -S "npx vitest run"', 'env -S "node --max-old-space-size=$N x.js"', 'npx -c "vitest run $F"', 'npx -c "tsc --noEmit"',
     'npx -c "$(cat <<< \'echo hi\')"', # a command string that a substitution prints from a literal text is readable
+    'cat l | xargs npm run build', 'echo build | xargs npm run', 'D=$(mktemp -d); npx --prefix "$D" vitest run', 't=$(cat c); npx vitest run $t',
+    'env -S "bash -c \'echo $X\'"',
     'grep "a$=" notes.txt', 't=vitest; for f in a b; do npx $t run $f; done')]
 BLOCKED.extend(RUNNER_SHAPE_BLOCKED)
 ALLOWED.extend(RUNNER_SHAPE_ALLOWED)
@@ -3351,6 +3358,10 @@ MUTANTS = [
     ('runner behind xargs: the input may name the target', "    if name in _PKG_RUNNERS and via & {'xargs', 'parallel'} and _input_names_target(name, args, words):", "    if False:"),
     ('runner behind xargs: a replacement token as the target', "    return not definite or any(t and t in found[-1].text for t in tokens)", "    return not definite"),
     ('runner target: a reused word is read as a flag', "and not (args[k].dyn or args[k].stale):", "and not args[k].dyn:"),
+    ('assign: a run-time value does not mark the variable', "        state.stale.update(seg.unread)\n", ""),
+    ('assign: an exported run-time value does not mark the variable', "                if w.dyn or w.stale:\n                    state.stale.add(name)", "                if False:\n                    state.stale.add(name)"),
+    ('command string: a shell that runs a runner is readable', "        return (name in _SHELLS and any(", "        return (False and any("),
+    ('runner behind xargs: run is taken as the target', "    if definite and name in ('npm', 'pnpm', 'yarn', 'bun') and found[-1].text in", "    if False and found[-1].text in"),
 ]
 
 
