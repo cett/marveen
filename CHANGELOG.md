@@ -11,6 +11,18 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Backups: retention Save after a failed load
+
+- If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.
+
+### Backups: the held-retention error names the archive
+
+- When the retention is held and the main agent cannot be notified, the backup's error line now starts by saying the archive was created. The failure is in the retention, not in the backup.
+
+### Claude plans: the switch mode shows what applies
+
+- The settings page and the plan state now show the confirmed switch mode (act) when the request runs as a tenant, an agent or a viewer. Before, these requests read the mode as observe. The mode is read in a named system context, and only its own fields leave the read.
+
 ### Security: database credential and access files are guarded from agent tool calls
 
 - The read guard for secret files now also covers the database password files and the database access configuration:

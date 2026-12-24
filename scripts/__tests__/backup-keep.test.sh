@@ -154,6 +154,8 @@ run_in "$R" "BACKUP_KEEP=30" "BACKUP_NOTIFY_CMD=$R/notify-fail"
 [ "$(archives "$R")" = "41" ] && pass "g: a held run whose notice fails keeps every archive" || fail "g: notice failure: $(archives "$R") archives"
 [ ! -e "$R/backups/.pending-keep" ] && pass "g: a failed notice records no pending count" || fail "g: a failed notice left a pending record"
 case "$OUT" in *"could not be notified"*) pass "g: the failure is printed" ;; *) fail "g: no failure line: $OUT" ;; esac
+# the held-retention error line starts by saying the archive itself was made: the failure is the retention, not the backup
+grep -q '^backup: the archive was created' <<<"$OUT" && pass "g: the held-retention error starts with the archive being created" || fail "g: held-retention error does not start with the archive: $OUT"
 R="$(mkrepo g-damaged 40)"
 echo "abc1" > "$R/backups/.applied-keep"
 run_in "$R" "BACKUP_KEEP=30"

@@ -184,6 +184,14 @@ describe('runAsItemTenant', () => {
     expect(getDbContextStats().escalations).toBe(2)
   })
 
+  it('the mode-row read (plan-rotation-mode-read) opened from a tenant or an agent context is not counted; an admin context still is', () => {
+    runAs.tenant('tenant-a', () => runAs.system('plan-rotation-mode-read', () => 1))
+    runAs.agent('agent-a', 'tenant-a', () => runAs.system('plan-rotation-mode-read', () => 1))
+    expect(getDbContextStats().escalations).toBe(0)
+    runAs.tenant('tenant-a', () => runAs.admin('plan-rotation-mode-read', () => 1))
+    expect(getDbContextStats().escalations).toBe(1)
+  })
+
   it('the sanctioned name is exported from one place and is the one the regen opens', () => {
     expect(SKILL_REGEN_JOB).toBe('skill-regen')
   })
