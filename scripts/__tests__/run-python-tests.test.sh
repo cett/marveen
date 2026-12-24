@@ -118,6 +118,12 @@ echo "$out" | grep -q "FAILED:.*t2.test.py"; check "the failing file of the shar
   echo "RESULT $r_good $r_missing $r_twice $r_extra $r_empty $r_range"
 ) > "$TMP/checks.txt" 2>&1
 res="$(grep '^RESULT' "$TMP/checks.txt" | cut -d' ' -f2-)"
-[ "$res" = "0 0 0 0 0 0" ]; check "the check accepts a good split and refuses the bad ones (got: $res)" "$?"
+set -- $res
+[ "$1" = 0 ]; check "the check accepts a good split" "$?"
+[ "$2" = 0 ]; check "a missing file is refused" "$?"
+[ "$3" = 0 ]; check "a file that is in two shards is refused" "$?"
+[ "$4" = 0 ]; check "an unknown file (not a test file) is refused" "$?"
+[ "$5" = 0 ]; check "an empty shard is refused" "$?"
+[ "$6" = 0 ]; check "a shard number out of range is refused" "$?"
 
 [ "$fails" = 0 ]
