@@ -119,9 +119,11 @@ const SCHEDULER_READ_TAIL = String.raw`(crontab\s+-l\b|launchctl\s+(?:list|print
 //   wrapper(i) = i starts a whole word that is a wrapper and is followed by whitespace
 //   R[i]       = final(i) || (wrapper(i) && R[start of the next word])
 // R is filled right to left, so every position is evaluated once and a long chain of wrappers costs nothing extra.
-export function makePrefixedMatcher(tailSource) {
+export function makePrefixedMatcher(tailSource, { strictKw = false } = {}) {
   const tail = new RegExp(tailSource, 'iy')
   const wrapperKw = /(?:sudo|env|command|exec|nice|builtin|time)(?=\s)/iy
+  // a reserved word opens a clause or a negation or a brace group: the command after it is the command (`do crontab`, `then at`, `! x`)
+  const reservedKw = /(?:do|then|else|elif|if|while|until)(?=\s)|[!{](?=\s)/iy
   const isSpace = (ch) => /\s/.test(ch)
   const isWordCh = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || c === 95 || (c >= 97 && c <= 122)
   const isLetterOrUnderscore = (c) => (c >= 65 && c <= 90) || c === 95 || (c >= 97 && c <= 122)
@@ -146,6 +148,14 @@ export function makePrefixedMatcher(tailSource) {
       wordEnd[i] = sp[i] ? i : wordEnd[i + 1]
       nextNonSpace[i] = sp[i] ? nextNonSpace[i + 1] : i
       wEnd[i] = isWordCh(s.charCodeAt(i)) ? wEnd[i + 1] : i
+    }
+    // kwChainEnd: the end of the run of reserved words that starts the segment (the word after the run is the command word)
+    let kwChainEnd = nextNonSpace[0]
+    for (;;) {
+      reservedKw.lastIndex = kwChainEnd
+      const m = reservedKw.exec(s)
+      if (!m) break
+      kwChainEnd = nextNonSpace[kwChainEnd + m[0].length]
     }
     const memo = new Int8Array(n + 2).fill(-1)
     const tailAt = (t) => {
@@ -174,6 +184,14 @@ export function makePrefixedMatcher(tailSource) {
           wrapperKw.lastIndex = i
           wrapper = wrapperKw.test(s)
         }
+        // A reserved word opens the command. The deny matcher reads it at any word start (a write behind `if !`, `({`, `time {` is
+        // still a write). The read matcher (strictKw) reads it only inside the unbroken chain of reserved words that starts the
+        // segment: a read after a substitution or group opener (`<({ crontab -l; })`) is not an exemption.
+        const reservedHere = strictKw ? (i >= nextNonSpace[0] && i < kwChainEnd) : (i === 0 || !isWordCh(s.charCodeAt(i - 1)))
+        if (!wrapper && reservedHere) {
+          reservedKw.lastIndex = i
+          wrapper = reservedKw.test(s)
+        }
         if (wrapper) r = R[nextNonSpace[wordEnd[i]]] === 1
       }
       R[i] = r ? 1 : 0
@@ -190,7 +208,17 @@ export function makePrefixedMatcher(tailSource) {
   }
 }
 export const schedulerMatch = makePrefixedMatcher(SCHEDULER_TAIL)
-export const schedulerReadMatch = makePrefixedMatcher(SCHEDULER_READ_TAIL)
+export const schedulerReadMatch = makePrefixedMatcher(SCHEDULER_READ_TAIL, { strictKw: true })
+// A scheduler write in a segment is denied; a read exemption covers only the segment's own reads. A substitution's text is a command
+// of its own: its segments are judged the same way (a read listing inside `echo \`crontab -l\`` is fine, a write in `$(...)` is not).
+function schedulerSegDenied(seg, depth = 0) {
+  if (schedulerMatch(seg) && !schedulerReadMatch(seg)) return true
+  if (depth >= SUBST_NEST_MAX) return schedulerMatch(seg)
+  for (const body of substitutionTexts(seg)) {
+    for (const inner of splitSegments(body)) if (schedulerSegDenied(inner, depth + 1)) return true
+  }
+  return false
+}
 
 // The Claude self-schedule store. Blocked for WRITE on any route (a Bash write,
 // or the native Write/Edit/NotebookEdit tool); a read/grep is legit diagnostics.
@@ -307,7 +335,15 @@ function expandHome(p) {
 }
 // realpath that also works for a path that does not exist yet: the nearest existing ancestor is
 // resolved (macOS: case and /tmp -> /private/tmp included) and the rest appended.
+// realpath results of one gate decision (the same word is resolved many times): set by gateDecision, dropped after it
+let REAL_CACHE = null
 function realOrSelf(p) {
+  if (REAL_CACHE?.has(p)) return REAL_CACHE.get(p)
+  const out = realOrSelfUncached(p)
+  REAL_CACHE?.set(p, out)
+  return out
+}
+function realOrSelfUncached(p) {
   try { return realpathSync.native(p) } catch { /* not there (yet) */ }
   const parent = dirname(p)
   return parent === p ? p : join(realOrSelf(parent), basename(p))
@@ -454,8 +490,10 @@ export function fileToolTargetsAllowlist(toolInput, allowlistPath = join(DEFAULT
 export function splitShell(command) {
   const src = String(command ?? '').replace(/\\\r?\n/g, ' ')
   const segs = []; const seps = []; let cur = ''; let i = 0; let depth = 0; let q = null; let unterminated = false; let grouped = false
+  // groupAt[k]: segment k is inside a subshell or a brace group (the group opens before it and closes after it)
+  const groupAt = []; let groupDepth = 0
   const pending = []
-  const push = (s = '') => { if (cur.trim()) { segs.push(cur); seps.push(s) } cur = '' }
+  const push = (s = '') => { if (cur.trim()) { segs.push(cur); seps.push(s); groupAt.push(groupDepth > 0) } cur = '' }
   const n = src.length
   while (i < n) {
     const c = src[i]
@@ -485,7 +523,7 @@ export function splitShell(command) {
           let e = src.indexOf('\n', i); if (e === -1) e = n
           const line = src.slice(i, e); i = Math.min(e + 1, n)
           if (line.trim() === tag) break
-          if (line.trim()) { segs.push(line); seps.push('\n'); if (!grouped && splitShell(line).grouped) grouped = true }
+          if (line.trim()) { segs.push(line); seps.push('\n'); groupAt.push(groupDepth > 0); if (!grouped && splitShell(line).grouped) grouped = true }
         }
       }
       continue
@@ -501,13 +539,13 @@ export function splitShell(command) {
       const two = src[i + 1] === '|'
       push(two ? '||' : '|'); i += two || src[i + 1] === '&' ? 2 : 1; continue
     }
-    if (c === '(' || c === ')') { grouped = true; push(); i++; continue }
-    if ((c === '{' || c === '}') && (i === 0 || /\s/.test(src[i - 1])) && (i + 1 >= n || /\s/.test(src[i + 1]))) { grouped = true; push(); i++; continue }
+    if (c === '(' || c === ')') { grouped = true; push(); groupDepth = c === '(' ? groupDepth + 1 : Math.max(0, groupDepth - 1); i++; continue }
+    if ((c === '{' || c === '}') && (i === 0 || /\s/.test(src[i - 1])) && (i + 1 >= n || /\s/.test(src[i + 1]))) { grouped = true; push(); groupDepth = c === '{' ? groupDepth + 1 : Math.max(0, groupDepth - 1); i++; continue }
     cur += c; i++
   }
   if (q || depth > 0) unterminated = true
   push()
-  return { segs, seps, unterminated, grouped }
+  return { segs, seps, unterminated, grouped, groupAt }
 }
 // The text of every OUTERMOST command or process substitution in a command: $( ), <( ), >( ) (balanced, quote-aware, a $( ) in
 // double quotes counts) and `...`. A nested one sits inside the text of its outer one and is found when that text is judged.
@@ -1064,7 +1102,7 @@ export function spliceEnvSplit(words, depth = 0) {
   for (;;) {
     const w = words[k]
     if (w === undefined) return words
-    if (/^[A-Za-z_]\w*=/.test(w)) { k++; continue }
+    if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w) || (KEYWORD_SKIP && HEAD_KEYWORDS.has(w))) { k++; continue }
     const base = w.split('/').pop()
     if (!WRAPPER_WORDS.has(base)) return words
     k++
@@ -1183,12 +1221,18 @@ function agentDirOpHarmless(cmd, words, ci, agentWords, ctx) {
   return false // rm, ln, rename, chmod ..., anything else that moves, removes, links or rewrites
 }
 
+// Reserved words that open a clause or a negation: the command is the word after them (`do bash x.sh`, `then cp a b`, `! rm x`).
+// A cd behind one of them is not tracked as a move (the directory it leaves is not known: a negated or failing cd did not move it),
+// see the cd rule. The tokenizer drops quotes, so a quoted `"do"` is read the same way: the command after it is judged.
+// '{' stays: today it is an equivalent mutant (the group opener is also stripped by the splitter), kept so a change to segmentation cannot open a hole.
+const HEAD_KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', '{'])
 function commandWordIndex(words) {
   let k = 0
   for (;;) {
     const w = words[k]
     if (w === undefined) return -1
-    if (/^[A-Za-z_]\w*=/.test(w)) { k++; continue }
+    if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) { k++; continue }
+    if (KEYWORD_SKIP && HEAD_KEYWORDS.has(w)) { k++; continue }
     if (WRAPPER_WORDS.has(w.split('/').pop())) {
       k++
       while (k < words.length && words[k].startsWith('-')) k++
@@ -1263,7 +1307,8 @@ function readerOk(cmd, args, ctx) {
     default: return true
   }
 }
-const SAFE_ENV_RX = /^(?:GIT_|PAGER=|LESS|LD_|DYLD_|BASH_ENV=|ENV=|PATH=|SHELLOPTS=|IFS=|EDITOR=|VISUAL=)/
+// A name that makes a reader or git run a program: the same names as the assignment parser (`NAME=`, `NAME+=`, `NAME[i]=`).
+const SAFE_ENV_RX = /^(?:GIT_|LESS|LD_|DYLD_|(?:HOME|XDG_CONFIG_HOME|PAGER|BASH_ENV|ENV|PATH|SHELLOPTS|IFS|EDITOR|VISUAL)(?:\[[^\]]*\])?\+?=)/
 // Commands that move, remove, link, extract or rewrite a directory (loose ancestors, see protectedSet).
 const DESTRUCTIVE = new Set(['mv', 'rm', 'rmdir', 'ln', 'rename', 'unlink', 'rsync', 'ditto', 'chmod', 'chown', 'chgrp', 'chflags', 'trash', 'shred', 'truncate', 'install', 'tar', 'unzip', 'zip', 'pax', 'cpio', 'patch', 'dd', 'mkdir', 'touch', 'tee', 'sponge'])
 function destructiveCmd(cmd, args) {
@@ -1290,10 +1335,58 @@ function gitSubcommand(args) {
 // A safe git subcommand is safe only without an option that writes a file or runs a program:
 // --output=FILE (and any abbreviation of it: git accepts --outp=), -c key=value / --config-env (core.pager,
 // diff.external, alias.*), --exec-path, grep -O / --open-files-in-pager.
+// Read-only git forms outside SAFE_GIT, judged token by token: a positive list, and a form it does not name is not a read. A word
+// must be literal (non-empty, no `$`, no backquote: an expansion the tokenizer cannot read comes out empty or as text). The forms are
+// the v5 read forms: branch (listing options, a pattern only with --list), tag (-l / --list with patterns), remote -v, stash list, and
+// ls-remote (origin or upstream, literal refs: no URL, no --upload-pack, no ext::).
+// a word the shell would expand further: a parameter or command substitution, or a brace list (it becomes several words)
+// A word that starts with a glob character is not literal either: unquoted, it expands to file names, and a file named like an option
+// (`-d`) would become the option. A glob later in a word cannot start with a dash, so it is kept.
+const gitLiteral = (w) => typeof w === 'string' && w.length > 0 && !/[$`{}]/.test(w) && !/^[*?[]/.test(w)
+const GIT_LS_REMOTE_FLAGS = new Set(['--heads', '--tags', '--refs'])
+// `branch --list [PATTERN...]`: the list option, and literal patterns after it, nothing else.
+function gitBranchRead(rest) {
+  return rest.includes('--list') && rest.every((a) => a === '--list' || (!a.startsWith('-') && gitLiteral(a)))
+}
+// `tag -l [PATTERN...]`
+function gitTagRead(rest) {
+  if (!rest.some((a) => a === '-l' || a === '--list')) return false
+  return rest.every((a) => a === '-l' || a === '--list' || (!a.startsWith('-') && gitLiteral(a)))
+}
+// `ls-remote` with one of --heads / --tags / --refs, the origin or upstream remote by name, and literal refs. A URL, --upload-pack
+// and ext:: are not a name, so they are refused; a bare `ls-remote origin` (no ref filter) is not one of the forms.
+function gitLsRemoteRead(rest) {
+  let k = 0
+  while (k < rest.length && GIT_LS_REMOTE_FLAGS.has(rest[k])) k++
+  if (k === 0 || rest.slice(0, k).some((a, i) => rest.indexOf(a) !== i)) return false
+  if (rest[k] !== 'origin' && rest[k] !== 'upstream') return false
+  return rest.slice(k + 1).every((a) => gitLiteral(a) && !a.startsWith('-') && !/[*?[\]]/.test(a))
+}
+// The read forms of a subcommand that is not in SAFE_GIT (the caller checks SAFE_GIT itself): the six measured shapes and the
+// ls-remote extension. subAt: the index of the subcommand in args.
+function gitReadForm(sub, args, subAt) {
+  if (!sub || subAt < 0) return false
+  const rest = args.slice(subAt + 1)
+  switch (sub) {
+    case 'branch': return gitBranchRead(rest)
+    case 'tag': return gitTagRead(rest)
+    case 'remote': return rest.length === 1 && rest[0] === '-v'
+    case 'stash': return rest.length === 1 && rest[0] === 'list'
+    case 'ls-remote': return gitLsRemoteRead(rest)
+    default: return false
+  }
+}
+// The read form of `git config`: `--get KEY [VALUE-PATTERN]` and nothing else. The key and value rules of gitConfigAllowed still
+// judge the write forms; this only lets a read past the tree rule.
+function gitConfigReadForm(rest) {
+  if (rest[0] !== '--get') return false
+  const pos = rest.slice(1)
+  return pos.length >= 1 && pos.length <= 2 && pos.every((w) => gitLiteral(w) && !w.startsWith('-'))
+}
 function gitSafe(args) {
   const sub = gitSubcommand(args)
-  if (!SAFE_GIT.has(sub ?? '')) return false
   const subAt = args.indexOf(sub)
+  if (!SAFE_GIT.has(sub ?? '') && !gitReadForm(sub, args, subAt)) return false
   for (let k = 0; k < args.length; k++) {
     const a = args[k]
     if (k < subAt) {
@@ -1562,7 +1655,7 @@ function gitConfigAllowed(rest, ctx) {
 function gitNeverWrites(args) {
   const g = scanGitGlobals(args)
   if (g.sub === null || g.sub === 'worktree') return false
-  if (SAFE_GIT.has(g.sub)) return gitSafe(args)
+  if (SAFE_GIT.has(g.sub) || (GIT_READ_EXEMPT && gitReadForm(g.sub, args, g.subIdx))) return gitSafe(args)
   return GIT_HARMLESS_SUBS.has(g.sub) || (g.sub === 'fetch' && gitFetchPlain(args, g))
 }
 // The words of a git command that are NOT operands of the writing subcommand, as indexes into `words` (`ci` = the git word):
@@ -1637,20 +1730,92 @@ function insideInstall(p, inst) {
 // otherwise the cwd may be ANY directory the command has been in (a pipe, `||`, a background job, a `cd` that only
 // ran after `&&` followed by a `;`), so every one of them must be outside the install. `mode.compound`: the command
 // has a subshell, a brace group or a shell keyword, where the cd tracking above cannot be trusted: refuse.
-function gitRewritesInstallTree(words, ci, ctx, mode) {
-  const args = words.slice(ci + 1)
-  const g = scanGitGlobals(args)
-  if (g.sub === null || SAFE_GIT.has(g.sub) || GIT_HARMLESS_SUBS.has(g.sub) || (g.sub === 'fetch' && gitFetchPlain(args, g))) return false
-  if (args.length > GIT_TREE_MAX_ARGS || g.bad || ctx.unknownCwd || mode.compound || ctx.cwds.size > GIT_TREE_MAX_CWDS) return true
-  // GIT_WORK_TREE / GIT_DIR / GIT_COMMON_DIR set anywhere else in the command (`export GIT_WORK_TREE=...; git checkout x`, an
-  // assignment-only segment, `set -a`) move the tree without being a prefix of THIS git: more mentions than prefixes = refuse
-  // (counted on the raw text AND on the words with their quotes removed: `G"IT"_WORK_TREE=x` has no GIT_WORK_TREE in the raw text.
-  // GIT_CONFIG_COUNT / _KEY_n / _VALUE_n / _PARAMETERS / GIT_CONFIG_GLOBAL can set core.worktree: any mention is a refusal)
+// GIT_WORK_TREE / GIT_DIR / GIT_CONFIG_* set anywhere else in the command move the tree or the repository configuration: more
+// mentions than the prefixes of this git (counted on the raw text AND on the words with their quotes removed).
+// A name that runs a program when git reads through it (an ssh or proxy command, a pager, an askpass, the exec path, the loader and
+// the search path). A read form is not exempt while one is set or mentioned in the command.
+// The mention form: any occurrence of the name. Used only where the gate newly exempts a git read form: there a bare mention
+// (a cd or a path in a variable, read, printf -v, for NAME in, unset) removes the exemption, as an assignment would.
+const GIT_PROGRAM_ENV_MENTION = /(?<![A-Za-z0-9_.])(?:HOME|XDG_CONFIG_HOME|GIT_(?:SSH[A-Z_]*|PROXY_COMMAND|EXEC_PATH|ASKPASS|PAGER|EXTERNAL_DIFF|TEMPLATE_DIR)|PAGER|PATH|LD_[A-Z_]+|DYLD_[A-Z_]+)(?![A-Za-z0-9_])/
+// A name counts only as an assignment (NAME= or NAME+=) in the general environment check: a plain reference such as "$HOME/x" moves nothing.
+// The set forms: NAME=, NAME+=, NAME[i]=, ${NAME:=...}, and the builtins that store a value into the name (printf -v, read, for, unset).
+const GIT_PROGRAM_ENV = new RegExp(String.raw`(?:(?<![A-Za-z0-9_.$])(?:NAMES)(?:\[[^\]\n]*\])?\+?=|\$\{(?:NAMES):?=|(?:printf\s+-v|read(?:\s+-\w+)*|for|unset)\s+(?:NAMES)(?![A-Za-z0-9_]))`.split('NAMES').join(String.raw`HOME|XDG_CONFIG_HOME|GIT_(?:SSH[A-Z_]*|PROXY_COMMAND|EXEC_PATH|ASKPASS|PAGER|EXTERNAL_DIFF|TEMPLATE_DIR)|PAGER|PATH|LD_[A-Z_]+|DYLD_[A-Z_]+`))
+function gitEnvMoves(words, ci, mode) {
   const names = /GIT_(?:WORK_TREE|DIR|COMMON_DIR|CONFIG[A-Z0-9_]*)\b/g
   const count = (t) => (String(t ?? '').match(names) ?? []).length
   const mentions = Math.max(count(mode.raw), count(mode.joined))
   const prefixes = words.slice(0, ci).filter((x) => /^GIT_(?:WORK_TREE|DIR|COMMON_DIR)=/.test(x)).length
   if (mentions > prefixes) return true
+  if (mode.envUnknown) return true
+  // a prefix assignment moves git only on its own command (the words before git); a standalone or exported assignment and a
+  // value-setting builtin move it anywhere in the command. The raw text keeps quotes (a quoted value with a space), the joined text
+  // keeps quoted names.
+  const NAMES_SRC = String.raw`HOME|XDG_CONFIG_HOME|GIT_(?:SSH[A-Z_]*|PROXY_COMMAND|EXEC_PATH|ASKPASS|PAGER|EXTERNAL_DIFF|TEMPLATE_DIR)|PAGER|PATH|LD_[A-Z_]+|DYLD_[A-Z_]+`
+  const STANDALONE = new RegExp(String.raw`(?:(?:^|[;&|(\n])\s*(?:export\s+|declare\s+(?:-\w+\s+)*|local\s+)?(?:NAMES)(?:\[[^\]\n]*\])?\+?=(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|()'"\n])*\s*(?=$|[;&|()\n]))|\$\{(?:NAMES):?=|(?:printf\s+-v|read(?:\s+-\w+)*|for|unset)\s+(?:NAMES)(?![A-Za-z0-9_])`.split('NAMES').join(NAMES_SRC))
+  const own = words.slice(0, ci).join(' ')
+  const raw = String(mode.raw ?? '')
+  if (GIT_PROGRAM_ENV.test(own) || STANDALONE.test(raw) || STANDALONE.test(raw.replace(/["']/g, ''))) return true
+  // a segment with no command word (assignments only), or one that declares names, sets every name it lists for the rest of the command
+  const segWords = splitShell(raw).segs.map((x) => spliceEnvSplit(tokenizeShell(x).words))
+  const setsName = segWords.some((w) => {
+    const i = commandWordIndex(w)
+    return (i === -1 || /^(?:export|declare|typeset|local|readonly|cd|pushd|popd)$/.test(w[i].split('/').pop())) && w.some((x) => GIT_PROGRAM_ENV.test(x))
+  })
+  if (setsName) return true
+  // a prefix on a launcher (a shell under any path or quoting, eval, xargs, exec, source) or on a directory change (cd, pushd,
+  // popd) reaches a command the gate does not read with it: the words of the segment decide, not the raw text
+  const LAUNCH_RX = /^(?:bash|sh|dash|zsh|ksh|eval|xargs|exec|source|\.|cd|pushd|popd)$/
+  return segWords.some((w) => w.some((x) => GIT_PROGRAM_ENV.test(x)) && w.some((x) => LAUNCH_RX.test(x.split('/').pop())))
+}
+// Fail closed for the read-form exemption only: any assignment or export in the command, not only a known program name, keeps the
+// exemption off. (Not in gitEnvMoves: that is the general environment check, and an ordinary assignment does not move a rewrite.)
+function gitEnvNamed(words, ci, mode) {
+  const text = `${mode.raw ?? ''} ${mode.joined ?? ''} ${words.slice(0, ci).join(' ')}`
+  return GIT_PROGRAM_ENV_MENTION.test(text)
+}
+function gitEnvAssigned(words, ci, mode) {
+  const text = `${mode.raw ?? ''} ${mode.joined ?? ''} ${words.slice(0, ci).join(' ')}`
+  // NAME=, NAME+=, NAME[i]=, and the words that export (set -a makes every later assignment an export)
+  if (/(?:^|[\s;&|(){}])[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\s]*\])?\+?=/.test(text)) return true
+  // the words that export, or that set a variable by name, or that run text as code (eval, source, `.`): any of them keeps the
+  // exemption off, in the raw text and in the unquoted text
+  if (/\b(?:export|declare|typeset|env|set|read|printf|print|mapfile|readarray|for|select|getopts|local|readonly|integer|float|unset|let|source|eval|vared|sysread|zparseopts|strftime|setopt|zmodload)\b/.test(text)) return true
+  return /(?:^|[\s;&|(){}])\.\s/.test(text)
+}
+// the git global options a read form may not carry: they run a program or replace the configuration (the same set gitSafe refuses)
+// The index comes from the scanner, not from a lookup by value: an option value equal to the subcommand name (`-C branch`) would
+// otherwise move the search.
+// Allowlist: a global option that is not named here is refused (an unknown one may take a value the scan does not see). A value must
+// be a literal (no substitution, no glob, no option-like word): an expansion decides at run time what the option is given.
+const GIT_GLOBAL_VALUED = new Set(['-C'])
+const GIT_GLOBAL_FLAG = new Set(['--no-pager', '-P'])
+const gitValueLiteral = (v) => gitLiteral(v) && !/[*?[\]]/.test(v) && !v.startsWith('-')
+function gitGlobalsPlain(args) {
+  const g = scanGitGlobals(args)
+  if (g.bad) return false
+  for (let k = 0; k < g.subIdx; k++) {
+    const a = args[k]
+    if (GIT_GLOBAL_FLAG.has(a)) continue
+    if (GIT_GLOBAL_VALUED.has(a)) { if (!gitValueLiteral(args[k + 1])) return false; k++; continue }
+    const eq = a.indexOf('=')
+    if (eq !== -1 && GIT_GLOBAL_VALUED.has(a.slice(0, eq))) { if (!gitValueLiteral(a.slice(eq + 1))) return false; continue }
+    return false
+  }
+  return true
+}
+function gitRewritesInstallTree(words, ci, ctx, mode) {
+  const args = words.slice(ci + 1)
+  const g = scanGitGlobals(args)
+  if (g.sub === null || SAFE_GIT.has(g.sub) || GIT_HARMLESS_SUBS.has(g.sub) || (g.sub === 'fetch' && gitFetchPlain(args, g))) return false
+  // a read-only form outside SAFE_GIT is not a rewrite, unless the environment moves the tree or the repository configuration,
+  // or a global option runs a program or replaces the configuration
+  if (GIT_READ_EXEMPT && gitGlobalsPlain(args) && !gitEnvMoves(words, ci, mode) && !gitEnvAssigned(words, ci, mode) && !gitEnvNamed(words, ci, mode) &&(gitReadForm(g.sub, args, g.subIdx) || (g.sub === 'config' && gitConfigReadForm(args.slice(g.subIdx + 1))))) return false
+  if (args.length > GIT_TREE_MAX_ARGS || g.bad || ctx.unknownCwd || mode.compound || ctx.cwds.size > GIT_TREE_MAX_CWDS) return true
+  // GIT_WORK_TREE / GIT_DIR / GIT_COMMON_DIR set anywhere else in the command (`export GIT_WORK_TREE=...; git checkout x`, an
+  // assignment-only segment, `set -a`) move the tree without being a prefix of THIS git: more mentions than prefixes = refuse
+  // (counted on the raw text AND on the words with their quotes removed: `G"IT"_WORK_TREE=x` has no GIT_WORK_TREE in the raw text.
+  // GIT_CONFIG_COUNT / _KEY_n / _VALUE_n / _PARAMETERS / GIT_CONFIG_GLOBAL can set core.worktree: any mention is a refusal)
+  if (gitEnvMoves(words, ci, mode)) return true
   // a segment that loads an environment this parser cannot read (a sourced file, eval, set -a) may have set any of them
   if (mode.envUnknown) return true
   const inst = installIdentities(ctx)
@@ -2709,7 +2874,7 @@ export function bashProtectedDecision(command, opts = {}) {
   const seed = opts.seed
   if (seed) { ctx.current = seed.current; ctx.cwds = new Set(seed.cwds); ctx.unknownCwd = seed.unknownCwd }
   const budget = opts.budget ?? { n: 0 }
-  const { segs, seps, unterminated, grouped } = splitShell(command)
+  const { segs, seps, unterminated, grouped, groupAt } = splitShell(command)
   // A command or process substitution is a command of its own: `echo $(git checkout x)`, `tee >(git pull)` run the git. Each
   // outermost one is judged with the same rules from the directory the outer command starts in (a nested one is found when
   // its outer text is judged, so the cost stays linear; the number judged per command is bounded, over it the rest is refused
@@ -2724,12 +2889,24 @@ export function bashProtectedDecision(command, opts = {}) {
       if (/\b(?:cd|pushd|popd)\b/.test(String(command)) || segs.some((x) => { const w = spliceEnvSplit(tokenizeShell(x).words); const i = commandWordIndex(w); return i !== -1 && /^(?:cd|pushd|popd)$/.test(w[i].split('/').pop()) })) { const d2 = bashProtectedDecision(inner, { ...opts, prot, cwd: dirname(prot.scriptsDir), budget, seed: undefined }); if (d2.deny) return d2 }
     }
   }
-  const feedsNonReader = (idx) => {
-    if (seps[idx] !== '|' || idx + 1 >= segs.length) return false
-    const nw = spliceEnvSplit(tokenizeShell(segs[idx + 1]).words)
+  // The consumer of a pipe is a reader only when its command word is one. A consumer that starts with a clause keyword is not:
+  // `x | if grep y; then sh; fi` runs what it is given.
+  const pipeConsumerReads = (k) => {
+    // a consumer in a subshell or a brace group is not a single reader: the group runs what follows it too (`| (head -n 1; sh)`).
+    // The flag is the consumer's own (groupAt), not the whole command's: a group elsewhere does not change what a pipe into a reader is.
+    // a grouped consumer is still a single reader when nothing follows it in the command (the group ends with it: `(x | tail -1)`)
+    if ((groupAt[k] || /^\s*[({]/.test(segs[k])) && k !== segs.length - 1) return false
+    const nw = spliceEnvSplit(tokenizeShell(segs[k]).words)
+    if (nw.length === 0 || HEAD_KEYWORDS.has(nw[0])) return false
     const nc = commandWordIndex(nw)
     const name = nc === -1 ? '' : nw[nc].split('/').pop()
-    return !(READERS.has(name) || name === 'tee')
+    return READERS.has(name) || name === 'tee'
+  }
+  const feedsNonReader = (idx) => {
+    // inside a compound the output of a segment goes to whatever pipe the compound ends with (`for k in a; do cat x; done | sh`)
+    if (compound) return seps.some((s, j) => j >= idx && s === '|' && j + 1 < segs.length && !pipeConsumerReads(j + 1))
+    if (seps[idx] !== '|' || idx + 1 >= segs.length) return false
+    return !pipeConsumerReads(idx + 1)
   }
   // Where a segment runs: after a pipe, `||` or `&` it may run in any directory the command has been in; after a `cd`
   // that itself depended on `&&`, a following `;` or newline runs in either. A subshell, a brace group or a shell
@@ -2738,7 +2915,7 @@ export function bashProtectedDecision(command, opts = {}) {
   let unionMode = seed?.union ?? false; let condCd = false
   // (a subshell or brace group is a structure of the command - `grouped` from splitShell - not a parenthesis in its text:
   // `git merge -m "x (y)"` and `echo $(date); git ...` have none)
-  const compound = seed?.compound || grouped || segs.some((s) => /^\s*(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|!)\b/.test(s))
+  const compound = seed?.compound || grouped || segs.some((s) => /^\s*(?:(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function)\b|!(?=\s|$))/.test(s))
   // the whole command as words without quotes, and whether any segment loads an environment this parser cannot read
   // (a script text carries the outer command's: the environment was set outside it)
   // (the outer command's words already contain the text: an inner call does not count them twice)
@@ -2776,6 +2953,8 @@ export function bashProtectedDecision(command, opts = {}) {
       }
     }
     if (cmd === 'cd' || cmd === 'pushd') {
+      // a cd behind a clause keyword may not run (`if cd x; then ...; else git ...`, `while cd x; do ...`): where the command ends is not known
+      if (words.slice(0, ci).some((w) => HEAD_KEYWORDS.has(w))) ctx.unknownCwd = true
       if (words.slice(ci + 1).includes('-')) ctx.unknownCwd = true // `cd -` goes back to a directory this parser never saw
       const arg = words.slice(ci + 1).find((a) => !a.startsWith('-'))
       const target = arg === undefined ? homedir() : expandWord(arg, ctx.vars, ctx.current)
@@ -3143,7 +3322,84 @@ export function normalizeShellEvasion(seg) {
 export const MAX_CMD_CHARS = 65536
 
 // Pure decision: does this tool call set up self-pace / self-injection?
+// Two readings of one Bash command. The strict one skips the reserved words in front of a command (the reading that
+// judges what a loop or a clause runs). The plain one does not: a reserved word is the command word, which is how the
+// reference gate read it. A command the plain reading refuses stays refused, unless it is the one closed new form below.
+// So a reserved word in front of a command never opens what the plain reading refuses.
+let KEYWORD_SKIP = true
+function withKeywordSkip(flag, fn) {
+  const prev = KEYWORD_SKIP
+  KEYWORD_SKIP = flag
+  try { return fn() } finally { KEYWORD_SKIP = prev }
+}
+// A git read form is exempt only where the whole command has no group, parenthesis or reserved word (a read inside a
+// substitution, a loop or a clause is not a plain read). Set per command by the wrapper.
+let GIT_READ_EXEMPT = true
+function commandHasGroup(cmd) {
+  const s = String(cmd ?? '')
+  return /[()`{}]/.test(s) || /(?:^|[\s;&|])(?:do|done|then|else|elif|fi|if|while|until|for|in|case|esac|!)(?=$|[\s;&|])/.test(s)
+}
+function withReading(skip, gitRead, fn) {
+  const prevSkip = KEYWORD_SKIP
+  const prevGit = GIT_READ_EXEMPT
+  KEYWORD_SKIP = skip
+  GIT_READ_EXEMPT = gitRead
+  try { return fn() } finally { KEYWORD_SKIP = prevSkip; GIT_READ_EXEMPT = prevGit }
+}
+// The one new allowance: `for NAME in LITERAL...; do PROG SCRIPT ARGS [; PROG SCRIPT ARGS]...; done`, where PROG is bash,
+// python3 or node, SCRIPT is an absolute path under the install's scripts directory, ARGS are plain words (or the loop
+// variable) and the only redirects are 2>&1, >/dev/null and 2>/dev/null. Nothing else may appear in the command.
+const CLOSED_REDIRECTS = new Set(['__2TO1__', '>/dev/null', '2>/dev/null'])
+const CLOSED_ARG_RX = /^[A-Za-z0-9_./:=,@+-]+$/
+const CLOSED_LIT_RX = /^[A-Za-z0-9_./][A-Za-z0-9_./:=,@+-]*$/
+function closedLoopForm(command, scriptsDirs) {
+  // the install's scripts directory as written and as resolved (a symlinked temp or home directory is written either way)
+  const dirs = scriptsDirs.filter((d) => typeof d === 'string' && d !== '')
+  if (dirs.length === 0) return false
+  // 2>&1 is read as one word here (its & would otherwise end the body); the redirects are then checked token by token
+  const cmd = String(command ?? '').trim().split('2>&1').join('__2TO1__')
+  const head = /^for ([A-Za-z_]\w*) in ([^;&|<>()$`'"\\{}\n]+); do ([^&|()`'"\\{}\n]+); done$/.exec(cmd)
+  if (!head) return false
+  const name = head[1]
+  const lits = head[2].split(' ')
+  if (lits.some((l) => !CLOSED_LIT_RX.test(l))) return false
+  const bodyText = head[3].split(`$${name}`).join('')
+  if (bodyText.includes('$')) return false
+  const scriptRxs = dirs.map((d) => new RegExp('^' + d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[A-Za-z0-9_./-]+$'))
+  for (const fut of head[3].split('; ')) {
+    const toks = fut.split(' ')
+    if (toks.length < 2 || !['bash', 'python3', 'node'].includes(toks[0])) return false
+    if (!scriptRxs.some((rx) => rx.test(toks[1])) || toks[1].includes('..')) return false
+    for (const t of toks.slice(2)) {
+      if (t === '') return false
+      if (CLOSED_REDIRECTS.has(t) || t === `$${name}`) continue
+      if (!CLOSED_ARG_RX.test(t) || HEAD_KEYWORDS.has(t) || ['done', 'fi', 'esac', 'in', 'for'].includes(t)) return false
+    }
+  }
+  return true
+}
 export function gateDecision(toolName, toolInput, opts = {}) {
+  const prevCache = REAL_CACHE
+  REAL_CACHE = new Map()
+  try { return gateDecisionBody(toolName, toolInput, opts) } finally { REAL_CACHE = prevCache }
+}
+function gateDecisionBody(toolName, toolInput, opts = {}) {
+  const name = String(toolName ?? '')
+  if (name !== 'Bash') return gateDecisionStrict(toolName, toolInput, opts)
+  const gitRead = !commandHasGroup(toolInput?.command)
+  const strict = withReading(true, gitRead, () => gateDecisionStrict(toolName, toolInput, opts))
+  if (strict.deny) return strict
+  // the two readings differ only where a reserved word (or a word built from quotes, or a dollar-quote) can be one: without any
+  // such text they are the same, and the second run is skipped
+  const text = String(toolInput?.command ?? '')
+  const KW_TEXT = /(?:^|[^A-Za-z0-9_])(?:do|then|else|elif|if|while|until)(?![A-Za-z0-9_])|[!{]/
+  if (!text.includes("$'") && !KW_TEXT.test(text) && !KW_TEXT.test(text.replace(/["'\\]/g, ''))) return strict
+  const plain = withReading(false, gitRead, () => gateDecisionStrict(toolName, toolInput, opts))
+  if (!plain.deny) return strict
+  if (closedLoopForm(toolInput?.command, [protectedSet(opts).scriptsDir, opts.scriptsDir])) return strict
+  return plain
+}
+function gateDecisionStrict(toolName, toolInput, opts = {}) {
   const name = String(toolName ?? '')
   if (SELF_PACE_TOOLS.has(name)) return { deny: true }
   // Native file tools writing the self-schedule store would bypass any Bash regex.
@@ -3174,7 +3430,7 @@ export function gateDecision(toolName, toolInput, opts = {}) {
       // still caught; the scheduler/store/API checks below use the RAW seg (scoped).
       if (SELF_PACE_BASH_PATTERNS.some((re) => re.test(normalizeShellEvasion(seg)))) return { deny: true }
       // scheduler binaries: deny the exec/submit forms, allow pure read-listing
-      if (schedulerMatch(seg) && !schedulerReadMatch(seg)) return { deny: true }
+      if (schedulerSegDenied(seg)) return { deny: true }
       // self-schedule store: block WRITE only (a read/grep is legit diagnostics)
       if (SCHEDULE_STORE_RX.test(seg) && WRITE_INTENT_RX.test(seg)) return { deny: true }
       // dashboard schedule API: block WRITE methods only (GET list/pending is legit)

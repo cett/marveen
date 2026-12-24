@@ -23,6 +23,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - **[Security]** An empty or blank `WEB_HOST` in `.env` now means `127.0.0.1`, like an unset one. Before, it made the dashboard listen on every network interface; `0.0.0.0` set on purpose is unchanged.
 
+### Bash safety gate
+
+- **[Security]** The Bash gate refuses fewer harmless commands. A plain `for` loop over literal names that only runs one of
+  the install's own scripts is allowed, as the script is without the loop. A few read-only git forms count as reads when they
+  stand alone: a branch or tag listing, `git remote -v`, `git stash list`, `git config --get`, and `git ls-remote` to `origin`
+  or `upstream` with a ref filter. Every other command in a loop, a conditional or a negation keeps its earlier decision or is
+  refused; output piped into a shell from a compound command is refused.
+
 ### Settings: read-only keys are refused by the API
 
 - **[API]** `POST /api/settings` refuses the keys that are read from the `.env` file only: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`,
