@@ -2472,18 +2472,19 @@ function rtCurlReads(args, isRuntime) {
 // `token`: undefined outside xargs, null when xargs appends its input, else the replacement token.
 // `sole`: the replacement token when it is read for certain (rtXargsSoleToken), for the programs that must not be
 // handed a further word.
-// Only the two usual tokens count: any other one (`-o`, a variable) could stand for an option of the program.
+// Only the two usual tokens count: any other one (`-o`, a variable or a substitution, which stay visible in the
+// word) could stand for an option of the program.
 const RT_SOLE_TOKENS = new Set(['{}', '%'])
 const RT_REPLACE_OPTION = /^-[^-]*[IiJ]|^--replace/
 function rtXargsSoleToken(options) {
   let token = null
   for (let k = 0; k < options.length; k++) {
-    const a = options[k]
-    if (a.t === '-I') token = options[++k] ?? null
-    else if (/^-I./.test(a.t)) token = { ...a, t: a.t.slice(2) }
-    else if (!/^-[0rt]+$/.test(a.t)) return null
+    const a = options[k].t
+    if (a === '-I') token = options[++k]?.t ?? null
+    else if (/^-I./.test(a)) token = a.slice(2)
+    else if (!/^-[0rt]+$/.test(a)) return null
   }
-  return token && RT_SOLE_TOKENS.has(token.t) && !token.subs.length && !token.vars.length ? token.t : null
+  return RT_SOLE_TOKENS.has(token) ? token : null
 }
 function rtHarmless(env, word, args, token, sole) {
   if (env.shadowed || !RT_SYSTEM_BIN_RX.test(word)) return false
