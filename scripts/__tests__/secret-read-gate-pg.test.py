@@ -34,6 +34,7 @@ BASH_REFUSED = [
     'cat ~/.pgpass-*',
     'cat /nowhere/.pgpass-marveen-*',
     'cat /nowhere/.pg*',
+    'cat /nowhere/.pg*-backup',
     'cat /nowhere/.pgpa?s',
     'cat /nowhere/.pg{pass,x}',
     'grep . ~/.pgpass*',
@@ -54,6 +55,18 @@ BASH_REFUSED = [
     'cat /nowhere/pg_*.conf',
     "python3 -c \"open('/tmp/d/pg_hba.conf','w')\"",
     'cat /tmp/d/PG_HBA.CONF',
+    'cat /nowhere/.p*',
+    'cat /nowhere/.[p]gpass',
+    'cat /nowhere/.pgpa[[:alpha:]]s',
+    'cat /nowhere/.[[:lower:]]gpass',
+    'cat /nowhere/.??pass',
+    'grep -r --include=.pgpass x /nowhere',
+    "grep -r --include '.pgpass*' x /nowhere",
+    'grep -r --include=pg_hba.conf trust /nowhere',
+    'rg --glob=.pgpass x /nowhere',
+    "rg --iglob 'PG_HBA.CONF' x /nowhere",
+    "rg -g '.pgpass*' x /nowhere",
+    'rg -ng.pgpass x /nowhere',
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -64,6 +77,8 @@ BASH_REFUSED_ON_DISK = [
     'cat work/link-pass',
     'cat work/link-hba',
     'cat work/*',
+    'cat $HOME/.*',
+    'cat "${HOME}"/.*',
 ]
 
 BASH_ALLOWED = [
@@ -88,6 +103,15 @@ BASH_ALLOWED = [
     "sed 's/.*//' docs/pg-provisioning.md",
     'cat ~/.pgsql_history',
     'cat docs/pg_hba.conf.sample',
+    # a regex or a loose dot glob says too little by its text, and a filter that picks nothing of the kind stays
+    "sed 's/.*s//' docs/pg-provisioning.md",
+    "python3 - <<'EOF'\nrows = [l.strip()[:120] for l in open('docs/pg-provisioning.md')]\nEOF",
+    'ls /nowhere/.*',
+    'cat $HOMEDIR/.*',
+    "grep -r --include='*.md' x docs",
+    'grep -r --exclude=.pgpass x docs',
+    "rg -g '!.pgpass*' x docs",
+    "rg -g '!**/.pgpass' x docs",
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.
@@ -108,12 +132,20 @@ TOOLS_REFUSED = [
     ('Write', {'file_path': '/nowhere/PG_HBA.CONF', 'content': 'x'}),
     ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '.pgpass-marveen-*'}),
     ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '.pgpass.?'}),
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '{.pgpass,zz}'}),
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '*.ts .pgpass'}),
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '*.ts,pg_hba.conf'}),
+    # the glob says nothing by its text: what it matches in the searched directory does
+    ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '.*s*'}),
+    ('Grep', {'pattern': '.', 'path': 'data', 'glob': '*.conf'}),
 ]
 
 TOOLS_ALLOWED = [
     ('Read', {'file_path': 'docs/pg-provisioning.md'}),
     ('Write', {'file_path': 'docs/note.md', 'content': 'the .pgpass file and pg_hba.conf\nare guarded\n'}),
     ('Grep', {'pattern': 'pg_hba.conf', 'path': 'docs'}),
+    ('Grep', {'pattern': 'x', 'path': 'docs', 'glob': '*.{md,txt} !.pgpass'}),
+    ('Glob', {'pattern': '*.md', 'path': 'docs'}),
     ('mcp__some__tool', {'argument': '/nowhere/.pgpass'}),      # no such file: the field does not say it is a path
 ]
 

@@ -24,9 +24,11 @@ directory lets a legitimate recursive search through. A recipe that names a dott
 TIER C, the database password and access files: `.pgpass`, `.pgpass-*`, `.pgpass.*` and `pg_hba.conf`, by FILE NAME
 wherever they lie (reading and writing alike; reading pg_hba.conf is refused too, `SHOW hba_file` and the doctor
 script stay the way to diagnose it). Reached by the name as the last component of a path word, a link to such a file, a
-name glued inside a longer word, a glob whose letters point at it (`.pg*`, `*pgpass*`, `pg_hba*`), and any glob whose
-expansion holds one (a dotfile only behind a written dot). Scripts that use the files without naming them are not
-touched. Not covered: a hard link, a recursive reader over a directory that merely holds one, and a name in free text.
+name glued inside a longer word, a glob whose letters point at it (`.pg*`, `.p*`, `*pgpass*`, `pg_hba*`), a search
+filter that picks it (`--include`, `--glob`, rg `-g`, the Grep glob), and any glob whose expansion holds one (a dotfile
+only behind a written dot). Scripts that use the files without naming them are not touched. Not covered: a hard link, a
+recursive reader over a directory that merely holds one, a name in free text, and `cd` followed by a glob that does
+not point at the file (`cd ~ && cat .*`).
 
 What it refuses (exit 2, the reason on stderr):
 
@@ -707,6 +709,10 @@ def check_file_tool(tool: str, ti: dict, cwd: str) -> None:
         return
     if not isinstance(selector, str):
         deny('the glob of the call is not text')
+    if tool == 'Grep':      # Glob only lists names; Grep reads what its glob picks
+        picked = _tier_c_selected(selector, base_real, cwd)
+        if picked:
+            deny('the glob could match a database password or access file', picked)
     if KEY_NAME in selector.lower().replace('\\', ''):
         deny('the glob could match the claim signing key (%s)' % KEY_NAME)
     if os.path.isabs(selector) or '..' in selector.replace('\\', '/').split('/'):
@@ -1701,11 +1707,66 @@ def _tier_c_glob(seg: str):
     pat = seg.lower()
     prefix = re.split(r'[*?\[]', pat, maxsplit=1)[0]
     letters = re.sub(r'\[[^\]]*\]|[*?\[]', '', pat)
-    if (prefix.startswith('.pg') and ('.pgpass'.startswith(prefix) or prefix.startswith(('.pgpass-', '.pgpass.')))) \
-            or ('pgpass' in letters and _may_match_name(pat, '.pgpass')):
+    # behind a written dot: `.p*`, `.[p]gpass`, `.??pass`. A bare `.*` (and a regex such as `.*s`) says too little to
+    # be judged from its text; what it matches on disk is judged from the expansion.
+    dotted = prefix.startswith('.') and (prefix.startswith('.p') or len(letters.lstrip('.')) >= 3)
+
+    def matches(name: str) -> bool:
+        # not `_may_match_name`: it takes any `[:` for a POSIX class, and `.strip()[:9]` in a script is none
+        return _glob_too_wild(pat) or fnmatch.fnmatchcase(name, _shell_glob(_posix_to_ranges(pat)))
+
+    if (prefix.startswith('.pg') and '.pgpass'.startswith(prefix)) or ((dotted or 'pgpass' in letters) and matches('.pgpass')):
         return Protected('.pgpass', os.path.join(os.path.expanduser('~'), '.pgpass'), 'C')
-    if ('hba' in letters or prefix.startswith('pg_h') or ('pg' in letters and 'conf' in letters)) and _may_match_name(pat, 'pg_hba.conf'):
+    if ('hba' in letters or prefix.startswith('pg_h') or ('pg' in letters and 'conf' in letters)) and matches('pg_hba.conf'):
         return Protected('pg_hba.conf', os.path.join(os.path.expanduser('~'), 'pg_hba.conf'), 'C')
+    return None
+
+
+def _tier_c_segment(seg: str):
+    """The tier C file one name or one glob (the last segment of a word) says by its own text."""
+    m = _TIER_C_NAME.fullmatch(seg)
+    return _tier_c_file(m) if m else _tier_c_glob(seg)
+
+
+def _tier_c_selected(selector: str, base: str, cwd: str):
+    """The tier C file a search filter (the glob of the Grep tool, `--include`, rg `-g` / `--glob`) picks for reading.
+    A filter is one or more patterns (blanks, and commas outside braces); a negated one (`!`) picks nothing. Judged by
+    its text, and by what it matches in `base`, the searched directory, when that is known."""
+    for part in selector.split():
+        for pattern in ([part] if '{' in part else part.split(',')):
+            for alt in _brace_expand(pattern):
+                if not alt or alt.startswith('!'):
+                    continue
+                f = _tier_c_segment(os.path.basename(alt.rstrip('/')).replace('\\', ''))
+                if not f and base:
+                    full = os.path.join(base, alt)
+                    f = _tier_c_reaches(full, _expand_word(full, cwd), cwd, False)
+                if f:
+                    return f
+    return None
+
+
+# The options of a search or a copy whose value selects which files are read.
+_SELECTING_LONGS = ('--include', '--glob', '--iglob')
+
+
+def _tier_c_filter(toks: list):
+    """The tier C file a selecting filter of the command `toks` names."""
+    if not toks or os.path.basename(toks[0]) not in FILTER_HEADS:
+        return None
+    short_g = os.path.basename(toks[0]) in RG_FAMILY
+    for i in range(1, len(toks)):
+        name, eq, value = toks[i].partition('=')
+        if name in _SELECTING_LONGS:
+            value = value if eq else (toks[i + 1] if i + 1 < len(toks) else '')
+        elif short_g and re.match(r'-[A-Za-z]*g', toks[i]):
+            value = toks[i][toks[i].index('g') + 1:] or (toks[i + 1] if i + 1 < len(toks) else '')
+        else:
+            continue
+        for alt in _brace_alternatives(value):
+            f = _tier_c_selected(alt, '', '')
+            if f:
+                return f
     return None
 
 
@@ -1714,9 +1775,12 @@ def _tier_c_reaches(word: str, expanded: list, cwd: str, by_text: bool):
     typed = os.path.basename(os.path.expanduser(_unwrap_file_url(word)).rstrip('/')).replace('\\', '')
     if by_text:
         for alt in _brace_expand(typed):
-            f = _tier_c_glob(alt)
+            f = _tier_c_segment(alt)
             if f:
                 return f
+    at_home = re.sub(r'^\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})', '~', word)
+    if at_home != word:
+        expanded = expanded + _expand_word(at_home, cwd)      # `$HOME/.*` is judged by what it matches, as `~/.*` is
     for c in expanded:
         path = _unwrap_file_url(c)
         base = os.path.basename(path.rstrip('/'))
@@ -3432,6 +3496,9 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
             _judge_text(text, cwd, depth + 1)
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
+        picked = _tier_c_filter(toks)      # a filter value is no path, but it picks the files that are read
+        if picked:
+            deny('a filter of the command selects a database password or access file', picked)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
