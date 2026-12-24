@@ -19,7 +19,7 @@
 # Portable to the bash 3.2 of macOS: no associative arrays, no mapfile, no `wait -n`.
 set -u
 
-DEFAULT_WEIGHT=24
+DEFAULT_WEIGHT=2 # the mean of the files under 10 s in the measured CI runs (1.86 s), rounded up: a new file never weighs 0
 TAB="$(printf '\t')"
 
 # The test files of DIR, one path per line, sorted. Empty when there are none.

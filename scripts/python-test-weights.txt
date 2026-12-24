@@ -1,8 +1,26 @@
 # Seconds per Python test file, read by scripts/run-python-tests.sh to split the files over the CI shards.
-# Format: seconds file-name. A file not listed here weighs DEFAULT_WEIGHT (24 s) in the runner.
-# Measured serially, 10-29: the five slowest. Add a line when a new file is measured far from its default.
-133 gmail-send.test.py
-49 email-approval-gate.test.py
-48 gate-audit-lib.test.py
-40 secret-read-gate.test.py
-21 auth-admin-gate.test.py
+# Format: seconds file-name. The seconds are the mean of three CI runs of the gates job, kept only for the files whose
+# mean was over 10 s. A file not listed here weighs DEFAULT_WEIGHT (2 s) in the runner.
+300 auth-admin-gate.test.py
+195 secret-read-gate-tokens.test.py
+177 destructive-gate-shell-c-flags.test.py
+158 destructive-gate-redirect-word.test.py
+98 secret-read-gate-heads.test.py
+96 destructive-gate.test.py
+83 secret-read-gate.test.py
+74 gmail-send.test.py
+59 tenant-skill-gate.test.py
+54 gate-audit-lib.test.py
+54 email-approval-gate.test.py
+45 destructive-gate-redirect-before-name.test.py
+43 destructive-gate-ansi-c-name.test.py
+41 context-watchdog-pg.test.py
+34 destructive-gate-comment-backtick.test.py
+31 hook-pg-reads.test.py
+18 gate-audit-lib-pg.test.py
+18 destructive-gate-quoted-spans.test.py
+16 hook-audit-trace.test.py
+15 skill-usage-capture.test.py
+15 destructive-gate-ansi-c-zsh.test.py
+14 tenant-skill-gate-limit.test.py
+11 destructive-gate-segments.test.py
