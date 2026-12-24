@@ -158,6 +158,13 @@ BASH_REFUSED = [
     'grep ~/.pgpass $(echo -e) x',
     'grep --include {x,y} ~/.pgpass',      # the value splits: the second word is the pattern
     'grep -J /nowhere/.pgpass',      # an unknown option: no word is passed over
+    # `--context` takes a detached value in one grep and not in the other
+    'grep --context 3 ~/.pgpass',
+    'rg --context 3 ~/.pgpass',
+    'git grep --context 3 /nowhere/.pgpass',
+    # a word another command passes over does not speak for a cut piece
+    'grep ~/.pgpass notes; grep ~/.pgpass 2>&1 -e x',
+    "grep '~/.pgpass' notes && grep ~/.pgpass --include 'a;b' -e x",
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -256,6 +263,9 @@ BASH_ALLOWED = [
     "grep -E '\\.pgpass|pg_hba' notes/pg-provisioning.md",
     "grep -E '\\.pgpass;x' notes/pg-provisioning.md",
     "grep -n '\\.pgpass' notes/*.md",
+    "grep --context=3 '\\.pgpass' notes/pg-provisioning.md",
+    "grep --max-count 3 '\\.pgpass' notes/pg-provisioning.md",
+    "grep -C 3 '\\.pgpass' notes/pg-provisioning.md 2>&1; grep -n '\\.pgpass' notes/note.md",
     "grep -E 'x{1,3}' 'a{b,c}' notes/pg-provisioning.md",
     "grep -E 'x{1,3}' notes/pg-provisioning.md 'a{b,c}' 2>&1",
     "grep -n '\\.pgpass' \\\n notes/pg-provisioning.md",

@@ -1714,6 +1714,8 @@ def _search_exempt(toks: list, start: int, rg: bool) -> set:
             name, eq, value = t.partition('=')
             at = i if eq else i + 1
             if name in _COUNT_LONGS:
+                if name == '--context' and not eq:
+                    return set()      # BSD grep takes its value with `=` only: a detached one is the pattern there
                 if not (value if eq else ''.join(toks[at:at + 1])).isdigit():
                     return set()
                 i = at
@@ -1761,28 +1763,35 @@ def _unmarked(word: str) -> str:
     return re.sub(r'[\\\'"]', '', word)
 
 
-def _whole_exempt(lexed: list) -> list:
-    """The words the quote-aware reading of the whole text passes over, sorted (for the prefix search)."""
-    whole = set()
+def _whole_exempt(lexed: list) -> tuple:
+    """(words passed over, words judged) by the quote-aware reading of the whole text, each sorted for the prefix search."""
+    passed, judged = set(), set()
     for words in lexed:
         full = _skip_wrappers(words)
-        if full and not _ends_in_redirect(full[-1]):
-            whole.update(_unmarked(full[i]) for i in _tier_c_exempt(full) if i < len(full))
-    return sorted(whole)
+        exempt = set() if not full or _ends_in_redirect(full[-1]) else _tier_c_exempt(full)
+        for i, w in enumerate(full):
+            (passed if i in exempt else judged).add(_unmarked(w))
+    return sorted(passed), sorted(judged)
 
 
-def _exempt_in_cut_piece(toks: list, exempt: set, whole: list) -> set:
+def _has_prefix(words: list, head: str) -> bool:
+    at = bisect.bisect_left(words, head)
+    return at < len(words) and words[at].startswith(head)
+
+
+def _exempt_in_cut_piece(toks: list, exempt: set, whole: tuple) -> set:
     """`_commands` cuts at `;`, `&`, `|` and a newline, inside quotes and redirections too, so the options of a piece may
     stand in the next one. A piece that may be cut (its quote state unknown, or a redirection at its end) keeps an exempt
-    word only if `whole` (see _whole_exempt) passes that word over as well."""
+    word only if `whole` (see _whole_exempt) passes that word over as well and judges it nowhere: which command of the
+    whole text the piece came from is not known."""
     if not exempt or not (any(getattr(w, 'mask', None) is None for w in toks) or _ends_in_redirect(toks[-1])):
         return exempt
+    passed, judged = whole
     kept = set()
     for i in exempt:
         if i < len(toks):
             piece = _unmarked(toks[i])      # a cut piece may hold only the head of the word
-            at = bisect.bisect_left(whole, piece)
-            if at < len(whole) and whole[at].startswith(piece):
+            if _has_prefix(passed, piece) and not _has_prefix(judged, piece):
                 kept.add(i)
     return kept
 
