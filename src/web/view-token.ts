@@ -25,7 +25,7 @@ function getHmacSecret(): string {
   if (value === undefined) return loadOrCreateDashboardToken()
   const source = fromEnv !== undefined ? 'process environment' : '.env file'
   if (value.length < MIN_SECRET_LENGTH) {
-    logger.warn({ source }, `ARTIFACT_HMAC_SECRET is empty or shorter than ${MIN_SECRET_LENGTH} characters: the dashboard token is used instead`)
+    logger.warn({ source, minLength: MIN_SECRET_LENGTH }, 'ARTIFACT_HMAC_SECRET is empty or shorter than the minimum length: the dashboard token is used instead')
     return loadOrCreateDashboardToken()
   }
   if (!sourceLogged) {

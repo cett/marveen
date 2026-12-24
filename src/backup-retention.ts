@@ -5,22 +5,13 @@
 // does NOT fall through to the next layer or to 30, because a wrong count can prune archives the operator meant to keep.
 // Nothing before the one-time settings purge counts: an old stored row would still be honoured there.
 
-import Database from 'better-sqlite3'
+import { readSystemConfigRowsFromFile } from './db/system-config-readonly-file.js'
 
 export const BACKUP_KEEP_DEFAULT = 30
 const VALID_COUNT = /^[1-9][0-9]{0,8}$/
 
 /** The named rows of system_config in a SQLite database file, read-only (no migration, no purge, no write). */
-export function readStoredRetentionRows(file: string, keys: readonly string[]): Record<string, string> {
-  const db = new Database(file, { readonly: true, fileMustExist: true })
-  try {
-    const marks = keys.map(() => '?').join(', ')
-    const rows = db.prepare(`SELECT key, value FROM system_config WHERE key IN (${marks})`).all(...keys) as { key: string; value: string }[]
-    return Object.fromEntries(rows.map((r) => [r.key, r.value]))
-  } finally {
-    db.close()
-  }
-}
+export const readStoredRetentionRows = readSystemConfigRowsFromFile
 
 export type BackupKeepDecision =
   | { ok: true; keep: number; from: 'stored' | 'env' | 'default' }
