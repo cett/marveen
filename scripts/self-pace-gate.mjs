@@ -1782,7 +1782,7 @@ const RT_STREAM_READERS = new Set(['echo', 'printf', 'cat', 'head', 'tail', 'wc'
 const RT_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'time', '{', '}', 'coproc'])
 const RT_LAUNCHERS = new Set([...WRAPPER_WORDS, 'timeout', 'busybox', 'ionice', 'caffeinate', 'flock', 'chronic', 'arch', 'xcrun'])
 // Launcher options whose value is the NEXT word (without this the value would be read as the command).
-const RT_LAUNCHER_VALUES = { env: /^(?:-u|-C|-P|--unset|--chdir)$/, timeout: /^(?:-s|-k|--signal|--kill-after)$/, nice: /^(?:-n|--adjustment)$/, arch: /^-(?:arch|e|d)$/, xcrun: /^--?(?:sdk|toolchain)$/ }
+const RT_LAUNCHER_VALUES = { stdbuf: /^(?:-[ioe]|--(?:input|output|error))$/, exec: /^-a$/, env: /^(?:-u|-C|-P|--unset|--chdir)$/, timeout: /^(?:-s|-k|--signal|--kill-after)$/, nice: /^(?:-n|--adjustment)$/, arch: /^-(?:arch|e|d)$/, xcrun: /^--?(?:sdk|toolchain)$/ }
 const RT_FILE_WRITERS = new Set(['mv', 'rm', 'rmdir', 'unlink', 'rename', 'shred', 'trash', 'truncate', 'chmod', 'chown', 'chgrp', 'chflags', 'touch', 'patch', 'tar', 'unzip', 'rsync', 'ditto', 'cpio', 'pax', 'tee', 'sponge'])
 const RT_MAX_DEPTH = 4
 const RT_MAX_TEXTS = 256
@@ -1790,6 +1790,7 @@ const RT_MAX_TEXTS = 256
 // timeout is not a deny). The size limit counts the text without data heredocs and only when something is run-time.
 const RT_MAX_CHARS = 32768
 const RT_MAX_NEST = 32
+const RT_MAX_PASSES = 8
 const RT_SYSTEM_BIN_RX = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/)?[^/]+$/
 const rtName = (w) => String(w ?? '').split('/').pop()
 
@@ -1913,15 +1914,33 @@ function rtStripComments(command) {
   const stack = [] // 'dq' | 'bt' | 'sub' ( $( <( >( ) | 'group' | 'brace'
   const pending = []
   let wordStart = true; let i = 0; let ticks = 0 // open backticks
+  let arithUntil = 0 // inside `$(( ... ))` or `(( ... ))`: `<<` there is a shift, not a heredoc
   const toQuote = (from, escapes) => { let j = from; while (j < n && s[j] !== "'") j += escapes && s[j] === '\\' ? 2 : 1; return j + 1 }
+  // Replaces s[from..to) in the output: a spelling the splitter would read differently from the shell.
+  const swap = (from, to, text) => { out += s.slice(kept, from) + text; kept = to }
+  // (one scan per arithmetic block, and none inside it: an unclosed one takes the rest)
+  const arithmetic = (at) => { if (i >= arithUntil) { const e = rtArithEnd(s, at); arithUntil = e === -1 ? n : e } }
   while (i < n) {
     const c = s[i]; const top = stack[stack.length - 1]
     if (c === '\\') { if (s[i + 1] !== '\n') wordStart = false; i += 2; continue }
     if (c === '`') { if (top === 'bt') { stack.pop(); ticks--; wordStart = false } else { stack.push('bt'); ticks++; wordStart = true } i++; continue }
-    if (c === '$' && (s[i + 1] === '(' || s[i + 1] === '{')) { stack.push(s[i + 1] === '(' ? 'sub' : 'brace'); wordStart = s[i + 1] === '('; i += 2; continue }
+    // `$$` is the process id: the quote behind it is a plain one, not `$'...'`
+    if (c === '$' && s[i + 1] === '$' && top !== 'dq') { swap(i, i + 2, '0'); wordStart = false; i += 2; continue }
+    if (c === '$' && s[i + 1] === '(' && s[i + 2] === '(') arithmetic(i)
+    if (c === '$' && (s[i + 1] === '(' || s[i + 1] === '{')) {
+      // zsh flags `${(Q)x}`: the splitter would cut the command at their parentheses
+      const flags = s[i + 1] === '{' ? /^\$\{\([^()\n]{0,32}\)/.exec(s.slice(i, i + 40)) : null
+      if (flags) swap(i, i + flags[0].length, '${')
+      stack.push(s[i + 1] === '(' ? 'sub' : 'brace'); wordStart = s[i + 1] === '('; i += flags ? flags[0].length : 2; continue
+    }
     if (top === 'dq') { if (c === '"') { stack.pop(); wordStart = false } i++; continue }
     if (c === '"') { stack.push('dq'); i++; continue }
-    if (c === '$' && s[i + 1] === "'") { i = toQuote(i + 2, true); wordStart = false; continue }
+    if (c === '$' && s[i + 1] === "'") {
+      const e = toQuote(i + 2, true)
+      // an escaped quote inside `$'...'` would end the string early for the splitter
+      if (s.slice(i + 2, e - 1).includes("'")) swap(i, e, 'x')
+      i = e; wordStart = false; continue
+    }
     if (c === "'") { i = toQuote(i + 1, false); wordStart = false; continue }
     if (top === 'brace') { if (c === '}') { stack.pop(); wordStart = false } i++; continue }
     if (c === '#' && wordStart) {
@@ -1931,9 +1950,9 @@ function rtStripComments(command) {
       continue
     }
     if ((c === '<' || c === '>') && s[i + 1] === '(') { stack.push('sub'); wordStart = true; i += 2; continue }
-    if (c === '(') { stack.push('group'); wordStart = true; i++; continue }
+    if (c === '(') { if (s[i + 1] === '(') arithmetic(i - 1); stack.push('group'); wordStart = true; i++; continue }
     if (c === ')') { wordStart = top !== 'sub'; if (top === 'sub' || top === 'group') stack.pop(); i++; continue }
-    if (c === '<' && s[i + 1] === '<' && s[i + 2] !== '<' && s[i - 1] !== '<') {
+    if (c === '<' && s[i + 1] === '<' && s[i + 2] !== '<' && s[i - 1] !== '<' && i >= arithUntil) {
       HEREDOC.lastIndex = i
       const m = HEREDOC.exec(s)
       if (m) { pending.push({ dash: m[1], tag: m[2] ?? m[3] ?? m[4] }); wordStart = false; i += m[0].length; continue }
@@ -2265,12 +2284,21 @@ function rtXargsTargetsOutside(env, options, utility, args) {
   return rtDestOutside(env, rtName(utility), args, holds, token === null && args.some((a) => /^-[A-Za-z]*t$|^--target-directory/.test(a.t)))
 }
 // Records what a variable holds. Proof needs every definition; one stream definition makes it a stream.
-function rtDefine(env, name, stream, proven, harmless = false) {
+function rtDefine(env, name, stream, proven, harmless = false, noOption = false) {
   const d = env.defs.get(name)
-  const next = { stream: stream || Boolean(d?.stream), proven: proven && (d?.proven ?? true), name: harmless && (d?.name ?? true) }
-  if (d && d.stream === next.stream && d.proven === next.proven && d.name === next.name) return false
+  const next = { stream: stream || Boolean(d?.stream), proven: proven && (d?.proven ?? true), name: harmless && (d?.name ?? true), noOption: noOption && (d?.noOption ?? true) }
+  if (d && d.stream === next.stream && d.proven === next.proven && d.name === next.name && d.noOption === next.noOption) return false
   env.defs.set(name, next)
   return true
+}
+// Can the word never start an option of git: it is the list of a source that prints none (`git rev-list`, `seq`), or
+// a variable that holds such a list?
+function rtWordNoOption(env, w) {
+  const value = w.t.replace(/^[A-Za-z_]\w*\+?=/, '')
+  if (w.vars.length) return !w.subs.length && /^\$\{?\w+\}?$/.test(value) && env.defs.get(w.vars[0])?.noOption === true
+  if (value !== '$()' || w.subs.length !== 1) return false
+  const { segs, seps, unterminated, grouped } = splitShell(w.subs[0])
+  return !unterminated && !grouped && !seps.slice(0, -1).some((s) => s !== '|') && rtOptionFree(env, segs.map(rtWords))
 }
 const rtIsRuntime = (env, w) => w.subs.length > 0 || w.vars.some((v) => env.defs.has(v))
 const rtWordProven = (env, w) => rtSubstsProven(env, w) && w.vars.every((v) => env.defs.get(v)?.proven ?? true)
@@ -2308,23 +2336,25 @@ function rtCollectDefs(env, command, parsed, seps) {
     let depth = 0; let j = m.index + m[0].length - 1
     for (; j < command.length; j++) { if (command[j] === '(') depth++; else if (command[j] === ')' && --depth === 0) break }
     arrays.push({ name: m[1], words: rtWords(command.slice(m.index + m[0].length, j)).words })
-    if (arrays.length >= RT_MAX_TEXTS) break
+    // past a limit the command is refused: a part that is not read could define the target
+    if (arrays.length > RT_MAX_TEXTS) throw new Error('array limit')
   }
   // zsh `for f (words) ...`: the splitter cuts it at the parentheses too
   for (const m of command.matchAll(/(?:^|[\s;&|])(?:for|foreach)[ \t]+([A-Za-z_]\w*)[ \t]*\(/g)) {
     let depth = 0; let j = m.index + m[0].length - 1
     for (; j < command.length; j++) { if (command[j] === '(') depth++; else if (command[j] === ')' && --depth === 0) break }
     arrays.push({ name: m[1], words: rtWords(command.slice(m.index + m[0].length, j)).words })
-    if (arrays.length >= RT_MAX_TEXTS) break
+    if (arrays.length > RT_MAX_TEXTS) throw new Error('array limit')
   }
   const positional = { t: '$@', subs: [], vars: ['@'], split: false, quoted: false, proc: false }
-  for (let pass = 0; pass < 4; pass++) {
+  // until nothing changes: a chain that is still growing after the last pass is refused, not read in part
+  for (let pass = 0; ; pass++) {
     let changed = false
     const from =(name, words, stream) => {
       const live = words.filter((w) => rtIsRuntime(env, w))
       if (!live.length) return
       const isStream = stream || live.some((w) => w.vars.some((v) => env.defs.get(v)?.stream))
-      changed = rtDefine(env, name, isStream, live.every((w) => rtWordProven(env, w)), live.every((w) => rtNameOnly(env, w))) || changed
+      changed = rtDefine(env, name, isStream, live.every((w) => rtWordProven(env, w)), live.every((w) => rtNameOnly(env, w)), live.every((w) => rtWordNoOption(env, w))) || changed
     }
     for (const a of arrays) from(a.name, a.words, true)
     for (let i = 0; i < parsed.length; i++) {
@@ -2349,12 +2379,15 @@ function rtCollectDefs(env, command, parsed, seps) {
       if (name === 'read' || name === 'mapfile' || name === 'readarray') {
         const names = rtOperands(args, /^-[A-Za-z]+$/, name === 'read' ? /^-[dinNptu]$/ : /^-[dnOsuCc]$/)?.map((a) => a.t) ?? []
         const proven = rtInputProven(env, parsed, seps, i)
-        for (const v of names.length ? names : [name === 'read' ? 'REPLY' : 'MAPFILE']) changed = rtDefine(env, v, true, proven) || changed
+        // (any input redirect may replace the pipe, so then nothing is known about the text)
+        const noOption = !parsed.some((p) => p.redirs.some(rtIsInput)) && rtOptionFree(env, rtFeed(parsed, seps, i))
+        for (const v of names.length ? names : [name === 'read' ? 'REPLY' : 'MAPFILE']) changed = rtDefine(env, v, true, proven, false, noOption) || changed
       }
       if (name === 'set' && args.some((a) => a.t === '--')) from('@', args.slice(args.findIndex((a) => a.t === '--') + 1), true)
       if (name === 'printf' && args[0]?.t === '-v' && args[1]) from(args[1].t, args.slice(2), false)
     }
     if (!changed) break
+    if (pass >= RT_MAX_PASSES - 1) throw new Error('definition chain limit')
   }
 }
 // The program xargs runs: null = none (echo), undefined = an option this does not know. `file` = input from a file.
@@ -2411,8 +2444,19 @@ function rtOptionFree(env, cmds) {
   return sub === 'log' && rest.some((a) => RT_HASH_FORMAT.test(a.t)) && rest.every((a) => RT_HASH_FORMAT.test(a.t) || RT_REV_ARG.test(a.t))
 }
 const rtIsInput = (r) => /^(?:<|<<<|<<|<<-|<&|<>)$/.test(r.op)
+// The word that really ends git's options: a `--` that is the value of the option before it does not.
+const RT_GIT_TAKES_WORD = /^-[A-Za-z]*[efSGLOn]$|^--(?:grep|author|committer|since|until|after|before|max-count|skip|diff-filter|exclude|max-depth|format|pretty|date)$/
+const rtEndOfOptions = (args) => args.findIndex((a, i) => (a.t === '--' || a.t === '--end-of-options') && !RT_GIT_TAKES_WORD.test(args[i - 1]?.t ?? ''))
+// git reads an option from any word in front of the end of options, so a fed name (a loop, a `read`) stays behind it.
+// (A quoted value of `-C` is taken as the directory whatever it says.)
+function rtGitFedOption(env, args) {
+  const end = rtEndOfOptions(args)
+  const noOption = (a) => !a.subs.length && !a.t.startsWith('-') && a.vars.every((v) => !env.defs.get(v)?.stream || env.defs.get(v).noOption)
+  return args.slice(0, end === -1 ? args.length : end)
+    .some((a, i) => rtBadRef(env, a) === 'stream' && !noOption(a) && !(args[i - 1]?.t === '-C' && a.quoted && !a.split))
+}
 function rtGitInputSafe(env, parsed, seps, i, x, rest, token) {
-  const end = rest.findIndex((a) => a.t === '--' || a.t === '--end-of-options')
+  const end = rtEndOfOptions(rest)
   if (end !== -1 && (token === null || !rest.slice(0, end).some((a) => a.t.includes(token)))) return true
   if (x.file) return false
   const own = parsed[i].redirs.filter(rtIsInput)
@@ -2494,6 +2538,8 @@ function rtHarmless(env, word, args, token, sole) {
   if (name === 'sed') return rtSedPrints(args, token, token === undefined ? (a) => rtBadRef(env, a) === 'stream' : (a) => Boolean(token) && a.t.includes(token))
   if (name === 'awk') return rtAwkPrints(args, token)
   if (name !== 'curl' && name !== 'tmux') return false
+  // (zsh may split "$@" into several words even in quotes)
+  if (args.some((a) => a.vars.includes('@'))) return false
   // (both take a further action from a further word: appended input is not allowed, and a run-time word stays one word)
   token = sole
   if (token === null) return false
@@ -2537,7 +2583,10 @@ export function runtimeTargetWrite(command, opts = {}) {
 function rtBothReadings(command, judge) {
   if (judge(command)) return true
   const bare = rtStripComments(command)
-  return bare !== command && judge(bare)
+  if (bare !== command && judge(bare)) return true
+  // the shell removes a backslash-newline altogether, so it can split a word
+  const joined = command.replace(/\\\r?\n/g, '')
+  return joined !== command && judge(joined)
 }
 function rtJudge(command, opts, seed) {
   const { prot } = opts
@@ -2620,7 +2669,7 @@ function rtJudge(command, opts, seed) {
     else if (SHELL_RX.test(name)) {
       const c = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a.t))
       // a here-string is the script when no file is named
-      if (c === -1 && args.every((a) => a.t.startsWith('-'))) for (const r of redirs) if (r.op === '<<<' && !r.word.subs.length && inner(r.word.t)) return true
+      if (c === -1 && (args.every((a) => a.t.startsWith('-')) || args.some((a) => /^-[A-Za-z]*s/.test(a.t)))) for (const r of redirs) if (r.op === '<<<' && !r.word.subs.length && inner(r.word.t)) return true
       if (c !== -1) { const s = args.slice(c + 1).find((a) => !a.t.startsWith('-')); if (s && !s.subs.length && inner(s.t)) return true }
       else if (i > 0 && seps[i - 1] === '|') {
         const prev = parsed[i - 1].words; const p = rtCommand(prev).k
@@ -2631,6 +2680,7 @@ function rtJudge(command, opts, seed) {
     const own = [...words.slice(0, k), ...args]
     const reader = !launched && (rtReads(words[k].t, args) || rtHarmless(env, words[k].t, args))
     if (!reader && (own.some((a) => rtBadRef(env, a) === 'stream') || rtBadRef(env, words[k]) === 'stream')) return true
+    if (reader && name === 'git' && rtGitFedOption(env, args)) return true
     if (rtWritesThrough(name, args, (a) => Boolean(rtBadRef(env, a)))) return true
     if (!rtDestOutside(env, name, args, (a) => rtIsRuntime(env, a) && !rtNameOnly(env, a), false)) return true
     if (lostCwd && (RT_FILE_WRITERS.has(name) || ((name === 'sed' || name === 'perl') && args.some((a) => /^-[A-Za-z0-9]*i/.test(a.t))) || name === 'cp' || name === 'ln')) return true
@@ -3163,6 +3213,8 @@ const RUNTIME_TARGET_MSG =
   'Futasidoben kepzett celpontu iras TILTOTT (governance hard-gate). Ebben a telepitesben nem adhatsz iro programnak ' +
   '(xargs, for / while ciklus, $(...)) olyan celpontot, amirol nem bizonyithato, hogy a telepitesen kivul van. ' +
   'Csak olvaso sed-nel a betaplalt nevek ele "--" kell (... | xargs sed -n -e 1p --). ' +
+  'Git-nel a betaplalt szo ele utvonalnal "--" (git blame --), revizional "--end-of-options" kell ' +
+  '(git show --stat --end-of-options): revizio a "--" mogott utvonalnak szamit. ' +
   'Ami mukodik: worktree-masolatban "cd <literalis ut> && git ls-files | xargs ...", literalis lista (for f in a b), ' +
   'vagy fajl-szerkesztes az Edit tool-lal.'
 

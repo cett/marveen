@@ -421,6 +421,52 @@ describe('programs that only read in the form they are used', () => {
   ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
 })
 
+describe('a fed name must not become an option of git, and no limit or quoting may hide a command', () => {
+  it.each([
+    // a name fed by a loop can be `--output=<file>`
+    'for f in $(cat list); do git diff "$f"; done',
+    'for f in $(cat list); do git log -1 "$f"; done',
+    'cat list | while read f; do git show "$f"; done',
+    'git rev-list -3 HEAD | while read c; do git show "$c"; done < list',
+    'for c in $(git rev-list -3 HEAD) $(cat list); do git show "$c"; done',
+    'for c in $(git rev-list -3 HEAD); do git show "-$c"; done; for f in $(cat list); do git show "$f"; done',
+    'for d in $(cat list); do git -C $d status; done',
+    // a `--` that is the value of an option does not end the options
+    'for f in $(cat list); do git grep -e -- "$f"; done',
+    'cat list | xargs git grep -e --',
+    // past a limit the command is refused, not read in part
+    `${'d=(1); '.repeat(260)}a=($(cat list)); rm $a`,
+    'for i in $(cat list); do rm "$h"; h=$g; g=$f; f=$e; e=$d; d=$c; c=$b; b=$a; a=$i; done',
+    // quoting that must not hide the lines behind it
+    ": $'\\''; git ls-files | xargs rm; : $'\\''",
+    "echo $$'\\' ; : # '\ngit ls-files | xargs rm\n: # '",
+    ": $((1<<2))\n: '\\n' # '\ngit ls-files | xargs rm\n: # '",
+    ": $((1<<2))\n: '\n' # '\ngit ls-files | xargs rm\n: # '",
+    "(( x = 1<<y ))\n: '\n' # '\ngit ls-files | xargs rm\n: # '",
+    // every argument list of zsh may split: nothing of it goes to a program that takes further actions from further words
+    'set -- $(cat list); curl -s "http://127.0.0.1:1/$@"',
+    'set -- $(cat list); tmux capture-pane -t "$@"',
+    'for f in $(cat list); do rm ${(Q)f}; done',
+    // launcher spellings
+    'cat list | stdbuf -o L xargs rm',
+    'cat list | exec -a x xargs rm',
+    "bash -s a <<< 'git ls-files | xargs rm'",
+    'git ls-files | xar\\\ngs rm',
+  ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
+  it.each([
+    'for f in $(cat list); do git diff -- "$f"; done',
+    'for r in $(cat revs); do git show --stat --end-of-options "$r"; done',
+    'cat revs | xargs -n1 git show --stat --end-of-options',
+    'git ls-files src | xargs -n1 git blame --',
+    'cat list | xargs git grep -e x --',
+    'for i in $(cat list); do a=$i; b=$a; echo "$b"; done',
+    // a source that cannot print a word starting with `-`
+    'git rev-list -3 HEAD | while read c; do git show --stat "$c"; done',
+    'for c in $(git rev-list -3 HEAD); do a=$c; git log -1 "$a"; done',
+    'for d in $(cat list); do git -C "$d" status; done',
+  ])('allowed: %s', (c) => { expectAllowed(inAgent(c)) })
+})
+
 describe('ordinary work in the install stays free', () => {
   it.each([
     'git ls-files | xargs grep -n x',
