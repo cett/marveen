@@ -17,6 +17,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   it refuses agent tool calls that read or change them. The install's own scripts, which use these files without naming
   them, work as before. A command that names such a file, also only to select it for a client, is refused.
 
+### Security: stricter path and command matching in the agent gates
+
+- The gates of the sub-agents and the fleet match paths and commands more strictly. A command that was refused before is still refused; some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
+
 ### CI: the Python tests run only when a change can reach them
 
 - A pull request that touches only the application sources, the web files or the documentation skips the full Python test

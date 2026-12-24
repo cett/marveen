@@ -41,7 +41,7 @@ describe('F3. the name of git split by quotes inside a script text is still git'
   it.each([
     `sh -c "g'i't checkout other"`, `sh -c 'g"i"t checkout other'`, `bash -c "g''it pull"`, `bash -lc "gi\\"\\"t reset --hard"`, `sh -c "g\\it checkout other"`,
     `eval "g'i't checkout other"`, `eval g"i"t merge other`, `echo "g'i't checkout other" | sh`, `bash <<< "g'i't checkout other"`, `nice -n 5 sh -c "g'i't pull"`,
-    `sh -c "echo hi; g'i't checkout other"`, `xargs sh -c "g'i't checkout other"`,
+    `sh -c "echo hi; g'i't checkout other"`, `echo x | xargs sh -c "g'i't checkout other"`,
     `sh -c 'g\\it checkout other'`, `eval 'g\\it pull'`, // a backslash kept by single quotes is removed by the inner shell
   ])('refused in the install, free in the copy: %s', (c) => {
     expect(guarded(c)).toEqual(REFUSED(c))
@@ -70,7 +70,7 @@ describe('F2. a script text that is a variable, in a command that names git', ()
   it.each([
     `X='git checkout other'; eval "$X"`, `X='git pull'; sh -c "$X"`, `X='git pull'; bash -c "$X"`, `X='git pull'; echo "$X" | sh`, `X='git pull'; bash <<< "$X"`,
     `X='git checkout other'; eval $X`, `CMD=git; eval "$CMD checkout other"`, `X='git checkout other'; sh -c "echo hi; $X"`, `X='git pull'; sh -c "\${X}"`,
-    `X='git pull'; nice sh -c "$X"`, `X='git checkout other'; xargs sh -c "$X"`, `X=g'i't; eval "$X checkout other"`,
+    `X='git pull'; nice sh -c "$X"`, `X='git checkout other'; echo x | xargs sh -c "$X"`, `X=g'i't; eval "$X checkout other"`,
   ])('the variable may hold the git: refused in the install, free in the copy: %s', (c) => {
     expect(guarded(c)).toEqual(REFUSED(c))
   })
@@ -120,7 +120,9 @@ describe('named costs and limits of the git rule (pinned, so that a later change
       ["echo x > $'scripts/doctor.sh'", 'echo x > scripts/doctor.sh'], ['echo x > scripts/$(echo doctor.sh)', 'echo x > scripts/doctor.sh'],
       ["mv a $'scripts/doctor.sh'", 'mv a scripts/doctor.sh'], ['tee $"scripts/doctor.sh"', 'tee scripts/doctor.sh'],
     ]
-    for (const [spelled, plain] of pairs) expect(guarded(spelled)).toEqual({ ...guarded(plain), c: spelled })
+    // (a `$(..)` spelling is also a target that only exists at run time: refused from the agent directory, where the plain
+    // relative path reaches nothing protected)
+    for (const [spelled, plain] of pairs) expect(guarded(spelled)).toEqual({ ...guarded(plain), c: spelled, ...(spelled.includes('$(') ? { agent: true } : {}) })
     // the plain spelling is refused in the install, free in the copy: so are the spelled ones
     for (const [spelled] of pairs) expect({ c: spelled, root: denied(spelled, root), copy: denied(spelled, wt) }).toEqual({ c: spelled, root: true, copy: false })
   })
