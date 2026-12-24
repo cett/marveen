@@ -28,7 +28,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 - A settings row with no translation now shows the registry description, never the raw key. A test checks that every registry
   key has an English and a Hungarian description, and that the fallback works.
 - The user guide Settings chapter (English and Hungarian) is corrected against the code: ALERT_THRESHOLD_MS, ALLOWED_CHAT_ID
-  (one chat ID, not a list), MAIN_AGENT_ISOLATED_CONFIG (a switch), KANBAN_ARCHIVED_MAX_ROWS, KANBAN_SWIMLANE_DEFAULT_GROUP,
+  (the chat ID for its own messages; who may command the bot is the channel's allowed-senders list), MAIN_AGENT_ISOLATED_CONFIG (a switch), KANBAN_ARCHIVED_MAX_ROWS, KANBAN_SWIMLANE_DEFAULT_GROUP,
   KANBAN_LABEL_COLORS, WORKSPACE_DOCS_TTL_DAYS, BB_SIGNAL_A_BB_HOURS, BB_SIGNAL_A_MSG_HOURS (its meaning was reversed) and
   AUDIT_LOG_MAX_ENTRIES. The heartbeat table listed six keys that do not exist; it now lists the real ones.
 - Fork guide F02 (English and Hungarian): "a value set on the dashboard always beats .env" now has its exceptions, and a new
