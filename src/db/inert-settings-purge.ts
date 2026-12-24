@@ -5,13 +5,16 @@
 // They are removed once per database, at boot, before any consumer starts. Every removed row is journalled in
 // config_change_log with its old value; for a secret key the journal and the log carry only the fixed mask, never the
 // value, its length or any part of it. The marker row makes the purge run once: a value saved after it stays.
+// The main agent gets one notice with the key names only, written in the same transaction as the purge.
 //
 // A failure is not caught here: the boot stops, so no consumer reads a value the purge was meant to remove.
 
 import { db } from './connection.js'
 import { dbx } from './facade.js'
+import { advisoryLockKeyed } from './dialect.js'
 import { skipOnPg } from './sqlite-only-guard.js'
 import { refreshSystemConfigCacheIfLive, loadSystemConfigCacheAsync } from './config-cache.js'
+import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
 
 export const INERT_PURGE_MARKER_KEY = 'settings_inert_purge_v1'
@@ -27,12 +30,22 @@ const SECRET_PURGE_KEYS: ReadonlySet<string> = new Set(['TELEGRAM_BOT_TOKEN', 'A
 // The same fixed mask the settings route writes for a secret; a secret's value never reaches the journal or the log.
 export const PURGE_SECRET_MASK = '***'
 const PURGE_ACTOR = 'system:inert-settings-purge'
+const NOTICE_FROM = 'system'
 
 const MARKER_UPSERT = `INSERT INTO system_config (key, value, updated_at, source) VALUES (?, ?, ?, 'system')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, source = excluded.source`
 
+const NOTICE_INSERT = `INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id)
+  VALUES (?, ?, ?, 'pending', ?, 'default')`
+
 function journalValue(key: string, value: string): string {
   return SECRET_PURGE_KEYS.has(key) ? PURGE_SECRET_MASK : value
+}
+
+// Key names only: the notice tells the main agent which settings to save again, never their values.
+function noticeText(removed: readonly string[]): string {
+  return `Törölve a dashboardon mentett, de a .env fájlból olvasott beállítások tárolt értéke (csak kulcsnevek): ${removed.join(', ')}. ` +
+    'Ha kell, mentsd újra a .env fájlban; a felületen mentett érték nem hat.'
 }
 
 function reportPurge(removed: readonly string[]): void {
@@ -58,16 +71,21 @@ export function purgeInertSettingsSync(): string[] {
       done.push(key)
     }
     db.prepare(MARKER_UPSERT).run(INERT_PURGE_MARKER_KEY, new Date().toISOString(), now)
+    if (done.length > 0) db.prepare(NOTICE_INSERT).run(NOTICE_FROM, MAIN_AGENT_ID, noticeText(done), now)
     return done
   })()
-  refreshSystemConfigCacheIfLive()
+  // The journal and the notice are written and the log line is out before the cache is re-read: a failing
+  // re-read must not swallow the one-time warning.
   reportPurge(removed)
+  refreshSystemConfigCacheIfLive()
   return removed
 }
 
-/** PostgreSQL boot (initDatabaseAsync). Runs in one transaction with the marker, on the handle it is given. */
+/** PostgreSQL boot (initDatabaseAsync). One transaction with the marker; a second boot waits on the lock, then finds the marker. */
 export async function purgeInertSettings(): Promise<string[]> {
   const removed = await dbx.tx(async (tx) => {
+    const lock = advisoryLockKeyed('sysconfig:', INERT_PURGE_MARKER_KEY)
+    if (lock) await tx.run(lock.sql, ...lock.params)
     if ((await tx.get('SELECT value FROM system_config WHERE key = ?', INERT_PURGE_MARKER_KEY)) !== undefined) return [] as string[]
     const now = Math.floor(Date.now() / 1000)
     const done: string[] = []
@@ -82,9 +100,10 @@ export async function purgeInertSettings(): Promise<string[]> {
       done.push(key)
     }
     await tx.run(MARKER_UPSERT, INERT_PURGE_MARKER_KEY, new Date().toISOString(), now)
+    if (done.length > 0) await tx.run(NOTICE_INSERT, NOTICE_FROM, MAIN_AGENT_ID, noticeText(done), now)
     return done
   }, { mode: 'immediate' })
-  await loadSystemConfigCacheAsync()
   reportPurge(removed)
+  await loadSystemConfigCacheAsync()
   return removed
 }

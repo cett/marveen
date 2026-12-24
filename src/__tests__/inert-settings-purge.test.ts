@@ -114,6 +114,7 @@ describe('inert settings purge: SQLite boot path', () => {
     expect(rowValue('TELEGRAM_BOT_TOKEN')).toBe('real-token-xyz-7731')
     expect(rowValue(purgeMod.INERT_PURGE_MARKER_KEY)).toBeUndefined()
     expect(raw('SELECT COUNT(*) AS n FROM config_change_log')).toEqual([{ n: 0 }])
+    expect(raw("SELECT COUNT(*) AS n FROM agent_messages WHERE from_agent = 'system'")).toEqual([{ n: 0 }])
   })
 
   it('a leftover config-overrides.json does not re-create a purged key, and a normal key still migrates', async () => {
@@ -123,6 +124,30 @@ describe('inert settings purge: SQLite boot path', () => {
     expect(sysMod.migrateConfigOverridesToSystemConfig()).toBe(1)
     expect(rowValue('WEB_PORT')).toBeUndefined()
     expect(rowValue('KANBAN_WIP_PLANNED')).toBe('7')
+  })
+
+  it('the main agent gets one notice with the key names only, never a value', async () => {
+    const configMod = await import('../config.js')
+    clearMarker()
+    storeRow('WEB_PORT', '9000')
+    storeRow('TELEGRAM_BOT_TOKEN', 'real-token-xyz-7731')
+    purgeMod.purgeInertSettingsSync()
+
+    const notices = raw("SELECT from_agent, to_agent, content FROM agent_messages WHERE from_agent = 'system'") as
+      { from_agent: string; to_agent: string; content: string }[]
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.to_agent).toBe(configMod.MAIN_AGENT_ID)
+    expect(notices[0]?.content).toContain('WEB_PORT')
+    expect(notices[0]?.content).toContain('TELEGRAM_BOT_TOKEN')
+    expect(notices[0]?.content).not.toContain('9000')
+    expect(notices[0]?.content).not.toContain('real-token-xyz-7731')
+  })
+
+  it('no notice when nothing was stored: a boot that finds no rows writes none', () => {
+    clearMarker()
+    connMod.db.prepare("DELETE FROM system_config WHERE key IN ('WEB_PORT', 'TELEGRAM_BOT_TOKEN')").run()
+    purgeMod.purgeInertSettingsSync()
+    expect(raw("SELECT COUNT(*) AS n FROM agent_messages WHERE from_agent = 'system'")).toEqual([{ n: 0 }])
   })
 
   it('the key list is exactly the fifteen keys of the decision', () => {
