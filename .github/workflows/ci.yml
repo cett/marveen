@@ -446,12 +446,41 @@ jobs:
             exit 1
           fi
 
+  pg-parity:
+    # The PostgreSQL gate, and the required name for it. The matrix job is `pg-suite`; this job reads its result and decides.
+    # Green only when pg-suite succeeded, or when pg-decide succeeded, answered false (nothing in the change touches the PG
+    # layer) and pg-suite was skipped. Every other result (failure, cancelled, a pg-decide that did not succeed, an empty
+    # answer) is red. `if: always()` so that a skipped pg-suite reaches this decision instead of skipping the gate itself.
+    needs: [pg-decide, pg-suite]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Decide the PostgreSQL gate
+        env:
+          PG_DECIDE_RESULT: ${{ needs.pg-decide.result }}
+          PG_DECIDE_OUTPUT: ${{ needs.pg-decide.outputs.pg }}
+          PG_SUITE_RESULT: ${{ needs.pg-suite.result }}
+        run: |
+          echo "pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-suite: $PG_SUITE_RESULT"
+          if [ "$PG_DECIDE_RESULT" != "success" ]; then
+            echo "pg-decide did not succeed: whether pg-suite had to run is unknown" >&2
+            exit 1
+          fi
+          # Exact string comparison, anything not listed is red (an empty answer included).
+          if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_SUITE_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_SUITE_RESULT" = "skipped" ]; then
+            exit 0
+          fi
+          echo "pg-suite is not accounted for: pg-decide answered '$PG_DECIDE_OUTPUT', pg-suite result '$PG_SUITE_RESULT'" >&2
+          exit 1
+
   test:
-    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL parity job is accounted for:
-    # a skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job.
-    # pg-parity may be skipped only when pg-decide succeeded and answered false (nothing in the change touches the PG
-    # layer). A pg-parity skipped because pg-decide died proves nothing, so that is red. The ruleset keeps its four
-    # required names: pg-parity is not a fifth required check (a skipped required check counts as passing on GitHub).
+    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL gate (pg-parity) is green.
+    # A skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job. A skipped required
+    # check counts as passing on GitHub, so the gate `pg-parity` never ends skipped: it is green or red, decided in its own job.
     needs: [vitest, gates, gates-slow, pg-decide, pg-parity]
     if: always()
     runs-on: ubuntu-latest
@@ -471,18 +500,11 @@ jobs:
             echo "a needed job did not succeed (vitest, gates or gates-slow)" >&2
             exit 1
           fi
-          # Exact string comparison, anything not listed is red (an empty output included).
-          if [ "$PG_DECIDE_RESULT" != "success" ]; then
-            echo "pg-decide did not succeed: whether pg-parity had to run is unknown" >&2
-            exit 1
-          fi
-          if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_PARITY_RESULT" = "success" ]; then
+          # The gate job pg-parity decided already; its result is the whole PostgreSQL requirement.
+          if [ "$PG_PARITY_RESULT" = "success" ]; then
             exit 0
           fi
-          if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_PARITY_RESULT" = "skipped" ]; then
-            exit 0
-          fi
-          echo "pg-parity is not accounted for: pg-decide answered '$PG_DECIDE_OUTPUT', pg-parity result '$PG_PARITY_RESULT'" >&2
+          echo "the pg-parity gate is not green: result '$PG_PARITY_RESULT'" >&2
           exit 1
 
   qa-scanners:
@@ -579,14 +601,27 @@ jobs:
             echo "pg=true" >> "$GITHUB_OUTPUT"
           fi
 
-  pg-parity:
+  pg-suite:
     needs: pg-decide
     if: needs.pg-decide.outputs.pg == 'true'
+    # Three legs, one per PostgreSQL suite, each with its own service container and its own test databases. No leg has an
+    # `if` of its own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required
+    # gate `pg-parity` reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
+    strategy:
+      fail-fast: false
+      matrix:
+        leg:
+          - name: baseline
+            command: npm run test:pg
+          - name: modules
+            command: npm run test:pg-modules
+          - name: modules-app
+            command: npm run test:pg-modules-app
     # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ against the
     # SQLite migration chain, its mutants, and the PG test harness. They need a server, so they live outside the
     # default vitest run; this job gives them a throwaway PostgreSQL 16 service container.
     # A missing or unreachable server fails the job, it never skips the tests. No other job depends on it, but the
-    # required context `test` aggregates it: a red pg-parity is a red `test`, a flaky service container is a re-run.
+    # gate `pg-parity` aggregates it: a red pg-suite is a red gate, and so a red `test`; a flaky service container is a re-run.
     runs-on: ubuntu-latest
     # 35, not 25: recent runs took 18.7-21.2 min, and one run hit 25 in the final reporting step after every test passed.
     timeout-minutes: 35
@@ -611,6 +646,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Machine type (measurement line)
+        # One MACHINE line per run: the timings of this job in the log are read against the runner they came from
+        # (grep "MACHINE"). It asserts nothing.
+        run: |
+          model="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//' || true)"
+          echo "MACHINE os=$(uname -sr) arch=$(uname -m) cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unknown) model=${model:-unknown}"
 
       - name: Set up Node.js
         uses: actions/setup-node@v5
@@ -670,25 +712,22 @@ jobs:
             esac
           done
 
-      - name: PostgreSQL tests (baseline parity, harness)
-        run: npm run test:pg
-
-      - name: PostgreSQL module run (the useTestDb files of the ported list, MARVEEN_TEST_DB=pg)
-        # the PORTED files run only here (the default suite excludes them); the list is src/__tests__/helpers/pg-modules.ts
-        run: npm run test:pg-modules
-
-      - name: PostgreSQL module run as the app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies)
-        # the same ported list as the step above, but every statement runs as marveen_app (DML rights only, FORCE row-level
-        # security): a module that works for the superuser and fails on a right, a DML grant or an ownership assumption as
-        # the dashboard's role is red here. A call with no db context gets the SYSTEM context in this run, so the silent-empty
-        # class (a context-less call that sees no row) is NOT caught here: that is the job of the bare cells in src/__tests__/pg/
-        run: npm run test:pg-modules-app
+      - name: PostgreSQL suite (matrix leg)
+        # baseline: the baseline parity and harness (npm run test:pg). modules: the PORTED files of the list in
+        # src/__tests__/helpers/pg-modules.ts (MARVEEN_TEST_DB=pg), which run only here. modules-app: the same list as the
+        # app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser and fails on
+        # a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db context gets
+        # the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of the bare cells
+        # in src/__tests__/pg/
+        run: ${{ matrix.leg.command }}
 
       - name: PostgreSQL RLS overhead (report only)
         # The cost of the row-level-security policies of migration 0009 on this runner: per statement and policy class, the
         # context alone (policies off) against the policies on, against today's superuser call. One RLSPERF line per
         # measurement in the log (grep "RLSPERF"); it asserts nothing and never fails the job. Its own timeout, so it can
         # not eat the 25 minutes of the job. The always-on plan cells of the same file already ran in the first step.
+        # Only on a push to develop: a pull request does not need the report.
+        if: matrix.leg.name == 'baseline' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
         continue-on-error: true
         timeout-minutes: 10
         env:
