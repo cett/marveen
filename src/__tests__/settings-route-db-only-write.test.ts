@@ -13,6 +13,12 @@ import { tmpdir } from 'node:os'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
+// The .env file reader, so a test can change the file after the boot (the running-value test below).
+vi.mock('../env.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../env.js')>()),
+  readEnvFile: vi.fn(() => ({})),
+}))
+
 // Per-test STORE_DIR isolation (test-stability follow-up). STORE_DIR is
 // a module-level const in config.ts, resolved once (from MARVEEN_STORE_DIR)
 // at import time -- a statically imported db.js/routes/settings.js would
@@ -334,8 +340,23 @@ describe('settings store and GET: read-only keys ignore stale system_config rows
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/settings' })
     expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
     const row = ((body() as any).settings as { key: string; value: unknown }[]).find((s) => s.key === 'OWNER_NAME')
-    expect(row?.value).toBe(configMod.OWNER_NAME)
+    expect(row?.value).toBe(configMod.currentOwnerName())
     expect(row?.value).not.toBe('Stale Name')
+  })
+
+  it('a .env change after start: WEB_PORT and CHANNEL_PROVIDER keep the boot value, BOT_NAME and OWNER_NAME show the file the identity routes read', async () => {
+    const configMod = await import('../config.js')
+    const envMod = await import('../env.js')
+    vi.mocked(envMod.readEnvFile).mockReturnValue({ WEB_PORT: '9999', CHANNEL_PROVIDER: 'slack', BOT_NAME: 'Changed Bot', OWNER_NAME: 'Changed Owner' })
+    const { ctx, body } = makeCtx({ method: 'GET', path: '/api/settings' })
+    expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
+    const rows = (body() as any).settings as { key: string; value: unknown }[]
+    const value = (key: string) => rows.find((s) => s.key === key)?.value
+    expect(value('WEB_PORT')).toBe(configMod.WEB_PORT)
+    expect(value('CHANNEL_PROVIDER')).toBe(configMod.CHANNEL_PROVIDER)
+    expect(value('BOT_NAME')).toBe('Changed Bot')
+    expect(value('OWNER_NAME')).toBe('Changed Owner')
+    vi.mocked(envMod.readEnvFile).mockReturnValue({})
   })
 
   it('every read-only, non-secret key has a running value entry for the GET', async () => {

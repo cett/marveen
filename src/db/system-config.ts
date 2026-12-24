@@ -19,6 +19,7 @@ import { STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
 import { skipRetireOnPg } from './retire-guard.js'
 import { skipOnPg } from './sqlite-only-guard.js'
+import { INERT_PURGE_KEYS } from './inert-settings-purge.js'
 
 export interface SystemConfigRow {
   key: string
@@ -190,6 +191,8 @@ export function migrateConfigOverridesToSystemConfig(): number {
   let migrated = 0
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (value === null || value === undefined) continue
+    // The read-only settings are purged at boot (db/inert-settings-purge.ts); a leftover JSON value must not re-create the row.
+    if (INERT_PURGE_KEYS.includes(key)) continue
     const result = stmt.run(key, String(value))
     if (result.changes > 0) migrated++
   }

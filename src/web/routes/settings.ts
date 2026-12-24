@@ -3,7 +3,7 @@ import { NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from
 import { logger } from '../../logger.js'
 import { SETTINGS_REGISTRY, validateSettingValue, type SettingDefinition } from '../../config-registry.js'
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
-import { CHANNEL_PROVIDER, BOT_NAME, OWNER_NAME, MAIN_AGENT_ID, WEB_PORT } from '../../config.js'
+import { CHANNEL_PROVIDER, MAIN_AGENT_ID, WEB_PORT, currentBotName, currentOwnerName } from '../../config.js'
 import { logConfigChange } from '../../db.js'
 import { RBAC_MODE_KEY, parseRbacMode, refreshRbacMode, describeRbacMode } from '../rbac-mode.js'
 import { denyUnlessHumanSessionAlways, denyUnlessHumanOnlyEnforced } from '../session-only-guard.js'
@@ -19,8 +19,9 @@ const SECRET_MASK = '***'
 // Every env-only, non-secret key must have an entry here (a test checks it).
 export const RUNNING_ENV_VALUES: Partial<Record<string, () => string | number>> = {
   CHANNEL_PROVIDER: () => CHANNEL_PROVIDER,
-  BOT_NAME: () => BOT_NAME,
-  OWNER_NAME: () => OWNER_NAME,
+  // The identity routes read these two per call (config.ts currentBotName/currentOwnerName), so the GET shows that value.
+  BOT_NAME: () => currentBotName(),
+  OWNER_NAME: () => currentOwnerName(),
   MAIN_AGENT_ID: () => MAIN_AGENT_ID,
   WEB_PORT: () => WEB_PORT,
 }

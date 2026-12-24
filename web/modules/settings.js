@@ -1329,7 +1329,8 @@ function buildSettingRow(def, isAdmin) {
   if (def.envOnly) {
     const envHint = document.createElement('div')
     envHint.className = 'settings-row-desc'
-    envHint.textContent = t('settings.envonly_hint')
+    // Only a key the registry marks requiresRestart waits for a restart; the others are re-read per call.
+    envHint.textContent = t(def.requiresRestart ? 'settings.envonly_hint' : 'settings.envonly_hint_live')
     info.appendChild(envHint)
   }
 

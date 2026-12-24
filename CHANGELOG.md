@@ -18,6 +18,9 @@ Extract a version for release: `npm run release-notes -- <version>`
   written to the database. Before, the save looked successful and changed nothing.
 - A stored row for one of these keys is never read. The settings page shows the value the running process uses; the field is
   disabled and says that the value is set in the `.env` file and takes effect after a restart.
+- **[Migration]** On the first start, the stored rows of the read-only keys and of five unused keys (`DEFAULT_REVERT_AFTER_MINUTES`,
+  `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_CALENDAR_ID`) are removed once. Each removed value
+  is written to the config change log; a secret is logged as `***` only. A failed removal stops the start.
 - Secret keys keep their behaviour: a non-admin still gets `403`, and the masked value the form re-submits is still a no-op.
 
 ### Settings: descriptions and configuration docs corrected

@@ -116,6 +116,15 @@ describe('inert settings purge: SQLite boot path', () => {
     expect(raw('SELECT COUNT(*) AS n FROM config_change_log')).toEqual([{ n: 0 }])
   })
 
+  it('a leftover config-overrides.json does not re-create a purged key, and a normal key still migrates', async () => {
+    const sysMod = await import('../db/system-config.js')
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(storeDir, 'config-overrides.json'), JSON.stringify({ WEB_PORT: '9000', KANBAN_WIP_PLANNED: '7' }))
+    expect(sysMod.migrateConfigOverridesToSystemConfig()).toBe(1)
+    expect(rowValue('WEB_PORT')).toBeUndefined()
+    expect(rowValue('KANBAN_WIP_PLANNED')).toBe('7')
+  })
+
   it('the key list is exactly the fifteen keys of the decision', () => {
     expect([...purgeMod.INERT_PURGE_KEYS].sort()).toEqual([
       'ALERT_THRESHOLD_MS', 'ALLOWED_CHAT_ID', 'BACKUP_KEEP', 'BOT_NAME', 'CHANNEL_PROVIDER', 'DEFAULT_REVERT_AFTER_MINUTES',

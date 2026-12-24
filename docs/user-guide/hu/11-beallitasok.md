@@ -16,7 +16,7 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
-> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+> **Környezetből olvasott kulcsok.** Ezeknél ezt a fülön nem lehet beállítani. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
 
 | Kulcs | Leírás |
 |-------|--------|
@@ -72,7 +72,7 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 |-------|--------|
 | `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi |
-| `HEARTBEAT_CALENDAR_ID` | A reggeli összefoglaló naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
+| `HEARTBEAT_CALENDAR_ID` | A reggeli összefoglaló naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; ezt a fülön nem lehet beállítani |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---
@@ -106,7 +106,7 @@ A `KANBAN_AGING_*` kulcsok szabályozzák az elévülési vizualizációt (kárt
 |-------|--------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | A tábla csoportosítása betöltéskor: `none` (lapos nézet, alapérték), `assignee` vagy `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | A swimlane-határolók háttérszíne |
-| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a `.env`-ből olvassa, ezért a fülön elmentett érték nincs hatással |
+| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a `.env`-ből olvassa, ezért ezt a fülön nem lehet beállítani |
 
 ### Ötletláda
 
@@ -210,7 +210,7 @@ A gyűjtőnek kell naplókezelő pipeline (az OpenTelemetry Collector `otlp` rec
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le). A mentő szkript a shell környezetéből olvassa, ezért a fülön elmentett érték nincs hatással |
+| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le). A mentő szkript a shell környezetéből olvassa, ezért ezt a fülön nem lehet beállítani |
 
 ---
 

@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
 
 | Key | Description |
 |-----|-------------|
@@ -72,7 +72,7 @@ Agent behavior parameters and heartbeat configuration.
 |-----|-------------|
 | `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
-| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
+| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; this tab does not accept a value for it |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
@@ -106,7 +106,7 @@ The `KANBAN_AGING_*` keys control the aging visualization (cards change color wh
 |-----|-------------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | Grouping of the board when it loads: `none` (flat view, default), `assignee` or `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | Background color of swimlane dividers |
-| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so a value saved on this tab has no effect |
+| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so this tab does not accept a value for it |
 
 ### Ideas
 
@@ -210,7 +210,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run). The backup script reads it from the shell environment only, so a value saved on this tab has no effect |
+| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run). The backup script reads it from the shell environment only, so this tab does not accept a value for it |
 
 ---
 
