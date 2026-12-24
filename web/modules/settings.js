@@ -1311,7 +1311,8 @@ function buildSettingRow(def, isAdmin) {
     badge.textContent = t('settings.envonly_badge')
     title.appendChild(badge)
   }
-  if (def.requiresRestart) {
+  // A read-only key never takes a saved value, so "restart required" would suggest a save does something: no badge there.
+  if (def.requiresRestart && !def.envOnly) {
     const badge = document.createElement('span')
     badge.className = 'settings-restart-badge'
     badge.textContent = t('settings.restart_badge')
