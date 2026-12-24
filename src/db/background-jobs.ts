@@ -56,6 +56,7 @@ export const BACKGROUND_JOBS = {
   'model-fallback': { file: 'src/web/model-fallback-runner.ts', role: 'system', note: 'usage-limit fallback, restarts the session on the other model' },
   'otel-push-exporter': { file: 'src/web/otel-push-exporter.ts', role: 'system', note: 'ships spans, logs and metrics, keeps its cursor in the db' },
   'rbac-mode-refresh': { file: 'src/web/rbac-mode.ts', role: 'system', note: 'refreshes the cached RBAC mode from system_config' },
+  'plan-rotation-mode-read': { file: 'src/web/plan-rotation-mode.ts', role: 'system', note: 'the mode row and its journal entry, read in a named system context when a request (the settings GET, the plan state GET) or the monitor asks what applies; the row is not visible to a tenant, agent or viewer context under row-level security. Only the mode fields come out' },
   'reauth-healer': { file: 'src/web/reauth-healer.ts', role: 'system', note: 'logs a session back in after a credential loss' },
   'workspace-docs-ttl-sweeper': { file: 'src/web/workspace-docs-ttl-sweeper.ts', role: 'system', note: 'deletes expired workspace documents' },
   'import-crawler': { file: 'src/web/import-crawler.ts', role: 'tenant-loop', note: 'due import sources of every tenant' },

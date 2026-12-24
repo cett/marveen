@@ -50,7 +50,24 @@ vi.mock('../config.js', async (importOriginal) => {
   }
 })
 
+// The PostgreSQL policy on system_config (migration 0009, privileged_only): only the system and admin roles see its rows.
+// Simulated for a request context of any other role; with no context (boot, tests) the reads are the real ones.
+vi.mock('../db.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../db.js')>()
+  const { currentDbContext } = await import('../db/context.js')
+  const hidden = (): boolean => {
+    const role = currentDbContext()?.role
+    return role !== undefined && role !== 'system' && role !== 'admin'
+  }
+  return {
+    ...real,
+    getSystemConfigUncached: async (key: string) => (hidden() ? undefined : real.getSystemConfigUncached(key)),
+    getLastConfigChangeValue: async (key: string) => (hidden() ? undefined : real.getLastConfigChangeValue(key)),
+  }
+})
+
 import { initDatabase, createDashboardUser, getSystemConfig, setSystemConfig, logConfigChange } from '../db.js'
+import { runAs } from '../db/context.js'
 import { db } from '../db/connection.js'
 import { createSession, _clearSessionCacheForTest } from '../web/auth-sessions.js'
 import { SESSION_COOKIE_NAME } from '../web/auth-gate.js'
@@ -480,6 +497,32 @@ describe('the other writers of system_config cannot reach CLAUDE_ROTATION_MODE',
       expect(r.status, JSON.stringify(key)).toBe(404)
     }
     expect(getSystemConfig(ROTATION_MODE_KEY)).toBeUndefined()
+  })
+})
+
+describe('a confirmed act is read whatever the request context of the reader', () => {
+  // The owner's route write is journalled; the reads below run inside a request context of another role, where the
+  // system_config row is not visible under the database policy. The reading must still see the row.
+  it('a tenant request context reads the confirmed act as act', async () => {
+    await post(sessionCaller(cookies['owner']!), 'act')
+    expect(await runAs.tenant('tenant-a', () => readRotationMode())).toEqual({ mode: 'act', stored: 'act', reason: null })
+  })
+
+  it('an agent request context reads the confirmed act as act', async () => {
+    await post(sessionCaller(cookies['owner']!), 'act')
+    expect(await runAs.agent('main-agent', 'default', () => readRotationMode())).toEqual({ mode: 'act', stored: 'act', reason: null })
+  })
+
+  it('a viewer request context reads the confirmed act as act', async () => {
+    await post(sessionCaller(cookies['owner']!), 'act')
+    expect(await runAs.viewer('http-global-viewer', () => readRotationMode())).toEqual({ mode: 'act', stored: 'act', reason: null })
+  })
+
+  it('the admin settings GET shows act when the request runs in a tenant context', async () => {
+    await post(sessionCaller(cookies['owner']!), 'act')
+    const out = await runAs.tenant('tenant-a', () => call(CALLERS['adminToken']!, 'GET'))
+    const row = (out.body.settings as Array<Record<string, any>>).find((r) => r.key === ROTATION_MODE_KEY)
+    expect(row).toMatchObject({ value: 'act', stored: 'act', reason: null })
   })
 })
 

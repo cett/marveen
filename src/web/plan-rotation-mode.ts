@@ -26,6 +26,7 @@
 // state, not off, because the monitor then still keeps the telemetry fresh.
 
 import { getSystemConfigUncached, getLastConfigChangeValue } from '../db.js'
+import { runAs } from '../db/context.js'
 import { logger } from '../logger.js'
 import { IS_ISOLATED_MODE } from '../config.js'
 
@@ -85,7 +86,10 @@ export function _resetRotationModeWarningForTest(): void {
  */
 /** The mode the monitor applies right now. Never throws. */
 export async function readRotationMode(): Promise<RotationModeReading> {
-  const reading = await readStoredRotationMode()
+  // The row and its journal entry are read in the system context: under PostgreSQL row-level security only the system
+  // and admin roles see system_config, so a read from a tenant, agent or viewer request found no row and said observe.
+  // Only the mode fields leave this function, never the row.
+  const reading = await runAs.system('plan-rotation-mode-read', () => readStoredRotationMode())
   // min(stored, observe): the clamp only LOWERS. act -> observe; observe stays observe; off stays off (nothing
   // runs, not even the pane read), and then no reason is given because nothing was clamped.
   if (IS_ISOLATED_MODE && reading.mode === 'act') {

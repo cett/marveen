@@ -15,6 +15,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - If the Backups page could not read the stored retention, its Save now sends the chosen count. Before, a Save of 30 answered "no change" and sent nothing.
 
+### Claude plans: the switch mode shows what applies
+
+- The settings page and the plan state now show the confirmed switch mode (act) when the request runs as a tenant, an agent or a viewer. Before, these requests read the mode as observe. The mode is read in a named system context, and only its own fields leave the read.
+
 ### Security: database credential and access files are guarded from agent tool calls
 
 - The read guard for secret files now also covers the database password files and the database access configuration:
