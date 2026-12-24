@@ -267,9 +267,13 @@ def _protected_hit(path: str, cwd: str, by_text: bool = True):
         for last in (os.path.basename(path.rstrip('/')), os.path.basename(real)):
             if last.lower() in TIER_B_NAMES:
                 return next(f for f in files if f.name == last.lower())
+    try:
+        a = os.stat(abs_path)      # once, not per file: a path that cannot be stat'ed is no other name of any of them
+    except OSError:
+        return None
     for f in files:
         try:
-            a, b = os.stat(abs_path), os.stat(f.path)
+            b = os.stat(f.path)
         except OSError:
             continue
         if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
@@ -1779,14 +1783,14 @@ def _has_prefix(words: list, head: str) -> bool:
     return at < len(words) and words[at].startswith(head)
 
 
-def _exempt_in_cut_piece(toks: list, exempt: set, whole: tuple) -> set:
+def _exempt_in_cut_piece(toks: list, exempt: set, whole) -> set:
     """`_commands` cuts at `;`, `&`, `|` and a newline, inside quotes and redirections too, so the options of a piece may
     stand in the next one. A piece that may be cut (its quote state unknown, or a redirection at its end) keeps an exempt
-    word only if `whole` (see _whole_exempt) passes that word over as well and judges it nowhere: which command of the
-    whole text the piece came from is not known."""
+    word only if `whole()` (see _whole_exempt) passes that word over as well and judges it nowhere: which command of the
+    whole text the piece came from is not known. `whole` is called only here: most texts have no such piece."""
     if not exempt or not (any(getattr(w, 'mask', None) is None for w in toks) or _ends_in_redirect(toks[-1])):
         return exempt
-    passed, judged = whole
+    passed, judged = whole()
     kept = set()
     for i in exempt:
         if i < len(toks):
@@ -1944,7 +1948,7 @@ def _tier_c_reaches(word: str, expanded: list, cwd: str, by_text: bool, hidden: 
         f = _tier_c_segment(typed)      # a brace word of a command arrives here already expanded
         if f:
             return f
-    at_home = re.sub(r'^\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})', '~', word)
+    at_home = re.sub(r'^\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})', '~', word) if word.startswith('$') else word
     if at_home != word:
         matched = _expand_word(at_home, cwd)      # `$HOME/.*` is judged by what it matches, as `~/.*` is
         if _tier_c_unchecked(matched):
@@ -3667,7 +3671,16 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         for text in _piped_shell_texts(segs, piped_seen):
             _judge_text(text, cwd, depth + 1)
     lexed = _lex_commands(plain_cmd[:MAX_TEXT])
-    whole = _whole_exempt(lexed or [])      # unreadable: nothing confirms a word of a cut piece
+    read: list = []      # the answer of _whole_exempt, once asked for
+
+    def whole() -> tuple:
+        if not read:
+            read.append(_whole_exempt(lexed or []))      # unreadable: nothing confirms a word of a cut piece
+        return read[0]
+
+    # (word, tier_c, only_c) already judged here and found clean: a long text repeats `echo`, `sh` or `2>/dev/null` thousands of
+    # times. Only a word without a glob is kept: it is judged from itself, `cwd` and the disk, and charges no work budget.
+    clean: set = set()
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
@@ -3687,9 +3700,14 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                     if reading is not alt:
                         _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
                     for v in _word_variants(reading):
+                        key = (v, tier_c, only_c)
+                        if key in clean:
+                            continue
                         f = _word_reaches(v, cwd, tier_c=tier_c, only_c=only_c)
                         if f:
                             deny('a path in the command resolves to the claim signing key', f)
+                        if not re.search(r'[*?\[]', os.path.expanduser(v)):
+                            clean.add(key)
                     f = None if only_c else _embedded_token(reading)
                     if f:
                         deny('a path in the command names a token file', f)

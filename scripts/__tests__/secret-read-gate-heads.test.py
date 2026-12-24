@@ -684,6 +684,47 @@ class TextHandedToAShellIsFastAndBounded(Install):
         self.assertFalse(self.refused('echo ' + 'a ' * 2000 + '| bash'))      # 4000 characters
         self.assertFalse(self.refused('echo ' + 'a ' * 2000))
 
+class RepeatedWordIsJudgedInEveryRole(Install):
+    """A judgment remembers the words it has already found clean, so that a long text is not resolved word by word again. The
+    memory is per role (which file rules apply to the word) and per call: a word that was clean as a search pattern, or clean for
+    one set of files, is judged again where it is a path, and a later call reads the disk anew."""
+
+    def setUp(self):
+        os.makedirs(os.path.join(self.root, 'db'), exist_ok=True)
+        with open(os.path.join(self.root, 'db', '.pgpass'), 'w', encoding='utf-8') as fh:
+            fh.write('fixture\n')
+        for name, target, make in (('work/passlink', 'db/.pgpass', os.symlink), ('work/keyhard', 'store/.claim-signing-key', os.link),
+                                   ('work/tokhard', 'store/.operator-token', os.link)):
+            path = os.path.join(self.root, name)
+            if not os.path.lexists(path):
+                make(os.path.join(self.root, target), path)
+
+    def test_a_word_passed_over_as_a_pattern_is_judged_where_it_is_a_path(self):
+        # behind `-A3` the pattern word is still judged for the other files, only the database file rules pass it over
+        search = 'grep -A3 work/passlink docs.md'
+        self.assertFalse(self.refused(search))
+        self.assertTrue(self.refused(search + '; cat work/passlink'))
+
+    def test_a_word_judged_for_the_database_files_only_is_judged_for_the_key_where_it_is_a_path(self):
+        # a detached `--context` value leaves no search word to pass over, so the `-e` value is read for the database files alone
+        search = 'grep -e work/keylink --context 3 docs.md'
+        self.assertFalse(self.refused(search))
+        self.assertTrue(self.refused(search + '; cat work/keylink'))
+
+    def test_the_memory_ends_with_the_call(self):
+        later = os.path.join(self.root, 'work', 'later')
+        self.addCleanup(lambda: os.path.lexists(later) and os.remove(later))
+        self.assertFalse(self.refused('cat work/later'))
+        os.symlink(os.path.join(self.root, 'store', '.claim-signing-key'), later)
+        self.assertTrue(self.refused('cat work/later'))
+
+    def test_a_hard_link_is_still_another_name_of_the_file(self):
+        for name in ('work/keyhard', 'work/tokhard'):
+            with self.subTest(name=name):
+                self.assertTrue(self.refused('cat %s' % name))
+                self.assertTrue(self.refused('cat docs.md work/no-such-file %s' % name))
+
+
 class SubstitutionCutBySeparator(Install):
     """The splitter cuts a text at `;`, `|`, `&&` and `&` even inside a substitution, so `$(a; b) grep -rn foo STORE` reaches the head
     rules as the pieces `$(a` and `b) grep -rn foo STORE`: the word that closes the substitution is the one in front of the reader. A
