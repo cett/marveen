@@ -152,10 +152,11 @@ describe('C. read forms and removals stay free', () => {
     'git config get --regexp "alias.*"', 'git config get --show-names --regexp x',
     'git config core.hooksPath=x'] // (one word and no value: a read of a key that does not exist, git writes nothing)
   it.each(free)('free in a copy: %s', (c) => { expect(inCopies(c)).toEqual(ALLOWED) })
-  it('a read form from the install keeps the tree rule (the install is not a place for a git that is not read-only)', () => {
-    expect(denied('git config --get core.x', root)).toBe(true)
+  // `config --get KEY` is one of the read forms named for the install (gitConfigReadForm); a write is still refused there
+  it('a --get read is allowed in the install, a write to the same key is refused', () => {
+    expect(denied('git config --get core.x', root)).toBe(false)
     expect(denied('git config user.name x', root)).toBe(true)
-    expect(denied('git config --get core.x', agentCwd)).toBe(true)
+    expect(denied('git config --get core.x', agentCwd)).toBe(false)
   })
   it('a write mixed into a read flag is judged as a write', () => {
     for (const c of ['git config --get --add core.hooksPath /x', 'git config --list --add core.hooksPath /x', 'git config --unset --add core.hooksPath /x', 'git config --get --replace-all core.hooksPath /x']) {
