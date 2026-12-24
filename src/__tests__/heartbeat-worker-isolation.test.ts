@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { formatHeartbeatCardLabel } from '../heartbeat.js'
+import { CHANNEL_PLUGIN_IDS } from '../web/plugin-ids.js'
+
+describe('channel plugin ids of the heartbeat isolation', () => {
+  it('CHANNEL_PLUGIN_IDS covers all five providers (regression: googlechat/teams were missing from heartbeat)', () => {
+    const ids = Object.values(CHANNEL_PLUGIN_IDS)
+    expect(ids).toContain('telegram@claude-plugins-official')
+    expect(ids).toContain('slack-channel@marveen-marketplace')
+    expect(ids).toContain('discord@claude-plugins-official')
+    expect(ids).toContain('googlechat@claude-channel-googlechat')
+    expect(ids).toContain('teams@marveen-marketplace')
+  })
+})
 
 describe('formatHeartbeatCardLabel', () => {
   it('leads with the bracketed id, the one authoritative handle', () => {
