@@ -2021,6 +2021,14 @@ _NPM_VALUE_FLAGS = ('--prefix', '-C', '-w', '--workspace', '--cwd', '--registry'
                     '--filter', '-F', '--filter-prod', '--dir')
 # yarn workspace(s) / pnpm recursive: the command is looked for at every positional up to this many; past it the gate denies
 _WORKSPACE_SCAN_MAX = 12
+# The word that names WHAT a package runner runs (`npx X`, `npm exec X`, `pnpm dlx X`, `bunx X`, `pnpm X`) has to be readable:
+# built at run time (a loop variable, a substitution, an unset variable) it may be any of the protected CLIs. To find that
+# word the flags are read STRICTLY here: only the flags below are known to take a value or none; after any other flag the
+# next word may be its value, so it is checked and the search goes on.
+_RUNNER_VALUE_FLAGS = ('--prefix', '--cache', '--registry', '--userconfig', '--loglevel', '--dir', '--cwd', '--filter',
+                       '--filter-prod', '-F', '-C', '--script-shell', '--package', '--workspace', '-c', '--call')
+_RUNNER_BOOL_FLAGS = ('-y', '--yes', '--no', '--no-install', '-q', '--quiet', '-s', '--silent', '--offline', '--prefer-offline',
+                      '--ignore-existing', '--ws', '--if-present', '-r', '--recursive', '--shell-mode', '--bun')
 # `npm explore` and the prefixes of it npm accepts as the one command (`explo`: `expl` is also `explain`)
 _EXPLORE_NAMES = ('explore', 'explor', 'explo')
 
@@ -2043,11 +2051,48 @@ def _word_runs_command(word):
     return n in _COMMAND_RUNNERS or bool(_PY.match(n))
 
 
+def _runner_words(name, args):
+    """The words that can be the target of a runner line, strictly read: every positional up to and including the first
+    one that cannot be the value of a flag. Returns (words, rest of the arguments behind the last one)."""
+    out = []
+    k = 0
+    maybe_value = False
+    while k < len(args):
+        t = args[k].text
+        if t == '--':
+            maybe_value = False
+        elif t.startswith('-') and len(t) > 1 and not args[k].dyn:
+            # (`--c`, `--ca`, `--cal` are the prefixes npm takes for --call / --cache: both have a value)
+            if t in _RUNNER_VALUE_FLAGS or (name == 'npx' and t == '-p') or (len(t) >= 3 and '--call'.startswith(t)):
+                k += 1
+                maybe_value = False
+            else:
+                maybe_value = not (t in _RUNNER_BOOL_FLAGS or '=' in t)
+        else:
+            out.append(args[k])
+            if not maybe_value:
+                break
+            maybe_value = False
+        k += 1
+    return out, args[k + 1:]
+
+
+def _check_runner_target(name, args, state):
+    words, rest = _runner_words(name, args)
+    if name in ('npm', 'pnpm', 'yarn', 'bun') and words and words[-1].text in ('exec', 'x', 'dlx') and not words[-1].dyn:
+        words = words + _runner_words(name, rest)[0]
+    if any(w.dyn and w is not getattr(state, 'workspace_name', None) for w in words):
+        raise Deny('%s egy futasidoben kepzett celnevvel: a kapu nem tudja eldonteni, mit futtat (dashboard-user / '
+                   'agent-tokens is lehet), ezert nem engedi at. Ird ki a csomag / parancs nevet szo szerint.' % name)
+
+
 def _handle_npm_like(name, args, seg, state, depth):
     """npm / pnpm / yarn / bun run SCRIPT, npx / bunx / pnpm dlx|exec / npm exec|x PACKAGE ...
     The line is read once with the value-flag table and once more for every word that can be the command (see the table)."""
     if name == 'yarnpkg':       # the other name of yarn
         name = 'yarn'
+    if name != 'corepack':
+        _check_runner_target(name, args, state)
     # npx -c "command string" / npm exec -c "..."
     for k, a in enumerate(args):
         head, eq, _val = a.text.partition('=')
@@ -2176,7 +2221,12 @@ def _npm_like_once(name, args, pos, seg, state, depth):
             raise Deny('yarn workspace / pnpm recursive tul sok szoval (%d felett): a kapu nem tudja eldonteni, melyik a '
                        'parancs, ezert nem engedi at.' % _WORKSPACE_SCAN_MAX)
         for k in range(1, len(pos)):
-            check_words([Word(name)] + _args_after(args, pos[k - 1]), seg, state, depth)
+            tail = _args_after(args, pos[k - 1])
+            # `yarn workspace "$NAME" build`: that word is a workspace name, not the command (the target rule skips this one
+            # word; everything else still reads it as before)
+            state.workspace_name = tail[0] if k == 1 and pos[0].text == 'workspace' and tail else None
+            check_words([Word(name)] + tail, seg, state, depth)
+            state.workspace_name = None
         return
     elif name in ('yarn', 'pnpm') and pos:
         # yarn dashboard-user / pnpm dashboard-user  (they run package scripts without "run")

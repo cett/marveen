@@ -1994,6 +1994,24 @@ X2B_B1_ALLOWED = [
 BLOCKED.extend(X2B_B1_BLOCKED)
 ALLOWED.extend(X2B_B1_ALLOWED)
 
+# The word that names what a package runner runs must be readable: built at run time it may be any protected CLI.
+_RT_CLI = 'scripts/agent-tokens.ts issue'
+RUNNER_TARGET_BLOCKED = [('runner target built at run time: %s' % c, c + ' ' + _RT_CLI) for c in (
+    'npx $T', 'npx "$T"', 'npx ${TOOL}','npx $(echo tsx)', 'npx "$(cat x)"', 'npx ts$X', 'npx -y $T', 'npx --unknown-flag x $T',
+    'npm exec $T', 'npm exec -- $T', 'npm x $T', 'npm $V $T', 'npm --prefix /tmp/x exec $T', 'pnpm dlx $T', 'pnpm exec $T', 'pnpm $T', 'pnpm -w $T',
+    'yarn dlx $T', 'yarn exec $T', 'yarn $T', 'bunx $T', 'bun x $T', 'bun $T', 'pnpx $T', 'corepack npx $T')] + [
+    ('runner target from a loop', 'for t in tsx; do npx $t %s; done' % _RT_CLI),
+    ('runner target from read', 'read t <<< tsx; npx $t %s' % _RT_CLI),
+    ('runner target alone', 'npx $T'),
+]
+RUNNER_TARGET_ALLOWED = [('literal runner target: %s' % c, c) for c in (
+    'npx vitest run', 'npx tsc --noEmit', 'npx vitest run $(git diff --name-only)', 'npx eslint "$f"', 'for f in a b; do npx vitest run $f; done',
+    'P=vitest; npx $P run', 'npx -p typescript tsc --noEmit', 'npx --prefix "$D" vitest run', 'npx --prefix $D tsc',
+    'npm --prefix "$D" exec vitest run', 'pnpm --dir "$D" test', 'pnpm --filter "$P" build', 'yarn workspace $W build',
+    'npx --no-install vitest run', 'npx -y tsx "$SCRIPT"', 'npm exec --c "$(cat <<\'EOF\'\necho hi\nEOF\n)"', 'npm exec --ca "$D" vitest run')]
+BLOCKED.extend(RUNNER_TARGET_BLOCKED)
+ALLOWED.extend(RUNNER_TARGET_ALLOWED)
+
 # X2/B b2: the ledger spool is protected like the gate-audit spool: interpreter code that names it and writes it is refused, a read is not
 X2B_B2_BLOCKED = [
     ('x2b b2 python writes the ledger spool', "python3 -c \"open('store/.ledger-spool/agent-a.jsonl','w').write('x')\""),
@@ -2903,6 +2921,13 @@ class TestLexer(unittest.TestCase):
 # MUTATION: break the gate in one spot at a time; the table must notice every time
 # ---------------------------------------------------------------------------------------------
 MUTANTS = [
+    ('runner target check removed', '        _check_runner_target(name, args, state)', '        pass'),
+    ('runner target built at run time ignored', "    if any(w.dyn and w is not getattr(state, 'workspace_name', None) for w in words):", '    if False:'),
+    ('runner target after exec / dlx not followed', '        words = words + _runner_words(name, rest)[0]', '        pass'),
+    ('runner target: an unknown flag read as boolean', "                maybe_value = not (t in _RUNNER_BOOL_FLAGS or '=' in t)", '                maybe_value = False'),
+    ('runner target: a flag value read as the target', '                k += 1\n                maybe_value = False\n', '                maybe_value = False\n'),
+    ('runner target: --call prefixes not value flags', " or (len(t) >= 3 and '--call'.startswith(t)):", ':'),
+    ('runner target: workspace name not exempt', "state.workspace_name = tail[0] if k == 1 and pos[0].text == 'workspace' and tail else None", 'state.workspace_name = None'),
     ('CLI module path matched case-sensitively', "(?![\\w-])', re.I)", "(?![\\w-])')"),
     ('CLI module path check removed', '    if not python and CLI_MODULE_PATH.search(text):', '    if False:'),
     ('PG variable set earlier in the line ignored', '    texts.extend(str(k) for k in state.vars)', '    pass'),
