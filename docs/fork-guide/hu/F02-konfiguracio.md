@@ -8,7 +8,7 @@ A Marveen konfigurációja három rétegen alapul. Az első alkalmazott érték 
 2. **`/run/secrets/<KULCS>`** -- Docker/Kubernetes secret-mount (ha jelen van)
 3. **`.env` fájl** -- az install könyvtárban, kézzel szerkeszthető
 
-Ez azt jelenti, hogy a dashboard-on beállított értéket a `.env` nem írja felül -- az adatbázis mindig prioritást élvez.
+Ez azt jelenti, hogy a dashboard-on beállított értéket a `.env` nem írja felül -- az adatbázis mindig prioritást élvez, a beállítási rétegen át olvasott kulcsoknál. Néhány kulcsot csak a `.env` fájl vagy a folyamat környezete ad, ezeknél a dashboard-on beállított érték nincs hatással; a listájuk a **Dashboardot figyelmen kívül hagyó kulcsok** szakaszban van.
 
 ## Az .env fájl
 
@@ -84,6 +84,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 
 # Platform override (ha az auto-detect nem megfelelő)
 # Lehetséges értékek: macos | linux-server | linux-gui
+# A szolgáltatás környezetébe kell (launchd plist / systemd unit), nem a .env-be: a folyamat a .env-et nem tölti be.
 # MARVEEN_ENV=linux-server
 ```
 
@@ -108,10 +109,11 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 # Tulajdonos e-mail cím (ágensek <OWNER_EMAIL> placeholderben használják)
 # OWNER_EMAIL=your.email@example.com
 
-# Google API kulcs (egyes MCP connectorokhoz)
+# Marveen kódja nem olvassa
 # GOOGLE_API_KEY=...
 
 # Artifact HMAC kulcs (opcionális, külön rotálható a dashboard Bearer tokentől)
+# Csak a szolgáltatás környezetéből olvasódik (launchd plist / systemd unit), nem a .env-ből.
 # ARTIFACT_HMAC_SECRET=
 
 # Automatikus frissítés (alapértelmezés: 0 = kikapcsolva)
@@ -129,7 +131,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 #   single-ként értelmeződik, és induláskor figyelmeztetést ír.
 # TENANT_SKILL_FILES=single
 
-# Használat-kori tenant-kontextus (alapérték: 43200 = 12 óra, 0 = nincs korhatár)
+# Használat-kori tenant-kontextus (alapérték: 43200 = 12 óra, 0 = nincs korhatár). Csak a szolgáltatás környezetéből olvasódik, nem a .env-ből.
 #   Az ágens promptonként rögzített tenant-kontextusa ennyi ideig érvényes a skill-kapu számára; utána a
 #   tenant-skillek tiltottak, amíg a következő prompt újra nem oldja a forrást. Nem a kötések cache-e:
 #   kötés módosítása/törlése, az ágens vagy a tenant letiltása, a tenant főágensének cseréje azonnal
@@ -296,6 +298,17 @@ A rendszer indításkor feloldja a hivatkozást a tényleges értékre, és azt 
 
 A Vault tartalmát a dashboard Beállítások > Vault oldalán kezelheted: új bejegyzés létrehozása, rotálás (a régi érték lecserélése), visszavonás. A tényleges értékek mentés után nem olvashatók vissza a dashboardon.
 
+## Dashboardot figyelmen kívül hagyó kulcsok
+
+A dashboard Beállítások oldalán elmentett érték ezeknél a kulcsoknál nincs hatással. Mindegyiket indításkor, rögzített forrásból olvassa a kód, nem a dashboardról:
+
+- **`.env`, indításkor olvasva:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **Környezeti változó, különben `.env`, indításkor olvasva:** `WEB_PORT` (a `WEB_PORT` folyamat-környezeti változó felülírja a `.env` sorát).
+- **`.env`, egy szkript olvassa:** `HEARTBEAT_CALENDAR_ID` (a reggeli összefoglaló szkript).
+- **Csak a folyamat környezete** (a szolgáltatás unit- vagy plist-fájlja; a Node-folyamat a `.env`-et nem tölti be a környezetébe): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fül saját értéket tart), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
+- **A mentő szkript shell környezete:** `BACKUP_KEEP`.
+- **Semmi nem olvassa:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. Az őket olvasó ütemező nincs elindítva.
+
 ## A konfiguráció módosítása futás közben
 
 Az `.env` fájl módosításához a háttérszolgáltatásokat újra kell indítani:
@@ -309,7 +322,7 @@ launchctl start com.<agent-id>.dashboard
 systemctl --user restart marveen-dashboard
 ```
 
-A dashboard Beállítások oldalán végzett módosítások a `system_config` adatbázisba kerülnek, és azonnali hatályúak -- nincs szükség újraindításra.
+A dashboard Beállítások oldalán végzett módosítások a `system_config` adatbázisba kerülnek, és azonnali hatályúak, kivéve, ahol a Beállítások oldal újraindítás-jelzést ad. A **Dashboardot figyelmen kívül hagyó kulcsok** szakaszban felsorolt kulcsok ezt az értéket egyáltalán nem olvassák.
 
 ---
 

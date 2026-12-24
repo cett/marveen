@@ -11,6 +11,25 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Settings: descriptions and configuration docs corrected
+
+- Seven Settings keys had no description and showed their raw i18n key: CLAUDE_UPDATE_AUTO_RESTART, SENDER_ROUTING_MODE,
+  CLAUDE_ROTATION_MODE, OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORT_INPUT_SUMMARY, OTEL_EXPORT_LOGS and OTEL_EXPORT_APP_LOGS. Each has
+  an English and a Hungarian description of the current behaviour.
+- A settings row with no translation now shows the registry description, never the raw key. A test checks that every registry
+  key has an English and a Hungarian description, and that the fallback works.
+- The user guide Settings chapter (English and Hungarian) is corrected against the code: ALERT_THRESHOLD_MS, ALLOWED_CHAT_ID
+  (the chat ID for its own messages; who may command the bot is the channel's allowed-senders list), MAIN_AGENT_ISOLATED_CONFIG (a switch), KANBAN_ARCHIVED_MAX_ROWS, KANBAN_SWIMLANE_DEFAULT_GROUP,
+  KANBAN_LABEL_COLORS, WORKSPACE_DOCS_TTL_DAYS, BB_SIGNAL_A_BB_HOURS, BB_SIGNAL_A_MSG_HOURS (its meaning was reversed) and
+  AUDIT_LOG_MAX_ENTRIES. The heartbeat table listed six keys that do not exist; it now lists the real ones.
+- Fork guide F02 (English and Hungarian): "a value set on the dashboard always beats .env" now has its exceptions, and a new
+  section lists the keys that ignore a dashboard value. ARTIFACT_HMAC_SECRET, MARVEEN_ENV and TENANT_CONTEXT_MAX_AGE_SECONDS
+  are read from the service environment, not from .env.
+- .env.example: the same corrections. The duplicate MAIN_AGENT_MODEL block is removed, the removed TENANT_SKILL_FILES=all value
+  and the reference to a missing federation document are removed, and GOOGLE_API_KEY is marked as not read by the code.
+- src/costops/README.md: budgets live in the cost_budgets table, not in costops-config.json.
+- No behaviour change: the keys whose dashboard value is ignored are still ignored. Their Settings descriptions and the docs now say so.
+
 ### Doctor: PostgreSQL password wall check
 
 - When MARVEEN_PG_URL is set in .env, the doctor checks whether the PostgreSQL server still lets a local program in without a

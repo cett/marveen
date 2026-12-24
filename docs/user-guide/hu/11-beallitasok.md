@@ -16,17 +16,19 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
+> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+
 | Kulcs | Leírás |
 |-------|--------|
 | `BOT_NAME` | A rendszer megjelenített neve |
 | `MAIN_AGENT_ID` | A fő koordinátor-ágens azonosítója |
 | `OWNER_NAME` | A rendszer tulajdonosának neve |
-| `WEB_PORT` | A dashboard HTTP portja (alapértelmezett: 3420) |
+| `WEB_PORT` | A dashboard HTTP portja (alapértelmezett: 3420). Indításkor a `WEB_PORT` környezeti változóból olvasódik, ennek hiányában a `.env`-ből |
 | `DASHBOARD_PUBLIC_URL` | A dashboard publikusan elérhető URL-je (pl. Tailscale-en) |
 | `DASHBOARD_LANG` | Az alapértelmezett dashboard-nyelv (`hu` vagy `en`) |
 | `SCHEDULER_TZ` | Az ütemező időzónája (pl. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Az API-válasz lassúság-riasztás küszöbértéke milliszekundumban |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez |
+| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra). Csak a szolgáltatás környezetéből, nem a `.env`-ből |
+| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak a szolgáltatás környezetéből, nem a `.env`-ből |
 
 ---
 
@@ -37,10 +39,10 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | Kulcs | Leírás |
 |-------|--------|
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
-| `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene |
-| `ALLOWED_CHAT_ID` | Az engedélyezett Telegram chat-azonosítók (vesszővel elválasztva) |
-| `MAIN_AGENT_ISOLATED_CONFIG` | A fő ágens izolált konfigurációs könyvtára |
-| `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
+| `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene, a dashboard saját értesítéseihez. A fő agent csatornabotja a saját csatorna-konfigurációjából olvassa a tokent, ezért ennek módosítása azt nem változtatja meg |
+| `ALLOWED_CHAT_ID` | A Telegram chat-azonosító, amelyre a rendszer a saját üzeneteit küldi (dashboard-értesítések, csatorna-próbák). Ki küldhet parancsot a botnak, azt a csatorna engedélyezett feladóinak listája dönti el, nem ez az érték. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Megadott `MAIN_AGENT_CONFIG_DIR` esetén az elsőbbséget élvez. Újraindítás után lép életbe |
+| `MAIN_AGENT_CONFIG_DIR` | A fő agent opcionális, explicit `CLAUDE_CONFIG_DIR`-je (például `~/.claude-bot`), saját Claude-loginhoz. Üresen, ha a `MAIN_AGENT_ISOLATED_CONFIG` ki van kapcsolva, a közös `~/.claude` a használt; bekapcsolva a plan- vagy az izolált channels-config könyvtár nyer. Megadva elsőbbséget élvez a `MAIN_AGENT_ISOLATED_CONFIG`-gal szemben |
 
 ### Bejelentkezési kártya
 
@@ -68,12 +70,10 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 
 | Kulcs | Leírás |
 |-------|--------|
-| `HEARTBEAT_ENABLED` | Engedélyezi-e a csendes háttérellenőrzéseket |
-| `HEARTBEAT_INTERVAL_MINUTES` | Heartbeat-futtatások közötti intervallum percben |
-| `HEARTBEAT_CALENDAR` | Naptár-ellenőrzés engedélyezve a heartbeat-ben |
-| `HEARTBEAT_EMAIL` | E-mail-ellenőrzés engedélyezve a heartbeat-ben |
-| `HEARTBEAT_KANBAN` | Kanban-állapot ellenőrzése a heartbeat-ben |
-| `HEARTBEAT_FULL_CHECK` | Teljes rendszer-átvilágítás a heartbeat-ben |
+| `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
+| `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi |
+| `HEARTBEAT_CALENDAR_ID` | A reggeli összefoglaló naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
+| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---
 
@@ -94,7 +94,7 @@ A `KANBAN_WIP_*_COLOR` kulcsok az egyes státuszok oszlopfejlécének figyelmezt
 | Kulcs | Leírás |
 |-------|--------|
 | `KANBAN_ARCHIVE_DONE_DAYS` | Hány nap elteltével archiválja a done-kártyákat automatikusan |
-| `KANBAN_ARCHIVED_MAX_ROWS` | Az archivált kártyák maximális tárolási száma |
+| `KANBAN_ARCHIVED_MAX_ROWS` | Az archivált kártya-nézetben egyszerre megjelenített kártyák maximális száma (10 és 5000 között, alapérték 500). Nem töröl semmit |
 
 ### Elévülés
 
@@ -104,9 +104,9 @@ A `KANBAN_AGING_*` kulcsok szabályozzák az elévülési vizualizációt (kárt
 
 | Kulcs | Leírás |
 |-------|--------|
-| `KANBAN_SWIMLANE_DEFAULT_GROUP` | Az alapértelmezett swimlane-csoportosítás (pl. prioritás, ágens) |
+| `KANBAN_SWIMLANE_DEFAULT_GROUP` | A tábla csoportosítása betöltéskor: `none` (lapos nézet, alapérték), `assignee` vagy `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | A swimlane-határolók háttérszíne |
-| `KANBAN_LABEL_COLORS` | Egyedi label-szín-hozzárendelések JSON-objektumként |
+| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a `.env`-ből olvassa, ezért a fülön elmentett érték nincs hatással |
 
 ### Ötletláda
 
@@ -129,7 +129,7 @@ A memória-rendszer és az Ollama vektorgenerátor beállításai.
 | `MEMORY_RERANK_CANDIDATE_FACTOR` | A rerankernek átadott jelöltek száma a találatszám többszöröseként |
 | `MEMORY_RERANK_MAX_CANDIDATES` | A rerankernek átadott jelöltek felső határa |
 | `MEMORY_RERANK_BUDGET_MS` | Meddig tarthat egy rerank, mielőtt a keresés a rerank nélküli sorrendet adja |
-| `WORKSPACE_DOCS_TTL_DAYS` | Hány nap után törölje automatikusan a workspace-dokumentumokat |
+| `WORKSPACE_DOCS_TTL_DAYS` | Hány nap után törölje automatikusan a workspace-dokumentumokat (alapérték: 14). Csak a lezárt, vagy task nélküli dokumentumok törlődnek; a bináris tartalom soha |
 | `WORKSPACE_DOC_RECALL_DEFAULT` | Az alapértelmezett workspace-dokumentum visszahívás bekapcsolva-e |
 
 ---
@@ -142,8 +142,8 @@ A blackboard-figyelő és a stale-detektáló küszöbértékei.
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BB_SIGNAL_A_BB_HOURS` | Hány óra elteltével adja ki az A-jelet, ha nincs blackboard-aktivitás |
-| `BB_SIGNAL_A_MSG_HOURS` | Hány óra elteltével adja ki az A-jelet, ha nincs inter-agent üzenet |
+| `BB_SIGNAL_A_BB_HOURS` | A-jel: az ágens blackboard-sora ennél régebbi (órában) |
+| `BB_SIGNAL_A_MSG_HOURS` | A-jel: az ágens ennyi órán belül küldött üzenetet. Az A-jelhez mindkét feltétel kell: friss üzenet és régi blackboard-sor |
 | `BB_SIGNAL_B_ACTIVE_HOURS` | Hány óra folyamatos "active" jelzés után adja ki a B-jelet |
 
 ### Stale-detektálás
@@ -162,7 +162,7 @@ Naplók, telemetria és mentési politikák.
 |-------|--------|
 | `AUDIT_LOG_RETENTION_DAYS` | Hány napig őrizze az audit-naplóbejegyzéseket (config-változások, ágens- és hook-audit, import-futások, visszaállítás-napló). A jóváhagyási eseményeknek saját beállítása van: `APPROVAL_EVENTS_RETENTION_DAYS`. A kanban-kártya események nem törlődnek (a kártya-idővonal és a kártya-token-költség adata). A sor `trace_id`-ja csak addig oldható fel a szakaszaira, amíg azok léteznek (`OTEL_SPAN_RETENTION_DAYS`, alapból 30). Az RBAC árnyék-napló 30 napig, a token-használati árnyék-napló 90 napig él |
 | `APPROVAL_EVENTS_RETENTION_DAYS` | Hány napig őrizze a jóváhagyási eseményeket, a jóváhagyási folyamat biztonsági naplóját (alapból 365, tartomány 1-3650). A régebbi bejegyzések a napi sweepkor törlődnek, az OTLP log-exportban még el nem küldöttek is (a sweep rekordja megszámolja őket). Szándékosan hosszabb az általános audit-megőrzésnél. A kanban-kártya események nem törlődnek |
-| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló maximális bejegyzésszáma |
+| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló API-ja által visszaadott bejegyzések felső korlátja, forrásokra együtt. Nem töröl semmit; a megőrzést az `AUDIT_LOG_RETENTION_DAYS` adja |
 
 ### Token-használat megőrzése
 
@@ -200,7 +200,7 @@ A dashboard a saját HTTP szerverét is jelenti, ahogy az OpenTelemetry HTTP kon
 
 Csak egy rögzített attribútumkészlet hagyja el a gépet: a tool neve, az MCP szerver és tool, az üzenetazonosító, a feladó és a címzett, a modell és a token-számok. Minden más, ami egy spanen van, eldobódik. A tool-hívás input_summary mezője (egy parancs eleje, fájlútvonal, URL) nem exportálódik, hacsak az `OTEL_EXPORT_INPUT_SUMMARY` nincs bekapcsolva, és akkor is 120 karakterre rövidítve, a felismert hitelesítő adatok (`user:password@`, `curl -u`, Authorization, Bearer és Basic értékek, `password=` vagy `token=` jellegű értékadások) és a home-könyvtár nélkül. Ez a szűrés heurisztika, nem garancia: tartsd kikapcsolva, hacsak a collector nem olyan helyen van, ahol a parancssorok megbízhatóak. Minden span és resource hordozza a `marveen.tenant.id` (`unresolved`, ha a tenant nem volt megállapítható) és a `service.instance.id` attribútumot (egy hash, ami sem a gépnevet, sem a telepítési útvonalat nem árulja el).
 
-A naplók opt-in módon (`OTEL_EXPORT_LOGS`) és kizárólag az audit-táblákból jönnek: jóváhagyás-események (`marveen.approval.*`: felhasznált, elutasított, megtagadott), RBAC elutasítások és would-deny döntések (`marveen.rbac.denied`, `marveen.rbac.would-deny`; a nem-admin hívók engedélyezett kéréseit nem küldi), beállítás-módosítások (`marveen.config.changed`, csak a beállítás kulcsával) az ágens-audit (`marveen.audit.<entitás>.<művelet>`) a blackboard (`marveen.blackboard.<active|done|blocked>`, a blocked bejegyzés WARN; csak az ágens és az állapot, az összefoglaló és a feladat-hivatkozás soha), a kanban tábla kártya-mozgatásai (`marveen.kanban.card.moved`, a két státusz, a kártya és a szereplő kulcsolt hash-e `marveen.kanban.card.hash` és `marveen.actor.hash` néven: egy kártya követhető az oszlopain át, cím, leírás, komment vagy azonosító nem megy ki) és a PreToolUse kapuk elutasításai (`marveen.hook.deny`, a kapu neve a `marveen.gate`-ben és egy okkód; ugyanennek a táblának az engedélyező és a kontextus-átadás sorai nem mennek ki). Egy rekord az esemény nevét, súlyosságot, időt és néhány korlátos azonosítót hordoz (döntés, szerep, jog, beállításkulcs, entitás, művelet, tenant), mást nem. Tartalom nem hagyja el az adatbázist: a beállítások régi és új értékét, az audit-részleteket, a jóváhagyás-hivatkozásokat és a kérés útvonalát ki sem olvassa. Minden szereplő (felhasználó, token, eszköz, ágens) helyett a `marveen.actor.hash` megy, egy kulcsolt hash, amelynek sója az adatbázisban marad: ugyanaz a szereplő minden rekordban ugyanaz az érték, de a név nem fejthető vissza. A bekapcsolás nem játssza vissza a múltat: az első futás a táblák legújabb sora után kezd, onnantól minden sor egyszer megy ki, a legrégebbivel kezdve, és a gyűjtő hibája alatt a következő próbára megmarad. A PreToolUse kapuk maguk számolják a döntéseiket (destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate), és a dashboard a futó összegeket a `marveen.gate.decisions` kumulatív számlálóként küldi (`marveen.gate`, `marveen.gate.decision` = allow, deny vagy error, deny-nél és error-nál a `marveen.gate.reason` = denied, gate_error vagy exit_code), ebből áll össze az engedélyezési arány. Ez metrika, ezért nem függ az `OTEL_EXPORT_LOGS`-tól. A számot a kapu-folyamat írja, miután döntött; egy sikertelen vagy lassú írás elvész, és soha nem változtatja meg, mit döntött a kapu (hívásonként néhány ezredmásodperc a költsége). Az allow az olyan tool hívását is számolja, amelyet a kapu nem vizsgál, a kapu saját időkorlátjával véget érő deny-t pedig nem. A kapu által vizsgált hívásból (parancs, útvonal, címzett) semmi nem kerül eltárolásra.
+A naplók opt-in módon (`OTEL_EXPORT_LOGS`) és kizárólag az audit-táblákból jönnek: jóváhagyás-események (`marveen.approval.*`: felhasznált, elutasított, megtagadott), RBAC elutasítások és would-deny döntések (`marveen.rbac.denied`, `marveen.rbac.would-deny`; a nem-admin hívók engedélyezett kéréseit nem küldi), beállítás-módosítások (`marveen.config.changed`, csak a beállítás kulcsával) az ágens-audit (`marveen.audit.<entitás>.<művelet>`) a blackboard (`marveen.blackboard.<active|done|blocked>`, a blocked bejegyzés WARN; csak az ágens és az állapot, az összefoglaló és a feladat-hivatkozás soha), a kanban tábla kártya-mozgatásai (`marveen.kanban.card.moved`, a két státusz, a kártya és a szereplő kulcsolt hash-e `marveen.kanban.card.hash` és `marveen.actor.hash` néven: egy kártya követhető az oszlopain át, cím, leírás, komment vagy azonosító nem megy ki) és a PreToolUse kapuk elutasításai (`marveen.hook.deny`, a kapu neve a `marveen.gate`-ben és egy okkód; ugyanennek a táblának az engedélyező és a kontextus-átadás sorai nem mennek ki). Egy rekord az esemény nevét, súlyosságot, időt és néhány korlátos azonosítót hordoz (döntés, szerep, jog, beállításkulcs, entitás, művelet, tenant), mást nem. Tartalom nem hagyja el az adatbázist: a beállítások régi és új értékét, az audit-részleteket, a jóváhagyás-hivatkozásokat és a kérés útvonalát ki sem olvassa. A jóváhagyás, RBAC, beállítás, ágens-audit és kanban rekordokban minden szereplő (felhasználó, token, eszköz, ágens) helyett a `marveen.actor.hash` megy, egy kulcsolt hash, amelynek sója az adatbázisban marad: ugyanaz a szereplő minden rekordban ugyanaz az érték, de a név nem fejthető vissza. A hook-elutasítás és a blackboard rekordok az ágens nevét nyíltan hordozzák (`marveen.agent.id`), ahogy a nyomkövetési adatok is. A bekapcsolás nem játssza vissza a múltat: az első futás a táblák legújabb sora után kezd, onnantól minden sor egyszer megy ki, a legrégebbivel kezdve, és a gyűjtő hibája alatt a következő próbára megmarad. A PreToolUse kapuk maguk számolják a döntéseiket (destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate), és a dashboard a futó összegeket a `marveen.gate.decisions` kumulatív számlálóként küldi (`marveen.gate`, `marveen.gate.decision` = allow, deny vagy error, deny-nél és error-nál a `marveen.gate.reason` = denied, gate_error vagy exit_code), ebből áll össze az engedélyezési arány. Ez metrika, ezért nem függ az `OTEL_EXPORT_LOGS`-tól. A számot a kapu-folyamat írja, miután döntött; egy sikertelen vagy lassú írás elvész, és soha nem változtatja meg, mit döntött a kapu (hívásonként néhány ezredmásodperc a költsége). Az allow az olyan tool hívását is számolja, amelyet a kapu nem vizsgál, a kapu saját időkorlátjával véget érő deny-t pedig nem. A kapu által vizsgált hívásból (parancs, útvonal, címzett) semmi nem kerül eltárolásra.
 
 A dashboard saját naplósorai külön, második opt-in alá tartoznak (`OTEL_EXPORT_APP_LOGS`), mert szabad szövegek. Csak a warn, error és fatal sorok mennek ki, a `marveen-dashboard` erőforrás `marveen.app` hatókörében, és soronként csak az ÜZENET SABLONJA: a pino által behelyettesített értékeket (`%s` argumentumok) és a híváshoz kötött mezőket, vagyis a hívás adatait, soha nem olvassa. A sablont megtisztítja a hitelesítő adatoktól, a home-útvonaltól, e-mail-címektől, útvonalaktól és hosszú azonosítóktól, és 160 karakterre vágja; ha a sor hibát hordoz, annak osztályneve és szöveges `code` mezője is megy (`exception.type`, `marveen.log.error_code`), az üzenete vagy a stack soha. Ez heurisztika: az üzenet-szövegbe magába sütött értéket (sablon-literál) nem ismeri fel, ezért nem része az `OTEL_EXPORT_LOGS`-nak. A kód emiatt fix üzenetekre van kötve: egy CI-ratchet (`scripts/log-message-literal-ratchet.py`) elbukik, ha egy warn, error vagy fatal hívás üzenete nem fix szöveg (beépített érték vagy változó), ahelyett hogy az adatot mezőként kötné, és az ilyen hívóhelyeket (a homoglifa-figyelmeztetések, a prober stderr-je, az API hibakatalógus, néhány név) átírtam. A tisztítás az önmagában álló szolgáltatói kulcsokat is eltávolítja (Anthropic/OpenAI `sk-`, GitHub, Slack, JSON web token, AWS kulcsazonosító), a naplószövegben pedig a hosszú, betűket és számokat kevert karaktersorokat. Azonos sorok egy rekordba olvadnak a `marveen.log.count` számlálóval, a puffer az utolsó 500 különböző sort tartja memóriában (újraindítás kiüríti), a eldobottak számát a `marveen.log.dropped` számláló adja. Az exportőr saját sorai nem kerülnek bele, így egy elérhetetlen gyűjtő nem naplóz magáról.
 
@@ -210,7 +210,7 @@ A gyűjtőnek kell naplókezelő pipeline (az OpenTelemetry Collector `otlp` rec
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le) |
+| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le). A mentő szkript a shell környezetéből olvassa, ezért a fülön elmentett érték nincs hatással |
 
 ---
 

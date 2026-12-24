@@ -21,9 +21,11 @@ intentionally out of scope here and land in follow-up changes.
 
 ## Config (local, gitignored)
 
-The operator's fixed/manual monthly costs and budgets live in
+The operator's fixed/manual monthly costs live in
 `store/costops-config.json` (under the gitignored `store/` tree, so real amounts
-and account references never enter git). A safe `*.example` is generated on first
+and account references never enter git). Budgets are not in that file: they live
+in the `cost_budgets` database table. On every start, a boot step copies the
+`budgets` array of the file into the table with insert-or-skip. A budget deleted from the table therefore comes back while the file still lists it: remove it from the file too. A safe `*.example` is generated on first
 load if no config exists. With no config present the summary is simply empty --
 it never fabricates numbers and never blocks the rest of the app.
 
@@ -32,9 +34,6 @@ it never fabricates numbers and never blocks the rest of the app.
   "currency": "HUF",
   "fixed_costs": [
     { "source_id": "example-subscription", "name": "Example subscription", "provider": "other", "source_type": "subscription", "amount": 0, "confidence": "manual" }
-  ],
-  "budgets": [
-    { "id": "global-monthly", "name": "Monthly budget", "amount": 0, "warning_threshold": 0.8, "hard_threshold": 1.0 }
   ]
 }
 ```

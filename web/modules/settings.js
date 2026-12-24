@@ -1,6 +1,7 @@
 import { escapeHtml, mainAgentId } from './util.js'
 import { showToast } from './toast.js'
 import { t } from './i18n.js'
+import { settingDescText } from './setting-desc.js'
 import { switchPage } from './app-core.js'
 import { getErrorMessage } from './error-message.js'
 
@@ -1314,7 +1315,8 @@ function buildSettingRow(def, isAdmin) {
 
   const desc = document.createElement('div')
   desc.className = 'settings-row-desc'
-  desc.textContent = t('settings.desc.' + def.key) || def.description
+  // Never the raw key: with no translation the registry description (the code's own text) is shown.
+  desc.textContent = settingDescText(def)
   info.appendChild(desc)
 
   // A stored RBAC_MODE shadow that is not what the gate runs (an unlogged row, the env brake, a read
