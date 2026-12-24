@@ -197,7 +197,7 @@ for p in scripts/hooks/example-gate.py scripts/email-send-gate.mjs tools/qa/t1.m
   seed-scheduled-tasks/example/task-config.json update.sh install.sh src/migrations/0001_example.sql \
   src/__tests__/fixtures/example.json src/web/agent-scaffold-hooks.ts src/web/worker-hooks.ts \
   src/web/agent-scaffold.ts src/web/hook-registration-guard.ts src/security/secret-gate.ts src/prompt-safety.ts \
-  src/web/example-settings.ts src/web/example-gate.ts src/web/useExampleHook.ts new-top-level/example.txt .env.example; do
+  src/web/example-settings.ts src/web/example-gate.ts src/web/useExampleHook.ts src/security/example.ts new-top-level/example.txt .env.example; do
   one_file true python "$p"
 done
 
