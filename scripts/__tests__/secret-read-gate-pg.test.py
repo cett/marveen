@@ -103,6 +103,10 @@ BASH_REFUSED = [
     "bash -c 'grep {x,/nowhere/.pgpass}'",
     'tar cf /tmp/a.tar --exclude {x,~/.pgpass}',
     'rsync -a --exclude {x,~/.pgpass} /tmp/out',
+    # a redirection glued to an option word is one too
+    'grep --regexp=.<~/.pgpass',
+    'grep --regexp=x<.pgpass',
+    'git log --grep=x>/tmp/d/pg_hba.conf',
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -177,6 +181,7 @@ BASH_ALLOWED = [
     "rsync -a --exclude '.pgpass*' docs/ /tmp/out",
     'tar cf /tmp/a.tar --exclude .pgpass docs',
     'tar cf /tmp/a.tar --exclude=.pgpass* docs',
+    "grep --regexp='<.pgpass>' docs/pg-provisioning.md",
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.

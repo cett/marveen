@@ -1744,14 +1744,18 @@ def _tier_c_pattern_at(toks: list):
 # A pattern or a filter value is left alone only while it is the one word the command text shows. Unquoted, a brace, a
 # glob, a redirection, a parenthesis or an expansion can hand the command file names instead (`grep {.,FILE}`).
 _UNQUOTED_EXPANDS = re.compile(r'[{*?\[<>(`]|\$[A-Za-z0-9_{(@*#?!$-]')
+# A word that starts with `-` stays an option whatever its braces or globs make of it (`--exclude=<glob>`); only a
+# redirection glued to it takes a file name out of it.
+_UNQUOTED_REDIRECT = re.compile(r'[<>]')
 
 
 def _shell_may_expand(word: str) -> bool:
     """True when the shell may make something else of `word` than the word itself. Unknown quote state: unquoted."""
+    pattern = _UNQUOTED_REDIRECT if word.startswith('-') else _UNQUOTED_EXPANDS
     mask = getattr(word, 'mask', None)
     if mask is None or len(mask) != len(word):
-        return _UNQUOTED_EXPANDS.search(word) is not None
-    return any(not mask[m.start()] for m in _UNQUOTED_EXPANDS.finditer(word))
+        return pattern.search(word) is not None
+    return any(not mask[m.start()] for m in pattern.finditer(word))
 
 
 # TIER C, the database password and access files. They are guarded by FILE NAME, wherever they lie (their directory is
@@ -3600,7 +3604,7 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
             # a pattern or filter word that the shell may turn into file names is no exempt word for tier C
-            expands = not w.startswith('-') and _shell_may_expand(w)
+            expands = _shell_may_expand(w)
             only_c = idx in skip
             if only_c and not expands:
                 continue
