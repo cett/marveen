@@ -63,11 +63,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 - On PostgreSQL, a setting saved on the dashboard was not applied at start: the boot read of the saved values ran without the
   privileged context that the table requires, so the saved value was ignored and the .env value or the default was used. The
   read now runs in a privileged context. After the upgrade, a value saved earlier takes effect at the next start, and it
-  overrides the .env value for these nine keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
-  HEARTBEAT_CALENDAR_ACCOUNT, HEARTBEAT_CALENDAR_ID, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and
-  SUBAGENT_TELEGRAM_WAKE_ENABLED. Before the first start after the upgrade, check the first seven on the Settings page.
-  SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED are not shown there; they apply only if the system_config table has a
-  row with that key.
+  overrides the .env value for these eight keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
+  HEARTBEAT_CALENDAR_ACCOUNT, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED. Before the first
+  start after the upgrade, check the first six on the Settings page. SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED are
+  not shown there; they apply only if the system_config table has a row with that key.
+
+### Security: stricter path and command matching in the agent gates
+
+- The gates of the sub-agents and the fleet match paths and commands more strictly. On a corpus of real commands, everything that was refused before is still refused; a few artificial word forms that cannot run a protected program are now read exactly and pass, and some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
 
 ### CI: the Python tests run only when a change can reach them
 
