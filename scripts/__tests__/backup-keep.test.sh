@@ -31,6 +31,12 @@ mkrepo() {
   # BACKUP_SH: another copy of the script (how a mutant is run against these checks)
   cp "${BACKUP_SH:-$INSTALL_DIR/scripts/backup.sh}" "$r/scripts/backup.sh"
   cp "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
+  # the main-agent notice goes to this stub, which appends its argument to notify.log next to it (never to the dashboard)
+  cat > "$r/notify-stub" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >> "$(dirname "$0")/notify.log"
+STUB
+  chmod 755 "$r/notify-stub"
   sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE a(x); INSERT INTO a VALUES (1),(2);' >/dev/null
   chmod 600 "$r/store/claudeclaw.db"
   # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
@@ -44,7 +50,7 @@ mkrepo() {
   echo "$r"
 }
 # run_in <repo> [VAR=value ...]: the script with the given extra environment; stdout+stderr in $OUT, exit code in $RC.
-run_in() { local r="$1"; shift; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" "$@" bash scripts/backup.sh 2>&1 )"; RC=$?; }
+run_in() { local r="$1"; shift; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" BACKUP_NOTIFY_CMD="$r/notify-stub" "$@" bash scripts/backup.sh 2>&1 )"; RC=$?; }
 # archives <repo>: how many archives the backups directory holds
 archives() { ls -1 "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | wc -l | tr -d ' '; }
 
@@ -70,6 +76,7 @@ run_in "$R" "BACKUP_KEEP="
 
 echo "(c) a valid value prunes to exactly that many, the new archive is the one that stays"
 R="$(mkrepo keep2 3)"
+echo 2 > "$R/backups/.applied-keep"   # the count was applied before: the guard (f) does not hold this prune
 run_in "$R" "BACKUP_KEEP=2"
 [ "$RC" -eq 0 ] && pass "BACKUP_KEEP=2 exits 0" || fail "BACKUP_KEEP=2 exit $RC: $OUT"
 [ "$(archives "$R")" = "2" ] && pass "BACKUP_KEEP=2 leaves 2 archives" || fail "BACKUP_KEEP=2 left $(archives "$R") archives"
@@ -77,6 +84,7 @@ NEWEST="$(ls -1t "$R"/backups/claudeclaw-*.tar.gz | head -1)"
 case "$NEWEST" in */claudeclaw-2020*) fail "the newest archive is an old one: $NEWEST" ;; *) pass "the new archive survived the pruning" ;; esac
 [ ! -e "$R/backups/claudeclaw-20200101-000000.sha256" ] && pass "the pruned archive's checksum sidecar is gone too" || fail "a pruned archive left its sidecar"
 R="$(mkrepo keep1 2)"
+echo 1 > "$R/backups/.applied-keep"
 run_in "$R" "BACKUP_KEEP=1"
 [ "$RC" -eq 0 ] && [ "$(archives "$R")" = "1" ] && pass "BACKUP_KEEP=1 keeps exactly the new archive" || fail "BACKUP_KEEP=1: exit $RC, $(archives "$R") archives"
 R="$(mkrepo keep10 0)"
@@ -95,6 +103,30 @@ run_in "$R"
 [ "$RC" -eq 0 ] && pass "no count source: exits 0 (the archive is written)" || fail "no count source: exit $RC: $OUT"
 [ "$(archives "$R")" = "41" ] && pass "no count source: 40 old + 1 new = 41 archives (no prune to 30)" || fail "no count source: $(archives "$R") archives, expected 41"
 case "$OUT" in *"no retention this run"*) pass "no count source: a notice says retention did not run" ;; *) fail "no count source: no notice: $OUT" ;; esac
+
+echo "(f) retention guard: a run that would delete more than one archive, with no count applied before or with a lower one, deletes nothing; the next run with that count prunes; a normal daily run is not held"
+R="$(mkrepo guard 40)"
+run_in "$R" "BACKUP_KEEP=30"
+[ "$RC" -eq 0 ] && pass "first run with a count (old .env value): exits 0" || fail "guard first run: exit $RC: $OUT"
+[ "$(archives "$R")" = "41" ] && pass "first run: 11 would go, nothing pruned (40 old + 1 new = 41)" || fail "guard first run: $(archives "$R") archives, expected 41"
+[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "30" ] && pass "first run records the count in .applied-keep" || fail "guard first run: no record of 30"
+[ "$(wc -l < "$R/notify.log" 2>/dev/null | tr -d ' ')" = "1" ] && pass "first run notifies the main agent once" || fail "guard first run: notify log: $(cat "$R/notify.log" 2>/dev/null)"
+case "$OUT" in *"nothing is pruned"*) pass "first run says nothing was pruned" ;; *) fail "guard first run: no notice: $OUT" ;; esac
+sleep 1
+run_in "$R" "BACKUP_KEEP=30"
+[ "$(archives "$R")" = "30" ] && pass "second run with the same count prunes to 30" || fail "guard second run: $(archives "$R") archives, expected 30"
+sleep 1
+run_in "$R" "BACKUP_KEEP=30"
+[ "$(archives "$R")" = "30" ] && pass "a normal daily run (one over the count) prunes that one and is not held" || fail "guard daily run: $(archives "$R") archives, expected 30"
+[ "$(wc -l < "$R/notify.log" | tr -d ' ')" = "1" ] && pass "a normal daily run sends no notice" || fail "guard daily run: extra notice"
+sleep 1
+run_in "$R" "BACKUP_KEEP=10"
+[ "$(archives "$R")" = "31" ] && pass "a lowered count (10) is held: 31 archives, nothing pruned" || fail "guard lowered: $(archives "$R") archives, expected 31"
+[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "10" ] && pass "the lowered count is recorded" || fail "guard lowered: record not 10"
+[ "$(wc -l < "$R/notify.log" | tr -d ' ')" = "2" ] && pass "the lowered count notifies the main agent" || fail "guard lowered: notify log: $(cat "$R/notify.log")"
+sleep 1
+run_in "$R" "BACKUP_KEEP=10"
+[ "$(archives "$R")" = "10" ] && pass "the next run with the same lowered count prunes to 10" || fail "guard lowered second run: $(archives "$R") archives, expected 10"
 
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"

@@ -2,7 +2,8 @@
 # Decides whether a group of CI steps must run for this change. Prints `true` or `false`.
 #
 # Usage: scripts/ci-changed-paths.sh <base-sha> <head-sha> <group>
-#   group `scripts`: the Python and shell tests (the step-level filter of the `gates` job).
+#   group `scripts`: the shell tests (`gates` job) and the slow gate cells (`gates-slow` job).
+#   group `python`:  the Python tests (the step-level filter of the `gates` job).
 #   group `pg`:      the PostgreSQL parity job (the job-level filter of `pg-parity`).
 #
 # Fail-safe: the answer is `true` whenever it cannot be computed (no base, a zero sha on a first push, a shallow
@@ -14,9 +15,15 @@
 # Derivation of the `scripts` group (kept in step with the tests by scripts/__tests__/ci-changed-paths.test.sh, which
 # re-derives the list from the Python and shell tests and fails on any path a test reads that this group does not cover):
 #   - the gate code and its tooling: scripts/**, tools/**, .github/**, and the package files
-#   - the repo files that the Python tests read as text: CHANGELOG.md, README.md, docs/openapi.yaml, vitest.config.ts,
-#     web/** (the i18n and error-message modules), src/__tests__/** (the vitest guard reads the test tree), and the
-#     src/ files named by the ratchets and the static checks (listed below).
+#   - the harness settings and what is installed from the repo: .claude/**, templates/**, seed-skills/**,
+#     seed-scheduled-tasks/**, update.sh, src/migrations/**
+#   - the repo files that the tests read as text: CHANGELOG.md, README.md, docs/openapi.yaml, vitest.config.ts,
+#     web/**, src/__tests__/**, and the src/ files named by the ratchets and the static checks (listed below).
+#
+# The `python` group works the other way round: everything runs the Python tests except the trees that are known not
+# to reach them (most of src/, web/, docs/, CHANGELOG.md, README.md). A path nobody has classified runs them. The
+# checks that read those trees as a whole take seconds and run in scripts/ci-tree-guards.sh whenever the Python tests
+# are skipped.
 #
 # The `pg` group: every file under src/ (the PORTED test files run only in the PG module run, so a source change must
 # reach it), the inputs that PORTED tests read from outside src/ (listed in in_pg_group), vitest*.config.ts, the package
@@ -32,7 +39,7 @@ yes() { echo true; exit 0; }
 no() { echo false; exit 0; }
 
 case "$group" in
-  scripts|pg) ;;
+  scripts|python|pg) ;;
   *) yes ;;
 esac
 
@@ -51,12 +58,14 @@ case "$base" in ""|*[!0]*) ;; *) yes ;; esac
 [ -n "$head" ] || yes
 [ -n "$base" ] || yes
 
-files=$(git diff --name-only "$base...$head" 2>/dev/null) || yes
+# --no-renames: a file moved out of a tree that runs the tests must be listed under its old name too.
+files=$(git -c core.quotepath=false diff --no-renames --name-only "$base...$head" 2>/dev/null) || yes
 [ -n "$files" ] || no
 
 in_scripts_group() {
   case "$1" in
     scripts/*|tools/*|.github/*|package.json|package-lock.json) return 0 ;;
+    .claude/*|templates/*|seed-skills/*|seed-scheduled-tasks/*|update.sh|src/migrations/*) return 0 ;;
     vitest.config.ts|CHANGELOG.md|README.md|docs/openapi.yaml) return 0 ;;
     web/*|src/__tests__/*) return 0 ;;
     src/agent-tokens.ts|src/api-error-catalog.ts|src/channel-coordinator-main.ts|src/config.ts) return 0 ;;
@@ -65,6 +74,18 @@ in_scripts_group() {
     src/web/update-checker.ts) return 0 ;;
   esac
   return 1
+}
+
+in_python_group() {
+  case "$1" in
+    # what Python tests read under src/, and the sources that define gates, hooks and settings
+    src/migrations/*|src/__tests__/fixtures/*) return 0 ;;
+    src/__tests__/*) return 1 ;;
+    src/*[Hh]ook*|src/*[Gg]ate*|src/*[Ss]ettings*|src/*scaffold*|src/security/*|src/prompt-safety.ts) return 0 ;;
+    # not read by any Python test (the whole-tree checks over these run in scripts/ci-tree-guards.sh)
+    src/*|web/*|docs/*|CHANGELOG.md|README.md) return 1 ;;
+  esac
+  return 0
 }
 
 in_pg_group() {
@@ -87,13 +108,15 @@ in_pg_group() {
 
 while IFS= read -r f; do
   [ -n "$f" ] || continue
-  # A change to this script or to its test answers true for both groups: the rule that decides the run is never
-  # decided by the change it judges (the workflow also runs the base copy, see ci.yml).
+  # A change to this script or to its test answers true for every group: the rule that decides the run is never
+  # decided by the change it judges (the workflow also runs the base copy, see ci.yml). A name that git still quotes
+  # cannot be classified, so it runs everything too.
   case "$f" in
-    scripts/ci-changed-paths.sh|scripts/__tests__/ci-changed-paths.test.sh) yes ;;
+    scripts/ci-changed-paths.sh|scripts/__tests__/ci-changed-paths.test.sh|\"*) yes ;;
   esac
   case "$group" in
     scripts) in_scripts_group "$f" && yes ;;
+    python) in_python_group "$f" && yes ;;
     pg) in_pg_group "$f" && yes ;;
   esac
 done <<EOF

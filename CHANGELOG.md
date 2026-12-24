@@ -37,7 +37,9 @@ Extract a version for release: `npm run release-notes -- <version>`
   positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
   deleted. A value in the environment of the backup script still overrides the saved one.
 - **[Ops]** A `BACKUP_KEEP` line in `.env` takes effect now. Before, the backup script ignored it. A `.env` that sets
-  `BACKUP_KEEP=10` (or 1) prunes older archives from the next backup run, so check the value before you upgrade.
+  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When that run would delete more than one archive, nothing is
+  deleted: the run names the number and notifies the main agent, and the following run with the same count prunes. A lower
+  count set later on the dashboard gets the same hold. Check the value before you upgrade.
 - Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
   always showed 30.
 
@@ -54,6 +56,14 @@ Extract a version for release: `npm run release-notes -- <version>`
   32 characters, an empty one included, is not used as the key: the dashboard token signs the view tokens instead, and a
   warning is logged. Before, an empty value made the key empty. Setting a new key invalidates the view tokens in flight (they
   live five minutes).
+
+### CI: the Python tests run only when a change can reach them
+
+- A pull request that touches only the application sources, the web files or the documentation skips the full Python test
+  run; the checks that read those trees as a whole still run. Gate, hook, settings and tooling changes, and anything not
+  classified, run everything.
+- A change to the harness settings or to what the repository installs (templates, seeds, update script, migrations) now
+  also runs the shell tests.
 
 ### Settings: descriptions and configuration docs corrected
 
@@ -74,7 +84,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 - src/costops/README.md: budgets live in the cost_budgets table, not in costops-config.json.
 - Keys whose dashboard value is ignored are still ignored; their Settings descriptions and the docs now say so. The behaviour
   changes of this release are the sections above (the three keys that take effect, the `.env` value of `BACKUP_KEEP` and
-  `ARTIFACT_HMAC_SECRET`, the removed rows).
+  `ARTIFACT_HMAC_SECRET`, the removed rows). The Doctor check below is a new diagnostic and changes no behaviour.
 
 ### Doctor: PostgreSQL password wall check
 

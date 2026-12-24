@@ -406,10 +406,40 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 
 # Keep the newest ${KEEP} archives, drop the rest. while-read (not mapfile)
 # for macOS bash 3.2 compatibility. Remove the .sha256 sidecar alongside.
+#
+# Retention guard: a run that would delete MORE THAN ONE archive, when no count was applied before or the count is now
+# lower than the last applied one, deletes nothing. It names the number, tells the main agent, and records the count in
+# backups/.applied-keep; the next run with that count prunes. A normal daily run (one archive over the count) is not held.
+# The guard protects a count that was just set (a stale .env value) or just lowered (a dashboard change) from pruning
+# a whole backup set in one run, where the first run can already be the destructive one.
+APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
+# BACKUP_NOTIFY_CMD: test hook (a stub that records its argument); empty = the main agent through agent-api.sh.
+notify_main() {
+  if [[ -n "${BACKUP_NOTIFY_CMD:-}" ]]; then
+    "${BACKUP_NOTIFY_CMD}" "$1" || true
+    return 0
+  fi
+  if ! bash "${REPO_ROOT}/scripts/agent-api.sh" --agent "${MAIN_AGENT_ID}" POST /api/messages \
+      "{\"from\":\"${MAIN_AGENT_ID}\",\"to\":\"${MAIN_AGENT_ID}\",\"content\":\"$1\"}" >/dev/null 2>&1; then
+    echo "backup: NOTICE -- the main agent could not be notified (dashboard not reachable)" >&2
+  fi
+}
 if [[ -n "${KEEP}" ]]; then
-  ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
-    [[ -z "${f}" ]] && continue
-    rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
-    echo "backup: pruned $(basename "${f}")"
-  done
+  TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  APPLIED=""
+  if [[ -f "${APPLIED_FILE}" ]]; then
+    APPLIED_RAW="$(head -c 10 "${APPLIED_FILE}" | tr -cd '0-9' || true)"
+    if [[ "${APPLIED_RAW}" =~ ^[1-9][0-9]{0,8}$ ]]; then APPLIED="${APPLIED_RAW}"; fi
+  fi
+  if [[ "${TO_PRUNE:-0}" -gt 1 ]] && { [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -lt "${APPLIED}" ]]; }; then
+    echo "backup: NOTICE -- ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}); nothing is pruned in this run, the next run with the same count prunes" >&2
+    notify_main "[backup] ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}). Nothing was pruned in this run. The next run prunes unless BACKUP_KEEP changes again."
+  else
+    ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+      [[ -z "${f}" ]] && continue
+      rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
+      echo "backup: pruned $(basename "${f}")"
+    done
+  fi
+  ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
 fi

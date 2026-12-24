@@ -43,16 +43,21 @@ function journalValue(key: string, value: string): string {
 }
 
 // Each group says what the removed row really was. The wired keys had no reader before this release, so their saved value
-// never took effect; the read-only keys are read from .env only; DEFAULT_REVERT_AFTER_MINUTES is read from the process
-// environment; the heartbeat keys have no dashboard reader (the morning briefing reads HEARTBEAT_CALENDAR_ID from .env).
+// never took effect; the read-only keys are read from .env only, WEB_PORT from the process environment first and then
+// .env; DEFAULT_REVERT_AFTER_MINUTES is read from the process environment; the heartbeat keys have no dashboard reader
+// (the morning briefing reads HEARTBEAT_CALENDAR_ID from .env).
 const PURGE_GROUPS: readonly { keys: readonly string[]; text: string }[] = [
   {
     keys: ['KANBAN_LABEL_COLORS', 'ALERT_THRESHOLD_MS', 'BACKUP_KEEP'],
     text: 'ezek a dashboardon mentett értékkel eddig nem hatottak; ha kell, a dashboardon add meg újra',
   },
   {
-    keys: ['TELEGRAM_BOT_TOKEN', 'ALLOWED_CHAT_ID', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'WEB_PORT', 'OWNER_NAME', 'BOT_NAME'],
+    keys: ['TELEGRAM_BOT_TOKEN', 'ALLOWED_CHAT_ID', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'OWNER_NAME', 'BOT_NAME'],
     text: 'ezeket csak a .env fájlból olvassa a rendszer; a felületen mentett érték nem hatott, ha kell, a .env-ben add meg',
+  },
+  {
+    keys: ['WEB_PORT'],
+    text: 'ezt a folyamat környezetéből olvassa, ha ott nincs, a .env fájlból; a felületen mentett érték nem hatott, ha kell, a környezetben vagy a .env-ben add meg',
   },
   {
     keys: ['DEFAULT_REVERT_AFTER_MINUTES'],
