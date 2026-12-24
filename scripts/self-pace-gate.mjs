@@ -1226,6 +1226,13 @@ function agentDirOpHarmless(cmd, words, ci, agentWords, ctx) {
 // see the cd rule. The tokenizer drops quotes, so a quoted `"do"` is read the same way: the command after it is judged.
 // '{' stays: today it is an equivalent mutant (the group opener is also stripped by the splitter), kept so a change to segmentation cannot open a hole.
 const HEAD_KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', '{'])
+// The first segment that opens a structure: a segment inside a group (groupAt: the splitter drops the parentheses and braces from the
+// text), or a segment whose text has a group character or a word that opens a loop, a conditional, a case or a function (the word
+// counted wherever it stands). -1 when there is none. No clause count: an argument such as `echo for` or a `case a)` form cannot shift it.
+const STRUCTURE_WORDS = new Set(['for', 'while', 'until', 'if', 'case', 'select', 'function'])
+function firstStructure(segs, groupAt) {
+  return segs.findIndex((s, k) => groupAt[k] || /[({]/.test(s) || s.trim().split(/\s+/).some((w) => STRUCTURE_WORDS.has(w)))
+}
 function commandWordIndex(words) {
   let k = 0
   for (;;) {
@@ -2902,9 +2909,12 @@ export function bashProtectedDecision(command, opts = {}) {
     const name = nc === -1 ? '' : nw[nc].split('/').pop()
     return READERS.has(name) || name === 'tee'
   }
+  const structureAt = firstStructure(segs, groupAt)
   const feedsNonReader = (idx) => {
-    // inside a compound the output of a segment goes to whatever pipe the compound ends with (`for k in a; do cat x; done | sh`)
-    if (compound) return seps.some((s, j) => j >= idx && s === '|' && j + 1 < segs.length && !pipeConsumerReads(j + 1))
+    // The output of a reader from the first structure on goes to whatever pipe follows in the command (`for k in a; do cat x; done | sh`),
+    // and so does the output of every reader of a script text a wrapper passes on (seed.compound). A reader before the first structure
+    // is judged by the pipe right after it only: a later group or loop does not make it feed that pipe.
+    if (seed?.compound || (structureAt !== -1 && idx >= structureAt)) return seps.some((s, j) => j >= idx && s === '|' && j + 1 < segs.length && !pipeConsumerReads(j + 1))
     if (seps[idx] !== '|' || idx + 1 >= segs.length) return false
     return !pipeConsumerReads(idx + 1)
   }
@@ -3349,34 +3359,53 @@ function withReading(skip, gitRead, fn) {
 // The one new allowance: `for NAME in LITERAL...; do PROG SCRIPT ARGS [; PROG SCRIPT ARGS]...; done`, where PROG is bash,
 // python3 or node, SCRIPT is an absolute path under the install's scripts directory, ARGS are plain words (or the loop
 // variable) and the only redirects are 2>&1, >/dev/null and 2>/dev/null. Nothing else may appear in the command.
-const CLOSED_REDIRECTS = new Set(['__2TO1__', '>/dev/null', '2>/dev/null'])
+// The form is granted only where every element, substituted for the loop variable, is judged on its own as a plain command (the full
+// decision, with the text rules) and none is refused: one refused element refuses the whole loop. The number of elements times the
+// length of the body may not exceed CLOSED_WORK_MAX characters: over it the form is not granted (the decision stays as it was).
+const CLOSED_MARK = '__2TO1__'
+const CLOSED_REDIRECTS = new Set([CLOSED_MARK, '>/dev/null', '2>/dev/null'])
 const CLOSED_ARG_RX = /^[A-Za-z0-9_./:=,@+-]+$/
 const CLOSED_LIT_RX = /^[A-Za-z0-9_./][A-Za-z0-9_./:=,@+-]*$/
-function closedLoopForm(command, scriptsDirs) {
+const CLOSED_WORK_MAX = 65536
+// Names that the shell ties to another variable (zsh: path, fpath, cdpath, manpath, module_path are arrays of PATH-like lists): never a loop variable
+const CLOSED_NAME_DENY = new Set(['path', 'fpath', 'cdpath', 'manpath', 'module_path'])
+// The plain commands of the closed form (one per list element, the loop variable replaced by the element), or null when the command
+// is not the closed form. The caller judges each of them.
+function closedLoopInstances(command, scriptsDirs) {
   // the install's scripts directory as written and as resolved (a symlinked temp or home directory is written either way)
   const dirs = scriptsDirs.filter((d) => typeof d === 'string' && d !== '')
-  if (dirs.length === 0) return false
-  // 2>&1 is read as one word here (its & would otherwise end the body); the redirects are then checked token by token
-  const cmd = String(command ?? '').trim().split('2>&1').join('__2TO1__')
-  const head = /^for ([A-Za-z_]\w*) in ([^;&|<>()$`'"\\{}\n]+); do ([^&|()`'"\\{}\n]+); done$/.exec(cmd)
-  if (!head) return false
+  if (dirs.length === 0) return null
+  const raw = String(command ?? '').trim()
+  if (raw.includes(CLOSED_MARK)) return null
+  // 2>&1 is read as one word here (its & would otherwise end the body), and only where a space, a semicolon or the end follows it:
+  // `2>&1x` stays a word of its own and fails the token rules below
+  const cmd = raw.replace(/2>&1(?=[ ;]|$)/g, CLOSED_MARK)
+  // the loop variable is a lowercase name: an environment name (PATH, HOME, BASH_ENV ...) is never one
+  const head = /^for ([a-z][a-z0-9_]*) in ([^;&|<>()$`'"\\{}\n]+); do ([^&|()`'"\\{}\n]+); done$/.exec(cmd)
+  if (!head) return null
   const name = head[1]
+  if (CLOSED_NAME_DENY.has(name)) return null
+  const v = `$${name}`
   const lits = head[2].split(' ')
-  if (lits.some((l) => !CLOSED_LIT_RX.test(l))) return false
-  const bodyText = head[3].split(`$${name}`).join('')
-  if (bodyText.includes('$')) return false
+  if (lits.some((l) => !CLOSED_LIT_RX.test(l))) return null
+  const body = head[3]
+  if (lits.length * body.length > CLOSED_WORK_MAX) return null
+  if (body.split(v).join('').includes('$')) return null
   const scriptRxs = dirs.map((d) => new RegExp('^' + d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[A-Za-z0-9_./-]+$'))
-  for (const fut of head[3].split('; ')) {
+  for (const fut of body.split('; ')) {
     const toks = fut.split(' ')
-    if (toks.length < 2 || !['bash', 'python3', 'node'].includes(toks[0])) return false
-    if (!scriptRxs.some((rx) => rx.test(toks[1])) || toks[1].includes('..')) return false
+    if (toks.length < 2 || !['bash', 'python3', 'node'].includes(toks[0])) return null
+    if (!scriptRxs.some((rx) => rx.test(toks[1])) || toks[1].includes('..')) return null
     for (const t of toks.slice(2)) {
-      if (t === '') return false
-      if (CLOSED_REDIRECTS.has(t) || t === `$${name}`) continue
-      if (!CLOSED_ARG_RX.test(t) || HEAD_KEYWORDS.has(t) || ['done', 'fi', 'esac', 'in', 'for'].includes(t)) return false
+      if (t === '') return null
+      if (t === v || CLOSED_REDIRECTS.has(t)) continue
+      // the loop variable is a standalone word: `/api/kanban/$k` and `"$k"` are not the form
+      if (t.includes(v) || !CLOSED_ARG_RX.test(t) || HEAD_KEYWORDS.has(t) || ['done', 'fi', 'esac', 'in', 'for'].includes(t)) return null
     }
   }
-  return true
+  // the substitution is a token replacement: each standalone word equal to the loop variable becomes the element (the text rules above
+  // already refused every other use of the variable)
+  return lits.map((l) => body.split('; ').map((fut) => fut.split(' ').map((t) => (t === v ? l : t)).join(' ')).join('; ').split(CLOSED_MARK).join('2>&1'))
 }
 export function gateDecision(toolName, toolInput, opts = {}) {
   const prevCache = REAL_CACHE
@@ -3396,7 +3425,8 @@ function gateDecisionBody(toolName, toolInput, opts = {}) {
   if (!text.includes("$'") && !KW_TEXT.test(text) && !KW_TEXT.test(text.replace(/["'\\]/g, ''))) return strict
   const plain = withReading(false, gitRead, () => gateDecisionStrict(toolName, toolInput, opts))
   if (!plain.deny) return strict
-  if (closedLoopForm(toolInput?.command, [protectedSet(opts).scriptsDir, opts.scriptsDir])) return strict
+  const instances = closedLoopInstances(toolInput?.command, [protectedSet(opts).scriptsDir, opts.scriptsDir])
+  if (instances && instances.every((c) => !gateDecision('Bash', { command: c }, opts).deny)) return strict
   return plain
 }
 function gateDecisionStrict(toolName, toolInput, opts = {}) {

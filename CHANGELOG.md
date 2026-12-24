@@ -25,8 +25,9 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Bash safety gate
 
-- **[Security]** The Bash gate refuses fewer harmless commands. A plain `for` loop over literal names that only runs one of
-  the install's own scripts is allowed, as the script is without the loop. A few read-only git forms count as reads when they
+- **[Security]** The Bash gate refuses fewer harmless commands. A plain `for` loop over lowercase literal names that runs one of
+  the install's own scripts is allowed only when the script run with every listed value, without the loop, is allowed too; the
+  loop variable stands alone as a word. A few read-only git forms count as reads when they
   stand alone: a branch or tag listing, `git remote -v`, `git stash list`, `git config --get`, and `git ls-remote` to `origin`
   or `upstream` with a ref filter. Every other command in a loop, a conditional or a negation keeps its earlier decision or is
   refused; output piped into a shell from a compound command is refused.

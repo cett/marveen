@@ -147,11 +147,13 @@ describe('a grouped pipe that ends the command is allowed; one that goes on is r
     const cmd = `grep x ${root}/scripts/hooks/x.py; (echo hi | tail -2)`
     expect(denied(cmd, root), cmd).toBe(false)
   })
+  // The reader stands inside the group here: a top-level reader is judged by its own pipe only (self-pace-gate-top-level-readers),
+  // so a group after it does not make it a reader whose output goes on.
   for (const [i, mk] of [
-    (I: string) => `grep x ${I}/scripts/hooks/x.py; (echo hi | head -n 1; sh)`,
+    (I: string) => `(grep x ${I}/scripts/hooks/x.py; echo hi | head -n 1; sh)`,
     (I: string) => `grep x ${I}/scripts/hooks/x.py; (echo hi | tee ${I}/scripts/hooks/y.py)`,
-    (I: string) => `grep x ${I}/scripts/hooks/x.py; (echo hi | sh)`,
-    (I: string) => `grep x ${I}/scripts/hooks/x.py; (echo hi | tail -2); sh`,
+    (I: string) => `(grep x ${I}/scripts/hooks/x.py; echo hi | sh)`,
+    (I: string) => `(grep x ${I}/scripts/hooks/x.py; echo hi | tail -2); sh`,
   ].entries()) {
     it(`refused: variant ${i}`, () => {
       const cmd = mk(root)
