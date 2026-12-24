@@ -8,7 +8,7 @@ Marveen's configuration has three layers. The first matching value wins:
 2. **`/run/secrets/<KEY>`** — Docker/Kubernetes secret-mount (if present)
 3. **`.env` file** — in the install directory, editable by hand
 
-This means a value set on the dashboard cannot be overridden by `.env` — the database always takes priority.
+This means a value set on the dashboard cannot be overridden by `.env`: the database always takes priority, for the keys the code reads through the settings layer. Some keys are read from `.env` or from the process environment only, and a dashboard value has no effect on them; they are listed in [Keys that ignore the dashboard](#keys-that-ignore-the-dashboard).
 
 ## The .env file
 
@@ -84,6 +84,7 @@ The system looks for credentials in five places, in this order (first match wins
 
 # Platform override (if auto-detection is wrong)
 # Valid values: macos | linux-server | linux-gui
+# Set it in the service environment (launchd plist / systemd unit), not in .env: the process does not load .env.
 # MARVEEN_ENV=linux-server
 ```
 
@@ -108,10 +109,11 @@ The system looks for credentials in five places, in this order (first match wins
 # Owner email address (agents use this in <OWNER_EMAIL> placeholders)
 # OWNER_EMAIL=your.email@example.com
 
-# Google API key (for some MCP connectors)
+# Not read by Marveen's code
 # GOOGLE_API_KEY=...
 
-# Artifact HMAC key (optional, rotatable independently of the dashboard Bearer token)
+# Artifact HMAC key (optional, rotatable independently of the dashboard Bearer token).
+# Read from the service environment only (launchd plist / systemd unit), not from .env.
 # ARTIFACT_HMAC_SECRET=
 
 # Automatic updates (default: 0 = disabled)
@@ -129,7 +131,7 @@ The system looks for credentials in five places, in this order (first match wins
 #   single and a warning is printed at startup.
 # TENANT_SKILL_FILES=single
 
-# Use-time tenant context (default: 43200 = 12 h, 0 = no age limit)
+# Use-time tenant context (default: 43200 = 12 h, 0 = no age limit). Read from the service environment only, not from .env.
 #   How long an agent's per-prompt tenant context stays valid for the skill gate; after that tenant
 #   skills are denied until the next prompt re-resolves the source. Not a binding cache: changing or
 #   deleting a binding, disabling the agent or the tenant, or changing the tenant's main agent drops
@@ -296,6 +298,16 @@ The system resolves the reference to the actual value at startup before passing 
 
 Use the dashboard Settings > Vault page to create entries, rotate (replace the value), or revoke. Actual values are not readable back through the dashboard after saving.
 
+## Keys that ignore the dashboard
+
+A value saved on the dashboard Settings page has no effect on these keys. Each one is read from one place only:
+
+- **`.env`, read at startup:** `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`.
+- **`.env`, read by a script:** `HEARTBEAT_CALENDAR_ID` (the morning briefing script).
+- **Process environment only** (the service unit or plist; the Node process does not load `.env` into its environment): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (the Model fallback tab keeps its own value), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
+- **Shell environment of the backup script:** `BACKUP_KEEP`.
+- **Read by nothing that runs:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. The scheduler that would read them is not started.
+
 ## Changing configuration at runtime
 
 Changes to `.env` require restarting the background services:
@@ -309,7 +321,7 @@ launchctl start com.<agent-id>.dashboard
 systemctl --user restart marveen-dashboard
 ```
 
-Changes made on the dashboard Settings page go into the `system_config` database and take effect immediately — no restart needed.
+Changes made on the dashboard Settings page go into the `system_config` database and take effect immediately, unless the Settings page marks the key with the restart badge. The keys in [Keys that ignore the dashboard](#keys-that-ignore-the-dashboard) do not read that value at all.
 
 ---
 

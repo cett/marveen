@@ -40,6 +40,15 @@ export function getLang() {
 }
 
 /**
+ * The text of a key in the active language, then EN, or `fallback` when neither has it. Unlike t(), a
+ * missing key does not come back as the key string, so a caller can pass a default text (the settings
+ * rows use the registry description this way).
+ */
+export function tOr(key, fallback) {
+  return window._i18n?.[_lang]?.[key] ?? window._i18n?.['en']?.[key] ?? fallback
+}
+
+/**
  * Translate a key with optional {param} substitution.
  * Falls back to EN, then to the raw key (with a dev-mode console.warn).
  *

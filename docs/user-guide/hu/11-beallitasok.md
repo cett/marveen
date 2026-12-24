@@ -16,6 +16,8 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
+> **Csak a környezetből olvasott kulcsok.** Ezeknél a kulcsoknál a fülön elmentett érték nincs hatással: a kód a `.env` fájlból vagy a folyamat környezetéből olvassa őket. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fülnek saját értéke van), `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `HEARTBEAT_CALENDAR_ID`, `KANBAN_LABEL_COLORS`. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik; a `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+
 | Kulcs | Leírás |
 |-------|--------|
 | `BOT_NAME` | A rendszer megjelenített neve |
@@ -25,8 +27,8 @@ Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások �
 | `DASHBOARD_PUBLIC_URL` | A dashboard publikusan elérhető URL-je (pl. Tailscale-en) |
 | `DASHBOARD_LANG` | Az alapértelmezett dashboard-nyelv (`hu` vagy `en`) |
 | `SCHEDULER_TZ` | Az ütemező időzónája (pl. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Az API-válasz lassúság-riasztás küszöbértéke milliszekundumban |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez |
+| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra). Csak környezetből |
+| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak környezetből |
 
 ---
 
@@ -38,8 +40,8 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 |-------|--------|
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene |
-| `ALLOWED_CHAT_ID` | Az engedélyezett Telegram chat-azonosítók (vesszővel elválasztva) |
-| `MAIN_AGENT_ISOLATED_CONFIG` | A fő ágens izolált konfigurációs könyvtára |
+| `ALLOWED_CHAT_ID` | Az egyetlen Telegram chat-azonosító, amely a rendszerrel beszélhet. Csak környezetből |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Újraindítás után lép életbe |
 | `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
 
 ### Bejelentkezési kártya
@@ -68,12 +70,10 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 
 | Kulcs | Leírás |
 |-------|--------|
-| `HEARTBEAT_ENABLED` | Engedélyezi-e a csendes háttérellenőrzéseket |
-| `HEARTBEAT_INTERVAL_MINUTES` | Heartbeat-futtatások közötti intervallum percben |
-| `HEARTBEAT_CALENDAR` | Naptár-ellenőrzés engedélyezve a heartbeat-ben |
-| `HEARTBEAT_EMAIL` | E-mail-ellenőrzés engedélyezve a heartbeat-ben |
-| `HEARTBEAT_KANBAN` | Kanban-állapot ellenőrzése a heartbeat-ben |
-| `HEARTBEAT_FULL_CHECK` | Teljes rendszer-átvilágítás a heartbeat-ben |
+| `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
+| `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen nincs naptár-lekérdezés |
+| `HEARTBEAT_CALENDAR_ID` | A heartbeat összefoglalójának naptár-azonosítója (például `primary`). Csak környezetből, a reggeli összefoglaló szkript olvassa |
+| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---
 
@@ -94,7 +94,7 @@ A `KANBAN_WIP_*_COLOR` kulcsok az egyes státuszok oszlopfejlécének figyelmezt
 | Kulcs | Leírás |
 |-------|--------|
 | `KANBAN_ARCHIVE_DONE_DAYS` | Hány nap elteltével archiválja a done-kártyákat automatikusan |
-| `KANBAN_ARCHIVED_MAX_ROWS` | Az archivált kártyák maximális tárolási száma |
+| `KANBAN_ARCHIVED_MAX_ROWS` | Az archivált kártya-nézetben egyszerre megjelenített kártyák maximális száma (10 és 5000 között, alapérték 500). Nem töröl semmit |
 
 ### Elévülés
 
@@ -104,9 +104,9 @@ A `KANBAN_AGING_*` kulcsok szabályozzák az elévülési vizualizációt (kárt
 
 | Kulcs | Leírás |
 |-------|--------|
-| `KANBAN_SWIMLANE_DEFAULT_GROUP` | Az alapértelmezett swimlane-csoportosítás (pl. prioritás, ágens) |
+| `KANBAN_SWIMLANE_DEFAULT_GROUP` | A tábla csoportosítása betöltéskor: `none` (lapos nézet, alapérték), `assignee` vagy `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | A swimlane-határolók háttérszíne |
-| `KANBAN_LABEL_COLORS` | Egyedi label-szín-hozzárendelések JSON-objektumként |
+| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a környezetből olvassa, ezért a fülön elmentett érték nincs hatással |
 
 ### Ötletláda
 
@@ -129,7 +129,7 @@ A memória-rendszer és az Ollama vektorgenerátor beállításai.
 | `MEMORY_RERANK_CANDIDATE_FACTOR` | A rerankernek átadott jelöltek száma a találatszám többszöröseként |
 | `MEMORY_RERANK_MAX_CANDIDATES` | A rerankernek átadott jelöltek felső határa |
 | `MEMORY_RERANK_BUDGET_MS` | Meddig tarthat egy rerank, mielőtt a keresés a rerank nélküli sorrendet adja |
-| `WORKSPACE_DOCS_TTL_DAYS` | Hány nap után törölje automatikusan a workspace-dokumentumokat |
+| `WORKSPACE_DOCS_TTL_DAYS` | Hány nap után törölje automatikusan a workspace-dokumentumokat (alapérték: 14). Csak a lezárt, vagy task nélküli dokumentumok törlődnek; a bináris tartalom soha |
 | `WORKSPACE_DOC_RECALL_DEFAULT` | Az alapértelmezett workspace-dokumentum visszahívás bekapcsolva-e |
 
 ---
@@ -142,8 +142,8 @@ A blackboard-figyelő és a stale-detektáló küszöbértékei.
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BB_SIGNAL_A_BB_HOURS` | Hány óra elteltével adja ki az A-jelet, ha nincs blackboard-aktivitás |
-| `BB_SIGNAL_A_MSG_HOURS` | Hány óra elteltével adja ki az A-jelet, ha nincs inter-agent üzenet |
+| `BB_SIGNAL_A_BB_HOURS` | A-jel: az ágens blackboard-sora ennél régebbi (órában) |
+| `BB_SIGNAL_A_MSG_HOURS` | A-jel: az ágens ennyi órán belül küldött üzenetet. Az A-jelhez mindkét feltétel kell: friss üzenet és régi blackboard-sor |
 | `BB_SIGNAL_B_ACTIVE_HOURS` | Hány óra folyamatos "active" jelzés után adja ki a B-jelet |
 
 ### Stale-detektálás
@@ -162,7 +162,7 @@ Naplók, telemetria és mentési politikák.
 |-------|--------|
 | `AUDIT_LOG_RETENTION_DAYS` | Hány napig őrizze az audit-naplóbejegyzéseket (config-változások, ágens- és hook-audit, import-futások, visszaállítás-napló). A jóváhagyási eseményeknek saját beállítása van: `APPROVAL_EVENTS_RETENTION_DAYS`. A kanban-kártya események nem törlődnek (a kártya-idővonal és a kártya-token-költség adata). A sor `trace_id`-ja csak addig oldható fel a szakaszaira, amíg azok léteznek (`OTEL_SPAN_RETENTION_DAYS`, alapból 30). Az RBAC árnyék-napló 30 napig, a token-használati árnyék-napló 90 napig él |
 | `APPROVAL_EVENTS_RETENTION_DAYS` | Hány napig őrizze a jóváhagyási eseményeket, a jóváhagyási folyamat biztonsági naplóját (alapból 365, tartomány 1-3650). A régebbi bejegyzések a napi sweepkor törlődnek, az OTLP log-exportban még el nem küldöttek is (a sweep rekordja megszámolja őket). Szándékosan hosszabb az általános audit-megőrzésnél. A kanban-kártya események nem törlődnek |
-| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló maximális bejegyzésszáma |
+| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló API-ja által visszaadott bejegyzések felső korlátja, forrásonként a harmada. Nem töröl semmit; a megőrzést az `AUDIT_LOG_RETENTION_DAYS` adja |
 
 ### Token-használat megőrzése
 
@@ -210,7 +210,7 @@ A gyűjtőnek kell naplókezelő pipeline (az OpenTelemetry Collector `otlp` rec
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le) |
+| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le). A mentő szkript a shell környezetéből olvassa, ezért a fülön elmentett érték nincs hatással |
 
 ---
 
