@@ -1197,6 +1197,8 @@ window._i18n.hu = {
   'settings.restart_badge':      'Újraindítást igényel',
   'settings.secret_badge':       'Titkos',
   'settings.secret_readonly_hint': 'Csak admin szerkesztheti',
+  'settings.envonly_badge':       'Csak .env',
+  'settings.envonly_hint':        'Csak a .env fájlban állítható. Újraindítás után él.',
   'settings.save_btn.saving':    'Mentés...',
   'settings.save_btn.save':      'Mentés',
   'settings.btn.refresh':        'Frissítés',

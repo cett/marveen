@@ -1444,6 +1444,8 @@ window._i18n.en = {
   'settings.restart_badge':			'Restart required',
   'settings.secret_badge':			'Secret',
   'settings.secret_readonly_hint':			'Only an admin can edit this',
+  'settings.envonly_badge':			'Env file only',
+  'settings.envonly_hint':			'Set in the .env file only. Takes effect after a restart.',
   'settings.save_btn.save':			'Save',
   'settings.save_btn.saving':			'Saving...',
   'tasks.agent_all':			'All agents',

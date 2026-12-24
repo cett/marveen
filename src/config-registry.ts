@@ -462,6 +462,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'TELEGRAM_BOT_TOKEN',
+    envOnly: true,
     type: 'string',
     default: '',
     description: 'A Telegram bot API-tokenje (BotFather-től). Frozen boot-time konstansként olvasódik be (src/config.ts), így a módosítás csak a channels session újraindításakor lép életbe. secret:true -- a GET /api/settings a valódi érték helyett *** maszkot ad vissza, a POST /api/settings csak admin role-lal írható, a *** visszaküldése no-op.',
@@ -471,6 +472,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'ALLOWED_CHAT_ID',
+    envOnly: true,
     type: 'string',
     default: '',
     description: 'A Telegram chat/felhasználó azonosítója, amelyből a bot parancsokat fogad. Frozen boot-time konstansként olvasódik be (src/config.ts), így a módosítás csak a channels session újraindításakor lép életbe. secret:true -- a GET /api/settings a valódi érték helyett *** maszkot ad vissza, a POST /api/settings csak admin role-lal írható, a *** visszaküldése no-op.',
@@ -480,6 +482,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'CHANNEL_PROVIDER',
+    envOnly: true,
     type: 'string',
     default: 'telegram',
     description: 'Melyik csatorna-szolgáltatót használja a fő agent (Telegram, Slack, Discord, Google Chat, Teams). A módosítás a channels session újraindításakor lép életbe.',
@@ -501,6 +504,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'OWNER_NAME',
+    envOnly: true,
     type: 'string',
     default: 'Owner',
     description: 'A rendszer gazdájának neve. A heartbeat összefoglalókban és az automatikusan generált CLAUDE.md sablonokban jelenik meg. Üresen hagyva: "Owner".',
@@ -510,6 +514,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'BOT_NAME',
+    envOnly: true,
     type: 'string',
     default: 'Marveen',
     description: 'A főágens megjelenített neve (pl. "Marveen"). Alapértelmezi a BRAND_NAME értékét is, ha az nincs külön beállítva.',
@@ -519,6 +524,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'MAIN_AGENT_ID',
+    envOnly: true,
     type: 'string',
     default: 'marveen',
     description: 'A fő agent kanonikus azonosítója (DB-sorok, tmux session-ek, launchd/systemd label-ek, API-routing). A telepítő a BOT_NAME-ből származtatja (NFKD + ASCII + kisbetűs kötőjelezés). A módosítás a szolgáltatás újraindításakor lép életbe -- élő átnevezés a meglévő session-eket/unit-okat NEM migrálja.',
@@ -528,6 +534,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   {
     key: 'WEB_PORT',
+    envOnly: true,
     type: 'int',
     default: 3420,
     min: 1,

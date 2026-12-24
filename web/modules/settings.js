@@ -1305,6 +1305,12 @@ function buildSettingRow(def, isAdmin) {
     badge.textContent = t('settings.secret_badge')
     title.appendChild(badge)
   }
+  if (def.envOnly) {
+    const badge = document.createElement('span')
+    badge.className = 'settings-envonly-badge'
+    badge.textContent = t('settings.envonly_badge')
+    title.appendChild(badge)
+  }
   if (def.requiresRestart) {
     const badge = document.createElement('span')
     badge.className = 'settings-restart-badge'
@@ -1318,6 +1324,14 @@ function buildSettingRow(def, isAdmin) {
   // Never the raw key: with no translation the registry description (the code's own text) is shown.
   desc.textContent = settingDescText(def)
   info.appendChild(desc)
+
+  // Env-only keys are read from the .env file: the API refuses them, so the field is shown but disabled.
+  if (def.envOnly) {
+    const envHint = document.createElement('div')
+    envHint.className = 'settings-row-desc'
+    envHint.textContent = t('settings.envonly_hint')
+    info.appendChild(envHint)
+  }
 
   // A stored RBAC_MODE shadow that is not what the gate runs (an unlogged row, the env brake, a read
   // error): the row reports the live mode as its value and says why the stored one is not in force.
@@ -1394,6 +1408,8 @@ function buildSettingRow(def, isAdmin) {
     valueInput.className = 'input'
     valueInput.value = def.value
   }
+  // Env-only: the value is not editable here, so it never becomes a dirty row.
+  if (def.envOnly) valueInput.disabled = true
   valueInput.dataset.settingKey = def.key
   valueInput.dataset.settingType = def.type
   valueInput.dataset.originalValue = originalValue

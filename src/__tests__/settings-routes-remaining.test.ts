@@ -31,6 +31,8 @@ vi.mock('../config-registry.js', () => ({
     },
   ],
   validateSettingValue: mocks.validateSettingValue,
+  // config.ts (loaded by the route for the read-only keys' running values) reads this export at import time.
+  DISTRIBUTION_DEFAULT_AGENT_MODEL: 'test-model',
 }))
 vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: mocks.getEffectiveSettingValue,

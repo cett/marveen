@@ -28,10 +28,12 @@ function tryGetSystemConfigValue(key: string): string | undefined {
 // .env > registry default. Reads .env fresh (cheap, scoped to one key)
 // rather than relying on the boot-time config.ts constants, so this
 // resolution stays correct independent of when the process last restarted.
+// An env-only key skips the DB: a row for it (written before the key became
+// env-only) is never read, so it cannot pass for the effective value.
 export function getEffectiveSettingValue(key: string): string | number {
   const def = getSettingDefinition(key)
   if (!def) throw new Error(`Unknown setting key: ${key}`)
-  const dbValue = tryGetSystemConfigValue(key)
+  const dbValue = def.envOnly ? undefined : tryGetSystemConfigValue(key)
   if (dbValue !== undefined) return coerce(def, dbValue)
   const envValue = readEnvFile([key])[key]
   if (envValue !== undefined) return coerce(def, envValue)
@@ -49,6 +51,8 @@ export interface SetOverrideResult {
 export async function setOverride(key: string, rawValue: unknown): Promise<SetOverrideResult> {
   const def = getSettingDefinition(key)
   if (!def) return { ok: false, error: `Ismeretlen kulcs: ${key}` }
+  // Second layer behind the route's 400: an env-only key is never written to system_config.
+  if (def.envOnly) return { ok: false, error: `${key} can only be set in the env file` }
 
   const validation = validateSettingValue(def, rawValue)
   if (!validation.ok) return { ok: false, error: validation.error }

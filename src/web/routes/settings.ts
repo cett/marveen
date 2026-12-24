@@ -1,8 +1,9 @@
 import { readBody, json } from '../http-helpers.js'
 import { NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from '../non-admin-views.js'
 import { logger } from '../../logger.js'
-import { SETTINGS_REGISTRY, validateSettingValue } from '../../config-registry.js'
+import { SETTINGS_REGISTRY, validateSettingValue, type SettingDefinition } from '../../config-registry.js'
 import { getEffectiveSettingValue, setOverride } from '../../settings-store.js'
+import { CHANNEL_PROVIDER, BOT_NAME, OWNER_NAME, MAIN_AGENT_ID, WEB_PORT } from '../../config.js'
 import { logConfigChange } from '../../db.js'
 import { RBAC_MODE_KEY, parseRbacMode, refreshRbacMode, describeRbacMode } from '../rbac-mode.js'
 import { denyUnlessHumanSessionAlways, denyUnlessHumanOnlyEnforced } from '../session-only-guard.js'
@@ -12,6 +13,22 @@ import { resetRotationGuards } from '../claude-plans-state.js'
 import type { RouteContext } from './types.js'
 
 const SECRET_MASK = '***'
+
+// What a read-only (env-only, not secret) key shows: the value the running process uses, the boot-time constant
+// from config.ts. A fresh .env read would show a value this process does not use until it restarts.
+// Every env-only, non-secret key must have an entry here (a test checks it).
+export const RUNNING_ENV_VALUES: Partial<Record<string, () => string | number>> = {
+  CHANNEL_PROVIDER: () => CHANNEL_PROVIDER,
+  BOT_NAME: () => BOT_NAME,
+  OWNER_NAME: () => OWNER_NAME,
+  MAIN_AGENT_ID: () => MAIN_AGENT_ID,
+  WEB_PORT: () => WEB_PORT,
+}
+
+function readSettingValue(def: SettingDefinition): string | number {
+  const running = def.envOnly ? RUNNING_ENV_VALUES[def.key] : undefined
+  return running ? running() : getEffectiveSettingValue(def.key)
+}
 
 export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
   const { req, res, path, method } = ctx
@@ -40,7 +57,7 @@ export async function tryHandleSettings(ctx: RouteContext): Promise<boolean> {
             ? rotation.mode
             : def.secret
               ? SECRET_MASK
-              : getEffectiveSettingValue(def.key),
+              : readSettingValue(def),
         ...(rbac ? { stored: rbac.stored, reason: rbac.reason } : {}),
         ...(def.key === ROTATION_MODE_KEY && rotation ? { stored: rotation.stored, reason: rotation.reason } : {}),
         default: def.default,
