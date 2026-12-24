@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { loadOrCreateDashboardToken } from './dashboard-auth.js'
+import { readEnvFile } from '../env.js'
+import { logger } from '../logger.js'
 
 // View tokens are short-lived HMAC-SHA256 tickets that let a browser open an
 // artifact without a Bearer header. The scope encodes the artifact ID and
@@ -11,8 +13,26 @@ const TOKEN_TTL_SEC = 5 * 60 // 5 minutes
 // Rotation: set ARTIFACT_HMAC_SECRET to a new value (openssl rand -hex 32) and
 // restart the dashboard -- any in-flight 5-minute view tokens are invalidated,
 // which is acceptable given the short TTL.
+// Source order: the process environment, then the .env file; the first one that is set decides. A value shorter than
+// MIN_SECRET_LENGTH (an empty one too) is not a key: the dashboard token is used instead, with a warning.
+const MIN_SECRET_LENGTH = 32
+let sourceLogged = false
+
 function getHmacSecret(): string {
-  return process.env['ARTIFACT_HMAC_SECRET'] ?? loadOrCreateDashboardToken()
+  const fromEnv = process.env['ARTIFACT_HMAC_SECRET']
+  const fromFile = fromEnv === undefined ? readEnvFile(['ARTIFACT_HMAC_SECRET'])['ARTIFACT_HMAC_SECRET'] : undefined
+  const value = fromEnv ?? fromFile
+  if (value === undefined) return loadOrCreateDashboardToken()
+  const source = fromEnv !== undefined ? 'process environment' : '.env file'
+  if (value.length < MIN_SECRET_LENGTH) {
+    logger.warn({ source }, `ARTIFACT_HMAC_SECRET is empty or shorter than ${MIN_SECRET_LENGTH} characters: the dashboard token is used instead`)
+    return loadOrCreateDashboardToken()
+  }
+  if (!sourceLogged) {
+    sourceLogged = true
+    logger.info({ source }, 'artifact view-token key taken from ARTIFACT_HMAC_SECRET (the value is not logged)')
+  }
+  return value
 }
 
 function hmacForScope(scope: string): string {
