@@ -322,10 +322,13 @@ _UNKNOWN = '\ue000'
 
 
 class Word(object):
-    __slots__ = ('text', 'dyn', 'alts', 'quoted', 'assign', 'shape')
+    __slots__ = ('text', 'dyn', 'alts', 'quoted', 'assign', 'shape', 'stale')
 
-    def __init__(self, text, dyn=False, alts=None, quoted=False, assign=False, shape=None):
+    def __init__(self, text, dyn=False, alts=None, quoted=False, assign=False, shape=None, stale=False):
         self.text = text
+        # the text holds what is known, but something else may run: read by the runner-target and command-string
+        # checks only, so every other rule sees the word as before
+        self.stale = stale
         self.shape = text if shape is None else shape
         self.dyn = dyn
         self.alts = alts if alts else [text]
@@ -501,6 +504,7 @@ def lex(cmd, state):
     parts = []
     has_word = False
     wdyn = False
+    wstale = False    # the word holds a value a loop or a `read` may have replaced (Word.stale)
     wsplit = False
     plain = True      # no quote / escape in the current word
     wquoted = False   # any quote / escape in the current word
@@ -529,17 +533,18 @@ def lex(cmd, state):
             qstart = sum(len(p) for p in parts if p != _UNKNOWN)
 
     def end_word():
-        nonlocal parts, has_word, wdyn, wsplit, plain, wquoted, redir, qstart
+        nonlocal parts, has_word, wdyn, wstale, wsplit, plain, wquoted, redir, qstart
         if not has_word:
             return
         shape = ''.join(parts)
-        text = shape.replace(_UNKNOWN, '') if wdyn else shape
+        text = shape.replace(_UNKNOWN, '') if wdyn or wstale else shape
+        stale = wstale
         quoted_any = wquoted
         was_plain = plain
         dyn = wdyn
         split = wsplit
         qs = qstart
-        parts, has_word, wdyn, wsplit, plain, wquoted, qstart = [], False, False, False, True, False, None
+        parts, has_word, wdyn, wstale, wsplit, plain, wquoted, qstart = [], False, False, False, False, True, False, None
         if was_plain and text.startswith('~') and (len(text) == 1 or text[1] == '/'):
             home = os.environ.get('HOME')
             if home:
@@ -554,7 +559,7 @@ def lex(cmd, state):
             if was_plain:
                 alts = _brace_alts(w)
             is_assign = bool(_ASSIGN.match(w)) and len(words) == 1 and (qs is None or qs > w.index('='))
-            word = Word(w, dyn, alts, quoted_any, is_assign, shape if w == text else None)
+            word = Word(w, dyn, alts, quoted_any, is_assign, shape if w == text else None, stale)
             nwords[0] += 1
             if nwords[0] > MAX_WORDS_PER_COMMAND:
                 raise InspectionLimit('more than %d words' % MAX_WORDS_PER_COMMAND)
@@ -708,9 +713,11 @@ def lex(cmd, state):
                     continue
                 if c == '$':
                     i = _expand_var(cmd, i, parts, vars_get, False, state.stale)
-                    if parts and parts[-1] in (None, _UNKNOWN):
+                    if parts and parts[-1] is None:
                         parts[-1] = _UNKNOWN
                         wdyn = True
+                    elif parts and parts[-1] == _UNKNOWN:
+                        wstale = True
                     continue
                 parts.append(c)
                 i += 1
@@ -755,7 +762,7 @@ def lex(cmd, state):
                 parts[-1] = _UNKNOWN
                 wdyn = True
             elif len(parts) > before:
-                wdyn = wdyn or parts[-1] == _UNKNOWN
+                wstale = wstale or parts[-1] == _UNKNOWN
                 wsplit = True
             continue
         if ch in '<>' and cmd.startswith('<(', i) or ch == '>' and cmd.startswith('>(', i):
@@ -773,7 +780,7 @@ def lex(cmd, state):
         if ch in '<>':
             # an fd prefix (2>file) is not an argument
             if has_word and not wquoted and ''.join(parts).isdigit():
-                parts, has_word, wdyn, wsplit, plain, wquoted, qstart = [], False, False, False, True, False, None
+                parts, has_word, wdyn, wstale, wsplit, plain, wquoted, qstart = [], False, False, False, False, True, False, None
             else:
                 end_word()
             if cmd.startswith('<<<', i):
@@ -871,10 +878,10 @@ def _expand_var(cmd, i, parts, vars_get, unquoted, stale):
     k = j
     while k < n and k - j < 4 and cmd[k] in '=^~':
         k += 1
-    m = _NAME.match(cmd, k) if k > j else None
-    if m:
-        parts.append(None)
-        return m.end()
+    if k > j and _NAME.match(cmd, k):
+        parts.append('$')       # read on as literal text, and mark the word as one that may run something else
+        parts.append(_UNKNOWN)
+        return j
     m = _NAME.match(cmd, j)
     if m:
         val = vars_get(m.group())
@@ -898,7 +905,7 @@ def _apply_assigns(seg, state):
     # may still be what runs, and the name rules read it); the word built from it only counts as run-time as well.
     if head and head[0].text in ('for', 'select', 'read'):
         names = head[1:2] if head[0].text != 'read' else head[1:]
-        state.stale.update(w.text for w in names if w.text in state.vars)
+        state.stale.update(w.text for w in names if _NAME.fullmatch(w.text))
     if seg.assigns and not seg.words:
         for name, val in seg.assigns:
             if len(state.vars) < 256:
@@ -985,7 +992,7 @@ def _strip_head(words):
 
 def _word_from(word, n):
     """The word without its first n characters (the flag glued in front of a value), keeping what is unknown in it."""
-    return Word(word.text[n:], word.dyn, None, word.quoted, False, word.shape[n:])
+    return Word(word.text[n:], word.dyn, None, word.quoted, False, word.shape[n:], word.stale)
 
 
 def resolve_call(words):
@@ -2130,6 +2137,8 @@ def _dynamic_token(token):
 def _unreadable_command(word):
     """True when a command STRING (`env -S X`, `npx -c X`) has its program, or the package a runner in it is told to
     run, built at run time."""
+    if word.stale:
+        return True
     if not word.dyn:
         return False
     tokens = word.shape.split()
@@ -2156,7 +2165,7 @@ def _input_names_target(name, args, words):
 
 def _check_runner_target(name, args, state):
     words = _runner_target(name, args)[0]
-    if any(w.dyn and w is not getattr(state, 'workspace_name', None) for w in words):
+    if any((w.dyn or w.stale) and w is not getattr(state, 'workspace_name', None) for w in words):
         raise Deny('%s egy futasidoben kepzett celnevvel: a kapu nem tudja eldonteni, mit futtat (dashboard-user / '
                    'agent-tokens is lehet), ezert nem engedi at. Ird ki a csomag / parancs nevet szo szerint.' % name)
 

@@ -2024,7 +2024,10 @@ RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
     't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI,
     # the earlier literal still counts: a loop or a `read` does not clear a protected name
     'f=scripts/agent-tokens.ts; for f in $f; do npx tsx $f issue; done', 'f=scripts/agent-tokens.ts; read f < /dev/null; npx tsx "$f" issue',
-    'f=scripts/agent-tokens.ts; read f; tsx ${f} issue')]
+    'f=scripts/agent-tokens.ts; read f; tsx ${f} issue',
+    # a stale word is otherwise read exactly as before: what an `ln` points at is still recorded
+    'f=scripts/agent-tokens.ts; read f < /dev/null; ln -s $f w.ts; npx tsx w.ts issue',
+    'c="npx tsc"; read c; env -S "$c"', 'c="npx tsc"; read c; npx -c "$c"', 'for USER in tsx; do npx $USER %s; done' % _RT_CLI)]
 RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
     'git ls-files | xargs npx eslint', 'git ls-files | xargs npx vitest run', 'git ls-files | xargs -n1 npx -y prettier --write',
     'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',
@@ -2943,7 +2946,7 @@ class TestLexer(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------
 MUTANTS = [
     ('runner target check removed', '        _check_runner_target(name, args, state)', '        pass'),
-    ('runner target built at run time ignored', "    if any(w.dyn and w is not getattr(state, 'workspace_name', None) for w in words):", '    if False:'),
+    ('runner target built at run time ignored', "    if any((w.dyn or w.stale) and w is not getattr(state, 'workspace_name', None) for w in words):", '    if False:'),
     ('runner target after exec / dlx not followed', '        words = words + _runner_words(name, rest)[0]', '        pass'),
     ('runner target: an unknown flag read as boolean', "                maybe_value = not (t in _RUNNER_BOOL_FLAGS or '=' in t)", '                maybe_value = False'),
     ('runner target: a flag value read as the target', '                k += 1\n                maybe_value = False\n', '                maybe_value = False\n'),
