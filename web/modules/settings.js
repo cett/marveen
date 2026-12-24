@@ -4,6 +4,7 @@ import { t } from './i18n.js'
 import { settingDescText } from './setting-desc.js'
 import { switchPage } from './app-core.js'
 import { getErrorMessage } from './error-message.js'
+import { rowFlags } from './settings-row-state.js'
 
 
 let _wireBranchDriftBanner = null
@@ -1312,7 +1313,7 @@ function buildSettingRow(def, isAdmin) {
     title.appendChild(badge)
   }
   // A read-only key never takes a saved value, so "restart required" would suggest a save does something: no badge there.
-  if (def.requiresRestart && !def.envOnly) {
+  if (rowFlags(def).restartBadge) {
     const badge = document.createElement('span')
     badge.className = 'settings-restart-badge'
     badge.textContent = t('settings.restart_badge')
