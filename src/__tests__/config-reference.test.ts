@@ -103,7 +103,10 @@ describe('the whole check on a throwaway repository', () => {
   }
   const registry = "export const SETTINGS_REGISTRY = [{ key: 'KEEP_ME', type: 'int', default: 1, description: 'd', module: 'm', secret: false, requiresRestart: false }]\n"
   const english = "window._i18n.en = { 'settings.desc.KEEP_ME': 'Kept.' }\n"
-  const exceptions = (variables: unknown[], dynamic: unknown[] = []): string => JSON.stringify({ variables, dynamic })
+  // The fixtures below are written with the reason-only shape; the helper adds the fields every entry now needs (a system
+  // class for variables, an empty names list for dynamic reads), so each test keeps asserting only its own rule.
+  const exceptions = (variables: Record<string, unknown>[], dynamic: Record<string, unknown>[] = []): string =>
+    JSON.stringify({ variables: variables.map((v) => ({ class: 'system', ...v })), dynamic: dynamic.map((d) => ({ names: [], ...d })) })
   const problems = (): string[] => (gen.build(root, ts) as { problems: string[] }).problems
 
   beforeEach(() => {
@@ -162,6 +165,27 @@ describe('the whole check on a throwaway repository', () => {
       exceptions([], [{ file: 'src/b.ts', expression: 'process.env[k]', reason: 'caller passes registry keys' }]),
     )
     expect(problems()).toEqual([])
+  })
+
+  it('an operator variable needs its effect, default, allowed values and source, and a system one needs only a reason', () => {
+    write('scripts/config-reference-exceptions.json', exceptions([{ name: 'NEW_ONE', class: 'operator', reason: 'x' }]))
+    expect(problems().join('\n')).toMatch(/exception NEW_ONE has no effect/)
+    expect(problems().join('\n')).toMatch(/exception NEW_ONE has no source/)
+    write('scripts/config-reference-exceptions.json', exceptions([{ name: 'NEW_ONE', class: 'switch', effect: 'e', default: 'unset: off', allowed: '1 only', source: '.env file only' }]))
+    expect(problems().join('\n')).not.toMatch(/has no/)
+    expect(problems().join('\n')).toMatch(/stale exception NEW_ONE/)
+  })
+
+  it('an exception needs a known class', () => {
+    write('scripts/config-reference-exceptions.json', exceptions([{ name: 'NEW_ONE', class: 'mystery', reason: 'x' }]))
+    expect(problems().join('\n')).toMatch(/exception NEW_ONE needs a class/)
+  })
+
+  it('a dynamic exception names the variables it reads, and each name must be documented', () => {
+    write('scripts/config-reference-exceptions.json', JSON.stringify({ variables: [], dynamic: [{ file: 'src/b.ts', expression: 'process.env', reason: 'r' }] }))
+    expect(problems().join('\n')).toMatch(/needs names/)
+    write('scripts/config-reference-exceptions.json', exceptions([], [{ file: 'src/b.ts', expression: 'process.env', reason: 'r', names: ['UNDOCUMENTED_ONE'] }]))
+    expect(problems().join('\n')).toMatch(/names UNDOCUMENTED_ONE, which is not documented/)
   })
 
   it('a dynamic exception with no such read is stale, and one without a reason is a problem', () => {

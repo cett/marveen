@@ -6,9 +6,11 @@
 //   - the environment reads of src/: process.env.NAME, process.env['NAME'], destructuring of process.env, and the
 //     reads that cannot be named (process.env[expr], a bare process.env, which is also what an alias of it looks like).
 // Scope of round 1: non-test files under src/ only. scripts/, web/ and the test files are not scanned here.
-// A variable read by the code must be a registry key, or a named entry of scripts/config-reference-exceptions.json
-// (name and reason). Dynamic and whole-environment reads need an entry with file, expression and reason. An exception
-// that no longer matches the code is stale and fails the check, and so does an exception that duplicates a registry key.
+// A variable read by the code must be a registry key, or a named entry of scripts/config-reference-exceptions.json.
+// An operator-facing entry (class operator, secret, url or switch) has effect, default, allowed and source; a system,
+// test or internal entry has a reason. A dynamic or whole-environment read needs an entry with file, expression, reason
+// and names (the environment names it reads or sets; each must be documented). An exception that no longer matches the
+// code is stale and fails the check, and so does an exception that duplicates a registry key.
 //
 // Usage: node scripts/generate-config-reference.mjs           writes docs/config-reference.md
 //        node scripts/generate-config-reference.mjs --check   fails if the problems above exist or the file is out of date
@@ -26,6 +28,10 @@ export const OUTPUT_FILE = 'docs/config-reference.md'
 const DESC_PREFIX = 'settings.desc.'
 const NAME_RE = /^[A-Z][A-Z0-9_]*$/
 const REQUIRED = ['key', 'type', 'default', 'module', 'secret', 'requiresRestart']
+// operator, secret, url and switch are operator-facing (documented row by row, env-only); system, test and internal are
+// set by the OS, the test runner or Marveen itself and are listed briefly.
+const CLASSES = ['operator', 'secret', 'url', 'switch', 'system', 'test', 'internal']
+const ENV_ONLY_CLASSES = ['operator', 'secret', 'url', 'switch']
 
 function parseFile(ts, file, text) {
   const kind = file.endsWith('.js') ? ts.ScriptKind.JS : ts.ScriptKind.TS
@@ -292,7 +298,18 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
       continue
     }
     if (varExc.has(v.name)) problems.push(`duplicate exception ${v.name}`)
-    if (typeof v.reason !== 'string' || v.reason.trim() === '') problems.push(`exception ${v.name} has no reason`)
+    if (!CLASSES.includes(v.class)) {
+      problems.push(`exception ${v.name} needs a class: one of ${CLASSES.join(', ')}`)
+      continue
+    }
+    if (v.class === 'system' || v.class === 'test' || v.class === 'internal') {
+      if (typeof v.reason !== 'string' || v.reason.trim() === '') problems.push(`exception ${v.name} has no reason`)
+    } else {
+      // an operator-facing variable gets its own row: effect, default, allowed values and source, all checked in the code
+      for (const field of ['effect', 'default', 'allowed', 'source']) {
+        if (typeof v[field] !== 'string' || v[field].trim() === '') problems.push(`exception ${v.name} has no ${field}`)
+      }
+    }
     if (registryKeys.has(v.name)) problems.push(`exception ${v.name} duplicates a registry key: remove it`)
     varExc.set(v.name, v)
   }
@@ -302,9 +319,11 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
     const where = sites.map((s) => `${s.file}:${s.line}`).join(', ')
     problems.push(`unexplained environment read ${name} (${where}): add it to the registry or to ${EXCEPTIONS_FILE}`)
   }
-  for (const [name, v] of varExc) {
-    if (!scan.names.has(name)) problems.push(`stale exception ${name}: the source no longer reads it`)
-    void v
+  // A variable may be reached only through a dynamic read (for example a name taken from a table in the code); then the
+  // dynamic exception that lists it in names is the evidence, and that exception is checked for staleness below.
+  const dynamicNames = new Set(exceptions.dynamic.flatMap((d) => (Array.isArray(d.names) ? d.names : [])))
+  for (const [name] of varExc) {
+    if (!scan.names.has(name) && !dynamicNames.has(name)) problems.push(`stale exception ${name}: the source no longer reads it`)
   }
 
   const dynExc = new Map()
@@ -316,6 +335,14 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
     const id = `${d.file}\u0000${d.expression}`
     if (dynExc.has(id)) problems.push(`duplicate dynamic exception ${d.file} ${d.expression}`)
     if (typeof d.reason !== 'string' || d.reason.trim() === '') problems.push(`dynamic exception ${d.file} ${d.expression} has no reason`)
+    // names: the environment names this read reads or sets; each must be documented (a setting or a named variable)
+    if (!Array.isArray(d.names) || d.names.some((n) => typeof n !== 'string')) {
+      problems.push(`dynamic exception ${d.file} ${d.expression} needs names (an array of environment names)`)
+    } else {
+      for (const n of d.names) {
+        if (!registryKeys.has(n) && !varExc.has(n)) problems.push(`dynamic exception ${d.file} ${d.expression} names ${n}, which is not documented`)
+      }
+    }
     dynExc.set(id, d)
   }
   const dynSites = new Set()
@@ -364,7 +391,6 @@ export function render(model) {
   out.push('<!-- GENERATED by scripts/generate-config-reference.mjs from src/config-registry.ts, web/lang/en.js and the')
   out.push('     environment reads of src/. Do not edit: run `npm run generate:config-reference` and commit the result. -->')
   out.push('')
-  out.push('The script variables of `scripts/` are not in this list. They are checked by a second, separate check.')
   out.push('Values marked "not shown" are secrets: their defaults are never written here.')
   out.push('')
   out.push(`Settings: ${model.registry.length}. Environment variables read by the code that are not settings: ${model.variables.length}.`)
@@ -384,17 +410,37 @@ export function render(model) {
     }
     out.push('')
   }
-  out.push('## Environment variables that are not settings')
+  // Where a variable is read: its literal reads, or else the dynamic reads that list it in names.
+  const sitesOf = (name) => {
+    const literal = [...new Set((model.variableSites.get(name) ?? []).map((s) => s.file))]
+    const dynamic = [...(model.dynamicExceptions?.values() ?? [])].filter((d) => (d.names ?? []).includes(name)).map((d) => d.file)
+    return [...new Set([...literal, ...dynamic])].sort().join(', ')
+  }
+  const envOnly = model.variables.filter((v) => ENV_ONLY_CLASSES.includes(v.class))
+  const shortList = model.variables.filter((v) => !ENV_ONLY_CLASSES.includes(v.class))
+  out.push('## Environment-only settings')
   out.push('')
-  out.push('Read by the code, not by the settings registry. Each has a reason.')
+  out.push('Not in the settings registry: only the process environment or the .env file can set them. Secrets show no default.')
   out.push('')
-  if (model.variables.length) {
-    out.push('| Name | Reason | Read in |')
-    out.push('|---|---|---|')
-    for (const v of model.variables) {
-      const sites = [...new Set((model.variableSites.get(v.name) ?? []).map((s) => s.file))].sort()
-      out.push(`| \`${v.name}\` | ${cell(v.reason)} | ${cell(sites.join(', '))} |`)
+  if (envOnly.length) {
+    out.push('| Name | Class | Effect | Default | Allowed values | Source | Read in |')
+    out.push('|---|---|---|---|---|---|---|')
+    for (const v of envOnly) {
+      const def = v.class === 'secret' ? 'not shown' : cell(v.default)
+      out.push(`| \`${v.name}\` | ${v.class} | ${cell(v.effect)} | ${def} | ${cell(v.allowed)} | ${cell(v.source)} | ${cell(sitesOf(v.name))} |`)
     }
+  } else {
+    out.push('None.')
+  }
+  out.push('')
+  out.push('## System, test and internal variables')
+  out.push('')
+  out.push('Set by the operating system, the test runner or Marveen itself. Not operator settings; listed so that every read has a reason.')
+  out.push('')
+  if (shortList.length) {
+    out.push('| Name | Class | Reason | Read in |')
+    out.push('|---|---|---|---|')
+    for (const v of shortList) out.push(`| \`${v.name}\` | ${v.class} | ${cell(v.reason)} | ${cell(sitesOf(v.name))} |`)
   } else {
     out.push('None.')
   }
@@ -402,14 +448,16 @@ export function render(model) {
   out.push('## Whole-environment and dynamic reads')
   out.push('')
   out.push('A read whose name is not a literal: `process.env[expr]`, or `process.env` used as a whole (spread, passed on,')
-  out.push('or held in a variable). Each has a reason.')
+  out.push('or held in a variable). Each lists the environment names it reads or sets. "Children not checked" means the')
+  out.push('read hands the whole environment to a child process, whose own reads are not scanned.')
   out.push('')
   if (model.dynamic.length) {
-    out.push('| File | Expression | Reason |')
-    out.push('|---|---|---|')
+    out.push('| File | Expression | Names | Reason | Children not checked |')
+    out.push('|---|---|---|---|---|')
     for (const d of model.dynamic) {
       const ex = exceptionFor(model, d)
-      out.push(`| \`${d.file}\` | \`${cell(d.expression)}\` | ${cell(ex?.reason ?? '')} |`)
+      const names = (ex?.names ?? []).map((n) => `\`${n}\``).join(', ')
+      out.push(`| \`${d.file}\` | \`${cell(d.expression)}\` | ${names || '-'} | ${cell(ex?.reason ?? '')} | ${ex?.children_unchecked ? 'yes' : 'no'} |`)
     }
   } else {
     out.push('None.')
