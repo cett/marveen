@@ -39,6 +39,22 @@ describe('the PostgreSQL gate job pg-parity', () => {
     expect(doc.jobs['pg-parity'].strategy, 'the gate has no matrix of its own').toBeUndefined()
   })
 
+  it('has no continue-on-error on the gate job or on its decision step, and the decision step has no if of its own', () => {
+    const gateJob = doc.jobs['pg-parity'] as unknown as { 'continue-on-error'?: unknown }
+    expect(gateJob['continue-on-error']).toBeUndefined()
+    const decide = (doc.jobs['pg-parity'].steps ?? []).find((s) => s.name === 'Decide the PostgreSQL gate') as unknown as Record<string, unknown>
+    expect(decide).toBeDefined()
+    expect(decide).not.toHaveProperty('continue-on-error')
+    expect(decide).not.toHaveProperty('if')
+  })
+
+  it('the decision step spells out the green conditions: pg-decide success and (pg=true and pg-suite success, or pg=false and pg-suite skipped)', () => {
+    const run = stepRun('pg-parity', 'Decide the PostgreSQL gate')
+    expect(run).toContain('if [ "$PG_DECIDE_RESULT" != "success" ]; then')
+    expect(run).toContain('if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_SUITE_RESULT" = "success" ]; then')
+    expect(run).toContain('if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_SUITE_RESULT" = "skipped" ]; then')
+  })
+
   it('the matrix job is pg-suite with its three PostgreSQL legs, and it is the job that decide skips', () => {
     expect(doc.jobs['pg-suite'], 'the matrix job is named pg-suite').toBeDefined()
     expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(3)
