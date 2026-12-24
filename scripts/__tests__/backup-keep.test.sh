@@ -37,6 +37,8 @@ mkrepo() {
 printf '%s\n' "$1" >> "$(dirname "$0")/notify.log"
 STUB
   chmod 755 "$r/notify-stub"
+  # a stub that cannot deliver the notice (the dashboard is down)
+  printf '#!/bin/bash\nexit 1\n' > "$r/notify-fail"; chmod 755 "$r/notify-fail"
   sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE a(x); INSERT INTO a VALUES (1),(2);' >/dev/null
   chmod 600 "$r/store/claudeclaw.db"
   # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
@@ -104,17 +106,24 @@ run_in "$R"
 [ "$(archives "$R")" = "41" ] && pass "no count source: 40 old + 1 new = 41 archives (no prune to 30)" || fail "no count source: $(archives "$R") archives, expected 41"
 case "$OUT" in *"no retention this run"*) pass "no count source: a notice says retention did not run" ;; *) fail "no count source: no notice: $OUT" ;; esac
 
-echo "(f) retention guard: a run that would delete more than one archive, with no count applied before or with a lower one, deletes nothing; the next run with that count prunes; a normal daily run is not held"
+# (f) and (g) of scripts/__tests__/backup-keep.test.sh: the retention guard.
+# A held count is PENDING (not applied) until it has waited; tests age the pending record instead of sleeping.
+pend_age() { echo "$1 $(( $(date +%s) - 25000 ))" > "$R/backups/.pending-keep"; }
+pend_now() { echo "$1 $(date +%s)" > "$R/backups/.pending-keep"; }
+echo "(f) retention guard: a run that would delete more than one archive is held when the count is new or lower; the held count prunes on a later run once it has waited; a normal daily run is not held"
 R="$(mkrepo guard 40)"
 run_in "$R" "BACKUP_KEEP=30"
 [ "$RC" -eq 0 ] && pass "first run with a count (old .env value): exits 0" || fail "guard first run: exit $RC: $OUT"
 [ "$(archives "$R")" = "41" ] && pass "first run: 11 would go, nothing pruned (40 old + 1 new = 41)" || fail "guard first run: $(archives "$R") archives, expected 41"
-[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "30" ] && pass "first run records the count in .applied-keep" || fail "guard first run: no record of 30"
+[ ! -e "$R/backups/.applied-keep" ] && pass "first run records no applied count (a held count is not applied)" || fail "guard first run wrote an applied count"
+[ "$(cut -d' ' -f1 "$R/backups/.pending-keep" 2>/dev/null)" = "30" ] && pass "first run records 30 as pending" || fail "guard first run: no pending 30"
 [ "$(wc -l < "$R/notify.log" 2>/dev/null | tr -d ' ')" = "1" ] && pass "first run notifies the main agent once" || fail "guard first run: notify log: $(cat "$R/notify.log" 2>/dev/null)"
 case "$OUT" in *"nothing is pruned"*) pass "first run says nothing was pruned" ;; *) fail "guard first run: no notice: $OUT" ;; esac
-sleep 1
+pend_age 30
 run_in "$R" "BACKUP_KEEP=30"
-[ "$(archives "$R")" = "30" ] && pass "second run with the same count prunes to 30" || fail "guard second run: $(archives "$R") archives, expected 30"
+[ "$(archives "$R")" = "30" ] && pass "the held count, aged, prunes to 30 on the next run" || fail "guard aged run: $(archives "$R") archives, expected 30"
+[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "30" ] && pass "the pruning run records 30 as applied" || fail "guard aged run: no applied 30"
+[ ! -e "$R/backups/.pending-keep" ] && pass "the pending record is removed after pruning" || fail "guard aged run left a pending record"
 sleep 1
 run_in "$R" "BACKUP_KEEP=30"
 [ "$(archives "$R")" = "30" ] && pass "a normal daily run (one over the count) prunes that one and is not held" || fail "guard daily run: $(archives "$R") archives, expected 30"
@@ -122,11 +131,38 @@ run_in "$R" "BACKUP_KEEP=30"
 sleep 1
 run_in "$R" "BACKUP_KEEP=10"
 [ "$(archives "$R")" = "31" ] && pass "a lowered count (10) is held: 31 archives, nothing pruned" || fail "guard lowered: $(archives "$R") archives, expected 31"
-[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "10" ] && pass "the lowered count is recorded" || fail "guard lowered: record not 10"
+[ "$(cut -d' ' -f1 "$R/backups/.pending-keep" 2>/dev/null)" = "10" ] && pass "the lowered count is pending" || fail "guard lowered: pending is not 10"
+[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "30" ] && pass "the lowered count does not change the applied 30" || fail "guard lowered changed the applied count"
 [ "$(wc -l < "$R/notify.log" | tr -d ' ')" = "2" ] && pass "the lowered count notifies the main agent" || fail "guard lowered: notify log: $(cat "$R/notify.log")"
-sleep 1
+pend_age 10
 run_in "$R" "BACKUP_KEEP=10"
-[ "$(archives "$R")" = "10" ] && pass "the next run with the same lowered count prunes to 10" || fail "guard lowered second run: $(archives "$R") archives, expected 10"
+[ "$(archives "$R")" = "10" ] && pass "the aged lowered count prunes to 10" || fail "guard lowered aged: $(archives "$R") archives, expected 10"
+
+echo "(g) retention guard: pending counts, notification failure, damaged records"
+R="$(mkrepo g-changed 40)"
+run_in "$R" "BACKUP_KEEP=10"
+[ "$(archives "$R")" = "41" ] && pass "g: a held 10 prunes nothing (41 archives)" || fail "g: $(archives "$R") archives, expected 41"
+[ ! -e "$R/backups/.applied-keep" ] && pass "g: a held 10 is not recorded as applied" || fail "g: a held 10 was recorded as applied"
+sleep 1
+run_in "$R" "BACKUP_KEEP=20"
+[ "$(archives "$R")" = "42" ] && pass "g: a changed 20 is held too (42 archives, nothing pruned)" || fail "g: changed 20: $(archives "$R") archives, expected 42"
+[ "$(cut -d' ' -f1 "$R/backups/.pending-keep")" = "20" ] && pass "g: the pending count follows the new value" || fail "g: pending did not follow 20"
+R="$(mkrepo g-notify-fail 40)"
+run_in "$R" "BACKUP_KEEP=30" "BACKUP_NOTIFY_CMD=$R/notify-fail"
+[ "$RC" -eq 3 ] && pass "g: a held run whose notice fails exits 3" || fail "g: notice failure exit $RC, expected 3: $OUT"
+[ "$(archives "$R")" = "41" ] && pass "g: a held run whose notice fails keeps every archive" || fail "g: notice failure: $(archives "$R") archives"
+[ ! -e "$R/backups/.pending-keep" ] && pass "g: a failed notice records no pending count" || fail "g: a failed notice left a pending record"
+case "$OUT" in *"could not be notified"*) pass "g: the failure is printed" ;; *) fail "g: no failure line: $OUT" ;; esac
+R="$(mkrepo g-damaged 40)"
+echo "abc1" > "$R/backups/.applied-keep"
+run_in "$R" "BACKUP_KEEP=30"
+[ "$(archives "$R")" = "41" ] && pass "g: a damaged applied record is no record: the count is held" || fail "g: damaged applied: $(archives "$R") archives, expected 41"
+R="$(mkrepo g-young 40)"
+pend_now 30
+before="$(cat "$R/backups/.pending-keep")"
+run_in "$R" "BACKUP_KEEP=30"
+[ "$(archives "$R")" = "41" ] && pass "g: a young pending count is still held" || fail "g: young pending pruned: $(archives "$R") archives"
+[ "$(cat "$R/backups/.pending-keep")" = "$before" ] && pass "g: holding the same count keeps its original timestamp" || fail "g: pending timestamp was reset"
 
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"

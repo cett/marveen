@@ -407,39 +407,65 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 # Keep the newest ${KEEP} archives, drop the rest. while-read (not mapfile)
 # for macOS bash 3.2 compatibility. Remove the .sha256 sidecar alongside.
 #
-# Retention guard: a run that would delete MORE THAN ONE archive, when no count was applied before or the count is now
-# lower than the last applied one, deletes nothing. It names the number, tells the main agent, and records the count in
-# backups/.applied-keep; the next run with that count prunes. A normal daily run (one archive over the count) is not held.
-# The guard protects a count that was just set (a stale .env value) or just lowered (a dashboard change) from pruning
-# a whole backup set in one run, where the first run can already be the destructive one.
+# Retention guard. A run that would delete MORE THAN ONE archive is held when the count is new (none applied before) or
+# lower than the last applied one. A held run deletes nothing: it names the number, notifies the main agent, and records
+# the count as PENDING in backups/.pending-keep (the applied count does not change). A pending count prunes on a later
+# run once it has waited PENDING_MIN_AGE_S, or at once when it is not lower than the applied count. The applied count is
+# written only by a run that prunes or would delete at most one archive. If the main agent cannot be notified, the run
+# keeps every archive, exits 3, and records nothing as pending.
 APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
-# BACKUP_NOTIFY_CMD: test hook (a stub that records its argument); empty = the main agent through agent-api.sh.
+PENDING_FILE="${BACKUP_DIR}/.pending-keep"
+PENDING_MIN_AGE_S=21600
+# BACKUP_NOTIFY_CMD: test hook (a stub that gets the message as its argument and returns its status); empty = the main
+# agent through agent-api.sh. Returns 0 when the notice went out.
 notify_main() {
   if [[ -n "${BACKUP_NOTIFY_CMD:-}" ]]; then
-    "${BACKUP_NOTIFY_CMD}" "$1" || true
-    return 0
+    "${BACKUP_NOTIFY_CMD}" "$1"
+    return $?
   fi
-  if ! bash "${REPO_ROOT}/scripts/agent-api.sh" --agent "${MAIN_AGENT_ID}" POST /api/messages \
-      "{\"from\":\"${MAIN_AGENT_ID}\",\"to\":\"${MAIN_AGENT_ID}\",\"content\":\"$1\"}" >/dev/null 2>&1; then
-    echo "backup: NOTICE -- the main agent could not be notified (dashboard not reachable)" >&2
-  fi
+  bash "${REPO_ROOT}/scripts/agent-api.sh" --agent "${MAIN_AGENT_ID}" POST /api/messages \
+    "{\"from\":\"${MAIN_AGENT_ID}\",\"to\":\"${MAIN_AGENT_ID}\",\"content\":\"$1\"}" >/dev/null 2>&1
 }
 if [[ -n "${KEEP}" ]]; then
   TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  # A record is valid only when the whole file is one count (pending: a count and a Unix time). Anything else is no record.
   APPLIED=""
-  if [[ -f "${APPLIED_FILE}" ]]; then
-    APPLIED_RAW="$(head -c 10 "${APPLIED_FILE}" | tr -cd '0-9' || true)"
-    if [[ "${APPLIED_RAW}" =~ ^[1-9][0-9]{0,8}$ ]]; then APPLIED="${APPLIED_RAW}"; fi
+  APPLIED_RAW="$(cat "${APPLIED_FILE}" 2>/dev/null || true)"
+  if [[ "${APPLIED_RAW}" =~ ^[1-9][0-9]{0,8}$ ]]; then APPLIED="${APPLIED_RAW}"; fi
+  PENDING=""
+  PENDING_AT=0
+  PENDING_RAW="$(cat "${PENDING_FILE}" 2>/dev/null || true)"
+  if [[ "${PENDING_RAW}" =~ ^([1-9][0-9]{0,8})[[:space:]]+([0-9]{1,12})$ ]]; then
+    PENDING="${BASH_REMATCH[1]}"
+    PENDING_AT="${BASH_REMATCH[2]}"
   fi
-  if [[ "${TO_PRUNE:-0}" -gt 1 ]] && { [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -lt "${APPLIED}" ]]; }; then
-    echo "backup: NOTICE -- ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}); nothing is pruned in this run, the next run with the same count prunes" >&2
-    notify_main "[backup] ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}). Nothing was pruned in this run. The next run prunes unless BACKUP_KEEP changes again."
+  NOW="$(date +%s)"
+  HOLD=0
+  if [[ "${TO_PRUNE:-0}" -gt 1 ]]; then
+    if [[ -n "${APPLIED}" ]] && [[ "${KEEP}" -ge "${APPLIED}" ]]; then
+      HOLD=0   # not lower than the count already applied
+    elif [[ -n "${PENDING}" ]] && [[ "${PENDING}" == "${KEEP}" ]] && (( NOW - PENDING_AT >= PENDING_MIN_AGE_S )); then
+      HOLD=0   # held before with this same count, and it has waited long enough
+    else
+      HOLD=1
+    fi
+  fi
+  if [[ "${HOLD}" -eq 1 ]]; then
+    echo "backup: NOTICE -- ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}); nothing is pruned in this run; the same count prunes on a later run after ${PENDING_MIN_AGE_S} seconds" >&2
+    if ! notify_main "[backup] ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}). Nothing was pruned in this run. The same count prunes on a later run, once it has waited 6 hours, unless BACKUP_KEEP changes again."; then
+      echo "backup: ERROR -- retention held and the main agent could not be notified; every archive is kept and the count is not recorded as pending" >&2
+      exit 3
+    fi
+    if [[ "${PENDING}" != "${KEEP}" ]]; then
+      ( umask 077; echo "${KEEP} ${NOW}" > "${PENDING_FILE}" ) || echo "backup: WARNING -- could not record the pending count in ${PENDING_FILE}" >&2
+    fi
   else
     ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
       [[ -z "${f}" ]] && continue
       rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
       echo "backup: pruned $(basename "${f}")"
     done
+    rm -f "${PENDING_FILE}"
+    ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
   fi
-  ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
 fi
