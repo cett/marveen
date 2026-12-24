@@ -175,10 +175,48 @@ function withDatabase(adminUrl: string, database: string): string {
   return u.toString()
 }
 
-async function dropBuilding(adminUrl: string, building: string): Promise<void> {
-  const cleanup = new pg.Client({ connectionString: adminUrl })
-  await cleanup.connect()
-  try { await cleanup.query(`DROP DATABASE IF EXISTS ${quote(building)} WITH (FORCE)`) } finally { await cleanup.end() }
+/** How long a drop waits for the sessions of a database to leave on their own before it forces them out. */
+const DROP_SESSION_WAIT_MS = 5000
+
+interface OpenSession { pid: number; usename: string; application_name: string; state: string | null; query: string }
+
+async function openSessions(admin: pg.Client, database: string): Promise<OpenSession[]> {
+  const { rows } = await admin.query<OpenSession>(
+    `SELECT pid, usename, application_name, state, left(query, 80) AS query FROM pg_stat_activity
+      WHERE datname = $1 AND backend_type = 'client backend' ORDER BY pid`, [database])
+  return rows
+}
+
+/**
+ * Drops a test database once its client sessions are gone.
+ *
+ * `pg.Pool#end()` resolves while the Terminate messages are still on their way (pg-pool does not wait for its sockets), so
+ * a drop right after it can find a backend alive. WITH (FORCE) then kills it, the server sends 57P01 to a client that is
+ * closing, and a pool without an 'error' listener turns that into an uncaught exception of the running test file, with
+ * every test green. Waiting until pg_stat_activity is empty removes the race for every pool that was ended, whoever made it.
+ *
+ * The wait is bounded. A connection that is still there after `waitMs` was never ended: the database is dropped all the
+ * same (FORCE, so nothing is left behind) and the call then REJECTS, naming the connections.
+ */
+export async function dropPgTestDatabase(name: string, adminUrl: string = pgTestUrl(), waitMs: number = DROP_SESSION_WAIT_MS): Promise<void> {
+  const admin = new pg.Client({ connectionString: adminUrl })
+  await admin.connect()
+  try {
+    await assertNotLiveCluster(admin)
+    const deadline = Date.now() + waitMs
+    let open = await openSessions(admin, name)
+    while (open.length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      open = await openSessions(admin, name)
+    }
+    await admin.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`)
+    if (open.length > 0) {
+      const list = open.map((s) => `pid ${s.pid} user ${s.usename} app "${s.application_name}" ${s.state ?? 'unknown'}: ${s.query}`)
+      throw new Error(`test database ${name}: ${open.length} connection(s) still open ${waitMs} ms after the teardown began, never ended by the test (terminated by the drop):\n  ${list.join('\n  ')}`)
+    }
+  } finally {
+    await admin.end()
+  }
 }
 
 async function buildTemplate(adminUrl: string, template: string, files: string[], dir: string): Promise<void> {
@@ -202,7 +240,7 @@ async function buildTemplate(adminUrl: string, template: string, files: string[]
       await ext.query('CREATE EXTENSION IF NOT EXISTS vector')
     } catch (err) {
       await ext.end()
-      await dropBuilding(adminUrl, building)
+      await dropPgTestDatabase(building, adminUrl)
       throw new Error(`the test server cannot provide the unaccent and vector extensions: ${(err as Error).message}`, { cause: err })
     }
     await ext.end()
@@ -213,7 +251,7 @@ async function buildTemplate(adminUrl: string, template: string, files: string[]
     if (files.length > 0) await applyPgMigrations(builder, { dir }) // no file = an empty template
   } catch (err) {
     await builder.end()
-    await dropBuilding(adminUrl, building)
+    await dropPgTestDatabase(building, adminUrl)
     throw new Error(`baseline ${files.map((x) => path.basename(x)).join(', ')} failed to apply: ${(err as Error).message}`, { cause: err })
   }
   await builder.end()
@@ -283,9 +321,7 @@ export async function createPgTestDb(opts: PgTestDbOptions = {}): Promise<PgTest
       await appPool.end()
       await ownerPool.end()
       await pool.end()
-      const a = new pg.Client({ connectionString: adminUrl })
-      await a.connect()
-      try { await a.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`) } finally { await a.end() }
+      await dropPgTestDatabase(name, adminUrl)
     },
   }
 }

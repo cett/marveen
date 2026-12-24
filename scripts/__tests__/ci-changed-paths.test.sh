@@ -181,5 +181,150 @@ $DERIVED
 EOF
 echo "  derivation covered $COUNT paths"
 
+# --- the python group ---
+
+# one_file <expected> <group> <path>: a change to that single path on top of base
+one_file() {
+  local expected="$1" group="$2" path="$3" head
+  git -C "$REPO" reset -q --hard "$BASE_SHA"
+  head="$(change "$path")"
+  cell "$expected" "$group: $path -> $expected" "$group" "$BASE_SHA" "$head"
+}
+
+# Gates, hooks, settings and everything not classified: the Python tests run.
+for p in scripts/hooks/example-gate.py scripts/email-send-gate.mjs tools/qa/t1.mjs .github/workflows/ci.yml \
+  package.json .claude/settings.json templates/settings.json.template seed-skills/example/SKILL.md \
+  seed-scheduled-tasks/example/task-config.json update.sh install.sh src/migrations/0001_example.sql \
+  src/__tests__/fixtures/example.json src/web/agent-scaffold-hooks.ts src/web/worker-hooks.ts \
+  src/web/agent-scaffold.ts src/web/hook-registration-guard.ts src/security/secret-gate.ts src/prompt-safety.ts \
+  src/web/example-settings.ts src/web/example-gate.ts src/web/useExampleHook.ts src/security/example.ts new-top-level/example.txt .env.example; do
+  one_file true python "$p"
+done
+
+# The trees no Python test reads (the whole-tree checks over them run in ci-tree-guards.sh).
+for p in src/__tests__/example.test.ts src/__tests__/example-gate.test.ts src/web/routes/approvals.ts src/db/tasks.ts \
+  web/app.js web/lang/en.js docs/notes.md CHANGELOG.md README.md; do
+  one_file false python "$p"
+done
+
+# A change to the harness settings or to what is installed from the repo also runs the shell tests and the slow gate cells.
+for p in .claude/settings.json templates/settings.json.template seed-skills/example/SKILL.md \
+  seed-scheduled-tasks/example/task-config.json update.sh src/migrations/0001_example.sql; do
+  one_file true scripts "$p"
+done
+
+# One gate file among many skipped ones is enough for the full run.
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+HEAD_MIXED="$(change CHANGELOG.md docs/notes.md web/app.js src/db/tasks.ts scripts/hooks/example-gate.py)"
+cell true "python: one gate file among skipped ones runs them" python "$BASE_SHA" "$HEAD_MIXED"
+
+# A gate file moved into a skipped tree is still listed under its old name.
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+RENAME_BASE="$(change scripts/hooks/moved-gate.py)"
+mkdir -p "$REPO/docs"
+git -C "$REPO" mv scripts/hooks/moved-gate.py docs/moved-gate.py
+git -C "$REPO" -c user.email=t@example.invalid -c user.name=t commit -qm "move"
+RENAME_HEAD="$(git -C "$REPO" rev-parse HEAD)"
+cell true "python: a gate file moved to docs/ runs them" python "$RENAME_BASE" "$RENAME_HEAD"
+cell true "scripts: a gate file moved to docs/ runs them" scripts "$RENAME_BASE" "$RENAME_HEAD"
+
+# A name git quotes cannot be classified.
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+HEAD_QUOTED="$(change 'docs/a"b.md')"
+cell true "python: a quoted file name runs them" python "$BASE_SHA" "$HEAD_QUOTED"
+cell true "scripts: a quoted file name runs them" scripts "$BASE_SHA" "$HEAD_QUOTED"
+cell true "pg: a quoted file name runs the PG parity" pg "$BASE_SHA" "$HEAD_QUOTED"
+
+cell true "python: push to develop always runs" python "$BASE_SHA" "$HEAD_DOCS" GITHUB_EVENT_NAME=push GITHUB_REF_NAME=develop
+cell true "python: no base runs them" python "" "$HEAD_DOCS"
+cell true "an unknown group answers true (an older base copy of the script)" nosuchgroup "$BASE_SHA" "$HEAD_DOCS"
+
+# The guard list: every entry is a test file.
+GUARDS="$(bash "${CI_TREE_GUARDS_BIN:-$INSTALL_DIR/scripts/ci-tree-guards.sh}" --list)"
+MISSING=""
+for name in $GUARDS; do
+  [ -f "$INSTALL_DIR/scripts/__tests__/$name.test.py" ] || MISSING="$MISSING $name"
+done
+if [ -n "$GUARDS" ] && [ -z "$MISSING" ]; then pass "guard list: every entry exists"; else fail "guard list: every entry exists" "no missing file" "$MISSING"; fi
+
+# Derivation for the python group: a Python test outside the guard list may name a path of the source, web or docs
+# trees only when a change to it runs the full Python tests, or when the pair is listed below as synthetic (the test
+# builds that file in a temporary tree, or the path is only text in a command it judges).
+PY_DERIVED="$(cd "$INSTALL_DIR" && GUARDS="$GUARDS" python3 - <<'PY'
+import glob
+import os
+import re
+
+SYNTHETIC = {
+    ("auth-admin-gate", "src/agent-tokens.ts"),
+    ("auth-admin-gate", "src/dashboard-user"),
+    ("vitest-guard", "src/__tests__"),
+    ("generate-changelog", "CHANGELOG.md"),
+    ("generate-error-schema", "docs/openapi.yaml"),
+    ("generate-error-schema", "src/api-error-catalog.ts"),
+    ("readme-fork-diff-check", "README.md"),
+    ("seed-coverage", "README.md"),
+    ("skill-lint", "README.md"),
+}
+# tests that name a bare "src" / "web" / "docs" directory of a temporary tree, never of the repo
+SYNTHETIC_TREES = {
+    "browser-content-notice", "gate-audit-lib", "generate-error-schema", "hook-audit-trace",
+    "secret-read-gate", "secret-read-gate-heads", "secret-read-gate-tokens", "vitest-guard",
+}
+
+root = os.getcwd()
+guards = set(os.environ["GUARDS"].split())
+literal = re.compile(r"[\"']((?:src|web|docs)/[A-Za-z0-9_./-]+|CHANGELOG\.md|README\.md)[\"']")
+joined = re.compile(r"[\"'](src|web|docs)[\"']((?:\s*,\s*[\"'][A-Za-z0-9_.-]+[\"'])*)")
+for f in sorted(glob.glob(os.path.join(root, "scripts", "__tests__", "*.test.py"))):
+    name = os.path.basename(f)[: -len(".test.py")]
+    if name in guards:
+        continue
+    text = open(f, encoding="utf-8", errors="replace").read()
+    paths = {m.group(1) for m in literal.finditer(text)}
+    for m in joined.finditer(text):
+        tail = re.findall(r"[\"']([A-Za-z0-9_.-]+)[\"']", m.group(2))
+        if ".." in tail and name in SYNTHETIC_TREES:
+            continue
+        if tail:
+            paths.add("/".join([m.group(1)] + tail))
+        elif name not in SYNTHETIC_TREES:
+            print("BARE %s %s" % (name, m.group(1)))
+    for p in sorted({q.rstrip("/") for q in paths}):
+        if (name, p) in SYNTHETIC or (".." in p.split("/") and name in SYNTHETIC_TREES):
+            continue
+        full = os.path.join(root, p)
+        if os.path.isdir(full):
+            print("PATH %s %s/probe" % (name, p))
+        elif os.path.isfile(full):
+            print("PATH %s %s" % (name, p))
+PY
+)" || PY_DERIVED="BARE derivation failed"
+PY_COUNT=0
+while read -r kind name p; do
+  [ -n "$kind" ] || continue
+  if [ "$kind" = "BARE" ]; then
+    fail "python derivation: $name names the $p tree" "listed in ci-tree-guards.sh or SYNTHETIC_TREES" "neither"
+    continue
+  fi
+  PY_COUNT=$((PY_COUNT + 1))
+  git -C "$REPO" reset -q --hard "$BASE_SHA"
+  H="$(change "$p")"
+  cell true "python derivation: $name reads $p" python "$BASE_SHA" "$H"
+done <<EOF
+$PY_DERIVED
+EOF
+if [ "$PY_COUNT" -gt 0 ]; then pass "python derivation covered $PY_COUNT paths"; else fail "python derivation covered paths" ">0" "$PY_COUNT"; fi
+
+# The workflow: the Python tests are skipped only on an explicit false, and the guards run exactly then.
+CI="$INSTALL_DIR/.github/workflows/ci.yml"
+wired() {
+  if grep -qF -- "$2" "$CI"; then pass "ci.yml: $1"; else fail "ci.yml: $1" "$2" "missing"; fi
+}
+wired "asks the python group" '"$HEAD_SHA" python)'
+wired "Python tests run unless the answer is false" "if: steps.paths.outputs.python != 'false'"
+wired "guards run when the answer is false" "if: steps.paths.outputs.python == 'false'"
+wired "the guards step runs the script" "run: bash scripts/ci-tree-guards.sh"
+
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -2482,9 +2482,16 @@ def _pg_mode_unreadable():
             sys.modules['hook_pg_mode'] = old
 
 
-def table_failures(mod):
-    """Run both tables against a gate module; return a list of failure descriptions."""
+def table_failures(mod, stop_at_first=False):
+    """Run both tables against a gate module; return a list of failure descriptions.
+
+    stop_at_first: return as soon as one row fails. Only the mutation loop uses it: a mutant is caught
+    when the list is non-empty, so the verdict is the same. The control run (no mutant) runs every row.
+    """
     fails = []
+
+    def _stop():
+        return stop_at_first and bool(fails)
     for label, cmd in BLOCKED + URL_NAMED_BLOCKED:
         c = FX.sub(cmd)
         try:
@@ -2494,6 +2501,8 @@ def table_failures(mod):
             pass
         except Exception as exc:   # an internal error is fail-closed in main(), but is a bug here
             fails.append('CRASH %s: %s :: %s' % (type(exc).__name__, exc, label))
+        if _stop():
+            return fails
     with _pg_mode_on():
         for label, cmd in PG_ENV_BLOCKED:
             try:
@@ -2503,6 +2512,8 @@ def table_failures(mod):
                 pass
             except Exception as exc:
                 fails.append('CRASH %s: %s :: %s' % (type(exc).__name__, exc, label))
+            if _stop():
+                return fails
     with _pg_mode_unreadable():
         for label, cmd in FAIL_CLOSED_BLOCKED:
             try:
@@ -2512,6 +2523,8 @@ def table_failures(mod):
                 pass
             except Exception as exc:
                 fails.append('CRASH %s: %s :: %s' % (type(exc).__name__, exc, label))
+            if _stop():
+                return fails
     for label, cmd in ALLOWED:
         c = FX.sub(cmd)
         try:
@@ -2520,6 +2533,8 @@ def table_failures(mod):
             fails.append('WRONGLY BLOCKED: %s :: %s :: %s' % (label, cmd[:100], getattr(exc, 'reason', exc)))
         except Exception as exc:
             fails.append('CRASH %s: %s :: %s' % (type(exc).__name__, exc, label))
+        if _stop():
+            return fails
     return fails
 
 
@@ -3375,7 +3390,7 @@ class TestMutation(unittest.TestCase):
         self.assertEqual(bad, [], 'mutant anchors not unique / not present: %s' % bad)
         for name, old, new in MUTANTS:
             mutant = load_gate(GATE_SRC.replace(old, new, 1), name='mutant')
-            caught = bool(table_failures(mutant))
+            caught = bool(table_failures(mutant, stop_at_first=True))
             if not caught:
                 caught = self._caught_elsewhere(name, GATE_SRC.replace(old, new, 1))
             if not caught:

@@ -16,17 +16,19 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
+> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+
 | Key | Description |
 |-----|-------------|
 | `BOT_NAME` | The displayed name of the system |
 | `MAIN_AGENT_ID` | Identifier of the main coordinator agent |
 | `OWNER_NAME` | Name of the system owner |
-| `WEB_PORT` | Dashboard HTTP port (default: 3420) |
+| `WEB_PORT` | Dashboard HTTP port (default: 3420). Read at startup from the `WEB_PORT` environment variable, or else from `.env` |
 | `DASHBOARD_PUBLIC_URL` | Publicly reachable URL of the dashboard (e.g. via Tailscale) |
 | `DASHBOARD_LANG` | Default dashboard language (`hu` or `en`) |
 | `SCHEDULER_TZ` | Time zone for the scheduler (e.g. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Threshold in milliseconds after which an API response is flagged as slow |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence |
+| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour). Service environment only, not `.env` |
+| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Service environment only, not `.env` |
 
 ---
 
@@ -37,10 +39,10 @@ Communication channel and security settings. The **Login card** is shown at the 
 | Key | Description |
 |-----|-------------|
 | `CHANNEL_PROVIDER` | Message channel type (e.g. `telegram`) |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot API token |
-| `ALLOWED_CHAT_ID` | Comma-separated list of allowed Telegram chat IDs |
-| `MAIN_AGENT_ISOLATED_CONFIG` | Isolated config directory path for the main agent |
-| `MAIN_AGENT_CONFIG_DIR` | Path to the main agent's `.claude-config` directory |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot API token for the dashboard's own notifications. The main agent's channel bot reads its token from the channel configuration, so changing this value does not change that bot |
+| `ALLOWED_CHAT_ID` | The Telegram chat ID the system uses for its own messages (dashboard notifications, channel probes). Who may send commands to the bot is decided by the channel allowed-senders list, not by this value. Read from `.env` at startup; a value saved on this tab has no effect |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect, except with plan rotation: with two or more registered plans and a recorded active plan, the main agent uses that plan's config directory and needs no token. A set `MAIN_AGENT_CONFIG_DIR` takes precedence over this switch. Takes effect after a restart |
+| `MAIN_AGENT_CONFIG_DIR` | Optional explicit `CLAUDE_CONFIG_DIR` of the main agent (for example `~/.claude-bot`), for a bot with its own Claude login. Empty means the shared `~/.claude` only while `MAIN_AGENT_ISOLATED_CONFIG` is off; with it on, the plan or the isolated channels config directory wins. When set, it takes precedence over `MAIN_AGENT_ISOLATED_CONFIG` |
 
 ### Login card
 
@@ -68,12 +70,10 @@ Agent behavior parameters and heartbeat configuration.
 
 | Key | Description |
 |-----|-------------|
-| `HEARTBEAT_ENABLED` | Enable silent background checks |
-| `HEARTBEAT_INTERVAL_MINUTES` | Interval between heartbeat runs in minutes |
-| `HEARTBEAT_CALENDAR` | Include calendar check in the heartbeat |
-| `HEARTBEAT_EMAIL` | Include email check in the heartbeat |
-| `HEARTBEAT_KANBAN` | Include kanban status check in the heartbeat |
-| `HEARTBEAT_FULL_CHECK` | Run a full system review during the heartbeat |
+| `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
+| `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
+| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
+| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
 
@@ -94,7 +94,7 @@ The `KANBAN_WIP_*_COLOR` keys set the warning color of a column header when a WI
 | Key | Description |
 |-----|-------------|
 | `KANBAN_ARCHIVE_DONE_DAYS` | Days after which done-cards are automatically archived |
-| `KANBAN_ARCHIVED_MAX_ROWS` | Maximum number of archived cards to retain |
+| `KANBAN_ARCHIVED_MAX_ROWS` | Maximum number of cards shown at once in the archived card view (10 to 5000, default 500). Nothing is deleted |
 
 ### Aging
 
@@ -104,9 +104,9 @@ The `KANBAN_AGING_*` keys control the aging visualization (cards change color wh
 
 | Key | Description |
 |-----|-------------|
-| `KANBAN_SWIMLANE_DEFAULT_GROUP` | Default swimlane grouping (e.g. priority, agent) |
+| `KANBAN_SWIMLANE_DEFAULT_GROUP` | Grouping of the board when it loads: `none` (flat view, default), `assignee` or `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | Background color of swimlane dividers |
-| `KANBAN_LABEL_COLORS` | Custom label-to-color mappings as a JSON object |
+| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so a value saved on this tab has no effect |
 
 ### Ideas
 
@@ -129,7 +129,7 @@ Memory system and local Ollama vector generation settings.
 | `MEMORY_RERANK_CANDIDATE_FACTOR` | Candidates given to the reranker, as a multiple of the result count |
 | `MEMORY_RERANK_MAX_CANDIDATES` | Upper bound of candidates given to the reranker |
 | `MEMORY_RERANK_BUDGET_MS` | Longest a rerank may take before the search falls back to the order without it |
-| `WORKSPACE_DOCS_TTL_DAYS` | Days after which workspace documents are automatically deleted |
+| `WORKSPACE_DOCS_TTL_DAYS` | Days after which workspace documents are deleted automatically (default 14). Only closed documents, or documents with no task, are deleted; binary content is never deleted |
 | `WORKSPACE_DOC_RECALL_DEFAULT` | Whether workspace document recall is on by default |
 
 ---
@@ -142,8 +142,8 @@ Blackboard monitoring and stale-detection thresholds.
 
 | Key | Description |
 |-----|-------------|
-| `BB_SIGNAL_A_BB_HOURS` | Hours without blackboard activity before issuing signal A |
-| `BB_SIGNAL_A_MSG_HOURS` | Hours without inter-agent messages before issuing signal A |
+| `BB_SIGNAL_A_BB_HOURS` | Signal A: the agent's blackboard row is older than this many hours |
+| `BB_SIGNAL_A_MSG_HOURS` | Signal A: the agent sent a message within this many hours. Signal A needs both conditions: a recent message and an old blackboard row |
 | `BB_SIGNAL_B_ACTIVE_HOURS` | Hours of continuous "active" status before issuing signal B |
 
 ### Stale detection
@@ -162,7 +162,7 @@ Log retention, telemetry, and backup policies.
 |-----|-------------|
 | `AUDIT_LOG_RETENTION_DAYS` | Days to keep audit log entries (config changes, agent and hook audit, import runs, restore log). Approval events have their own setting, `APPROVAL_EVENTS_RETENTION_DAYS`. Kanban card events are not deleted (the card timeline and card token cost read them). A row's `trace_id` can be resolved to its spans only while the spans still exist (`OTEL_SPAN_RETENTION_DAYS`, 30 by default). The RBAC shadow log keeps 30 days, the token-usage shadow log 90 |
 | `APPROVAL_EVENTS_RETENTION_DAYS` | Days to keep approval events, the security journal of the approval flow (default 365, range 1 to 3650). Older entries are deleted by the daily sweep, including ones the OTLP log export has not sent yet (the sweep record counts them). Kept longer than the general audit log on purpose. Kanban card events are not deleted |
-| `AUDIT_LOG_MAX_ENTRIES` | Maximum number of audit log entries to retain |
+| `AUDIT_LOG_MAX_ENTRIES` | Upper limit of audit log entries the API returns, across all sources. Nothing is deleted; retention is `AUDIT_LOG_RETENTION_DAYS` |
 
 ### Token usage retention
 
@@ -200,7 +200,7 @@ The dashboard also reports its own HTTP server as the OpenTelemetry HTTP convent
 
 Only a fixed set of span attributes leaves the machine: tool name, MCP server and tool, message id, sender and recipient, model and the token counts. Anything else on a span is dropped. The input summary of a tool call (the start of a command, a file path, a URL) is not exported unless `OTEL_EXPORT_INPUT_SUMMARY` is on, and even then it is shortened to 120 characters with the credentials it recognises (`user:password@`, `curl -u`, Authorization, Bearer and Basic values, `password=` or `token=` style assignments) and the home directory removed. This scrub is a heuristic, not a guarantee: keep the switch off unless the collector is somewhere you trust with command lines. Every span and resource carries `marveen.tenant.id` (`unresolved` when the tenant could not be determined) and `service.instance.id` (a hash that names neither the host nor the install path).
 
-Logs are opt-in (`OTEL_EXPORT_LOGS`) and come from the audit tables only: approval events (`marveen.approval.*`: consumed, refused, denied), RBAC refusals and would-deny decisions (`marveen.rbac.denied`, `marveen.rbac.would-deny`; the allowed requests of non-admin callers are not sent), setting changes (`marveen.config.changed`, with the setting key only) the agent audit trail (`marveen.audit.<entity>.<action>`) the blackboard (`marveen.blackboard.<active|done|blocked>`, a blocked post is WARN; the agent and the status only, never the summary or the task reference), card moves on the kanban board (`marveen.kanban.card.moved`, the two statuses, a keyed hash of the card and of the actor as `marveen.kanban.card.hash` and `marveen.actor.hash`: one card can be followed through its columns, no title, description, comment or id leaves) and the refusals of the PreToolUse gates (`marveen.hook.deny`, with the gate name in `marveen.gate` and a reason code; the allow and context-handoff rows of the same table are not sent). A record carries the event name, a severity, the time and a few bounded identifiers (decision, role, permission, setting key, entity, action, tenant), nothing else. Content never leaves the database: old and new setting values, audit details, approval references and request paths are not even read. Every actor (user, token, device, agent) is replaced by `marveen.actor.hash`, a keyed hash with a salt that stays in the database, so the same actor is the same value in every record but the name cannot be read back. Switching the export on does not replay the past: the first run starts after the newest row of each table, and from then on rows are sent once, oldest first, and kept for the next try while the collector fails. The PreToolUse gates count their own verdicts (destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate), and the dashboard sends the running totals as the cumulative counter `marveen.gate.decisions` (`marveen.gate`, `marveen.gate.decision` = allow, deny or error, and for a deny or error `marveen.gate.reason` = denied, gate_error or exit_code), which is what an allow rate is made of. It is metrics, so it does not depend on `OTEL_EXPORT_LOGS`. The count is written by the gate process after it has decided; a failed or slow write is dropped and never changes what the gate decided (the cost is a few milliseconds per call). An allow also counts a call to a tool the gate does not inspect, and a deny that ends the gate by its own hard timeout is not counted. Nothing of the call the gate looked at (command, path, recipient) is ever stored.
+Logs are opt-in (`OTEL_EXPORT_LOGS`) and come from the audit tables only: approval events (`marveen.approval.*`: consumed, refused, denied), RBAC refusals and would-deny decisions (`marveen.rbac.denied`, `marveen.rbac.would-deny`; the allowed requests of non-admin callers are not sent), setting changes (`marveen.config.changed`, with the setting key only) the agent audit trail (`marveen.audit.<entity>.<action>`) the blackboard (`marveen.blackboard.<active|done|blocked>`, a blocked post is WARN; the agent and the status only, never the summary or the task reference), card moves on the kanban board (`marveen.kanban.card.moved`, the two statuses, a keyed hash of the card and of the actor as `marveen.kanban.card.hash` and `marveen.actor.hash`: one card can be followed through its columns, no title, description, comment or id leaves) and the refusals of the PreToolUse gates (`marveen.hook.deny`, with the gate name in `marveen.gate` and a reason code; the allow and context-handoff rows of the same table are not sent). A record carries the event name, a severity, the time and a few bounded identifiers (decision, role, permission, setting key, entity, action, tenant), nothing else. Content never leaves the database: old and new setting values, audit details, approval references and request paths are not even read. In the approval, RBAC, setting, agent audit and kanban records every actor (user, token, device, agent) is replaced by `marveen.actor.hash`, a keyed hash with a salt that stays in the database, so the same actor is the same value in every record but the name cannot be read back. The hook refusal and blackboard records carry the agent name in plain text (`marveen.agent.id`), as the traces do. Switching the export on does not replay the past: the first run starts after the newest row of each table, and from then on rows are sent once, oldest first, and kept for the next try while the collector fails. The PreToolUse gates count their own verdicts (destructive-gate, secret-read-gate, email-approval-gate, outgoing-copy-gate, auth-admin-gate, tenant-skill-gate), and the dashboard sends the running totals as the cumulative counter `marveen.gate.decisions` (`marveen.gate`, `marveen.gate.decision` = allow, deny or error, and for a deny or error `marveen.gate.reason` = denied, gate_error or exit_code), which is what an allow rate is made of. It is metrics, so it does not depend on `OTEL_EXPORT_LOGS`. The count is written by the gate process after it has decided; a failed or slow write is dropped and never changes what the gate decided (the cost is a few milliseconds per call). An allow also counts a call to a tool the gate does not inspect, and a deny that ends the gate by its own hard timeout is not counted. Nothing of the call the gate looked at (command, path, recipient) is ever stored.
 
 The dashboard's own log lines are a second, separate opt-in (`OTEL_EXPORT_APP_LOGS`), because they are free text. Only warn, error and fatal lines go out, in the scope `marveen.app` of the `marveen-dashboard` resource, and of each line only its MESSAGE TEMPLATE: the values pino fills in (`%s` arguments) and the fields bound to the call, which is where a call's data lives, are never read. The template is cleaned of credentials, the home directory, mailboxes, paths and long ids and cut to 160 characters, plus, when the line carries an error, its class name and a string `code` (`exception.type`, `marveen.log.error_code`), never its message or stack. This is a heuristic: a value built into the message string itself (a template literal) is the one thing it cannot recognise, which is why it is not part of `OTEL_EXPORT_LOGS`. The code is held to fixed messages for that reason: a CI ratchet (`scripts/log-message-literal-ratchet.py`) fails when a warn, error or fatal call has a message that is not a fixed string (a built value, or a variable) instead of binding the data as a field, and the call sites that did (the homoglyph warnings, the prober's stderr, the API error catalog, a few names) were rewritten. The scrub also removes stand-alone provider credentials (Anthropic/OpenAI `sk-`, GitHub, Slack, JSON web tokens, AWS key ids) and, in log text, long mixed letter-digit runs. Identical lines are folded into one record with `marveen.log.count`, the buffer keeps the last 500 different lines in memory (a restart empties it) and what had to be dropped is the counter `marveen.log.dropped`. The exporter's own lines are not captured, so an unreachable collector does not log about itself.
 
@@ -210,7 +210,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run) |
+| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run). The backup script reads it from the shell environment only, so a value saved on this tab has no effect |
 
 ---
 
