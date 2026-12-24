@@ -23,6 +23,8 @@ vi.mock('pg', () => ({
         return state.queryError ? Promise.reject(state.queryError) : Promise.resolve({ rows: state.rows })
       }
       end(): Promise<void> { state.ended++; return Promise.resolve() }
+      // the real client is an event emitter; the loader only needs its error listener to be attachable
+      on(): this { return this }
     },
   },
 }))

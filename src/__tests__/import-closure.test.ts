@@ -27,7 +27,7 @@ const BOOTSTRAPPED = [
 const RUNNER_SCRIPTS = [
   'scripts/setup.ts', 'scripts/status.ts', 'scripts/remote-access-enroll.ts', 'scripts/dashboard-url.ts',
   'scripts/agent-tokens.ts', 'scripts/install-seed-tenant.ts',
-  'scripts/budget-alert-check.ts', 'scripts/orphan-children-count.ts', 'scripts/claude-plan-rotate-check.ts', 'scripts/materialize-skills.ts',
+  'scripts/backup-keep.ts', 'scripts/budget-alert-check.ts', 'scripts/orphan-children-count.ts', 'scripts/claude-plan-rotate-check.ts', 'scripts/materialize-skills.ts',
   'scripts/tenant-count.ts',
   'scripts/migrate-sqlite-to-pg.ts',
   'scripts/regen-skills.ts',

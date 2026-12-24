@@ -11,9 +11,66 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Settings: read-only keys are refused by the API
+
+- **[API]** `POST /api/settings` refuses the keys that are read from the `.env` file only: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`,
+  `CHANNEL_PROVIDER`, `MAIN_AGENT_ID`, `OWNER_NAME` and `BOT_NAME`, and `WEB_PORT`, which is read from the process environment first and then from the `.env` file. They answer `400 not_supported` and nothing is
+  written to the database. Before, the save looked successful and changed nothing.
+- A stored row for one of these keys is never read. The settings page shows the value the running process uses; the field is
+  disabled and says that the value is set in the `.env` file and takes effect after a restart.
+- **[Migration]** On the first start, the stored rows of 15 keys that had no effect are removed once: the seven read-only keys
+  (`TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `CHANNEL_PROVIDER`, `MAIN_AGENT_ID`, `WEB_PORT`, `OWNER_NAME`, `BOT_NAME`), the three
+  keys that take effect from the dashboard now (`KANBAN_LABEL_COLORS`, `ALERT_THRESHOLD_MS`, `BACKUP_KEEP`: a value saved before
+  this release never took effect, so set it again on the dashboard), and five keys nothing reads from the dashboard
+  (`DEFAULT_REVERT_AFTER_MINUTES`, `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_CALENDAR_ID`).
+  Each removed value is written to the config change log; a secret is logged as `***` only. The main agent gets one notice that
+  names the removed keys and where each is read from. A failed removal stops the start.
+- Secret keys keep their behaviour: a non-admin still gets `403`, and the masked value the form re-submits is still a no-op.
+
+### Settings: three keys take effect from the dashboard
+
+- `KANBAN_LABEL_COLORS` is read on every request. A saved palette applies at the next request, without a restart. An empty
+  value falls back to one neutral colour.
+- `ALERT_THRESHOLD_MS` is read at every check. A saved value applies without a restart. The lowest value is 60000 ms; a smaller
+  one is raised to it.
+- `BACKUP_KEEP` is read by the backup script: the saved value first, then the `.env` value, then 30. A value that is not a
+  positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
+  deleted. A value in the environment of the backup script still overrides the saved one.
+- **[Ops]** A `BACKUP_KEEP` line in `.env` takes effect now. Before, the backup script ignored it. A `.env` that sets
+  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When the count is new or lower and that run would delete
+  an archive, nothing is deleted: the run names the number and notifies the main agent, and the same count prunes on a later
+  run once it has waited six hours. If the main agent cannot be notified, the run keeps every archive and exits with status 3.
+  A lower count set later on the dashboard gets the same hold. Check the value before you upgrade.
+- Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
+  always showed 30.
+
+### Removed: the legacy heartbeat scheduler
+
+- The native heartbeat scheduler in `src/heartbeat.ts` is removed. It was no longer started at boot; the heartbeat work runs in
+  the heartbeat sub-agent. The main process no longer imports or stops it. Nothing changes at runtime.
+- The helpers that only the scheduler used are removed with it. The pure formatters and the database-size judgement that the tests
+  use stay until their own removal is planned.
+
+### Security: ARTIFACT_HMAC_SECRET can be set in `.env`
+
+- **[Security]** `ARTIFACT_HMAC_SECRET` is read from the process environment, then from the `.env` file. A value shorter than
+  32 characters, an empty one included, is not used as the key: the dashboard token signs the view tokens instead, and a
+  warning is logged. Before, an empty value made the key empty. Setting a new key invalidates the view tokens in flight (they
+  live five minutes).
+
+### Configuration: saved settings apply again on PostgreSQL
+
+- On PostgreSQL, a setting saved on the dashboard was not applied at start: the boot read of the saved values ran without the
+  privileged context that the table requires, so the saved value was ignored and the .env value or the default was used. The
+  read now runs in a privileged context. After the upgrade, a value saved earlier takes effect at the next start, and it
+  overrides the .env value for these eight keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
+  HEARTBEAT_CALENDAR_ACCOUNT, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED. Before the first
+  start after the upgrade, check the first six on the Settings page. SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED are
+  not shown there; they apply only if the system_config table has a row with that key.
+
 ### Security: stricter path and command matching in the agent gates
 
-- The gates of the sub-agents and the fleet match paths and commands more strictly. A command that was refused before is still refused; some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
+- The gates of the sub-agents and the fleet match paths and commands more strictly. On a corpus of real commands, everything that was refused before is still refused; a few artificial word forms that cannot run a protected program are now read exactly and pass, and some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
 
 ### CI: the Python tests run only when a change can reach them
 
@@ -35,12 +92,14 @@ Extract a version for release: `npm run release-notes -- <version>`
   KANBAN_LABEL_COLORS, WORKSPACE_DOCS_TTL_DAYS, BB_SIGNAL_A_BB_HOURS, BB_SIGNAL_A_MSG_HOURS (its meaning was reversed) and
   AUDIT_LOG_MAX_ENTRIES. The heartbeat table listed six keys that do not exist; it now lists the real ones.
 - Fork guide F02 (English and Hungarian): "a value set on the dashboard always beats .env" now has its exceptions, and a new
-  section lists the keys that ignore a dashboard value. ARTIFACT_HMAC_SECRET, MARVEEN_ENV and TENANT_CONTEXT_MAX_AGE_SECONDS
-  are read from the service environment, not from .env.
+  section lists the keys that ignore a dashboard value. MARVEEN_ENV and TENANT_CONTEXT_MAX_AGE_SECONDS are read from the service
+  environment, not from .env. ARTIFACT_HMAC_SECRET is read from the service environment, then from .env.
 - .env.example: the same corrections. The duplicate MAIN_AGENT_MODEL block is removed, the removed TENANT_SKILL_FILES=all value
   and the reference to a missing federation document are removed, and GOOGLE_API_KEY is marked as not read by the code.
 - src/costops/README.md: budgets live in the cost_budgets table, not in costops-config.json.
-- No behaviour change: the keys whose dashboard value is ignored are still ignored. Their Settings descriptions and the docs now say so.
+- Keys whose dashboard value is ignored are still ignored; their Settings descriptions and the docs now say so. The behaviour
+  changes of this release are the sections above (the three keys that take effect, the `.env` value of `BACKUP_KEEP` and
+  `ARTIFACT_HMAC_SECRET`, the removed rows). The Doctor check below is a new diagnostic and changes no behaviour.
 
 ### Doctor: PostgreSQL password wall check
 

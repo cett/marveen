@@ -1,0 +1,95 @@
+// The Backups page retention Save button: the real web/modules/backups.js against a minimal fake DOM. A selection that still
+// matches the value the server reported sends nothing (an off-list value such as 7 from .env included); a changed selection
+// sends one POST with the new count.
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+
+type Fake = Record<string, any>
+let initBackups: () => void
+// set from the start: the import in beforeAll already fetches (the language file), before the first beforeEach
+let els: Record<string, Fake> = {}
+let calls: { url: string; method: string; body?: string }[] = []
+let storedValue = '30'
+
+function makeEl(): Fake {
+  const listeners: Record<string, Array<() => unknown>> = {}
+  const el: Fake = {
+    textContent: '', value: '', hidden: false, disabled: false, dataset: {}, options: [] as Fake[],
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener(type: string, fn: () => unknown) { (listeners[type] ??= []).push(fn) },
+    listeners,
+    replaceChildren(...nodes: Fake[]) {
+      el.options = nodes
+      const sel = nodes.find((n) => n.selected)
+      if (sel) el.value = sel.value
+    },
+    appendChild() {}, remove() {}, focus() {}, scrollIntoView() {}, querySelectorAll: () => [], closest: () => null,
+  }
+  return el
+}
+
+function answer(url: string) {
+  if (url.startsWith('/api/settings')) {
+    return { settings: [{ key: 'BACKUP_KEEP', value: storedValue }] }
+  }
+  return { ok: true, backups: [], settings: [] }
+}
+
+async function flush() {
+  await new Promise((resolve) => setTimeout(resolve, 10))
+}
+
+beforeAll(async () => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+  vi.stubGlobal('document', {
+    getElementById(id: string) {
+      els[id] ??= makeEl()
+      return els[id]
+    },
+    createElement: () => makeEl(),
+    body: { appendChild() {} },
+  })
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: { method?: string; body?: string }) => {
+    calls.push({ url, method: init?.method ?? 'GET', body: init?.body })
+    const body = answer(url)
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })
+  }))
+  // @ts-expect-error a browser ES module without type declarations
+  ;({ initBackups } = await import('../../web/modules/backups.js'))
+})
+
+beforeEach(() => {
+  els = {}
+  calls = []
+  els.backupsKeepSelect = makeEl()
+  els.backupsKeepSelect.options = ['10', '30', '60', '180'].map((v) => ({ value: v }))
+})
+
+async function openAndSave(stored: string, chosen: string) {
+  storedValue = stored
+  initBackups()
+  await flush()
+  els.backupsKeepSelect.value = chosen
+  for (const fn of els.backupsSaveSettingsBtn.listeners.click ?? []) fn()
+  await flush()
+  return calls.filter((c) => c.method === 'POST' && c.url === '/api/settings')
+}
+
+describe('backups retention Save button', () => {
+  it('an unchanged choice sends nothing', async () => {
+    const posts = await openAndSave('30', '30')
+    expect(posts).toHaveLength(0)
+  })
+
+  it('an unchanged off-list value (7 from .env) sends nothing and is not replaced by 10', async () => {
+    const posts = await openAndSave('7', '7')
+    expect(posts).toHaveLength(0)
+    expect(els.backupsKeepSelect.value).toBe('7')
+  })
+
+  it('a changed choice sends one POST with the new count', async () => {
+    const posts = await openAndSave('30', '60')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(posts[0].body ?? '{}')).toEqual({ key: 'BACKUP_KEEP', value: '60' })
+  })
+})

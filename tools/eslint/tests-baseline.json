@@ -80,12 +80,6 @@
   "src/__tests__/graph-mail-io.test.ts": {
     "require-await": 5
   },
-  "src/__tests__/heartbeat-io.test.ts": {
-    "require-await": 2
-  },
-  "src/__tests__/heartbeat-unit.test.ts": {
-    "require-await": 1
-  },
   "src/__tests__/import-crawler-confluence.test.ts": {
     "no-misused-promises": 19,
     "require-await": 14

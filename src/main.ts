@@ -25,7 +25,6 @@ import { refusalExitCode } from './db/pg/url.js'
 import { flushLedgerSpool } from './conversation-ledger-spool.js'
 import { backfillWorkspaceDocs } from './db/workspace.js'
 import { runDecaySweep, runDailyDigest } from './memory.js'
-import { initHeartbeat, stopHeartbeat } from './heartbeat.js'
 import { ensureHeartbeatAgent, shouldBootHeartbeatAgent, HEARTBEAT_AGENT_NAME } from './web/heartbeat-agent-scaffold.js'
 import { startAgentProcess } from './web/agent-process.js'
 import { renameSharedCredentialsIfSafe, fleetTokenBootPass } from './web/claude-credentials-guard.js'
@@ -420,13 +419,12 @@ function releaseLock(): void {
 // Module-scope runtime state + shutdown hook. Kept out of main() so the
 // main().catch handler can reach shutdown when an async init step rejects
 // after partial state was already wired up (e.g. initDatabase throws after
-// acquireLock wrote the pidfile -- we still need to drop the heartbeat /
-// digest timers and release the pidfile on the way out).
+// acquireLock wrote the pidfile -- we still need to drop the digest timers
+// and release the pidfile on the way out).
 let decayInterval: NodeJS.Timeout | null = null
 let digestTimer: NodeJS.Timeout | null = null
 let digestInterval: NodeJS.Timeout | null = null
 let scheduledRunSnapshotSweepInterval: NodeJS.Timeout | null = null
-let heartbeatStarted = false
 let webServer: HttpServer | null = null
 let shuttingDown = false
 let exitCode = 0
@@ -442,9 +440,6 @@ const shutdown = (signal?: string): void => {
   try {
     shuttingDown = true
     logger.info('Leallitas...')
-    if (heartbeatStarted) {
-      try { stopHeartbeat() } catch (err) { logger.warn({ err }, 'stopHeartbeat threw during shutdown') }
-    }
     try { stopInviteMonitor() } catch (err) { logger.warn({ err }, 'stopInviteMonitor threw during shutdown') }
     try { stopChannelRequestWatcher() } catch (err) { logger.warn({ err }, 'stopChannelRequestWatcher threw during shutdown') }
     try { stopStoreWatcher() } catch (err) { logger.warn({ err }, 'stopStoreWatcher threw during shutdown') }
@@ -626,12 +621,9 @@ async function main(): Promise<void> {
 
   // Heartbeat -- 2026-06-02 architecture switch: the dedicated channel-less
   // `heartbeat` sub-agent now handles the hourly summary via the scheduled-
-  // task runner. The legacy native scheduler (initHeartbeat) was the source
-  // of the Marveen self-poll loop that caused channel-disconnect every fire
-  // (see commit history #237/#250/#252/#253/#255 for the abandoned
-  // isolation-chain attempt). We keep the native module imported so other
-  // code paths that reference its exports still compile, but we do NOT
-  // start its scheduler.
+  // task runner. The legacy native scheduler was the source of the Marveen
+  // self-poll loop that caused channel-disconnect every fire; it has been
+  // removed, and nothing here starts a heartbeat timer.
   // The heartbeat sub-agent is OFF by default. It auto-starts only when it
   // is explicitly opted in (HEARTBEAT_AGENT_ENABLED) AND this host owns the
   // respawn gate -- a fresh or upgrading install must not silently spawn a
@@ -705,8 +697,8 @@ main().catch((err) => {
     logger.info({ peerPid: err.peerPid }, 'Peer dashboard already claimed the pidfile, exiting quietly')
     process.exit(0)
   }
-  // Route through shutdown() so any partial init (heartbeat, digest
-  // timers, decay interval) is drained before exit. shutdown() is
+  // Route through shutdown() so any partial init (digest timers, decay
+  // interval) is drained before exit. shutdown() is
   // idempotent and no-ops if a signal handler already ran; in that case
   // we must NOT overwrite the exit code the handler already chose --
   // otherwise a clean SIGTERM plus a concurrent unrelated async rejection

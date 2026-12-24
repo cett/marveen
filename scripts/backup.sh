@@ -48,7 +48,7 @@
 # Output: backups/claudeclaw-YYYYmmdd-HHMMSS.tar.gz
 #         backups/claudeclaw-YYYYmmdd-HHMMSS.sha256      (archive checksum)
 #         backups/claudeclaw-YYYYmmdd-HHMMSS.vault-key   (only when a vault exists)
-# Retention: keeps the most recent BACKUP_KEEP archives (default 30), prunes the rest.
+# Retention: keeps the most recent archives (the BACKUP_KEEP count, see below), prunes the rest. No valid count: nothing is pruned.
 #
 # Restore (preserve modes so the 0600 token files stay private):
 #   tar -xpzf <archive> -C /tmp/restore        # inspect first
@@ -73,17 +73,30 @@ fi
 BACKUP_DIR="${REPO_ROOT}/backups"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ARCHIVE="${BACKUP_DIR}/claudeclaw-${STAMP}.tar.gz"
-# Retention count: override with BACKUP_KEEP env var (default 30).
-KEEP="${BACKUP_KEEP:-30}"
-# Refuse a bad count BEFORE anything is written. 0 would make the retention below prune the archive just written (exit 0,
-# no backup); a non-number breaks the arithmetic after the archive exists; 010 would be read as octal (8). Only a positive
-# whole number without leading zeros is a retention count (an empty BACKUP_KEEP already fell back to the default above).
-# At most 9 digits: bash arithmetic is 64-bit, so a 19 or 20 digit value passes a bare digit check, wraps in the
-# KEEP + 1 of the retention line below (2^64 becomes 0, so `tail -n +1`), and the retention then deletes EVERY archive
-# and still exits 0. 999999999 is far above any real retention count.
-if ! [[ "${KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then
-  echo "backup: ABORT -- BACKUP_KEEP must be a positive whole number without leading zeros, at most 9 digits (the default is 30), got '${KEEP}'" >&2
-  exit 2
+# Retention count. A BACKUP_KEEP set in the shell environment wins. Otherwise the count comes from the stored value, then the
+# .env value, then 30: scripts/backup-keep.ts decides it (run through the config runner). When no valid count comes out
+# (no database, the one-time settings purge has not run yet, a bad value), the archive is still written and NOT pruned:
+# a fallback to 30 could delete archives the operator meant to keep.
+KEEP=""
+if [[ -n "${BACKUP_KEEP:-}" ]]; then
+  KEEP="${BACKUP_KEEP}"
+  # Refuse a bad count BEFORE anything is written. 0 would make the retention below prune the archive just written (exit 0,
+  # no backup); a non-number breaks the arithmetic after the archive exists; 010 would be read as octal (8). Only a positive
+  # whole number without leading zeros is a retention count (an empty BACKUP_KEEP takes the stored or default count below).
+  # At most 9 digits: bash arithmetic is 64-bit, so a 19 or 20 digit value passes a bare digit check, wraps in the
+  # KEEP + 1 of the retention line below (2^64 becomes 0, so `tail -n +1`), and the retention then deletes EVERY archive
+  # and still exits 0. 999999999 is far above any real retention count.
+  if ! [[ "${KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "backup: ABORT -- BACKUP_KEEP must be a positive whole number without leading zeros, at most 9 digits (the default is 30), got '${KEEP}'" >&2
+    exit 2
+  fi
+else
+  if [[ -x "${REPO_ROOT}/node_modules/.bin/tsx" ]] && STORE_KEEP="$(cd "${REPO_ROOT}" && "${REPO_ROOT}/node_modules/.bin/tsx" scripts/with-config.ts backup-keep)"; then
+    if [[ "${STORE_KEEP}" =~ ^[1-9][0-9]{0,8}$ ]]; then KEEP="${STORE_KEEP}"; fi
+  fi
+  if [[ -z "${KEEP}" ]]; then
+    echo "backup: NOTICE -- no retention this run: no valid BACKUP_KEEP in the database, the .env file or the environment; the archive is kept and nothing is pruned" >&2
+  fi
 fi
 VAULT_KEY_OUT="${ARCHIVE%.tar.gz}.vault-key"
 # Keychain item of the vault master key. Keep in sync with src/web/keychain.ts
@@ -393,8 +406,80 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 
 # Keep the newest ${KEEP} archives, drop the rest. while-read (not mapfile)
 # for macOS bash 3.2 compatibility. Remove the .sha256 sidecar alongside.
-ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
-  [[ -z "${f}" ]] && continue
-  rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
-  echo "backup: pruned $(basename "${f}")"
-done
+#
+# Retention guard. State of one run: A = applied count (.applied-keep, empty when none), P = pending "count unixtime"
+# (.pending-keep), K = BACKUP_KEEP, T = archives that would be pruned (archives - K, when positive). The rows are checked top
+# to bottom; the first that matches decides:
+#
+#   | T   | condition                                  | action this run                              | writes                         |
+#   |-----|--------------------------------------------|----------------------------------------------|--------------------------------|
+#   | 0   | (none)                                     | nothing to prune                             | A = K if A empty or K >= A; P removed |
+#   | >=1 | K >= A (A set)                             | prune now (unchanged or raised count)        | A = K; P removed               |
+#   | >=1 | P = K and P is at least 6 h old            | prune now (the held count has waited)        | A = K; P removed               |
+#   | >=1 | otherwise (no record, or lower K not yet waited) | HELD: notify, nothing pruned           | P = K now, unless P already = K |
+#   | >=1 | HELD, but the notice cannot be delivered   | exit 3, every archive kept                   | nothing                        |
+#
+# So a new or lower count is announced once, then prunes on the next run at least 6 h later, and from then on it is the applied
+# count: later runs prune daily without a notice. A lower count that deletes nothing (T = 0) is not recorded, so its first real
+# deletion is held. The daily rotation (K = A, one new archive, one old one out) is the second row.
+APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
+PENDING_FILE="${BACKUP_DIR}/.pending-keep"
+PENDING_MIN_AGE_S=21600
+# BACKUP_NOTIFY_CMD: test hook (a stub that gets the message as its argument and returns its status); empty = the main
+# agent through agent-api.sh. Returns 0 when the notice went out.
+notify_main() {
+  if [[ -n "${BACKUP_NOTIFY_CMD:-}" ]]; then
+    "${BACKUP_NOTIFY_CMD}" "$1"
+    return $?
+  fi
+  bash "${REPO_ROOT}/scripts/agent-api.sh" --agent "${MAIN_AGENT_ID}" POST /api/messages \
+    "{\"from\":\"${MAIN_AGENT_ID}\",\"to\":\"${MAIN_AGENT_ID}\",\"content\":\"$1\"}" >/dev/null 2>&1
+}
+if [[ -n "${KEEP}" ]]; then
+  TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  # A record is valid only when the whole file is one count (pending: a count and a Unix time). Anything else is no record.
+  APPLIED=""
+  APPLIED_RAW="$(cat "${APPLIED_FILE}" 2>/dev/null || true)"
+  if [[ "${APPLIED_RAW}" =~ ^[1-9][0-9]{0,8}$ ]]; then APPLIED="${APPLIED_RAW}"; fi
+  PENDING=""
+  PENDING_AT=0
+  PENDING_RAW="$(cat "${PENDING_FILE}" 2>/dev/null || true)"
+  if [[ "${PENDING_RAW}" =~ ^([1-9][0-9]{0,8})[[:space:]]+([0-9]{1,12})$ ]]; then
+    PENDING="${BASH_REMATCH[1]}"
+    PENDING_AT="${BASH_REMATCH[2]}"
+  fi
+  NOW="$(date +%s)"
+  HOLD=0
+  if [[ "${TO_PRUNE:-0}" -ge 1 ]]; then
+    if [[ -n "${APPLIED}" ]] && [[ "${KEEP}" -ge "${APPLIED}" ]]; then
+      HOLD=0   # not lower than the count already applied
+    elif [[ -n "${PENDING}" ]] && [[ "${PENDING}" == "${KEEP}" ]] && (( NOW - PENDING_AT >= PENDING_MIN_AGE_S )); then
+      HOLD=0   # held before with this same count, and it has waited long enough
+    else
+      HOLD=1
+    fi
+  fi
+  if [[ "${HOLD}" -eq 1 ]]; then
+    echo "backup: NOTICE -- ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}); nothing is pruned in this run; the same count prunes on a later run after ${PENDING_MIN_AGE_S} seconds" >&2
+    if ! notify_main "[backup] ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}). Nothing was pruned in this run. The same count prunes on a later run, once it has waited 6 hours, unless BACKUP_KEEP changes again."; then
+      echo "backup: ERROR -- retention held and the main agent could not be notified; every archive is kept and the count is not recorded as pending" >&2
+      exit 3
+    fi
+    if [[ "${PENDING}" != "${KEEP}" ]]; then
+      ( umask 077; echo "${KEEP} ${NOW}" > "${PENDING_FILE}" ) || echo "backup: WARNING -- could not record the pending count in ${PENDING_FILE}" >&2
+    fi
+  else
+    ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+      [[ -z "${f}" ]] && continue
+      rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
+      echo "backup: pruned $(basename "${f}")"
+    done
+    rm -f "${PENDING_FILE}"
+    # A run that deleted is recorded, also a lower count (it was announced and confirmed; keeping the higher applied count would
+    # hold every later deletion again). A lower count that deletes nothing is not recorded: the applied count stays the higher
+    # one, so its first deletion is held.
+    if [[ "${TO_PRUNE:-0}" -ge 1 ]] || [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -ge "${APPLIED}" ]]; then
+      ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
+    fi
+  fi
+fi

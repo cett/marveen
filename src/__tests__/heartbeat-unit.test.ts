@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, readFileSync, statSync, mkdtempSync } from 'node:fs'
+import { readFileSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import Database from 'better-sqlite3'
@@ -24,15 +24,12 @@ const ROOT = join(__dirname, '..', '..')
 
 // --- heartbeat-claude-json-bridge fixtures ---
 
-const HB_SRC = readFileSync(join(__dirname, '../heartbeat.ts'), 'utf-8')
 const CFG_SRC = readFileSync(join(__dirname, '../web/agent-config.ts'), 'utf-8')
 
 // --- heartbeat-oauth-token fixtures ---
 
 // Security contracts -- enforced on the canonical implementation in claude-credentials.ts
 const SRC_CREDS = readFileSync(join(__dirname, '../web/claude-credentials.ts'), 'utf-8')
-// Heartbeat-level contracts -- call site in ensureHeartbeatWorkerCwd
-const SRC_HEARTBEAT = readFileSync(join(__dirname, '../heartbeat.ts'), 'utf-8')
 
 // --- heartbeat-hot-memory-count fixtures ---
 
@@ -73,56 +70,6 @@ const SCAFFOLD = readFileSync(join(ROOT, 'src', 'web', 'heartbeat-agent-scaffold
 //     projects[PROJECT_ROOT] under projects[HEARTBEAT_AGENT_CWD].
 //   - Plus: dashboard-hide sentinel so the heartbeat-worker dir doesn't
 //     pollute the agent list (Szabi 14:31 ask).
-describe('heartbeat ~/.claude.json bridge (2026-06-02 14:27 regression fix)', () => {
-  it('reads the real ~/.claude.json from HOME (not from CLAUDE_CONFIG_DIR)', () => {
-    expect(HB_SRC).toMatch(/homedir\(\),\s*'\.claude\.json'/)
-  })
-
-  it('writes the parsed JSON into HEARTBEAT_CONFIG_DIR/.claude.json with mode 0600', () => {
-    expect(HB_SRC).toMatch(/HEARTBEAT_CONFIG_DIR.*\.claude\.json/s)
-    // The auth-equivalent file must have the same 0600 mode as
-    // .credentials.json -- a world-readable .claude.json with the
-    // oauthAccount key would leak the user id.
-    const start = HB_SRC.indexOf('heartbeatClaudeJsonPath')
-    expect(start).toBeGreaterThan(0)
-    // The next writeFileSync that targets heartbeatClaudeJsonPath must
-    // pass mode 0o600. Slice from the first `writeFileSync(heartbeatClaudeJsonPath`
-    // to the end of that call and look for 0o600 anywhere inside.
-    const writeIdx = HB_SRC.indexOf('writeFileSync(heartbeatClaudeJsonPath', start)
-    expect(writeIdx).toBeGreaterThan(0)
-    const callEnd = HB_SRC.indexOf('})', writeIdx)
-    expect(callEnd).toBeGreaterThan(writeIdx)
-    const callBody = HB_SRC.slice(writeIdx, callEnd + 2)
-    expect(callBody).toMatch(/0o600/)
-  })
-
-  it('duplicates projects[PROJECT_ROOT] into projects[HEARTBEAT_AGENT_CWD]', () => {
-    // The Claude Code TUI keys project-scope MCPs by absolute cwd. The
-    // heartbeat sub-agent runs in agents/heartbeat-worker, so an empty
-    // entry there means no MCPs visible. Duplicating the PROJECT_ROOT
-    // entry under the new key lets the sub-agent inherit Marveen's
-    // Gmail + Calendar MCPs without any other change.
-    expect(HB_SRC).toMatch(/projects\[PROJECT_ROOT\]/)
-    expect(HB_SRC).toMatch(/projects\[HEARTBEAT_AGENT_CWD\]/)
-  })
-
-  it('refuses to clobber an existing projects[HEARTBEAT_AGENT_CWD] entry', () => {
-    // If a prior tick wrote a curated entry we should not stomp it.
-    // Guard with `!projects[HEARTBEAT_AGENT_CWD]` (only set when absent).
-    expect(HB_SRC).toMatch(/!\s*projects\[HEARTBEAT_AGENT_CWD\]/)
-  })
-
-  it('failure to copy ~/.claude.json is non-fatal (warn, do not abort)', () => {
-    // The auth path is still good (CLAUDE_CONFIG_DIR + .credentials.json),
-    // so a parse error on ~/.claude.json must not break the heartbeat.
-    // Warn and continue.
-    const idx = HB_SRC.indexOf('failed to materialise .claude.json')
-    expect(idx).toBeGreaterThan(0)
-    const window = HB_SRC.slice(Math.max(0, idx - 200), idx)
-    expect(window).toMatch(/catch/)
-  })
-})
-
 describe('dashboard-hide sentinel (Szabi 2026-06-02 14:31 ask)', () => {
   it('agent-config exports HIDDEN_AGENT_SENTINEL', () => {
     expect(CFG_SRC).toMatch(/export const HIDDEN_AGENT_SENTINEL = '\.hidden-from-dashboard'/)
@@ -133,17 +80,6 @@ describe('dashboard-hide sentinel (Szabi 2026-06-02 14:31 ask)', () => {
     expect(CFG_SRC).toMatch(/existsSync\(join\(AGENTS_BASE_DIR,\s*f,\s*HIDDEN_AGENT_SENTINEL\)\)/)
   })
 
-  it('heartbeat ensures the sentinel exists in agents/heartbeat-worker/', () => {
-    expect(HB_SRC).toMatch(/sentinelPath\s*=\s*join\(HEARTBEAT_AGENT_CWD,\s*'\.hidden-from-dashboard'\)/)
-    expect(HB_SRC).toMatch(/writeFileSync\(sentinelPath/)
-  })
-
-  it('sentinel write is idempotent (skip if already present)', () => {
-    const idx = HB_SRC.indexOf('sentinelPath')
-    expect(idx).toBeGreaterThan(0)
-    const window = HB_SRC.slice(idx, idx + 400)
-    expect(window).toMatch(/!existsSync\(sentinelPath\)/)
-  })
 })
 
 // HBMEMBLIND819: the heartbeat's "new hot memories (1h)" line said 0 for
@@ -244,9 +180,7 @@ describe('wiring contract: the number flows endpoint -> agent, never agent -> qu
 // are split across the two source files accordingly.
 describe('heartbeat OAuth bridge from Keychain to .credentials.json (#250 follow-up)', () => {
   it('helper is defined in claude-credentials.ts (consolidated from heartbeat.ts per issue #5)', () => {
-    // The implementation lives in the shared module; heartbeat.ts imports it.
     expect(SRC_CREDS).toMatch(/function readClaudeCodeOauthJson\(\)/)
-    expect(SRC_HEARTBEAT).toMatch(/readClaudeCodeOauthJson/)
   })
 
   it('shells out to /usr/bin/security via execFileSync (no shell, no string interpolation)', () => {
@@ -274,40 +208,6 @@ describe('heartbeat OAuth bridge from Keychain to .credentials.json (#250 follow
     expect(body).not.toMatch(/logger\.[a-z]+\(\s*\{\s*err\b/)
   })
 
-  it('writes the JSON to $HEARTBEAT_CONFIG_DIR/.credentials.json (NOT to an env var)', () => {
-    expect(SRC_HEARTBEAT).toMatch(/\.credentials\.json/)
-    // The env-var injection attempt was proved wrong (Marveen 13:00-13:20
-    // A/B test: bare JSON in CLAUDE_CODE_OAUTH_TOKEN -> 401 "Invalid
-    // bearer token"). The token name may still appear in comments
-    // documenting the dead path; what must NOT exist is an assignment
-    // to the runAgent env carrying that name.
-    expect(SRC_HEARTBEAT).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN\s*[:=]/)
-  })
-
-  it('writes the credentials file with mode 0600 (owner-only read/write)', () => {
-    expect(SRC_HEARTBEAT).toMatch(/mode:\s*0o600/)
-  })
-
-  it('still passes CLAUDE_CONFIG_DIR to runAgent (the #250 isolation gate stays in force)', () => {
-    expect(SRC_HEARTBEAT).toMatch(/CLAUDE_CONFIG_DIR:\s*HEARTBEAT_CONFIG_DIR/)
-  })
-
-  it('credentials write happens inside ensureHeartbeatWorkerCwd, AFTER the symlink tree is built', () => {
-    // Both the symlink loop and the credentials write must live in the
-    // same setup function so a missing dir is created exactly once.
-    const start = SRC_HEARTBEAT.indexOf('function ensureHeartbeatWorkerCwd')
-    const closeIdx = SRC_HEARTBEAT.indexOf('\n}\n', start)
-    const body = SRC_HEARTBEAT.slice(start, closeIdx)
-    expect(body).toMatch(/symlinkSync/)
-    expect(body).toMatch(/readClaudeCodeOauthJson\(\)/)
-    expect(body).toMatch(/\.credentials\.json/)
-    // Sanity: the credentials write must come AFTER the settings.json
-    // write so a parse-error on settings.json does not abort the auth
-    // material write half-way through.
-    const settingsIdx = body.indexOf('settingsPath')
-    const credIdx = body.indexOf('credPath')
-    expect(credIdx).toBeGreaterThan(settingsIdx)
-  })
 })
 
 // Live integration sanity (darwin only): exercise ensureHeartbeatWorkerCwd
@@ -315,36 +215,6 @@ describe('heartbeat OAuth bridge from Keychain to .credentials.json (#250 follow
 // .credentials.json is mode 0600 and contains the expected top-level
 // `claudeAiOauth` key. We do NOT log the JSON content; we only inspect
 // keys/permissions.
-describe('ensureHeartbeatWorkerCwd materialises Keychain JSON (live, darwin only)', () => {
-  const skip = process.platform !== 'darwin'
-
-  it.skipIf(skip)('writes .credentials.json with mode 0600 + claudeAiOauth key', async () => {
-    // The function uses fixed PROJECT_ROOT-derived paths, so we can't
-    // sandbox it cleanly without invoking the real module. Instead,
-    // observe the file the production code path produces on the next
-    // heartbeat tick. If a previous deploy already created it, the
-    // mode/key check is still a valid contract.
-    const credPath = join(__dirname, '..', '..', 'agents', 'heartbeat-worker', '.claude-config', '.credentials.json')
-    if (!existsSync(credPath)) {
-      // First-run case: the file appears only after a real
-      // ensureHeartbeatWorkerCwd call. Skip rather than spawn one from
-      // a unit test (the module has init-time side effects we don't
-      // want here).
-      return
-    }
-    const st = statSync(credPath)
-    const mode = st.mode & 0o777
-    expect(mode).toBe(0o600)
-    const parsed = JSON.parse(readFileSync(credPath, 'utf-8'))
-    expect(parsed).toHaveProperty('claudeAiOauth')
-    expect(parsed.claudeAiOauth).toHaveProperty('accessToken')
-    // refreshToken is what lets the sub-agent renew without re-reading
-    // the Keychain. Its absence would defeat the whole point of writing
-    // the JSON blob rather than just an accessToken.
-    expect(parsed.claudeAiOauth).toHaveProperty('refreshToken')
-  })
-})
-
 // HBKANBANDRIFT819: the 16:42 heartbeat reported waiting:12 against a real
 // 280. The endpoint's counts were CORRECT -- but the payload was ~31KB (board
 // titles here run to 15KB each) and `counts` serialized LAST, so a reader

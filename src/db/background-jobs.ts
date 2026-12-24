@@ -67,6 +67,7 @@ export const BACKGROUND_JOBS = {
   'background-task': { file: 'src/web/routes/background-tasks.ts', role: 'agent', note: 'poll and timeout of one background task of an agent' },
   'boot-sequence': { file: 'src/main.ts', role: 'system', note: 'the fire-and-forget backfills and passes started while the dashboard boots' },
   'pg-boot-caches': { file: 'src/db/pg-boot.ts', role: 'system', note: 'the three process-wide caches (system_config, model_profile_map, agent_settings) read whole at boot: a global read, which an empty context sees as zero rows under row-level security' },
+  'settings-inert-purge': { file: 'src/db/index.ts', role: 'system', note: 'one-time boot purge of the stored values of the read-only settings; writes system_config and its journal' },
   'boot-importers': { file: 'src/db/index.ts', role: 'system', note: 'the one-time imports of the PostgreSQL boot (cost budgets file, claude plans seed): they write global rows and read D2 tables' },
   'dashboard-token-bootstrap': { file: 'src/web.ts', role: 'system', note: 'enrolls the dashboard own token into api_tokens at boot, before the listen (a failure falls back to the file token, logged)' },
   'rbac-mode-load': { file: 'src/web/rbac-mode.ts', role: 'system', note: 'the boot read and seed of the RBAC mode row in system_config (the refresh timer is rbac-mode-refresh)' },
@@ -99,7 +100,6 @@ export type AgentJobName = { [K in BackgroundJobName]: (typeof BACKGROUND_JOBS)[
 
 /** Files that own an interval or a watcher and never reach a facade call (static pass, confirmed by the counter in operation). */
 export const NOT_DB_TIMER_FILES: Record<string, string> = {
-  'src/heartbeat.ts': 'legacy native heartbeat: initHeartbeat is imported but never started (src/main.ts)',
   'src/web/agent-process-identity.ts': 'tmux polling',
   'src/web/channel-health-monitor.ts': 'tmux pane checks',
   'src/web/channel-invites.ts': 'invite files',

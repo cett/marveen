@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` were removed: nothing reads them, and a stored value is deleted at the next start.
 
 | Key | Description |
 |-----|-------------|
@@ -27,8 +27,7 @@ Core system configuration: agent identifiers, network settings, and operating mo
 | `DASHBOARD_PUBLIC_URL` | Publicly reachable URL of the dashboard (e.g. via Tailscale) |
 | `DASHBOARD_LANG` | Default dashboard language (`hu` or `en`) |
 | `SCHEDULER_TZ` | Time zone for the scheduler (e.g. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour). Service environment only, not `.env` |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Service environment only, not `.env` |
+| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour; minimum 60000). Takes effect without a restart. Source order: the saved value, then `.env`, then the service environment |
 
 ---
 
@@ -39,8 +38,8 @@ Communication channel and security settings. The **Login card** is shown at the 
 | Key | Description |
 |-----|-------------|
 | `CHANNEL_PROVIDER` | Message channel type (e.g. `telegram`) |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot API token for the dashboard's own notifications. The main agent's channel bot reads its token from the channel configuration, so changing this value does not change that bot |
-| `ALLOWED_CHAT_ID` | The Telegram chat ID the system uses for its own messages (dashboard notifications, channel probes). Who may send commands to the bot is decided by the channel allowed-senders list, not by this value. Read from `.env` at startup; a value saved on this tab has no effect |
+| `TELEGRAM_BOT_TOKEN` | The bot token the dashboard uses for its own messages. Set it in the install `.env` file, then restart. The main bot reads its token from `~/.claude/channels/telegram/.env`, so change both. If the channel coordinator is installed, run `install-channel-coordinator.sh` again too |
+| `ALLOWED_CHAT_ID` | The dashboard sends its notifications and probes here, and the memories are listed under this ID. Set it in the install `.env` file, then restart. Who may write to the bot is decided by the channel's `access.json` `allowFrom` list, not by this value |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect, except with plan rotation: with two or more registered plans and a recorded active plan, the main agent uses that plan's config directory and needs no token. A set `MAIN_AGENT_CONFIG_DIR` takes precedence over this switch. Takes effect after a restart |
 | `MAIN_AGENT_CONFIG_DIR` | Optional explicit `CLAUDE_CONFIG_DIR` of the main agent (for example `~/.claude-bot`), for a bot with its own Claude login. Empty means the shared `~/.claude` only while `MAIN_AGENT_ISOLATED_CONFIG` is off; with it on, the plan or the isolated channels config directory wins. When set, it takes precedence over `MAIN_AGENT_ISOLATED_CONFIG` |
 
@@ -72,8 +71,6 @@ Agent behavior parameters and heartbeat configuration.
 |-----|-------------|
 | `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
-| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
-| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
 
@@ -106,7 +103,7 @@ The `KANBAN_AGING_*` keys control the aging visualization (cards change color wh
 |-----|-------------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | Grouping of the board when it loads: `none` (flat view, default), `assignee` or `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | Background color of swimlane dividers |
-| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so a value saved on this tab has no effect |
+| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Takes effect at the next request, without a restart |
 
 ### Ideas
 
@@ -210,7 +207,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30; anything else makes the backup refuse to run). The backup script reads it from the shell environment only, so a value saved on this tab has no effect |
+| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30). Takes effect at the next backup run, without a restart. A value in the environment of the backup script overrides it, and a bad value there makes the backup refuse to run. A bad saved or `.env` value prunes nothing |
 
 ---
 

@@ -29,7 +29,8 @@ import { HEARTBEAT_AGENT_NAME } from '../heartbeat-principal.js'
 import { dbWarnMB, judgeDbSize } from '../../heartbeat-db-threshold.js'
 import { MAX_ASSIGNEE_LENGTH, refuseBodyAssignee, refuseForeignAssignee, refuseSubtaskAssignees, tenantBreakdownAssignees } from './kanban-assignee-tenant.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
-import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, PROJECT_ROOT, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS } from '../../config.js'
+import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, PROJECT_ROOT, WEB_HOST, WEB_PORT } from '../../config.js'
+import { getKanbanLabelColors } from '../../kanban-label-colors.js'
 import { listAgentNames, readAgentDisplayName } from '../agent-config.js'
 import { isAgentRunning } from '../agent-process.js'
 import { resolveKanbanDispatchTarget } from '../../kanban-dispatch.js'
@@ -477,10 +478,11 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     if (!parsed.ok) return refuseNonObjectBody(res)
     const { name, color } = parsed.value as { name?: string; color?: string }
     if (!name || !name.trim()) { json(res, { error: 'required', field: 'name', hint: 'Címke neve kötelező' }, 400); return true }
-    // Colour is validated against the configured palette (KANBAN_LABEL_COLORS)
+    // Colour is validated against the configured palette (KANBAN_LABEL_COLORS, read per request)
     // rather than accepted as free-text, so every label's colour traces back
     // to the single configurable source instead of an arbitrary per-request value.
-    const resolvedColor = color && KANBAN_LABEL_COLORS.includes(color) ? color : KANBAN_LABEL_COLORS[0]
+    const palette = getKanbanLabelColors()
+    const resolvedColor = color && palette.includes(color) ? color : palette[0]
     const id = randomUUID().slice(0, 8)
     const label = await createLabel({ id, name: name.trim(), color: resolvedColor, tenant_id: effectiveTenantId ?? 'default' })
     json(res, label)
@@ -500,7 +502,8 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
       fields.name = name.trim()
     }
     if (color !== undefined) {
-      fields.color = KANBAN_LABEL_COLORS.includes(color) ? color : KANBAN_LABEL_COLORS[0]
+      const palette = getKanbanLabelColors()
+      fields.color = palette.includes(color) ? color : palette[0]
     }
     if (await ownLabel(id) && await updateLabel(id, fields)) { json(res, { ok: true }); return true }
     json(res, { error: 'not_found', hint: 'Címke nem található' }, 404)

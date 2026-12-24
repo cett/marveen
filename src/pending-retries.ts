@@ -9,7 +9,7 @@
 //      across dashboard restarts, so nothing is dropped).
 //   2. On every tick, the scheduler tries to fire every pending row. On
 //      success, the row is deleted; on continued busy, attempt_count ++.
-//   3. If a row has been waiting longer than `ALERT_THRESHOLD_MS` and
+//   3. If a row has been waiting longer than the alert threshold (alertThresholdMs) and
 //      `alert_sent_at` is null, the alerting layer stamps the row BEFORE
 //      sending the Telegram message (so concurrent ticks do not
 //      double-alert) and clears the stamp if the send fails (so the next
@@ -22,12 +22,28 @@
 // behind small pure functions here so the "should we alert" decision can
 // be unit-tested without a DB and without an HTTP mock.
 
+import { getConfiguredSettingValue } from './settings-store.js'
+
 /**
  * How long a busy-skipped scheduled task can wait before we escalate the
  * operator via Telegram. The retry itself continues forever: this is the
  * alerting threshold, not an abandon threshold.
  */
-export const ALERT_THRESHOLD_MS = Number(process.env['ALERT_THRESHOLD_MS']) || 60 * 60 * 1000
+export const ALERT_THRESHOLD_DEFAULT_MS = 60 * 60 * 1000
+// The lowest threshold a stored or environment value can set: a shorter one alerts on every tick of a busy queue.
+export const ALERT_THRESHOLD_FLOOR_MS = 60_000
+
+/**
+ * The alerting threshold, read on every call (no restart): the stored value, else the .env value, else the process
+ * environment, else the one-hour default. Below the floor it is raised to the floor; a value that is not a positive number
+ * gives the default.
+ */
+export function alertThresholdMs(): number {
+  const raw = getConfiguredSettingValue('ALERT_THRESHOLD_MS') ?? process.env['ALERT_THRESHOLD_MS']
+  const n = Number(raw)
+  if (raw === undefined || !Number.isFinite(n) || n <= 0) return ALERT_THRESHOLD_DEFAULT_MS
+  return Math.max(ALERT_THRESHOLD_FLOOR_MS, Math.floor(n))
+}
 
 /**
  * Decide whether the alerting layer should fire a Telegram notification
@@ -45,7 +61,7 @@ export function shouldSendAlert(
   now: number,
   firstAttempt: number,
   alertSentAt: number | null,
-  thresholdMs: number = ALERT_THRESHOLD_MS,
+  thresholdMs: number = alertThresholdMs(),
 ): boolean {
   if (alertSentAt != null) return false
   if (!Number.isFinite(firstAttempt) || firstAttempt <= 0) return false
@@ -115,7 +131,7 @@ export function toPendingRetryView(
     alert_sent_at: number | null
   },
   now: number,
-  thresholdMs: number = ALERT_THRESHOLD_MS,
+  thresholdMs: number = alertThresholdMs(),
 ): PendingRetryView {
   return {
     id: row.id,

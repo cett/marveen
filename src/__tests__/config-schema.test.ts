@@ -11,8 +11,6 @@ const baseEnv: Record<string, unknown> = {
   KANBAN_AGING_CAUTION_H: '72',
   KANBAN_AGING_CRITICAL_H: '168',
   KANBAN_WIP_WARN_PCT: '80',
-  HEARTBEAT_START_HOUR: '9',
-  HEARTBEAT_END_HOUR: '23',
 }
 
 // --- envSchema parse ---
@@ -59,11 +57,6 @@ describe('envSchema', () => {
   it('accepts a valid 6-digit hex color', () => {
     const r = envSchema.safeParse({ KANBAN_AGING_WARN_COLOR: '#ff6600' })
     expect(r.success).toBe(true)
-  })
-
-  it('rejects HEARTBEAT_START_HOUR > 23', () => {
-    const r = envSchema.safeParse({ HEARTBEAT_START_HOUR: '24' })
-    expect(r.success).toBe(false)
   })
 
   it('rejects KANBAN_WIP_WARN_PCT > 100', () => {

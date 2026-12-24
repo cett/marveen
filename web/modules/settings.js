@@ -4,6 +4,8 @@ import { t } from './i18n.js'
 import { settingDescText } from './setting-desc.js'
 import { switchPage } from './app-core.js'
 import { getErrorMessage } from './error-message.js'
+import { rowFlags } from './settings-row-state.js'
+import { enumOptions } from './settings-enum-options.js'
 
 
 let _wireBranchDriftBanner = null
@@ -1305,7 +1307,14 @@ function buildSettingRow(def, isAdmin) {
     badge.textContent = t('settings.secret_badge')
     title.appendChild(badge)
   }
-  if (def.requiresRestart) {
+  if (def.envOnly) {
+    const badge = document.createElement('span')
+    badge.className = 'settings-envonly-badge'
+    badge.textContent = t('settings.envonly_badge')
+    title.appendChild(badge)
+  }
+  // A read-only key never takes a saved value, so "restart required" would suggest a save does something: no badge there.
+  if (rowFlags(def).restartBadge) {
     const badge = document.createElement('span')
     badge.className = 'settings-restart-badge'
     badge.textContent = t('settings.restart_badge')
@@ -1318,6 +1327,15 @@ function buildSettingRow(def, isAdmin) {
   // Never the raw key: with no translation the registry description (the code's own text) is shown.
   desc.textContent = settingDescText(def)
   info.appendChild(desc)
+
+  // Env-only keys are read from the .env file: the API refuses them, so the field is shown but disabled.
+  if (def.envOnly) {
+    const envHint = document.createElement('div')
+    envHint.className = 'settings-row-desc'
+    // Only a key the registry marks requiresRestart waits for a restart; the others are re-read per call.
+    envHint.textContent = t(def.requiresRestart ? 'settings.envonly_hint' : 'settings.envonly_hint_live')
+    info.appendChild(envHint)
+  }
 
   // A stored RBAC_MODE shadow that is not what the gate runs (an unlogged row, the env brake, a read
   // error): the row reports the live mode as its value and says why the stored one is not in force.
@@ -1350,7 +1368,8 @@ function buildSettingRow(def, isAdmin) {
   if (Array.isArray(def.valueSet) && def.valueSet.length) {
     valueInput = document.createElement('select')
     valueInput.className = 'input'
-    for (const opt of def.valueSet) {
+    // the value in force is shown even when it is off the list (see settings-enum-options.js)
+    for (const opt of enumOptions(def.valueSet, originalValue)) {
       const o = document.createElement('option')
       o.value = opt
       o.textContent = opt
@@ -1394,6 +1413,8 @@ function buildSettingRow(def, isAdmin) {
     valueInput.className = 'input'
     valueInput.value = def.value
   }
+  // Env-only: the value is not editable here, so it never becomes a dirty row.
+  if (def.envOnly) valueInput.disabled = true
   valueInput.dataset.settingKey = def.key
   valueInput.dataset.settingType = def.type
   valueInput.dataset.originalValue = originalValue

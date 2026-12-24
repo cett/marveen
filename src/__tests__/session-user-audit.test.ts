@@ -111,7 +111,6 @@ vi.mock('../config.js', () => ({
   STORE_DIR: '/tmp/store',
   WEB_HOST: 'localhost',
   WEB_PORT: 3420,
-  KANBAN_LABEL_COLORS: ['#e74c3c'],
 }))
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },

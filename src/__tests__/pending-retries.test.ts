@@ -3,8 +3,11 @@ import {
   shouldSendAlert,
   toPendingRetryView,
   classifyTelegramSendError,
-  ALERT_THRESHOLD_MS,
+  alertThresholdMs,
 } from '../pending-retries.js'
+
+// the threshold as the process reads it now (stored or .env value, else the one-hour default)
+const ALERT_THRESHOLD_MS = alertThresholdMs()
 
 describe('shouldSendAlert', () => {
   const firstAttempt = 1_000_000

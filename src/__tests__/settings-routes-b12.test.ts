@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../config-registry.js', () => ({
   SETTINGS_REGISTRY: [{ key: 'test.key', type: 'boolean', default: false, description: 'Test', module: 'test', requiresRestart: false, valueSet: undefined, min: undefined, max: undefined, secret: false }],
   validateSettingValue: mocks.validateSettingValue,
+  // config.ts (loaded by the route for the read-only keys' running values) reads this export at import time.
+  DISTRIBUTION_DEFAULT_AGENT_MODEL: 'test-model',
 }))
 vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: mocks.getEffectiveSettingValue,
