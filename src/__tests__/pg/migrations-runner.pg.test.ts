@@ -9,7 +9,7 @@ import Database from 'better-sqlite3'
 import { applyMigrations } from '../../db-migrations.js'
 import { applyPgMigrations, loadPgMigrationFiles } from '../../db-migrations-pg.js'
 import { actualFromPg, diffSchemas, expectedFromSqlite } from '../helpers/pg-parity.js'
-import { ensurePgTestRoles, pgTestUrl } from '../helpers/pg-test-db.js'
+import { dropPgTestDatabase, ensurePgTestRoles, pgTestUrl } from '../helpers/pg-test-db.js'
 
 const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
 const withDatabase = (database: string): string => { const u = new URL(pgTestUrl()); u.pathname = `/${database}`; return u.toString() }
@@ -43,7 +43,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await Promise.all(created.splice(0).map((p) => p.end().catch(() => undefined)))
-  await admin((c) => c.query(`DROP DATABASE IF EXISTS ${q(dbName)} WITH (FORCE)`))
+  await dropPgTestDatabase(dbName) // waits for the sessions of the pools just ended (pool.end() does not)
   rmSync(dir, { recursive: true, force: true })
 })
 
