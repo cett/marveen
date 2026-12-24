@@ -1957,7 +1957,7 @@ def _runner_binary(word):
 def _runner_target_hits(target, after, state):
     """The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI."""
     if target.dyn or target.stale:
-        raise Deny('with-config.ts futasidoben kepzett script-nevvel:a kapu nem tudja eldonteni, hogy '
+        raise Deny('with-config.ts futasidoben kepzett script-nevvel: a kapu nem tudja eldonteni, hogy '
                    'az agent-tokens / dashboard-user-e, ezert nem engedi at.')
     kinds = _word_hits_cli(target, state)
     if not kinds:

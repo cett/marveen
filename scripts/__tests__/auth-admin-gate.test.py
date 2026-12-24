@@ -2022,6 +2022,7 @@ RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
     'env -S "pnpm dlx $T"', 'env -S "$CMD"', 'npx -c "$C"', 'npx -c "$(cat cmd.txt)"', 'npm exec -c "$C"', 'npx --call="$C"',
     'npx -c "npx $T"', 'npx -c "$T scripts/x.ts"',
     't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI,
+    't=vitest; for t in tsx; do npx ${t} %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx "${t}" %s' % _RT_CLI,
     # the earlier literal still counts: a loop or a `read` does not clear a protected name
     'f=scripts/agent-tokens.ts; for f in $f; do npx tsx $f issue; done', 'f=scripts/agent-tokens.ts; read f < /dev/null; npx tsx "$f" issue',
     'f=scripts/agent-tokens.ts; read f; tsx ${f} issue',
@@ -2033,6 +2034,7 @@ RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
     'git ls-files | xargs npx eslint', 'git ls-files | xargs npx vitest run', 'git ls-files | xargs -n1 npx -y prettier --write',
     'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',
     'env -S "npx vitest run"', 'env -S "node --max-old-space-size=$N x.js"', 'npx -c "vitest run $F"', 'npx -c "tsc --noEmit"',
+    'npx -c "$(cat <<< \'echo hi\')"', # a command string that a substitution prints from a literal text is readable
     'grep "a$=" notes.txt', 't=vitest; for f in a b; do npx $t run $f; done')]
 BLOCKED.extend(RUNNER_SHAPE_BLOCKED)
 ALLOWED.extend(RUNNER_SHAPE_ALLOWED)
@@ -2948,7 +2950,7 @@ class TestLexer(unittest.TestCase):
 MUTANTS = [
     ('runner target check removed', '        _check_runner_target(name, args, state)', '        pass'),
     ('runner target built at run time ignored', "    if any((w.dyn or w.stale) and w is not getattr(state, 'workspace_name', None) for w in words):", '    if False:'),
-    ('runner target after exec / dlx not followed', '        words = words + _runner_words(name, rest)[0]', '        pass'),
+    ('runner target after exec / dlx not followed', '        words = words + more\n', '        pass\n'),
     ('runner target: an unknown flag read as boolean', "                maybe_value = not (t in _RUNNER_BOOL_FLAGS or '=' in t)", '                maybe_value = False'),
     ('runner target: a flag value read as the target', '                k += 1\n                maybe_value = False\n', '                maybe_value = False\n'),
     ('runner target: --call prefixes not value flags', " or (len(t) >= 3 and '--call'.startswith(t)):", ':'),
@@ -2994,7 +2996,7 @@ MUTANTS = [
     ('stdin heredoc of a shell not inspected', "    for t in _shell_stdin_texts(seg, state):       # script on stdin\n        check_command(t, state, depth + 1)", "    for t in []:       # script on stdin\n        check_command(t, state, depth + 1)"),
     ('shell -c script not inspected', "            check_command(alt, state, depth + 1)\n        finally:", "            pass\n        finally:"),
     ('eval not inspected', "        check_command(joined, state, depth + 1)\n        return", "        return"),
-    ('env -S not inspected', "    if name == 'env-S':\n        for alt in (args[0].alts if args else []):\n            check_command(alt, state, depth + 1)\n        return", "    if name == 'env-S':\n        return"),
+    ('env -S not inspected', "Ird ki a parancsot szo szerint.')\n        for alt in (args[0].alts if args else []):\n            check_command(alt, state, depth + 1)\n        return", "Ird ki a parancsot szo szerint.')\n        return"),
     ('xargs producer words ignored', "            if pn in ('echo', 'printf'):\n                fed = ", "            if False:\n                fed = "),
     ('find -exec ignored', "    if name == 'find':\n        _handle_find(args, seg, state, depth)\n        return", "    if name == 'find':\n        return"),
     ('tmux ignored', "        if name == 'tmux':\n            _handle_tmux(args, state, depth)", "        if name == 'tmux':\n            pass"),
@@ -3004,7 +3006,7 @@ MUTANTS = [
     ('decoder in front of a shell allowed', "    elif name in _DECODERS:\n        raise Opaque()", "    elif name in _DECODERS:\n        pass"),
     ('decoder further up the pipeline allowed', "        if n2 in _DECODERS:\n            raise Opaque()", "        if False:\n            raise Opaque()"),
     ('eval of decoded output allowed', "if seg is not None and any(re.search(r'\\b(?:%s)\\b' % '|'.join(_DECODERS), s) for s in seg.subs):\n            raise Deny('eval", "if False:\n            raise Deny('eval"),
-    ('dynamic npm script name allowed', "if w.dyn and not name == 'bun':", "if False:"),
+    ('dynamic npm script name allowed', "if (w.dyn or w.stale) and not name == 'bun':", "if False:"),
     ('shell variables not expanded', "    def vars_get(name):\n        if name in state.vars:\n            return state.vars[name]", "    def vars_get(name):\n        if False:\n            return state.vars[name]"),
     ('brace expansion off', 'alts = _brace_alts(w)', 'alts = None'),
     ('glob expansion off', "        if any(c in alt for c in '*?['):", "        if False:"),
@@ -3206,7 +3208,7 @@ MUTANTS = [
     ('login CLI: the isolated-store exemption removed', "        if state.isolated_cli:      # MARVEEN_STORE_DIR points at a throw-away store: not the live logins\n            continue", "        if False:\n            continue"),
     # (a mutant "only the last kind of a word applies" is equal in outcome now: a word with several alternatives that names the CLI is denied)
     ('tokens: with-config runner form not followed', "        elif _word_is_runner_script(w, state):\n            for t in _command_candidates(after)[:1]:", "        elif False:\n            for t in _command_candidates(after)[:1]:"),
-    ('tokens: with-config name built at run time allowed', "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if target.dyn:", "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if False:"),
+    ('tokens: with-config name built at run time allowed', "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if target.dyn or target.stale:", "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if False:"),
     ('tokens: with-config verb position off by one', "    return [(kinds, _positional(_args_after(after, target), _NODE_VALUE_FLAGS))]", "    return [(kinds, _positional(after, _NODE_VALUE_FLAGS))]"),
     # ---- round 4: node / tsx / bun lines (preloads, both readings of a flag, runner binaries), --call=, npm explore ----
     ('preload: the preload values are not read as script names', "    for p in preloads:\n        kinds = _word_hits_cli(p, state)", "    for p in []:\n        kinds = _word_hits_cli(p, state)"),
@@ -3271,7 +3273,7 @@ MUTANTS = [
     ('screen: the arguments go through the tmux reader as well', "        if name == 'tmux':\n            _handle_tmux(args, state, depth)", "        if name in ('tmux', 'screen'):\n            _handle_tmux(args, state, depth)"),
     ('tmux: the command word is read one way only', "    for sub in _command_candidates(args):\n        if not _tmux_is_run_cmd(sub.text):", "    for sub in _command_candidates(args)[:1]:\n        if not _tmux_is_run_cmd(sub.text):"),
     ('tokens: with-config direct exec not followed', "        if (_script_stem(alt) == CLI_RUNNER_STEM or linked == CLI_RUNNER_STEM) and args:", "        if False:"),
-    ('tokens: with-config direct exec, name built at run time allowed', "            target = args[0]\n            if target.dyn:", "            target = args[0]\n            if False:"),
+    ('tokens: with-config direct exec, name built at run time allowed', "            target = args[0]\n            if target.dyn or target.stale:", "            target = args[0]\n            if False:"),
     ('tokens: with-config direct exec verb position off by one', "                _cli_decision(_after_cli(args[1:]), state, kinds)\n                return", "                _cli_decision(_after_cli(args), state, kinds)\n                return"),
     ('tokens: module path check removed', "    if not python and TOKEN_MODULE_PATH.search(text):", "    if False:"),
     ('tokens: module path names another folder', "])agent-tokens(?:(?:", "])disabled-mutant(?:(?:"),
@@ -3336,6 +3338,19 @@ MUTANTS = [
     ('x2b b2: the ledger spool is not a protected path (auth gate)', "SPOOL_DIR_RE = re.compile(r'\\.(?:gate-audit|ledger)-spool', re.I)", "SPOOL_DIR_RE = re.compile(r'\\.gate-audit-spool', re.I)"),
     ('x2b b3: os.ftruncate is not a writer', '    r"""|\\.ftruncate\\s{0,8}\\("""', '    r"""|\\.nftruncate\\s{0,8}\\("""'),
     ('x2b b3: a .replace( in code that names pathlib is not a writer', "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or pathlib_replace):", "    if SPOOL_DIR_RE.search(text) and (SPOOL_CODE_WRITE_RE.search(text) or False):"),
+    # ---- run-time package runner targets and command strings ----
+    ('reused: a braced variable is not marked', "        if val is not None and name in stale:", "        if False:"),
+    ('reused: a plain variable is not marked', "        if val is not None and m.group() in stale:", "        if False:"),
+    ('reused: a loop or a read does not mark its names', "        state.stale.update(w.text for w in names if _NAME.fullmatch(w.text))", "        pass"),
+    ('zsh flags in front of a name are not seen', "    if k > j and _NAME.match(cmd, k):", "    if False:"),
+    ('command string: a reused value is readable', "    if word.stale:\n        return True", "    if word.stale:\n        return False"),
+    ('command string: a run-time program is readable', "    if not tokens or _dynamic_token(tokens[0]):", "    if not tokens:"),
+    ('command string: a run-time runner target is readable', "    return not definite or any(w.dyn for w in words)", "    return False"),
+    ('command string: env -S is not judged', "        if args and _unreadable_command(args[0]):", "        if False:"),
+    ('command string: npx -c is not judged', "            if (head != '--ca' and value is not None and _unreadable_command(value)", "            if (False"),
+    ('runner behind xargs: the input may name the target', "    if name in _PKG_RUNNERS and via & {'xargs', 'parallel'} and _input_names_target(name, args, words):", "    if False:"),
+    ('runner behind xargs: a replacement token as the target', "    return not definite or any(t and t in found[-1].text for t in tokens)", "    return not definite"),
+    ('runner target: a reused word is read as a flag', "and not (args[k].dyn or args[k].stale):", "and not args[k].dyn:"),
 ]
 
 
