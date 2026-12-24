@@ -41,7 +41,7 @@ Communication channel and security settings. The **Login card** is shown at the 
 | `CHANNEL_PROVIDER` | Message channel type (e.g. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot API token |
 | `ALLOWED_CHAT_ID` | The one Telegram chat ID allowed to talk to the system. Read from `.env` at startup; a value saved on this tab has no effect |
-| `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Takes effect after a restart |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect. Takes effect after a restart |
 | `MAIN_AGENT_CONFIG_DIR` | Path to the main agent's `.claude-config` directory |
 
 ### Login card
@@ -72,7 +72,7 @@ Agent behavior parameters and heartbeat configuration.
 |-----|-------------|
 | `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
-| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the heartbeat summary (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
+| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
@@ -106,7 +106,7 @@ The `KANBAN_AGING_*` keys control the aging visualization (cards change color wh
 |-----|-------------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | Grouping of the board when it loads: `none` (flat view, default), `assignee` or `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | Background color of swimlane dividers |
-| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the environment at startup, so a value saved on this tab has no effect |
+| `KANBAN_LABEL_COLORS` | Comma-separated list of HEX colors for the labels (six by default). Read from the `.env` file at startup, so a value saved on this tab has no effect |
 
 ### Ideas
 

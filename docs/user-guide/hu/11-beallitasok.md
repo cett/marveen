@@ -41,7 +41,7 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene |
 | `ALLOWED_CHAT_ID` | Az egyetlen Telegram chat-azonosító, amely a rendszerrel beszélhet. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
-| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Újraindítás után lép életbe |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása. Újraindítás után lép életbe |
 | `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
 
 ### Bejelentkezési kártya
@@ -72,7 +72,7 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 |-------|--------|
 | `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi |
-| `HEARTBEAT_CALENDAR_ID` | A heartbeat összefoglalójának naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
+| `HEARTBEAT_CALENDAR_ID` | A reggeli összefoglaló naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---

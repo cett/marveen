@@ -50,7 +50,7 @@ describe('settings registry descriptions', () => {
 
   it('the registry has settings.desc entries only for real registry keys (no orphan texts)', () => {
     const keys = new Set(SETTINGS_REGISTRY.map((d) => d.key))
-    const orphans = Object.keys(en)
+    const orphans = [...new Set([...Object.keys(en), ...Object.keys(hu)])]
       .filter((k) => k.startsWith('settings.desc.'))
       .map((k) => k.slice('settings.desc.'.length))
       .filter((k) => !keys.has(k))
@@ -88,10 +88,11 @@ describe('settings registry descriptions', () => {
   })
 
   it('a settings row shows the translation when there is one', () => {
+    // The active language is hu here (see tOr above), so each row must show the hu text, brand tokens filled in.
     for (const def of SETTINGS_REGISTRY) {
       const shown = settingDescText(def)
-      expect(shown, def.key).not.toBe(descKey(def.key))
-      expect(shown.trim(), def.key).not.toBe('')
+      const expected = hu[descKey(def.key)].replace(/\{(\w+)\}/g, (m, k: string) => fakeWindow._brandTokens?.[k] ?? m)
+      expect(shown, def.key).toBe(expected)
     }
   })
 })
