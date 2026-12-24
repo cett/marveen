@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### CI: the Python tests run only when a change can reach them
+
+- A pull request that touches only the application sources, the web files or the documentation skips the full Python test
+  run; the checks that read those trees as a whole still run. Gate, hook, settings and tooling changes, and anything not
+  classified, run everything.
+- A change to the harness settings or to what the repository installs (templates, seeds, update script, migrations) now
+  also runs the shell tests.
+
 ### Settings: descriptions and configuration docs corrected
 
 - Seven Settings keys had no description and showed their raw i18n key: CLAUDE_UPDATE_AUTO_RESTART, SENDER_ROUTING_MODE,

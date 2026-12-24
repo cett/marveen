@@ -278,6 +278,7 @@ jobs:
           sudo apt-get install -y -qq zsh
           zsh --version
       - name: Changed paths (scripts group)
+        # One answer per group: `scripts` (the shell tests) and `python` (the Python tests).
         # scripts/ci-changed-paths.sh answers true or false; true whenever it cannot tell (fail-safe). A skipped
         # step leaves the job a success: the required context `test` is decided by the job results, not by this step.
         id: paths
@@ -291,13 +292,17 @@ jobs:
           # (the base has no script yet) means true.
           if [ "$EVENT" = "push" ]; then
             echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
           elif git show "$BASE_SHA:scripts/ci-changed-paths.sh" > "$RUNNER_TEMP/ci-changed-paths.sh" 2>/dev/null; then
             echo "scripts=$(bash "$RUNNER_TEMP/ci-changed-paths.sh" "$BASE_SHA" "$HEAD_SHA" scripts)" >> "$GITHUB_OUTPUT"
+            echo "python=$(bash "$RUNNER_TEMP/ci-changed-paths.sh" "$BASE_SHA" "$HEAD_SHA" python)" >> "$GITHUB_OUTPUT"
           else
             echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Python tests
-        if: steps.paths.outputs.scripts == 'true'
+        # Anything but an explicit `false` runs them: an empty answer is not a skip.
+        if: steps.paths.outputs.python != 'false'
         # scripts/run-python-tests.sh runs the scripts/__tests__/*.test.py files 4 at a time, the slowest
         # first, and prints them like the serial loop did (one "== file ==" block each, exit 1 on any failure).
         # REQUIRE_ZSH=1: the secret-read gate tests fail when zsh is missing or when any of their cells is skipped (no silent skip).
@@ -306,6 +311,11 @@ jobs:
         env:
           REQUIRE_ZSH: '1'
         run: bash scripts/run-python-tests.sh -j 4
+
+      - name: Source tree guards
+        # The Python tests that read src/, web/ or docs/ as a whole, when the full run above was skipped.
+        if: steps.paths.outputs.python == 'false'
+        run: bash scripts/ci-tree-guards.sh
 
       - name: SQLite dialect ratchet
         # No SQLite-specific SQL construct count may grow past
