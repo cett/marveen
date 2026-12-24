@@ -1,6 +1,7 @@
 // Backups page module
 import { t } from './i18n.js'
 import { showToast } from './toast.js'
+import { enumOptions } from './settings-enum-options.js'
 
 // app.js patches the global fetch so same-origin /api/ calls carry the
 // dashboard Bearer token; this module only needs a thin JSON wrapper.
@@ -150,9 +151,15 @@ async function loadRetentionSetting() {
   if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')
   if (sel) {
-    for (const opt of sel.options) {
-      opt.selected = opt.value === val
-    }
+    // the value in force is selected even when it is off the list (a .env count such as 7; see settings-enum-options.js)
+    const values = enumOptions(Array.from(sel.options, (opt) => opt.value), val)
+    sel.replaceChildren(...values.map((v) => {
+      const o = document.createElement('option')
+      o.value = v
+      o.textContent = v
+      o.selected = v === val
+      return o
+    }))
   }
 }
 

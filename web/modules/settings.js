@@ -5,6 +5,7 @@ import { settingDescText } from './setting-desc.js'
 import { switchPage } from './app-core.js'
 import { getErrorMessage } from './error-message.js'
 import { rowFlags } from './settings-row-state.js'
+import { enumOptions } from './settings-enum-options.js'
 
 
 let _wireBranchDriftBanner = null
@@ -1367,7 +1368,8 @@ function buildSettingRow(def, isAdmin) {
   if (Array.isArray(def.valueSet) && def.valueSet.length) {
     valueInput = document.createElement('select')
     valueInput.className = 'input'
-    for (const opt of def.valueSet) {
+    // the value in force is shown even when it is off the list (see settings-enum-options.js)
+    for (const opt of enumOptions(def.valueSet, originalValue)) {
       const o = document.createElement('option')
       o.value = opt
       o.textContent = opt
