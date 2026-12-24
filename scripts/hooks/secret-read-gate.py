@@ -1679,15 +1679,12 @@ def _tier_b_glob_selects(word: str, cwd: str):
     return None
 
 
-def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True, only_c: bool = False):
+def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True):
     """The protected file a shell word reaches (itself, through a link, or through a glob); None when none.
-    `tier_c` False: the word is the pattern of a search, which names no database file it would read.
-    `only_c`: the word is judged for the database files alone (a word the other rules leave unjudged)."""
+    `tier_c` False: the word is the pattern of a search, which names no database file it would read."""
     if not word or (word.startswith('-') and '/' not in word):
         return None
     expanded = _expand_word(word, cwd)
-    if only_c:
-        return _tier_c_unchecked(expanded) or _tier_c_reaches(word, expanded, cwd, by_text)
     for c in expanded:
         f = _protected_hit(c, cwd, by_text)
         if f:
@@ -2325,6 +2322,7 @@ BODY_MAX_WORK = 4 * MAX_TEXT    # characters handed to _judge across all bodies 
 BODY_CALL_COST = 1000
 _FUNSUB_NEXT = ('', ' ', '\t', '\n', '|')      # what may follow `${` of a funsub; '' is the end of the text (an unclosed `${`)
 _body_work = [0]
+_plain_command = [True]      # check_bash: the whole command holds no redirection but _HARMLESS_REDIRECTS and no substitution
 
 
 def _arith_bodies(text: str, start: int, end: int, quoted: list, out: list, depth: int) -> bool:
@@ -2437,7 +2435,7 @@ def _resume_end(text: str, i: int, quoted: list, latest: int) -> int:
     return min(ends) if ends else latest
 
 
-def _body_at(text: str, i: int, quoted: list, out: list, in_dq: bool):
+def _body_at(text: str, i: int, quoted: list, out: list, in_dq: bool, arithmetic: bool = False):
     """If a command body starts at `i`, append its text to `out` and return the index after it; return `i` when none
     starts there, None when the body is not closed. Bodies: `$( )`, backticks, and (outside double quotes) `<( )`,
     `>( )` and a bare `( )` group, a subshell. `$(( ))` is read as a body too (its text, `( ... )`, is a harmless
@@ -2461,7 +2459,8 @@ def _body_at(text: str, i: int, quoted: list, out: list, in_dq: bool):
     if end is None:
         return None
     body = text[start:end - 1]
-    out.append(body)
+    math = closer == ')' and c in '$(' and text.startswith('(', start) and _arithmetic_end(text, start - 1) == end
+    out.append(_Arithmetic(body) if math or (arithmetic and c == '(') else body)
     if closer == ')' and text.startswith('(', start) and (c == '$' or c == '('):
         # `$(( ))` and a `(( ))` command: the span is also arithmetic, which bash expands like a double-quoted text
         if not _arith_bodies(text, start, end - 1, quoted, out, 0):
@@ -2484,7 +2483,32 @@ def _count_end(text: str, i: int) -> int:
     return k if depth == 0 else -1
 
 
-def _find_bodies(text: str):
+def _arithmetic_end(text: str, start: int) -> int:
+    """`text[start:]` begins with `((`: the index behind its `))` when the span reads as arithmetic, else -1 (a quote, a
+    backslash, a newline or a `#` that may open a comment leaves it unsure). This only decides which SHAPES of a redirection are
+    refused: what stands beside a `<` or `>` is judged either way, so a span taken for arithmetic wrongly hides no file."""
+    depth, inner = 0, -1
+    for k in range(start, len(text)):
+        c = text[k]
+        if c in '\n\'"`\\' or (c == '#' and text[k - 1] in ' \t;&|()<>'):
+            return -1
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 1 and inner < 0:
+                inner = k      # where the second `(` closes: `((…))` closes the first right behind it
+            if depth == 0:
+                return k + 1 if inner == k - 1 else -1
+    return -1
+
+
+class _Arithmetic(str):
+    """The body of a `(( ))` command or a `$(( ))`, and a group inside one: judged like any body, but its `<` and `>` compare
+    and shift: no shape is refused, what stands beside them is judged."""
+
+
+def _find_bodies(text: str, arithmetic: bool = False):
     """The OUTERMOST command bodies of a shell text (a body inside a body is found when that body is judged): `$( )`,
     backticks, `<( )`, `>( )` and `( )`, in the open and inside double quotes. A single-quoted span is a literal. None
     when a quote or a body is not closed (the caller refuses it). One pass, linear in the text."""
@@ -2538,7 +2562,7 @@ def _find_bodies(text: str):
                         return None
                     i = _resume_end(text, i, quoted, j)
                     continue
-                j = _body_at(text, i, quoted, out, True)
+                j = _body_at(text, i, quoted, out, True, arithmetic)
                 if j is None:
                     return None
                 i = j if j != i else i + 1
@@ -2574,7 +2598,7 @@ def _find_bodies(text: str):
         else:
             if c == '$' and i >= arith_end and text[i + 1:i + 2] in ('[', '{'):      # one scan per span: linear
                 arith_end = max(arith_end, _no_heredoc_end(text, i, quoted))
-            j = _body_at(text, i, quoted, out, False)
+            j = _body_at(text, i, quoted, out, False, arithmetic)
             if j is None:
                 return None
             if j != i:
@@ -2587,23 +2611,123 @@ def _find_bodies(text: str):
     return out
 
 
-def _lex_commands(text: str, pipes=None):
+# A redirection that stands at the start of a word: nothing but a descriptor in front of its operator.
+_DESCRIPTOR = re.compile(r'(?:[0-9]+|&|\{[A-Za-z_][A-Za-z0-9_]*\})?')
+# A file name the shell takes as written: no expansion, no glob, no quote, no further operator.
+_LITERAL_TARGET = re.compile(r'[A-Za-z0-9_./~-]+')
+# The only redirections that leave a search its exemption: neither names a file the command reads or writes.
+_HARMLESS_REDIRECTS = ('2>/dev/null', '2>&1')
+_MESSAGE_SUBCOMMANDS = frozenset(('commit', 'tag', 'merge', 'notes', 'stash'))
+
+
+def _redirect_files(word, cuts: list) -> tuple:
+    """(texts of `word` to judge as paths, True when the file of the redirection is the next word). `word` is a list of pieces and
+    `cuts` the places of its unquoted `<` and `>`. The gate does not work out what the shell would make of an odd form, it
+    refuses it: a word holds ONE operator, and glued behind other text its file must be a literal name. A redirection at the
+    start of a word may name its file in any way, what follows is judged as any path word."""
+    first = cuts[0]
+    end, taken = first + 1, 1
+    while taken < len(cuts) and cuts[taken] == end:      # `>>`, `<>`, `<<<` are one operator
+        end, taken = end + 1, taken + 1
+    if end < len(word) and word[end] == '&':      # `>&`, `<&`
+        end += 1
+    if taken < len(cuts):
+        deny('a word of the command holds more than one redirection: write them as separate words')
+    front, rest = ''.join(word[:first]), ''.join(word[end:])
+    files = [rest] if rest else []
+    if not _DESCRIPTOR.fullmatch(front):
+        if rest and not _LITERAL_TARGET.fullmatch(rest):
+            deny('a redirection glued to a word names its file by more than a literal name: put a space behind the operator')
+        files.insert(0, front)      # `cat FILE>OUT`: the text in front of the operator is a word of the command
+    return files, not rest and ''.join(word[first:end]) != '<<<'
+
+
+def _texts_beside(word, cuts: list) -> list:
+    """Every text of `word` that stands beside one of its `<` and `>` (and the whole rest behind the first): what is judged
+    where no shape is refused. Linear in the word."""
+    edges = [-1] + cuts + [len(word)]
+    texts = [''.join(word[a + 1:b]) for a, b in zip(edges, edges[1:])]
+    texts.append(''.join(word[cuts[0] + 1:]))
+    return [t for t in texts if t]
+
+
+class _Proc(str):
+    """A word that is an unquoted `<( )` or `>( )`: no file name. A quoted text of the same shape is a name like any other."""
+
+
+def _note_redirects(word: list, cuts: list, waiting: bool, targets, marks, math: bool, bare=None) -> bool:
+    """One finished word of `_lex_commands`: the files of its redirection go to `targets`, `marks` learns of a redirection that
+    ends the search exemption. True when the file is the next word. `math`: the word stands in a `(( ))`. Which spans a shell
+    takes for arithmetic is not certain, so there too everything beside a `<` or `>` is judged; only no shape is refused."""
+    if targets is not None and waiting:
+        # taken whole: a quoted `;` or blank is part of the name
+        targets.append(word[0] if len(word) == 1 and isinstance(word[0], _Proc) else ''.join(word))
+    if not cuts:
+        return False
+    if marks is not None and ''.join(word) not in _HARMLESS_REDIRECTS:
+        marks.append(True)
+    if targets is None:
+        return False
+    if math:
+        files, waits = _texts_beside(word, cuts), not ''.join(word[cuts[-1] + 1:])
+        if bare:
+            # lenient for a sign in a `${ }` only: the signs outside every span are read as redirections all the same
+            files += _redirect_files(word, bare)[0]
+    else:
+        files, waits = _redirect_files(word, cuts)
+    targets += files
+    return waits
+
+
+def _message_words(toks: list) -> set:
+    """Indexes of the words that give git the message of a commit or a tag: a text, neither a search pattern nor a filter."""
+    if not toks or os.path.basename(toks[0]) != 'git':
+        return set()
+    i = 1
+    while i < len(toks) and toks[i] in ('-C', '-c', '--no-pager'):
+        i += 1 if toks[i] == '--no-pager' else 2
+    found: set = set()
+    if i < len(toks) and toks[i] in _MESSAGE_SUBCOMMANDS:
+        for k in range(i + 1, len(toks)):
+            if toks[k] == '--':
+                break
+            if toks[k] in ('-m', '--message'):
+                found.update((k, k + 1))
+            elif toks[k].startswith('--message='):
+                found.add(k)
+    return found
+
+
+def _lex_commands(text: str, pipes=None, targets=None, marks=None, arithmetic=False):
     """The simple commands of a shell text as lists of words, split the way the shell splits (`_commands` cuts at `;`
     and `|` even inside quotes, which is fine for the head of a piece and useless for the ARGUMENT of `bash -c "a; b"`).
     Quotes are removed from the words; a command substitution or a `$[ ]` is kept in its word as it stands (its body is
     judged on its own); a comment and the body of a here-document are skipped. `;`, `&`, `|`, `(` and `)` end a command
     (`>&2` and `<&3` do not). None when a quote or a substitution is not closed. One pass, linear.
     `pipes`, when a list is given, gets one entry per command: True when a single `|` (or `|&`) ends it, so the next command is
-    the next segment of the same pipeline (`_lex_pipelines`)."""
+    the next segment of the same pipeline (`_lex_pipelines`).
+    `targets`, when a list is given, gets the file of every unquoted redirection, quotes removed, also of one glued to the word in
+    front of it (`x<FILE`, `--color=never<FILE`); a form the gate does not read is refused (_redirect_files). `marks`, when a
+    list is given, gets an entry for every command or process substitution, here-document and unquoted `<` or `>` but those of
+    _HARMLESS_REDIRECTS. Inside `(( ))` they compare and shift: no shape is refused there (_note_redirects)."""
     n = len(text)
     quoted = _quoted_cells(n)      # scratch of _bash_subst; the last cell: the budget of the span ends
     cmds, cur, word, has = [], [], [], False
     ws, pending, arith_end = True, [], -1
+    cuts: list = []      # where in `word` an unquoted `<` or `>` stands
+    bare: list = []      # those of them behind every `${ }` and `$[ ]` span
+    # end of the `(( ))` being read (`arithmetic`: the whole text is one); the next word is the file of a redirection
+    math_end, waiting = n + 1 if arithmetic else -1, False
+    # end of the `${ }` or `$[ ]` span being read (the latest a reading closes it at), and whether the first `<` or `>` of the word
+    # stands in one: there it is a pattern or a comparison, so no shape is refused; what stands beside it is judged
+    span_end, in_span = -1, False
+    noting = targets is not None or marks is not None
     i = 0
     while i < n:
         c = text[i]
         if c == '$' and i >= arith_end and text[i + 1:i + 2] in ('[', '{'):
             arith_end = max(arith_end, _no_heredoc_end(text, i, quoted))      # `${X//<<E/y}`: a pattern, no here-document in it
+            span_end = arith_end
         if c in ' \t' or c == '\n' or c in ';&|()':
             if c == '&' and word and word[-1][-1:] in ('>', '<'):
                 word.append(c)      # `>&2`, `<&3`: part of the word
@@ -2611,6 +2735,11 @@ def _lex_commands(text: str, pipes=None):
                 continue
             if has:
                 cur.append(''.join(word))
+                if noting:
+                    # `>| FILE`: the file stays awaited behind the `|`
+                    waiting = _note_redirects(word, cuts, waiting, targets, marks, i < math_end or (bool(cuts) and in_span),
+                                              bare if i >= math_end else None)
+                    cuts, bare = [], []
                 word, has = [], False
             if c not in ' \t':
                 if cur:
@@ -2627,6 +2756,8 @@ def _lex_commands(text: str, pipes=None):
                         if depth == 0:
                             break
                     arith_end = max(arith_end, k if depth == 0 else n)
+                    if noting:
+                        math_end = max(math_end, _arithmetic_end(text, i))      # `((…))`; `((a) )` and `((a); b)` are subshells
             ws = _comment_ok_after(text, i)
             i += 1
             if c == '\n' and pending:
@@ -2674,6 +2805,8 @@ def _lex_commands(text: str, pipes=None):
                     j = _bash_subst(text, i + 1, '`', quoted, 0) if d == '`' else _bash_subst(text, i + 2, ')', quoted, 0)
                     if j is None:
                         return None
+                    if marks is not None:
+                        marks.append(True)
                     word.append(text[i:j])
                     i = j
                     continue
@@ -2684,7 +2817,9 @@ def _lex_commands(text: str, pipes=None):
             j = _bash_subst(text, i + 1, '`', quoted, 0) if c == '`' else _bash_subst(text, i + 2, ')', quoted, 0)
             if j is None:
                 return None
-            word.append(text[i:j])
+            if marks is not None:
+                marks.append(True)
+            word.append(_Proc(text[i:j]) if c in '<>' else text[i:j])
             has, ws = True, False
             i = j
         elif c == '$' and text.startswith('[', i + 1):
@@ -2700,18 +2835,33 @@ def _lex_commands(text: str, pipes=None):
             if op is _HEREDOC_BAD:
                 return None
             if op is None:      # a here-string `<<<`
+                if noting:
+                    in_span = in_span if cuts else i < span_end
+                    cuts.append(len(word))
+                    if i >= span_end:
+                        bare.append(len(word))
                 word.append('<<')
                 has, ws = True, False
                 i += 2
             else:
+                if marks is not None:
+                    marks.append(True)
                 pending.append(op[:3])
                 i = op[3]
         else:
+            if noting and c in '<>':
+                in_span = in_span if cuts else i < span_end
+                cuts.append(len(word))
+                if i >= span_end:
+                    bare.append(len(word))
             word.append(c)
             has, ws = True, False
             i += 1
     if has:
         cur.append(''.join(word))
+        if noting:
+            _note_redirects(word, cuts, waiting, targets, marks, n < math_end or (bool(cuts) and in_span),
+                            bare if n >= math_end else None)
     if cur:
         cmds.append(cur)
         if pipes is not None:
@@ -3586,6 +3736,8 @@ def check_bash(cmd: str, cwd: str) -> None:
         deny('the command holds more than %d expansion openers, which the gate does not read in the time a call has' % MAX_OPENERS)
     if _names_key_in_text(cmd):
         deny('the command names the claim signing key (%s) or a glob that could match it' % KEY_NAME)
+    marks: list = []
+    _plain_command[0] = _lex_commands(cmd, marks=marks) is not None and not marks
     _judge_text(cmd, cwd, 0)
 
 
@@ -3649,6 +3801,32 @@ def _judge_heads(typed: list, cwd: str) -> None:
                 _judge_head(reading, cwd)
 
 
+def _judge_word(w: str, cwd: str, tier_c: bool, clean: set) -> None:
+    """Refuses the call when the word `w` names or reaches a protected file. `tier_c` False: the database file rules leave the
+    word out. `clean` is the memory of the judgment (see _judge)."""
+    for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
+        # a parameter expansion in a path word reads as empty or as its default / alternative text
+        # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
+        for reading in [alt] + _expansion_variants(alt):
+            if reading is not alt:
+                _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
+            for v in _word_variants(reading):
+                key = (v, tier_c)
+                if key in clean:
+                    continue
+                f = _word_reaches(v, cwd, tier_c=tier_c)
+                if f:
+                    deny('a path in the command resolves to the claim signing key', f)
+                if not re.search(r'[*?\[]', os.path.expanduser(v)):
+                    clean.add(key)
+            f = _embedded_token(reading)
+            if f:
+                deny('a path in the command names a token file', f)
+            f = _embedded_tier_c(reading) if tier_c else None
+            if f:
+                deny('a path in the command names a database password or access file', f)
+
+
 def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     """ONE judgment for a shell text, the whole command or the body of a command substitution, a backtick pair, a process
     substitution or a subshell: every rule runs on a body exactly as on the top level (a body is an unquoted context of its
@@ -3670,7 +3848,13 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     for segs in _lex_pipelines(plain_cmd[:MAX_TEXT]) or []:
         for text in _piped_shell_texts(segs, piped_seen):
             _judge_text(text, cwd, depth + 1)
-    lexed = _lex_commands(plain_cmd[:MAX_TEXT])
+    targets: list = []
+    marks: list = []
+    arithmetic = isinstance(plain_cmd, _Arithmetic)
+    lexed = _lex_commands(plain_cmd[:MAX_TEXT], targets=targets, marks=marks, arithmetic=arithmetic)
+    # a search pattern or a filter value is left unjudged only in a command with no redirection and no substitution, both in the
+    # whole command (check_bash) and in this text of it
+    plain = _plain_command[0] and lexed is not None and not marks
     read: list = []      # the answer of _whole_exempt, once asked for
 
     def whole() -> tuple:
@@ -3678,44 +3862,41 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
             read.append(_whole_exempt(lexed or []))      # unreadable: nothing confirms a word of a cut piece
         return read[0]
 
-    # (word, tier_c, only_c) already judged here and found clean: a long text repeats `echo`, `sh` or `2>/dev/null` thousands of
+    # (word, tier_c) already judged here and found clean: a long text repeats `echo`, `sh` or `2>/dev/null` thousands of
     # times. Only a word without a glob is kept: it is judged from itself, `cwd` and the disk, and charges no work budget.
     clean: set = set()
-    for typed in _commands(plain_cmd):
+    pieces = _commands(plain_cmd)
+    for typed in pieces:
         toks = _skip_wrappers(typed)
-        skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
-        exempt_c = {i + len(typed) - len(toks) for i in _exempt_in_cut_piece(toks, _tier_c_exempt(toks), whole)}
+        off = len(typed) - len(toks)
+        exempt_c = {i + off for i in _exempt_in_cut_piece(toks, _tier_c_exempt(toks), whole)}
+        if not plain:
+            exempt_c &= {i + off for i in _message_words(toks)}      # a commit message is a text in any command
+        # the other files are left unjudged only where BOTH readings of the search leave the word: the loose one alone takes the
+        # file behind a lone `-` for the pattern
+        skip = {i + off for i in _nonpath_words(toks)} & exempt_c
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
-            # `skip` speaks for the other files only; for tier C `_tier_c_exempt` alone, and never for a word the shell may
-            # turn into file names
-            tier_c = idx not in exempt_c or _shell_may_expand(w)
-            only_c = idx in skip
-            if only_c and not tier_c:
+            # no rule passes over a word the shell may turn into file names or a redirection
+            expands = idx in exempt_c and _shell_may_expand(w)
+            if idx in skip and not expands:
                 continue
-            for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
-                # a parameter expansion in a path word reads as empty or as its default / alternative text
-                # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
-                for reading in [alt] + _expansion_variants(alt):
-                    if reading is not alt:
-                        _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
-                    for v in _word_variants(reading):
-                        key = (v, tier_c, only_c)
-                        if key in clean:
-                            continue
-                        f = _word_reaches(v, cwd, tier_c=tier_c, only_c=only_c)
-                        if f:
-                            deny('a path in the command resolves to the claim signing key', f)
-                        if not re.search(r'[*?\[]', os.path.expanduser(v)):
-                            clean.add(key)
-                    f = None if only_c else _embedded_token(reading)
-                    if f:
-                        deny('a path in the command names a token file', f)
-                    f = _embedded_tier_c(reading) if tier_c else None
-                    if f:
-                        deny('a path in the command names a database password or access file', f)
+            _judge_word(w, cwd, idx not in exempt_c or expands, clean)
         _judge_heads(typed, cwd)
-    bodies = _find_bodies(plain_cmd[:MAX_TEXT])
+    # the file of a redirection, also one glued to a word. An unreadable text gives none: the same rule reads the cut pieces
+    if lexed is None:
+        targets = []
+        for typed in pieces:
+            for w in typed:
+                # every `<` and `>`, quoted or not: a cut inside quotes turns the quote state of the next piece around
+                cuts = [m.start() for m in re.finditer(r'[<>]', w)]
+                if cuts:
+                    targets += _texts_beside(list(w), cuts) if arithmetic else _redirect_files(list(w), cuts)[0]
+    # `< <(cmd)`: a process substitution is no file name, its body is judged below. Left out BEFORE the doubles are dropped:
+    # a quoted name of the same text stays
+    for target in dict.fromkeys(t for t in targets if not isinstance(t, _Proc)):
+        _judge_word(target, cwd, True, clean)
+    bodies = _find_bodies(plain_cmd[:MAX_TEXT], arithmetic)
     if bodies is None:
         # unread text: refused when it could hold a body (`(` or a backtick anywhere); a stray apostrophe in a text with
         # neither (`echo it's fine`) keeps the verdict it always had

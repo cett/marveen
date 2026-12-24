@@ -16,6 +16,8 @@ Extract a version for release: `npm run release-notes -- <version>`
 - The read guard for secret files now also covers the database password files and the database access configuration:
   it refuses agent tool calls that read or change them. The install's own scripts, which use these files without naming
   them, work as before. A command that names such a file, also only to select it for a client, is refused.
+- The guard reads the files of a redirection more completely, for the key and token files too. A search for the name of such
+  a file is allowed only in a command without a substitution and without a redirection to a file; run it as a command of its own.
 - Limit: the guard reads the text of a command. It does not recognise a hidden path or one put together while the command
   runs, nor a call that reads a whole folder without naming the file, so it does not replace file permissions.
 
