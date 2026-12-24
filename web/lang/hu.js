@@ -2275,6 +2275,7 @@ window._i18n.hu = {
   'backups.settings.keep_label':       'Megtartott mentések száma (BACKUP_KEEP)',
   'backups.settings.keep_hint':        'A legutóbbi N archívumot tartja meg; a fölöttieket a következő mentés törli.',
   'backups.settings.save_btn':         'Mentés',
+  'backups.settings.choose_value':     'Válassz egy értéket.',
   'backups.modal.delete.title':        'Archívum törlése',
   'backups.modal.delete.confirm':      'Törlés',
 

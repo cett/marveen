@@ -86,6 +86,19 @@ async function openAndSave(stored: string, chosen: string) {
   return calls.filter((c) => c.method === 'POST' && c.url === '/api/settings')
 }
 
+describe('backups retention Save button: the notice text', () => {
+  // the browser language files assign to window._i18n; the stubbed window of this file receives them
+  it('the choose-a-value notice has a Hungarian and an English text', async () => {
+    // @ts-expect-error a browser script without type declarations
+    await import('../../web/lang/hu.js')
+    // @ts-expect-error a browser script without type declarations
+    await import('../../web/lang/en.js')
+    const i18n = (globalThis as unknown as { window: { _i18n: Record<string, Record<string, string>> } }).window._i18n
+    expect(i18n.hu?.['backups.settings.choose_value']).toBeTruthy()
+    expect(i18n.en?.['backups.settings.choose_value']).toBeTruthy()
+  })
+})
+
 describe('backups retention Save button', () => {
   it('an unchanged choice sends nothing', async () => {
     const posts = await openAndSave('30', '30')

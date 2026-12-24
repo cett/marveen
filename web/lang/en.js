@@ -2274,6 +2274,7 @@ window._i18n.en = {
   'backups.settings.keep_label':       'Number of backups kept (BACKUP_KEEP)',
   'backups.settings.keep_hint':        'Keeps the most recent N archives; extras beyond that are pruned on the next backup run.',
   'backups.settings.save_btn':         'Save',
+  'backups.settings.choose_value':     'Choose a value first.',
   'backups.modal.delete.title':        'Delete archive',
   'backups.modal.delete.confirm':      'Delete',
 

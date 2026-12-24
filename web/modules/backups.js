@@ -204,7 +204,7 @@ async function saveRetention() {
   const parsed = parseInt(sel.value, 10)
   // nothing chosen (a failed load selects nothing): asking for a choice beats sending NaN or a default the page never read
   if (Number.isNaN(parsed)) {
-    showToast('Válassz egy értéket.')
+    showToast(t('backups.settings.choose_value'))
     return
   }
   const val = String(parsed)
