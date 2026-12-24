@@ -126,7 +126,7 @@
     {"file": "src/db/pg/pool.ts", "expression": "env", "names": ["DB_PG_POOL_MAX", "DB_PG_STATEMENT_TIMEOUT_MS", "DB_PG_IDLE_IN_TX_TIMEOUT_MS", "DB_PG_LOCK_TIMEOUT_MS", "DB_PG_CONNECT_TIMEOUT_MS"], "reason": "Passes the environment to the pool limit resolver, which reads the five DB_PG_* variables."},
     {"file": "src/full-boot-sandbox.ts", "expression": "env[FULL_BOOT_SANDBOX_ENV]", "names": ["MARVEEN_SANDBOX_FULL_BOOT"], "reason": "Reads the full-boot sandbox switch by its constant name."},
     {"file": "src/lsof.ts", "expression": "env", "names": ["PATH"], "reason": "Passes the environment to the lsof path picker, which reads PATH."},
-    {"file": "src/reranker-backend.ts", "expression": "parent[key]", "names": [], "reason": "Copies the variables of a fixed allowlist (the passthrough list of the reranker backend) from the parent environment to the child; no other variable is copied."}
+    {"file": "src/reranker-backend.ts", "expression": "parent[key]", "names": [], "reason": "Copies only this fixed allowlist from the parent environment to the reranker child process: PATH, HOME, USER, TMPDIR, LANG, LC_ALL, TZ, HF_HOME, HF_ENDPOINT, HF_HUB_OFFLINE, TRANSFORMERS_CACHE, XDG_CACHE_HOME, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY (the four proxy names also in lower case), NODE_EXTRA_CA_CERTS, SSL_CERT_FILE."}
   ],
   "scripts": [
     {"name": "MARVEEN_AGENT_CAP", "class": "operator", "reason": "Maximum number of agents the memory gate allows; default 12."},
