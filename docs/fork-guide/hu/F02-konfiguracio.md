@@ -306,7 +306,7 @@ A dashboard Beállítások oldalán elmentett érték az első négy felsorolt k
 - **Környezeti változó, különben `.env`, indításkor olvasva:** `WEB_PORT` (a `WEB_PORT` folyamat-környezeti változó felülírja a `.env` sorát), `ARTIFACT_HMAC_SECRET` (a 32 karakternél rövidebb értéket a rendszer nem fogadja el, helyette a dashboard-token szolgál).
 - **`.env`, egy szkript olvassa:** `HEARTBEAT_CALENDAR_ID` (a reggeli összefoglaló szkript).
 - **Csak a folyamat környezete** (a szolgáltatás unit- vagy plist-fájlja; a Node-folyamat a `.env`-et nem tölti be a környezetébe): `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fül saját értéket tart), `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
-- **Dashboard-kulcsok visszaeséssel:** `KANBAN_LABEL_COLORS` (az elmentett érték, különben egy semleges szín); `ALERT_THRESHOLD_MS` (az elmentett érték, különben a `.env`, különben a folyamat-környezet, különben egy óra; 60 másodperc alatti értéket 60-ra emel a rendszer); `BACKUP_KEEP` (a mentő szkript saját shell-környezete felülírja, utána az elmentett érték, aztán a `.env`, végül 30).
+- **Dashboard-kulcsok visszaeséssel:** `KANBAN_LABEL_COLORS` (az elmentett érték, különben a `.env`, különben a beépített alapértelmezett paletta; üres értéknél egy semleges szín); `ALERT_THRESHOLD_MS` (az elmentett érték, különben a `.env`, különben a folyamat-környezet, különben egy óra; 60 másodperc alatti értéket 60-ra emel a rendszer); `BACKUP_KEEP` (a mentő szkript saját shell-környezete felülírja, utána az elmentett érték, aztán a `.env`, végül 30).
 - **Megszűnt, semmi nem olvassa:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. A mentett dashboard-értéket a következő indításkor törli a rendszer.
 
 ## A konfiguráció módosítása futás közben

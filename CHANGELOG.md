@@ -18,9 +18,13 @@ Extract a version for release: `npm run release-notes -- <version>`
   written to the database. Before, the save looked successful and changed nothing.
 - A stored row for one of these keys is never read. The settings page shows the value the running process uses; the field is
   disabled and says that the value is set in the `.env` file and takes effect after a restart.
-- **[Migration]** On the first start, the stored rows of the read-only keys and of five keys the dashboard no longer shows (`DEFAULT_REVERT_AFTER_MINUTES`,
-  `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_CALENDAR_ID`) are removed once. Each removed value
-  is written to the config change log; a secret is logged as `***` only. A failed removal stops the start.
+- **[Migration]** On the first start, the stored rows of 15 keys that had no effect are removed once: the seven read-only keys
+  (`TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `CHANNEL_PROVIDER`, `MAIN_AGENT_ID`, `WEB_PORT`, `OWNER_NAME`, `BOT_NAME`), the three
+  keys that take effect from the dashboard now (`KANBAN_LABEL_COLORS`, `ALERT_THRESHOLD_MS`, `BACKUP_KEEP`: a value saved before
+  this release never took effect, so set it again on the dashboard), and five keys nothing reads from the dashboard
+  (`DEFAULT_REVERT_AFTER_MINUTES`, `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_CALENDAR_ID`).
+  Each removed value is written to the config change log; a secret is logged as `***` only. The main agent gets one notice that
+  names the removed keys and where each is read from. A failed removal stops the start.
 - Secret keys keep their behaviour: a non-admin still gets `403`, and the masked value the form re-submits is still a no-op.
 
 ### Settings: three keys take effect from the dashboard
@@ -32,6 +36,8 @@ Extract a version for release: `npm run release-notes -- <version>`
 - `BACKUP_KEEP` is read by the backup script: the saved value first, then the `.env` value, then 30. A value that is not a
   positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
   deleted. A value in the environment of the backup script still overrides the saved one.
+- **[Ops]** A `BACKUP_KEEP` line in `.env` takes effect now. Before, the backup script ignored it. A `.env` that sets
+  `BACKUP_KEEP=10` (or 1) prunes older archives from the next backup run, so check the value before you upgrade.
 - Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
   always showed 30.
 
@@ -61,12 +67,14 @@ Extract a version for release: `npm run release-notes -- <version>`
   KANBAN_LABEL_COLORS, WORKSPACE_DOCS_TTL_DAYS, BB_SIGNAL_A_BB_HOURS, BB_SIGNAL_A_MSG_HOURS (its meaning was reversed) and
   AUDIT_LOG_MAX_ENTRIES. The heartbeat table listed six keys that do not exist; it now lists the real ones.
 - Fork guide F02 (English and Hungarian): "a value set on the dashboard always beats .env" now has its exceptions, and a new
-  section lists the keys that ignore a dashboard value. ARTIFACT_HMAC_SECRET, MARVEEN_ENV and TENANT_CONTEXT_MAX_AGE_SECONDS
-  are read from the service environment, not from .env.
+  section lists the keys that ignore a dashboard value. MARVEEN_ENV and TENANT_CONTEXT_MAX_AGE_SECONDS are read from the service
+  environment, not from .env. ARTIFACT_HMAC_SECRET is read from the service environment, then from .env.
 - .env.example: the same corrections. The duplicate MAIN_AGENT_MODEL block is removed, the removed TENANT_SKILL_FILES=all value
   and the reference to a missing federation document are removed, and GOOGLE_API_KEY is marked as not read by the code.
 - src/costops/README.md: budgets live in the cost_budgets table, not in costops-config.json.
-- No behaviour change: the keys whose dashboard value is ignored are still ignored. Their Settings descriptions and the docs now say so.
+- Keys whose dashboard value is ignored are still ignored; their Settings descriptions and the docs now say so. The behaviour
+  changes of this release are the sections above (the three keys that take effect, the `.env` value of `BACKUP_KEEP` and
+  `ARTIFACT_HMAC_SECRET`, the removed rows).
 
 ### Doctor: PostgreSQL password wall check
 

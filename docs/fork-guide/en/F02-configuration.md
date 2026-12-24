@@ -306,7 +306,7 @@ A value saved on the dashboard Settings page has no effect on the keys in the fi
 - **Environment variable, else `.env`, read at startup:** `WEB_PORT` (the `WEB_PORT` process environment variable wins over the `.env` line), `ARTIFACT_HMAC_SECRET` (a value shorter than 32 characters is refused, and the dashboard token is used instead).
 - **`.env`, read by a script:** `HEARTBEAT_CALENDAR_ID` (the morning briefing script).
 - **Process environment only** (the service unit or plist; the Node process does not load `.env` into its environment): `DEFAULT_REVERT_AFTER_MINUTES` (the Model fallback tab keeps its own value), `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
-- **Dashboard keys with a fallback:** `KANBAN_LABEL_COLORS` (the saved value, else one neutral colour); `ALERT_THRESHOLD_MS` (the saved value, else `.env`, else the process environment, else one hour; a value below 60 seconds is raised to 60); `BACKUP_KEEP` (the backup script's own shell environment wins, then the saved value, then `.env`, then 30).
+- **Dashboard keys with a fallback:** `KANBAN_LABEL_COLORS` (the saved value, else `.env`, else the registry default palette; an empty value gives one neutral colour); `ALERT_THRESHOLD_MS` (the saved value, else `.env`, else the process environment, else one hour; a value below 60 seconds is raised to 60); `BACKUP_KEEP` (the backup script's own shell environment wins, then the saved value, then `.env`, then 30).
 - **Removed, no code reads them:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. A stored dashboard value is deleted at the next start.
 
 ## Changing configuration at runtime
