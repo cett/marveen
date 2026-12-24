@@ -19,6 +19,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 - Limit: the guard reads the text of a command. It does not recognise a hidden path or one put together while the command
   runs, nor a call that reads a whole folder without naming the file, so it does not replace file permissions.
 
+### Dashboard address
+
+- **[Security]** An empty or blank `WEB_HOST` in `.env` now means `127.0.0.1`, like an unset one. Before, it made the dashboard listen on every network interface; `0.0.0.0` set on purpose is unchanged.
+
 ### Settings: read-only keys are refused by the API
 
 - **[API]** `POST /api/settings` refuses the keys that are read from the `.env` file only: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`,

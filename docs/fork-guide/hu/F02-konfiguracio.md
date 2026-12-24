@@ -78,7 +78,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 # WEB_PORT=3420
 
 # Dashboard hálózati interfész
-# 127.0.0.1 = csak helyi gép (alapértelmezés)
+# 127.0.0.1 = csak helyi gép (alapértelmezés; üres érték ugyanez)
 # 0.0.0.0  = hálózatról is elérhető (DASHBOARD_TOKEN-t KÖTELEZŐ beállítani!)
 # WEB_HOST=127.0.0.1
 

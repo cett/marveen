@@ -78,7 +78,7 @@ The system looks for credentials in five places, in this order (first match wins
 # WEB_PORT=3420
 
 # Dashboard network interface
-# 127.0.0.1 = local machine only (default)
+# 127.0.0.1 = local machine only (default; an empty value means the same)
 # 0.0.0.0  = accessible from the network (DASHBOARD_TOKEN is REQUIRED!)
 # WEB_HOST=127.0.0.1
 

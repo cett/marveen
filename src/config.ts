@@ -364,7 +364,9 @@ export function systemdStatusUnits(serviceId: string): string[] {
 
 export const WEB_PORT = parseInt(process.env['WEB_PORT'] ?? env['WEB_PORT'] ?? '3420', 10)
 
-export const WEB_HOST = env['WEB_HOST'] ?? '127.0.0.1'
+// An empty or blank WEB_HOST is loopback, like the unset value. listen() given an empty host binds every
+// interface, so the fallback must apply to '' as well, not only to a missing key.
+export const WEB_HOST = (env['WEB_HOST'] ?? '').trim() || '127.0.0.1'
 
 // RBAC mode requested through the process environment or .env, read once at start. This is NOT the
 // live mode: the gate asks getRbacMode() (web/rbac-mode.ts), which reads the system_config row
