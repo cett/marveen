@@ -1761,6 +1761,632 @@ function copyIntoDirKind(args, ctx) {
   }
   return null
 }
+// ---- writers whose target only exists at run time ---------------------------------------------------------------------
+// `... | xargs <writer>`, `for f in $(...); do <writer> "$f"; done`, `... | while read f; do ...`, `<writer> $(...)`:
+// no word of such a command names the file that gets written, so the word-based rules above have nothing to read.
+// The rule looks at the CONSUMER: when a program that can write receives a target that is not PROVABLY outside the
+// install, the command is refused. "Provably" is a short positive list: every directory the command may run in is
+// known and outside, the source is one of a few listers with literal outside operands, and only line filters stand
+// between the source and the consumer. Everything else (a list file, an unknown program, a computed path) is not proof.
+//
+// Three kinds of run-time reference, judged differently:
+//   stream  a loop variable, a `read` variable, an array, the input of xargs: a LIST of targets, so every program
+//           that is not a plain reader counts as a writer
+//   value   a substitution, or a variable assigned from one, used directly: only programs that modify the files
+//           they are given (and redirects) count, so `git commit -m "$(...)"` stays an ordinary command
+// Not covered (accepted, like the header says): a script file that builds its own paths, an interpreter that reads
+// a list from stdin, a variable that comes from outside the command.
+const RT_STREAM_READERS = new Set(['echo', 'printf', 'cat', 'head', 'tail', 'wc', 'grep', 'stat', 'ls', 'basename', 'dirname',
+  // shell control words: they write nothing
+  '[', '[[', 'test', 'true', 'false', ':', 'continue', 'break', 'read', 'for', 'while', 'until', 'if', 'done', 'fi', 'case', 'esac', 'select', 'local', 'declare', 'export', 'readonly', 'typeset', 'mapfile', 'readarray', 'set', 'shift', 'return', 'exit', 'cd', 'pushd'])
+const RT_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'time', '{', '}', 'coproc'])
+const RT_LAUNCHERS = new Set([...WRAPPER_WORDS, 'timeout', 'busybox', 'ionice', 'caffeinate', 'flock', 'chronic'])
+const RT_FILE_WRITERS = new Set(['mv', 'rm', 'rmdir', 'unlink', 'rename', 'shred', 'trash', 'truncate', 'chmod', 'chown', 'chgrp', 'chflags', 'touch', 'patch', 'tar', 'unzip', 'rsync', 'ditto', 'cpio', 'pax', 'tee', 'sponge'])
+const RT_MAX_DEPTH = 4
+const RT_MAX_TEXTS = 64
+const RT_SYSTEM_BIN_RX = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/)?[^/]+$/
+const rtName = (w) => String(w ?? '').split('/').pop()
+
+// The end (exclusive) of `$(( ... ))` that starts at s[i], or -1.
+function rtArithEnd(s, i) {
+  let depth = 0
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === '(') depth++
+    else if (s[j] === ')' && --depth === 0) return j + 1
+  }
+  return -1
+}
+// Words and redirects of one simple command, keeping what the shell would expand LIVE in each word: the bodies of
+// its substitutions, the variables it reads, and whether a substitution sits outside quotes (it may then become
+// several words). Single-quoted and escaped text is literal and contributes nothing.
+function rtWords(seg) {
+  const words = []; const redirs = []; const n = seg.length; let i = 0
+  const dollar = (w, dq) => { // seg[i] is `$` or a backtick
+    if (seg[i] === '`' || (seg[i + 1] === '(' && seg[i + 2] !== '(')) {
+      const e = skipDynamic(seg, i)
+      const end = e === -1 ? n : e
+      w.subs.push(seg.slice(i + (seg[i] === '`' ? 1 : 2), e === -1 ? n : e - 1))
+      if (!dq) w.split = true
+      w.t += '$()'; i = end; return
+    }
+    if (seg[i + 1] === '(') { const e = rtArithEnd(seg, i); w.t += '0'; i = e === -1 ? n : e; return }
+    if (seg[i + 1] === '{') {
+      let depth = 0; let j = i + 1
+      for (; j < n; j++) { if (seg[j] === '{') depth++; else if (seg[j] === '}' && --depth === 0) break }
+      const body = seg.slice(i + 2, j)
+      const name = /^[#!]?([A-Za-z_]\w*|[0-9@*]+)/.exec(body)
+      if (name) w.vars.push(/^[0-9@*]/.test(name[1]) ? '@' : name[1])
+      // ${x:-$(cmd)}: the default is live too
+      if (/\$|`/.test(body.slice(name ? name[0].length : 0))) {
+        const inner = rtWords(body.slice(name ? name[0].length : 0))
+        for (const x of inner.words) { w.subs.push(...x.subs); w.vars.push(...x.vars) }
+      }
+      w.t += seg.slice(i, j + 1); i = j + 1; return
+    }
+    const m = /^\$([A-Za-z_]\w*|[0-9@*])/.exec(seg.slice(i, i + 256))
+    if (m) { w.vars.push(/^[0-9@*]/.test(m[1]) ? '@' : m[1]); w.t += m[0]; i += m[0].length; return }
+    w.t += seg[i]; i++
+  }
+  const readWord = () => {
+    while (i < n && /\s/.test(seg[i])) i++
+    const w = { t: '', subs: [], vars: [], split: false, quoted: false, proc: false }
+    const start = i
+    if ((seg[i] === '<' || seg[i] === '>') && seg[i + 1] === '(') { // process substitution
+      const e = skipDynamic(seg, i)
+      w.proc = true; w.subs.push(seg.slice(i + 2, e === -1 ? n : e - 1)); w.t = '<()'; i = e === -1 ? n : e
+      return w
+    }
+    while (i < n) {
+      const c = seg[i]
+      if (/\s/.test(c) || c === '>' || c === '<' || c === '|' || c === ';' || c === '&' || c === '(' || c === ')') break
+      if (c === "'") { const e = seg.indexOf("'", i + 1); const end = e === -1 ? n : e; w.t += seg.slice(i + 1, end); w.quoted = true; i = end + 1; continue }
+      if (c === '$' && seg[i + 1] === "'") { const a = readAnsiC(seg, i + 2); w.t += a.ok ? a.text : DYN; w.quoted = true; i = a.end; continue }
+      if (c === '"') {
+        i++; w.quoted = true
+        while (i < n && seg[i] !== '"') {
+          if (seg[i] === '\\' && i + 1 < n) { w.t += seg[i + 1]; i += 2; continue }
+          if (seg[i] === '$' || seg[i] === '`') { dollar(w, true); continue }
+          w.t += seg[i]; i++
+        }
+        i++; continue
+      }
+      if (c === '\\' && i + 1 < n) { w.t += seg[i + 1]; w.quoted = true; i += 2; continue }
+      if (c === '$' || c === '`') { dollar(w, false); continue }
+      w.t += c; i++
+    }
+    return i > start ? w : null
+  }
+  while (i < n) {
+    if (/\s/.test(seg[i])) { i++; continue }
+    if ((seg[i] === '<' || seg[i] === '>') && seg[i + 1] === '(') { const w = readWord(); if (w) words.push(w); continue }
+    const m = /^(\d*)(&>>|&>|>>|>\||>&|>|<>|<<<|<<-|<<|<&|<)/.exec(seg.slice(i, i + 32))
+    if (m) {
+      i += m[0].length
+      const target = readWord()
+      if (target) redirs.push({ op: m[2], fd: m[1], word: target })
+      continue
+    }
+    if (/[|;&()]/.test(seg[i])) { i++; continue }
+    const w = readWord()
+    if (w) words.push(w)
+    else i++
+  }
+  return { words, redirs }
+}
+// Drops the body of a quoted-tag heredoc that only carries DATA: `cat > file <<'EOF'`, `"$(cat <<'EOF'`,
+// `git commit -F - <<'EOF'`. A report or a commit message that quotes a command does not run it. Any other heredoc
+// (a shell, an interpreter, a pipe after the marker) keeps its body and is judged line by line.
+function rtStripDataHeredocs(command) {
+  const lines = String(command).split('\n'); const out = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    out.push(line)
+    const m = /(?:\bcat(?:\s+>>?\s*[^\s;|&<>()]+)?|\bgit\s+(?:-C\s+\S+\s+)?commit\b[^|;&]*?\s(?:-F|--file)\s*=?\s*-)\s*<<(-?)\s*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)")(?:\s*>>?\s*[^\s;|&<>()]+)?\s*$/.exec(line)
+    if (!m || /\beval\b|\bsource\b|\b(?:ba|z|da|k)?sh\b|<\(|>\(/.test(line.slice(0, m.index))) continue
+    const tag = m[2] ?? m[3]
+    let j = i + 1
+    while (j < lines.length && (m[1] ? lines[j].replace(/^\t+/, '') : lines[j]) !== tag) j++
+    if (j === lines.length) continue // unterminated: judged as it stands
+    out.push(lines[j])
+    i = j
+  }
+  return out.join('\n')
+}
+// Command word of a segment: past shell keywords, assignments and launcher words with their options.
+function rtCommand(words) {
+  let k = 0
+  while (k < words.length && RT_KEYWORDS.has(words[k].t)) k++
+  while (k < words.length && /^[A-Za-z_]\w*\+?=/.test(words[k].t)) k++
+  let launched = false
+  while (k < words.length && RT_LAUNCHERS.has(rtName(words[k].t))) {
+    launched = true
+    k++
+    while (k < words.length && (words[k].t.startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[k].t) || /^[A-Za-z_]\w*=/.test(words[k].t))) k++
+  }
+  return { k: k < words.length ? k : -1, launched }
+}
+const rtLeadingKeywords = (words) => { const out = []; for (const w of words) { if (!RT_KEYWORDS.has(w.t)) { out.push(w.t); break } out.push(w.t) } return out }
+
+// The directories the command may run in. A leading `cd <dir> && <one statement>` runs the rest in <dir> or not at
+// all; in every other shape the starting directory and each cd target all count.
+function rtDirectories(env, parsed, seps, grouped, command) {
+  const { ctx } = env
+  const literal = (w, from) => {
+    if (w.subs.length) return null
+    const x = expandWord(w.t, ctx.vars, from)
+    return /[$`*?[\]{}]/.test(x) || x.includes(DYN) || x === '' ? null : resolve(from, x)
+  }
+  const start = resolve(env.cwd)
+  const cds = []
+  for (let i = 0; i < parsed.length; i++) {
+    const { words } = parsed[i]; const { k } = rtCommand(words)
+    if (k === -1) continue
+    const name = rtName(words[k].t)
+    if (name === 'popd') return { known: false, dirs: [start] }
+    if (name === 'cd' || name === 'pushd') cds.push({ i, args: words.slice(k + 1).filter((a) => !/^-[LPe]+$/.test(a.t)) })
+  }
+  if (!cds.length) return { known: true, dirs: [start] }
+  if (/\bCDPATH\b/.test(command)) return { known: false, dirs: [start] }
+  const targetOf = (c, from) => (c.args.length === 0 ? homedir() : c.args[0].t === '-' ? null : literal(c.args[0], from))
+  const first = cds[0]
+  if (cds.length === 1 && first.i === 0 && seps[0] === '&&' && !grouped && parsed[0].words.length && parsed[0].words[0].t === 'cd' && !parsed[0].redirs.some((r) => !/^\/dev\/null$/.test(r.word.t))) {
+    let depth = 0; let guarded = true
+    for (let i = 1; i < parsed.length; i++) {
+      for (const t of rtLeadingKeywords(parsed[i].words)) {
+        if (t === 'for' || t === 'while' || t === 'until' || t === 'if' || t === 'select' || t === 'case') depth++
+        else if (t === 'done' || t === 'fi' || t === 'esac') depth--
+      }
+      if (i < parsed.length - 1 && depth <= 0 && seps[i] !== '|' && seps[i] !== '&&') { guarded = false; break }
+    }
+    const t = targetOf(first, start)
+    if (guarded && t !== null) return { known: true, dirs: [t] }
+  }
+  const dirs = new Set([start]); let known = true
+  for (const c of cds) for (const from of [...dirs]) { const t = targetOf(c, from); if (t === null) known = false; else if (dirs.size < GIT_TREE_MAX_CWDS) dirs.add(t); else known = false }
+  return { known, dirs: [...dirs] }
+}
+// Outside = not the install, not under it and not a directory that CONTAINS it (a lister started there reaches in).
+function rtOutside(env, path) {
+  const inst = installIdentities(env.ctx)
+  if (insideInstall(path, inst)) return false
+  const lc = realOrSelf(path).toLowerCase()
+  return lc !== '/' && !inst.lower.some((r) => r.startsWith(lc + sep))
+}
+// A path operand of a source: literal, and outside from every directory the command may run in.
+function rtOperandOutside(env, w) {
+  if (w.subs.length || w.vars.some((v) => env.defs.has(v))) return false
+  return env.dirs.dirs.every((from) => {
+    let x = expandWord(w.t, env.ctx.vars, from)
+    if (x === '') return true
+    if (x.includes('$') || x.includes('`') || x.includes(DYN)) return false
+    const g = x.search(/[*?[{]/)
+    if (g !== -1) {
+      if (x.slice(g).split('/').includes('..')) return false
+      x = x.slice(0, x.lastIndexOf('/', g) + 1) || '.'
+    }
+    return rtOutside(env, resolve(from, x))
+  })
+}
+const rtCwdOutside = (env) => env.dirs.known && env.dirs.dirs.every((d) => rtOutside(env, d))
+// Flags of a lister: every option word must match, the rest are operands. Returns null when a flag is not on the list.
+function rtOperands(args, flagRx, valueRx = null) {
+  const out = []; let opts = true
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]
+    if (opts && a.t === '--') { opts = false; continue }
+    if (opts && a.t.startsWith('-') && a.t.length > 1) {
+      if (a.subs.length) return null
+      if (valueRx?.test(a.t)) { k++; continue }
+      if (!flagRx.test(a.t)) return null
+      continue
+    }
+    out.push(a)
+  }
+  return out
+}
+const RT_QUIET_REDIRECT = (r) => r.word.t === '/dev/null' && !r.word.subs.length
+// Is this simple command a source whose output is provably a list of outside paths (or a harmless name)?
+// Returns 'name' (cannot spell a path into the install from any directory), 'paths' (outside when the cwd is) or null.
+function rtSource(env, cmd) {
+  if (env.shadowed || !cmd.words.length || !cmd.redirs.every(RT_QUIET_REDIRECT)) return null
+  const { words } = cmd
+  let k = 0
+  while (k < words.length && (RT_KEYWORDS.has(words[k].t))) k++
+  const head = words[k]
+  if (!head || head.subs.length || !RT_SYSTEM_BIN_RX.test(head.t)) return null
+  const name = rtName(head.t); const args = words.slice(k + 1)
+  const literalAll = () => args.every((a) => !a.subs.length && !a.vars.some((v) => env.defs.has(v)))
+  if (name === 'seq') return args.length && literalAll() && args.every((a) => /^-?\d+(?:\.\d+)?$/.test(a.t) || a.t === '-w') ? 'name' : null
+  if (name === 'date') {
+    // only format specifiers and separators: no literal letters, so no chosen file name, and no slash
+    return args.every((a) => !a.subs.length && !a.vars.length && (a.t === '-u' || /^\+(?:%[YmdHMSsjFTNyUWV]|[-_:T ]|\.(?!\.))+$/.test(a.t))) ? 'name' : null
+  }
+  if (name === 'mktemp') {
+    const ops = rtOperands(args, /^-[dqu]+$/, /^-t$/)
+    if (!ops || args.some((a, i) => a.t === '-t' && (!args[i + 1] || args[i + 1].t.includes('/') || args[i + 1].subs.length || args[i + 1].vars.length))) return null
+    return ops.every((a) => a.t.startsWith('/') && rtOperandOutside(env, a)) ? 'name' : null
+  }
+  if (name === 'pwd') return args.every((a) => /^-[LP]$/.test(a.t)) ? 'paths' : null
+  if (name === 'ls') {
+    const ops = rtOperands(args, /^-[1aAdtrSF]+$/)
+    return ops && ops.every((a) => rtOperandOutside(env, a)) ? 'paths' : null
+  }
+  if (name === 'find') {
+    let j = 0
+    while (j < args.length && (args[j].t === '-H' || args[j].t === '-P')) j++
+    const roots = []
+    while (j < args.length && !args[j].t.startsWith('-') && args[j].t !== '!' && args[j].t !== '(') roots.push(args[j++])
+    for (; j < args.length; j++) {
+      const a = args[j].t
+      if (/^-(?:print0?|not|o|a|and|or|empty|prune)$/.test(a) || a === '!' || a === '(' || a === ')') continue
+      if (/^-(?:name|iname|path|ipath|type|maxdepth|mindepth|newer|mtime|mmin|size|regex|iregex)$/.test(a) && args[j + 1] && !args[j + 1].subs.length) { j++; continue }
+      return null
+    }
+    return roots.every((a) => rtOperandOutside(env, a)) ? 'paths' : null
+  }
+  if (name === 'grep') {
+    const e = args.some((a) => a.t === '-e')
+    const ops = rtOperands(args, /^(?:-[rRlLiEFwnsIZx]+|--(?:include|exclude|exclude-dir)=.*|--null|--recursive|--files-with-matches)$/, /^-e$/)
+    if (!ops || !args.some((a) => /^-[^-]*[lL]|^--files-with/.test(a.t)) || !args.some((a) => /^-[^-]*[rR]|^--recursive/.test(a.t))) return null
+    return ops.slice(e ? 0 : 1).every((a) => rtOperandOutside(env, a)) ? 'paths' : null
+  }
+  if (name === 'git') {
+    if (/GIT_(?:WORK_TREE|DIR|COMMON_DIR|CONFIG)/.test(env.command)) return null
+    let j = 0
+    while (args[j]?.t === '-C') { if (!args[j + 1] || !rtOperandOutside(env, args[j + 1])) return null; j += 2 }
+    const sub = args[j]?.t; const rest = args.slice(j + 1)
+    let ops = null
+    if (sub === 'ls-files') ops = rtOperands(rest, /^(?:-[zcmod]+|--(?:cached|modified|others|exclude-standard|deleted|full-name))$/)
+    else if (sub === 'grep') ops = rest.some((a) => a.t === '-l' || a.t === '--files-with-matches' || a.t === '--name-only' || /^-[ziEFwn]*l[ziEFwn]*$/.test(a.t))
+      ? rtOperands(rest, /^(?:-[lziEFwnLI]+|--(?:files-with-matches|name-only|cached|untracked))$/, /^-e$/) : null
+    else if (sub === 'diff') ops = rest.some((a) => a.t === '--name-only') ? rtOperands(rest, /^(?:--name-only|--cached|--staged|--relative|--no-renames|--diff-filter=[A-Za-z*]+|-z)$/) : null
+    else if (sub === 'rev-parse' && rest.length === 2 && /^--short(?:=\d+)?$/.test(rest[0].t) && /^[A-Za-z0-9_^~.-]+$/.test(rest[1].t)) return 'name'
+    else if (sub === 'rev-parse' && rest.length === 1 && rest[0].t === '--show-toplevel') ops = []
+    return ops && ops.every((a) => !/^:(?![!^])/.test(a.t) && rtOperandOutside(env, a)) ? 'paths' : null
+  }
+  if (name === 'echo' || name === 'printf') {
+    const pieces = rtTextPieces(env, name, args)
+    if (!pieces || !pieces.every((a) => rtOperandOutside(env, a))) return null
+    // (absolute outside pieces only: the same text from any directory)
+    return pieces.length && pieces.every((a) => /^(?:\/|~\/)/.test(a.t)) ? 'name' : 'paths'
+  }
+  return null
+}
+// The words a literal echo / printf prints, or null when they cannot be read off the command. The reader of this
+// text may split it on blanks and process quotes, so every piece is a word of its own.
+function rtTextPieces(env, name, args) {
+  let rest = args
+  if (name === 'echo') while (rest[0]?.t === '-n') rest = rest.slice(1)
+  else if (!rest.length || !/^(?:%s(?:\\n|\\0)?|[^%\\-][^%\\]*)$/.test(rest[0].t)) return null
+  else if (rest[0].t.startsWith('%s')) rest = rest.slice(1)
+  const out = []
+  for (const a of rest) {
+    if (a.subs.length || /[\\'"]/.test(a.t) || a.vars.some((v) => env.defs.has(v))) return null
+    for (const piece of a.t.split(/\s+/)) if (piece) out.push({ ...a, t: piece })
+  }
+  return out
+}
+// A substitution that can only supply part of one path segment (no slash, no `..`): behind a literal directory that
+// is outside, it cannot leave that directory.
+function rtSubstSegment(env, body) {
+  if (env.shadowed) return false
+  const { segs, unterminated, grouped } = splitShell(body)
+  if (unterminated || grouped || segs.length !== 1) return false
+  const cmd = rtWords(segs[0])
+  const name = cmd.words[0]?.t
+  if ((name !== 'echo' && name !== 'printf') || !cmd.redirs.every(RT_QUIET_REDIRECT)) return false
+  const pieces = rtTextPieces(env, name, cmd.words.slice(1))
+  return Boolean(pieces) && pieces.every((a) => !a.t.includes('/') && !a.t.includes('..') && !a.t.includes('$'))
+}
+// `/outside/dir/name-$(...)`: a literal absolute head outside and only segment-sized substitutions behind it.
+function rtHeadOutside(env, w) {
+  const head = w.t.slice(0, w.t.indexOf('$('))
+  if (!head.startsWith('/') || head.includes('$') || w.vars.length) return false
+  const dir = head.slice(0, head.lastIndexOf('/') + 1)
+  return !dir.split('/').includes('..') && rtOutside(env, dir) && !w.t.slice(head.length).replaceAll('$()', '').includes('/') &&
+    w.subs.every((b) => rtSubstSegment(env, b) || rtSubstProven(env, b, 'name'))
+}
+// Line filters that only drop or reorder what they read on stdin.
+function rtFilter(env, cmd) {
+  if (env.shadowed || !cmd.redirs.every(RT_QUIET_REDIRECT)) return false
+  const { words } = cmd
+  const head = words[0]
+  if (!head || head.subs.length || !RT_SYSTEM_BIN_RX.test(head.t)) return false
+  const name = rtName(head.t); const args = words.slice(1)
+  if (args.some((a) => a.subs.length)) return false
+  if (name === 'grep') {
+    const e = args.some((a) => a.t === '-e')
+    const ops = rtOperands(args, /^(?:-[viEFwxzanI]+|--(?:invert-match|ignore-case|extended-regexp|fixed-strings|word-regexp|line-regexp|null-data))$/, /^-e$/)
+    return Boolean(ops) && ops.length === (e ? 0 : 1)
+  }
+  if (name === 'head' || name === 'tail') { const ops = rtOperands(args, /^-n?\d+$/, /^-n$/); return Boolean(ops) && ops.length === 0 }
+  if (name === 'sort') { const ops = rtOperands(args, /^-[urnzfVbdh]+$/, /^-[kt]$/); return Boolean(ops) && ops.length === 0 }
+  if (name === 'uniq') { const ops = rtOperands(args, /^-[cdui]+$/); return Boolean(ops) && ops.length === 0 }
+  return false
+}
+// Is `cmds` (the stages of one pipeline, without the consumer) a proven source?
+function rtPipelineProven(env, cmds, only = null) {
+  if (!cmds.length) return false
+  const kind = rtSource(env, cmds[0])
+  if (kind === null || (only && kind !== only) || !cmds.slice(1).every((c) => rtFilter(env, c))) return false
+  return kind === 'name' || rtCwdOutside(env)
+}
+function rtSubstProven(env, body, only = null) {
+  if (env.depth >= RT_MAX_DEPTH) return false
+  const { segs, seps, unterminated, grouped } = splitShell(body)
+  if (unterminated || grouped || !segs.length || seps.slice(0, -1).some((s) => s !== '|')) return false
+  return rtPipelineProven(env, segs.map(rtWords), only)
+}
+const rtSubstsProven = (env, w) => !w.subs.length || w.subs.every((b) => rtSubstProven(env, b)) || rtHeadOutside(env, w)
+// A run-time reference of a word that cannot be proven outside: 'stream', 'value' or null.
+function rtBadRef(env, w) {
+  let kind = null
+  for (const v of w.vars) {
+    const d = env.defs.get(v)
+    if (d && !d.proven) { if (d.stream) return 'stream'; kind = 'value' }
+  }
+  if (!w.proc && !rtSubstsProven(env, w)) kind = 'value'
+  if (kind === null && !w.proc && rtIsRuntime(env, w) && !rtShapeOutside(env, w)) {
+    kind = w.vars.some((v) => env.defs.get(v)?.stream) ? 'stream' : 'value'
+  }
+  return kind
+}
+// Every run-time part of the word is a harmless name (date, a number, a mktemp path).
+const rtNameOnly = (env, w) => w.vars.every((v) => !env.defs.has(v) || env.defs.get(v).name) && w.subs.every((b) => rtSubstProven(env, b, 'name'))
+// A proven source only vouches for what IT prints. The literal text around it is part of the target too:
+// `<install>/scripts/$f` and `"$f/../../x"` leave the place the source was proven for.
+function rtShapeOutside(env, w) {
+  if (rtNameOnly(env, w)) return true
+  return env.dirs.dirs.every((from) => {
+    const table = Object.fromEntries(Object.entries(env.ctx.vars).filter(([k]) => !env.defs.has(k)))
+    const x = expandWord(w.t, table, from)
+    if (x.split('/').includes('..') || x.includes(DYN)) return false
+    const head = x.slice(0, Math.max(0, x.search(/[$`]/)))
+    if (!head) return true
+    const dir = head.slice(0, head.lastIndexOf('/') + 1)
+    return rtOutside(env, resolve(from, dir || '.'))
+  })
+}
+// A copy or move of run-time named files into a LITERAL directory writes them there: that directory must be outside.
+const RT_COPIERS = new Set(['cp', 'mv', 'ln', 'install', 'rsync', 'ditto'])
+function rtDestOutside(env, name, args, isRuntime, appended) {
+  if (!RT_COPIERS.has(name)) return true
+  const t = args.findIndex((a) => /^-[A-Za-z]*t$|^--target-directory$/.test(a.t))
+  const glued = args.find((a) => /^--target-directory=|^-t./.test(a.t))
+  const operands = args.filter((a) => !(a.t.startsWith('-') && a.t.length > 1))
+  const dest = glued ? { ...glued, t: glued.t.replace(/^--target-directory=|^-t/, '') } : t !== -1 ? args[t + 1] : operands[operands.length - 1]
+  if (!dest || isRuntime(dest)) return true // (a run-time destination is judged as a reference)
+  if (!appended && !operands.some((a) => a !== dest && isRuntime(a))) return true
+  return rtOperandOutside(env, dest)
+}
+// The arguments of the program xargs runs, where the replacement token puts an input line into them.
+function rtXargsTargetsOutside(env, options, utility, args) {
+  let token = null
+  for (let k = 0; k < options.length; k++) {
+    const m = /^-[0rtpox]*([IiJ])(.*)$/.exec(options[k].t)
+    if (m) token = m[2] || (m[1] === 'i' ? '{}' : options[k + 1]?.t ?? '{}')
+    else if (/^--replace(?:=|$)/.test(options[k].t)) token = options[k].t.slice('--replace='.length) || '{}'
+  }
+  if (token !== null) {
+    for (const a of args) {
+      const at = a.t.indexOf(token)
+      if (at === -1) continue
+      const head = a.t.slice(0, at)
+      if (a.t.slice(at).split('/').includes('..')) return false
+      const dir = head.slice(0, head.lastIndexOf('/') + 1)
+      if (dir && !rtOperandOutside(env, { ...a, t: dir })) return false
+    }
+  }
+  // (with a replacement token the input goes where the token is; without one it is appended at the end)
+  const holds = (a) => token !== null && a.t.includes(token)
+  return rtDestOutside(env, rtName(utility), args, holds, token === null && args.some((a) => /^-[A-Za-z]*t$|^--target-directory/.test(a.t)))
+}
+// Records what a variable holds. Proof needs every definition; one stream definition makes it a stream.
+function rtDefine(env, name, stream, proven, harmless = false) {
+  const d = env.defs.get(name)
+  const next = { stream: stream || Boolean(d?.stream), proven: proven && (d?.proven ?? true), name: harmless && (d?.name ?? true) }
+  if (d && d.stream === next.stream && d.proven === next.proven && d.name === next.name) return false
+  env.defs.set(name, next)
+  return true
+}
+const rtIsRuntime = (env, w) => w.subs.length > 0 || w.vars.some((v) => env.defs.has(v))
+const rtWordProven = (env, w) => rtSubstsProven(env, w) && w.vars.every((v) => env.defs.get(v)?.proven ?? true)
+// The pipeline that feeds segment i (its stages, without segment i itself).
+function rtFeed(parsed, seps, i) {
+  let k = i
+  while (k > 0 && seps[k - 1] === '|') k--
+  return parsed.slice(k, i)
+}
+// Is the standard input of segment i (a `read`, a `while read`, an xargs) a proven source?
+function rtInputProven(env, parsed, seps, i) {
+  const fromRedirects = (redirs) => {
+    const input = redirs.filter((r) => r.op === '<' || r.op === '<<<' || r.op === '<<' || r.op === '<<-' || r.op === '<&' || r.op === '<>')
+    if (!input.length) return null
+    return input.every((r) => r.op === '<' && r.word.proc && r.word.subs.every((b) => rtSubstProven(env, b)))
+  }
+  const words = parsed[i].words
+  const own = fromRedirects(parsed[i].redirs)
+  if (own !== null) return own
+  if (words.length && (words[0].t === 'while' || words[0].t === 'until')) {
+    // the input of a loop is redirected at its `done`
+    let depth = 1
+    for (let j = i + 1; j < parsed.length; j++) {
+      const lead = rtLeadingKeywords(parsed[j].words)
+      if (lead.some((t) => t === 'for' || t === 'while' || t === 'until' || t === 'select')) depth++
+      if (lead.includes('done') && --depth === 0) { const r = fromRedirects(parsed[j].redirs); if (r !== null) return r; break }
+    }
+  }
+  return rtPipelineProven(env, rtFeed(parsed, seps, i))
+}
+function rtCollectDefs(env, command, parsed, seps) {
+  // arrays first: the splitter cuts `a=( ... )` at the parentheses
+  const arrays = []
+  for (const m of command.matchAll(/(?:^|[\s;&|])([A-Za-z_]\w*)\+?=\(/g)) {
+    let depth = 0; let j = m.index + m[0].length - 1
+    for (; j < command.length; j++) { if (command[j] === '(') depth++; else if (command[j] === ')' && --depth === 0) break }
+    arrays.push({ name: m[1], words: rtWords(command.slice(m.index + m[0].length, j)).words })
+    if (arrays.length >= RT_MAX_TEXTS) break
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false
+    const from = (name, words, stream) => {
+      const live = words.filter((w) => rtIsRuntime(env, w))
+      if (!live.length) return
+      const isStream = stream || live.some((w) => w.vars.some((v) => env.defs.get(v)?.stream))
+      changed = rtDefine(env, name, isStream, live.every((w) => rtWordProven(env, w)), live.every((w) => rtNameOnly(env, w))) || changed
+    }
+    for (const a of arrays) from(a.name, a.words, true)
+    for (let i = 0; i < parsed.length; i++) {
+      const { words } = parsed[i]
+      let k = 0
+      while (k < words.length && (RT_KEYWORDS.has(words[k].t) || /^(?:export|local|declare|readonly|typeset)$/.test(words[k].t) || /^-[A-Za-z]+$/.test(words[k].t))) k++
+      for (let j = k; j < words.length; j++) {
+        const m = /^([A-Za-z_]\w*)\+?=/.exec(words[j].t)
+        if (!m) break
+        from(m[1], [words[j]], false)
+      }
+      let s = 0
+      while (s < words.length && RT_KEYWORDS.has(words[s].t)) s++
+      if ((words[s]?.t === 'for' || words[s]?.t === 'select') && words[s + 1] && words[s + 2]?.t === 'in') from(words[s + 1].t, words.slice(s + 3), true)
+      const { k: ci } = rtCommand(words)
+      if (ci === -1) continue
+      const name = rtName(words[ci].t); const args = words.slice(ci + 1)
+      if (name === 'read' || name === 'mapfile' || name === 'readarray') {
+        const names = rtOperands(args, /^-[A-Za-z]+$/, name === 'read' ? /^-[dinNptu]$/ : /^-[dnOsuCc]$/)?.map((a) => a.t) ?? []
+        const proven = rtInputProven(env, parsed, seps, i)
+        for (const v of names.length ? names : [name === 'read' ? 'REPLY' : 'MAPFILE']) changed = rtDefine(env, v, true, proven) || changed
+      }
+      if (name === 'set' && args.some((a) => a.t === '--')) from('@', args.slice(args.findIndex((a) => a.t === '--') + 1), true)
+      if (name === 'printf' && args[0]?.t === '-v' && args[1]) from(args[1].t, args.slice(2), false)
+    }
+    if (!changed) break
+  }
+}
+// The program xargs runs: null = none (echo), undefined = an option this does not know. `file` = input from a file.
+function rtXargsUtility(args) {
+  let file = false; let k = 0
+  for (; k < args.length; k++) {
+    const a = args[k].t
+    if (a === '--') { k++; break }
+    if (!a.startsWith('-') || a === '-') break
+    if (a.startsWith('--')) {
+      if (/^--arg-file/.test(a)) { file = true; if (!a.includes('=')) k++; continue }
+      if (/^--(?:max-args|max-procs|max-chars|delimiter|max-lines)$/.test(a)) { k++; continue }
+      if (/^--(?:null|no-run-if-empty|verbose|interactive|exit|open-tty)$/.test(a) || /^--(?:max-args|max-procs|max-chars|delimiter|max-lines|eof|replace)(?:=.*)?$/.test(a)) continue
+      return { utility: undefined, file, at: k }
+    }
+    for (let q = 1; q < a.length; q++) {
+      const c = a[q]
+      if ('EIJLnPRSsda'.includes(c)) { if (c === 'a') file = true; if (q + 1 >= a.length) k++; break }
+      if ('ile'.includes(c)) break // optional value, attached
+      if (!'0rtpox'.includes(c)) return { utility: undefined, file, at: k }
+    }
+  }
+  return { utility: k < args.length ? args[k].t : null, file, at: k }
+}
+// A program that only reads what it is given: the short list, or a read-only git (the same list the tree rule
+// lets through behind xargs).
+const rtReads = (word, args) => RT_SYSTEM_BIN_RX.test(word) && (RT_STREAM_READERS.has(rtName(word)) || (rtName(word) === 'git' && gitSafe(args.map((a) => a.t))))
+// Does this program modify a file named by one of the unproven words?
+function rtWritesThrough(name, args, bad) {
+  const operands = args.filter((a) => !(a.t.startsWith('-') && a.t.length > 1 && !a.subs.length))
+  if (name === 'sed' || name === 'perl' || name === 'ruby') {
+    if (!args.some((a) => (name === 'sed' ? /^-[A-Za-z]*i|^--in-place/ : /^-[A-Za-z0-9]*i/).test(a.t))) return false
+    const scripted = args.some((a) => /^-[A-Za-z]*[ef]$|^--(?:expression|file)/.test(a.t))
+    // (the quoted script of sed is text, not a target; an unquoted substitution there may still split into files)
+    const skip = name === 'sed' && !scripted ? operands.find((a) => a.t !== '') : null
+    return args.some((a) => bad(a) && !(a === skip && a.quoted && !a.split))
+  }
+  if (name === 'cp' || name === 'ln' || name === 'install') {
+    const t = args.findIndex((a) => /^-[A-Za-z]*t$|^--target-directory$/.test(a.t))
+    const dest = t !== -1 ? args[t + 1] : operands[operands.length - 1]
+    return args.some((a) => bad(a) && (a === dest || a.split || /^--target-directory=/.test(a.t)))
+  }
+  if (name === 'dd') return args.some((a) => a.t.startsWith('of=') && bad(a))
+  if (name === 'curl' || name === 'sort' || name === 'wget') {
+    const flag = name === 'wget' ? /^-[A-Za-z]*O$|^--output-document$/ : /^-[A-Za-z]*o$|^--output$/
+    return args.some((a, i) => (flag.test(a.t) && args[i + 1] && bad(args[i + 1])) || (/^--output(?:-document)?=/.test(a.t) && bad(a)))
+  }
+  return RT_FILE_WRITERS.has(name) && args.some(bad)
+}
+// true = some writer of `command` receives a target that only exists at run time and is not proven outside.
+export function runtimeTargetWrite(command, opts = {}, seed = null) {
+  const prot = opts.prot ?? protectedSet(opts)
+  const cwd = opts.cwd || process.cwd()
+  const text = rtStripDataHeredocs(String(command ?? '').replace(/\\\r?\n/g, ' '))
+  const whole = splitShell(text)
+  const { grouped } = whole
+  // (a heredoc body line comes back as ONE segment: a shell reading it splits it at its pipes, so it is split again here)
+  const segs = []; const seps = []
+  for (let i = 0; i < whole.segs.length; i++) {
+    const line = splitShell(whole.segs[i])
+    if (line.segs.length < 2) { segs.push(whole.segs[i]); seps.push(whole.seps[i]); continue }
+    segs.push(...line.segs); seps.push(...line.seps.slice(0, -1), whole.seps[i])
+  }
+  const parsed = segs.map(rtWords)
+  const env = {
+    ctx: seed?.ctx ?? makeContext(text, cwd, prot), cwd, command: seed?.command ?? text, depth: seed?.depth ?? 0,
+    defs: new Map(seed?.defs ?? []), dirs: null, budget: seed?.budget ?? { n: 0 },
+    // a function, an alias or a moved PATH may give a lister another meaning: then nothing it prints is proof
+    shadowed: Boolean(seed?.shadowed) || /\balias\b|expand_aliases|\benable\b|\bhash\s+-p\b|\bBASH_ENV\b|\bBASH_FUNC|\bPATH\s*\+?=|\bIFS\s*=(?!\s*(?:read\b|$|[;&|]))|\bfunction\s+[\w-]+|(?:^|[;&|\n]\s*)[\w-]+\s*\(\)/.test(text),
+  }
+  env.dirs = seed?.dirs ?? rtDirectories(env, parsed, seps, grouped, text)
+  if (seed && parsed.some((p) => { const { k } = rtCommand(p.words); return k !== -1 && /^(?:cd|pushd|popd)$/.test(p.words[k].t) })) {
+    const own = rtDirectories(env, parsed, seps, grouped, text)
+    env.dirs = { known: env.dirs.known && own.known, dirs: [...new Set([...env.dirs.dirs, ...own.dirs])] }
+  }
+  rtCollectDefs(env, text, parsed, seps)
+  const inner = (t) => {
+    if (++env.budget.n > RT_MAX_TEXTS || env.depth >= RT_MAX_DEPTH) return true
+    return runtimeTargetWrite(t, { ...opts, prot, cwd }, { ctx: env.ctx, command: env.command, depth: env.depth + 1, defs: env.defs, dirs: env.dirs, budget: env.budget, shadowed: env.shadowed })
+  }
+  let lostCwd = false // a cd into a run-time target: what a later writer touches is not known
+  for (let i = 0; i < parsed.length; i++) {
+    const { words, redirs } = parsed[i]
+    // 1. what runs inside a substitution is a command of its own
+    for (const w of [...words, ...redirs.map((r) => r.word)]) for (const b of w.subs) if (/[|;&>\n]|\bxargs\b|\bfor\b|\$[({`]|`/.test(b) && inner(b)) return true
+    const out = redirs.filter((r) => !/^(?:<|<<<|<<|<<-|<&)$/.test(r.op) && !(r.op === '>&' && /^(?:\d+|-)$/.test(r.word.t)) && r.word.t !== '/dev/null' && !r.word.proc)
+    // 2. a redirect onto a run-time target
+    if (out.some((r) => rtBadRef(env, r.word))) return true
+    if (lostCwd && out.some((r) => !r.word.t.startsWith('/'))) return true
+    const { k, launched } = rtCommand(words)
+    if (k === -1) continue
+    const name = rtName(words[k].t)
+    const args = words.slice(k + 1)
+    // 3. xargs / parallel hand their input to a program
+    if (name === 'xargs' || name === 'parallel') {
+      const x = name === 'parallel' ? { utility: undefined, file: args.some((a) => a.t === '::::' || a.t === '-a'), at: 0 } : rtXargsUtility(args)
+      if (x.utility === null) continue // no program: echo
+      const rest = x.utility === undefined ? [] : args.slice(x.at + 1)
+      if (x.utility !== undefined && !args[x.at].subs.length && rtReads(x.utility, rest)) continue
+      // a shell whose literal script reads none of the appended words only runs that script
+      const script = x.utility !== undefined && SHELL_RX.test(rtName(x.utility)) && rest[0]?.t === '-c' && !args.slice(0, x.at).some((a) => /^-[0rntpxo]*[IiJ]|^--replace/.test(a.t)) ? rest[1] : null
+      if (script && !script.subs.length && !/\$(?:\{[#!]?)?[0-9@*]/.test(script.t)) { if (inner(script.t)) return true; continue }
+      if (x.file || !rtInputProven(env, parsed, seps, i)) return true
+      if (x.utility === undefined || !rtXargsTargetsOutside(env, args.slice(0, x.at), x.utility, rest)) return true
+      continue
+    }
+    if (name === 'cd' || name === 'pushd') { if (args.some((a) => rtBadRef(env, a))) lostCwd = true; continue }
+    // 4. a script handed to a shell as text
+    if (name === 'eval') { if (args.length && inner(args.map((a) => a.t).join(' '))) return true }
+    else if (SHELL_RX.test(name)) {
+      const c = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a.t))
+      if (c !== -1) { const s = args.slice(c + 1).find((a) => !a.t.startsWith('-')); if (s && !s.subs.length && inner(s.t)) return true }
+      else if (i > 0 && seps[i - 1] === '|') {
+        const prev = parsed[i - 1].words; const p = rtCommand(prev).k
+        if (p !== -1 && /^(?:echo|printf)$/.test(rtName(prev[p].t)) && inner(prev.slice(p + 1).map((a) => a.t).join(' ').replace(/\\n/g, '\n'))) return true
+      }
+    }
+    // 5. a program that receives run-time words
+    const own = [...words.slice(0, k), ...args]
+    const reader = !launched && rtReads(words[k].t, args)
+    if (!reader && (own.some((a) => rtBadRef(env, a) === 'stream') || rtBadRef(env, words[k]) === 'stream')) return true
+    if (rtWritesThrough(name, args, (a) => Boolean(rtBadRef(env, a)))) return true
+    if (!rtDestOutside(env, name, args, (a) => rtIsRuntime(env, a) && !rtNameOnly(env, a), false)) return true
+    if (lostCwd && (RT_FILE_WRITERS.has(name) || ((name === 'sed' || name === 'perl') && args.some((a) => /^-[A-Za-z0-9]*i/.test(a.t))) || name === 'cp' || name === 'ln')) return true
+  }
+  return false
+}
 // Fail-closed decision for a whole Bash command. Returns { deny: false } or { deny: true, reason }.
 export function bashProtectedDecision(command, opts = {}) {
   const prot = opts.prot ?? protectedSet(opts)
@@ -2244,8 +2870,11 @@ export function gateDecision(toolName, toolInput, opts = {}) {
     }
     // the egress config and the gate / hook scripts of this install: reads and runs only
     // (EGRESSSELFEDIT824). Judged on the whole command: a `cd` in one segment moves the next.
-    const protectedDecision = bashProtectedDecision(safeCommand, { ...opts, prot: protectedSet(opts) })
+    const prot = protectedSet(opts)
+    const protectedDecision = bashProtectedDecision(safeCommand, { ...opts, prot })
     if (protectedDecision.deny) return protectedDecision
+    // (the command as written: this reader is quote-aware and needs no blanking)
+    if (runtimeTargetWrite(String(toolInput?.command ?? ''), { ...opts, prot })) return { deny: true, reason: 'runtime-target' }
   }
   return { deny: false }
 }
@@ -2279,6 +2908,12 @@ const SETTINGS_GATE_MSG =
   'egy {"disableAllHooks": true} minden kaput kikapcsolna, ami RAD vonatkozik. Ha egy beallitas kell ' +
   '(plugin, hook, permission), kerd a fo agenst vagy a tulajdonost (inter-agent uzenet: fajl + miert). ' +
   'Olvasni (cat / jq / grep) szabad; a sajat worktree masolat szerkesztheto.'
+
+const RUNTIME_TARGET_MSG =
+  'Futasidoben kepzett celpontu iras TILTOTT (governance hard-gate). Ebben a telepitesben nem adhatsz iro programnak ' +
+  '(xargs, for / while ciklus, $(...)) olyan celpontot, amirol nem bizonyithato, hogy a telepitesen kivul van. ' +
+  'Ami mukodik: worktree-masolatban "cd <literalis ut> && git ls-files | xargs ...", literalis lista (for f in a b), ' +
+  'vagy fajl-szerkesztes az Edit tool-lal.'
 
 const TOO_LARGE_MSG =
   'A parancs tul nagy (' + MAX_CMD_CHARS + ' karakter folott) ahhoz, hogy a kapu atvizsgalja (governance hard-gate), ' +
@@ -2314,6 +2949,6 @@ if (isInvokedDirectly()) {
     allow() // malformed/empty input must never break the agent's tool calls
   }
   const { deny: shouldDeny, reason } = gateDecision(payload?.tool_name, payload?.tool_input, { cwd: payload?.cwd })
-  if (shouldDeny) deny(reason === 'too-large' ? TOO_LARGE_MSG : reason === 'egress-allowlist' ? ALLOWLIST_GATE_MSG : reason === 'gate-scripts' ? SCRIPTS_GATE_MSG : reason === 'agent-settings' ? SETTINGS_GATE_MSG : GATE_MSG)
+  if (shouldDeny) deny(reason === 'too-large' ? TOO_LARGE_MSG : reason === 'egress-allowlist' ? ALLOWLIST_GATE_MSG : reason === 'gate-scripts' ? SCRIPTS_GATE_MSG : reason === 'agent-settings' ? SETTINGS_GATE_MSG : reason === 'runtime-target' ? RUNTIME_TARGET_MSG : GATE_MSG)
   allow()
 }

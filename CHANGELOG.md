@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Security: stricter path and command matching in the agent gates
+
+- The gates of the sub-agents and the fleet match paths and commands more strictly. A command that was refused before is still refused; some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
+
 ### Doctor: PostgreSQL password wall check
 
 - When MARVEEN_PG_URL is set in .env, the doctor checks whether the PostgreSQL server still lets a local program in without a

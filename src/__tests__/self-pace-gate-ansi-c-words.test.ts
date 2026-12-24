@@ -81,10 +81,11 @@ describe('A. the spelled path has the verdict of the plain path', () => {
   it('the twin: the same words in a worktree copy are free (relative path, the copy has its own scripts directory)', () => {
     for (const c of [`echo x > $'scripts/doctor.sh'`, `cp /tmp/x $"scripts/doctor.sh"`, `rm scripts/$(echo doctor.sh)`, `echo x > scripts/doc$(echo tor.sh)`]) expect({ c, copy: denied(c, wt) }).toEqual({ c, copy: false })
   })
-  it('a bare name behind a substitution lands in the working directory: refused in the gate scripts directory, free elsewhere (the install root included)', () => {
+  it('a bare name behind a substitution lands in the working directory: a run-time target, refused anywhere in the install', () => {
     expect(denied('echo x > doc$(echo tor.sh)', join(root, 'scripts'))).toBe(true)
-    expect(denied('echo x > doc$(echo tor.sh)', root)).toBe(false)
-    expect(denied('echo x > doc$(echo tor.sh)', agentCwd)).toBe(false)
+    expect(denied('echo x > doc$(echo tor.sh)', root)).toBe(true)
+    expect(denied('echo x > doc$(echo tor.sh)', agentCwd)).toBe(true)
+    expect(denied('echo x > doc$(echo tor.sh)', wt)).toBe(false)
     expect(denied('at=$(date)', root)).toBe(false) // an assignment of a substitution has no head
     expect(denied('at=$(date)', join(root, 'scripts'))).toBe(false) // not even in the gate scripts directory, where a bare name would land in it
     // an assignment whose value starts with a protected head is judged by that head, as the plain assignment is
@@ -92,8 +93,10 @@ describe('A. the spelled path has the verdict of the plain path', () => {
     expect(where(`V=${s}/$(echo doctor.sh)`)).toEqual(where(`V=${s}/doctor.sh`))
     expect(denied(`V=${s}/$(echo doctor.sh)`, root)).toBe(true)
   })
-  it('a head in the agent directories is not judged by the head (an agent writes there all the time)', () => {
-    for (const c of [`echo x > ${agentCwd}/$(date)`, `touch ${join(root, 'agents')}/new$(echo 1)`, `cp /tmp/x ${join(agentCwd, 'notes')}/$(echo a).txt`]) expect({ c, ...where(c) }).toEqual({ c, agent: false, root: false, copy: false })
+  it('a head in the agent directories: a date stamp is free (an agent writes there all the time), a computed name is a run-time target', () => {
+    const stamp = `echo x > ${agentCwd}/$(date)`
+    expect({ stamp, ...where(stamp) }).toEqual({ stamp, agent: false, root: false, copy: false })
+    for (const c of [`touch ${join(root, 'agents')}/new$(echo 1)`, `cp /tmp/x ${join(agentCwd, 'notes')}/$(echo a).txt`]) expect({ c, ...where(c) }).toEqual({ c, agent: true, root: true, copy: true })
   })
 })
 
@@ -151,7 +154,11 @@ describe('C. reads stay free', () => {
 })
 
 describe('D. an unreadable target with no protected head keeps its verdict', () => {
-  it.each(['echo x > $(mktemp)', 'cp a $(echo b)', 'echo x > /tmp/$(date)', 'cp a /tmp/$(echo b)', 'echo x > $(echo /tmp/y)'])('free in all three directories: %s', (c) => {
+  // a name only known at run time, written into the install, is refused (the copy is free)
+  it('refused in the install, free in the copy: cp a $(echo b)', () => {
+    expect(where('cp a $(echo b)')).toEqual({ agent: true, root: true, copy: false })
+  })
+  it.each(['echo x > $(mktemp)', 'echo x > /tmp/$(date)', 'cp a /tmp/$(echo b)', 'echo x > $(echo /tmp/y)'])('free in all three directories: %s', (c) => {
     expect({ c, ...where(c) }).toEqual({ c, agent: false, root: false, copy: false })
   })
   it('a word with no head at all is read as it was: the substitution is cut at the parenthesis', () => {

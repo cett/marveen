@@ -80,9 +80,12 @@ describe('accepted behaviours of the tree rule, pinned by name (a later fix flip
   })
 
   it('L8. KNOWN LIMIT: an operand the parser cannot read (an unset variable, a command substitution, arguments through xargs) keeps the verdict it had: free in a copy', () => {
-    for (const x of [`git checkout-index -f --prefix=$INST/ -a`, `git checkout-index -f --prefix=$(pwd)/../../fixture-root/ -a`, `echo ${root}/ | xargs git checkout-index -f -a --prefix`]) {
+    for (const x of [`git checkout-index -f --prefix=$INST/ -a`, `git checkout-index -f --prefix=$(pwd)/../../fixture-root/ -a`]) {
       expect(where(x)).toEqual(COPY_ONLY(x))
     }
+    // closed for xargs: an input that is not proven outside the install is refused in the copy as well
+    const fed = `echo ${root}/ | xargs git checkout-index -f -a --prefix`
+    expect(where(fed)).toEqual(REFUSED_EVERYWHERE(fed))
     // the twin: the same variable assigned in the same command is read
     const t = `INST=${root}; git checkout-index -f --prefix=$INST/ -a`
     expect(where(t)).toEqual(REFUSED_EVERYWHERE(t))
@@ -98,9 +101,11 @@ describe('accepted behaviours of the tree rule, pinned by name (a later fix flip
   })
 
   it('L10. KNOWN LIMIT: -c core.pager, --ext-diff, --textconv and a pipe into xargs rm next to a read-only git name are judged only when the segment also holds a protected word (as every SAFE_GIT name behaved before the tree rule)', () => {
-    for (const x of ['git -c core.pager=x log -1', 'git log --ext-diff -1', 'git log --textconv -1', 'git log --format=%H | xargs rm', 'git -c core.pager=x merge-base HEAD HEAD', 'git for-each-ref --ext-diff']) {
+    for (const x of ['git -c core.pager=x log -1', 'git log --ext-diff -1', 'git log --textconv -1', 'git -c core.pager=x merge-base HEAD HEAD', 'git for-each-ref --ext-diff']) {
       expect(where(x)).toEqual(PASSES(x))
     }
+    // closed: what `git log` prints is no proven list of paths, so it cannot feed a writer
+    expect(where('git log --format=%H | xargs rm')).toEqual(REFUSED_EVERYWHERE('git log --format=%H | xargs rm'))
     // the twins: the same options and the same pipe next to a protected word are refused wherever they run
     for (const t of [`git -c core.pager=x log -1 -- ${root}/scripts/doctor.sh`, `git log --ext-diff -1 -- ${root}/scripts/doctor.sh`, `git log --textconv -1 -- ${root}/scripts/doctor.sh`,
       `git log --format=%H -- ${root}/scripts/doctor.sh | xargs rm`]) expect(where(t)).toEqual(REFUSED_EVERYWHERE(t))

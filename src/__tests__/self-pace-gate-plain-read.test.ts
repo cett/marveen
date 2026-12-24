@@ -132,9 +132,12 @@ describe('a protected file named by the command: a git read now has the same pip
 
 describe('the worktree copy and an unrelated path are free as before (positive twin of every new refusal)', () => {
   it.each([
-    'git diff --output=/tmp/o scripts/', 'git log -- scripts | xargs rm', 'git diff --ext-diff scripts', 'GIT_EXTERNAL_DIFF=/tmp/evil git diff scripts/', 'git ls-files scripts | xargs echo',
+    'git diff --output=/tmp/o scripts/', 'git ls-files scripts | xargs rm', 'git diff --ext-diff scripts', 'GIT_EXTERNAL_DIFF=/tmp/evil git diff scripts/', 'git ls-files scripts | xargs echo',
   ])('outside the install nothing is protected: %s', (command) => {
     expect({ command, r: bash(command, wt) }).toEqual({ command, r: ALLOW })
+  })
+  it('what `git log` prints is no proven list of paths: it cannot feed a writer, outside the install either', () => {
+    expect(bash('git log -- scripts | xargs rm', wt)).toMatchObject({ deny: true })
   })
   it.each(['git diff', 'git log --oneline -3', 'git status', 'git grep -n needle', 'git log | head', 'git diff --ext-diff', 'git diff --output=/tmp/o'])('no protected word: %s', (command) => {
     expect({ command, r: bash(command) }).toEqual({ command, r: ALLOW })

@@ -155,12 +155,16 @@ describe('reads and texts without a git stay free everywhere', () => {
 
 describe('the xargs and stdin forms the tree rule already refuses stay refused (pins)', () => {
   it.each([
-    'echo other | xargs git checkout', 'git branch --list | xargs git checkout', 'echo x | xargs -n1 git cherry-pick', 'echo x | xargs git reset --hard',
-    'xargs git apply < list.txt', 'printf "a\\n" | xargs -I{} git checkout {} -- .', 'echo x | xargs env git checkout', 'echo x | xargs nice git merge',
+    'echo other | xargs git checkout', 'echo x | xargs -n1 git cherry-pick', 'echo x | xargs git reset --hard',
+    'printf "a\\n" | xargs -I{} git checkout {} -- .', 'echo x | xargs env git checkout', 'echo x | xargs nice git merge',
     'git apply < x.diff', 'cat x.diff | git apply', 'git am < p.mbox', 'cat p.mbox | git am', 'git stash pop < /dev/null',
   ])('refused in the install, free in the copy: %s', (c) => {
     expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: true })
     expect({ c, deny: denied(c, wt) }).toEqual({ c, deny: false })
+  })
+  // the input of a writing git behind xargs must be proven: a list file or `git branch` output is not, in the copy either
+  it.each(['git branch --list | xargs git checkout', 'xargs git apply < list.txt'])('refused in the install and in the copy: %s', (c) => {
+    expect({ c, agent: denied(c, agentCwd), copy: denied(c, wt) }).toEqual({ c, agent: true, copy: true })
   })
   it.each(['echo x | xargs git log', 'git ls-files | xargs git log -1', 'git ls-files | xargs -n1 git blame'])('a read through xargs is free: %s', (c) => {
     expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: false })
