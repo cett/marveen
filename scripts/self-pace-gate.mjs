@@ -2428,14 +2428,19 @@ const RT_SED_ADDR = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\.)*\/)`
 const RT_SED_PRINT = new RegExp(String.raw`^(?:${RT_SED_ADDR}(?:,${RT_SED_ADDR})?)?[ \t]*[p=q]$`)
 const RT_CURL_FLAG = /^(?:-[sSfLkivIG]+|--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|globoff))$/
 const RT_CURL_VALUE = /^(?:-[sSfLkivIG]*[mHXdw]|--(?:max-time|connect-timeout|retry|header|request|data|data-raw|data-binary|data-urlencode|write-out))$/
-function rtSedPrints(args, token) {
-  const scripts = []; const operands = []; let explicit = false
+// Fed names stand behind a literal `--`: a name such as `-i` would be read as an option. Where the names come from
+// does not matter, a listed file may be called like that too.
+function rtSedPrints(args, token, isFed) {
+  const scripts = []; const operands = []; let explicit = false; let end = -1
   for (let k = 0; k < args.length; k++) {
     const a = args[k]
-    if (/^-[nEr]*e$/.test(a.t)) { scripts.push(args[++k]); explicit = true }
-    else if (a.t.startsWith('-') && a.t.length > 1) { if (!/^-[nEr]+$/.test(a.t)) return false }
+    if (end === -1 && a.t === '--') end = k
+    else if (end === -1 && /^-[nEr]*e$/.test(a.t)) { scripts.push(args[++k]); explicit = true }
+    else if (end === -1 && a.t.startsWith('-') && a.t.length > 1) { if (!/^-[nEr]+$/.test(a.t)) return false }
     else operands.push(a)
   }
+  if (token === null && end === -1) return false // (xargs appends the names at the end)
+  if (args.slice(0, end === -1 ? args.length : end).some(isFed)) return false
   if (!explicit) scripts.push(operands[0])
   return scripts.every((a) => a && !a.subs.length && !a.vars.length && !(token && a.t.includes(token)) && RT_SED_PRINT.test(a.t))
 }
@@ -2470,7 +2475,7 @@ function rtHarmless(env, word, args, token) {
   const name = rtName(word)
   if (name === 'kill' || name === 'du' || name === 'jq') return true
   if (name === 'docker') return args[0]?.t === 'stop'
-  if (name === 'sed') return rtSedPrints(args, token)
+  if (name === 'sed') return rtSedPrints(args, token, token === undefined ? (a) => rtBadRef(env, a) === 'stream' : (a) => Boolean(token) && a.t.includes(token))
   if (name === 'awk') return rtAwkPrints(args, token)
   if (name !== 'curl' && name !== 'tmux') return false
   // (both take a further action from a further word: appended input is not allowed, and a run-time word stays one word)
@@ -3136,6 +3141,7 @@ const SETTINGS_GATE_MSG =
 const RUNTIME_TARGET_MSG =
   'Futasidoben kepzett celpontu iras TILTOTT (governance hard-gate). Ebben a telepitesben nem adhatsz iro programnak ' +
   '(xargs, for / while ciklus, $(...)) olyan celpontot, amirol nem bizonyithato, hogy a telepitesen kivul van. ' +
+  'Csak olvaso sed-nel a betaplalt nevek ele "--" kell (... | xargs sed -n -e 1p --). ' +
   'Ami mukodik: worktree-masolatban "cd <literalis ut> && git ls-files | xargs ...", literalis lista (for f in a b), ' +
   'vagy fajl-szerkesztes az Edit tool-lal.'
 
