@@ -107,6 +107,25 @@ BASH_REFUSED = [
     'grep --regexp=.<~/.pgpass',
     'grep --regexp=x<.pgpass',
     'git log --grep=x>/tmp/d/pg_hba.conf',
+    # an option behind it gives the pattern, so the first plain word is a file
+    'grep ~/.pgpass -e x',
+    'grep ~/.pgpass -f /nowhere/patterns',
+    'grep ~/.pgpass --regexp=x',
+    'grep ~/.pgpass --file=/nowhere/patterns',
+    'grep ~/.pgpass --reg=x',
+    'grep ~/.pgpass -ne x',
+    'grep ~/.pgpass -ex.y',
+    'grep ~/.pgpass -f/nowhere/patterns',
+    "grep -e'x.y' ~/.pgpass",
+    'grep -n /nowhere/.pgpass -A3 -e x',
+    'grep /nowhere/.pgpass --no-such-option',
+    'grep -A3 /nowhere/.pgpass --no-such-option',
+    'rg /nowhere/.pgpass -e x',
+    'rg /nowhere/pg_hba.conf --file=/nowhere/patterns',
+    'rg -A3 /nowhere/pg_hba.conf -f/nowhere/patterns',
+    'git grep /nowhere/.pgpass -e x',
+    'git grep -n /nowhere/.pgpass -f /nowhere/patterns',
+    'git grep /nowhere/pg_hba.conf -ex.y',
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -182,6 +201,17 @@ BASH_ALLOWED = [
     'tar cf /tmp/a.tar --exclude .pgpass notes',
     'tar cf /tmp/a.tar --exclude=.pgpass* notes',
     "grep --regexp='<.pgpass>' notes/pg-provisioning.md",
+    # options behind the pattern that give no pattern
+    "grep '\\.pgpass' -r notes --include='*.md'",
+    "grep -rn '\\.pgpass' notes --exclude-dir=node_modules",
+    "grep '\\.pgpass' -n -A3 notes/pg-provisioning.md",
+    "grep '\\.pgpass' notes/pg-provisioning.md -m1 --color=never",
+    "grep -n '\\.pgpass' notes/pg-provisioning.md 2>/dev/null",
+    "grep -e '\\.pgpass' notes/pg-provisioning.md",
+    "rg '\\.pgpass' -g '*.md' notes",
+    "rg -n '\\.pgpass' notes -tmd",
+    "git grep -n '\\.pgpass' -- notes",
+    "git grep '\\.pgpass' --cached",
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.

@@ -1694,12 +1694,41 @@ def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True
 # (or only a `=value`). An option it does not know makes it give up.
 _COUNT_SHORT = 'ABCm'
 _COUNT_LONGS = frozenset(('--after-context', '--before-context', '--context', '--max-count'))
+_PLAIN_LONGS = frozenset(('--color', '--colour', '--cached', '--untracked', '--no-index', '--heading', '--break'))
+
+
+def _option_may_give_pattern(words: list, rg: bool) -> bool:
+    """True when an option word of `words` (up to `--`) could give a search its pattern (`-e`, `-f`, `--regexp`, `--file`
+    in any spelling): then a plain word of the command is a file. Only options known to give none are passed over."""
+    for t in words:
+        if t == '--':
+            return False
+        if not t.startswith('-') or len(t) == 1:
+            continue
+        if t.startswith('--'):
+            name = t.partition('=')[0]
+            if not (name in _COUNT_LONGS or name in _PLAIN_LONGS or name[2:] in SAFE_LONG or name[2:] in FILTER_FLAGS - {'regexp'}):
+                return True
+            continue
+        valued = re.match(r'-([A-Za-z]*?)[gt]', t) if rg else None      # rg: what follows `g` / `t` is its value
+        if valued and all(c in SAFE_SHORT for c in valued.group(1)):
+            continue
+        if not re.fullmatch(r'-[%s]*(?:[%s][0-9]*)?|-[0-9]+' % (''.join(SAFE_SHORT), _COUNT_SHORT), t):
+            return True
+    return False
+
+
+def _guessed_patterns_in_doubt(toks: list) -> set:
+    """The words `_nonpath_words` passed over as the pattern by their place alone, while an option may give the pattern."""
+    guessed = _nonpath_words(toks) - _nonpath_words(toks + ['--regexp=x'])      # with a pattern option nothing is guessed
+    return guessed if guessed and _option_may_give_pattern(toks[1:], os.path.basename(toks[0]) in RG_FAMILY) else set()
 
 
 def _tier_c_pattern_at(toks: list):
     """The index of the PATTERN of a `grep`, `rg` or `git grep` command, or None. Only the database file rules use it (a
     documentation search for `\\.pgpass` reads no password file); the other files keep their stricter parse. A word is
-    called the pattern only when every option before it is a known one, so a file operand is never taken for it."""
+    called the pattern only when every option before it is a known one and no option behind it may give the pattern, so a
+    file operand is never taken for it."""
     if not toks:
         return None
     head, i = os.path.basename(toks[0]), 1
@@ -1725,7 +1754,7 @@ def _tier_c_pattern_at(toks: list):
                     value, i = (toks[i + 1] if i + 1 < len(toks) else ''), i + 1
                 if not value.isdigit():
                     return None
-            elif name not in ('--color', '--colour', '--cached', '--untracked', '--no-index', '--heading', '--break') and (eq or name[2:] not in SAFE_LONG):
+            elif name not in _PLAIN_LONGS and (eq or name[2:] not in SAFE_LONG):
                 return None
         elif t.startswith('-') and len(t) > 1:
             m = re.fullmatch(r'-([A-Za-z]*?)(?:([%s])([0-9]*))?' % _COUNT_SHORT, t)
@@ -1736,7 +1765,7 @@ def _tier_c_pattern_at(toks: list):
                 if i >= len(toks) or not toks[i].isdigit():
                     return None
         else:
-            return i
+            return None if _option_may_give_pattern(toks[i + 1:], head in RG_FAMILY) else i
         i += 1
     return None
 
@@ -3601,12 +3630,13 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
         found = _tier_c_pattern_at(toks)
         pattern_at = None if found is None else found + len(typed) - len(toks)
+        doubted = {i + len(typed) - len(toks) for i in _guessed_patterns_in_doubt(toks)} if toks else set()
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
-            # a pattern or filter word that the shell may turn into file names is no exempt word for tier C
+            # no exempt word for tier C: one the shell may turn into file names, or a guessed pattern that may be a file
             expands = _shell_may_expand(w)
             only_c = idx in skip
-            if only_c and not expands:
+            if only_c and not (expands or idx in doubted):
                 continue
             tier_c = idx != pattern_at or expands
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
