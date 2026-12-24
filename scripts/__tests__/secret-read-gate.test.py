@@ -21,6 +21,12 @@ import sys
 import tempfile
 import unittest
 
+from timing_budget import assert_linear_cpu  # noqa: E402
+
+# The three cells of the command-body and comment tests whose CPU is judged by the growth from a quarter of the size to the
+# size (assert_linear_cpu), not by a fixed ceiling: a fixed 2.0 s ceiling measured 2.03-2.38 s on a loaded runner for the same code.
+LINEAR_CPU_CELLS = {'20000 nested subshells', '5000 here-documents that never end', '20000 shell words'}
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
 GATE_SRC = os.environ.get('SECRET_GATE_PATH') or os.path.join(SCRIPTS, 'hooks', 'secret-read-gate.py')
@@ -257,10 +263,44 @@ class BashReads(GateCase):
             cpu = (used.ru_utime + used.ru_stime) - (before.ru_utime + before.ru_stime)
             with self.subTest(label=label):
                 self.assertEqual(rc, 2, label)      # refused, not crashed into silence
-                self.assertLess(cpu, cpu_limits.get(label, 2.0), '%s: %.2fs of CPU' % (label, cpu))
+                if label not in LINEAR_CPU_CELLS:
+                    self.assertLess(cpu, cpu_limits.get(label, 2.0), '%s: %.2fs of CPU' % (label, cpu))
                 self.assertLess(time.time() - t0, wall_limits.get(label, 4.0), label)
         # and a command with a few bodies is neither refused nor slow
         self.assert_allowed(self.bash('echo ' + '$(date) ' * 100), '100 sibling substitutions')
+
+    def growth_cpu(self, make_command, big):
+        """The CPU growth of one gate run from big/4 to big (timing_budget.assert_linear_cpu). The gate is a subprocess, so the
+        reading is the RUSAGE_CHILDREN delta of its run: the CPU that run used, with no fork."""
+        import resource
+
+        def make(size):
+            return lambda: self.bash(make_command(size))
+
+        def measure(fn):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            fn()
+            used = resource.getrusage(resource.RUSAGE_CHILDREN)
+            return (used.ru_utime + used.ru_stime) - (before.ru_utime + before.ru_stime)
+
+        assert_linear_cpu(self, make, big // 4, measure=measure)
+
+    def test_nested_subshells_cost_grows_linearly(self):
+        # the cell '20000 nested subshells' of test_command_bodies_are_judged_in_linear_time, judged by its growth.
+        # The quadratic mutant (a search for the closer from every opener, to the end of the text, at Python speed) measured
+        # 0.76 s of CPU at 5000 nests and 13.27 s at 20000 (the real gate: about 0.2 s at 5000). The growth limit is x8.0 and
+        # the catastrophe limit 8 s, so the mutant fails on the catastrophe guard at 20000 (and would fail on the growth
+        # limit too, x17). A quadratic term smaller than about twice the linear cost is not seen by the ratio: accepted, for
+        # the same numbers on any machine.
+        self.growth_cpu(lambda k: '(' * k + 'a' + ')' * k, 20000)
+
+    def test_here_documents_that_never_end_cost_grows_linearly(self):
+        # the cell '5000 here-documents that never end' of the comments test, judged by its growth
+        self.growth_cpu(lambda k: 'cat ' + '<<E ' * k + '\nnever ends\n' * k, 5000)
+
+    def test_shell_words_cost_grows_linearly(self):
+        # the cell '20000 shell words' of the comments test, judged by its growth
+        self.growth_cpu(lambda k: 'bash ' * k, 20000)
 
     def test_comments_here_documents_and_old_arithmetic_are_scanned_in_linear_time(self):
         # the scanner skips comments, here-document bodies and `$[ ]` spans: none of them may cost more than one pass
@@ -303,7 +343,8 @@ class BashReads(GateCase):
             cpu = (used.ru_utime + used.ru_stime) - (before.ru_utime + before.ru_stime)
             with self.subTest(label=label):
                 self.assertIn(rc, (0, 2), label)      # a verdict, not a crash
-                self.assertLess(cpu, cpu_limits.get(label, 2.0), '%s: %.2fs of CPU' % (label, cpu))
+                if label not in LINEAR_CPU_CELLS:
+                    self.assertLess(cpu, cpu_limits.get(label, 2.0), '%s: %.2fs of CPU' % (label, cpu))
                 self.assertLess(time.time() - t0, wall_limits.get(label, 4.0), label)
 
     def test_globs_that_can_match_the_file_are_blocked(self):

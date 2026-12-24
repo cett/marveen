@@ -125,11 +125,13 @@ def _seconds(value):
     return "no result within the %.0f s wall guard" % CPU_WALL_GUARD_SEC if value == math.inf else "%.3f s" % value
 
 
-def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC):
+def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC, measure=None):
     """Fail `test` unless the gate's CPU time grows about linearly from input size n to 4n.
 
     `make(size)` builds the input of that size and returns the zero-argument callable to measure (the same shape at both
-    sizes, only longer). The readings are best_cpu(..., runs=1), so only for a callable that runs in-process. There are
+    sizes, only longer). By default the readings are best_cpu(..., runs=1), so only for a callable that runs in-process.
+    `measure(fn)` replaces that reading: it runs fn once and returns its CPU seconds (a gate run as a subprocess passes a
+    RUSAGE_CHILDREN delta, which is the only CPU a subprocess has; no fork is needed then). There are
     GROWTH_ROUNDS rounds, each one reading at n and then one at 4n, and the smallest reading of each size counts (t1, t2). It fails when
       - t1 or t2 reaches CATASTROPHE_SEC (or a size never finishes in any round), or
       - t1 is at least `floor` and t2 is more than GROWTH_RATIO_MAX times t1.
@@ -139,9 +141,10 @@ def assert_linear_cpu(test, make, n, floor=GROWTH_FLOOR_SEC):
     only x1.2 from the limit on a busy runner (measured x3.2 and x3.5). The 8 s limit only catches the catastrophe. Keep 4 * n
     under any size cap of the gate, or the largest input is refused at once and the ratio is empty."""
     small, large = [], []
+    reading = measure if measure is not None else (lambda fn: best_cpu(fn, runs=1))
     for _ in range(GROWTH_ROUNDS):
-        small.append(best_cpu(make(n), runs=1))
-        large.append(best_cpu(make(GROWTH_SIZE_FACTOR * n), runs=1))
+        small.append(reading(make(n)))
+        large.append(reading(make(GROWTH_SIZE_FACTOR * n)))
     t1, t2 = min(small), min(large)
     test.assertLess(t1, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit" % (n, _seconds(t1), CATASTROPHE_SEC))
     test.assertLess(t2, CATASTROPHE_SEC, "size %d: %s, over the %.0f s catastrophe limit"
