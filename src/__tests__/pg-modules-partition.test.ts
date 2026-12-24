@@ -161,6 +161,16 @@ describe('the PG module run is wired', () => {
       if (job !== 'pg-parity') expect(mentions(job)).toBe(false)
     }
   })
+
+  it('the step that runs the matrix leg command is there, unconditional and not allowed to fail silently', () => {
+    const doc = yamlLoad(readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf-8')) as {
+      jobs: Record<string, { steps?: Record<string, unknown>[] }>
+    }
+    const suite = (doc.jobs['pg-parity']?.steps ?? []).filter((s) => s.run === '${{ matrix.leg.command }}')
+    expect(suite, 'exactly one step runs the leg command').toHaveLength(1)
+    expect(suite[0]).not.toHaveProperty('if')
+    expect(suite[0]).not.toHaveProperty('continue-on-error')
+  })
 })
 
 describe('the config of the module run', () => {
