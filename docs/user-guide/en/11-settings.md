@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
 
 | Key | Description |
 |-----|-------------|
@@ -41,8 +41,8 @@ Communication channel and security settings. The **Login card** is shown at the 
 | `CHANNEL_PROVIDER` | Message channel type (e.g. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot API token for the dashboard's own notifications. The main agent's channel bot reads its token from the channel configuration, so changing this value does not change that bot |
 | `ALLOWED_CHAT_ID` | The Telegram chat ID the system uses for its own messages (dashboard notifications, channel probes). Who may send commands to the bot is decided by the channel allowed-senders list, not by this value. Read from `.env` at startup; a value saved on this tab has no effect |
-| `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect, except with plan rotation: with two or more registered plans and a recorded active plan, the main agent uses that plan's config directory and needs no token. Takes effect after a restart |
-| `MAIN_AGENT_CONFIG_DIR` | Path to the main agent's `.claude-config` directory |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Without the fleet setup-token it has no effect, except with plan rotation: with two or more registered plans and a recorded active plan, the main agent uses that plan's config directory and needs no token. A set `MAIN_AGENT_CONFIG_DIR` takes precedence over this switch. Takes effect after a restart |
+| `MAIN_AGENT_CONFIG_DIR` | Optional explicit `CLAUDE_CONFIG_DIR` of the main agent (for example `~/.claude-bot`), for a bot with its own Claude login. Empty means the shared `~/.claude`. When set, it takes precedence over `MAIN_AGENT_ISOLATED_CONFIG` |
 
 ### Login card
 

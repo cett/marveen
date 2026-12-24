@@ -16,7 +16,7 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
-> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
 
 | Kulcs | Leírás |
 |-------|--------|
@@ -41,8 +41,8 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene, a dashboard saját értesítéseihez. A fő agent csatornabotja a saját csatorna-konfigurációjából olvassa a tokent, ezért ennek módosítása azt nem változtatja meg |
 | `ALLOWED_CHAT_ID` | A Telegram chat-azonosító, amelyre a rendszer a saját üzeneteit küldi (dashboard-értesítések, csatorna-próbák). Ki küldhet parancsot a botnak, azt a csatorna engedélyezett feladóinak listája dönti el, nem ez az érték. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
-| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Újraindítás után lép életbe |
-| `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
+| `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Megadott `MAIN_AGENT_CONFIG_DIR` esetén az elsőbbséget élvez. Újraindítás után lép életbe |
+| `MAIN_AGENT_CONFIG_DIR` | A fő agent opcionális, explicit `CLAUDE_CONFIG_DIR`-je (például `~/.claude-bot`), saját Claude-loginhoz. Üresen a közös `~/.claude` a használt. Megadva elsőbbséget élvez a `MAIN_AGENT_ISOLATED_CONFIG`-gal szemben |
 
 ### Bejelentkezési kártya
 
