@@ -14,7 +14,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Settings: read-only keys are refused by the API
 
 - **[API]** `POST /api/settings` refuses the keys that are read from the `.env` file only: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`,
-  `CHANNEL_PROVIDER`, `MAIN_AGENT_ID`, `WEB_PORT`, `OWNER_NAME` and `BOT_NAME`. They answer `400 not_supported` and nothing is
+  `CHANNEL_PROVIDER`, `MAIN_AGENT_ID`, `OWNER_NAME` and `BOT_NAME`, and `WEB_PORT`, which is read from the process environment first and then from the `.env` file. They answer `400 not_supported` and nothing is
   written to the database. Before, the save looked successful and changed nothing.
 - A stored row for one of these keys is never read. The settings page shows the value the running process uses; the field is
   disabled and says that the value is set in the `.env` file and takes effect after a restart.
