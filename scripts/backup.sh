@@ -468,8 +468,10 @@ if [[ -n "${KEEP}" ]]; then
       echo "backup: pruned $(basename "${f}")"
     done
     rm -f "${PENDING_FILE}"
-    # A lower count that deletes nothing is not recorded: the applied count stays the higher one, so its first deletion is held.
-    if [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -ge "${APPLIED}" ]]; then
+    # A run that deleted is recorded, also a lower count (it was announced and confirmed; keeping the higher applied count would
+    # hold every later deletion again). A lower count that deletes nothing is not recorded: the applied count stays the higher
+    # one, so its first deletion is held.
+    if [[ "${TO_PRUNE:-0}" -ge 1 ]] || [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -ge "${APPLIED}" ]]; then
       ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
     fi
   fi

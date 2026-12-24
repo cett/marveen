@@ -236,6 +236,19 @@ run_in "$R" "BACKUP_KEEP=29"
 [ "$(archives "$R")" = "31" ] && pass "j: after the quiet lower count, the first real deletion is held (31 archives, nothing pruned)" || fail "j: quiet then delete: $(archives "$R") archives, expected 31"
 [ "$(cut -d' ' -f1 "$R/backups/.pending-keep" 2>/dev/null)" = "29" ] && pass "j: that held deletion records 29 as pending" || fail "j: quiet then delete: no pending 29"
 
+echo "(k) a confirmed lower-count deletion is recorded, so the next single surplus archive is not held again"
+R="$(mkrepo k-confirmed-lower 12)"
+echo 30 > "$R/backups/.applied-keep"
+echo "10 0" > "$R/backups/.pending-keep"   # held before with this count, and long enough ago: this run prunes
+run_in "$R" "BACKUP_KEEP=10"
+[ "$(archives "$R")" = "10" ] && pass "k: the confirmed lower count prunes to 10" || fail "k: confirmed prune: $(archives "$R") archives, expected 10"
+[ "$(cat "$R/backups/.applied-keep")" = "10" ] && pass "k: the confirmed deletion records 10 as applied" || fail "k: applied after confirmed prune: $(cat "$R/backups/.applied-keep" 2>/dev/null), expected 10"
+sleep 1  # one-second archive stamp
+: > "$R/backups/claudeclaw-20991231-235959.tar.gz"
+run_in "$R" "BACKUP_KEEP=10"
+[ "$(archives "$R")" = "10" ] && pass "k: the next single surplus archive is pruned at once (10 archives)" || fail "k: next surplus: $(archives "$R") archives, expected 10"
+[ ! -e "$R/notify.log" ] && pass "k: the next surplus deletion sends no notice" || fail "k: next surplus notified: $(cat "$R/notify.log")"
+
 echo
 echo "backup-keep: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
