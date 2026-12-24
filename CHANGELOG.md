@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Security: database credential and access files are guarded from agent tool calls
+
+- The read guard for secret files now also covers the database password files and the database access configuration:
+  it refuses agent tool calls that read or change them. The install's own scripts, which use these files without naming
+  them, work as before. A command that names such a file, also only to select it for a client, is refused.
+- Limit: the guard reads the text of a command. It does not recognise a hidden path or one put together while the command
+  runs, nor a call that reads a whole folder without naming the file, so it does not replace file permissions.
+
 ### Settings: read-only keys are refused by the API
 
 - **[API]** `POST /api/settings` refuses the keys that are read from the `.env` file only: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`,
