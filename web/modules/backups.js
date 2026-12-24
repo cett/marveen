@@ -147,9 +147,11 @@ async function loadBackups() {
 async function loadRetentionSetting() {
   // GET /api/settings answers { settings: [{ key, value, ... }] }; the value is the one the retention reads (stored or .env)
   const data = await apiFetch('/api/settings?keys=BACKUP_KEEP')
-  const row = data && Array.isArray(data.settings) ? data.settings.find((s) => s.key === 'BACKUP_KEEP') : null
+  const failed = !data || !Array.isArray(data.settings)
+  const row = failed ? null : data.settings.find((s) => s.key === 'BACKUP_KEEP')
   const val = row && row.value ? String(row.value) : '30'
-  loadedRetention = val
+  // a failed load leaves the stored value unknown: the next Save must then send the choice, not answer "no change"
+  loadedRetention = failed ? null : val
   const stat = document.getElementById('backupsRetentionStat')
   if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')

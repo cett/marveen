@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Backups: retention Save after a failed load
+
+- If the Backups page could not read the stored retention, its Save now sends the chosen count. Before, a Save of 30 answered "no change" and sent nothing.
+
 ### Security: database credential and access files are guarded from agent tool calls
 
 - The read guard for secret files now also covers the database password files and the database access configuration:
