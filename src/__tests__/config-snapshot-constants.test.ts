@@ -11,7 +11,7 @@ import Database from 'better-sqlite3'
 const NAMES = [
   'SCHEDULER_TZ_CONFIGURED', 'APP_TZ', 'APP_TZ_INVALID', 'DASHBOARD_PUBLIC_URL', 'OLLAMA_URL',
   'HEARTBEAT_AGENT_ENABLED', 'SUBAGENT_INBOX_TEE', 'SUBAGENT_TELEGRAM_WAKE_ENABLED',
-  'HEARTBEAT_CALENDAR_ACCOUNT', 'HEARTBEAT_CALENDAR_ID', 'DEFAULT_AGENT_MODEL',
+  'HEARTBEAT_CALENDAR_ACCOUNT', 'DEFAULT_AGENT_MODEL',
 ] as const
 
 let root: string
@@ -64,7 +64,6 @@ const CASES: { key: string; value: string; constant: string; expected: unknown }
   { key: 'SUBAGENT_INBOX_TEE', value: 'true', constant: 'SUBAGENT_INBOX_TEE', expected: true },
   { key: 'SUBAGENT_TELEGRAM_WAKE_ENABLED', value: 'true', constant: 'SUBAGENT_TELEGRAM_WAKE_ENABLED', expected: true },
   { key: 'HEARTBEAT_CALENDAR_ACCOUNT', value: 'calendar-account-placeholder', constant: 'HEARTBEAT_CALENDAR_ACCOUNT', expected: 'calendar-account-placeholder' },
-  { key: 'HEARTBEAT_CALENDAR_ID', value: 'calendar-id-placeholder', constant: 'HEARTBEAT_CALENDAR_ID', expected: 'calendar-id-placeholder' },
   { key: 'DEFAULT_AGENT_MODEL', value: 'model-placeholder', constant: 'DEFAULT_AGENT_MODEL', expected: 'model-placeholder' },
 ]
 

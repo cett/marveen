@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` were removed: nothing reads them, and a stored value is deleted at the next start.
 
 | Key | Description |
 |-----|-------------|
@@ -71,8 +71,6 @@ Agent behavior parameters and heartbeat configuration.
 |-----|-------------|
 | `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
-| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the morning briefing (for example `primary`). Read from `.env` by the morning briefing script; this tab does not accept a value for it |
-| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
 

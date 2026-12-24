@@ -307,7 +307,7 @@ A value saved on the dashboard Settings page has no effect on these keys. Each o
 - **`.env`, read by a script:** `HEARTBEAT_CALENDAR_ID` (the morning briefing script).
 - **Process environment only** (the service unit or plist; the Node process does not load `.env` into its environment): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (the Model fallback tab keeps its own value), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
 - **Shell environment of the backup script:** `BACKUP_KEEP`.
-- **Read by nothing that runs:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. The scheduler that would read them is not started.
+- **Removed, no code reads them:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. A stored dashboard value is deleted at the next start.
 
 ## Changing configuration at runtime
 

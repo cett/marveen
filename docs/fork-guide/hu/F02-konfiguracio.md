@@ -307,7 +307,7 @@ A dashboard Beállítások oldalán elmentett érték ezeknél a kulcsoknál nin
 - **`.env`, egy szkript olvassa:** `HEARTBEAT_CALENDAR_ID` (a reggeli összefoglaló szkript).
 - **Csak a folyamat környezete** (a szolgáltatás unit- vagy plist-fájlja; a Node-folyamat a `.env`-et nem tölti be a környezetébe): `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fül saját értéket tart), `ARTIFACT_HMAC_SECRET`, `MARVEEN_ENV`, `TENANT_CONTEXT_MAX_AGE_SECONDS`.
 - **A mentő szkript shell környezete:** `BACKUP_KEEP`.
-- **Semmi nem olvassa:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. Az őket olvasó ütemező nincs elindítva.
+- **Megszűnt, semmi nem olvassa:** `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`. A mentett dashboard-értéket a következő indításkor törli a rendszer.
 
 ## A konfiguráció módosítása futás közben
 

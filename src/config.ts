@@ -496,7 +496,6 @@ export const RESPAWN_ENABLED =
         : true
 
 // Heartbeat
-export const HEARTBEAT_START_HOUR = parseInt(env['HEARTBEAT_START_HOUR'] ?? '9', 10)
 
 // Dedicated channel-less `heartbeat` sub-agent (hourly summary worker).
 // OFF by default: a fresh or upgrading install must NOT silently spawn a
@@ -538,8 +537,6 @@ export const SUBAGENT_TELEGRAM_WAKE_ENABLED =
 // restart -- with a bare env[] read the dashboard showed the saved value while
 // the heartbeat silently never saw it.
 export const HEARTBEAT_CALENDAR_ACCOUNT = (cfg('HEARTBEAT_CALENDAR_ACCOUNT') ?? '').trim()
-export const HEARTBEAT_END_HOUR = parseInt(env['HEARTBEAT_END_HOUR'] ?? '23', 10)
-export const HEARTBEAT_CALENDAR_ID = (cfg('HEARTBEAT_CALENDAR_ID') ?? '').trim()
 
 // The model new agents are scaffolded with, and the model the background worker
 // sessions run. One key so an install that standardises on a newer model does

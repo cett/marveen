@@ -277,28 +277,6 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   },
   // --- Heartbeat module (hot-reload via settings-store) ---
   {
-    key: 'HEARTBEAT_START_HOUR',
-    type: 'int',
-    default: 9,
-    min: 0,
-    max: 22,
-    description: 'A heartbeat aktív időablakának kezdete (helyi idő, 0-22). Előtte nem küld értesítést. Nincs hatása: az őt olvasó ütemező nincs elindítva.',
-    module: 'heartbeat',
-    secret: false,
-    requiresRestart: false,
-  },
-  {
-    key: 'HEARTBEAT_END_HOUR',
-    type: 'int',
-    default: 23,
-    min: 1,
-    max: 24,
-    description: 'A heartbeat aktív időablakának vége (helyi idő, 1-24). Ettől nem küld értesítést. Nincs hatása: az őt olvasó ütemező nincs elindítva.',
-    module: 'heartbeat',
-    secret: false,
-    requiresRestart: false,
-  },
-  {
     key: 'HEARTBEAT_AGENT_ENABLED',
     type: 'string',
     default: '0',
@@ -317,16 +295,6 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     secret: false,
     // Consumed as a boot-time const (src/config.ts) -- a saved override takes
     // effect on the next restart, and the UI must say so.
-    requiresRestart: true,
-  },
-  {
-    key: 'HEARTBEAT_CALENDAR_ID',
-    type: 'string',
-    default: '',
-    description: 'Google Calendar naptár-azonosítója a reggeli összefoglalóhoz (pl. primary). A reggeli összefoglaló szkript a .env fájlból olvassa; a felületen elmentett érték nincs hatással. Üresen az elsődleges naptárt nézi.',
-    module: 'heartbeat',
-    secret: false,
-    // Boot-time const, see HEARTBEAT_CALENDAR_ACCOUNT above.
     requiresRestart: true,
   },
   {

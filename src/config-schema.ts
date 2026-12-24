@@ -10,7 +10,6 @@ const hexColor = z
 const nonNegInt = z.coerce.number().int().min(0).optional()
 
 // Hour of day (0-23)
-const hourField = z.coerce.number().int().min(0).max(23).optional()
 
 // Port number (1-65535)
 const portField = z.coerce.number().int().min(1).max(65535).optional()
@@ -72,11 +71,8 @@ export const envSchema = z.object({
   RESPAWN_ENABLED: z.string().optional(),
   RESPAWN_HOST: z.string().optional(),
   // Heartbeat
-  HEARTBEAT_START_HOUR: hourField,
-  HEARTBEAT_END_HOUR: hourField,
   HEARTBEAT_AGENT_ENABLED: z.string().optional(),
   HEARTBEAT_CALENDAR_ACCOUNT: z.string().optional(),
-  HEARTBEAT_CALENDAR_ID: z.string().optional(),
   // Inbox tee
   SUBAGENT_INBOX_TEE: z.string().optional(),
   SUBAGENT_TELEGRAM_WAKE_ENABLED: z.string().optional(),

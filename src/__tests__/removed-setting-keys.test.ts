@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { SETTINGS_REGISTRY } from '../config-registry.js'
 import { INERT_PURGE_KEYS } from '../db/inert-settings-purge.js'
 
-const REMOVED = ['DEFAULT_REVERT_AFTER_MINUTES', 'HEARTBEAT_INTERVAL_MS']
+const REMOVED = ['DEFAULT_REVERT_AFTER_MINUTES', 'HEARTBEAT_INTERVAL_MS', 'HEARTBEAT_START_HOUR', 'HEARTBEAT_END_HOUR', 'HEARTBEAT_CALENDAR_ID']
 const LANG_FILES = [
   new URL('../../web/lang/en.js', import.meta.url),
   new URL('../../web/lang/hu.js', import.meta.url),

@@ -18,7 +18,7 @@ Extract a version for release: `npm run release-notes -- <version>`
   written to the database. Before, the save looked successful and changed nothing.
 - A stored row for one of these keys is never read. The settings page shows the value the running process uses; the field is
   disabled and says that the value is set in the `.env` file and takes effect after a restart.
-- **[Migration]** On the first start, the stored rows of the read-only keys and of five unused keys (`DEFAULT_REVERT_AFTER_MINUTES`,
+- **[Migration]** On the first start, the stored rows of the read-only keys and of five keys the dashboard no longer shows (`DEFAULT_REVERT_AFTER_MINUTES`,
   `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS`, `HEARTBEAT_CALENDAR_ID`) are removed once. Each removed value
   is written to the config change log; a secret is logged as `***` only. A failed removal stops the start.
 - Secret keys keep their behaviour: a non-admin still gets `403`, and the masked value the form re-submits is still a no-op.
@@ -34,6 +34,13 @@ Extract a version for release: `npm run release-notes -- <version>`
   deleted. A value in the environment of the backup script still overrides the saved one.
 - Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
   always showed 30.
+
+### Removed: the legacy heartbeat scheduler
+
+- The native heartbeat scheduler in `src/heartbeat.ts` is removed. It was no longer started at boot; the heartbeat work runs in
+  the heartbeat sub-agent. The main process no longer imports or stops it. Nothing changes at runtime.
+- The helpers that only the scheduler used are removed with it. The pure formatters and the database-size judgement that the tests
+  use stay until their own removal is planned.
 
 ### Security: ARTIFACT_HMAC_SECRET can be set in `.env`
 

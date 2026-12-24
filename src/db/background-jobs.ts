@@ -100,7 +100,6 @@ export type AgentJobName = { [K in BackgroundJobName]: (typeof BACKGROUND_JOBS)[
 
 /** Files that own an interval or a watcher and never reach a facade call (static pass, confirmed by the counter in operation). */
 export const NOT_DB_TIMER_FILES: Record<string, string> = {
-  'src/heartbeat.ts': 'legacy native heartbeat: initHeartbeat is imported but never started (src/main.ts)',
   'src/web/agent-process-identity.ts': 'tmux polling',
   'src/web/channel-health-monitor.ts': 'tmux pane checks',
   'src/web/channel-invites.ts': 'invite files',
