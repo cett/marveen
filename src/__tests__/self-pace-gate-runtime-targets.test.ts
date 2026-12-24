@@ -360,6 +360,8 @@ describe('programs that only read in the form they are used', () => {
     "cat list | xargs sed -n -e 1p --",
     "cat list | xargs sed -n -e '1,3p' -e '/x/=' --",
     "cat list | xargs -I{} sed -n -e 1p -- {}",
+    "cat list | xargs -I % sed -n -e 1p -- %",
+    "cat list | xargs -0 -I{} curl -s 'http://127.0.0.1:1/x/{}'",
     "for f in $(cat list); do sed -n '$p' -- \"$f\"; done",
     'find . | xargs du -ch',
   ])('allowed: %s', (c) => { expectAllowed(inAgent(c)) })
@@ -385,6 +387,16 @@ describe('programs that only read in the form they are used', () => {
     "cat list | xargs -E -I{} curl -s 'http://127.0.0.1:1/x/{}'",
     "cat list | xargs -J % curl -s 'http://127.0.0.1:1/%'",
     "cat list | xargs -I{} -n1 curl -s 'http://127.0.0.1:1/x/{}'",
+    // a replacement token that could be any word of the command: an option, or whatever a variable holds
+    "cat list | xargs -I -o curl -s -o /dev/null 'http://127.0.0.1:1/x'",
+    'cat list | xargs -I -p tmux capture-pane -p',
+    'T=x; cat list | xargs -I "$T" sed -n -e 1p x --',
+    "T=x; cat list | xargs -I \"$T\" curl -s 'http://127.0.0.1:1/x'",
+    'cat list | xargs -I{}"$T" sed -n -e 1p x --',
+    // the value of another option that looks like the replacement option must not hide the real token
+    'cat list | xargs -I% -E -I{} sed -n -e 1p % --',
+    "cat list | xargs -I% -E -I{} sed -n -e '/%/p' -- x",
+    "cat list | xargs -I% -E -I{} awk '%' x",
     "cat list | xargs sed -n -i '' -e 1p --",
     'cat list | xargs sed -n -i.bak -e 1p --',
     'cat list | xargs sed -n -e 1p --in-place --',

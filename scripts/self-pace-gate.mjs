@@ -2470,17 +2470,20 @@ function rtCurlReads(args, isRuntime) {
   return true
 }
 // `token`: undefined outside xargs, null when xargs appends its input, else the replacement token.
-// `sole`: the replacement token when xargs certainly appends nothing (rtXargsSoleToken), for the programs that must
-// not be handed a further word.
+// `sole`: the replacement token when it is read for certain (rtXargsSoleToken), for the programs that must not be
+// handed a further word.
+// Only the two usual tokens count: any other one (`-o`, a variable) could stand for an option of the program.
+const RT_SOLE_TOKENS = new Set(['{}', '%'])
+const RT_REPLACE_OPTION = /^-[^-]*[IiJ]|^--replace/
 function rtXargsSoleToken(options) {
   let token = null
   for (let k = 0; k < options.length; k++) {
-    const a = options[k].t
-    if (a === '-I') token = options[++k]?.t ?? null
-    else if (/^-I./.test(a)) token = a.slice(2)
-    else if (!/^-[0rt]+$/.test(a)) return null
+    const a = options[k]
+    if (a.t === '-I') token = options[++k] ?? null
+    else if (/^-I./.test(a.t)) token = { ...a, t: a.t.slice(2) }
+    else if (!/^-[0rt]+$/.test(a.t)) return null
   }
-  return token
+  return token && RT_SOLE_TOKENS.has(token.t) && !token.subs.length && !token.vars.length ? token.t : null
 }
 function rtHarmless(env, word, args, token, sole) {
   if (env.shadowed || !RT_SYSTEM_BIN_RX.test(word)) return false
@@ -2596,7 +2599,11 @@ function rtJudge(command, opts, seed) {
           if (rtName(x.utility) === 'git' && !rtGitInputSafe(env, parsed, seps, i, x, rest, token)) return true
           continue
         }
-        if (rtHarmless(env, x.utility, rest, token, rtXargsSoleToken(args.slice(0, x.at)))) continue
+        // a replacement option that is not read for certain: no program counts as harmless behind it
+        const options = args.slice(0, x.at)
+        const sole = rtXargsSoleToken(options)
+        const unsure = sole === null && options.some((a) => RT_REPLACE_OPTION.test(a.t))
+        if (!unsure && rtHarmless(env, x.utility, rest, token, sole)) continue
       }
       // a literal script handed to a shell is judged on its own, and the shell still needs a proven input
       const script = x.utility !== undefined && SHELL_RX.test(rtName(x.utility)) && rest[0]?.t === '-c' ? rest[1] : null
