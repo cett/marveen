@@ -125,6 +125,11 @@ describe('the whole check on a throwaway repository', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('a compiled Python cache directory with a MARVEEN_ name in it leaves the check clean', () => {
+    write('scripts/__pycache__/hook.cpython-312.pyc', 'MARVEEN_CACHE_ONLY')
+    expect(problems()).toEqual([])
+  })
+
   it('a clean repository has no problem', () => {
     expect(problems()).toEqual([])
   })
