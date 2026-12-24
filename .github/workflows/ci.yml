@@ -612,6 +612,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Machine type (measurement line)
+        # One MACHINE line per run: the timings of this job in the log are read against the runner they came from
+        # (grep "MACHINE"). It asserts nothing.
+        run: |
+          model="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//' || true)"
+          echo "MACHINE os=$(uname -sr) arch=$(uname -m) cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unknown) model=${model:-unknown}"
+
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
@@ -689,6 +696,8 @@ jobs:
         # context alone (policies off) against the policies on, against today's superuser call. One RLSPERF line per
         # measurement in the log (grep "RLSPERF"); it asserts nothing and never fails the job. Its own timeout, so it can
         # not eat the 25 minutes of the job. The always-on plan cells of the same file already ran in the first step.
+        # Only on a push to develop: a pull request does not need the report.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         continue-on-error: true
         timeout-minutes: 10
         env:
