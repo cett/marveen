@@ -1,0 +1,8 @@
+# Seconds per Python test file, read by scripts/run-python-tests.sh to split the files over the CI shards.
+# Format: seconds file-name. A file not listed here weighs DEFAULT_WEIGHT (24 s) in the runner.
+# Measured serially, 10-29: the five slowest. Add a line when a new file is measured far from its default.
+133 gmail-send.test.py
+49 email-approval-gate.test.py
+48 gate-audit-lib.test.py
+40 secret-read-gate.test.py
+21 auth-admin-gate.test.py

@@ -239,8 +239,9 @@ jobs:
           retention-days: 30
 
   gates:
-    # The static gates of the old `test` job: the Python and shell tests, the five ratchets, the async lint and
-    # its self-tests. They do not need the vitest run, so they run in parallel with `vitest`.
+    # The static gates of the old `test` job: the shell tests, the five ratchets, the async lint and its self-tests.
+    # The Python tests run as their own shard jobs (python-tests). They do not need the vitest run, so they run in
+    # parallel with `vitest`.
     needs: build-checks
     runs-on: ubuntu-latest
 
@@ -300,18 +301,6 @@ jobs:
             echo "scripts=true" >> "$GITHUB_OUTPUT"
             echo "python=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Python tests
-        # Anything but an explicit `false` runs them: an empty answer is not a skip.
-        if: steps.paths.outputs.python != 'false'
-        # scripts/run-python-tests.sh runs the scripts/__tests__/*.test.py files 4 at a time, the slowest
-        # first, and prints them like the serial loop did (one "== file ==" block each, exit 1 on any failure).
-        # REQUIRE_ZSH=1: the secret-read gate tests fail when zsh is missing or when any of their cells is skipped (no silent skip).
-        # The slow cells of secret-read-gate-heads (timings near the size limit, the differential fuzz) are skipped here:
-        # the `gates-slow` job below runs them (HEADS_SLOW=1).
-        env:
-          REQUIRE_ZSH: '1'
-        run: bash scripts/run-python-tests.sh -j 4
-
       - name: Source tree guards
         # The Python tests that read src/, web/ or docs/ as a whole, when the full run above was skipped.
         if: steps.paths.outputs.python == 'false'
@@ -401,6 +390,81 @@ jobs:
           done
           exit $fail
 
+  python-tests:
+    # The Python tests of the old `gates` job, over three runners. The matrix index gives the shard
+    # (strategy.job-index + 1 of strategy.job-total), so the number of shards is written once, in the matrix. Each shard
+    # computes the same split of the test files and checks it (scripts/run-python-tests.sh -s): a file in two shards, a
+    # file in none, or an empty shard fails the shard. The required context `test` needs every shard, so a skipped,
+    # cancelled or failed shard is red there. The slow cells of secret-read-gate-heads run in `gates-slow`, as before.
+    needs: build-checks
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # Same as `gates`: a pull request needs the history for the changed-paths step.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: npm ci
+      - name: Stub external binaries (claude, tmux) for module-load resolution
+        run: |
+          mkdir -p "$HOME/bin"
+          printf '#!/bin/sh\necho stub\n' > "$HOME/bin/claude"; chmod +x "$HOME/bin/claude"
+          printf '#!/bin/sh\necho stub\n' > "$HOME/bin/tmux"; chmod +x "$HOME/bin/tmux"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Install zsh (the second shell oracle of the secret-read gate tests)
+        # The runner has no zsh. The gate tests run their cells in bash AND zsh, and a cell that only zsh proves would
+        # otherwise have no oracle on Linux.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh
+          zsh --version
+      - name: Changed paths (scripts group)
+        # Same decider and rules as `gates`: the decider comes from the BASE, fail-safe true, a push always runs.
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # The decider comes from the BASE, never from the pull request's own checkout: a PR that rewrites the script
+          # to answer false must not decide its own gates. A push never asks the script (true here). No base copy
+          # (the base has no script yet) means true.
+          if [ "$EVENT" = "push" ]; then
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          elif git show "$BASE_SHA:scripts/ci-changed-paths.sh" > "$RUNNER_TEMP/ci-changed-paths.sh" 2>/dev/null; then
+            echo "scripts=$(bash "$RUNNER_TEMP/ci-changed-paths.sh" "$BASE_SHA" "$HEAD_SHA" scripts)" >> "$GITHUB_OUTPUT"
+            echo "python=$(bash "$RUNNER_TEMP/ci-changed-paths.sh" "$BASE_SHA" "$HEAD_SHA" python)" >> "$GITHUB_OUTPUT"
+          else
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Python tests (shard)
+        # Anything but an explicit `false` runs them: an empty answer is not a skip. A skipped step is a success of the job
+        # (the decider is the same one `gates` uses for its source tree guards).
+        if: steps.paths.outputs.python != 'false'
+        # REQUIRE_ZSH=1: the secret-read gate tests fail when zsh is missing or when any of their cells is skipped (no silent skip).
+        env:
+          REQUIRE_ZSH: '1'
+          SHARD: ${{ strategy.job-index + 1 }}/${{ strategy.job-total }}
+        run: bash scripts/run-python-tests.sh -j 4 -s "$SHARD"
+
   gates-slow:
     # The slow cells of the secret-read gate heads test file (scripts/__tests__/secret-read-gate-heads.test.py): the timings near the
     # size limit that pin the quadratic guards, and the differential fuzz against bash and zsh. A plain run skips them (HEADS_SLOW unset),
@@ -484,10 +548,11 @@ jobs:
           exit 1
 
   test:
-    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL gate (pg-parity) is green.
-    # A skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job. A skipped required
-    # check counts as passing on GitHub, so the gate `pg-parity` never ends skipped: it is green or red, decided in its own job.
-    needs: [vitest, gates, gates-slow, pg-decide, pg-parity]
+    # The required context. It fails unless vitest, gates, gates-slow and every python-tests shard succeeded AND the PostgreSQL
+    # gate (pg-parity) is green. A skipped or cancelled job is a failure, a step skipped inside a job is still a success of
+    # that job. A skipped required check counts as passing on GitHub, so the gate `pg-parity` never ends skipped: it is green
+    # or red, decided in its own job.
+    needs: [vitest, gates, gates-slow, python-tests, pg-decide, pg-parity]
     if: always()
     runs-on: ubuntu-latest
 
@@ -497,13 +562,19 @@ jobs:
           VITEST_RESULT: ${{ needs.vitest.result }}
           GATES_RESULT: ${{ needs.gates.result }}
           GATES_SLOW_RESULT: ${{ needs.gates-slow.result }}
+          PYTHON_TESTS_RESULT: ${{ needs.python-tests.result }}
           PG_DECIDE_RESULT: ${{ needs.pg-decide.result }}
           PG_DECIDE_OUTPUT: ${{ needs.pg-decide.outputs.pg }}
           PG_PARITY_RESULT: ${{ needs.pg-parity.result }}
         run: |
-          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, gates-slow: $GATES_SLOW_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT"
+          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, gates-slow: $GATES_SLOW_RESULT, python-tests: $PYTHON_TESTS_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT"
           if [ "$VITEST_RESULT" != "success" ] || [ "$GATES_RESULT" != "success" ] || [ "$GATES_SLOW_RESULT" != "success" ]; then
             echo "a needed job did not succeed (vitest, gates or gates-slow)" >&2
+            exit 1
+          fi
+          # Every shard of the matrix must have succeeded: a skipped or failed shard leaves the aggregate non-success.
+          if [ "$PYTHON_TESTS_RESULT" != "success" ]; then
+            echo "a python-tests shard did not succeed: result '$PYTHON_TESTS_RESULT'" >&2
             exit 1
           fi
           # The gate job pg-parity decided already; its result is the whole PostgreSQL requirement.

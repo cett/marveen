@@ -75,7 +75,7 @@ describe('ci.yml parity', () => {
   })
 
   it('CHECKED_JOBS deliberately leaves out security (network/advisory) and qa-scanners (already automated elsewhere)', () => {
-    expect(CHECKED_JOBS).toEqual(['build-checks', 'vitest', 'gates', 'test'])
+    expect(CHECKED_JOBS).toEqual(['build-checks', 'vitest', 'gates', 'python-tests', 'test'])
     expect(CHECKED_JOBS).not.toContain('security')
     expect(CHECKED_JOBS).not.toContain('qa-scanners')
   })
