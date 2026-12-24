@@ -103,8 +103,13 @@ describe('C. a variable value spelled $\'..\' or $".." is the text the shell bui
 })
 
 describe('D. KNOWN LIMITS: a variable that gets its value from a substitution, a read or a loop is not tracked behind a literal head', () => {
-  it('KNOWN LIMIT: D=$(echo doctor.sh), read D <<< ..., for D in $(...) used as <install>/scripts/$D pass', () => {
-    for (const c of ['D=$(echo doctor.sh); cp /tmp/x @R/scripts/$D', "read D <<< $'doctor.sh'; cp /tmp/x @R/scripts/$D", 'for D in $(echo doctor.sh); do cp /tmp/x @R/scripts/$D; done', 'cp /tmp/x @R/scripts/${D}', 'cp /tmp/x @R/scripts/$D']) {
+  it('closed: D=$(echo doctor.sh), read D <<< ..., for D in $(...) used as <install>/scripts/$D are refused everywhere', () => {
+    for (const c of ['D=$(echo doctor.sh); cp /tmp/x @R/scripts/$D', "read D <<< $'doctor.sh'; cp /tmp/x @R/scripts/$D", 'for D in $(echo doctor.sh); do cp /tmp/x @R/scripts/$D; done']) {
+      expect([c, where(c)]).toEqual([c, REFUSED])
+    }
+  })
+  it('KNOWN LIMIT: a variable that gets no value in the command is not tracked behind a literal head', () => {
+    for (const c of ['cp /tmp/x @R/scripts/${D}', 'cp /tmp/x @R/scripts/$D']) {
       expect([c, where(c)]).toEqual([c, PASSES])
     }
     // the twin: the name spelled in the command is read
