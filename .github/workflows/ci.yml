@@ -582,6 +582,19 @@ jobs:
   pg-parity:
     needs: pg-decide
     if: needs.pg-decide.outputs.pg == 'true'
+    # Three legs, one per PostgreSQL suite, each with its own service container and its own test databases. No leg has an
+    # `if` of its own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required
+    # context `test` reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
+    strategy:
+      fail-fast: false
+      matrix:
+        leg:
+          - name: baseline
+            command: npm run test:pg
+          - name: modules
+            command: npm run test:pg-modules
+          - name: modules-app
+            command: npm run test:pg-modules-app
     # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ against the
     # SQLite migration chain, its mutants, and the PG test harness. They need a server, so they live outside the
     # default vitest run; this job gives them a throwaway PostgreSQL 16 service container.
@@ -677,19 +690,14 @@ jobs:
             esac
           done
 
-      - name: PostgreSQL tests (baseline parity, harness)
-        run: npm run test:pg
-
-      - name: PostgreSQL module run (the useTestDb files of the ported list, MARVEEN_TEST_DB=pg)
-        # the PORTED files run only here (the default suite excludes them); the list is src/__tests__/helpers/pg-modules.ts
-        run: npm run test:pg-modules
-
-      - name: PostgreSQL module run as the app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies)
-        # the same ported list as the step above, but every statement runs as marveen_app (DML rights only, FORCE row-level
-        # security): a module that works for the superuser and fails on a right, a DML grant or an ownership assumption as
-        # the dashboard's role is red here. A call with no db context gets the SYSTEM context in this run, so the silent-empty
-        # class (a context-less call that sees no row) is NOT caught here: that is the job of the bare cells in src/__tests__/pg/
-        run: npm run test:pg-modules-app
+      - name: PostgreSQL suite (matrix leg)
+        # baseline: the baseline parity and harness (npm run test:pg). modules: the PORTED files of the list in
+        # src/__tests__/helpers/pg-modules.ts (MARVEEN_TEST_DB=pg), which run only here. modules-app: the same list as the
+        # app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser and fails on
+        # a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db context gets
+        # the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of the bare cells
+        # in src/__tests__/pg/
+        run: ${{ matrix.leg.command }}
 
       - name: PostgreSQL RLS overhead (report only)
         # The cost of the row-level-security policies of migration 0009 on this runner: per statement and policy class, the
@@ -697,7 +705,7 @@ jobs:
         # measurement in the log (grep "RLSPERF"); it asserts nothing and never fails the job. Its own timeout, so it can
         # not eat the 25 minutes of the job. The always-on plan cells of the same file already ran in the first step.
         # Only on a push to develop: a pull request does not need the report.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        if: matrix.leg.name == 'baseline' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
         continue-on-error: true
         timeout-minutes: 10
         env:

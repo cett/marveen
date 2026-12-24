@@ -29,7 +29,16 @@ describe('pg-parity installs the PostgreSQL client tools the restore drill needs
 
   it('has an install step, and it runs before the PG tests that include the drill', () => {
     expect(at, 'an install step with postgresql-client-<major>').toBeGreaterThan(-1)
-    expect(indexOfRun('npm run test:pg')).toBeGreaterThan(at)
+    // the suite step runs the matrix leg's command (baseline: npm run test:pg, which the restore drill is part of)
+    expect(indexOfRun('matrix.leg.command')).toBeGreaterThan(at)
+  })
+
+  it('runs the three PostgreSQL suites as matrix legs that cannot be skipped and do not cancel each other', () => {
+    const strategy = (doc.jobs['pg-parity'] as unknown as { strategy: { 'fail-fast': boolean; matrix: { leg: Array<{ name: string; command: string; if?: string }> } } }).strategy
+    expect(strategy['fail-fast']).toBe(false)
+    expect(strategy.matrix.leg.map((l) => l.command)).toEqual(['npm run test:pg', 'npm run test:pg-modules', 'npm run test:pg-modules-app'])
+    expect(strategy.matrix.leg.every((l) => l.if === undefined)).toBe(true)
+    expect((doc.jobs['pg-parity'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
   })
 
   it('installs the major of the service image (a client of another major makes the drill refuse to run)', () => {
