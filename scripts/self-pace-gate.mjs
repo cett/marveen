@@ -2913,8 +2913,9 @@ export function bashProtectedDecision(command, opts = {}) {
   const feedsNonReader = (idx) => {
     // The output of a reader from the first structure on goes to whatever pipe follows in the command (`for k in a; do cat x; done | sh`),
     // and so does the output of every reader of a script text a wrapper passes on (seed.compound). A reader before the first structure
-    // is judged by the pipe right after it only: a later group or loop does not make it feed that pipe.
-    if (seed?.compound || (structureAt !== -1 && idx >= structureAt)) return seps.some((s, j) => j >= idx && s === '|' && j + 1 < segs.length && !pipeConsumerReads(j + 1))
+    // is judged by the pipe right after it only: a later group or loop does not make it feed that pipe. The first structure is
+    // looked for in the text, so it counts only in a command that has one (`compound`): `echo "check (x)"` opens none.
+    if (seed?.compound || (compound && structureAt !== -1 && idx >= structureAt)) return seps.some((s, j) => j >= idx && s === '|' && j + 1 < segs.length && !pipeConsumerReads(j + 1))
     if (seps[idx] !== '|' || idx + 1 >= segs.length) return false
     return !pipeConsumerReads(idx + 1)
   }

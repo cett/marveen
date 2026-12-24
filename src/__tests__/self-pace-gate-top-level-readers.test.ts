@@ -37,6 +37,16 @@ describe('a top-level reader is judged by its own pipe, not by a later structure
   ])('allowed: %s', (c) => {
     expect(denied(c)).toBe(false)
   })
+
+  // a parenthesis in quotes, a substitution or the word `for` in an argument is no structure when the command has none
+  it.each([
+    'echo "check (x)"; cat scripts/hooks/x.py; echo y | python3 -c 1',
+    'echo $(date); cat scripts/hooks/x.py; echo y | python3 -c 1',
+    'echo ${HOME}; cat scripts/hooks/x.py; echo y | python3 -c 1',
+    'echo search for it; cat scripts/hooks/x.py; echo y | python3 -c 1',
+  ])('allowed without any structure: %s', (c) => {
+    expect(denied(c)).toBe(false)
+  })
 })
 
 describe('a reader inside a structure keeps the pipes of that structure', () => {
