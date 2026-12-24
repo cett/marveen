@@ -129,10 +129,18 @@ describe('reads and texts without a git stay free everywhere', () => {
   it.each(['git status', 'git log --oneline -3', 'git diff', 'git show HEAD', 'git ls-files', 'git add x', 'git commit -m wip', 'git rev-parse HEAD', 'git fetch origin'])(
     'a read-only git as text is free in the install: %s', (g) => {
       for (const [name, form] of TEXT_FORMS) {
+        if (name === 'xargs sh -c') continue // judged on its input, below
         const c = form(g)
         expect({ name, c, deny: denied(c, agentCwd) }).toEqual({ name, c, deny: false })
       }
     })
+  // a script behind xargs can take its targets from the appended input ($@, $1, a bare `for a`): no literal script is
+  // free on its own, the input must be proven
+  it('a shell behind xargs needs a proven input, even for a read-only git', () => {
+    const c = "echo x | xargs sh -c 'git status'"
+    expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: true })
+    expect({ c, deny: denied(c, wt) }).toEqual({ c, deny: false })
+  })
   it.each(["sh -c 'ls -la'", "bash -c 'echo hi'", "eval 'echo hi'", "echo hi | sh", "bash <<< 'echo hi'", 'sh script.sh', 'bash ./run.sh --flag', "sh -c 'echo git is a word'"])(
     'a text with no tree-rewriting git, or a script FILE operand, is not this rule\'s business: %s', (c) => {
       expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: false })
@@ -166,8 +174,12 @@ describe('the xargs and stdin forms the tree rule already refuses stay refused (
   it.each(['git branch --list | xargs git checkout', 'xargs git apply < list.txt'])('refused in the install and in the copy: %s', (c) => {
     expect({ c, agent: denied(c, agentCwd), copy: denied(c, wt) }).toEqual({ c, agent: true, copy: true })
   })
-  it.each(['echo x | xargs git log', 'git ls-files | xargs git log -1', 'git ls-files | xargs -n1 git blame'])('a read through xargs is free: %s', (c) => {
+  it.each(['echo x | xargs git log', 'git ls-files | xargs git log -1 --', 'git ls-files | xargs -n1 git blame --'])('a read through xargs is free: %s', (c) => {
     expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: false })
+  })
+  it.each(['git ls-files | xargs git log -1', 'git ls-files | xargs -n1 git blame'])('a list made inside the install without `--` could add an option: %s', (c) => {
+    expect({ c, deny: denied(c, agentCwd) }).toEqual({ c, deny: true })
+    expect({ c, deny: denied(c, wt) }).toEqual({ c, deny: false })
   })
 })
 
