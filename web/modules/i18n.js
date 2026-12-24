@@ -45,7 +45,11 @@ export function getLang() {
  * rows use the registry description this way).
  */
 export function tOr(key, fallback) {
-  return window._i18n?.[_lang]?.[key] ?? window._i18n?.['en']?.[key] ?? fallback
+  const str = window._i18n?.[_lang]?.[key] ?? window._i18n?.['en']?.[key]
+  if (str == null) return fallback
+  // Same {placeholder} substitution as t(): brand tokens, so {agentId} in a text is not left raw.
+  const vals = { ...window._brandTokens }
+  return str.replace(/\{(\w+)\}/g, (_, k) => (vals[k] != null ? vals[k] : `{${k}}`))
 }
 
 /**

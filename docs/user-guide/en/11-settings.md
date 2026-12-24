@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys the code reads only from the environment.** For these keys a value saved on this tab has no effect. Set them in the `.env` file and restart the service: `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (the Model fallback tab has its own value), `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `HEARTBEAT_CALENDAR_ID`, `KANBAN_LABEL_COLORS`. `BACKUP_KEEP` is read from the shell that runs the backup script; `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** A value saved on this tab has no effect for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID` and `KANBAN_LABEL_COLORS` in the `.env` file, then restart the service. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `ALERT_THRESHOLD_MS` and `DEFAULT_REVERT_AFTER_MINUTES` are read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for the second. `BACKUP_KEEP` is read from the shell that runs the backup script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
 
 | Key | Description |
 |-----|-------------|
@@ -27,8 +27,8 @@ Core system configuration: agent identifiers, network settings, and operating mo
 | `DASHBOARD_PUBLIC_URL` | Publicly reachable URL of the dashboard (e.g. via Tailscale) |
 | `DASHBOARD_LANG` | Default dashboard language (`hu` or `en`) |
 | `SCHEDULER_TZ` | Time zone for the scheduler (e.g. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour). Environment only |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Environment only |
+| `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour). Service environment only, not `.env` |
+| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Service environment only, not `.env` |
 
 ---
 
@@ -40,7 +40,7 @@ Communication channel and security settings. The **Login card** is shown at the 
 |-----|-------------|
 | `CHANNEL_PROVIDER` | Message channel type (e.g. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot API token |
-| `ALLOWED_CHAT_ID` | The one Telegram chat ID allowed to talk to the system. Environment only |
+| `ALLOWED_CHAT_ID` | The one Telegram chat ID allowed to talk to the system. Read from `.env` at startup; a value saved on this tab has no effect |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Switch (`0` or `1`): gives the main channels agent its own isolated `CLAUDE_CONFIG_DIR`, like the sub-agents. Takes effect after a restart |
 | `MAIN_AGENT_CONFIG_DIR` | Path to the main agent's `.claude-config` directory |
 
@@ -71,8 +71,8 @@ Agent behavior parameters and heartbeat configuration.
 | Key | Description |
 |-----|-------------|
 | `HEARTBEAT_AGENT_ENABLED` | Enables the heartbeat sub-agent (`1` on, `0` off, default off). Takes effect after a restart |
-| `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means no calendar lookup |
-| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the heartbeat summary (for example `primary`). Environment only, read by the morning briefing script |
+| `HEARTBEAT_CALENDAR_ACCOUNT` | Google Calendar account for the heartbeat calendar summary; empty means the primary calendar of the account the calendar MCP server is authenticated as |
+| `HEARTBEAT_CALENDAR_ID` | Calendar ID for the heartbeat summary (for example `primary`). Read from `.env` by the morning briefing script; a value saved on this tab has no effect |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Listed on this tab, but the scheduler that reads them is not started, so they have no effect |
 
 ---
@@ -162,7 +162,7 @@ Log retention, telemetry, and backup policies.
 |-----|-------------|
 | `AUDIT_LOG_RETENTION_DAYS` | Days to keep audit log entries (config changes, agent and hook audit, import runs, restore log). Approval events have their own setting, `APPROVAL_EVENTS_RETENTION_DAYS`. Kanban card events are not deleted (the card timeline and card token cost read them). A row's `trace_id` can be resolved to its spans only while the spans still exist (`OTEL_SPAN_RETENTION_DAYS`, 30 by default). The RBAC shadow log keeps 30 days, the token-usage shadow log 90 |
 | `APPROVAL_EVENTS_RETENTION_DAYS` | Days to keep approval events, the security journal of the approval flow (default 365, range 1 to 3650). Older entries are deleted by the daily sweep, including ones the OTLP log export has not sent yet (the sweep record counts them). Kept longer than the general audit log on purpose. Kanban card events are not deleted |
-| `AUDIT_LOG_MAX_ENTRIES` | Upper limit of audit log entries the API returns, across all sources (each source gets a third of it). Nothing is deleted; retention is `AUDIT_LOG_RETENTION_DAYS` |
+| `AUDIT_LOG_MAX_ENTRIES` | Upper limit of audit log entries the API returns, across all sources. Nothing is deleted; retention is `AUDIT_LOG_RETENTION_DAYS` |
 
 ### Token usage retention
 

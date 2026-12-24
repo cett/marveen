@@ -16,7 +16,7 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
-> **Csak a környezetből olvasott kulcsok.** Ezeknél a kulcsoknál a fülön elmentett érték nincs hatással: a kód a `.env` fájlból vagy a folyamat környezetéből olvassa őket. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `ALERT_THRESHOLD_MS`, `DEFAULT_REVERT_AFTER_MINUTES` (a Modell fallback fülnek saját értéke van), `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `HEARTBEAT_CALENDAR_ID`, `KANBAN_LABEL_COLORS`. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik; a `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `WEB_PORT`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
 
 | Kulcs | Leírás |
 |-------|--------|
@@ -27,8 +27,8 @@ Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások �
 | `DASHBOARD_PUBLIC_URL` | A dashboard publikusan elérhető URL-je (pl. Tailscale-en) |
 | `DASHBOARD_LANG` | Az alapértelmezett dashboard-nyelv (`hu` vagy `en`) |
 | `SCHEDULER_TZ` | Az ütemező időzónája (pl. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra). Csak környezetből |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak környezetből |
+| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra). Csak a szolgáltatás környezetéből, nem a `.env`-ből |
+| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak a szolgáltatás környezetéből, nem a `.env`-ből |
 
 ---
 
@@ -40,7 +40,7 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 |-------|--------|
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
 | `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene |
-| `ALLOWED_CHAT_ID` | Az egyetlen Telegram chat-azonosító, amely a rendszerrel beszélhet. Csak környezetből |
+| `ALLOWED_CHAT_ID` | Az egyetlen Telegram chat-azonosító, amely a rendszerrel beszélhet. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Újraindítás után lép életbe |
 | `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
 
@@ -71,8 +71,8 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 | Kulcs | Leírás |
 |-------|--------|
 | `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
-| `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen nincs naptár-lekérdezés |
-| `HEARTBEAT_CALENDAR_ID` | A heartbeat összefoglalójának naptár-azonosítója (például `primary`). Csak környezetből, a reggeli összefoglaló szkript olvassa |
+| `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi |
+| `HEARTBEAT_CALENDAR_ID` | A heartbeat összefoglalójának naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
 | `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---
@@ -106,7 +106,7 @@ A `KANBAN_AGING_*` kulcsok szabályozzák az elévülési vizualizációt (kárt
 |-------|--------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | A tábla csoportosítása betöltéskor: `none` (lapos nézet, alapérték), `assignee` vagy `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | A swimlane-határolók háttérszíne |
-| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a környezetből olvassa, ezért a fülön elmentett érték nincs hatással |
+| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a `.env`-ből olvassa, ezért a fülön elmentett érték nincs hatással |
 
 ### Ötletláda
 
@@ -162,7 +162,7 @@ Naplók, telemetria és mentési politikák.
 |-------|--------|
 | `AUDIT_LOG_RETENTION_DAYS` | Hány napig őrizze az audit-naplóbejegyzéseket (config-változások, ágens- és hook-audit, import-futások, visszaállítás-napló). A jóváhagyási eseményeknek saját beállítása van: `APPROVAL_EVENTS_RETENTION_DAYS`. A kanban-kártya események nem törlődnek (a kártya-idővonal és a kártya-token-költség adata). A sor `trace_id`-ja csak addig oldható fel a szakaszaira, amíg azok léteznek (`OTEL_SPAN_RETENTION_DAYS`, alapból 30). Az RBAC árnyék-napló 30 napig, a token-használati árnyék-napló 90 napig él |
 | `APPROVAL_EVENTS_RETENTION_DAYS` | Hány napig őrizze a jóváhagyási eseményeket, a jóváhagyási folyamat biztonsági naplóját (alapból 365, tartomány 1-3650). A régebbi bejegyzések a napi sweepkor törlődnek, az OTLP log-exportban még el nem küldöttek is (a sweep rekordja megszámolja őket). Szándékosan hosszabb az általános audit-megőrzésnél. A kanban-kártya események nem törlődnek |
-| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló API-ja által visszaadott bejegyzések felső korlátja, forrásonként a harmada. Nem töröl semmit; a megőrzést az `AUDIT_LOG_RETENTION_DAYS` adja |
+| `AUDIT_LOG_MAX_ENTRIES` | Az audit-napló API-ja által visszaadott bejegyzések felső korlátja, forrásokra együtt. Nem töröl semmit; a megőrzést az `AUDIT_LOG_RETENTION_DAYS` adja |
 
 ### Token-használat megőrzése
 

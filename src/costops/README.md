@@ -24,8 +24,8 @@ intentionally out of scope here and land in follow-up changes.
 The operator's fixed/manual monthly costs live in
 `store/costops-config.json` (under the gitignored `store/` tree, so real amounts
 and account references never enter git). Budgets are not in that file: they live
-in the `cost_budgets` database table. An existing `budgets` array in the file is
-copied into the table once, by the migration; after that the table is the source. A safe `*.example` is generated on first
+in the `cost_budgets` database table. On every start, a boot step copies the
+`budgets` array of the file into the table with insert-or-skip. A budget deleted from the table therefore comes back while the file still lists it: remove it from the file too. A safe `*.example` is generated on first
 load if no config exists. With no config present the summary is simply empty --
 it never fabricates numbers and never blocks the rest of the app.
 

@@ -28,7 +28,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 - .env.example: the same corrections. The duplicate MAIN_AGENT_MODEL block is removed, the removed TENANT_SKILL_FILES=all value
   and the reference to a missing federation document are removed, and GOOGLE_API_KEY is marked as not read by the code.
 - src/costops/README.md: budgets live in the cost_budgets table, not in costops-config.json.
-- No behaviour change: the keys whose dashboard value is ignored are still ignored. Their documentation now says so.
+- No behaviour change: the keys whose dashboard value is ignored are still ignored. Their Settings descriptions and the docs now say so.
 
 ### Doctor: PostgreSQL password wall check
 
