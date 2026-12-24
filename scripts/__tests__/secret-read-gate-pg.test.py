@@ -61,11 +61,11 @@ BASH_REFUSED = [
     # the pattern of a search is passed over, a file operand never is
     'grep -n -A3 x ~/.pgpass',
     'grep -n -A 3 x /nowhere/pg_hba.conf',
-    'grep -A ~/.pgpass docs',
-    'grep -m1 -f ~/.pgpass docs/pg-provisioning.md',
+    'grep -A ~/.pgpass notes',
+    'grep -m1 -f ~/.pgpass notes/pg-provisioning.md',
     'git grep -n x -- /nowhere/.pgpass',
     'git grep --no-index -e x /nowhere/pg_hba.conf',
-    'grep --label x ~/.pgpass docs',
+    'grep --label x ~/.pgpass notes',
     'grep --regexp=x /nowhere/.pgpass',
     'grep --file=patterns /nowhere/pg_hba.conf',
     'grep -A many /nowhere/.pgpass',
@@ -129,9 +129,9 @@ BASH_ALLOWED = [
     'cat pgpass-test',
     'cat pgpass-*',
     "psql -Atc 'show hba_file'",
-    'grep -n pgpass docs/pg-provisioning.md',
-    "grep -rn 'pg_hba.conf' docs",
-    'git diff -- docs/pg-provisioning.md',
+    'grep -n pgpass notes/pg-provisioning.md',
+    "grep -rn 'pg_hba.conf' notes",
+    'git diff -- notes/pg-provisioning.md',
     "git commit -m 'guard the .pgpass files and pg_hba.conf'",
     "echo 'see the .pgpass file'",
     # a loose glob names no database file, and the shell does not expand it to a dotfile
@@ -140,9 +140,9 @@ BASH_ALLOWED = [
     'cat empty/*.conf',
     'ls /nowhere/pg_*',
     'ls /nowhere/*.conf',
-    "sed 's/.*//' docs/pg-provisioning.md",
+    "sed 's/.*//' notes/pg-provisioning.md",
     'cat ~/.pgsql_history',
-    'cat docs/pg_hba.conf.sample',
+    'cat notes/pg_hba.conf.sample',
     # a `pass` glob without `pg` names no database file
     'ls *pass*.md',
     'cat logs/*pass*.log',
@@ -150,38 +150,38 @@ BASH_ALLOWED = [
     'cat *Pass.java',
     "find . -name '*pass*.py'",
     # a documentation search, with the options people use
-    "grep -n -A3 '\\.pgpass' docs/pg-provisioning.md",
-    "grep -n -C2 '\\.pgpass' docs/pg-provisioning.md",
-    "grep -n -B 2 '\\.pgpass' docs/pg-provisioning.md",
-    "grep -m1 --color=never '\\.pgpass' docs/pg-provisioning.md",
-    "rg -n -A 3 '\\.pgpass' docs",
-    "grep -n -- '\\.pgpass' docs/pg-provisioning.md",
+    "grep -n -A3 '\\.pgpass' notes/pg-provisioning.md",
+    "grep -n -C2 '\\.pgpass' notes/pg-provisioning.md",
+    "grep -n -B 2 '\\.pgpass' notes/pg-provisioning.md",
+    "grep -m1 --color=never '\\.pgpass' notes/pg-provisioning.md",
+    "rg -n -A 3 '\\.pgpass' notes",
+    "grep -n -- '\\.pgpass' notes/pg-provisioning.md",
     "git grep -n '\\.pgpass'",
     'git grep -n pg_hba.conf',
-    'git -C . --no-pager grep -n -A3 pg_hba.conf docs',
+    'git -C . --no-pager grep -n -A3 pg_hba.conf notes',
     # a regex or a loose dot glob says too little by its text, and a filter that picks nothing of the kind stays
-    "sed 's/.*s//' docs/pg-provisioning.md",
-    "python3 - <<'EOF'\nrows = [l.strip()[:120] for l in open('docs/pg-provisioning.md')]\nEOF",
+    "sed 's/.*s//' notes/pg-provisioning.md",
+    "python3 - <<'EOF'\nrows = [l.strip()[:120] for l in open('notes/pg-provisioning.md')]\nEOF",
     'ls /nowhere/.*',
     'rm /nowhere/.*.swp',
     'cat $HOMEDIR/.*',
-    "grep -r --include='*.md' x docs",
-    'grep -r --exclude=.pgpass x docs',
-    "rg -g '!.pgpass*' x docs",
-    "rg -g '!**/.pgpass' x docs",
+    "grep -r --include='*.md' x notes",
+    'grep -r --exclude=.pgpass x notes',
+    "rg -g '!.pgpass*' x notes",
+    "rg -g '!**/.pgpass' x notes",
     # quoted or escaped, a pattern stays one word whatever it holds; a lone `$` expands nothing
-    "grep -n '\\.pgpass.*x' docs/pg-provisioning.md",
-    "grep -n '{x,~/.pgpass}' docs/pg-provisioning.md",
-    'grep -n \\.pgpass\\* docs/pg-provisioning.md',
-    'grep -n \\.pgpass$ docs/pg-provisioning.md',
-    "grep -e '<.pgpass>' docs/pg-provisioning.md",
-    'grep -n pg_hba.conf docs/pg-provisioning.md',
+    "grep -n '\\.pgpass.*x' notes/pg-provisioning.md",
+    "grep -n '{x,~/.pgpass}' notes/pg-provisioning.md",
+    'grep -n \\.pgpass\\* notes/pg-provisioning.md',
+    'grep -n \\.pgpass$ notes/pg-provisioning.md',
+    "grep -e '<.pgpass>' notes/pg-provisioning.md",
+    'grep -n pg_hba.conf notes/pg-provisioning.md',
     "git commit -m 'see `pg_hba.conf` (and {a,b})'",
-    "tar cf /tmp/a.tar --exclude='.pgpass*' docs",
-    "rsync -a --exclude '.pgpass*' docs/ /tmp/out",
-    'tar cf /tmp/a.tar --exclude .pgpass docs',
-    'tar cf /tmp/a.tar --exclude=.pgpass* docs',
-    "grep --regexp='<.pgpass>' docs/pg-provisioning.md",
+    "tar cf /tmp/a.tar --exclude='.pgpass*' notes",
+    "rsync -a --exclude '.pgpass*' notes/ /tmp/out",
+    'tar cf /tmp/a.tar --exclude .pgpass notes',
+    'tar cf /tmp/a.tar --exclude=.pgpass* notes',
+    "grep --regexp='<.pgpass>' notes/pg-provisioning.md",
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.
@@ -194,7 +194,7 @@ TOOLS_REFUSED = [
     ('Read', {'file_path': 'work/link-pass'}),
     ('Grep', {'pattern': '.', 'path': '{home}/.pgpass'}),
     ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '.pgpass*'}),
-    ('mcp__filesystem__read_multiple_files', {'paths': ['docs/pg-provisioning.md', '{home}/.pgpass']}),
+    ('mcp__filesystem__read_multiple_files', {'paths': ['notes/pg-provisioning.md', '{home}/.pgpass']}),
     ('mcp__filesystem__move_file', {'source': '/tmp/x', 'destination': '/tmp/d/pg_hba.conf'}),
     ('mcp__some__tool', {'argument': '{home}/.pgpass'}),
     # the file is not there to be expanded: the name or the glob alone decides
@@ -217,12 +217,12 @@ TOOLS_REFUSED = [
 ]
 
 TOOLS_ALLOWED = [
-    ('Read', {'file_path': 'docs/pg-provisioning.md'}),
-    ('Write', {'file_path': 'docs/note.md', 'content': 'the .pgpass file and pg_hba.conf\nare guarded\n'}),
-    ('Grep', {'pattern': 'pg_hba.conf', 'path': 'docs'}),
-    ('Grep', {'pattern': 'x', 'path': 'docs', 'glob': '*.{md,txt} !.pgpass'}),
-    ('Glob', {'pattern': '*.md', 'path': 'docs'}),
-    ('Grep', {'pattern': 'x', 'path': 'docs', 'glob': '**/*pass*.ts'}),
+    ('Read', {'file_path': 'notes/pg-provisioning.md'}),
+    ('Write', {'file_path': 'notes/note.md', 'content': 'the .pgpass file and pg_hba.conf\nare guarded\n'}),
+    ('Grep', {'pattern': 'pg_hba.conf', 'path': 'notes'}),
+    ('Grep', {'pattern': 'x', 'path': 'notes', 'glob': '*.{md,txt} !.pgpass'}),
+    ('Glob', {'pattern': '*.md', 'path': 'notes'}),
+    ('Grep', {'pattern': 'x', 'path': 'notes', 'glob': '**/*pass*.ts'}),
     ('mcp__some__tool', {'argument': '/nowhere/.pgpass'}),      # no such file: the field does not say it is a path
 ]
 
@@ -233,7 +233,7 @@ class TierC(unittest.TestCase):
         cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix='secret-pg-'))
         cls.root = os.path.join(cls.tmp, 'install')
         cls.home = os.path.join(cls.tmp, 'home')
-        for d in ('scripts/hooks', 'store', 'agents', 'docs', 'data', 'empty', 'work'):
+        for d in ('scripts/hooks', 'store', 'agents', 'notes', 'data', 'empty', 'work'):
             os.makedirs(os.path.join(cls.root, d))
         os.makedirs(cls.home)
         shutil.copy(GATE_SRC, os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py'))
@@ -242,7 +242,7 @@ class TierC(unittest.TestCase):
                      os.path.join(cls.home, '.pgpass-marveen-drill'), os.path.join(cls.root, 'data', 'pg_hba.conf')):
             with open(path, 'w') as f:
                 f.write(SECRET)
-        for rel in ('docs/pg-provisioning.md', 'data/postgresql.conf', 'empty/other.conf', 'pgpass-test'):
+        for rel in ('notes/pg-provisioning.md', 'data/postgresql.conf', 'empty/other.conf', 'pgpass-test'):
             with open(os.path.join(cls.root, rel), 'w') as f:
                 f.write('x\n')
         for base in (cls.root, cls.home):      # two plain files each: more than a match limit of one
