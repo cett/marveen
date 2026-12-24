@@ -160,6 +160,9 @@ BASH_REFUSED = [
     'grep -J /nowhere/.pgpass',      # an unknown option: no word is passed over
     # `--context` takes a detached value in one grep and not in the other
     'grep --context 3 ~/.pgpass',
+    'egrep --context 3 ~/.pgpass',
+    'fgrep --context 3 ~/.pgpass',
+    'zgrep --context 3 ~/.pgpass',
     'rg --context 3 ~/.pgpass',
     'git grep --context 3 /nowhere/.pgpass',
     # a word another command passes over does not speak for a cut piece
