@@ -27,6 +27,7 @@
     "coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "generate:error-schema": "node scripts/generate-error-schema.mjs",
+    "generate:config-reference": "node scripts/generate-config-reference.mjs",
     "generate:sdk": "npm run generate:error-schema && node scripts/generate-sdk.mjs",
     "changelog": "node scripts/generate-changelog.mjs",
     "release-notes": "node scripts/release-notes.mjs",

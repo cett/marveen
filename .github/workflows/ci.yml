@@ -316,6 +316,10 @@ jobs:
         # The Python tests that read src/, web/ or docs/ as a whole, when the full run above was skipped.
         if: steps.paths.outputs.python == 'false'
         run: bash scripts/ci-tree-guards.sh
+      - name: Configuration reference is current (settings registry and environment reads)
+        # Fails on an unexplained environment read, a stale exception, or a docs/config-reference.md that the generator would
+        # change. Run `npm run generate:config-reference` and commit the result.
+        run: node scripts/generate-config-reference.mjs --check
 
       - name: SQLite dialect ratchet
         # No SQLite-specific SQL construct count may grow past
