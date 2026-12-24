@@ -40,14 +40,19 @@ const REFUSED = (c: string) => ({ c, agent: true, root: true, copy: false })
 
 describe('1. a launcher option value spelled git does not hide the real git', () => {
   it.each([
-    'env -u git git checkout other', 'env -C git git checkout other', 'xargs -I git git checkout other', 'xargs -E git git checkout other', 'xargs -a git git checkout other',
-    'timeout -s git git checkout other', 'nice -n 5 git checkout other', 'timeout 5 git checkout other', 'xargs -I{} git checkout {}', 'sudo -u git git checkout other',
+    'env -u git git checkout other', 'env -C git git checkout other',
+    'timeout -s git git checkout other', 'nice -n 5 git checkout other', 'timeout 5 git checkout other', 'sudo -u git git checkout other',
     'env -u git status git checkout other', // the first git word is followed by a safe subcommand: only the second is the write
-    'xargs -I git log git reset --hard', 'nohup env -u git git pull',
+    'nohup env -u git git pull',
   ])('refused in the install, free in the copy: %s', (c) => {
     expect(guarded(c)).toEqual(REFUSED(c))
   })
-  it.each(['env -u git git status', 'xargs -I git git log -1', 'timeout 5 git log', 'nice -n 5 git diff', 'xargs -a git git ls-files', 'sudo -u git git status'])(
+  // an xargs with no proven source (nothing feeds it, or a list file) that runs a writing git is refused in the copy too
+  it.each(['xargs -I git git checkout other', 'xargs -E git git checkout other', 'xargs -a git git checkout other', 'xargs -I{} git checkout {}', 'xargs -I git log git reset --hard'])(
+    'refused everywhere: %s', (c) => {
+      expect(guarded(c)).toEqual({ c, agent: true, root: true, copy: true })
+    })
+  it.each(['env -u git git status', 'xargs -I git git log -1 --', 'timeout 5 git log', 'nice -n 5 git diff', 'xargs -a git git ls-files --', 'sudo -u git git status'])(
     'a launcher in front of a read-only git is free in the install: %s', (c) => {
       expect(guarded(c)).toEqual({ c, agent: false, root: false, copy: false })
     })
@@ -116,12 +121,19 @@ describe('4. a script text this parser cannot read is judged as the worst case, 
 describe('5. a git behind xargs without a subcommand, and a git behind a launcher the parser does not list', () => {
   // xargs appends its input lines to the command: the subcommand can come from stdin
   it.each([
-    'echo "checkout other" | xargs git', 'printf "reset --hard" | xargs git', 'xargs git < args.txt', 'cat args.txt | xargs -n2 git', 'echo "pull" | xargs git -C .', 'echo x | nice xargs git',
+    'echo "checkout other" | xargs git', 'printf "reset --hard" | xargs git', 'echo "pull" | xargs git -C .', 'echo x | nice xargs git',
   ])('a git with no subcommand behind xargs is judged as git checkout: refused in the install, free in the copy: %s', (c) => {
     expect(guarded(c)).toEqual(REFUSED(c))
   })
-  it.each(['echo "status" | xargs git status', 'xargs git log < revs.txt'])('with a subcommand written, or with no git to run, the usual rules apply: %s', (c) => {
+  it.each(['xargs git < args.txt', 'cat args.txt | xargs -n2 git'])('arguments from a list file are not proven anywhere: refused in the copy too: %s', (c) => {
+    expect(guarded(c)).toEqual({ c, agent: true, root: true, copy: true })
+  })
+  it.each(['echo "status" | xargs git status', 'xargs git log -- < revs.txt'])('with a subcommand written, or with no git to run, the usual rules apply: %s', (c) => {
     expect(guarded(c)).toEqual({ c, agent: false, root: false, copy: false })
+  })
+  it('a read without `--` and with unproven input is refused everywhere: the input could add an option', () => {
+    const c = 'xargs git log < revs.txt'
+    expect(guarded(c)).toEqual({ c, agent: true, root: true, copy: true })
   })
   it('xargs git with a rewriting subcommand written stays as before', () => {
     expect(guarded('echo x | xargs git checkout')).toEqual(REFUSED('echo x | xargs git checkout'))
@@ -203,10 +215,18 @@ describe('6. the environment that moves the tree: names hidden by quotes, config
     const c = t.replaceAll('%ROOT%', root)
     expect({ c, agent: denied(c, agentCwd), copy: denied(c, wt) }).toEqual({ c, agent: true, copy: c.includes(root) })
   })
-  it.each(['xargs git log', 'echo x | xargs git status', 'xargs -n1 git blame', 'git ls-files | xargs git diff --stat', 'xargs git show', 'xargs git add', 'xargs git rev-parse'])(
-    'behind xargs a read-only subcommand is free: %s', (c) => {
+  it.each(['xargs git log --', 'echo x | xargs git status', 'xargs -n1 git blame --', 'git ls-files | xargs git diff --stat --', 'xargs git show --', 'xargs git add --', 'xargs git rev-parse --'])(
+    'behind xargs a read-only subcommand is free when the input cannot add an option: %s', (c) => {
       expect(guarded(c)).toEqual({ c, agent: false, root: false, copy: false })
     })
+  it.each(['xargs git log', 'xargs -n1 git blame', 'xargs git show', 'xargs git add', 'xargs git rev-parse'])(
+    'behind xargs a read-only subcommand without `--` and with no proven input is refused: %s', (c) => {
+      expect(guarded(c)).toEqual({ c, agent: true, root: true, copy: true })
+    })
+  it('a name list made inside the install is not proof without `--`; the same list made in the copy is', () => {
+    const c = 'git ls-files | xargs git diff --stat'
+    expect(guarded(c)).toEqual({ c, agent: true, root: true, copy: false })
+  })
   it('without xargs the option-dependent exceptions still apply', () => {
     expect(guarded('git fetch origin')).toEqual({ c: 'git fetch origin', agent: false, root: false, copy: false })
     expect(denied('git fetch --upload-pack=x origin', agentCwd)).toBe(true)

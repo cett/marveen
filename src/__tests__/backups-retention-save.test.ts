@@ -5,9 +5,10 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 
 type Fake = Record<string, any>
 let initBackups: () => void
-let els: Record<string, Fake>
-let calls: { url: string; method: string; body?: string }[]
-let storedValue: string
+// set from the start: the import in beforeAll already fetches (the language file), before the first beforeEach
+let els: Record<string, Fake> = {}
+let calls: { url: string; method: string; body?: string }[] = []
+let storedValue = '30'
 
 function makeEl(): Fake {
   const listeners: Record<string, Array<() => unknown>> = {}
@@ -48,10 +49,10 @@ beforeAll(async () => {
     createElement: () => makeEl(),
     body: { appendChild() {} },
   })
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: { method?: string; body?: string }) => {
     calls.push({ url, method: init?.method ?? 'GET', body: init?.body })
     const body = answer(url)
-    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) })
   }))
   // @ts-expect-error a browser ES module without type declarations
   ;({ initBackups } = await import('../../web/modules/backups.js'))

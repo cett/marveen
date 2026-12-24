@@ -223,9 +223,11 @@ describe('F. accepted new false denies and limits that stay', () => {
     expect(denied('git fetch --upload-pack=x @R develop', wt)).toBe(true) // (an option that runs a program makes it a writer again)
   })
   it('KNOWN LIMIT: an operand the parser cannot read (an unset variable, a substitution, arguments through xargs) keeps the verdict it had: free in a copy', () => {
-    for (const c of ['git checkout-index -f --prefix=$INST/ -a', 'git checkout-index -f --prefix=$(pwd)/../../fixture-root/ -a', 'echo @R/ | xargs git checkout-index -f -a --prefix']) {
+    for (const c of ['git checkout-index -f --prefix=$INST/ -a', 'git checkout-index -f --prefix=$(pwd)/../../fixture-root/ -a']) {
       expect([c, denied(c, wt)]).toEqual([c, false])
     }
+    // closed for xargs: an input that names the install is refused in the copy as well
+    expect(denied('echo @R/ | xargs git checkout-index -f -a --prefix', wt)).toBe(true)
     // the twin: the same variable, set in the same command to the install, is read
     expect(denied('INST=@R; git checkout-index -f --prefix=$INST/ -a', wt)).toBe(true)
   })

@@ -246,10 +246,12 @@ describe('review findings: ways to move the tree or hide the git that the first 
     expect(bash(`GIT_WORK_TREE=${wt} git checkout feature`, agentCwd)).toEqual(ALLOW) // the prefix of this very git is read
   })
   it('a launcher with an option value in front of git does not hide it', () => {
-    for (const command of ['nice -n 5 git checkout feature', 'env -u FOO git checkout feature', 'timeout 5 git pull', 'sudo -u nobody git merge feature', 'xargs git checkout', 'nice -n 5 /usr/bin/git pull', 'time -p git rebase feature']) {
+    for (const command of ['nice -n 5 git checkout feature', 'env -u FOO git checkout feature', 'timeout 5 git pull', 'sudo -u nobody git merge feature', 'echo x | xargs git checkout', 'nice -n 5 /usr/bin/git pull', 'time -p git rebase feature']) {
       expect({ command, r: bash(command, agentCwd) }).toMatchObject({ command, r: DENY })
       expect({ command, r: bash(command, wt) }).toEqual({ command, r: ALLOW })
     }
+    // an xargs that nothing feeds has no proven source: refused in the copy as well
+    expect(bash('xargs git checkout', wt)).toMatchObject(DENY)
     expect(bash('nice -n 5 git status', agentCwd)).toEqual(ALLOW)
     expect(bash('echo nice git', agentCwd)).toEqual(ALLOW) // no launcher word in front of the git word
   })

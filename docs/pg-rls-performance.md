@@ -52,6 +52,8 @@ The plan cells always run in `npm run test:pg`. The timing cells are off unless 
 measurement. `PG_RLS_PERF_QUERIES` (default 500; use 2000 or more for numbers you quote), `PG_RLS_PERF_ROWS` (default 20000, or `live`
 for max(live rows x 10, 20000) per table, capped at 200000), `PG_RLS_PERF_TENANTS` (default `1,20`). Select cells with
 `-t <statement id>`. The CI step "PostgreSQL RLS overhead (report only)" runs it with 200 queries and 20 000 rows and never fails the job.
+That step runs only on a push to `develop`, and only on the baseline leg of the pg-parity matrix; a pull request does not run it, so
+its numbers come from `develop` pushes, not from a pull request.
 
 ## The weekly per-tenant count
 

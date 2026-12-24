@@ -37,10 +37,10 @@ Extract a version for release: `npm run release-notes -- <version>`
   positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
   deleted. A value in the environment of the backup script still overrides the saved one.
 - **[Ops]** A `BACKUP_KEEP` line in `.env` takes effect now. Before, the backup script ignored it. A `.env` that sets
-  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When that run would delete more than one archive, nothing is
-  deleted: the run names the number and notifies the main agent, and the same count prunes on a later run once it has waited
-  six hours. If the main agent cannot be notified, the run keeps every archive and exits with status 3. A lower count set
-  later on the dashboard gets the same hold. Check the value before you upgrade.
+  `BACKUP_KEEP=10` (or 1) is applied from the next backup run. When the count is new or lower and that run would delete
+  an archive, nothing is deleted: the run names the number and notifies the main agent, and the same count prunes on a later
+  run once it has waited six hours. If the main agent cannot be notified, the run keeps every archive and exits with status 3.
+  A lower count set later on the dashboard gets the same hold. Check the value before you upgrade.
 - Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
   always showed 30.
 
@@ -57,6 +57,20 @@ Extract a version for release: `npm run release-notes -- <version>`
   32 characters, an empty one included, is not used as the key: the dashboard token signs the view tokens instead, and a
   warning is logged. Before, an empty value made the key empty. Setting a new key invalidates the view tokens in flight (they
   live five minutes).
+
+### Configuration: saved settings apply again on PostgreSQL
+
+- On PostgreSQL, a setting saved on the dashboard was not applied at start: the boot read of the saved values ran without the
+  privileged context that the table requires, so the saved value was ignored and the .env value or the default was used. The
+  read now runs in a privileged context. After the upgrade, a value saved earlier takes effect at the next start, and it
+  overrides the .env value for these eight keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
+  HEARTBEAT_CALENDAR_ACCOUNT, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED. Before the first
+  start after the upgrade, check the first six on the Settings page. SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED are
+  not shown there; they apply only if the system_config table has a row with that key.
+
+### Security: stricter path and command matching in the agent gates
+
+- The gates of the sub-agents and the fleet match paths and commands more strictly. On a corpus of real commands, everything that was refused before is still refused; a few artificial word forms that cannot run a protected program are now read exactly and pass, and some commands that passed are now refused. Where one stops a legitimate step, run it in a worktree copy behind a literal `cd`, name the items literally, or edit the file with the Edit tool.
 
 ### CI: the Python tests run only when a change can reach them
 
