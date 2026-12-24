@@ -407,12 +407,21 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 # Keep the newest ${KEEP} archives, drop the rest. while-read (not mapfile)
 # for macOS bash 3.2 compatibility. Remove the .sha256 sidecar alongside.
 #
-# Retention guard. A run that would delete MORE THAN ONE archive is held when the count is new (none applied before) or
-# lower than the last applied one. A held run deletes nothing: it names the number, notifies the main agent, and records
-# the count as PENDING in backups/.pending-keep (the applied count does not change). A pending count prunes on a later
-# run once it has waited PENDING_MIN_AGE_S, or at once when it is not lower than the applied count. The applied count is
-# written only by a run that prunes or would delete at most one archive. If the main agent cannot be notified, the run
-# keeps every archive, exits 3, and records nothing as pending.
+# Retention guard. State of one run: A = applied count (.applied-keep, empty when none), P = pending "count unixtime"
+# (.pending-keep), K = BACKUP_KEEP, T = archives that would be pruned (archives - K, when positive). The rows are checked top
+# to bottom; the first that matches decides:
+#
+#   | T   | condition                                  | action this run                              | writes                         |
+#   |-----|--------------------------------------------|----------------------------------------------|--------------------------------|
+#   | 0   | (none)                                     | nothing to prune                             | A = K if A empty or K >= A; P removed |
+#   | >=1 | K >= A (A set)                             | prune now (unchanged or raised count)        | A = K; P removed               |
+#   | >=1 | P = K and P is at least 6 h old            | prune now (the held count has waited)        | A = K; P removed               |
+#   | >=1 | otherwise (no record, or lower K not yet waited) | HELD: notify, nothing pruned           | P = K now, unless P already = K |
+#   | >=1 | HELD, but the notice cannot be delivered   | exit 3, every archive kept                   | nothing                        |
+#
+# So a new or lower count is announced once, then prunes on the next run at least 6 h later, and from then on it is the applied
+# count: later runs prune daily without a notice. A lower count that deletes nothing (T = 0) is not recorded, so its first real
+# deletion is held. The daily rotation (K = A, one new archive, one old one out) is the second row.
 APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
 PENDING_FILE="${BACKUP_DIR}/.pending-keep"
 PENDING_MIN_AGE_S=21600
@@ -441,7 +450,7 @@ if [[ -n "${KEEP}" ]]; then
   fi
   NOW="$(date +%s)"
   HOLD=0
-  if [[ "${TO_PRUNE:-0}" -gt 1 ]]; then
+  if [[ "${TO_PRUNE:-0}" -ge 1 ]]; then
     if [[ -n "${APPLIED}" ]] && [[ "${KEEP}" -ge "${APPLIED}" ]]; then
       HOLD=0   # not lower than the count already applied
     elif [[ -n "${PENDING}" ]] && [[ "${PENDING}" == "${KEEP}" ]] && (( NOW - PENDING_AT >= PENDING_MIN_AGE_S )); then
@@ -466,6 +475,11 @@ if [[ -n "${KEEP}" ]]; then
       echo "backup: pruned $(basename "${f}")"
     done
     rm -f "${PENDING_FILE}"
-    ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
+    # A run that deleted is recorded, also a lower count (it was announced and confirmed; keeping the higher applied count would
+    # hold every later deletion again). A lower count that deletes nothing is not recorded: the applied count stays the higher
+    # one, so its first deletion is held.
+    if [[ "${TO_PRUNE:-0}" -ge 1 ]] || [[ -z "${APPLIED}" ]] || [[ "${KEEP}" -ge "${APPLIED}" ]]; then
+      ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
+    fi
   fi
 fi
