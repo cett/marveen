@@ -115,6 +115,7 @@ import sys
 
 try:
     import base64
+    import bisect
     import fnmatch
     import glob as globlib
     import itertools
@@ -1690,84 +1691,115 @@ def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True
     return _tier_b_glob_selects(word, cwd) or (_tier_c_reaches(word, expanded, cwd, by_text) if tier_c else None)
 
 
-# The options of a search the pattern finder below knows: those with a count as their value, and the long ones with none
-# (or only a `=value`). An option it does not know makes it give up.
+# What a search takes, for the reading below: options with a count, long options with no value of their own (or only a
+# `=value`), long options whose value is a filter. An option that is not known leaves every word judged.
 _COUNT_SHORT = 'ABCm'
 _COUNT_LONGS = frozenset(('--after-context', '--before-context', '--context', '--max-count'))
 _PLAIN_LONGS = frozenset(('--color', '--colour', '--cached', '--untracked', '--no-index', '--heading', '--break'))
+_FILTER_VALUE_LONGS = frozenset(('--include', '--exclude', '--include-dir', '--exclude-dir', '--glob', '--iglob'))
 
 
-def _option_may_give_pattern(words: list, rg: bool) -> bool:
-    """True when an option word of `words` (up to `--`) could give a search its pattern (`-e`, `-f`, `--regexp`, `--file`
-    in any spelling): then a plain word of the command is a file. Only options known to give none are passed over."""
-    for t in words:
-        if t == '--':
-            return False
-        if not t.startswith('-') or len(t) == 1:
-            continue
-        if t.startswith('--'):
-            name = t.partition('=')[0]
-            if not (name in _COUNT_LONGS or name in _PLAIN_LONGS or name[2:] in SAFE_LONG or name[2:] in FILTER_FLAGS - {'regexp'}):
-                return True
-            continue
-        valued = re.match(r'-([A-Za-z]*?)[gt]', t) if rg else None      # rg: what follows `g` / `t` is its value
-        if valued and all(c in SAFE_SHORT for c in valued.group(1)):
-            continue
-        if not re.fullmatch(r'-[%s]*(?:[%s][0-9]*)?|-[0-9]+' % (''.join(SAFE_SHORT), _COUNT_SHORT), t):
-            return True
-    return False
-
-
-def _guessed_patterns_in_doubt(toks: list) -> set:
-    """The words `_nonpath_words` passed over as the pattern by their place alone, while an option may give the pattern."""
-    guessed = _nonpath_words(toks) - _nonpath_words(toks + ['--regexp=x'])      # with a pattern option nothing is guessed
-    return guessed if guessed and _option_may_give_pattern(toks[1:], os.path.basename(toks[0]) in RG_FAMILY) else set()
-
-
-def _tier_c_pattern_at(toks: list):
-    """The index of the PATTERN of a `grep`, `rg` or `git grep` command, or None. Only the database file rules use it (a
-    documentation search for `\\.pgpass` reads no password file); the other files keep their stricter parse. A word is
-    called the pattern only when every option before it is a known one and no option behind it may give the pattern, so a
-    file operand is never taken for it."""
-    if not toks:
-        return None
-    head, i = os.path.basename(toks[0]), 1
-    if head == 'git':
-        while i < len(toks) and toks[i] != 'grep':
-            if toks[i] in ('-C', '-c'):
-                i += 2
-            elif toks[i] == '--no-pager':
-                i += 1
-            else:
-                return None
-        i += 1
-    elif head not in GREP_FAMILY and head not in RG_FAMILY:
-        return None
+def _search_exempt(toks: list, start: int, rg: bool) -> set:
+    """Indexes of the pattern and filter words of the search whose arguments begin at `start`. Every word of them is read:
+    the first plain word is the pattern only when no option anywhere gives one, and an option that cannot be placed for
+    certain leaves NO word exempt. A lone `-` is a plain word."""
+    valued = _COUNT_SHORT + 'ef' + ('gtT' if rg else '')      # short options with a value; `gtT` mean that for rg only
+    exempt, plain, given, i = set(), [], False, start
     while i < len(toks):
         t = toks[i]
         if t == '--':
-            return i + 1
+            plain.extend(range(i + 1, len(toks)))
+            break
         if t.startswith('--'):
             name, eq, value = t.partition('=')
+            at = i if eq else i + 1
             if name in _COUNT_LONGS:
-                if not eq:
-                    value, i = (toks[i + 1] if i + 1 < len(toks) else ''), i + 1
-                if not value.isdigit():
-                    return None
+                if not (value if eq else ''.join(toks[at:at + 1])).isdigit():
+                    return set()
+                i = at
+            elif name in ('--regexp', '--file') or name in _FILTER_VALUE_LONGS:
+                if name != '--file':
+                    exempt.add(at)      # the value of --file is a file the search reads
+                given = given or name in ('--regexp', '--file')
+                i = at
             elif name not in _PLAIN_LONGS and (eq or name[2:] not in SAFE_LONG):
-                return None
+                return set()
         elif t.startswith('-') and len(t) > 1:
-            m = re.fullmatch(r'-([A-Za-z]*?)(?:([%s])([0-9]*))?' % _COUNT_SHORT, t)
-            if not m or not all(c in SAFE_SHORT for c in m.group(1)):
-                return None
-            if m.group(2) and not m.group(3):
-                i += 1
-                if i >= len(toks) or not toks[i].isdigit():
-                    return None
+            k = next((k for k in range(1, len(t)) if t[k] in valued), len(t))
+            if not (all(c in SAFE_SHORT for c in t[1:k]) or t[1:].isdigit()):
+                return set()
+            if k < len(t):
+                letter, attached = t[k], t[k + 1:]
+                at = i if attached else i + 1
+                if letter in _COUNT_SHORT:
+                    if not (attached or ''.join(toks[at:at + 1])).isdigit():
+                        return set()
+                elif letter != 'f':
+                    exempt.add(at)
+                given = given or letter in 'ef'
+                i = at
         else:
-            return None if _option_may_give_pattern(toks[i + 1:], head in RG_FAMILY) else i
+            plain.append(i)
         i += 1
-    return None
+    if plain and not given:
+        # a word in front of it may become anything; one behind it may still become the option that gives the pattern
+        if any(_shell_may_expand(w) for w in toks[start:plain[0]]) or any(_may_become_option(w) for w in toks[plain[0] + 1:]):
+            return set()
+        exempt.add(plain[0])
+    return exempt
+
+
+def _may_become_option(word: str) -> bool:
+    """A word the shell may turn into an option: an unquoted expansion, or a brace list with a `-` member."""
+    if word.startswith('-') or not _shell_may_expand(word):
+        return False
+    # by the text alone: this runs on words of unknown quote state too, where a full brace reading would refuse the call
+    return any(c in word for c in '$`(') or ('{' in word and re.search(r'[{,]-', word) is not None)
+
+
+def _unmarked(word: str) -> str:
+    return re.sub(r'[\\\'"]', '', word)
+
+
+def _whole_exempt(lexed: list) -> list:
+    """The words the quote-aware reading of the whole text passes over, sorted (for the prefix search)."""
+    whole = set()
+    for words in lexed:
+        full = _skip_wrappers(words)
+        if full and not _ends_in_redirect(full[-1]):
+            whole.update(_unmarked(full[i]) for i in _tier_c_exempt(full) if i < len(full))
+    return sorted(whole)
+
+
+def _exempt_in_cut_piece(toks: list, exempt: set, whole: list) -> set:
+    """`_commands` cuts at `;`, `&`, `|` and a newline, inside quotes and redirections too, so the options of a piece may
+    stand in the next one. A piece that may be cut (its quote state unknown, or a redirection at its end) keeps an exempt
+    word only if `whole` (see _whole_exempt) passes that word over as well."""
+    if not exempt or not (any(getattr(w, 'mask', None) is None for w in toks) or _ends_in_redirect(toks[-1])):
+        return exempt
+    kept = set()
+    for i in exempt:
+        if i < len(toks):
+            piece = _unmarked(toks[i])      # a cut piece may hold only the head of the word
+            at = bisect.bisect_left(whole, piece)
+            if at < len(whole) and whole[at].startswith(piece):
+                kept.add(i)
+    return kept
+
+
+def _tier_c_exempt(toks: list) -> set:
+    """THE one place that says which words of a command the database file rules leave unjudged (a documentation search for
+    `\\.pgpass` reads no password file). The other files keep `_nonpath_words`."""
+    head = os.path.basename(toks[0]) if toks else ''
+    if head in GREP_FAMILY or head in RG_FAMILY:
+        return _search_exempt(toks, 1, head == 'rg')
+    if head == 'git':
+        i = 1
+        while i < len(toks) and toks[i] in ('-C', '-c', '--no-pager'):
+            i += 1 if toks[i] == '--no-pager' else 2
+        if i < len(toks) and toks[i] == 'grep':
+            return _search_exempt(toks, i + 1, False)
+    return _nonpath_words(toks)      # outside a search it guesses no pattern: option values only
 
 
 # A pattern or a filter value is left alone only while it is the one word the command text shows. Unquoted, a brace, a
@@ -3625,20 +3657,20 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     for segs in _lex_pipelines(plain_cmd[:MAX_TEXT]) or []:
         for text in _piped_shell_texts(segs, piped_seen):
             _judge_text(text, cwd, depth + 1)
+    lexed = _lex_commands(plain_cmd[:MAX_TEXT])
+    whole = _whole_exempt(lexed or [])      # unreadable: nothing confirms a word of a cut piece
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
-        found = _tier_c_pattern_at(toks)
-        pattern_at = None if found is None else found + len(typed) - len(toks)
-        doubted = {i + len(typed) - len(toks) for i in _guessed_patterns_in_doubt(toks)} if toks else set()
+        exempt_c = {i + len(typed) - len(toks) for i in _exempt_in_cut_piece(toks, _tier_c_exempt(toks), whole)}
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
-            # no exempt word for tier C: one the shell may turn into file names, or a guessed pattern that may be a file
-            expands = _shell_may_expand(w)
+            # `skip` speaks for the other files only; for tier C `_tier_c_exempt` alone, and never for a word the shell may
+            # turn into file names
+            tier_c = idx not in exempt_c or _shell_may_expand(w)
             only_c = idx in skip
-            if only_c and not (expands or idx in doubted):
+            if only_c and not tier_c:
                 continue
-            tier_c = idx != pattern_at or expands
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
                 # a parameter expansion in a path word reads as empty or as its default / alternative text
                 # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
@@ -3666,7 +3698,6 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     for body in bodies:
         _judge(body, cwd, depth + 1)
     # the text another shell is handed: `bash -c ARG`, `eval ARGS` (also behind xargs, find -exec, a wrapper with options)
-    lexed = _lex_commands(plain_cmd[:MAX_TEXT])
     if lexed is None:
         if _SHELL_WORD.search(plain_cmd[:MAX_TEXT]):
             deny('a command text of the command could not be read (an unterminated quote or substitution)')

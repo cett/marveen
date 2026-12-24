@@ -126,6 +126,38 @@ BASH_REFUSED = [
     'git grep /nowhere/.pgpass -e x',
     'git grep -n /nowhere/.pgpass -f /nowhere/patterns',
     'git grep /nowhere/pg_hba.conf -ex.y',
+    # a lone `-` is a word of its own, here the pattern
+    'grep - ~/.pgpass',
+    'grep "-" ~/.pgpass',
+    'grep -n - ~/.pgpass',
+    'egrep - ~/.pgpass',
+    'zgrep - ~/.pgpass',
+    'rg - ~/.pgpass',
+    'grep -h - /nowhere/pg_hba.conf',
+    'grep --include x - ~/.pgpass',
+    'grep --exclude=y - ~/.pgpass',
+    'grep -- - ~/.pgpass',
+    'git grep - /nowhere/.pgpass',
+    "grep '' ~/.pgpass",
+    "grep -v '' ~/.pgpass",
+    # where the pattern stands is not certain: no word is passed over
+    'grep $NONE - ~/.pgpass',
+    'grep $NONE ~/.pgpass',
+    'ag -t x ~/.pgpass',
+    'rg -t md x /nowhere/.pgpass',
+    'grep -A -e ~/.pgpass',
+    # the pattern option stands behind a cut of the text, or the shell makes it from a word
+    'grep ~/.pgpass 2>&1 -e x',
+    'rg ~/.pgpass >&2 -e x',
+    'git grep /nowhere/.pgpass 2>&1 -e x',
+    'grep ~/.pgpass >|/tmp/out -e x',
+    "grep ~/.pgpass --include 'a;b' -e x",
+    'grep ~/.pgpass \\\n -e x',
+    'grep ~/.pgpass {-e,x}',
+    'grep ~/.pgpass $OPTS',
+    'grep ~/.pgpass $(echo -e) x',
+    'grep --include {x,y} ~/.pgpass',      # the value splits: the second word is the pattern
+    'grep -J /nowhere/.pgpass',      # an unknown option: no word is passed over
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -212,6 +244,21 @@ BASH_ALLOWED = [
     "rg -n '\\.pgpass' notes -tmd",
     "git grep -n '\\.pgpass' -- notes",
     "git grep '\\.pgpass' --cached",
+    "grep - notes/pg-provisioning.md",
+    "grep -e '\\.pgpass' - notes/pg-provisioning.md",
+    "grep -- '\\.pgpass' notes/pg-provisioning.md",
+    "grep --include='*.md' -r '\\.pgpass' notes",
+    "grep -r --include '*.md' '\\.pgpass' notes",
+    "grep -ne '\\.pgpass' notes/pg-provisioning.md",
+    "git -C . grep -e '\\.pgpass' -- notes",
+    "git log --grep '\\.pgpass' --oneline",
+    "grep -n '\\.pgpass' notes/pg-provisioning.md 2>&1 | head",
+    "grep -E '\\.pgpass|pg_hba' notes/pg-provisioning.md",
+    "grep -E '\\.pgpass;x' notes/pg-provisioning.md",
+    "grep -n '\\.pgpass' notes/*.md",
+    "grep -E 'x{1,3}' 'a{b,c}' notes/pg-provisioning.md",
+    "grep -E 'x{1,3}' notes/pg-provisioning.md 'a{b,c}' 2>&1",
+    "grep -n '\\.pgpass' \\\n notes/pg-provisioning.md",
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.
