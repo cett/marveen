@@ -3,7 +3,7 @@
 // provably outside the install. Every refusal has an allowed twin. Neutral fixture only; no command is ever executed.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 // @ts-expect-error -- plain .mjs hook script, no types
-import { gateDecision } from '../../scripts/self-pace-gate.mjs'
+import { gateDecision, runtimeTargetWrite } from '../../scripts/self-pace-gate.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -258,6 +258,11 @@ describe('a name source cannot spell a parent directory', () => {
     'echo x > "@W/.$(echo .)/x"',
     'T=$(mktemp -d); rm -rf "$T/.."',
   ])('refused: %s', (c) => { expectDenied(inCopy(c)) })
+  it('two dot pieces do not add up to a parent behind a literal directory', () => {
+    // (an older rule refuses this one too, so the run-time rule is asked directly)
+    expect(runtimeTargetWrite(fill('echo x > "@B/out/$(echo .)$(echo .)"'), opts(agentCwd))).toBe(true)
+    expect(runtimeTargetWrite(fill('echo x > "@B/out/$(echo a)$(echo b)"'), opts(agentCwd))).toBe(false)
+  })
   it.each([
     'echo x > report-$(date +%H.%M).md',
     'echo x > "@B/report.$(date +%F).md"',
@@ -277,6 +282,8 @@ describe('git behind xargs: the input must not be able to add an option', () => 
     'echo --output=x | xargs git log',
     'echo * | xargs git show --stat',
     'cat list | xargs -I{} git log {} --',
+    'echo x | xargs -a list git show --stat',
+    'git log -3 | xargs git show --stat',
   ])('refused from the agent directory: %s', (c) => { expectDenied(inAgent(c)) })
   it('an option from a literal source is refused in the copy too', () => {
     expectDenied(inCopy('echo --output=@R/scripts/x | xargs git log'))
@@ -361,6 +368,9 @@ describe('programs that only read in the form they are used', () => {
     "cat list | xargs sed -n 's/a/b/w out'",
     'cat list | xargs -I{} sed -n {}',
     "cat list | xargs sed -n -i '' 1p",
+    'cat list | xargs sed -n -i.bak 1p',
+    'cat list | xargs sed -n 1p --in-place',
+    "cat list | xargs -I{} sed -n '/{}/p' x",
     "cat list | xargs awk '{print > \"out\"}'",
     "cat list | xargs awk '{system($0)}'",
     'cat list | xargs awk -f prog.awk',
@@ -437,8 +447,15 @@ describe('bounds', () => {
     expect(Date.now() - t0).toBeLessThan(4000)
   })
   const timed = (c: string) => { const t0 = Date.now(); const r = decide(c, wt); return { r, fast: Date.now() - t0 < 3000 } }
-  it('64 KiB of newlines is judged fast', () => {
+  it('a long run of newlines is judged fast, over and under the size limit', () => {
     expect(timed(`a${'\n'.repeat(65_000)}b`)).toEqual({ r: { deny: false }, fast: true })
+    const t0 = Date.now()
+    expect(decide(`a${'\n'.repeat(32_000)}b`, wt)).toEqual({ deny: false })
+    expect(Date.now() - t0).toBeLessThan(1200)
+  })
+  it('parameter defaults nested past the limit are refused', () => {
+    expectDenied(inCopy(`rm ${'${a:-'.repeat(100)}x${'}'.repeat(100)}`))
+    expectAllowed(inCopy(`rm ${'${a:-'.repeat(10)}x${'}'.repeat(10)}`))
   })
   it('deeply nested parameter defaults are refused, not crashed on', () => {
     const c = `rm ${'${a:-'.repeat(2_000)}x${'}'.repeat(2_000)}`
