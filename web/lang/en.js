@@ -1005,7 +1005,7 @@ window._i18n.en = {
   'settings.desc.TOKEN_USAGE_DAILY_RETENTION_DAYS':  'Retention period in days for daily token rollups. Rollups preserve per-agent/model daily token counts for billing and cost-audit purposes.',
   'settings.desc.TOKEN_USAGE_MONTHLY_RETENTION_DAYS':  'Retention period in days for monthly token rollups. Monthly data serves long-term trend analysis and annual audit requirements.',
   'settings.desc.SCHEDULER_TZ':               'Installation timezone (IANA, e.g. Europe/Budapest). Controls scheduling (cron) and all displayed times. Empty = use the system timezone.',
-  'settings.desc.MAIN_AGENT_CONFIG_DIR':       'Explicit CLAUDE_CONFIG_DIR for the main channels agent (e.g. ~/.claude-bot). Required when the bot has its own Claude login; empty = use the shared ~/.claude.',
+  'settings.desc.MAIN_AGENT_CONFIG_DIR':       'Explicit CLAUDE_CONFIG_DIR for the main channels agent (e.g. ~/.claude-bot). Required when the bot has its own Claude login; empty = use the shared ~/.claude while MAIN_AGENT_ISOLATED_CONFIG is off; with it on, the plan or the isolated channels config directory wins.',
   'settings.desc.KANBAN_ARCHIVED_MAX_ROWS':    'Maximum number of cards the archived card view loads at once (10 to 5000, default 500). Nothing is deleted.',
   'settings.desc.HEARTBEAT_CALENDAR_ACCOUNT':  'Google Calendar account for the heartbeat calendar summary. Empty = the primary calendar of the account the calendar MCP server is authenticated as.',
   'settings.desc.HEARTBEAT_CALENDAR_ID':       'Google Calendar ID for the morning briefing (e.g. primary). Read from .env by the morning briefing script; this tab does not accept a value for it.',

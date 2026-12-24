@@ -1384,7 +1384,7 @@ window._i18n.hu = {
   'settings.desc.TOKEN_USAGE_DAILY_RETENTION_DAYS':  'A napi token-összesítők megőrzési ideje napokban. Az összesítők megőrzik az agent/model bontású napi tokenszámokat a számlázási és költségaudithoz.',
   'settings.desc.TOKEN_USAGE_MONTHLY_RETENTION_DAYS':  'A havi token-összesítők megőrzési ideje napokban. A havi adatok hosszú távú trendelemzéshez és éves audithoz szolgálnak.',
   'settings.desc.SCHEDULER_TZ':               'A telepítés időzónája (IANA, pl. Europe/Budapest). Vezérli az ütemezést (cron) és minden megjelenített időt. Üresen hagyva a gép saját időzónáját használja.',
-  'settings.desc.MAIN_AGENT_CONFIG_DIR':       'A fő channels-agent explicit CLAUDE_CONFIG_DIR-je (pl. ~/.claude-bot). Saját Claude-login esetén kell; üresen hagyva a közös ~/.claude-t használja.',
+  'settings.desc.MAIN_AGENT_CONFIG_DIR':       'A fő channels-agent explicit CLAUDE_CONFIG_DIR-je (pl. ~/.claude-bot). Saját Claude-login esetén kell; üresen, ha a MAIN_AGENT_ISOLATED_CONFIG ki van kapcsolva, a közös ~/.claude-t használja; bekapcsolva a plan- vagy az izolált channels-config könyvtár nyer.',
   'settings.desc.KANBAN_ARCHIVED_MAX_ROWS':    'Az archivált kártya-nézetben egyszerre megjelenített kártyák maximális száma (10 és 5000 között, alapérték 500). Nem töröl semmit.',
   'settings.desc.HEARTBEAT_CALENDAR_ACCOUNT':  'Google Calendar fiók a heartbeat naptár-összefoglalóhoz. Üresen: a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi.',
   'settings.desc.HEARTBEAT_CALENDAR_ID':       'Google Calendar naptár-azonosítója a reggeli összefoglalóhoz (pl. primary). A reggeli összefoglaló szkript a .env-ből olvassa; ezt a fülön nem lehet beállítani.',
