@@ -64,7 +64,7 @@ if (existsSync(envPath)) {
   if (chatId) {
     ok('Chat ID', chatId)
   } else {
-    warn('Chat ID', 'nincs beallitva — a bot mindenkit fogad')
+    warn('Chat ID', 'nincs beallitva, az ertesitesek es a proba nem jutnak el sehova')
   }
 
   // ElevenLabs

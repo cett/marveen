@@ -39,8 +39,8 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | Kulcs | Leírás |
 |-------|--------|
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
-| `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene, a dashboard saját értesítéseihez. A fő agent csatornabotja a saját csatorna-konfigurációjából olvassa a tokent, ezért ennek módosítása azt nem változtatja meg |
-| `ALLOWED_CHAT_ID` | A Telegram chat-azonosító, amelyre a rendszer a saját üzeneteit küldi (dashboard-értesítések, csatorna-próbák). Ki küldhet parancsot a botnak, azt a csatorna engedélyezett feladóinak listája dönti el, nem ez az érték. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
+| `TELEGRAM_BOT_TOKEN` | A dashboard saját üzeneteihez használt bot token. A telepítés `.env` fájljában állítható, utána újraindítás kell. A fő bot a tokenjét a `~/.claude/channels/telegram/.env` fájlból olvassa, ezért mindkettőt módosítsd. Ha a channel coordinator telepítve van, az `install-channel-coordinator.sh` újrafuttatása is kell |
+| `ALLOWED_CHAT_ID` | Ide mennek a dashboard értesítései és próbái, és ez alatt listázódnak a memóriák. A telepítés `.env` fájljában állítható, utána újraindítás kell. Hogy ki írhat a botnak, azt a csatorna `access.json` `allowFrom` listája dönti el, nem ez az érték |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Újraindítás után lép életbe |
 | `MAIN_AGENT_CONFIG_DIR` | A fő ágens `.claude-config` könyvtárának elérési útja |
 

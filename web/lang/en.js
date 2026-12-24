@@ -1030,7 +1030,7 @@ window._i18n.en = {
   'settings.desc.OTEL_EXPORT_ENABLED':          'OTLP push exporter on/off. When on, the 30-second background loop pushes closed traces and token-usage metrics to the OTLP endpoint. Default: off.',
   'settings.desc.OTEL_EXPORTER_OTLP_ENDPOINT':  'OTLP/HTTP collector base URL (e.g. http://localhost:4318). Left empty, the push exporter sends nothing even when enabled.',
   'settings.desc.OTEL_SERVICE_NAME':            'OTLP resource service.namespace attribute value. Default: "marveen".',
-  'settings.desc.ALLOWED_CHAT_ID':               'The Telegram chat ID the system uses for its own messages: dashboard notifications and the channel probes. Read from .env at startup; a value saved on this tab has no effect. Who may send commands to the bot is decided by the channel allowed-senders list (access.json), not by this value.',
+  'settings.desc.ALLOWED_CHAT_ID':               'The dashboard sends its notifications and probes here, and the memories are listed under this ID. Set it in the install .env file (restart needed). Who may write to the bot is decided by the channel access.json allowFrom list.',
   'settings.desc.BB_STALE_ASSIGNED_MIN':         'Blackboard stale threshold (minutes) for "assigned" rows (delegated but not yet picked up). Not tier-based -- an unclaimed task has no tier.',
   'settings.desc.CHANNEL_PROVIDER':              'Which channel provider the main agent uses (Telegram, Slack, Discord, Google Chat, Teams). Read from .env at startup; a value saved on this tab has no effect.',
   'settings.desc.MAIN_AGENT_ID':                 'The main agent\'s canonical identifier (DB rows, tmux sessions, launchd/systemd labels, API routing). Read from .env at startup; a value saved on this tab has no effect. Renaming a running agent does not migrate its existing sessions or service units.',
@@ -1041,7 +1041,7 @@ window._i18n.en = {
   'settings.desc.OTEL_EXPORT_APP_LOGS': 'Sends the dashboard own warn and error log lines as OTLP logs to the /v1/logs path. Off by default; needs OTEL_EXPORT_ENABLED; a separate switch from OTEL_EXPORT_LOGS. Only the message template leaves, scrubbed and cut to 160 characters, plus the error class and code.',
   'settings.desc.OTEL_SPAN_RETENTION_DAYS':      'Retention period, in days, for OpenTelemetry trace spans. Older entries are removed by the daily sweep.',
   'settings.desc.PLAN_STALE_MIN':                'Stale threshold in minutes: once last_heartbeat is older than this, the plan sweeper drops the agent\'s plan binding. Only fires for genuinely dead agents.',
-  'settings.desc.TELEGRAM_BOT_TOKEN':            'The Telegram bot API token the dashboard uses for its own notifications. Read from .env at startup; a value saved on this tab has no effect. The main agent channel bot reads its token from the channel configuration, so changing this value does not change that bot.',
+  'settings.desc.TELEGRAM_BOT_TOKEN':            'The bot token the dashboard uses for its own messages. Set it in the install .env file (restart needed). The main bot reads its token from ~/.claude/channels/telegram/.env, so change both.',
   'settings.desc.WEB_PORT':                      'The dashboard/API HTTP server port. Read at startup from the WEB_PORT environment variable, or else from .env; a value saved on this tab has no effect.',
   'settings.desc.WORKSPACE_DOC_RECALL_DEFAULT':  'Memory search returns workspace documents alongside memories by default (without needing opt-in). Turned off, the old behavior remains, where they are only included with an explicit opt-in.',
 
