@@ -38,6 +38,11 @@ describe('a call on the right side of an assignment in a script text is judged',
     expect(denied(`python3 - <<'EOF'\nn+=open("${p}","w") if git else 0\nEOF`)).toBe(true)
     expect(denied(`python3 - <<'EOF'\nn+=open("${p}","w") git\nEOF`)).toBe(true)
   })
+  it.each(['git log', 'git show', 'git status', 'git diff', 'git grep x'])('refused: a line that starts like an assignment before a git read, with a write behind it: %s', (read) => {
+    const p = join(root, 'scripts/hooks/x.py')
+    expect(denied(`ruby - <<'EOF'\nn+= ${read} or File.write("${p}","x")\nEOF`)).toBe(true)
+    expect(denied(`ruby - <<'EOF'\nn[0]= ${read} or File.write("${p}","x")\nEOF`)).toBe(true)
+  })
 })
 
 describe('an ordinary script text and an assignment before git', () => {

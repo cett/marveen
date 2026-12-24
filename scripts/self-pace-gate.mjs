@@ -1236,7 +1236,7 @@ function firstStructure(segs, groupAt) {
 // `NAME+=v` and `NAME[i]=v` are read as an assignment in front of a command only directly before a git word and without a parenthesis.
 // Anywhere else the word stays the command word: in a script text `n+=open(file, "w")` is a call, not an assignment to skip.
 const EXT_ASSIGN_RX = /^[A-Za-z_]\w*(?:\[[^\]()]*\]\+?|\+)=[^()]*$/
-// The index of that git word, or -1.
+// The index of that git word, or -1. Only the first of the two readings uses it (see gateDecisionBody), so it can refuse, never allow.
 function gitAfterExtAssign(words, k) {
   let n = k
   while (n < words.length && EXT_ASSIGN_RX.test(words[n])) n++
@@ -1248,7 +1248,7 @@ function commandWordIndex(words) {
     const w = words[k]
     if (w === undefined) return -1
     if (/^[A-Za-z_]\w*=/.test(w)) { k++; continue }
-    const git = gitAfterExtAssign(words, k)
+    const git = KEYWORD_SKIP ? gitAfterExtAssign(words, k) : -1
     if (git !== -1) return git
     if (KEYWORD_SKIP && HEAD_KEYWORDS.has(w)) { k++; continue }
     if (WRAPPER_WORDS.has(w.split('/').pop())) {
@@ -3434,7 +3434,9 @@ function gateDecisionBody(toolName, toolInput, opts = {}) {
   // such text they are the same, and the second run is skipped
   const text = String(toolInput?.command ?? '')
   const KW_TEXT = /(?:^|[^A-Za-z0-9_])(?:do|then|else|elif|if|while|until)(?![A-Za-z0-9_])|[!{]/
-  if (!text.includes("$'") && !KW_TEXT.test(text) && !KW_TEXT.test(text.replace(/["'\\]/g, ''))) return strict
+  const bare = text.replace(/["'\\]/g, '')
+  const EXT_TEXT = /\+=|\]=/ // an assignment that only the first reading passes over in front of git
+  if (!text.includes("$'") && ![text, bare].some((t) => KW_TEXT.test(t) || EXT_TEXT.test(t))) return strict
   const plain = withReading(false, gitRead, () => gateDecisionStrict(toolName, toolInput, opts))
   if (!plain.deny) return strict
   const instances = closedLoopInstances(toolInput?.command, [protectedSet(opts).scriptsDir, opts.scriptsDir])
