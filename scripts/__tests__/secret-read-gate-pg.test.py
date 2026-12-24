@@ -36,6 +36,8 @@ BASH_REFUSED = [
     'cat /nowhere/.pgpass-marveen-*',
     'cat /nowhere/.pg*',
     'cat /nowhere/.pg*-backup',
+    'cat /nowhere/.pg*backup',
+    'cd ~ && cat .pg*drill',
     'cat /nowhere/.pgpa?s',
     'cat /nowhere/.pg{pass,x}',
     'grep . ~/.pgpass*',
@@ -56,6 +58,17 @@ BASH_REFUSED = [
     'cat /nowhere/pg_*.conf',
     "python3 -c \"open('/tmp/d/pg_hba.conf','w')\"",
     'cat /tmp/d/PG_HBA.CONF',
+    # the pattern of a search is passed over, a file operand never is
+    'grep -n -A3 x ~/.pgpass',
+    'grep -n -A 3 x /nowhere/pg_hba.conf',
+    'grep -A ~/.pgpass docs',
+    'grep -m1 -f ~/.pgpass docs/pg-provisioning.md',
+    'git grep -n x -- /nowhere/.pgpass',
+    'git grep --no-index -e x /nowhere/pg_hba.conf',
+    'grep --label x ~/.pgpass docs',
+    'grep --regexp=x /nowhere/.pgpass',
+    'grep --file=patterns /nowhere/pg_hba.conf',
+    'grep -A many /nowhere/.pgpass',
     'cat /nowhere/.p*',
     'cat /nowhere/.[p]gpass',
     'cat /nowhere/.pgpa[[:alpha:]]s',
@@ -112,6 +125,22 @@ BASH_ALLOWED = [
     "sed 's/.*//' docs/pg-provisioning.md",
     'cat ~/.pgsql_history',
     'cat docs/pg_hba.conf.sample',
+    # a `pass` glob without `pg` names no database file
+    'ls *pass*.md',
+    'cat logs/*pass*.log',
+    'git add src/*pass*.ts',
+    'cat *Pass.java',
+    "find . -name '*pass*.py'",
+    # a documentation search, with the options people use
+    "grep -n -A3 '\\.pgpass' docs/pg-provisioning.md",
+    "grep -n -C2 '\\.pgpass' docs/pg-provisioning.md",
+    "grep -n -B 2 '\\.pgpass' docs/pg-provisioning.md",
+    "grep -m1 --color=never '\\.pgpass' docs/pg-provisioning.md",
+    "rg -n -A 3 '\\.pgpass' docs",
+    "grep -n -- '\\.pgpass' docs/pg-provisioning.md",
+    "git grep -n '\\.pgpass'",
+    'git grep -n pg_hba.conf',
+    'git -C . --no-pager grep -n -A3 pg_hba.conf docs',
     # a regex or a loose dot glob says too little by its text, and a filter that picks nothing of the kind stays
     "sed 's/.*s//' docs/pg-provisioning.md",
     "python3 - <<'EOF'\nrows = [l.strip()[:120] for l in open('docs/pg-provisioning.md')]\nEOF",
@@ -152,6 +181,8 @@ TOOLS_REFUSED = [
     ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '*ss*'}),
     # a comma inside braces: both readings
     ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '{zz},.pgpass'}),
+    # a negation covers its own part of the list only
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '!zz,.pgpass'}),
 ]
 
 TOOLS_ALLOWED = [
@@ -160,6 +191,7 @@ TOOLS_ALLOWED = [
     ('Grep', {'pattern': 'pg_hba.conf', 'path': 'docs'}),
     ('Grep', {'pattern': 'x', 'path': 'docs', 'glob': '*.{md,txt} !.pgpass'}),
     ('Glob', {'pattern': '*.md', 'path': 'docs'}),
+    ('Grep', {'pattern': 'x', 'path': 'docs', 'glob': '**/*pass*.ts'}),
     ('mcp__some__tool', {'argument': '/nowhere/.pgpass'}),      # no such file: the field does not say it is a path
 ]
 
@@ -182,6 +214,11 @@ class TierC(unittest.TestCase):
         for rel in ('docs/pg-provisioning.md', 'data/postgresql.conf', 'empty/other.conf', 'pgpass-test'):
             with open(os.path.join(cls.root, rel), 'w') as f:
                 f.write('x\n')
+        for base in (cls.root, cls.home):      # two plain files each: more than a match limit of one
+            os.makedirs(os.path.join(base, 'many'))
+            for name in ('a.txt', 'b.txt'):
+                with open(os.path.join(base, 'many', name), 'w') as f:
+                    f.write('x\n')
         os.symlink(os.path.join(cls.home, '.pgpass'), os.path.join(cls.root, 'work/link-pass'))
         os.symlink('../data/pg_hba.conf', os.path.join(cls.root, 'work/link-hba'))
 
@@ -229,6 +266,21 @@ class TierC(unittest.TestCase):
         start = time.monotonic()
         self.assert_refused('Bash', {'command': "grep -r --include='%s' x /nowhere" % ('[' * 60000)})
         self.assertLess(time.monotonic() - start, 8)
+
+    def test_a_glob_with_too_many_matches_to_check_is_refused(self):
+        # a copy of the gate whose match limit is one: what it cannot look through counts as a hit
+        with open(self.gate, encoding='utf-8') as f:
+            source = f.read()
+        self.assertEqual(source.count('MAX_GLOB = 50000'), 1)
+        small = os.path.join(os.path.dirname(self.gate), 'small-limit-gate.py')
+        with open(small, 'w', encoding='utf-8') as f:
+            f.write(source.replace('MAX_GLOB = 50000', 'MAX_GLOB = 1'))
+        for tool, tool_input in (('Grep', {'pattern': 'x', 'path': 'many', 'glob': '*.txt'}), ('Bash', {'command': 'ls $HOME/many/*.txt'})):
+            with self.subTest(tool=tool):
+                payload = json.dumps({'tool_name': tool, 'tool_input': tool_input, 'cwd': self.root})
+                r = subprocess.run([sys.executable, small], input=payload, capture_output=True, text=True, env=dict(os.environ, HOME=self.home), timeout=30)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(GENERIC, r.stderr)
 
     def test_file_tools_are_refused(self):
         for tool, tool_input in TOOLS_REFUSED:

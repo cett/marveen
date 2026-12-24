@@ -1674,8 +1674,9 @@ def _tier_b_glob_selects(word: str, cwd: str):
     return None
 
 
-def _word_reaches(word: str, cwd: str, by_text: bool = True):
-    """The protected file a shell word reaches (itself, through a link, or through a glob); None when none."""
+def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True):
+    """The protected file a shell word reaches (itself, through a link, or through a glob); None when none.
+    `tier_c` False: the word is the pattern of a search, which names no database file it would read."""
     if not word or (word.startswith('-') and '/' not in word):
         return None
     expanded = _expand_word(word, cwd)
@@ -1683,7 +1684,58 @@ def _word_reaches(word: str, cwd: str, by_text: bool = True):
         f = _protected_hit(c, cwd, by_text)
         if f:
             return f
-    return _tier_b_glob_selects(word, cwd) or _tier_c_reaches(word, expanded, cwd, by_text)
+    return _tier_b_glob_selects(word, cwd) or (_tier_c_reaches(word, expanded, cwd, by_text) if tier_c else None)
+
+
+# The options of a search the pattern finder below knows: those with a count as their value, and the long ones with none
+# (or only a `=value`). An option it does not know makes it give up.
+_COUNT_SHORT = 'ABCm'
+_COUNT_LONGS = frozenset(('--after-context', '--before-context', '--context', '--max-count'))
+
+
+def _tier_c_pattern_at(toks: list):
+    """The index of the PATTERN of a `grep`, `rg` or `git grep` command, or None. Only the database file rules use it (a
+    documentation search for `\\.pgpass` reads no password file); the other files keep their stricter parse. A word is
+    called the pattern only when every option before it is a known one, so a file operand is never taken for it."""
+    if not toks:
+        return None
+    head, i = os.path.basename(toks[0]), 1
+    if head == 'git':
+        while i < len(toks) and toks[i] != 'grep':
+            if toks[i] in ('-C', '-c'):
+                i += 2
+            elif toks[i] == '--no-pager':
+                i += 1
+            else:
+                return None
+        i += 1
+    elif head not in GREP_FAMILY and head not in RG_FAMILY:
+        return None
+    while i < len(toks):
+        t = toks[i]
+        if t == '--':
+            return i + 1
+        if t.startswith('--'):
+            name, eq, value = t.partition('=')
+            if name in _COUNT_LONGS:
+                if not eq:
+                    value, i = (toks[i + 1] if i + 1 < len(toks) else ''), i + 1
+                if not value.isdigit():
+                    return None
+            elif name not in ('--color', '--colour', '--cached', '--untracked', '--no-index', '--heading', '--break') and (eq or name[2:] not in SAFE_LONG):
+                return None
+        elif t.startswith('-') and len(t) > 1:
+            m = re.fullmatch(r'-([A-Za-z]*?)(?:([%s])([0-9]*))?' % _COUNT_SHORT, t)
+            if not m or not all(c in SAFE_SHORT for c in m.group(1)):
+                return None
+            if m.group(2) and not m.group(3):
+                i += 1
+                if i >= len(toks) or not toks[i].isdigit():
+                    return None
+        else:
+            return i
+        i += 1
+    return None
 
 
 # TIER C, the database password and access files. They are guarded by FILE NAME, wherever they lie (their directory is
@@ -1724,10 +1776,10 @@ def _tier_c_glob(seg: str):
         tails = itertools.islice(re.finditer(r'(?<!^)[-.]', pat), 8)      # where such a suffix could start
         return any(matches('.pgpass' + re.sub(r'\[[^\]]*\]|[*?\[]', 'x', pat[m.start():])) for m in tails)
 
-    if (dotted or 'pgpass' in letters) and matches('.pgpass'):
-        return passfile
+    if (prefix.startswith('.pg') and '.pgpass'.startswith(prefix)) or ((dotted or 'pgpass' in letters) and matches('.pgpass')):
+        return passfile      # `.pg*backup` too: a `.pg` glob reaches every suffixed file
     # one glob only: the tail of a sentence or of a filter list would build a name it matches by itself
-    if (prefix.startswith('.p') or 'pass' in letters) and not re.search(r'[\s{}()]', pat) and matches_suffixed():
+    if (prefix.startswith('.p') or 'pgpass' in letters) and not re.search(r'[\s{}()]', pat) and matches_suffixed():
         return passfile
     if ('hba' in letters or prefix.startswith('pg_h') or ('pg' in letters and 'conf' in letters)) and matches('pg_hba.conf'):
         return Protected('pg_hba.conf', os.path.join(os.path.expanduser('~'), 'pg_hba.conf'), 'C')
@@ -1746,20 +1798,27 @@ def _tier_c_selected(selector: str, base: str, cwd: str):
     or may not split (braces) both readings are judged. Judged by its text, and by what it matches in `base`, the
     searched directory, when that is known; a filter picks dotfiles too, unlike a shell glob."""
     for part in selector.split():
-        if part.startswith('!'):
-            continue
         pieces = part.split(',')
         for pattern in [part] + ([p.strip('{}') for p in pieces] if len(pieces) > 1 else []):
+            if pattern.startswith('!'):      # per reading: `!x,.pgpass` excludes x only
+                continue
             for alt in _brace_expand(pattern):
                 if not alt:
                     continue
                 f = _tier_c_segment(os.path.basename(alt.rstrip('/')).replace('\\', ''))
                 if not f and base:
                     full = os.path.join(base, alt)
-                    f = _tier_c_reaches(full, _expand_word(full, cwd), cwd, False, hidden=True)
+                    matched = _expand_word(full, cwd)
+                    f = _tier_c_unchecked(matched) or _tier_c_reaches(full, matched, cwd, False, hidden=True)
                 if f:
                     return f
     return None
+
+
+def _tier_c_unchecked(matched: list):
+    """`_expand_word` answers [KEY_PATH] for a glob with too many matches to look through: nothing of it was checked
+    here, so it counts as a hit."""
+    return Protected('.pgpass', os.path.join(os.path.expanduser('~'), '.pgpass'), 'C') if matched == [KEY_PATH] else None
 
 
 # The options of a search or a copy whose value selects which files are read.
@@ -1796,7 +1855,10 @@ def _tier_c_reaches(word: str, expanded: list, cwd: str, by_text: bool, hidden: 
             return f
     at_home = re.sub(r'^\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})', '~', word)
     if at_home != word:
-        expanded = expanded + _expand_word(at_home, cwd)      # `$HOME/.*` is judged by what it matches, as `~/.*` is
+        matched = _expand_word(at_home, cwd)      # `$HOME/.*` is judged by what it matches, as `~/.*` is
+        if _tier_c_unchecked(matched):
+            return _tier_c_unchecked(matched)
+        expanded = expanded + matched
     for c in expanded:
         path = _unwrap_file_url(c)
         base = os.path.basename(path.rstrip('/'))
@@ -3516,6 +3578,8 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
     for typed in _commands(plain_cmd):
         toks = _skip_wrappers(typed)
         skip = {i + len(typed) - len(toks) for i in _nonpath_words(toks)}
+        found = _tier_c_pattern_at(toks)
+        pattern_at = None if found is None else found + len(typed) - len(toks)
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
             if idx in skip:
@@ -3527,13 +3591,13 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                     if reading is not alt:
                         _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
                     for v in _word_variants(reading):
-                        f = _word_reaches(v, cwd)
+                        f = _word_reaches(v, cwd, tier_c=idx != pattern_at)
                         if f:
                             deny('a path in the command resolves to the claim signing key', f)
                     f = _embedded_token(reading)
                     if f:
                         deny('a path in the command names a token file', f)
-                    f = _embedded_tier_c(reading)
+                    f = _embedded_tier_c(reading) if idx != pattern_at else None
                     if f:
                         deny('a path in the command names a database password or access file', f)
         _judge_heads(typed, cwd)
