@@ -2296,6 +2296,7 @@ function rtDefine(env, name, stream, proven, harmless = false, noOption = false)
 function rtWordNoOption(env, w) {
   const value = w.t.replace(/^[A-Za-z_]\w*\+?=/, '')
   if (w.vars.length) return !w.subs.length && /^\$\{?\w+\}?$/.test(value) && env.defs.get(w.vars[0])?.noOption === true
+  if (!w.subs.length) return !/^-|[$*?[{]/.test(value) // literal text
   if (value !== '$()' || w.subs.length !== 1) return false
   const { segs, seps, unterminated, grouped } = splitShell(w.subs[0])
   return !unterminated && !grouped && !seps.slice(0, -1).some((s) => s !== '|') && rtOptionFree(env, segs.map(rtWords))
@@ -2352,9 +2353,15 @@ function rtCollectDefs(env, command, parsed, seps) {
     let changed = false
     const from =(name, words, stream) => {
       const live = words.filter((w) => rtIsRuntime(env, w))
-      if (!live.length) return
+      // (every value counts here, a literal one too: `c=--output=x` takes the property away again)
+      const noOption = words.every((w) => rtWordNoOption(env, w))
+      if (!live.length) {
+        const d = env.defs.get(name)
+        if (d?.noOption && !noOption) { d.noOption = false; changed = true }
+        return
+      }
       const isStream = stream || live.some((w) => w.vars.some((v) => env.defs.get(v)?.stream))
-      changed = rtDefine(env, name, isStream, live.every((w) => rtWordProven(env, w)), live.every((w) => rtNameOnly(env, w)), live.every((w) => rtWordNoOption(env, w))) || changed
+      changed = rtDefine(env, name, isStream, live.every((w) => rtWordProven(env, w)), live.every((w) => rtNameOnly(env, w)), noOption) || changed
     }
     for (const a of arrays) from(a.name, a.words, true)
     for (let i = 0; i < parsed.length; i++) {
@@ -2448,12 +2455,17 @@ const rtIsInput = (r) => /^(?:<|<<<|<<|<<-|<&|<>)$/.test(r.op)
 const RT_GIT_TAKES_WORD = /^-[A-Za-z]*[efSGLOn]$|^--(?:grep|author|committer|since|until|after|before|max-count|skip|diff-filter|exclude|max-depth|format|pretty|date)$/
 const rtEndOfOptions = (args) => args.findIndex((a, i) => (a.t === '--' || a.t === '--end-of-options') && !RT_GIT_TAKES_WORD.test(args[i - 1]?.t ?? ''))
 // git reads an option from any word in front of the end of options, so a fed name (a loop, a `read`) stays behind it.
-// (A quoted value of `-C` is taken as the directory whatever it says.)
 function rtGitFedOption(env, args) {
   const end = rtEndOfOptions(args)
   const noOption = (a) => !a.subs.length && !a.t.startsWith('-') && a.vars.every((v) => !env.defs.get(v)?.stream || env.defs.get(v).noOption)
-  return args.slice(0, end === -1 ? args.length : end)
-    .some((a, i) => rtBadRef(env, a) === 'stream' && !noOption(a) && !(args[i - 1]?.t === '-C' && a.quoted && !a.split))
+  // the quoted value of a `-C` in front of the subcommand is a directory whatever it says, when it stays one word
+  // (`-C` behind the subcommand is a flag of `log` / `diff`, and the word after it is free to be an option)
+  const dirs = new Set()
+  for (let j = 0; args[j]?.t === '-C' && args[j + 1]; j += 2) {
+    const v = args[j + 1]
+    if (v.quoted && !v.split && !v.vars.includes('@') && !/\[[@*]\]|\$\{?[(=^~]/.test(v.t)) dirs.add(v)
+  }
+  return args.slice(0, end === -1 ? args.length : end).some((a) => rtBadRef(env, a) === 'stream' && !noOption(a) && !dirs.has(a))
 }
 function rtGitInputSafe(env, parsed, seps, i, x, rest, token) {
   const end = rtEndOfOptions(rest)
@@ -2584,9 +2596,9 @@ function rtBothReadings(command, judge) {
   if (judge(command)) return true
   const bare = rtStripComments(command)
   if (bare !== command && judge(bare)) return true
-  // the shell removes a backslash-newline altogether, so it can split a word
+  // the shell removes a backslash-newline altogether, so it can split a word (its comments are removed again)
   const joined = command.replace(/\\\r?\n/g, '')
-  return joined !== command && judge(joined)
+  return joined !== command && rtBothReadings(joined, judge)
 }
 function rtJudge(command, opts, seed) {
   const { prot } = opts

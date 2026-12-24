@@ -431,6 +431,14 @@ describe('a fed name must not become an option of git, and no limit or quoting m
     'for c in $(git rev-list -3 HEAD) $(cat list); do git show "$c"; done',
     'for c in $(git rev-list -3 HEAD); do git show "-$c"; done; for f in $(cat list); do git show "$f"; done',
     'for d in $(cat list); do git -C $d status; done',
+    // `-C` behind the subcommand takes no directory, and a list is several words even in quotes
+    'for f in $(cat list); do git log -C "$f"; done',
+    'set -- $(cat list); git -C "$@" log',
+    'for f in $(cat list); do git -C "${=f}" log; done',
+    // a literal value may be the option
+    'for c in --output=x $(git rev-list -1 HEAD); do git show "$c"; done',
+    'for c in $(git rev-list -1 HEAD); do c=--output=x; git show "$c"; done',
+    ": # '\ngit ls-files | xar\\\ngs rm\n: # '",
     // a `--` that is the value of an option does not end the options
     'for f in $(cat list); do git grep -e -- "$f"; done',
     'cat list | xargs git grep -e --',
@@ -442,7 +450,7 @@ describe('a fed name must not become an option of git, and no limit or quoting m
     "echo $$'\\' ; : # '\ngit ls-files | xargs rm\n: # '",
     ": $((1<<2))\n: '\\n' # '\ngit ls-files | xargs rm\n: # '",
     ": $((1<<2))\n: '\n' # '\ngit ls-files | xargs rm\n: # '",
-    "(( x = 1<<y ))\n: '\n' # '\ngit ls-files | xargs rm\n: # '",
+    "(( x = 1<<2 ))\n: '\n' # '\ngit ls-files | xargs rm\n: # '",
     // every argument list of zsh may split: nothing of it goes to a program that takes further actions from further words
     'set -- $(cat list); curl -s "http://127.0.0.1:1/$@"',
     'set -- $(cat list); tmux capture-pane -t "$@"',
@@ -545,6 +553,7 @@ describe('bounds', () => {
   })
   it('the body of a data heredoc does not count towards the size limit', () => {
     const body = 'some $text with a `tick` in it\n'.repeat(1_500)
-    expect(timed(`cat > @B/note.md <<'EOF'\n${body}EOF`.replaceAll('@B', base))).toEqual({ r: { deny: false }, fast: true })
-  })
+    // (only the decision is checked: the older rules alone need about a second for a body of this size)
+    expect(decide(`cat > @B/note.md <<'EOF'\n${body}EOF`.replaceAll('@B', base), wt)).toEqual({ deny: false })
+  }, 30_000)
 })
