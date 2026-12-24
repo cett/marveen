@@ -16,7 +16,7 @@ A yellow bar appears at the top of the view when any key has been changed but no
 
 Core system configuration: agent identifiers, network settings, and operating mode.
 
-> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `DEFAULT_REVERT_AFTER_MINUTES` is read from the service environment only (launchd plist or systemd unit), not from `.env`; the Model fallback tab has its own value for it. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
+> **Keys read from the environment, not from the dashboard value.** This tab does not accept a value for these keys. Set `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN` and `ALLOWED_CHAT_ID` in the `.env` file, then restart the service. `WEB_PORT` is read from the `WEB_PORT` environment variable first, otherwise from `.env`. `HEARTBEAT_CALENDAR_ID` is read from `.env` by the morning briefing script. `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` and `HEARTBEAT_INTERVAL_MS` have no effect at all.
 
 | Key | Description |
 |-----|-------------|
@@ -28,7 +28,6 @@ Core system configuration: agent identifiers, network settings, and operating mo
 | `DASHBOARD_LANG` | Default dashboard language (`hu` or `en`) |
 | `SCHEDULER_TZ` | Time zone for the scheduler (e.g. `Europe/Budapest`) |
 | `ALERT_THRESHOLD_MS` | Age in milliseconds after which a pending retry triggers an alert message (default 3600000, one hour; minimum 60000). Takes effect without a restart. Source order: the saved value, then `.env`, then the service environment |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Default number of minutes before an agent on a fallback model returns to its configured model (default 330); a value saved on the Model fallback tab takes precedence. Service environment only, not `.env` |
 
 ---
 

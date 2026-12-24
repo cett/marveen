@@ -16,7 +16,7 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
-> **Környezetből olvasott kulcsok.** Ezeknél ezt a fülön nem lehet beállítani. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. A `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; ennek a Modell fallback fülnek saját értéke van. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+> **Környezetből olvasott kulcsok.** Ezeknél ezt a fülön nem lehet beállítani. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
 
 | Kulcs | Leírás |
 |-------|--------|
@@ -28,7 +28,6 @@ Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások �
 | `DASHBOARD_LANG` | Az alapértelmezett dashboard-nyelv (`hu` vagy `en`) |
 | `SCHEDULER_TZ` | Az ütemező időzónája (pl. `Europe/Budapest`) |
 | `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra; legalább 60000). Újraindítás nélkül él. Forrás: a mentett érték, majd a `.env`, majd a szolgáltatás környezete |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak a szolgáltatás környezetéből, nem a `.env`-ből |
 
 ---
 

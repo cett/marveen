@@ -18,9 +18,6 @@ const portField = z.coerce.number().int().min(1).max(65535).optional()
 // Percentage (0-100)
 const pctField = z.coerce.number().int().min(0).max(100).optional()
 
-// Positive duration in ms
-const posMs = z.coerce.number().int().min(1).optional()
-
 // Fields that are validated when present. All optional at the schema level
 // (defaults come from the existing config.ts constants); the function below
 // applies NODE_ENV-conditional FATAL checks on top.
@@ -75,7 +72,6 @@ export const envSchema = z.object({
   RESPAWN_ENABLED: z.string().optional(),
   RESPAWN_HOST: z.string().optional(),
   // Heartbeat
-  HEARTBEAT_INTERVAL_MS: posMs,
   HEARTBEAT_START_HOUR: hourField,
   HEARTBEAT_END_HOUR: hourField,
   HEARTBEAT_AGENT_ENABLED: z.string().optional(),
