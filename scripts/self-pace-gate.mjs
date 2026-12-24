@@ -1780,10 +1780,16 @@ const RT_STREAM_READERS = new Set(['echo', 'printf', 'cat', 'head', 'tail', 'wc'
   // shell control words: they write nothing
   '[', '[[', 'test', 'true', 'false', ':', 'continue', 'break', 'read', 'for', 'while', 'until', 'if', 'done', 'fi', 'case', 'esac', 'select', 'local', 'declare', 'export', 'readonly', 'typeset', 'mapfile', 'readarray', 'set', 'shift', 'return', 'exit', 'cd', 'pushd'])
 const RT_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'time', '{', '}', 'coproc'])
-const RT_LAUNCHERS = new Set([...WRAPPER_WORDS, 'timeout', 'busybox', 'ionice', 'caffeinate', 'flock', 'chronic'])
+const RT_LAUNCHERS = new Set([...WRAPPER_WORDS, 'timeout', 'busybox', 'ionice', 'caffeinate', 'flock', 'chronic', 'arch', 'xcrun'])
+// Launcher options whose value is the NEXT word (without this the value would be read as the command).
+const RT_LAUNCHER_VALUES = { env: /^(?:-u|-C|-P|--unset|--chdir)$/, timeout: /^(?:-s|-k|--signal|--kill-after)$/, nice: /^(?:-n|--adjustment)$/, arch: /^-(?:arch|e|d)$/, xcrun: /^--?(?:sdk|toolchain)$/ }
 const RT_FILE_WRITERS = new Set(['mv', 'rm', 'rmdir', 'unlink', 'rename', 'shred', 'trash', 'truncate', 'chmod', 'chown', 'chgrp', 'chflags', 'touch', 'patch', 'tar', 'unzip', 'rsync', 'ditto', 'cpio', 'pax', 'tee', 'sponge'])
 const RT_MAX_DEPTH = 4
-const RT_MAX_TEXTS = 64
+const RT_MAX_TEXTS = 256
+// Size limits of this rule: past them the command is not analysed, it is refused (a hook still running at the host
+// timeout is not a deny). The size limit counts the text without data heredocs and only when something is run-time.
+const RT_MAX_CHARS = 32768
+const RT_MAX_NEST = 32
 const RT_SYSTEM_BIN_RX = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/)?[^/]+$/
 const rtName = (w) => String(w ?? '').split('/').pop()
 
@@ -1799,7 +1805,9 @@ function rtArithEnd(s, i) {
 // Words and redirects of one simple command, keeping what the shell would expand LIVE in each word: the bodies of
 // its substitutions, the variables it reads, and whether a substitution sits outside quotes (it may then become
 // several words). Single-quoted and escaped text is literal and contributes nothing.
-function rtWords(seg) {
+const rtWords = (seg) => rtReadWords(seg, 0)
+function rtReadWords(seg, nest) {
+  if (nest > RT_MAX_NEST) throw new Error('nesting limit') // the caller refuses
   const words = []; const redirs = []; const n = seg.length; let i = 0
   const dollar = (w, dq) => { // seg[i] is `$` or a backtick
     if (seg[i] === '`' || (seg[i + 1] === '(' && seg[i + 2] !== '(')) {
@@ -1814,16 +1822,17 @@ function rtWords(seg) {
       let depth = 0; let j = i + 1
       for (; j < n; j++) { if (seg[j] === '{') depth++; else if (seg[j] === '}' && --depth === 0) break }
       const body = seg.slice(i + 2, j)
-      const name = /^[#!]?([A-Za-z_]\w*|[0-9@*]+)/.exec(body)
+      // (`${(Q)x}`, `${=x}`, `${^x}`, `${~x}`: zsh flags in front of the name)
+      const name = /^(?:\([^()]{0,32}\))?[#!=^~+]{0,4}([A-Za-z_]\w*|[0-9@*]+)/.exec(body)
       if (name) w.vars.push(/^[0-9@*]/.test(name[1]) ? '@' : name[1])
       // ${x:-$(cmd)}: the default is live too
       if (/\$|`/.test(body.slice(name ? name[0].length : 0))) {
-        const inner = rtWords(body.slice(name ? name[0].length : 0))
+        const inner = rtReadWords(body.slice(name ? name[0].length : 0), nest + 1)
         for (const x of inner.words) { w.subs.push(...x.subs); w.vars.push(...x.vars) }
       }
       w.t += seg.slice(i, j + 1); i = j + 1; return
     }
-    const m = /^\$([A-Za-z_]\w*|[0-9@*])/.exec(seg.slice(i, i + 256))
+    const m = /^\$[=^~]{0,4}([A-Za-z_]\w*|[0-9@*])/.exec(seg.slice(i, i + 256))
     if (m) { w.vars.push(/^[0-9@*]/.test(m[1]) ? '@' : m[1]); w.t += m[0]; i += m[0].length; return }
     w.t += seg[i]; i++
   }
@@ -1892,6 +1901,64 @@ function rtStripDataHeredocs(command) {
   }
   return out.join('\n')
 }
+// The command with its shell comments removed, for a SECOND judgement of the same command (runtimeTargetWrite
+// refuses when either reading refuses, so a mistake here cannot free anything): a quote or a heredoc marker written
+// in a comment must not make the reader skip the lines behind it. One pass, aware of quotes, substitutions and
+// heredoc bodies. A backslash does not continue a comment line.
+const RT_WORD_BREAK = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
+function rtStripComments(command) {
+  const s = String(command ?? ''); const n = s.length
+  const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"`\\]+))/y
+  let out = ''; let kept = 0 // s[kept..] is not copied yet
+  const stack = [] // 'dq' | 'bt' | 'sub' ( $( <( >( ) | 'group' | 'brace'
+  const pending = []
+  let wordStart = true; let i = 0; let ticks = 0 // open backticks
+  const toQuote = (from, escapes) => { let j = from; while (j < n && s[j] !== "'") j += escapes && s[j] === '\\' ? 2 : 1; return j + 1 }
+  while (i < n) {
+    const c = s[i]; const top = stack[stack.length - 1]
+    if (c === '\\') { if (s[i + 1] !== '\n') wordStart = false; i += 2; continue }
+    if (c === '`') { if (top === 'bt') { stack.pop(); ticks--; wordStart = false } else { stack.push('bt'); ticks++; wordStart = true } i++; continue }
+    if (c === '$' && (s[i + 1] === '(' || s[i + 1] === '{')) { stack.push(s[i + 1] === '(' ? 'sub' : 'brace'); wordStart = s[i + 1] === '('; i += 2; continue }
+    if (top === 'dq') { if (c === '"') { stack.pop(); wordStart = false } i++; continue }
+    if (c === '"') { stack.push('dq'); i++; continue }
+    if (c === '$' && s[i + 1] === "'") { i = toQuote(i + 2, true); wordStart = false; continue }
+    if (c === "'") { i = toQuote(i + 1, false); wordStart = false; continue }
+    if (top === 'brace') { if (c === '}') { stack.pop(); wordStart = false } i++; continue }
+    if (c === '#' && wordStart) {
+      let j = i
+      while (j < n && s[j] !== '\n' && !(s[j] === '`' && ticks > 0)) j++
+      out += s.slice(kept, i); kept = j; i = j
+      continue
+    }
+    if ((c === '<' || c === '>') && s[i + 1] === '(') { stack.push('sub'); wordStart = true; i += 2; continue }
+    if (c === '(') { stack.push('group'); wordStart = true; i++; continue }
+    if (c === ')') { wordStart = top !== 'sub'; if (top === 'sub' || top === 'group') stack.pop(); i++; continue }
+    if (c === '<' && s[i + 1] === '<' && s[i + 2] !== '<' && s[i - 1] !== '<') {
+      HEREDOC.lastIndex = i
+      const m = HEREDOC.exec(s)
+      if (m) { pending.push({ dash: m[1], tag: m[2] ?? m[3] ?? m[4] }); wordStart = false; i += m[0].length; continue }
+    }
+    if (c === '\n' && pending.length) {
+      i++
+      while (pending.length) { // body lines: each on its own, so no quote state crosses a line
+        const { dash, tag } = pending.shift()
+        while (i < n) {
+          let e = s.indexOf('\n', i); if (e === -1) e = n
+          const line = s.slice(i, e)
+          const last = (dash ? line.replace(/^\t+/, '') : line) === tag
+          const bare = last ? line : rtStripComments(line)
+          if (bare !== line) { out += s.slice(kept, i) + bare; kept = e }
+          i = e + 1
+          if (last) break
+        }
+      }
+      wordStart = true
+      continue
+    }
+    wordStart = RT_WORD_BREAK.has(c); i++
+  }
+  return kept === 0 ? s : out + s.slice(kept) // (kept moves only when something was removed)
+}
 // Command word of a segment: past shell keywords, assignments and launcher words with their options.
 function rtCommand(words) {
   let k = 0
@@ -1900,8 +1967,9 @@ function rtCommand(words) {
   let launched = false
   while (k < words.length && RT_LAUNCHERS.has(rtName(words[k].t))) {
     launched = true
+    const values = RT_LAUNCHER_VALUES[rtName(words[k].t)]
     k++
-    while (k < words.length && (words[k].t.startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[k].t) || /^[A-Za-z_]\w*=/.test(words[k].t))) k++
+    while (k < words.length && (words[k].t.startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[k].t) || /^[A-Za-z_]\w*=/.test(words[k].t))) k += values?.test(words[k].t) ? 2 : 1
   }
   return { k: k < words.length ? k : -1, launched }
 }
@@ -1998,8 +2066,9 @@ function rtSource(env, cmd) {
   const literalAll = () => args.every((a) => !a.subs.length && !a.vars.some((v) => env.defs.has(v)))
   if (name === 'seq') return args.length && literalAll() && args.every((a) => /^-?\d+(?:\.\d+)?$/.test(a.t) || a.t === '-w') ? 'name' : null
   if (name === 'date') {
-    // only format specifiers and separators: no literal letters, so no chosen file name, and no slash
-    return args.every((a) => !a.subs.length && !a.vars.length && (a.t === '-u' || /^\+(?:%[YmdHMSsjFTNyUWV]|[-_:T ]|\.(?!\.))+$/.test(a.t))) ? 'name' : null
+    // only format specifiers and separators: no literal letters, so no chosen file name, and no slash. A dot only
+    // between two specifiers: a dot at an edge can meet a neighbour and spell `..`.
+    return args.every((a) => !a.subs.length && !a.vars.length && (a.t === '-u' || /^\+(?:%[YmdHMSsjFTNyUWV]|[-_:T ]|(?<=%[YmdHMSsjFTNyUWV])\.(?=%[YmdHMSsjFTNyUWV]))+$/.test(a.t))) ? 'name' : null
   }
   if (name === 'mktemp') {
     const ops = rtOperands(args, /^-[dqu]+$/, /^-t$/)
@@ -2066,7 +2135,7 @@ function rtTextPieces(env, name, args) {
   }
   return out
 }
-// A substitution that can only supply part of one path segment (no slash, no `..`): behind a literal directory that
+// A substitution that can only supply part of one path segment (no slash, no dot): behind a literal directory that
 // is outside, it cannot leave that directory.
 function rtSubstSegment(env, body) {
   if (env.shadowed) return false
@@ -2076,7 +2145,7 @@ function rtSubstSegment(env, body) {
   const name = cmd.words[0]?.t
   if ((name !== 'echo' && name !== 'printf') || !cmd.redirs.every(RT_QUIET_REDIRECT)) return false
   const pieces = rtTextPieces(env, name, cmd.words.slice(1))
-  return Boolean(pieces) && pieces.every((a) => !a.t.includes('/') && !a.t.includes('..') && !a.t.includes('$'))
+  return Boolean(pieces) && pieces.every((a) => !a.t.includes('/') && !a.t.includes('.') && !a.t.includes('$'))
 }
 // `/outside/dir/name-$(...)`: a literal absolute head outside and only segment-sized substitutions behind it.
 function rtHeadOutside(env, w) {
@@ -2135,12 +2204,21 @@ function rtBadRef(env, w) {
 const rtNameOnly = (env, w) => w.vars.every((v) => !env.defs.has(v) || env.defs.get(v).name) && w.subs.every((b) => rtSubstProven(env, b, 'name'))
 // A proven source only vouches for what IT prints. The literal text around it is part of the target too:
 // `<install>/scripts/$f` and `"$f/../../x"` leave the place the source was proven for.
+// A path segment that is `..`, or one with a run-time part whose literal rest is only dots (it may become `..`).
+const RT_RUN_PART = /\$\(\)|\$\{[^{}]*\}|\$[=^~]{0,4}(?:[A-Za-z_]\w*|[0-9@*])/g
+const rtDotSegment = (seg) => {
+  if (seg === '..') return true
+  const rest = seg.replace(RT_RUN_PART, '')
+  return rest !== seg && /^\.+$/.test(rest)
+}
 function rtShapeOutside(env, w) {
-  if (rtNameOnly(env, w)) return true
+  const nameOnly = rtNameOnly(env, w)
   return env.dirs.dirs.every((from) => {
     const table = Object.fromEntries(Object.entries(env.ctx.vars).filter(([k]) => !env.defs.has(k)))
     const x = expandWord(w.t, table, from)
-    if (x.split('/').includes('..') || x.includes(DYN)) return false
+    if (x.split('/').some(rtDotSegment)) return false
+    if (nameOnly) return true
+    if (x.includes(DYN)) return false
     const head = x.slice(0, Math.max(0, x.search(/[$`]/)))
     if (!head) return true
     const dir = head.slice(0, head.lastIndexOf('/') + 1)
@@ -2159,14 +2237,19 @@ function rtDestOutside(env, name, args, isRuntime, appended) {
   if (!appended && !operands.some((a) => a !== dest && isRuntime(a))) return true
   return rtOperandOutside(env, dest)
 }
-// The arguments of the program xargs runs, where the replacement token puts an input line into them.
-function rtXargsTargetsOutside(env, options, utility, args) {
+// The replacement token of xargs (-I, -i, -J, --replace), or null when the input is appended at the end.
+function rtXargsToken(options) {
   let token = null
   for (let k = 0; k < options.length; k++) {
     const m = /^-[0rtpox]*([IiJ])(.*)$/.exec(options[k].t)
     if (m) token = m[2] || (m[1] === 'i' ? '{}' : options[k + 1]?.t ?? '{}')
     else if (/^--replace(?:=|$)/.test(options[k].t)) token = options[k].t.slice('--replace='.length) || '{}'
   }
+  return token
+}
+// The arguments of the program xargs runs, where the replacement token puts an input line into them.
+function rtXargsTargetsOutside(env, options, utility, args) {
+  const token = rtXargsToken(options)
   if (token !== null) {
     for (const a of args) {
       const at = a.t.indexOf(token)
@@ -2227,9 +2310,17 @@ function rtCollectDefs(env, command, parsed, seps) {
     arrays.push({ name: m[1], words: rtWords(command.slice(m.index + m[0].length, j)).words })
     if (arrays.length >= RT_MAX_TEXTS) break
   }
+  // zsh `for f (words) ...`: the splitter cuts it at the parentheses too
+  for (const m of command.matchAll(/(?:^|[\s;&|])(?:for|foreach)[ \t]+([A-Za-z_]\w*)[ \t]*\(/g)) {
+    let depth = 0; let j = m.index + m[0].length - 1
+    for (; j < command.length; j++) { if (command[j] === '(') depth++; else if (command[j] === ')' && --depth === 0) break }
+    arrays.push({ name: m[1], words: rtWords(command.slice(m.index + m[0].length, j)).words })
+    if (arrays.length >= RT_MAX_TEXTS) break
+  }
+  const positional = { t: '$@', subs: [], vars: ['@'], split: false, quoted: false, proc: false }
   for (let pass = 0; pass < 4; pass++) {
     let changed = false
-    const from = (name, words, stream) => {
+    const from =(name, words, stream) => {
       const live = words.filter((w) => rtIsRuntime(env, w))
       if (!live.length) return
       const isStream = stream || live.some((w) => w.vars.some((v) => env.defs.get(v)?.stream))
@@ -2247,7 +2338,11 @@ function rtCollectDefs(env, command, parsed, seps) {
       }
       let s = 0
       while (s < words.length && RT_KEYWORDS.has(words[s].t)) s++
-      if ((words[s]?.t === 'for' || words[s]?.t === 'select') && words[s + 1] && words[s + 2]?.t === 'in') from(words[s + 1].t, words.slice(s + 3), true)
+      if ((words[s]?.t === 'for' || words[s]?.t === 'select') && words[s + 1]) {
+        // (`for a; do` without `in` walks the positional parameters)
+        if (words[s + 2]?.t === 'in') from(words[s + 1].t, words.slice(s + 3), true)
+        else if (words.length === s + 2) from(words[s + 1].t, [positional], true)
+      }
       const { k: ci } = rtCommand(words)
       if (ci === -1) continue
       const name = rtName(words[ci].t); const args = words.slice(ci + 1)
@@ -2287,6 +2382,104 @@ function rtXargsUtility(args) {
 // A program that only reads what it is given: the short list, or a read-only git (the same list the tree rule
 // lets through behind xargs).
 const rtReads = (word, args) => RT_SYSTEM_BIN_RX.test(word) && (RT_STREAM_READERS.has(rtName(word)) || (rtName(word) === 'git' && gitSafe(args.map((a) => a.t))))
+// git takes options anywhere in front of `--`, so input that may start with `-` can add one (`--output=<file>`,
+// `-O<program>`). It reads only when the input lands behind `--`, comes from a source that cannot print an option,
+// or is a proven list of files.
+const RT_HASH_FORMAT = /^--(?:format=|pretty=(?:t?format:)?)%[hH]$/
+const RT_REV_ARG = /^(?:-\d+|-n\d*|--max-count=\d+|--reverse|--all|--no-merges|--merges|--first-parent|--|[A-Za-z0-9_][\w./^~-]*)$/
+// A source that cannot print a word starting with `-`, followed by line filters only.
+function rtOptionFree(env, cmds) {
+  if (env.shadowed || !cmds.length || !cmds.slice(1).every((c) => rtFilter(env, c))) return false
+  const { words, redirs } = cmds[0]
+  if (!redirs.every(RT_QUIET_REDIRECT)) return false
+  let k = 0
+  while (k < words.length && RT_KEYWORDS.has(words[k].t)) k++
+  const head = words[k]
+  if (!head || head.subs.length || !RT_SYSTEM_BIN_RX.test(head.t)) return false
+  const name = rtName(head.t); const args = words.slice(k + 1)
+  if (args.some((a) => a.subs.length || a.vars.length)) return false
+  if (name === 'seq') return args.every((a) => /^\d+$/.test(a.t))
+  if (name === 'echo' || name === 'printf') {
+    const pieces = rtTextPieces(env, name, args)
+    return Boolean(pieces) && pieces.every((a) => !/^-|[*?[{]/.test(a.t))
+  }
+  if (name !== 'git') return false
+  let j = 0
+  while (args[j]?.t === '-C') j += 2
+  const sub = args[j]?.t; const rest = args.slice(j + 1)
+  if (sub === 'rev-list') return rest.every((a) => RT_REV_ARG.test(a.t))
+  return sub === 'log' && rest.some((a) => RT_HASH_FORMAT.test(a.t)) && rest.every((a) => RT_HASH_FORMAT.test(a.t) || RT_REV_ARG.test(a.t))
+}
+const rtIsInput = (r) => /^(?:<|<<<|<<|<<-|<&|<>)$/.test(r.op)
+function rtGitInputSafe(env, parsed, seps, i, x, rest, token) {
+  const end = rest.findIndex((a) => a.t === '--' || a.t === '--end-of-options')
+  if (end !== -1 && (token === null || !rest.slice(0, end).some((a) => a.t.includes(token)))) return true
+  if (x.file) return false
+  const own = parsed[i].redirs.filter(rtIsInput)
+  const feed = rtFeed(parsed, seps, i)
+  if (!own.length && rtOptionFree(env, feed)) return true
+  const sources = own.length ? own.flatMap((r) => r.word.subs.map((b) => splitShell(b).segs.map(rtWords))) : [feed]
+  // (a literal echo / printf is "proven" by its paths only: an option is not a path)
+  const printsText = (cmd) => cmd.words.some((w) => /^(?:echo|printf)$/.test(rtName(w.t)))
+  return rtInputProven(env, parsed, seps, i) && !sources.some((cmds) => cmds.length && printsText(cmds[0]))
+}
+// Programs that write no file in the form they are used here, although they are not general readers.
+const RT_SED_ADDR = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\.)*\/)`
+const RT_SED_PRINT = new RegExp(String.raw`^(?:${RT_SED_ADDR}(?:,${RT_SED_ADDR})?)?[ \t]*[p=q]$`)
+const RT_CURL_FLAG = /^(?:-[sSfLkivIG]+|--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|globoff))$/
+const RT_CURL_VALUE = /^(?:-[sSfLkivIG]*[mHXdw]|--(?:max-time|connect-timeout|retry|header|request|data|data-raw|data-binary|data-urlencode|write-out))$/
+function rtSedPrints(args, token) {
+  const scripts = []; const operands = []; let explicit = false
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]
+    if (/^-[nEr]*e$/.test(a.t)) { scripts.push(args[++k]); explicit = true }
+    else if (a.t.startsWith('-') && a.t.length > 1) { if (!/^-[nEr]+$/.test(a.t)) return false }
+    else operands.push(a)
+  }
+  if (!explicit) scripts.push(operands[0])
+  return scripts.every((a) => a && !a.subs.length && !a.vars.length && !(token && a.t.includes(token)) && RT_SED_PRINT.test(a.t))
+}
+function rtAwkPrints(args, token) {
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]
+    if (a.t === '-F' || a.t === '-v') { k++; continue }
+    if (/^-[Fv]./.test(a.t)) continue
+    if (a.t.startsWith('-')) return false
+    return !a.subs.length && !a.vars.length && !(token && a.t.includes(token)) && !/[>|@]|system/.test(a.t)
+  }
+  return false
+}
+// curl: only options that write no file, and a run-time word only inside a quoted literal URL.
+function rtCurlReads(args, isRuntime) {
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]
+    if (RT_CURL_FLAG.test(a.t)) continue
+    if (RT_CURL_VALUE.test(a.t)) {
+      const v = args[++k]
+      if (!v || isRuntime(v) || (/w$|^--write-out$/.test(a.t) && /^@|%output/.test(v.t))) return false // (@: format from a file)
+      continue
+    }
+    if (/^(?:-[sSfLkivIG]*o|--output)$/.test(a.t)) { if (args[++k]?.t !== '/dev/null') return false; continue }
+    if (a.t.startsWith('-') || (isRuntime(a) && !/^https?:\/\//.test(a.t))) return false
+  }
+  return true
+}
+// `token`: undefined outside xargs, null when xargs appends its input, else the replacement token.
+function rtHarmless(env, word, args, token) {
+  if (env.shadowed || !RT_SYSTEM_BIN_RX.test(word)) return false
+  const name = rtName(word)
+  if (name === 'kill' || name === 'du' || name === 'jq') return true
+  if (name === 'docker') return args[0]?.t === 'stop'
+  if (name === 'sed') return rtSedPrints(args, token)
+  if (name === 'awk') return rtAwkPrints(args, token)
+  if (name !== 'curl' && name !== 'tmux') return false
+  // (both take a further action from a further word: appended input is not allowed, and a run-time word stays one word)
+  if (token === null) return false
+  const isRuntime = token === undefined ? (a) => rtBadRef(env, a) === 'stream' : (a) => a.t.includes(token)
+  if (token === undefined && args.some((a) => isRuntime(a) && (!a.quoted || a.split))) return false
+  if (name === 'curl') return rtCurlReads(args, isRuntime)
+  return args[0]?.t === 'capture-pane' && !args.some((a) => a.t.endsWith(';'))
+}
 // Does this program modify a file named by one of the unproven words?
 function rtWritesThrough(name, args, bad) {
   const operands = args.filter((a) => !(a.t.startsWith('-') && a.t.length > 1 && !a.subs.length))
@@ -2310,25 +2503,46 @@ function rtWritesThrough(name, args, bad) {
   return RT_FILE_WRITERS.has(name) && args.some(bad)
 }
 // true = some writer of `command` receives a target that only exists at run time and is not proven outside.
-export function runtimeTargetWrite(command, opts = {}, seed = null) {
-  const prot = opts.prot ?? protectedSet(opts)
+// The command is read as written and once more without its comments. An error or a passed limit refuses.
+export function runtimeTargetWrite(command, opts = {}) {
+  try {
+    const prot = opts.prot ?? protectedSet(opts)
+    return rtBothReadings(String(command ?? ''), (t) => rtJudge(t, { ...opts, prot }, null))
+  } catch {
+    return true
+  }
+}
+function rtBothReadings(command, judge) {
+  if (judge(command)) return true
+  const bare = rtStripComments(command)
+  return bare !== command && judge(bare)
+}
+function rtJudge(command, opts, seed) {
+  const { prot } = opts
   const cwd = opts.cwd || process.cwd()
-  const text = rtStripDataHeredocs(String(command ?? '').replace(/\\\r?\n/g, ' '))
+  const text = rtStripDataHeredocs(command.replace(/\\\r?\n/g, ' '))
+  // too long to analyse: free only when nothing in it can be a run-time target
+  if (text.length > RT_MAX_CHARS) return /[$`]|xargs|parallel|<\(/.test(text.replace(/["'\\]/g, ''))
   const whole = splitShell(text)
   const { grouped } = whole
   // (a heredoc body line comes back as ONE segment: a shell reading it splits it at its pipes, so it is split again here)
   const segs = []; const seps = []
   for (let i = 0; i < whole.segs.length; i++) {
     const line = splitShell(whole.segs[i])
-    if (line.segs.length < 2) { segs.push(whole.segs[i]); seps.push(whole.seps[i]); continue }
-    segs.push(...line.segs); seps.push(...line.seps.slice(0, -1), whole.seps[i])
+    const parts = line.segs.length < 2 ? [whole.segs[i]] : line.segs
+    const between = line.segs.length < 2 ? [whole.seps[i]] : [...line.seps.slice(0, -1), whole.seps[i]]
+    for (let p = 0; p < parts.length; p++) {
+      // `for a do ...` needs no separator in front of `do`
+      const m = /^(\s*(?:(?:if|then|else|elif|while|until|do|!|\{)\s+)*(?:for|select)\s+[A-Za-z_]\w*)\s+(?=do(?:\s|$))/.exec(parts[p])
+      if (m) { segs.push(m[1], parts[p].slice(m[0].length)); seps.push(';', between[p]) } else { segs.push(parts[p]); seps.push(between[p]) }
+    }
   }
   const parsed = segs.map(rtWords)
   const env = {
     ctx: seed?.ctx ?? makeContext(text, cwd, prot), cwd, command: seed?.command ?? text, depth: seed?.depth ?? 0,
     defs: new Map(seed?.defs ?? []), dirs: null, budget: seed?.budget ?? { n: 0 },
     // a function, an alias or a moved PATH may give a lister another meaning: then nothing it prints is proof
-    shadowed: Boolean(seed?.shadowed) || /\balias\b|expand_aliases|\benable\b|\bhash\s+-p\b|\bBASH_ENV\b|\bBASH_FUNC|\bPATH\s*\+?=|\bIFS\s*=(?!\s*(?:read\b|$|[;&|]))|\bfunction\s+[\w-]+|(?:^|[;&|\n]\s*)[\w-]+\s*\(\)/.test(text),
+    shadowed: Boolean(seed?.shadowed) || /\balias\b|expand_aliases|\benable\b|\bhash\s+-p\b|\bBASH_ENV\b|\bBASH_FUNC|\bPATH\s*\+?=|\bIFS\s*=(?!\s*(?:read\b|$|[;&|]))|\bfunction\s+[\w-]+|(?:^|[;&|\n])[^\S\n]*[\w-]+\s*\(\)/.test(text),
   }
   env.dirs = seed?.dirs ?? rtDirectories(env, parsed, seps, grouped, text)
   if (seed && parsed.some((p) => { const { k } = rtCommand(p.words); return k !== -1 && /^(?:cd|pushd|popd)$/.test(p.words[k].t) })) {
@@ -2338,13 +2552,13 @@ export function runtimeTargetWrite(command, opts = {}, seed = null) {
   rtCollectDefs(env, text, parsed, seps)
   const inner = (t) => {
     if (++env.budget.n > RT_MAX_TEXTS || env.depth >= RT_MAX_DEPTH) return true
-    return runtimeTargetWrite(t, { ...opts, prot, cwd }, { ctx: env.ctx, command: env.command, depth: env.depth + 1, defs: env.defs, dirs: env.dirs, budget: env.budget, shadowed: env.shadowed })
+    return rtBothReadings(t, (s) => rtJudge(s, opts, { ctx: env.ctx, command: env.command, depth: env.depth + 1, defs: env.defs, dirs: env.dirs, budget: env.budget, shadowed: env.shadowed }))
   }
   let lostCwd = false // a cd into a run-time target: what a later writer touches is not known
   for (let i = 0; i < parsed.length; i++) {
     const { words, redirs } = parsed[i]
     // 1. what runs inside a substitution is a command of its own
-    for (const w of [...words, ...redirs.map((r) => r.word)]) for (const b of w.subs) if (/[|;&>\n]|\bxargs\b|\bfor\b|\$[({`]|`/.test(b) && inner(b)) return true
+    for (const w of [...words, ...redirs.map((r) => r.word)]) for (const b of w.subs) if (/[|;&>\n$`]|\bxargs\b|\bfor\b/.test(b) && inner(b)) return true
     const out = redirs.filter((r) => !/^(?:<|<<<|<<|<<-|<&)$/.test(r.op) && !(r.op === '>&' && /^(?:\d+|-)$/.test(r.word.t)) && r.word.t !== '/dev/null' && !r.word.proc)
     // 2. a redirect onto a run-time target
     if (out.some((r) => rtBadRef(env, r.word))) return true
@@ -2358,10 +2572,17 @@ export function runtimeTargetWrite(command, opts = {}, seed = null) {
       const x = name === 'parallel' ? { utility: undefined, file: args.some((a) => a.t === '::::' || a.t === '-a'), at: 0 } : rtXargsUtility(args)
       if (x.utility === null) continue // no program: echo
       const rest = x.utility === undefined ? [] : args.slice(x.at + 1)
-      if (x.utility !== undefined && !args[x.at].subs.length && rtReads(x.utility, rest)) continue
-      // a shell whose literal script reads none of the appended words only runs that script
-      const script = x.utility !== undefined && SHELL_RX.test(rtName(x.utility)) && rest[0]?.t === '-c' && !args.slice(0, x.at).some((a) => /^-[0rntpxo]*[IiJ]|^--replace/.test(a.t)) ? rest[1] : null
-      if (script && !script.subs.length && !/\$(?:\{[#!]?)?[0-9@*]/.test(script.t)) { if (inner(script.t)) return true; continue }
+      if (x.utility !== undefined && !args[x.at].subs.length) {
+        const token = rtXargsToken(args.slice(0, x.at))
+        if (rtReads(x.utility, rest)) {
+          if (rtName(x.utility) === 'git' && !rtGitInputSafe(env, parsed, seps, i, x, rest, token)) return true
+          continue
+        }
+        if (rtHarmless(env, x.utility, rest, token)) continue
+      }
+      // a literal script handed to a shell is judged on its own, and the shell still needs a proven input
+      const script = x.utility !== undefined && SHELL_RX.test(rtName(x.utility)) && rest[0]?.t === '-c' ? rest[1] : null
+      if (script && !script.subs.length && inner(script.t)) return true
       if (x.file || !rtInputProven(env, parsed, seps, i)) return true
       if (x.utility === undefined || !rtXargsTargetsOutside(env, args.slice(0, x.at), x.utility, rest)) return true
       continue
@@ -2369,8 +2590,11 @@ export function runtimeTargetWrite(command, opts = {}, seed = null) {
     if (name === 'cd' || name === 'pushd') { if (args.some((a) => rtBadRef(env, a))) lostCwd = true; continue }
     // 4. a script handed to a shell as text
     if (name === 'eval') { if (args.length && inner(args.map((a) => a.t).join(' '))) return true }
+    else if (name === 'trap') { const s = args.find((a) => !a.t.startsWith('-')); if (s && !s.subs.length && inner(s.t)) return true }
     else if (SHELL_RX.test(name)) {
       const c = args.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a.t))
+      // a here-string is the script when no file is named
+      if (c === -1 && args.every((a) => a.t.startsWith('-'))) for (const r of redirs) if (r.op === '<<<' && !r.word.subs.length && inner(r.word.t)) return true
       if (c !== -1) { const s = args.slice(c + 1).find((a) => !a.t.startsWith('-')); if (s && !s.subs.length && inner(s.t)) return true }
       else if (i > 0 && seps[i - 1] === '|') {
         const prev = parsed[i - 1].words; const p = rtCommand(prev).k
@@ -2379,7 +2603,7 @@ export function runtimeTargetWrite(command, opts = {}, seed = null) {
     }
     // 5. a program that receives run-time words
     const own = [...words.slice(0, k), ...args]
-    const reader = !launched && rtReads(words[k].t, args)
+    const reader = !launched && (rtReads(words[k].t, args) || rtHarmless(env, words[k].t, args))
     if (!reader && (own.some((a) => rtBadRef(env, a) === 'stream') || rtBadRef(env, words[k]) === 'stream')) return true
     if (rtWritesThrough(name, args, (a) => Boolean(rtBadRef(env, a)))) return true
     if (!rtDestOutside(env, name, args, (a) => rtIsRuntime(env, a) && !rtNameOnly(env, a), false)) return true

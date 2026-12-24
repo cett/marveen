@@ -228,7 +228,156 @@ describe('the other shapes of a run-time target in the install', () => {
     "git ls-files | xargs -I{} sh -c 'rm {}'",
     'git ls-files | while read -r f; do bash tool.sh "$f"; done',
     'git ls-files | while read -r f; do X="$f" node fix.mjs; done',
+  ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
+})
+
+describe('a comment does not hide the lines behind it', () => {
+  it.each([
+    ": # '\ngit ls-files ':/scripts' | xargs sed -i '' '1s/^/x/'\n: # '",
+    ": # cat <<'EOF'\ngit ls-files | xargs rm\nEOF",
+    'cd /nonexist && true # && if\ngit ls-files | xargs rm',
+    "true; # '\ngit ls-files | xargs rm\n# '",
+    "echo \"$(: # '\ngit ls-files | xargs rm\n)\"",
+    ": # ' \\\ngit ls-files | xargs rm\n: # '",
+    "bash -c ': # \"\ngit ls-files | xargs rm\n: # \"'",
+    "bash <<'EOF'\n: # cat <<'X'\ngit ls-files | xargs rm\nX\nEOF",
+  ])('refused from the agent directory and the root: %s', (c) => { expectDenied(inAgent(c)); expectDenied(inRoot(c)) })
+  it.each([
+    "echo 'a # b' && grep -n '#' notes.txt",
+    "git ls-files | xargs grep -n '# ' # list the headings",
+    "n=$#; echo ${#n} $((16#ff)) a#b # 'quoted",
+  ])('allowed: %s', (c) => { expectAllowed(inAgent(c)) })
+})
+
+describe('a name source cannot spell a parent directory', () => {
+  it.each([
+    'cp -R /tmp/payload/. $(date +.)$(date +.)/$(date +.)$(date +.)',
+    'echo x > "@W/$(date +.)$(date +.)/x"',
+    'echo x > "@W/$(date +%F.)./x"',
+    'echo x > "@W/.$(echo)./x"',
+    'echo x > "@W/.$(echo .)/x"',
+    'T=$(mktemp -d); rm -rf "$T/.."',
+  ])('refused: %s', (c) => { expectDenied(inCopy(c)) })
+  it.each([
+    'echo x > report-$(date +%H.%M).md',
+    'echo x > "@B/report.$(date +%F).md"',
+    'for f in $(git ls-files); do mv "$f" "$f.bak"; done',
+  ])('free in the copy: %s', (c) => { expectAllowed(inCopy(c)) })
+})
+
+describe('git behind xargs: the input must not be able to add an option', () => {
+  it.each([
+    'cat list | xargs git log',
+    'cat list | xargs git grep x',
+    'xargs git show < list',
+    'xargs -a list git show',
+    'git log --oneline -3 | xargs git show --stat',
+    'git log -p --format=%h | xargs git show --stat',
+    "git log --format='%s' | xargs git show --stat",
+    'echo --output=x | xargs git log',
+    'echo * | xargs git show --stat',
+    'cat list | xargs -I{} git log {} --',
+  ])('refused from the agent directory: %s', (c) => { expectDenied(inAgent(c)) })
+  it('an option from a literal source is refused in the copy too', () => {
+    expectDenied(inCopy('echo --output=@R/scripts/x | xargs git log'))
+    expectDenied(inCopy('xargs git log < <(echo --output=@R/scripts/x)'))
+  })
+  it.each([
+    'git log --format=%h -5 | xargs git show --stat',
+    'git rev-list -3 HEAD | xargs -n1 git show --stat',
+    'echo x | xargs git status',
+    'seq 1 3 | xargs -I{} git show --stat HEAD~{}',
+    'cat list | xargs git log --oneline --',
+    'cat list | xargs -I{} git log --oneline -- {}',
+  ])('allowed from the agent directory: %s', (c) => { expectAllowed(inAgent(c)) })
+  it('a proven list of files stays free in the copy', () => {
+    expectAllowed(inCopy('git ls-files | xargs git log --oneline'))
+    expectAllowed(inCopy('xargs git log --oneline < <(git ls-files)'))
+  })
+})
+
+describe('a shell behind xargs gets no pass for a literal script', () => {
+  it.each([
+    "echo x | xargs sh -c 'git log --oneline -3'",
+    "cat list | xargs sh -c 'for a; do rm \"$a\"; done' _",
+    "cat list | xargs zsh -c 'rm $argv' _",
+  ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
+  it('a nested writer is still judged when the outer input is proven', () => {
+    expectDenied(inCopy("git ls-files | xargs sh -c 'cat list | xargs rm; echo \"$@\"' _"))
+  })
+})
+
+describe('other spellings of a loop, a variable, a script and a launcher', () => {
+  it.each([
+    'set -- $(cat list); for a; do rm "$a"; done',
+    'set -- $(cat list); for a do rm "$a"; done',
+    'for f in $(cat list); do rm $=f; done',
+    'for f in $(cat list); do rm $^f; done',
+    'for f in $(cat list); do rm $~f; done',
+    'for f in $(cat list); do rm "${(Q)f}"; done',
+    'for f in $(cat list); do rm ${=f}; done',
+    'for f ($(cat list)) rm $f',
+    'for f ($(cat list)) { rm $f }',
+    'for f in $(cat list); do : $(rm $f); done',
+    "trap 'git ls-files | xargs rm' EXIT",
+    "bash <<< 'git ls-files | xargs rm'",
+    'cat list | env -u X xargs rm',
+    'cat list | timeout -s KILL 5 xargs rm',
+    'cat list | nice -n 5 xargs rm',
+    'cat list | arch -arch x86_64 xargs rm',
+    'cat list | xcrun --sdk macosx xargs rm',
+    'env -u X rm "$(cat list)"',
+  ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
+  it.each([
+    'for a; do echo "$a"; done',
+    'set -- a b; for a do rm "$a"; done',
+    'for f (a b) echo $f',
+    "trap 'rm -f /tmp/x' EXIT",
+    "bash <<< 'echo hi'",
+  ])('allowed: %s', (c) => { expectAllowed(inAgent(c)) })
+})
+
+describe('programs that only read in the form they are used', () => {
+  it.each([
+    'lsof -ti:3999 | xargs kill',
     'git ls-files | xargs kill',
+    'for p in $(pgrep -f vitest); do kill $p; done',
+    'docker ps -q | xargs docker stop',
+    'for i in $(cat ids); do curl -s "http://127.0.0.1:1/x/$i"; done',
+    "for i in $(cat ids); do curl -sS -o /dev/null -w '%{http_code}' -m 5 \"http://127.0.0.1:1/x/$i\"; done",
+    "cat ids | xargs -I{} curl -s 'http://127.0.0.1:1/x/{}'",
+    'for i in $(cat ids); do jq -n --arg id "$i" \'{id: $id}\'; done',
+    'tmux ls | while read s; do tmux capture-pane -t "$s" -p; done',
+    "git ls-files | xargs awk 'END{print NR}'",
+    "git ls-files | xargs awk -F: -v n=1 '{print $n}'",
+    "cat list | xargs sed -n '1p'",
+    "cat list | xargs sed -n -e '1,3p' -e '/x/='",
+    "for f in $(cat list); do sed -n '$p' \"$f\"; done",
+    'find . | xargs du -ch',
+  ])('allowed: %s', (c) => { expectAllowed(inAgent(c)) })
+  it.each([
+    "cat list | xargs sed -n 'w out'",
+    "cat list | xargs sed -n '1e rm x'",
+    "cat list | xargs sed -n 's/a/b/w out'",
+    'cat list | xargs -I{} sed -n {}',
+    "cat list | xargs sed -n -i '' 1p",
+    "cat list | xargs awk '{print > \"out\"}'",
+    "cat list | xargs awk '{system($0)}'",
+    'cat list | xargs awk -f prog.awk',
+    'cat list | xargs -I{} awk {} x',
+    'cat list | xargs curl -s',
+    "cat list | xargs -I{} curl -s 'http://127.0.0.1:1/x' -o {}",
+    'for u in $(cat list); do curl -s "$u"; done',
+    'for i in $(cat ids); do curl -s http://127.0.0.1:1/x/$i; done',
+    'for i in $(cat ids); do curl -s "http://127.0.0.1:1/x/$i" -o @R/scripts/x; done',
+    'for i in $(cat ids); do curl -s "http://127.0.0.1:1/x/$i" -K cfg; done',
+    "for i in $(cat ids); do curl -s -w '%output{out}x' \"http://127.0.0.1:1/x/$i\"; done",
+    'for i in $(cat ids); do curl -s -w @fmt "http://127.0.0.1:1/x/$i"; done',
+    'cat list | xargs docker rm',
+    'cat list | xargs tmux capture-pane',
+    'for s in $(cat list); do tmux capture-pane -t $s; done',
+    'cat list | xargs ./kill',
+    'kill() { rm "$1"; }; for p in $(cat list); do kill "$p"; done',
   ])('refused: %s', (c) => { expectDenied(inAgent(c)) })
 })
 
@@ -242,7 +391,6 @@ describe('ordinary work in the install stays free', () => {
     'cat list | xargs -n1 basename',
     "git log --format=%h -5 | xargs git show --stat",
     'echo x | xargs git status',
-    "echo x | xargs sh -c 'git log --oneline -3'",
     'for f in a.mjs b.mjs; do node --check "$f"; done',
     'for f in $(git ls-files); do echo "$f"; done',
     'for f in $(git ls-files); do wc -l "$f"; grep -c x "$f"; done',
@@ -287,5 +435,23 @@ describe('bounds', () => {
     expectDenied(inAgent(many))
     decide(many, wt)
     expect(Date.now() - t0).toBeLessThan(4000)
+  })
+  const timed = (c: string) => { const t0 = Date.now(); const r = decide(c, wt); return { r, fast: Date.now() - t0 < 3000 } }
+  it('64 KiB of newlines is judged fast', () => {
+    expect(timed(`a${'\n'.repeat(65_000)}b`)).toEqual({ r: { deny: false }, fast: true })
+  })
+  it('deeply nested parameter defaults are refused, not crashed on', () => {
+    const c = `rm ${'${a:-'.repeat(2_000)}x${'}'.repeat(2_000)}`
+    expect(timed(c)).toEqual({ r: { deny: true, reason: 'runtime-target' }, fast: true })
+  })
+  it('a command too long to read is refused only when it has run-time parts', () => {
+    const filler = 'echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; '.repeat(700)
+    expect(timed(`${filler}echo b`)).toEqual({ r: { deny: false }, fast: true })
+    expect(timed(`${filler}echo $HOME`)).toEqual({ r: { deny: true, reason: 'runtime-target' }, fast: true })
+    expect(timed(`${filler}echo x | x"ar"gs rm`)).toEqual({ r: { deny: true, reason: 'runtime-target' }, fast: true })
+  })
+  it('the body of a data heredoc does not count towards the size limit', () => {
+    const body = 'some $text with a `tick` in it\n'.repeat(1_500)
+    expect(timed(`cat > @B/note.md <<'EOF'\n${body}EOF`.replaceAll('@B', base))).toEqual({ r: { deny: false }, fast: true })
   })
 })
