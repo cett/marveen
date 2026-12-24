@@ -58,6 +58,16 @@ Extract a version for release: `npm run release-notes -- <version>`
   warning is logged. Before, an empty value made the key empty. Setting a new key invalidates the view tokens in flight (they
   live five minutes).
 
+### Configuration: saved settings apply again on PostgreSQL
+
+- On PostgreSQL, a setting saved on the dashboard was not applied at start: the boot read of the saved values ran without the
+  privileged context that the table requires, so the saved value was ignored and the .env value or the default was used. The
+  read now runs in a privileged context. After the upgrade, a value saved earlier takes effect at the next start, and it
+  overrides the .env value for these eight keys: SCHEDULER_TZ, DASHBOARD_PUBLIC_URL, OLLAMA_URL, HEARTBEAT_AGENT_ENABLED,
+  HEARTBEAT_CALENDAR_ACCOUNT, DEFAULT_AGENT_MODEL, SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED. Before the first
+  start after the upgrade, check the first six on the Settings page. SUBAGENT_INBOX_TEE and SUBAGENT_TELEGRAM_WAKE_ENABLED are
+  not shown there; they apply only if the system_config table has a row with that key.
+
 ### CI: the Python tests run only when a change can reach them
 
 - A pull request that touches only the application sources, the web files or the documentation skips the full Python test

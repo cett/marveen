@@ -6,11 +6,16 @@
 // an empty snapshot. Every other failure throws, and the message names no URL and no password. The match is on the error
 // code, never on the message text.
 //
-// The one query (SYSTEM_CONFIG_QUERY) is the place a privileged read goes: system_config is a global table, and the
-// row-level security step (plan/pg-rls, class D2) changes this one query, nothing else.
+// The read runs in one transaction in a privileged context (SNAPSHOT_CONTEXT_SQL, then SYSTEM_CONFIG_QUERY). system_config is
+// FORCE row-level security and privileged-only: with no context the app role sees no row, and every stored setting is
+// silently ignored. The context is set with set_config(..., true), so it is transaction-local and lasts for this one read.
 import pg from 'pg'
 
 export const SYSTEM_CONFIG_QUERY = 'SELECT key, value FROM system_config'
+
+// app.privileged() is app.role IN ('system', 'admin'): the snapshot is the system's own read, not a user's.
+export const SNAPSHOT_CONTEXT_SQL =
+  "SELECT set_config('app.role', 'system', true), set_config('app.job', 'config-snapshot', true)"
 
 const UNDEFINED_TABLE = '42P01'
 
@@ -37,14 +42,21 @@ export async function loadSystemConfigSnapshot(url: string, connectTimeoutMs = 5
   // missing file or a malformed URL throws here, and that raw message carries the path or the URL. Out here it would escape the
   // fixed message below and reach the caller (the with-config runner) as it is.
   let client: pg.Client | undefined
+  let connected = false
   try {
     client = new pg.Client({ connectionString: url, connectionTimeoutMillis: connectTimeoutMs })
     await client.connect()
+    connected = true
+    await client.query('BEGIN')
+    await client.query(SNAPSHOT_CONTEXT_SQL)
     const res = await client.query(SYSTEM_CONFIG_QUERY)
+    await client.query('COMMIT')
     const out: Record<string, string> = {}
     for (const row of res.rows as { key: string; value: string }[]) out[row.key] = row.value
     return out
   } catch (err) {
+    // an open transaction (a failed read inside BEGIN) is rolled back; a client that never connected has none to roll back
+    if (connected && client) await client.query('ROLLBACK').catch(() => { /* already aborted or closed */ })
     if (codeOf(err) === UNDEFINED_TABLE) return {}
     throw new Error(`system_config snapshot could not be read (${reasonOf(err)})`)
   } finally {
