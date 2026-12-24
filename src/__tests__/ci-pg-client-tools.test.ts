@@ -41,6 +41,13 @@ describe('pg-parity installs the PostgreSQL client tools the restore drill needs
     expect((doc.jobs['pg-parity'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
   })
 
+  it('the matrix suite step runs exactly the leg command, with no if and no continue-on-error (a leg must not pass by skipping)', () => {
+    const suite = steps.find((s) => s.run === '${{ matrix.leg.command }}') as Record<string, unknown> | undefined
+    expect(suite, 'a step that runs the matrix leg command').toBeDefined()
+    expect(suite).not.toHaveProperty('if')
+    expect(suite).not.toHaveProperty('continue-on-error')
+  })
+
   it('installs the major of the service image (a client of another major makes the drill refuse to run)', () => {
     expect(install).toContain(`postgresql-client-${serverMajor()}`)
     expect(install).not.toMatch(new RegExp(`postgresql-client-(?!${serverMajor()}\\b)\\d+`))
