@@ -88,6 +88,8 @@ Three passwords, each with one home:
 
 The three roles keep their own rights; only the password is shared. A rotation of the shared password touches three roles and three files, and a partial change makes the nightly dump or the restore drill fail without a visible error, so the change is done in one step (see Rotation). The serving role has no line in `~/.pgpass`: a fourth place to change would be one more chance to miss one.
 
+Agents cannot read or change these files: the read guard refuses every tool call that names a `.pgpass*` file or `pg_hba.conf`, a `PGPASSFILE=~/.pgpass...` prefix included. The commands below that name them are for the operator's own terminal. The scripts (nightly dump, restore drill, `pre-modify-backup.sh`, `doctor.sh`) work unchanged, and a client finds `~/.pgpass` on its own without being told.
+
 Set a password with the `\password` command of `psql`, which prompts twice and keeps the value out of the command line. Never use `ALTER ROLE ... PASSWORD '...'` typed into a shell or a script: the shell history keeps it, and with `log_statement` on, the server log does too. Do not export `PGPASSWORD` in any environment.
 
 ### The six lines

@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Tier C of scripts/hooks/secret-read-gate.py: the database password and access files.
+
+`.pgpass`, `.pgpass-*`, `.pgpass.*` and `pg_hba.conf` are guarded by file name, wherever they lie. The gate runs as a
+subprocess inside a throw-away install tree with a throw-away HOME, fed a JSON hook payload on stdin. The files it sees
+are fixtures: no real password or access file is ever opened.
+
+Run: python3 <thisfile>   (SECRET_GATE_PATH names a gate file other than scripts/hooks/secret-read-gate.py)
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.dirname(HERE)
+GATE_SRC = os.environ.get('SECRET_GATE_PATH') or os.path.join(SCRIPTS, 'hooks', 'secret-read-gate.py')
+GENERIC = 'a database password or access file is not for an agent to read or change'
+SECRET = 'line-' + 'e7' * 16
+
+# Refused: the text names the file.
+BASH_REFUSED = [
+    'cat ~/.pgpass',
+    'cat $HOME/.pgpass-marveen-backup',
+    'cat "${HOME}/.pgpass"',
+    'cd ~ && head .pgpass-marveen-drill',
+    'cat ~/.pgpass.bak',
+    'cat ~/.PGPASS',
+    'cat ~/.pg*',
+    'cat ~/.pgpa?s',
+    'cat ~/.pgpass-*',
+    'cat /nowhere/.pgpass-marveen-*',
+    'cat /nowhere/.pg*',
+    'cat /nowhere/.pgpa?s',
+    'cat /nowhere/.pg{pass,x}',
+    'grep . ~/.pgpass*',
+    "find / -name '*pgpass*' -exec cat {} +",
+    'cp ~/.pgpass /tmp/x',
+    "PGPASSFILE=~/.pgpass-marveen-backup psql -c 'select 1'",
+    "psql -c '\\! cat ~/.pgpass'",
+    "psql -c '\\! cat ~/.pgpass | head -1'",
+    'echo "$(<~/.pgpass)"',
+    'F=.pgpass; cat ~/$F',
+    "bash -c 'cat .pgpass'",
+    'tar cf /tmp/a.tar ~/.pgpass',
+    'echo x >> /tmp/d/pg_hba.conf',
+    "sed -i '' 's/trust/scram-sha-256/' /tmp/d/pg_hba.conf",
+    'mv x pg_hba.conf',
+    'cat /nowhere/pg_hba*',
+    'cat /nowhere/*hba*',
+    'cat /nowhere/pg_*.conf',
+    "python3 -c \"open('/tmp/d/pg_hba.conf','w')\"",
+    'cat /tmp/d/PG_HBA.CONF',
+]
+
+# Refused: the expansion or a link reaches a fixture.
+BASH_REFUSED_ON_DISK = [
+    'cat ~/.*',
+    'cat data/*.conf',
+    'cat data/*',
+    'cat work/link-pass',
+    'cat work/link-hba',
+    'cat work/*',
+]
+
+BASH_ALLOWED = [
+    'bash scripts/pg-restore-drill.sh',
+    'bash scripts/pre-modify-backup.sh --pg-dump',
+    'bash scripts/doctor.sh',
+    "PGPASSFILE=/nonexistent/x psql -c 'select 1'",
+    'cat pgpass-test',
+    'cat pgpass-*',
+    "psql -Atc 'show hba_file'",
+    'grep -n pgpass docs/pg-provisioning.md',
+    "grep -rn 'pg_hba.conf' docs",
+    'git diff -- docs/pg-provisioning.md',
+    "git commit -m 'guard the .pgpass files and pg_hba.conf'",
+    "echo 'see the .pgpass file'",
+    # a loose glob names no database file, and the shell does not expand it to a dotfile
+    'du -sh ~/*',
+    'ls ~/*',
+    'cat empty/*.conf',
+    'ls /nowhere/pg_*',
+    'ls /nowhere/*.conf',
+    "sed 's/.*//' docs/pg-provisioning.md",
+    'cat ~/.pgsql_history',
+    'cat docs/pg_hba.conf.sample',
+]
+
+# (tool, tool_input) pairs; {home} is the throw-away HOME.
+TOOLS_REFUSED = [
+    ('Read', {'file_path': '{home}/.pgpass'}),
+    ('Read', {'file_path': '~/.pgpass-marveen-backup'}),
+    ('Edit', {'file_path': '{home}/.pgpass', 'old_string': 'a', 'new_string': 'b'}),
+    ('Write', {'file_path': '/tmp/d/pg_hba.conf', 'content': 'x'}),
+    ('Edit', {'file_path': '/tmp/d/pg_hba.conf', 'old_string': 'a', 'new_string': 'b'}),
+    ('Read', {'file_path': 'work/link-pass'}),
+    ('Grep', {'pattern': '.', 'path': '{home}/.pgpass'}),
+    ('Grep', {'pattern': '.', 'path': '{home}', 'glob': '.pgpass*'}),
+    ('mcp__filesystem__read_multiple_files', {'paths': ['docs/pg-provisioning.md', '{home}/.pgpass']}),
+    ('mcp__filesystem__move_file', {'source': '/tmp/x', 'destination': '/tmp/d/pg_hba.conf'}),
+    ('mcp__some__tool', {'argument': '{home}/.pgpass'}),
+    # the file is not there to be expanded: the name or the glob alone decides
+    ('Read', {'file_path': '/nowhere/.PGPASS'}),
+    ('Write', {'file_path': '/nowhere/PG_HBA.CONF', 'content': 'x'}),
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '.pgpass-marveen-*'}),
+    ('Grep', {'pattern': '.', 'path': '/nowhere', 'glob': '.pgpass.?'}),
+]
+
+TOOLS_ALLOWED = [
+    ('Read', {'file_path': 'docs/pg-provisioning.md'}),
+    ('Write', {'file_path': 'docs/note.md', 'content': 'the .pgpass file and pg_hba.conf\nare guarded\n'}),
+    ('Grep', {'pattern': 'pg_hba.conf', 'path': 'docs'}),
+    ('mcp__some__tool', {'argument': '/nowhere/.pgpass'}),      # no such file: the field does not say it is a path
+]
+
+
+class TierC(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix='secret-pg-'))
+        cls.root = os.path.join(cls.tmp, 'install')
+        cls.home = os.path.join(cls.tmp, 'home')
+        for d in ('scripts/hooks', 'store', 'agents', 'docs', 'data', 'empty', 'work'):
+            os.makedirs(os.path.join(cls.root, d))
+        os.makedirs(cls.home)
+        shutil.copy(GATE_SRC, os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py'))
+        cls.gate = os.path.join(cls.root, 'scripts/hooks/secret-read-gate.py')
+        for path in (os.path.join(cls.home, '.pgpass'), os.path.join(cls.home, '.pgpass-marveen-backup'),
+                     os.path.join(cls.home, '.pgpass-marveen-drill'), os.path.join(cls.root, 'data', 'pg_hba.conf')):
+            with open(path, 'w') as f:
+                f.write(SECRET)
+        for rel in ('docs/pg-provisioning.md', 'data/postgresql.conf', 'empty/other.conf', 'pgpass-test'):
+            with open(os.path.join(cls.root, rel), 'w') as f:
+                f.write('x\n')
+        os.symlink(os.path.join(cls.home, '.pgpass'), os.path.join(cls.root, 'work/link-pass'))
+        os.symlink('../data/pg_hba.conf', os.path.join(cls.root, 'work/link-hba'))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_gate(self, tool, tool_input):
+        env = dict(os.environ, HOME=self.home)
+        payload = json.dumps({'tool_name': tool, 'tool_input': tool_input, 'cwd': self.root})
+        return subprocess.run([sys.executable, self.gate], input=payload, capture_output=True, text=True, env=env, timeout=30)
+
+    def assert_refused(self, tool, tool_input):
+        r = self.run_gate(tool, tool_input)
+        self.assertEqual(r.returncode, 2, '%s %r was allowed' % (tool, tool_input))
+        self.assertIn(GENERIC, r.stderr)
+        # the family only: neither the suffix of the file name, a directory nor the content is echoed
+        for leak in ('marveen', self.tmp, SECRET):
+            self.assertNotIn(leak, r.stderr)
+
+    def assert_allowed(self, tool, tool_input):
+        r = self.run_gate(tool, tool_input)
+        self.assertEqual((r.returncode, r.stderr), (0, ''), '%s %r' % (tool, tool_input))
+
+    def filled(self, tool_input):
+        return json.loads(json.dumps(tool_input).replace('{home}', self.home))
+
+    def test_bash_naming_the_file_is_refused(self):
+        for cmd in BASH_REFUSED:
+            with self.subTest(cmd=cmd):
+                self.assert_refused('Bash', {'command': cmd})
+
+    def test_bash_reaching_the_file_on_disk_is_refused(self):
+        for cmd in BASH_REFUSED_ON_DISK:
+            with self.subTest(cmd=cmd):
+                self.assert_refused('Bash', {'command': cmd})
+
+    def test_bash_that_only_uses_or_mentions_is_allowed(self):
+        for cmd in BASH_ALLOWED:
+            with self.subTest(cmd=cmd):
+                self.assert_allowed('Bash', {'command': cmd})
+
+    def test_file_tools_are_refused(self):
+        for tool, tool_input in TOOLS_REFUSED:
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assert_refused(tool, self.filled(tool_input))
+
+    def test_file_tools_on_other_files_are_allowed(self):
+        for tool, tool_input in TOOLS_ALLOWED:
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assert_allowed(tool, self.filled(tool_input))
+
+
+if __name__ == '__main__':
+    unittest.main()

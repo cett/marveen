@@ -21,6 +21,13 @@ reason names the file only and says "a token file is not for an agent to read or
 directory lets a legitimate recursive search through. A recipe that names a dotted token file is a recipe to change
 (run a script that reads it), not an exemption in the gate.
 
+TIER C, the database password and access files: `.pgpass`, `.pgpass-*`, `.pgpass.*` and `pg_hba.conf`, by FILE NAME
+wherever they lie (reading and writing alike; reading pg_hba.conf is refused too, `SHOW hba_file` and the doctor
+script stay the way to diagnose it). Reached by the name as the last component of a path word, a link to such a file, a
+name glued inside a longer word, a glob whose letters point at it (`.pg*`, `*pgpass*`, `pg_hba*`), and any glob whose
+expansion holds one (a dotfile only behind a written dot). Scripts that use the files without naming them are not
+touched. Not covered: a hard link, a recursive reader over a directory that merely holds one, and a name in free text.
+
 What it refuses (exit 2, the reason on stderr):
 
   * ANY tool other than Bash (Read, Edit, Write, NotebookEdit, the MCP file tools such as
@@ -1665,11 +1672,70 @@ def _word_reaches(word: str, cwd: str, by_text: bool = True):
     """The protected file a shell word reaches (itself, through a link, or through a glob); None when none."""
     if not word or (word.startswith('-') and '/' not in word):
         return None
-    for c in _expand_word(word, cwd):
+    expanded = _expand_word(word, cwd)
+    for c in expanded:
         f = _protected_hit(c, cwd, by_text)
         if f:
             return f
-    return _tier_b_glob_selects(word, cwd)
+    return _tier_b_glob_selects(word, cwd) or _tier_c_reaches(word, expanded, cwd, by_text)
+
+
+# TIER C, the database password and access files. They are guarded by FILE NAME, wherever they lie (their directory is
+# per user and per install), so there is no path or inode list: `.pgpass` and every `.pgpass-*` / `.pgpass.*`, and
+# `pg_hba.conf`. Their TEXT in a sentence is not a path, the same as for a tier B name.
+_TIER_C_NAME = re.compile(r'(?P<pgpass>\.pgpass(?:[-.].*)?)|(?P<hba>pg_hba\.conf)', re.I | re.S)
+_TIER_C_EMBEDDED = re.compile(r"(?:^|[/'\"(=:`$<>])(?:(?P<pgpass>\.pgpass(?:[-.][\w.\-]*)?)|(?P<hba>pg_hba\.conf))(?![\w.\-])", re.I)
+
+
+def _tier_c_file(m) -> Protected:
+    name = '.pgpass' if m.group('pgpass') else 'pg_hba.conf'      # the family only: what follows `.pgpass` is never echoed
+    return Protected(name, os.path.join(os.path.expanduser('~'), name), 'C')
+
+
+def _tier_c_glob(seg: str):
+    """The tier C file the glob `seg` (the last segment of a word) could select, judged from its text (the file may
+    not be visible from here). Only a glob whose own letters point at the file counts: `*`, `.*` or `*.conf` name no
+    database file, and what they match on disk is judged from the expansion."""
+    if not re.search(r'[*?\[]', seg):
+        return None
+    pat = seg.lower()
+    prefix = re.split(r'[*?\[]', pat, maxsplit=1)[0]
+    letters = re.sub(r'\[[^\]]*\]|[*?\[]', '', pat)
+    if (prefix.startswith('.pg') and ('.pgpass'.startswith(prefix) or prefix.startswith(('.pgpass-', '.pgpass.')))) \
+            or ('pgpass' in letters and _may_match_name(pat, '.pgpass')):
+        return Protected('.pgpass', os.path.join(os.path.expanduser('~'), '.pgpass'), 'C')
+    if ('hba' in letters or prefix.startswith('pg_h') or ('pg' in letters and 'conf' in letters)) and _may_match_name(pat, 'pg_hba.conf'):
+        return Protected('pg_hba.conf', os.path.join(os.path.expanduser('~'), 'pg_hba.conf'), 'C')
+    return None
+
+
+def _tier_c_reaches(word: str, expanded: list, cwd: str, by_text: bool):
+    """The tier C file a shell word names (`by_text`) or reaches on disk (`expanded`, itself or through a link)."""
+    typed = os.path.basename(os.path.expanduser(_unwrap_file_url(word)).rstrip('/')).replace('\\', '')
+    if by_text:
+        for alt in _brace_expand(typed):
+            f = _tier_c_glob(alt)
+            if f:
+                return f
+    for c in expanded:
+        path = _unwrap_file_url(c)
+        base = os.path.basename(path.rstrip('/'))
+        if base.startswith('.') and not typed.startswith('.'):
+            continue      # the expansion lists dotfiles; a shell glob picks them up only behind a written dot
+        path = _absolute(path, cwd)
+        m = _TIER_C_NAME.fullmatch(base)
+        if m and (by_text or os.path.lexists(path)):
+            return _tier_c_file(m)
+        if os.path.islink(path):
+            m = _TIER_C_NAME.fullmatch(os.path.basename(_real(path)))
+            if m:
+                return _tier_c_file(m)
+    return None
+
+
+def _embedded_tier_c(w: str):
+    m = _TIER_C_EMBEDDED.search(w)
+    return _tier_c_file(m) if m else None
 
 
 def _has_flag(toks: list, short: str, longs: tuple) -> bool:
@@ -3384,6 +3450,9 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                     f = _embedded_token(reading)
                     if f:
                         deny('a path in the command names a token file', f)
+                    f = _embedded_tier_c(reading)
+                    if f:
+                        deny('a path in the command names a database password or access file', f)
         _judge_heads(typed, cwd)
     bodies = _find_bodies(plain_cmd[:MAX_TEXT])
     if bodies is None:
@@ -3442,7 +3511,10 @@ def main() -> None:
     try:
         decide(sys.stdin.read())
     except Block as why:
-        if why.protected is not None and why.protected.tier == 'B':
+        if why.protected is not None and why.protected.tier == 'C':
+            # tier C: the file family only (never a path or content)
+            sys.stderr.write('SECRET READ GATE: BLOCKED -- a database password or access file is not for an agent to read or change (%s).\n' % why.protected.name)
+        elif why.protected is not None and why.protected.tier == 'B':
             # tier B: generic wording, the file NAME only (never a path, an agent id or content)
             sys.stderr.write('SECRET READ GATE: BLOCKED -- a token file is not for an agent to read or change (%s).\n' % why.protected.name)
         else:
