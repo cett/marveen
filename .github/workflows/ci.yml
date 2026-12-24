@@ -391,8 +391,8 @@ jobs:
           exit $fail
 
   python-tests:
-    # The Python tests of the old `gates` job, over three runners. The matrix index gives the shard
-    # (strategy.job-index + 1 of strategy.job-total), so the number of shards is written once, in the matrix. Each shard
+    # The Python tests of the old `gates` job, over three runners. The matrix value is the shard number and
+    # strategy.job-total the number of shards, so the matrix list is the one place to change (1..N, no gap). Each shard
     # computes the same split of the test files and checks it (scripts/run-python-tests.sh -s): a file in two shards, a
     # file in none, or an empty shard fails the shard. The required context `test` needs every shard, so a skipped,
     # cancelled or failed shard is red there. The slow cells of secret-read-gate-heads run in `gates-slow`, as before.
@@ -462,7 +462,7 @@ jobs:
         # REQUIRE_ZSH=1: the secret-read gate tests fail when zsh is missing or when any of their cells is skipped (no silent skip).
         env:
           REQUIRE_ZSH: '1'
-          SHARD: ${{ strategy.job-index + 1 }}/${{ strategy.job-total }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: bash scripts/run-python-tests.sh -j 4 -s "$SHARD"
 
   gates-slow:

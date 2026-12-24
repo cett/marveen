@@ -35,7 +35,8 @@ describe('the python-tests shard job', () => {
     expect(doc.jobs['python-tests'], 'a job named python-tests exists').toBeDefined()
     expect(needsOf('python-tests')).toEqual(['build-checks'])
     expect(doc.jobs['python-tests'].strategy?.['fail-fast']).toBe(false)
-    expect(doc.jobs['python-tests'].strategy?.matrix?.shard).toHaveLength(3)
+    // the numbers 1..N: a repeated or missing number would leave a part of the files unrun
+    expect(doc.jobs['python-tests'].strategy?.matrix?.shard).toEqual([1, 2, 3])
   })
 
   it('has no job-level if and no job-level continue-on-error, so no shard can be skipped or hidden as a whole', () => {
@@ -43,10 +44,17 @@ describe('the python-tests shard job', () => {
     expect(doc.jobs['python-tests']['continue-on-error']).toBeUndefined()
   })
 
-  it('takes its shard from the matrix (job-index + 1 of job-total), so the count is written once', () => {
+  it('takes its shard from the matrix (its number of job-total), so the count is written once', () => {
     const step = stepNamed('python-tests', 'Python tests (shard)')
-    expect(step.env?.SHARD).toBe('${{ strategy.job-index + 1 }}/${{ strategy.job-total }}')
+    expect(step.env?.SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}')
     expect(step.run).toContain('-s "$SHARD"')
+  })
+
+  it('no workflow expression does arithmetic: GitHub has no such operator and refuses the whole file, so no job starts', () => {
+    const arithmetic = (text: string): string[] =>
+      [...text.matchAll(/\$\{\{(.*?)\}\}/gs)].map((m) => m[1].replace(/'[^']*'/g, "''")).filter((e) => /[+/%]|\s[-*]\s/.test(e))
+    expect(arithmetic('${{ strategy.job-index + 1 }}')).toHaveLength(1)
+    expect(arithmetic(CI_TEXT)).toEqual([])
   })
 
   it('runs the Python tests with REQUIRE_ZSH=1, like gates did, and no continue-on-error on the step', () => {
