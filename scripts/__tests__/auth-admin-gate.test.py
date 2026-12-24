@@ -2021,7 +2021,10 @@ RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
     'env -S "npx $T"', 'env -S"npx $T"', 'env --split-string="npx $T"', 'env -S "npx -y $T x"', 'env -S "npx ${TOOL} x"',
     'env -S "pnpm dlx $T"', 'env -S "$CMD"', 'npx -c "$C"', 'npx -c "$(cat cmd.txt)"', 'npm exec -c "$C"', 'npx --call="$C"',
     'npx -c "npx $T"', 'npx -c "$T scripts/x.ts"',
-    't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI)]
+    't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI,
+    # the earlier literal still counts: a loop or a `read` does not clear a protected name
+    'f=scripts/agent-tokens.ts; for f in $f; do npx tsx $f issue; done', 'f=scripts/agent-tokens.ts; read f < /dev/null; npx tsx "$f" issue',
+    'f=scripts/agent-tokens.ts; read f; tsx ${f} issue')]
 RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
     'git ls-files | xargs npx eslint', 'git ls-files | xargs npx vitest run', 'git ls-files | xargs -n1 npx -y prettier --write',
     'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',

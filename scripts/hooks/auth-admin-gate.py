@@ -707,8 +707,8 @@ def lex(cmd, state):
                     wdyn = True
                     continue
                 if c == '$':
-                    i = _expand_var(cmd, i, parts, vars_get, False, lambda: None)
-                    if parts and parts[-1] is None:
+                    i = _expand_var(cmd, i, parts, vars_get, False, state.stale)
+                    if parts and parts[-1] in (None, _UNKNOWN):
                         parts[-1] = _UNKNOWN
                         wdyn = True
                     continue
@@ -749,12 +749,13 @@ def lex(cmd, state):
             continue
         if ch == '$':
             before = len(parts)
-            i = _expand_var(cmd, i, parts, vars_get, True, lambda: None)
+            i = _expand_var(cmd, i, parts, vars_get, True, state.stale)
             has_word = True
             if len(parts) > before and parts[-1] is None:
                 parts[-1] = _UNKNOWN
                 wdyn = True
             elif len(parts) > before:
+                wdyn = wdyn or parts[-1] == _UNKNOWN
                 wsplit = True
             continue
         if ch in '<>' and cmd.startswith('<(', i) or ch == '>' and cmd.startswith('>(', i):
@@ -847,9 +848,9 @@ def lex(cmd, state):
     return segs
 
 
-def _expand_var(cmd, i, parts, vars_get, unquoted, _unused):
+def _expand_var(cmd, i, parts, vars_get, unquoted, stale):
     """Expand the $... at cmd[i]. Appends the value to parts, or None when unknown.
-    Returns the new index."""
+    A value whose name is in `stale` is followed by _UNKNOWN. Returns the new index."""
     n = len(cmd)
     j = i + 1
     if j >= n:
@@ -863,6 +864,8 @@ def _expand_var(cmd, i, parts, vars_get, unquoted, _unused):
         name = cmd[j + 1:k]
         val = vars_get(name) if _NAME.fullmatch(name) else None
         parts.append(val if val is not None else None)
+        if val is not None and name in stale:
+            parts.append(_UNKNOWN)
         return k + 1
     # zsh flags in front of the name (`$=x`, `$^x`, `$~x`): what they build from the value is not followed
     k = j
@@ -876,6 +879,8 @@ def _expand_var(cmd, i, parts, vars_get, unquoted, _unused):
     if m:
         val = vars_get(m.group())
         parts.append(val if val is not None else None)
+        if val is not None and m.group() in stale:
+            parts.append(_UNKNOWN)
         return m.end()
     if cmd[j] in '0123456789@*#?$!-':
         parts.append(None)
@@ -889,12 +894,11 @@ def _apply_assigns(seg, state):
     `export`/`declare`/`readonly`/`local` NAME=value do too. A prefix assignment before a
     command (X=1 cmd) is only that command's environment."""
     head = _strip_head(seg.words)
-    # a loop variable or a `read` variable replaces an earlier literal value with one the gate does not follow
+    # a loop or a `read` may replace an earlier literal value with one the gate does not follow. The literal is KEPT (it
+    # may still be what runs, and the name rules read it); the word built from it only counts as run-time as well.
     if head and head[0].text in ('for', 'select', 'read'):
         names = head[1:2] if head[0].text != 'read' else head[1:]
-        for w in names:
-            if _NAME.fullmatch(w.text) and (w.text in state.vars or len(state.vars) < 256):
-                state.vars[w.text] = None
+        state.stale.update(w.text for w in names if w.text in state.vars)
     if seg.assigns and not seg.words:
         for name, val in seg.assigns:
             if len(state.vars) < 256:
@@ -914,6 +918,7 @@ class State(object):
     def __init__(self, cwd):
         self.budget = Budget()
         self.vars = {}
+        self.stale = set()          # variables a loop or a `read` may have replaced (see _apply_assigns)
         self.cwd = cwd or os.getcwd()
         self.seen_files = set()
         self.isolated_cli = False
