@@ -462,7 +462,7 @@ if [[ -n "${KEEP}" ]]; then
   if [[ "${HOLD}" -eq 1 ]]; then
     echo "backup: NOTICE -- ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}); nothing is pruned in this run; the same count prunes on a later run after ${PENDING_MIN_AGE_S} seconds" >&2
     if ! notify_main "[backup] ${TO_PRUNE} archives would be pruned (BACKUP_KEEP=${KEEP}, last applied=${APPLIED:-none}). Nothing was pruned in this run. The same count prunes on a later run, once it has waited 6 hours, unless BACKUP_KEEP changes again."; then
-      echo "backup: ERROR -- retention held and the main agent could not be notified; every archive is kept and the count is not recorded as pending" >&2
+      echo "backup: the archive was created, but the retention is held and the main agent could not be notified (ERROR): every archive is kept and the count is not recorded as pending" >&2
       exit 3
     fi
     if [[ "${PENDING}" != "${KEEP}" ]]; then
