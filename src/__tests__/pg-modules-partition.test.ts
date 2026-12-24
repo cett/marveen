@@ -147,18 +147,18 @@ describe('the PG module run is wired', () => {
     expect(pkg.scripts['test:pg-modules']).toBe('vitest run --config vitest.pg-modules.config.ts')
   })
 
-  it('the pg-parity CI job runs it as a matrix leg, and the default jobs do not carry it', () => {
+  it('the pg-suite CI job runs it as a matrix leg, and the default jobs do not carry it', () => {
     const doc = yamlLoad(readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf-8')) as {
       jobs: Record<string, { steps?: { run?: string }[]; strategy?: { matrix?: { leg?: { command?: string }[] } } }>
     }
-    // the module run is a matrix leg of pg-parity: its command is the leg's, not a step's own text
+    // the module run is a matrix leg of pg-suite: its command is the leg's, not a step's own text
     const legCommands = (job: string): string[] => (doc.jobs[job]?.strategy?.matrix?.leg ?? []).map((l) => l.command ?? '')
     const mentions = (job: string): boolean =>
       legCommands(job).some((c) => c.includes('test:pg-modules')) || (doc.jobs[job]?.steps ?? []).some((s) => (s.run ?? '').includes('test:pg-modules'))
-    expect(legCommands('pg-parity')).toContain('npm run test:pg-modules')
-    expect(legCommands('pg-parity')).toContain('npm run test:pg-modules-app')
+    expect(legCommands('pg-suite')).toContain('npm run test:pg-modules')
+    expect(legCommands('pg-suite')).toContain('npm run test:pg-modules-app')
     for (const job of Object.keys(doc.jobs)) {
-      if (job !== 'pg-parity') expect(mentions(job)).toBe(false)
+      if (job !== 'pg-suite') expect(mentions(job)).toBe(false)
     }
   })
 
@@ -166,7 +166,7 @@ describe('the PG module run is wired', () => {
     const doc = yamlLoad(readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf-8')) as {
       jobs: Record<string, { steps?: Record<string, unknown>[] }>
     }
-    const suite = (doc.jobs['pg-parity']?.steps ?? []).filter((s) => s.run === '${{ matrix.leg.command }}')
+    const suite = (doc.jobs['pg-suite']?.steps ?? []).filter((s) => s.run === '${{ matrix.leg.command }}')
     expect(suite, 'exactly one step runs the leg command').toHaveLength(1)
     expect(suite[0]).not.toHaveProperty('if')
     expect(suite[0]).not.toHaveProperty('continue-on-error')

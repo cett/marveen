@@ -1,4 +1,4 @@
-// The pg-parity job runs the restore-drill test (scripts/__tests__/pg-restore-drill.pg.test.ts), which needs the REAL
+// The pg-suite job runs the restore-drill test (scripts/__tests__/pg-restore-drill.pg.test.ts), which needs the REAL
 // pg_dump / pg_restore / psql of the SERVER's major and treats a missing client as an error, never a skip. The runner has no such
 // client in a place the test looks, so the job installs it. This file pins that wiring: the step exists, it runs before the PG
 // tests, it installs the major of the service image, and it refuses a client of any other major. No network, no PostgreSQL.
@@ -12,7 +12,7 @@ const ROOT = path.resolve(__dirname, '..', '..')
 interface Step { name?: string; run?: string }
 interface Job { steps?: Step[]; services?: Record<string, { image?: string }> }
 const doc = yamlLoad(readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf-8')) as { jobs: Record<string, Job> }
-const job = doc.jobs['pg-parity']
+const job = doc.jobs['pg-suite']
 const steps = job.steps ?? []
 const indexOfRun = (needle: string): number => steps.findIndex((s) => (s.run ?? '').includes(needle))
 
@@ -23,7 +23,7 @@ function serverMajor(): number {
   return Number(m![1])
 }
 
-describe('pg-parity installs the PostgreSQL client tools the restore drill needs', () => {
+describe('pg-suite installs the PostgreSQL client tools the restore drill needs', () => {
   const at = indexOfRun('postgresql-client-')
   const install = steps[at]?.run ?? ''
 
@@ -34,11 +34,11 @@ describe('pg-parity installs the PostgreSQL client tools the restore drill needs
   })
 
   it('runs the three PostgreSQL suites as matrix legs that cannot be skipped and do not cancel each other', () => {
-    const strategy = (doc.jobs['pg-parity'] as unknown as { strategy: { 'fail-fast': boolean; matrix: { leg: Array<{ name: string; command: string; if?: string }> } } }).strategy
+    const strategy = (doc.jobs['pg-suite'] as unknown as { strategy: { 'fail-fast': boolean; matrix: { leg: Array<{ name: string; command: string; if?: string }> } } }).strategy
     expect(strategy['fail-fast']).toBe(false)
     expect(strategy.matrix.leg.map((l) => l.command)).toEqual(['npm run test:pg', 'npm run test:pg-modules', 'npm run test:pg-modules-app'])
     expect(strategy.matrix.leg.every((l) => l.if === undefined)).toBe(true)
-    expect((doc.jobs['pg-parity'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
+    expect((doc.jobs['pg-suite'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
   })
 
   it('the matrix suite step runs exactly the leg command, with no if and no continue-on-error (a leg must not pass by skipping)', () => {

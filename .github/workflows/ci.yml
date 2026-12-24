@@ -446,12 +446,41 @@ jobs:
             exit 1
           fi
 
+  pg-parity:
+    # The PostgreSQL gate, and the required name for it. The matrix job is `pg-suite`; this job reads its result and decides.
+    # Green only when pg-suite succeeded, or when pg-decide succeeded, answered false (nothing in the change touches the PG
+    # layer) and pg-suite was skipped. Every other result (failure, cancelled, a pg-decide that did not succeed, an empty
+    # answer) is red. `if: always()` so that a skipped pg-suite reaches this decision instead of skipping the gate itself.
+    needs: [pg-decide, pg-suite]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Decide the PostgreSQL gate
+        env:
+          PG_DECIDE_RESULT: ${{ needs.pg-decide.result }}
+          PG_DECIDE_OUTPUT: ${{ needs.pg-decide.outputs.pg }}
+          PG_SUITE_RESULT: ${{ needs.pg-suite.result }}
+        run: |
+          echo "pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-suite: $PG_SUITE_RESULT"
+          if [ "$PG_DECIDE_RESULT" != "success" ]; then
+            echo "pg-decide did not succeed: whether pg-suite had to run is unknown" >&2
+            exit 1
+          fi
+          # Exact string comparison, anything not listed is red (an empty answer included).
+          if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_SUITE_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_SUITE_RESULT" = "skipped" ]; then
+            exit 0
+          fi
+          echo "pg-suite is not accounted for: pg-decide answered '$PG_DECIDE_OUTPUT', pg-suite result '$PG_SUITE_RESULT'" >&2
+          exit 1
+
   test:
-    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL parity job is accounted for:
-    # a skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job.
-    # pg-parity may be skipped only when pg-decide succeeded and answered false (nothing in the change touches the PG
-    # layer). A pg-parity skipped because pg-decide died proves nothing, so that is red. The ruleset keeps its four
-    # required names: pg-parity is not a fifth required check (a skipped required check counts as passing on GitHub).
+    # The required context. It fails unless vitest, gates and gates-slow succeeded AND the PostgreSQL gate (pg-parity) is green.
+    # A skipped or cancelled job is a failure, a step skipped inside a job is still a success of that job. A skipped required
+    # check counts as passing on GitHub, so the gate `pg-parity` never ends skipped: it is green or red, decided in its own job.
     needs: [vitest, gates, gates-slow, pg-decide, pg-parity]
     if: always()
     runs-on: ubuntu-latest
@@ -471,18 +500,11 @@ jobs:
             echo "a needed job did not succeed (vitest, gates or gates-slow)" >&2
             exit 1
           fi
-          # Exact string comparison, anything not listed is red (an empty output included).
-          if [ "$PG_DECIDE_RESULT" != "success" ]; then
-            echo "pg-decide did not succeed: whether pg-parity had to run is unknown" >&2
-            exit 1
-          fi
-          if [ "$PG_DECIDE_OUTPUT" = "true" ] && [ "$PG_PARITY_RESULT" = "success" ]; then
+          # The gate job pg-parity decided already; its result is the whole PostgreSQL requirement.
+          if [ "$PG_PARITY_RESULT" = "success" ]; then
             exit 0
           fi
-          if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_PARITY_RESULT" = "skipped" ]; then
-            exit 0
-          fi
-          echo "pg-parity is not accounted for: pg-decide answered '$PG_DECIDE_OUTPUT', pg-parity result '$PG_PARITY_RESULT'" >&2
+          echo "the pg-parity gate is not green: result '$PG_PARITY_RESULT'" >&2
           exit 1
 
   qa-scanners:
@@ -579,12 +601,12 @@ jobs:
             echo "pg=true" >> "$GITHUB_OUTPUT"
           fi
 
-  pg-parity:
+  pg-suite:
     needs: pg-decide
     if: needs.pg-decide.outputs.pg == 'true'
     # Three legs, one per PostgreSQL suite, each with its own service container and its own test databases. No leg has an
     # `if` of its own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required
-    # context `test` reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
+    # gate `pg-parity` reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
     strategy:
       fail-fast: false
       matrix:
@@ -599,7 +621,7 @@ jobs:
     # SQLite migration chain, its mutants, and the PG test harness. They need a server, so they live outside the
     # default vitest run; this job gives them a throwaway PostgreSQL 16 service container.
     # A missing or unreachable server fails the job, it never skips the tests. No other job depends on it, but the
-    # required context `test` aggregates it: a red pg-parity is a red `test`, a flaky service container is a re-run.
+    # gate `pg-parity` aggregates it: a red pg-suite is a red gate, and so a red `test`; a flaky service container is a re-run.
     runs-on: ubuntu-latest
     # 35, not 25: recent runs took 18.7-21.2 min, and one run hit 25 in the final reporting step after every test passed.
     timeout-minutes: 35

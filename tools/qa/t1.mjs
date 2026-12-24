@@ -43,7 +43,7 @@ export const EXCLUDED_STEPS = [
   { job: 'gates', name: 'Install zsh (the second shell oracle of the secret-read gate tests)', reason: 'an apt install on the CI runner (no zsh there); a worktree has zsh, and the secret-read gate tests that need it run in the vitest step itself.' },
   { job: 'gates', name: 'Source tree guards', reason: 'a subset of the Python tests that CI runs only when it skips the full Python run; the python-tests row runs all of them.' },
   { job: 'gates', name: 'Changed paths (scripts group)', reason: 'decides on the CI runner whether the Python and shell tests run for this change (a skip optimisation, true whenever it cannot tell); t1 always runs them, so there is nothing to repeat.' },
-  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `pg-decide` and `pg-parity` (needs.<job>.result, needs.pg-decide.outputs.pg), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
+  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `gates-slow` and `pg-parity` (needs.<job>.result), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
 ]
 
 /** The `run:` steps of the checked jobs, as {job, name} pairs, read from the real ci.yml (no guessing). */
