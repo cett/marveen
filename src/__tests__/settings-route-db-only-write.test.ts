@@ -13,6 +13,12 @@ import { tmpdir } from 'node:os'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
+// The .env file reader, so a test can change the file after the boot (the running-value test below).
+vi.mock('../env.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../env.js')>()),
+  readEnvFile: vi.fn(() => ({})),
+}))
+
 // Per-test STORE_DIR isolation (test-stability follow-up). STORE_DIR is
 // a module-level const in config.ts, resolved once (from MARVEEN_STORE_DIR)
 // at import time -- a statically imported db.js/routes/settings.js would
@@ -73,43 +79,38 @@ function makeCtx(opts: { method: string; path: string; body?: object; role?: str
   }
 }
 
-describe('POST /api/settings: DB-only write for the new non-secret keys', () => {
-  it('WEB_PORT: writes to system_config, never to config-overrides.json', async () => {
+// The read-only keys (env-only in the registry) are refused before validation and before any write: the
+// .env file is their only source, so a row in system_config would never be read.
+describe('POST /api/settings: read-only (env-only) keys are refused and never written', () => {
+  it('WEB_PORT: 400 not_supported, nothing written to system_config or config-overrides.json', async () => {
     const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'WEB_PORT', value: 8080 } })
     expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
-    expect(status()).toBe(200)
-    expect((body() as any).requiresRestart).toBe(true)
-
-    const row = dbMod.getSystemConfig('WEB_PORT')
-    expect(row?.value).toBe('8080')
-    expect(row?.source).toBe('db')
+    expect(status()).toBe(400)
+    expect((body() as any).error).toBe('not_supported')
+    expect(dbMod.getSystemConfig('WEB_PORT')).toBeUndefined()
     expect(existsSync(overridesPath())).toBe(false)
   })
 
-  it('CHANNEL_PROVIDER: accepts a valid provider and persists it to the DB', async () => {
-    const { ctx, status } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'CHANNEL_PROVIDER', value: 'slack' } })
-    expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
-    expect(status()).toBe(200)
-    expect(dbMod.getSystemConfig('CHANNEL_PROVIDER')?.value).toBe('slack')
-  })
-
-  it('CHANNEL_PROVIDER: rejects an unsupported provider and writes nothing', async () => {
-    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'CHANNEL_PROVIDER', value: 'whatsapp' } })
+  it('CHANNEL_PROVIDER: a valid provider is refused too, nothing stored', async () => {
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'CHANNEL_PROVIDER', value: 'slack' } })
     expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
     expect(status()).toBe(400)
-    expect((body() as any).error).toBe('invalid_value')
+    expect((body() as any).error).toBe('not_supported')
     expect(dbMod.getSystemConfig('CHANNEL_PROVIDER')).toBeUndefined()
   })
 
-  it('MAIN_AGENT_ID: writes to the DB and is immediately visible via GET', async () => {
+  it('MAIN_AGENT_ID: refused, and GET keeps showing the running process value', async () => {
     const post = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'MAIN_AGENT_ID', value: 'acmeai' } })
     expect(await routesMod.tryHandleSettings(post.ctx)).toBe(true)
-    expect(post.status()).toBe(200)
+    expect(post.status()).toBe(400)
+    expect(dbMod.getSystemConfig('MAIN_AGENT_ID')).toBeUndefined()
 
     const get = makeCtx({ method: 'GET', path: '/api/settings' })
     expect(await routesMod.tryHandleSettings(get.ctx)).toBe(true)
-    const settings = (get.body() as any).settings as { key: string; value: unknown }[]
-    expect(settings.find((s) => s.key === 'MAIN_AGENT_ID')?.value).toBe('acmeai')
+    const settings = (get.body() as any).settings as { key: string; value: unknown; envOnly: boolean }[]
+    const row = settings.find((s) => s.key === 'MAIN_AGENT_ID')
+    expect(row?.value).not.toBe('acmeai')
+    expect(row?.envOnly).toBe(true)
   })
 })
 
@@ -129,21 +130,20 @@ describe('POST /api/settings: secret keys require admin role (S6)', () => {
     expect(dbMod.getSystemConfig('ALLOWED_CHAT_ID')).toBeUndefined()
   })
 
-  it('TELEGRAM_BOT_TOKEN: admin can write a real value, persisted to the DB', async () => {
+  it('TELEGRAM_BOT_TOKEN: admin cannot write a real value through the API (env-only), nothing persisted', async () => {
     const { ctx, status, body } = makeCtx({
       method: 'POST', path: '/api/settings', body: { key: 'TELEGRAM_BOT_TOKEN', value: 'real-bot-token' }, role: 'admin',
     })
     expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
-    expect(status()).toBe(200)
-    expect((body() as any).value).toBe('real-bot-token')
-    expect(dbMod.getSystemConfig('TELEGRAM_BOT_TOKEN')?.value).toBe('real-bot-token')
+    expect(status()).toBe(400)
+    expect((body() as any).error).toBe('not_supported')
+    expect(JSON.stringify(body())).not.toContain('real-bot-token')
+    expect(dbMod.getSystemConfig('TELEGRAM_BOT_TOKEN')).toBeUndefined()
   })
 
-  it('TELEGRAM_BOT_TOKEN: admin re-submitting the literal mask is a no-op, real value untouched', async () => {
-    const write = makeCtx({
-      method: 'POST', path: '/api/settings', body: { key: 'TELEGRAM_BOT_TOKEN', value: 'real-bot-token' }, role: 'admin',
-    })
-    await routesMod.tryHandleSettings(write.ctx)
+  it('TELEGRAM_BOT_TOKEN: admin re-submitting the literal mask is a no-op, a stored row is left untouched', async () => {
+    // A row written before the key became env-only: the mask write-back must not touch it.
+    await dbMod.setSystemConfig('TELEGRAM_BOT_TOKEN', 'real-bot-token', 'db')
 
     const maskWriteback = makeCtx({
       method: 'POST', path: '/api/settings', body: { key: 'TELEGRAM_BOT_TOKEN', value: '***' }, role: 'admin',
@@ -204,9 +204,12 @@ describe('POST /api/settings: env-only keys (OTLP headers)', () => {
     expect(dbMod.getSystemConfig('OTEL_EXPORTER_OTLP_HEADERS')).toBeUndefined()
   })
 
-  it('does not mark any other key env-only, and the endpoint stays writable', async () => {
+  it('marks exactly the read-only keys env-only, and the endpoint stays writable', async () => {
     const { SETTINGS_REGISTRY } = await import('../config-registry.js')
-    expect(SETTINGS_REGISTRY.filter((s) => s.envOnly).map((s) => s.key)).toEqual(['OTEL_EXPORTER_OTLP_HEADERS'])
+    expect(SETTINGS_REGISTRY.filter((s) => s.envOnly).map((s) => s.key).sort()).toEqual([
+      'ALLOWED_CHAT_ID', 'BOT_NAME', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'OTEL_EXPORTER_OTLP_HEADERS',
+      'OWNER_NAME', 'TELEGRAM_BOT_TOKEN', 'WEB_PORT',
+    ])
     const w = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'OTEL_EXPORTER_OTLP_ENDPOINT', value: 'https://collector.example' } })
     expect(await routesMod.tryHandleSettings(w.ctx)).toBe(true)
     expect(w.status()).toBe(200)
@@ -238,18 +241,18 @@ describe('POST /api/settings: the answer follows the awaited write', () => {
     const holder = dbx.tx(async () => { inTx(); await gate })
     await entered
 
-    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'WEB_PORT', value: 8081 } })
+    const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 81 } })
     const handled = routesMod.tryHandleSettings(ctx)
     await new Promise((r) => setTimeout(r, 30))
     expect(body()).toBe('') // nothing answered yet
-    expect(await rowValue('WEB_PORT')).toBeUndefined()
+    expect(await rowValue('KANBAN_WIP_PLANNED')).toBeUndefined()
 
     openGate()
     await holder
     expect(await handled).toBe(true)
     expect(status()).toBe(200)
-    expect(await rowValue('WEB_PORT')).toBe('8081')
-    expect(dbMod.getSystemConfig('WEB_PORT')?.value).toBe('8081')
+    expect(await rowValue('KANBAN_WIP_PLANNED')).toBe('81')
+    expect(dbMod.getSystemConfig('KANBAN_WIP_PLANNED')?.value).toBe('81')
   })
 
   it('a database write that fails answers 500 and stores nothing (never a 200 for a lost value)', async () => {
@@ -260,25 +263,25 @@ describe('POST /api/settings: the answer follows the awaited write', () => {
       return realPrepare(sql)
     }) as never)
     try {
-      const { ctx, status } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'WEB_PORT', value: 8082 } })
+      const { ctx, status } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 82 } })
       expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
       expect(status()).toBe(500)
     } finally {
       spy.mockRestore()
     }
-    expect(await rowValue('WEB_PORT')).toBeUndefined()
+    expect(await rowValue('KANBAN_WIP_PLANNED')).toBeUndefined()
   })
 
   it('an invalid value answers 400 and the write is never attempted; a valid one answers 200 with the value in the database', async () => {
-    const bad = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'WEB_PORT', value: 'not-a-port' } })
+    const bad = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 'not-a-port' } })
     expect(await routesMod.tryHandleSettings(bad.ctx)).toBe(true)
     expect(bad.status()).toBe(400)
-    expect(await rowValue('WEB_PORT')).toBeUndefined()
+    expect(await rowValue('KANBAN_WIP_PLANNED')).toBeUndefined()
 
-    const good = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'WEB_PORT', value: 8083 } })
+    const good = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 83 } })
     expect(await routesMod.tryHandleSettings(good.ctx)).toBe(true)
     expect(good.status()).toBe(200)
-    expect(await rowValue('WEB_PORT')).toBe('8083')
+    expect(await rowValue('KANBAN_WIP_PLANNED')).toBe('83')
   })
 })
 
@@ -313,5 +316,54 @@ describe('POST /api/settings: the scheduler state keys are not writable', () => 
     await routesMod.tryHandleSettings(ctx)
     const listed = ((body() as { settings: Array<{ key: string }> }).settings).map((s) => s.key)
     for (const key of keys) expect(listed).not.toContain(key)
+  })
+})
+
+// Second layer behind the route: the store refuses an env-only key, and a row an older build left behind is never read.
+describe('settings store and GET: read-only keys ignore stale system_config rows', () => {
+  it('setOverride refuses an env-only key and writes no row', async () => {
+    const { setOverride } = await import('../settings-store.js')
+    const result = await setOverride('WEB_PORT', 8080)
+    expect(result.ok).toBe(false)
+    expect(dbMod.getSystemConfig('WEB_PORT')).toBeUndefined()
+  })
+
+  it('getEffectiveSettingValue does not read the DB for an env-only key', async () => {
+    const { getEffectiveSettingValue } = await import('../settings-store.js')
+    await dbMod.setSystemConfig('WEB_PORT', '9999', 'db')
+    expect(getEffectiveSettingValue('WEB_PORT')).not.toBe(9999)
+  })
+
+  it('GET shows the running process value of a read-only key, not the stale row', async () => {
+    const configMod = await import('../config.js')
+    await dbMod.setSystemConfig('OWNER_NAME', 'Stale Name', 'db')
+    const { ctx, body } = makeCtx({ method: 'GET', path: '/api/settings' })
+    expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
+    const row = ((body() as any).settings as { key: string; value: unknown }[]).find((s) => s.key === 'OWNER_NAME')
+    expect(row?.value).toBe(configMod.currentOwnerName())
+    expect(row?.value).not.toBe('Stale Name')
+  })
+
+  it('a .env change after start: WEB_PORT and CHANNEL_PROVIDER keep the boot value, BOT_NAME and OWNER_NAME show the file the identity routes read', async () => {
+    const configMod = await import('../config.js')
+    const envMod = await import('../env.js')
+    vi.mocked(envMod.readEnvFile).mockReturnValue({ WEB_PORT: '9999', CHANNEL_PROVIDER: 'slack', BOT_NAME: 'Changed Bot', OWNER_NAME: 'Changed Owner' })
+    const { ctx, body } = makeCtx({ method: 'GET', path: '/api/settings' })
+    expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
+    const rows = (body() as any).settings as { key: string; value: unknown }[]
+    const value = (key: string) => rows.find((s) => s.key === key)?.value
+    expect(value('WEB_PORT')).toBe(configMod.WEB_PORT)
+    expect(value('CHANNEL_PROVIDER')).toBe(configMod.CHANNEL_PROVIDER)
+    expect(value('BOT_NAME')).toBe('Changed Bot')
+    expect(value('OWNER_NAME')).toBe('Changed Owner')
+    vi.mocked(envMod.readEnvFile).mockReturnValue({})
+  })
+
+  it('every read-only, non-secret key has a running value entry for the GET', async () => {
+    const { SETTINGS_REGISTRY } = await import('../config-registry.js')
+    const { RUNNING_ENV_VALUES } = await import('../web/routes/settings.js')
+    const plain = SETTINGS_REGISTRY.filter((s) => s.envOnly && !s.secret).map((s) => s.key)
+    expect(plain.sort()).toEqual(['BOT_NAME', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'OWNER_NAME', 'WEB_PORT'])
+    for (const key of plain) expect(RUNNING_ENV_VALUES[key], key).toBeTypeOf('function')
   })
 })

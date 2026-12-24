@@ -16,7 +16,7 @@ A nézet tetején egy sárga sáv jelenik meg, ha valamelyik kulcs értéke mód
 
 Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások és üzemmód.
 
-> **Környezetből olvasott kulcsok.** Ezeknél a fülön elmentett érték nincs hatással. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`, `KANBAN_LABEL_COLORS`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. Az `ALERT_THRESHOLD_MS` és a `DEFAULT_REVERT_AFTER_MINUTES` csak a szolgáltatás környezetéből olvasódik (launchd plist vagy systemd unit), nem a `.env`-ből; utóbbinak a Modell fallback fülnek saját értéke van. A `BACKUP_KEEP` a mentő szkriptet futtató shell környezetéből olvasódik. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` semmilyen hatással nincs.
+> **Környezetből olvasott kulcsok.** Ezeknél ezt a fülön nem lehet beállítani. Állítsd be a `.env` fájlban, majd indítsd újra a szolgáltatást: `BOT_NAME`, `OWNER_NAME`, `MAIN_AGENT_ID`, `CHANNEL_PROVIDER`, `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`. A `WEB_PORT`-ot elsőként a `WEB_PORT` környezeti változó adja, ennek hiányában a `.env`. A `HEARTBEAT_CALENDAR_ID`-t a reggeli összefoglaló szkript olvassa a `.env`-ből. A `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR` és `HEARTBEAT_INTERVAL_MS` megszűnt: semmi nem olvassa őket, a mentett értéket a következő indításkor törli a rendszer.
 
 | Kulcs | Leírás |
 |-------|--------|
@@ -27,8 +27,7 @@ Az alap rendszerkonfiguráció: ágens-azonosítók, hálózati beállítások �
 | `DASHBOARD_PUBLIC_URL` | A dashboard publikusan elérhető URL-je (pl. Tailscale-en) |
 | `DASHBOARD_LANG` | Az alapértelmezett dashboard-nyelv (`hu` vagy `en`) |
 | `SCHEDULER_TZ` | Az ütemező időzónája (pl. `Europe/Budapest`) |
-| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra). Csak a szolgáltatás környezetéből, nem a `.env`-ből |
-| `DEFAULT_REVERT_AFTER_MINUTES` | Alapértelmezetten hány perc után tér vissza a fallback modellen lévő ágens a beállított modelljére (alapérték: 330); a Modell fallback fülön elmentett érték elsőbbséget élvez. Csak a szolgáltatás környezetéből, nem a `.env`-ből |
+| `ALERT_THRESHOLD_MS` | Hány milliszekundum után küldjön riasztó üzenetet egy függőben lévő újrapróbálkozás (alapérték: 3600000, egy óra; legalább 60000). Újraindítás nélkül él. Forrás: a mentett érték, majd a `.env`, majd a szolgáltatás környezete |
 
 ---
 
@@ -39,8 +38,8 @@ A kommunikációs csatorna és a biztonsági beállítások. A fül alján helye
 | Kulcs | Leírás |
 |-------|--------|
 | `CHANNEL_PROVIDER` | Az üzenetcsatorna típusa (pl. `telegram`) |
-| `TELEGRAM_BOT_TOKEN` | A Telegram bot API-tokene, a dashboard saját értesítéseihez. A fő agent csatornabotja a saját csatorna-konfigurációjából olvassa a tokent, ezért ennek módosítása azt nem változtatja meg |
-| `ALLOWED_CHAT_ID` | A Telegram chat-azonosító, amelyre a rendszer a saját üzeneteit küldi (dashboard-értesítések, csatorna-próbák). Ki küldhet parancsot a botnak, azt a csatorna engedélyezett feladóinak listája dönti el, nem ez az érték. Indításkor a `.env`-ből olvasódik; a fülön elmentett érték nincs hatással |
+| `TELEGRAM_BOT_TOKEN` | A dashboard saját üzeneteihez használt bot token. A telepítés `.env` fájljában állítható, utána újraindítás kell. A fő bot a tokenjét a `~/.claude/channels/telegram/.env` fájlból olvassa, ezért mindkettőt módosítsd. Ha a channel coordinator telepítve van, az `install-channel-coordinator.sh` újrafuttatása is kell |
+| `ALLOWED_CHAT_ID` | Ide mennek a dashboard értesítései és próbái, és ez alatt listázódnak a memóriák. A telepítés `.env` fájljában állítható, utána újraindítás kell. Hogy ki írhat a botnak, azt a csatorna `access.json` `allowFrom` listája dönti el, nem ez az érték |
 | `MAIN_AGENT_ISOLATED_CONFIG` | Kapcsoló (`0` vagy `1`): a fő channels-ágens saját, izolált `CLAUDE_CONFIG_DIR`-t kap, mint a sub-ágensek. Setup-token nélkül nincs hatása, kivéve a plan-rotációt: legalább 2 regisztrált plan és egy rögzített aktív plan esetén a fő agent az aktív plan config-könyvtárát használja, és ehhez nem kell token. Megadott `MAIN_AGENT_CONFIG_DIR` esetén az elsőbbséget élvez. Újraindítás után lép életbe |
 | `MAIN_AGENT_CONFIG_DIR` | A fő agent opcionális, explicit `CLAUDE_CONFIG_DIR`-je (például `~/.claude-bot`), saját Claude-loginhoz. Üresen, ha a `MAIN_AGENT_ISOLATED_CONFIG` ki van kapcsolva, a közös `~/.claude` a használt; bekapcsolva a plan- vagy az izolált channels-config könyvtár nyer. Megadva elsőbbséget élvez a `MAIN_AGENT_ISOLATED_CONFIG`-gal szemben |
 
@@ -72,8 +71,6 @@ Az ágensek viselkedési paraméterei és a heartbeat-konfiguráció.
 |-------|--------|
 | `HEARTBEAT_AGENT_ENABLED` | Engedélyezi a heartbeat sub-ágenst (`1` be, `0` ki, alapértelmezés: ki). Újraindítás után lép életbe |
 | `HEARTBEAT_CALENDAR_ACCOUNT` | A heartbeat naptár-összefoglalójához használt Google Calendar fiók; üresen a naptár MCP-szerver által hitelesített fiók elsődleges naptárát nézi |
-| `HEARTBEAT_CALENDAR_ID` | A reggeli összefoglaló naptár-azonosítója (például `primary`). A reggeli összefoglaló szkript olvassa a `.env`-ből; a fülön elmentett érték nincs hatással |
-| `HEARTBEAT_START_HOUR`, `HEARTBEAT_END_HOUR`, `HEARTBEAT_INTERVAL_MS` | Ezen a fülön szerepelnek, de az őket olvasó ütemező nem indul el, ezért nincs hatásuk |
 
 ---
 
@@ -106,7 +103,7 @@ A `KANBAN_AGING_*` kulcsok szabályozzák az elévülési vizualizációt (kárt
 |-------|--------|
 | `KANBAN_SWIMLANE_DEFAULT_GROUP` | A tábla csoportosítása betöltéskor: `none` (lapos nézet, alapérték), `assignee` vagy `priority` |
 | `KANBAN_SWIMLANE_SEPARATOR_COLOR` | A swimlane-határolók háttérszíne |
-| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). Indításkor a `.env`-ből olvassa, ezért a fülön elmentett érték nincs hatással |
+| `KANBAN_LABEL_COLORS` | A címkék HEX színeinek vesszővel elválasztott listája (alapérték: hat szín). A következő kéréstől él, újraindítás nem kell |
 
 ### Ötletláda
 
@@ -210,7 +207,7 @@ A gyűjtőnek kell naplókezelő pipeline (az OpenTelemetry Collector `otlp` rec
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30; bármi más esetén a mentés nem fut le). A mentő szkript a shell környezetéből olvassa, ezért a fülön elmentett érték nincs hatással |
+| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30). A következő mentéstől él, újraindítás nem kell. A mentő szkript környezetében megadott érték felülírja, ott a hibás érték miatt a mentés nem fut le. Hibás mentett vagy `.env`-értéknél nem töröl semmit |
 
 ---
 

@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SNAPSHOT_CONTEXT_SQL } from '../config-snapshot-loader.js'
 import { PG_CONTEXT_SETTINGS, PG_SET_CONTEXT_SQL } from '../db/pg/dbx.js'
 
 const SRC = fileURLToPath(new URL('..', import.meta.url))
@@ -36,13 +37,25 @@ const COPY_TIMEOUT_FILES: Readonly<Record<string, string>> = {
   [path.join('db', 'pg-copy', 'copy.ts')]: 'statement_timeout',
   [path.join('db', 'pg-copy', 'triggers.ts')]: 'lock_timeout',
 }
+// The boot read of the saved settings runs before the configuration, so before the facade, on a connection of its own. It is
+// the one other place that sets a context: exactly this statement, as literals (no value comes from outside).
+const SNAPSHOT_FILE = 'config-snapshot-loader.ts'
+const SNAPSHOT_CONTEXT = "SELECT set_config('app.role', 'system', true), set_config('app.job', 'config-snapshot', true)"
 
 describe('set_config in the source', () => {
   const files = sourceFiles()
 
-  it('is called in exactly four files: the facade (the context), the migration runner and the two copy tool files (their own timeouts)', () => {
+  it('is called in exactly five files: the facade (the context), the migration runner, the two copy tool files (their own timeouts) and the boot read of the settings', () => {
     const callers = files.filter(([, text]) => /\bset_config\s*\(/.test(code(text))).map(([f]) => f).sort()
-    expect(callers).toEqual([MIGRATOR_FILE, CONTEXT_FILE, ...Object.keys(COPY_TIMEOUT_FILES)].sort())
+    expect(callers).toEqual([MIGRATOR_FILE, CONTEXT_FILE, SNAPSHOT_FILE, ...Object.keys(COPY_TIMEOUT_FILES)].sort())
+  })
+
+  it('the boot read of the settings sets one literal, transaction-local context, between BEGIN and its one query', () => {
+    const text = code(files.find(([f]) => f === SNAPSHOT_FILE)![1])
+    expect(SNAPSHOT_CONTEXT_SQL).toBe(SNAPSHOT_CONTEXT)
+    expect([...text.matchAll(/\bset_config\s*\(/g)]).toHaveLength(2) // the two calls of that statement, no other
+    const sent = [...text.matchAll(/client\.query\(([^)]*)\)/g)].map((m) => m[1])
+    expect(sent).toEqual(["'BEGIN'", 'SNAPSHOT_CONTEXT_SQL', 'SYSTEM_CONFIG_QUERY', "'COMMIT'", "'ROLLBACK'"])
   })
 
   it('each copy tool file sets only its own timeout, transaction-local', () => {
@@ -54,13 +67,13 @@ describe('set_config in the source', () => {
     }
   })
 
-  it('names an app.* setting only in the facade, and the migration runner only sets its own timeouts', () => {
+  it('names an app.* setting only in the facade and in the boot read, and the migration runner only sets its own timeouts', () => {
     const names = (text: string): string[] => [...code(text).matchAll(/set_config\(\s*'([^']+)'/g)].map((m) => m[1]!)
     const byFile = new Map(files.map(([f, text]) => [f, names(text)]))
     expect(byFile.get(CONTEXT_FILE)!.every((n) => n.startsWith('app.'))).toBe(true)
     expect([...new Set(byFile.get(MIGRATOR_FILE)!)].sort()).toEqual(['lock_timeout', 'statement_timeout'])
     for (const [f, n] of byFile) {
-      if (f !== CONTEXT_FILE) expect(n.filter((x) => x.startsWith('app.')), f).toEqual([])
+      if (f !== CONTEXT_FILE && f !== SNAPSHOT_FILE) expect(n.filter((x) => x.startsWith('app.')), f).toEqual([])
     }
   })
 

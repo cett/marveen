@@ -14,7 +14,6 @@ vi.mock('../config.js', async (importOriginal) => {
     BRAND_NAME: 'Marveen',
     OWNER_NAME: 'Test User',
     CHANNEL_PROVIDER: 'telegram',
-    KANBAN_LABEL_COLORS: {},
     currentBotName: () => 'TestBot',
     currentBrandName: () => 'Marveen',
     currentOwnerName: () => 'Test User',

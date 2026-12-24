@@ -1,6 +1,7 @@
 // Backups page module
 import { t } from './i18n.js'
 import { showToast } from './toast.js'
+import { enumOptions } from './settings-enum-options.js'
 
 // app.js patches the global fetch so same-origin /api/ calls carry the
 // dashboard Bearer token; this module only needs a thin JSON wrapper.
@@ -22,6 +23,8 @@ async function apiFetch(url, opts = {}) {
 }
 
 let pendingDeleteName = null
+// the retention value as the server last reported it: the Save button sends nothing when the selection still matches it
+let loadedRetention = null
 
 // .modal-overlay only becomes visible via the .active class -- [hidden]
 // alone toggles display:none/block but never restores opacity/visibility.
@@ -142,15 +145,24 @@ async function loadBackups() {
 }
 
 async function loadRetentionSetting() {
+  // GET /api/settings answers { settings: [{ key, value, ... }] }; the value is the one the retention reads (stored or .env)
   const data = await apiFetch('/api/settings?keys=BACKUP_KEEP')
-  const val = data && data.BACKUP_KEEP ? String(data.BACKUP_KEEP) : '30'
+  const row = data && Array.isArray(data.settings) ? data.settings.find((s) => s.key === 'BACKUP_KEEP') : null
+  const val = row && row.value ? String(row.value) : '30'
+  loadedRetention = val
   const stat = document.getElementById('backupsRetentionStat')
   if (stat) stat.textContent = t('backups.stat.retention_value', { n: val })
   const sel = document.getElementById('backupsKeepSelect')
   if (sel) {
-    for (const opt of sel.options) {
-      opt.selected = opt.value === val
-    }
+    // the value in force is selected even when it is off the list (a .env count such as 7; see settings-enum-options.js)
+    const values = enumOptions(Array.from(sel.options, (opt) => opt.value), val)
+    sel.replaceChildren(...values.map((v) => {
+      const o = document.createElement('option')
+      o.value = v
+      o.textContent = v
+      o.selected = v === val
+      return o
+    }))
   }
 }
 
@@ -185,8 +197,13 @@ async function deleteBackup(name) {
 async function saveRetention() {
   const sel = document.getElementById('backupsKeepSelect')
   if (!sel) return
-  const val = sel.value
-  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ BACKUP_KEEP: parseInt(val, 10) }) })
+  const val = String(parseInt(sel.value, 10))
+  // an unchanged value is not sent: saving it again would write the row (and its audit entry) for nothing
+  if (val === loadedRetention) {
+    showToast('Nincs változás.')
+    return
+  }
+  const r = await apiFetch('/api/settings', { method: 'POST', body: JSON.stringify({ key: 'BACKUP_KEEP', value: val }) })
   showToast(r && (r.ok || r.saved) ? 'Beállítás mentve.' : 'Hiba a mentéskor.')
   loadRetentionSetting()
 }

@@ -53,7 +53,9 @@ vi.mock('../config.js', () => ({
   STORE_DIR: '/tmp/store',
   WEB_HOST: 'localhost',
   WEB_PORT: 3420,
-  KANBAN_LABEL_COLORS: ['#e74c3c', '#3498db', '#2ecc71'],
+}))
+vi.mock('../kanban-label-colors.js', () => ({
+  getKanbanLabelColors: () => ['#e74c3c', '#3498db', '#2ecc71'],
 }))
 vi.mock('../web/agent-config.js', () => ({
   listAgentNames: vi.fn().mockReturnValue([]),

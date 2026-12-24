@@ -62,6 +62,7 @@ import { dbx } from './facade.js'
 import { skipRetireOnPg } from './retire-guard.js'
 import { systemJob } from './background-jobs.js'
 import { migrateConfigOverridesToSystemConfig, migrateGroup5StateFromFiles, getSystemConfig, setSystemConfigSync } from './system-config.js'
+import { purgeInertSettingsSync, purgeInertSettings } from './inert-settings-purge.js'
 import { migrateScheduleLastRunFromFile } from './tasks.js'
 import { importAgentSettingsFromFile, type AgentSettingKey } from './agent-settings.js'
 import { getAgentStateSync, setAgentStateSync, importAgentStateFromFile, type AgentStateKey } from './agent-state.js'
@@ -87,6 +88,8 @@ export async function initDatabaseAsync(): Promise<'sqlite' | 'pg'> {
   assertPgOnlyEntry('initDatabaseAsync()')
   // the real process boot is the only caller that writes the install marker (P-E, opt-in: see PgBootOptions)
   await bootPgBackend({ writeInstallMarker: true })
+  // The one-time purge of the read-only settings' stored values, before the importers and any consumer.
+  await systemJob('settings-inert-purge', () => purgeInertSettings())()
   // The two importers of the sync chain that still matter on PostgreSQL (6c-2). Both are idempotent: the cost budgets
   // are ON CONFLICT DO NOTHING, the seed leaves a registry that already has rows alone.
   // The function's own system context: the cost budgets are inserted for the default tenant and the plans seed reads
@@ -147,6 +150,8 @@ export function initDatabase(dbPathOverride?: string): void {
   // See src/index.ts's real boot sequence for the rename call.
   migrateConfigOverridesToSystemConfig()
   migrateGroup5StateFromFiles()
+  // One-time removal of the stored values of the read-only settings (before any consumer reads system_config).
+  purgeInertSettingsSync()
 
   // Migration 0057 (#985 group 2/8): one-time import of
   // store/schedule-last-run.json + store/schedule-tick-state.json into the
