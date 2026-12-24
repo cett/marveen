@@ -378,6 +378,13 @@ describe('programs that only read in the form they are used', () => {
     "cat list | xargs sed -n -e 's/a/b/w out' --",
     'cat list | xargs -I{} sed -n -- {}',
     "cat list | xargs -I{} sed -n -- '/{}/p' x",
+    // forms in which xargs looks like it replaces a token but appends the names at the end
+    'cat list | xargs -J% sed -n -e 1p',
+    'cat list | xargs -E -I{} sed -n -e 1p',
+    'cat list | xargs -I% -n1 sed -n -e 1p',
+    "cat list | xargs -E -I{} curl -s 'http://127.0.0.1:1/x/{}'",
+    "cat list | xargs -J % curl -s 'http://127.0.0.1:1/%'",
+    "cat list | xargs -I{} -n1 curl -s 'http://127.0.0.1:1/x/{}'",
     "cat list | xargs sed -n -i '' -e 1p --",
     'cat list | xargs sed -n -i.bak -e 1p --',
     'cat list | xargs sed -n -e 1p --in-place --',

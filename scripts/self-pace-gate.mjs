@@ -2439,7 +2439,7 @@ function rtSedPrints(args, token, isFed) {
     else if (end === -1 && a.t.startsWith('-') && a.t.length > 1) { if (!/^-[nEr]+$/.test(a.t)) return false }
     else operands.push(a)
   }
-  if (token === null && end === -1) return false // (xargs appends the names at the end)
+  if (token !== undefined && end === -1) return false // (behind xargs in every form: it may append at the end)
   if (args.slice(0, end === -1 ? args.length : end).some(isFed)) return false
   if (!explicit) scripts.push(operands[0])
   return scripts.every((a) => a && !a.subs.length && !a.vars.length && !(token && a.t.includes(token)) && RT_SED_PRINT.test(a.t))
@@ -2470,7 +2470,19 @@ function rtCurlReads(args, isRuntime) {
   return true
 }
 // `token`: undefined outside xargs, null when xargs appends its input, else the replacement token.
-function rtHarmless(env, word, args, token) {
+// `sole`: the replacement token when xargs certainly appends nothing (rtXargsSoleToken), for the programs that must
+// not be handed a further word.
+function rtXargsSoleToken(options) {
+  let token = null
+  for (let k = 0; k < options.length; k++) {
+    const a = options[k].t
+    if (a === '-I') token = options[++k]?.t ?? null
+    else if (/^-I./.test(a)) token = a.slice(2)
+    else if (!/^-[0rt]+$/.test(a)) return null
+  }
+  return token
+}
+function rtHarmless(env, word, args, token, sole) {
   if (env.shadowed || !RT_SYSTEM_BIN_RX.test(word)) return false
   const name = rtName(word)
   if (name === 'kill' || name === 'du' || name === 'jq') return true
@@ -2479,6 +2491,7 @@ function rtHarmless(env, word, args, token) {
   if (name === 'awk') return rtAwkPrints(args, token)
   if (name !== 'curl' && name !== 'tmux') return false
   // (both take a further action from a further word: appended input is not allowed, and a run-time word stays one word)
+  token = sole
   if (token === null) return false
   const isRuntime = token === undefined ? (a) => rtBadRef(env, a) === 'stream' : (a) => a.t.includes(token)
   if (token === undefined && args.some((a) => isRuntime(a) && (!a.quoted || a.split))) return false
@@ -2583,7 +2596,7 @@ function rtJudge(command, opts, seed) {
           if (rtName(x.utility) === 'git' && !rtGitInputSafe(env, parsed, seps, i, x, rest, token)) return true
           continue
         }
-        if (rtHarmless(env, x.utility, rest, token)) continue
+        if (rtHarmless(env, x.utility, rest, token, rtXargsSoleToken(args.slice(0, x.at)))) continue
       }
       // a literal script handed to a shell is judged on its own, and the shell still needs a proven input
       const script = x.utility !== undefined && SHELL_RX.test(rtName(x.utility)) && rest[0]?.t === '-c' ? rest[1] : null
