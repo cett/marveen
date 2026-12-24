@@ -29,6 +29,11 @@ describe('the environment reads the scanner finds', () => {
     expect(scan('const a = process.env[key]')).toEqual({ names: [], dynamic: ['process.env[key]'] })
   })
 
+  it('a parameter typed NodeJS.ProcessEnv, or defaulting to process.env, is an alias: its named reads count', () => {
+    expect(scan('function f(env: NodeJS.ProcessEnv = process.env) { return env.PARAM_READ }').names).toEqual(['PARAM_READ'])
+    expect(scan('function g(env: NodeJS.ProcessEnv) { return env.TYPED_READ }').names).toEqual(['TYPED_READ'])
+  })
+
   it('a whole-environment use (spread, passed on) is a dynamic read', () => {
     expect(scan('const e = { ...process.env }; f(process.env)').dynamic).toEqual(['process.env', 'process.env'])
   })
@@ -174,6 +179,9 @@ describe('the whole check on a throwaway repository', () => {
     expect(problems().join('\n')).not.toMatch(/MARVEEN_NEW_SCRIPT_VAR/)
     write('scripts/helper.sh', 'echo nothing\n')
     expect(problems().join('\n')).toMatch(/stale script exception MARVEEN_NEW_SCRIPT_VAR/)
+    // compiled Python in a cache directory is not a script that reads a name
+    write('scripts/__pycache__/cached.cpython-312.pyc', 'MARVEEN_CACHE_ONLY')
+    expect(problems().join('\n')).not.toMatch(/MARVEEN_CACHE_ONLY/)
   })
 
   it('an operator variable needs its effect, default, allowed values and source, and a system one needs only a reason', () => {

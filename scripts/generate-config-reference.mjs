@@ -173,6 +173,12 @@ export function scanSource(ts, file, text) {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isWholeEnvBase(node.initializer)) {
       aliases.add(node.name.text)
     }
+    // a parameter typed NodeJS.ProcessEnv, or defaulting to process.env, is the whole environment too: its named reads count
+    if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
+      const typedAsEnv = node.type !== undefined && node.type.getText(sf) === 'NodeJS.ProcessEnv'
+      const defaultsToEnv = node.initializer !== undefined && isWholeEnvBase(node.initializer)
+      if (typedAsEnv || defaultsToEnv) aliases.add(node.name.text)
+    }
     ts.forEachChild(node, collect)
   }
   collect(sf)
@@ -283,18 +289,21 @@ function readExceptions(root) {
 // purpose: the scripts are not parsed. Each name must be a registry key, a documented variable, or a named entry of the
 // "scripts" list of the exceptions file, and a named entry that no longer occurs is stale.
 const SCRIPT_NAME_RE = /MARVEEN_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
-export function scanScripts(root) {
+export function scanScripts(root, extraNames = []) {
   const names = new Map() // name -> [{ file }]
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.isFile()) {
+      if (entry.isDirectory()) {
+        if (entry.name !== '__pycache__') walk(full) // compiled Python is not a script
+      } else if (entry.isFile()) {
         const text = readFileSync(full, 'utf-8')
         const rel = path.relative(root, full).split(path.sep).join('/')
         // the exceptions file lists the names itself, so it is not evidence that a script mentions one
         if (rel === EXCEPTIONS_FILE) continue
-        for (const m of new Set(text.match(SCRIPT_NAME_RE) ?? [])) {
+        const found = new Set(text.match(SCRIPT_NAME_RE) ?? [])
+        for (const extra of extraNames) if (new RegExp(`\\b${extra}\\b`).test(text)) found.add(extra)
+        for (const m of found) {
           if (!names.has(m)) names.set(m, [])
           names.get(m).push({ file: rel })
         }
@@ -386,7 +395,7 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
 
   const scriptsExc = new Map()
   for (const s of Array.isArray(exceptions.scripts) ? exceptions.scripts : []) {
-    if (!s || typeof s.name !== 'string' || !/^MARVEEN_[A-Z0-9_]+$/.test(s.name)) {
+    if (!s || typeof s.name !== 'string' || !NAME_RE.test(s.name)) {
       problems.push(`script exception with a bad name: ${JSON.stringify(s?.name)}`)
       continue
     }
@@ -396,8 +405,11 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
     if (registryKeys.has(s.name) || varExc.has(s.name)) problems.push(`script exception ${s.name} is already documented: remove it`)
     scriptsExc.set(s.name, s)
   }
-  const scriptNames = scanScripts(root)
+  // Names that are not MARVEEN_ prefixed are found only when listed (a named list, checked for staleness); the MARVEEN_
+  // names are found by the search, so every one of them must be documented.
+  const scriptNames = scanScripts(root, [...scriptsExc.keys()].filter((n) => !n.startsWith('MARVEEN_')))
   for (const [name, sites] of [...scriptNames].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!name.startsWith('MARVEEN_')) continue
     if (registryKeys.has(name) || varExc.has(name) || scriptsExc.has(name)) continue
     problems.push(`unexplained script variable ${name} (${sites.map((s) => s.file).join(', ')}): add it to the scripts list of ${EXCEPTIONS_FILE}`)
   }
@@ -470,7 +482,7 @@ export function render(model) {
   const shortList = model.variables.filter((v) => !ENV_ONLY_CLASSES.includes(v.class))
   out.push('## Environment-only settings')
   out.push('')
-  out.push('Not in the settings registry: only the process environment or the .env file can set them. Secrets show no default.')
+  out.push('Not in the settings registry, so the Settings page cannot set them; the Source column says where each is read from. Secrets show no default.')
   out.push('')
   if (envOnly.length) {
     out.push('| Name | Class | Effect | Default | Allowed values | Source | Read in |')
