@@ -2027,7 +2027,8 @@ RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
     'f=scripts/agent-tokens.ts; read f; tsx ${f} issue',
     # a stale word is otherwise read exactly as before: what an `ln` points at is still recorded
     'f=scripts/agent-tokens.ts; read f < /dev/null; ln -s $f w.ts; npx tsx w.ts issue',
-    'c="npx tsc"; read c; env -S "$c"', 'c="npx tsc"; read c; npx -c "$c"', 'for USER in tsx; do npx $USER %s; done' % _RT_CLI)]
+    'c="npx tsc"; read c; env -S "$c"', 't=build; read t < f; npm run $t -- issue', 'npm run $=T -- issue',
+    't=x; read t < f; tsx scripts/with-config.ts $t issue', 't=-y; read t < f; npx $t vitest','c="npx tsc"; read c; npx -c "$c"', 'for USER in tsx; do npx $USER %s; done' % _RT_CLI)]
 RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
     'git ls-files | xargs npx eslint', 'git ls-files | xargs npx vitest run', 'git ls-files | xargs -n1 npx -y prettier --write',
     'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',

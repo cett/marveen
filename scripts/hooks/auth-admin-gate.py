@@ -1956,8 +1956,8 @@ def _runner_binary(word):
 
 def _runner_target_hits(target, after, state):
     """The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI."""
-    if target.dyn:
-        raise Deny('with-config.ts futasidoben kepzett script-nevvel: a kapu nem tudja eldonteni, hogy '
+    if target.dyn or target.stale:
+        raise Deny('with-config.ts futasidoben kepzett script-nevvel:a kapu nem tudja eldonteni, hogy '
                    'az agent-tokens / dashboard-user-e, ezert nem engedi at.')
     kinds = _word_hits_cli(target, state)
     if not kinds:
@@ -2101,7 +2101,7 @@ def _runner_words(name, args):
         t = args[k].text
         if t == '--':
             maybe_value = False
-        elif t.startswith('-') and len(t) > 1 and not args[k].dyn:
+        elif t.startswith('-') and len(t) > 1 and not (args[k].dyn or args[k].stale):
             # (`--c`, `--ca`, `--cal` are the prefixes npm takes for --call / --cache: both have a value)
             if t in _RUNNER_VALUE_FLAGS or (name == 'npx' and t == '-p') or (len(t) >= 3 and '--call'.startswith(t)):
                 k += 1
@@ -2124,7 +2124,7 @@ _PKG_RUNNERS = ('npm', 'pnpm', 'yarn', 'yarnpkg', 'npx', 'pnpx', 'bunx', 'bun')
 def _runner_target(name, args):
     """(every word that can be the target, whether the line certainly names one itself)"""
     words, rest, definite = _runner_words(name, args)
-    if name in ('npm', 'pnpm', 'yarn', 'bun') and words and words[-1].text in ('exec', 'x', 'dlx') and not words[-1].dyn:
+    if name in ('npm', 'pnpm', 'yarn', 'bun') and words and words[-1].text in ('exec', 'x', 'dlx') and not (words[-1].dyn or words[-1].stale):
         more, _rest, definite = _runner_words(name, rest)
         words = words + more
     return words, definite
@@ -2277,7 +2277,7 @@ def _npm_like_once(name, args, pos, seg, state, depth):
         scr = pos[1:2]
         if scr:
             w = scr[0]
-            if w.dyn and not name == 'bun':
+            if (w.dyn or w.stale) and not name == 'bun':
                 raise Deny('npm run egy futasidoben kepzett script-nevvel: a kapu nem tudja eldonteni, '
                            'hogy a dashboard-user / agent-tokens-e, ezert nem engedi at.')
             kinds = _word_hits_cli(w, state)        # the CLI by name, glob, brace or link first (`pnpm run scripts/agent-tok*.ts issue`)
@@ -3819,7 +3819,7 @@ def check_words(words, seg, state, depth):
             return
         if (_script_stem(alt) == CLI_RUNNER_STEM or linked == CLI_RUNNER_STEM) and args:      # ./scripts/with-config.ts agent-tokens issue
             target = args[0]
-            if target.dyn:
+            if target.dyn or target.stale:
                 raise Deny('with-config.ts futasidoben kepzett script-nevvel: a kapu nem tudja eldonteni, hogy '
                            'az agent-tokens / dashboard-user-e, ezert nem engedi at.')
             kinds = _word_hits_cli(target, state)
