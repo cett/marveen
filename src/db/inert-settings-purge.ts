@@ -42,15 +42,40 @@ function journalValue(key: string, value: string): string {
   return SECRET_PURGE_KEYS.has(key) ? PURGE_SECRET_MASK : value
 }
 
-// Key names only: the notice tells the main agent which settings to save again, never their values.
+// Each group says what the removed row really was. The wired keys had no reader before this release, so their saved value
+// never took effect; the read-only keys are read from .env only; DEFAULT_REVERT_AFTER_MINUTES is read from the process
+// environment; the heartbeat keys have no dashboard reader (the morning briefing reads HEARTBEAT_CALENDAR_ID from .env).
+const PURGE_GROUPS: readonly { keys: readonly string[]; text: string }[] = [
+  {
+    keys: ['KANBAN_LABEL_COLORS', 'ALERT_THRESHOLD_MS', 'BACKUP_KEEP'],
+    text: 'ezek a dashboardon mentett értékkel eddig nem hatottak; ha kell, a dashboardon add meg újra',
+  },
+  {
+    keys: ['TELEGRAM_BOT_TOKEN', 'ALLOWED_CHAT_ID', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'WEB_PORT', 'OWNER_NAME', 'BOT_NAME'],
+    text: 'ezeket csak a .env fájlból olvassa a rendszer; a felületen mentett érték nem hatott, ha kell, a .env-ben add meg',
+  },
+  {
+    keys: ['DEFAULT_REVERT_AFTER_MINUTES'],
+    text: 'a folyamat környezetéből olvasódik; a dashboard-sora megszűnt',
+  },
+  {
+    keys: ['HEARTBEAT_START_HOUR', 'HEARTBEAT_END_HOUR', 'HEARTBEAT_INTERVAL_MS', 'HEARTBEAT_CALENDAR_ID'],
+    text: 'a dashboardról semmi nem olvassa; a reggeli összefoglaló szkript a HEARTBEAT_CALENDAR_ID-t a .env-ből olvassa',
+  },
+]
+
+// Key names only: the notice tells the main agent which settings were removed and where each one is read from, never values.
 function noticeText(removed: readonly string[]): string {
-  return `Törölve a dashboardon mentett, de a .env fájlból olvasott beállítások tárolt értéke (csak kulcsnevek): ${removed.join(', ')}. ` +
-    'Ha kell, mentsd újra a .env fájlban; a felületen mentett érték nem hat.'
+  const parts = PURGE_GROUPS
+    .map((g) => ({ g, keys: removed.filter((k) => g.keys.includes(k)) }))
+    .filter((x) => x.keys.length > 0)
+    .map((x) => `${x.keys.join(', ')}: ${x.g.text}`)
+  return `Törölve a korábban mentett, de hatástalan beállítások tárolt értéke (csak kulcsnevek). ${parts.join('. ')}.`
 }
 
 function reportPurge(removed: readonly string[]): void {
-  // Key names only: the warning tells the operator which settings to save again, never their values.
-  if (removed.length > 0) logger.warn({ keys: [...removed] }, 'Stored values of read-only settings removed; they are read from the .env file only')
+  // Key names only: the warning names the removed settings, never their values.
+  if (removed.length > 0) logger.warn({ keys: [...removed] }, 'Stored rows of settings without effect were removed (key names only)')
 }
 
 /** SQLite boot (the synchronous chain of initDatabase()). Resolves to the keys whose rows were removed this run. */
