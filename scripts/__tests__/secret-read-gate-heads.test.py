@@ -705,12 +705,6 @@ class RepeatedWordIsJudgedInEveryRole(Install):
         self.assertFalse(self.refused(search))
         self.assertTrue(self.refused(search + '; cat work/passlink'))
 
-    def test_a_word_judged_for_the_database_files_only_is_judged_for_the_key_where_it_is_a_path(self):
-        # a detached `--context` value leaves no search word to pass over, so the `-e` value is read for the database files alone
-        search = 'grep -e work/keylink --context 3 docs.md'
-        self.assertFalse(self.refused(search))
-        self.assertTrue(self.refused(search + '; cat work/keylink'))
-
     def test_the_memory_ends_with_the_call(self):
         later = os.path.join(self.root, 'work', 'later')
         self.addCleanup(lambda: os.path.lexists(later) and os.remove(later))
@@ -723,6 +717,287 @@ class RepeatedWordIsJudgedInEveryRole(Install):
             with self.subTest(name=name):
                 self.assertTrue(self.refused('cat %s' % name))
                 self.assertTrue(self.refused('cat docs.md work/no-such-file %s' % name))
+
+
+class GluedRedirectionFileIsJudged(Install):
+    """`x<FILE` and `--color=never<FILE` open FILE as `x < FILE` does: the file of an unquoted redirection is judged wherever the
+    operator stands in a word."""
+
+    def setUp(self):
+        for name, target in (('work/keylink', 'store/.claim-signing-key'), ('work/toklink', '.agent-token')):
+            path = os.path.join(self.root, name)
+            if not os.path.lexists(path):
+                os.symlink(os.path.join(self.root, target), path)
+
+    def assert_all_refused(self, commands):
+        for cmd in commands:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_the_file_of_a_glued_redirection_is_judged(self):
+        self.assert_all_refused(['cat<.agent-token', 'cat x<.agent-token', 'cat -n<.agent-token', 'echo a>.agent-token', 'cat x<>.agent-token',
+                                 'cat x&>work/toklink', 'cat 2>&1<.agent-token', 'echo a>>work/toklink', 'cat x<work/keylink',
+                                 'cat -n<work/toklink', 'cat x<.agent-tok*', 'head -n1<.agent-tok*', 'cat x<{a,.agent-token}',
+                                 'cat x<".agent-token"', "cat x<.agent-'token'", 'echo $(cat x<.agent-token)', "bash -c 'cat x<.agent-token'"])
+
+    def test_the_file_of_a_redirection_glued_to_an_option_word_is_judged(self):
+        self.assert_all_refused(['grep --color=never<.agent-token foo', 'grep --include=x<.agent-token foo src', 'grep -e<.agent-token docs.md',
+                                 'grep -n<.agent-token x', 'grep -f<.agent-token docs.md', 'grep -m1<.agent-token x',
+                                 'grep foo -r src --include=x<.agent-tok*', 'grep --color=never<work/keylink foo', 'grep -e x<work/toklink docs.md'])
+
+    def test_each_file_of_several_operators_in_one_word_is_judged_on_its_own(self):
+        self.assert_all_refused(['cat x<work/keylink>work/out', 'cat<work/toklink>work/out', 'cat<.agent-tok*>work/out',
+                                 'cat x<.agent-token>work/out', 'cat x>work/out<.agent-token', 'cat x<.agent-token>&2',
+                                 "cat x<.agent-token>'work/out'", 'cat<x<work/keylink<y'])
+
+    def test_the_forced_redirection_of_zsh_glued_to_a_word_is_refused(self):
+        # no zsh rule of its own: `!` is no literal file name. At the start of a word (`a >!FILE`) the gate reads the name `!FILE`,
+        # as bash does; the write zsh would make to FILE is outside what this gate, which guards reading, reads
+        self.assert_all_refused(['echo a>!.agent-token', 'echo a>>!work/toklink', 'echo a>&!.agent-token',
+                                 "echo 'open\necho a>!.agent-token"])
+
+    def test_an_operator_inside_a_parameter_expansion_does_not_end_the_file(self):
+        self.assert_all_refused(['cat x<${u#>}.agent-token', 'cat x<${u#>}work/keylink', 'echo a>${u%<}work/toklink',
+                                 'cat x>work/out<${u#>}.agent-token', 'cat x<${u:-${v#>}}.agent-token', 'cat x<${u}<.agent-token',
+                                 "echo 'open\ncat x<${u#>}.agent-token"])
+
+    def test_what_only_looks_like_an_expansion_changes_nothing(self):
+        # an escaped or quoted `$`, `$$`, and a `$[ ]` inside the expansion: the file stands between two of the operators either way
+        self.assert_all_refused(['cat x\\${<work/toklink>work/out}', "cat x'$'{<work/toklink>work/out}", 'cat x"$"{<work/toklink>work/out}',
+                                 'cat x$${<work/toklink>work/out}', 'cat x>work/out<${u+$[1]>}work/toklink', 'cat x>work/out<${u#>}work/toklink>work/o2',
+                                 "echo 'open\ncat x>work/out<${u#>}work/toklink>work/o2"])
+
+    def test_the_forced_write_cut_in_an_unreadable_text_is_read(self):
+        self.assert_all_refused(["echo a>>&!work/toklink\necho 'open", "echo a>>&!work/toklink>work/out\necho 'open"])
+
+    def test_the_file_behind_an_operator_that_was_cut_off_is_judged(self):
+        # `>|` and `>&` are cut at the `|` and the `&`: the next word begins with the file, whatever operators follow in it
+        self.assert_all_refused(['echo a>|work/toklink>work/out', 'echo a>|.agent-tok*>work/out', 'echo a >| work/toklink>work/out',
+                                 "echo a>&work/toklink>work/out\necho 'open", "echo a>|work/toklink>work/out\necho 'open",
+                                 'echo a >& work/toklink>work/out', 'echo a >& .agent-tok*>work/out', 'echo a >&|work/toklink>work/out',
+                                 'echo a >! work/toklink>work/out',
+                                 # the text in front of the first operator is an argument of the command
+                                 'cat work/toklink>work/out', 'cat work/keylink<work/out', 'cat .agent-tok*>work/out'])
+
+    def test_the_word_behind_a_detached_operator_is_read_whole(self):
+        # the cut pieces split a quoted `;` or blank in a file name; the word behind the operator does not
+        for name in ('work/my;link', 'work/my link'):
+            path = os.path.join(self.root, name)
+            if not os.path.lexists(path):
+                os.symlink(os.path.join(self.root, '.agent-token'), path)
+        self.assert_all_refused(['cat < "work/my;link"', 'echo a > "work/my;link"', 'echo a >| "work/my;link"', 'echo a >& "work/my link"',
+                                 'cat x< "work/my link"'])
+
+    def test_a_second_operator_in_one_word_is_refused(self):
+        self.assert_all_refused(['cat x<docs.md>work/out', 'cat<docs.md>work/out', 'echo a>b>c', 'cat <<<x<docs.md', 'cat 2>&1<docs.md',
+                                 "echo 'open\ncat x<docs.md>work/out"])
+
+    def test_a_glued_target_that_is_not_literal_is_refused(self):
+        self.assert_all_refused(['echo a>$out', 'cat x<$f', 'cat x<docs.*', 'cat x<{a,b}', 'cat x<!docs.md', 'echo a>"$out"',
+                                 "echo a>'a b'", 'echo a>$(date)', 'cat x<?ocs.md', 'echo a>&$fd'])
+
+    def test_a_glued_literal_target_and_the_word_start_form_stay_allowed(self):
+        for cmd in ['cat x<docs.md', 'echo a>work/out', 'echo a>>~/work/out.log', 'echo a>&2', 'ls x>&-', 'cmd>/dev/null 2>&1',
+                    'echo a >$out', 'echo a >"$out"', 'ls 2>"$LOG"', 'ls 2>$S/err.log', 'ls >>"$d/x"', 'exec {fd}>work/out',
+                    'ls &>work/out', 'cat <<<"$x"', 'echo a> $out', 'echo a >| work/out', 'ls > >(cat)', '[[ a < b ]] && ls']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_a_sign_outside_a_span_is_read_as_a_redirection_though_an_earlier_one_is_inside(self):
+        self.assert_all_refused(['cat ${a#<}-n<${u#>}.agent-tok*', 'cat ${a#<}-n<${u#>}work/toklink'])
+
+    def test_a_quoted_name_that_looks_like_a_process_substitution_is_judged(self):
+        link, folder = os.path.join(self.root, '<(my;link)'), os.path.join(self.root, '<(d;')
+        if not os.path.lexists(link):
+            os.symlink(os.path.join(self.root, '.agent-token'), link)
+        os.makedirs(folder, exist_ok=True)
+        self.assert_all_refused(["cat < '<(my;link)'", "cat <'<(my;link)'", "cat < '<(d;'/../.agent-tok*$(true)",
+                                 # the same text quoted beside the real substitution: it does not vanish with it
+                                 "cat < <(my;link) ; cat < '<(my;link)'"])
+
+    def test_a_sign_inside_a_span_and_a_process_substitution_are_no_file_names(self):
+        for cmd in ['echo ${a//</x}', "echo ${X//'}'<<'E'/y}\n echo ok", "cat < <(awk '{a+=$1;d+=$2} END{print a+0,d+0}' docs.md)",
+                    "diff < <(awk '{a+=$1} END{print a}' docs.md) docs.md"]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        # behind the span the rule holds, and what stands beside a sign inside it is still judged; so is the substitution's body
+        self.assert_all_refused(['echo ${a}x<$f', 'echo ${a:-y}<.agent-token', "cat ${x:-'}'} y<.agent-token",
+                                 'cat < <(cat .agent-token)', 'cat < <(cat x<.agent-tok*)'])
+
+    def test_an_arithmetic_context_holds_no_redirection(self):
+        for cmd in ['(( a<b )) && ls', '(( x>=$n )) && ls', '(( i<${#a[@]} )) && ls', 'for ((i=0;i<$n;i++)); do ls; done',
+                    'echo $((1<<$n))', 'echo "$(( x>=$n ))"', 'if (( (a)>$b )); then ls; fi', '(( (x>=$n) && 1 )) && ls']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_two_subshells_that_look_like_arithmetic_are_read_as_commands(self):
+        self.assert_all_refused(['((cat x<.agent-token) )', '((cat x<work/toklink) ; ls)', '((ls) ; cat x<.agent-tok*)',
+                                 '((cat x<$f) ; ls)', '((cat x<a>b) )',      # no arithmetic: the shapes are refused as anywhere
+                                 '((echo "("); cat x<.agent-tok*; echo "))")',
+                                 'echo $((cat x<.agent-tok*) )', '(( 1 )) ; cat x<.agent-token', '(( $(cat x<.agent-tok*) ))'])
+
+    def test_a_comment_or_a_here_document_does_not_make_two_subshells_arithmetic(self):
+        # the shell counts the `)` in the comment or the body when it looks for `))`, finds no arithmetic and runs the commands
+        self.assert_all_refused(['((cat -n<.agent-token # )\n))', 'echo $((cat -n<.agent-token # )\n))', '((cat x<.agent-tok* # )\n))',
+                                 '((cat x<.agent-tok* <<E )\nE\n))', '((cat x<work/toklink # )\n)) ; ls', '((cat x<.agent-tok* "\n")  )'])
+
+    def test_a_parenthesis_the_shell_does_not_count_does_not_make_arithmetic(self):
+        # inside `${ }`, `$[ ]` and a `case` of a substitution a parenthesis is not one of the span's: bash finds no `))` and runs
+        self.assert_all_refused(['((cat -n<.agent-token ${u:-(}) ))', 'echo $((cat -n<.agent-token ${u:-(}) ))',
+                                 '((cat -n<.agent-token $[(]) ))', '((cat -n<.agent-token $(case a in a) :;; esac)) )'])
+
+    def test_a_shell_without_the_arithmetic_command_runs_two_subshells(self):
+        inner = '((cat -n<.agent-token))'
+        self.assert_all_refused(["dash -c '%s'" % inner, "sh -c '%s'" % inner, "/bin/sh -c '%s'" % inner, "s''h -c '%s'" % inner,
+                                 "echo '%s' | sh" % inner, "sh <<<'%s'" % inner, "busybox ash -c '%s'" % inner])
+        for cmd in ['bash x.sh && (( a>=$n ))', 'sh x.sh; echo $(( a>=$n ))']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_the_file_of_a_redirection_is_judged_even_where_the_span_reads_as_arithmetic(self):
+        # whatever another shell makes of the span, the text beside its `<` and `>` is judged as paths
+        inner = '((cat -n<.agent-token))'
+        self.assert_all_refused(['((cat -n<.agent-token;]))', 'echo $((cat -n<.agent-token;]))', '((cat -n<.agent-tok*;}))',
+                                 "csh -c '%s'" % inner, "tcsh -c '%s'" % inner, "$SH -c '%s'" % inner, "bash -c '%s'" % inner, inner,
+                                 '((cat x<work/toklink))', '((cat x<work/keylink>work/out))', '(( cat<work/toklink ))',
+                                 'echo $((cat x<${u#>}work/toklink))', '(( (cat x<.agent-token) ))', "echo 'open\n%s" % inner])
+        for cmd in ['(( 1<2 )) && grep .agent-token docs.md', '((ls >work/out;])) ; grep .agent-token docs.md']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))      # any `<` or `>` ends the search exemption
+
+    def test_a_quoted_separator_does_not_hide_a_redirection_in_an_unreadable_text(self):
+        # the cut at a quoted `;` or `|` turns the quote state of the next piece around: in an unreadable text every `<` counts
+        self.assert_all_refused(["echo 'a;' x<.agent-token ';b'\necho 'open", "echo 'a|' x<.agent-tok* '|b'\necho 'open",
+                                 'echo "a;" x<work/toklink ";b"\necho \'open'])
+
+    def test_many_glued_redirections_at_the_size_limit_are_judged_in_time(self):
+        def fill(word):
+            out, size, i = ['echo'], 4, 0
+            while True:
+                w = word(i)
+                if size + len(w) + 1 > MAX_TEXT - 40:
+                    return ' '.join(out)
+                out.append(w)
+                size += len(w) + 1
+                i += 1
+        shapes = [('distinct literal targets', fill(lambda i: 'x%d>o%d' % (i, i))),
+                  ('distinct word-start targets', fill(lambda i: '>~/o%d' % i)),
+                  ('many operators in each word', fill(lambda i: ''.join('>w%d%s' % (i, c) for c in 'abcdefgh'))),
+                  ('one word of very many operators', 'cat x' + '<a' * 60000)]
+        for label, cmd in shapes + [(label + ', unreadable', "echo 'open\n" + cmd) for label, cmd in shapes]:
+            with self.subTest(label=label):
+                self.assertLessEqual(len(cmd), MAX_TEXT)
+                t0 = time.perf_counter()
+                self.refused(cmd)
+                self.assertLess(time.perf_counter() - t0, LIMIT_SECONDS)
+
+    def test_a_glued_redirection_in_an_unreadable_text_is_judged(self):
+        # the quote-aware reading stops at the quote that never closes, so what stands behind it comes from the cut pieces
+        self.assert_all_refused(["echo 'open\ncat x<.agent-token"])
+
+    def test_the_same_words_as_text_stay_allowed(self):
+        for cmd in ['grep .agent-token docs.md', "grep -n '.agent-token' docs.md", 'grep -e .agent-token docs.md',
+                    'grep --include=*.md .agent-token src', "grep -e '<.agent-token' docs.md",
+                    "echo 'a<.agent-token'", 'echo "a<.agent-token"', 'echo a\\<.agent-token', "git commit -m 'mask x<.agent-token reads'",
+                    'git log --grep=.agent-token', 'grep x<docs.md', 'cat x 2>/dev/null', 'cat x>work/out 2>&1',
+                    'cat <<<x >work/out', 'cat <<EOF\nuse x<.agent-token\nEOF', 'echo ok # x<.agent-token']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+
+class SearchExemptionNeedsAPlainCommand(Install):
+    """A search pattern or a filter value is left unjudged only while the whole command holds no redirection (but `2>/dev/null`
+    and `2>&1`) and no command or process substitution. A commit message is neither."""
+
+    PATTERNS = ['grep .agent-token docs.md', "grep -n '\\.pgpass' docs.md", 'grep --include=.agent-token x src', 'git log --grep=.agent-token',
+                "git grep -e '\\.pgpass'"]
+
+    def test_a_plain_command_keeps_the_exemption(self):
+        for cmd in self.PATTERNS:
+            for tail in ['', ' 2>/dev/null', ' 2>&1', ' | head -5', ' && ls', ' ; ls', ' 2>&1 | wc -l']:
+                with self.subTest(cmd=cmd + tail):
+                    self.assertFalse(self.refused(cmd + tail))
+
+    def test_a_redirection_or_a_substitution_anywhere_ends_it(self):
+        for cmd in self.PATTERNS:
+            for shape in ['%s >work/out', '%s > work/out', '%s >/dev/null', '%s 2>work/err', '%s <docs.md', '%s ; ls >work/out',
+                          'ls >work/out ; %s', '%s && echo $(date)', 'echo "`date`" ; %s', 'echo $(%s)', '%s | cat <(ls)',
+                          '%s <<<x', 'cat <<EOF\ny\nEOF\n%s', "echo 'open\n%s"]:
+                with self.subTest(cmd=shape % cmd):
+                    self.assertTrue(self.refused(shape % cmd))
+
+    def test_the_whole_command_decides_not_only_the_text_judged(self):
+        # the text handed to a shell holds no redirection of its own; two subshells are no arithmetic, their redirection counts
+        for cmd in ["bash -c 'grep .agent-token docs.md' >work/out", "sh -c 'git log --grep=.agent-token' && echo $(date)",
+                    '((ls >work/out) ) ; grep .agent-token docs.md']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_a_message_the_shell_may_expand_is_judged(self):
+        for cmd in ['git commit -m .agent-tok*', 'git commit -m {x,.agent-token}', 'git commit --message .agent-tok* >work/out',
+                    'git tag -a v1 -m ~/.pgpass*']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_a_message_read_from_a_file_is_no_message(self):
+        for cmd in ['git commit -F .agent-token', 'git commit --file .agent-token', 'git commit --file=.agent-token',
+                    'git tag -a v1 -F .agent-token', 'git commit -F .agent-token >work/out']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_a_substitution_in_a_message_is_judged(self):
+        for cmd in ['git commit -m "$(cat .agent-token)"', 'git commit -m "`cat .agent-token`"', 'git commit --message="$(cat .agent-token)"',
+                    'git commit -m "note: $(head -1 .agent-tok*)" 2>&1']:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_a_commit_message_keeps_its_exemption(self):
+        for cmd in ["git commit -m 'mask .agent-token reads' >work/out", "git commit -m 'mask .agent-token reads' && echo $(date)",
+                    "git -C . tag -a v1 --message='.pgpass note' 2>work/err"]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+
+class SearchWordsThatNameAFile(Install):
+    """A search passes its pattern and filter words over, but only a word that is certainly one of those and that the shell hands
+    over as written. The file behind a lone `-` and a word the shell expands or redirects are read, so they are judged like any
+    path; where the reading of the arguments is not certain, nothing is passed over."""
+
+    def setUp(self):
+        for name, target in (('work/keylink', 'store/.claim-signing-key'), ('work/toklink', '.agent-token')):
+            path = os.path.join(self.root, name)
+            if not os.path.lexists(path):
+                os.symlink(os.path.join(self.root, target), path)
+
+    def assert_all_refused(self, commands):
+        for cmd in commands:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_a_lone_dash_is_the_pattern_and_the_next_word_is_a_file(self):
+        self.assert_all_refused(['grep - .agent-token', 'grep -n - .agent-token', 'egrep - store/.operator-token', 'rg - .agent-token',
+                                 'grep - work/toklink', 'grep - work/keylink'])
+
+    def test_a_word_the_shell_expands_or_redirects_is_no_pattern_and_no_filter_value(self):
+        self.assert_all_refused(['grep -e {x,.agent-token} docs.md', 'grep {x,.agent-token} docs.md', 'grep -e <.agent-token docs.md',
+                                 'grep --regexp <.agent-token docs.md', 'grep --include=x {.,.agent-token}', 'grep -e .agent-tok* docs.md',
+                                 'grep .agent-tok* docs.md', 'grep -e work/keylin? docs.md', 'grep --include {x,.agent-token} foo src',
+                                 'rg -g {x,.agent-token} foo src', 'git commit -m {x,.agent-token}', 'git log --grep <.agent-token',
+                                 # the database file rules keep the same reading
+                                 'grep -e {x,.pgpass} docs.md', 'grep {x,.pgpass} docs.md', 'grep -e <.pgpass docs.md'])
+
+    def test_where_the_pattern_word_is_not_certain_it_is_judged_as_a_file(self):
+        # a detached `--context` value is the pattern for one grep and a count for another: nothing is passed over
+        self.assert_all_refused(['grep -e .agent-token --context 3 docs.md', 'grep -e work/keylink --context 3 docs.md'])
+
+    def test_a_certain_pattern_or_filter_word_stays_passed_over(self):
+        for cmd in ['grep .agent-token docs.md', "grep -n '.agent-token' docs.md", 'grep -e .agent-token docs.md',
+                    'grep --include=*.md .agent-token src', 'grep -rn --exclude=.agent-token foo src', "grep '{x,.agent-token}' docs.md",
+                    "grep -e '.agent-tok*' docs.md", 'grep - docs.md', "rg -g '!.agent-token' foo src", 'git log --grep=.agent-token',
+                    "git commit -m '.agent-token handling'", 'grep -rn --include=*.ts foo src', "rg -n '\\.agent-token' docs.md",
+                    'grep -rn "agent-token" src']:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
 
 
 class SubstitutionCutBySeparator(Install):
