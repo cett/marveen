@@ -23,6 +23,25 @@ Extract a version for release: `npm run release-notes -- <version>`
   is written to the config change log; a secret is logged as `***` only. A failed removal stops the start.
 - Secret keys keep their behaviour: a non-admin still gets `403`, and the masked value the form re-submits is still a no-op.
 
+### Settings: three keys take effect from the dashboard
+
+- `KANBAN_LABEL_COLORS` is read on every request. A saved palette applies at the next request, without a restart. An empty
+  value falls back to one neutral colour.
+- `ALERT_THRESHOLD_MS` is read at every check. A saved value applies without a restart. The lowest value is 60000 ms; a smaller
+  one is raised to it.
+- `BACKUP_KEEP` is read by the backup script: the saved value first, then the `.env` value, then 30. A value that is not a
+  positive whole number of at most nine digits stops the pruning for that run: the archive is still written and nothing is
+  deleted. A value in the environment of the backup script still overrides the saved one.
+- Before, the backups page sent the save in a shape the API refuses and read the value from a field that is never there, so it
+  always showed 30.
+
+### Security: ARTIFACT_HMAC_SECRET can be set in `.env`
+
+- **[Security]** `ARTIFACT_HMAC_SECRET` is read from the process environment, then from the `.env` file. A value shorter than
+  32 characters, an empty one included, is not used as the key: the dashboard token signs the view tokens instead, and a
+  warning is logged. Before, an empty value made the key empty. Setting a new key invalidates the view tokens in flight (they
+  live five minutes).
+
 ### Settings: descriptions and configuration docs corrected
 
 - Seven Settings keys had no description and showed their raw i18n key: CLAUDE_UPDATE_AUTO_RESTART, SENDER_ROUTING_MODE,
