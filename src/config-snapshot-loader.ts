@@ -45,6 +45,10 @@ export async function loadSystemConfigSnapshot(url: string, connectTimeoutMs = 5
   let connected = false
   try {
     client = new pg.Client({ connectionString: url, connectionTimeoutMillis: connectTimeoutMs })
+    // The server may close the connection while the read is in flight (a restart, a terminated backend). The waiting query
+    // rejects with that error, which the catch below reports; this listener only keeps the same error from being an
+    // unhandled event, which would crash the process during boot.
+    client.on('error', () => { /* reported through the rejected query, see above */ })
     await client.connect()
     connected = true
     await client.query('BEGIN')
