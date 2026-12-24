@@ -5,9 +5,10 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 
 type Fake = Record<string, any>
 let initBackups: () => void
-let els: Record<string, Fake>
-let calls: { url: string; method: string; body?: string }[]
-let storedValue: string
+// set from the start: the import in beforeAll already fetches (the language file), before the first beforeEach
+let els: Record<string, Fake> = {}
+let calls: { url: string; method: string; body?: string }[] = []
+let storedValue = '30'
 
 function makeEl(): Fake {
   const listeners: Record<string, Array<() => unknown>> = {}
