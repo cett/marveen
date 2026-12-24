@@ -75,6 +75,10 @@ describe('gates and the aggregate', () => {
     expect(names).toContain('Source tree guards')
   })
 
+  it('the test job runs always(), so a red or skipped shard reaches its check instead of skipping the required context', () => {
+    expect(doc.jobs.test.if).toBe('always()')
+  })
+
   it('the test job needs every shard and reads the shard result', () => {
     expect(needsOf('test')).toContain('python-tests')
     expect(CI_TEXT).toContain('PYTHON_TESTS_RESULT: ${{ needs.python-tests.result }}')

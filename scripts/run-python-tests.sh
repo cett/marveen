@@ -76,8 +76,9 @@ parse_shard() {
   [ "$SHARD_N" -ge 1 ] && [ "$SHARD_I" -ge 1 ] && [ "$SHARD_I" -le "$SHARD_N" ]
 }
 
-# A test (scripts/__tests__/run-python-tests.test.sh) sources this file to call the checks; it runs nothing then.
-if [ -n "${RUN_PYTHON_TESTS_SOURCE_ONLY:-}" ]; then return 0 2>/dev/null || exit 0; fi
+# Sourced (the test scripts/__tests__/run-python-tests.test.sh does that to call the checks): stop here, run nothing.
+# Executed: BASH_SOURCE[0] is this file and equals $0, so the run goes on.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 JOBS="${PYTEST_JOBS:-4}"
 DIR="scripts/__tests__"

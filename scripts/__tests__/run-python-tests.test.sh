@@ -102,7 +102,6 @@ echo "$out" | grep -q "FAILED:.*t2.test.py"; check "the failing file of the shar
 
 # The check itself refuses a split that is wrong, whatever the planner did. The runner is sourced, so only the checks run.
 (
-  RUN_PYTHON_TESTS_SOURCE_ONLY=1
   DIR="$GOOD"
   # shellcheck disable=SC1090
   . "$RUNNER"
@@ -119,6 +118,9 @@ echo "$out" | grep -q "FAILED:.*t2.test.py"; check "the failing file of the shar
 ) > "$TMP/checks.txt" 2>&1
 res="$(grep '^RESULT' "$TMP/checks.txt" | cut -d' ' -f2-)"
 set -- $res
+# The variable of an earlier version of the runner must not change a direct run: the files still run.
+out="$(RUN_PYTHON_TESTS_SOURCE_ONLY=1 bash "$RUNNER" -d "$GOOD" -w "$W" -s 1/2 -j 2 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^== '; check "a direct run still runs its files, whatever RUN_PYTHON_TESTS_SOURCE_ONLY says" "$?"
 [ "$1" = 0 ]; check "the check accepts a good split" "$?"
 [ "$2" = 0 ]; check "a missing file is refused" "$?"
 [ "$3" = 0 ]; check "a file that is in two shards is refused" "$?"
