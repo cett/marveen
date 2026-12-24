@@ -17,7 +17,7 @@ Extract a version for release: `npm run release-notes -- <version>`
   it refuses agent tool calls that read or change them. The install's own scripts, which use these files without naming
   them, work as before. A command that names such a file, also only to select it for a client, is refused.
 - Limit: the guard reads the text of a command. It does not recognise a hidden path or one put together while the command
-  runs, so it does not replace file permissions.
+  runs, nor a call that reads a whole folder without naming the file, so it does not replace file permissions.
 
 ### Settings: read-only keys are refused by the API
 
