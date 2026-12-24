@@ -89,6 +89,20 @@ BASH_REFUSED = [
     'cat /nowhere/.p*-marveen-backup',
     'cat /nowhere/*pgpass.ol?',
     'cat /nowhere/.[[:punct:]]gpass',
+    'cat /nowhere/.??pass-marveen-backup',
+    # a word in the place of a search pattern or value that the shell turns into files is not a pattern
+    'grep {.,~/.pgpass}',
+    'grep -v ~/.pgpass{,}',
+    'grep -v ~/.pg*',
+    'grep <~/.pgpass .',
+    'grep -e {x,~/.pgpass}',
+    'grep --regexp {x,/nowhere/.pgpass}',
+    'grep -- {x,/nowhere/pg_hba.conf}',
+    'git grep {x,/nowhere/.pgpass}',
+    'rg -n /nowhere/.pgpass*',
+    "bash -c 'grep {x,/nowhere/.pgpass}'",
+    'tar cf /tmp/a.tar --exclude {x,~/.pgpass}',
+    'rsync -a --exclude {x,~/.pgpass} /tmp/out',
 ]
 
 # Refused: the expansion or a link reaches a fixture.
@@ -151,6 +165,18 @@ BASH_ALLOWED = [
     'grep -r --exclude=.pgpass x docs',
     "rg -g '!.pgpass*' x docs",
     "rg -g '!**/.pgpass' x docs",
+    # quoted or escaped, a pattern stays one word whatever it holds; a lone `$` expands nothing
+    "grep -n '\\.pgpass.*x' docs/pg-provisioning.md",
+    "grep -n '{x,~/.pgpass}' docs/pg-provisioning.md",
+    'grep -n \\.pgpass\\* docs/pg-provisioning.md',
+    'grep -n \\.pgpass$ docs/pg-provisioning.md',
+    "grep -e '<.pgpass>' docs/pg-provisioning.md",
+    'grep -n pg_hba.conf docs/pg-provisioning.md',
+    "git commit -m 'see `pg_hba.conf` (and {a,b})'",
+    "tar cf /tmp/a.tar --exclude='.pgpass*' docs",
+    "rsync -a --exclude '.pgpass*' docs/ /tmp/out",
+    'tar cf /tmp/a.tar --exclude .pgpass docs',
+    'tar cf /tmp/a.tar --exclude=.pgpass* docs',
 ]
 
 # (tool, tool_input) pairs; {home} is the throw-away HOME.

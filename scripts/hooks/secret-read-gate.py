@@ -1674,12 +1674,15 @@ def _tier_b_glob_selects(word: str, cwd: str):
     return None
 
 
-def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True):
+def _word_reaches(word: str, cwd: str, by_text: bool = True, tier_c: bool = True, only_c: bool = False):
     """The protected file a shell word reaches (itself, through a link, or through a glob); None when none.
-    `tier_c` False: the word is the pattern of a search, which names no database file it would read."""
+    `tier_c` False: the word is the pattern of a search, which names no database file it would read.
+    `only_c`: the word is judged for the database files alone (a word the other rules leave unjudged)."""
     if not word or (word.startswith('-') and '/' not in word):
         return None
     expanded = _expand_word(word, cwd)
+    if only_c:
+        return _tier_c_unchecked(expanded) or _tier_c_reaches(word, expanded, cwd, by_text)
     for c in expanded:
         f = _protected_hit(c, cwd, by_text)
         if f:
@@ -1738,6 +1741,19 @@ def _tier_c_pattern_at(toks: list):
     return None
 
 
+# A pattern or a filter value is left alone only while it is the one word the command text shows. Unquoted, a brace, a
+# glob, a redirection, a parenthesis or an expansion can hand the command file names instead (`grep {.,FILE}`).
+_UNQUOTED_EXPANDS = re.compile(r'[{*?\[<>(`]|\$[A-Za-z0-9_{(@*#?!$-]')
+
+
+def _shell_may_expand(word: str) -> bool:
+    """True when the shell may make something else of `word` than the word itself. Unknown quote state: unquoted."""
+    mask = getattr(word, 'mask', None)
+    if mask is None or len(mask) != len(word):
+        return _UNQUOTED_EXPANDS.search(word) is not None
+    return any(not mask[m.start()] for m in _UNQUOTED_EXPANDS.finditer(word))
+
+
 # TIER C, the database password and access files. They are guarded by FILE NAME, wherever they lie (their directory is
 # per user and per install), so there is no path or inode list: `.pgpass` and every `.pgpass-*` / `.pgpass.*`, and
 # `pg_hba.conf`. Their TEXT in a sentence is not a path, the same as for a tier B name.
@@ -1779,7 +1795,8 @@ def _tier_c_glob(seg: str):
     if (prefix.startswith('.pg') and '.pgpass'.startswith(prefix)) or ((dotted or 'pgpass' in letters) and matches('.pgpass')):
         return passfile      # `.pg*backup` too: a `.pg` glob reaches every suffixed file
     # one glob only: the tail of a sentence or of a filter list would build a name it matches by itself
-    if (prefix.startswith('.p') or 'pgpass' in letters) and not re.search(r'[\s{}()]', pat) and matches_suffixed():
+    named = prefix.startswith('.p') or 'pgpass' in letters or (dotted and 'pass' in letters)      # `.??pass-<x>`
+    if named and not re.search(r'[\s{}()]', pat) and matches_suffixed():
         return passfile
     if ('hba' in letters or prefix.startswith('pg_h') or ('pg' in letters and 'conf' in letters)) and matches('pg_hba.conf'):
         return Protected('pg_hba.conf', os.path.join(os.path.expanduser('~'), 'pg_hba.conf'), 'C')
@@ -3582,8 +3599,12 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
         pattern_at = None if found is None else found + len(typed) - len(toks)
         # every word, the assignments and wrappers in front of the command included: `F=.agent-token cat "$F"`
         for idx, w in enumerate(typed):
-            if idx in skip:
+            # a pattern or filter word that the shell may turn into file names is no exempt word for tier C
+            expands = not w.startswith('-') and _shell_may_expand(w)
+            only_c = idx in skip
+            if only_c and not expands:
                 continue
+            tier_c = idx != pattern_at or expands
             for alt in _brace_alternatives(w):      # a brace word is several paths: each one is judged
                 # a parameter expansion in a path word reads as empty or as its default / alternative text
                 # (`agents/a/${x:+b}.agent-token`, `agents/a/${x:-.agent-token}`): every reading is a path that is judged
@@ -3591,13 +3612,13 @@ def _judge(plain_cmd: str, cwd: str, depth: int) -> None:
                     if reading is not alt:
                         _charge(len(reading) + 20)      # every extra reading is work of the shared budget: past it the command is refused
                     for v in _word_variants(reading):
-                        f = _word_reaches(v, cwd, tier_c=idx != pattern_at)
+                        f = _word_reaches(v, cwd, tier_c=tier_c, only_c=only_c)
                         if f:
                             deny('a path in the command resolves to the claim signing key', f)
-                    f = _embedded_token(reading)
+                    f = None if only_c else _embedded_token(reading)
                     if f:
                         deny('a path in the command names a token file', f)
-                    f = _embedded_tier_c(reading) if idx != pattern_at else None
+                    f = _embedded_tier_c(reading) if tier_c else None
                     if f:
                         deny('a path in the command names a database password or access file', f)
         _judge_heads(typed, cwd)
