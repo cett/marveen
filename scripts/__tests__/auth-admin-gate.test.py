@@ -2012,6 +2012,24 @@ RUNNER_TARGET_ALLOWED = [('literal runner target: %s' % c, c) for c in (
 BLOCKED.extend(RUNNER_TARGET_BLOCKED)
 ALLOWED.extend(RUNNER_TARGET_ALLOWED)
 
+# the same word reached through other spellings: zsh flags, the input of xargs, a command string, a reused loop variable
+RUNNER_SHAPE_BLOCKED = [('runner shape: %s' % c, c) for c in (
+    'npx $=T %s' % _RT_CLI, 'npx $^T %s' % _RT_CLI, 'npx $~T %s' % _RT_CLI, 'T=tsx; npx $=T %s' % _RT_CLI,
+    'cat l | xargs npx', 'cat l | xargs bunx', 'cat l | xargs pnpm dlx', 'cat l | xargs npm exec --', 'cat l | xargs yarn',
+    'cat l | xargs npx -y', 'cat l | xargs npx -p typescript', 'cat l | xargs -I{} npx {}', 'cat l | xargs -I % npx %',
+    'cat l | xargs -I% pnpm dlx %', 'cat l | parallel npx', 'xargs npx < l', 'cat l | xargs -n1 env npx',
+    'env -S "npx $T"', 'env -S"npx $T"', 'env --split-string="npx $T"', 'env -S "npx -y $T x"', 'env -S "npx ${TOOL} x"',
+    'env -S "pnpm dlx $T"', 'env -S "$CMD"', 'npx -c "$C"', 'npx -c "$(cat cmd.txt)"', 'npm exec -c "$C"', 'npx --call="$C"',
+    'npx -c "npx $T"', 'npx -c "$T scripts/x.ts"',
+    't=vitest; for t in tsx; do npx $t %s; done' % _RT_CLI, 't=vitest; read t <<< tsx; npx $t %s' % _RT_CLI)]
+RUNNER_SHAPE_ALLOWED = [('literal runner shape: %s' % c, c) for c in (
+    'git ls-files | xargs npx eslint', 'git ls-files | xargs npx vitest run', 'git ls-files | xargs -n1 npx -y prettier --write',
+    'cat l | xargs -I{} npx eslint {}', 'cat l | xargs pnpm dlx prettier', 'cat l | xargs npm view', 'echo vitest run | xargs npx',
+    'env -S "npx vitest run"', 'env -S "node --max-old-space-size=$N x.js"', 'npx -c "vitest run $F"', 'npx -c "tsc --noEmit"',
+    'grep "a$=" notes.txt', 't=vitest; for f in a b; do npx $t run $f; done')]
+BLOCKED.extend(RUNNER_SHAPE_BLOCKED)
+ALLOWED.extend(RUNNER_SHAPE_ALLOWED)
+
 # X2/B b2: the ledger spool is protected like the gate-audit spool: interpreter code that names it and writes it is refused, a read is not
 X2B_B2_BLOCKED = [
     ('x2b b2 python writes the ledger spool', "python3 -c \"open('store/.ledger-spool/agent-a.jsonl','w').write('x')\""),

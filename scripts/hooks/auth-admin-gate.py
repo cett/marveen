@@ -317,11 +317,16 @@ def block(reason, cwd=''):
 # lexer: one linear pass; words keep the info the rules need
 # --------------------------------------------------------------------------------------
 
-class Word(object):
-    __slots__ = ('text', 'dyn', 'alts', 'quoted', 'assign')
+# stands in Word.shape where a variable with an unknown value was (Word.text simply leaves it out)
+_UNKNOWN = '\ue000'
 
-    def __init__(self, text, dyn=False, alts=None, quoted=False, assign=False):
+
+class Word(object):
+    __slots__ = ('text', 'dyn', 'alts', 'quoted', 'assign', 'shape')
+
+    def __init__(self, text, dyn=False, alts=None, quoted=False, assign=False, shape=None):
         self.text = text
+        self.shape = text if shape is None else shape
         self.dyn = dyn
         self.alts = alts if alts else [text]
         self.quoted = quoted
@@ -521,13 +526,14 @@ def lex(cmd, state):
     def mark_quote():
         nonlocal qstart
         if qstart is None:
-            qstart = sum(len(p) for p in parts)
+            qstart = sum(len(p) for p in parts if p != _UNKNOWN)
 
     def end_word():
         nonlocal parts, has_word, wdyn, wsplit, plain, wquoted, redir, qstart
         if not has_word:
             return
-        text = ''.join(parts)
+        shape = ''.join(parts)
+        text = shape.replace(_UNKNOWN, '') if wdyn else shape
         quoted_any = wquoted
         was_plain = plain
         dyn = wdyn
@@ -548,7 +554,7 @@ def lex(cmd, state):
             if was_plain:
                 alts = _brace_alts(w)
             is_assign = bool(_ASSIGN.match(w)) and len(words) == 1 and (qs is None or qs > w.index('='))
-            word = Word(w, dyn, alts, quoted_any, is_assign)
+            word = Word(w, dyn, alts, quoted_any, is_assign, shape if w == text else None)
             nwords[0] += 1
             if nwords[0] > MAX_WORDS_PER_COMMAND:
                 raise InspectionLimit('more than %d words' % MAX_WORDS_PER_COMMAND)
@@ -703,7 +709,7 @@ def lex(cmd, state):
                 if c == '$':
                     i = _expand_var(cmd, i, parts, vars_get, False, lambda: None)
                     if parts and parts[-1] is None:
-                        parts.pop()
+                        parts[-1] = _UNKNOWN
                         wdyn = True
                     continue
                 parts.append(c)
@@ -746,7 +752,7 @@ def lex(cmd, state):
             i = _expand_var(cmd, i, parts, vars_get, True, lambda: None)
             has_word = True
             if len(parts) > before and parts[-1] is None:
-                parts.pop()
+                parts[-1] = _UNKNOWN
                 wdyn = True
             elif len(parts) > before:
                 wsplit = True
@@ -858,6 +864,14 @@ def _expand_var(cmd, i, parts, vars_get, unquoted, _unused):
         val = vars_get(name) if _NAME.fullmatch(name) else None
         parts.append(val if val is not None else None)
         return k + 1
+    # zsh flags in front of the name (`$=x`, `$^x`, `$~x`): what they build from the value is not followed
+    k = j
+    while k < n and k - j < 4 and cmd[k] in '=^~':
+        k += 1
+    m = _NAME.match(cmd, k) if k > j else None
+    if m:
+        parts.append(None)
+        return m.end()
     m = _NAME.match(cmd, j)
     if m:
         val = vars_get(m.group())
@@ -874,6 +888,13 @@ def _apply_assigns(seg, state):
     """A segment of only NAME=value assignments sets shell variables for the later segments;
     `export`/`declare`/`readonly`/`local` NAME=value do too. A prefix assignment before a
     command (X=1 cmd) is only that command's environment."""
+    head = _strip_head(seg.words)
+    # a loop variable or a `read` variable replaces an earlier literal value with one the gate does not follow
+    if head and head[0].text in ('for', 'select', 'read'):
+        names = head[1:2] if head[0].text != 'read' else head[1:]
+        for w in names:
+            if _NAME.fullmatch(w.text) and (w.text in state.vars or len(state.vars) < 256):
+                state.vars[w.text] = None
     if seg.assigns and not seg.words:
         for name, val in seg.assigns:
             if len(state.vars) < 256:
@@ -957,6 +978,11 @@ def _strip_head(words):
     return words[i:]
 
 
+def _word_from(word, n):
+    """The word without its first n characters (the flag glued in front of a value), keeping what is unknown in it."""
+    return Word(word.text[n:], word.dyn, None, word.quoted, False, word.shape[n:])
+
+
 def resolve_call(words):
     """(name, args, via) after stepping over keywords, wrappers, env assignments.
     `via` is the set of wrapper names crossed. name None = nothing to run."""
@@ -975,9 +1001,9 @@ def resolve_call(words):
                 elif t in ('-S', '--split-string'):
                     return 'env-S', words[0], words[i + 1:i + 2], via
                 elif t.startswith('--split-string='):
-                    return 'env-S', words[0], [Word(t.split('=', 1)[1])], via
+                    return 'env-S', words[0], [_word_from(words[i], len('--split-string='))], via
                 elif t.startswith('-S') and len(t) > 2:
-                    return 'env-S', words[0], [Word(t[2:])], via
+                    return 'env-S', words[0], [_word_from(words[i], 2)], via
                 elif t.startswith('-') or _ASSIGN.match(t):
                     i += 1
                 else:
@@ -2053,10 +2079,12 @@ def _word_runs_command(word):
 
 def _runner_words(name, args):
     """The words that can be the target of a runner line, strictly read: every positional up to and including the first
-    one that cannot be the value of a flag. Returns (words, rest of the arguments behind the last one)."""
+    one that cannot be the value of a flag. Returns (words, rest of the arguments behind the last one, whether that last
+    one is certainly no flag value)."""
     out = []
     k = 0
     maybe_value = False
+    definite = False
     while k < len(args):
         t = args[k].text
         if t == '--':
@@ -2071,16 +2099,58 @@ def _runner_words(name, args):
         else:
             out.append(args[k])
             if not maybe_value:
+                definite = True
                 break
             maybe_value = False
         k += 1
-    return out, args[k + 1:]
+    return out, args[k + 1:], definite
+
+
+_PKG_RUNNERS = ('npm', 'pnpm', 'yarn', 'yarnpkg', 'npx', 'pnpx', 'bunx', 'bun')
+
+
+def _runner_target(name, args):
+    """(every word that can be the target, whether the line certainly names one itself)"""
+    words, rest, definite = _runner_words(name, args)
+    if name in ('npm', 'pnpm', 'yarn', 'bun') and words and words[-1].text in ('exec', 'x', 'dlx') and not words[-1].dyn:
+        more, _rest, definite = _runner_words(name, rest)
+        words = words + more
+    return words, definite
+
+
+def _dynamic_token(token):
+    return _UNKNOWN in token or '$(' in token or '`' in token or '<(' in token
+
+
+def _unreadable_command(word):
+    """True when a command STRING (`env -S X`, `npx -c X`) has its program, or the package a runner in it is told to
+    run, built at run time."""
+    if not word.dyn:
+        return False
+    tokens = word.shape.split()
+    if not tokens or _dynamic_token(tokens[0]):
+        return True
+    name = os.path.basename(tokens[0]).lower()
+    if name not in _PKG_RUNNERS:
+        return False
+    words, definite = _runner_target(name, [Word(t, _dynamic_token(t)) for t in tokens[1:]])
+    return not definite or any(w.dyn for w in words)
+
+
+def _input_names_target(name, args, words):
+    """True when a runner behind xargs / parallel has no literal target of its own, so the input supplies it."""
+    tokens = {'{}'}
+    for k, w in enumerate(words):
+        if w.text in ('-I', '-J') and k + 1 < len(words):
+            tokens.add(words[k + 1].text)
+        elif w.text[:2] in ('-I', '-J') and len(w.text) > 2:
+            tokens.add(w.text[2:])
+    found, definite = _runner_target(name, args)
+    return not definite or any(t and t in found[-1].text for t in tokens)
 
 
 def _check_runner_target(name, args, state):
-    words, rest = _runner_words(name, args)
-    if name in ('npm', 'pnpm', 'yarn', 'bun') and words and words[-1].text in ('exec', 'x', 'dlx') and not words[-1].dyn:
-        words = words + _runner_words(name, rest)[0]
+    words = _runner_target(name, args)[0]
     if any(w.dyn and w is not getattr(state, 'workspace_name', None) for w in words):
         raise Deny('%s egy futasidoben kepzett celnevvel: a kapu nem tudja eldonteni, mit futtat (dashboard-user / '
                    'agent-tokens is lehet), ezert nem engedi at. Ird ki a csomag / parancs nevet szo szerint.' % name)
@@ -2098,6 +2168,14 @@ def _handle_npm_like(name, args, seg, state, depth):
         head, eq, _val = a.text.partition('=')
         # npm reads `--flag=value` like `--flag value` for every flag, and takes any unique prefix of a long flag (`--c`, `--ca`, `--cal`)
         if head == '-c' or (head.startswith('--') and len(head) >= 3 and '--call'.startswith(head)):
+            value = _word_from(a, len(head) + 1) if eq else (args[k + 1] if k + 1 < len(args) else None)
+            # a command string whose program is built at run time: readable only when a substitution prints a literal text
+            # (`--ca` is npm's --cache, not --call: its value is a directory)
+            if (head != '--ca' and value is not None and _unreadable_command(value)
+                    and not (seg is not None and any(_seg_output_texts(s, state)
+                                                     for body in seg.subs for s in lex(body, state)))):
+                raise Deny('%s -c futasidoben kepzett parancssal: a kapu nem tudja eldonteni, mit futtat, ezert nem '
+                           'engedi at. Ird ki a parancsot szo szerint.' % name)
             if eq:                                  # `npm exec --call='tsx scripts/x.ts issue'`, `npx -c='...'`
                 for alt in a.alts:
                     check_command(alt.partition('=')[2], state, depth + 1)
@@ -3622,6 +3700,9 @@ def check_words(words, seg, state, depth):
             and not state.isolated_cli):
         raise Deny('--password-stdin: jelszot csak a tulajdonos ad meg, agens nem.')
     if name == 'env-S':
+        if args and _unreadable_command(args[0]):
+            raise Deny('env -S futasidoben kepzett parancssal: a kapu nem tudja eldonteni, mit futtat, ezert nem '
+                       'engedi at. Ird ki a parancsot szo szerint.')
         for alt in (args[0].alts if args else []):
             check_command(alt, state, depth + 1)
         return
@@ -3662,6 +3743,9 @@ def check_words(words, seg, state, depth):
                     args = [Word(a.text.replace('{}', joined), a.dyn) if '{}' in a.text else a for a in args]
                 else:
                     args = list(args) + fed
+    if name in _PKG_RUNNERS and via & {'xargs', 'parallel'} and _input_names_target(name, args, words):
+        raise Deny('%s az xargs / parallel bemenetebol kapna a celnevet: a kapu nem tudja eldonteni, mit futtat '
+                   '(dashboard-user / agent-tokens is lehet), ezert nem engedi at. Ird a parancsba szo szerint.' % name)
     if name in _SHELLS:
         if seg is not None and any(re.search(r'\b(?:%s)\b' % '|'.join(_DECODERS), s) for s in seg.subs):
             raise Deny('shell -c dekodolt (base64/xxd/openssl/...) kimenettel: nem ellenorizheto.')
