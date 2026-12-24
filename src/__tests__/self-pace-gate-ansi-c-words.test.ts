@@ -158,8 +158,13 @@ describe('D. an unreadable target with no protected head keeps its verdict', () 
   it('refused in the install, free in the copy: cp a $(echo b)', () => {
     expect(where('cp a $(echo b)')).toEqual({ agent: true, root: true, copy: false })
   })
-  it.each(['echo x > $(mktemp)', 'echo x > /tmp/$(date)', 'cp a /tmp/$(echo b)', 'echo x > $(echo /tmp/y)'])('free in all three directories: %s', (c) => {
+  // the head must not hold the fixture: on Linux tmpdir() is /tmp, so /tmp/$(..) could name a path inside the install there
+  it.each(['echo x > $(mktemp)', 'echo x > /tmp/$(date)', 'cp a /elsewhere/$(echo b)', 'echo x > $(echo /tmp/y)'])('free in all three directories: %s', (c) => {
     expect({ c, ...where(c) }).toEqual({ c, agent: false, root: false, copy: false })
+  })
+  it('a head above the install is refused: the computed rest could name the install', () => {
+    const c = `cp a ${dirname(root)}/$(echo b)`
+    expect({ c, agent: denied(c, agentCwd), root: denied(c, root) }).toEqual({ c, agent: true, root: true })
   })
   it('a word with no head at all is read as it was: the substitution is cut at the parenthesis', () => {
     expect(tokenizeShell('cp a $(echo b)').words).toEqual(['cp', 'a', '$', 'echo', 'b'])
