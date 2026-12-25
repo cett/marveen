@@ -3,12 +3,13 @@
 // function, so this state is not reachable through the real gate chain (a fleet_agent token is refused earlier); the cells open the
 // db context around the handler on purpose, as a second layer under the route's own checks.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
-import { initDatabase, createApproval, getApproval } from '../db.js'
+import { createApproval, getApproval } from '../db.js'
 import { runAs } from '../db/context.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -21,11 +22,9 @@ vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<ty
 async function patch(open: <T>(fn: () => T) => T, id: string, status = 'approved') {
   const url = new URL(`http://localhost:3420/api/approvals/${id}`)
   const buf = Buffer.from(JSON.stringify({ status }))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from([buf]) as unknown as http.IncomingMessage
   req.method = 'PATCH'
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -40,8 +39,9 @@ async function patch(open: <T>(fn: () => T) => T, id: string, status = 'approved
   return out
 }
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createApproval({ id: 'appr-1', agent_id: 'agent-a', category: 'deploy', action_description: 'probe', tenant_id: 'default' })
 })
 

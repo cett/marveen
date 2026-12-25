@@ -1,18 +1,13 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { describe, it, expect } from 'vitest'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
+import { tryHandleEgressAllowlist } from '../web/routes/egress-allowlist.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // No config.js mock needed here (unlike costops-budgets-routes.test.ts) --
-// this route is DB-only, it never touches STORE_DIR. initDatabase(':memory:')
-// still needs a real path for its own bookkeeping.
-const TMP_ROOT = mkdtempSync(join(tmpdir(), 'egress-allowlist-routes-test-'))
-
-import { initDatabase } from '../db.js'
-import { tryHandleEgressAllowlist } from '../web/routes/egress-allowlist.js'
+// this route is DB-only, it never touches STORE_DIR.
+useTestDb()
 
 function makeCtx(opts: {
   method: string
@@ -22,9 +17,8 @@ function makeCtx(opts: {
   tenantId?: string | null
 }): { ctx: RouteContext; status: () => number; body: () => any } {
   const raw = opts.body ? JSON.stringify(opts.body) : ''
-  const em = new EventEmitter() as any
+  const em = Readable.from(raw ? [Buffer.from(raw)] : []) as any
   em.headers = {}
-  setImmediate(() => { if (raw) em.emit('data', Buffer.from(raw)); em.emit('end') })
   let code = 200
   let resBody = ''
   const res = {
@@ -48,12 +42,6 @@ function makeCtx(opts: {
   }
 }
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
-
-afterAll(() => rmSync(TMP_ROOT, { recursive: true, force: true }))
-
 describe('GET /api/egress-allowlist', () => {
   it('admin with no ?tenant sees the full migration-seeded set, reshaped for the hook', async () => {
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/egress-allowlist', role: 'admin' })
@@ -67,7 +55,7 @@ describe('GET /api/egress-allowlist', () => {
   })
 
   it('non-admin sees only their own tenant, not the fleet-wide default seed', async () => {
-    const { ctx, body } = makeCtx({ method: 'GET', path: '/api/egress-allowlist', role: 'viewer', tenantId: 'eszter' })
+    const { ctx, body } = makeCtx({ method: 'GET', path: '/api/egress-allowlist', role: 'viewer', tenantId: 'tenant-b' })
     await tryHandleEgressAllowlist(ctx)
     expect(body().rows).toEqual([])
   })
@@ -90,8 +78,8 @@ describe('POST /api/egress-allowlist', () => {
 
   it('non-admin POST is rejected with 403, never silently written -- a tenant-scoped write would still expand what EVERY tenant\'s WebFetch calls can reach, since the hook enforces the cross-tenant union', async () => {
     const { ctx, status, body } = makeCtx({
-      method: 'POST', path: '/api/egress-allowlist', role: 'viewer', tenantId: 'eszter',
-      body: { value: 'eszter-only.example.com', type: 'domain' },
+      method: 'POST', path: '/api/egress-allowlist', role: 'viewer', tenantId: 'tenant-b',
+      body: { value: 'tenant-b-only.example.com', type: 'domain' },
     })
     await tryHandleEgressAllowlist(ctx)
     expect(status()).toBe(403)
@@ -99,7 +87,7 @@ describe('POST /api/egress-allowlist', () => {
 
     const { ctx: adminCtx, body: adminBody } = makeCtx({ method: 'GET', path: '/api/egress-allowlist', role: 'admin' })
     await tryHandleEgressAllowlist(adminCtx)
-    expect(adminBody().rows.some((r: any) => r.value === 'eszter-only.example.com')).toBe(false)
+    expect(adminBody().rows.some((r: any) => r.value === 'tenant-b-only.example.com')).toBe(false)
   })
 
   it('rejects an IP literal / localhost as a domain (same guard as the quarantine-reader render)', async () => {
@@ -154,7 +142,7 @@ describe('DELETE /api/egress-allowlist/:id', () => {
     await tryHandleEgressAllowlist(getCtx)
     const target = getBody().rows[0] // tenant_id: 'default'
 
-    const del = makeCtx({ method: 'DELETE', path: `/api/egress-allowlist/${target.id}`, role: 'viewer', tenantId: 'eszter' })
+    const del = makeCtx({ method: 'DELETE', path: `/api/egress-allowlist/${target.id}`, role: 'viewer', tenantId: 'tenant-b' })
     await tryHandleEgressAllowlist(del.ctx)
     expect(del.status()).toBe(403)
     expect(del.body().error).toBe('forbidden')

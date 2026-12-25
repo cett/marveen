@@ -1,10 +1,10 @@
 // The notices around a human-only approval request: what the owner is told on the channel (a dashboard
 // link, nothing to decide with), what the main agent and the requester are told between agents, and that
-// all of it only happens with enforcement on. Routes run against a real in-memory database and real
+// all of it only happens with enforcement on. Routes run against a real PostgreSQL database and real
 // dashboard sessions; only the channel send is replaced.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
 
 const flags = vi.hoisted(() => ({ enforce: true }))
@@ -23,8 +23,7 @@ vi.mock('../notify.js', async (importOriginal) => ({
   deliverToChannel: deliver,
 }))
 
-import { initDatabase, createDashboardUser, getApproval, getPendingMessages, listApprovalEvents } from '../db.js'
-import { db } from '../db/connection.js'
+import { createDashboardUser, getApproval, getPendingMessages, listApprovalEvents, dbx } from '../db.js'
 import { createSession, _clearSessionCacheForTest } from '../web/auth-sessions.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { SESSION_COOKIE_NAME } from '../web/auth-gate.js'
@@ -36,7 +35,8 @@ import {
 } from '../web/approval-owner-notice.js'
 import { findReservedMarker } from '../server-markers.js'
 import type { Approval } from '../db.js'
-import { inRequestContext } from './helpers/as-admin.js'
+import { inRequestContext, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const HASH = '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5'
 const LINK = 'http://127.0.0.1:3420/#approvals'
@@ -50,14 +50,15 @@ function fakeApproval(over: Partial<Approval> = {}): Approval {
   }
 }
 
+useTestDb()
+
 beforeEach(async () => {
   flags.enforce = true
   deliver.mockReset()
   deliver.mockResolvedValue(true)
-  initDatabase(':memory:')
   _clearSessionCacheForTest()
   const u = await createDashboardUser('person-a', HASH)
-  db.prepare('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?').run('admin', null, u.id)
+  await seedRun('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?', 'admin', null, u.id)
   ownerCookie = await createSession({ userId: u.id, username: u.username })
 })
 
@@ -70,10 +71,10 @@ const OWNER: Caller = { auth: { kind: 'session', user: 'person-a' }, role: 'admi
 
 async function call(method: string, path: string, caller: Caller, body?: object, cookie?: string) {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // a stream, not a timed emit: the route may reach the database before it reads the body
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = cookie ? { cookie: `${SESSION_COOKIE_NAME}=${cookie}` } : {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -219,7 +220,7 @@ describe('a new human-only request (enforce on)', () => {
   })
 
   it('covers a category the table marked human-only, not just the floor', async () => {
-    db.prepare("UPDATE autonomy_categories SET human_only = 1 WHERE key = 'payment'").run()
+    await seedRun("UPDATE autonomy_categories SET human_only = 1 WHERE key = 'payment'")
     await ask('agent-b', 'payment')
     expect(deliver).toHaveBeenCalledTimes(1)
     expect((await inbox('main-agent'))[0]).toContain('[HUMAN_ONLY]')
@@ -260,11 +261,16 @@ describe('a new human-only request (enforce on)', () => {
   })
 
   it('stays quiet about the owner when the message arrived', async () => {
-    await ask('agent-b', 'email_standing_recipient')
-    await new Promise(r => setImmediate(r))
-    await new Promise(r => setImmediate(r))
-    expect((await inbox('main-agent')).some(c => c.includes('OWNER_UNREACHED'))).toBe(false)
-    expect((await listApprovalEvents(getPendingFirstId())).some(e => e.event === 'owner_unreached')).toBe(false)
+    const reached = await ask('agent-b', 'email_standing_recipient')
+    // The report is written after the response, over the network: a fixed wait could pass before a wrong one arrives.
+    // A second request whose message fails is the barrier, its report starts after the first one's would have.
+    deliver.mockResolvedValue(false)
+    const unreached = await ask('agent-b', 'email_standing_recipient', 'Send the other digest')
+    await vi.waitFor(async () => expect((await inbox('main-agent')).some(c => c.startsWith('[OWNER_UNREACHED]'))).toBe(true))
+    const reports = (await inbox('main-agent')).filter(c => c.includes('OWNER_UNREACHED'))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain(`id=${unreached.body.id}`)
+    expect((await listApprovalEvents(reached.body.id)).some(e => e.event === 'owner_unreached')).toBe(false)
   })
 
   it.each([
@@ -291,10 +297,6 @@ describe('a new human-only request (enforce on)', () => {
     expect((await inbox('main-agent'))[0]).toContain('[OWNER_UNREACHED]')
   })
 })
-
-function getPendingFirstId(): string {
-  return (db.prepare('SELECT id FROM approvals ORDER BY requested_at ASC LIMIT 1').get() as { id: string }).id
-}
 
 describe('without enforcement the old flow is untouched', () => {
   beforeEach(() => { flags.enforce = false })
@@ -344,7 +346,7 @@ describe('the requester hears the outcome of a human-only request (enforce on)',
   it('hears nothing for a second decision that conflicts with the first', async () => {
     const out = await ask('agent-b', 'email_standing_recipient')
     await decide(out.body.id, OWNER, ownerCookie)
-    db.prepare("DELETE FROM agent_messages WHERE to_agent = 'agent-b'").run() // forget the first outcome notice
+    await dbx.run("DELETE FROM agent_messages WHERE to_agent = 'agent-b'") // forget the first outcome notice
     const again = await decide(out.body.id, OWNER, ownerCookie, 'rejected')
     expect(again.status).toBe(409)
     expect(await inbox('agent-b')).toEqual([])

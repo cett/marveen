@@ -1,13 +1,13 @@
 // The storage layer of the hash-bound approval: using one up by id (consumeApproval) or by the hash of the
 // action (claimApproval), opening a request once (createApprovalOnce), and the hash filter on the list.
-// Real in-memory database, no mocks: what matters is the guarded write and the classification of a refusal.
+// Real PostgreSQL database, no mocks: what matters is the guarded write and the classification of a refusal.
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  initDatabase, getDb, createApproval, getApproval, resolveApproval, listApprovals, countApprovals,
-  listApprovalEvents, consumeApproval, claimApproval, createApprovalOnce,
-  CONSUME_REPLAY_WINDOW_S, approvalContentHash, isContentHash,
+  createApproval, getApproval, resolveApproval, listApprovals, countApprovals, listApprovalEvents,
+  consumeApproval, claimApproval, createApprovalOnce, CONSUME_REPLAY_WINDOW_S, approvalContentHash, isContentHash, dbx,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
 
 const HASH = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -26,17 +26,25 @@ async function decided(opts: {
   })
   const status = opts.status ?? 'approved'
   expect(await asAdmin(() => resolveApproval(id, status, 'human:session:owner', null, opts.via === undefined ? 'dashboard_session' : opts.via))).toBe(true)
-  if (opts.resolvedAt !== undefined) getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(opts.resolvedAt, id)
+  if (opts.resolvedAt !== undefined) await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', opts.resolvedAt, id)
   return id
 }
 
 const NOW = 2_000_000_000
 const base = { content_hash: HASH, principal: 'main', tenant_id: 'default', window_s: WINDOW, now: NOW }
 
+useTestDb()
 beforeEach(() => {
-  initDatabase(':memory:')
   seq = 0
 })
+
+/** Empties the approval tables in the middle of a test, so the next scenario starts from no rows. */
+async function wipeApprovals(): Promise<void> {
+  await seedDbx(dbx).run('DELETE FROM approval_events')
+  await seedDbx(dbx).run('DELETE FROM approvals')
+  // a delete that silently matched nothing (RLS) would leave the earlier scenario in place
+  expect(await listApprovals({})).toEqual([])
+}
 
 describe('consumeApproval', () => {
   it('uses an approved, hash-bound row up once and records who, when and by which ref', async () => {
@@ -147,7 +155,7 @@ describe('consumeApproval', () => {
 
   it('does not trust the human_only snapshot: a consumable row needs a session decision even when the snapshot is 0', async () => {
     const id = await decided({ via: 'bearer', resolvedAt: NOW - 10 })
-    getDb().prepare('UPDATE approvals SET human_only = 0 WHERE id = ?').run(id)
+    await seedRun('UPDATE approvals SET human_only = 0 WHERE id = ?', id)
     expect(await consumeApproval({ ...base, id })).toMatchObject({ ok: false, reason: 'not_human_decided' })
   })
 
@@ -240,10 +248,10 @@ describe('claimApproval', () => {
     expect(await claimApproval(claim)).toMatchObject({ ok: false, reason: 'rejected', approval: { id: rejected } })
     await decided({ via: 'bearer', resolvedAt: NOW - 5 })
     expect(await claimApproval(claim)).toMatchObject({ ok: false, reason: 'not_human_decided' })
-    initDatabase(':memory:')
+    await wipeApprovals()
     await decided({ resolvedAt: NOW - WINDOW - 50 })
     expect(await claimApproval(claim)).toMatchObject({ ok: false, reason: 'expired' })
-    initDatabase(':memory:')
+    await wipeApprovals()
     await decided({ status: 'timeout', via: null, resolvedAt: NOW - 10 })
     expect(await claimApproval(claim)).toMatchObject({ ok: false, reason: 'none' })
   })
@@ -263,7 +271,7 @@ describe('claimApproval', () => {
   it('does not use a row up for the window edge +1 second, and does at the edge', async () => {
     await decided({ resolvedAt: NOW - WINDOW - 1 })
     expect(await claimApproval(claim)).toMatchObject({ ok: false, reason: 'expired' })
-    initDatabase(':memory:')
+    await wipeApprovals()
     await decided({ resolvedAt: NOW - WINDOW })
     expect((await claimApproval(claim)).ok).toBe(true)
   })
@@ -285,7 +293,7 @@ describe('claimApproval ties inside one second', () => {
   it.each(orders)('names the same open request whatever the insertion order (%s then %s)', async (x, y) => {
     for (const id of [x, y]) {
       await createApproval({ id, agent_id: 'main', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, timeout_at: NOW + 600 })
-      getDb().prepare('UPDATE approvals SET requested_at = ? WHERE id = ?').run(NOW - 5, id)
+      await seedRun('UPDATE approvals SET requested_at = ? WHERE id = ?', NOW - 5, id)
     }
     expect(await claimApproval(claimArgs)).toMatchObject({ ok: false, reason: 'pending', approval: { id: 'ap-b' } })
   })
@@ -311,10 +319,10 @@ describe('createApprovalOnce ties', () => {
     'returns the same open row whatever the insertion order (%s then %s)', async (x, y) => {
       for (const id of [x, y]) {
         await createApproval({ id, agent_id: 'main', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, timeout_at: NOW + 600 })
-        getDb().prepare('UPDATE approvals SET requested_at = ? WHERE id = ?').run(NOW - 5, id)
+        await seedRun('UPDATE approvals SET requested_at = ? WHERE id = ?', NOW - 5, id)
       }
       // createApprovalOnce reads the clock itself, so the deadline is set far ahead of any real "now".
-      getDb().prepare('UPDATE approvals SET timeout_at = ?').run(4_000_000_000)
+      await seedRun('UPDATE approvals SET timeout_at = ?', 4_000_000_000)
       const r = await createApprovalOnce({ agent_id: 'main', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, max_pending: 10, id: 'ap-new' })
       expect(r).toMatchObject({ ok: true, deduplicated: true, approval: { id: 'ap-b' } })
     })
@@ -326,7 +334,7 @@ describe('createApprovalOnce', () => {
   it('returns the open request instead of writing a second one', async () => {
     let n = 0
     const results = await Promise.all(Array.from({ length: 10 }, () => createApprovalOnce({ ...req, id: `req-${++n}` })))
-    const rows = getDb().prepare("SELECT id FROM approvals WHERE category = 'email_send'").all()
+    const rows = await dbx.all("SELECT id FROM approvals WHERE category = 'email_send'")
     expect(rows).toHaveLength(1)
     expect(results.filter((r) => r.ok && !r.deduplicated)).toHaveLength(1)
     expect(results.filter((r) => r.ok && r.deduplicated)).toHaveLength(9)

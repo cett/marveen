@@ -1,9 +1,9 @@
-// Edge pins for the approval boundary, through the real PATCH / POST / consume routes and a real in-memory
+// Edge pins for the approval boundary, through the real PATCH / POST / consume routes and a real PostgreSQL
 // database: who may consume a decision (only a person's, or a bearer's on a non-human-only category), which
 // agent ids count as "the same agent" for the self-approval guard, and what the content hash binds. Neutral
 // fixtures only; every invisible or composed character is written as an escape so it shows in a diff.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,11 +24,12 @@ vi.mock('../notify.js', async (importOriginal) => ({
   deliverToChannel,
 }))
 
-import { initDatabase, getDb, getApproval, approvalContentHash } from '../db.js'
+import { getApproval, approvalContentHash } from '../db.js'
 import { HUMAN_DECIDED_CATEGORY } from '../db/vault.js'
 import { EMAIL_SEND_CATEGORY } from '../web/approval-human-only.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
-import { inRequestContext } from './helpers/as-admin.js'
+import { inRequestContext, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
 const MAIN: Caller = { auth: { kind: 'token', tokenName: 'main' }, role: 'fleet_agent', tokenAgentId: 'main-agent' }
@@ -39,10 +40,10 @@ const decider = (id: string): Caller => ({ auth: { kind: 'token', tokenName: 'x'
 
 async function call(method: string, path: string, caller: Caller, body?: unknown) {
   const buf = body !== undefined ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // a stream, not a timed emit: the route may reach the database before it reads the body
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -66,14 +67,13 @@ const hashOfRow = async (id: string) => {
   const r = await row(id)
   return approvalContentHash({ category: r.category, agent_id: r.agent_id, tenant_id: r.tenant_id, action_description: r.action_description, action_payload: r.action_payload })
 }
-const markHumanOnly = (key: string) => getDb().prepare(
-  "INSERT INTO autonomy_categories (key, label, level, locked, max_level, updated_at, updated_by, human_only) VALUES (?, ?, 2, 0, 3, 0, 'test', 1) ON CONFLICT(key) DO UPDATE SET human_only = 1",
-).run(key, key)
+const markHumanOnly = async (key: string) => seedRun("INSERT INTO autonomy_categories (key, label, level, locked, max_level, updated_at, updated_by, human_only) VALUES (?, ?, 2, 0, 3, 0, 'test', 1) ON CONFLICT(key) DO UPDATE SET human_only = 1", key, key)
+
+useTestDb()
 
 beforeEach(() => {
   flags.enforce = true
   flags.storeDir = mkdtempSync(join(tmpdir(), 'approval-pins-'))
-  initDatabase(':memory:')
   deliverToChannel.mockReset()
   deliverToChannel.mockResolvedValue(true)
 })
@@ -90,7 +90,7 @@ describe('consume: which resolved_via values may be used up', () => {
     for (const via of [null, 'other']) {
       const a = await open(WORKER, 'worker', 'deploy', {}, `legacy ${String(via)}`)
       expect((await patch(a.id, MAIN_ADMIN)).status).toBe(200)
-      getDb().prepare('UPDATE approvals SET resolved_via = ? WHERE id = ?').run(via, a.id)
+      await seedRun('UPDATE approvals SET resolved_via = ? WHERE id = ?', via, a.id)
       const out = await consume(a.id, a.content_hash, WORKER)
       expect({ via, status: out.status, reason: out.body.reason }).toEqual({ via, status: 409, reason: 'not_human_decided' })
       expect((await row(a.id)).consumed_at).toBeNull()
@@ -99,7 +99,7 @@ describe('consume: which resolved_via values may be used up', () => {
 
   it('a bearer decision on a human-only category is not consumable even when the switch is off (snapshot 1)', async () => {
     flags.enforce = false
-    markHumanOnly('deploy')
+    await markHumanOnly('deploy')
     const a = await open(WORKER, 'worker', 'deploy')
     expect((await row(a.id)).human_only).toBe(1)
     expect((await patch(a.id, MAIN_ADMIN)).status).toBe(200)
@@ -110,12 +110,12 @@ describe('consume: which resolved_via values may be used up', () => {
   it('a category made human-only AFTER the request keeps the request snapshot: switch off, a bearer decision is consumable; switch on, the decision is refused (403)', async () => {
     flags.enforce = false
     const filed = await open(WORKER, 'worker', 'deploy', {}, 'filed before')
-    markHumanOnly('deploy')
+    await markHumanOnly('deploy')
     expect((await patch(filed.id, MAIN_ADMIN)).status).toBe(200)
     expect((await consume(filed.id, filed.content_hash, WORKER)).status).toBe(200)
     flags.enforce = true
     const second = await open(WORKER, 'worker', 'file_delete', {}, 'filed before too')
-    markHumanOnly('file_delete')
+    await markHumanOnly('file_delete')
     expect((await patch(second.id, MAIN_ADMIN)).status).toBe(403)
     expect((await row(second.id)).status).toBe('pending')
   })

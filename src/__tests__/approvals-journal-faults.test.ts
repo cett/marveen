@@ -5,7 +5,7 @@
 // rejection, and the statement that failed really was the journal write the helper was meant to make.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
 
 const flags = vi.hoisted(() => ({ enforce: true }))
@@ -22,10 +22,10 @@ vi.mock('../notify.js', async (importOriginal) => ({
   deliverToChannel: deliver,
 }))
 
-import { initDatabase, getApproval, getPendingMessages, listApprovalEvents } from '../db.js'
-import { dbx } from '../db/facade.js'
+import { getApproval, getPendingMessages, listApprovalEvents } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { inRequestContext } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string }
 // Opens requests for the fixtures: the operator's token names no agent.
@@ -36,10 +36,10 @@ const ADMIN_TOKEN: Caller = { auth: { kind: 'token', tokenName: 'operator' }, ro
 
 async function call(method: string, path: string, caller: Caller, body?: object) {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // A real stream: it keeps the body until the route reads it, however long the route asks the database first.
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -99,12 +99,13 @@ async function watchRejections(fn: () => Promise<void>): Promise<unknown[]> {
 
 let fault: JournalFault | undefined
 
+const { dbx } = useTestDb()
+
 beforeEach(() => {
   flags.enforce = true
   seq = 0
   deliver.mockReset()
   deliver.mockResolvedValue(true)
-  initDatabase(':memory:')
 })
 
 afterEach(() => {

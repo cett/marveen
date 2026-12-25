@@ -4,7 +4,7 @@
 // The storage rules themselves are in approval-consume.test.ts; this file is about who may call, what
 // they are told, and what is left behind.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,12 +27,13 @@ vi.mock('../notify.js', async (importOriginal) => ({
   deliverToChannel,
 }))
 
-import { initDatabase, getDb, getApproval, listApprovalEvents, resolveApproval, createApproval, approvalContentHash } from '../db.js'
+import { getApproval, listApprovalEvents, resolveApproval, createApproval, approvalContentHash } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { parseEmailEnvelope } from '../web/email-envelope.js'
 import { APPROVAL_CONSUME_WINDOW_S, parseConsumeWindowSeconds } from '../config.js'
 import { ALL_ROLES, hasPermission, resolveRequiredPermission } from '../web/rbac.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { runAsRequest } from '../db/background-jobs.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
@@ -46,10 +47,10 @@ const TENANT_SESSION: Caller = { auth: { kind: 'session', user: 'bob' } as Route
 
 async function call(method: string, path: string, caller: Caller, body?: unknown, rawBody?: string) {
   const buf = rawBody !== undefined ? Buffer.from(rawBody) : body !== undefined ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // A real stream: it keeps the body until the route reads it, however long the route asks the database first.
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -82,13 +83,14 @@ const consume = (id: string, hash: string, caller: Caller = MAIN, extra: Record<
   call('POST', `/api/approvals/${id}/consume`, caller, { content_hash: hash, ...extra })
 const claim = (hash: string, caller: Caller = MAIN, extra: Record<string, unknown> = {}) =>
   call('POST', '/api/approvals/claim', caller, { category: 'email_send', content_hash: hash, ...extra })
-const auditRows = () => getDb().prepare("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE entity = 'approval' AND action = 'consume' ORDER BY id").all() as any[]
+const auditRows = async () => dbx.all<any>("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE entity = 'approval' AND action = 'consume' ORDER BY id")
+
+const { dbx } = useTestDb()
 
 beforeEach(() => {
   flags.enforce = true
   flags.storeDir = mkdtempSync(join(tmpdir(), 'claim-key-'))
   seq = 0
-  initDatabase(':memory:')
   deliverToChannel.mockReset()
   deliverToChannel.mockResolvedValue(true)
 })
@@ -104,9 +106,9 @@ describe('POST /api/approvals/:id/consume', () => {
     expect(out.body.approval.consumed_at).toEqual(expect.any(Number))
     expect(await getApproval(id)).toMatchObject({ consumed_by: 'main-agent', consumed_ref: 'gmail-send-1' })
     expect((await listApprovalEvents(id)).map((e) => e.event)).toEqual(['consumed'])
-    expect(auditRows()).toEqual([{ agent_id: 'main-agent', entity_id: id, detail: expect.stringContaining('"outcome":"consumed"') }])
-    expect(auditRows()[0].detail).toContain(hash.slice(0, 12))
-    expect(auditRows()[0].detail).not.toContain(hash)
+    expect(await auditRows()).toEqual([{ agent_id: 'main-agent', entity_id: id, detail: expect.stringContaining('"outcome":"consumed"') }])
+    expect((await auditRows())[0].detail).toContain(hash.slice(0, 12))
+    expect((await auditRows())[0].detail).not.toContain(hash)
   })
 
   it('answers a second use 409 already_consumed, and a retry with the same ref as a replay', async () => {
@@ -159,7 +161,7 @@ describe('POST /api/approvals/:id/consume', () => {
   it('refuses an approval older than the window', async () => {
     const { id, hash } = await ask()
     await approveByPerson(id)
-    getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, id)
+    await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, id)
     const out = await consume(id, hash)
     expect(out.status).toBe(409)
     expect(out.body.reason).toBe('expired')
@@ -268,7 +270,7 @@ describe('any Level 2 category: the server hashes the request and the approval i
     const wrong = await consume(a.id, hashOf(envelope()))
     expect(wrong.status).toBe(409)
     expect(wrong.body.reason).toBe('hash_mismatch')
-    getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, a.id)
+    await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, a.id)
     const old = await consume(a.id, a.content_hash)
     expect(old.status).toBe(409)
     expect(old.body.reason).toBe('expired')
@@ -289,7 +291,7 @@ describe('any Level 2 category: the server hashes the request and the approval i
     expect(m.status).toBe(409)
     expect(m.body.reason).toBe('not_human_decided')
     const a = await askPlain('deploy')
-    getDb().prepare('UPDATE approvals SET human_only = 1 WHERE id = ?').run(a.id)
+    await seedRun('UPDATE approvals SET human_only = 1 WHERE id = ?', a.id)
     await decide(a.id, 'bearer')
     const h = await consume(a.id, a.content_hash)
     expect(h.status).toBe(409)
@@ -298,11 +300,11 @@ describe('any Level 2 category: the server hashes the request and the approval i
   })
 
   it('a hash the requester sends must equal the server hash: another one is 400 hash_mismatch and nothing is written', async () => {
-    const before = (getDb().prepare('SELECT COUNT(*) AS n FROM approvals').get() as { n: number }).n
+    const before = ((await dbx.get('SELECT COUNT(*) AS n FROM approvals')) as { n: number }).n
     const bad = await call('POST', '/api/approvals', MAIN, { agent_id: 'main-agent', category: 'deploy', action_description: 'x', content_hash: 'c'.repeat(64) })
     expect(bad.status).toBe(400)
     expect(bad.body).toMatchObject({ field: 'content_hash', code: 'hash_mismatch' })
-    expect((getDb().prepare('SELECT COUNT(*) AS n FROM approvals').get() as { n: number }).n).toBe(before)
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM approvals')) as { n: number }).n).toBe(before)
     const own = approvalContentHash({ category: 'deploy', agent_id: 'main-agent', tenant_id: 'default', action_description: 'x', action_payload: null })
     const ok = await askPlain('deploy', MAIN, 'main-agent', 'x', { content_hash: own })
     expect(ok.content_hash).toBe(own)
@@ -389,7 +391,7 @@ describe('POST /api/approvals/claim', () => {
     const second = await claim(hash, MAIN, { ref: 'send-2' })
     expect(second.status).toBe(409)
     expect(second.body.reason).toBe('already_consumed')
-    expect(auditRows().map((r) => JSON.parse(r.detail).outcome)).toEqual(['consumed', 'replayed', 'already_consumed'])
+    expect((await auditRows()).map((r) => JSON.parse(r.detail).outcome)).toEqual(['consumed', 'replayed', 'already_consumed'])
   })
 
   it('says why there is nothing to use, best reason first', async () => {
@@ -408,7 +410,7 @@ describe('POST /api/approvals/claim', () => {
 
     const old = await ask()
     await approveByPerson(old.id)
-    getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, old.id)
+    await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', Math.floor(Date.now() / 1000) - APPROVAL_CONSUME_WINDOW_S - 5, old.id)
     expect((await claim(old.hash)).body.reason).toBe('expired')
   })
 
@@ -616,7 +618,7 @@ describe('POST /api/approvals/claim with mode send', () => {
     expect(out.body.sig).not.toBe(hmac(v1(a)))
     expect(gate.body.sig).toBe(hmac(v1(gate.body.approval)))
     expect((await listApprovalEvents(id)).map((e) => e.event)).toEqual(['consumed', 'used'])
-    expect(auditRows().map((r) => JSON.parse(r.detail).outcome)).toEqual(['consumed', 'adopted'])
+    expect((await auditRows()).map((r) => JSON.parse(r.detail).outcome)).toEqual(['consumed', 'adopted'])
   })
 
   it('a second sender run is 409 already_used, and the sender\'s retry with its own ref is a replay with the same signature', async () => {
@@ -681,6 +683,6 @@ describe('POST /api/approvals/claim with mode send', () => {
     expect(other.body.reason).toBe('none')
     expect((await sendClaim(hash, 'send-1', SHARED)).status).toBe(403)
     expect((await sendClaim(hash, 'send-1', MAIN_OTHER_TENANT)).status).toBe(409)
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM approvals WHERE used_at IS NOT NULL').get()).toEqual({ n: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM approvals WHERE used_at IS NOT NULL')).toEqual({ n: 0 })
   })
 })

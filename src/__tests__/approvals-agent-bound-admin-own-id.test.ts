@@ -2,19 +2,21 @@
 // names an agent) opens an approval request only as the agent it names. Another agent's id is a 403
 // (`agent_id_mismatch`), nothing is stored and the refusal is audited (`create_refused`). The operator's token
 // (it names no agent), a dashboard session, a fleet_agent's own id and the main agent's own id (any case and
-// padding) go through as before. Real in-memory database, the route driven directly.
+// padding) go through as before. Real PostgreSQL database, the route driven directly.
 //
 // Mutation proofs (each makes at least one test fail): leave the check out of approvals.ts; run it after
 // createApproval; drop the role / kind / tokenAgentId condition in the helper; drop the normalisation; drop
 // the audit write; remove the helper call (the source pin).
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { describe, it, expect, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase, getDb, getApproval } from '../db.js'
+import { getApproval, dbx } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { inRequestContext } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // The audit write can be made to throw, to show the refusal does not depend on it.
 const auditFail = vi.hoisted(() => ({ on: false }))
@@ -40,10 +42,10 @@ const FLEET: Who = { role: 'fleet_agent', auth: { kind: 'token', tokenName: 'fle
 
 async function call(as: Who, method: string, path: string, body: object): Promise<{ status: number; body: any }> {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as any
+  // a stream, not a timed emit: the route may reach the database before it reads the body
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -52,28 +54,27 @@ async function call(as: Who, method: string, path: string, body: object): Promis
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, ...as, agentId: as.tokenAgentId, tenantId: 'default' } as unknown as RouteContext
-  expect(await tryHandleApprovals(ctx)).toBe(true)
+  // the context web.ts opens around a request, so the route runs under the same row policies as in production
+  expect(await inRequestContext(ctx, () => tryHandleApprovals(ctx))).toBe(true)
   return out
 }
 
 const open = (as: Who, agentId: string, category = 'file_write') =>
   call(as, 'POST', '/api/approvals', { agent_id: agentId, category, action_description: 'do the thing' })
 
-const approvalCount = (): number => (getDb().prepare('SELECT COUNT(*) AS c FROM approvals').get() as { c: number }).c
-const refusals = () => getDb().prepare("SELECT agent_id, entity, detail FROM agent_audit_log WHERE action = 'create_refused'").all() as
+const approvalCount = async (): Promise<number> => ((await dbx.get('SELECT COUNT(*) AS c FROM approvals')) as { c: number }).c
+const refusals = async () => (await dbx.all("SELECT agent_id, entity, detail FROM agent_audit_log WHERE action = 'create_refused'")) as
   Array<{ agent_id: string; entity: string; detail: string }>
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('POST /api/approvals by the main agent token', () => {
   it('another agent\'s id is a 403 agent_id_mismatch: no row, and a create_refused audit row', async () => {
     const r = await open(MAIN, 'agent-d')
     expect(r.status).toBe(403)
     expect(r.body).toMatchObject({ error: 'forbidden', code: 'agent_id_mismatch' })
-    expect(approvalCount()).toBe(0)
-    const rows = refusals()
+    expect(await approvalCount()).toBe(0)
+    const rows = await refusals()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ agent_id: 'main-x', entity: 'approval' })
     expect(JSON.parse(rows[0].detail)).toEqual({
@@ -82,21 +83,21 @@ describe('POST /api/approvals by the main agent token', () => {
   })
 
   it('the audit row keeps the first 128 characters of the declared id and its length, whatever was sent', async () => {
-    const detailOf = (): any => JSON.parse(refusals().at(-1)!.detail)
+    const detailOf = async (): Promise<any> => JSON.parse((await refusals()).at(-1)!.detail)
     expect((await open(MAIN, 'a'.repeat(128))).status).toBe(403)
-    expect(detailOf().declared_agent_id).toBe('a'.repeat(128)) // at the limit: whole
-    expect(detailOf().declared_agent_id_len).toBe(128)
+    expect((await detailOf()).declared_agent_id).toBe('a'.repeat(128)) // at the limit: whole
+    expect((await detailOf()).declared_agent_id_len).toBe(128)
     expect((await open(MAIN, 'b'.repeat(129))).status).toBe(403)
-    expect(detailOf().declared_agent_id).toBe('b'.repeat(128)) // one over: cut
-    expect(detailOf().declared_agent_id_len).toBe(129)
+    expect((await detailOf()).declared_agent_id).toBe('b'.repeat(128)) // one over: cut
+    expect((await detailOf()).declared_agent_id_len).toBe(129)
     expect((await open(MAIN, `  ${'c'.repeat(10)}  `)).status).toBe(403)
-    expect(detailOf()).toMatchObject({ declared_agent_id: 'c'.repeat(10), declared_agent_id_len: 10 }) // padding is not counted
+    expect(await detailOf()).toMatchObject({ declared_agent_id: 'c'.repeat(10), declared_agent_id_len: 10 }) // padding is not counted
     const huge = 'd'.repeat(400_000)
     expect((await open(MAIN, huge)).status).toBe(403)
-    const row = refusals().at(-1)!
+    const row = (await refusals()).at(-1)!
     expect(JSON.parse(row.detail)).toMatchObject({ declared_agent_id: 'd'.repeat(128), declared_agent_id_len: 400_000 })
     expect(row.detail.length).toBeLessThan(512) // the row does not grow with the id
-    expect(approvalCount()).toBe(0)
+    expect(await approvalCount()).toBe(0)
   })
 
   it('fails closed when the audit write throws: still a 403 with the same body, and no request is stored', async () => {
@@ -105,8 +106,8 @@ describe('POST /api/approvals by the main agent token', () => {
       const r = await open(MAIN, 'agent-d')
       expect(r.status).toBe(403)
       expect(r.body).toMatchObject({ error: 'forbidden', code: 'agent_id_mismatch' })
-      expect(approvalCount()).toBe(0)
-      expect(refusals()).toHaveLength(0) // the write failed, the refusal did not
+      expect(await approvalCount()).toBe(0)
+      expect(await refusals()).toHaveLength(0) // the write failed, the refusal did not
     } finally { auditFail.on = false }
   })
 
@@ -116,21 +117,21 @@ describe('POST /api/approvals by the main agent token', () => {
       expect(r.status, other).toBe(403)
       expect(r.body, other).toMatchObject({ error: 'forbidden', code: 'agent_id_mismatch' })
     }
-    expect(approvalCount()).toBe(0)
-    expect(refusals()).toHaveLength(7)
+    expect(await approvalCount()).toBe(0)
+    expect(await refusals()).toHaveLength(7)
   })
 
   it('the platform sender names get no exception here', async () => {
     expect((await open(MAIN, 'scheduler')).status).toBe(403)
     expect((await open(MAIN, 'system')).status).toBe(403)
-    expect(approvalCount()).toBe(0)
+    expect(await approvalCount()).toBe(0)
   })
 
   it('its own id opens the request (201), also in another case and padded', async () => {
     expect((await open(MAIN, 'main-x')).status).toBe(201)
     expect((await open(MAIN, ' MAIN-X ')).status).toBe(201)
-    expect(approvalCount()).toBe(2)
-    expect(refusals()).toHaveLength(0)
+    expect(await approvalCount()).toBe(2)
+    expect(await refusals()).toHaveLength(0)
   })
 
   it('a request opened in another spelling of its own id is stored under the token id, so resolving it with the same token is refused', async () => {
@@ -181,7 +182,7 @@ describe('every other principal is untouched', () => {
   it('the operator token and a dashboard session may name any agent', async () => {
     expect((await open(OPERATOR, 'agent-d')).status).toBe(201)
     expect((await open(SESSION, 'agent-d')).status).toBe(201)
-    expect(refusals()).toHaveLength(0)
+    expect(await refusals()).toHaveLength(0)
   })
 
   it('only the role admin + kind token + a named agent is held: a session or a non-admin role that carries a token agent id is not', async () => {
@@ -189,13 +190,13 @@ describe('every other principal is untouched', () => {
     const nonAdminToken: Who = { role: 'agent' as RouteContext['role'], auth: { kind: 'token', tokenName: 'x' }, tokenAgentId: 'main-x' }
     expect((await open(sessionWithAgent, 'agent-d')).status).toBe(201)
     expect((await open(nonAdminToken, 'agent-d')).status).toBe(201)
-    expect(refusals()).toHaveLength(0)
+    expect(await refusals()).toHaveLength(0)
   })
 
   it('a fleet_agent token: its own id 201, another agent 403 (the existing guard, no create_refused row)', async () => {
     expect((await open(FLEET, 'agent-d')).status).toBe(201)
     expect((await open(FLEET, 'agent-e')).status).toBe(403)
-    expect(refusals()).toHaveLength(0)
+    expect(await refusals()).toHaveLength(0)
   })
 })
 

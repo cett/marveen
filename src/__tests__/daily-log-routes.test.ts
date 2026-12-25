@@ -3,20 +3,19 @@
 // indirectly via db.js -- the route handler itself (tryHandleDailyLog) had
 // zero direct tests: no coverage of the POST validation branch, the
 // agent_id default-to-MAIN_AGENT_ID fallback on either verb, or the
-// GET .../dates listing. Uses a real in-memory DB (like
-// tool-log-otel-span.test.ts) rather than mocking db.js, since the route's
-// only job is thin request parsing around three already-tested db.js calls.
+// GET .../dates listing. Uses a real database rather than mocking db.js, since
+// the route's only job is thin request parsing around three already-tested
+// db.js calls.
 
-import { describe, it, expect, beforeAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, createTenant, setTenantAgentAvailability, appLocalDate } from '../db.js'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { createTenant, setTenantAgentAvailability, appLocalDate } from '../db.js'
 import { MAIN_AGENT_ID, APP_TZ } from '../config.js'
 import { tryHandleDailyLog } from '../web/routes/daily-log.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 function makeCtx(
   method: string,
@@ -25,10 +24,9 @@ function makeCtx(
   authCtx?: { role?: RouteContext['role']; tenantId?: string | null },
 ): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -38,7 +36,17 @@ function makeCtx(
   return { ctx: { req, res, path: url.pathname, method, url, role: authCtx?.role, tenantId: authCtx?.tenantId } as RouteContext, out }
 }
 
+/** An entry of an agent no cell asks about: what every agent and date filter below has to leave out. */
+async function postOtherAgentEntry(): Promise<void> {
+  const { ctx, out } = makeCtx('POST', '/api/daily-log', { agent_id: 'agent-other', content: 'entry of another agent' })
+  await tryHandleDailyLog(ctx)
+  expect(out.status).toBe(200)
+}
+
 describe('tryHandleDailyLog', () => {
+  // Every case gets an empty database: without a row that must NOT come back, a dropped filter would pass.
+  beforeEach(postOtherAgentEntry)
+
   it('returns false for an unrelated path', async () => {
     const { ctx } = makeCtx('GET', '/api/other')
     expect(await tryHandleDailyLog(ctx)).toBe(false)
@@ -104,6 +112,7 @@ describe('tryHandleDailyLog', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(new Date(iso))
+      await postOtherAgentEntry() // on the same day as the entry under test
       const agent = `agent-clock-${iso}`
       const { ctx } = makeCtx('POST', '/api/daily-log', { agent_id: agent, content: `at ${iso}` })
       await tryHandleDailyLog(ctx)
@@ -128,6 +137,9 @@ describe('tryHandleDailyLog', () => {
   })
 
   it('GET returns an empty array for a date with no entries', async () => {
+    const { ctx: postCtx } = makeCtx('POST', '/api/daily-log', { agent_id: 'agent-c', content: 'entry of today' })
+    await tryHandleDailyLog(postCtx)
+
     const { ctx, out } = makeCtx('GET', '/api/daily-log?agent=agent-c&date=2000-01-01')
     expect(await tryHandleDailyLog(ctx)).toBe(true)
     expect(out.body).toEqual([])
@@ -166,7 +178,7 @@ describe('tryHandleDailyLog', () => {
 // had zero tenant checks, so any token-holder could read or write any
 // agent's journal.
 describe('tryHandleDailyLog: tenant-IDOR guard', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await createTenant('tenant-daily-a', 'Tenant Daily A')
     await createTenant('tenant-daily-b', 'Tenant Daily B')
     await setTenantAgentAvailability('tenant-daily-a', 'tenant-a-agent', true)

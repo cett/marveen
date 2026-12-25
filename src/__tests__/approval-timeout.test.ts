@@ -1,21 +1,14 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { describe, it, expect } from 'vitest'
 import {
   resolveApprovalTimeoutSeconds,
   DEFAULT_APPROVAL_TIMEOUT_MINUTES,
   MAX_CATEGORY_TIMEOUT_MINUTES,
 } from '../web/approval-timeout.js'
 import {
-  initDatabase,
-  getDb,
-  createApproval,
-  getApproval,
-  resolveApproval,
-  expireTimedOutApprovals,
+  createApproval, getApproval, resolveApproval, expireTimedOutApprovals, dbx,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, asSystem, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const HOUR = 3600
 const DAY = DEFAULT_APPROVAL_TIMEOUT_MINUTES * 60
@@ -64,7 +57,7 @@ describe('resolveApprovalTimeoutSeconds', () => {
 
 describe('approval deadline in the DB', () => {
   const now = () => Math.floor(Date.now() / 1000)
-  beforeEach(() => { initDatabase(':memory:') })
+  useTestDb()
 
   it('a request past its deadline cannot be approved or rejected, even before the sweeper ran', async () => {
     await createApproval({ id: 'late', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() - 1 })
@@ -94,7 +87,7 @@ describe('approval deadline in the DB', () => {
   it('the sweeper marks an expired request as timeout and says it was the system', async () => {
     await createApproval({ id: 's1', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() - 5 })
     await createApproval({ id: 's2', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() + 600 })
-    expect(await expireTimedOutApprovals()).toBe(1)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(1)
     expect(await getApproval('s1')).toMatchObject({ status: 'timeout', resolved_by: 'system:timeout' })
     expect(await getApproval('s2')).toMatchObject({ status: 'pending', resolved_by: null })
   })
@@ -102,50 +95,19 @@ describe('approval deadline in the DB', () => {
   it('the sweeper leaves a decided request alone even when its deadline is in the past', async () => {
     await createApproval({ id: 'done', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: now() + 600 })
     await asAdmin(() => resolveApproval('done', 'approved', 'human'))
-    getDb().prepare("UPDATE approvals SET timeout_at = ? WHERE id = 'done'").run(now() - 100)
-    expect(await expireTimedOutApprovals()).toBe(0)
+    // a decided row is closed to every writer but a privileged one (migration 0012), so the fixture ages it as one
+    await seedRun("UPDATE approvals SET timeout_at = ? WHERE id = 'done'", now() - 100)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(0)
     expect(await getApproval('done')).toMatchObject({ status: 'approved', resolved_by: 'human' })
   })
 })
 
-describe('migration 0067', () => {
-  const sql = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations', '0067_approval_timeout_defaults.sql'), 'utf-8')
-  const timeouts = () =>
-    Object.fromEntries((getDb().prepare('SELECT key, timeout_minutes FROM autonomy_categories').all() as { key: string; timeout_minutes: number | null }[])
-      .map((r) => [r.key, r.timeout_minutes]))
-  beforeEach(() => { initDatabase(':memory:') })
+describe('seeded approval deadlines', () => {
+  useTestDb()
 
-  it('a fresh install already has 60 minutes on every category that can raise an approval, NULL on the locked ones', () => {
-    const rows = getDb().prepare('SELECT key, max_level, timeout_minutes FROM autonomy_categories').all() as { key: string; max_level: number; timeout_minutes: number | null }[]
+  it('a fresh install already has 60 minutes on every category that can raise an approval, NULL on the locked ones', async () => {
+    const rows = (await dbx.all('SELECT key, max_level, timeout_minutes FROM autonomy_categories')) as { key: string; max_level: number; timeout_minutes: number | null }[]
     expect(rows.length).toBeGreaterThan(10)
     for (const r of rows) expect(r.timeout_minutes, r.key).toBe(r.max_level >= 2 ? 60 : null)
-  })
-
-  it('fills the NULL level-capable rows, keeps a value an operator set and the locked rows, and is idempotent', () => {
-    const d = getDb()
-    d.prepare('UPDATE autonomy_categories SET timeout_minutes = NULL').run()
-    d.prepare("UPDATE autonomy_categories SET timeout_minutes = 240 WHERE key = 'email_send'").run()
-    d.exec(sql)
-    const once = timeouts()
-    expect(once.email_send).toBe(240)
-    expect(once.deploy_retry).toBe(60)
-    expect(once.payment).toBeNull()
-    d.exec(sql)
-    expect(timeouts()).toEqual(once)
-  })
-
-  it('gives a pending request without a deadline one derived from when it was asked, and leaves the rest', async () => {
-    const d = getDb()
-    await createApproval({ id: 'old-pending', agent_id: 'a', category: 'email_send', action_description: 'x' })
-    await createApproval({ id: 'has-deadline', agent_id: 'a', category: 'email_send', action_description: 'x', timeout_at: 99 })
-    await createApproval({ id: 'was-approved', agent_id: 'a', category: 'email_send', action_description: 'x' })
-    await asAdmin(() => resolveApproval('was-approved', 'approved', 'human'))
-    d.prepare("UPDATE approvals SET requested_at = 1000 WHERE id IN ('old-pending', 'has-deadline', 'was-approved')").run()
-    d.exec(sql)
-    expect((await getApproval('old-pending'))?.timeout_at).toBe(1000 + HOUR)
-    expect((await getApproval('has-deadline'))?.timeout_at).toBe(99)
-    expect((await getApproval('was-approved'))?.timeout_at).toBeNull()
-    // and the next sweep tick expires the old one
-    expect(await expireTimedOutApprovals()).toBe(2)
   })
 })

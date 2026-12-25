@@ -2,7 +2,7 @@
 // agent asks, the body is the envelope of one exact mail, the server rebuilds the hash and the
 // description from it, the same open request is not made twice, and the owner is not flooded.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
 
 const flags = vi.hoisted(() => ({ enforce: true }))
@@ -19,10 +19,12 @@ vi.mock('../notify.js', async (importOriginal) => ({
   deliverToChannel,
 }))
 
-import { initDatabase, getDb, getApproval, listApprovalEvents, getPendingMessages } from '../db.js'
+import { getApproval, listApprovalEvents, getPendingMessages } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { tryHandleAutonomy } from '../web/routes/autonomy.js'
 import { parseEmailEnvelope } from '../web/email-envelope.js'
+import { inRequestContext, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
 const ADMIN: Caller = { auth: { kind: 'token', tokenName: 'op' }, role: 'admin' }
@@ -31,10 +33,10 @@ const WORKER_TOKEN: Caller = { auth: { kind: 'token', tokenName: 'w' }, role: 'f
 
 async function call(method: string, path: string, caller: Caller, body?: object) {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // A real stream: it keeps the body until the route reads it, however long the route asks the database first.
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -42,7 +44,8 @@ async function call(method: string, path: string, caller: Caller, body?: object)
   } as any
   const url = new URL(`http://localhost:3420${path}`)
   const ctx = { req, res, path: url.pathname, method, url, auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId, tenantId: caller.tenantId } as unknown as RouteContext
-  const handled = path.startsWith('/api/autonomy') ? await tryHandleAutonomy(ctx) : await tryHandleApprovals(ctx)
+  // The db context the dashboard opens around a route (web.ts), so the row-level policies apply as they do live.
+  const handled = await inRequestContext(ctx, () => (path.startsWith('/api/autonomy') ? tryHandleAutonomy(ctx) : tryHandleApprovals(ctx)))
   expect(handled).toBe(true)
   return out
 }
@@ -57,13 +60,14 @@ const hashOf = (env: Record<string, unknown>, agent = 'main-agent'): string => {
   if (!r.ok) throw new Error(r.hint)
   return r.hash
 }
-const rows = () => getDb().prepare("SELECT * FROM approvals WHERE category = 'email_send'").all() as any[]
+const rows = async () => dbx.all<any>("SELECT * FROM approvals WHERE category = 'email_send'")
 const flush = () => new Promise((r) => setImmediate(r))
+
+const { dbx } = useTestDb()
 
 beforeEach(() => {
   flags.enforce = true
   seq = 0
-  initDatabase(':memory:')
   deliverToChannel.mockReset()
   deliverToChannel.mockResolvedValue(true)
 })
@@ -97,8 +101,8 @@ describe('the request of the main agent', () => {
     const refused = await ask(MAIN_TOKEN, other, { content_hash: hashOf(env) })
     expect(refused.status).toBe(400)
     expect(refused.body).toMatchObject({ error: 'invalid_value', field: 'content_hash', code: 'hash_mismatch' })
-    expect(rows()).toHaveLength(1)
-    const audit = getDb().prepare("SELECT action FROM agent_audit_log WHERE entity = 'approval' AND action = 'envelope_hash_mismatch'").all()
+    expect(await rows()).toHaveLength(1)
+    const audit = await dbx.all("SELECT action FROM agent_audit_log WHERE entity = 'approval' AND action = 'envelope_hash_mismatch'")
     expect(audit).toHaveLength(1)
   })
 
@@ -124,12 +128,12 @@ describe('who may ask', () => {
     expect(own.body).toMatchObject({ error: 'forbidden' })
     expect(own.body.hint).toMatch(/main agent/)
     expect((await ask(ADMIN, envelope(), {}, 'worker')).status).toBe(403)
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 
   it('refuses a fleet token that names another agent (the main agent) than its own', async () => {
     expect((await ask(WORKER_TOKEN)).status).toBe(403)
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 
   it('refuses a sub-agent without enforcement as well', async () => {
@@ -178,14 +182,14 @@ describe('what the envelope must be', () => {
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'action_payload', code: 'invalid_envelope', envelope_field: 'to' })
     expect((await ask(MAIN_TOKEN, envelope({ extra: 1 }))).body.envelope_field).toBe('extra')
     expect((await ask(MAIN_TOKEN, envelope({ to: [] }))).body.envelope_field).toBe('to')
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 
   it('refuses a mail with an HTML part: the owner would approve the text and the recipient read the HTML', async () => {
     const out = await ask(MAIN_TOKEN, envelope({ html_sha256: 'a'.repeat(64) }))
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'action_payload', code: 'html_not_supported', envelope_field: 'html_sha256' })
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
     expect(deliverToChannel).not.toHaveBeenCalled()
     // the same mail without the HTML part is asked for as before
     expect((await ask(MAIN_TOKEN, envelope())).status).toBe(201)
@@ -197,7 +201,7 @@ describe('what the envelope must be', () => {
       expect(out.status, String(bad)).toBe(400)
       expect(out.body).toMatchObject({ error: 'invalid_value', field: 'content_hash' })
     }
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 })
 
@@ -211,7 +215,7 @@ describe('the same mail twice, and too many mails', () => {
     expect(first.status).toBe(201)
     expect(again.status).toBe(200)
     expect(again.body).toMatchObject({ id: first.body.id, deduplicated: true })
-    expect(rows()).toHaveLength(1)
+    expect(await rows()).toHaveLength(1)
     expect(deliverToChannel).toHaveBeenCalledTimes(1)
     expect((await listApprovalEvents(first.body.id)).map((e) => e.event)).toEqual(['created_deduplicated'])
   })
@@ -220,7 +224,7 @@ describe('the same mail twice, and too many mails', () => {
     const env = envelope()
     const outs = await Promise.all(Array.from({ length: 10 }, () => ask(MAIN_TOKEN, env)))
     await flush()
-    expect(rows()).toHaveLength(1)
+    expect(await rows()).toHaveLength(1)
     expect(outs.filter((o) => o.status === 201)).toHaveLength(1)
     expect(outs.filter((o) => o.status === 200 && o.body.deduplicated)).toHaveLength(9)
     expect(deliverToChannel).toHaveBeenCalledTimes(1)
@@ -229,7 +233,7 @@ describe('the same mail twice, and too many mails', () => {
   it('a decided request is no longer open: the same mail asked again is a new request', async () => {
     const env = envelope()
     const first = await ask(MAIN_TOKEN, env)
-    getDb().prepare("UPDATE approvals SET status = 'rejected', resolved_at = 1 WHERE id = ?").run(first.body.id)
+    await seedRun("UPDATE approvals SET status = 'rejected', resolved_at = 1 WHERE id = ?", first.body.id)
     const second = await ask(MAIN_TOKEN, env)
     expect(second.status).toBe(201)
     expect(second.body.id).not.toBe(first.body.id)
@@ -247,7 +251,7 @@ describe('the same mail twice, and too many mails', () => {
     const over = await ask(MAIN_TOKEN)
     expect(over.status).toBe(409)
     expect(over.body).toMatchObject({ error: 'conflict', reason: 'too_many_pending' })
-    expect(rows()).toHaveLength(10)
+    expect(await rows()).toHaveLength(10)
   })
 })
 
@@ -268,7 +272,7 @@ describe('telling the owner', () => {
 
   it('counts requests older than an hour as spent allowance no longer', async () => {
     for (let i = 0; i < 5; i++) await ask(MAIN_TOKEN)
-    getDb().prepare('UPDATE approvals SET requested_at = requested_at - 7200').run()
+    await seedRun('UPDATE approvals SET requested_at = requested_at - 7200')
     await flush()
     deliverToChannel.mockClear()
     await ask(MAIN_TOKEN)
