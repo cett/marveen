@@ -1,0 +1,158 @@
+// The approval list of pending skill revisions on the Skills page: the pure helpers (line diff, error keys) are called
+// directly; the page wiring, the language keys and the changelog line are string contracts.
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { lineDiff, skillReviewErrorKey, SKILL_REVIEW_DIFF_CELLS, SKILL_REVIEW_RELOAD_STATUSES } from '../../web/modules/skill-review.js'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const read = (p: string) => readFileSync(join(__dirname, '../..', p), 'utf-8')
+const SKILLS = read('web/modules/skills.js')
+const HTML = read('web/index.html')
+const HU = read('web/lang/hu.js')
+const EN = read('web/lang/en.js')
+const CHANGELOG = read('CHANGELOG.md')
+
+// the review code: from the section marker to the end of the page wiring block (the controls below it are older code)
+const REVIEW_SECTION = SKILLS.slice(
+  SKILLS.indexOf('// -- Pending skill revisions'),
+  SKILLS.indexOf('// Wire search, filter, and export controls'),
+)
+
+describe('lineDiff', () => {
+  it('marks nothing when the texts are equal', () => {
+    expect(lineDiff('a\nb', 'a\nb').every((l) => l.type === 'same')).toBe(true)
+  })
+
+  it('marks one changed line as a deletion and an addition', () => {
+    expect(lineDiff('a\nold\nc', 'a\nnew\nc')).toEqual([
+      { type: 'same', text: 'a' },
+      { type: 'del', text: 'old' },
+      { type: 'add', text: 'new' },
+      { type: 'same', text: 'c' },
+    ])
+  })
+
+  it('keeps added lines at the end and removed lines at the start', () => {
+    const out = lineDiff('x', 'x\ny')
+    expect(out).toEqual([{ type: 'same', text: 'x' }, { type: 'add', text: 'y' }])
+    expect(lineDiff('x\ny', 'x')).toEqual([{ type: 'same', text: 'x' }, { type: 'del', text: 'y' }])
+  })
+
+  it('treats an empty current text (a new skill) as all additions', () => {
+    expect(lineDiff('', 'one\ntwo').map((l) => l.type)).toEqual(['del', 'add', 'add'])
+    expect(lineDiff('', 'one\ntwo').filter((l) => l.type === 'add').map((l) => l.text)).toEqual(['one', 'two'])
+  })
+
+  it('returns null past the cell limit, so the page shows both texts whole', () => {
+    const big = Array.from({ length: 1100 }, (_, i) => `line ${i}`).join('\n')
+    expect(1100 * 1100).toBeGreaterThan(SKILL_REVIEW_DIFF_CELLS)
+    expect(lineDiff(big, big + '\nextra')).toBeNull()
+  })
+
+  it('treats the text as data: a script tag is one plain line', () => {
+    // the diff keeps the markup as text: it is one line, not parsed, and the page shows it with textContent
+    expect(lineDiff('x', '<img src=x onerror=alert(1)>')).toEqual([
+      { type: 'del', text: 'x' },
+      { type: 'add', text: '<img src=x onerror=alert(1)>' },
+    ])
+  })
+})
+
+describe('skillReviewErrorKey: the message follows the status and the reason, not the server hint', () => {
+  it('403 without the self-approval hint is the admin-session message', () => {
+    expect(skillReviewErrorKey(403, { error: 'forbidden', hint: 'Admin dashboard session only' })).toBe('skills.review.err.forbidden')
+  })
+
+  it('403 with the self-approval hint is the own-change message', () => {
+    expect(skillReviewErrorKey(403, { error: 'forbidden', hint: 'Cannot activate a revision you submitted yourself; a different admin must decide it' }))
+      .toBe('skills.review.err.self')
+  })
+
+  it('404 is the not-found message', () => {
+    expect(skillReviewErrorKey(404, { error: 'not_found' })).toBe('skills.review.err.not_found')
+  })
+
+  it('409 names the reason: already decided, skill changed, stale proposal, else a generic conflict', () => {
+    expect(skillReviewErrorKey(409, { error: 'status_conflict', reason: 'not_pending' })).toBe('skills.review.err.not_pending')
+    expect(skillReviewErrorKey(409, { error: 'status_conflict', reason: 'skill_not_decidable' })).toBe('skills.review.err.skill_not_decidable')
+    expect(skillReviewErrorKey(409, { error: 'status_conflict', reason: 'stale_proposal' })).toBe('skills.review.err.stale')
+    expect(skillReviewErrorKey(409, { error: 'conflict' })).toBe('skills.review.err.conflict')
+  })
+
+  it('500 with the on-disk hint says the change is live but the copy failed', () => {
+    expect(skillReviewErrorKey(500, { error: 'internal_error', hint: 'Activated, but the on-disk copy could not be written' }))
+      .toBe('skills.review.err.write_error')
+  })
+
+  it('any other 500 is the generic internal message, and a network failure (status 0) has its own', () => {
+    expect(skillReviewErrorKey(500, { error: 'internal_error', hint: 'The proposal\'s stored text no longer match' })).toBe('skills.review.err.internal')
+    expect(skillReviewErrorKey(0, {})).toBe('skills.review.err.network')
+    expect(skillReviewErrorKey(400, { error: 'invalid_value' })).toBe('skills.review.err.invalid')
+  })
+
+  it('404 and 409 reload the list; 403, 400, 500 keep the modal open', () => {
+    expect(SKILL_REVIEW_RELOAD_STATUSES).toEqual([404, 409])
+  })
+})
+
+describe('the review wiring on the Skills page', () => {
+  it('the page has the panel and the modal with their controls', () => {
+    for (const id of ['skillsReviewPanel', 'skillsReviewList', 'skillsReviewCount', 'skillsReviewError',
+      'skillReviewOverlay', 'skillReviewDiff', 'skillReviewReason', 'skillReviewApproveBtn', 'skillReviewRejectBtn', 'skillReviewCancelBtn']) {
+      expect(HTML).toContain(`id="${id}"`)
+    }
+  })
+
+  it('the list is loaded with the page and only for an admin', () => {
+    expect(SKILLS).toMatch(/loadPendingSkillRevisions\(\)\s*\n\}/)
+    expect(REVIEW_SECTION).toMatch(/panel\.hidden = !_skillsIsAdmin/)
+    expect(REVIEW_SECTION).toContain("skillReviewFetch('/api/skills/sql/revisions/pending')")
+  })
+
+  it('the decision posts to the decide route with activate or reject, and the reason only with a reject', () => {
+    expect(REVIEW_SECTION).toContain('/api/skills/sql/revisions/${encodeURIComponent(id)}/decide')
+    expect(REVIEW_SECTION).toMatch(/decision === 'reject' && reason/)
+  })
+
+  it('a double click cannot send a second decision: the busy flag and the disabled buttons', () => {
+    expect(REVIEW_SECTION).toMatch(/if \(_reviewBusy \|\| !_reviewCurrentId\) return/)
+    expect(REVIEW_SECTION).toMatch(/_setSkillReviewButtons\(false\)/)
+  })
+
+  it('a success reloads the list and the skill grid', () => {
+    expect(REVIEW_SECTION).toMatch(/showToast\(t\(decision === 'activate'/)
+    expect(REVIEW_SECTION).toMatch(/await loadPendingSkillRevisions\(\)\s*\n\s*loadGlobalSkills\(\)/)
+  })
+
+  it('the skill text is shown as text, never as HTML', () => {
+    expect(REVIEW_SECTION).not.toMatch(/innerHTML/)
+    expect(REVIEW_SECTION).not.toMatch(/insertAdjacentHTML/)
+    expect(REVIEW_SECTION).toMatch(/pre\.textContent = text/)
+    expect(REVIEW_SECTION).toMatch(/div\.textContent = /)
+  })
+})
+
+describe('the language keys of the review list exist in both languages', () => {
+  const keysIn = (src: string) => [...new Set([...src.matchAll(/['"](skills\.review\.[a-z_.]+)['"]/g)].map((m) => m[1]))]
+  // the keys the page uses: the module's error keys, the script's own t() keys, and the static labels of the HTML
+  const used = [...new Set([...keysIn(REVIEW_SECTION), ...keysIn(read('web/modules/skill-review.js')), ...keysIn(HTML)])]
+
+  it('the page uses a known set of review keys', () => {
+    expect(used.length).toBeGreaterThanOrEqual(25)
+  })
+
+  for (const key of used) {
+    it(`${key} is in hu and en`, () => {
+      expect(HU).toContain(`'${key}'`)
+      expect(EN).toContain(`'${key}'`)
+    })
+  }
+})
+
+describe('changelog', () => {
+  it('has the approval list line under Unreleased', () => {
+    expect(CHANGELOG).toContain('### Skills page: approval list for pending changes')
+  })
+})
