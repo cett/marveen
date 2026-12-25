@@ -13,7 +13,7 @@ import type { RouteContext } from '../web/routes/types.js'
 // A tenant delete needs a dashboard session: the human caller of call() carries one (its request is marked), the others do not.
 vi.mock('../web/approval-human-only.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/approval-human-only.js')>()),
-  humanSessionOf: vi.fn(async (req: unknown) => ((req as { __human?: boolean }).__human ? { user: 'root' } : null)),
+  humanSessionOf: vi.fn((req: unknown) => Promise.resolve((req as { __human?: boolean }).__human ? { user: 'root' } : null)),
 }))
 
 vi.mock('../config.js', async (importOriginal) => ({
