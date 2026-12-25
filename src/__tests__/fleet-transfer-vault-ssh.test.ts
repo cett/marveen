@@ -92,6 +92,9 @@ useTestDb()
 const clearSshRows = async () => {
   await dbx.run('DELETE FROM vault_ssh_servers')
   await dbx.run('DELETE FROM vault_ssh_keys')
+  // the target must be empty, or the recreate cells would count the source's rows as imported
+  expect(await dbx.all('SELECT id FROM vault_ssh_keys')).toEqual([])
+  expect(await dbx.all('SELECT id FROM vault_ssh_servers')).toEqual([])
 }
 
 beforeEach(() => {
