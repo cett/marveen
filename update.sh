@@ -701,6 +701,25 @@ if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
   fi
 fi
 
+# The way back after a failed npm ci or a failed build of the new version. Success only if every step succeeded.
+# $1 = 1 when dist has to be built again (the new build ran over it). Uses OLD_VERSION_FULL and DEPS_CHANGED.
+restore_old_version() {
+  local build_dist="$1" ok=0
+  [ -n "$OLD_VERSION_FULL" ] || return 1
+  git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || return 1
+  # Only when this run changed the dependencies: npm ci empties node_modules first, so running it without a reason would
+  # put a healthy tree at the mercy of the network.
+  if [ "$DEPS_CHANGED" = "1" ] && ! retry 3 3 npm ci --silent; then
+    echo -e "${RED}HIBA:${NC} a visszaallitaskor az npm ci is sikertelen; a regi fuggosegek nincsenek visszarakva."
+    ok=1
+  fi
+  npm rebuild better-sqlite3 --build-from-source --silent 2>/dev/null || true
+  if [ "$build_dist" = "1" ]; then
+    npm run build --silent 2>/dev/null || ok=1
+  fi
+  return "$ok"
+}
+
 # Install deps if package.json OR package-lock.json changed. Use `npm ci`
 # (not `npm install`) so the install is byte-exact against the committed
 # lockfile -- a supply-chain-compromised package that ships a new semver-
@@ -709,12 +728,27 @@ fi
 # critical CVE is present in the installed production tree. The operator
 # gets a loud stop with a CVE pointer instead of silently running a
 # patched-over malicious dep.
+# DEPS_CHANGED also drives the build-failure rollback below: once node_modules holds the NEW lockfile's tree, going back
+# to the old source is not enough, the old packages have to be installed again.
+DEPS_CHANGED=0
 if git diff "$OLD_VERSION" "$NEW_VERSION" --name-only | grep -qE "^package(-lock)?\.json$"; then
+  DEPS_CHANGED=1
   echo -e "  Fuggosegek frissitese (lock-strict)..."
   RESULT_PHASE="npm-ci"
   if ! retry 3 3 npm ci --silent; then
     echo -e "  HIBA: npm ci sikertelen. Valoszinuleg a package-lock.json nincs szinkronban."
     echo -e "  Reszletekert futtasd: npm ci"
+    # npm ci removes node_modules before it installs, so the running service's packages may be gone: go back to the
+    # old source and install its packages. dist is untouched (nothing was built yet), so no build is needed.
+    if restore_old_version 0; then
+      RESULT_STATUS="rolled-back"
+      RESULT_MSG="Az npm ci elbukott; a forras es a fuggosegek visszaalltak a korabbi verziora (${OLD_VERSION}). A frissites nem ment ki."
+    else
+      echo -e "${RED}HIBA:${NC} a visszaallitas sem sikerult teljesen. Ne inditsd ujra a szolgaltatast, amig ez le nem fut: npm ci && npm run build"
+      RESULT_STATUS="failed"
+      RESULT_MSG="Az npm ci elbukott, es a visszaallitas a korabbi verziora (${OLD_VERSION}) sem sikerult teljesen. Kezi beavatkozas kell, ujrainditas elott: npm ci && npm run build"
+    fi
+    restore_stash_before_exit
     exit 1
   fi
   # Security posture check, NOT a hard gate. npm audit queries the
@@ -749,14 +783,18 @@ if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo -e "  Forditas..."
   if ! retry 2 3 npm run build --silent; then
     echo -e "${RED}HIBA:${NC} build sikertelen. Visszaallitas a korabbi verziora (${OLD_VERSION})..."
-    if [ -n "$OLD_VERSION_FULL" ]; then
-      git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
-      npm rebuild better-sqlite3 --build-from-source --silent 2>/dev/null || true
-      npm run build --silent 2>/dev/null || true
+    # "rolled-back" is claimed only when every step of the way back succeeded.
+    if restore_old_version 1; then
       [ -d "$INSTALL_DIR/dist" ] && echo "$OLD_VERSION_FULL" > "$BUILT_COMMIT_FILE"
+      RESULT_STATUS="rolled-back"
+      RESULT_MSG="A build elbukott; a rendszer visszaallt a korabbi mukodo verziora (${OLD_VERSION}). A frissites nem ment ki."
+    else
+      # no marker: the next run sees a stale dist and builds again
+      rm -f "$BUILT_COMMIT_FILE"
+      echo -e "${RED}HIBA:${NC} a visszaallitas sem sikerult teljesen. Ne inditsd ujra a szolgaltatast, amig ez le nem fut: npm ci && npm run build"
+      RESULT_STATUS="failed"
+      RESULT_MSG="A build elbukott, es a visszaallitas a korabbi verziora (${OLD_VERSION}) sem sikerult teljesen. Kezi beavatkozas kell, ujrainditas elott: npm ci && npm run build"
     fi
-    RESULT_STATUS="rolled-back"
-    RESULT_MSG="A build elbukott; a rendszer visszaallt a korabbi mukodo verziora (${OLD_VERSION}). A frissites nem ment ki."
     restore_stash_before_exit
     exit 6
   fi
