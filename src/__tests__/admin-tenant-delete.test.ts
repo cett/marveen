@@ -17,6 +17,11 @@ vi.mock('../web/password-hash.js', () => ({
 }))
 
 vi.mock('../web/vault.js', () => ({ secretsExistForTenant: vi.fn().mockReturnValue(false) }))
+// A tenant delete needs a dashboard session (a global admin): the cases here are that person; one case below is a bearer.
+vi.mock('../web/approval-human-only.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../web/approval-human-only.js')>()),
+  humanSessionOf: vi.fn().mockResolvedValue({ user: 'admin-user' }),
+}))
 vi.mock('../db.js', () => ({
   getDb: vi.fn().mockReturnValue({
     prepare: vi.fn().mockReturnValue({
@@ -30,6 +35,7 @@ vi.mock('../db.js', () => ({
   listTenants: vi.fn(),
   updateTenant: vi.fn(),
   deleteTenant: vi.fn(),
+  TenantDeleteNotPrivilegedError: class TenantDeleteNotPrivilegedError extends Error {},
   provisionDashboardUser: vi.fn(),
   getDashboardUserById: vi.fn(),
   listDashboardUsersFiltered: vi.fn(),
@@ -70,6 +76,7 @@ vi.mock('../logger.js', () => ({
 import * as db from '../db.js'
 import { secretsExistForTenant } from '../web/vault.js'
 import { tryHandleAdminB2b } from '../web/routes/admin-b2b.js'
+import { humanSessionOf } from '../web/approval-human-only.js'
 import { normalizePath } from '../web/routes/versioning.js'
 
 function makeAdminCtx(
@@ -115,6 +122,18 @@ beforeEach(() => {
 })
 
 describe('DELETE /api/v1/admin/tenants/:id', () => {
+  it('refuses a bearer (no dashboard session) before the tenant is read or deleted', async () => {
+    vi.mocked(humanSessionOf).mockResolvedValueOnce(null)
+    vi.mocked(db.getTenant).mockClear()
+    vi.mocked(db.deleteTenant).mockClear()
+    const { ctx, out } = makeAdminCtx('DELETE', '/api/v1/admin/tenants/acme-corp')
+    await tryHandleAdminB2b(ctx)
+    expect(out.status).toBe(403)
+    expect(out.body.code).toBe('human_session_required')
+    expect(vi.mocked(db.getTenant)).not.toHaveBeenCalled()
+    expect(vi.mocked(db.deleteTenant)).not.toHaveBeenCalled()
+  })
+
   it('returns 403 when trying to delete the default tenant', async () => {
     const { ctx, out } = makeAdminCtx('DELETE', '/api/v1/admin/tenants/default')
     await tryHandleAdminB2b(ctx)

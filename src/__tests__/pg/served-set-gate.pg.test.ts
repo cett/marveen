@@ -3,9 +3,13 @@
 import { afterAll, beforeAll, vi } from 'vitest'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
-import { defineServedSetGateCells, GATE_AGENTS } from '../helpers/served-set-gate-cells.js'
+import { defineServedSetGateCells, gateHumanSessionOf, GATE_AGENTS } from '../helpers/served-set-gate-cells.js'
 
 vi.mock('../../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../config.js')>()), MAIN_AGENT_ID: 'agent-main' }))
+vi.mock('../../web/approval-human-only.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../web/approval-human-only.js')>()),
+  humanSessionOf: (req: unknown) => gateHumanSessionOf(req),
+}))
 vi.mock('../../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../web/agent-config.js')>()),
   listAgentNames: () => GATE_AGENTS,

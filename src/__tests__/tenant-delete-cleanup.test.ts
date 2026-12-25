@@ -7,7 +7,7 @@ vi.mock('../web/vault.js', () => ({
 
 import {
   createTenant,
-  deleteTenant,
+  deleteTenant as deleteTenantRaw,
   getAgentSetting,
   setAgentSetting,
   TENANT_PURGE_SIMPLE_TABLES,
@@ -15,6 +15,7 @@ import {
   TENANT_PURGE_HANDLED_TABLES,
   TENANT_PURGE_EXEMPT_TABLES,
 } from '../db.js'
+import { runAs } from '../db/context.js'
 import { useTestDb, seedDbx } from './helpers/with-test-db.js'
 
 // Real database. The point of every test here is the NEGATIVE side: after the delete, the rows of
@@ -25,6 +26,10 @@ const SIBLING = 'sibling'
 const OTHERS = ['default', SIBLING, '_multi_']
 
 const { dbx } = useTestDb()
+
+// The delete runs the way the route runs it for a logged-in global admin: a tenant delete is refused outside a
+// privileged database context (tenant-delete-token-context.pg.test.ts covers the refusal).
+const deleteTenant = (id: string) => runAs.admin('tenant-delete-test', () => deleteTenantRaw(id))
 
 // Fixtures are written and read back as the database owner, past row-level security: the counts below must
 // say what is really in the tables, not what a role is allowed to see. deleteTenant itself runs as usual.

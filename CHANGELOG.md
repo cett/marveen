@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Tenants: deleting a tenant needs a dashboard login
+
+- **[API]** `DELETE /api/admin/tenants/{tenant_id}` with an API token (or any other bearer credential) answers 403 `code: human_session_required`. A dashboard session logged in as a global admin can delete a tenant. A refused call changes nothing.
+
 ### PostgreSQL: the security journal is written for bearer callers again
 
 - A refused session-only request made with a token (user management, password reset) is journalled again: row-level security refused the row and it was only logged as a warning.

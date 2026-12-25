@@ -296,6 +296,9 @@ describe('shared_token_use on /api/messages: the sender the body names', () => {
     const req = await observe(sharedAuth, 'POST', '/api/messages', {}, { from: 'agent-b' })
     req.emit('close')
     await drain(req)
+    // Same as above: the flush of the close is not awaited, so wait for its row, then for anything late.
+    await vi.waitFor(async () => expect(await total('shared_token_use')).toBe(1))
+    await new Promise((resolve) => setImmediate(resolve))
     expect(await total('shared_token_use')).toBe(1)
   })
   it('a read of /api/messages and the other routes are counted at once, with no target', async () => {

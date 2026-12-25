@@ -10,6 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
 
+// A tenant delete needs a dashboard session: the human caller of call() carries one (its request is marked), the others do not.
+vi.mock('../web/approval-human-only.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../web/approval-human-only.js')>()),
+  humanSessionOf: vi.fn((req: unknown) => Promise.resolve((req as { __human?: boolean }).__human ? { user: 'root' } : null)),
+}))
+
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
   MAIN_AGENT_ID: 'main-agent',
@@ -77,6 +83,7 @@ async function call(handler: 'admin' | 'schedules', method: string, path: string
   req.method = method
   req.headers = {}
   req.destroy = () => {}
+  ;(req as unknown as { __human?: boolean }).__human = caller === 'human'
   setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {

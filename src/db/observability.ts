@@ -562,10 +562,30 @@ export interface TenantDeleteResult {
 // second call of this function (idempotent: every delete matches nothing, the purge runs again) removes them.
 // The reverse order would delete the secrets of a tenant that a failed transaction then keeps.
 // The 'default' tenant is permanently guarded and throws if passed.
+//
+// On PostgreSQL the delete needs a privileged database context (a system or unrestricted admin one). Under row-level
+// security a tenant context sees none of the tenant's rows, so every DELETE below would match nothing and report nothing:
+// the vault purge after the commit would then remove the secrets of a tenant that still exists. The first statement of
+// the transaction checks app.privileged() and throws TenantDeleteNotPrivilegedError before any write or vault step.
+// The check reads the database's own answer, not the row count of a later delete: a 0-row delete is never read as "gone".
+export class TenantDeleteNotPrivilegedError extends Error {
+  constructor() {
+    super('Tenant delete needs a privileged database context (a global admin session)')
+    this.name = 'TenantDeleteNotPrivilegedError'
+  }
+}
+
+async function assertDeletePrivileged(tx: SqlOps): Promise<void> {
+  if (dbxDialect() !== 'pg') return
+  const row = await tx.get<{ privileged: unknown }>('SELECT app.privileged() AS privileged')
+  if (row?.privileged !== true) throw new TenantDeleteNotPrivilegedError()
+}
+
 export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult> {
   if (tenantId === 'default') throw new Error('Cannot delete the default tenant')
 
   const sqlResult = await dbx.tx(async (tx): Promise<Omit<TenantDeleteResult, 'secretsDeleted'>> => {
+    await assertDeletePrivileged(tx)
     // 0. Agents exclusive to this tenant: exactly one enabled availability row, and it is this tenant's
     //    (the same reading as resolveAgentTenant). Must run before step 13 deletes the availability rows.
     const exclusiveAgents = (
