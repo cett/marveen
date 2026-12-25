@@ -138,6 +138,9 @@ describe('shutdown wiring (source pin)', () => {
     const flushAt = src.indexOf('runSigtermFlushes(SIGTERM_FLUSH_BUDGET_MS).then(finish, finish)')
     expect(finishStart).toBeGreaterThan(-1)
     expect(closeAt).toBeGreaterThan(finishStart) // inside finish
+    // the call sits in the body of finish, not between its end and the SIGTERM branch (the position check alone let that pass)
+    const finishBody = /const finish = \(\): void => \{([\s\S]*?)\n {4}\}\n/.exec(src)?.[1] ?? ''
+    expect(finishBody).toContain('closePgBackend()')
     expect(flushAt).toBeGreaterThan(closeAt) // finish is only invoked from the flush continuation (or the else branch)
     expect(src).toMatch(/if \(signal === 'SIGTERM'\) \{[\s\S]*?runSigtermFlushes[\s\S]*?\} else \{\s*finish\(\)\s*\}/)
   })

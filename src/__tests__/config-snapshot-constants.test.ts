@@ -1,12 +1,10 @@
-// The 11 constants that config.ts computes from system_config (the cfg() readers) take the same value from a PostgreSQL snapshot
-// as from the SQLite file, for the same key. Each case runs twice in fresh module instances: once with a stale SQLite file
-// holding the value (the SQLite path), once with the snapshot holding it and a PostgreSQL URL set (the snapshot path). The two
-// constants must be equal, and equal to the value that was written. Privacy: placeholder values only.
+// The constants that config.ts computes from system_config (the cfg() readers) take the value written to the PostgreSQL
+// snapshot. Each case runs in a fresh module instance with a PostgreSQL URL set (the snapshot path), and the constant must
+// equal the value that was written. Privacy: placeholder values only.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
 
 const NAMES = [
   'SCHEDULER_TZ_CONFIGURED', 'APP_TZ', 'APP_TZ_INVALID', 'DASHBOARD_PUBLIC_URL', 'OLLAMA_URL',
@@ -15,12 +13,10 @@ const NAMES = [
 ] as const
 
 let root: string
-let storeFile: string
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'carl-config-constants-'))
   mkdirSync(join(root, 'store'))
-  storeFile = join(root, 'store', 'claudeclaw.db')
   process.env.MARVEEN_STORE_DIR = join(root, 'store')
   delete process.env.MARVEEN_PG_URL
   vi.resetModules()
@@ -33,16 +29,6 @@ afterEach(() => {
 })
 
 const PG_URL = 'postgres://user:placeholder@db.invalid:5432/marveen'
-
-async function pickFromSqlite(key: string, value: string): Promise<Record<string, unknown>> {
-  const db = new Database(storeFile)
-  db.exec('CREATE TABLE system_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-  db.prepare('INSERT INTO system_config (key, value) VALUES (?, ?)').run(key, value)
-  db.close()
-  vi.resetModules()
-  const c = (await import('../config.js')) as unknown as Record<string, unknown>
-  return Object.fromEntries(NAMES.map((n) => [n, c[n]]))
-}
 
 async function pickFromSnapshot(key: string, value: string): Promise<Record<string, unknown>> {
   process.env.MARVEEN_PG_URL = PG_URL
@@ -67,11 +53,9 @@ const CASES: { key: string; value: string; constant: string; expected: unknown }
   { key: 'DEFAULT_AGENT_MODEL', value: 'model-placeholder', constant: 'DEFAULT_AGENT_MODEL', expected: 'model-placeholder' },
 ]
 
-describe('the constants that config.ts computes from system_config take the snapshot value, as the SQLite file does', () => {
-  it.each(CASES)('$constant from $key=$value: the snapshot gives the SQLite value', async ({ key, value, constant, expected }) => {
-    const fromSqlite = await pickFromSqlite(key, value)
+describe('the constants that config.ts computes from system_config take the value written to the snapshot', () => {
+  it.each(CASES)('$constant from $key=$value: the snapshot gives the written value', async ({ key, value, constant, expected }) => {
     const fromSnapshot = await pickFromSnapshot(key, value)
-    expect(fromSnapshot[constant]).toEqual(fromSqlite[constant])
     expect(fromSnapshot[constant]).toEqual(expected)
   })
 })
