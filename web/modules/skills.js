@@ -352,6 +352,9 @@ export async function loadGlobalSkills() {
 let _reviewRevisions = []
 let _reviewCurrentId = null
 let _reviewBusy = false
+// The message of a decision whose activation wrote the database but not the disk copy. The pending-list reload that
+// follows must not wipe it (loadGlobalSkills reloads the list without waiting for it). The next decision clears it.
+let _reviewNotice = ''
 
 async function skillReviewFetch(url, init) {
   let res
@@ -433,7 +436,7 @@ export async function loadPendingSkillRevisions() {
     _setReviewError(errEl, t(skillReviewErrorKey(r.status, r.body)))
     return
   }
-  _setReviewError(errEl, '')
+  _setReviewError(errEl, _reviewNotice)
   _reviewRevisions = r.body.revisions || []
   countEl.textContent = t('skills.review.count', { n: _reviewRevisions.length })
   if (_reviewRevisions.length === 0) {
@@ -596,6 +599,7 @@ async function decideSkillReview(decision) {
   const errEl = document.getElementById('skillReviewError')
   const panelErrEl = document.getElementById('skillsReviewError')
   _setReviewError(errEl, '')
+  _reviewNotice = ''
   const reason = document.getElementById('skillReviewReason').value.trim()
   const payload = decision === 'reject' && reason ? { decision, reason } : { decision }
   const r = await skillReviewFetch(`/api/skills/sql/revisions/${encodeURIComponent(id)}/decide`, {
@@ -614,6 +618,7 @@ async function decideSkillReview(decision) {
   const key = skillReviewErrorKey(r.status, r.body)
   if (key === 'skills.review.err.write_error') {
     // activated: the list and the skill are stale, the message says what is left to check
+    _reviewNotice = t(key)
     closeSkillReview()
     await loadPendingSkillRevisions()
     _setReviewError(panelErrEl, t(key))

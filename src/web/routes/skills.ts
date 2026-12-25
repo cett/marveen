@@ -1134,14 +1134,17 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
     }
     const detail = await getRevisionDetail(revisionId)
     if (!detail) { json(res, { error: 'not_found' }, 404); return true }
-    const current = await getSkill(detail.skill_id)
+    // A create has no live state yet: its placeholder row already holds the PROPOSED text and description, so reading the
+    // skill would compare the proposal with itself (the page then shows no change and enables Approve).
+    const isCreate = detail.action === 'create'
+    const current = isCreate ? undefined : await getSkill(detail.skill_id)
     // The live state the proposal is compared with: the text, the description and the companion files (a live file the
     // proposal leaves out is deleted by the activation). Read only, behind the same admin dashboard session check.
     json(res, {
       revision: detail,
       current_content: current?.content ?? null,
       current_description: current?.description ?? null,
-      current_files: await listLiveSkillFiles(detail.skill_id),
+      current_files: isCreate ? [] : await listLiveSkillFiles(detail.skill_id),
     })
     return true
   }

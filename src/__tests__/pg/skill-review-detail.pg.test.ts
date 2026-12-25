@@ -7,6 +7,7 @@ import { dbx, useDbxBackend as setBackend } from '../../db/facade.js'
 import { runAsRequest } from '../../db/background-jobs.js'
 import { runAs } from '../../db/context.js'
 import { submitPendingRevision } from '../../db/skill-revisions.js'
+import { createSkill } from '../../db/tasks.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
 import type { RouteContext } from '../../web/routes/types.js'
@@ -96,6 +97,32 @@ describe('the revision detail shows the live state a removal would delete', () =
     const r = await getDetail(revisionId, ADMIN_SESSION)
     expect(typeof r.body.current_files[0].mode).toBe('number')
     expect(Buffer.from(r.body.current_files[0].content_base64, 'base64').toString()).toBe('echo hi\n')
+  })
+})
+
+describe('a proposed NEW skill shows no live state, so the proposal is not compared with itself', () => {
+  // the real writer (createSkill with the privilege gate): its placeholder row already holds the proposed text and description
+  const NEW = 'skill-review-new'
+  const NEW_CONTENT = '---\nname: skill-review-new\nallowed-tools: Bash\n---\n# proposed text\n'
+  let newRevisionId = 0
+  beforeEach(async () => {
+    await db.pool.query('DELETE FROM skill_revision_files WHERE revision_id IN (SELECT id FROM skill_revisions WHERE skill_id = $1)', [NEW])
+    await db.pool.query('DELETE FROM skill_revisions WHERE skill_id = $1', [NEW])
+    await db.pool.query('DELETE FROM skills WHERE id = $1', [NEW])
+    const out = await runAs.admin('skill-review-detail-new', () => createSkill(
+      { id: NEW, name: NEW, description: 'proposed description', content: NEW_CONTENT, tenant_id: 'tenant-a', is_global: false },
+      SUBMITTER, {}, { gatePrivilege: true }))
+    if (out.outcome !== 'pending') throw new Error('the privilege gate should hold a new skill that sets allowed-tools')
+    newRevisionId = out.revision.id
+  })
+
+  it('the detail carries the proposal and no live text, description or companion file', async () => {
+    const r = await getDetail(newRevisionId, ADMIN_SESSION)
+    expect(r.status).toBe(200)
+    expect(r.body.revision.action).toBe('create')
+    expect(r.body.current_content).toBeNull()
+    expect(r.body.current_description).toBeNull()
+    expect(r.body.current_files).toEqual([])
   })
 })
 

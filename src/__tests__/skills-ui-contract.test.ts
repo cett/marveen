@@ -15,6 +15,20 @@ function body(startMarker: string): string {
   return SOURCE.slice(start, start + 2600)
 }
 
+describe('an activation write error stays on the screen through the pending-list reload', () => {
+  const decide = body('async function decideSkillReview(decision)')
+  const pending = body('export async function loadPendingSkillRevisions()')
+
+  it('the decision keeps the message in _reviewNotice before it reloads the list', () => {
+    expect(decide).toContain("if (key === 'skills.review.err.write_error')")
+    expect(decide).toContain('_reviewNotice = t(key)')
+  })
+
+  it('the pending-list reload renders the notice instead of clearing the panel error', () => {
+    expect(pending).toContain('_setReviewError(errEl, _reviewNotice)')
+  })
+})
+
 describe('Skills screen contract', () => {
   const load = body('export async function loadGlobalSkills()')
 
