@@ -1,42 +1,21 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect } from 'vitest'
+import { dbx, listVaultBindings, upsertVaultBinding, deleteVaultBinding, deleteVaultBindingsForSecret, replaceVaultBindings } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Per-test STORE_DIR isolation (same pattern as db-cost-budgets.test.ts):
-// each test gets its own module instance since STORE_DIR is a module-level
-// const in config.ts resolved once, at import time.
-let dbMod: typeof import('../db.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'db-vault-bindings-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-})
-
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
-
-function bindingsPath(): string {
-  return join(storeDir, 'vault-bindings.json')
-}
+// The legacy vault-bindings.json import is tested in db-vault-bindings-migration.test.ts (SQLite, goes with the migration code).
+useTestDb()
 
 describe('listVaultBindings / upsertVaultBinding / deleteVaultBinding', () => {
   it('returns an empty array when nothing was ever set', async () => {
-    expect(await dbMod.listVaultBindings('default')).toEqual([])
+    expect(await listVaultBindings('default')).toEqual([])
   })
 
   it('upsertVaultBinding persists a binding, readable via listVaultBindings', async () => {
-    await dbMod.upsertVaultBinding('default', {
+    await upsertVaultBinding('default', {
       vaultSecretId: 's1', envVar: 'API_KEY',
       targets: [{ mcpFilePath: '/mcp.json', serverName: 'srv' }],
     })
-    const rows = await dbMod.listVaultBindings('default')
+    const rows = await listVaultBindings('default')
     expect(rows).toHaveLength(1)
     expect(rows[0]).toEqual({
       vaultSecretId: 's1', envVar: 'API_KEY',
@@ -45,142 +24,85 @@ describe('listVaultBindings / upsertVaultBinding / deleteVaultBinding', () => {
   })
 
   it('upsertVaultBinding replaces the targets of an existing (vaultSecretId, envVar) pair', async () => {
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/b', serverName: 'y' }] })
-    const rows = await dbMod.listVaultBindings('default')
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/b', serverName: 'y' }] })
+    const rows = await listVaultBindings('default')
     expect(rows).toHaveLength(1)
     expect(rows[0].targets).toEqual([{ mcpFilePath: '/b', serverName: 'y' }])
   })
 
   it('deleteVaultBinding removes the matching row and returns true', async () => {
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [] })
-    expect(await dbMod.deleteVaultBinding('default', 's1', 'API_KEY')).toBe(true)
-    expect(await dbMod.listVaultBindings('default')).toEqual([])
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [] })
+    expect(await deleteVaultBinding('default', 's1', 'API_KEY')).toBe(true)
+    expect(await listVaultBindings('default')).toEqual([])
   })
 
   it('deleteVaultBinding returns false when nothing matched', async () => {
-    expect(await dbMod.deleteVaultBinding('default', 'nope', 'NOPE')).toBe(false)
+    expect(await deleteVaultBinding('default', 'nope', 'NOPE')).toBe(false)
   })
 
   it('scopes reads/writes by tenant_id', async () => {
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [] })
-    await dbMod.upsertVaultBinding('other-tenant', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/x', serverName: 'y' }] })
-    expect((await dbMod.listVaultBindings('default'))[0].targets).toEqual([])
-    expect((await dbMod.listVaultBindings('other-tenant'))[0].targets).toEqual([{ mcpFilePath: '/x', serverName: 'y' }])
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [] })
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/x', serverName: 'y' }] })
+    expect((await listVaultBindings('default'))[0].targets).toEqual([])
+    expect((await listVaultBindings('other-tenant'))[0].targets).toEqual([{ mcpFilePath: '/x', serverName: 'y' }])
   })
 })
 
 describe('deleteVaultBindingsForSecret', () => {
   it('deletes every binding for the secret and returns the deleted rows (with their targets)', async () => {
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'OTHER', targets: [] })
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's2', envVar: 'UNRELATED', targets: [] })
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'OTHER', targets: [] })
+    await upsertVaultBinding('default', { vaultSecretId: 's2', envVar: 'UNRELATED', targets: [] })
 
-    const deleted = await dbMod.deleteVaultBindingsForSecret('default', 's1')
+    const deleted = await deleteVaultBindingsForSecret('default', 's1')
 
     expect(deleted).toHaveLength(2)
     expect(deleted.find(b => b.envVar === 'API_KEY')?.targets).toEqual([{ mcpFilePath: '/a', serverName: 'x' }])
-    const remaining = await dbMod.listVaultBindings('default')
+    const remaining = await listVaultBindings('default')
     expect(remaining).toHaveLength(1)
     expect(remaining[0].vaultSecretId).toBe('s2')
   })
 
   it('returns an empty array when the secret has no bindings', async () => {
-    expect(await dbMod.deleteVaultBindingsForSecret('default', 'nope')).toEqual([])
+    expect(await deleteVaultBindingsForSecret('default', 'nope')).toEqual([])
+  })
+
+  // The tenant filter is part of the DELETE: another tenant's binding of the same vault secret id is not this tenant's to delete.
+  // Without `AND tenant_id = ?` both rows go, and the other tenant loses its binding and the RETURNING list shows two rows.
+  it('deletes only the calling tenant\'s bindings: the same secret id bound by another tenant survives', async () => {
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/o', serverName: 'y' }] })
+
+    const deleted = await deleteVaultBindingsForSecret('default', 's1')
+
+    expect(deleted).toHaveLength(1)
+    expect(deleted[0].targets).toEqual([{ mcpFilePath: '/a', serverName: 'x' }])
+    expect(await listVaultBindings('default')).toEqual([])
+    expect(await listVaultBindings('other-tenant')).toEqual([
+      { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/o', serverName: 'y' }] },
+    ])
   })
 })
 
 describe('replaceVaultBindings', () => {
   it('is a whole-value replace: a binding dropped from the new set disappears, not just left un-upserted', async () => {
-    await dbMod.replaceVaultBindings('default', [
+    await replaceVaultBindings('default', [
       { vaultSecretId: 's1', envVar: 'API_KEY', targets: [] },
       { vaultSecretId: 's2', envVar: 'OTHER', targets: [] },
     ])
-    await dbMod.replaceVaultBindings('default', [{ vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/new', serverName: 'srv' }] }])
-    const rows = await dbMod.listVaultBindings('default')
+    await replaceVaultBindings('default', [{ vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/new', serverName: 'srv' }] }])
+    const rows = await listVaultBindings('default')
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ vaultSecretId: 's1', targets: [{ mcpFilePath: '/new', serverName: 'srv' }] })
   })
 
   it('scopes replace by tenant_id, leaving other tenants untouched', async () => {
-    await dbMod.replaceVaultBindings('default', [{ vaultSecretId: 's1', envVar: 'API_KEY', targets: [] }])
-    await dbMod.replaceVaultBindings('other-tenant', [{ vaultSecretId: 's-other', envVar: 'X', targets: [] }])
-    await dbMod.replaceVaultBindings('default', [])
-    expect(await dbMod.listVaultBindings('default')).toEqual([])
-    expect(await dbMod.listVaultBindings('other-tenant')).toHaveLength(1)
-  })
-})
-
-describe('migrateVaultBindingsFromFile', () => {
-  it('returns 0 and writes nothing when the file does not exist', async () => {
-    expect(dbMod.migrateVaultBindingsFromFile()).toBe(0)
-    expect(await dbMod.listVaultBindings('default')).toEqual([])
-  })
-
-  it('backfills every binding from an existing file into tenant=default', async () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), JSON.stringify({
-      bindings: [
-        { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/mcp.json', serverName: 'srv' }] },
-        { vaultSecretId: 's2', envVar: 'OTHER', targets: [] },
-      ],
-    }))
-
-    const migrated = dbMod.migrateVaultBindingsFromFile()
-
-    expect(migrated).toBe(2)
-    const rows = await dbMod.listVaultBindings('default')
-    expect(rows).toHaveLength(2)
-    expect(rows.find(r => r.vaultSecretId === 's1')?.targets).toEqual([{ mcpFilePath: '/mcp.json', serverName: 'srv' }])
-  })
-
-  it('is idempotent: a second run does not overwrite an operator-set row', async () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), JSON.stringify({
-      bindings: [{ vaultSecretId: 's1', envVar: 'API_KEY', targets: [] }],
-    }))
-    dbMod.migrateVaultBindingsFromFile()
-
-    await dbMod.upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/operator-added', serverName: 'srv' }] })
-    const secondRun = dbMod.migrateVaultBindingsFromFile()
-
-    expect(secondRun).toBe(0)
-    expect((await dbMod.listVaultBindings('default'))[0].targets).toEqual([{ mcpFilePath: '/operator-added', serverName: 'srv' }])
-  })
-
-  it('skips a corrupt JSON file without throwing', () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), 'not valid json')
-    expect(() => dbMod.migrateVaultBindingsFromFile()).not.toThrow()
-    expect(dbMod.migrateVaultBindingsFromFile()).toBe(0)
-  })
-
-  it('skips a binding entry with a missing vaultSecretId or envVar, keeps the rest', async () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), JSON.stringify({
-      bindings: [
-        { envVar: 'NO_SECRET_ID', targets: [] },
-        { vaultSecretId: 'no-env-var', targets: [] },
-        { vaultSecretId: 's-ok', envVar: 'OK', targets: [] },
-      ],
-    }))
-    expect(dbMod.migrateVaultBindingsFromFile()).toBe(1)
-    expect(await dbMod.listVaultBindings('default')).toHaveLength(1)
-  })
-
-  it('returns 0 when the file has no bindings array', () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), JSON.stringify({}))
-    expect(dbMod.migrateVaultBindingsFromFile()).toBe(0)
-  })
-
-  it('defaults a missing/non-array targets field to an empty array instead of throwing', async () => {
-    mkdirSync(storeDir, { recursive: true })
-    writeFileSync(bindingsPath(), JSON.stringify({
-      bindings: [{ vaultSecretId: 's1', envVar: 'API_KEY' }],
-    }))
-    expect(dbMod.migrateVaultBindingsFromFile()).toBe(1)
-    expect((await dbMod.listVaultBindings('default'))[0].targets).toEqual([])
+    await replaceVaultBindings('default', [{ vaultSecretId: 's1', envVar: 'API_KEY', targets: [] }])
+    await replaceVaultBindings('other-tenant', [{ vaultSecretId: 's-other', envVar: 'X', targets: [] }])
+    await replaceVaultBindings('default', [])
+    expect(await listVaultBindings('default')).toEqual([])
+    expect(await listVaultBindings('other-tenant')).toHaveLength(1)
   })
 })
 
@@ -192,8 +114,9 @@ describe('migrateVaultBindingsFromFile', () => {
 // value-holding field without failing here.
 describe('vault_bindings table holds no secret-value column', () => {
   it('every column is metadata-shaped (id/ref/env-var/targets/tenant/timestamps), never a "value"/"secret" column', async () => {
-    const { db } = await import('../db/connection.js')
-    const columns = (db.prepare('PRAGMA table_info(vault_bindings)').all() as Array<{ name: string }>).map(c => c.name)
+    const columns = (await dbx.all<{ column_name: string }>(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'vault_bindings'",
+    )).map(c => c.column_name)
     expect(columns.sort()).toEqual(
       ['vault_secret_id', 'env_var', 'targets', 'tenant_id', 'created_at', 'updated_at'].sort(),
     )

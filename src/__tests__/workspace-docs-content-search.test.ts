@@ -3,20 +3,15 @@
  * (FTS5 index of migration 0040). The property that matters most: a tenant's search never returns another
  * tenant's document.
  */
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { initDatabase, getDb } from '../db.js'
 import { saveWorkspaceDoc, searchWorkspaceDocsPage } from '../db/workspace.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleWorkspace } from '../web/routes/workspace.js'
 import type { RouteContext } from '../web/routes/types.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-beforeEach(() => {
-  getDb().prepare('DELETE FROM workspace_docs').run()
-})
+// A fresh database per test (useTestDb): no document survives from one test into the next.
+useTestDb()
 
 async function seed(over: Partial<Parameters<typeof saveWorkspaceDoc>[0]> = {}) {
   return saveWorkspaceDoc({

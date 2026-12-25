@@ -26,6 +26,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - The Skills page lists the skill changes that wait for a decision (skill, submitter, time), for an admin dashboard session only. Opening one shows the current and the proposed text line by line, and Approve or Reject (with an optional reason) decides it. Other users do not see the list. A failed decision (403, 404, 409, 500) shows its own message in Hungarian or English, and a stale list is reloaded.
 
+### **[API]** Workspace docs search: the PostgreSQL snippet keeps short words at its edges
+
+- On PostgreSQL the snippet of a workspace document search hit (`GET /api/workspace?q=`) no longer drops short words (is, a, of) at the start and the end of the excerpt, so the excerpt reads as the text does. Before, the excerpt could stop before the short words that follow the hit: `quarterly [zebracrossing] review` instead of `quarterly [zebracrossing] review is due`. The SQLite excerpt already had this shape. The hits, the totals and the marked hit words do not change.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.

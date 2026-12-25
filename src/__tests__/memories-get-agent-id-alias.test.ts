@@ -7,8 +7,9 @@
  *
  * Fix: accept `agent_id` as a deprecated alias for `agent` in GET query params.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { initDatabase, saveAgentMemory } from '../db.js'
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { saveAgentMemory } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleMemories } from '../web/routes/memories.js'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -42,8 +43,9 @@ function makeCtx(path: string, searchParams: Record<string, string> = {}): { ctx
   }
 }
 
-beforeAll(async () => {
-  initDatabase(':memory:')
+useTestDb()
+
+beforeEach(async () => {
   // agent-a memory -- canonical owner
   await saveAgentMemory('agent-a', 'alpha contract detail', 'warm', 'contract')
   // agent-b memory with overlapping keyword -- without the fix, the global search

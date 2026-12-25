@@ -12,7 +12,8 @@
 // The OUTER fleet-JSON encryption (the actual thing being tested) uses the real
 // _encryptForTest/_decryptForTest exported by fleet-transfer.ts for tests.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -66,13 +67,10 @@ function seedVaultSecret() {
   }, null, 2), 'utf-8')
 }
 
-function insertSshKey(overrides: Partial<{ id: string; vault_key_id: string; tenant_id: string }> = {}) {
+async function insertSshKey(overrides: Partial<{ id: string; vault_key_id: string; tenant_id: string }> = {}) {
   const now = Math.floor(Date.now() / 1000)
-  getDb().prepare(
-    `INSERT INTO vault_ssh_keys (id, label, username, vault_key_id, public_key, fingerprint, key_type, created_at, tenant_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    overrides.id ?? 'abc123', 'Test key', 'deploy',
+  await dbx.run(`INSERT INTO vault_ssh_keys (id, label, username, vault_key_id, public_key, fingerprint, key_type, created_at, tenant_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, overrides.id ?? 'abc123', 'Test key', 'deploy',
     overrides.vault_key_id ?? 'ssh-key-abc123',
     'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test-comment',
     'SHA256:fingerprint-placeholder', 'ed25519', now, overrides.tenant_id ?? 'default',
@@ -80,25 +78,34 @@ function insertSshKey(overrides: Partial<{ id: string; vault_key_id: string; ten
   return overrides.id ?? 'abc123'
 }
 
-function insertSshServer(sshKeyId: string | null, id = 'srv-1') {
+async function insertSshServer(sshKeyId: string | null, id = 'srv-1') {
   const now = Math.floor(Date.now() / 1000)
-  getDb().prepare(
-    `INSERT INTO vault_ssh_servers (id, name, host, port, username, ssh_key_id, description, tenant_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, 'Test server', 'server.example.com', 22, 'deploy', sshKeyId, null, 'default', now, now)
+  await dbx.run(`INSERT INTO vault_ssh_servers (id, name, host, port, username, ssh_key_id, description, tenant_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, 'Test server', 'server.example.com', 22, 'deploy', sshKeyId, null, 'default', now, now)
   return id
 }
 
+useTestDb()
+
+// The "fresh target" of an import test: the same test database with the SSH rows of the source gone (a clean install
+// has none of them; the tables hold nothing else here).
+const clearSshRows = async () => {
+  await dbx.run('DELETE FROM vault_ssh_servers')
+  await dbx.run('DELETE FROM vault_ssh_keys')
+  // the target must be empty, or the recreate cells would count the source's rows as imported
+  expect(await dbx.all('SELECT id FROM vault_ssh_keys')).toEqual([])
+  expect(await dbx.all('SELECT id FROM vault_ssh_servers')).toEqual([])
+}
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
 })
 
 describe('exportFleet -- vault_ssh_keys/servers metadata', () => {
   it('always exports the metadata (public key, fingerprint, host/port), plaintext or encrypted', async () => {
     const { exportFleet } = await import('../web/fleet-transfer.js')
-    const keyId = insertSshKey()
-    insertSshServer(keyId)
+    const keyId = await insertSshKey()
+    await insertSshServer(keyId)
 
     const plain = JSON.parse((await exportFleet()).data)
     expect(plain.vaultSshKeys).toHaveLength(1)
@@ -110,7 +117,7 @@ describe('exportFleet -- vault_ssh_keys/servers metadata', () => {
   it('NEVER includes the private key material in a plaintext (unencrypted) export', async () => {
     const { exportFleet } = await import('../web/fleet-transfer.js')
     seedVaultSecret()
-    insertSshKey()
+    await insertSshKey()
 
     const result = await exportFleet() // no vaultPassword -- plaintext export
     expect(result.data).not.toContain(PRIVATE_KEY_MARKER)
@@ -122,7 +129,7 @@ describe('exportFleet -- vault_ssh_keys/servers metadata', () => {
   it('includes the private key material ONLY inside the encrypted vault section', async () => {
     const { exportFleet, _decryptForTest } = await import('../web/fleet-transfer.js')
     seedVaultSecret()
-    insertSshKey()
+    await insertSshKey()
 
     const result = await exportFleet({ vaultPassword: 'correct-horse-battery-staple' })
     const wrapper = JSON.parse(result.data)
@@ -140,12 +147,12 @@ describe('importFleet -- vault_ssh_keys/servers round-trip', () => {
   it('apply (encrypted, with password) recreates both the metadata rows and the secret', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
     seedVaultSecret()
-    const keyId = insertSshKey()
-    insertSshServer(keyId)
+    const keyId = await insertSshKey()
+    await insertSshServer(keyId)
 
     const exported = await exportFleet({ vaultPassword: 'correct-horse-battery-staple' })
 
-    initDatabase(':memory:') // fresh target DB
+    await clearSshRows() // fresh target DB
     // fresh target filesystem too -- simulate a clean install with no prior vault
     if (existsSync(join(STORE_DIR, 'vault.json'))) writeFileSync(join(STORE_DIR, 'vault.json'), JSON.stringify({ entries: [] }))
     if (existsSync(join(STORE_DIR, '.vault-key'))) writeFileSync(join(STORE_DIR, '.vault-key'), '')
@@ -155,11 +162,11 @@ describe('importFleet -- vault_ssh_keys/servers round-trip', () => {
     expect(applied.imported.vaultSshKeys).toBe(1)
     expect(applied.imported.vaultSshServers).toBe(1)
 
-    const keyRow = getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').get('abc123') as any
+    const keyRow = (await dbx.get('SELECT * FROM vault_ssh_keys WHERE id = ?', 'abc123')) as any
     expect(keyRow).toBeTruthy()
     expect(keyRow.vault_key_id).toBe('ssh-key-abc123')
 
-    const serverRow = getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').get('srv-1') as any
+    const serverRow = (await dbx.get('SELECT * FROM vault_ssh_servers WHERE id = ?', 'srv-1')) as any
     expect(serverRow).toBeTruthy()
     expect(serverRow.ssh_key_id).toBe('abc123')
 
@@ -170,24 +177,24 @@ describe('importFleet -- vault_ssh_keys/servers round-trip', () => {
 
   it('is idempotent on id for both tables', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    const keyId = insertSshKey()
-    insertSshServer(keyId)
+    const keyId = await insertSshKey()
+    await insertSshServer(keyId)
     const exported = await exportFleet()
 
-    initDatabase(':memory:')
+    await clearSshRows()
     await importFleet(exported.data, { apply: true })
     await importFleet(exported.data, { apply: true })
 
-    expect(getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').all('abc123')).toHaveLength(1)
-    expect(getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').all('srv-1')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM vault_ssh_keys WHERE id = ?', 'abc123')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM vault_ssh_servers WHERE id = ?', 'srv-1')).toHaveLength(1)
   })
 
   it('dry-run warns that private key material is missing when the vault section is absent', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    insertSshKey() // no seedVaultSecret() -- no vault files on this "source"
+    await insertSshKey() // no seedVaultSecret() -- no vault files on this "source"
     const exported = await exportFleet() // plaintext, no vault section
 
-    initDatabase(':memory:')
+    await clearSshRows()
     const dry = await importFleet(exported.data, { apply: false }) as any
     expect(dry.wouldCreate.vaultSshKeys).toBe(1)
     expect(dry.warnings.some((w: string) => w.includes('PRIVÁT'))).toBe(true)
@@ -208,9 +215,9 @@ describe('importFleet -- vault_ssh_keys/servers round-trip', () => {
     })
     const applied = await importFleet(fleetJson, { apply: true }) as any
     expect(applied.ok).toBe(true)
-    expect(getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').get('bad-key')).toBeUndefined()
-    expect(getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').get('good-key')).toBeTruthy()
-    expect(getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').get('bad-srv')).toBeUndefined()
-    expect(getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').get('good-srv')).toBeTruthy()
+    expect(await dbx.get('SELECT * FROM vault_ssh_keys WHERE id = ?', 'bad-key')).toBeUndefined()
+    expect(await dbx.get('SELECT * FROM vault_ssh_keys WHERE id = ?', 'good-key')).toBeTruthy()
+    expect(await dbx.get('SELECT * FROM vault_ssh_servers WHERE id = ?', 'bad-srv')).toBeUndefined()
+    expect(await dbx.get('SELECT * FROM vault_ssh_servers WHERE id = ?', 'good-srv')).toBeTruthy()
   })
 })

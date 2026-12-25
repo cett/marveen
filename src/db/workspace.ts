@@ -76,7 +76,7 @@ function pgMatch(exact: { sql: string; params: unknown[] }, verify: { sql: strin
   }
 }
 
-const PG_HEADLINE_OPTS ="'StartSel=[, StopSel=], MaxWords=15, MinWords=1, MaxFragments=1, FragmentDelimiter=...'"
+const PG_HEADLINE_OPTS ="'StartSel=[, StopSel=], MaxWords=15, MinWords=1, ShortWord=0, MaxFragments=1, FragmentDelimiter=...'"
 
 /**
  * Snippet of one row: the headline of the content when the content holds a hit (a `[` mark), else of the title; NULL for

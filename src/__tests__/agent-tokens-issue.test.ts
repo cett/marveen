@@ -18,14 +18,17 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   agentConfigRoot: (name: string) => (name === 'main-agent' ? state.root : join(state.root, 'agents', name)),
 }))
 
-import { initDatabase, getDb, dbx, listApiTokenRows, revokeApiTokensForAgent } from '../db.js'
+import { dbx, listApiTokenRows, revokeApiTokensForAgent } from '../db.js'
 import { runAs } from '../db/context.js'
 import { agentTokenPath, checkAgentTokens, issueAgentToken, issueOperatorToken } from '../agent-tokens.js'
 import { resolveApiToken } from '../web/auth-gate.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const read = (p: string) => readFileSync(p, 'utf-8').trim()
 const mode = (p: string) => statSync(p).mode & 0o777
+
+useTestDb()
 
 beforeEach(() => {
   state.root = mkdtempSync(join(tmpdir(), 'agent-tokens-'))
@@ -33,7 +36,6 @@ beforeEach(() => {
   mkdirSync(join(state.root, 'agents', 'alpha'), { recursive: true })
   mkdirSync(join(state.root, 'agents', 'beta'), { recursive: true })
   mkdirSync(join(state.root, 'store'), { recursive: true })
-  initDatabase(':memory:')
 })
 afterEach(() => { rmSync(state.root, { recursive: true, force: true }) })
 
@@ -120,7 +122,7 @@ describe('issueAgentToken', () => {
     expect(readdirSync(join(state.root, 'agents', 'alpha')).filter(f => f.endsWith('.tmp'))).toEqual([])
     expect(agentTokenPath('alpha')).toBe(join(state.root, 'agents', 'alpha', '.agent-token'))
     expect(existsSync(agentTokenPath('beta'))).toBe(false)
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM api_tokens').get()).toEqual({ n: 1 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM api_tokens')).toEqual({ n: 1 })
     expect(sha('x')).toHaveLength(64)
   })
 })
@@ -211,9 +213,9 @@ describe('issueAgentToken: overlapping calls', () => {
   it('a row revoked between the file read and the transaction is not rotated again: a fresh token, one active', async () => {
     const first = await issueAgentToken('alpha')
     const original = dbx.tx.bind(dbx)
-    vi.spyOn(dbx, 'tx').mockImplementationOnce((fn, opts) => {
+    vi.spyOn(dbx, 'tx').mockImplementationOnce(async (fn, opts) => {
       // A concurrent caller revokes the row this call is about to rotate.
-      getDb().prepare('UPDATE api_tokens SET revoked_at = 1 WHERE id = ?').run(first.tokenId)
+      await dbx.run('UPDATE api_tokens SET revoked_at = 1 WHERE id = ?', first.tokenId)
       return original(fn, opts)
     })
 
@@ -226,13 +228,13 @@ describe('issueAgentToken: overlapping calls', () => {
     expect(sha(read(agentTokenPath('alpha')))).toBe(active[0].token_hash)
   })
 
-  const addStrayRow = () => getDb().prepare(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id)
-    VALUES (?, 'fleet-agent:alpha', 'fleet_agent', 'default', ?, 'alpha')`).run(sha('stray-secret'), Math.floor(Date.now() / 1000))
+  const addStrayRow = async () => dbx.run(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, agent_id)
+    VALUES (?, 'fleet-agent:alpha', 'fleet_agent', 'default', ?, 'alpha')`, sha('stray-secret'), Math.floor(Date.now() / 1000))
   const checkAlpha = async () => (await checkAgentTokens(['alpha'], { includeOperator: false, includeShared: false })).rows
 
   it('a stray second active row under the name is revoked by the next rotate', async () => {
     const first = await issueAgentToken('alpha')
-    addStrayRow()
+    await addStrayRow()
 
     await issueAgentToken('alpha', { rotate: true })
 
@@ -244,7 +246,7 @@ describe('issueAgentToken: overlapping calls', () => {
 
   it('a plain issue that keeps the file is an idempotent no-op: the stray row stays, check reports it', async () => {
     const first = await issueAgentToken('alpha')
-    addStrayRow()
+    await addStrayRow()
 
     const r = await issueAgentToken('alpha')
 
@@ -257,7 +259,7 @@ describe('issueAgentToken: overlapping calls', () => {
 
   it('after a rotate there is one active row and check reports nothing', async () => {
     await issueAgentToken('alpha')
-    addStrayRow()
+    await addStrayRow()
     expect((await checkAlpha())[0].status).toBe('multiple_active')
 
     await issueAgentToken('alpha', { rotate: true })
