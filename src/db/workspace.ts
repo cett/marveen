@@ -406,7 +406,7 @@ export async function vectorSearchDocs(
  * Rank Fusion (k=60) -- same constant as memories' hybridSearch. NO graph
  * traversal and NO cross-encoder rerank: both explicitly out of scope for
  * this feature (see card description). Falls back to pure FTS ranking when
- * Ollama/sqlite-vec is unavailable (RRF over a single non-empty list
+ * Ollama or the vector index is unavailable (RRF over a single non-empty list
  * preserves that list's original order).
  */
 export async function hybridSearchDocs(

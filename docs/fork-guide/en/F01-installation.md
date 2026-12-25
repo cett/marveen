@@ -144,13 +144,12 @@ The name shown on the dashboard. If blank, the agent name is used.
 
 The installer performs these steps automatically:
 
-1. `npm install` — npm packages
-2. `npm rebuild better-sqlite3 --build-from-source` — native SQLite module (compiled for `node@22` ABI)
-3. `npm run build` — TypeScript compilation
-4. Ollama installation (if missing) + `nomic-embed-text` model download
-5. Whisper installation (optional: mlx-whisper on Apple Silicon, openai-whisper elsewhere)
-6. ffmpeg installation (optional)
-7. Go + bumblebee installation (optional, supply-chain scanner)
+1. `npm install` - npm packages
+2. `npm run build` - TypeScript compilation
+3. Ollama installation (if missing) + `nomic-embed-text` model download
+4. Whisper installation (optional: mlx-whisper on Apple Silicon, openai-whisper elsewhere)
+5. ffmpeg installation (optional)
+6. Go + bumblebee installation (optional, supply-chain scanner)
 
 ### Configuration
 
@@ -220,14 +219,6 @@ If missing:
 
 ```bash
 bash scripts/auth.sh
-```
-
-**"better_sqlite3.node was compiled against NODE_MODULE_VERSION..."**
-
-The native module and Node.js version mismatch. Rebuild:
-
-```bash
-npm rebuild better-sqlite3 --build-from-source
 ```
 
 **"npm install failed" on macOS (EACCES)**

@@ -98,7 +98,7 @@ function run(cmd, args, opts) {
 const pyStep = (rel) => (ctx) => run('python3', [path.join(ctx.root, rel)], { root: ctx.root })
 const bashStep = (rel, args = []) => (ctx) => run('bash', [path.join(ctx.root, rel), ...args], { root: ctx.root })
 
-// -- preflight: a fresh worktree has no tools/eslint or tools/codemod node_modules (gitignored) --------------
+// -- preflight: a fresh worktree has no tools/eslint node_modules (gitignored) ---------------------------------
 
 /** Runs `npm ci --prefix <dir> --ignore-scripts` once, only when the toolchain's own node_modules is absent. Returns a message, or null when nothing was needed. */
 function ensureToolchain(root, dir, markerRel) {
@@ -107,14 +107,10 @@ function ensureToolchain(root, dir, markerRel) {
   return `preflight: installed ${dir} (was missing)`
 }
 
-export function preflight(root, ci) {
+export function preflight(root) {
   const messages = []
   const m1 = ensureToolchain(root, 'tools/eslint', 'node_modules/.bin/eslint')
   if (m1) messages.push(m1)
-  if (ci) {
-    const m2 = ensureToolchain(root, 'tools/codemod', 'node_modules')
-    if (m2) messages.push(m2)
-  }
   return messages
 }
 
@@ -266,7 +262,6 @@ const CI_PROFILE = [
   { id: 'check-commit-subjects', label: 'Commit subjects/bodies (kanban-rowid leak)', covers: [{ job: 'build-checks', name: 'Check commit subjects/bodies for internal kanban-rowid leaks' }], run: (ctx) => ctx.baseSha ? run('python3', [path.join(ctx.root, 'scripts/check_commit_subjects.py')], { root: ctx.root, env: { ...process.env, BASE_SHA: ctx.baseSha } }) : { rc: 0, seconds: 0, firstErrorLine: null, note: 'skipped (needs --base-sha; CI runs it on a PR only)' } },
   { id: 'changelog-check', label: 'CHANGELOG updated for API changes', covers: [{ job: 'build-checks', name: 'Check CHANGELOG updated for API changes' }], run: (ctx) => ctx.baseSha ? run('bash', ['-c', ciChangelogCheckScript], { root: ctx.root, env: { ...process.env, BASE_SHA: ctx.baseSha } }) : { rc: 0, seconds: 0, firstErrorLine: null, note: 'skipped (needs --base-sha; CI runs it on a PR only)' } },
   { id: 'eslint-fixture-selftest', label: 'Async lint fixture self-test', covers: [{ job: 'gates', name: 'Async lint self-test (fixture, FAILS the build)' }], run: (ctx) => { const a = run('node', [path.join(ctx.root, 'tools/eslint/check-fixture.mjs')], { root: ctx.root }); if (a.rc !== 0) return a; return run('node', [path.join(ctx.root, 'tools/eslint/tests-ratchet-selftest.mjs')], { root: ctx.root }) } },
-  { id: 'codemod-selftest', label: 'Db codemod self-test', covers: [{ job: 'gates', name: 'Db codemod self-test (fixture, FAILS the build)' }], run: (ctx) => run('node', [path.join(ctx.root, 'tools/codemod/selftest.mjs')], { root: ctx.root }) },
   { id: 'shell-tests', label: 'Shell tests', covers: [{ job: 'gates', name: 'Shell tests' }], run: (ctx) => run('bash', ['-c', shellTestsScript], { root: ctx.root }) },
   { id: 'python-tests', label: 'Python tests (all files, one run)', covers: [{ job: 'python-tests', name: 'Python tests (shard)' }], run: bashStep('scripts/run-python-tests.sh', ['-j', '4']) },
 ]
@@ -328,7 +323,7 @@ async function main() {
     vitestMode, baseSha: opts['base-sha'], build: opts.build, lockTimeoutMs: Number(opts['lock-timeout-ms']),
   }
 
-  const preflightMessages = preflight(root, opts.ci)
+  const preflightMessages = preflight(root)
   for (const m of preflightMessages) process.stderr.write(`${m}\n`)
 
   const uncovered = uncoveredCiSteps(root, allSteps(true))

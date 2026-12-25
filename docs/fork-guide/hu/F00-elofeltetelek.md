@@ -37,7 +37,7 @@ claude --version
 
 ### Node.js v20+
 
-A háttérszolgáltatások Node.js 20-as vagy újabb verziót igényelnek. A telepítő a `node@22`-t preferálja (ABI-stabil `better-sqlite3` miatt).
+A háttérszolgáltatások Node.js 20-as vagy újabb verziót igényelnek. A telepítő a `node@22`-t preferálja (a `package.json` a Node 20-23 verziókat engedi).
 
 **Ellenőrzés:**
 

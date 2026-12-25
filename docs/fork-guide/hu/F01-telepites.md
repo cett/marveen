@@ -145,12 +145,11 @@ A dashboardon megjelenő név. Ha üres, az ágens neve kerül ide.
 A telepítő automatikusan elvégzi:
 
 1. `npm install` -- npm csomagok
-2. `npm rebuild better-sqlite3 --build-from-source` -- natív SQLite modul (a `node@22` ABI-hoz fordítva)
-3. `npm run build` -- TypeScript fordítás
-4. Ollama telepítése (ha hiányzik) + `nomic-embed-text` modell letöltése
-5. Whisper telepítése (opcionális, Apple Silicon: mlx-whisper, egyéb: openai-whisper)
-6. ffmpeg telepítése (opcionális)
-7. Go + bumblebee telepítése (opcionális, supply-chain scanner)
+2. `npm run build` -- TypeScript fordítás
+3. Ollama telepítése (ha hiányzik) + `nomic-embed-text` modell letöltése
+4. Whisper telepítése (opcionális, Apple Silicon: mlx-whisper, egyéb: openai-whisper)
+5. ffmpeg telepítése (opcionális)
+6. Go + bumblebee telepítése (opcionális, supply-chain scanner)
 
 ### Konfiguráció
 
@@ -220,14 +219,6 @@ Ha hiányzik:
 
 ```bash
 bash scripts/auth.sh
-```
-
-**"better_sqlite3.node was compiled against NODE_MODULE_VERSION..."**
-
-A natív modul és a Node.js verziója eltér. Futtasd újra:
-
-```bash
-npm rebuild better-sqlite3 --build-from-source
 ```
 
 **"npm install sikertelen" macOS-en (EACCES)**

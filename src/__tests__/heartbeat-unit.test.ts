@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import Database from 'better-sqlite3'
 import { HEARTBEAT_NEW_HOT_MEMORIES_SQL } from '../db.js'
 import {
   buildHeartbeatSummaryResponse,
@@ -15,9 +13,8 @@ import {
 // consolidation (heartbeat cluster). Merged from heartbeat-claude-json-bridge,
 // heartbeat-hot-memory-count, heartbeat-oauth-token and
 // heartbeat-summary-truncation-safe, all of which use readFileSync-on-source
-// (raw-text contract assertions) plus, for hot-memory-count, a real
-// in-memory-ish better-sqlite3 fixture -- no mocks anywhere, so no vi.mock
-// conflict across the four. heartbeat-agent-scaffold.test.ts (DB-mocked, 29
+// (raw-text contract assertions) and fixture data built in plain code, with
+// no database driver and no mocks anywhere, so no vi.mock conflict across the four. heartbeat-agent-scaffold.test.ts (DB-mocked, 29
 // tests) and heartbeat-worker-isolation.test.ts stay untouched per Boo's plan.
 
 const ROOT = join(__dirname, '..', '..')
@@ -30,18 +27,6 @@ const CFG_SRC = readFileSync(join(__dirname, '../web/agent-config.ts'), 'utf-8')
 
 // Security contracts -- enforced on the canonical implementation in claude-credentials.ts
 const SRC_CREDS = readFileSync(join(__dirname, '../web/claude-credentials.ts'), 'utf-8')
-
-// --- heartbeat-hot-memory-count fixtures ---
-
-function fixtureDb() {
-  const dir = mkdtempSync(join(tmpdir(), 'hb-hotmem-'))
-  const db = new Database(join(dir, 'test.db'))
-  db.exec(`CREATE TABLE memories (
-    id INTEGER PRIMARY KEY, agent_id TEXT, category TEXT, content TEXT, created_at INTEGER
-  )`)
-  const ins = db.prepare('INSERT INTO memories (agent_id,category,content,created_at) VALUES (?,?,?,?)')
-  return { db, ins }
-}
 
 // --- heartbeat-summary-truncation-safe fixtures ---
 

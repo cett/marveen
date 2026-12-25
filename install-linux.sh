@@ -216,10 +216,9 @@ for pkg in ffmpeg git tmux lsof curl python3 pipx unzip; do
   fi
 done
 
-# C/C++ toolchain a native npm modulok forditasahoz. A better-sqlite3 elobb egy
-# prebuilt binarist probal letolteni (prebuild-install); ha az nem elerheto vagy
-# a letoltes idotullepes miatt elbukik, node-gyp-pel forditja forrasbol, amihez
-# make + gcc/g++ kell. A csomagnev a 'command -v' nevtol elter, ezert kulon
+# C/C++ toolchain a native npm modulok forditasahoz: ha egy modulhoz nincs
+# hasznalhato prebuilt binaris, node-gyp forrasbol forditja, amihez make +
+# gcc/g++ kell. A csomagnev a 'command -v' nevtol elter, ezert kulon
 # ellenorizzuk (make/cc), es managerenkent a megfelelo csomagot adjuk hozza
 # (apt: build-essential -- make/gcc/g++; dnf: make gcc gcc-c++).
 if ! command -v make &>/dev/null || ! command -v cc &>/dev/null; then
@@ -1460,11 +1459,6 @@ Type=simple
 # the node main process on stop/restart, leaving the agents running.
 KillMode=process
 WorkingDirectory=$INSTALL_DIR
-# Rebuild the better-sqlite3 native binding if it can't load for the current
-# Node ABI before starting. Prevents the "Could not locate the bindings file"
-# crash-loop after an npm install / Node upgrade (root-caused 2026-07-03: ~350
-# restarts, StartLimit hit, dashboard + channels down ~42 min).
-ExecStartPre=$INSTALL_DIR/scripts/ensure-native-modules.sh
 ExecStart=$NODE_PATH $INSTALL_DIR/dist/index.js
 Restart=on-failure
 RestartSec=5
@@ -1508,9 +1502,6 @@ Type=simple
 # its own "\$SESSION" before new-session so the surviving session doesn't collide.
 KillMode=process
 WorkingDirectory=$INSTALL_DIR
-# See the dashboard unit: rebuild the better-sqlite3 native binding if it can't
-# load for the current Node ABI before starting (2026-07-03 crash-loop fix).
-ExecStartPre=$INSTALL_DIR/scripts/ensure-native-modules.sh
 ExecStart=$INSTALL_DIR/scripts/channels.sh
 Restart=on-failure
 RestartSec=10

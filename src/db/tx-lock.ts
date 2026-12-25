@@ -1,6 +1,6 @@
 // The connection-level async lock and the transaction scope of the db facade (`dbx`).
 //
-// Why it exists: better-sqlite3 is synchronous, so today a `db.transaction(() => ...)` body cannot be
+// Why it exists: the earlier SQLite driver was synchronous, so a `db.transaction(() => ...)` body could not be
 // interleaved with another caller. A facade transaction body is async (`await` between statements), and the
 // one SQLite connection would then run another caller's statement INSIDE the open transaction: a dirty read
 // before the commit, a write that the rollback takes away, and a second `BEGIN` that fails. One FIFO lock per

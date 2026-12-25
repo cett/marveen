@@ -34,7 +34,7 @@ export default defineConfig({
     // 'tools/qa/fixture/**' holds the scanner fixture (tools/qa/check-scanners.mjs reads it as source text, on
     // purpose with a test file whose `expect` is not imported): it is data for the scanners, not a suite, and a
     // full run would pick it up and fail with "expect is not defined".
-    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**', 'tools/codemod/fixture/**', 'src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts'],
+    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**','src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts'],
     // A test with a database clones one per test: the limits of the PostgreSQL runs, and a few workers, not all cores
     // (a clone takes the template lock for a moment).
     testTimeout: 30000,

@@ -725,29 +725,20 @@ SERVICE_ID="$MAIN_AGENT_ID"
 # it. Idempotent: sets NODE_PATH / NODE_BIN_DIR once, both the npm step below and
 # the launchagent step later call it.
 #
-# This used to live only in the launchagent step, ~600 lines further down -- long
-# AFTER `npm rebuild better-sqlite3`. So the install compiled the native module
-# against whatever generic `node` was on the operator's PATH (v25/v26, ABI 141)
-# and THEN handed the services node@22 (ABI 127). The pin worked exactly as
-# designed and the module was still built for the wrong runtime:
-#
-#   better_sqlite3.node was compiled against NODE_MODULE_VERSION 141.
-#   This version of Node.js requires NODE_MODULE_VERSION 127.
-#
-# `channels` survived (it touches no DB); the dashboard died on its first
-# require, so store/.dashboard-token -- written on first successful boot -- was
-# never created, and the installer still printed "sikeresen telepitve".
+# It has to run before the dependency step: packages installed and code built
+# under one node and services started on another is how an install printed
+# "sikeresen telepitve" while the dashboard never came up.
 resolve_service_node() {
   [ -n "${NODE_PATH:-}" ] && [ -x "${NODE_PATH:-}" ] && return 0
 
-  # Homebrew's generic `node` symlink auto-upgrades to new majors whose ABI
-  # breaks the prebuilt better-sqlite3. node@22 is keg-only, so a generic `node`
-  # of any major can coexist -- pin to its keg path.
+  # Homebrew's generic `node` symlink auto-upgrades to new majors, past what
+  # package.json engines allows. node@22 is keg-only, so a generic `node` of any
+  # major can coexist -- pin to its keg path.
   local prefix
   prefix="$(brew --prefix node@22 2>/dev/null || true)"
 
   if { [ -z "$prefix" ] || [ ! -x "$prefix/bin/node" ]; } && command -v brew &>/dev/null; then
-    echo -e "  ${ORANGE}node@22 telepitese a launchd szolgaltatasokhoz (ABI-stabil better-sqlite3)...${NC}"
+    echo -e "  ${ORANGE}node@22 telepitese a launchd szolgaltatasokhoz...${NC}"
     brew install node@22 || true
     prefix="$(brew --prefix node@22 2>/dev/null || true)"
   fi
@@ -756,9 +747,9 @@ resolve_service_node() {
     NODE_PATH="$prefix/bin/node"
   else
     # Last-resort fallback: node@22 could not be installed (e.g. no brew). The
-    # services may still break on an ABI-incompatible node -- warn loudly.
+    # services may still break on an unsupported node -- warn loudly.
     NODE_PATH="$(which node)"
-    echo -e "  ${RED}Figyelem:${NC} node@22 nem elerheto, a szolgaltatasok ${NODE_PATH}-ra allnak. ABI-hiba eseten telepitsd: brew install node@22"
+    echo -e "  ${RED}Figyelem:${NC} node@22 nem elerheto, a szolgaltatasok ${NODE_PATH}-ra allnak. Indulasi hiba eseten telepitsd: brew install node@22"
   fi
 
   NODE_BIN_DIR="$(dirname "$NODE_PATH")"
@@ -770,12 +761,10 @@ echo ""
 echo -e "${BOLD}$(_t section_5)${NC}"
 cd "$INSTALL_DIR"
 resolve_service_node
-# Prepending NODE_BIN_DIR is what makes the rebuild target the SERVICE runtime:
-# npm resolves `node` through PATH, and node-gyp compiles against the node that
-# resolves. Same reason `npm install` runs here too -- it can fetch or build
-# native prebuilds of its own.
-if ! PATH="$NODE_BIN_DIR:$PATH" npm install --loglevel warn \
-  || ! PATH="$NODE_BIN_DIR:$PATH" npm rebuild better-sqlite3 --build-from-source; then
+# Prepending NODE_BIN_DIR is what makes the install target the SERVICE runtime:
+# npm resolves `node` through PATH, and package install scripts run under the
+# node that resolves.
+if ! PATH="$NODE_BIN_DIR:$PATH" npm install --loglevel warn; then
   fail "npm install sikertelen. Ellenorizd a hibauzeneteket fentebb."
 fi
 ok "$(_t macos.npm_done)"
@@ -1348,9 +1337,9 @@ echo -e "${BOLD}$(_t section_7)${NC}"
 PLIST_DIR="$HOME/Library/LaunchAgents"
 mkdir -p "$PLIST_DIR"
 
-# Pin launchd services to the SAME Node the native module was just compiled
-# against (see resolve_service_node above, called from the npm-install step).
-# The resolution used to live here, which is why the two disagreed.
+# Pin launchd services to the SAME Node the dependencies were just installed
+# with (see resolve_service_node above, called from the npm-install step).
+# The resolution used to live only here, which is why the two disagreed.
 resolve_service_node
 # Launchd labels key off SERVICE_ID. SERVICE_ID == MAIN_AGENT_ID for a
 # brand-unaware (default) install, so these labels are unchanged unless the

@@ -119,7 +119,7 @@ describe('update.sh: the build-failure rollback restores the old packages', () =
     // the new tree was installed first, so there is something to undo
     expect(r.calls).toContain('new ci --silent')
     const oldCalls = r.calls.filter((c) => c.startsWith('old '))
-    expect(oldCalls).toEqual(['old ci --silent', 'old rebuild better-sqlite3', 'old run build'])
+    expect(oldCalls).toEqual(['old ci --silent', 'old run build'])
     expect(r.result.status).toBe('rolled-back')
     expect(r.marker).toBe(env.oldSha)
   })
@@ -156,7 +156,7 @@ describe('update.sh: a failed npm ci of the new version puts the old packages ba
     expect(r.status, r.output).toBe(1)
     expect(r.head).toBe(env.oldSha)
     // three tries on the new tree, then the old packages; dist was never touched, so no build at all
-    expect(r.calls).toEqual(['new ci --silent', 'new ci --silent', 'new ci --silent', 'old ci --silent', 'old rebuild better-sqlite3'])
+    expect(r.calls).toEqual(['new ci --silent', 'new ci --silent', 'new ci --silent', 'old ci --silent'])
     expect(r.result.status).toBe('rolled-back')
     expect(r.marker).toBe(env.oldSha)
   })

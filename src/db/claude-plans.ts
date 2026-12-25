@@ -90,7 +90,7 @@ export async function upsertClaudePlanRow(plan: ClaudePlanInput): Promise<void> 
 // Replace the whole registry mirror in one transaction -- mirrors the file
 // side's read-modify-write-full-array shape (writeClaudePlans), so the two
 // never partially diverge mid-write.
-// Explicit cascade, children-before-parent: this better-sqlite3 build
+// Explicit cascade, children-before-parent: the SQLite driver
 // enforces `PRAGMA foreign_keys` ON by default (verified empirically -- the
 // "foreign_keys is off for this connection, as elsewhere in this schema"
 // comment on other tables, e.g. 0041_confluence_source_type.sql, predates

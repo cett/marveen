@@ -666,11 +666,11 @@ shard.
 
 ### Moving a test onto the facade
 
-`node tools/codemod/codemod.mjs --tests <file>...` rewrites `db.prepare(sql).get|all|run(...)` and `db.exec(sql)` in the
-test bodies to `await dbx.*` (the handle is `db` imported from `db.js`, `getDb()`, or a local alias of it). What it only
-reports is the manual list: `db.transaction`, `vi.spyOn` on the handle, a handle passed to a helper, a handle the test
-opened itself, and a thrown-error assertion on a converted call (`expect(() => f()).toThrow()` can never fail once `f` is
-async; write `await expect(f()).rejects.toThrow()`). The conversion must not loosen an assertion.
+Move a test by hand: `db.prepare(sql).get|all|run(...)` and `db.exec(sql)` in the test bodies become `await dbx.*` (the
+handle is `db` imported from `db.js`, `getDb()`, or a local alias of it). Check these by hand, they are not rewritten
+mechanically: `db.transaction`, `vi.spyOn` on the handle, a handle passed to a helper, a handle the test opened itself,
+and a thrown-error assertion on a converted call (`expect(() => f()).toThrow()` can never fail once `f` is async; write
+`await expect(f()).rejects.toThrow()`). The conversion must not loosen an assertion.
 
 ### Dialect notes for module SQL
 
