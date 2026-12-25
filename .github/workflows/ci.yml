@@ -554,8 +554,9 @@ jobs:
           exit 1
 
   coverage:
-    # The coverage gate of a push: it merges the blob reports of the two parts (the default suite of `vitest` and the
-    # PostgreSQL module run of `pg-suite`) and enforces the thresholds of vitest.config.ts on the union. It runs no test.
+    # The coverage gate of a push: it merges the blob reports of the three parts (the default suite of `vitest` and the
+    # two shards of the PostgreSQL module run of `pg-suite`) and enforces the thresholds of vitest.config.ts on the union.
+    # It runs no test.
     # Not a required check of its own: the required context `test` needs it. On a push it must succeed, on a pull request
     # it is skipped.
     needs: [vitest, pg-suite]
@@ -593,16 +594,16 @@ jobs:
           path: coverage-blobs
           merge-multiple: true
 
-      - name: Both coverage blobs are there
-        # A merge of one blob is a smaller measurement that could still pass the thresholds: refuse it. Exactly these two:
-        # the merge reads every file of the directory, so a third one would change what is measured.
+      - name: All coverage blobs are there
+        # A merge without one of the blobs is a smaller measurement that could still pass the thresholds: refuse it. Exactly
+        # these three: the merge reads every file of the directory, so a fourth one would change what is measured.
         run: |
           count="$(find coverage-blobs -type f | wc -l | tr -d ' ')"
-          if [ "$count" != "2" ]; then
-            echo "expected exactly 2 coverage blobs, found '$count'" >&2
+          if [ "$count" != "3" ]; then
+            echo "expected exactly 3 coverage blobs, found '$count'" >&2
             exit 1
           fi
-          for part in default pg-modules; do
+          for part in default pg-modules-1 pg-modules-2; do
             if [ ! -s "coverage-blobs/$part.json" ]; then
               echo "the coverage blob of the part '$part' is missing or empty" >&2
               exit 1
@@ -763,19 +764,30 @@ jobs:
   pg-suite:
     needs: pg-decide
     if: needs.pg-decide.outputs.pg == 'true'
-    # Three legs, one per PostgreSQL suite, each with its own service container and its own test databases. No leg has an
-    # `if` of its own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required
-    # gate `pg-parity` reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
+    # Five legs: the baseline suite, and the two module suites in two shards each (vitest --shard splits the test files by a
+    # hash of their path). Each leg has its own service container and its own test databases. No leg has an `if` of its
+    # own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required gate
+    # `pg-parity` reads the result of this job: a red leg is a red job, and the job is green only when all five legs are.
+    # A shard missing from this list would be files nobody runs in a green job: ci-pg-client-tools.test.ts asks for every
+    # shard 1..N of both scripts. --passWithNoTests=false overrides the module config: an empty shard is red.
+    # `coverage` names the coverage part of a leg (helpers/coverage-part.ts). Each shard is a part of its own: two legs
+    # with one blob name would overwrite each other, and half a measurement could still pass the thresholds.
     strategy:
       fail-fast: false
       matrix:
         leg:
           - name: baseline
             command: npm run test:pg
-          - name: modules
-            command: npm run test:pg-modules
-          - name: modules-app
-            command: npm run test:pg-modules-app
+          - name: modules-1
+            command: npm run test:pg-modules -- --shard=1/2 --passWithNoTests=false
+            coverage: pg-modules-1
+          - name: modules-2
+            command: npm run test:pg-modules -- --shard=2/2 --passWithNoTests=false
+            coverage: pg-modules-2
+          - name: modules-app-1
+            command: npm run test:pg-modules-app -- --shard=1/2 --passWithNoTests=false
+          - name: modules-app-2
+            command: npm run test:pg-modules-app -- --shard=2/2 --passWithNoTests=false
     # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ against the
     # SQLite migration chain, its mutants, and the PG test harness. They need a server, so they live outside the
     # default vitest run; this job gives them a throwaway PostgreSQL 16 service container.
@@ -886,18 +898,18 @@ jobs:
         # a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db context gets
         # the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of the bare cells
         # in src/__tests__/pg/
-        # On a push the modules leg is also the `pg-modules` part of the coverage measurement; the other legs and every
-        # pull request run without instrumentation.
+        # On a push the two modules shards are also the `pg-modules-1` and `pg-modules-2` parts of the coverage measurement;
+        # the other legs and every pull request run without instrumentation.
         env:
-          MARVEEN_COVERAGE_PART: ${{ github.event_name == 'push' && matrix.leg.name == 'modules' && 'pg-modules' || '' }}
+          MARVEEN_COVERAGE_PART: ${{ github.event_name == 'push' && matrix.leg.coverage || '' }}
         run: ${{ matrix.leg.command }}
 
       - name: Upload the coverage blob
-        if: github.event_name == 'push' && matrix.leg.name == 'modules'
+        if: github.event_name == 'push' && matrix.leg.coverage
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-blob-pg-modules
-          path: coverage-blobs/pg-modules.json
+          name: coverage-blob-${{ matrix.leg.coverage }}
+          path: coverage-blobs/${{ matrix.leg.coverage }}.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1

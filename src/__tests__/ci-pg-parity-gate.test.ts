@@ -55,9 +55,9 @@ describe('the PostgreSQL gate job pg-parity', () => {
     expect(run).toContain('if [ "$PG_DECIDE_OUTPUT" = "false" ] && [ "$PG_SUITE_RESULT" = "skipped" ]; then')
   })
 
-  it('the matrix job is pg-suite with its three PostgreSQL legs, and it is the job that decide skips', () => {
+  it('the matrix job is pg-suite with its five PostgreSQL legs, and it is the job that decide skips', () => {
     expect(doc.jobs['pg-suite'], 'the matrix job is named pg-suite').toBeDefined()
-    expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(3)
+    expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(5)
     expect(needsOf('pg-suite')).toEqual(['pg-decide'])
   })
 

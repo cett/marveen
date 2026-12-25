@@ -105,7 +105,7 @@ describe('gates and the aggregate', () => {
 describe('the PostgreSQL matrix job pg-suite', () => {
   it('has no job-level continue-on-error: a red leg is a red job that the gate pg-parity reads', () => {
     expect(doc.jobs['pg-suite']['continue-on-error']).toBeUndefined()
-    expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(3)
+    expect(doc.jobs['pg-suite'].strategy?.matrix?.leg).toHaveLength(5)
   })
 
   it('the step-level continue-on-error of the RLS report stays on its step, not on the job', () => {
