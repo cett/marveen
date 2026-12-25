@@ -67,6 +67,22 @@ describe('deleteVaultBindingsForSecret', () => {
   it('returns an empty array when the secret has no bindings', async () => {
     expect(await deleteVaultBindingsForSecret('default', 'nope')).toEqual([])
   })
+
+  // The tenant filter is part of the DELETE: another tenant's binding of the same vault secret id is not this tenant's to delete.
+  // Without `AND tenant_id = ?` both rows go, and the other tenant loses its binding and the RETURNING list shows two rows.
+  it('deletes only the calling tenant\'s bindings: the same secret id bound by another tenant survives', async () => {
+    await upsertVaultBinding('default', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/a', serverName: 'x' }] })
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/o', serverName: 'y' }] })
+
+    const deleted = await deleteVaultBindingsForSecret('default', 's1')
+
+    expect(deleted).toHaveLength(1)
+    expect(deleted[0].targets).toEqual([{ mcpFilePath: '/a', serverName: 'x' }])
+    expect(await listVaultBindings('default')).toEqual([])
+    expect(await listVaultBindings('other-tenant')).toEqual([
+      { vaultSecretId: 's1', envVar: 'API_KEY', targets: [{ mcpFilePath: '/o', serverName: 'y' }] },
+    ])
+  })
 })
 
 describe('replaceVaultBindings', () => {
