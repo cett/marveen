@@ -54,20 +54,21 @@ export function skillReviewErrorKey(status, body) {
 /** After these statuses the open list is stale: the page reloads it and shows the message. */
 export const SKILL_REVIEW_RELOAD_STATUSES = [404, 409]
 
-// Characters a reader cannot see but the text carries: C0/C1 controls (tab and newline excepted), a bare CR, soft hyphen,
-// Arabic letter mark, zero-width and bidi controls, word joiner and the isolates, BOM, variation selectors, language tags.
-const HIDDEN_RE_SOURCE = '[\\u0000-\\u0008\\u000B\\u000C\\r\\u000E-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u180E\\u200B-\\u200F' +
-  '\\u2028\\u2029\\u202A-\\u202E\\u2060-\\u206F\\uFE00-\\uFE0F\\uFEFF\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]'
+// Characters a reader cannot see or that do not read as written: every control, format, private-use, surrogate and
+// line/paragraph separator, every other space (Zs except the plain space), every Default_Ignorable_Code_Point (fillers,
+// combining grapheme joiner, variation selectors, tags, bidi and zero-width marks), and the Braille blank. Tab and
+// newline are the only controls that stay. The property set, not a fixed list, is what keeps a new code point covered.
+const HIDDEN_ONE = /(?![\t\n\u0020])[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]/u
 
 /** The text with every hidden character replaced by a visible [U+XXXX] mark, so the reviewer reads what is there. */
 export function visibleText(text) {
-  return String(text).replace(new RegExp(HIDDEN_RE_SOURCE, 'gu'), (c) =>
+  return String(text).replace(new RegExp(HIDDEN_ONE.source, 'gu'), (c) =>
     `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`)
 }
 
 /** True when the text holds at least one hidden character (the page shows a warning then). */
 export function hasHiddenChars(text) {
-  return new RegExp(HIDDEN_RE_SOURCE, 'u').test(String(text))
+  return HIDDEN_ONE.test(String(text))
 }
 
 /**
@@ -107,14 +108,39 @@ export function frontmatterDescriptionOf(text) {
  * What a proposal changes, for the page header and the empty-diff message: the text, the companion files and the
  * description. A proposal that changes no text but writes files or a description is NOT "no difference".
  */
-export function reviewChanges({ before, after, files, currentDescription, proposedDescription }) {
+export function reviewChanges({ before, after, files, liveFiles, currentDescription, proposedDescription }) {
   const textChanged = before !== after
-  const fileCount = (files || []).length
-  const descriptionChanged = proposedDescription != null && proposedDescription !== '' && proposedDescription !== currentDescription
+  const fc = compareFiles(liveFiles, files)
+  const fileCount = fc.added.length + fc.modified.length + fc.removed.length
+  // the same rule as the server: a proposal with a description (even an empty one) changes the live one when it differs
+  const descriptionChanged = proposedDescription != null && proposedDescription !== currentDescription
   return {
     textChanged,
     fileCount,
     descriptionChanged,
+    files: fc,
     noDiff: !textChanged && fileCount === 0 && !descriptionChanged,
   }
+}
+
+/**
+ * The companion files of a proposal against the live ones, by path: added (proposed, not live), modified (both, other
+ * bytes or mode), removed (live, the proposal leaves it out: the activation deletes it), unchanged. Added and modified
+ * carry the proposed entry, removed the live one.
+ */
+export function compareFiles(liveFiles, proposedFiles) {
+  const live = new Map((liveFiles || []).map((f) => [f.rel_path, f]))
+  const proposed = new Map((proposedFiles || []).map((f) => [f.rel_path, f]))
+  const added = []
+  const modified = []
+  const unchanged = []
+  const removed = []
+  for (const [path, p] of proposed) {
+    const l = live.get(path)
+    if (!l) added.push(p)
+    else if (l.content_base64 !== p.content_base64 || Number(l.mode) !== Number(p.mode)) modified.push(p)
+    else unchanged.push(p)
+  }
+  for (const [path, l] of live) if (!proposed.has(path)) removed.push(l)
+  return { added, modified, unchanged, removed }
 }

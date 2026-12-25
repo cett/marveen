@@ -468,18 +468,25 @@ function _reviewTextBlock(label, text) {
   return wrap
 }
 
-function _reviewFilesBlock(files) {
+// fc: compareFiles() of the proposal against the live files. Each group carries its own label; a removed file shows
+// the live text, so the reviewer reads what the activation deletes.
+function _reviewFilesBlock(fc) {
   const wrap = document.createElement('div')
   const heading = document.createElement('h3')
-  heading.textContent = t('skills.review.files', { n: files.length })
+  heading.textContent = t('skills.review.files', { added: fc.added.length, modified: fc.modified.length, removed: fc.removed.length })
   wrap.append(heading)
-  for (const file of files) {
+  const entries = [
+    ...fc.added.map((file) => ({ file, status: 'skills.review.file_added' })),
+    ...fc.modified.map((file) => ({ file, status: 'skills.review.file_modified' })),
+    ...fc.removed.map((file) => ({ file, status: 'skills.review.file_removed' })),
+  ]
+  for (const { file, status } of entries) {
     const d = describeProposedFile(file)
     const row = document.createElement('div')
-    row.className = 'skill-review-file'
+    row.className = `skill-review-file skill-review-file--${status.split('.').pop()}`
     const head = document.createElement('div')
     head.className = 'skill-review-file-head'
-    head.textContent = `${visibleText(d.path)} (${t('skills.review.file_mode')} ${d.mode}, ${d.size} B)`
+    head.textContent = `${t(status)}: ${visibleText(d.path)} (${t('skills.review.file_mode')} ${d.mode}, ${d.size} B)`
     row.append(head)
     if (d.text === null) {
       const note = document.createElement('p')
@@ -534,7 +541,7 @@ function renderSkillDiff(container, info) {
       container.append(block)
     }
   }
-  if (changes.fileCount > 0) container.append(_reviewFilesBlock(info.files))
+  if (changes.fileCount > 0) container.append(_reviewFilesBlock(changes.files))
   if (changes.noDiff) {
     const p = document.createElement('p')
     p.textContent = t('skills.review.no_diff')
@@ -567,8 +574,11 @@ async function openSkillReview(rev) {
     before,
     after: revision.content || '',
     files: revision.files || [],
-    currentDescription: frontmatterDescriptionOf(before),
-    proposedDescription: revision.proposed_description || '',
+    liveFiles: r.body.current_files || [],
+    // the live description column against the effective proposed one: the server derives it from the proposed SKILL.md when
+    // the proposal carries none (proposed_description null), so the page does the same
+    currentDescription: r.body.current_description ?? '',
+    proposedDescription: revision.proposed_description ?? frontmatterDescriptionOf(revision.content || ''),
   })
   _setSkillReviewButtons(true)
 }

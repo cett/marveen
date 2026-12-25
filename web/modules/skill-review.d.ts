@@ -29,10 +29,26 @@ export interface DescribedFile {
 export declare function describeProposedFile(file: ProposedFileInput): DescribedFile
 export declare function frontmatterDescriptionOf(text: string): string
 
+export interface FileEntry {
+  rel_path: string
+  mode?: number
+  content_base64?: string
+}
+
+export interface FileComparison {
+  added: FileEntry[]
+  modified: FileEntry[]
+  unchanged: FileEntry[]
+  removed: FileEntry[]
+}
+
+export declare function compareFiles(liveFiles: FileEntry[] | null | undefined, proposedFiles: FileEntry[] | null | undefined): FileComparison
+
 export interface ReviewChangesInput {
   before: string
   after: string
-  files: unknown[]
+  files: FileEntry[]
+  liveFiles?: FileEntry[]
   currentDescription: string
   proposedDescription: string | null
 }
@@ -41,6 +57,7 @@ export interface ReviewChanges {
   textChanged: boolean
   fileCount: number
   descriptionChanged: boolean
+  files: FileComparison
   noDiff: boolean
 }
 

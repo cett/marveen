@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   lineDiff, skillReviewErrorKey, SKILL_REVIEW_DIFF_CELLS, SKILL_REVIEW_RELOAD_STATUSES,
-  visibleText, hasHiddenChars, describeProposedFile, reviewChanges, frontmatterDescriptionOf,
+  visibleText, hasHiddenChars, describeProposedFile, reviewChanges, frontmatterDescriptionOf, compareFiles,
 } from '../../web/modules/skill-review.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -212,8 +212,55 @@ describe('reviewChanges: a proposal is never "no difference" while it writes fil
     expect(c.noDiff).toBe(false)
   })
 
-  it('an empty proposed description does not count as a change', () => {
-    expect(reviewChanges({ before: 'a', after: 'a', files: [], currentDescription: 'old', proposedDescription: '' }).noDiff).toBe(true)
+  it('an empty proposed description IS a change when the live one differs (the server rule)', () => {
+    expect(reviewChanges({ before: 'a', after: 'a', files: [], currentDescription: 'old', proposedDescription: '' }).noDiff).toBe(false)
+  })
+
+  it('a live file the proposal leaves out is a removal, never no difference', () => {
+    const live = [{ rel_path: 'run.sh', mode: 0o755, content_base64: 'ZWNobyBoaQo=' }]
+    const c = reviewChanges({ before: 'a', after: 'a', files: [], liveFiles: live, currentDescription: 'd', proposedDescription: 'd' })
+    expect(c.files.removed.map((f) => f.rel_path)).toEqual(['run.sh'])
+    expect(c.fileCount).toBe(1)
+    expect(c.noDiff).toBe(false)
+  })
+})
+
+describe('compareFiles: added, modified, removed, unchanged, by path', () => {
+  const live = [
+    { rel_path: 'keep.md', mode: 0o644, content_base64: 'YQ==' },
+    { rel_path: 'change.md', mode: 0o644, content_base64: 'YQ==' },
+    { rel_path: 'gone.sh', mode: 0o755, content_base64: 'Yg==' },
+  ]
+  const proposed = [
+    { rel_path: 'keep.md', mode: 0o644, content_base64: 'YQ==' },
+    { rel_path: 'change.md', mode: 0o644, content_base64: 'Yw==' },
+    { rel_path: 'new.sh', mode: 0o755, content_base64: 'ZA==' },
+  ]
+
+  it('sorts every path into one group', () => {
+    const c = compareFiles(live, proposed)
+    expect(c.unchanged.map((f) => f.rel_path)).toEqual(['keep.md'])
+    expect(c.modified.map((f) => f.rel_path)).toEqual(['change.md'])
+    expect(c.added.map((f) => f.rel_path)).toEqual(['new.sh'])
+    expect(c.removed.map((f) => f.rel_path)).toEqual(['gone.sh'])
+  })
+
+  it('a mode change alone is a modification', () => {
+    const c = compareFiles([{ rel_path: 'x', mode: 0o644, content_base64: 'YQ==' }], [{ rel_path: 'x', mode: 0o755, content_base64: 'YQ==' }])
+    expect(c.modified.map((f) => f.rel_path)).toEqual(['x'])
+  })
+})
+
+describe('hidden characters the first list missed are shown too', () => {
+  it('fillers, the combining grapheme joiner, the Braille blank and the other spaces are marked', () => {
+    for (const cp of ['\u3164', '\uFFA0', '\u115F', '\u034F', '\u2800', '\u00A0', '\u2028']) {
+      expect(hasHiddenChars(`a${cp}b`), cp).toBe(true)
+      expect(visibleText(`a${cp}b`)).toMatch(/^a\[U\+[0-9A-F]{4}\]b$/)
+    }
+  })
+
+  it('an ordinary Hungarian text with accents is not marked', () => {
+    expect(hasHiddenChars('Árvíztűrő tükörfúrógép, ÁÉÍÓÖŐÚÜŰ')).toBe(false)
   })
 })
 
@@ -228,7 +275,7 @@ describe('frontmatterDescriptionOf reads the one-line description of a SKILL.md'
 describe('the review wiring uses the change summary and the warning', () => {
   it('the diff goes through reviewChanges, the files block and the hidden-character warning', () => {
     expect(REVIEW_SECTION).toMatch(/reviewChanges\(info\)/)
-    expect(REVIEW_SECTION).toMatch(/_reviewFilesBlock\(info\.files\)/)
+    expect(REVIEW_SECTION).toMatch(/_reviewFilesBlock\(changes\.files\)/)
     expect(REVIEW_SECTION).toMatch(/skills\.review\.hidden_chars/)
     expect(REVIEW_SECTION).toMatch(/visibleText\(l\.text\)/)
   })
