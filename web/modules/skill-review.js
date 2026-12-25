@@ -53,3 +53,68 @@ export function skillReviewErrorKey(status, body) {
 
 /** After these statuses the open list is stale: the page reloads it and shows the message. */
 export const SKILL_REVIEW_RELOAD_STATUSES = [404, 409]
+
+// Characters a reader cannot see but the text carries: C0/C1 controls (tab and newline excepted), a bare CR, soft hyphen,
+// Arabic letter mark, zero-width and bidi controls, word joiner and the isolates, BOM, variation selectors, language tags.
+const HIDDEN_RE_SOURCE = '[\\u0000-\\u0008\\u000B\\u000C\\r\\u000E-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u180E\\u200B-\\u200F' +
+  '\\u2028\\u2029\\u202A-\\u202E\\u2060-\\u206F\\uFE00-\\uFE0F\\uFEFF\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]'
+
+/** The text with every hidden character replaced by a visible [U+XXXX] mark, so the reviewer reads what is there. */
+export function visibleText(text) {
+  return String(text).replace(new RegExp(HIDDEN_RE_SOURCE, 'gu'), (c) =>
+    `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`)
+}
+
+/** True when the text holds at least one hidden character (the page shows a warning then). */
+export function hasHiddenChars(text) {
+  return new RegExp(HIDDEN_RE_SOURCE, 'u').test(String(text))
+}
+
+/**
+ * What one proposed companion file is, for the page: its text when it is UTF-8 text, else its size only. The bytes come
+ * from the detail route (content_base64). `mode` is the file mode, shown in octal.
+ */
+export function describeProposedFile(file) {
+  const bytes = typeof Buffer !== 'undefined'
+    ? Buffer.from(file.content_base64 || '', 'base64')
+    : Uint8Array.from(atob(file.content_base64 || ''), (c) => c.charCodeAt(0))
+  let text = null
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    text = null
+  }
+  return {
+    path: file.rel_path,
+    mode: Number(file.mode).toString(8),
+    size: bytes.length,
+    text,
+  }
+}
+
+/** The description a SKILL.md frontmatter names, or '' (the same one-line rule the server uses). */
+export function frontmatterDescriptionOf(text) {
+  const fm = String(text || '').match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---/)
+  if (!fm) return ''
+  const line = fm[1].match(/^description:[ \t]*(.+)$/im)
+  if (!line) return ''
+  const val = line[1].trim()
+  const quoted = val.match(/^(["'])(.*)\1$/)
+  return quoted ? quoted[2] : val
+}
+
+/**
+ * What a proposal changes, for the page header and the empty-diff message: the text, the companion files and the
+ * description. A proposal that changes no text but writes files or a description is NOT "no difference".
+ */
+export function reviewChanges({ before, after, files, currentDescription, proposedDescription }) {
+  const textChanged = before !== after
+  const fileCount = (files || []).length
+  const descriptionChanged = proposedDescription != null && proposedDescription !== '' && proposedDescription !== currentDescription
+  return {
+    textChanged,
+    fileCount,
+    descriptionChanged,
+    noDiff: !textChanged && fileCount === 0 && !descriptionChanged,
+  }
+}

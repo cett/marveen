@@ -6,7 +6,7 @@ import { getErrorMessage } from './error-message.js'
 import { renderMarkdown } from './docs-research.js'
 import { can } from './rbac-client.js'
 import { mergeSkills, skillFlags, scanFailures, usageKey } from './skills-merge.js'
-import { lineDiff, skillReviewErrorKey, SKILL_REVIEW_RELOAD_STATUSES } from './skill-review.js'
+import { lineDiff, skillReviewErrorKey, SKILL_REVIEW_RELOAD_STATUSES, visibleText, hasHiddenChars, describeProposedFile, reviewChanges, frontmatterDescriptionOf } from './skill-review.js'
 
 
 let _openModal = null, _closeModal = null
@@ -463,33 +463,83 @@ function _reviewTextBlock(label, text) {
   heading.textContent = label
   const pre = document.createElement('pre')
   pre.className = 'skill-review-text'
-  pre.textContent = text
+  pre.textContent = visibleText(text)
   wrap.append(heading, pre)
   return wrap
 }
 
-function renderSkillDiff(container, before, after) {
-  const lines = lineDiff(before, after)
-  container.replaceChildren()
-  if (lines === null) {
-    container.append(_reviewTextBlock(t('skills.review.current'), before), _reviewTextBlock(t('skills.review.proposed'), after))
-    return
+function _reviewFilesBlock(files) {
+  const wrap = document.createElement('div')
+  const heading = document.createElement('h3')
+  heading.textContent = t('skills.review.files', { n: files.length })
+  wrap.append(heading)
+  for (const file of files) {
+    const d = describeProposedFile(file)
+    const row = document.createElement('div')
+    row.className = 'skill-review-file'
+    const head = document.createElement('div')
+    head.className = 'skill-review-file-head'
+    head.textContent = `${visibleText(d.path)} (${t('skills.review.file_mode')} ${d.mode}, ${d.size} B)`
+    row.append(head)
+    if (d.text === null) {
+      const note = document.createElement('p')
+      note.textContent = t('skills.review.file_binary')
+      row.append(note)
+    } else {
+      const pre = document.createElement('pre')
+      pre.className = 'skill-review-text'
+      pre.textContent = visibleText(d.text)
+      row.append(pre)
+    }
+    wrap.append(row)
   }
-  if (lines.every((l) => l.type === 'same')) {
+  return wrap
+}
+
+// info: {before, after, files, currentDescription, proposedDescription}. Everything the activation changes is shown:
+// the text, the companion files and the description. "No difference" only when none of the three changes.
+function renderSkillDiff(container, info) {
+  container.replaceChildren()
+  const changes = reviewChanges(info)
+  const hidden = hasHiddenChars(info.before) || hasHiddenChars(info.after)
+    || info.files.some((f) => hasHiddenChars(f.rel_path) || (f.content_base64 && hasHiddenChars(describeProposedFile(f).text || '')))
+  if (hidden) {
+    const warn = document.createElement('div')
+    warn.className = 'skill-review-warning'
+    warn.setAttribute('role', 'alert')
+    warn.textContent = t('skills.review.hidden_chars')
+    container.append(warn)
+  }
+  if (changes.descriptionChanged) {
+    const desc = document.createElement('div')
+    desc.className = 'skill-review-desc'
+    desc.textContent = `${t('skills.review.desc_current')}: ${visibleText(info.currentDescription)}`
+    const proposed = document.createElement('div')
+    proposed.textContent = `${t('skills.review.desc_proposed')}: ${visibleText(info.proposedDescription)}`
+    container.append(desc, proposed)
+  }
+  if (changes.textChanged) {
+    const lines = lineDiff(info.before, info.after)
+    if (lines === null) {
+      container.append(_reviewTextBlock(t('skills.review.current'), info.before), _reviewTextBlock(t('skills.review.proposed'), info.after))
+    } else {
+      const block = document.createElement('div')
+      block.className = 'skill-review-lines'
+      for (const l of lines) {
+        const div = document.createElement('div')
+        div.className = `skill-review-line skill-review-line--${l.type}`
+        div.textContent = (l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  ') + visibleText(l.text)
+        block.append(div)
+      }
+      container.append(block)
+    }
+  }
+  if (changes.fileCount > 0) container.append(_reviewFilesBlock(info.files))
+  if (changes.noDiff) {
     const p = document.createElement('p')
     p.textContent = t('skills.review.no_diff')
     container.append(p)
-    return
   }
-  const block = document.createElement('div')
-  block.className = 'skill-review-lines'
-  for (const l of lines) {
-    const div = document.createElement('div')
-    div.className = `skill-review-line skill-review-line--${l.type}`
-    div.textContent = (l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  ') + l.text
-    block.append(div)
-  }
-  container.append(block)
 }
 
 async function openSkillReview(rev) {
@@ -511,9 +561,15 @@ async function openSkillReview(rev) {
     _setReviewError(errEl, t(skillReviewErrorKey(r.status, r.body)))
     return
   }
+  const revision = r.body.revision || {}
   const before = r.body.current_content || ''
-  const after = (r.body.revision && r.body.revision.content) || ''
-  renderSkillDiff(diffEl, before, after)
+  renderSkillDiff(diffEl, {
+    before,
+    after: revision.content || '',
+    files: revision.files || [],
+    currentDescription: frontmatterDescriptionOf(before),
+    proposedDescription: revision.proposed_description || '',
+  })
   _setSkillReviewButtons(true)
 }
 

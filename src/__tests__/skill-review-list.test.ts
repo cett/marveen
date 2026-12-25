@@ -4,7 +4,10 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { lineDiff, skillReviewErrorKey, SKILL_REVIEW_DIFF_CELLS, SKILL_REVIEW_RELOAD_STATUSES } from '../../web/modules/skill-review.js'
+import {
+  lineDiff, skillReviewErrorKey, SKILL_REVIEW_DIFF_CELLS, SKILL_REVIEW_RELOAD_STATUSES,
+  visibleText, hasHiddenChars, describeProposedFile, reviewChanges, frontmatterDescriptionOf,
+} from '../../web/modules/skill-review.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const read = (p: string) => readFileSync(join(__dirname, '../..', p), 'utf-8')
@@ -22,7 +25,7 @@ const REVIEW_SECTION = SKILLS.slice(
 
 describe('lineDiff', () => {
   it('marks nothing when the texts are equal', () => {
-    expect(lineDiff('a\nb', 'a\nb').every((l) => l.type === 'same')).toBe(true)
+    expect(lineDiff('a\nb', 'a\nb')!.every((l) => l.type === 'same')).toBe(true)
   })
 
   it('marks one changed line as a deletion and an addition', () => {
@@ -41,8 +44,8 @@ describe('lineDiff', () => {
   })
 
   it('treats an empty current text (a new skill) as all additions', () => {
-    expect(lineDiff('', 'one\ntwo').map((l) => l.type)).toEqual(['del', 'add', 'add'])
-    expect(lineDiff('', 'one\ntwo').filter((l) => l.type === 'add').map((l) => l.text)).toEqual(['one', 'two'])
+    expect(lineDiff('', 'one\ntwo')!.map((l) => l.type)).toEqual(['del', 'add', 'add'])
+    expect(lineDiff('', 'one\ntwo')!.filter((l) => l.type === 'add').map((l) => l.text)).toEqual(['one', 'two'])
   })
 
   it('returns null past the cell limit, so the page shows both texts whole', () => {
@@ -129,7 +132,7 @@ describe('the review wiring on the Skills page', () => {
   it('the skill text is shown as text, never as HTML', () => {
     expect(REVIEW_SECTION).not.toMatch(/innerHTML/)
     expect(REVIEW_SECTION).not.toMatch(/insertAdjacentHTML/)
-    expect(REVIEW_SECTION).toMatch(/pre\.textContent = text/)
+    expect(REVIEW_SECTION).toMatch(/pre\.textContent = visibleText\(text\)/)
     expect(REVIEW_SECTION).toMatch(/div\.textContent = /)
   })
 })
@@ -149,6 +152,91 @@ describe('the language keys of the review list exist in both languages', () => {
       expect(EN).toContain(`'${key}'`)
     })
   }
+})
+
+describe('hidden characters are shown, not hidden (Trojan Source)', () => {
+  it('a right-to-left override and a zero-width space become visible marks', () => {
+    expect(visibleText('a\u202Eb')).toBe('a[U+202E]b')
+    expect(visibleText('x\u200By')).toBe('x[U+200B]y')
+  })
+
+  it('tab and newline stay as they are; a bare carriage return is marked', () => {
+    expect(visibleText('a\tb\nc')).toBe('a\tb\nc')
+    expect(visibleText('a\rb')).toBe('a[U+000D]b')
+  })
+
+  it('a tag character and a variation selector are marked too', () => {
+    expect(visibleText('a\u{E0041}b')).toBe('a[U+E0041]b')
+    expect(visibleText('a\uFE0Fb')).toBe('a[U+FE0F]b')
+  })
+
+  it('plain text passes unchanged, and hasHiddenChars tells them apart', () => {
+    expect(visibleText('plain text, ékezet')).toBe('plain text, ékezet')
+    expect(hasHiddenChars('plain text')).toBe(false)
+    expect(hasHiddenChars('a\u202Eb')).toBe(true)
+  })
+})
+
+describe('a proposed companion file is shown as text or as its size', () => {
+  it('UTF-8 text is decoded, the mode is octal', () => {
+    const b64 = Buffer.from('echo hi\n').toString('base64')
+    expect(describeProposedFile({ rel_path: 'run.sh', mode: 0o755, content_base64: b64 })).toEqual({
+      path: 'run.sh', mode: '755', size: 8, text: 'echo hi\n',
+    })
+  })
+
+  it('a binary file has no text, only its size', () => {
+    const b64 = Buffer.from([0xff, 0xfe, 0x00, 0x81]).toString('base64')
+    const d = describeProposedFile({ rel_path: 'x.bin', mode: 0o644, content_base64: b64 })
+    expect(d.text).toBeNull()
+    expect(d.size).toBe(4)
+  })
+})
+
+describe('reviewChanges: a proposal is never "no difference" while it writes files or a description', () => {
+  it('equal text, no files, same description: no difference', () => {
+    const c = reviewChanges({ before: 'a', after: 'a', files: [], currentDescription: 'd', proposedDescription: 'd' })
+    expect(c.noDiff).toBe(true)
+  })
+
+  it('a script-only proposal (text unchanged, one file) is NOT no difference', () => {
+    const c = reviewChanges({ before: 'a', after: 'a', files: [{ rel_path: 'run.sh' }], currentDescription: 'd', proposedDescription: 'd' })
+    expect(c.textChanged).toBe(false)
+    expect(c.fileCount).toBe(1)
+    expect(c.noDiff).toBe(false)
+  })
+
+  it('a changed description with equal text is NOT no difference', () => {
+    const c = reviewChanges({ before: 'a', after: 'a', files: [], currentDescription: 'old', proposedDescription: 'new' })
+    expect(c.descriptionChanged).toBe(true)
+    expect(c.noDiff).toBe(false)
+  })
+
+  it('an empty proposed description does not count as a change', () => {
+    expect(reviewChanges({ before: 'a', after: 'a', files: [], currentDescription: 'old', proposedDescription: '' }).noDiff).toBe(true)
+  })
+})
+
+describe('frontmatterDescriptionOf reads the one-line description of a SKILL.md', () => {
+  it('reads the description, quoted or not; empty without a frontmatter', () => {
+    expect(frontmatterDescriptionOf('---\nname: a\ndescription: Does a thing\n---\n# a')).toBe('Does a thing')
+    expect(frontmatterDescriptionOf('---\ndescription: "quoted"\n---\n')).toBe('quoted')
+    expect(frontmatterDescriptionOf('# no frontmatter')).toBe('')
+  })
+})
+
+describe('the review wiring uses the change summary and the warning', () => {
+  it('the diff goes through reviewChanges, the files block and the hidden-character warning', () => {
+    expect(REVIEW_SECTION).toMatch(/reviewChanges\(info\)/)
+    expect(REVIEW_SECTION).toMatch(/_reviewFilesBlock\(info\.files\)/)
+    expect(REVIEW_SECTION).toMatch(/skills\.review\.hidden_chars/)
+    expect(REVIEW_SECTION).toMatch(/visibleText\(l\.text\)/)
+  })
+
+  it('the detail is passed with the proposed files and description', () => {
+    expect(REVIEW_SECTION).toMatch(/files: revision\.files \|\| \[\]/)
+    expect(REVIEW_SECTION).toMatch(/proposedDescription: revision\.proposed_description/)
+  })
 })
 
 describe('changelog', () => {
