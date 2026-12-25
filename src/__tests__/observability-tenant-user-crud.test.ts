@@ -8,13 +8,12 @@ vi.mock('../web/vault.js', () => ({
 }))
 
 import {
-  initDatabase,
-  getDb,
   createTenant,
+  getTenantForMainAgent,
   getTenant,
   listTenants,
   updateTenant,
-  deleteTenant,
+  deleteTenant as deleteTenantRaw,
   provisionDashboardUser,
   getDashboardUserById,
   listDashboardUsersFiltered,
@@ -27,16 +26,21 @@ import {
   upsertOtelSpan,
   queryOtelSpans,
 } from '../db.js'
+import { runAs } from '../db/context.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Real in-memory DB, no mocks on db.js itself -- unlike every existing caller
+const { dbx } = useTestDb()
+
+// The caller is the admin route: a tenant delete needs a privileged database context (a global admin session).
+const deleteTenant = (tenantId: string) => runAs.admin('http-admin', () => deleteTenantRaw(tenantId))
+
+// Real database, no mocks on db.js itself -- unlike every existing caller
 // of these functions (admin-b2b.test.ts, admin-tenant-delete.test.ts,
 // partner-senders.test.ts, me.test.ts, messages-routes.test.ts,
 // session-user-audit.test.ts), which all mock '../db.js' wholesale and so
 // never execute these observability.ts implementations for real.
 
 describe('tenant CRUD', () => {
-  beforeEach(() => { initDatabase(':memory:') })
-
   it('createTenant + getTenant round-trip', async () => {
     const t = await createTenant('acme', 'Acme Corp')
     expect(t.id).toBe('acme')
@@ -56,7 +60,8 @@ describe('tenant CRUD', () => {
   })
 
   it('getTenantForMainAgent finds the tenant whose main_agent_id matches, ignoring disabled ones', async () => {
-    const { getTenantForMainAgent } = await import('../db.js')
+    await createTenant('othermain', 'Other Main')
+    await updateTenant('othermain', { main_agent_id: 'carol' })
     await createTenant('withmain', 'With Main')
     await updateTenant('withmain', { main_agent_id: 'bob' })
     expect((await getTenantForMainAgent('bob'))?.id).toBe('withmain')
@@ -100,34 +105,36 @@ describe('tenant CRUD', () => {
 
   it('deleteTenant drops the tenant\'s schedules and their pending retries, and names them for the file-mirror cleanup', async () => {
     await createTenant('acme-s', 'Acme S')
-    const d = getDb()
-    const ins = d.prepare("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', 'agent-a', ?, 0, 0)")
-    ins.run('acme-job', 'acme-s'); ins.run('acme-job-2', 'acme-s'); ins.run('other-job', 'default')
-    const retry = d.prepare("INSERT INTO pending_task_retries (task_name, agent_name, first_attempt, last_attempt) VALUES (?, 'agent-a', 1, 1)")
-    retry.run('acme-job'); retry.run('other-job')
+    const ins = (id: string, tenant: string) => dbx.run("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', 'agent-a', ?, 0, 0)", id, tenant)
+    await ins('acme-job', 'acme-s'); await ins('acme-job-2', 'acme-s'); await ins('other-job', 'default')
+    const retry = (task: string) => dbx.run("INSERT INTO pending_task_retries (task_name, agent_name, first_attempt, last_attempt) VALUES (?, 'agent-a', 1, 1)", task)
+    await retry('acme-job'); await retry('other-job')
 
     const result = await deleteTenant('acme-s')
 
     expect([...result.scheduleNames].sort()).toEqual(['acme-job', 'acme-job-2'])
-    expect(d.prepare("SELECT id FROM schedules WHERE tenant_id = 'acme-s'").all()).toEqual([])
+    expect(await dbx.all("SELECT id FROM schedules WHERE tenant_id = 'acme-s'")).toEqual([])
     // Fix-revert proof: without the retry cleanup the acme-job row would survive.
-    expect(d.prepare('SELECT task_name FROM pending_task_retries ORDER BY task_name').all()).toEqual([{ task_name: 'other-job' }])
-    expect(d.prepare("SELECT id FROM schedules WHERE id = 'other-job'").get()).toBeDefined()
+    expect(await dbx.all('SELECT task_name FROM pending_task_retries ORDER BY task_name COLLATE "C"')).toEqual([{ task_name: 'other-job' }])
+    expect(await dbx.get("SELECT id FROM schedules WHERE id = 'other-job'")).toBeDefined()
   })
 
   it('deleteTenant cascades to the tenant\'s dashboard users and partner senders', async () => {
     await createTenant('cascade', 'Cascade')
     await provisionDashboardUser('u1', 'hash', 'admin', 'cascade')
     await createPartnerSender('sender-1', 'cascade', 'Sender One', 'alice')
+    await createTenant('bystander', 'Bystander')
+    await provisionDashboardUser('u2', 'hash', 'admin', 'bystander')
+    await createPartnerSender('sender-2', 'bystander', 'Sender Two', 'alice')
     await deleteTenant('cascade')
     expect(await listDashboardUsersFiltered({ tenantId: 'cascade' })).toEqual([])
     expect(await listPartnerSenders('cascade')).toEqual([])
+    expect((await listDashboardUsersFiltered({ tenantId: 'bystander' })).map((u) => u.username)).toEqual(['u2'])
+    expect((await listPartnerSenders('bystander')).map((s) => s.sender_id)).toEqual(['sender-2'])
   })
 })
 
 describe('dashboard user CRUD', () => {
-  beforeEach(() => { initDatabase(':memory:') })
-
   it('provisionDashboardUser + getDashboardUserById round-trip', async () => {
     const u = await provisionDashboardUser('alice', '$hash$', 'admin', null, 'alice@example.com', 'Alice')
     expect(u.username).toBe('alice')
@@ -195,7 +202,7 @@ describe('dashboard user CRUD', () => {
 })
 
 describe('partner senders', () => {
-  beforeEach(async () => { initDatabase(':memory:'); await createTenant('pt', 'Partner Tenant') })
+  beforeEach(async () => { await createTenant('pt', 'Partner Tenant') })
 
   it('createPartnerSender + isAuthorizedPartnerSender round-trip', async () => {
     await createPartnerSender('sender-a', 'pt', 'Sender A', 'alice')
@@ -210,8 +217,10 @@ describe('partner senders', () => {
 
   it('disablePartnerSender revokes authorization and reports success once', async () => {
     await createPartnerSender('sender-c', 'pt', 'Sender C', 'alice')
+    await createPartnerSender('sender-kept', 'pt', 'Kept', 'alice')
     expect(await disablePartnerSender('sender-c', 'pt')).toBe(true)
     expect(await isAuthorizedPartnerSender('sender-c', 'pt')).toBe(false)
+    expect(await isAuthorizedPartnerSender('sender-kept', 'pt')).toBe(true)
     // Already disabled: no row matches the WHERE ... disabled_at IS NULL clause.
     expect(await disablePartnerSender('sender-c', 'pt')).toBe(false)
   })
@@ -227,8 +236,6 @@ describe('partner senders', () => {
 })
 
 describe('queryOtelSpans', () => {
-  beforeEach(() => { initDatabase(':memory:') })
-
   async function span(overrides: Partial<Parameters<typeof upsertOtelSpan>[0]> = {}) {
     await upsertOtelSpan({
       trace_id: 'trace-1',
@@ -272,6 +279,7 @@ describe('queryOtelSpans', () => {
   })
 
   it('returns an empty array when nothing matches', async () => {
+    await span({ span_id: 'other', agent_id: 'alice' })
     expect(await queryOtelSpans({ agent: 'nobody' })).toEqual([])
   })
 })

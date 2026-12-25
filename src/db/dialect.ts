@@ -164,6 +164,16 @@ export function forUpdate(dialect: DbxDialect = dbxDialect()): string {
   return pick(dialect, () => '', () => 'FOR UPDATE')
 }
 
+/**
+ * The weaker row lock of a SELECT whose rows are UPDATEd (no key column) later in the transaction: `FOR NO KEY UPDATE` on
+ * PostgreSQL, '' on SQLite. It is the lock such an UPDATE takes anyway, taken at the read. Unlike forUpdate it does not
+ * hold up an insert that references the row (the foreign key check takes FOR KEY SHARE), so it adds no wait and no
+ * deadlock with the writers of child rows. Same placement rules as forUpdate.
+ */
+export function forNoKeyUpdate(dialect: DbxDialect = dbxDialect()): string {
+  return pick(dialect, () => '', () => 'FOR NO KEY UPDATE')
+}
+
 const ADVISORY_KEY = /^[a-z0-9:_-]+$/
 
 /**

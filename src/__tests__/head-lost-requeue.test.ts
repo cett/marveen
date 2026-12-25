@@ -2,11 +2,11 @@
 // dropped the leading rows). The recovery positively attributes the box to the delivery (verbatim suffix of exactly one
 // fresh delivery with a ledger row), clears the box, verifies it is empty, and only then flips the ledger row
 // delivered -> pending, so the router wraps the message again from the DB. This file drives the real
-// recoverStuckInputForSession + the real in-memory SQLite; tmux is the only thing mocked (capture, clear, send).
+// recoverStuckInputForSession + a real database; tmux is the only thing mocked (capture, clear, send).
 //
 // Privacy: neutral fixtures only (session-a, session-b, agent-a, agent-b, tenant-x, filler words).
 
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const logCalls = vi.hoisted(() => ({ warn: [] as unknown[][], info: [] as unknown[][] }))
 vi.mock('../logger.js', () => ({
@@ -63,9 +63,9 @@ vi.mock('../web/agent-process.js', async (importOriginal) => {
 })
 
 import {
-  initDatabase, createAgentMessage, markMessageDelivered, markMessageDone, getAgentMessage,
+  createAgentMessage, markMessageDelivered, markMessageDone, getAgentMessage,
 } from '../db.js'
-import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   stuckInputSignature, parkedMainInputHasRemedy, parkedMachineOriginInput, parkedInputText, type StuckInputState,
 } from '../pane-state.js'
@@ -74,7 +74,7 @@ import { wrapAgentMessageForDelivery } from '../web/agent-message-wrap.js'
 import { withSessionSendLock } from '../web/session-send-lock.js'
 const { recoverStuckInputForSession, applyStuckRestartBusyGuard, _resetRequeueBudget } = await import('../web/channel-monitor.js')
 
-beforeAll(() => { initDatabase(':memory:') })
+const { dbx } = useTestDb()
 
 const SEP = '─'.repeat(80)
 const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
@@ -209,10 +209,16 @@ describe('the race: two callers on one session', () => {
     const m = await deliver()
     term.pane = headLost(m.frame)
     const s = state(term.pane)
-    await Promise.all([
-      recoverStuckInputForSession(SESSION, s, THRESHOLDS, true),
-      recoverStuckInputForSession(SESSION, s, THRESHOLDS, true),
-    ])
+    // Barrier: the clear does not finish (and the box keeps showing the frame) until the other tick has either returned
+    // or reached a clear of its own, so the two are in flight at the same time and not one after the other.
+    let release!: () => void
+    const gate = new Promise<void>((res) => { release = res })
+    term.onClear = () => gate
+    const first = recoverStuckInputForSession(SESSION, s, THRESHOLDS, true)
+    const second = recoverStuckInputForSession(SESSION, s, THRESHOLDS, true)
+    await Promise.race([first, second, vi.waitFor(() => expect(term.clearCalls).toBe(2))])
+    release()
+    await Promise.all([first, second])
     expect(term.clearCalls).toBe(1)
     expect(requeueLogs()).toHaveLength(1)
     expect(await auditRows(m.id)).toHaveLength(1)

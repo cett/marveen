@@ -1,7 +1,5 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  initDatabase,
-  getDb,
   getKanbanCard,
   recallByDateRange,
   recallSearch,
@@ -32,6 +30,7 @@ import {
   logConfigChange,
   logIdeaStatusChange,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -49,9 +48,9 @@ vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: vi.fn().mockReturnValue('90'),
 }))
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test gets a fresh database (useTestDb). The seeding that a describe ran once (beforeAll) runs before each test
+// instead: a PostgreSQL clone is empty until the test writes to it.
+useTestDb()
 
 // ---------------------------------------------------------------------------
 // recallByDateRange
@@ -62,7 +61,7 @@ function getTodayDate(): string {
 }
 
 describe('recallByDateRange', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     // Insert with today's date so recallByDateRange with today's range finds them
     await appendDailyLog('recall-agent-a', 'Worked on coverage recall test')
     await appendDailyLog('recall-agent-a', 'More coverage recall work')
@@ -97,7 +96,7 @@ describe('recallByDateRange', () => {
 // ---------------------------------------------------------------------------
 
 describe('recallSearch', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await appendDailyLog('recall-agent-a', 'Unique phrase xyzzy coverage alpha')
     await saveAgentMemory('recall-agent-a', 'Unique xyzzy memory content', 'cold', 'xyzzy')
   })
@@ -150,7 +149,7 @@ describe('getBackgroundTasks without agentId', () => {
 describe('listArchivedKanbanCards with filters', () => {
   const archivedCardId = 'arch-flt-' + Date.now().toString(16)
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     await createKanbanCard({ id: archivedCardId, title: 'Test Archived Card Filter', status: 'done', priority: 'high', project: 'proj-alpha', assignee: 'test-user' })
     await archiveKanbanCard(archivedCardId)
   })
@@ -317,7 +316,7 @@ describe('analyzeWorkflowCandidates', () => {
 // ---------------------------------------------------------------------------
 
 describe('queryAuditLog with idea source', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     const ideaId = 'idea-audit-' + Date.now().toString(16)
     await createIdea({ id: ideaId, title: 'Audit test idea', description: 'desc', category: 'Fejlesztes', status: 'new', source: 'test', impact: 3, effort: 2, kanban_id: null, tenant_id: 'default' })
     await logIdeaStatusChange(ideaId, null, 'new', 'test-actor', 'test note')
@@ -341,7 +340,7 @@ describe('queryAuditLog with idea source', () => {
 })
 
 describe('queryAuditLog with store source', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await logStoreFileEvent('config/test.json', 'write', 0, 1024, 'agent-a')
   })
 
@@ -364,6 +363,7 @@ describe('queryAuditLog with store source', () => {
 
 describe('queryAuditLog with diary source', () => {
   it('returns diary entries (logs + memories)', async () => {
+    await appendDailyLog('diary-agent-a', 'Diary entry for the audit source')
     const { entries: results } = await queryAuditLog({ sources: ['diary'], limit: 50 })
     const hasDiary = results.some(r => r.source === 'diary')
     expect(hasDiary).toBe(true)
@@ -387,7 +387,7 @@ describe('queryAuditLog with diary source', () => {
 })
 
 describe('queryAuditLog with hook source', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await insertHookAuditLog({ agent_id: 'agent-a', hook_type: 'PreToolUse', verdict: 'deny', tool_name: 'Bash', reason: 'audit_test_reason' })
   })
 
@@ -414,7 +414,7 @@ describe('queryAuditLog with hook source', () => {
 })
 
 describe('queryAuditLog with agent source: blackboard/approval entities', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await writeAgentAuditLog({ agent_id: 'agent-a', entity: 'blackboard', action: 'update', entity_id: 'bb-audit-test', detail: { status: 'active' } })
     await writeAgentAuditLog({ agent_id: 'agent-a', entity: 'approval', action: 'create', entity_id: 'appr-audit-test', detail: { category: 'file_write' } })
   })

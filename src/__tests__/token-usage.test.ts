@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { getDb, initDatabase, pruneTokenUsage } from '../db.js'
+import { pruneTokenUsage } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const TEST_DIR = '/tmp/test-token-usage'
 const PROJECTS_DIR = join(TEST_DIR, '.claude', 'projects')
@@ -53,17 +54,30 @@ function makeToolCallLine(toolName: string, ts: string): string {
   })
 }
 
+const { dbx } = useTestDb()
+
+const BASE_TS = 1716200000 // 2024-05-20 ~10:00 UTC
+const INSERT_USAGE = `
+  INSERT INTO token_usage
+  (agent, session_id, timestamp, input_tokens, output_tokens,
+   cache_read_tokens, cache_creation_tokens, content_preview, tool_name)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT DO NOTHING
+`
+
+// The rows the query cells read: three of test-main, two of test-samu an hour later.
+async function seedUsageRows(): Promise<void> {
+  const rows: unknown[][] = [
+    ['test-main', 'sess-q1', BASE_TS, 1000, 200, 500, 100, 'test preview 1', null],
+    ['test-main', 'sess-q1', BASE_TS + 60, 2000, 400, 0, 0, 'test preview 2', null],
+    ['test-main', 'sess-q1', BASE_TS + 120, 800, 150, 0, 0, null, 'Read'],
+    ['test-samu', 'sess-q2', BASE_TS + 3600, 3000, 600, 1000, 200, 'samu work', 'Bash'],
+    ['test-samu', 'sess-q2', BASE_TS + 3660, 1500, 300, 0, 0, 'more samu', null],
+  ]
+  for (const row of rows) await dbx.run(INSERT_USAGE, ...row)
+}
+
 beforeAll(() => {
-  // In-memory DB so the test never writes to the real store/claudeclaw.db
-  // (previously test rows leaked into the live token_usage table).
-  process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-
-  // Clean previous test data
-  const db = getDb()
-  db.exec("DELETE FROM token_usage WHERE agent LIKE 'test-%' OR session_id LIKE 'sess-%'")
-  db.exec("DELETE FROM token_usage_cursors WHERE file_path LIKE '/tmp/%'")
-
   // Set up fake project dirs
   const mainDir = join(PROJECTS_DIR, '-home-testuser-marveen')
   const agentDir = join(PROJECTS_DIR, '-home-testuser-agents-samu')
@@ -98,48 +112,34 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(TEST_DIR, { recursive: true, force: true })
-  const db = getDb()
-  db.exec("DELETE FROM token_usage WHERE agent LIKE 'test-%' OR session_id LIKE 'sess-%'")
-  db.exec("DELETE FROM token_usage_cursors WHERE file_path LIKE '/tmp/%'")
 })
 
 describe('pruneTokenUsage', () => {
   const NOW = Math.floor(Date.now() / 1000)
   const DAY = 86400
-  function insertRow(sessionId: string, ageDays: number, inputTokens = 1, outputTokens = 1) {
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', ?, ?, ?, ?, 0, 0)`,
-    ).run(sessionId, NOW - ageDays * DAY, inputTokens, outputTokens)
+  async function insertRow(sessionId: string, ageDays: number, inputTokens = 1, outputTokens = 1) {
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', ?, ?, ?, ?, 0, 0)`, sessionId, NOW - ageDays * DAY, inputTokens, outputTokens)
   }
 
-  beforeEach(() => {
-    const db = getDb()
-    db.exec("DELETE FROM token_usage WHERE agent = 'test-prune'")
-    db.exec("DELETE FROM token_usage_daily WHERE agent = 'test-prune'")
-    db.exec("DELETE FROM token_usage_monthly WHERE agent = 'test-prune'")
-  })
-
   it('deletes rows older than the retention window (default 30 days), keeps recent ones', async () => {
-    insertRow('sess-old-1', 200)   // well past 30d
-    insertRow('sess-old-2', 31)    // just past 30d
-    insertRow('sess-recent-1', 29) // just inside 30d
-    insertRow('sess-recent-2', 1)  // recent
+    await insertRow('sess-old-1', 200)   // well past 30d
+    await insertRow('sess-old-2', 31)    // just past 30d
+    await insertRow('sess-recent-1', 29) // just inside 30d
+    await insertRow('sess-recent-2', 1)  // recent
 
     const result = await pruneTokenUsage()
     expect(result.rawDeleted).toBe(2)
 
-    const remaining = getDb()
-      .prepare("SELECT session_id FROM token_usage WHERE agent = 'test-prune' ORDER BY session_id")
-      .all() as Array<{ session_id: string }>
+    const remaining = (await dbx.all("SELECT session_id FROM token_usage WHERE agent = 'test-prune' ORDER BY session_id")) as Array<{ session_id: string }>
     expect(remaining.map((r) => r.session_id)).toEqual(['sess-recent-1', 'sess-recent-2'])
   })
 
   it('is a no-op when nothing is older than the window', async () => {
-    insertRow('sess-fresh', 5)
+    await insertRow('sess-fresh', 5)
     const result = await pruneTokenUsage()
     expect(result.rawDeleted).toBe(0)
-    const cnt = getDb().prepare("SELECT COUNT(*) c FROM token_usage WHERE agent = 'test-prune'").get() as { c: number }
+    const cnt = (await dbx.get("SELECT COUNT(*) c FROM token_usage WHERE agent = 'test-prune'")) as { c: number }
     expect(cnt.c).toBe(1)
   })
 
@@ -151,23 +151,17 @@ describe('pruneTokenUsage', () => {
     // so the daily rollup row is not immediately pruned away by step 4.
     const todayNoonUTC = Math.floor(Date.now() / 86400000) * 86400 + 43200
     const oldTs = todayNoonUTC - 60 * DAY
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', 'sess-agg-1', ?, 100, 50, 0, 0)`,
-    ).run(oldTs)
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', 'sess-agg-2', ?, 200, 75, 0, 0)`,
-    ).run(oldTs + 3600) // same day, 1h later
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', 'sess-agg-1', ?, 100, 50, 0, 0)`, oldTs)
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', 'sess-agg-2', ?, 200, 75, 0, 0)`, oldTs + 3600) // same day, 1h later
 
     const result = await pruneTokenUsage()
     expect(result.rawDeleted).toBe(2)
     expect(result.dailyUpserted).toBeGreaterThanOrEqual(1)
 
     // The daily rollup must capture the token sums
-    const daily = getDb()
-      .prepare("SELECT input_tokens, output_tokens, row_count FROM token_usage_daily WHERE agent = 'test-prune'")
-      .all() as Array<{ input_tokens: number; output_tokens: number; row_count: number }>
+    const daily = (await dbx.all("SELECT input_tokens, output_tokens, row_count FROM token_usage_daily WHERE agent = 'test-prune'")) as Array<{ input_tokens: number; output_tokens: number; row_count: number }>
     expect(daily).toHaveLength(1)
     expect(daily[0].input_tokens).toBe(300)
     expect(daily[0].output_tokens).toBe(125)
@@ -177,18 +171,14 @@ describe('pruneTokenUsage', () => {
   it('aggregates old rows into token_usage_monthly before deleting them', async () => {
     const todayNoonUTC = Math.floor(Date.now() / 86400000) * 86400 + 43200
     const oldTs = todayNoonUTC - 60 * DAY
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', 'sess-month-1', ?, 500, 100, 0, 0)`,
-    ).run(oldTs)
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', 'sess-month-1', ?, 500, 100, 0, 0)`, oldTs)
 
     const result = await pruneTokenUsage()
     expect(result.rawDeleted).toBe(1)
     expect(result.monthlyUpserted).toBeGreaterThanOrEqual(1)
 
-    const monthly = getDb()
-      .prepare("SELECT input_tokens, session_count, row_count FROM token_usage_monthly WHERE agent = 'test-prune'")
-      .all() as Array<{ input_tokens: number; session_count: number; row_count: number }>
+    const monthly = (await dbx.all("SELECT input_tokens, session_count, row_count FROM token_usage_monthly WHERE agent = 'test-prune'")) as Array<{ input_tokens: number; session_count: number; row_count: number }>
     expect(monthly).toHaveLength(1)
     expect(monthly[0].input_tokens).toBe(500)
     expect(monthly[0].session_count).toBe(1)
@@ -198,20 +188,14 @@ describe('pruneTokenUsage', () => {
   it('is idempotent: running pruneTokenUsage twice does not duplicate aggregated rows', async () => {
     const todayNoonUTC = Math.floor(Date.now() / 86400000) * 86400 + 43200
     const oldTs = todayNoonUTC - 60 * DAY
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', 'sess-idem-1', ?, 100, 50, 0, 0)`,
-    ).run(oldTs)
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', 'sess-idem-1', ?, 100, 50, 0, 0)`, oldTs)
 
     await pruneTokenUsage()  // first run: aggregates + deletes
     await pruneTokenUsage()  // second run: nothing to delete, no phantom duplicates
 
-    const dailyCount = getDb()
-      .prepare("SELECT COUNT(*) c FROM token_usage_daily WHERE agent = 'test-prune'")
-      .get() as { c: number }
-    const monthlyCount = getDb()
-      .prepare("SELECT COUNT(*) c FROM token_usage_monthly WHERE agent = 'test-prune'")
-      .get() as { c: number }
+    const dailyCount = (await dbx.get("SELECT COUNT(*) c FROM token_usage_daily WHERE agent = 'test-prune'")) as { c: number }
+    const monthlyCount = (await dbx.get("SELECT COUNT(*) c FROM token_usage_monthly WHERE agent = 'test-prune'")) as { c: number }
 
     // Exactly one daily row and one monthly row per (day/month, agent, model) group
     expect(dailyCount.c).toBe(1)
@@ -221,17 +205,13 @@ describe('pruneTokenUsage', () => {
   it('preserves aggregated totals across repeated prune runs', async () => {
     const todayNoonUTC = Math.floor(Date.now() / 86400000) * 86400 + 43200
     const oldTs = todayNoonUTC - 60 * DAY
-    getDb().prepare(
-      `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
-       VALUES ('test-prune', 'sess-persist-1', ?, 400, 200, 0, 0)`,
-    ).run(oldTs)
+    await dbx.run(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+       VALUES ('test-prune', 'sess-persist-1', ?, 400, 200, 0, 0)`, oldTs)
 
     await pruneTokenUsage()  // aggregates and deletes the row
     await pruneTokenUsage()  // second run: raw table empty for this agent; upsert re-applies same zero
 
-    const daily = getDb()
-      .prepare("SELECT input_tokens, output_tokens FROM token_usage_daily WHERE agent = 'test-prune'")
-      .get() as { input_tokens: number; output_tokens: number } | undefined
+    const daily = await dbx.get<{ input_tokens: number; output_tokens: number }>("SELECT input_tokens, output_tokens FROM token_usage_daily WHERE agent = 'test-prune'")
 
     // The aggregated values must not change between runs
     expect(daily?.input_tokens).toBe(400)
@@ -250,30 +230,16 @@ describe('collectTokenUsage', () => {
 
     // We test via collectTokenUsage indirectly; but more importantly
     // let's verify query functions work with known data.
-    const db = getDb()
+    await seedUsageRows()
 
-    // Insert known test data directly
-    const insert = db.prepare(`
-      INSERT OR IGNORE INTO token_usage
-      (agent, session_id, timestamp, input_tokens, output_tokens,
-       cache_read_tokens, cache_creation_tokens, content_preview, tool_name)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-
-    const baseTs = 1716200000 // 2024-05-20 ~10:00 UTC
-
-    insert.run('test-main', 'sess-q1', baseTs, 1000, 200, 500, 100, 'test preview 1', null)
-    insert.run('test-main', 'sess-q1', baseTs + 60, 2000, 400, 0, 0, 'test preview 2', null)
-    insert.run('test-main', 'sess-q1', baseTs + 120, 800, 150, 0, 0, null, 'Read')
-    insert.run('test-samu', 'sess-q2', baseTs + 3600, 3000, 600, 1000, 200, 'samu work', 'Bash')
-    insert.run('test-samu', 'sess-q2', baseTs + 3660, 1500, 300, 0, 0, 'more samu', null)
-
-    expect(true).toBe(true)
+    const stored = (await dbx.get("SELECT COUNT(*) as c FROM token_usage")) as { c: number }
+    expect(stored.c).toBe(5)
   })
 })
 
 describe('getTokenSummary', () => {
-  const baseTs = 1716200000
+  const baseTs = BASE_TS
+  beforeEach(seedUsageRows)
 
   it('returns per-agent summaries with correct aggregations', async () => {
     const { getTokenSummary } = await import('../web/token-usage.js')
@@ -310,7 +276,8 @@ describe('getTokenSummary', () => {
 })
 
 describe('getTokenTimeline', () => {
-  const baseTs = 1716200000
+  const baseTs = BASE_TS
+  beforeEach(seedUsageRows)
 
   it('buckets data by specified interval', async () => {
     const { getTokenTimeline } = await import('../web/token-usage.js')
@@ -330,6 +297,7 @@ describe('getTokenTimeline', () => {
     const { getTokenTimeline } = await import('../web/token-usage.js')
     const timeline = await getTokenTimeline(60, baseTs - 1, baseTs + 7200, 'test-samu')
 
+    expect(timeline.length).toBeGreaterThan(0)
     for (const bucket of timeline) {
       expect(bucket.agent).toBe('test-samu')
     }
@@ -345,7 +313,8 @@ describe('getTokenTimeline', () => {
 })
 
 describe('getTokenDetails', () => {
-  const baseTs = 1716200000
+  const baseTs = BASE_TS
+  beforeEach(seedUsageRows)
 
   it('returns details ordered by timestamp DESC', async () => {
     const { getTokenDetails } = await import('../web/token-usage.js')
@@ -371,6 +340,7 @@ describe('getTokenDetails', () => {
     const { getTokenDetails } = await import('../web/token-usage.js')
     const details = await getTokenDetails({ minTokens: 2000, from: baseTs - 1, to: baseTs + 7200 })
 
+    expect(details.length).toBe(2)
     for (const d of details) {
       // SELECT * returns snake_case DB column names
       const row = d as any
@@ -410,58 +380,53 @@ describe('getTokenDetails', () => {
 })
 
 describe('deduplication', () => {
-  it('INSERT OR IGNORE prevents duplicate rows', () => {
-    const db = getDb()
-    const insert = db.prepare(`
-      INSERT OR IGNORE INTO token_usage
-      (agent, session_id, timestamp, input_tokens, output_tokens,
-       cache_read_tokens, cache_creation_tokens, content_preview, tool_name)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-
+  it('ON CONFLICT DO NOTHING prevents duplicate rows', async () => {
     const ts = 1716299999
-    insert.run('test-dedup', 'sess-dedup', ts, 100, 50, 0, 0, 'dedup test', null)
-    insert.run('test-dedup', 'sess-dedup', ts, 100, 50, 0, 0, 'dedup test', null)
-    insert.run('test-dedup', 'sess-dedup', ts, 100, 50, 0, 0, 'dedup test', null)
+    const row = ['test-dedup', 'sess-dedup', ts, 100, 50, 0, 0, 'dedup test', null]
+    await dbx.run(INSERT_USAGE, ...row)
+    await dbx.run(INSERT_USAGE, ...row)
+    await dbx.run(INSERT_USAGE, ...row)
+    // a row that differs in one column of the unique key is not a duplicate
+    await dbx.run(INSERT_USAGE, 'test-dedup', 'sess-dedup', ts, 100, 51, 0, 0, 'dedup test', null)
 
-    const count = db.prepare(
-      "SELECT COUNT(*) as c FROM token_usage WHERE agent = 'test-dedup' AND session_id = 'sess-dedup' AND timestamp = ?",
-    ).get(ts) as { c: number }
-    expect(count.c).toBe(1)
-
-    // Cleanup
-    db.prepare("DELETE FROM token_usage WHERE agent = 'test-dedup'").run()
+    const rows = await dbx.all<{ output_tokens: number }>(
+      "SELECT output_tokens FROM token_usage WHERE agent = 'test-dedup' AND session_id = 'sess-dedup' AND timestamp = ? ORDER BY output_tokens",
+      ts,
+    )
+    expect(rows.map(r => r.output_tokens)).toEqual([50, 51])
   })
 })
 
 describe('correlateWithKanban', () => {
+  beforeEach(seedUsageRows)
+
   it('links token_usage rows to kanban cards by agent and time range', async () => {
-    const db = getDb()
-    const baseTs = 1716200000
+    const baseTs = BASE_TS
 
     // Insert a kanban card (created_at is NOT NULL)
-    db.prepare(`
-      INSERT OR IGNORE INTO kanban_cards (id, title, status, priority, assignee, project, created_at, updated_at)
+    await dbx.run(`
+      INSERT INTO kanban_cards (id, title, status, priority, assignee, project, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run('test-kanban-1', 'Test Task', 'in_progress', 'normal', 'test-main', 'test-project', baseTs, baseTs)
+    `, 'test-kanban-1', 'Test Task', 'in_progress', 'normal', 'test-main', 'test-project', baseTs, baseTs)
 
     const { correlateWithKanban } = await import('../web/token-usage.js')
     await correlateWithKanban()
 
-    const rows = db.prepare(
-      "SELECT task_title, project FROM token_usage WHERE agent = 'test-main' AND task_title IS NOT NULL",
-    ).all() as { task_title: string; project: string }[]
+    const rows = (await dbx.all("SELECT task_title, project FROM token_usage WHERE agent = 'test-main' AND task_title IS NOT NULL")) as { task_title: string; project: string }[]
 
     expect(rows.length).toBeGreaterThan(0)
     expect(rows[0].task_title).toBe('Test Task')
 
-    // Cleanup
-    db.prepare("DELETE FROM kanban_cards WHERE id = 'test-kanban-1'").run()
+    // the rows of the other agent stay unlinked
+    const others = (await dbx.get("SELECT COUNT(*) c FROM token_usage WHERE agent = 'test-samu' AND task_title IS NOT NULL")) as { c: number }
+    expect(others.c).toBe(0)
   })
 })
 
 describe('tryHandleTokenUsage route handler', () => {
   let tryHandleTokenUsage: typeof import('../web/routes/token-usage.js').tryHandleTokenUsage
+
+  beforeEach(seedUsageRows)
 
   beforeAll(async () => {
     const mod = await import('../web/routes/token-usage.js')

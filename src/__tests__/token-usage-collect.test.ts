@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 
 // Must be first: create filesystem fixtures before any mocks run
 const { FAKE_HOME } = vi.hoisted(() => {
@@ -131,7 +131,7 @@ vi.mock('../logger.js', () => ({
 }))
 
 import { rmSync } from 'node:fs'
-import { initDatabase, getDb } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   collectTokenUsage,
   getModelDistribution,
@@ -139,9 +139,23 @@ import {
   getTokenSummary,
 } from '../web/token-usage.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
+const { dbx } = useTestDb()
+
+// Every test gets its own database, so the fixture transcripts are collected again before each one.
+let first: Awaited<ReturnType<typeof collectTokenUsage>>
+beforeEach(async () => {
+  first = await collectTokenUsage()
 })
+
+// A row of a tool that the fixture transcripts do not have, for the range and agent filter cells.
+async function seedForeignToolRow(agent: string, timestamp: number): Promise<void> {
+  await dbx.run(
+    `INSERT INTO token_usage
+       (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, model, tool_name)
+     VALUES (?, 'sess-foreign', ?, 10, 5, 0, 0, 'claude-foreign-1', 'ForeignTool')`,
+    agent, timestamp,
+  )
+}
 
 afterAll(() => {
   rmSync(FAKE_HOME, { recursive: true, force: true })
@@ -149,23 +163,17 @@ afterAll(() => {
 
 describe('collectTokenUsage', () => {
   it('scans JSONL files and inserts parsed rows into the DB', async () => {
-    const result = await collectTokenUsage()
+    expect(first.files).toBeGreaterThanOrEqual(2)    // main + bot file
+    expect(first.inserted).toBeGreaterThanOrEqual(2)  // at least main + bot rows
 
-    expect(result.files).toBeGreaterThanOrEqual(2)    // main + bot file
-    expect(result.inserted).toBeGreaterThanOrEqual(2)  // at least main + bot rows
-
-    const rows = getDb()
-      .prepare("SELECT agent, session_id FROM token_usage WHERE agent IN ('fakemain','botx') ORDER BY agent")
-      .all() as { agent: string; session_id: string }[]
+    const rows = (await dbx.all("SELECT agent, session_id FROM token_usage WHERE agent IN ('fakemain','botx') ORDER BY agent")) as { agent: string; session_id: string }[]
     const agents = rows.map(r => r.agent)
     expect(agents).toContain('fakemain')
     expect(agents).toContain('botx')
   })
 
   it('collapses duplicate messageId rows (msg-001 appears once)', async () => {
-    const rows = getDb()
-      .prepare("SELECT * FROM token_usage WHERE agent = 'fakemain' AND session_id = 'sess-main-collect' ORDER BY timestamp")
-      .all() as any[]
+    const rows = await dbx.all<any>("SELECT * FROM token_usage WHERE agent = 'fakemain' AND session_id = 'sess-main-collect' ORDER BY timestamp")
     // Two valid assistant lines with different timestamps survive; msg-001 duplicates are merged into one
     const ts1row = rows[0]
     // The collapsed msg-001 entry should have max of (1000,1100) = 1100 input tokens
@@ -173,36 +181,30 @@ describe('collectTokenUsage', () => {
   })
 
   it('captures model and tool_name from content', async () => {
-    const rows = getDb()
-      .prepare("SELECT model, tool_name FROM token_usage WHERE agent = 'fakemain' ORDER BY timestamp")
-      .all() as { model: string | null; tool_name: string | null }[]
+    const rows = (await dbx.all("SELECT model, tool_name FROM token_usage WHERE agent = 'fakemain' ORDER BY timestamp")) as { model: string | null; tool_name: string | null }[]
     const bashRow = rows.find(r => r.tool_name === 'Bash')
     expect(bashRow).toBeDefined()
     expect(bashRow!.model).toBe('claude-opus-4-5')
   })
 
   it('stores thinking tokens estimate', async () => {
-    const rows = getDb()
-      .prepare("SELECT thinking_tokens FROM token_usage WHERE agent = 'fakemain' AND tool_name = 'Bash'")
-      .all() as { thinking_tokens: number }[]
+    const rows = (await dbx.all("SELECT thinking_tokens FROM token_usage WHERE agent = 'fakemain' AND tool_name = 'Bash'")) as { thinking_tokens: number }[]
     expect(rows.length).toBeGreaterThan(0)
     expect(rows[0].thinking_tokens).toBeGreaterThan(0)
   })
 
   it('no-ops on second call (cursor prevents re-parsing unchanged files)', async () => {
-    const before = (getDb().prepare("SELECT COUNT(*) as c FROM token_usage WHERE agent IN ('fakemain','botx')").get() as { c: number }).c
+    const before = ((await dbx.get("SELECT COUNT(*) as c FROM token_usage WHERE agent IN ('fakemain','botx')")) as { c: number }).c
     const result2 = await collectTokenUsage()
-    const after = (getDb().prepare("SELECT COUNT(*) as c FROM token_usage WHERE agent IN ('fakemain','botx')").get() as { c: number }).c
+    const after = ((await dbx.get("SELECT COUNT(*) as c FROM token_usage WHERE agent IN ('fakemain','botx')")) as { c: number }).c
     expect(after).toBe(before)
     expect(result2.inserted).toBe(0)
   })
 
   it('backfills cache_creation_tokens and cache_read_tokens on ON CONFLICT UPDATE', async () => {
-    const row = getDb()
-      .prepare(`SELECT cache_creation_tokens, cache_read_tokens FROM token_usage
+    const row = await dbx.get<{ cache_creation_tokens: number; cache_read_tokens: number }>(`SELECT cache_creation_tokens, cache_read_tokens FROM token_usage
         WHERE agent = 'fakemain' AND session_id = 'sess-main-collect'
           AND input_tokens = 500 AND output_tokens = 90`)
-      .get() as { cache_creation_tokens: number; cache_read_tokens: number } | undefined
     expect(row).toBeDefined()
     expect(row!.cache_creation_tokens).toBe(77)
     expect(row!.cache_read_tokens).toBe(88)
@@ -222,7 +224,7 @@ describe('getModelDistribution', () => {
     const ts1 = 1716200000
     const dist = await getModelDistribution(ts1 - 1, ts1 + 3600)
     // Only rows from the main agent's first file are in this range
-    expect(Array.isArray(dist)).toBe(true)
+    expect(dist.map((d: any) => d.model).sort()).toEqual(['claude-opus-4-5', 'claude-sonnet-5'])
   })
 
   it('filters by agent', async () => {
@@ -230,9 +232,7 @@ describe('getModelDistribution', () => {
     expect(Array.isArray(dist)).toBe(true)
     // botx only has haiku rows
     const models = dist.map((d: any) => d.model)
-    if (models.length > 0) {
-      expect(models.every((m: string) => m.includes('haiku'))).toBe(true)
-    }
+    expect(models).toEqual(['claude-haiku-4-5'])
   })
 
   it('returns totalThinking per model', async () => {
@@ -245,11 +245,9 @@ describe('getModelDistribution', () => {
 
   it('excludes rows with null or synthetic model', async () => {
     // Insert a row with null model to verify it's excluded
-    getDb().prepare(
-      `INSERT OR IGNORE INTO token_usage
+    await dbx.run(`INSERT INTO token_usage
        (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, model)
-       VALUES ('fakemain', 'sess-nullmodel', 1716299999, 10, 5, 0, 0, NULL)`,
-    ).run()
+       VALUES ('fakemain', 'sess-nullmodel', 1716299999, 10, 5, 0, 0, NULL)`)
     const dist = await getModelDistribution()
     const hasNull = dist.some((d: any) => d.model === null || d.model === '')
     expect(hasNull).toBe(false)
@@ -266,12 +264,15 @@ describe('getToolStats', () => {
 
   it('filters by from/to range', async () => {
     const ts1 = 1716200000
+    await seedForeignToolRow('fakemain', ts1 + 90_000)
     const stats = await getToolStats(ts1 - 1, ts1 + 3600)
-    expect(Array.isArray(stats)).toBe(true)
+    expect(stats.map((s: any) => s.tool_name)).toEqual(['Bash'])
   })
 
   it('filters by agent', async () => {
+    await seedForeignToolRow('botx', 1716200000)
     const stats = await getToolStats(undefined, undefined, 'fakemain')
+    expect(stats.map((s: any) => s.tool_name)).toEqual(['Bash'])
     for (const s of stats) {
       expect((s as any).agents).toContain('fakemain')
     }

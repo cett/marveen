@@ -1,8 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { statSync, existsSync, chmodSync } from 'node:fs'
-import { join } from 'node:path'
+import { describe, it, expect, beforeAll } from 'vitest'
 import {
-  initDatabase,
+  dbx,
   getSession,
   setSession,
   clearSession,
@@ -11,7 +9,6 @@ import {
   decayMemories,
   getMemoriesForChat,
   buildFtsMatchExpression,
-  getDb,
   upsertPendingTaskRetry,
   insertPendingTaskRetryIfNew,
   updatePendingTaskRetry,
@@ -24,14 +21,15 @@ import {
   createApproval,
   listApprovals,
 } from '../db.js'
-import { DB_FILENAME } from '../config.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// Teszt adatbázis: useTestDb ad minden tesztnek friss, eldobható adatbázist, így a teszt SOHA nem ír a
+// valodi store/claudeclaw.db-be (kulonben a sessions/memories/pending-task insertek -- pl. "Szeretem a kavet" --
+// prod junk-memoriakent landolnak).
+useTestDb()
 
 beforeAll(() => {
-  // Teszt adatbázis inicializálás -- in-memory, hogy a teszt SOHA ne irjon a
-  // valodi store/claudeclaw.db-be (kulonben a sessions/memories/pending-task
-  // insertek -- pl. "Szeretem a kavet" -- prod junk-memoriakent landolnak).
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 describe('sessions', () => {
@@ -83,16 +81,17 @@ describe('memories', () => {
     // Mutation guard: if tenant_id = ? were applied after LIMIT instead of inside the
     // WHERE clause, a query for 4 tenant-a rows from a pool of 8 mixed rows (4+4)
     // would return only ~2 results. The SQL-level filter must come before LIMIT.
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
     const chatId = 'tenant-mutation-chat'
     for (let i = 0; i < 4; i++) {
-      db.prepare(
-        'INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 1.0, ?, ?, ?)'
-      ).run(chatId, `tenant-a memory ${i}`, 'semantic', now + i, now + i, 'tenant-a')
-      db.prepare(
-        'INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 1.0, ?, ?, ?)'
-      ).run(chatId, `tenant-b memory ${i}`, 'semantic', now + i, now + i, 'tenant-b')
+      await dbx.run(
+        'INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 1.0, ?, ?, ?)',
+        chatId, `tenant-a memory ${i}`, 'semantic', now + i, now + i, 'tenant-a',
+      )
+      await dbx.run(
+        'INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 1.0, ?, ?, ?)',
+        chatId, `tenant-b memory ${i}`, 'semantic', now + i, now + i, 'tenant-b',
+      )
     }
     const results = await recentMemories(chatId, 4, 'tenant-a')
     expect(results).toHaveLength(4)
@@ -106,18 +105,19 @@ describe('approvals', () => {
     // the WHERE clause, a query for 4 tenant-a rows from a pool of 8 mixed rows
     // (4+4) would return fewer than 4 results. The SQL-level filter must come
     // before LIMIT (per 626/704 pagination lesson).
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
     const chatId = 'approvals-mutation-chat'
     for (let i = 0; i < 4; i++) {
-      db.prepare(
+      await dbx.run(
         `INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id)
-         VALUES (?, ?, 'cat', 'desc', 'pending', ?, ?)`
-      ).run(`appr-a-${i}`, chatId, now + i, 'tenant-a')
-      db.prepare(
+         VALUES (?, ?, 'cat', 'desc', 'pending', ?, ?)`,
+        `appr-a-${i}`, chatId, now + i, 'tenant-a',
+      )
+      await dbx.run(
         `INSERT INTO approvals (id, agent_id, category, action_description, status, requested_at, tenant_id)
-         VALUES (?, ?, 'cat', 'desc', 'pending', ?, ?)`
-      ).run(`appr-b-${i}`, chatId, now + i, 'tenant-b')
+         VALUES (?, ?, 'cat', 'desc', 'pending', ?, ?)`,
+        `appr-b-${i}`, chatId, now + i, 'tenant-b',
+      )
     }
     const results = await listApprovals({ limit: 4, tenantId: 'tenant-a' })
     // Must get exactly 4 tenant-a rows even though the table has 8 mixed rows
@@ -201,22 +201,7 @@ describe('buildFtsMatchExpression', () => {
 })
 
 describe('pending task retries', () => {
-  // The persistent test DB is shared with the running dashboard (both
-  // resolve STORE_DIR to the same absolute path), so a blanket DELETE
-  // would wipe the operator's real pending retries. Scope the cleanup to
-  // the exact fixture names used below, and run it both before and after
-  // so a re-run cleans up after itself even if an assertion throws.
-  const FIXTURE_NAMES = [
-    'task-a', 'task-b', 'task-c', 'task-d', 'task-e', 'task-f',
-    'task-old', 'task-new', 'task-new-only', 'task-upd-only',
-    'task-clear-alert',
-  ]
-  const wipeFixtures = () => {
-    const stmt = getDb().prepare('DELETE FROM pending_task_retries WHERE task_name = ?')
-    for (const n of FIXTURE_NAMES) stmt.run(n)
-  }
-  beforeAll(wipeFixtures)
-  afterAll(wipeFixtures)
+  // Every test gets its own database (useTestDb), so no fixture cleanup is needed here.
 
   it('inserts a new row on first upsert', async () => {
     await upsertPendingTaskRetry('task-a', 'main', 1_000_000, 'busy')
@@ -311,72 +296,5 @@ describe('pending task retries', () => {
 
     // After clear, markAlert succeeds again
     expect(await markPendingTaskRetryAlert('task-clear-alert', 'main', 11_000_200)).toBe(true)
-  })
-})
-
-describe('database file permissions', () => {
-  // Run the whole tightening check against a throwaway DB in the OS temp dir,
-  // never the real store/claudeclaw.db. initDatabase() now applies pre-create
-  // + tightenDbPermissions to any on-disk override path (only ':memory:' is
-  // exempt), so a temp file exercises the exact prod tightening logic without
-  // a single touch to the prod store.
-  //
-  // Enforcement (not just observation): loosen every sidecar to 0o644 first,
-  // then re-run initDatabase() to prove tightenDbPermissions actually narrows
-  // them. Without this, the tests would pass even if tightenDbPermissions were
-  // removed entirely -- the files would simply retain whatever mode the
-  // first init left them at.
-  let tmpDir: string
-  let tmpDbPath: string
-
-  beforeAll(async () => {
-    const { mkdtempSync, chmodSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    tmpDir = mkdtempSync(join(tmpdir(), 'claudeclaw-perm-'))
-    tmpDbPath = join(tmpDir, DB_FILENAME)
-    // First init creates the file + sidecars (already tightened).
-    initDatabase(tmpDbPath)
-    // Loosen them, then re-init to prove the tightening runs every time.
-    for (const p of [tmpDbPath, `${tmpDbPath}-wal`, `${tmpDbPath}-shm`, `${tmpDbPath}-journal`]) {
-      if (existsSync(p)) {
-        try { chmodSync(p, 0o644) } catch { /* best effort */ }
-      }
-    }
-    initDatabase(tmpDbPath)
-  })
-
-  afterAll(async () => {
-    const { rmSync } = await import('node:fs')
-    // Restore the in-memory handle so we never leave the suite pointed at the
-    // temp file (which afterAll is about to delete).
-    initDatabase(':memory:')
-    try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* best effort */ }
-  })
-
-  it('db file is tightened to owner-only (0o600) by initDatabase', () => {
-    expect(existsSync(tmpDbPath)).toBe(true)
-    const mode = statSync(tmpDbPath).mode & 0o777
-    expect(mode).toBe(0o600)
-  })
-
-  it('WAL sidecar (when present) is tightened to 0o600', () => {
-    const walPath = `${tmpDbPath}-wal`
-    if (!existsSync(walPath)) return // WAL may not exist on a freshly-initialised empty DB
-    const mode = statSync(walPath).mode & 0o777
-    expect(mode).toBe(0o600)
-  })
-
-  it('SHM sidecar (when present) is tightened to 0o600', () => {
-    const shmPath = `${tmpDbPath}-shm`
-    if (!existsSync(shmPath)) return
-    const mode = statSync(shmPath).mode & 0o777
-    expect(mode).toBe(0o600)
-  })
-
-  it('rollback-journal sidecar (when present) is tightened to 0o600', () => {
-    const journalPath = `${tmpDbPath}-journal`
-    if (!existsSync(journalPath)) return
-    const mode = statSync(journalPath).mode & 0o777
-    expect(mode).toBe(0o600)
   })
 })

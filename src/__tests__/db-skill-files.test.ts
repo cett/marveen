@@ -1,25 +1,35 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { rmSync } from 'node:fs'
 
-// Real SQLite (migration 0063 applied by initDatabase): the skill_files functions.
-let dbMod: typeof import('../db.js')
-let storeDir: string
+// config.ts reads MARVEEN_STORE_DIR once, so it is set before the imports.
+const store = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const dir: string = mkdtempSync(join(tmpdir(), 'db-skill-files-test-'))
+  const previous = process.env['MARVEEN_STORE_DIR']
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return { dir, previous }
+})
+
+import * as dbMod from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The skill_files functions on a real database.
+useTestDb()
 
 beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'db-skill-files-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   await dbMod.createSkill({ id: 'global/a', name: 'a', content: 'A', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
   await dbMod.createSkill({ id: 'global/b', name: 'b', content: 'B', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
 })
 
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
+afterAll(() => {
+  if (store.previous === undefined) delete process.env['MARVEEN_STORE_DIR']
+  else process.env['MARVEEN_STORE_DIR'] = store.previous
+  rmSync(store.dir, { recursive: true, force: true })
 })
 
 describe('skill_files', () => {
@@ -37,15 +47,19 @@ describe('skill_files', () => {
   })
 
   it('an update replaces content and mode instead of adding a row', async () => {
+    await dbMod.putSkillFile('global/b', 'x.sh', Buffer.from('other skill'), 0o644, { kind: 'system', id: null })
     await dbMod.putSkillFile('global/a', 'x.sh', Buffer.from('v1'), 0o644, { kind: 'system', id: null })
     await dbMod.putSkillFile('global/a', 'x.sh', Buffer.from('v2'), 0o755, { kind: 'system', id: null })
     expect(await dbMod.countSkillFiles('global/a')).toBe(1)
     const f = (await dbMod.getSkillFile('global/a', 'x.sh'))!
     expect(f.content.toString()).toBe('v2')
     expect(f.mode).toBe(0o755)
+    expect((await dbMod.getSkillFile('global/b', 'x.sh'))!.content.toString()).toBe('other skill')
   })
 
   it('seedSkillFileIfAbsent never overwrites what the DB already has', async () => {
+    // the same path under another skill is not "already there"
+    await dbMod.putSkillFile('global/b', 'x.txt', Buffer.from('other skill'), undefined, { kind: 'system', id: null })
     expect(await dbMod.seedSkillFileIfAbsent('global/a', 'x.txt', Buffer.from('first'), undefined, { kind: 'system', id: null })).toBe(true)
     expect(await dbMod.seedSkillFileIfAbsent('global/a', 'x.txt', Buffer.from('second'), undefined, { kind: 'system', id: null })).toBe(false)
     expect((await dbMod.getSkillFile('global/a', 'x.txt'))!.content.toString()).toBe('first')
@@ -64,6 +78,7 @@ describe('skill_files', () => {
     await dbMod.putSkillFile('global/b', '1.txt', Buffer.from('b'), undefined, { kind: 'system', id: null })
     expect(await dbMod.deleteSkillFile('global/a', '1.txt', { kind: 'system', id: null })).toBe(true)
     expect(await dbMod.deleteSkillFile('global/a', '1.txt', { kind: 'system', id: null })).toBe(false)
+    expect(await dbMod.countSkillFiles('global/b')).toBe(1)
     await dbMod.deleteSkill('global/a', { kind: 'system', id: null })
     expect(await dbMod.listSkillFiles('global/a')).toEqual([])
     expect(await dbMod.countSkillFiles('global/b')).toBe(1)

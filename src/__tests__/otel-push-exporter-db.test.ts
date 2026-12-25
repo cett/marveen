@@ -2,24 +2,16 @@
 // unexported-span query + export watermark, and the token_usage window
 // aggregation feeding the gen_ai.client.token.usage metric.
 
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase, getDb,
   upsertOtelSpan, closeOtelSpan,
   getUnexportedOtelSpans, markOtelSpansExported, OTEL_RUNNING_SPAN_IDLE_MS,
   getOtelMetricsExportState, setOtelMetricsExportWatermark,
   sumTokenUsageWindow, tokenUsageHistogramWindow,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterEach(() => {
-  const db = getDb()
-  db.exec("DELETE FROM otel_spans WHERE trace_id LIKE 'trace-push-test-%'")
-  db.exec("DELETE FROM token_usage WHERE agent LIKE 'agent-push-test-%'")
-})
+const { dbx } = useTestDb()
 
 async function seedSpan(traceId: string, spanId: string, closed = true) {
   await upsertOtelSpan({
@@ -122,20 +114,20 @@ describe('getUnexportedOtelSpans / markOtelSpansExported', () => {
     expect(after).not.toContain('trace-push-test-3')
   })
 
-  it('is a no-op for an empty batch (does not throw)', () => {
-    expect(() => markOtelSpansExported([], Date.now())).not.toThrow()
+  it('is a no-op for an empty batch (does not throw)', async () => {
+    await expect(markOtelSpansExported([], Date.now())).resolves.toBeUndefined()
   })
 
   it('respects the limit argument', async () => {
     for (let i = 0; i < 5; i++) await seedSpan('trace-push-test-limit', `span-limit-${i}`, true)
     const rows = await getUnexportedOtelSpans(2)
-    expect(rows.length).toBeLessThanOrEqual(2)
+    expect(rows).toHaveLength(2)
   })
 })
 
 describe('otel metrics export watermark', () => {
   it('starts at 0 for a fresh database', async () => {
-    // Reset explicitly since other tests in the suite may have advanced it.
+    expect((await getOtelMetricsExportState()).last_export_ms).toBe(0)
     await setOtelMetricsExportWatermark(0)
     expect((await getOtelMetricsExportState()).last_export_ms).toBe(0)
   })
@@ -149,18 +141,18 @@ describe('otel metrics export watermark', () => {
 })
 
 describe('sumTokenUsageWindow', () => {
-  function insertUsage(agent: string, tsSec: number, input: number, output: number, model = 'claude-sonnet-5', tenant = 'default') {
-    getDb().prepare(`
+  async function insertUsage(agent: string, tsSec: number, input: number, output: number, model = 'claude-sonnet-5', tenant = 'default') {
+    await dbx.run(`
       INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
       VALUES (?, 's1', ?, ?, ?, 0, 0, 0, ?, ?)
-    `).run(agent, tsSec, input, output, model, tenant)
+    `, agent, tsSec, input, output, model, tenant)
   }
 
   it('sums tokens strictly within (sinceSec, untilSec]', async () => {
-    insertUsage('agent-push-test-b', 1000, 10, 5)
-    insertUsage('agent-push-test-b', 1500, 20, 8)
-    insertUsage('agent-push-test-b', 2000, 999, 999) // outside window (> until)
-    insertUsage('agent-push-test-b', 500, 999, 999)  // outside window (<= since)
+    await insertUsage('agent-push-test-b', 1000, 10, 5)
+    await insertUsage('agent-push-test-b', 1500, 20, 8)
+    await insertUsage('agent-push-test-b', 2000, 999, 999) // outside window (> until)
+    await insertUsage('agent-push-test-b', 500, 999, 999)  // outside window (<= since)
 
     const rows = await sumTokenUsageWindow(900, 1600)
     const row = rows.find(r => r.agent === 'agent-push-test-b')
@@ -172,39 +164,39 @@ describe('sumTokenUsageWindow', () => {
     // A row landing exactly on the previous tick's watermark must belong to
     // that earlier window only -- otherwise consecutive ticks would both
     // claim it and double-export the same tokens.
-    insertUsage('agent-push-test-boundary', 1000, 42, 0)
+    await insertUsage('agent-push-test-boundary', 1000, 42, 0)
     const rows = await sumTokenUsageWindow(1000, 2000)
     expect(rows.find(r => r.agent === 'agent-push-test-boundary')).toBeUndefined()
   })
 
   it('includes a row exactly AT untilSec (upper bound is inclusive)', async () => {
-    insertUsage('agent-push-test-boundary2', 2000, 7, 0)
+    await insertUsage('agent-push-test-boundary2', 2000, 7, 0)
     const rows = await sumTokenUsageWindow(1000, 2000)
     expect(rows.find(r => r.agent === 'agent-push-test-boundary2')?.input_tokens).toBe(7)
   })
 
   it('groups by agent, model, and tenant separately', async () => {
-    insertUsage('agent-push-test-c', 1000, 10, 0, 'claude-sonnet-5', 'default')
-    insertUsage('agent-push-test-c', 1000, 5, 0, 'claude-opus-5', 'default')
-    insertUsage('agent-push-test-c', 1000, 3, 0, 'claude-sonnet-5', 'acme')
+    await insertUsage('agent-push-test-c', 1000, 10, 0, 'claude-sonnet-5', 'default')
+    await insertUsage('agent-push-test-c', 1000, 5, 0, 'claude-opus-5', 'default')
+    await insertUsage('agent-push-test-c', 1000, 3, 0, 'claude-sonnet-5', 'acme')
 
     const rows = (await sumTokenUsageWindow(0, 2000)).filter(r => r.agent === 'agent-push-test-c')
     expect(rows).toHaveLength(3)
   })
 
   it('returns an empty array when nothing falls in the window', async () => {
-    insertUsage('agent-push-test-d', 5000, 10, 0)
+    await insertUsage('agent-push-test-d', 5000, 10, 0)
     const rows = await sumTokenUsageWindow(0, 100)
     expect(rows.find(r => r.agent === 'agent-push-test-d')).toBeUndefined()
   })
 })
 
 describe('tokenUsageHistogramWindow', () => {
-  function insertUsage(agent: string, tsSec: number, input: number, output: number, model = 'claude-sonnet-5', tenant = 'default') {
-    getDb().prepare(`
+  async function insertUsage(agent: string, tsSec: number, input: number, output: number, model = 'claude-sonnet-5', tenant = 'default') {
+    await dbx.run(`
       INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
       VALUES (?, 's1', ?, ?, ?, 0, 0, 0, ?, ?)
-    `).run(agent, tsSec, input, output, model, tenant)
+    `, agent, tsSec, input, output, model, tenant)
   }
   const mine = async (agent: string, since = 0, until = 2000) => (await tokenUsageHistogramWindow(since, until)).filter(r => r.agent === agent)
 
@@ -214,7 +206,7 @@ describe('tokenUsageHistogramWindow', () => {
       [1, 0], [2, 1], [4, 1], [5, 2], [16, 2], [17, 3], [64, 3], [65, 4],
       [67_108_864, 13], [67_108_865, 14], [900_000_000, 14],
     ]
-    for (const [value] of cases) insertUsage('agent-push-test-h1', 1000, value, 0)
+    for (const [value] of cases) await insertUsage('agent-push-test-h1', 1000, value, 0)
     const rows = await mine('agent-push-test-h1')
     for (const [value, bucket] of cases) {
       const row = rows.find(r => r.bucket === bucket && r.min_value <= value && r.max_value >= value)
@@ -225,40 +217,40 @@ describe('tokenUsageHistogramWindow', () => {
   })
 
   it('counts, sums and bounds the observations of one bucket', async () => {
-    insertUsage('agent-push-test-h2', 1000, 20, 0)
-    insertUsage('agent-push-test-h2', 1100, 60, 0)
+    await insertUsage('agent-push-test-h2', 1000, 20, 0)
+    await insertUsage('agent-push-test-h2', 1100, 60, 0)
     const [row] = await mine('agent-push-test-h2')
     expect(row).toMatchObject({ token_type: 'input', bucket: 3, n: 2, total: 80, min_value: 20, max_value: 60 })
   })
 
   it('keeps the input and the output side apart and skips a zero value (no observation)', async () => {
-    insertUsage('agent-push-test-h3', 1000, 100, 0)
-    insertUsage('agent-push-test-h3', 1100, 0, 7)
-    insertUsage('agent-push-test-h3', 1200, 0, 0)
+    await insertUsage('agent-push-test-h3', 1000, 100, 0)
+    await insertUsage('agent-push-test-h3', 1100, 0, 7)
+    await insertUsage('agent-push-test-h3', 1200, 0, 0)
     const rows = await mine('agent-push-test-h3')
     expect(rows.map(r => `${r.token_type}:${r.n}:${r.total}`).sort()).toEqual(['input:1:100', 'output:1:7'])
   })
 
   it('uses the same window as the sums: lower bound exclusive, upper bound inclusive', async () => {
-    insertUsage('agent-push-test-h4', 1000, 10, 0) // at since: excluded
-    insertUsage('agent-push-test-h4', 2000, 10, 0) // at until: included
-    insertUsage('agent-push-test-h4', 2001, 10, 0) // after until: excluded
+    await insertUsage('agent-push-test-h4', 1000, 10, 0) // at since: excluded
+    await insertUsage('agent-push-test-h4', 2000, 10, 0) // at until: included
+    await insertUsage('agent-push-test-h4', 2001, 10, 0) // after until: excluded
     const rows = await mine('agent-push-test-h4', 1000, 2000)
     expect(rows.reduce((acc, r) => acc + r.n, 0)).toBe(1)
   })
 
   it('groups by agent, model and tenant', async () => {
     // token_usage is unique on (agent, session, timestamp, input, output): vary the counts
-    insertUsage('agent-push-test-h5', 1000, 10, 0, 'claude-sonnet-5', 'default')
-    insertUsage('agent-push-test-h5', 1000, 11, 0, 'claude-opus-5', 'default')
-    insertUsage('agent-push-test-h5', 1000, 12, 0, 'claude-sonnet-5', 'tenant-b')
+    await insertUsage('agent-push-test-h5', 1000, 10, 0, 'claude-sonnet-5', 'default')
+    await insertUsage('agent-push-test-h5', 1000, 11, 0, 'claude-opus-5', 'default')
+    await insertUsage('agent-push-test-h5', 1000, 12, 0, 'claude-sonnet-5', 'tenant-b')
     expect(await mine('agent-push-test-h5')).toHaveLength(3)
   })
 
   it('adds up to the same tokens as sumTokenUsageWindow for input and output', async () => {
-    insertUsage('agent-push-test-h6', 1000, 7, 3)
-    insertUsage('agent-push-test-h6', 1100, 5000, 900)
-    insertUsage('agent-push-test-h6', 1200, 123456, 0)
+    await insertUsage('agent-push-test-h6', 1000, 7, 3)
+    await insertUsage('agent-push-test-h6', 1100, 5000, 900)
+    await insertUsage('agent-push-test-h6', 1200, 123456, 0)
     const hist = await mine('agent-push-test-h6')
     const sum = (await sumTokenUsageWindow(0, 2000)).find(r => r.agent === 'agent-push-test-h6')!
     const total = (type: string) => hist.filter(r => r.token_type === type).reduce((acc, r) => acc + r.total, 0)
@@ -267,7 +259,7 @@ describe('tokenUsageHistogramWindow', () => {
   })
 
   it('returns nothing when the window is empty', async () => {
-    insertUsage('agent-push-test-h7', 5000, 10, 10)
+    await insertUsage('agent-push-test-h7', 5000, 10, 10)
     expect(await mine('agent-push-test-h7', 0, 100)).toEqual([])
   })
 })

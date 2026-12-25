@@ -104,10 +104,10 @@ export async function fleetRowExists(table: FleetImportTable, row: RowLike, ops:
  * schedule, a cleared last_run_at) are the caller's to put in the row.
  * Returns how many rows were inserted.
  *
- * The loop is one transaction of its own (a savepoint when the caller already holds one): the "does a row like
- * this exist" read and the insert after it must not be split by another caller's write, which the synchronous
- * version could not be. Without it two overlapping imports both see "absent" and insert the same memory twice.
- * Every statement of the loop runs on the transaction handle of that transaction, never on `dbx`; `ops` is where the
+ * The loop is one transaction of its own (a savepoint when the caller already holds one), so it lands as a whole or not
+ * at all. That is all it gives: it does not keep out another transaction. Two overlapping calls can both read "absent"
+ * and insert the same memory twice on PostgreSQL. One import at a time is the caller's job (`importFleet` in
+ * web/fleet-transfer.ts refuses a second apply while one runs). Every statement of the loop runs on the transaction handle of that transaction, never on `dbx`; `ops` is where the
  * transaction is opened from (`dbx` by default, or the handle of a transaction the caller holds).
  */
 export async function importFleetRows(table: FleetImportTable, rows: readonly RowLike[], ops: Dbx | Tx = dbx): Promise<number> {
@@ -153,8 +153,9 @@ export async function rebuildMemoriesFts(ops: SqlOps = dbx): Promise<void> {
 }
 
 /**
- * Run `fn` in one transaction; any throw or rejection rolls every write back. The body holds the connection's
- * transaction lock from BEGIN to COMMIT: only calls on the handle and pure row policy in it, no other I/O. `fn`
+ * Run `fn` in one transaction; any throw or rejection rolls every write back. It does not wait for another transaction:
+ * on PostgreSQL two imports can overlap, and running one at a time is the caller's job (see `importFleetRows`). The body
+ * keeps a connection from BEGIN to COMMIT: only calls on the handle and pure row policy in it, no other I/O. `fn`
  * receives the transaction handle and every database call of the body runs on it: on Postgres a call on the outer
  * `dbx` inside a transaction body is refused (the strict rule), and on SQLite a call without the handle would only
  * work through the facade's ambient scope.

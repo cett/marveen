@@ -22,11 +22,13 @@ vi.mock('../config.js', () => ({ PROJECT_ROOT: TMP_ROOT, STORE_DIR, DB_FILENAME:
 const { mockNotifyChannel } = vi.hoisted(() => ({ mockNotifyChannel: vi.fn().mockResolvedValue(true) }))
 vi.mock('../notify.js', () => ({ deliverToChannel: mockNotifyChannel, notifyChannel: vi.fn() }))
 
-import { initDatabase, getDb } from '../db.js'
 import { evaluateBudgets, type BudgetStatus } from '../costops/budget-alert.js'
 import { runBudgetAlertCheck } from '../costops/budget-alert-runner.js'
 import type { CostOpsConfig, BudgetEntry } from '../costops/config.js'
 import { replaceCostBudgets } from '../db/cost-budgets.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 const COSTOPS_CONFIG_PATH = join(STORE_DIR, 'costops-config.json')
 const STATE_PATH = join(STORE_DIR, 'budget-alert-state.json')
@@ -51,52 +53,50 @@ function config(budgets: BudgetEntry[]): CostOpsConfig {
   return { version: 1, currency: 'HUF', fixed_costs: [], budgets }
 }
 
-function insertRawUsage(agent: string, timestampSec: number, tokens: Partial<{
+async function insertRawUsage(agent: string, timestampSec: number, tokens: Partial<{
   input_tokens: number; output_tokens: number; cache_read_tokens: number
   cache_creation_tokens: number; thinking_tokens: number; tenant_id: string
-}>): void {
-  const db = getDb()
+}>): Promise<void> {
   const tenant_id = tokens.tenant_id ?? 'default'
-  db.prepare(`
+  await dbx.run(`
     INSERT INTO token_usage
       (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
-    VALUES (@agent, @session_id, @timestamp, @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @thinking_tokens, 'test-model', @tenant_id)
-  `).run({
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'test-model', ?)
+  `,
     agent,
-    session_id: `sess-${agent}-${tenant_id}-${timestampSec}`,
-    timestamp: timestampSec,
-    input_tokens: tokens.input_tokens ?? 0,
-    output_tokens: tokens.output_tokens ?? 0,
-    cache_read_tokens: tokens.cache_read_tokens ?? 0,
-    cache_creation_tokens: tokens.cache_creation_tokens ?? 0,
-    thinking_tokens: tokens.thinking_tokens ?? 0,
+    `sess-${agent}-${tenant_id}-${timestampSec}`,
+    timestampSec,
+    tokens.input_tokens ?? 0,
+    tokens.output_tokens ?? 0,
+    tokens.cache_read_tokens ?? 0,
+    tokens.cache_creation_tokens ?? 0,
+    tokens.thinking_tokens ?? 0,
     tenant_id,
-  })
+  )
 }
 
-function insertMonthlyRollup(month: string, agent: string, tokens: Partial<{
+async function insertMonthlyRollup(month: string, agent: string, tokens: Partial<{
   input_tokens: number; output_tokens: number; cache_read_tokens: number
-  cache_creation_tokens: number; thinking_tokens: number
-}>): void {
-  const db = getDb()
-  db.prepare(`
+  cache_creation_tokens: number; thinking_tokens: number; tenant_id: string
+}>): Promise<void> {
+  await dbx.run(`
     INSERT INTO token_usage_monthly
-      (month, agent, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, session_count, row_count)
-    VALUES (@month, @agent, 'test-model', @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @thinking_tokens, 1, 1)
-  `).run({
+      (month, agent, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, session_count, row_count, tenant_id)
+    VALUES (?, ?, 'test-model', ?, ?, ?, ?, ?, 1, 1, ?)
+  `,
     month,
     agent,
-    input_tokens: tokens.input_tokens ?? 0,
-    output_tokens: tokens.output_tokens ?? 0,
-    cache_read_tokens: tokens.cache_read_tokens ?? 0,
-    cache_creation_tokens: tokens.cache_creation_tokens ?? 0,
-    thinking_tokens: tokens.thinking_tokens ?? 0,
-  })
+    tokens.input_tokens ?? 0,
+    tokens.output_tokens ?? 0,
+    tokens.cache_read_tokens ?? 0,
+    tokens.cache_creation_tokens ?? 0,
+    tokens.thinking_tokens ?? 0,
+    tokens.tenant_id ?? 'default',
+  )
 }
 
 beforeEach(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
   mockNotifyChannel.mockClear()
   try { rmSync(COSTOPS_CONFIG_PATH) } catch { /* fine */ }
   try { rmSync(STATE_PATH) } catch { /* fine */ }
@@ -106,7 +106,7 @@ afterAll(() => rmSync(TMP_ROOT, { recursive: true, force: true }))
 
 describe('evaluateBudgets', () => {
   it('reports ok when spend is well under the warning threshold', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100, output_tokens: 50 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100, output_tokens: 50 })
     const [status] = await evaluateBudgets(config([budget({ amount: 1000 })]), NOW_MS)
     expect(status.spent).toBe(150)
     expect(status.ratio).toBeCloseTo(0.15)
@@ -117,34 +117,35 @@ describe('evaluateBudgets', () => {
   it('sums BOTH raw token_usage and rolled-up token_usage_monthly for the current month (no double count)', async () => {
     // Half the month already aggregated (as pruneTokenUsage would do if
     // retention were shorter), half still raw -- both must count.
-    insertMonthlyRollup('2026-09', 'agent-a', { input_tokens: 300, output_tokens: 100 })
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 200, output_tokens: 50 })
+    await insertMonthlyRollup('2026-09', 'agent-a', { input_tokens: 300, output_tokens: 100 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 200, output_tokens: 50 })
     const [status] = await evaluateBudgets(config([budget({ amount: 1000 })]), NOW_MS)
     expect(status.spent).toBe(300 + 100 + 200 + 50)
   })
 
   it('ignores usage from other months', async () => {
     const augustSec = Math.floor(new Date('2026-08-15T12:00:00').getTime() / 1000)
-    insertRawUsage('agent-a', augustSec, { input_tokens: 900, output_tokens: 900 })
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 10, output_tokens: 10 })
+    await insertRawUsage('agent-a', augustSec, { input_tokens: 900, output_tokens: 900 })
+    await insertMonthlyRollup('2026-08', 'agent-a', { input_tokens: 700, output_tokens: 700 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 10, output_tokens: 10 })
     const [status] = await evaluateBudgets(config([budget({ amount: 1000 })]), NOW_MS)
     expect(status.spent).toBe(20)
   })
 
   it('reaches warning level at the configured threshold', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 850 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 850 })
     const [status] = await evaluateBudgets(config([budget({ amount: 1000, warning_threshold: 0.8, hard_threshold: 1.0 })]), NOW_MS)
     expect(status.level).toBe('warning')
   })
 
   it('reaches hard level once spend meets the hard threshold', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     const [status] = await evaluateBudgets(config([budget({ amount: 1000, hard_threshold: 1.0 })]), NOW_MS)
     expect(status.level).toBe('hard')
   })
 
   it('marks blocked only when hard level AND block_on_hard is set', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     const [withFlag] = await evaluateBudgets(config([budget({ amount: 1000, block_on_hard: true })]), NOW_MS)
     expect(withFlag.level).toBe('hard')
     expect(withFlag.blocked).toBe(true)
@@ -154,8 +155,9 @@ describe('evaluateBudgets', () => {
   })
 
   it('scopes to a single agent when scope is "agent"', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100 })
-    insertRawUsage('agent-b', NOW_SEC, { input_tokens: 900 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100 })
+    await insertRawUsage('agent-b', NOW_SEC, { input_tokens: 900 })
+    await insertMonthlyRollup('2026-09', 'agent-b', { input_tokens: 500 })
     const [status] = await evaluateBudgets(config([budget({ id: 'agent-a-monthly', scope: 'agent', scope_ref: 'agent-a', amount: 1000 })]),
       NOW_MS,
     )
@@ -163,8 +165,9 @@ describe('evaluateBudgets', () => {
   })
 
   it('scopes to a single tenant when scope is "tenant" (other tenants excluded)', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100, tenant_id: 'acme' })
-    insertRawUsage('agent-b', NOW_SEC, { input_tokens: 900, tenant_id: 'other-tenant' })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 100, tenant_id: 'acme' })
+    await insertRawUsage('agent-b', NOW_SEC, { input_tokens: 900, tenant_id: 'other-tenant' })
+    await insertMonthlyRollup('2026-09', 'agent-b', { input_tokens: 500, tenant_id: 'other-tenant' })
     const [status] = await evaluateBudgets(config([budget({ id: 'acme-monthly', scope: 'tenant', scope_ref: 'acme', amount: 1000 })]),
       NOW_MS,
     )
@@ -172,21 +175,21 @@ describe('evaluateBudgets', () => {
   })
 
   it('fails open (ok, spent 0) for a tenant-scope budget missing scope_ref', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000, tenant_id: 'acme' })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000, tenant_id: 'acme' })
     const [status] = await evaluateBudgets(config([budget({ scope: 'tenant', amount: 1000 })]), NOW_MS)
     expect(status.level).toBe('ok')
     expect(status.spent).toBe(0)
   })
 
   it('fails open (ok, spent 0) for an agent-scope budget missing scope_ref', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
     const [status] = await evaluateBudgets(config([budget({ scope: 'agent', amount: 1000 })]), NOW_MS)
     expect(status.level).toBe('ok')
     expect(status.spent).toBe(0)
   })
 
   it('fails open for scopes with no token-volume equivalent (source/provider/product)', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
     for (const scope of ['source', 'provider', 'product'] as const) {
       const [status] = await evaluateBudgets(config([budget({ scope, amount: 1000 })]), NOW_MS)
       expect(status.level).toBe('ok')
@@ -194,7 +197,7 @@ describe('evaluateBudgets', () => {
   })
 
   it('fails open for a zero/unset amount instead of dividing by zero', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 5000 })
     const [status] = await evaluateBudgets(config([budget({ amount: 0 })]), NOW_MS)
     expect(status.level).toBe('ok')
     expect(Number.isFinite(status.ratio)).toBe(true)
@@ -216,7 +219,7 @@ describe('runBudgetAlertCheck: the cooldown follows the delivery', () => {
   })
 
   it('a delivered alert sets the cooldown: a second run inside the window does not send again', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     await writeConfig([budget({ amount: 1000 })])
     const first = await runBudgetAlertCheck(NOW_MS)
     expect(first.undelivered).toEqual([])
@@ -225,7 +228,7 @@ describe('runBudgetAlertCheck: the cooldown follows the delivery', () => {
   })
 
   it('an alert that did not arrive sets no cooldown: the next run sends again and reports the id as undelivered', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     await writeConfig([budget({ amount: 1000 })])
     mockNotifyChannel.mockResolvedValue(false)
     const first = await runBudgetAlertCheck(NOW_MS)
@@ -236,7 +239,7 @@ describe('runBudgetAlertCheck: the cooldown follows the delivery', () => {
   })
 
   it('of two budgets, only the delivered one gets a cooldown', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 2000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 2000 })
     await writeConfig([budget({ id: 'b-ok-channel', name: 'OK-CHANNEL', amount: 1000 }), budget({ id: 'b-no-channel', name: 'NO-CHANNEL', amount: 1000 })])
     // the delivery answer depends on the message, not on the order the budgets are evaluated in
     mockNotifyChannel.mockImplementation((text: string) => Promise.resolve(text.includes('OK-CHANNEL')))
@@ -266,7 +269,7 @@ describe('runBudgetAlertCheck', () => {
   })
 
   it('notifies once for a hard-level budget and persists cooldown state', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     await writeConfig([budget({ amount: 1000 })])
 
     await runBudgetAlertCheck(NOW_MS)
@@ -278,7 +281,7 @@ describe('runBudgetAlertCheck', () => {
   })
 
   it('does not re-notify within the hard cooldown window (6h)', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     await writeConfig([budget({ amount: 1000 })])
 
     await runBudgetAlertCheck(NOW_MS)
@@ -289,7 +292,7 @@ describe('runBudgetAlertCheck', () => {
   })
 
   it('re-notifies once the hard cooldown window has elapsed', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 1000 })
     await writeConfig([budget({ amount: 1000 })])
 
     await runBudgetAlertCheck(NOW_MS)
@@ -300,7 +303,7 @@ describe('runBudgetAlertCheck', () => {
   })
 
   it('does not notify for a budget still at ok level', async () => {
-    insertRawUsage('agent-a', NOW_SEC, { input_tokens: 10 })
+    await insertRawUsage('agent-a', NOW_SEC, { input_tokens: 10 })
     await writeConfig([budget({ amount: 1000 })])
 
     await runBudgetAlertCheck(NOW_MS)

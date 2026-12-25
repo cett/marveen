@@ -1,14 +1,13 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createAgentMessage,
   markMessageDelivered,
   closeMessagesWithoutDelivery,
   getAgentMessage,
-  getDb,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+const { dbx } = useTestDb()
 
 // The queue is the only record of what actually went out. On 2026-07-27 an
 // operator cleared a backlog with raw SQL that set status without a timestamp,
@@ -34,8 +33,10 @@ describe('delivered rows always carry a timestamp', () => {
     const target = to()
     const m1 = await createAgentMessage('a', target, 'elavult')
     const m2 = await createAgentMessage('b', target, 'szintén elavult')
+    const kept = await createAgentMessage('a', target, 'ez maradjon')
 
     expect(await closeMessagesWithoutDelivery([m1.id, m2.id], 'stale backlog after restart')).toBe(2)
+    expect(await getAgentMessage(kept.id)).toMatchObject({ status: 'pending', delivered_at: null, result: null })
 
     for (const id of [m1.id, m2.id]) {
       const row = await getAgentMessage(id)
@@ -66,7 +67,7 @@ describe('delivered rows always carry a timestamp', () => {
     // is the only thing standing between a cleanup and a dishonest log.
     const m = await createAgentMessage('a', to(), 'nyers SQL-lel lezárva')
 
-    getDb().exec(`UPDATE agent_messages SET status = 'delivered' WHERE id = ${m.id}`)
+    await dbx.run("UPDATE agent_messages SET status = 'delivered' WHERE id = ?", m.id)
 
     const row = await getAgentMessage(m.id)
     expect(row?.status).toBe('delivered')
@@ -83,7 +84,7 @@ describe('delivered rows always carry a timestamp', () => {
     const stamp = (await getAgentMessage(real.id))?.delivered_at
 
     const flipped = await createAgentMessage('a', to(), 'nyersen lezárva')
-    getDb().exec(`UPDATE agent_messages SET status = 'delivered' WHERE id = ${flipped.id}`)
+    await dbx.run("UPDATE agent_messages SET status = 'delivered' WHERE id = ?", flipped.id)
 
     const after = await getAgentMessage(real.id)
     expect(after?.delivered_at).toBe(stamp)

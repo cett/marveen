@@ -1,20 +1,21 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import {
-  initDatabase,
-  getDb,
+  dbx,
   saveAgentMemory,
   getAgentMemories,
   updateMemory,
   clearMemoryCache,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // Regression guards for two ways the agent-memory listing could serve a stale
 // or silently incomplete picture. Both matter most right after a restart: a
 // fresh session builds its idea of "what am I supposed to be doing" from this
 // listing, and neither failure mode is visible in the response.
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 beforeEach(() => {
@@ -96,14 +97,13 @@ describe('getAgentMemories category filtering', () => {
   const AGENT = 'category-limit-agent'
 
   it('returns a hot memory that falls outside the most-recent N rows', async () => {
-    const db = getDb()
     // One hot memory, then enough newer warm ones to push it past the limit.
     const { id: hotId } = await saveAgentMemory(AGENT, 'Priority: ship the thing', 'hot', 'prio')
     // accessed_at drives the ORDER BY; make the hot one genuinely the oldest.
-    db.prepare('UPDATE memories SET accessed_at = ? WHERE id = ?').run(1000, hotId)
+    await dbx.run('UPDATE memories SET accessed_at = ? WHERE id = ?', 1000, hotId)
     for (let i = 0; i < 10; i++) {
       const { id } = await saveAgentMemory(AGENT, `Filler ${i}`, 'warm', 'filler')
-      db.prepare('UPDATE memories SET accessed_at = ? WHERE id = ?').run(2000 + i, id)
+      await dbx.run('UPDATE memories SET accessed_at = ? WHERE id = ?', 2000 + i, id)
     }
     clearMemoryCache()
 

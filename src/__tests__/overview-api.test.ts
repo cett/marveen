@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { initDatabase, getDb, createApproval, createSkill, createTenant, setTenantAgentAvailability, upsertOtelSpan } from '../db.js'
+import { describe, it, expect, vi } from 'vitest'
+import { createApproval, createSkill, createTenant, setTenantAgentAvailability, upsertOtelSpan } from '../db.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { runAs } from '../db/context.js'
 import { logger } from '../logger.js'
+import { testDdl, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/agent-config.js', () => ({
   agentDir: () => '/tmp/agent-a',
@@ -44,9 +46,7 @@ function fakeCtx(
   return { ctx, out }
 }
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
 // ---------------------------------------------------------------------------
 // Response shape
@@ -90,13 +90,8 @@ describe('GET /api/overview — response shape', () => {
   })
 
   it('artifacts.count reflects the number of rows in the artifacts table', async () => {
-    const db = getDb()
-    db.prepare(
-      "INSERT INTO artifacts (agent_id, title, kind, mime, content, meta) VALUES ('agent-a','Test A','text','text/plain',X'68656C6C6F','{}')"
-    ).run()
-    db.prepare(
-      "INSERT INTO artifacts (agent_id, title, kind, mime, content, meta) VALUES ('agent-b','Test B','html','text/html',X'3C68313E','{}')"
-    ).run()
+    await dbx.run("INSERT INTO artifacts (agent_id, title, kind, mime, content, meta) VALUES ('agent-a','Test A','text','text/plain',?,'{}')", Buffer.from('hello'))
+    await dbx.run("INSERT INTO artifacts (agent_id, title, kind, mime, content, meta) VALUES ('agent-b','Test B','html','text/html',?,'{}')", Buffer.from('<h1>'))
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -117,6 +112,7 @@ describe('GET /api/overview — response shape', () => {
   it('each agent in list has lastActive field', async () => {
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
+    expect(out.body.agents.list.length).toBeGreaterThan(0)
     for (const a of out.body.agents.list) {
       expect(Object.prototype.hasOwnProperty.call(a, 'lastActive')).toBe(true)
     }
@@ -125,17 +121,14 @@ describe('GET /api/overview — response shape', () => {
   // Fix-revert proof: if we remove the activity agent field, this fails.
   it('each activity item has an agent field', async () => {
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','test memory','semantic',1.0,'warm','test',?,?)"
-    ).run(now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','test memory','semantic',1.0,'warm','test',?,?)", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
     const activityItems = out.body.activity
-    if (activityItems.length > 0) {
-      for (const item of activityItems) {
-        expect(Object.prototype.hasOwnProperty.call(item, 'agent')).toBe(true)
-      }
+    expect(activityItems.length).toBeGreaterThan(0)
+    for (const item of activityItems) {
+      expect(Object.prototype.hasOwnProperty.call(item, 'agent')).toBe(true)
     }
   })
 })
@@ -156,9 +149,7 @@ describe('GET /api/overview — tokensToday', () => {
     startOfDay.setHours(0, 0, 0, 0)
     const todaySec = Math.floor(startOfDay.getTime() / 1000) + 3600
 
-    getDb().prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,1000,200,0,0)"
-    ).run(todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,1000,200,0,0)", todaySec)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -171,9 +162,7 @@ describe('GET /api/overview — tokensToday', () => {
     startOfDay.setHours(0, 0, 0, 0)
     const yesterdaySec = Math.floor(startOfDay.getTime() / 1000) - 3600
 
-    getDb().prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,500,100,0,0)"
-    ).run(yesterdaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,500,100,0,0)", yesterdaySec)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -186,20 +175,20 @@ describe('GET /api/overview — tokensToday', () => {
 // ---------------------------------------------------------------------------
 
 describe('GET /api/overview — tasksToday tenant scoping', () => {
-  function seedSchedule(id: string, tenantId: string, agent: string): void {
-    getDb().prepare("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', ?, ?, 0, 0)").run(id, agent, tenantId)
+  async function seedSchedule(id: string, tenantId: string, agent: string): Promise<void> {
+    await dbx.run("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', ?, ?, 0, 0)", id, agent, tenantId)
   }
-  function seedRun(name: string, agent: string): void {
-    getDb().prepare("INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, 'fired')").run(name, agent, Date.now())
+  async function seedRun(name: string, agent: string): Promise<void> {
+    await dbx.run("INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, 'fired')", name, agent, Date.now())
   }
 
   it('admin with ?tenant filter counts only the runs of that tenant\'s schedules', async () => {
     await createTenant('tenant-a', 'Tenant A')
     await createTenant('tenant-b', 'Tenant B')
-    seedSchedule('t1', 'tenant-a', 'agent-a')
-    seedSchedule('t2', 'tenant-b', 'agent-b')
-    seedRun('t1', 'agent-a')
-    seedRun('t2', 'agent-b')
+    await seedSchedule('t1', 'tenant-a', 'agent-a')
+    await seedSchedule('t2', 'tenant-b', 'agent-b')
+    await seedRun('t1', 'agent-a')
+    await seedRun('t2', 'agent-b')
 
     const { ctx, out } = fakeCtx('/api/overview?tenant=tenant-a', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -211,8 +200,8 @@ describe('GET /api/overview — tasksToday tenant scoping', () => {
 
   it('a tenant with no schedules returns 0 tasksToday, not an error', async () => {
     await createTenant('tenant-empty', 'Empty Tenant')
-    seedSchedule('t1', 'default', 'agent-a')
-    seedRun('t1', 'agent-a')
+    await seedSchedule('t1', 'default', 'agent-a')
+    await seedRun('t1', 'agent-a')
 
     const { ctx, out } = fakeCtx('/api/overview?tenant=tenant-empty', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -224,10 +213,10 @@ describe('GET /api/overview — tasksToday tenant scoping', () => {
     await createTenant('tenant-b', 'Tenant B')
     await setTenantAgentAvailability('tenant-a', 'shared-agent', true)
     await setTenantAgentAvailability('tenant-b', 'shared-agent', true) // 2 enabled rows -> '_multi_'
-    seedSchedule('ta', 'tenant-a', 'shared-agent')
-    seedSchedule('tb', 'tenant-b', 'shared-agent')
-    seedRun('ta', 'shared-agent')
-    seedRun('tb', 'shared-agent')
+    await seedSchedule('ta', 'tenant-a', 'shared-agent')
+    await seedSchedule('tb', 'tenant-b', 'shared-agent')
+    await seedRun('ta', 'shared-agent')
+    await seedRun('tb', 'shared-agent')
 
     const a = fakeCtx('/api/overview?tenant=tenant-a', 'GET', { role: 'admin' })
     await tryHandleOverview(a.ctx)
@@ -244,18 +233,13 @@ describe('GET /api/overview — tasksToday tenant scoping', () => {
 
 describe('GET /api/overview — tokensToday tenant scoping', () => {
   it('admin with ?tenant filter counts only that tenant\'s token_usage rows', async () => {
-    const db = getDb()
     await createTenant('tenant-a', 'Tenant A')
     const startOfDay = new Date()
     startOfDay.setHours(0, 0, 0, 0)
     const todaySec = Math.floor(startOfDay.getTime() / 1000) + 3600
 
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')"
-    ).run(todaySec)
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-b','s2',?,500,100,'tenant-b')"
-    ).run(todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')", todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-b','s2',?,500,100,'tenant-b')", todaySec)
 
     const { ctx, out } = fakeCtx('/api/overview?tenant=tenant-a', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -264,18 +248,13 @@ describe('GET /api/overview — tokensToday tenant scoping', () => {
   })
 
   it('"_multi_" (shared-agent) token_usage rows are excluded from a tenant\'s scoped view', async () => {
-    const db = getDb()
     await createTenant('tenant-a', 'Tenant A')
     const startOfDay = new Date()
     startOfDay.setHours(0, 0, 0, 0)
     const todaySec = Math.floor(startOfDay.getTime() / 1000) + 3600
 
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')"
-    ).run(todaySec)
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('shared-agent','s2',?,9000,900,'_multi_')"
-    ).run(todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')", todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('shared-agent','s2',?,9000,900,'_multi_')", todaySec)
 
     const { ctx, out } = fakeCtx('/api/overview?tenant=tenant-a', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -284,17 +263,12 @@ describe('GET /api/overview — tokensToday tenant scoping', () => {
   })
 
   it('admin without ?tenant filter sees "_multi_" rows too (fleet-wide total)', async () => {
-    const db = getDb()
     const startOfDay = new Date()
     startOfDay.setHours(0, 0, 0, 0)
     const todaySec = Math.floor(startOfDay.getTime() / 1000) + 3600
 
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')"
-    ).run(todaySec)
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('shared-agent','s2',?,9000,900,'_multi_')"
-    ).run(todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('agent-a','s1',?,1000,200,'tenant-a')", todaySec)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id) VALUES ('shared-agent','s2',?,9000,900,'_multi_')", todaySec)
 
     const { ctx, out } = fakeCtx('/api/overview', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -318,7 +292,7 @@ describe('GET /api/overview — pendingApprovals', () => {
     await createApproval({ id: 'ap-1', agent_id: 'agent-a', category: 'test', action_description: 'do something' })
     await createApproval({ id: 'ap-2', agent_id: 'agent-a', category: 'test', action_description: 'do something else' })
     // Resolve one
-    getDb().prepare("UPDATE approvals SET status='approved', resolved_at=? WHERE id='ap-2'").run(Math.floor(Date.now() / 1000))
+    await runAs.admin('http-admin', () => dbx.run("UPDATE approvals SET status='approved', resolved_at=? WHERE id='ap-2'", Math.floor(Date.now() / 1000)))
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -358,9 +332,7 @@ describe('GET /api/overview — unreadMessages', () => {
 
   it('counts pending agent messages', async () => {
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(
-      "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES ('agent-a','main-agent','hello','pending',?)"
-    ).run(now)
+    await dbx.run("INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES ('agent-a','main-agent','hello','pending',?)", now)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -370,9 +342,7 @@ describe('GET /api/overview — unreadMessages', () => {
 
   it('does not count delivered messages', async () => {
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(
-      "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, delivered_at) VALUES ('agent-a','main-agent','done','delivered',?,?)"
-    ).run(now, now)
+    await dbx.run("INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, delivered_at) VALUES ('agent-a','main-agent','done','delivered',?,?)", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -388,9 +358,7 @@ describe('GET /api/overview — activity feed 4h filter', () => {
   it('includes memories from the last 4h', async () => {
     const now = Math.floor(Date.now() / 1000)
     const recentSec = now - 3600 // 1h ago
-    getDb().prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','recent event','semantic',1.0,'warm','event',?,?)"
-    ).run(recentSec, recentSec)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','recent event','semantic',1.0,'warm','event',?,?)", recentSec, recentSec)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -402,13 +370,13 @@ describe('GET /api/overview — activity feed 4h filter', () => {
   it('excludes memories older than 4h', async () => {
     const now = Math.floor(Date.now() / 1000)
     const oldSec = now - 5 * 3600 // 5h ago
-    getDb().prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','old event','semantic',1.0,'warm','event',?,?)"
-    ).run(oldSec, oldSec)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','old event','semantic',1.0,'warm','event',?,?)", oldSec, oldSec)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at) VALUES ('0','agent-a','new event','semantic',1.0,'warm','event',?,?)", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
     const texts = out.body.activity.map((a: any) => a.text)
+    expect(texts.some((t: string) => t.includes('new event'))).toBe(true)
     expect(texts.some((t: string) => t.includes('old event'))).toBe(false)
   })
 })
@@ -425,7 +393,7 @@ describe('GET /api/overview, activity feed approvals', () => {
 
   it('a failing approvals read leaves the feed without them, answers 200 and logs the error', async () => {
     await createApproval({ id: 'ap-feed', agent_id: 'agent-a', category: 'email_send', action_description: 'send the weekly mail' })
-    getDb().exec('ALTER TABLE approvals RENAME COLUMN requested_at TO requested_at_gone')
+    await testDdl(dbx, 'ALTER TABLE approvals RENAME COLUMN requested_at TO requested_at_gone')
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     try {
       const { ctx, out } = fakeCtx('/api/overview')
@@ -458,13 +426,8 @@ describe('GET /api/overview — agents.list lastActive', () => {
   it('reflects the max token_usage timestamp for each agent', async () => {
     const ts1 = Math.floor(Date.now() / 1000) - 100
     const ts2 = Math.floor(Date.now() / 1000) - 50
-    const db = getDb()
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,10,5,0,0)"
-    ).run(ts1)
-    db.prepare(
-      "INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s2',?,10,5,0,0)"
-    ).run(ts2)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s1',?,10,5,0,0)", ts1)
+    await dbx.run("INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens) VALUES ('agent-a','s2',?,10,5,0,0)", ts2)
 
     const { ctx, out } = fakeCtx('/api/overview')
     await tryHandleOverview(ctx)
@@ -508,14 +471,9 @@ describe('GET /api/overview — skills tenant scoping', () => {
 
 describe('GET /api/overview — tenant isolation', () => {
   it('non-admin sees only their own tenant memories in count', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')"
-    ).run(now, now)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')"
-    ).run(now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')", now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview', 'GET', { role: 'agent', tenantId: 'tenant-a' })
     await tryHandleOverview(ctx)
@@ -524,14 +482,9 @@ describe('GET /api/overview — tenant isolation', () => {
   })
 
   it('admin sees all tenants in the global view', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')"
-    ).run(now, now)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')"
-    ).run(now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')", now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -540,14 +493,9 @@ describe('GET /api/overview — tenant isolation', () => {
   })
 
   it('admin with ?tenant filter sees only that tenant', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')"
-    ).run(now, now)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')"
-    ).run(now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-a memory','semantic',1.0,'warm','k',?,?,'tenant-a')", now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','tenant-b memory','semantic',1.0,'warm','k',?,?,'tenant-b')", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview?tenant=tenant-a', 'GET', { role: 'admin' })
     await tryHandleOverview(ctx)
@@ -555,14 +503,9 @@ describe('GET /api/overview — tenant isolation', () => {
   })
 
   it('non-admin activity feed excludes other-tenant memories', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','only mine','semantic',1.0,'warm','k',?,?,'tenant-a')"
-    ).run(now, now)
-    db.prepare(
-      "INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','not mine','semantic',1.0,'warm','k',?,?,'tenant-b')"
-    ).run(now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','only mine','semantic',1.0,'warm','k',?,?,'tenant-a')", now, now)
+    await dbx.run("INSERT INTO memories (chat_id, agent_id, content, sector, salience, category, keywords, created_at, accessed_at, tenant_id) VALUES ('0','agent-a','not mine','semantic',1.0,'warm','k',?,?,'tenant-b')", now, now)
 
     const { ctx, out } = fakeCtx('/api/overview', 'GET', { role: 'agent', tenantId: 'tenant-a' })
     await tryHandleOverview(ctx)
@@ -572,14 +515,9 @@ describe('GET /api/overview — tenant isolation', () => {
   })
 
   it('non-admin unreadMessages counts only own-tenant messages', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-a','agent-b','tenant-a msg','pending',?,'tenant-a')"
-    ).run(now)
-    db.prepare(
-      "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-c','agent-d','tenant-b msg','pending',?,'tenant-b')"
-    ).run(now)
+    await dbx.run("INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-a','agent-b','tenant-a msg','pending',?,'tenant-a')", now)
+    await dbx.run("INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at, tenant_id) VALUES ('agent-c','agent-d','tenant-b msg','pending',?,'tenant-b')", now)
 
     const { ctx, out } = fakeCtx('/api/overview', 'GET', { role: 'agent', tenantId: 'tenant-a' })
     await tryHandleOverview(ctx)

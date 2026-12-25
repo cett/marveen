@@ -1,13 +1,12 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createAgentMessage,
   markMessageDelivered,
   getPendingBacklogByAgent,
-  getDb,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+const { dbx } = useTestDb()
 
 // A queue behind a busy agent grows silently: the router only injects into an
 // idle pane, so an agent that works for an hour accumulates an hour of messages
@@ -22,11 +21,16 @@ describe('getPendingBacklogByAgent', () => {
     const m1 = await createAgentMessage('a', busy, 'régi')
     await createAgentMessage('b', busy, 'újabb')
     // backdate the first one so "oldest" is a real measurement, not a tie
-    getDb().exec(`UPDATE agent_messages SET created_at = created_at - 3600 WHERE id = ${m1.id}`)
+    await dbx.run('UPDATE agent_messages SET created_at = created_at - 3600 WHERE id = ?', m1.id)
+    // a delivered row of the same agent is not backlog, however old
+    const sent = await createAgentMessage('a', busy, 'elment')
+    await dbx.run('UPDATE agent_messages SET created_at = created_at - 86400 WHERE id = ?', sent.id)
+    await markMessageDelivered(sent.id)
 
     const row = (await getPendingBacklogByAgent()).find(r => r.agent === busy)
     expect(row?.pending).toBe(2)
     expect(row?.oldestAgeSeconds).toBeGreaterThanOrEqual(3600)
+    expect(row?.oldestAgeSeconds).toBeLessThan(86400)
   })
 
   it('drops an agent off the list once its queue is drained', async () => {
@@ -45,7 +49,7 @@ describe('getPendingBacklogByAgent', () => {
     const stale = uniq() + '-stale'
     const fresh = uniq() + '-fresh'
     const old = await createAgentMessage('a', stale, 'két órája vár')
-    getDb().exec(`UPDATE agent_messages SET created_at = created_at - 7200 WHERE id = ${old.id}`)
+    await dbx.run('UPDATE agent_messages SET created_at = created_at - 7200 WHERE id = ?', old.id)
     await createAgentMessage('a', fresh, 'most jött')
     await createAgentMessage('b', fresh, 'ez is most jött')
     await createAgentMessage('c', fresh, 'meg ez is')

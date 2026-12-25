@@ -32,7 +32,9 @@
 // also break db-migrations.ts's real migration-file loading). db.js is real too
 // (in-memory SQLite), but unused by this file's assertions directly.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase } from '../db.js'
+import { dbx } from '../db.js'
+import { deleteSystemConfig } from '../db/system-config.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -74,7 +76,7 @@ vi.mock('../config.js', () => ({
   CHANNEL_PROVIDER: 'telegram',
 }))
 vi.mock('../web/vault-bindings.js', () => ({ getBindings: () => [] }))
-// initDatabase(':memory:') below is real, so listVaultBindings/replaceVaultBindings
+// The test database (useTestDb below) is real, so listVaultBindings/replaceVaultBindings
 // (imported by fleet-transfer.ts straight from '../db/vault-bindings.js', not
 // through the '../web/vault-bindings.js' mock above) hit the real vault_bindings
 // table -- no mock needed for those two, only the unrelated web-layer getBindings().
@@ -98,8 +100,10 @@ function clearStoreFile(name: string) {
   if (existsSync(p)) rmSyncReal(p)
 }
 
+// A fresh database each test (the SQLite in-memory one, or a PostgreSQL clone): federation's system_config row starts absent.
+useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:') // fresh in-memory DB each test -- federation's system_config row starts absent
   vi.clearAllMocks()
   clearStoreFile('costops-config.json')
 })
@@ -233,9 +237,8 @@ describe('exportFleet/importFleet -- egressAllowlist (DB-backed)', () => {
     const { exportFleet } = await import('../web/fleet-transfer.js')
     const exported = await exportFleet()
 
-    // Fresh "target" DB: re-init wipes the in-memory DB and re-seeds the 206 defaults.
-    const { initDatabase } = await import('../db.js')
-    initDatabase(':memory:')
+    // Fresh "target": the two source rows are removed (the 206 seeded defaults stay, as a re-initialised database has them).
+    await dbx.run("DELETE FROM egress_allowlist WHERE value IN ('source.example.com', 'shared.example.com')")
     await insertEgressAllowlistEntry({ value: 'target-only.example.com', type: 'domain', tenant_id: 'default', added_by: 'target-op' })
     await insertEgressAllowlistEntry({ value: 'shared.example.com', type: 'domain', tenant_id: 'default', added_by: 'target-op' })
 
@@ -362,8 +365,7 @@ describe('exportFleet/importFleet -- agentsDesired/modelFallback/terminalInputEn
     const { exportFleet } = await import('../web/fleet-transfer.js')
     expect(JSON.parse((await exportFleet()).data).dashboardSettings.terminalInputEnabled).toBe(true)
 
-    const { initDatabase: reinit } = await import('../db.js')
-    reinit(':memory:') // fresh target, toggle defaults back to OFF
+    await deleteSystemConfig('terminal_input_enabled') // fresh target, toggle defaults back to OFF
     const fleetJson = JSON.stringify(baseFleetWith({ terminalInputEnabled: true }))
     const { importFleet } = await import('../web/fleet-transfer.js')
     const applied = await importFleet(fleetJson, { apply: true }) as any

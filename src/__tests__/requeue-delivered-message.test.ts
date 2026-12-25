@@ -1,15 +1,16 @@
 // requeueDeliveredMessage (src/db/agents.ts): the compare-and-set that undoes a delivery. It must move ONLY a row that is
 // still 'delivered', belongs to this agent and carries this tenant; a second call changes nothing; the trace columns and
-// the result are left alone. Real in-memory SQLite, neutral fixtures (agent-a, agent-b, tenant-x).
+// the result are left alone. A real database, neutral fixtures (agent-a, agent-b, tenant-x).
 
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase, createAgentMessage, markMessageDelivered, markMessageDone, markMessageFailed,
+  createAgentMessage, markMessageDelivered, markMessageDone, markMessageFailed,
   requeueDeliveredMessage, getPendingMessages, claimPendingForAgent, setMessageResult,
 } from '../db.js'
-import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { raceOnLockedRow } from './helpers/pg-row-race.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+const { dbx } = useTestDb()
 
 const TRACE = { trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16), parent_span_id: null }
 
@@ -22,8 +23,10 @@ const row = (id: number) => dbx.get<Record<string, unknown>>('SELECT * FROM agen
 
 describe('requeueDeliveredMessage', () => {
   it('turns a delivered row back to pending, clears delivered_at, and the router sees it again', async () => {
+    const other = await delivered('agent-a-1')
     const m = await delivered('agent-a-1')
     expect(await requeueDeliveredMessage(m.id, 'agent-a-1', 'default')).toBe(true)
+    expect((await row(other.id))!.status).toBe('delivered')
     const r = (await row(m.id))!
     expect(r.status).toBe('pending')
     expect(r.delivered_at).toBeNull()
@@ -34,6 +37,16 @@ describe('requeueDeliveredMessage', () => {
     const m = await delivered('agent-a-2')
     expect(await requeueDeliveredMessage(m.id, 'agent-a-2', 'default')).toBe(true)
     expect(await requeueDeliveredMessage(m.id, 'agent-a-2', 'default')).toBe(false)
+    expect((await row(m.id))!.status).toBe('pending')
+  })
+
+  it('two requeues in flight move the row once', async () => {
+    const m = await delivered('agent-a-9')
+    const results = await raceOnLockedRow('SELECT id FROM agent_messages WHERE id = ? FOR UPDATE', [m.id], [
+      () => requeueDeliveredMessage(m.id, 'agent-a-9', 'default'),
+      () => requeueDeliveredMessage(m.id, 'agent-a-9', 'default'),
+    ])
+    expect(results.sort()).toEqual([false, true])
     expect((await row(m.id))!.status).toBe('pending')
   })
 
@@ -70,7 +83,9 @@ describe('requeueDeliveredMessage', () => {
   })
 
   it('an unknown id changes nothing', async () => {
+    const other = await delivered('agent-a-6')
     expect(await requeueDeliveredMessage(987654321, 'agent-a-6', 'default')).toBe(false)
+    expect((await row(other.id))!.status).toBe('delivered')
   })
 
   it('leaves the trace columns, the result and completed_at alone: the span closes once, at the real answer', async () => {

@@ -177,12 +177,14 @@ export async function decayMemories(): Promise<void> {
   await dbx.run('UPDATE memories SET salience = CASE WHEN salience * 0.995 < 0.01 THEN 0.01 ELSE salience * 0.995 END WHERE created_at < ?', oneWeekAgo)
 }
 
+// id DESC is the tiebreaker of the OFFSET paging: rows with the same accessed_at must
+// keep their order across pages, or a row can repeat on one page and vanish from the next.
 export async function getMemoriesForChat(chatId: string, limit = 10, tenantId?: string, category?: string, offset = 0): Promise<Memory[]> {
   const tc = tenantId ? ' AND tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
   const cc = category ? ' AND category = ?' : ''
   const cp = category ? [category] : []
-  return dbx.all<Memory>(`SELECT * FROM memories WHERE chat_id = ?${tc}${cc} ORDER BY accessed_at DESC LIMIT ? OFFSET ?`, chatId, ...tp, ...cp, limit, offset)
+  return dbx.all<Memory>(`SELECT * FROM memories WHERE chat_id = ?${tc}${cc} ORDER BY accessed_at DESC, id DESC LIMIT ? OFFSET ?`, chatId, ...tp, ...cp, limit, offset)
 }
 
 // Paired with getMemoriesForChat -- same WHERE clause, no LIMIT/OFFSET, for the
@@ -291,8 +293,8 @@ export async function getAgentMemories(agentId: string, limit: number = 20, cate
   const tc = tenantId ? ' AND tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
   const result = (category
-    ? await dbx.all(`SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared') AND category = ?${tc} ORDER BY accessed_at DESC LIMIT ? OFFSET ?`, agentId, category, ...tp, limit, offset)
-    : await dbx.all(`SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared')${tc} ORDER BY accessed_at DESC LIMIT ? OFFSET ?`, agentId, ...tp, limit, offset)) as Memory[]
+    ? await dbx.all(`SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared') AND category = ?${tc} ORDER BY accessed_at DESC, id DESC LIMIT ? OFFSET ?`, agentId, category, ...tp, limit, offset)
+    : await dbx.all(`SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared')${tc} ORDER BY accessed_at DESC, id DESC LIMIT ? OFFSET ?`, agentId, ...tp, limit, offset)) as Memory[]
   memoryCacheSet(key, result)
   return result
 }

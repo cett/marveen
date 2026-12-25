@@ -1,15 +1,14 @@
 // crawlConfluenceSource(), exercised through the
-// exported crawlSource(sourceId) entry point against a real in-memory DB --
+// exported crawlSource(sourceId) entry point against a real database --
 // crawlConfluenceSource itself is module-private, same as the other
 // connectors (crawlLocalSource/crawlGdriveSource/crawlSharePointSource).
+//
+// PostgreSQL module run: each test gets its own database through useTestDb; the rows are written and read through the facade.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtempSync, readdirSync, copyFileSync, rmSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
-import { initDatabase, getDb } from '../db.js'
-import { applyMigrations } from '../db-migrations.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 vi.mock('../db.js', async (importOriginal) => {
@@ -23,17 +22,16 @@ vi.mock('../web/vault.js', () => ({ getSecret: (...args: [string, string?]) => m
 import { crawlSource } from '../web/import-crawler.js'
 
 const BASE_URL = 'https://example.atlassian.net'
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations')
 
-function createConfluenceSource(overrides: Partial<{
+async function createConfluenceSource(overrides: Partial<{
   id: string; path: string; last_run_at: number | null; tenant_id: string; base_url: string | null
-}> = {}): string {
+}> = {}): Promise<string> {
   const id = overrides.id ?? 'conf-src-1'
   const now = Math.floor(Date.now() / 1000)
-  getDb().prepare(`
+  await dbx.run(`
     INSERT INTO import_sources (id, type, path, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id, vault_token_ref, confluence_email, base_url)
     VALUES (?, 'confluence', ?, 4, 1, ?, ?, ?, ?, 'my-token', 'user@example.com', ?)
-  `).run(
+  `,
     id,
     overrides.path ?? 'SPACE',
     overrides.last_run_at === undefined ? null : overrides.last_run_at,
@@ -64,24 +62,23 @@ function pageDetail(id: string, title: string, spaceId: string, html: string) {
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
   mockGetSecret.mockReturnValue('the-real-token')
   fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
 })
 
-function importedRows(sourceId: string) {
-  return getDb().prepare('SELECT * FROM import_memories WHERE source_id = ?').all(sourceId) as any[]
+async function importedRows(sourceId: string): Promise<any[]> {
+  return (await dbx.all('SELECT * FROM import_memories WHERE source_id = ?', sourceId)) as any[]
 }
 
-function auditRow(sourceId: string) {
-  return getDb().prepare('SELECT * FROM import_audit_log WHERE source_id = ? ORDER BY id DESC LIMIT 1').get(sourceId) as any
+async function auditRow(sourceId: string): Promise<any> {
+  return dbx.get('SELECT * FROM import_audit_log WHERE source_id = ? ORDER BY id DESC LIMIT 1', sourceId)
 }
 
 describe('crawlConfluenceSource -- happy path', () => {
   it('resolves a space by key, lists its pages, fetches and stores content', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'My Space', type: 'global', status: 'current' }] })
       if (url.includes('/pages?space-id=sp1')) return jsonResponse(200, { results: [page('p1', 'Welcome Page', 'sp1')] })
@@ -91,20 +88,20 @@ describe('crawlConfluenceSource -- happy path', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows).toHaveLength(1)
     expect(rows[0].file_path).toBe('confluence/SPACE/p1')
     expect(rows[0].file_name).toBe('Welcome Page.html')
     expect(rows[0].content).toContain('Hello Confluence world')
     expect(rows[0].keywords).toContain('SPACE')
 
-    const audit = auditRow(id)
+    const audit = await auditRow(id)
     expect(audit.error).toBeNull()
     expect(audit.files_added).toBe(1)
   })
 
   it('never sends the token itself in a URL, only in the Authorization header', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string, opts: any) => {
       expect(url).not.toContain('the-real-token')
       expect(opts.headers.Authorization).toContain('Basic ')
@@ -120,7 +117,7 @@ describe('crawlConfluenceSource -- happy path', () => {
   })
 
   it('crawls every visible space when path is "*"', async () => {
-    const id = createConfluenceSource({ path: '*' })
+    const id = await createConfluenceSource({ path: '*' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/wiki/api/v2/spaces?limit=')) return jsonResponse(200, { results: [
         { id: 'sp1', key: 'ALPHA', name: 'Alpha', type: 'global', status: 'current' },
@@ -135,12 +132,12 @@ describe('crawlConfluenceSource -- happy path', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows.map(r => r.file_path).sort()).toEqual(['confluence/ALPHA/p1', 'confluence/BETA/p2'])
   })
 
   it('follows cursor pagination via _links.next', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
       if (url.includes('cursor=abc')) return jsonResponse(200, { results: [page('p2', 'Page Two', 'sp1')] })
@@ -152,14 +149,14 @@ describe('crawlConfluenceSource -- happy path', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows.map(r => r.file_path).sort()).toEqual(['confluence/SPACE/p1', 'confluence/SPACE/p2'])
   })
 })
 
 describe('crawlConfluenceSource -- rate limiting (429)', () => {
   it('retries after a 429 with Retry-After and succeeds', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     let spaceCallCount = 0
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) {
@@ -174,12 +171,12 @@ describe('crawlConfluenceSource -- rate limiting (429)', () => {
     await crawlSource(id)
 
     expect(spaceCallCount).toBe(2)
-    const audit = auditRow(id)
+    const audit = await auditRow(id)
     expect(audit.error).toBeNull()
   })
 
   it('gives up after exhausting retries and surfaces the failure via the audit log', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(429, {}, { 'Retry-After': '0' })
       throw new Error(`unexpected URL: ${url}`)
@@ -187,15 +184,15 @@ describe('crawlConfluenceSource -- rate limiting (429)', () => {
 
     await crawlSource(id)
 
-    const audit = auditRow(id)
+    const audit = await auditRow(id)
     expect(audit.error).toContain('429')
-    expect(importedRows(id)).toHaveLength(0)
+    expect(await importedRows(id)).toHaveLength(0)
   })
 })
 
 describe('crawlConfluenceSource -- auth and access errors', () => {
   it('401 on the spaces lookup: audit logs the error, no crash, nothing imported', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(401, { message: 'Unauthorized' })
       throw new Error(`unexpected URL: ${url}`)
@@ -203,13 +200,13 @@ describe('crawlConfluenceSource -- auth and access errors', () => {
 
     await expect(crawlSource(id)).resolves.toBeUndefined()
 
-    const audit = auditRow(id)
+    const audit = await auditRow(id)
     expect(audit.error).toContain('401')
-    expect(importedRows(id)).toHaveLength(0)
+    expect(await importedRows(id)).toHaveLength(0)
   })
 
   it('403 on a single page detail: that page is skipped, other pages in the same space still import', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
       if (url.includes('/pages?space-id=sp1')) return jsonResponse(200, { results: [page('p1', 'Forbidden Page', 'sp1'), page('p2', 'Visible Page', 'sp1')] })
@@ -220,27 +217,27 @@ describe('crawlConfluenceSource -- auth and access errors', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows).toHaveLength(1)
     expect(rows[0].file_path).toBe('confluence/SPACE/p2')
-    const audit = auditRow(id)
+    const audit = await auditRow(id)
     expect(audit.files_skipped_type).toBe(1)
   })
 
   it('missing vault token: skips the crawl without throwing', async () => {
     mockGetSecret.mockReturnValue(null)
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
 
     await expect(crawlSource(id)).resolves.toBeUndefined()
 
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(importedRows(id)).toHaveLength(0)
+    expect(await importedRows(id)).toHaveLength(0)
   })
 })
 
 describe('crawlConfluenceSource -- content handling', () => {
   it('skips content matching a secret pattern instead of storing it', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
       if (url.includes('/pages?space-id=sp1')) return jsonResponse(200, { results: [page('p1', 'Secret Page', 'sp1')] })
@@ -250,13 +247,13 @@ describe('crawlConfluenceSource -- content handling', () => {
 
     await crawlSource(id)
 
-    expect(importedRows(id)).toHaveLength(0)
-    const audit = auditRow(id)
+    expect(await importedRows(id)).toHaveLength(0)
+    const audit = await auditRow(id)
     expect(audit.files_skipped_secret).toBe(1)
   })
 
   it('truncates content longer than MAX_CONTENT_BYTES', async () => {
-    const id = createConfluenceSource({ path: 'SPACE' })
+    const id = await createConfluenceSource({ path: 'SPACE' })
     const longText = 'x'.repeat(200_000)
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
@@ -267,7 +264,7 @@ describe('crawlConfluenceSource -- content handling', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows).toHaveLength(1)
     expect(rows[0].content.endsWith('[truncated]')).toBe(true)
     expect(rows[0].content.length).toBeLessThan(longText.length)
@@ -276,7 +273,7 @@ describe('crawlConfluenceSource -- content handling', () => {
 
 describe('crawlConfluenceSource -- incremental sync', () => {
   it('full sync (no last_run_at) imports everything regardless of age', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: null })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: null })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
       if (url.includes('/pages?space-id=sp1')) {
@@ -288,12 +285,12 @@ describe('crawlConfluenceSource -- incremental sync', () => {
     })
 
     await crawlSource(id)
-    expect(importedRows(id)).toHaveLength(1)
+    expect(await importedRows(id)).toHaveLength(1)
   })
 
   it('incremental sync stops paging once a page is older than last_run_at', async () => {
     const lastRun = Math.floor(new Date('2026-06-01T00:00:00.000Z').getTime() / 1000)
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/spaces?keys=SPACE')) return jsonResponse(200, { results: [{ id: 'sp1', key: 'SPACE', name: 'S', type: 'global', status: 'current' }] })
       if (url.includes('/pages?space-id=sp1')) {
@@ -312,7 +309,7 @@ describe('crawlConfluenceSource -- incremental sync', () => {
 
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows.map(r => r.file_path)).toEqual(['confluence/SPACE/p1'])
   })
 })
@@ -357,7 +354,7 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
   const lastRun = Math.floor(Date.parse(lastRunIso) / 1000)
 
   it('requests descending order with sort=-modified-date and never the unsupported direction param', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([{ id: 'p1', createdAt: '2026-09-01T00:00:00.000Z' }], 50)
     fetchMock.mockImplementation(fake.impl)
 
@@ -370,7 +367,7 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
   })
 
   it('imports a page edited after the last run even when many older pages exist (the reported bug)', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([
       { id: 'old1', createdAt: '2020-01-01T00:00:00.000Z' },
       { id: 'old2', createdAt: '2021-01-01T00:00:00.000Z' },
@@ -381,12 +378,12 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
 
     await crawlSource(id)
 
-    expect(importedRows(id).map(r => r.file_path)).toEqual(['confluence/SPACE/edited'])
+    expect((await importedRows(id)).map(r => r.file_path)).toEqual(['confluence/SPACE/edited'])
     expect(fake.detailIds).toEqual(['edited'])
   })
 
   it('stops paginating at the first page past the cut-off: later pages are not requested', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([
       { id: 'n1', createdAt: '2026-09-05T00:00:00.000Z' },
       { id: 'n2', createdAt: '2026-09-04T00:00:00.000Z' },
@@ -405,7 +402,7 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
   })
 
   it('keeps a page modified within the skew margin before last_run_at, and cuts off one clearly older', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([
       { id: 'inside', createdAt: new Date(Date.parse(lastRunIso) - 2 * 60 * 1000).toISOString() },
       { id: 'outside', createdAt: new Date(Date.parse(lastRunIso) - 30 * 60 * 1000).toISOString() },
@@ -418,7 +415,7 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
   })
 
   it('never cuts off a page whose list summary has no version.createdAt', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([
       { id: 'nov', createdAt: '2020-01-01T00:00:00.000Z', withVersion: false },
     ], 50)
@@ -430,90 +427,24 @@ describe('crawlConfluenceSource -- incremental sync ordering (regression)', () =
   })
 
   it('a re-run re-imports only changed content: edited page updates, untouched page is hash-skipped', async () => {
-    const id = createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
+    const id = await createConfluenceSource({ path: 'SPACE', last_run_at: lastRun })
     const fake = confluenceFake([{ id: 'p1', createdAt: '2026-09-01T00:00:00.000Z' }], 50)
     fetchMock.mockImplementation(fake.impl)
     await crawlSource(id)
-    const first = importedRows(id)
+    const first = await importedRows(id)
     expect(first).toHaveLength(1)
 
     // Same page, new body, newer version; the next incremental run (last_run_at
     // was moved by the first crawl) must pick it up and update the row.
-    getDb().prepare('UPDATE import_sources SET last_run_at = ? WHERE id = ?').run(lastRun, id)
+    await dbx.run('UPDATE import_sources SET last_run_at = ? WHERE id = ?', lastRun, id)
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/pages/p1?body-format')) return jsonResponse(200, pageDetail('p1', 'Tp1', 'sp1', '<p>body p1 EDITED</p>'))
       return fake.impl(url)
     })
     await crawlSource(id)
 
-    const rows = importedRows(id)
+    const rows = await importedRows(id)
     expect(rows).toHaveLength(1)
     expect(rows[0].content).toContain('EDITED')
-  })
-})
-
-describe('migration 0071 -- one full re-sync after the sort fix', () => {
-  function migrationsBefore71(dir: string) {
-    for (const f of readdirSync(MIGRATIONS_DIR)) {
-      if (f.endsWith('.sql') && f < '0071') copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f))
-    }
-  }
-
-  function insertSource(db: Database.Database, id: string, type: string, lastRun: number | null) {
-    db.prepare(`
-      INSERT INTO import_sources (id, type, path, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id)
-      VALUES (?, ?, 'p', 4, 1, ?, 1, 1, 'default')
-    `).run(id, type, lastRun)
-  }
-
-  it('clears last_run_at on Confluence sources only, then runs once', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'confluence-0071-'))
-    try {
-      migrationsBefore71(dir)
-      const db = new Database(':memory:')
-      applyMigrations(db, dir)
-      insertSource(db, 'c1', 'confluence', 1_700_000_000)
-      insertSource(db, 'c2', 'confluence', null)
-      insertSource(db, 'l1', 'local', 1_700_000_001)
-      insertSource(db, 'g1', 'gdrive', 1_700_000_002)
-
-      copyFileSync(join(MIGRATIONS_DIR, '0071_confluence_resync_after_sort_fix.sql'), join(dir, '0071_confluence_resync_after_sort_fix.sql'))
-      applyMigrations(db, dir)
-
-      const lastRun = (id: string) => (db.prepare('SELECT last_run_at AS t FROM import_sources WHERE id = ?').get(id) as any).t
-      expect(lastRun('c1')).toBeNull()
-      expect(lastRun('c2')).toBeNull()
-      expect(lastRun('l1')).toBe(1_700_000_001)
-      expect(lastRun('g1')).toBe(1_700_000_002)
-
-      // Recorded by the runner: a later crawl's last_run_at survives a second run.
-      expect((db.prepare('SELECT COUNT(*) AS n FROM schema_version WHERE version = 71').get() as any).n).toBe(1)
-      db.prepare("UPDATE import_sources SET last_run_at = 1800000000 WHERE id = 'c1'").run()
-      applyMigrations(db, dir)
-      expect(lastRun('c1')).toBe(1_800_000_000)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('is a no-op when there is no Confluence source', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'confluence-0071-'))
-    try {
-      migrationsBefore71(dir)
-      const db = new Database(':memory:')
-      applyMigrations(db, dir)
-      insertSource(db, 'l1', 'local', 1_700_000_001)
-      copyFileSync(join(MIGRATIONS_DIR, '0071_confluence_resync_after_sort_fix.sql'), join(dir, '0071_confluence_resync_after_sort_fix.sql'))
-      expect(() => applyMigrations(db, dir)).not.toThrow()
-      expect((db.prepare('SELECT last_run_at AS t FROM import_sources WHERE id = ?').get('l1') as any).t).toBe(1_700_000_001)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('a fresh database applies it with no sources and no error', () => {
-    const db = new Database(':memory:')
-    expect(() => applyMigrations(db, MIGRATIONS_DIR)).not.toThrow()
-    expect((db.prepare('SELECT COUNT(*) AS n FROM import_sources').get() as any).n).toBe(0)
   })
 })

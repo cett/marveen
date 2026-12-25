@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  initDatabase, getDb,
+  dbx,
   logSkillUsage, getSkillUsageRows, getSkillUsageStats,
   logConfigChange, getRecentConfigChanges,
   logStoreFileEvent, getRecentStoreFileEvents,
@@ -13,32 +13,23 @@ import {
   createApproval,
   pruneConversationLog, pruneAgentMessages,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { asSystem } from './helpers/as-admin.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterAll(() => {
-  // Clean up test-specific rows
-  const db = getDb()
-  db.exec("DELETE FROM skill_usage WHERE agent_id LIKE 'test-%'")
-  db.exec("DELETE FROM config_change_log WHERE actor LIKE 'test-%'")
-  db.exec("DELETE FROM store_file_audit WHERE agent LIKE 'test-%' OR rel_path LIKE 'test/%'")
-  db.exec("DELETE FROM hook_audit_log WHERE agent_id LIKE 'test-hook-agent-%'")
-  db.exec("DELETE FROM otel_spans WHERE trace_id LIKE 'trace-test-%'")
-  db.exec("DELETE FROM agent_messages WHERE from_agent = 'test-from'")
-  db.exec("DELETE FROM approvals WHERE agent_id = 'test-agent-approvals'")
-  db.exec("DELETE FROM conversation_log WHERE agent_id = 'test-convlog-agent'")
-  db.exec("DELETE FROM agent_messages WHERE from_agent = 'test-msg-agent'")
-})
+// Every test gets its own database (useTestDb). The fixtures that earlier tests of this file used to leave behind
+// are set up per test below, so each test reads only what it sets up.
+useTestDb()
 
 // --- Skill Usage ---
 
 describe('logSkillUsage / getSkillUsageRows / getSkillUsageStats', () => {
-  it('logSkillUsage inserts a row', async () => {
+  beforeEach(async () => {
     await logSkillUsage('test-agent-d', 'fleet-dashboard-api', 'tool_call', 'sess-abc')
     await logSkillUsage('test-agent-d', 'fleet-dashboard-api', 'skill_read', null)
     await logSkillUsage('test-agent-d', 'skill-factory', 'tool_call')
+  })
+
+  it('logSkillUsage inserts a row', async () => {
     const rows = await getSkillUsageRows({ agentId: 'test-agent-d' })
     expect(rows.length).toBeGreaterThanOrEqual(3)
     expect(rows[0].skill_name).toBeDefined()
@@ -85,6 +76,8 @@ describe('logConfigChange / getRecentConfigChanges', () => {
   })
 
   it('getRecentConfigChanges respects limit', async () => {
+    await logConfigChange('CHANNEL_TOKEN', 'old-token', 'new-token', 'test-admin')
+    await logConfigChange('MAIN_AGENT_ID', null, 'marveen', 'test-admin')
     const changes = await getRecentConfigChanges(1)
     expect(changes.length).toBe(1)
   })
@@ -107,6 +100,13 @@ describe('logStoreFileEvent / getRecentStoreFileEvents', () => {
 // --- Unified Audit Log Query ---
 
 describe('queryAuditLog', () => {
+  // the config and store rows the queries below look for
+  beforeEach(async () => {
+    await logConfigChange('CHANNEL_TOKEN', 'old-token', 'new-token', 'test-admin')
+    await logConfigChange('MAIN_AGENT_ID', null, 'marveen', 'test-admin')
+    await logStoreFileEvent('test/myfile.json', 'create', 0, 1024, 'test-agent-d')
+  })
+
   it('queries config source', async () => {
     const { entries } = await queryAuditLog({ sources: ['config'], limit: 50 })
     expect(entries.some(e => e.source === 'config')).toBe(true)
@@ -147,7 +147,7 @@ describe('queryAuditLog', () => {
 describe('queryAuditLog pagination (offset + total)', () => {
   const ACTOR = 'test-page-actor'
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     for (let i = 0; i < 25; i++) {
       await logConfigChange(`test-page-key-${i}`, null, String(i), ACTOR)
     }
@@ -206,21 +206,22 @@ describe('pruneAuditLogs', () => {
   // fix -- pruneAuditLogs() must now also sweep it, using its own `ts` column
   // (not created_at, which hook_audit_log doesn't have).
   it('also prunes hook_audit_log rows older than AUDIT_LOG_RETENTION_DAYS', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
     const oldTs = now - 200 * 86400 // well past the 90-day default retention
-    db.prepare(
+    await dbx.run(
       "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict) VALUES (?, ?, ?, ?)",
-    ).run(oldTs, 'test-hook-agent-old', 'PreToolUse', 'allow')
-    db.prepare(
+      oldTs, 'test-hook-agent-old', 'PreToolUse', 'allow',
+    )
+    await dbx.run(
       "INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict) VALUES (?, ?, ?, ?)",
-    ).run(now, 'test-hook-agent-fresh', 'PreToolUse', 'allow')
+      now, 'test-hook-agent-fresh', 'PreToolUse', 'allow',
+    )
 
     await pruneAuditLogs()
 
-    const remaining = db.prepare(
+    const remaining = await dbx.all<{ agent_id: string }>(
       "SELECT agent_id FROM hook_audit_log WHERE agent_id IN ('test-hook-agent-old', 'test-hook-agent-fresh')",
-    ).all() as { agent_id: string }[]
+    )
     const remainingIds = remaining.map(r => r.agent_id)
     expect(remainingIds).not.toContain('test-hook-agent-old')
     expect(remainingIds).toContain('test-hook-agent-fresh')
@@ -231,21 +232,22 @@ describe('pruneAuditLogs', () => {
   // computes its cutoff in ms (a Math.floor(Date.now()/1000) regression here
   // would prune everything, since a second-based cutoff is ~1000x too old).
   it('also prunes otel_spans rows older than OTEL_SPAN_RETENTION_DAYS', async () => {
-    const db = getDb()
     const now = Date.now()
     const oldStartMs = now - 60 * 86400000 // well past the 30-day default retention
-    db.prepare(
+    await dbx.run(
       "INSERT INTO otel_spans (trace_id, span_id, agent_id, operation, start_ms) VALUES (?, ?, ?, ?, ?)",
-    ).run('trace-test-otel-old', 'span-test-otel-old', 'test-otel-agent', 'test.op', oldStartMs)
-    db.prepare(
+      'trace-test-otel-old', 'span-test-otel-old', 'test-otel-agent', 'test.op', oldStartMs,
+    )
+    await dbx.run(
       "INSERT INTO otel_spans (trace_id, span_id, agent_id, operation, start_ms) VALUES (?, ?, ?, ?, ?)",
-    ).run('trace-test-otel-fresh', 'span-test-otel-fresh', 'test-otel-agent', 'test.op', now)
+      'trace-test-otel-fresh', 'span-test-otel-fresh', 'test-otel-agent', 'test.op', now,
+    )
 
     await pruneAuditLogs()
 
-    const remaining = db.prepare(
+    const remaining = await dbx.all<{ trace_id: string }>(
       "SELECT trace_id FROM otel_spans WHERE trace_id IN ('trace-test-otel-old', 'trace-test-otel-fresh')",
-    ).all() as { trace_id: string }[]
+    )
     const remainingIds = remaining.map(r => r.trace_id)
     expect(remainingIds).not.toContain('trace-test-otel-old')
     expect(remainingIds).toContain('trace-test-otel-fresh')
@@ -256,21 +258,22 @@ describe('pruneAuditLogs', () => {
 
 describe('pruneConversationLog / pruneAgentMessages', () => {
   it('pruneConversationLog deletes rows older than MESSAGE_LOG_RETENTION_DAYS', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
     const oldTs = now - 200 * 86400 // well past the 90-day default retention
-    db.prepare(
+    await dbx.run(
       "INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run('test-convlog-agent', 'chat-1', 'in', 'msg-old', 'old message', oldTs)
-    db.prepare(
+      'test-convlog-agent', 'chat-1', 'in', 'msg-old', 'old message', oldTs,
+    )
+    await dbx.run(
       "INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run('test-convlog-agent', 'chat-1', 'in', 'msg-fresh', 'fresh message', now)
+      'test-convlog-agent', 'chat-1', 'in', 'msg-fresh', 'fresh message', now,
+    )
 
     await pruneConversationLog()
 
-    const remaining = db.prepare(
+    const remaining = await dbx.all<{ message_id: string }>(
       "SELECT message_id FROM conversation_log WHERE agent_id = 'test-convlog-agent'",
-    ).all() as { message_id: string }[]
+    )
     const remainingIds = remaining.map(r => r.message_id)
     expect(remainingIds).not.toContain('msg-old')
     expect(remainingIds).toContain('msg-fresh')
@@ -280,21 +283,22 @@ describe('pruneConversationLog / pruneAgentMessages', () => {
   // later is pruned the same as a 'done' one, matching every other age-only
   // prune function in this file.
   it('pruneAgentMessages deletes rows older than MESSAGE_LOG_RETENTION_DAYS regardless of status', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
     const oldTs = now - 200 * 86400
-    db.prepare(
+    await dbx.run(
       "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run('test-msg-agent', 'test-to', 'old pending message', 'pending', oldTs)
-    db.prepare(
+      'test-msg-agent', 'test-to', 'old pending message', 'pending', oldTs,
+    )
+    await dbx.run(
       "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run('test-msg-agent', 'test-to', 'fresh done message', 'done', now)
+      'test-msg-agent', 'test-to', 'fresh done message', 'done', now,
+    )
 
     await pruneAgentMessages()
 
-    const remaining = db.prepare(
+    const remaining = await dbx.all<{ content: string }>(
       "SELECT content FROM agent_messages WHERE from_agent = 'test-msg-agent'",
-    ).all() as { content: string }[]
+    )
     const remainingContents = remaining.map(r => r.content)
     expect(remainingContents).not.toContain('old pending message')
     expect(remainingContents).toContain('fresh done message')
@@ -319,14 +323,16 @@ describe('stampMessageTrace', () => {
 describe('expireTimedOutApprovals', () => {
   it('expires approvals past their timeout', async () => {
     const pastTimeout = Math.floor(Date.now() / 1000) - 10
-    getDb().prepare(
+    await dbx.run(
       `INSERT INTO approvals (id, agent_id, category, action_description, status, timeout_at, requested_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run('test-exp-1', 'test-agent-approvals', 'code_exec', 'run tests', 'pending', pastTimeout, pastTimeout - 100)
-    const count = await expireTimedOutApprovals()
+      'test-exp-1', 'test-agent-approvals', 'code_exec', 'run tests', 'pending', pastTimeout, pastTimeout - 100,
+    )
+    // the timeout sweeper is a named system job (the decision guard, migration 0012, refuses any other context)
+    const count = await asSystem(() => expireTimedOutApprovals())
     expect(count).toBeGreaterThanOrEqual(1)
-    const row = getDb().prepare("SELECT status FROM approvals WHERE id = 'test-exp-1'").get() as any
-    expect(row.status).toBe('timeout')
+    const row = await dbx.get<{ status: string }>("SELECT status FROM approvals WHERE id = 'test-exp-1'")
+    expect(row!.status).toBe('timeout')
   })
 })
 
@@ -352,6 +358,16 @@ describe('upsertOtelSpan / closeOtelSpan / getOtelTrace / listOtelTraces', () =>
   })
 
   it('upsertOtelSpan updates existing span on conflict', async () => {
+    // the row the conflict path updates
+    await upsertOtelSpan({
+      trace_id: traceId,
+      span_id: 'span-a',
+      parent_span_id: null,
+      agent_id: 'test-agent-d',
+      operation: 'test-op',
+      start_ms: Date.now(),
+      attributes: null,
+    })
     await upsertOtelSpan({
       trace_id: traceId,
       span_id: 'span-a',
@@ -386,10 +402,32 @@ describe('upsertOtelSpan / closeOtelSpan / getOtelTrace / listOtelTraces', () =>
   })
 
   it('closeOtelSpan returns false for non-existent span', async () => {
-    expect(await closeOtelSpan('no-trace', 'no-span', 0, 'ok')).toBe(false)
+    // a foreign open span in the same trace: an UPDATE without its WHERE would close it and return true
+    await upsertOtelSpan({
+      trace_id: traceId,
+      span_id: 'span-foreign',
+      parent_span_id: null,
+      agent_id: 'test-agent-d',
+      operation: 'foreign-op',
+      start_ms: Date.now(),
+      attributes: null,
+    })
+    expect(await closeOtelSpan(traceId, 'no-span', 0, 'ok')).toBe(false)
+    const trace = await getOtelTrace(traceId)
+    expect(trace.find(s => s.span_id === 'span-foreign')?.status).toBe('running')
   })
 
   it('listOtelTraces returns summaries of root spans', async () => {
+    // the root span the summary is built from
+    await upsertOtelSpan({
+      trace_id: traceId,
+      span_id: 'span-a',
+      parent_span_id: null,
+      agent_id: 'test-agent-d',
+      operation: 'test-op',
+      start_ms: Date.now(),
+      attributes: null,
+    })
     const traces = await listOtelTraces(50)
     expect(Array.isArray(traces)).toBe(true)
     const mine = traces.find(t => t.trace_id === traceId)

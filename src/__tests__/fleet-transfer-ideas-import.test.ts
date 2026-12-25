@@ -4,7 +4,8 @@
 // Real db.ts (in-memory SQLite) and real node:fs in a throwaway temp dir, as in
 // fleet-transfer-import-sources.test.ts.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -56,8 +57,9 @@ const MINIMAL_FLEET_FIELDS = {
   dashboardSettings: { autonomy: {}, autoRestart: {}, agentsDesired: {}, norbertPersonal: {} },
 }
 
+useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
 })
 
@@ -77,9 +79,8 @@ describe('importFleet -- ideaBox', () => {
       const applied = await importFleet(fleetJson, { apply: true }) as any
       expect(applied.ok).toBe(true)
     }
-    const db = getDb()
-    expect((db.prepare('SELECT COUNT(*) AS n FROM idea_box WHERE id IS NULL OR id = ?').get('') as { n: number }).n).toBe(0)
-    expect((db.prepare('SELECT COUNT(*) AS n FROM idea_box').get() as { n: number }).n).toBe(1)
+    expect(((await dbx.get("SELECT COUNT(*) AS n FROM idea_box WHERE id IS NULL OR id = ?", '')) as { n: number }).n).toBe(0)
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM idea_box')) as { n: number }).n).toBe(1)
   })
 
   it('still skips a row with a missing NOT NULL column or an unknown status, and imports a good one once', async () => {
@@ -89,7 +90,7 @@ describe('importFleet -- ideaBox', () => {
       ideaBox: { ideas: [idea({ id: 'no-title', title: null }), idea({ id: 'bad-status', status: 'bogus' }), idea({ id: 'good' }), idea({ id: 'good' })], comments: [], statusLog: [] },
     })
     expect((await importFleet(fleetJson, { apply: true }) as any).ok).toBe(true)
-    const ids = (getDb().prepare('SELECT id FROM idea_box ORDER BY id').all() as { id: string }[]).map((r) => r.id)
+    const ids = ((await dbx.all('SELECT id FROM idea_box ORDER BY id')) as { id: string }[]).map((r) => r.id)
     expect(ids).toEqual(['good'])
   })
 })

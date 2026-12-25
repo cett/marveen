@@ -1,14 +1,14 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createAgentMessage,
   markMessageRefused,
   markMessageNoSession,
   markMessageDelivered,
   getAgentMessage,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => { initDatabase(':memory:') }) // fresh, isolated schema'd DB
+const { dbx } = useTestDb()
 
 // Refused_reason / no_session_at are additive
 // columns on agent_messages, not a widened status CHECK -- a refusal
@@ -16,26 +16,32 @@ beforeAll(() => { initDatabase(':memory:') }) // fresh, isolated schema'd DB
 // timestamp on an otherwise still-pending row.
 describe('markMessageRefused', () => {
   it('sets status=failed and refused_reason, distinct from a plain failure', async () => {
+    const bystander = await createAgentMessage('agent-a', 'agent-b', 'another thing')
     const msg = await createAgentMessage('agent-a', 'agent-b', 'do the thing')
     expect(await markMessageRefused(msg.id, 'not my job')).toBe(true)
     const row = await getAgentMessage(msg.id)
     expect(row?.status).toBe('failed')
     expect(row?.refused_reason).toBe('not my job')
     expect(row?.completed_at).not.toBeNull()
+    expect(await getAgentMessage(bystander.id)).toMatchObject({ status: 'pending', refused_reason: null, completed_at: null })
   })
 
   it('returns false for a non-existent id', async () => {
+    const bystander = await createAgentMessage('agent-a', 'agent-b', 'another thing')
     expect(await markMessageRefused(999999999, 'nope')).toBe(false)
+    expect(await getAgentMessage(bystander.id)).toMatchObject({ status: 'pending', refused_reason: null })
   })
 })
 
 describe('markMessageNoSession', () => {
   it('stamps no_session_at on a pending row without changing its status', async () => {
+    const bystander = await createAgentMessage('agent-a', 'agent-c', 'other ping')
     const msg = await createAgentMessage('agent-a', 'agent-c', 'ping')
     expect(await markMessageNoSession(msg.id)).toBe(true)
     const row = await getAgentMessage(msg.id)
     expect(row?.status).toBe('pending')
     expect(row?.no_session_at).not.toBeNull()
+    expect((await getAgentMessage(bystander.id))?.no_session_at).toBeNull()
   })
 
   it('keeps the FIRST timestamp on repeated calls (COALESCE)', async () => {
@@ -45,6 +51,10 @@ describe('markMessageNoSession', () => {
     await markMessageNoSession(msg.id)
     const second = (await getAgentMessage(msg.id))?.no_session_at
     expect(second).toBe(first)
+    // both calls above fall in the same second; an old stamp tells a kept value from a rewritten one
+    await dbx.run('UPDATE agent_messages SET no_session_at = ? WHERE id = ?', 1700000000, msg.id)
+    expect(await markMessageNoSession(msg.id)).toBe(true)
+    expect((await getAgentMessage(msg.id))?.no_session_at).toBe(1700000000)
   })
 
   it('is a no-op once the row is no longer pending', async () => {

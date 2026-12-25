@@ -2,7 +2,14 @@
 // string, so no FOR UPDATE and no pg_advisory text can reach a SQLite statement. What the PostgreSQL text does on a real
 // server (a second transaction waits for the first) is pinned in src/__tests__/pg/dialect-lock.pg.test.ts.
 import { describe, expect, it } from 'vitest'
-import { advisoryLockSql, forUpdate } from '../db/dialect.js'
+import { advisoryLockSql, forNoKeyUpdate, forUpdate } from '../db/dialect.js'
+
+describe('forNoKeyUpdate', () => {
+  it('is the weaker row lock clause on PostgreSQL and nothing on SQLite', () => {
+    expect(forNoKeyUpdate('pg')).toBe('FOR NO KEY UPDATE')
+    expect(forNoKeyUpdate('sqlite')).toBe('')
+  })
+})
 
 describe('forUpdate', () => {
   it('is the row lock clause on PostgreSQL and nothing on SQLite', () => {
