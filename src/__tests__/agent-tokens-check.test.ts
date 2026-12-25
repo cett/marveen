@@ -19,10 +19,11 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   agentConfigRoot: (name: string) => (name === 'main-agent' ? state.root : join(state.root, 'agents', name)),
 }))
 
-import { initDatabase, enrollDashboardApiToken, revokeApiTokensForAgent, getDb } from '../db.js'
+import { enrollDashboardApiToken, revokeApiTokensForAgent, dbx } from '../db.js'
 import { runAs } from '../db/context.js'
 import Database from 'better-sqlite3'
 import { archiveSharedTokenAge, checkAgentTokens, issueAgentToken, issueOperatorToken, agentTokenPath, operatorTokenPath } from '../agent-tokens.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const AGENTS = ['main-agent', 'alpha', 'beta']
@@ -33,6 +34,8 @@ const statusOf = (rows: Array<{ subject: string; status: string }>) => Object.fr
 let savedEnvDir: string | undefined
 let savedEnvToken: string | undefined
 
+useTestDb()
+
 beforeEach(() => {
   state.root = mkdtempSync(join(tmpdir(), 'agent-tokens-check-'))
   for (const a of ['alpha', 'beta']) mkdirSync(join(state.root, 'agents', a), { recursive: true })
@@ -41,7 +44,6 @@ beforeEach(() => {
   savedEnvToken = process.env.DASHBOARD_TOKEN
   process.env.CLAUDECLAW_ENV_DIR = state.root
   delete process.env.DASHBOARD_TOKEN
-  initDatabase(':memory:')
 })
 afterEach(() => {
   rmSync(state.root, { recursive: true, force: true })
@@ -96,7 +98,7 @@ describe('checkAgentTokens', () => {
 
   it('a file whose row has expired is `revoked`', async () => {
     await issueAll()
-    getDb().prepare("UPDATE api_tokens SET expires_at = ? WHERE agent_id = 'beta'").run(NOW() - 5)
+    await dbx.run("UPDATE api_tokens SET expires_at = ? WHERE agent_id = 'beta'", NOW() - 5)
     expect(statusOf((await checkAgentTokens(AGENTS)).rows).beta).toBe('revoked')
   })
 
@@ -106,7 +108,7 @@ describe('checkAgentTokens', () => {
   it('a row is `revoked` at its expiry instant and `ok` one second before it', async () => {
     await issueAgentToken('beta')
     const expiresAt = NOW() + 1000
-    getDb().prepare("UPDATE api_tokens SET expires_at = ? WHERE agent_id = 'beta'").run(expiresAt)
+    await dbx.run("UPDATE api_tokens SET expires_at = ? WHERE agent_id = 'beta'", expiresAt)
     const beta = async (now: number) =>
       (await checkAgentTokens(['beta'], { includeOperator: false, includeShared: false, now })).rows[0]
     expect(await beta(expiresAt - 1)).toMatchObject({ subject: 'beta', status: 'ok' })
@@ -177,7 +179,7 @@ describe('archiveSharedTokenAge: a backup against the live shared token', () => 
     expect(await archiveSharedTokenAge(archiveDb([], false))).toBe('unknown')
     expect(await archiveSharedTokenAge(archiveDb([]))).toBe('unknown')
     expect(await archiveSharedTokenAge(join(state.root, 'no-such.db'))).toBe('unknown')
-    getDb().prepare("UPDATE api_tokens SET revoked_at = 1 WHERE name = 'dashboard'").run()
+    await dbx.run("UPDATE api_tokens SET revoked_at = 1 WHERE name = 'dashboard'")
     expect(await archiveSharedTokenAge(archiveDb([{ createdAt: 1000 }]))).toBe('unknown')
   })
 })
@@ -241,16 +243,15 @@ describe('checkAgentTokens: the shared dashboard token', () => {
 // multiple_active counts the rows that are ACTIVE at `now` (not revoked, not expired): an expired or a
 // revoked second row under the name is no finding. `now` is an option of the check, so the boundary is exact.
 describe('checkAgentTokens: multiple_active looks at the active rows only', () => {
-  const addRow = (name: string, secret: string, extra: { expiresAt?: number | null; revokedAt?: number | null } = {}) =>
-    getDb().prepare(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, revoked_at, agent_id)
-      VALUES (?, ?, 'fleet_agent', 'default', ?, ?, ?, 'alpha')`)
-      .run(sha(secret), name, NOW() - 100, extra.expiresAt ?? null, extra.revokedAt ?? null)
+  const addRow = async (name: string, secret: string, extra: { expiresAt?: number | null; revokedAt?: number | null } = {}) =>
+    dbx.run(`INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, revoked_at, agent_id)
+      VALUES (?, ?, 'fleet_agent', 'default', ?, ?, ?, 'alpha')`, sha(secret), name, NOW() - 100, extra.expiresAt ?? null, extra.revokedAt ?? null)
   const alpha = async (now?: number) =>
     (await checkAgentTokens(['alpha'], { includeOperator: false, includeShared: false, now })).rows[0]
 
   it('a second row that has expired does not count', async () => {
     await issueAgentToken('alpha')
-    addRow('fleet-agent:alpha', 'expired-secret', { expiresAt: NOW() - 10 })
+    await addRow('fleet-agent:alpha', 'expired-secret', { expiresAt: NOW() - 10 })
 
     expect(await alpha()).toMatchObject({ subject: 'alpha', status: 'ok' })
   })
@@ -258,7 +259,7 @@ describe('checkAgentTokens: multiple_active looks at the active rows only', () =
   it('a second row that is still valid does: the same row counts before its expiry and not at it', async () => {
     await issueAgentToken('alpha')
     const expiresAt = NOW() + 1000
-    addRow('fleet-agent:alpha', 'later-secret', { expiresAt })
+    await addRow('fleet-agent:alpha', 'later-secret', { expiresAt })
 
     expect(await alpha(expiresAt - 1)).toMatchObject({ status: 'multiple_active', detail: 'fleet-agent:alpha: 2 active rows' })
     expect(await alpha(expiresAt)).toMatchObject({ status: 'ok' })
@@ -266,14 +267,14 @@ describe('checkAgentTokens: multiple_active looks at the active rows only', () =
 
   it('a second row that was revoked does not count', async () => {
     await issueAgentToken('alpha')
-    addRow('fleet-agent:alpha', 'revoked-secret', { revokedAt: NOW() - 5 })
+    await addRow('fleet-agent:alpha', 'revoked-secret', { revokedAt: NOW() - 5 })
 
     expect(await alpha()).toMatchObject({ status: 'ok' })
   })
 
   it('an active row under another name does not count', async () => {
     await issueAgentToken('alpha')
-    addRow('fleet-agent:beta', 'other-name-secret')
+    await addRow('fleet-agent:beta', 'other-name-secret')
 
     expect(await alpha()).toMatchObject({ status: 'ok' })
   })

@@ -731,6 +731,14 @@
       </div>
       <div class="skills-stats" id="skillsStats"></div>
       <div class="skills-scan-warning skills-badge--not_synced" id="skillsScanWarning" role="status" hidden></div>
+      <section class="skills-review" id="skillsReviewPanel" aria-labelledby="skillsReviewTitle" hidden>
+        <div class="skills-review-head">
+          <h2 id="skillsReviewTitle" data-i18n="skills.review.title">Jóváhagyásra váró módosítások</h2>
+          <span class="skills-review-count" id="skillsReviewCount"></span>
+        </div>
+        <div class="skills-review-error" id="skillsReviewError" role="alert" hidden></div>
+        <div class="skills-review-list" id="skillsReviewList"></div>
+      </section>
       <div class="skills-toolbar">
         <div class="skills-search-wrap">
           <svg class="skills-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -765,6 +773,28 @@
     </div>
 
     <!-- === Skills Detail Modal === -->
+
+    <!-- === Skill revision review modal (admin: approve or reject a pending change) === -->
+    <div class="modal-overlay" id="skillReviewOverlay">
+      <div class="modal" data-variant="wide">
+        <div class="modal-header">
+          <h2 id="skillReviewModalTitle" data-i18n="skills.review.modal_title">Függő módosítás</h2>
+          <button class="modal-close" id="skillReviewClose">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="skill-review-meta" id="skillReviewMeta"></div>
+          <div class="skill-review-diff" id="skillReviewDiff" aria-live="polite"></div>
+          <label class="skill-review-reason-label" for="skillReviewReason" data-i18n="skills.review.reason">Indok (opcionális)</label>
+          <textarea class="skill-review-reason" id="skillReviewReason" rows="2" maxlength="500"></textarea>
+          <div class="skills-review-error" id="skillReviewError" role="alert" hidden></div>
+        </div>
+        <div class="modal-footer" style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn" data-variant="secondary" id="skillReviewCancelBtn" data-i18n="skills.review.cancel">Mégse</button>
+          <button class="btn" data-variant="secondary" data-danger="" id="skillReviewRejectBtn" data-i18n="skills.review.reject">Elutasítás</button>
+          <button class="btn" data-variant="primary" id="skillReviewApproveBtn" data-i18n="skills.review.approve">Jóváhagyás</button>
+        </div>
+      </div>
+    </div>
 
     <!-- === Memories Page === -->
     <div class="page" id="memoriesPage" hidden>

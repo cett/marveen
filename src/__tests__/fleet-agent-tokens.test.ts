@@ -3,13 +3,13 @@
 // The evidence test of the phase: agent A's token against agent B's ledger is a 403.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, setTenantAgentAvailability, insertApiToken, revokeApiToken,
-  logLedgerTurn, recentLedgerTurns, getDailyLog, listApiTokenRows, appLocalDate,
+  createTenant, setTenantAgentAvailability, insertApiToken, revokeApiToken, logLedgerTurn, recentLedgerTurns, getDailyLog, listApiTokenRows, appLocalDate, dbx,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleConversationLedger } from '../web/routes/conversation-ledger.js'
@@ -58,11 +58,11 @@ const HANDLERS: RouteHandler[] = [
 // The gate of web.ts in miniature: same calls, same order.
 async function request(rawToken: string | null, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // a real stream: a handler that awaits (the tenant lookup, on PostgreSQL) before it reads the body must still get it
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = rawToken ? { authorization: `Bearer ${rawToken}` } : {}
   ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -95,14 +95,15 @@ async function request(rawToken: string | null, method: string, path: string, bo
   return out
 }
 
-const setContext = (agent: string, tenant: string, status: string, ageSeconds = 0) =>
-  getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)')
-    .run(agent, tenant, status, NOW() - ageSeconds)
+const setContext = async (agent: string, tenant: string, status: string, ageSeconds = 0) =>
+  dbx.run(`INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, updated_at = excluded.updated_at`, agent, tenant, status, NOW() - ageSeconds)
 
 const turn = (agent: string, id: string) => ({ agent_id: agent, chat_id: '1', direction: 'in' as const, message_id: id, text: `t-${id}`, created_at: 1000 })
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await mint('tok-alpha', 'alpha')
   await mint('tok-beta', 'beta')
   await mint('tok-main-agent', 'main-agent', 'admin')
@@ -224,7 +225,7 @@ describe('other own-agent endpoints', () => {
   it('messages: the sender is the token agent; an omitted from is filled in, a forged one is 403', async () => {
     const ok = await request('tok-alpha', 'POST', '/api/messages', { to: 'beta', content: 'hello' })
     expect(ok.status).toBe(200)
-    const row = getDb().prepare('SELECT from_agent FROM agent_messages ORDER BY id DESC LIMIT 1').get() as { from_agent: string }
+    const row = (await dbx.get('SELECT from_agent FROM agent_messages ORDER BY id DESC LIMIT 1')) as { from_agent: string }
     expect(row.from_agent).toBe('alpha')
     expect((await request('tok-alpha', 'POST', '/api/messages', { from: 'alpha', to: 'beta', content: 'hi' })).status).toBe(200)
     const forged = await request('tok-alpha', 'POST', '/api/messages', { from: 'beta', to: 'main-agent', content: 'forged' })
@@ -285,19 +286,19 @@ describe('a shared agent has no tenant on the token: the serving context decides
   })
 
   it('is refused with a stale context', async () => {
-    setContext('shared', 'acme', 'bound', 13 * 3600)
+    await setContext('shared', 'acme', 'bound', 13 * 3600)
     expect((await request('tok-shared', 'GET', '/api/conversation-ledger/shared/recent')).status).toBe(403)
   })
 
   it('is refused with an unknown or conflicting context', async () => {
-    setContext('shared', '', 'unknown')
+    await setContext('shared', '', 'unknown')
     expect((await request('tok-shared', 'GET', '/api/conversation-ledger/shared/recent')).status).toBe(403)
-    setContext('shared', '', 'conflict')
+    await setContext('shared', '', 'conflict')
     expect((await request('tok-shared', 'GET', '/api/conversation-ledger/shared/recent')).status).toBe(403)
   })
 
   it('works with a fresh context and takes the tenant from it', async () => {
-    setContext('shared', 'acme', 'bound')
+    await setContext('shared', 'acme', 'bound')
     const req = { headers: { authorization: 'Bearer tok-shared' } } as unknown as http.IncomingMessage
     expect(await resolveAuth(req, new URL('http://x/api/me'), '/api/me', 'GET', 'file', true)).toMatchObject({ role: 'fleet_agent', tenantId: 'acme', agentId: 'shared' })
     expect((await request('tok-shared', 'GET', '/api/conversation-ledger/shared/recent')).status).toBe(200)
@@ -368,7 +369,7 @@ describe('telemetry, artifacts and skills hold a fleet_agent to its own agent', 
     expect((await audit('alpha')).status).toBe(200)
     expect((await audit()).status).toBe(200)
     expect((await audit('beta')).status).toBe(403)
-    const rows = getDb().prepare('SELECT agent_id FROM hook_audit_log').all() as { agent_id: string | null }[]
+    const rows = (await dbx.all('SELECT agent_id FROM hook_audit_log')) as { agent_id: string | null }[]
     expect(rows.map(r => r.agent_id)).toEqual(['alpha', 'alpha'])
     const tool = (agent: string) => request('tok-alpha', 'POST', '/api/tool-log', { session_id: 's', tool_name: 'Bash', agent_id: agent })
     expect((await tool('alpha')).status).toBe(200)

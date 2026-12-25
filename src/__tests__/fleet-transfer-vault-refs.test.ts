@@ -6,7 +6,7 @@
 // Real: the import, vault-bindings.ts (grantee resolution), the DB tables (in-memory SQLite), the file system in
 // a throwaway root. Stubbed: the surroundings that are out of scope here.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { ROOT, PROJECT, STORE, HOME, AGENTS, TASKS, probe } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -134,8 +134,9 @@ const projectMcp = () => mcpOf(join(PROJECT, '.mcp.json'))
 const agentMcp = (name: string) => mcpOf(join(AGENTS, name, '.mcp.json'))
 const refusedLines = (r: ImportResult) => (r.warnings ?? []).filter(w => w.startsWith('vault hivatkozás nem állítva vissza'))
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   probe.aclReadError = null
   vi.mocked(logger.warn).mockClear()
   vi.mocked(logger.error).mockClear()

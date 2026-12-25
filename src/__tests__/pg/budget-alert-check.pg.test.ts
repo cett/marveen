@@ -224,9 +224,11 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })
     await addRaw(db, 'default', 'agent-a', 600, 0)
     const error = vi.spyOn(logger, 'error')
+    const stdout = vi.spyOn(process.stdout, 'write')
     vi.mocked(evaluateBudgets).mockRejectedValueOnce(new Error('evaluation failed on purpose'))
 
     expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    expect(stdout).not.toHaveBeenCalled() // the script prints nothing on stdout, failure or not
     expect(error.mock.calls.some((c) => c[1] === 'budget-alert-check failed')).toBe(true)
     expect(notify).not.toHaveBeenCalled()
   })
@@ -297,8 +299,10 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     await addRaw(db, 'tenant-t1', 'agent-b', 300, 0) // 900 of 1000: the warning
 
     const info = vi.spyOn(logger, 'info')
+    const stdout = vi.spyOn(process.stdout, 'write')
 
     expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
+    expect(stdout).not.toHaveBeenCalled() // a clean run prints nothing on stdout
     // exit 0 is not enough: the run must have SEEN the budget (a blind run also exits 0), which the info line states
     const line = info.mock.calls.find((c) => c[1] === 'budget-alert-check: evaluated')
     expect(line?.[0]).toMatchObject({ backend: 'pg', budgets: 1, results: [{ id: 'global-monthly', level: 'warning' }] })

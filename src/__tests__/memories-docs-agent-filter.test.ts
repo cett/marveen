@@ -13,9 +13,10 @@ vi.mock('../db.js', async (importOriginal) => {
   return { ...actual, hybridSearchDocs: vi.fn() }
 })
 
-import { initDatabase, hybridSearchDocs, type WorkspaceDocSearchResult } from '../db.js'
+import { hybridSearchDocs, type WorkspaceDocSearchResult } from '../db.js'
 import { tryHandleMemories } from '../web/routes/memories.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const doc = (id: string, agent: string, tenant = 'default'): WorkspaceDocSearchResult =>
   ({ id, title: id, agent_id: agent, tenant_id: tenant, type: 'notes', task_ref: null } as unknown as WorkspaceDocSearchResult)
@@ -43,8 +44,9 @@ async function get(path: string, as: { role: NonNullable<RouteContext['role']>; 
 const ids = (body: any): string[] => (body.workspace_docs ?? []).map((d: any) => d.id).sort()
 const Q = '/api/memories?q=sentinel&include_docs=1'
 
+useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.mocked(hybridSearchDocs).mockReset()
   // An unscoped search: the caller's own doc, another agent's doc, and another tenant's doc of the caller.
   vi.mocked(hybridSearchDocs).mockResolvedValue([doc('own', 'agent-a'), doc('foreign', 'agent-b'), doc('other-tenant', 'agent-a', 'tenant-x')])
