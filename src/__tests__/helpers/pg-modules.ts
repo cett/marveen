@@ -171,17 +171,19 @@ export const PORTED: readonly string[] = [
   'src/__tests__/fleet-import-autonomy-gate.test.ts',
   'src/__tests__/fleet-transfer-vault-refs.test.ts',
   'src/__tests__/fleet-transfer-vault-ssh.test.ts',
+  'src/__tests__/agent-tokens-check.test.ts',
+  'src/__tests__/conversation-ledger-tenant.test.ts',
+  'src/__tests__/vector-memory-facade.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
 export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
-  'src/__tests__/vector-memory-facade.test.ts': 'vec',
   'src/__tests__/db-facade-backend.test.ts': 'sqlite-only',
   'src/__tests__/with-test-db.test.ts': 'sqlite-only',
 }
 
 /** The number of EXCLUDED files the partition test accepts. It only goes down. */
-export const EXCLUDED_BASELINE = 3
+export const EXCLUDED_BASELINE = 2
 
 /** A file uses useTestDb when it imports the helper AND calls useTestDb( (a file that only imports resetDbTestState or testDbMode does not). */
 const IMPORT = /from\s+['"][^'"]*helpers\/with-test-db(\.js)?['"]/
