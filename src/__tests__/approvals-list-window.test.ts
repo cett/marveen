@@ -11,8 +11,9 @@ vi.mock('../config.js', async (importOriginal) => ({
   APPROVAL_CONSUME_WINDOW_S: 777,
 }))
 
-import { initDatabase, createApproval } from '../db.js'
+import { createApproval } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 interface Caller { auth?: RouteContext['auth']; role?: RouteContext['role']; tokenAgentId?: string; tenantId?: string | null }
 const ADMIN: Caller = { auth: { kind: 'token', tokenName: 'op' }, role: 'admin' }
@@ -35,8 +36,9 @@ async function list(caller: Caller, query = '') {
   return out
 }
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createApproval({ id: 'a-1', agent_id: 'main-agent', category: 'deploy', action_description: 'x' })
   await createApproval({ id: 'b-1', agent_id: 'worker', category: 'deploy', action_description: 'y', tenant_id: 'tenant-b' })
 })
