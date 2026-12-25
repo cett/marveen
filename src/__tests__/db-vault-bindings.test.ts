@@ -7,7 +7,9 @@ useTestDb()
 
 describe('listVaultBindings / upsertVaultBinding / deleteVaultBinding', () => {
   it('returns an empty array when nothing was ever set', async () => {
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 's9', envVar: 'FOREIGN', targets: [] })
     expect(await listVaultBindings('default')).toEqual([])
+    expect(await listVaultBindings('other-tenant')).toHaveLength(1)
   })
 
   it('upsertVaultBinding persists a binding, readable via listVaultBindings', async () => {
@@ -38,7 +40,9 @@ describe('listVaultBindings / upsertVaultBinding / deleteVaultBinding', () => {
   })
 
   it('deleteVaultBinding returns false when nothing matched', async () => {
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 'nope', envVar: 'NOPE', targets: [] })
     expect(await deleteVaultBinding('default', 'nope', 'NOPE')).toBe(false)
+    expect(await listVaultBindings('other-tenant')).toHaveLength(1)
   })
 
   it('scopes reads/writes by tenant_id', async () => {
@@ -65,7 +69,9 @@ describe('deleteVaultBindingsForSecret', () => {
   })
 
   it('returns an empty array when the secret has no bindings', async () => {
+    await upsertVaultBinding('other-tenant', { vaultSecretId: 'nope', envVar: 'NOPE', targets: [] })
     expect(await deleteVaultBindingsForSecret('default', 'nope')).toEqual([])
+    expect(await listVaultBindings('other-tenant')).toHaveLength(1)
   })
 
   // The tenant filter is part of the DELETE: another tenant's binding of the same vault secret id is not this tenant's to delete.

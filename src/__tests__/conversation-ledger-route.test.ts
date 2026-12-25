@@ -119,12 +119,14 @@ describe('GET /api/conversation-ledger/:agent/recent', () => {
 
 describe('GET /api/conversation-ledger/:agent/open-question', () => {
   it('is null when nothing was asked', async () => {
+    await call('POST', '/api/conversation-ledger', inbound({ agent_id: 'agent-b', message_id: '9', text: 'not for a', created_at: 1005 }))
     expect((await call('GET', '/api/conversation-ledger/agent-a/open-question')).body).toEqual({ open_question: null })
   })
 
   it('returns the unanswered inbound, then null once a later outbound exists', async () => {
     await call('POST', '/api/conversation-ledger', inbound({ message_id: '1', text: 'first', created_at: 1000 }))
     await call('POST', '/api/conversation-ledger', inbound({ message_id: '2', text: 'second', created_at: 1010 }))
+    await call('POST', '/api/conversation-ledger', inbound({ agent_id: 'agent-b', message_id: '3', text: 'later, for b', created_at: 1015 }))
     const open = await call('GET', '/api/conversation-ledger/agent-a/open-question')
     expect(open.body.open_question).toEqual({ chat_id: '42', message_id: '2', text: 'second', ts: '2026-10-08T10:00:00Z', created_at: 1010 })
     await call('POST', '/api/conversation-ledger', { agent_id: 'agent-a', chat_id: '42', direction: 'out', message_id: '7', text: 'answer', created_at: 1020 })
@@ -133,6 +135,7 @@ describe('GET /api/conversation-ledger/:agent/open-question', () => {
 
   it('treats an outbound with the same second and a higher id as later', async () => {
     await call('POST', '/api/conversation-ledger', inbound({ created_at: 1000 }))
+    await call('POST', '/api/conversation-ledger', inbound({ agent_id: 'agent-b', message_id: '5', text: 'b asks', created_at: 1001 }))
     await call('POST', '/api/conversation-ledger', { agent_id: 'agent-a', chat_id: '42', direction: 'out', text: 'a', created_at: 1000 })
     expect((await call('GET', '/api/conversation-ledger/agent-a/open-question')).body.open_question).toBeNull()
   })

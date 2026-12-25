@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { initDatabase, getDb } from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import { bridgeEnroll, RemoteEnrollError, type BridgeEnrollDeps } from '../web/bridge-enroll.js'
 import { removeBridgeSshAccess } from '../remote-enroll-fs.js'
 import { decodeBundle, removeAuthorizedKey, RESTRICT_OPTIONS } from '../remote-enroll-core.js'
@@ -58,16 +58,17 @@ function authKeysContent(): string {
   return existsSync(p) ? readFileSync(p, 'utf8') : ''
 }
 
+const { dbx } = useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   sshDir = mkdtempSync(join(tmpdir(), 'bridge-enroll-test-'))
   _clearDeviceKeyCacheForTest()
-  getDb().prepare('DELETE FROM device_keys').run()
-  getDb().prepare('DELETE FROM config_change_log').run()
+  await dbx.run('DELETE FROM device_keys')
+  await dbx.run('DELETE FROM config_change_log')
 })
 
 afterEach(() => {
@@ -150,8 +151,9 @@ describe('bridgeEnroll', () => {
 
   /** A trigger makes the database refuse one kind of write on device_keys for the duration of `run`. */
   async function refusingDb(write: 'INSERT' | 'DELETE', run: () => Promise<void>): Promise<void> {
-    getDb().exec(`CREATE TRIGGER refuse_device_key BEFORE ${write} ON device_keys BEGIN SELECT RAISE(ABORT, 'refused by the database'); END`)
-    try { await run() } finally { getDb().exec('DROP TRIGGER refuse_device_key') }
+    await testDdl(dbx, `CREATE OR REPLACE FUNCTION refuse_device_key_fn() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'refused by the database'; END $fn$`)
+    await testDdl(dbx, `CREATE TRIGGER refuse_device_key BEFORE ${write} ON device_keys FOR EACH ROW EXECUTE FUNCTION refuse_device_key_fn()`)
+    try { await run() } finally { await testDdl(dbx, 'DROP TRIGGER refuse_device_key ON device_keys') }
   }
 
   /** An sshDir that cannot be written: a regular file sits where the directory should be. */
@@ -314,7 +316,7 @@ describe('POST /api/security/bridge-enroll (HTTP)', () => {
     }
     expect(r.statusCode).toBe(201)
     expect(await findDeviceKeyByInstallId(installId)).not.toBeNull()
-    const audit = getDb().prepare("SELECT new_value FROM config_change_log WHERE key='security.bridge_enroll'").all() as { new_value: string }[]
+    const audit = (await dbx.all("SELECT new_value FROM config_change_log WHERE key='security.bridge_enroll'")) as { new_value: string }[]
     expect(audit).toHaveLength(1)
     // The active MARVEEN_SSH_DIR override must be visible in the audit row.
     expect(audit[0]!.new_value).toContain('sshdir_override=1')
@@ -331,7 +333,7 @@ describe('DELETE /api/auth/device-keys/:id for a paired key', () => {
     expect(r.json().ssh_removed).toBe(true)
     expect(authKeysContent()).toBe('')
     expect(await listDeviceKeys()).toHaveLength(0)
-    const audit = getDb().prepare("SELECT new_value FROM config_change_log WHERE key='security.bridge_revoke'").all() as { new_value: string }[]
+    const audit = (await dbx.all("SELECT new_value FROM config_change_log WHERE key='security.bridge_revoke'")) as { new_value: string }[]
     expect(audit).toHaveLength(1)
     expect(audit[0]!.new_value).toContain('ssh_removed=true')
     expect(audit[0]!.new_value).toContain('sshdir_override=1')

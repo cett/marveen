@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import type http from 'node:http'
 import { Readable } from 'node:stream'
-import { initDatabase, getDb, createDashboardUser } from '../db.js'
+import { createDashboardUser, dbx } from '../db.js'
 import { hashPassword } from '../web/password-hash.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import { securityReset } from '../web/security-reset.js'
 import {
@@ -68,25 +69,23 @@ async function call(
 
 const GOOD_PW = 'super-secret-pw-123'
 
-function auditRows(key: string): Array<{ key: string; new_value: string | null; actor: string }> {
-  return getDb()
-    .prepare('SELECT key, new_value, actor FROM config_change_log WHERE key = ? ORDER BY id')
-    .all(key) as Array<{ key: string; new_value: string | null; actor: string }>
+async function auditRows(key: string): Promise<Array<{ key: string; new_value: string | null; actor: string }>> {
+  return (await dbx.all('SELECT key, new_value, actor FROM config_change_log WHERE key = ? ORDER BY id', key)) as Array<{ key: string; new_value: string | null; actor: string }>
 }
+
+useTestDb()
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   _clearDeviceKeyCacheForTest()
   _clearSessionCacheForTest()
-  const db = getDb()
-  db.prepare('DELETE FROM device_keys').run()
-  db.prepare('DELETE FROM auth_sessions').run()
-  db.prepare('DELETE FROM dashboard_users').run()
-  db.prepare('DELETE FROM config_change_log').run()
+  await dbx.run('DELETE FROM device_keys')
+  await dbx.run('DELETE FROM auth_sessions')
+  await dbx.run('DELETE FROM dashboard_users')
+  await dbx.run('DELETE FROM config_change_log')
 })
 
 describe('securityReset', () => {
@@ -103,9 +102,9 @@ describe('securityReset', () => {
     expect(await resolveSession(cookie)).toBeNull()
     expect(await listDeviceKeys()).toHaveLength(0)
     // The user (and their password hash) survive: this is not a factory reset.
-    expect(getDb().prepare('SELECT COUNT(*) AS c FROM dashboard_users').get()).toEqual({ c: 1 })
+    expect(await dbx.get('SELECT COUNT(*) AS c FROM dashboard_users')).toEqual({ c: 1 })
 
-    const rows = auditRows('security.reset')
+    const rows = await auditRows('security.reset')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.actor).toBe('test')
     expect(rows[0]!.new_value).toBe('device_keys=1 sessions=1')
@@ -121,23 +120,23 @@ describe('HTTP break-glass password reset audit', () => {
     await createDashboardUser('alice', await hashPassword(GOOD_PW)) // as the command line does it
     const r = await call('POST', '/api/auth/password', { auth: { kind: 'token' }, body: { username: 'alice', new_password: GOOD_PW + 'x' } })
     expect(r.statusCode).toBe(200)
-    const rows = auditRows('security.break_glass_password_reset')
+    const rows = await auditRows('security.break_glass_password_reset')
     expect(rows).toHaveLength(1)
     expect(rows[0]!).toEqual({ key: 'security.break_glass_password_reset', new_value: 'alice', actor: 'token' })
     // Never credential material in the trail.
-    const all = JSON.stringify(getDb().prepare('SELECT * FROM config_change_log').all())
+    const all = JSON.stringify(await dbx.all('SELECT * FROM config_change_log'))
     expect(all).not.toContain(GOOD_PW)
   })
 
   it('does NOT audit a normal session-path password change as break-glass', async () => {
     await createDashboardUser('bob', await hashPassword(GOOD_PW))
-    getDb().prepare('DELETE FROM config_change_log').run()
+    await dbx.run('DELETE FROM config_change_log')
     const r = await call('POST', '/api/auth/password', {
       auth: { kind: 'session', user: 'bob' },
       body: { current_password: GOOD_PW, new_password: GOOD_PW + 'y' },
     })
     expect(r.statusCode).toBe(200)
-    expect(auditRows('security.break_glass_password_reset')).toHaveLength(0)
+    expect(await auditRows('security.break_glass_password_reset')).toHaveLength(0)
   })
 })
 
@@ -147,11 +146,11 @@ describe('out-of-band revocation reaches a live cache (CLI -> running server)', 
     expect(await resolveDeviceKey(minted.key)).not.toBeNull() // cached, last_used stamped
 
     // Simulate the CLI process: delete the row directly, bypassing the cache.
-    getDb().prepare('DELETE FROM device_keys').run()
+    await dbx.run('DELETE FROM device_keys')
 
     // Age the cached last_used past the debounce so the next resolve writes --
     // and the write's 0-changes result must evict + reject.
-    getDb() // (cache holds lastUsedAt=now; rewind it via the test seam below)
+    // (cache holds lastUsedAt=now; rewind it via the test seam below)
     // No seam for the cache timestamp: emulate the >=60s gap by clearing the
     // cache's knowledge of the stamp through a fresh entry -- a cache MISS also
     // goes to the DB and must reject.
@@ -163,7 +162,7 @@ describe('out-of-band revocation reaches a live cache (CLI -> running server)', 
     const minted = await createDeviceKey('phone')
     expect(await resolveDeviceKey(minted.key)).not.toBeNull() // cache warm, last_used stamped now
     // Out-of-band delete with the cache warm and its stamp fresh...
-    getDb().prepare('DELETE FROM device_keys').run()
+    await dbx.run('DELETE FROM device_keys')
     // ...a resolve within the debounce window still serves the cache (the documented <=60s staleness):
     expect(await resolveDeviceKey(minted.key)).not.toBeNull()
     // ...but once the stamp is old enough that the debounced write fires, the
@@ -177,7 +176,7 @@ describe('out-of-band revocation reaches a live cache (CLI -> running server)', 
     const u = await createDashboardUser('op2', '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5')
     const cookie = await createSession({ userId: u.id, username: u.username })
     expect(await resolveSession(cookie)).not.toBeNull()
-    getDb().prepare('DELETE FROM auth_sessions').run()
+    await dbx.run('DELETE FROM auth_sessions')
     ageSessionCacheStamp(cookie, 120)
     expect(await resolveSession(cookie)).toBeNull()
   })

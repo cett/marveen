@@ -2,13 +2,16 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { logger } from '../logger.js'
 import type http from 'node:http'
 import { Readable } from 'node:stream'
-import { initDatabase, getDb, getDashboardUser, createDashboardUser, dbx } from '../db.js'
+import { getDashboardUser, createDashboardUser, dbx } from '../db.js'
 import { hashPassword } from '../web/password-hash.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import { requiresAuth, parseCookies, SESSION_COOKIE_NAME } from '../web/auth-gate.js'
 import { resolveSession, _clearSessionCacheForTest, _cacheForTest } from '../web/auth-sessions.js'
 import { _resetThrottleForTest } from '../web/login-throttle.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 interface MockRes {
   statusCode: number
@@ -87,11 +90,10 @@ async function seedUser(username: string, password = GOOD_PW): Promise<void> {
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
-beforeEach(() => {
-  getDb().exec('DELETE FROM auth_sessions; DELETE FROM dashboard_users')
+beforeEach(async () => {
+  await dbx.exec('DELETE FROM auth_sessions; DELETE FROM dashboard_users')
   _clearSessionCacheForTest()
   _resetThrottleForTest()
 })
@@ -146,7 +148,8 @@ describe('POST /api/auth/login', () => {
     const seen: string[] = []
     const spy = vi.spyOn(dbx, 'run').mockImplementation(async (sql: string, ...params: unknown[]) => {
       seen.push(sql)
-      if (/INSERT INTO auth_sessions/.test(sql)) throw new Error('database unavailable')
+      // the session row is written by the PG function app.auth_session_create on PostgreSQL, an INSERT on SQLite
+      if (/INSERT INTO auth_sessions|app\.auth_session_create\(/.test(sql)) throw new Error('database unavailable')
       return original(sql, ...params)
     })
     const res = mkRes()
@@ -160,10 +163,10 @@ describe('POST /api/auth/login', () => {
     }
     await expect(tryHandleAuth(ctx)).rejects.toThrow('database unavailable')
     spy.mockRestore()
-    expect(seen.at(-1)).toMatch(/INSERT INTO auth_sessions/)
+    expect(seen.at(-1)).toMatch(/INSERT INTO auth_sessions|app\.auth_session_create\(/)
     expect(res.headers['Set-Cookie']).toBeUndefined()
     expect(_cacheForTest.size).toBe(0)
-    expect(getDb().prepare('SELECT COUNT(*) AS c FROM auth_sessions').get()).toEqual({ c: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS c FROM auth_sessions')).toEqual({ c: 0 })
   })
 
   it('mints a fresh session id on every login (fixation defence)', async () => {
@@ -310,13 +313,18 @@ describe('users CRUD', () => {
     await seedUser('alice')
     const login = await call('POST', '/api/auth/login', { body: { username: 'alice', password: GOOD_PW } })
     const token = cookieToken(login.res)
+    await seedUser('bob')
+    const bobLogin = await call('POST', '/api/auth/login', { body: { username: 'bob', password: GOOD_PW } })
+    const bobToken = cookieToken(bobLogin.res)
     const info = vi.spyOn(logger, 'info')
     const del = await call('DELETE', '/api/auth/users/alice', { auth: TOKEN_AUTH })
     expect(del.res.statusCode).toBe(200)
     expect(await getDashboardUser('alice')).toBeUndefined()
+    _clearSessionCacheForTest()
     expect(await resolveSession(token)).toBeNull()
+    expect(await resolveSession(bobToken)).not.toBeNull()
     // The log line carries the settled count (a number), not a pending Promise.
-    expect(info).toHaveBeenCalledWith({ username: 'alice', remaining: 0 }, 'dashboard user deleted')
+    expect(info).toHaveBeenCalledWith({ username: 'alice', remaining: 1 }, 'dashboard user deleted')
     info.mockRestore()
   })
 

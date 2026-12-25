@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import type http from 'node:http'
-import { initDatabase, createTenant, createDashboardUser, adminPatchDashboardUser, insertApiToken, revokeApiToken, dbx } from '../db.js'
+import { createTenant, createDashboardUser, adminPatchDashboardUser, insertApiToken, revokeApiToken, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { createHash } from 'node:crypto'
 import { resolveAuth, requiresAuth, parseCookies, SESSION_COOKIE_NAME, resolveAgentIdHeader } from '../web/auth-gate.js'
 import { createSession, _clearSessionCacheForTest } from '../web/auth-sessions.js'
+import { _seedFederationConfigForTest, _clearFederationConfigForTest } from '../web/federation/config.js'
 
 // CRITICAL FLEET-REGRESSION SUITE.
 //
@@ -23,14 +25,16 @@ function mkUrl(path: string, query = ''): URL {
   return new URL(`http://127.0.0.1:3420${path}${query}`)
 }
 
-beforeAll(async () => {
+useTestDb()
+
+beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  await createTenant('tenant-a', 'Tenant A') // a token can only carry the id of an existing tenant
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   _clearSessionCacheForTest()
+  // each test gets a fresh database (useTestDb), so the tenant is created per test; a token can only carry the id of an existing tenant
+  await createTenant('tenant-a', 'Tenant A')
 })
 
 describe('resolveAgentIdHeader (optional caller-identity signal, never auth-bearing)', () => {
@@ -217,9 +221,21 @@ describe('federation endpoint scoping is preserved', () => {
   // Federation is disabled by default (no federation_config_json row in
   // system_config), so identifyFederationCaller returns null: a fed token
   // can never authenticate.
-  it('does not authenticate an arbitrary token on the manifest endpoint', async () => {
-    const r = await resolveAuth(mkReq({ authorization: 'Bearer some-peer-token' }), mkUrl('/api/federation/manifest'), '/api/federation/manifest', 'GET', TOKEN, false)
-    expect(r).toEqual({ kind: 'none' })
+  it('does not authenticate an arbitrary token on the manifest endpoint, with a real peer configured', async () => {
+    // A real enabled peer is stored, so the arbitrary token is compared against it and refused; the real token still passes.
+    const PEER_TOKEN = 'c'.repeat(64)
+    await _seedFederationConfigForTest({
+      enabled: true,
+      peers: [{ id: 'arthur', baseUrl: 'https://macbook.example.ts.net', inboundToken: PEER_TOKEN, outboundToken: 'd'.repeat(64) }],
+    })
+    try {
+      const r = await resolveAuth(mkReq({ authorization: 'Bearer some-peer-token' }), mkUrl('/api/federation/manifest'), '/api/federation/manifest', 'GET', TOKEN, false)
+      expect(r).toEqual({ kind: 'none' })
+      const real = await resolveAuth(mkReq({ authorization: `Bearer ${PEER_TOKEN}` }), mkUrl('/api/federation/manifest'), '/api/federation/manifest', 'GET', TOKEN, false)
+      expect(real).toEqual({ kind: 'federation', peer: 'arthur' })
+    } finally {
+      await _clearFederationConfigForTest()
+    }
   })
   it('still accepts the dashboard bearer on a federation endpoint', async () => {
     const r = await resolveAuth(mkReq({ authorization: `Bearer ${TOKEN}` }), mkUrl('/api/federation/inbox'), '/api/federation/inbox', 'POST', TOKEN, false)
@@ -258,9 +274,13 @@ describe('DB-backed lookups (dbLookups = true)', () => {
   })
 
   it('a disabled user keeps the session identity but gets no role', async () => {
+    // first-user bootstrap: the first user of an empty table becomes the global admin. Each test starts with an empty database,
+    // so other-admin takes that automatic admin role; disabled-user is then a viewer, not an admin. The final-admin guard is not in play.
+    await createDashboardUser('other-admin', '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5')
     const u = await createDashboardUser('disabled-user', '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5')
-    await adminPatchDashboardUser(u.id, { disabled: true })
+    // the session is issued BEFORE the user is disabled: on PostgreSQL app.auth_session_create refuses a disabled user
     const cookie = await createSession({ userId: u.id, username: u.username })
+    await adminPatchDashboardUser(u.id, { disabled: true })
     const r = await resolveAuth(mkReq({ cookie: `${SESSION_COOKIE_NAME}=${cookie}` }), mkUrl('/api/memories'), '/api/memories', 'GET', TOKEN, true)
     expect(r).toEqual({ kind: 'session', user: 'disabled-user', userId: u.id })
   })

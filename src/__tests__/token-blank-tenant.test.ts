@@ -6,12 +6,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import {
-  initDatabase, insertApiToken, rotateApiToken, listApiTokenRows, getApiTokenRowById, createTenant, dbx,
+  insertApiToken, rotateApiToken, listApiTokenRows, getApiTokenRowById, createTenant, dbx,
   assertValidTokenTenant, InvalidTokenTenantError,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleAdminTokens } from '../web/routes/tokens.js'
 import { resolveAuth, answerInvalidTenantToken } from '../web/auth-gate.js'
 import { checkPermission, resolveTenantId } from '../web/authz.js'
@@ -33,10 +34,12 @@ async function rawTokenRow(raw: string, name: string, tenantId: string, role = '
 
 function call(method: string, path: string, body: object): Promise<{ status: number; body: any }> {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as any
+  // The body is a stream that is already full when the route starts reading it. An EventEmitter that emits on a
+  // setImmediate loses those events on PostgreSQL: the route reads the body only after its first DB call, so it
+  // would wait for a 'data' that has already been sent (30 s timeout).
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -49,8 +52,9 @@ function call(method: string, path: string, body: object): Promise<{ status: num
 }
 const create = (body: object) => call('POST', '/api/admin/tokens', body)
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
 })
 
