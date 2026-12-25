@@ -150,7 +150,6 @@
     {"name": "MARVEEN_MEM_WARN_PCT", "class": "operator", "reason": "Memory percentage at which the memory gate warns; default 80."},
     {"name": "MARVEEN_NOTIFY_TO", "class": "test", "reason": "Recipient key that the digest email test clears from its environment."},
     {"name": "MARVEEN_PG", "class": "test", "reason": "Prefix the tests use to remove every PostgreSQL variable from a child environment. It is not a variable."},
-    {"name": "MARVEEN_PG_EVAL_URL", "class": "secret", "reason": "Admin connection URL of the PostgreSQL recall evaluation. The value is never shown."},
     {"name": "MARVEEN_PG_TEST_BIN", "class": "test", "reason": "Path of the PostgreSQL binaries for the local test cluster; the cluster test replaces it with a stub."},
     {"name": "MARVEEN_PG_TEST_DIR", "class": "test", "reason": "Directory of the local PostgreSQL test cluster."},
     {"name": "MARVEEN_PG_TEST_LOCALE", "class": "test", "reason": "Locale of the local PostgreSQL test cluster; default en_US.UTF-8."},

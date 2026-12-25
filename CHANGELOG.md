@@ -15,6 +15,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - Pending messages were ordered by their creation second alone, so messages sent within one second could be typed into the recipient's session in any order. The send order now breaks the tie.
 
+### Memory search quality measurement removed
+
+- Measuring the quality of memory search is removed with this change. The recall evaluation tooling (`scripts/eval/`, which froze the ordered search results over a fixed query set and compared a candidate backend with a baseline, including its PostgreSQL side) is deleted together with its tests, its `scripts/with-config.ts` entry, its `MARVEEN_PG_EVAL_URL` config reference row and its entries in the raw SQL baseline. The search itself is unchanged, and no script or scheduled task calls the tooling.
+
 ### SQLite entry removed from the product code
 
 - **[Ops]** No product process opens a SQLite database any more. Without a PostgreSQL URL (`MARVEEN_PG_URL`) or a PostgreSQL install marker, the server, the channel coordinator and the break-glass CLIs refuse to start with the PostgreSQL-only refusal, which names the `last-sqlite-build` tag for an old SQLite install. A stray `store/claudeclaw.db` is not read.
