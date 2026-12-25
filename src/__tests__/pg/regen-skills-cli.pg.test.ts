@@ -198,6 +198,26 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     expect(again.stdout).toBe('All skills, companion files and tenant copies in the DB are present on disk.\n')
   }, 120_000)
 
+  it('the plain run with the kill-switch on writes, and a second run skips the content-equal files (written=0, skipped=4)', async () => {
+    const db = await freshDb()
+    const first = await run()
+    expect(first.code, first.stderr).toBe(0)
+    expect(first.stdout).toContain('Running regen (force=false, kill-switch=true)...')
+    expect(first.stdout).toContain('Result: enabled=true, written=4, skipped=0, errors=0')
+    expect(readFileSync(alphaMd(), 'utf-8')).toContain('body of alpha')
+    const second = await run()
+    expect(second.code, second.stderr).toBe(0)
+    expect(second.stdout).toContain('Result: enabled=true, written=0, skipped=4, errors=0')
+    expect(await appConnections(db)).toBe(0)
+  }, 120_000)
+
+  it('an unknown flag is ignored, as before: --bogus --check is a check (exit 1, the 4 gaps counted)', async () => {
+    await freshDb()
+    const r = await run('--bogus', '--check')
+    expect(r.code).toBe(1)
+    expect(r.stdout).toContain('4 item(s) in the DB are missing on disk')
+  }, 120_000)
+
   it('--dry-run writes nothing, works with the kill-switch off, and changes no row', async () => {
     const db = await freshDb()
     state.killSwitch = false
