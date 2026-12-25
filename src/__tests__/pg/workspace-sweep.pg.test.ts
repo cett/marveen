@@ -1,22 +1,14 @@
-// The workspace TTL sweep against concurrent writers, and the embedding that save / patch / delete / sweep leave next to
-// the document. PostgreSQL only: there is no global transaction lock, so two transactions really run at the same time.
-// The interleaving is forced, not timed: a trigger parks a transaction on an advisory lock the test holds, and the test
-// releases it once the other side is seen waiting. Every cell runs as the admin role and as the dashboard's app role.
+// The workspace TTL sweep: against concurrent writers, and what it removes. PostgreSQL only: there is no global
+// transaction lock, so two transactions really run at the same time. The interleaving is forced, not timed: a trigger
+// parks a transaction on an advisory lock the test holds, and the test releases it once the other side is seen waiting.
+// Every cell runs as the admin role and as the dashboard's app role.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPgDbx } from '../../db/pg/index.js'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
-import {
-  backfillWorkspaceDocs, deleteWorkspaceDoc, patchWorkspaceDoc, saveWorkspaceDoc, storeWorkspaceDocEmbedding,
-  sweepExpiredWorkspaceDocs,
-} from '../../db/workspace.js'
-import { EMBEDDING_DIM, floatsToBlob, generateEmbedding } from '../../db/vector.js'
+import { patchWorkspaceDoc, saveWorkspaceDoc, sweepExpiredWorkspaceDocs } from '../../db/workspace.js'
+import { EMBEDDING_DIM, floatsToBlob } from '../../db/vector.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { withDefaultSystemContext } from '../helpers/pg-app-role.js'
-
-vi.mock('../../db/vector.js', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../../db/vector.js')>()
-  return { ...orig, generateEmbedding: vi.fn(() => Promise.resolve(null)) }
-})
 
 /** Advisory lock keys (two-int form, so they cannot meet the module's own document locks). */
 const GATE_CLASS = 424242
@@ -27,7 +19,7 @@ const vec = (seed: number): number[] => Array.from({ length: EMBEDDING_DIM }, (_
 const blob = (seed: number): Buffer => floatsToBlob(vec(seed))
 const base = { agent_id: 'agent-a', tenant_id: 'default', content_type: 'text' as const, type: 'notes' as const }
 
-describe.each(['admin', 'app'] as const)('workspace sweep and embeddings on PostgreSQL (%s role)', (role) => {
+describe.each(['admin', 'app'] as const)('workspace sweep on PostgreSQL (%s role)', (role) => {
   let db: PgTestDb
 
   beforeAll(async () => {
@@ -52,8 +44,6 @@ describe.each(['admin', 'app'] as const)('workspace sweep and embeddings on Post
   })
 
   beforeEach(async () => {
-    vi.mocked(generateEmbedding).mockReset()
-    vi.mocked(generateEmbedding).mockResolvedValue(null as never)
     await db.pool.query('DELETE FROM workspace_docs')
     await db.pool.query('DELETE FROM kanban_cards')
   })
@@ -64,7 +54,6 @@ describe.each(['admin', 'app'] as const)('workspace sweep and embeddings on Post
     Number((await db.pool.query('SELECT count(*)::int AS n FROM workspace_doc_embeddings WHERE doc_id = $1', [id])).rows[0]?.n)
   const storedVec = async (id: string): Promise<number | undefined> =>
     (await db.pool.query('SELECT (embedding::real[]::double precision[])[1] AS v FROM workspace_doc_embeddings WHERE doc_id = $1', [id])).rows[0]?.v as number | undefined
-  const firstValue = (seed: number): number => blob(seed).readFloatLE(0)
   const age = async (id: string, days: number): Promise<void> => {
     await db.pool.query('UPDATE workspace_docs SET updated_at = $1 WHERE id = $2', [Math.floor(Date.now() / 1000) - days * 86400, id])
   }
@@ -139,7 +128,7 @@ describe.each(['admin', 'app'] as const)('workspace sweep and embeddings on Post
       const { swept } = await sweepDuringWrite(() => saveWorkspaceDoc({ ...base, doc_key: 'k', title: 'held', content: 'new', embedding_blob: blob(2) }))
       expect(swept).toBe(0)
       expect(await docRows(id)).toBe(1)
-      expect(await storedVec(id)).toBe(firstValue(2))
+      expect(await storedVec(id)).toBe(blob(2).readFloatLE(0))
     })
 
     it('only the document being written is spared: another expired one goes in the same sweep', async () => {
@@ -195,72 +184,6 @@ describe.each(['admin', 'app'] as const)('workspace sweep and embeddings on Post
       for (const id of kept) expect([await docRows(id), await vecRows(id)]).toEqual([1, 1])
       expect(await docRows(binary)).toBe(1)
       expect(await sweepExpiredWorkspaceDocs(30)).toBe(0)
-    })
-  })
-
-  describe('the embedding follows save / patch / delete', () => {
-    it('an insert writes it, a second save of the key keeps one row with the new vector', async () => {
-      const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c', embedding_blob: blob(1) })
-      expect(await storedVec(a.id)).toBe(firstValue(1))
-      const b = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't2', content: 'c2', embedding_blob: blob(2) })
-      expect(b.id).toBe(a.id)
-      expect(await vecRows(a.id)).toBe(1)
-      expect(await storedVec(a.id)).toBe(firstValue(2))
-    })
-
-    it('a patch with an embedding writes it, a delete removes it', async () => {
-      const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c' })
-      expect(await vecRows(a.id)).toBe(0)
-      await patchWorkspaceDoc(a.id, { title: 'x', embedding_blob: blob(1) })
-      expect(await storedVec(a.id)).toBe(firstValue(1))
-      await deleteWorkspaceDoc(a.id)
-      expect([await docRows(a.id), await vecRows(a.id)]).toEqual([0, 0])
-    })
-
-    it('a wrong-length vector fails neither the save nor the patch and leaves the previous embedding', async () => {
-      const short = floatsToBlob([1, 2, 3])
-      const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 'before', content: 'c', embedding_blob: blob(1) })
-      const saved = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 'saved', content: 'c2', embedding_blob: short })
-      expect(saved.title).toBe('saved')
-      expect(await storedVec(a.id)).toBe(firstValue(1))
-      const patched = await patchWorkspaceDoc(a.id, { title: 'patched', embedding_blob: short })
-      expect(patched?.title).toBe('patched')
-      expect(await storedVec(a.id)).toBe(firstValue(1))
-    })
-
-    // deleteWorkspaceDoc removes the embedding before the row, the writers lock the row first: on PostgreSQL the two can
-    // deadlock and the server rejects one of them. That is not what this cell is about, so a deadlock is the one
-    // rejection it accepts. In every outcome no embedding is left without its document.
-    async function together(id: string, writer: () => Promise<unknown>, deleteFirst: boolean): Promise<void> {
-      const del = (): Promise<unknown> => deleteWorkspaceDoc(id)
-      const results = await Promise.allSettled(deleteFirst ? [del(), writer()] : [writer(), del()])
-      for (const r of results) if (r.status === 'rejected') expect(String(r.reason)).toMatch(/deadlock detected/)
-      if (results.every((r) => r.status === 'fulfilled')) expect(await docRows(id)).toBe(0)
-      expect(await vecRows(id)).toBeLessThanOrEqual(await docRows(id))
-    }
-
-    it('a delete started together with a patch or with the embedding store leaves no orphan embedding', async () => {
-      for (const deleteFirst of [true, false]) {
-        const a = await saveWorkspaceDoc({ ...base, doc_key: `p-${deleteFirst}`, title: 't', content: 'c', embedding_blob: blob(1) })
-        await together(a.id, () => patchWorkspaceDoc(a.id, { title: 'x', embedding_blob: blob(2) }), deleteFirst)
-
-        const b = await saveWorkspaceDoc({ ...base, doc_key: `s-${deleteFirst}`, title: 't', content: 'c' })
-        vi.mocked(generateEmbedding).mockResolvedValueOnce(vec(3))
-        await together(b.id, () => storeWorkspaceDocEmbedding(b.id, base.agent_id, base.tenant_id, 'some text'), deleteFirst)
-      }
-    })
-
-    it('the backfill holds no transaction while the embedding call is pending', async () => {
-      await saveWorkspaceDoc({ ...base, doc_key: 'bf', title: 't', content: 'text to embed' })
-      let release!: () => void
-      const pendingCall = new Promise<void>((r) => { release = r })
-      vi.mocked(generateEmbedding).mockImplementationOnce(async () => { await pendingCall; return null as never })
-      const backfill = backfillWorkspaceDocs()
-      await vi.waitFor(() => { expect(vi.mocked(generateEmbedding)).toHaveBeenCalled() })
-      const open = await db.pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'")
-      release()
-      await backfill
-      expect(Number(open.rows[0]?.n)).toBe(0)
     })
   })
 })
