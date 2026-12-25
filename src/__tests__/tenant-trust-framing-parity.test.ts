@@ -99,19 +99,22 @@ const PAIRS: ReadonlyArray<readonly [string, string, boolean]> = [
   ['ag-d1', 'ag-d2', false],
 ]
 
-async function deliverAll(): Promise<Array<{ id: number; from: string; to: string; covered: boolean }>> {
+async function deliverAll(beforeTick?: (ids: number[]) => Promise<void>): Promise<Array<{ id: number; from: string; to: string; covered: boolean }>> {
   const rows = []
   for (const [from, to, covered] of PAIRS) {
     const m = await createAgentMessage(from, to, `payload ${from} to ${to}`, null, null, 'default')
     rows.push({ id: m.id, from, to, covered })
   }
+  await beforeTick?.(rows.map((r) => r.id))
   await runMessageRouterTick()
   return rows
 }
 
 /** The frame the prompt of message `id` was typed with: trusted, untrusted, or null when it was not typed at all. */
 function frameOf(id: number, from: string): 'trusted' | 'untrusted' | null {
-  const hit = sent.find((s) => s.text.includes(`msg_id:${id}`))
+  // the whole number only: `msg_id:1` is also the start of `msg_id:12`
+  const header = new RegExp(`msg_id:${id}(?!\\d)`)
+  const hit = sent.find((s) => header.test(s.text))
   if (!hit) return null
   if (hit.text.includes(`<trusted-peer source="agent:${from}">`)) return 'trusted'
   if (hit.text.includes(`<untrusted source="agent:${from}">`)) return 'untrusted'
@@ -125,6 +128,19 @@ describe('the router, the gate and the framing agree on every pair (real tenant 
     for (const r of rows) {
       expect(frameOf(r.id, r.from), `${r.from} -> ${r.to}`).toBe(r.covered ? 'trusted' : 'untrusted')
     }
+  })
+
+  it('audit: a message typed after ones whose id starts with the same digits is still read from its own frame', async () => {
+    MODE = 'audit'
+    // the first message (the lowest id, a covered pair) goes out last: a later second than all the others
+    const rows = await deliverAll(async (ids) => {
+      await dbx.run('UPDATE agent_messages SET created_at = (SELECT MAX(created_at) FROM agent_messages) + 1 WHERE id = ?', ids[0])
+    })
+    const [first] = rows
+    expect(sent.at(-1)!.text).toContain(`<trusted-peer source="agent:${first.from}">`)
+    // the premise: ids that only begin like it were typed before it, from the same sender
+    expect(rows.some((r) => r !== first && r.from === first.from && !r.covered && String(r.id).startsWith(String(first.id)))).toBe(true)
+    expect(frameOf(first.id, first.from)).toBe('trusted')
   })
 
   it('enforce: a pair the tenant rule covers is delivered, framed <trusted-peer>; any other is refused (not_trusted_peer) and never typed', async () => {
