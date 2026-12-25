@@ -53,6 +53,16 @@ async function vecCount(id: number): Promise<number> {
   return Number(row!.n)
 }
 
+/** The second component of the stored vector of a memory (the tilt the embedding() helper sets). */
+async function vecTilt(id: number): Promise<number> {
+  if (testDbMode() === 'pg') {
+    const row = await dbx.get<{ e: string }>('SELECT embedding::text AS e FROM memory_embeddings WHERE memory_id = ?', id)
+    return (JSON.parse(row!.e) as number[])[1]
+  }
+  const row = await dbx.get<{ embedding: Buffer }>('SELECT embedding FROM vec_memories WHERE memory_id = ?', BigInt(id))
+  return new Float32Array(Uint8Array.from(row!.embedding).buffer)[1]
+}
+
 /**
  * Makes every UPDATE (or DELETE) of one table fail with a message. SQLite: a RAISE(ABORT) trigger; PostgreSQL: a
  * trigger function that raises an exception. Both abort the statement, so the surrounding transaction rolls back.
@@ -265,6 +275,9 @@ describe('the vector paths', () => {
     const id = await addMemory('v')
     await Promise.all([syncVecMemoryEmbeddingUpdate(id, blobOf(embedding(0.1))), syncVecMemoryEmbeddingUpdate(id, blobOf(embedding(0.2)))])
     expect(await vecCount(id)).toBe(1)
+    // Either call may commit last: the stored vector is the one of whichever call won, never a blend or a third value.
+    const tilt = await vecTilt(id)
+    expect([0.1, 0.2].some((t) => Math.abs(tilt - t) < 1e-6)).toBe(true)
   })
 
   it('hybridSearch answers a memory that only the ANN index knows (no blob, no full-text hit)', async (ctx) => {

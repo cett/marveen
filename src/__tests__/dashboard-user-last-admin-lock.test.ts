@@ -53,6 +53,10 @@ describe('last admin: two deletions of the two admins', () => {
     await holder
     expect([r1, r2].sort()).toEqual(['deleted', 'last_admin'])
     expect(await activeAdmins()).toBe(1)
+    // Either deletion may be the one that goes through: the stored rows must agree with whichever answered 'deleted'.
+    const [gone, kept] = r1 === 'deleted' ? ['user-a', 'user-b'] : ['user-b', 'user-a']
+    expect(await dbx.get('SELECT id FROM dashboard_users WHERE username = ?', gone)).toBeUndefined()
+    expect(await dbx.get("SELECT id FROM dashboard_users WHERE username = ? AND role = 'admin' AND disabled = 0", kept)).toBeDefined()
   })
 })
 
@@ -74,6 +78,17 @@ describe('last admin: a demotion and a deletion of the two admins', () => {
     const passed = (r1 === 'deleted' ? 1 : 0) + ((r2 as { status: string }).status === 'updated' ? 1 : 0)
     expect(passed).toBe(1)
     expect(await activeAdmins()).toBe(1)
+    // Either write may be the one that goes through: the stored rows must agree with the one that did, and the loser
+    // must leave its target untouched.
+    const userA = await dbx.get<{ role: string }>('SELECT role FROM dashboard_users WHERE username = ?', 'user-a')
+    const userB = await dbx.get<{ role: string }>('SELECT role FROM dashboard_users WHERE id = ?', b)
+    if (r1 === 'deleted') {
+      expect(userA).toBeUndefined()
+      expect(userB?.role).toBe('admin')
+    } else {
+      expect(userA?.role).toBe('admin')
+      expect(userB?.role).toBe('viewer')
+    }
   })
 })
 

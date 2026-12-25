@@ -328,7 +328,14 @@ describe('atomicity: the skill write and its trail commit or roll back together'
   it('writes at once on one skill get distinct, consecutive numbers', async () => {
     await mk()
     await Promise.all([1, 2, 3, 4].map((n) => dbMod.updateSkill('global/a', { content: `v${n + 1}` }, HUMAN)))
-    expect((await revs('global/a')).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5])
+    const rows = await revs('global/a')
+    expect(rows.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5])
+    // The commit order is not fixed: whatever it was, the trail must be consistent with it. Every text was written once, each
+    // row points at the one before it in seq order, and the live text is the one of the highest seq (the last committer).
+    expect(rows[0]!.content).toBe('v1')
+    expect(rows.slice(1).map((r) => r.content).sort()).toEqual(['v2', 'v3', 'v4', 'v5'])
+    for (let i = 1; i < rows.length; i++) expect(rows[i]!.prev_sha256).toBe(rows[i - 1]!.content_sha256)
+    expect((await dbMod.getSkill('global/a'))?.content).toBe(rows[rows.length - 1]!.content)
   })
 })
 

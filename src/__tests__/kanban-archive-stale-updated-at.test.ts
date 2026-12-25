@@ -13,25 +13,28 @@
 // (must still archive -- otherwise this "fix" would just be turning the
 // feature off).
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, getDb, listKanbanCards, getKanbanCard, createKanbanCard } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { listKanbanCards, getKanbanCard, createKanbanCard } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
+
+const insertRaw = async (id: string, title: string, status: string): Promise<void> => {
+  await dbx.run(
+    `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
+     VALUES (?, ?, ?, 'normal', ?, ?)`,
+    id, title, status, OLD, OLD,
+  )
+}
 
 const DAY = 86400
 const OLD = Math.floor(Date.now() / 1000) - 40 * DAY // older than the 30-day default cutoff
 
 describe('kanban_cards_status_bumps_updated_at trigger', () => {
   it('bumps updated_at when a raw SQL UPDATE changes status without touching updated_at', async () => {
-    const db = getDb()
-    db.prepare(
-      `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
-       VALUES ('raw-1', 'raw card', 'planned', 'normal', ?, ?)`
-    ).run(OLD, OLD)
+    await insertRaw('raw-1', 'raw card', 'planned')
 
-    db.prepare("UPDATE kanban_cards SET status = 'done' WHERE id = ?").run('raw-1')
+    await dbx.run("UPDATE kanban_cards SET status = 'done' WHERE id = ?", 'raw-1')
 
     const card = (await getKanbanCard('raw-1'))!
     expect(card.status).toBe('done')
@@ -40,29 +43,21 @@ describe('kanban_cards_status_bumps_updated_at trigger', () => {
   })
 
   it('does not touch updated_at when a raw SQL UPDATE sets status to its current value (no-op)', async () => {
-    const db = getDb()
-    db.prepare(
-      `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
-       VALUES ('raw-2', 'raw card', 'planned', 'normal', ?, ?)`
-    ).run(OLD, OLD)
+    await insertRaw('raw-2', 'raw card', 'planned')
 
-    db.prepare("UPDATE kanban_cards SET status = 'planned' WHERE id = ?").run('raw-2')
+    await dbx.run("UPDATE kanban_cards SET status = 'planned' WHERE id = ?", 'raw-2')
 
     expect((await getKanbanCard('raw-2'))!.updated_at).toBe(OLD)
   })
 
   it('does not touch updated_at when the same statement already sets it (normal write path)', async () => {
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    db.prepare(
-      `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
-       VALUES ('raw-3', 'raw card', 'planned', 'normal', ?, ?)`
-    ).run(OLD, OLD)
+    await insertRaw('raw-3', 'raw card', 'planned')
 
     // Mirrors updateKanbanCard/moveKanbanCard: status and updated_at land in
     // the same UPDATE. The trigger's WHEN clause (updated_at unchanged) must
     // not fire here, or it would just be racing production's own timestamp.
-    db.prepare("UPDATE kanban_cards SET status = 'done', updated_at = ? WHERE id = ?").run(now, 'raw-3')
+    await dbx.run("UPDATE kanban_cards SET status = 'done', updated_at = ? WHERE id = ?", now, 'raw-3')
 
     expect((await getKanbanCard('raw-3'))!.updated_at).toBe(now)
   })
@@ -70,14 +65,10 @@ describe('kanban_cards_status_bumps_updated_at trigger', () => {
 
 describe('listKanbanCards auto-archive vs. raw SQL status writes', () => {
   it('does NOT archive a card moved to done via raw SQL this run, even though its old updated_at predates the cutoff', async () => {
-    const db = getDb()
-    db.prepare(
-      `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
-       VALUES ('freshly-done', 'old card, just closed', 'planned', 'normal', ?, ?)`
-    ).run(OLD, OLD)
+    await insertRaw('freshly-done', 'old card, just closed', 'planned')
 
     // The exact shape of the bug: status-only raw SQL write, no updated_at.
-    db.prepare("UPDATE kanban_cards SET status = 'done' WHERE id = ?").run('freshly-done')
+    await dbx.run("UPDATE kanban_cards SET status = 'done' WHERE id = ?", 'freshly-done')
 
     await listKanbanCards()
 
@@ -85,14 +76,10 @@ describe('listKanbanCards auto-archive vs. raw SQL status writes', () => {
   })
 
   it('POZ. KONTROLL: still archives a genuinely old done card that never had a status UPDATE', async () => {
-    const db = getDb()
     // Written 'done' directly at INSERT time (e.g. a seed/import), so the
     // trigger (which only fires on UPDATE OF status) never touched it --
     // this is the case the sweep exists to catch, and must keep catching.
-    db.prepare(
-      `INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at)
-       VALUES ('genuinely-old', 'old and done', 'done', 'normal', ?, ?)`
-    ).run(OLD, OLD)
+    await insertRaw('genuinely-old', 'old and done', 'done')
 
     await listKanbanCards()
 

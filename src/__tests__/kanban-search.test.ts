@@ -1,16 +1,15 @@
-// Unit coverage for searchKanbanCards(): the dual-ID (rowid + hash) unified
+// Unit coverage for searchKanbanCards(): the dual-ID (running number + hash) unified
 // text search that backs both the sidebar global search and the archived
 // view's search field.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, getDb, createKanbanCard, archiveKanbanCard, searchKanbanCards } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { createKanbanCard, archiveKanbanCard, searchKanbanCards } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
 describe('searchKanbanCards', () => {
-  it('matches "#N" against the exact rowid', async () => {
+  it('matches "#N" against the exact running number', async () => {
     await createKanbanCard({ id: 'aaaa1111', title: 'first card' })
     await createKanbanCard({ id: 'bbbb2222', title: 'second card' })
 
@@ -21,7 +20,7 @@ describe('searchKanbanCards', () => {
     expect(results[0].seq).toBe(2)
   })
 
-  it('does not treat a bare number (no #) as a rowid match', async () => {
+  it('does not treat a bare number (no #) as a running-number match', async () => {
     await createKanbanCard({ id: 'aaaa1111', title: 'card one' })
 
     expect(await searchKanbanCards({ q: '1' })).toHaveLength(0)
@@ -62,11 +61,10 @@ describe('searchKanbanCards', () => {
     await createKanbanCard({ id: 'cccc3333', title: 'shared term three' })
     // Stagger updated_at so the recency ordering within the active group is
     // deterministic -- createKanbanCard stamps all three with "now" (same
-    // second), which leaves ties broken arbitrarily by SQLite otherwise.
-    const db = getDb()
-    db.prepare('UPDATE kanban_cards SET updated_at = ? WHERE id = ?').run(100, 'aaaa1111')
-    db.prepare('UPDATE kanban_cards SET updated_at = ? WHERE id = ?').run(200, 'bbbb2222')
-    db.prepare('UPDATE kanban_cards SET updated_at = ? WHERE id = ?').run(300, 'cccc3333')
+    // second), which leaves ties broken arbitrarily by the database otherwise.
+    await dbx.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', 100, 'aaaa1111')
+    await dbx.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', 200, 'bbbb2222')
+    await dbx.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', 300, 'cccc3333')
     await archiveKanbanCard('aaaa1111')
 
     const results = await searchKanbanCards({ q: 'shared term' })
@@ -94,10 +92,10 @@ describe('searchKanbanCards', () => {
   })
 
   it('scopes results to the given tenant when tenantId is set', async () => {
-    await createKanbanCard({ id: 'aaaa1111', title: 'tenant scoped card', tenant_id: 'eszter' })
+    await createKanbanCard({ id: 'aaaa1111', title: 'tenant scoped card', tenant_id: 'tenant-a' })
     await createKanbanCard({ id: 'bbbb2222', title: 'tenant scoped card', tenant_id: 'default' })
 
-    const scoped = await searchKanbanCards({ q: 'tenant scoped', tenantId: 'eszter' })
+    const scoped = await searchKanbanCards({ q: 'tenant scoped', tenantId: 'tenant-a' })
     expect(scoped.map((c) => c.id)).toEqual(['aaaa1111'])
 
     const unscoped = await searchKanbanCards({ q: 'tenant scoped', tenantId: null })

@@ -52,8 +52,14 @@ describe('skill decision: two activations of one live skill', () => {
     const [r1, r2] = await Promise.all([d1, d2])
     await holder
     expect([r1.outcome, r2.outcome].sort()).toEqual(['activated', 'stale_proposal'])
+    // Which decision got the row lock first is not fixed; every fact below is tied to the one that actually activated.
+    const [won, lost, wonContent] = r1.outcome === 'activated' ? [p1, p2, '# v1\n'] as const : [p2, p1, '# v2\n'] as const
     const live = await dbx.get<{ content: string }>("SELECT content FROM skills WHERE id = 'global/demo-a'")
-    expect(['# v1\n', '# v2\n']).toContain(live?.content)
+    expect(live?.content).toBe(wonContent)
+    const status = async (id: number) => (await dbx.get<{ status: string }>('SELECT status FROM skill_revisions WHERE id = ?', id))?.status
+    expect(await status(won)).toBe('activated')
+    // The stale one was refused whole: its status flip rolled back, it is still pending (not consumed, not activated).
+    expect(await status(lost)).toBe('pending')
   })
 
   // The status condition of the lock (the compare-and-set on the skill's status): a skill revoked after the proposal is not

@@ -130,6 +130,10 @@ function usePgTestDb(): { dbx: Dbx } {
     useDbxBackend(createPgDbx(testPgRole() === 'app' ? withDefaultSystemContext(current.appPool) : current.pool), 'pg')
     ownerDdlPool = current.ownerPool
     seedAdminDbx = createPgDbx(current.pool) as unknown as Dbx
+    // Open the pool's connections before the test starts. On a cold pool the second transaction of a `Promise.all` waits
+    // for its connection to be set up and often begins after the first one has committed, so the cell stays green with
+    // the lock removed. A floor, not a guarantee: a cell that must overlap every time holds a lock or a barrier itself.
+    await Promise.all(Array.from({ length: 4 }, () => dbx.get('SELECT pg_sleep(0.02)')))
     // outside any transaction, after the clone: the three synchronous caches are filled for THIS backend (the epoch
     // the switch above just started), the counterpart of the cache loads at the end of initDatabase()
     await loadSystemConfigCacheAsync()

@@ -60,14 +60,20 @@ describe('setChannelBinding', () => {
 
   it('two overlapping binds of one source to different tenants leave exactly one of them, never a mix', async () => {
     const [first, second] = await Promise.all([
-      setChannelBinding('agent-a', 'telegram', '1', 'acme', 'admin'),
-      setChannelBinding('agent-a', 'telegram', '1', 'beta', 'admin'),
+      setChannelBinding('agent-a', 'telegram', '1', 'acme', 'actor-a'),
+      setChannelBinding('agent-a', 'telegram', '1', 'beta', 'actor-b'),
     ])
     expect([first.tenant_id, second.tenant_id]).toEqual(['acme', 'beta'])
     const rows = await listChannelBindings()
     expect(rows).toHaveLength(1)
-    // One of the two tenants, never a mix: which call commits last is not fixed (PostgreSQL commit order).
+    // One of the two tenants, never a mix: which call commits last is not fixed (PostgreSQL commit order). The conflict
+    // update keeps created_by, so it names the call that inserted the row (the earlier commit); the stored tenant must
+    // then be the one of the other call (the later commit).
     expect(['acme', 'beta']).toContain(rows[0].tenant_id)
+    const [earlier, later] = rows[0].created_by === 'actor-a' ? [first, second] : [second, first]
+    expect(rows[0].created_by).toBe(earlier.created_by)
+    expect(later.created_by).toBe(earlier.created_by)
+    expect(rows[0].tenant_id).toBe(later.tenant_id)
   })
 })
 

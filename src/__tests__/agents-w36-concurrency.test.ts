@@ -305,9 +305,14 @@ describe('claimPendingForAgent: two claimers', () => {
   })
 
   it('eight claimers of one message: one gets it', async () => {
-    await createAgentMessage('agent-a', 'agent-y', 'only one')
+    const only = await createAgentMessage('agent-a', 'agent-y', 'only one')
     const out = await Promise.all(Array.from({ length: 8 }, () => claimPendingForAgent('agent-y', 5)))
+    // Whichever claimer won, the one claimed message is the created one, delivered once, and nothing is left pending.
     expect(out.flat()).toHaveLength(1)
+    expect(out.flat().map((m) => m.id)).toEqual([only.id])
+    expect(out.filter((claim) => claim.length > 0)).toHaveLength(1)
+    expect((await dbx.get<{ status: string }>('SELECT status FROM agent_messages WHERE id = ?', only.id))?.status).toBe('delivered')
+    expect((await dbx.get<{ n: number }>("SELECT COUNT(*) AS n FROM agent_messages WHERE status = 'pending'"))?.n).toBe(0)
   })
 })
 

@@ -39,6 +39,13 @@ describe('first admin: two sign-ups on an empty table', () => {
     const [u1, u2] = await Promise.all([s1, s2])
     await holder
     expect([u1.role, u2.role].sort()).toEqual(['admin', 'viewer'])
+    // Either sign-up may be the admin: the stored roles must agree with the returned ones, user by user.
+    const stored = await dbx.all<{ username: string; role: string }>('SELECT username, role FROM dashboard_users ORDER BY username')
+    expect(stored).toEqual([
+      { username: 'user-a', role: u1.role },
+      { username: 'user-b', role: u2.role },
+    ])
+    expect(stored.filter((row) => row.role === 'admin')).toHaveLength(1)
   })
 })
 

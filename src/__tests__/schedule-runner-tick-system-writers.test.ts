@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url'
 import type { ScheduledTask } from '../web/scheduled-tasks-io.js'
 import type { TaskInflightEntry } from '../web/schedule-runner.js'
 import { BACKGROUND_JOBS } from '../db/background-jobs.js'
+import * as db from '../db.js'
+import { currentDbContext, getDbContextStats } from '../db/context.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { freshScheduleRunner, RUNNER_FAKE_TIMERS } from './helpers/fresh-schedule-runner.js'
+import { trackDbCalls, type DbSettler } from './helpers/settle-db.js'
 
 // The writers of the schedule-runner tick that STAY in the job's own `system` context, on purpose (row-level security,
 // step S2b):
@@ -14,17 +19,20 @@ import { BACKGROUND_JOBS } from '../db/background-jobs.js'
 //     availability, which needs the cross-tenant read: a tenant block around it would make a two-tenant agent stamp the
 //     task's tenant instead of the shared sentinel).
 // Two kinds of claim, two kinds of cell. A recorder around the REAL db function proves the WRAPPER (the db context of the
-// call); it cannot see a wrong filter, so every claim about WHICH ROWS are touched runs on the real in-memory database.
+// call); it cannot see a wrong filter, so every claim about WHICH ROWS are touched runs on a real PostgreSQL database.
+
+// config.ts reads the zone once, at import
+vi.hoisted(() => { process.env['SCHEDULER_TZ'] = 'Europe/Budapest' })
 
 type Seen = { fn: string; args: unknown[]; ctx: unknown }
 const mockSeen: Seen[] = []
-let mockCtx: () => unknown = () => undefined
 let mockReady = false
 let mockPane: string | null = null
 type Runner = typeof import('../web/schedule-runner.js')
-type Db = typeof import('../db.js')
 let runnerModule: Runner | undefined
-let db: Db | undefined
+let settler: DbSettler
+
+useTestDb()
 
 const mockListScheduledTasks = vi.fn<() => Promise<ScheduledTask[]>>()
 
@@ -39,7 +47,7 @@ vi.mock('../web/atomic-write.js', () => ({ atomicWriteFileSync: vi.fn() }))
 vi.mock('../db.js', async () => {
   const actual = await vi.importActual<typeof import('../db.js')>('../db.js')
   const spy = <A extends unknown[], R>(fn: string, real: (...a: A) => R) => (...args: A): R => {
-    mockSeen.push({ fn, args, ctx: mockCtx() })
+    mockSeen.push({ fn, args, ctx: currentDbContext() })
     return real(...args)
   }
   return {
@@ -101,21 +109,34 @@ function task(name: string, over: Partial<ScheduledTask> & { status?: string } =
 }
 
 async function loadRunner(): Promise<Runner> {
-  vi.resetModules()
-  runnerModule = await import('../web/schedule-runner.js')
-  // the runner's own module graph owns the AsyncLocalStorage of the db context and the database of the cells
-  mockCtx = (await import('../db/context.js')).currentDbContext
-  db = await import('../db.js')
-  db.initDatabase(':memory:')
-  await db.createTenant('tenant-a', 'Tenant A')
-  await db.createTenant('tenant-b', 'Tenant B')
+  runnerModule = await freshScheduleRunner()
   return runnerModule
 }
 
 async function runTick(): Promise<void> {
   const stop = (await loadRunnerIfNeeded()).startScheduleRunner()
-  await vi.advanceTimersByTimeAsync(5_000)
+  await settler.advance(5_000)
   clearInterval(stop)
+}
+
+// The database, the fake clock and the recorder of one cell.
+async function startCell(at: Date): Promise<void> {
+  await db.createTenant('tenant-a', 'Tenant A')
+  await db.createTenant('tenant-b', 'Tenant B')
+  vi.clearAllMocks()
+  mockSeen.length = 0
+  settler = trackDbCalls()
+  vi.useFakeTimers({ toFake: [...RUNNER_FAKE_TIMERS] })
+  vi.setSystemTime(at)
+  mockListScheduledTasks.mockResolvedValue([])
+  mockPane = null
+  runnerModule = undefined
+}
+
+async function endCell(): Promise<void> {
+  await settler.settle()
+  vi.useRealTimers()
+  settler.restore()
 }
 
 async function loadRunnerIfNeeded(): Promise<Runner> {
@@ -138,36 +159,24 @@ async function untilReal(done: () => boolean): Promise<void> {
     await new Promise<void>((r) => realSetTimeout(r, 25))
     await vi.advanceTimersByTimeAsync(0)
   }
-  await vi.advanceTimersByTimeAsync(0)
+  await settler.settle()
 }
 const SYSTEM_CTX = { role: 'system', name: 'schedule-runner' }
 
 // A queued retry row on the real table, `ageMs` old, with `attempts` attempts behind it.
 async function seedRetry(taskName: string, agent: string, ageMs: number, attempts: number): Promise<void> {
-  const d = db!
-  await d.insertPendingTaskRetryIfNew(taskName, agent, Date.now() - ageMs, 'busy')
-  for (let i = 1; i < attempts; i++) await d.updatePendingTaskRetry(taskName, agent, Date.now() - 15_000, 'busy')
+  await db.insertPendingTaskRetryIfNew(taskName, agent, Date.now() - ageMs, 'busy')
+  for (let i = 1; i < attempts; i++) await db.updatePendingTaskRetry(taskName, agent, Date.now() - 15_000, 'busy')
   mockSeen.length = 0
 }
 
 describe('schedule runner tick: the pending_task_retries writers stay in the system context (class D2, on purpose)', () => {
-  beforeEach(() => {
-    vi.stubEnv('SCHEDULER_TZ', 'Europe/Budapest')
-    vi.clearAllMocks()
-    mockSeen.length = 0
-    vi.useFakeTimers()
-    vi.setSystemTime(START)
-    mockListScheduledTasks.mockResolvedValue([])
+  beforeEach(async () => {
+    await startCell(START)
     mockReady = false
-    mockPane = null
-    runnerModule = undefined
-    db = undefined
   })
 
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.unstubAllEnvs()
-  })
+  afterEach(endCell)
 
   afterAll(() => { rmSync(SCRIPT_DIR, { recursive: true, force: true }) })
 
@@ -175,13 +184,13 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     await loadRunner()
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { tenantId: 'tenant-a' })])
     // construction: the table is empty before the tick, the task is of a tenant, the session is busy
-    expect(await db!.listPendingTaskRetries()).toEqual([])
+    expect(await db.listPendingTaskRetries()).toEqual([])
     await runTick()
     const calls = callsOf('insertPendingTaskRetryIfNew')
     expect(calls.map((c) => [c.args[0], c.args[1], c.args[3]])).toEqual([['hb-a', 'agent-a', 'busy']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
     expect(calls[0]!.ctx).not.toHaveProperty('tenantId')
-    expect((await db!.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-a'])
+    expect((await db.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-a'])
   })
 
   it('a retry whose pre-check now says SKIP is deleted: role system, no tenant, row gone', async () => {
@@ -189,13 +198,13 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     vi.setSystemTime(QUIET)
     mockListScheduledTasks.mockResolvedValue([task('hb-b', { tenantId: 'tenant-b', schedule: '0 8 * * *', preCheck: SKIP_SCRIPT })])
     await seedRetry('hb-b', 'agent-a', 60_000, 4)
-    expect((await db!.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-b'])
+    expect((await db.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-b'])
     await runTick()
     await untilReal(() => callsOf('deletePendingTaskRetry').length > 0)
     const calls = callsOf('deletePendingTaskRetry')
     expect(calls.map((c) => [c.args[0], c.args[1]])).toEqual([['hb-b', 'agent-a']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect(await db!.listPendingTaskRetries()).toEqual([])
+    expect(await db.listPendingTaskRetries()).toEqual([])
   })
 
   it('a retry that is still busy is refreshed: role system, no tenant, attempt count up by one', async () => {
@@ -203,13 +212,13 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     vi.setSystemTime(QUIET)
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { tenantId: 'tenant-a', schedule: '0 8 * * *' })])
     await seedRetry('hb-a', 'agent-a', 60_000, 2)
-    const before = await db!.getPendingTaskRetry('hb-a', 'agent-a')
+    const before = await db.getPendingTaskRetry('hb-a', 'agent-a')
     expect(before?.attempt_count).toBe(2)
     await runTick()
     const calls = callsOf('updatePendingTaskRetry')
     expect(calls.map((c) => [c.args[0], c.args[1], c.args[3]])).toEqual([['hb-a', 'agent-a', 'busy']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect((await db!.getPendingTaskRetry('hb-a', 'agent-a'))?.attempt_count).toBe(3)
+    expect((await db.getPendingTaskRetry('hb-a', 'agent-a'))?.attempt_count).toBe(3)
   })
 
   it('the one-shot alert claim of a long-stuck retry: role system, no tenant, the alert stamp is set once', async () => {
@@ -217,12 +226,12 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     vi.setSystemTime(QUIET)
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { tenantId: 'tenant-a', schedule: '0 8 * * *' })])
     await seedRetry('hb-a', 'agent-a', 3 * 60 * 60_000, 30)
-    expect((await db!.getPendingTaskRetry('hb-a', 'agent-a'))?.alert_sent_at ?? null).toBeNull()
+    expect((await db.getPendingTaskRetry('hb-a', 'agent-a'))?.alert_sent_at ?? null).toBeNull()
     await runTick()
     const calls = callsOf('markPendingTaskRetryAlert')
     expect(calls.map((c) => [c.args[0], c.args[1]])).toEqual([['hb-a', 'agent-a']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect((await db!.getPendingTaskRetry('hb-a', 'agent-a'))?.alert_sent_at).not.toBeNull()
+    expect((await db.getPendingTaskRetry('hb-a', 'agent-a'))?.alert_sent_at).not.toBeNull()
   })
 
   it('the lost-injection retry of the watchdog sweep: role system, no tenant, although the entry carries a tenant', async () => {
@@ -239,12 +248,12 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     await runner.trackInflight(entry)
     // construction: the entry is tracked with a tenant, and the retry table is empty
     expect(runner.listInflightEntries().map((e) => [e.taskName, e.tenantId])).toEqual([['hb-a', 'tenant-a']])
-    expect(await db!.listPendingTaskRetries()).toEqual([])
+    expect(await db.listPendingTaskRetries()).toEqual([])
     await runTick()
     const calls = callsOf('insertPendingTaskRetryIfNew')
     expect(calls.map((c) => [c.args[0], c.args[1], c.args[3]])).toEqual([['hb-a', 'agent-a', 'lost-injection']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect((await db!.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-a'])
+    expect((await db.listPendingTaskRetries()).map((r) => r.task_name)).toEqual(['hb-a'])
   })
 
   it('no retry writer of the tick opens an escalation (a system context nested in a tenant block is what S1b forbade)', async () => {
@@ -252,29 +261,17 @@ describe('schedule runner tick: the pending_task_retries writers stay in the sys
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { tenantId: 'tenant-a' })])
     await runTick()
     expect(callsOf('insertPendingTaskRetryIfNew')).toHaveLength(1)
-    const { getDbContextStats } = await import('../db/context.js')
     expect(getDbContextStats().escalations).toBe(0)
   })
 })
 
 describe('schedule runner tick: the blackboard write stays in the system context, the stamp is the agent availability', () => {
-  beforeEach(() => {
-    vi.stubEnv('SCHEDULER_TZ', 'Europe/Budapest')
-    vi.clearAllMocks()
-    mockSeen.length = 0
-    vi.useFakeTimers()
-    vi.setSystemTime(QUIET)
-    mockListScheduledTasks.mockResolvedValue([])
+  beforeEach(async () => {
+    await startCell(QUIET)
     mockReady = true
-    mockPane = null
-    runnerModule = undefined
-    db = undefined
   })
 
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.unstubAllEnvs()
-  })
+  afterEach(endCell)
 
   // One REAL fire through the retry queue (the quietest driver: no cron occurrence is needed), on the real database.
   async function fireOnce(taskTenant: string): Promise<void> {
@@ -285,51 +282,51 @@ describe('schedule runner tick: the blackboard write stays in the system context
 
   it('the active write of a fire runs as role system with no tenant; a single-tenant agent is stamped with its availability tenant', async () => {
     await loadRunner()
-    await db!.setTenantAgentAvailability('tenant-b', 'agent-a', true)
+    await db.setTenantAgentAvailability('tenant-b', 'agent-a', true)
     // construction: the agent resolves to ONE tenant, and the task is of ANOTHER tenant: the stamp cannot be the task's
-    expect(await db!.resolveAgentTenant('agent-a')).toBe('tenant-b')
+    expect(await db.resolveAgentTenant('agent-a')).toBe('tenant-b')
     await fireOnce('tenant-a')
     const calls = callsOf('upsertBlackboard')
     expect(calls.map((c) => [c.args[0], (c.args[1] as { status: string }).status])).toEqual([['agent-a', 'active']])
     expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect((await db!.findBlackboardRowByAgent('agent-a'))?.tenant_id).toBe('tenant-b')
+    expect((await db.findBlackboardRowByAgent('agent-a'))?.tenant_id).toBe('tenant-b')
   })
 
   it('a two-tenant agent still gets the shared sentinel when the task of one of its tenants fires', async () => {
     await loadRunner()
-    await db!.setTenantAgentAvailability('tenant-a', 'agent-a', true)
-    await db!.setTenantAgentAvailability('tenant-b', 'agent-a', true)
-    expect(await db!.resolveAgentTenant('agent-a')).toBe('_multi_')
+    await db.setTenantAgentAvailability('tenant-a', 'agent-a', true)
+    await db.setTenantAgentAvailability('tenant-b', 'agent-a', true)
+    expect(await db.resolveAgentTenant('agent-a')).toBe('_multi_')
     await fireOnce('tenant-a')
     expect(callsOf('upsertBlackboard')[0]!.ctx).toEqual(SYSTEM_CTX)
-    expect((await db!.findBlackboardRowByAgent('agent-a'))?.tenant_id).toBe('_multi_')
+    expect((await db.findBlackboardRowByAgent('agent-a'))?.tenant_id).toBe('_multi_')
   })
 
   it('the done write of the watchdog (compare-and-write) runs as role system with no tenant and keeps the shared sentinel', async () => {
     const runner = await loadRunner()
-    await db!.setTenantAgentAvailability('tenant-a', 'agent-a', true)
-    await db!.setTenantAgentAvailability('tenant-b', 'agent-a', true)
+    await db.setTenantAgentAvailability('tenant-a', 'agent-a', true)
+    await db.setTenantAgentAvailability('tenant-b', 'agent-a', true)
     await seedRetry('hb-x', 'agent-a', 60_000, 4)
     mockListScheduledTasks.mockResolvedValue([task('hb-x', { tenantId: 'tenant-a', schedule: '0 8 * * *' })])
     const stop = runner.startScheduleRunner()
     // tick 1 fires the task (the active write); the pane is busy, so the watchdog records that the turn started
     mockPane = 'busy'
-    await vi.advanceTimersByTimeAsync(5_000)
+    await settler.advance(5_000)
     expect(runner.listInflightEntries().map((e) => [e.taskName, e.tenantId, e.sawTurn])).toEqual([['hb-x', 'tenant-a', false]])
     // the sweep of the next tick sees the busy pane
-    await vi.advanceTimersByTimeAsync(15_000)
+    await settler.advance(15_000)
     expect(runner.listInflightEntries().map((e) => [e.taskName, e.tenantId, e.sawTurn])).toEqual([['hb-x', 'tenant-a', true]])
-    expect((await db!.findBlackboardRowByAgent('agent-a'))?.status).toBe('active')
+    expect((await db.findBlackboardRowByAgent('agent-a'))?.status).toBe('active')
     // the turn ends: the next sweep finds the pane idle with a seen turn and writes done
     mockPane = 'idle'
     mockSeen.length = 0
-    await vi.advanceTimersByTimeAsync(30_000)
+    await settler.advance(30_000)
     clearInterval(stop)
     const done = callsOf('upsertBlackboard')
     expect(done.map((c) => (c.args[1] as { status: string }).status)).toEqual(['done'])
     expect(done[0]!.ctx).toEqual(SYSTEM_CTX)
     expect(runner.listInflightEntries()).toEqual([])
-    const row = await db!.findBlackboardRowByAgent('agent-a')
+    const row = await db.findBlackboardRowByAgent('agent-a')
     expect([row?.status, row?.tenant_id]).toEqual(['done', '_multi_'])
   })
 })

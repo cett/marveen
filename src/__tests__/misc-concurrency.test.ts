@@ -172,6 +172,8 @@ describe('B createBackgroundTaskAtomic', () => {
       createBackgroundTaskAtomic('P2', 'agent-b', 'p', 'bg-P2', 1),
     ])
     expect(results.every((r) => r !== null)).toBe(true)
+    expect(await getBackgroundTasks('agent-a')).toHaveLength(1)
+    expect(await getBackgroundTasks('agent-b')).toHaveLength(1)
   })
 
   it('a finished task no longer counts against the limit', async () => {

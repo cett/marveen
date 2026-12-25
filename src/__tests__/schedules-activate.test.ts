@@ -1,25 +1,20 @@
 /**
  * activateSchedule: the only mutation the human-admin-only
  * POST /api/schedules/:name/activate route performs.
- * Real in-memory DB, mirrors the seedScheduleIfAbsent pattern in
+ * Real PostgreSQL database, mirrors the seedScheduleIfAbsent pattern in
  * schedules-seed-noklobber.test.ts.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { initDatabase, getDb, upsertSchedule, activateSchedule, getScheduleFromDb } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
+import { upsertSchedule, activateSchedule, getScheduleFromDb } from '../db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterAll(() => {
-  getDb().exec("DELETE FROM schedules WHERE id LIKE 'test-activate-%'")
-})
+useTestDb()
 
 const baseOpts = {
   prompt: 'do the thing',
   description: 'a task',
   schedule: '0 9 * * *',
-  agent: 'jarvis',
+  agent: 'agent-a',
   type: 'task' as const,
   enabled: true,
   tenant_id: null,

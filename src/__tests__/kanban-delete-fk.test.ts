@@ -15,15 +15,14 @@
 //   3. DELETE the card.
 //
 // These tests call deleteKanbanCard (the real production entry point) on
-// an in-memory database seeded with the production schema.
+// a test database seeded with the production schema.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, createKanbanCard, getKanbanCard, addKanbanComment, getKanbanComments, deleteKanbanCard } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { createKanbanCard, getKanbanCard, addKanbanComment, getKanbanComments, deleteKanbanCard } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  // Re-init with an in-memory database for isolation.
-  initDatabase(':memory:')
-})
+// A fresh database for each test.
+useTestDb()
 
 describe('deleteKanbanCard transactional FK safety', () => {
   it('deletes a card with no comments and no children', async () => {

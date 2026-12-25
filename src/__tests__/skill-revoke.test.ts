@@ -264,7 +264,13 @@ describe('a revoke that has nothing to revoke', () => {
     const id = await liveSkill()
     const [a, b] = await Promise.all([revoke(id, { reason: 'one' }), revoke(id, { reason: 'two' })])
     expect([a.status, b.status].sort()).toEqual([200, 409])
+    // Either request may win; every other fact is tied to the one that actually did.
+    const [winner, loser, winnerReason] = a.status === 200 ? [a, b, 'one'] as const : [b, a, 'two'] as const
+    expect(loser.status).toBe(409)
+    expect(loser.body).toMatchObject({ error: 'disabled', current_status: 'disabled' })
+    expect(winner.status).toBe(200)
     expect(await revokeRows(id)).toHaveLength(1)
+    expect((await revokeRows(id))[0].reason).toBe(winnerReason)
     expect(await status(id)).toBe('disabled')
   })
 

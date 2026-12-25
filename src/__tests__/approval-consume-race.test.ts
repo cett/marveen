@@ -74,6 +74,8 @@ describe('approval use under a race: the second write after a first write in fli
     const result = await second
     expect(firstAdopted).toBe(true)
     expect(result).toMatchObject({ ok: false })
+    // the order is pinned (the holder wrote first): the seal on the row is the holder's, the waiting sender sealed nothing
+    expect(await dbx.get<{ used_ref: string | null }>('SELECT used_ref FROM approvals WHERE id = ?', 'ap-race-adopt')).toEqual({ used_ref: 'send-x' })
   })
 
   it('adoption: a reservation consumed by another principal is not adopted (the consumer must be the caller)', async () => {
@@ -109,5 +111,7 @@ describe('approval use under a race: the second write after a first write in fli
     const result = await second
     await first
     expect(result).toMatchObject({ ok: false })
+    // the order is pinned (the holder used the row first): the row is the holder's use, and the sender sealed nothing
+    expect(await dbx.get('SELECT consumed_ref, used_at, used_ref FROM approvals WHERE id = ?', 'ap-race-seal')).toEqual({ consumed_ref: 'ref-a', used_at: null, used_ref: null })
   })
 })

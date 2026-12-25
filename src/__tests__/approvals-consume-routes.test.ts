@@ -128,9 +128,18 @@ describe('POST /api/approvals/:id/consume', () => {
   it('lets exactly one of several simultaneous uses through', async () => {
     const { id, hash } = await ask()
     await approveByPerson(id)
-    const results = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => consume(id, hash, MAIN, { ref: `race-${n}` })))
+    const refs = [1, 2, 3, 4, 5, 6].map((n) => `race-${n}`)
+    const results = await Promise.all(refs.map((ref) => consume(id, hash, MAIN, { ref })))
     expect(results.filter((r) => r.status === 200)).toHaveLength(1)
     expect(results.filter((r) => r.status === 409).every((r) => r.body.reason === 'already_consumed')).toBe(true)
+    // which caller won is not pinned: read the winner from the answers, and tie the row, the journal and every refusal to it
+    const w = results.findIndex((r) => r.status === 200)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(results[w].body).toMatchObject({ ok: true, replayed: false, approval: { id, consumed_ref: refs[w] } })
+    expect(results.filter((r) => r.status === 409)).toHaveLength(refs.length - 1)
+    for (const [i, r] of results.entries()) if (i !== w) expect(r.body.approval).toMatchObject({ id, consumed_ref: refs[w] })
+    expect(await getApproval(id)).toMatchObject({ consumed_by: 'main-agent', consumed_ref: refs[w] })
+    expect((await listApprovalEvents(id)).filter((e) => e.event === 'consumed').map((e) => e.ref)).toEqual([refs[w]])
   })
 
   it('refuses a request nobody has approved, a rejected one and a different mail, naming the reason', async () => {
@@ -280,8 +289,15 @@ describe('any Level 2 category: the server hashes the request and the approval i
   it('two consumes racing for one approval: exactly one 200', async () => {
     const a = await askPlain('deploy')
     await decide(a.id, 'bearer')
-    const results = await Promise.all([consume(a.id, a.content_hash, MAIN, { ref: 'r1' }), consume(a.id, a.content_hash, MAIN, { ref: 'r2' })])
+    const refs = ['r1', 'r2']
+    const results = await Promise.all(refs.map((ref) => consume(a.id, a.content_hash, MAIN, { ref })))
     expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+    // which of the two won is not pinned: read it from the answers, and tie the refusal and the stored row to it
+    const w = results.findIndex((r) => r.status === 200)
+    const l = 1 - w
+    expect(results[w].body).toMatchObject({ ok: true, replayed: false, approval: { id: a.id, consumed_ref: refs[w] } })
+    expect(results[l].body).toMatchObject({ reason: 'already_consumed', approval: { id: a.id, consumed_ref: refs[w] } })
+    expect(await getApproval(a.id)).toMatchObject({ consumed_by: 'main-agent', consumed_ref: refs[w] })
   })
 
   it('a bearer decision does not count for email_send or for a human-only row (not_human_decided)', async () => {

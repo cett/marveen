@@ -75,6 +75,15 @@ describe('create once: two creates with one key', () => {
     expect(deduplicated).toEqual(['created', 'dedup'])
     const rows = await dbx.get<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE agent_id = 'agent-a' AND content_hash = ?", HASH_A)
     expect(rows?.n).toBe(1)
+    // The lock queue decides which create goes first: read the created one from the answers, and tie the rest to it.
+    const created = [r1, r2].find((r) => r.ok && !r.deduplicated)
+    const createdId = created?.ok ? created.approval.id : ''
+    expect(['ap-1', 'ap-2']).toContain(createdId)
+    // the deduplicated answer is the row the other create wrote, the stored row is that one, and the journal names it
+    const dedup = [r1, r2].find((r) => r.ok && r.deduplicated)
+    expect(dedup).toMatchObject({ ok: true, deduplicated: true, approval: { id: createdId } })
+    expect(await dbx.get("SELECT id FROM approvals WHERE agent_id = 'agent-a' AND content_hash = ?", HASH_A)).toEqual({ id: createdId })
+    expect(await dbx.get("SELECT approval_id FROM approval_events WHERE event = 'created_deduplicated'")).toEqual({ approval_id: createdId })
   })
 
   it('different hashes with a limit of one: one is created, the other is refused as too many pending', async () => {
@@ -94,5 +103,11 @@ describe('create once: two creates with one key', () => {
     await holder
     const outcomes = [r1, r2].map((r) => (r.ok ? 'created' : r.reason)).sort()
     expect(outcomes).toEqual(['created', 'too_many_pending'])
+    // The lock queue decides which create goes first: the one pending row must be the one answered as created.
+    const created = [r1, r2].find((r) => r.ok)
+    const createdId = created?.ok ? created.approval.id : ''
+    expect(['ap-3', 'ap-4']).toContain(createdId)
+    expect(await dbx.all("SELECT id, content_hash FROM approvals WHERE agent_id = 'agent-a' AND tenant_id = 'default' AND category = 'email_send' AND status = 'pending'"))
+      .toEqual([{ id: createdId, content_hash: createdId === 'ap-3' ? HASH_A : HASH_B }])
   })
 })

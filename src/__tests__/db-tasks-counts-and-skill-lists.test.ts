@@ -1,70 +1,67 @@
 // coverage batch-51: db/tasks.ts (0% covered before this file for these
 // four functions): the tenant-scoped task_runs counter and three skill-store
-// read helpers. Pure DB-query functions, real in-memory SQLite -- no mocking
-// needed beyond initDatabase(':memory:').
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+// read helpers. Pure DB-query functions on a real PostgreSQL database, no mocking.
+import { describe, it, expect } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
 import { countTaskRunsBetween, countSkills, listAgentOwnedSkills, listGlobalFleetSkills, createSkill } from '../db/tasks.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
-function insertSchedule(id: string, tenantId: string): void {
-  getDb().prepare("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', 'agent-a', ?, 0, 0)").run(id, tenantId)
+async function insertSchedule(id: string, tenantId: string): Promise<void> {
+  await dbx.run("INSERT INTO schedules (id, schedule, agent, tenant_id, created_at, updated_at) VALUES (?, '0 9 * * *', 'agent-a', ?, 0, 0)", id, tenantId)
 }
 
-function insertTaskRun(name: string, agent: string, ts: number, status = 'fired'): void {
-  getDb().prepare('INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, ?)').run(name, agent, ts, status)
+async function insertTaskRun(name: string, agent: string, ts: number, status = 'fired'): Promise<void> {
+  await dbx.run('INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, ?)', name, agent, ts, status)
 }
 
 describe('countTaskRunsBetween', () => {
   it('counts every run at or after fromTs when no upper bound or tenant filter is given', async () => {
-    insertTaskRun('t1', 'agent-a', 1000)
-    insertTaskRun('t2', 'agent-b', 2000)
-    insertTaskRun('t3', 'agent-a', 500) // before fromTs, excluded
+    await insertTaskRun('t1', 'agent-a', 1000)
+    await insertTaskRun('t2', 'agent-b', 2000)
+    await insertTaskRun('t3', 'agent-a', 500) // before fromTs, excluded
     expect(await countTaskRunsBetween(1000)).toBe(2)
   })
 
   it('excludes runs at or after toTs when an upper bound is given', async () => {
-    insertTaskRun('t1', 'agent-a', 1000)
-    insertTaskRun('t2', 'agent-a', 1999)
-    insertTaskRun('t3', 'agent-a', 2000) // >= toTs, excluded
+    await insertTaskRun('t1', 'agent-a', 1000)
+    await insertTaskRun('t2', 'agent-a', 1999)
+    await insertTaskRun('t3', 'agent-a', 2000) // >= toTs, excluded
     expect(await countTaskRunsBetween(1000, 2000)).toBe(2)
   })
 
   it('narrows to runs of the given tenant\'s schedules, whatever agent ran them', async () => {
-    insertSchedule('s-a', 'tenant-a'); insertSchedule('s-a2', 'tenant-a'); insertSchedule('s-b', 'tenant-b')
-    insertTaskRun('s-a', 'agent-a', 1000)
-    insertTaskRun('s-a2', 'shared-agent', 1000) // a shared agent counts for the schedule's tenant
-    insertTaskRun('s-b', 'shared-agent', 1000)
+    await insertSchedule('s-a', 'tenant-a'); await insertSchedule('s-a2', 'tenant-a'); await insertSchedule('s-b', 'tenant-b')
+    await insertTaskRun('s-a', 'agent-a', 1000)
+    await insertTaskRun('s-a2', 'shared-agent', 1000) // a shared agent counts for the schedule's tenant
+    await insertTaskRun('s-b', 'shared-agent', 1000)
     expect(await countTaskRunsBetween(0, undefined, 'tenant-a')).toBe(2)
     expect(await countTaskRunsBetween(0, undefined, 'tenant-b')).toBe(1)
   })
 
   it('a tenant with no schedules counts 0', async () => {
-    insertSchedule('s-a', 'tenant-a')
-    insertTaskRun('s-a', 'agent-a', 1000)
+    await insertSchedule('s-a', 'tenant-a')
+    await insertTaskRun('s-a', 'agent-a', 1000)
     expect(await countTaskRunsBetween(0, undefined, 'tenant-empty')).toBe(0)
   })
 
   it('a run whose schedule is gone belongs to no tenant (fleet-wide count only)', async () => {
-    insertTaskRun('deleted-task', 'agent-a', 1000)
+    await insertTaskRun('deleted-task', 'agent-a', 1000)
     expect(await countTaskRunsBetween(0, undefined, 'tenant-a')).toBe(0)
     expect(await countTaskRunsBetween(0)).toBe(1)
   })
 
   it('the tenant filter composes with the time window', async () => {
-    insertSchedule('s-a', 'tenant-a')
-    insertTaskRun('s-a', 'agent-a', 500)
-    insertTaskRun('s-a', 'agent-a', 1500)
-    insertTaskRun('s-a', 'agent-a', 2500)
+    await insertSchedule('s-a', 'tenant-a')
+    await insertTaskRun('s-a', 'agent-a', 500)
+    await insertTaskRun('s-a', 'agent-a', 1500)
+    await insertTaskRun('s-a', 'agent-a', 2500)
     expect(await countTaskRunsBetween(1000, 2000, 'tenant-a')).toBe(1)
   })
 
   it('no tenant means unfiltered, fleet-wide', async () => {
-    insertTaskRun('t1', 'agent-a', 1000)
-    insertTaskRun('t2', 'agent-b', 1000)
+    await insertTaskRun('t1', 'agent-a', 1000)
+    await insertTaskRun('t2', 'agent-b', 1000)
     expect(await countTaskRunsBetween(0, undefined, undefined)).toBe(2)
   })
 })

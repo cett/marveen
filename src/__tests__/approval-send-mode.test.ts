@@ -257,6 +257,13 @@ describe('races', () => {
     expect(results.filter((r) => r.ok)).toHaveLength(1)
     expect(results.filter((r) => !r.ok && r.reason === 'already_used')).toHaveLength(99)
     expect((await listApprovalEvents(id)).filter((e) => e.event === 'used')).toHaveLength(1)
+    // which sender won is not pinned: read it from the results and tie the row, the journal and every refusal to it
+    const w = results.findIndex((r) => r.ok)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(results[w]).toMatchObject({ ok: true, replayed: false, adopted: true, approval: { id, used_ref: `send-${w}` } })
+    expect(await getApproval(id)).toMatchObject({ consumed_ref: 'gate-send-1', used_at: NOW + 1, used_ref: `send-${w}` })
+    expect((await listApprovalEvents(id)).find((e) => e.event === 'used')).toMatchObject({ reason: 'adopted_gate_reservation', ref: `send-${w}` })
+    for (const [i, r] of results.entries()) if (i !== w) expect(r).toMatchObject({ ok: false, reason: 'already_used', approval: { id, used_ref: `send-${w}` } })
   })
 
   it('of 100 senders racing with no gate exactly one reserves and seals', async () => {
@@ -264,6 +271,13 @@ describe('races', () => {
     const results = await Promise.all(Array.from({ length: 100 }, (_, i) => send(`send-${i}`, NOW)))
     expect(results.filter((r) => r.ok)).toHaveLength(1)
     expect((await listApprovalEvents(id)).filter((e) => e.event === 'used')).toHaveLength(1)
+    // which sender won is not pinned: read it from the results and tie the row, the journal and every refusal to it
+    const w = results.findIndex((r) => r.ok)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(results[w]).toMatchObject({ ok: true, replayed: false, adopted: false, approval: { id, consumed_ref: `send-${w}`, used_ref: `send-${w}` } })
+    expect(await getApproval(id)).toMatchObject({ consumed_ref: `send-${w}`, used_at: NOW, used_ref: `send-${w}` })
+    expect((await listApprovalEvents(id)).filter((e) => e.event === 'used' || e.event === 'consumed').map((e) => e.ref)).toEqual([`send-${w}`, `send-${w}`])
+    for (const [i, r] of results.entries()) if (i !== w) expect(r).toMatchObject({ ok: false, reason: 'already_used', approval: { id, used_ref: `send-${w}` } })
   })
 
   it('two approvals of the same mail stay two mails: each reservation is adopted once', async () => {

@@ -159,8 +159,8 @@ describe('deleteImportSource / wipeImportMemories are one transaction', () => {
 
 // PostgreSQL: two first writes of one file. The first holds the per-row advisory lock and is parked after its import-row
 // insert; the second must wait for the lock (the interleave helper sees it as a lock waiter, no timing), then find the row
-// the first one committed. Invariants only: one import row, one shadow row, both calls answered, no key error. Which of the
-// two calls inserts is not asserted.
+// the first one committed. One import row, one shadow row, both calls answered, no key error. The order is pinned by the
+// park (the first call is started and seen parked before the second one starts), so the first adds and the second matches.
 function parkBeforeInsert(il: ReturnType<typeof interleave>): { mockRestore(): void } {
   const real = dbx.tx.bind(dbx) as (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => Promise<unknown>
   let parked = false
@@ -199,7 +199,7 @@ it.runIf(testDbMode() === 'pg')('two first writes of one file: the second waits 
   const a = await first
   const b = await second
   spy.mockRestore()
-  expect([a, b].filter((r) => r === 'added')).toHaveLength(1)
+  expect([a, b]).toEqual(['added', 'hash_match'])
   expect(await importRows()).toBe(1)
   expect(await shadowRows()).toBe(1)
 })

@@ -13,9 +13,8 @@
 // Fixtures use neutral names (card-a, card-b, …) per the privacy rule:
 // no real agent names, chat IDs, tokens, or emails in tests.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createKanbanCard,
   getKanbanCard,
   updateKanbanCard,
@@ -28,10 +27,9 @@ import {
   getKanbanCardEvents,
   getChildCards,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 // ── depth computation on create ──────────────────────────────────────────────
 

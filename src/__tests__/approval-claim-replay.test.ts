@@ -38,6 +38,7 @@ describe('claim replay: the retry of a claim that is still in flight', () => {
     }
     const result = await retry
     await first
-    expect(result).toMatchObject({ ok: true, replayed: true })
+    // the replay is the first claim's row, not another row or a new use
+    expect(result).toMatchObject({ ok: true, replayed: true, approval: { id: 'ap-replay', consumed_ref: 'retry-ref-1' } })
   })
 })

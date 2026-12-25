@@ -91,9 +91,18 @@ describe('sweepStaleActivePlans', () => {
 
 describe('the otel log export state', () => {
   it('two overlapping first cursor reads create one row and answer the same value', async () => {
+    // A non-empty source, so the cursor is a real id (an empty one would answer 0 from both calls whatever happened).
+    for (const action of ['create', 'update']) {
+      await dbx.run("INSERT INTO agent_audit_log (agent_id, entity, action, created_at) VALUES ('agent-a', 'agent', ?, 1)", action)
+    }
+    const maxId = Number((await dbx.get<{ m: number }>('SELECT MAX(id) AS m FROM agent_audit_log'))?.m)
+    expect(maxId).toBeGreaterThan(0)
     const results = await Promise.all([getOtelLogCursor('agent_audit_log'), getOtelLogCursor('agent_audit_log')])
     expect(results[0]).toBe(results[1])
+    // Whichever call created the row, the answer is the one stored, and it is the source's highest id at the start.
+    expect(Number(results[0])).toBe(maxId)
     expect(Number((await dbx.get<{ n: number }>("SELECT COUNT(*) AS n FROM otel_logs_export_state WHERE source = 'agent_audit_log'"))?.n)).toBe(1)
+    expect(Number((await dbx.get<{ last_id: number }>("SELECT last_id FROM otel_logs_export_state WHERE source = 'agent_audit_log'"))?.last_id)).toBe(maxId)
   })
 
   it('two overlapping first salt reads answer one salt, and the stored one', async () => {
