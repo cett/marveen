@@ -1,13 +1,14 @@
 // Staleness of a pending skill revision covers the WHOLE live state (text, description, companion files), not only the
 // SKILL.md text. A proposal records prev_state_sha256 when it is built; activation recomputes the same hash from the live
-// tables. Real in-memory SQLite throughout; only on-disk regeneration is out of scope (nothing here touches the disk).
+// tables. A real test database throughout; only on-disk regeneration is out of scope (nothing here touches the disk).
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  initDatabase, db, createSkill, updateSkill, getSkill, getSkillFile, putSkillFile, deleteSkillFile,
+  dbx, createSkill, updateSkill, getSkill, getSkillFile, putSkillFile, deleteSkillFile,
   decideSkillRevision, listPendingRevisions, listSkillRevisions, hashSkillState, sha256Hex, hashFileSet,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => { initDatabase(':memory:') })
+useTestDb()
 
 const SYSTEM = { kind: 'system' as const, id: null }
 const REVIEWER = { kind: 'human' as const, id: 'reviewer' }
@@ -33,15 +34,18 @@ describe('prev_state_sha256: what a proposal records', () => {
   it('a modify proposal records the hash of the live text, description and file set at proposal time', async () => {
     await liveSkill('agent/a/rec')
     await putSkillFile('agent/a/rec', 'references/a.txt', Buffer.from('doc'), 0o644, SYSTEM)
+    // another skill's companion file is no part of this skill's state
+    await liveSkill('agent/b/other')
+    await putSkillFile('agent/b/other', 'references/foreign.txt', Buffer.from('foreign'), 0o644, SYSTEM)
     const id = await proposeModify('agent/a/rec')
-    const row = db.prepare('SELECT prev_state_sha256 FROM skill_revisions WHERE id = ?').get(id) as { prev_state_sha256: string | null }
+    const row = (await dbx.get('SELECT prev_state_sha256 FROM skill_revisions WHERE id = ?', id)) as { prev_state_sha256: string | null }
     expect(row.prev_state_sha256).toBe(hashSkillState(PLAIN, 'original description', [{ rel_path: 'references/a.txt', mode: 0o644, content: Buffer.from('doc') }]))
   })
 
   it('a create proposal records it too: no new row has a NULL', async () => {
     const r = await createSkill({ id: 'agent/a/new', name: 'n', description: 'desc', content: PRIVILEGED, tenant_id: 'fleet' }, SYSTEM, {}, { gatePrivilege: true })
     if (r.outcome !== 'pending') throw new Error('expected pending')
-    const row = db.prepare('SELECT prev_state_sha256 FROM skill_revisions WHERE id = ?').get(r.revision.id) as { prev_state_sha256: string | null }
+    const row = (await dbx.get('SELECT prev_state_sha256 FROM skill_revisions WHERE id = ?', r.revision.id)) as { prev_state_sha256: string | null }
     expect(row.prev_state_sha256).toBe(hashSkillState(PRIVILEGED, 'desc', []))
   })
 })
@@ -75,6 +79,9 @@ describe('activate refuses a proposal whose live state moved (stale_proposal)', 
   it('a description-only direct write after the proposal: refused, the direct write survives', async () => {
     await liveSkill('agent/a/desc')
     const id = await proposeModify('agent/a/desc')
+    // a pending proposal of another skill must not show up in this skill's list
+    await liveSkill('agent/b/other')
+    await proposeModify('agent/b/other')
     const before = await activatedCount('agent/a/desc')
     expect((await updateSkill('agent/a/desc', { description: 'edited directly' }, SYSTEM, {})).outcome).toBe('updated')
     // the premise of the whole item: this edit writes NO revision, so the trail cannot see it
@@ -132,6 +139,9 @@ describe('activate goes through when the live state did not move', () => {
     await liveSkill('agent/a/ok')
     await putSkillFile('agent/a/ok', 'references/keep.txt', Buffer.from('keep'), 0o644, SYSTEM)
     const id = await proposeModify('agent/a/ok')
+    // another skill's file written after the proposal does not make this one stale
+    await liveSkill('agent/b/other')
+    await putSkillFile('agent/b/other', 'references/late.txt', Buffer.from('late'), 0o644, SYSTEM)
     expect((await decideSkillRevision(id, 'activate', REVIEWER)).outcome).toBe('activated')
     const skill = await getSkill('agent/a/ok')
     expect(skill).toMatchObject({ status: 'live', content: PRIVILEGED })
@@ -154,30 +164,32 @@ describe('activate goes through when the live state did not move', () => {
 
 describe('a pending row without prev_state_sha256 keeps the old text-only comparison', () => {
   // The shape a pending dashboard import had before migration 0095: no state hash, prev_sha256 = the text it replaces.
-  function legacyPending(id: string): number {
-    return db.prepare(`
+  async function legacyPending(id: string): Promise<number> {
+    const row = await dbx.get<{ id: number }>(`
       INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, content_sha256, prev_sha256, files_sha256, author_kind, status)
       VALUES (?, 'fleet', (SELECT COALESCE(MAX(seq), 0) + 1 FROM skill_revisions WHERE skill_id = ?), 'modify', ?, ?, ?, NULL, 'human', 'pending')
-    `).run(id, id, PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN)).lastInsertRowid as number
+      RETURNING id
+    `, id, id, PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN))
+    return Number(row!.id)
   }
 
   it('text unchanged: activated', async () => {
     await liveSkill('agent/a/legacy-ok')
-    const id = legacyPending('agent/a/legacy-ok')
-    expect((db.prepare('SELECT prev_state_sha256 AS p FROM skill_revisions WHERE id = ?').get(id) as { p: string | null }).p).toBeNull()
+    const id = await legacyPending('agent/a/legacy-ok')
+    expect(((await dbx.get('SELECT prev_state_sha256 AS p FROM skill_revisions WHERE id = ?', id)) as { p: string | null }).p).toBeNull()
     expect((await decideSkillRevision(id, 'activate', REVIEWER)).outcome).toBe('activated')
   })
 
   it('a newer text landed first: stale_proposal', async () => {
     await liveSkill('agent/a/legacy-stale')
-    const id = legacyPending('agent/a/legacy-stale')
+    const id = await legacyPending('agent/a/legacy-stale')
     expect((await updateSkill('agent/a/legacy-stale', { content: PLAIN.replace('body', 'body v2') }, SYSTEM, {})).outcome).toBe('updated')
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
   })
 
   it('a description-only edit is NOT stale for such a row: it is not stranded, and says so', async () => {
     await liveSkill('agent/a/legacy-desc')
-    const id = legacyPending('agent/a/legacy-desc')
+    const id = await legacyPending('agent/a/legacy-desc')
     expect((await updateSkill('agent/a/legacy-desc', { description: 'edited directly' }, SYSTEM, {})).outcome).toBe('updated')
     expect((await decideSkillRevision(id, 'activate', REVIEWER)).outcome).toBe('activated')
   })
@@ -187,16 +199,21 @@ describe('a pending row without prev_state_sha256 keeps the old text-only compar
 // skill is always recorded after the skill's baseline (so it has a prev_sha256), which makes both shapes damage, not
 // history: they fail closed instead of matching "NULL equals NULL".
 describe('a NULL that no writer produces fails closed', () => {
-  function rawPending(id: string, contentSha: string | null, prevSha: string | null): number {
-    return db.prepare(`
+  async function rawPending(id: string, contentSha: string | null, prevSha: string | null): Promise<number> {
+    const row = await dbx.get<{ id: number }>(`
       INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, content_sha256, prev_sha256, files_sha256, author_kind, status)
       VALUES (?, 'fleet', (SELECT COALESCE(MAX(seq), 0) + 1 FROM skill_revisions WHERE skill_id = ?), 'modify', ?, ?, ?, NULL, 'human', 'pending')
-    `).run(id, id, PRIVILEGED, contentSha, prevSha).lastInsertRowid as number
+      RETURNING id
+    `, id, id, PRIVILEGED, contentSha, prevSha)
+    return Number(row!.id)
   }
+
+  // another skill whose activated revision carries the same text hash: a lookup that lost its skill filter finds it
+  beforeEach(async () => { await liveSkill('agent/b/other') })
 
   it('a pending revision without a recorded text hash is corrupt_proposal, not accepted unchecked', async () => {
     await liveSkill('agent/a/null-content')
-    const id = rawPending('agent/a/null-content', null, sha256Hex(PLAIN))
+    const id = await rawPending('agent/a/null-content', null, sha256Hex(PLAIN))
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'corrupt_proposal' })
     expect((await getSkill('agent/a/null-content'))?.content).toBe(PLAIN)
     expect(await listPendingRevisions('agent/a/null-content')).toHaveLength(1)
@@ -204,36 +221,36 @@ describe('a NULL that no writer produces fails closed', () => {
 
   it('a text that does not match its recorded hash is still corrupt_proposal', async () => {
     await liveSkill('agent/a/bad-content')
-    const id = rawPending('agent/a/bad-content', sha256Hex('something else'), sha256Hex(PLAIN))
+    const id = await rawPending('agent/a/bad-content', sha256Hex('something else'), sha256Hex(PLAIN))
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'corrupt_proposal' })
   })
 
   it('a modify proposal without a prev_sha256 (and no state hash) is stale_proposal, not matched against nothing', async () => {
     await liveSkill('agent/a/null-prev')
-    const id = rawPending('agent/a/null-prev', sha256Hex(PRIVILEGED), null)
+    const id = await rawPending('agent/a/null-prev', sha256Hex(PRIVILEGED), null)
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
     expect((await getSkill('agent/a/null-prev'))?.content).toBe(PLAIN)
   })
 
   it('a modify proposal for a skill with no activated revision at all is stale_proposal', async () => {
     await liveSkill('agent/a/no-trail')
-    db.prepare("DELETE FROM skill_revisions WHERE skill_id = 'agent/a/no-trail'").run()
-    const id = rawPending('agent/a/no-trail', sha256Hex(PRIVILEGED), sha256Hex(PLAIN))
+    await dbx.run("DELETE FROM skill_revisions WHERE skill_id = 'agent/a/no-trail'")
+    const id = await rawPending('agent/a/no-trail', sha256Hex(PRIVILEGED), sha256Hex(PLAIN))
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
   })
 
   it('no activated revision and no prev_sha256 is stale_proposal, not "nothing equals nothing"', async () => {
     await liveSkill('agent/a/nothing-nothing')
-    db.prepare("DELETE FROM skill_revisions WHERE skill_id = 'agent/a/nothing-nothing'").run()
-    const id = rawPending('agent/a/nothing-nothing', sha256Hex(PRIVILEGED), null)
+    await dbx.run("DELETE FROM skill_revisions WHERE skill_id = 'agent/a/nothing-nothing'")
+    const id = await rawPending('agent/a/nothing-nothing', sha256Hex(PRIVILEGED), null)
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
     expect((await getSkill('agent/a/nothing-nothing'))?.content).toBe(PLAIN)
   })
 
   it('an activated revision without a text hash and a proposal without prev_sha256 do not match each other', async () => {
     await liveSkill('agent/a/null-null')
-    db.prepare("UPDATE skill_revisions SET content_sha256 = NULL WHERE skill_id = 'agent/a/null-null'").run()
-    const id = rawPending('agent/a/null-null', sha256Hex(PRIVILEGED), null)
+    await dbx.run("UPDATE skill_revisions SET content_sha256 = NULL WHERE skill_id = 'agent/a/null-null'")
+    const id = await rawPending('agent/a/null-null', sha256Hex(PRIVILEGED), null)
     expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
   })
 })

@@ -1,8 +1,10 @@
-// Route level: who the credential says is writing ends up in the skill trail. Real in-memory SQLite; only the
+// Route level: who the credential says is writing ends up in the skill trail. A real test database; only the
 // on-disk regeneration (a different concern) is stubbed.
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, db, createSkill, getSkill } from '../db.js'
+import { describe, it, expect, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { dbx, createSkill, getSkill } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { refuseWrite } from './helpers/refuse-write.js'
 import { skillActorFromRoute } from '../web/skill-actor.js'
 import { tryHandleSkillSync } from '../web/routes/skill-sync.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
@@ -16,18 +18,16 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 type Extras = Partial<Pick<RouteContext, 'auth' | 'role' | 'tokenAgentId' | 'agentId' | 'tenantId'>>
 
 async function call(handler: (c: RouteContext) => Promise<boolean>, method: string, path: string, body: unknown, extras: Extras) {
   const buf = Buffer.from(JSON.stringify(body ?? {}))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which may be after its database lookups
+  const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -40,7 +40,7 @@ async function call(handler: (c: RouteContext) => Promise<boolean>, method: stri
   return out
 }
 
-const revs = (id: string) => db.prepare('SELECT seq, action, author_kind, author_id, source_ref FROM skill_revisions WHERE skill_id = ? ORDER BY seq').all(id) as
+const revs = async (id: string) => (await dbx.all('SELECT seq, action, author_kind, author_id, source_ref FROM skill_revisions WHERE skill_id = ? ORDER BY seq', id)) as
   Array<{ seq: number; action: string; author_kind: string; author_id: string | null; source_ref: string | null }>
 
 const SESSION: Extras = { auth: { kind: 'session', user: 'user-a' }, role: 'admin' }
@@ -103,7 +103,7 @@ describe('POST /api/skill-sync', () => {
     // references/, not scripts/: this test is about attribution tracing, not the privilege gate (a runnable
     // companion file written back through skill-sync is now gated -- see the skill-privilege-gate tests).
     await call(tryHandleSkillSync, 'POST', '/api/skill-sync', { kind: 'companion', skill_id: 'agent/agent-a/s', rel_path: 'references/notes.md', content_base64: Buffer.from('notes').toString('base64'), mode: 0o644 }, AGENT_TOKEN)
-    expect(revs('agent/agent-a/s')).toEqual([
+    expect(await revs('agent/agent-a/s')).toEqual([
       { seq: 1, action: 'create', author_kind: 'agent', author_id: 'agent-a', source_ref: 'skill-sync' },
       { seq: 2, action: 'modify', author_kind: 'agent', author_id: 'agent-a', source_ref: 'skill-sync' },
       { seq: 3, action: 'file_put', author_kind: 'agent', author_id: 'agent-a', source_ref: 'skill-sync' },
@@ -112,13 +112,13 @@ describe('POST /api/skill-sync', () => {
 
   it('syncing the same text again leaves the trail alone', async () => {
     for (let i = 0; i < 3; i++) await call(tryHandleSkillSync, 'POST', '/api/skill-sync', { kind: 'skill', skill_id: 'agent/agent-a/s', content: 'same' }, AGENT_TOKEN)
-    expect(revs('agent/agent-a/s').map((r) => r.action)).toEqual(['create'])
+    expect((await revs('agent/agent-a/s')).map((r) => r.action)).toEqual(['create'])
   })
 
   it('a refused write (another agent\'s skill) leaves no trail', async () => {
     const res = await call(tryHandleSkillSync, 'POST', '/api/skill-sync', { kind: 'skill', skill_id: 'agent/agent-b/s', content: 'x' }, AGENT_TOKEN)
     expect(res.status).toBe(403)
-    expect(revs('agent/agent-b/s')).toEqual([])
+    expect(await revs('agent/agent-b/s')).toEqual([])
     expect(await getSkill('agent/agent-b/s')).toBeUndefined()
   })
 })
@@ -133,6 +133,8 @@ describe('GET /api/v1/skills/sql/:id/revisions', () => {
     await c('PUT', '/api/skills/sql/global%2Fdemo', { content: CANARY })
     await c('PUT', '/api/skills/sql/global%2Fdemo/files/scripts%2Frun.sh', { content: 'echo', mode: 0o755 })
     await c('PUT', '/api/skills/sql/global%2Fdemo', { content: CANARY + ' two', reason: 'ignored by the route' })
+    // the trail of another skill: no answer about global/demo (or an unknown id) may carry it
+    await createSkill({ id: 'global/other', name: 'other', content: 'other text', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
   }
 
   it('an admin gets the trail oldest first, metadata only, with the hashes and the scripts flag as a boolean', async () => {
@@ -213,7 +215,7 @@ describe('/api/skills/sql', () => {
     expect((await c('PUT', '/api/skills/sql/global%2Fdemo/files/references%2Fnotes.md', { content: 'notes' })).body.ok).toBe(true)
     expect((await c('DELETE', '/api/skills/sql/global%2Fdemo/files/references%2Fnotes.md')).body.ok).toBe(true)
     expect((await c('DELETE', '/api/skills/sql/global%2Fdemo')).body.ok).toBe(true)
-    expect(revs('global/demo')).toEqual([
+    expect(await revs('global/demo')).toEqual([
       { seq: 1, action: 'create', author_kind: 'human', author_id: 'user-a', source_ref: null },
       { seq: 2, action: 'modify', author_kind: 'human', author_id: 'user-a', source_ref: null },
       { seq: 3, action: 'file_put', author_kind: 'human', author_id: 'user-a', source_ref: null },
@@ -227,20 +229,20 @@ describe('/api/skills/sql', () => {
     const token: Extras = { auth: { kind: 'token', tokenName: 'token-b' }, role: 'admin' }
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Ftok', { content: 'one' }, token)
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Ftok', { content: 'two' }, token)
-    expect(revs('global/tok').map((r) => [r.action, r.author_kind, r.author_id])).toEqual([['create', 'agent', 'token-b'], ['modify', 'agent', 'token-b']])
+    expect((await revs('global/tok')).map((r) => [r.action, r.author_kind, r.author_id])).toEqual([['create', 'agent', 'token-b'], ['modify', 'agent', 'token-b']])
   })
 
   it('the operator token writes a trail row of kind operator, a fake X-Agent-Id does not change it, an agent token stays an agent', async () => {
     const operator: Extras = { auth: { kind: 'token', tokenName: 'operator' }, role: 'admin', agentId: 'claimed-agent' }
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fop', { content: 'one' }, operator)
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fop', { content: 'two' }, operator)
-    expect(revs('global/op').map((r) => [r.action, r.author_kind, r.author_id])).toEqual([['create', 'operator', 'operator'], ['modify', 'operator', 'operator']])
+    expect((await revs('global/op')).map((r) => [r.action, r.author_kind, r.author_id])).toEqual([['create', 'operator', 'operator'], ['modify', 'operator', 'operator']])
     // an agent token whose request CLAIMS to be the operator (the claimed id is the only thing the request controls)
     const agent: Extras = { auth: { kind: 'token', tokenName: 'token-a' }, role: 'admin', tokenAgentId: 'agent-a', agentId: 'operator' }
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fclaim', { content: 'x' }, agent)
-    expect(revs('global/claim').map((r) => [r.author_kind, r.author_id])).toEqual([['agent', 'agent-a']])
+    expect((await revs('global/claim')).map((r) => [r.author_kind, r.author_id])).toEqual([['agent', 'agent-a']])
     await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fsess', { content: 'x' }, SESSION)
-    expect(revs('global/sess').map((r) => [r.author_kind, r.author_id])).toEqual([['human', 'user-a']])
+    expect((await revs('global/sess')).map((r) => [r.author_kind, r.author_id])).toEqual([['human', 'user-a']])
   })
 
   it('a refused write (an agent token on a global skill) leaves skill and trail untouched', async () => {
@@ -248,12 +250,12 @@ describe('/api/skills/sql', () => {
     const res = await call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fshared', { content: 'hijack' }, AGENT_TOKEN)
     expect(res.status).toBe(403)
     expect((await getSkill('global/shared'))?.content).toBe('original')
-    expect(revs('global/shared').map((r) => r.action)).toEqual(['create'])
+    expect((await revs('global/shared')).map((r) => r.action)).toEqual(['create'])
   })
 
   it('a trail failure surfaces as an error and the skill is not changed', async () => {
     await createSkill({ id: 'global/shared', name: 'shared', content: 'original', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
-    db.exec("CREATE TRIGGER break_trail BEFORE INSERT ON skill_revisions WHEN NEW.action = 'modify' BEGIN SELECT RAISE(ABORT, 'simulated trail failure'); END")
+    await refuseWrite(dbx, { name: 'break_trail', table: 'skill_revisions', message: 'simulated trail failure', when: { column: 'action', equals: 'modify' } })
     const failing = call(tryHandleSkills, 'PUT', '/api/skills/sql/global%2Fshared', { content: 'changed' }, SESSION)
     await expect(failing).rejects.toThrow('simulated trail failure')
     expect((await getSkill('global/shared'))?.content).toBe('original')

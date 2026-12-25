@@ -1,8 +1,8 @@
 // Archive import, the quarantine way: an imported skill is recorded as a pending revision and NOTHING of it is written
-// where an agent loads skills from. Built with real zip archives and the real routes, on a fresh in-memory database
+// where an agent loads skills from. Built with real zip archives and the real routes, on a fresh test database
 // and a fake home. Fixtures are neutral names only (agent-a, tenant-a, demo-a).
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -33,7 +33,9 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   agentDir: (n: string) => join(FAKE_PROJECT, 'agents', n),
 }))
 
-import { initDatabase, db, createSkill, listGlobalFleetSkills, listAllSkills, listPendingRevisions, getSkill, listSkillRevisions } from '../db.js'
+import { createSkill, listGlobalFleetSkills, listAllSkills, listPendingRevisions, getSkill, listSkillRevisions, dbx } from '../db.js'
+import { runAs } from '../db/context.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import { inspectArchiveListing, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES } from '../web/skill-import-quarantine.js'
@@ -88,10 +90,10 @@ async function post(handler: Handler, path: string, archive: Buffer | null, extr
   const body = archive
     ? Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.skill"\r\nContent-Type: application/zip\r\n\r\n`), archive, Buffer.from(`\r\n--${boundary}--\r\n`)])
     : Buffer.from(`--${boundary}--\r\n`)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which is after its database lookups
+  const req = Readable.from([body]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = 'POST'
   req.headers = { 'content-type': `multipart/form-data; boundary=${boundary}` }
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', body); (req as NodeJS.EventEmitter).emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -110,12 +112,13 @@ const globalSkillsDir = () => join(FAKE_HOME, '.claude', 'skills')
 const agentSkillsDir = (a: string) => join(FAKE_PROJECT, 'agents', a, '.claude', 'skills')
 const listDir = (d: string): string[] => (existsSync(d) ? readdirSync(d) : [])
 const stagingDirs = (): string[] => listDir(join(FAKE_HOME, 'store', 'skill-import'))
-const revs = (id: string) => db.prepare('SELECT * FROM skill_revisions WHERE skill_id = ? ORDER BY seq').all(id) as Array<Record<string, any>>
-const revFiles = (revId: number) => db.prepare('SELECT rel_path, mode, content FROM skill_revision_files WHERE revision_id = ? ORDER BY rel_path').all(revId) as Array<{ rel_path: string; mode: number; content: Buffer }>
-const skillRow = (id: string) => db.prepare('SELECT id, status, content, is_global, tenant_id FROM skills WHERE id = ?').get(id) as Record<string, any> | undefined
+const revs = async (id: string) => (await dbx.all('SELECT * FROM skill_revisions WHERE skill_id = ? ORDER BY seq', id)) as Array<Record<string, any>>
+const revFiles = async (revId: number) => (await dbx.all('SELECT rel_path, mode, content FROM skill_revision_files WHERE revision_id = ? ORDER BY rel_path', revId)) as Array<{ rel_path: string; mode: number; content: Buffer }>
+const skillRow = async (id: string) => dbx.get<Record<string, any>>('SELECT id, status, content, is_global, tenant_id FROM skills WHERE id = ?', id)
+
+useTestDb()
 
 beforeEach(() => {
-  initDatabase(':memory:')
   rmSync(FAKE_PROJECT, { recursive: true, force: true })
   rmSync(join(FAKE_HOME, '.claude'), { recursive: true, force: true })
   mkdirSync(join(FAKE_PROJECT, 'agents', 'agent-a'), { recursive: true })
@@ -129,16 +132,16 @@ describe('a global archive import goes to quarantine', () => {
     expect(r.body).toEqual({ ok: true, status: 'pending_review', imported: ['demo-a'], skills: [{ name: 'demo-a', revision: 1, touches_privilege: true, has_scripts: true }], refused: [] })
 
     // The row waits for review; the companion files are NOT in skill_files.
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review', content: SKILL_MD, is_global: 1, tenant_id: 'fleet' })
-    expect(db.prepare("SELECT COUNT(*) AS n FROM skill_files WHERE skill_id = 'global/demo-a'").get()).toEqual({ n: 0 })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'pending_review', content: SKILL_MD, is_global: 1, tenant_id: 'fleet' })
+    expect(await dbx.get("SELECT COUNT(*) AS n FROM skill_files WHERE skill_id = 'global/demo-a'")).toEqual({ n: 0 })
 
     // One revision, pending, with the proposed text, the proposed files, hashes and who imported it.
-    const rows = revs('global/demo-a')
+    const rows = await revs('global/demo-a')
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ action: 'create', status: 'pending', touches_privilege: 1, has_scripts: 1, author_kind: 'import', submitted_by: 'user-a', source_ref: 'skill-archive:demo-a', content: SKILL_MD })
     expect(rows[0].content_sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(rows[0].files_sha256).toMatch(/^[0-9a-f]{64}$/)
-    expect(revFiles(rows[0].id).map((f) => [f.rel_path, f.mode, f.content.toString()])).toEqual([
+    expect((await revFiles(rows[0].id)).map((f) => [f.rel_path, f.mode, f.content.toString()])).toEqual([
       ['references/a.md', 0o644, 'notes'], ['scripts/run.sh', 0o755, '#!/bin/sh\necho hi\n'],
     ])
 
@@ -155,7 +158,7 @@ describe('a global archive import goes to quarantine', () => {
 
   it('a caller who is not an admin cannot see it (404, the answer for a skill that is not there)', async () => {
     await importGlobal(demoZip())
-    const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+    const req = Readable.from([]) as unknown as Readable & { method: string; headers: Record<string, string> }
     req.method = 'GET'; req.headers = {}
     const out = { status: 200, body: null as any }
     const res = { writeHead(s: number) { out.status = s }, setHeader() {}, end(b?: string) { if (b) out.body = JSON.parse(b) } }
@@ -169,46 +172,46 @@ describe('a global archive import goes to quarantine', () => {
     const again = await importGlobal(demoZip())
     expect(again.status).toBe(409)
     expect(again.body.error).toBe('conflict')
-    expect(revs('global/demo-a')).toHaveLength(1)
+    expect(await revs('global/demo-a')).toHaveLength(1)
   })
 
   it('a name the database already has (a live skill) is a 409: not overwritten, no pending revision', async () => {
     await createSkill({ id: 'global/demo-a', name: 'demo-a', content: '# live text\n', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
     const r = await importGlobal(demoZip([SCRIPT]))
     expect(r.status).toBe(409)
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'live', content: '# live text\n' })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'live', content: '# live text\n' })
     expect(await listPendingRevisions('global/demo-a')).toEqual([])
   })
 
   it('a disabled skill holds its name too', async () => {
     await createSkill({ id: 'global/demo-a', name: 'demo-a', content: '# t\n', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
-    db.prepare("UPDATE skills SET status = 'disabled' WHERE id = 'global/demo-a'").run()
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'global/demo-a'")
     expect((await importGlobal(demoZip())).status).toBe(409)
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'disabled' })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'disabled' })
   })
 
   it('all or nothing: one taken name in an archive refuses the whole archive, the new skill is not recorded either', async () => {
     await createSkill({ id: 'global/demo-b', name: 'demo-b', content: '# t\n', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
     const archive = zip([{ name: 'demo-a/SKILL.md', data: SKILL_MD }, { name: 'demo-b/SKILL.md', data: SKILL_MD }])
     expect((await importGlobal(archive)).status).toBe(409)
-    expect(skillRow('global/demo-a')).toBeUndefined()
-    expect(revs('global/demo-a')).toEqual([])
+    expect(await skillRow('global/demo-a')).toBeUndefined()
+    expect(await revs('global/demo-a')).toEqual([])
   })
 
   it('a directory that already exists on disk is a 409 and nothing is recorded', async () => {
     mkdirSync(join(globalSkillsDir(), 'demo-a'), { recursive: true })
     const r = await importGlobal(demoZip())
     expect(r.status).toBe(409)
-    expect(skillRow('global/demo-a')).toBeUndefined()
-    expect(revs('global/demo-a')).toEqual([])
+    expect(await skillRow('global/demo-a')).toBeUndefined()
+    expect(await revs('global/demo-a')).toEqual([])
   })
 
   it('an agent skills directory that already holds the name is a 409 and nothing is recorded', async () => {
     mkdirSync(join(agentSkillsDir('agent-a'), 'demo-a'), { recursive: true })
     const r = await importAgent('agent-a', demoZip())
     expect(r.status).toBe(409)
-    expect(skillRow('agent/agent-a/demo-a')).toBeUndefined()
-    expect(revs('agent/agent-a/demo-a')).toEqual([])
+    expect(await skillRow('agent/agent-a/demo-a')).toBeUndefined()
+    expect(await revs('agent/agent-a/demo-a')).toEqual([])
   })
 
   it.each([
@@ -225,7 +228,7 @@ describe('a global archive import goes to quarantine', () => {
     const r = await importGlobal(archive)
     expect(r.status).toBe(400)
     expect(r.body.error).toBe(error)
-    expect(db.prepare('SELECT COUNT(*) AS n FROM skill_revisions').get()).toEqual({ n: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM skill_revisions')).toEqual({ n: 0 })
     expect(listDir(globalSkillsDir())).toEqual([])
     expect(stagingDirs()).toEqual(before)
   })
@@ -233,8 +236,8 @@ describe('a global archive import goes to quarantine', () => {
   it('a file over the size limit refuses that skill whole: the proposal is never a partial set', async () => {
     const r = await importGlobal(demoZip([{ name: 'demo-a/big.bin', data: Buffer.alloc(5 * 1024 * 1024 + 1) }]))
     expect(r.status).toBe(400)
-    expect(skillRow('global/demo-a')).toBeUndefined()
-    expect(revs('global/demo-a')).toEqual([])
+    expect(await skillRow('global/demo-a')).toBeUndefined()
+    expect(await revs('global/demo-a')).toEqual([])
   })
 
   it('an archive with one good and one refused skill records the good one and names the refused one', async () => {
@@ -247,7 +250,7 @@ describe('a global archive import goes to quarantine', () => {
     expect(r.status).toBe(202)
     expect(r.body.imported).toEqual(['demo-a'])
     expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringContaining('size limit') }])
-    expect(skillRow('global/demo-b')).toBeUndefined()
+    expect(await skillRow('global/demo-b')).toBeUndefined()
   })
 })
 
@@ -256,8 +259,8 @@ describe('an archive import for an agent goes to quarantine too', () => {
     const r = await importAgent('agent-a', demoZip([SCRIPT]))
     expect(r.status).toBe(202)
     expect(r.body).toMatchObject({ imported: ['demo-a'], status: 'pending_review' })
-    expect(skillRow('agent/agent-a/demo-a')).toMatchObject({ status: 'pending_review', is_global: 0 })
-    expect(revs('agent/agent-a/demo-a')[0]).toMatchObject({ status: 'pending', has_scripts: 1 })
+    expect(await skillRow('agent/agent-a/demo-a')).toMatchObject({ status: 'pending_review', is_global: 0 })
+    expect((await revs('agent/agent-a/demo-a'))[0]).toMatchObject({ status: 'pending', has_scripts: 1 })
     expect(listDir(agentSkillsDir('agent-a'))).toEqual([])
     expect(listDir(globalSkillsDir())).toEqual([])
   })
@@ -265,13 +268,13 @@ describe('an archive import for an agent goes to quarantine too', () => {
   it('the main agent imports a global skill (as before), also quarantined', async () => {
     const r = await importAgent('main-a', demoZip())
     expect(r.status).toBe(202)
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review', is_global: 1 })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'pending_review', is_global: 1 })
     expect(listDir(globalSkillsDir())).toEqual([])
   })
 
   it('an unknown agent is a 404 and nothing is recorded', async () => {
     expect((await importAgent('agent-z', demoZip())).status).toBe(404)
-    expect(db.prepare('SELECT COUNT(*) AS n FROM skill_revisions').get()).toEqual({ n: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM skill_revisions')).toEqual({ n: 0 })
   })
 })
 
@@ -288,10 +291,10 @@ describe('a pending revision does not disturb the trail of the live state', () =
 
     // The same text as the live state: still no new row (the pending revision is not "the latest").
     await updateSkill('global/demo-a', { content: '# one\n' }, SYS)
-    expect(revs('global/demo-a').map((r) => r.action)).toEqual(['create', 'modify'])
+    expect((await revs('global/demo-a')).map((r) => r.action)).toEqual(['create', 'modify'])
     // A real change: its prev_sha256 is the live hash, never the pending one.
     await updateSkill('global/demo-a', { content: '# three\n' }, SYS)
-    const last = revs('global/demo-a').at(-1)!
+    const last = (await revs('global/demo-a')).at(-1)!
     expect(last).toMatchObject({ action: 'modify', status: 'activated', prev_sha256: sha256Hex('# one\n') })
     // The read API shows both states.
     expect((await listSkillRevisions('global/demo-a')).map((r) => r.status)).toEqual(['activated', 'pending', 'activated'])
@@ -317,14 +320,14 @@ describe('a pending revision does not disturb the trail of the live state', () =
   it('a skill that predates the trail gets its baseline before a modify proposal, and none for a create', async () => {
     const { submitPendingRevision } = await import('../db.js')
     const { dbx } = await import('../db/facade.js')
-    db.prepare("INSERT INTO skills (id, name, description, content, tenant_id, is_global) VALUES ('global/old-a', 'old-a', '', '# old\\n', 'fleet', 1)").run()
+    await dbx.run("INSERT INTO skills (id, name, description, content, tenant_id, is_global) VALUES ('global/old-a', 'old-a', '', '# old\\n', 'fleet', 1)")
     await dbx.tx((tx) => submitPendingRevision(tx, { skill: { id: 'global/old-a', tenant_id: 'fleet' }, action: 'modify', content: '# new\n', files: [], actor: SYS, touchesPrivilege: true }))
-    expect(revs('global/old-a').map((r) => [r.action, r.status])).toEqual([['baseline', 'activated'], ['modify', 'pending']])
+    expect((await revs('global/old-a')).map((r) => [r.action, r.status])).toEqual([['baseline', 'activated'], ['modify', 'pending']])
     // A create is proposed after its placeholder row is inserted in the same transaction (the callers do this; the
     // submit refuses a create with no row to lock).
-    db.prepare("INSERT INTO skills (id, name, description, content, tenant_id, is_global, status) VALUES ('global/new-a', 'new-a', '', '# new\\n', 'fleet', 0, 'pending_review')").run()
+    await dbx.run("INSERT INTO skills (id, name, description, content, tenant_id, is_global, status) VALUES ('global/new-a', 'new-a', '', '# new\\n', 'fleet', 0, 'pending_review')")
     await dbx.tx((tx) => submitPendingRevision(tx, { skill: { id: 'global/new-a', tenant_id: 'fleet' }, action: 'create', content: '# new\n', files: [], actor: SYS, touchesPrivilege: true }))
-    expect(revs('global/new-a').map((r) => [r.action, r.status])).toEqual([['create', 'pending']])
+    expect((await revs('global/new-a')).map((r) => [r.action, r.status])).toEqual([['create', 'pending']])
   })
 
   it('getSkill still answers for a pending_review row (the admin path), as a row that is not live', async () => {
@@ -335,14 +338,19 @@ describe('a pending revision does not disturb the trail of the live state', () =
   it('the files of a pending revision are removed with the tenant (no orphan bytes)', async () => {
     const { createTenant, deleteTenant } = await import('../db.js')
     await importGlobal(demoZip([SCRIPT]))
-    const id = (revs('global/demo-a')[0] as { id: number }).id
-    expect(revFiles(id)).toHaveLength(1)
+    await importAgent('agent-a', demoZip([SCRIPT]))
+    const id = ((await revs('global/demo-a'))[0] as { id: number }).id
+    const foreignId = ((await revs('agent/agent-a/demo-a'))[0] as { id: number }).id
+    expect(await revFiles(id)).toHaveLength(1)
     // Re-key the proposal to a tenant that can be deleted: the files carry no tenant column, they follow the revision.
     await createTenant('tenant-p', 'Tenant P')
-    db.prepare("UPDATE skill_revisions SET tenant_id = 'tenant-p' WHERE id = ?").run(id)
-    await deleteTenant('tenant-p')
-    expect(revFiles(id)).toEqual([])
-    expect(db.prepare('SELECT COUNT(*) AS n FROM skill_revisions WHERE id = ?').get(id)).toEqual({ n: 0 })
+    await dbx.run("UPDATE skill_revisions SET tenant_id = 'tenant-p' WHERE id = ?", id)
+    await runAs.admin('owner', () => deleteTenant('tenant-p'))
+    expect(await revFiles(id)).toEqual([])
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM skill_revisions WHERE id = ?', id)).toEqual({ n: 0 })
+    // the other tenant's proposal keeps its row and its bytes
+    expect(await revFiles(foreignId)).toHaveLength(1)
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM skill_revisions WHERE id = ?', foreignId)).toEqual({ n: 1 })
   })
 })
 
@@ -390,8 +398,8 @@ describe('an archive whose SKILL.md is over the text ceiling', () => {
     // the only skill of the archive is refused: the route answers 400 with that hint (not a 500, not "Recording the skill failed")
     expect(r.status).toBe(400)
     expect(r.body).toMatchObject({ error: 'invalid_value', field: 'file', hint: expect.stringMatching(/too large.*max \d+ bytes/i) })
-    expect(skillRow(id)).toBeUndefined()
-    expect(revs(id)).toHaveLength(0)
+    expect(await skillRow(id)).toBeUndefined()
+    expect(await revs(id)).toHaveLength(0)
     expect(stagingDirs()).toEqual([])
   })
 
@@ -403,14 +411,14 @@ describe('an archive whose SKILL.md is over the text ceiling', () => {
     expect(r.status).toBe(202)
     expect(r.body.imported).toEqual(['demo-a'])
     expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringMatching(/too large/i) }])
-    expect(skillRow('global/demo-b')).toBeUndefined()
+    expect(await skillRow('global/demo-b')).toBeUndefined()
   })
 
   it('a SKILL.md exactly at the ceiling is recorded', async () => {
     expect(Buffer.byteLength(AT)).toBe(MAX_SKILL_CONTENT_BYTES)
     const r = await importGlobal(bigZip(AT))
     expect(r.status).toBe(202)
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
   })
 })
 
@@ -424,8 +432,8 @@ describe('an archive whose SKILL.md has a frontmatter name with a line terminato
     const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: badMd(ch) }]))
     expect(r.status).toBe(400)
     expect(r.body).toMatchObject({ error: 'invalid_value', field: 'file', hint: expect.stringContaining(label) })
-    expect(skillRow('global/demo-a')).toBeUndefined()
-    expect(revs('global/demo-a')).toHaveLength(0)
+    expect(await skillRow('global/demo-a')).toBeUndefined()
+    expect(await revs('global/demo-a')).toHaveLength(0)
     expect(stagingDirs()).toEqual([])
   })
 
@@ -433,7 +441,7 @@ describe('an archive whose SKILL.md has a frontmatter name with a line terminato
     const r = await importAgent('agent-a', zip([{ name: 'demo-a/SKILL.md', data: badMd('\r') }]))
     expect(r.status).toBe(400)
     expect(r.body.hint).toContain('CR')
-    expect(skillRow('agent/agent-a/demo-a')).toBeUndefined()
+    expect(await skillRow('agent/agent-a/demo-a')).toBeUndefined()
   })
 
   it('a good skill next to a refused one is still recorded, and the refused one is named', async () => {
@@ -444,12 +452,12 @@ describe('an archive whose SKILL.md has a frontmatter name with a line terminato
     expect(r.status).toBe(202)
     expect(r.body.imported).toEqual(['demo-a'])
     expect(r.body.refused).toEqual([{ skill: 'demo-b', hint: expect.stringContaining('U+2028') }])
-    expect(skillRow('global/demo-b')).toBeUndefined()
+    expect(await skillRow('global/demo-b')).toBeUndefined()
   })
 
   it('a CRLF SKILL.md is recorded', async () => {
     const r = await importGlobal(zip([{ name: 'demo-a/SKILL.md', data: SKILL_MD.replace(/\n/g, '\r\n') }]))
     expect(r.status).toBe(202)
-    expect(skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
+    expect(await skillRow('global/demo-a')).toMatchObject({ status: 'pending_review' })
   })
 })

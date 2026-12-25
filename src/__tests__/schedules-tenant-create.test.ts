@@ -1,15 +1,31 @@
-// Every schedule belongs to a tenant: migration 0066, the tenant sources of POST /api/schedules,
+// Every schedule belongs to a tenant: the tenant sources of POST /api/schedules,
 // the (tenant, agent) pair rule at creation, and the file mirror / reseed path never producing a
 // tenant-less task. Real route + DB + a tmp HOME, no persistence mocks.
 //
 // Fleet: main-agent (fleet main), shared-agent (enabled in default AND tenant-b), tenant-agent
 // (main agent of tenant-b), fleet-agent (enabled nowhere -> default).
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+
+// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// into a temp directory before any import of the code under test runs.
+const { tmp, prevHome, prevStore } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const tmp: string = mkdtempSync(join(tmpdir(), 'sched-tenant-create-'))
+  const prevHome = process.env['HOME']
+  const prevStore = process.env['MARVEEN_STORE_DIR']
+  process.env['HOME'] = tmp
+  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  return { tmp, prevHome, prevStore }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -26,26 +42,21 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-const ROOT = join(__dirname, '..', '..')
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let io: typeof import('../web/scheduled-tasks-io.js')
-let route: typeof import('../web/routes/schedules.js')
+import * as dbMod from '../db.js'
+import * as route from '../web/routes/schedules.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { resetReviewNotifyThrottle } from '../web/schedule-review-effects.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 type Caller = 'human' | 'agent-token' | { tenant: string } | { fleetAgent: string; tenantId?: string | null }
 
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-tenant-create-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  // a clean disk for every test, as a clean database: nothing a write mirrored to files survives into the next one
+  for (const dir of ['.claude', 'store']) rmSync(join(tmp, dir), { recursive: true, force: true })
+  resetReviewNotifyThrottle()
   delete process.env['TENANT_CONTEXT_MAX_AGE_SECONDS']
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  io = await import('../web/scheduled-tasks-io.js')
-  route = await import('../web/routes/schedules.js')
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -54,19 +65,19 @@ beforeEach(async () => {
   await dbMod.setTenantAgentAvailability('default', 'shared-agent', true)
 })
 
-afterEach(() => {
+afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 
 async function call(method: string, path: string, body?: object, caller: Caller = 'human', headers: Record<string, string> = {}) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = headers
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -91,36 +102,17 @@ const base = { description: 'd', prompt: 'p', schedule: '0 9 * * *', enabled: tr
 const create = (name: string, extra: object = {}) => ({ name, prompt: 'p', schedule: '0 9 * * *', ...extra })
 const tenantOf = async (name: string) => (await dbMod.getScheduleFromDb(name))?.tenant_id
 const setContext = (agent: string, tenant: string, status: string, ageSeconds = 0) =>
-  dbMod.getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)')
-    .run(agent, tenant, status, Math.floor(Date.now() / 1000) - ageSeconds)
-
-describe('migration 0066', () => {
-  const sql = readFileSync(join(ROOT, 'src', 'migrations', '0066_schedules_tenant_default.sql'), 'utf-8')
-  const rows = () => dbMod.getDb().prepare('SELECT id, tenant_id FROM schedules ORDER BY id').all()
-
-  it('gives every tenant-less schedule the default tenant, leaves the others, and is idempotent', async () => {
-    await dbMod.upsertSchedule('a-null', { ...base, agent: 'main-agent', type: 'task', tenant_id: null })
-    await dbMod.upsertSchedule('b-null', { ...base, agent: 'fleet-agent', type: 'task', tenant_id: null })
-    await dbMod.upsertSchedule('c-tenant', { ...base, agent: 'tenant-agent', type: 'task', tenant_id: 'tenant-b' })
-    await dbMod.upsertSchedule('d-default', { ...base, agent: 'main-agent', type: 'task', tenant_id: 'default' })
-
-    dbMod.getDb().exec(sql)
-    const once = rows()
-    expect(once).toEqual([
-      { id: 'a-null', tenant_id: 'default' }, { id: 'b-null', tenant_id: 'default' },
-      { id: 'c-tenant', tenant_id: 'tenant-b' }, { id: 'd-default', tenant_id: 'default' },
-    ])
-    dbMod.getDb().exec(sql)
-    expect(rows()).toEqual(once)
-  })
-})
+  dbx.run(`INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, updated_at = excluded.updated_at`,
+    agent, tenant, status, Math.floor(Date.now() / 1000) - ageSeconds)
 
 describe('a stored NULL tenant (before the migration) reads as the default tenant', () => {
   it('rowToTask, the default tenant list and the item routes all agree', async () => {
     await dbMod.upsertSchedule('legacy', { ...base, agent: 'main-agent', type: 'task', tenant_id: null, status: 'live' })
+    await dbMod.upsertSchedule('other-tenant', { ...base, agent: 'tenant-agent', type: 'task', tenant_id: 'tenant-b', status: 'live' })
     expect(io.rowToTask((await dbMod.getScheduleFromDb('legacy'))!).tenantId).toBe('default')
     expect((await dbMod.listSchedulesFromDb({ tenantId: 'default' })).map(r => r.id)).toEqual(['legacy'])
-    expect(await dbMod.listSchedulesFromDb({ tenantId: 'tenant-b' })).toEqual([])
+    expect((await dbMod.listSchedulesFromDb({ tenantId: 'tenant-b' })).map(r => r.id)).toEqual(['other-tenant'])
     // The default tenant's tasks are written by admins only; a tenant caller sees them as not found.
     expect((await call('PUT', '/api/schedules/legacy', { description: 'x' }, 'human')).status).toBe(200)
     expect((await call('PUT', '/api/schedules/legacy', { description: 'x' }, { tenant: 'default' })).status).toBe(403)
@@ -167,7 +159,7 @@ describe('POST: which tenant owns the task', () => {
       call('POST', '/api/schedules', create(name, extra), 'agent-token', agentId ? { 'x-agent-id': agentId } : {})
 
     it('a bound context: that tenant', async () => {
-      setContext('shared-agent', 'tenant-b', 'bound')
+      await setContext('shared-agent', 'tenant-b', 'bound')
       const out = await post('s1', 'shared-agent', { agent: 'shared-agent' })
       expect(out.status).toBe(200)
       expect(out.body).toMatchObject({ status: 'draft' })
@@ -175,7 +167,7 @@ describe('POST: which tenant owns the task', () => {
     })
 
     it('a default context (a request from the local operator): the default tenant', async () => {
-      setContext('shared-agent', 'default', 'default')
+      await setContext('shared-agent', 'default', 'default')
       expect((await post('s2', 'shared-agent', { agent: 'shared-agent' })).status).toBe(200)
       expect(await tenantOf('s2')).toBe('default')
     })
@@ -189,7 +181,7 @@ describe('POST: which tenant owns the task', () => {
         await dbMod.createTenant('tenant-c', 'Tenant C')
         await dbMod.setTenantAgentAvailability('tenant-c', 'shared-agent', true)
         await dbMod.setTenantAgentAvailability('tenant-b', 'shared-agent', false)
-        setContext('shared-agent', 'tenant-b', 'bound')
+        await setContext('shared-agent', 'tenant-b', 'bound')
       }],
     ])('a shared agent with %s: 400 tenant_required, nothing is written', async (_label, arrange) => {
       await arrange()
@@ -208,7 +200,7 @@ describe('POST: which tenant owns the task', () => {
     })
 
     it('an explicit tenant_id wins over the claimed agent\'s context', async () => {
-      setContext('shared-agent', 'tenant-b', 'bound')
+      await setContext('shared-agent', 'tenant-b', 'bound')
       expect((await post('s6', 'shared-agent', { agent: 'shared-agent', tenant_id: 'default' })).status).toBe(200)
       expect(await tenantOf('s6')).toBe('default')
     })

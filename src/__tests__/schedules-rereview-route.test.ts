@@ -2,12 +2,28 @@
 // persistence mocks): a caller that is not a human admin and changes what a live task
 // executes sends it back to pending_review, and the runner's own liveness check then
 // refuses it. Each test names the write that must NOT leave the task live.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+
+// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// into a temp directory before any import of the code under test runs.
+const { tmp, prevHome, prevStore } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const tmp: string = mkdtempSync(join(tmpdir(), 'sched-rereview-'))
+  const prevHome = process.env['HOME']
+  const prevStore = process.env['MARVEEN_STORE_DIR']
+  process.env['HOME'] = tmp
+  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  return { tmp, prevHome, prevStore }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -24,11 +40,14 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let route: typeof import('../web/routes/schedules.js')
-let io: typeof import('../web/scheduled-tasks-io.js')
+import * as dbMod from '../db.js'
+import * as route from '../web/routes/schedules.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { resetReviewNotifyThrottle } from '../web/schedule-review-effects.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
+
 
 type Principal = { role: string; tenantId: string | null; auth: Record<string, unknown>; agentId?: string }
 const human: Principal = { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'owner' } }
@@ -37,15 +56,9 @@ const tenantUser = (tenant: string): Principal => ({ role: 'agent', tenantId: te
 const scopedToken = (tenant: string): Principal => ({ role: 'agent', tenantId: tenant, auth: { kind: 'token', tokenName: 'ci-key' } })
 
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-rereview-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  route = await import('../web/routes/schedules.js')
-  io = await import('../web/scheduled-tasks-io.js')
+  // a clean disk for every test, as a clean database: nothing a write mirrored to files survives into the next one
+  for (const dir of ['.claude', 'store']) rmSync(join(tmp, dir), { recursive: true, force: true })
+  resetReviewNotifyThrottle()
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -59,19 +72,19 @@ beforeEach(async () => {
   await dbMod.upsertSchedule('t-other', { ...base, agent: 'fleet-agent', type: 'task', tenant_id: 'default', status: 'live' })
 })
 
-afterEach(() => {
+afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 
 async function call(method: string, pathAndQuery: string, body: object | undefined, who: Principal) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -93,12 +106,10 @@ const runnerWouldFire = async (name: string) => {
   const task = (await io.listScheduledTasks()).find(t => t.name === name)
   return !!task && io.isTaskLive(task)
 }
-const auditRows = (name: string) => dbMod.getDb()
-  .prepare("SELECT agent_id, action, detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? ORDER BY id")
-  .all(name) as Array<{ agent_id: string; action: string; detail: string }>
-const reviewMessages = () => dbMod.getDb()
-  .prepare("SELECT to_agent, from_agent, content FROM agent_messages WHERE content LIKE '[SCHEDULE_REVIEW]%' ORDER BY id")
-  .all() as Array<{ to_agent: string; from_agent: string; content: string }>
+const auditRows = (name: string) => dbx.all<{ agent_id: string; action: string; detail: string }>(
+  "SELECT agent_id, action, detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? ORDER BY id", name)
+const reviewMessages = () => dbx.all<{ to_agent: string; from_agent: string; content: string }>(
+  "SELECT to_agent, from_agent, content FROM agent_messages WHERE content LIKE '[SCHEDULE_REVIEW]%' ORDER BY id")
 
 // What the dashboard sends on every save of an unchanged prompt task.
 const dashboardSave = () => ({
@@ -152,7 +163,7 @@ describe('edits that must NOT send a task to review', () => {
     expect(out.body).toEqual({ ok: true })
     expect((await stored('t-live')).status).toBe('live')
     expect(await runnerWouldFire('t-live')).toBe(true)
-    expect(reviewMessages()).toHaveLength(0)
+    expect(await reviewMessages()).toHaveLength(0)
   })
 
   it('description and enabled alone', async () => {
@@ -172,8 +183,8 @@ describe('edits that must NOT send a task to review', () => {
     const out = await put('t-draft', { prompt: 'edited while a draft' }, tenantUser('tenant-b'))
     expect(out.body).toEqual({ ok: true })
     expect(await stored('t-draft')).toMatchObject({ status: 'draft', prompt: 'edited while a draft' })
-    expect(reviewMessages()).toHaveLength(0)
-    expect(auditRows('t-draft').map(r => r.action)).toEqual(['update'])
+    expect(await reviewMessages()).toHaveLength(0)
+    expect((await auditRows('t-draft')).map(r => r.action)).toEqual(['update'])
   })
 
   it("another tenant's task is a 404 and is not touched", async () => {
@@ -181,14 +192,14 @@ describe('edits that must NOT send a task to review', () => {
     const out = await put('t-other', { prompt: 'hijack' }, tenantUser('tenant-b'))
     expect(out.status).toBe(404)
     expect(await stored('t-other')).toEqual(before)
-    expect(auditRows('t-other')).toHaveLength(0)
+    expect(await auditRows('t-other')).toHaveLength(0)
   })
 })
 
 describe('audit trail and notification', () => {
   it('a demotion writes exactly one review_requested row naming the field, the tenant and the actor', async () => {
     await put('t-live', { prompt: 'Summarise the week' }, tenantUser('tenant-b'))
-    const rows = auditRows('t-live')
+    const rows = await auditRows('t-live')
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ agent_id: 'tenant-user', action: 'review_requested' })
     const detail = JSON.parse(rows[0]!.detail)
@@ -201,28 +212,28 @@ describe('audit trail and notification', () => {
   it('the audit row keeps a preview of a long prompt, not the prompt', async () => {
     const long = 'A'.repeat(5000)
     await put('t-live', { prompt: long }, tenantUser('tenant-b'))
-    const raw = auditRows('t-live')[0]!.detail
+    const raw = (await auditRows('t-live'))[0]!.detail
     expect(JSON.parse(raw).fields.prompt.preview).toHaveLength(200)
     expect(raw.length).toBeLessThan(1500)
   })
 
   it('a shared-token caller is recorded by its claim, marked as a claim', async () => {
     await put('t-live', { prompt: 'p2' }, sharedToken('shared-agent'))
-    const [row] = auditRows('t-live')
+    const [row] = await auditRows('t-live')
     expect(row!.agent_id).toBe('claimed:shared-agent')
     expect(JSON.parse(row!.detail)).toMatchObject({ actor_kind: 'token', claimed_agent: 'shared-agent' })
   })
 
   it('a no-op or exempt-only save still leaves exactly one plain update row', async () => {
     await put('t-live', dashboardSave(), tenantUser('tenant-b'))
-    const rows = auditRows('t-live')
+    const rows = await auditRows('t-live')
     expect(rows.map(r => r.action)).toEqual(['update'])
     expect(JSON.parse(rows[0]!.detail).changed).toEqual([])
   })
 
   it('the main agent is told once per hour per task, with the changed fields and the actor', async () => {
     await put('t-live', { prompt: 'p2' }, tenantUser('tenant-b'))
-    const [msg] = reviewMessages()
+    const [msg] = await reviewMessages()
     expect(msg).toMatchObject({ from_agent: 'system', to_agent: 'main-agent' })
     expect(msg!.content).toBe('[SCHEDULE_REVIEW] task=t-live tenant=tenant-b reason=edited changed=[prompt] by=tenant-user')
 
@@ -230,8 +241,8 @@ describe('audit trail and notification', () => {
     await dbMod.activateSchedule('t-live')
     const second = await put('t-live', { prompt: 'p3' }, tenantUser('tenant-b'))
     expect(second.body).toMatchObject({ status: 'pending_review' })
-    expect(reviewMessages()).toHaveLength(1)
-    expect(auditRows('t-live').map(r => r.action)).toEqual(['review_requested', 'review_requested'])
+    expect(await reviewMessages()).toHaveLength(1)
+    expect((await auditRows('t-live')).map(r => r.action)).toEqual(['review_requested', 'review_requested'])
   })
 
   it('a failing notification does not fail the save', async () => {
@@ -303,7 +314,7 @@ describe('every other schedule write is audited too', () => {
     await call('POST', '/api/schedules/t-draft/activate', undefined, human)
     await call('POST', '/api/schedules/t-draft/toggle', undefined, tenantUser('tenant-b'))
     await call('DELETE', '/api/schedules/t-draft', undefined, tenantUser('tenant-b'))
-    const rows = auditRows('t-draft')
+    const rows = await auditRows('t-draft')
     expect(rows.map(r => [r.agent_id, r.action])).toEqual([
       ['owner', 'activate'], ['tenant-user', 'toggle'], ['tenant-user', 'delete'],
     ])
@@ -314,7 +325,7 @@ describe('every other schedule write is audited too', () => {
   it("a refused write (another tenant's task) leaves no row", async () => {
     await call('POST', '/api/schedules/t-other/toggle', undefined, tenantUser('tenant-b'))
     await call('DELETE', '/api/schedules/t-other', undefined, tenantUser('tenant-b'))
-    expect(auditRows('t-other')).toHaveLength(0)
+    expect(await auditRows('t-other')).toHaveLength(0)
     expect(await stored('t-other')).toBeDefined()
   })
 
@@ -322,13 +333,13 @@ describe('every other schedule write is audited too', () => {
     const body = (n: string) => ({ name: n, prompt: 'do it', schedule: '0 9 * * *', agent: 'tenant-agent', type: 'task' })
     const asTenant = await call('POST', '/api/schedules', body('made-by-tenant'), tenantUser('tenant-b'))
     expect(asTenant.body).toMatchObject({ status: 'draft' })
-    expect(auditRows('made-by-tenant').map(r => r.action)).toEqual(['create'])
-    expect(reviewMessages().map(m => m.content)).toEqual([
+    expect((await auditRows('made-by-tenant')).map(r => r.action)).toEqual(['create'])
+    expect((await reviewMessages()).map(m => m.content)).toEqual([
       '[SCHEDULE_REVIEW] task=made-by-tenant tenant=tenant-b reason=created by=tenant-user',
     ])
     const asHuman = await call('POST', '/api/schedules', { ...body('made-by-human'), tenant_id: 'tenant-b' }, human)
     expect(asHuman.body).toMatchObject({ status: 'live' })
-    expect(auditRows('made-by-human').map(r => r.action)).toEqual(['create'])
-    expect(reviewMessages()).toHaveLength(1)
+    expect((await auditRows('made-by-human')).map(r => r.action)).toEqual(['create'])
+    expect(await reviewMessages()).toHaveLength(1)
   })
 })

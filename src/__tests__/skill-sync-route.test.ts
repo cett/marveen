@@ -1,29 +1,24 @@
 // Route tests for POST /api/skill-sync, the DB half of skill-sql-sync.py.
-// Real in-memory SQLite, no mocks.
+// A real test database, no mocks.
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import {
-  initDatabase, db, createSkill, getSkill, getSkillFile, createTenant,
-  grantSkillAccess, setTenantAgentAvailability,
+  createSkill, getSkill, getSkillFile, createTenant, grantSkillAccess, setTenantAgentAvailability, dbx,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkillSync } from '../web/routes/skill-sync.js'
 import { SHARED_AGENT_SKILL_HINT } from '../web/skill-write-refusal.js'
 import type { RouteContext } from '../web/routes/types.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 async function post(body: unknown): Promise<{ status: number; body: any }> {
   const buf = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which may be after its database lookups
+  const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = 'POST'
   req.headers = {}
-  setImmediate(() => {
-    ;(req as NodeJS.EventEmitter).emit('data', buf)
-    ;(req as NodeJS.EventEmitter).emit('end')
-  })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -70,7 +65,7 @@ describe('kind: skill', () => {
 
   it('updates only content and updated_at of an existing row, and strips the generated header', async () => {
     await createSkill({ id: 'global/s', name: 's', description: 'keep me', content: 'old', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
-    db.prepare('UPDATE skills SET updated_at = 1 WHERE id = ?').run('global/s')
+    await dbx.run('UPDATE skills SET updated_at = 1 WHERE id = ?', 'global/s')
     await post({ kind: 'skill', skill_id: 'global/s', content: '---\nname: s\n---\n<!-- GENERATED from the skills DB (skill global/s) -->\nnew' })
     const row = (await getSkill('global/s'))!
     expect(row.description).toBe('keep me')
@@ -170,8 +165,11 @@ describe('kind: companion', () => {
   })
 
   it('caps the number of files per skill but still overwrites an existing one', async () => {
-    const ins = db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, 420, 0, 0)')
-    for (let i = 0; i < 200; i++) ins.run('global/s', `f${i}.txt`, Buffer.from('x'))
+    for (let i = 0; i < 200; i++) await dbx.run('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, 420, 0, 0)', 'global/s', `f${i}.txt`, Buffer.from('x'))
+    // the cap is per skill: a full neighbour takes nothing away from another one
+    await createSkill({ id: 'global/roomy', name: 'roomy', content: 'c', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
+    expect((await post({ kind: 'companion', skill_id: 'global/roomy', rel_path: 'a.txt', content_base64: b64('x') })).status).toBe(200)
+    expect(await getSkillFile('global/roomy', 'a.txt')).toBeDefined()
     const over = await post({ kind: 'companion', skill_id: 'global/s', rel_path: 'one-too-many.txt', content_base64: b64('x') })
     expect(over.status).toBe(400)
     expect(await getSkillFile('global/s', 'one-too-many.txt')).toBeUndefined()
