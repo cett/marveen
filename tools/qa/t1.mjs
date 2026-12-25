@@ -26,7 +26,8 @@ import { parseArgs, resolveRoot, emit } from './lib/common.mjs'
 // aggregates; `test` itself holds only that aggregate step): `security` (npm/pip-audit, semgrep -- needs network, is
 // advisory/report-only, never part of what a QA agent reruns by hand) and `qa-scanners` (the promise-misuse
 // and vacuous-notThrow scanners, already automated on their own CI job since the 10-29 plan/qa-speedup-cost
-// work -- see tools/qa/check-scanners.mjs) are deliberately out of scope for this tool.
+// work -- see tools/qa/check-scanners.mjs) are deliberately out of scope for this tool. So is `coverage`: it merges the
+// blob reports of a push run and runs no test of its own.
 export const CHECKED_JOBS = ['build-checks', 'vitest', 'gates', 'python-tests', 'test']
 
 // A `run:` step of a checked job that t1 does not cover, and why. Checked by name, not by exact command text
@@ -47,7 +48,7 @@ export const EXCLUDED_STEPS = [
   { job: 'python-tests', name: 'Stub external binaries (claude, tmux) for module-load resolution', reason: 'a CI-runner-only workaround for a missing claude/tmux binary; a worktree has the real ones.' },
   { job: 'python-tests', name: 'Install zsh (the second shell oracle of the secret-read gate tests)', reason: 'an apt install on the CI runner (no zsh there); a worktree has zsh, and the secret-read gate tests run with it.' },
   { job: 'python-tests', name: 'Changed paths (scripts group)', reason: 'decides on the CI runner whether the Python tests run for this change (a skip optimisation, true whenever it cannot tell); t1 always runs them, so there is nothing to repeat.' },
-  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `gates-slow`, `python-tests` and `pg-parity` (needs.<job>.result), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
+  { job: 'test', name: 'Both halves succeeded', reason: 'the aggregate of the required context: it only reads the results of the needed jobs `vitest`, `gates`, `gates-slow`, `python-tests`, `pg-parity` and `coverage` (needs.<job>.result), it runs no check of its own, so there is nothing for a t1 row to repeat.' },
 ]
 
 /** The `run:` steps of the checked jobs, as {job, name} pairs, read from the real ci.yml (no guessing). */

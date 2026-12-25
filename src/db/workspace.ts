@@ -199,15 +199,10 @@ async function vecEnabled(): Promise<boolean> {
 // never leaves the surrounding transaction in an aborted state.
 async function syncVecDelete(tx: Tx, docId: string): Promise<void> {
   if (!(await vecEnabled())) return
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: the side row (a parent delete cascades by itself; this covers the explicit delete).
-    try {
-      await tx.tx(async (t) => { await t.run('DELETE FROM workspace_doc_embeddings WHERE doc_id = ?', docId) })
-    } catch (err) {
-      logger.warn({ err, docId }, 'workspace document embedding not removed on PostgreSQL')
-    }
-    return
-  }
+  // PostgreSQL: nothing to do, the side row goes with its document (ON DELETE CASCADE, migration 0007). Removing it
+  // here first locked the embedding before the document, while every writer locks the document first: a delete and a
+  // concurrent save or patch with an embedding deadlocked, and one of them failed.
+  if (dbxDialect() === 'pg') return
   try {
     await tx.tx(async (t) => { await t.run('DELETE FROM vec_workspace_docs WHERE doc_id = ?', docId) })
   } catch { /* no-op */ }
@@ -274,8 +269,10 @@ export async function saveWorkspaceDoc(input: SaveWorkspaceDocInput): Promise<Wo
   return dbx.tx(async (tx) => {
     if (lock) await tx.run(lock.sql, ...lock.params)
     if (input.doc_key) {
-      // UPSERT: check if (agent_id, doc_key) already exists
-      const existing = await tx.get<{ id: string }>('SELECT id FROM workspace_docs WHERE agent_id = ? AND doc_key = ?', input.agent_id, input.doc_key)
+      // UPSERT: check if (agent_id, doc_key) already exists. The row is locked as it is read: a delete or the expiry sweep
+      // does not take the advisory lock, and if one of them holds the row, this read waits and then finds nothing, so the
+      // save inserts. An unlocked read would see the row, and the UPDATE after the delete would change nothing.
+      const existing = await tx.get<{ id: string }>(`SELECT id FROM workspace_docs WHERE agent_id = ? AND doc_key = ? ${forUpdate()}`, input.agent_id, input.doc_key)
 
       if (existing) {
         await tx.run(`
@@ -767,8 +764,24 @@ export async function sweepExpiredWorkspaceDocs(ttlDays: number): Promise<number
   const ttlSeconds = ttlDays * 86400
   const now = Math.floor(Date.now() / 1000)
 
-  // The id collection and the deletes share one transaction, so the vec index is cleaned for exactly the rows
-  // the DELETE removes.
+  // PostgreSQL: one statement, with the conditions on the deleted table itself. There is no global transaction lock
+  // here (READ COMMITTED), so ids collected first can be stale by the time they are deleted: a document saved in between
+  // was deleted anyway, or kept without its embedding. A single DELETE waits for a row that a save holds and then
+  // evaluates the conditions again on the committed version. The embedding goes with its row (ON DELETE CASCADE,
+  // migration 0007), so it is removed for exactly the deleted documents.
+  if (dbxDialect() === 'pg') {
+    const res = await dbx.run(`
+      DELETE FROM workspace_docs
+      WHERE content_type != 'binary'
+        AND (? - updated_at) > ?
+        AND (task_ref IS NULL
+             OR EXISTS (SELECT 1 FROM kanban_cards kc WHERE kc.id = workspace_docs.task_ref AND kc.status = 'done'))
+    `, now, ttlSeconds)
+    return res.changes
+  }
+
+  // SQLite: the facade's transaction lock keeps writers out. The id collection and the deletes share one transaction,
+  // so the vec index (no foreign key there) is cleaned for exactly the rows the DELETE removes.
   return dbx.tx(async (tx) => {
     // Collect IDs to delete first (so we can clean vec index).
     const toDelete = await tx.all<{ id: string }>(`

@@ -2,6 +2,7 @@ import { defineConfig, configDefaults } from 'vitest/config'
 import { execSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { PORTED } from './src/__tests__/helpers/pg-modules.js'
+import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE, coveragePartReporters, isCoveragePart } from './src/__tests__/helpers/coverage-part.js'
 
 // Resolve the main working tree root regardless of whether vitest is run from a
 // git worktree in /tmp. `git rev-parse --git-common-dir` always returns the main
@@ -14,6 +15,9 @@ import { PORTED } from './src/__tests__/helpers/pg-modules.js'
 // deliberately left pointing at the worktree so agent-config lookups stay isolated.
 const gitCommonDir = resolve(execSync('git rev-parse --git-common-dir').toString().trim())
 const mainRepoRoot = dirname(gitCommonDir)
+
+// A push measures coverage in two parts and enforces the thresholds on their union (helpers/coverage-part.ts).
+const coveragePart = isCoveragePart('default')
 
 // The Playwright smoke suite (tests/smoke/**) is driven by `npm run smoke`
 // (playwright.config.ts), not by `vitest run`. Playwright's test() API throws
@@ -44,18 +48,19 @@ export default defineConfig({
     // Default 5 s is too tight for DB-heavy tests in a fully-parallel suite run.
     // Affected tests pass in isolation; the timeout is a concurrency artefact.
     testTimeout: 15000,
+    ...(coveragePart ? { reporters: coveragePartReporters('default') } : {}),
     // `coverage` must live under `test` -- it was previously a top-level sibling
     // of `test`, which vitest 4.x silently ignores (no error, no warning), so
     // the configured thresholds never actually enforced. `npm run coverage`
     // always exited 0 regardless of the measured percentages.
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html', 'json-summary'],
+      reporter: coveragePart ? ['text-summary'] : ['text', 'html', 'json-summary'],
       reportsDirectory: 'coverage',
       // Only measure backend TypeScript; web/modules/*.js is browser-only JS
       // and cannot be instrumented by vitest (would show 0% and break the gate).
-      include: ['src/**/*.ts'],
-      exclude: ['src/__tests__/**', 'dist/**'],
+      include: [...COVERAGE_INCLUDE],
+      exclude: [...COVERAGE_EXCLUDE],
       // Ratchet floor, re-measured for #751 (backend coverage -> 85%, one
       // feature branch for the whole gradual series -- Jonas's call, keep
       // adding steps here rather than opening a PR per module). Steps so
@@ -249,12 +254,17 @@ export default defineConfig({
       // increment closes it further. Local baseline after this step:
       // statements 71.36%, branches 69.77%, functions 70.44%, lines 72.73%.
       // Floor raised to match the measured value minus a modest ~1.5pt buffer.
-      thresholds: {
-        statements: 69,
-        branches: 68,
-        functions: 68,
-        lines: 71,
-      },
+      //
+      // Since the PORTED files run on PostgreSQL only, a push measures the default suite and the PG module run
+      // together: the thresholds apply to the merged report (job `coverage`), not to either part alone.
+      thresholds: coveragePart
+        ? undefined
+        : {
+            statements: 69,
+            branches: 68,
+            functions: 68,
+            lines: 71,
+          },
     },
   },
 })

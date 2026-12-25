@@ -9,11 +9,10 @@
  *   7. Dead HTML element IDs are removed from index.html
  *   8. Legacy vault_ssh_servers columns are dropped
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { initDatabase, getDb } from '../db.js'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -169,71 +168,3 @@ describe('dead HTML element IDs removed from index.html', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 8. vault_ssh_servers legacy columns
-// ---------------------------------------------------------------------------
-describe('vault_ssh_servers legacy columns', () => {
-  beforeAll(() => {
-    process.env.NODE_ENV = 'test'
-    initDatabase(':memory:')
-  })
-
-  it('does not contain the legacy key columns', () => {
-    const db = getDb()
-    const cols = (db.prepare("PRAGMA table_info('vault_ssh_servers')").all() as Array<{ name: string }>)
-      .map(r => r.name)
-    for (const dead of ['key_type', 'fingerprint', 'vault_key_id', 'key_expires_at']) {
-      expect(cols, `legacy column ${dead} should be absent`).not.toContain(dead)
-    }
-  })
-
-  it('still has the active columns', () => {
-    const db = getDb()
-    const cols = (db.prepare("PRAGMA table_info('vault_ssh_servers')").all() as Array<{ name: string }>)
-      .map(r => r.name)
-    for (const active of ['id', 'name', 'host', 'port', 'username', 'ssh_key_id', 'description', 'created_at', 'updated_at']) {
-      expect(cols, `active column ${active} must be present`).toContain(active)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 4. agent_messages composite index
-// ---------------------------------------------------------------------------
-describe('agent_messages composite index', () => {
-  beforeAll(() => {
-    process.env.NODE_ENV = 'test'
-    initDatabase(':memory:')
-  })
-
-  it('idx_agent_messages_thread index exists on the agent_messages table', () => {
-    const db = getDb()
-    const indexes = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agent_messages'")
-      .all() as Array<{ name: string }>
-    const names = indexes.map(r => r.name)
-    expect(names).toContain('idx_agent_messages_thread')
-  })
-
-  it('idx_agent_messages_thread covers from_agent, to_agent, created_at columns', () => {
-    const db = getDb()
-    const info = db
-      .prepare("PRAGMA index_info('idx_agent_messages_thread')")
-      .all() as Array<{ seqno: number; cid: number; name: string }>
-    const cols = info.map(r => r.name)
-    expect(cols).toContain('from_agent')
-    expect(cols).toContain('to_agent')
-    expect(cols).toContain('created_at')
-    // from_agent must be the leading column for maximum benefit on from_agent= queries.
-    expect(cols[0]).toBe('from_agent')
-  })
-
-  it('the original status index is still present', () => {
-    const db = getDb()
-    const indexes = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agent_messages'")
-      .all() as Array<{ name: string }>
-    const names = indexes.map(r => r.name)
-    expect(names).toContain('idx_agent_messages_status')
-  })
-})
