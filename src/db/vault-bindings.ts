@@ -12,13 +12,10 @@
 // only the metadata a binding is (which vault_secret_id maps to which
 // env_var, and which MCP file/server it syncs into). See the migration
 // file's own header comment for the full rationale.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { db } from './connection.js'
+
+
 import { dbx } from './facade.js'
-import { STORE_DIR } from '../config.js'
-import { logger } from '../logger.js'
-import { skipOnPg } from './sqlite-only-guard.js'
+
 
 export interface VaultBindingTarget {
   mcpFilePath: string
@@ -109,47 +106,4 @@ export async function replaceVaultBindings(tenantId: string, bindings: VaultBind
       )
     }
   })
-}
-
-// One-time backfill of an existing install's store/vault-bindings.json into
-// vault_bindings. INSERT OR IGNORE per row (same idiom as the other #985
-// group file-backfill migrators): an operator's later DB edit is never
-// overwritten by a stale re-read, and a fresh install with no file gets zero
-// rows -- matching getBindings()'s own pre-migration default of an empty
-// list. Safe to call on every boot.
-// @boot-sync-twin
-export function migrateVaultBindingsFromFile(): number {
-  if (skipOnPg('migrateVaultBindingsFromFile')) return 0
-  const filePath = join(STORE_DIR, 'vault-bindings.json')
-  if (!existsSync(filePath)) return 0
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf-8'))
-  } catch (err) {
-    logger.warn({ err, filePath }, 'vault_bindings migration: failed to parse vault-bindings.json, skipping')
-    return 0
-  }
-  if (!parsed || typeof parsed !== 'object') return 0
-  const rawBindings = (parsed as Record<string, unknown>).bindings
-  if (!Array.isArray(rawBindings)) return 0
-
-  const stmt = db.prepare(`
-    INSERT INTO vault_bindings (vault_secret_id, env_var, targets, tenant_id, created_at, updated_at)
-    VALUES (@vault_secret_id, @env_var, @targets, 'default', unixepoch(), unixepoch())
-    ON CONFLICT DO NOTHING
-  `)
-  let migrated = 0
-  for (const e of rawBindings) {
-    const b = e as Record<string, unknown>
-    if (typeof b?.vaultSecretId !== 'string' || !b.vaultSecretId) continue
-    if (typeof b?.envVar !== 'string' || !b.envVar) continue
-    const targets = Array.isArray(b.targets) ? b.targets : []
-    const result = stmt.run({
-      vault_secret_id: b.vaultSecretId,
-      env_var: b.envVar,
-      targets: JSON.stringify(targets),
-    })
-    if (result.changes > 0) migrated++
-  }
-  return migrated
 }

@@ -178,61 +178,26 @@ function nanoid12(): string {
 
 // ── Vec sync helpers (no-op when vec extension not loaded) ───────────────────
 
-let _vecSupported: boolean | null = null
 
-async function vecEnabled(): Promise<boolean> {
-  // PostgreSQL: the pgvector side table exists by migration 0007 (a server without the extension fails the migration).
-  if (dbxDialect() === 'pg') return true
-  if (_vecSupported !== null) return _vecSupported
-  try {
-    // Probe: if the virtual table exists, the extension is loaded.
-    await dbx.all('SELECT 1 FROM vec_workspace_docs LIMIT 1')
-    _vecSupported = true
-  } catch {
-    _vecSupported = false
-  }
-  return _vecSupported
-}
 
-// The vec index is best effort: a failing statement is swallowed. Both helpers run on the caller's transaction and
-// wrap their statements in a nested one (a savepoint), so a swallowed failure rolls back its own statements only and
-// never leaves the surrounding transaction in an aborted state.
-async function syncVecDelete(tx: Tx, docId: string): Promise<void> {
-  if (!(await vecEnabled())) return
-  // PostgreSQL: nothing to do, the side row goes with its document (ON DELETE CASCADE, migration 0007). Removing it
-  // here first locked the embedding before the document, while every writer locks the document first: a delete and a
-  // concurrent save or patch with an embedding deadlocked, and one of them failed.
-  if (dbxDialect() === 'pg') return
-  try {
-    await tx.tx(async (t) => { await t.run('DELETE FROM vec_workspace_docs WHERE doc_id = ?', docId) })
-  } catch { /* no-op */ }
-}
 
-async function syncVecUpsert(tx: Tx, docId: string, agentId: string, tenantId: string, embeddingBlob: Buffer): Promise<void> {
-  if (!(await vecEnabled())) return
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: one embedding per document; a re-embed replaces the value. A wrong-length or non-finite blob is refused
-    // by blobToVectorLiteral inside this try and swallowed, like the SQLite path (the document is saved without it).
-    try {
-      const literal = blobToVectorLiteral(embeddingBlob)
-      await tx.tx(async (t) => {
-        await t.run(
-          'INSERT INTO workspace_doc_embeddings (doc_id, embedding) VALUES (?, ?::vector) ON CONFLICT (doc_id) DO UPDATE SET embedding = EXCLUDED.embedding',
-          docId,
-          literal,
-        )
-      })
-    } catch (err) {
-      logger.warn({ err, docId }, 'workspace document embedding not stored on PostgreSQL: the document is saved without it')
-    }
-    return
-  }
+// Best effort: a failing statement is swallowed. The write runs in a nested transaction (a savepoint inside the caller's
+// one), so a swallowed failure rolls back its own statement only and never aborts the surrounding transaction.
+async function syncVecUpsert(tx: Tx, docId: string, _agentId: string, _tenantId: string, embeddingBlob: Buffer): Promise<void> {
+  // PostgreSQL: one embedding per document; a re-embed replaces the value. A wrong-length or non-finite blob is refused
+  // by blobToVectorLiteral inside this try and swallowed (the document is saved without it).
   try {
+    const literal = blobToVectorLiteral(embeddingBlob)
     await tx.tx(async (t) => {
-      await t.run('DELETE FROM vec_workspace_docs WHERE doc_id = ?', docId)
-      await t.run('INSERT OR IGNORE INTO vec_workspace_docs(doc_id, agent_id, tenant_id, embedding) VALUES(?, ?, ?, ?)', docId, agentId, tenantId, embeddingBlob)
+      await t.run(
+        'INSERT INTO workspace_doc_embeddings (doc_id, embedding) VALUES (?, ?::vector) ON CONFLICT (doc_id) DO UPDATE SET embedding = EXCLUDED.embedding',
+        docId,
+        literal,
+      )
     })
-  } catch { /* no-op */ }
+  } catch (err) {
+    logger.warn({ err, docId }, 'workspace document embedding not stored on PostgreSQL: the document is saved without it')
+  }
 }
 
 // ── CRUD ─────────────────────────────────────────────────────────────────────
@@ -403,7 +368,7 @@ function ftsFrom(where: string): string {
 }
 
 /**
- * ANN vector search over vec_workspace_docs. Mirrors searchArtifactsByVector
+ * ANN vector search over workspace_doc_embeddings (pgvector). Mirrors searchArtifactsByVector
  * (src/db/vector.ts) -- no recency decay, no rerank, those are out of scope
  * here. Candidates are over-fetched (limit*2) so hybridSearchDocs' RRF fusion
  * has enough overlap with FTS results to be meaningful.
@@ -450,54 +415,11 @@ export async function vectorSearchDocs(
   q: string,
   opts: { agentId?: string; tenantId?: string; limit: number },
 ): Promise<WorkspaceDocSearchResult[]> {
-  if (!(await vecEnabled())) return []
   const queryEmbedding = await generateEmbedding(q).catch(() => null)
   if (!queryEmbedding) return []
-  if (dbxDialect() === 'pg') return pgVectorDocs(queryEmbedding, opts)
-
-  try {
-    const queryBlob = floatsToBlob(queryEmbedding)
-    const annRows = (await dbx.all(`
-      SELECT doc_id, distance
-      FROM vec_workspace_docs
-      WHERE embedding MATCH ?
-        AND k = ?
-      ORDER BY distance
-    `, queryBlob, BigInt(opts.limit * 2))) as { doc_id: string; distance: number }[]
-
-    if (annRows.length === 0) return []
-
-    const conditions: string[] = []
-    const ids = annRows.map(r => r.doc_id)
-    const params: unknown[] = [...ids]
-    if (opts.tenantId !== undefined) { conditions.push('tenant_id = ?'); params.push(opts.tenantId) }
-    if (opts.agentId) { conditions.push('agent_id = ?'); params.push(opts.agentId) }
-    const where = conditions.length ? `AND ${conditions.join(' AND ')}` : ''
-    const placeholders = ids.map(() => '?').join(',')
-
-    const rows = (await dbx.all(`
-      SELECT id, title, agent_id, tenant_id, type, task_ref, doc_key,
-             created_at, updated_at, content
-      FROM workspace_docs
-      WHERE id IN (${placeholders}) ${where}
-    `, ...params)) as (WorkspaceDocSearchResult & { content: string | null })[]
-
-    const distMap = new Map(annRows.map(r => [r.doc_id, r.distance]))
-    return rows
-      .map(({ content, ...r }) => ({
-        ...r,
-        // Plain-text excerpt (no FTS match highlighting available here) so
-        // vector-only hits still render something in the UI.
-        snippet: content ? content.slice(0, 200) : '',
-        score: 1 / (1 + (distMap.get(r.id) ?? Infinity)),
-      }))
-      .sort((a, b) => b.score - a.score)
-      .map(({ score: _score, ...r }) => r)
-  } catch (err) {
-    logger.debug({ err }, 'vectorSearchDocs: ANN query failed')
-    return []
-  }
+  return pgVectorDocs(queryEmbedding, opts)
 }
+
 
 /**
  * Hybrid (FTS + vector) search over workspace_docs, fused with Reciprocal
@@ -691,8 +613,7 @@ export async function setWorkspaceDocEmbedding(docId: string, agentId: string, t
 
 /**
  * Generate and store a title+content embedding for a workspace doc in
- * vec_workspace_docs. No-op when Ollama is unavailable, the sqlite-vec
- * extension is not loaded, the doc no longer exists, or content_type is
+ * workspace_doc_embeddings. No-op when Ollama is unavailable, the doc no longer exists, or content_type is
  * 'binary' (mirrors storeArtifactEmbedding's Ollama-free graceful path).
  */
 export async function storeWorkspaceDocEmbedding(
@@ -747,7 +668,9 @@ export async function backfillWorkspaceDocs(): Promise<number> {
 
 export async function deleteWorkspaceDoc(id: string): Promise<boolean> {
   return dbx.tx(async (tx) => {
-    await syncVecDelete(tx, id)
+    // The embedding row goes with its document (ON DELETE CASCADE, migration 0007). Deleting it first would lock the
+    // embedding before the document, while every writer locks the document first: a delete and a concurrent save or
+    // patch with an embedding deadlocked, and one of them failed.
     const res = await tx.run('DELETE FROM workspace_docs WHERE id = ?', id)
     return res.changes > 0
   })
@@ -795,7 +718,6 @@ export async function sweepExpiredWorkspaceDocs(ttlDays: number): Promise<number
 
     if (!toDelete.length) return 0
 
-    for (const { id } of toDelete) await syncVecDelete(tx, id)
     await tx.run(`
       DELETE FROM workspace_docs
       WHERE id IN (

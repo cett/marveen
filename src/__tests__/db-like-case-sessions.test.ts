@@ -94,28 +94,6 @@ describe('recallSearch: the memory part ignores ASCII case', () => {
     expect(await memTexts('omega')).toEqual(['unrelated body'])
   })
 
-  // SQLite only: the LIKE fallback is the SQLite path; PostgreSQL has no fallback and folds accents in its full-text search
-  // (the PostgreSQL cells are in the describe below).
-  it.runIf(testDbMode() === 'sqlite')('does not fold non-ASCII in the content or in the keywords (LIKE against LIKE, FTS is out of the picture)', async () => {
-    await memory('agent-a', 'Őra jegyzet')
-    await memory('agent-a', 'body two', 'warm', 'Ékezet')
-    await forceLikeFallback()
-    expect(await memTexts('őra', 'agent-a')).toEqual([])
-    expect(await memTexts('Őra', 'agent-a')).toEqual(['Őra jegyzet'])
-    expect(await memTexts('ékezet', 'agent-a')).toEqual([])
-    expect(await memTexts('Ékezet', 'agent-a')).toEqual(['body two'])
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('a % or _ in the query is a literal in content and keywords: the search text is empty for FTS, so use a term with a letter', async () => {
-    await memory('agent-a', 'snake_Case body')
-    await memory('agent-a', 'snakeXcase body')
-    await memory('agent-a', 'plain', 'warm', 'key_Word')
-    await memory('agent-a', 'plain two', 'warm', 'keyXword')
-    await forceLikeFallback()
-    expect(await memTexts('E_C', 'agent-a')).toEqual(['snake_Case body'])
-    expect(await memTexts('Y_W', 'agent-a')).toEqual(['plain'])
-  })
-
   // The scope, the tenant and the text match are ONE condition each: (own agent OR shared) AND (content OR keywords) AND
   // tenant. Without the parentheses around the text match the OR would swallow the scope and the tenant, and a row of
   // ANOTHER agent (not shared), whose content does not match but whose KEYWORDS do, would come back.

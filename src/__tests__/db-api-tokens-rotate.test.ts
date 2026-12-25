@@ -150,21 +150,6 @@ describe('replaceActiveApiToken', () => {
     expect((await getApiTokenRowById(start.id))?.revoked_at).toBe(NOW)
   })
 
-  // One connection serializes the callers already (the facade lock), so only the transaction mode tells that a
-  // SECOND process (the CLI) takes the write lock at BEGIN, before it reads the active rows.
-  // SQLite lock mode (BEGIN IMMEDIATE): PostgreSQL has no such mode, so this cell is SQLite-only.
-  it.runIf(testDbMode() === 'sqlite')('opens its transaction IMMEDIATE (the read of the active rows happens under the write lock)', async () => {
-    await mint('t-replace', 'a-hash')
-    const original = dbx.tx.bind(dbx)
-    const spy = vi.spyOn(dbx, 'tx').mockImplementation((fn, opts) => original(fn, opts))
-
-    await replace('a-hash', 'new-hash')
-
-    // The first call is the outer transaction; the rotation inside it opens a savepoint (a second call).
-    expect(spy.mock.calls[0][1]).toEqual({ mode: 'immediate' })
-    spy.mockRestore()
-  })
-
   it('a fresh row takes the role, agent and tenant of the call, created now, with no expiry', async () => {
     const { row, rotated } = await replaceActiveApiToken({ fileHash: null, tokenHash: 'new-hash', name: 't-replace', role: 'agent', agentId: 'agent-b', now: NOW })
     expect(rotated).toBe(false)
@@ -330,51 +315,10 @@ describe('rotation nested in a larger transaction', () => {
     expect(earlier.rotated_from).toBe(start.id)
   })
 
-  it.runIf(testDbMode() === 'sqlite')('opens its transaction IMMEDIATE (the active rows are read under the write lock)', async () => {
-    await mint('dashboard', 'start-hash', 'admin')
-    const original = dbx.tx.bind(dbx)
-    const spy = vi.spyOn(dbx, 'tx').mockImplementation((fn, opts) => original(fn, opts))
-
-    await rotateSharedDashboardToken('rot-hash', NOW)
-
-    expect(spy.mock.calls[0][1]).toEqual({ mode: 'immediate' })
-    spy.mockRestore()
-  })
 })
 
-// `mode: 'immediate'` applies to the OUTERMOST transaction only (see TxOptions): a rotation called inside a transaction
-// that is already open joins it as a savepoint and reads the rows under whatever lock that transaction holds. No caller
-// nests it today; these pin what joining means, so the first one that does cannot be surprised.
-describe('a rotation called inside an open transaction joins it', () => {
-  // These join an open transaction without its handle: SQLite joins it by accident (one connection). PostgreSQL refuses that
-  // nested call (the last cell), so the three are SQLite-only.
-  it.runIf(testDbMode() === 'sqlite')('rotateSharedDashboardToken: an outer transaction that fails afterwards takes the rotation back with it', async () => {
-    await mint('dashboard', 'start-hash', 'admin')
-    await expect(dbx.tx(async () => {
-      await rotateSharedDashboardToken('rot-hash', NOW)
-      expect(await activeHashes('dashboard')).toEqual(['rot-hash']) // visible inside the outer transaction
-      throw new Error('outer failed')
-    })).rejects.toThrow('outer failed')
-    expect(await activeHashes('dashboard')).toEqual(['start-hash'])
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('rotateSharedDashboardToken: an outer transaction that commits keeps exactly one active row', async () => {
-    await mint('dashboard', 'start-hash', 'admin')
-    await dbx.tx(async () => {
-      await rotateSharedDashboardToken('rot-hash', NOW)
-    })
-    expect(await activeHashes('dashboard')).toEqual(['rot-hash'])
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('replaceActiveApiToken: the same, an outer failure takes the replacement back', async () => {
-    await mint('t-replace', 'start-hash')
-    await expect(dbx.tx(async () => {
-      await replaceActiveApiToken({ fileHash: 'start-hash', tokenHash: 'new-hash', name: 't-replace', role: 'fleet_agent', agentId: 'agent-a', now: NOW })
-      throw new Error('outer failed')
-    })).rejects.toThrow('outer failed')
-    expect(await activeHashes('t-replace')).toEqual(['start-hash'])
-  })
-
+// A rotation called inside a transaction that is already open is refused on PostgreSQL (no join, no savepoint): the cell below pins that.
+describe('a rotation called inside an open transaction', () => {
   it.runIf(testDbMode() === 'pg')('a rotation called inside an open transaction is refused by the facade (PostgreSQL does not join it): the nested call fails and changes no row', async () => {
     await mint('dashboard', 'start-hash', 'admin')
     await expect(dbx.tx(async () => {

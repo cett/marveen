@@ -6,9 +6,8 @@ import { getEffectiveSettingValue } from '../settings-store.js'
 import { logger } from '../logger.js'
 import { TOOL_TIMEOUTS } from '../tool-timeouts.js'
 import { rerank } from '../reranker.js'
-import { stripMarkup } from '../web/import-utils.js'
-import { isBlankContent } from '../blank-content.js'
-import { db, tryLoadVecExtension, vecExtensionLoaded } from './connection.js'
+
+
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { Memory, reRankByRecency, searchAgentMemories } from './memory.js'
 import { Tenant } from './observability.js'
@@ -246,41 +245,6 @@ export async function vectorSearch(
   // (entries whose backing memories row was deleted or never backfilled), so an
   // ANN hit set is unreliable for cross-fleet searches. BLOB full-scan is the
   // safe path because it reads directly from the source of truth.
-  // @sqlite-only: the sqlite-vec `vec0` virtual table (MATCH / k); the PostgreSQL phase moves it to pgvector (D4).
-  if (dbxDialect() === 'sqlite' && vecExtensionLoaded && !crossAgent) {
-    try {
-      // ANN path: over-fetch by RERANK_FACTOR to give the reranker headroom.
-      const queryBlob = floatsToBlob(queryEmbedding)
-      // k must be SQLITE_INTEGER; JS numbers bind as SQLITE_FLOAT in better-sqlite3.
-      const annRows = (await dbx.all(`
-        SELECT memory_id, distance
-        FROM vec_memories
-        WHERE embedding MATCH ?
-          AND k = ?
-        ORDER BY distance
-      `, queryBlob, BigInt(limit * RERANK_FACTOR))) as { memory_id: number; distance: number }[]
-
-      if (annRows.length > 0) {
-        const ids = annRows.map(r => r.memory_id)
-        const placeholders = ids.map(() => '?').join(',')
-        const memories = await dbx.all<Memory>(`SELECT * FROM memories WHERE id IN (${placeholders}) AND (agent_id = ? OR category = 'shared')${tc}`, ...ids, agentId, ...tp)
-
-        const distMap = new Map(annRows.map(r => [r.memory_id, r.distance]))
-        // Pipeline step 2: recency boost -- reorder by (proximity * decay) so
-        // the cross-encoder sees fresher candidates first within the same
-        // similarity tier. Uses 1/(1+distance) as an ANN proximity proxy.
-        memories.sort((a, b) => {
-          const sA = (1 / (1 + (distMap.get(a.id) ?? Infinity))) * vectorRecencyDecay(a.created_at, nowSec)
-          const sB = (1 / (1 + (distMap.get(b.id) ?? Infinity))) * vectorRecencyDecay(b.created_at, nowSec)
-          return sB - sA
-        })
-        candidates = memories
-      }
-    } catch (err) {
-      logger.debug({ err }, 'ANN search failed, falling back to BLOB cosine similarity')
-    }
-  }
-
   if (candidates.length === 0) {
     // BLOB cosine fallback: full-scan. Recall ranks by cosine * recency decay;
     // crossAgent (link-building) ranks by pure cosine -- see the scoring note below.
@@ -408,73 +372,40 @@ export async function backfillEmbeddings(): Promise<number> {
   return count
 }
 
-// ── Import shadow row backfill ────────────────────────────────────────────────
-
-// Creates shadow rows in `memories` for any `import_memories` entry that lacks
-// one (memory_shadow_id IS NULL).  Called after initVecSupport() so that vec0
-// is loaded when the application-level vec sync (syncVecMemoryEmbeddingUpdate)
-// runs during embedding backfill.
-// @boot-sync-twin
-export function backfillImportShadowRows(): number {
-  type ImportRow = { id: string; content: string; keywords: string | null; updated_at: number }
-  const pending = db
-    .prepare('SELECT id, content, keywords, updated_at FROM import_memories WHERE memory_shadow_id IS NULL')
-    .all() as ImportRow[]
-  if (pending.length === 0) return 0
-
-  for (const row of pending) {
-    if (isBlankContent(row.content)) {
-      // The memories trigger would abort the insert and the loop with it, leaving the rows after this one without a shadow.
-      logger.warn({ importId: row.id }, 'Import row has no visible text, no shadow row created')
-      continue
-    }
-    const result = db
-      .prepare(
-        `INSERT INTO memories (agent_id, content, category, keywords, chat_id, sector, created_at, accessed_at, updated_at)
-         VALUES ('import', ?, 'warm', ?, 'import', 'semantic', ?, ?, ?) RETURNING id`,
-      )
-      .get(row.content, row.keywords, row.updated_at, row.updated_at, row.updated_at) as { id: number }
-    db.prepare('UPDATE import_memories SET memory_shadow_id = ? WHERE id = ?').run(result.id, row.id)
+// Application-level sync of the memory embedding side table (memory_embeddings, one row per memory). Call these wherever the
+// application writes to `memories`: a parent delete cascades to the side row by itself; these cover the writes that keep
+// the parent (an import replacing a stale vector, a re-embed). Inside a dbx.tx body the statement joins that transaction,
+// so a rollback takes it back with the rest; outside one it runs in a transaction of its own.
+export async function syncVecMemoryDelete(id: number): Promise<void> {
+  // PostgreSQL: the side row goes (a parent delete cascades by itself; this covers a parent that stays, e.g. an import
+  // replacing a stale vector). Best effort: a failure is logged, the memory is kept.
+  try {
+    await dbx.tx(async (tx) => { await tx.run('DELETE FROM memory_embeddings WHERE memory_id = ?', id) })
+  } catch (err) {
+    logger.warn({ err, memoryId: id }, 'memory embedding not removed on PostgreSQL')
   }
-
-  logger.info({ count: pending.length }, 'Backfilled import shadow rows')
-
-  // Strip raw HTML/markup from any previously-crawled HTML import rows.
-  // New crawls already strip via import-crawler.ts; this one-time pass cleans
-  // rows ingested before that fix.  Runs here (after initVecSupport) so that
-  // vec0 is loaded when the application-level vec sync runs on the
-  // embedding_blob UPDATE inside the loop below.
-  type HtmlImportRow = { import_id: string; content: string; shadow_id: number }
-  const htmlRows = db
-    .prepare(
-      `SELECT im.id AS import_id, im.content, m.id AS shadow_id
-       FROM import_memories im
-       JOIN memories m ON m.id = im.memory_shadow_id
-       WHERE (im.file_name LIKE '%.html' OR im.file_name LIKE '%.htm'
-           OR im.file_name LIKE '%.xml'  OR im.file_name LIKE '%.svg')
-         AND im.content LIKE '<%'`,
-    )
-    .all() as HtmlImportRow[]
-
-  if (htmlRows.length > 0) {
-    for (const row of htmlRows) {
-      const stripped = stripMarkup(row.content)
-      if (isBlankContent(stripped)) {
-        // The memories trigger would refuse the text, and the import row would be left changed on its own.
-        logger.warn({ importId: row.import_id }, 'HTML import row has no visible text after stripping, left as it is')
-        continue
-      }
-      db.prepare('UPDATE import_memories SET content = ? WHERE id = ?').run(stripped, row.import_id)
-      db.prepare('UPDATE memories SET content = ?, embedding_blob = NULL WHERE id = ?').run(stripped, row.shadow_id)
-    }
-    logger.info({ count: htmlRows.length }, 'Stripped HTML markup from existing import shadow rows')
-  }
-
-  void runLinkMaintenance({ maxAge: 86400 * 30 }).catch(err =>
-    logger.warn({ err }, 'Link maintenance after import shadow backfill failed'),
-  )
-  return pending.length
 }
+
+export async function syncVecMemoryEmbeddingUpdate(id: number, embeddingBlob: Buffer): Promise<void> {
+  // PostgreSQL: one embedding per memory; a re-embed replaces the value. Best effort: a wrong-length or non-finite
+  // blob is refused by blobToVectorLiteral, logged, and the memory is saved without an embedding (the save never fails
+  // here; the statement runs in a transaction of its own, or as a savepoint inside an open one, so a failure cannot abort
+  // the enclosing transaction).
+  try {
+    const literal = blobToVectorLiteral(embeddingBlob)
+    await dbx.tx(async (tx) => {
+      await tx.run(
+        'INSERT INTO memory_embeddings (memory_id, embedding) VALUES (?, ?::vector) ON CONFLICT (memory_id) DO UPDATE SET embedding = EXCLUDED.embedding',
+        id,
+        literal,
+      )
+    })
+  } catch (err) {
+    logger.warn({ err, memoryId: id }, 'memory embedding not stored on PostgreSQL: the memory is saved without it')
+  }
+}
+
+// ── Import shadow row backfill ────────────────────────────────────────────────
 
 // ── Memory links (F1/F2/F3 semantic graph) ───────────────────────────────────
 
@@ -691,167 +622,17 @@ export async function runLinkMaintenance(opts: {
 }
 
 /**
- * One-time migration: convert any existing JSON-text embeddings to Float32 BLOB
- * and immediately null out the TEXT column to reclaim space. Runs synchronously
- * inside a single transaction so it is safe to call at startup after migrations.
+ * The artifact vector search of a query text: the query is embedded and ranked in pgvector (artifact_embeddings).
+ * Returns no hits when no embedding can be made (Ollama down), as before.
  */
-// @sqlite-only: boot-time and synchronous on the raw handle (db/index.ts calls it before the facade serves anything).
-export function migrateExistingEmbeddingsToBLOB(): number {
-  const rows = db.prepare(
-    'SELECT id, embedding FROM memories WHERE embedding IS NOT NULL AND embedding_blob IS NULL'
-  ).all() as { id: number; embedding: string }[]
-
-  if (rows.length === 0) return 0
-
-  const update = db.prepare('UPDATE memories SET embedding_blob = ?, embedding = NULL WHERE id = ?')
-  const tx = db.transaction((items: { id: number; embedding: string }[]) => {
-    let converted = 0
-    for (const row of items) {
-      try {
-        const floats = JSON.parse(row.embedding) as number[]
-        update.run(floatsToBlob(floats), row.id)
-        converted++
-      } catch {
-        // Malformed JSON: leave the row untouched; it will be regenerated by backfillEmbeddings.
-      }
-    }
-    return converted
-  })
-
-  const count = tx(rows) as number
-  logger.info({ converted: count }, 'Migrated JSON embeddings to Float32 BLOB')
-  return count
-}
-
-// Application-level vec_memories synchronisation helpers.
-//
-// These replace the three DROP'd triggers (vec_memories_ai/au/ad). Call them
-// wherever the application writes to `memories` so the ANN index stays in sync
-// without requiring vec0 to be loaded on every database connection.
-// @sqlite-only: writes the sqlite-vec `vec0` table (the PostgreSQL phase moves it to pgvector, D4). Inside a dbx.tx
-// body the call joins the open transaction (same connection, the lock does not wait in the body), so a rollback of
-// that transaction takes the vec entry delete with it, provided the call is awaited inside the body.
-// The delete runs in a nested transaction (a SAVEPOINT inside a body, a transaction of its own outside one), as the
-// workspace helpers do: its failure is swallowed, and on PostgreSQL a statement that failed inside an open
-// transaction aborts the whole of it (25P02) unless it ran in a savepoint that was rolled back. On SQLite the
-// savepoint changes nothing observable; it keeps the swallow safe for the pooled backend.
-export async function syncVecMemoryDelete(id: number): Promise<void> {
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: the side row goes (a parent delete cascades by itself; this covers a parent that stays, e.g. an import
-    // replacing a stale vector). Best effort: a failure is logged, the memory is kept.
-    try {
-      await dbx.tx(async (tx) => { await tx.run('DELETE FROM memory_embeddings WHERE memory_id = ?', id) })
-    } catch (err) {
-      logger.warn({ err, memoryId: id }, 'memory embedding not removed on PostgreSQL')
-    }
-    return
-  }
-  if (!vecExtensionLoaded) return
-  try {
-    await dbx.tx(async (tx) => { await tx.run('DELETE FROM vec_memories WHERE memory_id = ?', BigInt(id)) })
-  } catch { /* vec0 unavailable at runtime -- no-op */ }
-}
-
-// @sqlite-only: see syncVecMemoryDelete.
-export async function syncVecMemoryEmbeddingUpdate(id: number, embeddingBlob: Buffer): Promise<void> {
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: one embedding per memory; a re-embed replaces the value. Best effort: a wrong-length or non-finite
-    // blob is refused by blobToVectorLiteral, logged, and the memory is saved without an embedding (the save never fails
-    // here; the statement runs in a transaction of its own, or as a savepoint inside an open one, so a failure cannot abort
-    // the enclosing transaction).
-    try {
-      const literal = blobToVectorLiteral(embeddingBlob)
-      await dbx.tx(async (tx) => {
-        await tx.run(
-          'INSERT INTO memory_embeddings (memory_id, embedding) VALUES (?, ?::vector) ON CONFLICT (memory_id) DO UPDATE SET embedding = EXCLUDED.embedding',
-          id,
-          literal,
-        )
-      })
-    } catch (err) {
-      logger.warn({ err, memoryId: id }, 'memory embedding not stored on PostgreSQL: the memory is saved without it')
-    }
-    return
-  }
-  if (!vecExtensionLoaded) return
-  try {
-    // One transaction: two overlapping updates of the same memory cannot interleave their delete and insert, and a
-    // failing insert keeps the previous vec entry instead of leaving none.
-    await dbx.tx(async (tx) => {
-      await tx.run('DELETE FROM vec_memories WHERE memory_id = ?', BigInt(id))
-      await tx.run('INSERT OR IGNORE INTO vec_memories(memory_id, embedding) VALUES(?, ?)', BigInt(id), embeddingBlob)
-    })
-  } catch { /* vec0 unavailable at runtime -- no-op */ }
-}
-
-// @sqlite-only: boot-time and synchronous on the raw handle; creates the vec0 virtual tables and the artifact trigger.
-export function initVecSupport(): void {
-  // Drop any leftover sync triggers first so stale triggers never fire against
-  // a missing virtual table (e.g. when the extension failed to load this run).
-  db.exec(`
-    DROP TRIGGER IF EXISTS vec_memories_ai;
-    DROP TRIGGER IF EXISTS vec_memories_au;
-    DROP TRIGGER IF EXISTS vec_memories_ad;
-  `)
-
-  tryLoadVecExtension()
-  if (!vecExtensionLoaded) return
-
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS vec_memories USING vec0(
-      memory_id INTEGER PRIMARY KEY,
-      embedding FLOAT[768]
-    )
-  `)
-
-  // Backfill: push any existing BLOB embeddings not yet in the ANN index.
-  const pending = db.prepare(
-    'SELECT id, embedding_blob FROM memories WHERE embedding_blob IS NOT NULL AND id NOT IN (SELECT memory_id FROM vec_memories)'
-  ).all() as { id: number; embedding_blob: Buffer }[]
-
-  if (pending.length > 0) {
-    const insert = db.prepare('INSERT OR IGNORE INTO vec_memories(memory_id, embedding) VALUES(?, ?)')
-    const tx = db.transaction(() => {
-      // better-sqlite3 binds JS numbers as SQLITE_FLOAT; vec0 INTEGER PRIMARY KEY
-      // requires SQLITE_INTEGER. BigInt forces the correct SQLite type.
-      for (const row of pending) insert.run(BigInt(row.id), row.embedding_blob)
-    })
-    tx()
-    logger.info({ count: pending.length }, 'Backfilled existing embeddings into vec_memories ANN index')
-  }
-
-  // vec_artifacts: ANN index for artifact title+meta embeddings (pointer-only recall).
-  // INSERT/UPDATE are handled async in db/artifacts.ts (fire-and-forget).
-  // DELETE trigger keeps the index clean when an artifact is removed.
-  db.exec(`
-    DROP TRIGGER IF EXISTS vec_artifacts_ad;
-  `)
-
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS vec_artifacts USING vec0(
-      artifact_rowid INTEGER PRIMARY KEY,
-      embedding FLOAT[768]
-    )
-  `)
-
-  db.exec(`
-    CREATE TRIGGER vec_artifacts_ad
-    AFTER DELETE ON artifacts
-    BEGIN
-      DELETE FROM vec_artifacts WHERE artifact_rowid = OLD.rowid;
-    END
-  `)
-
-  // vec_workspace_docs: ANN index for workspace document embeddings.
-  // App-level sync only (no triggers) -- insert/delete handled in db/workspace.ts.
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS vec_workspace_docs USING vec0(
-      doc_id      TEXT     PRIMARY KEY,
-      agent_id    TEXT     PARTITION KEY,
-      tenant_id   TEXT,
-      embedding   float[768]
-    )
-  `)
+export async function searchArtifactsByVector(
+  query: string,
+  limit = 10,
+  scope?: { tenantId?: string },
+): Promise<ArtifactPointer[]> {
+  const pgEmbedding = await generateEmbedding(query)
+  if (!pgEmbedding) return []
+  return pgVectorArtifacts(pgEmbedding, limit, scope)
 }
 
 /**
@@ -882,55 +663,6 @@ export async function pgVectorArtifacts(
     return rows.map(a => ({ id: a.id, title: a.title, kind: a.kind, created_at: a.created_at, score: 1 / (1 + a.distance) }))
   } catch (err) {
     logger.debug({ err }, 'pgVectorArtifacts: pgvector query failed')
-    return []
-  }
-}
-
-/**
- * Search artifacts by semantic similarity against their title+meta embeddings.
- * Returns ArtifactPointer list (no content) sorted by similarity score.
- * Returns empty array when the vector index is unavailable or Ollama is unreachable.
- * The optional scope.tenantId is applied on PostgreSQL only; the SQLite path has no tenant filter (a known gap, unchanged).
- * ADR note: there is no caller in src yet. When one is added, scope becomes a required argument (the type changes), so a
- * caller cannot leave the tenant out.
- */
-// SQLite branch: vec0 MATCH on vec_artifacts. The PostgreSQL branch is pgVectorArtifacts.
-export async function searchArtifactsByVector(
-  query: string,
-  limit = 10,
-  scope?: { tenantId?: string },
-): Promise<ArtifactPointer[]> {
-  if (dbxDialect() === 'pg') {
-    const pgEmbedding = await generateEmbedding(query)
-    if (!pgEmbedding) return []
-    return pgVectorArtifacts(pgEmbedding, limit, scope)
-  }
-  if (!vecExtensionLoaded) return []
-  const queryEmbedding = await generateEmbedding(query)
-  if (!queryEmbedding) return []
-
-  try {
-    const queryBlob = floatsToBlob(queryEmbedding)
-    const annRows = (await dbx.all(`
-      SELECT artifact_rowid, distance
-      FROM vec_artifacts
-      WHERE embedding MATCH ?
-        AND k = ?
-      ORDER BY distance
-    `, queryBlob, BigInt(limit))) as { artifact_rowid: number; distance: number }[]
-
-    if (annRows.length === 0) return []
-
-    const rowids = annRows.map(r => r.artifact_rowid)
-    const placeholders = rowids.map(() => '?').join(',')
-    const rows = (await dbx.all(`SELECT rowid, id, title, kind, created_at FROM artifacts WHERE rowid IN (${placeholders})`, ...rowids)) as { rowid: number; id: string; title: string; kind: string; created_at: number }[]
-
-    const distMap = new Map(annRows.map(r => [r.artifact_rowid, r.distance]))
-    return rows
-      .map(a => ({ id: a.id, title: a.title, kind: a.kind, created_at: a.created_at, score: 1 / (1 + (distMap.get(a.rowid) ?? Infinity)) }))
-      .sort((x, y) => y.score - x.score)
-  } catch (err) {
-    logger.debug({ err }, 'searchArtifactsByVector: ANN query failed')
     return []
   }
 }

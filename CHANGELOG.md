@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### SQLite entry removed from the product code
+
+- **[Ops]** No product process opens a SQLite database any more. Without a PostgreSQL URL (`MARVEEN_PG_URL`) or a PostgreSQL install marker, the server, the channel coordinator and the break-glass CLIs refuse to start with the PostgreSQL-only refusal, which names the `last-sqlite-build` tag for an old SQLite install. A stray `store/claudeclaw.db` is not read.
+
+### Claude plan rotation: the heartbeat reads its switches from the database
+
+- The plan rotation heartbeat (`scripts/claude-plan-rotate-check.ts`) now opens the database before it reads `CLAUDE_ROTATION_ENABLED` and `MAIN_AGENT_ISOLATED_CONFIG`. Before, it read them without the database, so a switch turned on in the dashboard was not seen and the rotation never ran. A database that cannot be opened is one line on stderr and no action.
+
 ### Backup tools: no SQLite database anymore
 
 - **[Ops]** `backup.sh`, `pre-modify-backup.sh` and `verify-restore.sh` no longer read or write a SQLite database. On a PostgreSQL install backup, verification and pruning work as before. An install that still holds `store/claudeclaw.db` and has no PostgreSQL configuration is refused before anything is written or pruned: use the `last-sqlite-build` tag.

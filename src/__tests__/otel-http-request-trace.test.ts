@@ -1,7 +1,7 @@
 // The request trace (assignRequestTrace): the route's db context and the http.server span share one trace_id/span_id,
 // and a stranger's traceparent steers neither. Companion to otel-http.test.ts.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import net from 'node:net'
 import http from 'node:http'
 import { seedDbx, useTestDb } from './helpers/with-test-db.js'
@@ -19,6 +19,16 @@ beforeEach(() => {
 
 async function httpSpans(): Promise<any[]> {
   return seedDbx(dbx).all<any>("SELECT * FROM otel_spans WHERE operation = 'http.server'")
+}
+// The span is written after the response, so a cell that expects it polls for the row (a fixed sleep is a race on a loaded
+// CI runner). Absence is only asserted after a span that must appear has landed (see the cells below).
+async function waitForSpans(count: number): Promise<any[]> {
+  let spans: any[] = []
+  await vi.waitFor(async () => {
+    spans = await httpSpans()
+    expect(spans).toHaveLength(count)
+  }, { timeout: 5000, interval: 20 })
+  return spans
 }
 const TID = '4bf92f3577b34da6a3ce929d0e0e4736'
 const TRACEPARENT = `00-${TID}-00f067aa0ba902b7-01`
@@ -49,9 +59,7 @@ describe('the request trace: one trace for the route and the http.server span', 
     const { server, seen, port } = await serveLikeDashboard(false)
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
-      await new Promise((r) => setTimeout(r, 40))
-      const spans = await httpSpans()
-      expect(spans).toHaveLength(1)
+      const spans = await waitForSpans(1)
       expect(seen).toHaveLength(1)
       expect(seen[0]).toEqual({ traceId: spans[0].trace_id, spanId: spans[0].span_id })
       expect(spans[0].trace_id).toMatch(/^[0-9a-f]{32}$/)
@@ -65,9 +73,9 @@ describe('the request trace: one trace for the route and the http.server span', 
     const { server, seen, port } = await serveLikeDashboard(true)
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: TRACEPARENT } })).text()
-      await new Promise((r) => setTimeout(r, 40))
+      const spans = await waitForSpans(1)
       expect(seen[0]?.traceId).toBe(`w3c-${TID}`)
-      expect((await httpSpans()).map((s) => [s.trace_id, s.span_id])).toEqual([[seen[0]!.traceId, seen[0]!.spanId]])
+      expect(spans.map((s) => [s.trace_id, s.span_id])).toEqual([[seen[0]!.traceId, seen[0]!.spanId]])
     } finally {
       await stop(server)
     }
@@ -77,9 +85,10 @@ describe('the request trace: one trace for the route and the http.server span', 
     const { server, seen, port } = await serveLikeDashboard(false)
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: TRACEPARENT } })).text()
-      await new Promise((r) => setTimeout(r, 40))
+      // this request's own span must land first: the absence below is then checked after its write
+      const spans = await waitForSpans(1)
       expect(JSON.stringify(seen)).not.toContain(TID)
-      expect(JSON.stringify(await httpSpans())).not.toContain(TID)
+      expect(JSON.stringify(spans)).not.toContain(TID)
       expect(seen[0]?.traceId).toMatch(/^[0-9a-f]{32}$/)
     } finally {
       await stop(server)
@@ -88,16 +97,19 @@ describe('the request trace: one trace for the route and the http.server span', 
 
   it('gives every request its own ids, also when no span is written (a fast success)', async () => {
     const { server, seen, port } = await serveLikeDashboard(true, 200)
+    const later = await serveLikeDashboard(true, 500)
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
-      await new Promise((r) => setTimeout(r, 40))
-      expect(await httpSpans()).toEqual([])
+      // a later request that does write a span: once its span has landed, the two fast successes had time to write theirs
+      await (await fetch(`http://127.0.0.1:${later.port}/api/overview`)).text()
+      expect(await waitForSpans(1)).toHaveLength(1)
       expect(seen).toHaveLength(2)
       expect(seen[0]!.traceId).not.toBe(seen[1]!.traceId)
       expect(seen[0]!.spanId).not.toBe(seen[1]!.spanId)
     } finally {
       await stop(server)
+      await stop(later.server)
     }
   })
 

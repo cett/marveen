@@ -13,28 +13,12 @@ import { fileURLToPath } from 'node:url'
 
 const SRC_DIR = fileURLToPath(new URL('..', import.meta.url))
 
-/** twin function -> the files (relative to src/) that may mention it outside a comment. */
-const BOOT_SYNC_TWINS: Readonly<Record<string, readonly string[]>> = {
-  migrateCostBudgetsFromFile: ['db/cost-budgets.ts', 'db/index.ts'],
-  migrateVaultBindingsFromFile: ['db/vault-bindings.ts', 'db/index.ts'],
-  importAgentSettingsFromFile: ['db/agent-settings.ts', 'db/index.ts'],
-  // Boot-only, on the raw handle: the one-time agent_settings file import stamps each row with the owning tenant.
-  resolveAgentOwningTenantIdSync: ['db/agents.ts', 'db/index.ts'],
-  importAgentStateFromFile: ['db/agent-state.ts', 'db/index.ts'],
-  getAgentStateSync: ['db/agent-state.ts', 'db/index.ts'],
-  setAgentStateSync: ['db/agent-state.ts', 'db/index.ts'],
-  // migrateFederationConfigFromFile (the other twin) writes its row through setSystemConfigSync.
-  setSystemConfigSync: ['db/system-config.ts', 'db/federation.ts', 'db/index.ts'],
-  migrateFederationConfigFromFile: ['db/federation.ts', 'db/index.ts'],
-  replaceClaudePlanRowsSync: ['db/claude-plans.ts', 'db/index.ts'],
-  activatePlanForAgentSync: ['db/claude-plans.ts', 'db/index.ts'],
-  // Boot-only, on the raw handle (no facade call before initDatabase returns); it has no asynchronous counterpart.
-  backfillImportShadowRows: ['db/vector.ts', 'db/index.ts'],
-  // Boot-only, on the raw handle: the tasks module is on the facade, this one-time import of the last-run file is not.
-  migrateScheduleLastRunFromFile: ['db/tasks.ts', 'db/index.ts'],
-  // Boot-only, on the raw handle: the one-time purge of the read-only settings' stored values, before any consumer.
-  purgeInertSettingsSync: ['db/inert-settings-purge.ts', 'db/index.ts'],
-}
+/**
+ * twin function -> the files (relative to src/) that may mention it outside a comment.
+ * K5a: the PostgreSQL boot is asynchronous and the SQLite boot twins are removed, so the table is empty. A new twin
+ * must be added here with its allowed files, and it must carry the `// @boot-sync-twin` tag.
+ */
+const BOOT_SYNC_TWINS: Readonly<Record<string, readonly string[]>> = {}
 
 // Several files cross-reference a twin by name in a doc comment, which is not a call.
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
@@ -96,7 +80,12 @@ describe('boot-synchronous twins stay inside the boot chain', () => {
 
   // A twin that was removed (its module went async, so the boot chain no longer needs it) stays removed: a call of it
   // or a new declaration under the same name fails here, because the table above only knows the twins that exist.
-  const REMOVED_TWINS = ['enrollDashboardApiTokenSync'] as const
+  const REMOVED_TWINS = [
+    'enrollDashboardApiTokenSync', 'migrateCostBudgetsFromFile', 'migrateVaultBindingsFromFile',
+    'importAgentSettingsFromFile', 'resolveAgentOwningTenantIdSync', 'importAgentStateFromFile', 'getAgentStateSync',
+    'setAgentStateSync', 'setSystemConfigSync', 'migrateFederationConfigFromFile', 'replaceClaudePlanRowsSync',
+    'activatePlanForAgentSync', 'backfillImportShadowRows', 'migrateScheduleLastRunFromFile', 'purgeInertSettingsSync',
+  ] as const
   it.each(REMOVED_TWINS)('%s is removed: no source file mentions it (outside a comment)', (twin) => {
     expect(filesMentioning(twin, SOURCES)).toEqual([])
   })
@@ -118,8 +107,8 @@ describe('boot-synchronous twins stay inside the boot chain', () => {
       if (!rel.startsWith('db/')) continue
       for (const m of stripComments(src).matchAll(/\bfunction\s+(\w+Sync)\b/g)) declared.push(m[1]!)
     }
-    expect(declared.length).toBeGreaterThan(0) // the scan sees the real twins
-    expect(declared.sort()).toEqual(declared.filter((n) => n in BOOT_SYNC_TWINS).sort())
+    // K5a: no twin exists, so any *Sync declaration under src/db is a new twin without a row above
+    expect(declared).toEqual([])
   })
 
   // The modules that have moved completely onto the facade keep no raw statement. A raw `db.prepare(...)` or a raw
@@ -132,27 +121,14 @@ describe('boot-synchronous twins stay inside the boot chain', () => {
     'db/fleet-transfer.ts', 'db/import.ts', 'db/kanban.ts', 'db/memory.ts', 'db/misc.ts', 'db/observability.ts',
     'db/otel-logs.ts', 'db/overview.ts', 'db/sessions.ts', 'db/tenant-channel-bindings.ts', 'db/tenant-scoped.ts',
     'db/token-shadow.ts', 'db/vault.ts', 'db/workspace.ts',
+    // the modules whose raw statements were the boot twins' bodies (K5a removed the twins)
+    'db/agents.ts', 'db/tasks.ts', 'db/cost-budgets.ts', 'db/vault-bindings.ts',
   ]
   it.each(RAW_FREE_MODULES)('%s has no statement on the raw connection', (rel) => {
     const src = stripComments(SOURCES.get(rel) ?? '')
-    expect(src.length).toBeGreaterThan(1000)
+    // the length guard only rules out an emptied or renamed file (db/federation.ts is short after the K5a removals)
+    expect(src.length).toBeGreaterThan(500)
     expect(src).not.toMatch(RAW_STATEMENT)
-  })
-
-  // A module on the facade whose only raw statements are its boot twin: with the twin's body cut out, nothing
-  // raw is left, and the twin itself does use the raw handle (a row whose twin moved away is stale).
-  const RAW_ONLY_IN_TWIN: Readonly<Record<string, string>> = {
-    'db/agents.ts': 'resolveAgentOwningTenantIdSync',
-    'db/tasks.ts': 'migrateScheduleLastRunFromFile',
-    'db/cost-budgets.ts': 'migrateCostBudgetsFromFile',
-    'db/vault-bindings.ts': 'migrateVaultBindingsFromFile',
-  }
-  it.each(Object.entries(RAW_ONLY_IN_TWIN))('%s keeps its raw statements inside %s only', (rel, twin) => {
-    expect(twin in BOOT_SYNC_TWINS).toBe(true)
-    const { body, rest } = cutFunction(stripComments(SOURCES.get(rel) ?? ''), twin)
-    expect(rest.length).toBeGreaterThan(1000)
-    expect(body).toMatch(RAW_STATEMENT)
-    expect(rest).not.toMatch(RAW_STATEMENT)
   })
 
   // Negative controls for the detector: without them a regex that matches nothing would pass every row above.

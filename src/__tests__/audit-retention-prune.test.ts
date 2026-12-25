@@ -4,7 +4,7 @@
 // the hook audit log is journaled the same way and no longer accepts a window that wipes the table.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { useTestDb, testDbMode } from './helpers/with-test-db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 import { dbx, pruneAuditLogs, pruneHookAuditLog, pruneHookAuditLogJournaled, pruneOtelSpans, setSystemConfig } from '../db.js'
 import { tryHandleHookAudit } from '../web/routes/hook-audit.js'
@@ -278,36 +278,6 @@ describe('the windows', () => {
     const times = await hookTimes()
     expect(times).toHaveLength(1)
     expect(Math.abs(times[0] - (nowSec() - 15 * DAY))).toBeLessThan(5)
-  })
-})
-
-// The statement text of the SQLite transactions (BEGIN IMMEDIATE, COMMIT): an assertion on SQLite's own spelling.
-// PostgreSQL takes its write locks by the statements themselves, so these two cells run on SQLite only, by name.
-describe('the transactions take the write lock up front (SQLite statement text)', () => {
-  afterEach(() => { vi.restoreAllMocks() })
-
-  /** The text of every db.exec from now on (BEGIN, BEGIN IMMEDIATE, SAVEPOINT, COMMIT ...). */
-  async function recordExec(): Promise<string[]> {
-    const { getDb } = await import('../db.js')
-    const db = getDb()
-    const original = db.exec.bind(db)
-    const seen: string[] = []
-    vi.spyOn(db, 'exec').mockImplementation((sql: string) => { seen.push(sql); return original(sql) })
-    return seen
-  }
-
-  it.runIf(testDbMode() === 'sqlite')('pruneAuditLogs opens one BEGIN IMMEDIATE', async () => {
-    const sql = await recordExec()
-    await pruneAuditLogs()
-    expect(sql.filter((q) => /^BEGIN/.test(q))).toEqual(['BEGIN IMMEDIATE'])
-    expect(sql[sql.length - 1]).toBe('COMMIT')
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('pruneHookAuditLogJournaled opens one BEGIN IMMEDIATE', async () => {
-    const sql = await recordExec()
-    await pruneHookAuditLogJournaled(30 * DAY, { agentId: 'alice' })
-    expect(sql.filter((q) => /^BEGIN/.test(q))).toEqual(['BEGIN IMMEDIATE'])
-    expect(sql[sql.length - 1]).toBe('COMMIT')
   })
 })
 

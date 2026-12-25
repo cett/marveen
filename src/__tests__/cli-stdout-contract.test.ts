@@ -49,25 +49,25 @@ describe('agent-tokens stdout is only its result', () => {
   beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'at-stdout-')) })
   afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
 
+  // No PostgreSQL URL in the child: the tool is PostgreSQL-only, so it refuses before it reads anything. The rows
+  // themselves (the tab-separated check lines, the list) are pinned on PostgreSQL in pg/agent-tokens-cli.pg.test.ts.
   function cli(args: string[]) {
-    return spawnSync(TSX, ['scripts/agent-tokens.ts', ...args], {
-      cwd: ROOT, encoding: 'utf-8', env: { ...process.env, MARVEEN_STORE_DIR: storeDir },
-    })
+    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir }
+    delete env.MARVEEN_PG_URL
+    return spawnSync(TSX, ['scripts/agent-tokens.ts', ...args], { cwd: ROOT, encoding: 'utf-8', env })
   }
 
-  it('check prints only subject, status, role and path, tab separated (doctor.sh splits on tabs)', () => {
+  it('check without a PostgreSQL URL refuses: nothing on stdout, the reason on stderr', () => {
     const r = cli(['check'])
     expect(r.status, r.stderr).toBe(1)
-    const lines = r.stdout.trim().split('\n')
-    expect(lines.length).toBeGreaterThan(0)
-    for (const line of lines) expect(line.split('\t'), line).toHaveLength(4)
-    expect(r.stdout).not.toContain('Migration applied')
-    expect(r.stdout).not.toContain('schema:')
+    expect(r.stdout).toBe('')
+    expect(r.stderr).toContain('MARVEEN_PG_URL')
   })
 
-  it('list prints nothing on an empty store', () => {
+  it('list without a PostgreSQL URL refuses: nothing on stdout, the reason on stderr', () => {
     const r = cli(['list'])
-    expect(r.status, r.stderr).toBe(0)
+    expect(r.status, r.stderr).toBe(1)
     expect(r.stdout).toBe('')
+    expect(r.stderr).toContain('MARVEEN_PG_URL')
   })
 })

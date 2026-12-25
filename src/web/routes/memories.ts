@@ -4,7 +4,6 @@ import {
   searchMemories, getMemoriesForChat, countMemoriesForChat, touchMemoriesAccessed,
   recordMemoryRead, recordMemoryReadBatch, getStaleMemories, getMemoryVersions,
   runMemoryMaintenance, runLinkMaintenance, linkMaintenanceFailedSystemically, getLinksForMemories, writeAgentAuditLog,
-  syncVecMemoryDelete,
   hybridSearchDocs,
   searchMemoriesLikeForAgent, searchMemoriesLike, listUpdatedSinceLastReadIds,
   listRecentMemoryIdsForAgent, listMemoryGraphNodesInWindow, listMemoryGraphNodes,
@@ -22,6 +21,7 @@ import { detectHomoglyphs, formatHomoglyphWarning } from '../../homoglyph.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
 import { actingAgentId, enforcedSelfScope } from '../fleet-agent-identity.js'
 import type { RouteContext } from './types.js'
+import { syncVecMemoryDelete } from '../../db/vector.js'
 
 // Canonical memory categories. Kept in sync with the DB CHECK constraint in
 // src/db.ts so the API rejects bad values before they even reach SQLite.

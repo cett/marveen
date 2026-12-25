@@ -27,8 +27,7 @@
 // `listAgentSettingsByKey()` view is built by filtering that one map (mirrors the JSON side-cars' former
 // per-key `{ [agentId]: config }` shape).
 
-import { db } from './connection.js'
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { dbx, noteUnbootedRead, type SqlOps } from './facade.js'
 import { notLoadedInPg, ownerLive, ownerNow, type CacheOwner } from './cache-owner.js'
 import type { AgentSettingKey, AgentSettingRow } from './agent-settings.js'
 
@@ -42,23 +41,6 @@ function cacheKey(agentId: string, key: AgentSettingKey): string {
 let rows: Map<string, AgentSettingRow> | null = null
 let owner: CacheOwner | null = null
 
-function readTable(): AgentSettingRow[] {
-  return db.prepare(SELECT_ALL).all() as AgentSettingRow[]
-}
-
-/** Load the cache from the table for the CURRENT connection. Called by `initDatabase()` after the migrations. */
-export function loadAgentSettingsCache(): void {
-  const next = new Map<string, AgentSettingRow>()
-  for (const row of readTable()) next.set(cacheKey(row.agent_id, row.setting_key), row)
-  rows = next
-  owner = { handle: db, epoch: null }
-}
-
-/** Re-read the table: for a script, a test, or a bypass writer (deleteTenant) that wrote `agent_settings` directly. */
-export function reloadAgentSettingsCache(): void {
-  loadAgentSettingsCache()
-}
-
 /** Forget the cache (the next reads go to the table until the next load). */
 export function clearAgentSettingsCache(): void {
   rows = null
@@ -68,7 +50,7 @@ export function clearAgentSettingsCache(): void {
 /** A synchronous reader: on the PG backend an unloaded cache is an error that names the loader. */
 function liveForRead(): ReturnType<typeof live> {
   const map = live()
-  if (map === null && dbxDialect() === 'pg') throw notLoadedInPg('loadAgentSettingsCacheAsync()')
+  if (map === null) { noteUnbootedRead('loadAgentSettingsCacheAsync()'); throw notLoadedInPg('loadAgentSettingsCacheAsync()') }
   return map
 }
 
@@ -92,18 +74,6 @@ export function cachedAgentSettingsByKey(key: AgentSettingKey): Record<string, u
     try { out[row.agent_id] = JSON.parse(row.setting_value) } catch { /* skip a corrupt row */ }
   }
   return out
-}
-
-/** After a write: put the row the database now holds in the cache (only if the cache is live). */
-export function cacheAfterAgentSettingWrite(agentId: string, key: AgentSettingKey): void {
-  const map = live()
-  if (map === null) return
-  const row = db
-    .prepare(`SELECT ${SELECT_COLUMNS} FROM agent_settings WHERE agent_id = ? AND setting_key = ?`)
-    .get(agentId, key) as AgentSettingRow | undefined
-  const k = cacheKey(agentId, key)
-  if (row === undefined) map.delete(k)
-  else map.set(k, row)
 }
 
 /**
@@ -131,10 +101,6 @@ export async function loadAgentSettingsCacheAsync(): Promise<void> {
  * uncommitted value; a caller whose transaction rolls back re-reads the cache afterwards.
  */
 export async function cacheAfterAgentSettingWriteAsync(agentId: string, key: AgentSettingKey, ops: SqlOps = dbx): Promise<void> {
-  if (dbxDialect() !== 'pg') {
-    cacheAfterAgentSettingWrite(agentId, key)
-    return
-  }
   const map = live()
   if (map === null) return
   const k = cacheKey(agentId, key)

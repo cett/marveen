@@ -2,7 +2,7 @@
 // PostgreSQL" mean PostgreSQL: dbx really is the PG adapter, every test starts on a clean clone of the baseline, the
 // SQLite handle is not there to catch a stray raw call, and no backend survives into a file that does not ask for one.
 import { describe, expect, it, vi } from 'vitest'
-import { db } from '../../db.js'
+import * as dbModule from '../../db.js'
 import { dbxDialect } from '../../db/facade.js'
 import { currentDbContext, getDbContextStats, runAs } from '../../db/context.js'
 import { logger } from '../../logger.js'
@@ -21,7 +21,7 @@ describe('useTestDb in PG mode', () => {
   })
 
   it('there is no SQLite handle: a stray raw call fails loudly instead of running on a second database', () => {
-    expect(db).toBeUndefined()
+    expect('db' in dbModule).toBe(false)
   })
 
   it('the baseline is there (85 tables) and a statement written in the SQLite spelling is refused by the server', async () => {

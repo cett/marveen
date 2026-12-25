@@ -3,8 +3,8 @@
 // pinned for every twin at once in db-boot-sync-twins.test.ts).
 
 import { describe, it, expect } from 'vitest'
-import { getAgentState, setAgentState, getAgentStateSync, setAgentStateSync, importAgentStateFromFile, getDbContextStats } from '../db.js'
-import { useTestDb, testDbMode } from './helpers/with-test-db.js'
+import { getAgentState, setAgentState, getDbContextStats } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 useTestDb()
 
@@ -37,25 +37,3 @@ describe('getAgentState / setAgentState (async, through dbx)', () => {
   })
 })
 
-// The boot-synchronous twins run on the raw SQLite connection (@boot-sync-twin): SQLite-only.
-describe.runIf(testDbMode() === 'sqlite')('the boot-synchronous twins', () => {
-  it('read and write the same rows as the async functions', async () => {
-    setAgentStateSync('pilot-s', 'kanban_audit_last_audit_at', 1800000000)
-    expect((await getAgentState('pilot-s', 'kanban_audit_last_audit_at'))?.state_value).toBe('1800000000')
-    await setAgentState('pilot-s', 'kanban_audit_last_audit_at', 1800000600)
-    expect(getAgentStateSync('pilot-s', 'kanban_audit_last_audit_at')?.state_value).toBe('1800000600')
-    expect(getAgentStateSync('nobody', 'kanban_audit_last_audit_at')).toBeUndefined()
-  })
-
-  it('do not count as facade calls', () => {
-    setAgentStateSync('pilot-s2', 'gate_run_state', 1)
-    getAgentStateSync('pilot-s2', 'gate_run_state')
-    expect(getDbContextStats().total).toBe(0)
-  })
-
-  it('importAgentStateFromFile is unchanged: only inserts what is absent', () => {
-    expect(importAgentStateFromFile('gate_run_state', { 'pilot-i': { a: 1 } })).toBe(1)
-    expect(importAgentStateFromFile('gate_run_state', { 'pilot-i': { a: 2 } })).toBe(0)
-    expect(getAgentStateSync('pilot-i', 'gate_run_state')?.state_value).toBe('{"a":1}')
-  })
-})

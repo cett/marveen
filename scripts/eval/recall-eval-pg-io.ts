@@ -14,7 +14,8 @@ import { searchAgentMemories } from '../../src/db/memory.js'
 import { searchWorkspaceDocs } from '../../src/db/workspace.js'
 import { listArtifacts } from '../../src/db/artifacts.js'
 import { assertScratchDatabaseName, planCopy, toPgValue, type CopyPlan, type PgColumnInfo } from './recall-eval-fts-stage.js'
-import { FINAL_LIMIT } from './recall-eval-run.js'
+// The final list size of the harness (the top-N every stage is scored on). The SQLite-era pipeline that used to share it is gone.
+export const FINAL_LIMIT = 10
 import type { QueryCase, QueryRun } from './recall-eval-lib.js'
 
 /** The tables the full-text stage reads. The vector-side tables are not copied yet. */

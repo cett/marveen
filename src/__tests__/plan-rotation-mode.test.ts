@@ -450,7 +450,6 @@ describe('the other writers of system_config cannot reach CLAUDE_ROTATION_MODE',
     'web/rbac-mode.ts': 'fixed key',
     'web/terminal-input-store.ts': 'fixed key',
     'db/federation.ts': 'fixed key',
-    'db/index.ts': 'boot restore of the schedule tick stamp, fixed key',
     // the one-time purge: a fixed marker key, and deletes of the listed keys (none of them is the rotation mode key)
     'db/inert-settings-purge.ts': 'fixed marker key; deletes only the listed read-only keys',
   }
