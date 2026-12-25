@@ -7,7 +7,8 @@ import { dbx, useDbxBackend as setBackend } from '../../db/facade.js'
 import { runAsRequest } from '../../db/background-jobs.js'
 import { runAs } from '../../db/context.js'
 import { submitPendingRevision } from '../../db/skill-revisions.js'
-import { createSkill } from '../../db/tasks.js'
+import { createSkill, setSkillContent } from '../../db/tasks.js'
+import { reviewChanges, frontmatterDescriptionOf } from '../../../web/modules/skill-review.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
 import type { RouteContext } from '../../web/routes/types.js'
@@ -123,6 +124,46 @@ describe('a proposed NEW skill shows no live state, so the proposal is not compa
     expect(r.body.current_content).toBeNull()
     expect(r.body.current_description).toBeNull()
     expect(r.body.current_files).toEqual([])
+  })
+})
+
+describe('a text-only change of a skill with a companion file removes no file on the screen', () => {
+  // the real text writer (setSkillContent with the privilege gate): the proposal carries the live file set with it
+  const TEXT = 'skill-review-text'
+  const LIVE = '---\ndescription: live description\n---\n# v0\n'
+  const PROPOSED = '---\ndescription: live description\nallowed-tools: Bash\n---\n# v1\n'
+  beforeEach(async () => {
+    await db.pool.query('DELETE FROM skill_revision_files WHERE revision_id IN (SELECT id FROM skill_revisions WHERE skill_id = $1)', [TEXT])
+    await db.pool.query('DELETE FROM skill_revisions WHERE skill_id = $1', [TEXT])
+    await db.pool.query('DELETE FROM skill_files WHERE skill_id = $1', [TEXT])
+    await db.pool.query('DELETE FROM skills WHERE id = $1', [TEXT])
+    await db.pool.query(
+      "INSERT INTO skills (id, name, description, content, tenant_id, is_global, status) VALUES ($1, $1, 'live description', $2, 'tenant-a', 0, 'live')",
+      [TEXT, LIVE],
+    )
+    await db.pool.query('INSERT INTO skill_files (skill_id, rel_path, content, mode) VALUES ($1, $2, $3, $4)', [TEXT, 'run.sh', LIVE_SCRIPT, 0o755])
+  })
+
+  it('the comparison the page makes finds no removed file, and only the text differs', async () => {
+    const out = await runAs.admin('skill-review-detail-text', () => setSkillContent(
+      TEXT, PROPOSED, Math.floor(Date.now() / 1000), SUBMITTER, {}, { gatePrivilege: true }))
+    if (out.outcome !== 'pending') throw new Error('the privilege gate should hold a text change that sets allowed-tools')
+    const r = await getDetail(out.revision.id, ADMIN_SESSION)
+    expect(r.status).toBe(200)
+    expect(r.body.revision.action).toBe('modify')
+    expect(r.body.revision.files.map((f: { rel_path: string }) => f.rel_path)).toEqual(['run.sh'])
+    const changes = reviewChanges({
+      before: r.body.current_content,
+      after: r.body.revision.content,
+      files: r.body.revision.files,
+      liveFiles: r.body.current_files,
+      currentDescription: r.body.current_description,
+      proposedDescription: r.body.revision.proposed_description ?? frontmatterDescriptionOf(r.body.revision.content),
+    })
+    expect(changes.files.removed).toEqual([])
+    expect(changes.fileCount).toBe(0)
+    expect(changes.textChanged).toBe(true)
+    expect(changes.descriptionChanged).toBe(false)
   })
 })
 
