@@ -4,7 +4,7 @@
 import { vecExtensionLoaded } from './connection.js'
 import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
-import { forUpdate, groupConcatDistinct, orderBytes, orderNoCase } from './dialect.js'
+import { forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
 import { DashboardUser, DashboardUserPublic, lockAdminRows } from './sessions.js'
@@ -1241,7 +1241,7 @@ export async function getTokenDetails(
   }
   if (opts.q) {
     const like = likeContains(opts.q)
-    conditions.push("(agent LIKE ? ESCAPE '\\' OR tool_name LIKE ? ESCAPE '\\' OR content_preview LIKE ? ESCAPE '\\' OR task_title LIKE ? ESCAPE '\\')")
+    conditions.push(`(${searchNoCase('agent', '?')} OR ${searchNoCase('tool_name', '?')} OR ${searchNoCase('content_preview', '?')} OR ${searchNoCase('task_title', '?')})`)
     params.push(like, like, like, like)
   }
   if (conditions.length) sql += ' WHERE ' + conditions.join(' AND ')
@@ -1266,7 +1266,7 @@ export async function correlateWithKanban(): Promise<void> {
     const cards = await dbx.all<any>(`
       SELECT id, title, project, assignee, updated_at
       FROM kanban_cards
-      WHERE (assignee = ? OR assignee LIKE ? ESCAPE '\\')
+      WHERE (assignee = ? OR ${likeNoCase('assignee', '?')})
         AND updated_at BETWEEN ? AND ?
       ORDER BY updated_at ASC
     `, row.agent, likeContains(row.agent), row.minTs, row.maxTs)

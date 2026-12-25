@@ -327,6 +327,12 @@ Extract a version for release: `npm run release-notes -- <version>`
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
 
 ### Fixed
+- **[API]** On PostgreSQL the text filters ignore case again. The free-text searches (audit log, token usage details,
+  the token shadow `route` filter, kanban card title / project / assignee, memory and diary text match, imported
+  documents) ignore case, accented letters included: `őz` finds `Őz`;
+  `oz` still does not. A database with a `C` / `POSIX` `LC_CTYPE` folds ASCII only. A kanban card assigned to `Name` is
+  matched to the usage of agent `name` again (ASCII case). `%` and `_` stay literal. The full-text searches are not
+  changed.
 - **[API]** `POST /api/hook-audit` files a row sent without an `agent_id` under the agent of an agent-bound
   admin token (the main agent's token), as a fleet token already did. Such a row had a NULL agent and so a NULL tenant, which
   row-level security refuses, and the handoff row's dedup read (`prior_handoff`) found nothing. An explicit `agent_id` and a

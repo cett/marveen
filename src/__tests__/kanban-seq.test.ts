@@ -114,12 +114,12 @@ describe('searchKanbanCards: the "#N" and the id-prefix branches', () => {
     expect((await searchKanbanCards({ q: 'agent-a' })).map((k) => k.id)).toEqual(['cafe1234'])
   })
 
-  it('case folding is ASCII only: a non-ASCII letter of another case does not match, the same one does', async () => {
+  it('the text search ignores the case of accented letters, but an accent is not ignored', async () => {
     await createKanbanCard({ id: 'aaaa0001', title: 'Őrző szolgáltatás' })
-    expect(await searchKanbanCards({ q: 'őrző' })).toEqual([])
-    expect((await searchKanbanCards({ q: 'Őrző' })).map((k) => k.id)).toEqual(['aaaa0001'])
-    expect((await searchKanbanCards({ q: 'SZOLGÁLTATÁS' })).map((k) => k.id)).toEqual([])
-    expect((await searchKanbanCards({ q: 'szolgáltatás' })).map((k) => k.id)).toEqual(['aaaa0001'])
+    expect((await searchKanbanCards({ q: 'őrző' })).map((k) => k.id)).toEqual(['aaaa0001'])
+    expect((await searchKanbanCards({ q: 'SZOLGÁLTATÁS' })).map((k) => k.id)).toEqual(['aaaa0001'])
+    expect(await searchKanbanCards({ q: 'orzo' })).toEqual([])
+    expect(await searchKanbanCards({ q: 'szolgaltatas' })).toEqual([])
   })
 
   it('an unrelated match is not suppressed by a shape guard that does not apply, and the tenant filter still holds', async () => {

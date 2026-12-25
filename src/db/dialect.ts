@@ -124,6 +124,22 @@ export function likeNoCase(col: string, param: string, dialect: DbxDialect = dbx
 }
 
 /**
+ * The match of a FREE-TEXT search: `col LIKE param ESCAPE '\'` ignoring case, accented letters included, so 'őz'
+ * finds 'Őz'. The accent itself still counts ('oz' does not find 'őz'), and % / _ stay literal as in likeNoCase.
+ * NOT for identifier matches (keys, refs, user names, the purge of a peer's messages): those keep likeNoCase /
+ * eqNoCase, where 'Őr' and 'őr' are two different names.
+ * Limit: PostgreSQL's lower() follows the database's LC_CTYPE. Under C / POSIX only ASCII folds (the preflight warns
+ * about such a database). SQLite: a plain LIKE, which folds A-Z only, so accented letters keep their case there.
+ */
+export function searchNoCase(col: string, param: string, dialect: DbxDialect = dbxDialect()): string {
+  return pick(
+    dialect,
+    () => `${col} LIKE ${param} ESCAPE '\\'`,
+    () => `lower(${col}) LIKE lower(${param}) ESCAPE '\\'`,
+  )
+}
+
+/**
  * The distinct values of `col` within a group as one comma separated text (an aggregate: use it in a GROUP BY query).
  * SQLite: GROUP_CONCAT(DISTINCT col), which cannot take a separator together with DISTINCT, so the default ',' it is.
  * PostgreSQL: string_agg(DISTINCT (col)::text, ','). NULLs are skipped on both and a group with no value is NULL on both;

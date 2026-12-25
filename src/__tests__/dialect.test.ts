@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkZoneName, eqNoCase, epochLocalDate, epochLocalMonth, likeNoCase, localTimeZone, orderBytes, orderNoCase } from '../db/dialect.js'
+import { checkZoneName, eqNoCase, epochLocalDate, epochLocalMonth, likeNoCase, localTimeZone, orderBytes, orderNoCase, searchNoCase } from '../db/dialect.js'
 import { dbxDialect } from '../db/facade.js'
 
 // The shape of every fragment on both dialects, without a server. The differential cells (same inputs on SQLite and on
@@ -44,6 +44,16 @@ describe('PostgreSQL spellings', () => {
     expect(likeNoCase('c', '$1', 'pg')).toBe(`${fold('c')} LIKE ${fold('$1')} ESCAPE '\\'`)
     expect(likeNoCase('c', '$1', 'pg')).not.toMatch(/ilike|lower\(/i)
     for (const d of ['sqlite', 'pg'] as const) expect(likeNoCase('c', '?', d)).toMatch(/ESCAPE '\\'$/)
+  })
+})
+
+describe('searchNoCase, the free-text match', () => {
+  it('SQLite: a plain LIKE with its ESCAPE', () => {
+    expect(searchNoCase('c', '?', 'sqlite')).toBe("c LIKE ? ESCAPE '\\'")
+  })
+
+  it('PostgreSQL: lower() on both sides, no ILIKE, with its ESCAPE', () => {
+    expect(searchNoCase('c', '$1', 'pg')).toBe("lower(c) LIKE lower($1) ESCAPE '\\'")
   })
 })
 

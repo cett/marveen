@@ -1,6 +1,6 @@
 // recallSearch (db/sessions.ts) searches daily_logs with a LIKE and, when the FTS query fails, memories with a LIKE too.
 // SQLite's LIKE folds ASCII case, PostgreSQL's does not (and there the FTS table does not exist, so the LIKE fallback is
-// the whole memory search): both go through likeNoCase. Upper and lower case on purpose; runs on both engines.
+// the whole memory search): both are free-text searches and go through searchNoCase. Upper and lower case on purpose.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { dbx, appendDailyLog, recallSearch } from '../db.js'
 import { testDbMode, useTestDb } from './helpers/with-test-db.js'
@@ -43,10 +43,13 @@ describe('recallSearch: the diary part ignores ASCII case', () => {
     expect(await logTexts('PLAIN')).toEqual(['plain note'])
   })
 
-  it('does not fold non-ASCII: O-double-acute is not o-double-acute', async () => {
+  // PostgreSQL only: SQLite's LIKE folds A-Z, not the accented letters.
+  it.runIf(testDbMode() === 'pg')('accented letters match in either case, both ways, and the accent still counts', async () => {
     await appendDailyLog('agent-a', 'Őra check')
-    expect(await logTexts('őra')).toEqual([])
-    expect(await logTexts('Őra')).toEqual(['Őra check'])
+    await appendDailyLog('agent-a', 'űrtúró note')
+    expect(await logTexts('őra')).toEqual(['Őra check'])
+    expect(await logTexts('ŰRTÚRÓ')).toEqual(['űrtúró note'])
+    expect(await logTexts('ora')).toEqual([])
   })
 
   it('a % or _ in the query is a literal, and the agent scope still holds', async () => {

@@ -4,7 +4,7 @@
 import { logger } from '../logger.js'
 import { getEffectiveSettingValue } from '../settings-store.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
-import { advisoryKeyOf, advisoryLockKeyed, epochLocalDate, epochLocalMonth } from './dialect.js'
+import { advisoryKeyOf, advisoryLockKeyed, epochLocalDate, epochLocalMonth, searchNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { upsertOtelSpan } from './observability.js'
 import { dashboardUserTenant, resolveWriteTenant } from './write-tenant.js'
@@ -649,7 +649,7 @@ export async function queryAuditLog(opts: {
     const params: unknown[] = []
     if (from) { whereSql += ' AND created_at >= ?'; params.push(from) }
     if (to)   { whereSql += ' AND created_at <= ?'; params.push(to) }
-    if (q)    { whereSql += " AND (key LIKE ? ESCAPE '\\' OR old_value LIKE ? ESCAPE '\\' OR new_value LIKE ? ESCAPE '\\' OR actor LIKE ? ESCAPE '\\')"; const p = likeContains(q); params.push(p, p, p, p) }
+    if (q)    { whereSql += ` AND (${searchNoCase('key', '?')} OR ${searchNoCase('old_value', '?')} OR ${searchNoCase('new_value', '?')} OR ${searchNoCase('actor', '?')})`; const p = likeContains(q); params.push(p, p, p, p) }
     if (trace_id) { whereSql += ' AND trace_id = ?'; params.push(trace_id) }
     const rows = await dbx.all<ConfigChangeLogRow>(`SELECT id, key, old_value, new_value, actor, created_at, trace_id, span_id FROM config_change_log ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, fetchLimit)
     for (const r of rows) parts.push({ ...r, source: 'config' })
@@ -661,7 +661,7 @@ export async function queryAuditLog(opts: {
     const params: unknown[] = []
     if (from) { whereSql += ' AND created_at >= ?'; params.push(from) }
     if (to)   { whereSql += ' AND created_at <= ?'; params.push(to) }
-    if (q)    { whereSql += " AND (idea_id LIKE ? ESCAPE '\\' OR to_status LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR actor LIKE ? ESCAPE '\\')"; const p = likeContains(q); params.push(p, p, p, p) }
+    if (q)    { whereSql += ` AND (${searchNoCase('idea_id', '?')} OR ${searchNoCase('to_status', '?')} OR ${searchNoCase('note', '?')} OR ${searchNoCase('actor', '?')})`; const p = likeContains(q); params.push(p, p, p, p) }
     const rows = (await dbx.all(`SELECT id, idea_id, from_status, to_status, actor, note, created_at FROM idea_status_log ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, fetchLimit)) as Array<{ id: number; idea_id: string; from_status: string | null; to_status: string; actor: string; note: string | null; created_at: number }>
     for (const r of rows) parts.push({ ...r, source: 'idea' })
     total += await countRows('idea_status_log', whereSql, params)
@@ -673,7 +673,7 @@ export async function queryAuditLog(opts: {
     if (from) { whereSql += ' AND created_at >= ?'; params.push(from) }
     if (to)   { whereSql += ' AND created_at <= ?'; params.push(to) }
     if (agent) { whereSql += ' AND agent = ?'; params.push(agent) }
-    if (q)    { whereSql += " AND (rel_path LIKE ? ESCAPE '\\' OR agent LIKE ? ESCAPE '\\')"; const p = likeContains(q); params.push(p, p) }
+    if (q)    { whereSql += ` AND (${searchNoCase('rel_path', '?')} OR ${searchNoCase('agent', '?')})`; const p = likeContains(q); params.push(p, p) }
     const rows = await dbx.all<StoreFileAuditRow>(`SELECT id, rel_path, event_type, is_sensitive, file_size, agent, created_at FROM store_file_audit ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, fetchLimit)
     for (const r of rows) parts.push({ ...r, source: 'store' })
     total += await countRows('store_file_audit', whereSql, params)
@@ -686,7 +686,7 @@ export async function queryAuditLog(opts: {
     if (from)  { logWhereSql += ' AND created_at >= ?'; logParams.push(from) }
     if (to)    { logWhereSql += ' AND created_at <= ?'; logParams.push(to) }
     if (agent) { logWhereSql += ' AND agent_id = ?'; logParams.push(agent) }
-    if (q)     { logWhereSql += " AND content LIKE ? ESCAPE '\\'"; logParams.push(likeContains(q)) }
+    if (q)     { logWhereSql += ` AND ${searchNoCase('content', '?')}`; logParams.push(likeContains(q)) }
     const logRows = (await dbx.all(`SELECT id, agent_id, content, created_at FROM daily_logs ${logWhereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...logParams, fetchLimit)) as Array<{ id: number; agent_id: string; content: string; created_at: number }>
     for (const r of logRows) parts.push({ id: r.id, source: 'diary', created_at: r.created_at, agent_id: r.agent_id, content: r.content, entry_type: 'log' })
     total += await countRows('daily_logs', logWhereSql, logParams)
@@ -697,7 +697,7 @@ export async function queryAuditLog(opts: {
     if (from)  { memWhereSql += ' AND created_at >= ?'; memParams.push(from) }
     if (to)    { memWhereSql += ' AND created_at <= ?'; memParams.push(to) }
     if (agent) { memWhereSql += ' AND agent_id = ?'; memParams.push(agent) }
-    if (q)     { memWhereSql += " AND (content LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')"; memParams.push(likeContains(q), likeContains(q)) }
+    if (q)     { memWhereSql += ` AND (${searchNoCase('content', '?')} OR ${searchNoCase('keywords', '?')})`; memParams.push(likeContains(q), likeContains(q)) }
     const memRows = (await dbx.all(`SELECT id, agent_id, content, category, keywords, created_at FROM memories ${memWhereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...memParams, fetchLimit)) as Array<{ id: number; agent_id: string; content: string; category: string; keywords: string | null; created_at: number }>
     for (const r of memRows) parts.push({ id: r.id, source: 'diary', created_at: r.created_at, agent_id: r.agent_id, content: r.content, category: r.category, keywords: r.keywords ?? undefined, entry_type: 'memory' })
     total += await countRows('memories', memWhereSql, memParams)
@@ -709,7 +709,7 @@ export async function queryAuditLog(opts: {
     if (from)  { whereSql += ' AND created_at >= ?'; params.push(from) }
     if (to)    { whereSql += ' AND created_at <= ?'; params.push(to) }
     if (agent) { whereSql += ' AND agent_id = ?'; params.push(agent) }
-    if (q)     { whereSql += " AND (agent_id LIKE ? ESCAPE '\\' OR entity LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')"; const p = likeContains(q); params.push(p, p, p, p) }
+    if (q)     { whereSql += ` AND (${searchNoCase('agent_id', '?')} OR ${searchNoCase('entity', '?')} OR ${searchNoCase('action', '?')} OR ${searchNoCase('detail', '?')})`; const p = likeContains(q); params.push(p, p, p, p) }
     if (trace_id) { whereSql += ' AND trace_id = ?'; params.push(trace_id) }
     const rows = await dbx.all<AgentAuditLogRow>(`SELECT id, agent_id, entity, action, entity_id, detail, created_at, trace_id, span_id FROM agent_audit_log ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, fetchLimit)
     for (const r of rows) parts.push({
@@ -730,7 +730,7 @@ export async function queryAuditLog(opts: {
     if (from)  { whereSql += ' AND ts >= ?'; params.push(from) }
     if (to)    { whereSql += ' AND ts <= ?'; params.push(to) }
     if (agent) { whereSql += ' AND agent_id = ?'; params.push(agent) }
-    if (q)     { whereSql += " AND (agent_id LIKE ? ESCAPE '\\' OR hook_type LIKE ? ESCAPE '\\' OR verdict LIKE ? ESCAPE '\\' OR tool_name LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\')"; const p = likeContains(q); params.push(p, p, p, p, p) }
+    if (q)     { whereSql += ` AND (${searchNoCase('agent_id', '?')} OR ${searchNoCase('hook_type', '?')} OR ${searchNoCase('verdict', '?')} OR ${searchNoCase('tool_name', '?')} OR ${searchNoCase('reason', '?')})`; const p = likeContains(q); params.push(p, p, p, p, p) }
     if (trace_id) { whereSql += ' AND trace_id = ?'; params.push(trace_id) }
     const rows = (await dbx.all(`SELECT id, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trace_id, span_id, ts AS created_at FROM hook_audit_log ${whereSql} ORDER BY ts DESC, id DESC LIMIT ?`, ...params, fetchLimit)) as Array<{
       id: number; agent_id: string | null; hook_type: string; verdict: string
