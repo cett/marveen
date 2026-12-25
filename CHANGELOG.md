@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Agent messages: messages of the same second are delivered in the order they were sent
+
+- Pending messages were ordered by their creation second alone, so messages sent within one second could be typed into the recipient's session in any order. The send order now breaks the tie.
+
 ### SQLite entry removed from the product code
 
 - **[Ops]** No product process opens a SQLite database any more. Without a PostgreSQL URL (`MARVEEN_PG_URL`) or a PostgreSQL install marker, the server, the channel coordinator and the break-glass CLIs refuse to start with the PostgreSQL-only refusal, which names the `last-sqlite-build` tag for an old SQLite install. A stray `store/claudeclaw.db` is not read.
