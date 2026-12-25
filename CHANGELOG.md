@@ -11,10 +11,6 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
-### Tests: approval tests on PostgreSQL
-
-- Six approval test files move to the PostgreSQL module run. Two cells that ran the SQLite migration 0067 file are removed; the cell for the seeded deadlines stays. No product code changes.
-
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.
