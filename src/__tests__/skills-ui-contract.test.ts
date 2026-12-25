@@ -46,6 +46,29 @@ describe('a proposed new skill is marked in the list row and in the review modal
   })
 })
 
+describe('the review modal opens at its top, also after the diff loads', () => {
+  const open = body('async function openSkillReview(rev)')
+  const reset = body('function resetSkillReviewScroll()')
+
+  it('the reset scrolls the .modal of the overlay (the scroll container), not the .modal-body', () => {
+    expect(reset).toContain("document.querySelector('#skillReviewOverlay .modal')")
+    expect(reset).toContain('modal.scrollTop = 0')
+    expect(reset).not.toContain('modal-body')
+  })
+
+  it('it runs after the modal is shown, because a hidden element ignores scrollTop', () => {
+    const shown = open.indexOf('_openModal?.(overlay)')
+    expect(shown).toBeGreaterThan(-1)
+    expect(open.indexOf('resetSkillReviewScroll()', shown)).toBeGreaterThan(shown)
+  })
+
+  it('it runs again after the loaded diff is rendered, so the top stays in view', () => {
+    const rendered = open.indexOf('renderSkillDiff(diffEl')
+    expect(rendered).toBeGreaterThan(-1)
+    expect(open.indexOf('resetSkillReviewScroll()', rendered)).toBeGreaterThan(rendered)
+  })
+})
+
 describe('Skills screen contract', () => {
   const load = body('export async function loadGlobalSkills()')
 

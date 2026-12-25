@@ -554,6 +554,13 @@ function renderSkillDiff(container, info) {
   }
 }
 
+// The review modal scrolls as a whole (.modal, not .modal-body). Without this, a long diff that was scrolled to its end on
+// the previous review opens scrolled down, and the decision buttons and the warning above them are out of sight.
+function resetSkillReviewScroll() {
+  const modal = document.querySelector('#skillReviewOverlay .modal')
+  if (modal) modal.scrollTop = 0
+}
+
 async function openSkillReview(rev) {
   if (_reviewBusy) return
   _reviewCurrentId = rev.id
@@ -566,11 +573,13 @@ async function openSkillReview(rev) {
   diffEl.textContent = t('skills.review.loading')
   _setSkillReviewButtons(false)
   _openModal?.(overlay)
+  resetSkillReviewScroll()  // a hidden element ignores scrollTop, so this runs once the modal is shown
   const r = await skillReviewFetch(`/api/skills/sql/revisions/${encodeURIComponent(rev.id)}`)
   if (_reviewCurrentId !== rev.id) return  // closed or switched while loading
   if (!r.ok) {
     diffEl.replaceChildren()
     _setReviewError(errEl, t(skillReviewErrorKey(r.status, r.body)))
+    resetSkillReviewScroll()
     return
   }
   const revision = r.body.revision || {}
@@ -586,6 +595,7 @@ async function openSkillReview(rev) {
     proposedDescription: revision.proposed_description ?? frontmatterDescriptionOf(revision.content || ''),
   })
   _setSkillReviewButtons(true)
+  resetSkillReviewScroll()  // the loaded diff is taller than the loading text: the top, with the buttons, stays in view
 }
 
 function closeSkillReview() {
