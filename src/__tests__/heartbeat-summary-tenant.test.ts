@@ -1,11 +1,12 @@
 // GET /api/kanban/heartbeat-summary is tenant-scoped like the other kanban routes: a tenant-scoped caller sees only its own
 // cards (in the counts and in the lists), an admin sees every tenant, and an admin with ?tenant= sees that tenant only. The
-// heartbeat agent's own token sees its tenant (default). Through the real route and auth resolution, SQLite.
+// heartbeat agent's own token sees its tenant (default). Through the real route and auth resolution.
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDb, initDatabase, insertApiToken } from '../db.js'
+import { insertApiToken } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
@@ -21,11 +22,9 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 
 async function callAs(auth: AuthResult, path: string): Promise<{ status: number; body: Record<string, any>; raw: string }> {
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from([]) as unknown as http.IncomingMessage
   req.method = 'GET'
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('end') })
   const out: { status: number; body: Record<string, any>; raw: string } = { status: 200, body: {}, raw: '' }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -59,26 +58,23 @@ const PATH = '/api/kanban/heartbeat-summary'
 const ACME_TITLE = 'ACME-URGENT-CARD-TITLE'
 const DEFAULT_TITLE = 'DEFAULT-URGENT-CARD-TITLE'
 
-function insertCard(id: string, title: string, tenant: string, status: string, priority: string): void {
+async function insertCard(id: string, title: string, tenant: string, status: string, priority: string): Promise<void> {
   const now = NOW()
-  getDb().prepare(
-    'INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, title, status, priority, now, now, tenant)
+  await dbx.run('INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)', id, title, status, priority, now, now, tenant)
 }
 
+const { dbx } = useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await insertApiToken({ tokenHash: sha('tok-admin'), name: 'admin', role: 'admin', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: null })
   await insertApiToken({ tokenHash: sha('tok-heartbeat'), name: 'fleet:heartbeat', role: 'fleet_agent', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: 'heartbeat' })
-  insertCard('card-acme', ACME_TITLE, 'acme', 'waiting', 'urgent')
-  insertCard('card-acme-progress', 'acme in progress', 'acme', 'in_progress', 'normal')
-  insertCard('card-default-progress', 'default in progress', 'default', 'in_progress', 'normal')
+  await insertCard('card-acme', ACME_TITLE, 'acme', 'waiting', 'urgent')
+  await insertCard('card-acme-progress', 'acme in progress', 'acme', 'in_progress', 'normal')
+  await insertCard('card-default-progress', 'default in progress', 'default', 'in_progress', 'normal')
   // a fresh hot memory of the main agent in the default tenant only: a tenant-scoped caller must count 0 of it
-  getDb().prepare(
-    "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, tenant_id) VALUES ('c', 'default hot fresh', 'semantic', ?, ?, ?, 'hot', 'default')",
-  ).run(NOW(), NOW(), MAIN_AGENT_ID)
-  insertCard('card-default', DEFAULT_TITLE, 'default', 'waiting', 'urgent')
-  insertCard('card-default-planned', 'planned default card', 'default', 'planned', 'normal')
+  await dbx.run("INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, tenant_id) VALUES ('c', 'default hot fresh', 'semantic', ?, ?, ?, 'hot', 'default')", NOW(), NOW(), MAIN_AGENT_ID)
+  await insertCard('card-default', DEFAULT_TITLE, 'default', 'waiting', 'urgent')
+  await insertCard('card-default-planned', 'planned default card', 'default', 'planned', 'normal')
 })
 
 const acmeUser: AuthResult = { kind: 'session', user: 'u-acme-agent', role: 'agent', tenantId: 'acme' }
@@ -104,12 +100,12 @@ describe('heartbeat-summary is tenant-scoped', () => {
   })
 
   it('a planned card of the tenant itself is counted for that tenant (the positive case of the planned count)', async () => {
-    insertCard('card-acme-planned-pos', 'acme planned positive', 'acme', 'planned', 'normal')
+    await insertCard('card-acme-planned-pos', 'acme planned positive', 'acme', 'planned', 'normal')
     try {
       const r = await callAs(acmeUser, PATH)
       expect(r.body.counts.planned).toBe(1)
     } finally {
-      getDb().prepare("DELETE FROM kanban_cards WHERE id = 'card-acme-planned-pos'").run()
+      await dbx.run("DELETE FROM kanban_cards WHERE id = 'card-acme-planned-pos'")
     }
   })
 

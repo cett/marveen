@@ -2,7 +2,7 @@
 // first; the bookkeeping after it is best effort. The case that matters: a tightening (shadow -> enforce)
 // or a read error while the logger throws must still end in enforce, never keep an older shadow in force.
 //
-// ISOLATION: initDatabase(':memory:') only. A shadow row in the shared store would loosen the live gate.
+// ISOLATION: a throwaway database per case (useTestDb). A shadow row in the install's database would loosen the live gate.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -19,8 +19,8 @@ vi.mock('../logger.js', () => {
   return { logger: { info: log, warn: log, error: log, debug: log } }
 })
 
-import { initDatabase, setSystemConfig, logConfigChange } from '../db.js'
-import { db } from '../db/connection.js'
+import { setSystemConfig, logConfigChange } from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import {
   getRbacMode,
   describeRbacMode,
@@ -40,9 +40,10 @@ async function shadowInForce(): Promise<void> {
   expect(await refreshRbacMode(undefined)).toBe('shadow')
 }
 
+const { dbx } = useTestDb()
+
 beforeEach(async () => {
   sink.down = false
-  initDatabase(':memory:')
   stopRbacModeRefresh()
   await refreshRbacMode(undefined)
 })
@@ -64,7 +65,7 @@ describe('refreshRbacMode with a failing log sink', () => {
 
   it('a read error still ends in enforce, with the reason, and does not throw', async () => {
     await shadowInForce()
-    db.exec('DROP TABLE system_config')
+    await testDdl(dbx, 'DROP TABLE system_config')
     sink.down = true
     await expect(refreshRbacMode(undefined)).resolves.toBeDefined()
     expect(getRbacMode()).toBe('enforce')
@@ -73,7 +74,7 @@ describe('refreshRbacMode with a failing log sink', () => {
 
   it('a row deleted by hand still ends in enforce', async () => {
     await shadowInForce()
-    db.prepare("DELETE FROM system_config WHERE key = 'RBAC_MODE'").run()
+    await dbx.run("DELETE FROM system_config WHERE key = 'RBAC_MODE'")
     sink.down = true
     await expect(refreshRbacMode(undefined)).resolves.toBeDefined()
     expect(getRbacMode()).toBe('enforce')
@@ -91,15 +92,15 @@ describe('refreshRbacMode with a failing log sink', () => {
     sink.down = true
     await expect(refreshRbacMode(undefined)).resolves.toBeDefined()
     expect(getRbacMode()).toBe('enforce')
-    const audits = db.prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'security.rbac_shadow_unlogged'").get() as { n: number }
-    const notices = db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_agent = 'main-agent'").get() as { n: number }
+    const audits = (await dbx.get("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'security.rbac_shadow_unlogged'")) as { n: number }
+    const notices = (await dbx.get("SELECT COUNT(*) AS n FROM agent_messages WHERE to_agent = 'main-agent'")) as { n: number }
     expect(audits.n).toBe(1)
     expect(notices.n).toBe(1)
   })
 
   it('a legitimate loosening is applied even when the log line and the notice both fail', async () => {
     await storeLogged('shadow')
-    db.exec('DROP TABLE agent_messages')
+    await testDdl(dbx, 'DROP TABLE agent_messages')
     sink.down = true
     await expect(refreshRbacMode(undefined)).resolves.toBeDefined()
     expect(getRbacMode()).toBe('shadow')
@@ -115,7 +116,7 @@ describe('loadRbacMode with a failing log sink', () => {
   })
 
   it('a failing seed with a failing log still ends in enforce', async () => {
-    db.exec('DROP TABLE system_config')
+    await testDdl(dbx, 'DROP TABLE system_config')
     sink.down = true
     await expect(loadRbacMode('shadow')).resolves.toBeDefined()
     expect(getRbacMode()).toBe('enforce')
@@ -124,19 +125,21 @@ describe('loadRbacMode with a failing log sink', () => {
 
 describe('the refresh timer with a failing log sink', () => {
   it('keeps running and applies a tightening and then a read error', async () => {
-    vi.useFakeTimers()
+    // Only the interval is faked (the pool keeps real timers); the read behind a tick takes real time, so wait for it.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const tickAndExpectMode = async (mode: 'shadow' | 'enforce') => {
+      await vi.advanceTimersByTimeAsync(5000)
+      await vi.waitFor(() => expect(getRbacMode()).toBe(mode))
+    }
     await shadowInForce()
     startRbacModeRefresh(undefined)
     sink.down = true
     await storeLogged('enforce')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(getRbacMode()).toBe('enforce')
+    await tickAndExpectMode('enforce')
     await storeLogged('shadow')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(getRbacMode()).toBe('shadow')
-    db.exec('DROP TABLE system_config')
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(getRbacMode()).toBe('enforce')
+    await tickAndExpectMode('shadow')
+    await testDdl(dbx, 'DROP TABLE system_config')
+    await tickAndExpectMode('enforce')
     expect(vi.getTimerCount()).toBe(1)
   })
 })
