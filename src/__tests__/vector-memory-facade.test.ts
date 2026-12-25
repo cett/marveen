@@ -2,19 +2,19 @@
 // failed multi-statement write leaves nothing behind, the vec0 delete joins the transaction of its caller, the
 // tenant is bound in the delete statement, and the boot import-shadow backfill stays synchronous.
 // Real database (useTestDb), no mocks (the spies only count calls). Each test names the line it protects.
-// SQLite-only cells: the raw-handle spy of the BEGIN statement and the boot-time backfill (synchronous, on the raw
-// handle); they run in the SQLite suite only. The vector entry is the vec0 row on SQLite and the memory_embeddings row on
-// PostgreSQL (syncVecMemoryEmbeddingUpdate writes it on both).
+// PostgreSQL only (the file is in the PORTED list). The vector entry is the memory_embeddings row
+// (syncVecMemoryEmbeddingUpdate writes it there). The SQLite-only cells (the raw-handle BEGIN spy, the synchronous boot
+// backfill on the raw handle) are removed with the SQLite side; the import shadow rows are tested on the async import
+// path (upsertImportMemory) below. One PostgreSQL behaviour that looks wrong is pinned as a FINDING, not as a fix.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { useTestDb, testDbMode, testDdl } from './helpers/with-test-db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import type { Tx } from '../db/facade.js'
 import {
-  db, dbx, linkToNeighbors, upsertMemoryLink, syncVecMemoryDelete, insertImportSource, createTenant, deleteTenant,
-  deleteMemoryRow,
+  dbx, linkToNeighbors, upsertMemoryLink, syncVecMemoryDelete, insertImportSource, createTenant, deleteTenant,
+  deleteMemoryRow, upsertImportMemory,
 } from '../db.js'
 import { deleteTenantMemory } from '../db/tenant-scoped.js'
-import { backfillImportShadowRows, syncVecMemoryEmbeddingUpdate } from '../db/vector.js'
-import { vecExtensionLoaded } from '../db/connection.js'
+import { syncVecMemoryEmbeddingUpdate } from '../db/vector.js'
 
 // vault.json is file I/O and not what this suite is about.
 vi.mock('../web/vault.js', () => ({ purgeSecretsForTenant: vi.fn().mockReturnValue(0) }))
@@ -43,29 +43,21 @@ async function addMemory(content: string, opts: { tilt?: number; tenant?: string
   return row.id
 }
 
-/** The vector-entry test of a cell: the vec0 table needs the extension (SQLite); PostgreSQL always has the side table. */
-const needsVec = (ctx: { skip: () => void }): void => { if (!vecExtensionLoaded && testDbMode() === 'sqlite') ctx.skip() }
 
 const linkCount = async (src: number): Promise<number> =>
   ((await dbx.get('SELECT COUNT(*) AS n FROM memory_links WHERE src_id = ?', src)) as { n: number }).n
 const memoryExists = async (id: number): Promise<boolean> => await dbx.get('SELECT 1 FROM memories WHERE id = ?', id) !== undefined
 /** `on` is the handle to read through: inside a transaction body the transaction's own handle (PostgreSQL refuses the ambient one there). */
-const vecExists = async (id: number, on: Pick<Tx, 'get'> = dbx): Promise<boolean> => testDbMode() === 'pg'
-  ? await on.get('SELECT 1 FROM memory_embeddings WHERE memory_id = ?', id) !== undefined
-  : await on.get('SELECT 1 FROM vec_memories WHERE memory_id = ?', BigInt(id)) !== undefined
+const vecExists = async (id: number, on: Pick<Tx, 'get'> = dbx): Promise<boolean> =>
+  await on.get('SELECT 1 FROM memory_embeddings WHERE memory_id = ?', id) !== undefined
 
 /**
  * Makes every write of one kind on one table fail with 'blocked' (optionally only for the rows `when` names). SQLite: a
- * RAISE(ABORT) trigger; PostgreSQL: a trigger function that raises an exception. Either aborts the statement, so the
- * surrounding transaction rolls back.
+ * a trigger function that raises an exception. The statement aborts, so the surrounding transaction rolls back.
  */
 async function blockStatement(table: string, op: 'INSERT' | 'DELETE', name: string, when?: string): Promise<void> {
-  if (testDbMode() === 'pg') {
-    await testDdl(dbx, `CREATE FUNCTION ${name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked'; END $$`)
-    await testDdl(dbx, `CREATE TRIGGER ${name} BEFORE ${op} ON ${table} FOR EACH ROW ${when ? `WHEN (${when})` : ''} EXECUTE FUNCTION ${name}_fn()`)
-    return
-  }
-  await testDdl(dbx, `CREATE TRIGGER ${name} BEFORE ${op} ON ${table} ${when ? `WHEN ${when}` : ''} BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
+  await testDdl(dbx, `CREATE FUNCTION ${name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked'; END $$`)
+  await testDdl(dbx, `CREATE TRIGGER ${name} BEFORE ${op} ON ${table} FOR EACH ROW ${when ? `WHEN (${when})` : ''} EXECUTE FUNCTION ${name}_fn()`)
 }
 
 /** Counts the dbx calls made while a dbx.tx body is open (the body is the part between BEGIN and COMMIT). */
@@ -95,14 +87,6 @@ describe('linkToNeighbors', () => {
     expect(spy.insideBody()).toBe(0)
     expect(await linkCount(a)).toBe(2)
     for (const id of [b, c]) expect(await dbx.get('SELECT 1 FROM memory_links WHERE src_id = ? AND dst_id = ?', a, id)).not.toBeUndefined()
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('the transaction is deferred, as db.transaction was (no BEGIN IMMEDIATE)', async () => {
-    const a = await addMemory('a', { tilt: 0 })
-    await addMemory('b', { tilt: 0.05 })
-    const exec = vi.spyOn(db, 'exec')
-    await linkToNeighbors(a)
-    expect(exec.mock.calls.map((c) => String(c[0])).filter((sql) => sql.startsWith('BEGIN'))).toEqual(['BEGIN'])
   })
 
   it('a failing link write rolls back the links already written for the memory (all or none)', async () => {
@@ -171,8 +155,7 @@ describe('deleteTenantMemory', () => {
     expect(await memoryExists(mine)).toBe(false)
   })
 
-  it('a failing row delete leaves the row and its vec entry (one transaction)', async (ctx) => {
-    needsVec(ctx)
+  it('a failing row delete leaves the row and its vec entry (one transaction)', async () => {
     await createTenant('acme', 'Acme')
     const id = await addMemory('mine', { tenant: 'acme', tilt: 0.2 })
     await blockStatement('memories', 'DELETE', 'memory_delete_blocked')
@@ -181,8 +164,7 @@ describe('deleteTenantMemory', () => {
     expect(await vecExists(id)).toBe(true)
   })
 
-  it('the row delete and the vec delete run on the transaction (no dbx call while the body is open) and both are gone', async (ctx) => {
-    needsVec(ctx)
+  it('the row delete and the vec delete run on the transaction (no dbx call while the body is open) and both are gone', async () => {
     await createTenant('acme', 'Acme')
     const id = await addMemory('mine', { tenant: 'acme', tilt: 0.2 })
     const spy = spyDbxCallsInsideTxBodies()
@@ -196,15 +178,15 @@ describe('deleteTenantMemory', () => {
 })
 
 describe('syncVecMemoryDelete', () => {
-  // PostgreSQL FINDING (not a test fault): syncVecMemoryDelete opens its own dbx.tx, which the strict rule refuses inside an
-  // open transaction body. Its best-effort catch logs the refusal and returns, so the vector entry stays and nothing is
-  // rolled back with the body. SQLite joins the open transaction. Kept as a SQLite cell until the product decides.
-  it.runIf(testDbMode() === 'sqlite')('awaited inside a dbx.tx body it is part of that transaction: a rollback brings the vec entry back', async (ctx) => {
-    needsVec(ctx)
+  // FINDING for a product decision (pinned as it is, not fixed here): syncVecMemoryDelete opens its own dbx.tx, which the
+  // strict rule refuses inside an open transaction body. Its best-effort catch logs the refusal and returns, so on
+  // PostgreSQL the delete does NOT join the caller's transaction: the embedding stays inside the body. (SQLite joined it.)
+  // If the product makes the delete part of the caller's transaction, this cell flips and must be rewritten with it.
+  it('FINDING: inside a dbx.tx body the embedding delete is refused and swallowed, so the embedding stays in the body', async () => {
     const id = await addMemory('m', { tilt: 0.2 })
     await expect(dbx.tx(async (tx) => {
       await syncVecMemoryDelete(id)
-      expect(await vecExists(id, tx)).toBe(false)
+      expect(await vecExists(id, tx)).toBe(true)
       throw new Error('abort')
     })).rejects.toThrow(/abort/)
     expect(await vecExists(id)).toBe(true)
@@ -212,8 +194,7 @@ describe('syncVecMemoryDelete', () => {
 })
 
 describe('deleteTenant', () => {
-  it('drops the memory rows and their vec entries together, in one transaction', async (ctx) => {
-    needsVec(ctx)
+  it('drops the memory rows and their vec entries together, in one transaction', async () => {
     await createTenant('gone', 'Gone')
     const id = await addMemory('m', { tenant: 'gone', tilt: 0.2 })
     const keep = await addMemory('k', { tenant: 'default', tilt: 0.3 })
@@ -225,8 +206,7 @@ describe('deleteTenant', () => {
     expect(await vecExists(keep)).toBe(true)
   })
 
-  it('a failure after the memories step rolls the memories and their vec entries back', async (ctx) => {
-    needsVec(ctx)
+  it('a failure after the memories step rolls the memories and their vec entries back', async () => {
     await createTenant('gone', 'Gone')
     const id = await addMemory('m', { tenant: 'gone', tilt: 0.2 })
     await blockStatement('tenants', 'DELETE', 'tenant_delete_blocked')
@@ -236,63 +216,37 @@ describe('deleteTenant', () => {
   })
 })
 
-// The boot twin is synchronous and runs on the raw SQLite handle: there is no PostgreSQL form of these cells.
-describe.runIf(testDbMode() === 'sqlite')('backfillImportShadowRows (the boot twin)', () => {
-  it('is synchronous: it answers a number, not a promise, and does nothing when no import row lacks a shadow', () => {
-    const result = backfillImportShadowRows()
-    expect(result).toBe(0)
-  })
-
-  it('creates the shadow row of an import row that has none and links the two', async () => {
-    await insertImportSource({
-      id: 's1', type: 'local', path: '/docs/s1', label: 's1', intervalHours: 4, enabled: true, now: 100,
-      tenantId: 'default', vaultTokenRef: null, confluenceEmail: null, baseUrl: null,
-    })
-    await dbx.run(`INSERT INTO import_memories (id, source_id, file_path, file_name, content_hash, content, keywords, last_seen_at, created_at, updated_at)
-       VALUES ('i1', 's1', '/docs/i1.md', 'i1.md', 'h-i1', 'imported text', NULL, 1, 1, 10)`)
-    const result = backfillImportShadowRows()
-    expect(result).toBe(1)
-    const row = (await dbx.get('SELECT memory_shadow_id AS id FROM import_memories WHERE id = ?', 'i1')) as { id: number | null }
-    expect(row.id).not.toBeNull()
-    expect(await dbx.get('SELECT agent_id, content FROM memories WHERE id = ?', row.id)).toEqual({ agent_id: 'import', content: 'imported text' })
-  })
-
+// The import rows and their shadow `memories` rows on the async import path, the function the crawler calls. (The
+// synchronous boot backfill of the same shadows is SQLite-only and goes with the SQLite side.)
+describe('upsertImportMemory: the shadow row of an import row', () => {
   const ZWSP = String.fromCodePoint(0x200b)
-  const addImportRow = async (id: string, fileName: string, content: string, updatedAt: number, shadowId: number | null = null): Promise<void> => {
-    await dbx.run(`INSERT INTO import_memories (id, source_id, file_path, file_name, content_hash, content, keywords, memory_shadow_id, last_seen_at, created_at, updated_at)
-       VALUES (?, 's2', ?, ?, ?, ?, NULL, ?, 1, 1, ?)`, id, `/docs/${fileName}`, fileName, `h-${id}`, content, shadowId, updatedAt)
-  }
   const addSource = async (): Promise<void> => {
     await insertImportSource({
       id: 's2', type: 'local', path: '/docs/s2', label: 's2', intervalHours: 4, enabled: true, now: 100,
       tenantId: 'default', vaultTokenRef: null, confluenceEmail: null, baseUrl: null,
     })
   }
+  const countImportShadows = async (): Promise<number> => ((await dbx.get("SELECT COUNT(*) AS n FROM memories WHERE agent_id = 'import'")) as { n: number }).n
 
-  it('skips an import row with no visible text: the rows after it still get their shadow, nothing throws', async () => {
+  it('creates the shadow row of an import row that has none on the next write, and links the two', async () => {
     await addSource()
-    await addImportRow('blank', 'blank.md', ZWSP, 10)
-    await addImportRow('real', 'real.md', 'a real text', 20)
-
-    expect(() => backfillImportShadowRows()).not.toThrow()
-
-    const shadow = async (id: string) => ((await dbx.get('SELECT memory_shadow_id AS id FROM import_memories WHERE id = ?', id)) as { id: number | null }).id
-    expect(await shadow('blank')).toBeNull()
-    expect(await shadow('real')).not.toBeNull()
-    expect(((await dbx.get('SELECT COUNT(*) AS n FROM memories WHERE agent_id = ?', 'import')) as { n: number }).n).toBe(1)
+    expect(await upsertImportMemory('s2', '/docs/i1.md', 'i1.md', 'h1', 'imported text', '', 10, 'default')).toBe('added')
+    // the state the defensive branch exists for: an import row whose shadow is gone
+    await dbx.run('UPDATE import_memories SET memory_shadow_id = NULL')
+    await dbx.run("DELETE FROM memories WHERE agent_id = 'import'")
+    expect(await upsertImportMemory('s2', '/docs/i1.md', 'i1.md', 'h2', 'imported text v2', '', 20, 'default')).toBe('updated')
+    const row = (await dbx.get('SELECT memory_shadow_id AS id FROM import_memories WHERE file_path = ?', '/docs/i1.md')) as { id: number | null }
+    expect(row.id).not.toBeNull()
+    expect(await dbx.get('SELECT agent_id, content FROM memories WHERE id = ?', row.id)).toEqual({ agent_id: 'import', content: 'imported text v2' })
+    expect(await countImportShadows()).toBe(1)
   })
 
-  it('leaves an html import row that strips to nothing as it is, import row and shadow row together', async () => {
+  it('refuses a source with no visible text (skipped_blank): no import row, no shadow row, nothing thrown; the next real row still gets its shadow', async () => {
     await addSource()
-    const markup = '<html><body><p></p></body></html>'
-    const shadowId = ((await dbx.get(`INSERT INTO memories (agent_id, content, category, keywords, chat_id, sector, created_at, accessed_at, updated_at)
-       VALUES ('import', ?, 'warm', NULL, 'import', 'semantic', 1, 1, 1) RETURNING id`, markup)) as { id: number }).id
-    await addImportRow('html', 'page.html', markup, 5, shadowId)
-    await addImportRow('pending', 'pending.md', 'a pending text', 6) // the strip pass only runs when a row needs a shadow
-
-    expect(() => backfillImportShadowRows()).not.toThrow()
-
-    expect(((await dbx.get('SELECT content FROM import_memories WHERE id = ?', 'html')) as { content: string }).content).toBe(markup)
-    expect(((await dbx.get('SELECT content FROM memories WHERE id = ?', shadowId)) as { content: string }).content).toBe(markup)
+    expect(await upsertImportMemory('s2', '/docs/blank.md', 'blank.md', 'h-blank', ZWSP, '', 10, 'default')).toBe('skipped_blank')
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM import_memories')) as { n: number }).n).toBe(0)
+    expect(await countImportShadows()).toBe(0)
+    expect(await upsertImportMemory('s2', '/docs/real.md', 'real.md', 'h-real', 'a real text', '', 20, 'default')).toBe('added')
+    expect(await countImportShadows()).toBe(1)
   })
 })

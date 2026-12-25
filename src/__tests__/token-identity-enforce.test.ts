@@ -6,12 +6,13 @@
 // Privacy: neutral fixtures only (alpha / beta / main-agent are test-local labels).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type http from 'node:http'
-import { initDatabase, insertApiToken, saveAgentMemory, getDb } from '../db.js'
+import { insertApiToken, saveAgentMemory, dbx } from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { answerIdentityRefusal, identityRefusal, inspectBodyAgents, observeTokenUsage, resetTokenShadowForTests } from '../web/token-shadow.js'
 import { readBody, RequestBodyTooLargeError } from '../web/http-helpers.js'
@@ -26,10 +27,16 @@ vi.mock('../db/write-tenant.js', async (importOriginal) => {
 
 vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../config.js')>()), MAIN_AGENT_ID: 'main-agent' }))
 
+useTestDb()
+
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 const mint = async (raw: string, agentId: string | null, role: 'fleet_agent' | 'admin' = 'fleet_agent') =>
   insertApiToken({ tokenHash: sha(raw), name: `${role}:${agentId ?? 'none'}`, role, tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId })
+
+/** A request whose body is already full when it is read. An EventEmitter that emits on setImmediate loses its events on
+ *  PostgreSQL: the gate reads the body only after its first DB call. */
+const bodyStream = (buf: Buffer): http.IncomingMessage => Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
 
 const SHARED = 'the-file-token'
 
@@ -43,7 +50,7 @@ async function send(
   body?: unknown | Buffer,
 ): Promise<Sent> {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = bodyStream(buf)
   req.method = method
   const headers: Record<string, string> = {}
   if (as === 'alpha') headers.authorization = 'Bearer tok-alpha'
@@ -53,8 +60,6 @@ async function send(
     if (typeof as === 'object') headers['x-agent-id'] = as.sharedAs
   }
   req.headers = headers
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const url = new URL(`http://localhost:3420${path}`)
   const auth = await resolveAuth(req, url, url.pathname, method, SHARED, true)
   await observeTokenUsage(req, auth, method, url.pathname, url)
@@ -62,7 +67,6 @@ async function send(
 }
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   resetTokenShadowForTests()
   await mint('tok-alpha', 'alpha')
   await mint('tok-main', 'main-agent', 'admin')
@@ -285,41 +289,39 @@ describe('enforce: which endpoints refuse what (T0 matrix)', () => {
 describe('identity_refused: every refusal is counted', () => {
   async function answered(path: string, method = 'GET', body?: unknown): Promise<{ refused: boolean; status: number }> {
     const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-    const req = new EventEmitter() as unknown as http.IncomingMessage
+    const req = bodyStream(buf)
     req.method = method
     req.headers = { authorization: 'Bearer tok-alpha', 'user-agent': 'curl/8' }
-    ;(req as unknown as { destroy: () => void }).destroy = () => {}
-    setImmediate(() => { req.emit('data', buf); req.emit('end') })
     const url = new URL(`http://localhost:3420${path}`)
     await observeTokenUsage(req, await resolveAuth(req, url, url.pathname, method, SHARED, true), method, url.pathname, url)
     const out = { status: 0 }
     const res = { writeHead(code: number) { out.status = code }, setHeader() {}, end() {} } as unknown as http.ServerResponse
     return { refused: await answerIdentityRefusal(req, res), status: out.status }
   }
-  const refusedRows = () => (getDb().prepare("SELECT method, route, caller, caller_source, client, target, count FROM token_usage_shadow WHERE category = 'identity_refused' ORDER BY route, method").all() as
-    Array<{ method: string; route: string; caller: string; caller_source: string; client: string; target: string; count: number }>)
+  const refusedRows = async () => (await dbx.all<{ method: string; route: string; caller: string; caller_source: string; client: string; target: string; count: number }>(
+    "SELECT method, route, caller, caller_source, client, target, count FROM token_usage_shadow WHERE category = 'identity_refused' ORDER BY route, method"))
 
   it('a refusal decided from the path or query is 403 and one identity_refused row', async () => {
     expect(await answered('/api/daily-log?agent=beta')).toEqual({ refused: true, status: 403 })
-    expect(refusedRows()).toEqual([{ method: 'GET', route: '/api/daily-log', caller: 'alpha', caller_source: 'token', client: 'curl', target: 'beta', count: 1 }])
+    expect(await refusedRows()).toEqual([{ method: 'GET', route: '/api/daily-log', caller: 'alpha', caller_source: 'token', client: 'curl', target: 'beta', count: 1 }])
   })
 
   it('a refusal decided from the body (read by the gate) is counted with the same shape', async () => {
     expect(await answered('/api/memories', 'POST', { agent_id: 'beta', content: 'x' })).toEqual({ refused: true, status: 403 })
-    expect(refusedRows()).toEqual([{ method: 'POST', route: '/api/memories', caller: 'alpha', caller_source: 'token', client: 'curl', target: 'beta', count: 1 }])
+    expect(await refusedRows()).toEqual([{ method: 'POST', route: '/api/memories', caller: 'alpha', caller_source: 'token', client: 'curl', target: 'beta', count: 1 }])
   })
 
   it('a request that is let through leaves no identity_refused row', async () => {
     expect(await answered('/api/daily-log?agent=alpha')).toEqual({ refused: false, status: 0 })
     expect(await answered('/api/memories?agent=beta&category=shared')).toEqual({ refused: false, status: 0 })
     expect(await answered('/api/workspace?agent=beta')).toEqual({ refused: false, status: 0 })
-    expect(refusedRows()).toEqual([])
+    expect(await refusedRows()).toEqual([])
   })
 
   it('what enforce lets through is foreign_row_read, what it refuses is foreign_row_access', async () => {
     await answered('/api/workspace?agent=beta')
     await answered('/api/memories?agent=beta')
-    const cats = getDb().prepare("SELECT category, route FROM token_usage_shadow WHERE category IN ('foreign_row_read', 'foreign_row_access') ORDER BY category").all()
+    const cats = await dbx.all("SELECT category, route FROM token_usage_shadow WHERE category IN ('foreign_row_read', 'foreign_row_access') ORDER BY category")
     expect(cats).toEqual([
       { category: 'foreign_row_access', route: '/api/memories' },
       { category: 'foreign_row_read', route: '/api/workspace' },
@@ -377,25 +379,27 @@ describe('enforce fails closed when the check cannot be made', () => {
     ['a memory', 'PUT', '/api/memories/5', 'memories'],
   ]
 
+  // "The table is gone" is modelled by a rename: PostgreSQL refuses a DROP of a table that foreign keys or views depend
+  // on, and the lookups here fail on the name alone, which is what the test is about.
   it.each(OWNER_LOOKUPS)('%s: a failing owner lookup refuses the write instead of letting it through', async (_what, method, path, table) => {
-    getDb().exec(`DROP TABLE ${table}`)
+    await testDdl(dbx, `ALTER TABLE ${table} RENAME TO ${table}_gone`)
     const sent = await send('alpha', method, path, {})
     expect(sent.refusal).toMatchObject({ caller: 'alpha', target: '_undecided', undecided: true })
   })
 
   it.each(OWNER_LOOKUPS)('%s: answered with a 500 and counted once, not as a 403', async (_what, method, path, table) => {
-    getDb().exec(`DROP TABLE ${table}`)
+    await testDdl(dbx, `ALTER TABLE ${table} RENAME TO ${table}_gone`)
     const sent = await send('alpha', method, path, {})
     const out = { status: 0 }
     const res = { writeHead(code: number) { out.status = code }, setHeader() {}, end() {} } as unknown as http.ServerResponse
     expect(await answerIdentityRefusal(sent.req, res)).toBe(true)
     expect(out.status).toBe(500)
-    const rows = getDb().prepare("SELECT target, count FROM token_usage_shadow WHERE category = 'identity_refused'").all()
+    const rows = await dbx.all("SELECT target, count FROM token_usage_shadow WHERE category = 'identity_refused'")
     expect(rows).toEqual([{ target: '_undecided', count: 1 }])
   })
 
   it('a fault in the exemption check (the shared-tier read of a memory by id) refuses the read, it does not pass it', async () => {
-    getDb().exec('DROP TABLE memories')
+    await testDdl(dbx, 'ALTER TABLE memories RENAME TO memories_gone')
     const sent = await send('alpha', 'GET', '/api/memories/5')
     expect(sent.refusal).toMatchObject({ caller: 'alpha', target: '_undecided', undecided: true })
   })
@@ -417,8 +421,8 @@ describe('enforce fails closed when the check cannot be made', () => {
   })
 
   it('what enforce never refuses is not refused because a lookup failed', async () => {
-    getDb().exec('DROP TABLE workspace_docs')
-    getDb().exec('DROP TABLE kanban_cards')
+    await testDdl(dbx, 'ALTER TABLE workspace_docs RENAME TO workspace_docs_gone')
+    await testDdl(dbx, 'ALTER TABLE kanban_cards RENAME TO kanban_cards_gone')
     // a read of a workspace doc by id is allowed (enforce: write only); kanban is scoped by tenant, never by agent
     expect((await send('alpha', 'GET', '/api/workspace/doc-1')).refusal).toBeNull()
     expect((await send('alpha', 'PATCH', '/api/kanban/card-1', {})).refusal).toBeNull()
@@ -427,12 +431,12 @@ describe('enforce fails closed when the check cannot be made', () => {
   })
 
   it('a request that names the caller\'s own agent is still let through when no lookup is involved', async () => {
-    getDb().exec('DROP TABLE workspace_docs')
+    await testDdl(dbx, 'ALTER TABLE workspace_docs RENAME TO workspace_docs_gone')
     expect((await send('alpha', 'POST', '/api/workspace', { agent_id: 'alpha', doc_key: 'k' })).refusal).toBeNull()
   })
 
   it('a real finding is reported as such, not as undecided, when the lookup fails next to it', async () => {
-    getDb().exec('DROP TABLE schedules')
+    await testDdl(dbx, 'DROP TABLE schedules')
     const sent = await send('alpha', 'PUT', '/api/schedules/task-1?agent=beta', {})
     expect(sent.refusal).toMatchObject({ target: 'beta' })
     expect(sent.refusal?.undecided).toBeUndefined()
@@ -449,23 +453,24 @@ describe('enforce fails closed when the check cannot be made', () => {
   })
 
   it('a body that cannot be read on a refusable write is refused as undecided', async () => {
-    const req = new EventEmitter() as unknown as http.IncomingMessage
+    // A stream the test fails once the gate has started reading it: the gate's listeners attach synchronously.
+    const stream = new Readable({ read() {} })
+    const req = stream as unknown as http.IncomingMessage
     req.method = 'POST'
     req.headers = { authorization: 'Bearer tok-alpha' }
-    ;(req as unknown as { destroy: () => void }).destroy = () => {}
-    setImmediate(() => { req.emit('error', new Error('socket hang up')) })
     const url = new URL('http://localhost:3420/api/workspace')
     await observeTokenUsage(req, await resolveAuth(req, url, url.pathname, 'POST', SHARED, true), 'POST', url.pathname, url)
-    expect(await identityRefusal(req)).toMatchObject({ caller: 'alpha', undecided: true })
+    const refusal = identityRefusal(req)
+    stream.destroy(new Error('socket hang up'))
+    expect(await refusal).toMatchObject({ caller: 'alpha', undecided: true })
   })
 
   it('a body that cannot be read on a write enforce never refuses stays out of it', async () => {
-    const req = new EventEmitter() as unknown as http.IncomingMessage
+    const req = new Readable({ read() {} }) as unknown as http.IncomingMessage
     req.method = 'POST'
     req.headers = { authorization: 'Bearer tok-alpha' }
-    ;(req as unknown as { destroy: () => void }).destroy = () => {}
-    // No 'error' is emitted here: nothing reads this body, so no listener would catch it (an unhandled 'error' event
-    // is an uncaught exception). The point is that the gate does not even try to read a body it cannot refuse on.
+    // Nothing reads this body and nothing fails it: the point is that the gate does not even try to read a body it
+    // cannot refuse on.
     const url = new URL('http://localhost:3420/api/kanban')
     await observeTokenUsage(req, await resolveAuth(req, url, url.pathname, 'POST', SHARED, true), 'POST', url.pathname, url)
     expect(await identityRefusal(req)).toBeNull()
@@ -477,8 +482,8 @@ describe('enforce fails closed when the check cannot be made', () => {
 // Who the fail-closed rule applies to, and what a fault in the classification of a request does.
 describe('enforce fails closed: who it applies to', () => {
   it('a principal that is not an agent is never refused because a lookup failed (main agent, undeclared shared token, dashboard session)', async () => {
-    getDb().exec('DROP TABLE workspace_docs')
-    getDb().exec('DROP TABLE memories')
+    await testDdl(dbx, 'ALTER TABLE workspace_docs RENAME TO workspace_docs_gone')
+    await testDdl(dbx, 'ALTER TABLE memories RENAME TO memories_gone')
     expect((await send('main', 'PATCH', '/api/workspace/doc-1', {})).refusal).toBeNull()
     expect((await send('main', 'GET', '/api/memories/5')).refusal).toBeNull()
     expect((await send('shared', 'PATCH', '/api/workspace/doc-1', {})).refusal).toBeNull()
@@ -486,11 +491,9 @@ describe('enforce fails closed: who it applies to', () => {
       { kind: 'session', user: 'u', role: 'admin', tenantId: null },
       { kind: 'session', user: 'u', role: 'agent', tenantId: 'default' },
     ] as const) {
-      const req = new EventEmitter() as unknown as http.IncomingMessage
+      const req = bodyStream(Buffer.from('{}'))
       req.method = 'PATCH'
       req.headers = {}
-      ;(req as unknown as { destroy: () => void }).destroy = () => {}
-      setImmediate(() => { req.emit('data', Buffer.from('{}')); req.emit('end') })
       const url = new URL('http://localhost:3420/api/workspace/doc-1')
       await observeTokenUsage(req, auth as never, 'PATCH', url.pathname, url)
       expect(await identityRefusal(req)).toBeNull()
@@ -498,18 +501,16 @@ describe('enforce fails closed: who it applies to', () => {
   })
 
   it('a shared-token request that declares the agent is held like the agent token', async () => {
-    getDb().exec('DROP TABLE workspace_docs')
+    await testDdl(dbx, 'ALTER TABLE workspace_docs RENAME TO workspace_docs_gone')
     expect((await send({ sharedAs: 'alpha' }, 'PATCH', '/api/workspace/doc-1', {})).refusal).toMatchObject({ caller: 'alpha', undecided: true })
   })
 
   it('a fault in the classification of a request: a pass where enforce never refuses (GET workspace doc by id), undecided where it does (PATCH)', async () => {
     // The url object throws when the `agent` query key is read, which happens in the identity half of the observer.
     const faulty = (method: string, path: string) => {
-      const req = new EventEmitter() as unknown as http.IncomingMessage
+      const req = bodyStream(Buffer.from('{}'))
       req.method = method
       req.headers = { authorization: 'Bearer tok-alpha' }
-      ;(req as unknown as { destroy: () => void }).destroy = () => {}
-      setImmediate(() => { req.emit('data', Buffer.from('{}')); req.emit('end') })
       const real = new URL(`http://localhost:3420${path}`)
       const url = {
         pathname: real.pathname,

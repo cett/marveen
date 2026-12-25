@@ -7,9 +7,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import {
-  initDatabase, getDb, createTenant, provisionDashboardUser, adminPatchDashboardUser, getDashboardUser,
+  createTenant, provisionDashboardUser, adminPatchDashboardUser, getDashboardUser,
   getDashboardUserById, countTenantlessWriteRoleUsers, dbx,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { roleNeedsTenant, assertTenantForRole, isBlankTenant, TenantlessRoleError, TENANTLESS_ROLES } from '../db/user-tenant-rule.js'
 import { warnTenantlessWriteRoleUsers } from '../web/tenantless-user-check.js'
 import { logger } from '../logger.js'
@@ -17,15 +18,18 @@ import { logger } from '../logger.js'
 const NOW = () => Math.floor(Date.now() / 1000)
 
 // A row written the way an older version could have written it: the writers refuse it now, so the test inserts it directly.
-function legacyRow(username: string, role: string, tenantId: string | null, disabled = 0): number {
-  const info = getDb().prepare(
-    'INSERT INTO dashboard_users (username, password_hash, role, tenant_id, created_at, updated_at, disabled) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(username, 'hash', role, tenantId, NOW(), NOW(), disabled)
-  return Number(info.lastInsertRowid)
+async function legacyRow(username: string, role: string, tenantId: string | null, disabled = 0): Promise<number> {
+  // RETURNING id: the PostgreSQL adapter reports lastInsertRowid as 0
+  const row = await dbx.get<{ id: number }>(
+    'INSERT INTO dashboard_users (username, password_hash, role, tenant_id, created_at, updated_at, disabled) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
+    username, 'hash', role, tenantId, NOW(), NOW(), disabled,
+  )
+  return row!.id
 }
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('tenant-a', 'Tenant A')
 })
 
@@ -112,7 +116,7 @@ describe('adminPatchDashboardUser', () => {
 
   // one reading of "no tenant" (isBlankTenant, JavaScript trim): a SQL TRIM would only strip the spaces
   it.each(['', '   ', '\t', '\n', ' ', ' \t\n  '])('a stored tenant of %j is no tenant: raising the role to agent is refused, the row is unchanged', async (stored) => {
-    const id = legacyRow('user-blank', 'viewer', stored)
+    const id = await legacyRow('user-blank', 'viewer', stored)
     expect(await adminPatchDashboardUser(id, { role: 'agent' })).toEqual({ status: 'tenantless_role' })
     const r = await rowOf(id)
     expect([r.role, r.tenant_id]).toEqual(['viewer', stored])
@@ -121,7 +125,7 @@ describe('adminPatchDashboardUser', () => {
   })
 
   it('positive path: a stored real tenant and a role-only patch to agent is updated', async () => {
-    const id = legacyRow('user-has-tenant', 'viewer', 'tenant-a')
+    const id = await legacyRow('user-has-tenant', 'viewer', 'tenant-a')
     const out = await adminPatchDashboardUser(id, { role: 'agent' })
     expect(out.status).toBe('updated')
     const r = await rowOf(id)
@@ -140,7 +144,9 @@ describe('adminPatchDashboardUser', () => {
         const row = await realGet(sql, ...p)
         if (!done && sql.startsWith('SELECT tenant_id FROM dashboard_users WHERE id')) {
           done = true
-          getDb().prepare('UPDATE dashboard_users SET tenant_id = ? WHERE id = ?').run(to, id)
+          // The change goes through the transaction handle: on PostgreSQL the outer dbx is refused inside a transaction
+          // body (the strict rule), so the other writer is simulated inside this transaction, before the guarded write.
+          await tx.run('UPDATE dashboard_users SET tenant_id = ? WHERE id = ?', to, id)
         }
         return row
       }
@@ -149,7 +155,7 @@ describe('adminPatchDashboardUser', () => {
   }
 
   it('a tenant that is blanked between the read and the write is not written over: the decision is made again on the fresh value', async () => {
-    const id = legacyRow('user-race', 'viewer', 'tenant-a')
+    const id = await legacyRow('user-race', 'viewer', 'tenant-a')
     changeTenantAfterTheRead(id, '')
     expect(await adminPatchDashboardUser(id, { role: 'agent' })).toEqual({ status: 'tenantless_role' })
     vi.restoreAllMocks()
@@ -158,7 +164,7 @@ describe('adminPatchDashboardUser', () => {
   })
 
   it('a tenant that changes to another real one between the read and the write is retried and then updated', async () => {
-    const id = legacyRow('user-race-2', 'viewer', 'tenant-a')
+    const id = await legacyRow('user-race-2', 'viewer', 'tenant-a')
     changeTenantAfterTheRead(id, 'tenant-b')
     expect((await adminPatchDashboardUser(id, { role: 'agent' })).status).toBe('updated')
     vi.restoreAllMocks()
@@ -190,7 +196,7 @@ describe('adminPatchDashboardUser', () => {
   })
 
   it('does not lock out a legacy tenant-less agent: an unrelated patch still passes, and giving it a tenant does too', async () => {
-    const id = legacyRow('user-legacy', 'agent', null)
+    const id = await legacyRow('user-legacy', 'agent', null)
     expect((await adminPatchDashboardUser(id, { email: 'x@example.test' })).status).toBe('updated')
     expect((await adminPatchDashboardUser(id, { disabled: true })).status).toBe('updated')
     expect((await adminPatchDashboardUser(id, { tenant_id: 'tenant-a' })).status).toBe('updated')
@@ -198,7 +204,7 @@ describe('adminPatchDashboardUser', () => {
   })
 
   it('refuses a patch that keeps a legacy tenant-less agent tenant-less AND changes the tenant field to null again', async () => {
-    const id = legacyRow('user-legacy', 'agent', null)
+    const id = await legacyRow('user-legacy', 'agent', null)
     expect(await adminPatchDashboardUser(id, { tenant_id: null })).toEqual({ status: 'tenantless_role' })
   })
 
@@ -217,21 +223,21 @@ describe('adminPatchDashboardUser', () => {
 describe('the boot report', () => {
   it('counts only tenant-less users whose role needs a tenant, the disabled ones too', async () => {
     expect(await countTenantlessWriteRoleUsers()).toBe(0)
-    legacyRow('user-admin', 'admin', null)
-    legacyRow('user-viewer', 'viewer', null)
-    legacyRow('user-ro', 'read_only', null)
-    legacyRow('user-tenant', 'agent', 'tenant-a')
+    await legacyRow('user-admin', 'admin', null)
+    await legacyRow('user-viewer', 'viewer', null)
+    await legacyRow('user-ro', 'read_only', null)
+    await legacyRow('user-tenant', 'agent', 'tenant-a')
     expect(await countTenantlessWriteRoleUsers()).toBe(0)
-    legacyRow('user-legacy-1', 'agent', null)
-    legacyRow('user-legacy-2', 'agent', null, 1)
-    legacyRow('user-legacy-3', 'agent', '')
+    await legacyRow('user-legacy-1', 'agent', null)
+    await legacyRow('user-legacy-2', 'agent', null, 1)
+    await legacyRow('user-legacy-3', 'agent', '')
     expect(await countTenantlessWriteRoleUsers()).toBe(3)
   })
 
   it('counts a stored tenant of spaces, a tab, a newline or a no-break space as none (the same reading as the writers)', async () => {
-    for (const [i, t] of ['   ', '\t', '\n', ' ', ' \t\n  '].entries()) legacyRow(`user-ws-${i}`, 'agent', t)
-    legacyRow('user-real', 'agent', 'tenant-a')
-    legacyRow('user-viewer-ws', 'viewer', '\t')
+    for (const [i, t] of ['   ', '\t', '\n', ' ', ' \t\n  '].entries()) await legacyRow(`user-ws-${i}`, 'agent', t)
+    await legacyRow('user-real', 'agent', 'tenant-a')
+    await legacyRow('user-viewer-ws', 'viewer','\t')
     expect(await countTenantlessWriteRoleUsers()).toBe(5)
   })
 
@@ -247,7 +253,7 @@ describe('the boot report', () => {
   })
 
   it('warns once with the count for a fixture with one such row, and carries no name', async () => {
-    legacyRow('user-legacy-name', 'agent', null)
+    await legacyRow('user-legacy-name', 'agent', null)
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     expect(await warnTenantlessWriteRoleUsers()).toBe(1)
     expect(warn).toHaveBeenCalledTimes(1)
@@ -258,15 +264,15 @@ describe('the boot report', () => {
   })
 
   it('does not warn for a clean fixture', async () => {
-    legacyRow('user-admin', 'admin', null)
-    legacyRow('user-tenant', 'agent', 'tenant-a')
+    await legacyRow('user-admin', 'admin', null)
+    await legacyRow('user-tenant', 'agent', 'tenant-a')
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     expect(await warnTenantlessWriteRoleUsers()).toBe(0)
     expect(warn).not.toHaveBeenCalled()
   })
 
   it('a failing count logs a warning, answers -1 and does not throw into the boot', async () => {
-    vi.spyOn(getDb(), 'prepare').mockImplementation(() => { throw new Error('boom') })
+    vi.spyOn(dbx, 'all').mockImplementation(() => { throw new Error('boom') })
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     expect(await warnTenantlessWriteRoleUsers()).toBe(-1)
     expect(warn).toHaveBeenCalledTimes(1)

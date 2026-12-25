@@ -3,14 +3,16 @@
 // The evidence this file owns: the counter sees what the routes decide, and changes none of it.
 //
 // Privacy: neutral fixtures only (alpha / beta / shared / main-agent are test-local labels).
+// PostgreSQL only (ported list): every read and write goes through the facade.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type http from 'node:http'
-import { initDatabase, getDb, insertApiToken, createTenant, setTenantAgentAvailability } from '../db.js'
+import { useTestDb, testDdl, seedDbx } from './helpers/with-test-db.js'
+import { insertApiToken, createTenant, setTenantAgentAvailability } from '../db.js'
 import { resolveAuth, resolveAgentIdHeader } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleConversationLedger } from '../web/routes/conversation-ledger.js'
@@ -34,6 +36,8 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
 }))
 vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../config.js')>()), MAIN_AGENT_ID: 'main-agent' }))
 
+const { dbx } = useTestDb()
+
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 const mint = async (raw: string, agentId: string | null, role: 'fleet_agent' | 'admin' = 'fleet_agent') =>
@@ -42,12 +46,13 @@ const mint = async (raw: string, agentId: string | null, role: 'fleet_agent' | '
 const HANDLERS: RouteHandler[] = [tryHandleConversationLedger, tryHandleDailyLog, tryHandleSkills, tryHandleTokenShadow]
 
 async function request(rawToken: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  // The body is a real stream, not an emitter fired on the next tick: a route that reads the body after a database
+  // call would otherwise miss the data on PostgreSQL (the emit happens before anyone listens).
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
-  req.method = method
-  req.headers = { ...(rawToken ? { authorization: `Bearer ${rawToken}` } : {}), ...headers }
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), {
+    method,
+    headers: { ...(rawToken ? { authorization: `Bearer ${rawToken}` } : {}), ...headers },
+  }) as unknown as http.IncomingMessage
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -80,15 +85,19 @@ async function request(rawToken: string | null, method: string, path: string, bo
 }
 
 interface Row { category: string; method: string; route: string; caller: string; caller_source: string; target: string; count: number }
-const rows = (category: string): Row[] =>
-  (getDb().prepare('SELECT * FROM token_usage_shadow WHERE category = ? ORDER BY route, method, caller, target').all(category) as Row[])
-const total = (category: string): number => rows(category).reduce((n, r) => n + r.count, 0)
+const rows = (category: string): Promise<Row[]> =>
+  dbx.all<Row>('SELECT * FROM token_usage_shadow WHERE category = ? ORDER BY route, method, caller, target', category)
+const total = async (category: string): Promise<number> => (await rows(category)).reduce((n, r) => n + r.count, 0)
 
+// A fixture row the production writers would refuse under row-level security (the tenant context is set by the test).
 const setContext = (agent: string, tenant: string, status: string) =>
-  getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)').run(agent, tenant, status, NOW())
+  seedDbx(dbx).run(
+    'INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT (agent_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at',
+    agent, tenant, status, NOW(),
+  )
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   resetTokenShadowForTests()
   await mint('tok-alpha', 'alpha')
   await mint('tok-beta', 'beta')
@@ -101,28 +110,28 @@ describe('the counter sees what the routes decide', () => {
   it('a fleet token on another agent\'s ledger: still a 403 (T1), and the attempt is counted', async () => {
     expect((await request('tok-alpha', 'GET', '/api/conversation-ledger/beta/recent')).status).toBe(403)
     expect((await request('tok-alpha', 'GET', '/api/conversation-ledger/alpha/recent')).status).toBe(200)
-    expect(rows('agent_id_mismatch')).toEqual([expect.objectContaining({ route: '/api/conversation-ledger/:agent/recent', caller: 'alpha', caller_source: 'token', target: 'beta', count: 1 })])
+    expect(await rows('agent_id_mismatch')).toEqual([expect.objectContaining({ route: '/api/conversation-ledger/:agent/recent', caller: 'alpha', caller_source: 'token', target: 'beta', count: 1 })])
   })
 
   it('the ledger batch with one foreign entry: refused as a whole, the foreign agent counted once', async () => {
     const turn = (agent: string, id: string) => ({ agent_id: agent, chat_id: '1', direction: 'in', message_id: id, text: 't', created_at: 1000 })
     const r = await request('tok-alpha', 'POST', '/api/conversation-ledger', { entries: [turn('alpha', 'm1'), turn('beta', 'm2')] })
     expect(r.status).toBe(403)
-    expect(rows('agent_id_mismatch').map((x) => [x.target, x.count])).toEqual([['beta', 1]])
+    expect((await rows('agent_id_mismatch')).map((x) => [x.target, x.count])).toEqual([['beta', 1]])
   })
 
   it('the shared file token with an X-Agent-Id: counted as shared use by a self-declared caller, and a foreign name on top', async () => {
     const r = await request('the-file-token', 'GET', '/api/daily-log?agent=beta', undefined, { 'x-agent-id': 'alpha' })
     expect(r.status).toBe(200) // the counter changes nothing: the shared token is still admin
-    expect(rows('shared_token_use')).toEqual([expect.objectContaining({ route: '/api/daily-log', caller: 'alpha', caller_source: 'self_declared', count: 1 })])
-    expect(rows('agent_id_mismatch')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', target: 'beta' })])
+    expect(await rows('shared_token_use')).toEqual([expect.objectContaining({ route: '/api/daily-log', caller: 'alpha', caller_source: 'self_declared', count: 1 })])
+    expect(await rows('agent_id_mismatch')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', target: 'beta' })])
   })
 
   it('the shared token enrolled as dashboard in api_tokens (the production shape) is counted like the file token', async () => {
     const r = await request('the-enrolled-token', 'GET', '/api/daily-log?agent=beta', undefined, { 'x-agent-id': 'alpha' })
     expect(r.status).toBe(200)
-    expect(rows('shared_token_use')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', count: 1 })])
-    expect(rows('agent_id_mismatch')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', target: 'beta' })])
+    expect(await rows('shared_token_use')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', count: 1 })])
+    expect(await rows('agent_id_mismatch')).toEqual([expect.objectContaining({ caller: 'alpha', caller_source: 'self_declared', target: 'beta' })])
   })
 
   describe('a shared agent (two tenants) with no fresh tenant context', () => {
@@ -135,16 +144,16 @@ describe('the counter sees what the routes decide', () => {
 
     it('its fleet token is refused 403 and the refusal is counted', async () => {
       expect((await request('tok-shared', 'GET', '/api/daily-log')).status).toBe(403)
-      expect(rows('missing_tenant_context')).toEqual([expect.objectContaining({ route: '/api/daily-log', caller: 'shared', caller_source: 'token', count: 1 })])
+      expect(await rows('missing_tenant_context')).toEqual([expect.objectContaining({ route: '/api/daily-log', caller: 'shared', caller_source: 'token', count: 1 })])
     })
 
     it('the shared file token declaring it is counted as self-declared, and a fresh context or ?tenant= clears it', async () => {
       await request('the-file-token', 'GET', '/api/daily-log', undefined, { 'x-agent-id': 'shared' })
       await request('the-file-token', 'GET', '/api/daily-log?tenant=tenant-a', undefined, { 'x-agent-id': 'shared' })
-      setContext('shared', 'tenant-a', 'bound')
+      await setContext('shared', 'tenant-a', 'bound')
       resetTokenShadowForTests() // the tenant-less answer is cached for 5 s; a counter may lag that long, a test must not
       await request('the-file-token', 'GET', '/api/daily-log', undefined, { 'x-agent-id': 'shared' })
-      expect(rows('missing_tenant_context').map((r) => [r.caller, r.caller_source, r.count])).toEqual([['shared', 'self_declared', 1]])
+      expect((await rows('missing_tenant_context')).map((r) => [r.caller, r.caller_source, r.count])).toEqual([['shared', 'self_declared', 1]])
     })
   })
 
@@ -154,7 +163,7 @@ describe('the counter sees what the routes decide', () => {
     expect(r.status).toBe(200)
     expect(r.body['totals']).toEqual([{ category: 'shared_token_use', count: 1 }])
     expect((await request('tok-alpha', 'GET', '/api/token-shadow')).status).toBe(403)
-    expect(total('shared_token_use')).toBe(1)
+    expect(await total('shared_token_use')).toBe(1)
   })
 })
 
@@ -168,7 +177,7 @@ describe('fleet_skill_write_denied through the real skills route', () => {
     expect((await request('tok-alpha', 'POST', '/api/skills/sql', { name: 'tenant skill', content: 'c' })).status).toBe(403)
     expect((await request('tok-alpha', 'DELETE', `/api/skills/sql/${sid('agent/beta/their-skill')}`)).status).toBe(403)
     expect((await request('tok-alpha', 'PUT', `/api/skills/sql/${sid('agent/alpha/my-skill')}`, content)).status).toBe(201)
-    expect(rows('fleet_skill_write_denied').map((r) => [r.method, r.route, r.caller, r.target, r.count])).toEqual([
+    expect((await rows('fleet_skill_write_denied')).map((r) => [r.method, r.route, r.caller, r.target, r.count])).toEqual([
       ['POST', '/api/skills/sql', 'alpha', '', 1],
       ['DELETE', '/api/skills/sql/:id', 'alpha', 'beta', 1],
       ['PUT', '/api/skills/sql/:id', 'alpha', 'beta', 1],
@@ -180,15 +189,17 @@ describe('fleet_skill_write_denied through the real skills route', () => {
     await request('the-file-token', 'PUT', `/api/skills/sql/${sid('global/shared-skill')}`, content)
     const r = await request('tok-alpha', 'PUT', `/api/skills/sql/${sid('global/shared-skill')}/files/${sid('scripts/a.sh')}`, { content: 'echo' })
     expect(r.status).toBe(404)
-    expect(rows('fleet_skill_write_denied').map((x) => [x.route, x.target])).toEqual([['/api/skills/sql/:id/files/:id', 'global']])
+    expect((await rows('fleet_skill_write_denied')).map((x) => [x.route, x.target])).toEqual([['/api/skills/sql/:id/files/:id', 'global']])
     // a read of the same file is not a write attempt
     await request('tok-alpha', 'GET', `/api/skills/sql/${sid('global/shared-skill')}/files`)
-    expect(total('fleet_skill_write_denied')).toBe(1)
+    expect(await total('fleet_skill_write_denied')).toBe(1)
   })
 
-  it('the admin token writing any skill is never counted', async () => {
+  it('the admin token writing any skill is never counted, and a fleet refusal already counted stays as it was', async () => {
+    expect((await request('tok-alpha', 'PUT', `/api/skills/sql/${sid('agent/beta/their-skill')}`, content)).status).toBe(403) // a foreign row
     expect((await request('tok-main-agent', 'PUT', `/api/skills/sql/${sid('agent/beta/their-skill')}`, content)).status).toBe(201)
-    expect(total('fleet_skill_write_denied')).toBe(0)
+    expect(await total('fleet_skill_write_denied')).toBe(1)
+    expect((await rows('fleet_skill_write_denied')).map((r) => [r.caller, r.target, r.count])).toEqual([['alpha', 'beta', 1]])
   })
 })
 
@@ -200,7 +211,7 @@ describe('fail-safe through the real routes: a broken counter changes no answer'
       await request('the-file-token', 'GET', '/api/daily-log', undefined, { 'x-agent-id': 'alpha' }),
       await request('tok-alpha', 'PUT', `/api/skills/sql/${encodeURIComponent('agent/beta/x')}`, { content: 'c' }),
     ].map((r) => r.status)
-    getDb().exec('DROP TABLE token_usage_shadow')
+    await testDdl(dbx, 'DROP TABLE token_usage_shadow')
     resetTokenShadowForTests()
     const after = [
       await request('tok-alpha', 'GET', '/api/conversation-ledger/alpha/recent'),
