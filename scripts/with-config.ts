@@ -37,9 +37,13 @@ if (name === undefined || !(SCRIPTS as readonly string[]).includes(name)) {
 // the script sees its own path as argv[1] and its own arguments from argv[2], as when it is run directly
 process.argv.splice(2, 1)
 process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
-// A command whose stdout is a JSON report sends its log lines to stderr. The logger reads this at import, so it is set here,
-// before the script is imported (nothing on the static import path of this file loads the logger).
-if (name === 'orphan-children-count' || name === 'backup-keep' || name === 'pg-embeddings-backfill') process.env['LOG_TO_STDERR'] ??= '1'
+// A command whose stdout is its output for the caller sends its log lines to stderr: a JSON report (orphan-children-count,
+// backup-keep, pg-embeddings-backfill), or a heartbeat that prints only when it acts (claude-plan-rotate-check, silent on
+// stdout when there is nothing to do). The logger reads this at import, so it is set here, before the script is imported
+// (nothing on the static import path of this file loads the logger).
+if (name === 'orphan-children-count' || name === 'backup-keep' || name === 'pg-embeddings-backfill' || name === 'claude-plan-rotate-check') {
+  process.env['LOG_TO_STDERR'] ??= '1'
+}
 
 // A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack
 // trace of an uncaught top-level rejection. Only this step is caught; an error thrown by the script itself keeps its stack.
