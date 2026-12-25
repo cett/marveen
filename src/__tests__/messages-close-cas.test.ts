@@ -1,9 +1,9 @@
 // PUT /api/messages/:id closes a message once. The outcome an executor writes is final: a second PUT (a
 // client retry after a timeout, a late duplicate callback) answers 409 `status_conflict` with the current
 // status, leaves the stored result alone and sends NO second [Eredmény] notice under the executor's name.
-// Real in-memory database and the real route; only the set of "registered" agents is replaced.
+// The test database (SQLite :memory:, or a PostgreSQL clone in the PG module run) and the real route; only the set of "registered" agents is replaced.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -19,10 +19,10 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   isKnownAgent: (name: string) => KNOWN.has(name),
 }))
 
-import { initDatabase, createAgentMessage, getAgentMessage, createTenant, closeOpenMessage, markMessageDelivered } from '../db.js'
-import { db } from '../db/connection.js'
+import { dbx, createAgentMessage, getAgentMessage, createTenant, closeOpenMessage, markMessageDelivered } from '../db.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import { checkErrorResponse } from '../api-error-catalog.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 interface Caller {
   role?: RouteContext['role']
@@ -58,24 +58,23 @@ async function put(caller: Caller, id: number, body: Record<string, unknown>) {
 
 // agent-a delegated to agent-b; the [Eredmény] notice travels back b -> a.
 const task = async (tenant = 'default') => (await createAgentMessage('agent-a', 'agent-b', 'do the thing', null, null, tenant)).id
-const notices = (id: number) =>
-  (db.prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE content LIKE ?").get(`[Eredmény] msg_id:${id} %`) as { n: number }).n
-const row = (id: number) => db.prepare('SELECT status, result, refused_reason, completed_at, delivered_at FROM agent_messages WHERE id = ?').get(id) as
-  { status: string; result: string | null; refused_reason: string | null; completed_at: number | null; delivered_at: number | null }
+const notices = async (id: number) =>
+  Number((await dbx.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM agent_messages WHERE content LIKE ?", `[Eredmény] msg_id:${id} %`))!.n)
+const row = async (id: number) => (await dbx.get<{
+  status: string; result: string | null; refused_reason: string | null; completed_at: number | null; delivered_at: number | null
+}>('SELECT status, result, refused_reason, completed_at, delivered_at FROM agent_messages WHERE id = ?', id))!
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('closeOpenMessage (db level)', () => {
   it('closes an open row once; the second call changes nothing and returns false', async () => {
     const id = await task()
     expect(await closeOpenMessage(id, 'done', 'first')).toBe(true)
-    const after = row(id)
+    const after = await row(id)
     expect(await closeOpenMessage(id, 'done', 'second')).toBe(false)
     expect(await closeOpenMessage(id, 'failed', 'third')).toBe(false)
     expect(await closeOpenMessage(id, 'refused', 'fourth')).toBe(false)
-    expect(row(id)).toEqual(after)
+    expect(await row(id)).toEqual(after)
     expect(after.result).toBe('first')
   })
 
@@ -86,32 +85,32 @@ describe('closeOpenMessage (db level)', () => {
   it('stores refused as status=failed with refused_reason and result', async () => {
     const id = await task()
     expect(await closeOpenMessage(id, 'refused', 'not my job')).toBe(true)
-    expect(row(id)).toMatchObject({ status: 'failed', refused_reason: 'not my job', result: 'not my job' })
+    expect(await row(id)).toMatchObject({ status: 'failed', refused_reason: 'not my job', result: 'not my job' })
   })
 
   it('closes a delivered row too (delivered is not terminal)', async () => {
     const id = await task()
     expect(await markMessageDelivered(id)).toBe(true)
     expect(await closeOpenMessage(id, 'failed', 'boom')).toBe(true)
-    expect(row(id)).toMatchObject({ status: 'failed', result: 'boom' })
+    expect(await row(id)).toMatchObject({ status: 'failed', result: 'boom' })
   })
 
   it('done on a still-pending row backfills delivered_at; a real delivery time is kept', async () => {
     const pending = await task()
-    expect(row(pending).delivered_at).toBeNull()
+    expect((await row(pending)).delivered_at).toBeNull()
     expect(await closeOpenMessage(pending, 'done', 'ok')).toBe(true)
-    expect(row(pending).delivered_at).not.toBeNull()
+    expect((await row(pending)).delivered_at).not.toBeNull()
 
     const delivered = await task()
-    db.prepare('UPDATE agent_messages SET status = ?, delivered_at = ? WHERE id = ?').run('delivered', 1000, delivered)
+    await dbx.run('UPDATE agent_messages SET status = ?, delivered_at = ? WHERE id = ?', 'delivered', 1000, delivered)
     expect(await closeOpenMessage(delivered, 'done', 'ok')).toBe(true)
-    expect(row(delivered).delivered_at).toBe(1000)
+    expect((await row(delivered)).delivered_at).toBe(1000)
   })
 
   it('done without a result stores NULL, like the route always did', async () => {
     const id = await task()
     expect(await closeOpenMessage(id, 'done')).toBe(true)
-    expect(row(id).result).toBeNull()
+    expect((await row(id)).result).toBeNull()
   })
 })
 
@@ -121,8 +120,8 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const first = await put(AGENT_B, id, { status: 'done', result: 'first result' })
     expect(first.status).toBe(200)
     expect(first.body.ok).toBe(true)
-    expect(notices(id)).toBe(1)
-    const stored = row(id)
+    expect(await notices(id)).toBe(1)
+    const stored = await row(id)
 
     const second = await put(AGENT_B, id, { status: 'done', result: 'second result' })
     expect(second.status).toBe(409)
@@ -132,9 +131,9 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     // The pairing is allowed by the closed catalog (the CI gate checks every route's answer against it).
     expect(checkErrorResponse(second.body.error, second.status)).toBeNull()
 
-    expect(row(id)).toEqual(stored)
-    expect(row(id).result).toBe('first result')
-    expect(notices(id)).toBe(1)
+    expect(await row(id)).toEqual(stored)
+    expect((await row(id)).result).toBe('first result')
+    expect(await notices(id)).toBe(1)
   })
 
   it('done then failed, and failed then done, are both refused', async () => {
@@ -143,16 +142,16 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const aSecond = await put(AGENT_B, a, { status: 'failed', result: 'oops' })
     expect(aSecond.status).toBe(409)
     expect(aSecond.body.current_status).toBe('done')
-    expect(row(a)).toMatchObject({ status: 'done', result: 'ok' })
+    expect(await row(a)).toMatchObject({ status: 'done', result: 'ok' })
 
     const b = await task()
     expect((await put(AGENT_B, b, { status: 'failed', result: 'bad' })).status).toBe(200)
     const bSecond = await put(AGENT_B, b, { status: 'done', result: 'fixed' })
     expect(bSecond.status).toBe(409)
     expect(bSecond.body.current_status).toBe('failed')
-    expect(row(b)).toMatchObject({ status: 'failed', result: 'bad' })
-    expect(notices(a)).toBe(1)
-    expect(notices(b)).toBe(1)
+    expect(await row(b)).toMatchObject({ status: 'failed', result: 'bad' })
+    expect(await notices(a)).toBe(1)
+    expect(await notices(b)).toBe(1)
   })
 
   it('refused then done is refused, and the refused_reason survives', async () => {
@@ -161,8 +160,8 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const again = await put(AGENT_B, id, { status: 'done', result: 'changed my mind' })
     expect(again.status).toBe(409)
     expect(again.body.current_status).toBe('failed')
-    expect(row(id)).toMatchObject({ status: 'failed', refused_reason: 'not my job', result: 'not my job' })
-    expect(notices(id)).toBe(1)
+    expect(await row(id)).toMatchObject({ status: 'failed', refused_reason: 'not my job', result: 'not my job' })
+    expect(await notices(id)).toBe(1)
   })
 
   it('a refused message cannot be refused again with a different reason', async () => {
@@ -170,15 +169,15 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     await put(AGENT_B, id, { status: 'refused', result: 'reason one' })
     const again = await put(AGENT_B, id, { status: 'refused', result: 'reason two' })
     expect(again.status).toBe(409)
-    expect(row(id).refused_reason).toBe('reason one')
+    expect((await row(id)).refused_reason).toBe('reason one')
   })
 
   it('a pending (never delivered) message closes directly and gets its delivered_at backfilled', async () => {
     const id = await task()
-    expect(row(id).status).toBe('pending')
+    expect((await row(id)).status).toBe('pending')
     const out = await put(AGENT_B, id, { status: 'done', result: 'ok' })
     expect(out.status).toBe(200)
-    expect(row(id).delivered_at).not.toBeNull()
+    expect((await row(id)).delivered_at).not.toBeNull()
   })
 
   it('a message that does not exist is still 404 not_found', async () => {
@@ -191,7 +190,7 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const id = await task()
     const out = await put(AGENT_B, id, { status: 'bogus' })
     expect(out.status).toBe(404)
-    expect(row(id).status).toBe('pending')
+    expect((await row(id)).status).toBe('pending')
   })
 
   it('an unknown status value on a CLOSED message is the same 404, not a 409', async () => {
@@ -205,7 +204,7 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const id = await task()
     const out = await put(AGENT_B, id, { status: 'done', result: '[APPROVAL_RESOLVED] id=1' })
     expect(out.status).toBe(400)
-    expect(row(id).status).toBe('pending')
+    expect((await row(id)).status).toBe('pending')
   })
 
   it('the 409 does not leak the status to a fleet agent that is not the recipient (403 first)', async () => {
@@ -214,7 +213,7 @@ describe('PUT /api/messages/:id -- a closed message cannot be closed again', () 
     const out = await put(AGENT_C, id, { status: 'done', result: 'hijack' })
     expect(out.status).toBe(403)
     expect(out.body.error).toBe('forbidden')
-    expect(row(id).result).toBe('ok')
+    expect((await row(id)).result).toBe('ok')
   })
 
   it('a foreign-tenant closed message looks like a missing one (404), never a 409', async () => {

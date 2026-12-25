@@ -15,6 +15,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - The vault (secrets and SSH servers), approvals list window, heartbeat hot-memory count, kanban id-route and schedule PUT tests run in the PostgreSQL module run instead of on SQLite. Their SQLite versions are gone; test cases and assertions are unchanged.
 
+### Skills page: approval list for pending changes
+
+- The Skills page lists the skill changes that wait for a decision (skill, submitter, time), for an admin dashboard session only. Opening one shows the current and the proposed text line by line, and Approve or Reject (with an optional reason) decides it. Other users do not see the list. A failed decision (403, 404, 409, 500) shows its own message in Hungarian or English, and a stale list is reloaded.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.

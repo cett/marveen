@@ -13,18 +13,15 @@
 //   9. Admin token -> admin role; agent token -> agent role
 //  10. rotate preserves name/role/tenant across the rotation chain
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import type Database from 'better-sqlite3'
-import { initDatabase, getDb } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { createHash } from 'node:crypto'
 import { resolveApiToken } from '../web/auth-gate.js'
 import { resolveRole } from '../web/authz.js'
 import type { AuthResult } from '../web/auth-gate.js'
 
-function openDb(): Database.Database {
-  initDatabase(':memory:')
-  return getDb()
-}
+useTestDb()
 
 function sha256(raw: string): string {
   return createHash('sha256').update(raw).digest('hex')
@@ -32,8 +29,7 @@ function sha256(raw: string): string {
 
 const NOW = Math.floor(Date.now() / 1000)
 
-function insertToken(
-  db: Database.Database,
+async function insertToken(
   opts: {
     hash: string
     name?: string
@@ -43,41 +39,36 @@ function insertToken(
     revokedAt?: number | null
     rotatedFrom?: number | null
   },
-): number {
-  const result = db
-    .prepare(
-      `INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, revoked_at, rotated_from)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      opts.hash,
-      opts.name ?? 'test-token',
-      opts.role ?? 'agent',
-      opts.tenantId ?? 'default',
-      NOW - 60,
-      opts.expiresAt !== undefined ? opts.expiresAt : null,
-      opts.revokedAt !== undefined ? opts.revokedAt : null,
-      opts.rotatedFrom !== undefined ? opts.rotatedFrom : null,
-    )
-  return Number(result.lastInsertRowid)
+): Promise<number> {
+  const row = await dbx.get<{ id: number | string }>(
+    `INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, expires_at, revoked_at, rotated_from)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    opts.hash,
+    opts.name ?? 'test-token',
+    opts.role ?? 'agent',
+    opts.tenantId ?? 'default',
+    NOW - 60,
+    opts.expiresAt !== undefined ? opts.expiresAt : null,
+    opts.revokedAt !== undefined ? opts.revokedAt : null,
+    opts.rotatedFrom !== undefined ? opts.rotatedFrom : null,
+  )
+  return Number(row!.id)
 }
 
 // ── 1. Create: SHA-256 stored, never raw ─────────────────────────────────────
 
 describe('token creation', () => {
-  it('stores the SHA-256 hash, not the raw token', () => {
-    const db = openDb()
+  it('stores the SHA-256 hash, not the raw token', async () => {
     const raw = 'my-secret-token'
-    insertToken(db, { hash: sha256(raw) })
-    const row = db.prepare('SELECT token_hash FROM api_tokens').get() as { token_hash: string }
+    await insertToken({ hash: sha256(raw) })
+    const row = (await dbx.get<{ token_hash: string }>('SELECT token_hash FROM api_tokens'))!
     expect(row.token_hash).toBe(sha256(raw))
     expect(row.token_hash).not.toBe(raw)
   })
 
   it('resolves valid token with correct role and tenant', async () => {
-    const db = openDb()
     const raw = 'agent-tok-abc'
-    insertToken(db, { hash: sha256(raw), role: 'agent', tenantId: 'tenant-x' })
+    await insertToken({ hash: sha256(raw), role: 'agent', tenantId: 'tenant-x' })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
     if (result.found) {
@@ -87,9 +78,8 @@ describe('token creation', () => {
   })
 
   it('resolves admin token with admin role', async () => {
-    const db = openDb()
     const raw = 'admin-tok-xyz'
-    insertToken(db, { hash: sha256(raw), role: 'admin', tenantId: 'default' })
+    await insertToken({ hash: sha256(raw), role: 'admin', tenantId: 'default' })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
     if (result.found) {
@@ -98,9 +88,8 @@ describe('token creation', () => {
   })
 
   it('resolves the token row name alongside role/tenant', async () => {
-    const db = openDb()
     const raw = 'named-tok-123'
-    insertToken(db, { hash: sha256(raw), name: 'example-service-token', role: 'agent', tenantId: 'default' })
+    await insertToken({ hash: sha256(raw), name: 'example-service-token', role: 'agent', tenantId: 'default' })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
     if (result.found) {
@@ -113,26 +102,23 @@ describe('token creation', () => {
 
 describe('token expiry', () => {
   it('expired token returns found=false, registeredButInvalid=true', async () => {
-    const db = openDb()
     const raw = 'expired-token'
-    insertToken(db, { hash: sha256(raw), expiresAt: NOW - 3600 })
+    await insertToken({ hash: sha256(raw), expiresAt: NOW - 3600 })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(false)
     if (!result.found) expect(result.registeredButInvalid).toBe(true)
   })
 
   it('non-expired token with future expires_at resolves correctly', async () => {
-    const db = openDb()
     const raw = 'valid-expiry-token'
-    insertToken(db, { hash: sha256(raw), expiresAt: NOW + 86400 })
+    await insertToken({ hash: sha256(raw), expiresAt: NOW + 86400 })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
   })
 
   it('token with null expires_at (no expiry) resolves correctly', async () => {
-    const db = openDb()
     const raw = 'no-expiry-token'
-    insertToken(db, { hash: sha256(raw), expiresAt: null })
+    await insertToken({ hash: sha256(raw), expiresAt: null })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
   })
@@ -142,18 +128,16 @@ describe('token expiry', () => {
 
 describe('token revocation', () => {
   it('revoked token returns found=false, registeredButInvalid=true', async () => {
-    const db = openDb()
     const raw = 'revoked-token'
-    insertToken(db, { hash: sha256(raw), revokedAt: NOW - 60 })
+    await insertToken({ hash: sha256(raw), revokedAt: NOW - 60 })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(false)
     if (!result.found) expect(result.registeredButInvalid).toBe(true)
   })
 
   it('active token with null revoked_at resolves correctly', async () => {
-    const db = openDb()
     const raw = 'active-token'
-    insertToken(db, { hash: sha256(raw), revokedAt: null })
+    await insertToken({ hash: sha256(raw), revokedAt: null })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(true)
   })
@@ -163,9 +147,8 @@ describe('token revocation', () => {
 
 describe('CRITICAL: expired/revoked token in DB blocks file-token fallback', () => {
   it('resolveApiToken returns registeredButInvalid=true for expired token', async () => {
-    const db = openDb()
     const raw = 'file-matches-expired'
-    insertToken(db, { hash: sha256(raw), expiresAt: NOW - 1 })
+    await insertToken({ hash: sha256(raw), expiresAt: NOW - 1 })
     const result = await resolveApiToken(raw)
     // The caller MUST treat registeredButInvalid=true as a hard deny, not fall through
     expect(result.found).toBe(false)
@@ -176,9 +159,8 @@ describe('CRITICAL: expired/revoked token in DB blocks file-token fallback', () 
   })
 
   it('resolveApiToken returns registeredButInvalid=true for revoked token', async () => {
-    const db = openDb()
     const raw = 'file-matches-revoked'
-    insertToken(db, { hash: sha256(raw), revokedAt: NOW - 1 })
+    await insertToken({ hash: sha256(raw), revokedAt: NOW - 1 })
     const result = await resolveApiToken(raw)
     expect(result.found).toBe(false)
     if (!result.found) {
@@ -187,7 +169,6 @@ describe('CRITICAL: expired/revoked token in DB blocks file-token fallback', () 
   })
 
   it('registeredButInvalid=false for token absent from DB (fallback allowed)', async () => {
-    const db = openDb()
     // No row inserted -- this simulates the prod file-token which is not in DB
     const result = await resolveApiToken('completely-unknown-token')
     expect(result.found).toBe(false)
@@ -202,18 +183,18 @@ describe('CRITICAL: expired/revoked token in DB blocks file-token fallback', () 
 
 describe('token rotation', () => {
   it('after rotation the old hash is revoked and the new hash resolves', async () => {
-    const db = openDb()
     const oldRaw = 'old-token'
-    const oldId = insertToken(db, { hash: sha256(oldRaw), role: 'agent', tenantId: 'tenant-a' })
+    const oldId = await insertToken({ hash: sha256(oldRaw), role: 'agent', tenantId: 'tenant-a' })
 
     // Simulate rotation: revoke old, insert new with rotated_from
     const now = Math.floor(Date.now() / 1000)
-    db.prepare('UPDATE api_tokens SET revoked_at = ? WHERE id = ?').run(now, oldId)
+    await dbx.run('UPDATE api_tokens SET revoked_at = ? WHERE id = ?', now, oldId)
     const newRaw = 'new-token'
-    db.prepare(
+    await dbx.run(
       `INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, rotated_from)
        VALUES (?, 'test-token', 'agent', 'tenant-a', ?, ?)`,
-    ).run(sha256(newRaw), now, oldId)
+      sha256(newRaw), now, oldId,
+    )
 
     // Old token is now revoked
     const oldResult = await resolveApiToken(oldRaw)
@@ -229,10 +210,9 @@ describe('token rotation', () => {
     }
   })
 
-  it('rotation preserves name, role and tenant from the predecessor', () => {
-    const db = openDb()
+  it('rotation preserves name, role and tenant from the predecessor', async () => {
     const oldRaw = 'original-agent'
-    const oldId = insertToken(db, {
+    const oldId = await insertToken({
       hash: sha256(oldRaw),
       name: 'my-agent-key',
       role: 'agent',
@@ -240,20 +220,21 @@ describe('token rotation', () => {
     })
 
     const now = Math.floor(Date.now() / 1000)
-    db.prepare('UPDATE api_tokens SET revoked_at = ? WHERE id = ?').run(now, oldId)
+    await dbx.run('UPDATE api_tokens SET revoked_at = ? WHERE id = ?', now, oldId)
     const newRaw = 'rotated-agent'
-    db.prepare(
+    await dbx.run(
       `INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, rotated_from)
        VALUES (?, 'my-agent-key', 'agent', 'acme', ?, ?)`,
-    ).run(sha256(newRaw), now, oldId)
+      sha256(newRaw), now, oldId,
+    )
 
-    const row = db.prepare('SELECT * FROM api_tokens WHERE token_hash = ?').get(sha256(newRaw)) as {
+    const row = (await dbx.get<{
       name: string; role: string; tenant_id: string; rotated_from: number
-    }
+    }>('SELECT * FROM api_tokens WHERE token_hash = ?', sha256(newRaw)))!
     expect(row.name).toBe('my-agent-key')
     expect(row.role).toBe('agent')
     expect(row.tenant_id).toBe('acme')
-    expect(row.rotated_from).toBe(oldId)
+    expect(Number(row.rotated_from)).toBe(oldId)
   })
 })
 
@@ -290,7 +271,6 @@ describe('resolveRole with DB token role', () => {
 
 describe('unknown token', () => {
   it('returns found=false, registeredButInvalid=false for token not in DB', async () => {
-    const db = openDb()
     const result = await resolveApiToken('not-in-db-token')
     expect(result.found).toBe(false)
     if (!result.found) expect(result.registeredButInvalid).toBe(false)
