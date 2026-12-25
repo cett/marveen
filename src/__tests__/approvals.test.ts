@@ -1,18 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  initDatabase,
-  getDb,
   createApproval,
   getApproval,
   resolveApproval,
   listApprovals,
   expireTimedOutApprovals,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, asSystem, seedRun } from './helpers/as-admin.js'
+import { useTestDb, testDbMode } from './helpers/with-test-db.js'
+import { testPgRole } from './helpers/pg-app-role.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 // ---------------------------------------------------------------------------
 // createApproval
@@ -195,7 +193,7 @@ describe('expireTimedOutApprovals', () => {
       action_description: 'X',
       timeout_at: Math.floor(Date.now() / 1000) + 3600, // 1h in the future
     })
-    expect(await expireTimedOutApprovals()).toBe(0)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(0)
   })
 
   it('expires approvals whose timeout_at is in the past', async () => {
@@ -206,14 +204,14 @@ describe('expireTimedOutApprovals', () => {
       action_description: 'X',
       timeout_at: Math.floor(Date.now() / 1000) - 1, // 1s in the past
     })
-    const expired = await expireTimedOutApprovals()
+    const expired = await asSystem(() => expireTimedOutApprovals())
     expect(expired).toBe(1)
     expect((await getApproval('e-2'))?.status).toBe('timeout')
   })
 
   it('does not expire approvals without a timeout_at', async () => {
     await createApproval({ id: 'e-3', agent_id: 'agent-a', category: 'data_delete', action_description: 'X' })
-    expect(await expireTimedOutApprovals()).toBe(0)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(0)
     expect((await getApproval('e-3'))?.status).toBe('pending')
   })
 
@@ -227,10 +225,24 @@ describe('expireTimedOutApprovals', () => {
     })
     await asAdmin(() => resolveApproval('e-4', 'approved', 'telegram_callback'))
     // The deadline passes after the approval (resolveApproval itself refuses an already expired one)
-    getDb().prepare("UPDATE approvals SET timeout_at = ? WHERE id = 'e-4'").run(Math.floor(Date.now() / 1000) - 1)
+    await seedRun("UPDATE approvals SET timeout_at = ? WHERE id = 'e-4'", Math.floor(Date.now() / 1000) - 1)
     // Already approved -- expirer must not change it to timeout
-    expect(await expireTimedOutApprovals()).toBe(0)
+    expect(await asSystem(() => expireTimedOutApprovals())).toBe(0)
     expect((await getApproval('e-4'))?.status).toBe('approved')
+  })
+
+  // The sweep is a system job in production (systemJob in web/routes/approvals.ts). A call in no context is refused by
+  // PostgreSQL, the superuser run shows it. The app-role run gives such a call the system context, so the cell is skipped there.
+  it.skipIf(testDbMode() !== 'pg' || testPgRole() === 'app')('PostgreSQL refuses a sweep that changes rows outside a system context', async () => {
+    await createApproval({
+      id: 'e-5',
+      agent_id: 'agent-a',
+      category: 'email_send',
+      action_description: 'X',
+      timeout_at: Math.floor(Date.now() / 1000) - 1,
+    })
+    await expect(expireTimedOutApprovals()).rejects.toThrow(/privileged context/)
+    expect((await getApproval('e-5'))?.status).toBe('pending')
   })
 })
 
