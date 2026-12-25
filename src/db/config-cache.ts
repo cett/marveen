@@ -27,6 +27,17 @@ const SELECT_ALL = 'SELECT key, value, updated_at, source FROM system_config ORD
 
 let rows: Map<string, SystemConfigRow> | null = null
 let owner: CacheOwner | null = null
+// PG read order (see cacheAfterWriteAsync and loadSystemConfigCacheAsync). Every PG read of this cache takes a number
+// when it is ISSUED; `applied` holds the number of the last single-key read applied per key, `floor` the number of the
+// last full load applied. Process-wide and never reset: a number is never handed out twice, so a read from an earlier
+// backend epoch cannot overtake a newer one.
+let issued = 0
+let floor = 0
+const applied = new Map<string, number>()
+// Full loads on PG that have been issued and have not finished yet. A write that finds the cache not loaded while one of
+// them runs cannot know whether that load's snapshot predates the write, so it starts a newer full load (see
+// cacheAfterWriteAsync).
+let loadsInFlight = 0
 
 function readTable(): SystemConfigRow[] {
   return db.prepare(SELECT_ALL).all() as SystemConfigRow[]
@@ -98,10 +109,31 @@ export function refreshSystemConfigCacheIfLive(): void {
  */
 export async function loadSystemConfigCacheAsync(): Promise<void> {
   const mine = ownerNow()
-  const all = await dbx.all<SystemConfigRow>(SELECT_ALL)
-  if (!ownerLive(mine)) return
+  // null on SQLite: no ordering there, the SQLite loads and read-backs are unchanged
+  const seq = dbxDialect() === 'pg' ? ++issued : null
+  let all: SystemConfigRow[]
+  if (seq !== null) loadsInFlight++
+  try {
+    all = await dbx.all<SystemConfigRow>(SELECT_ALL)
+  } finally {
+    if (seq !== null) loadsInFlight--
+  }
+  // a newer full load is already applied: this snapshot is older than it
+  if (!ownerLive(mine) || (seq !== null && seq < floor)) return
   const next: Map<string, SystemConfigRow> = new Map()
   for (const row of all) next.set(row.key, row)
+  // a key whose single read was issued after this load and applied meanwhile keeps the value the cache holds now
+  // (including "absent"): that read is newer than this snapshot
+  const current = rows
+  if (current !== null && seq !== null) {
+    for (const [key, mark] of applied) {
+      if (mark <= seq) continue
+      const kept = current.get(key)
+      if (kept === undefined) next.delete(key)
+      else next.set(key, kept)
+    }
+  }
+  if (seq !== null) floor = seq
   rows = next
   owner = mine
 }
@@ -109,8 +141,11 @@ export async function loadSystemConfigCacheAsync(): Promise<void> {
 /**
  * After a write, from an async writer: on the PG backend the row is read back with an awaited `dbx.get` and put in the
  * cache (only if the cache is live for this backend); on SQLite it is the synchronous read-back of cacheAfterWrite.
- * Known limit on PG: two overlapping writers can leave the cache stale until the cross-process invalidation of P2-5;
+ * Known limit on PG: a write made by another process is not seen until the cross-process invalidation of P2-5;
  * a test with one connection does not see it.
+ * Order on PG: a read may apply only if no later-issued read of the same key, and no later-issued full load, has been
+ * applied already. A read sees every commit finished before it was issued, so the cache never goes back to an
+ * earlier read, and the highest-numbered read always applies: the final state equals the database.
  * `ops` is the handle the read-back runs on: the transaction handle of a writer that has not committed yet (the
  * outer dbx is refused inside a transaction body on PG, and would not see the uncommitted row anyway). The cache
  * then holds the uncommitted value; a caller whose transaction rolls back re-reads the cache afterwards.
@@ -120,11 +155,26 @@ export async function cacheAfterWriteAsync(key: string, ops: SqlOps = dbx): Prom
     cacheAfterWrite(key)
     return
   }
+  if (live() === null) {
+    // The first full load is still reading: its snapshot may predate this write, and it would then stay in the cache.
+    // A full load started now is issued after the write's commit and has the larger number, so it is the one applied;
+    // the older snapshot is dropped on arrival (seq < floor). Nothing is loaded when no load is running (unchanged).
+    // A write inside the caller's transaction (ops is not the outer dbx) is not committed yet: the caller reloads after
+    // its commit, as the comment on loadSystemConfigCacheAsync says.
+    if (loadsInFlight > 0 && ops === dbx) await loadSystemConfigCacheAsync()
+    return
+  }
+  const mine = ownerNow()
+  const seq = ++issued
+  const row = await ops.get<SystemConfigRow>('SELECT key, value, updated_at, source FROM system_config WHERE key = ?', key)
+  // the backend was switched meanwhile: the row belongs to nobody
+  if (!ownerLive(mine)) return
+  // a newer full load, or a newer read of this key, is already in the cache: this read is older than it
+  if (seq < floor || (applied.get(key) ?? 0) > seq) return
+  // the map as it is NOW, not the one checked before the await: a reload in the meantime replaced it
   const map = live()
   if (map === null) return
-  const row = await ops.get<SystemConfigRow>('SELECT key, value, updated_at, source FROM system_config WHERE key = ?', key)
-  // `map` is the map checked above: if the backend was switched meanwhile and the cache reloaded, the reloaded one is a
-  // different object and this (older) row lands in the dead one
+  applied.set(key, seq)
   if (row === undefined) map.delete(key)
   else map.set(key, row)
 }

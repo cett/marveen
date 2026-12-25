@@ -1,9 +1,9 @@
 // The fleet_agent self-message rule of the sender routing gate (judgeRoute), against the REAL gate: the route
-// (POST /api/messages), the delivery gate and the verdict function, over a real in-memory database. Nothing in
-// the decision path is mocked except the setting, the config constants and the agent lookups (neutral fixtures:
-// main-a, agent-a, agent-d, tenant-x, ...). The table (sender-routing.ts) and the peer relation (team-trust.ts)
-// are untouched: the from === to = false invariant of the wrap classification stays pinned in team-trust.test.ts
-// ('returns false for a self-loop'), and the table cell for a non-peer pair stays pinned here too.
+// (POST /api/messages), the delivery gate and the verdict function, over a real database (SQLite, or PostgreSQL in the
+// PG run). Nothing in the decision path is mocked except the setting, the config constants and the agent lookups
+// (neutral fixtures: main-a, agent-a, agent-d, tenant-x, ...). The table (sender-routing.ts) and the peer relation
+// (team-trust.ts) are untouched: the from === to = false invariant of the wrap classification stays pinned in
+// team-trust.test.ts ('returns false for a self-loop'), and the table cell for a non-peer pair stays pinned here too.
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
@@ -38,30 +38,47 @@ vi.mock('../web/agent-team.js', async (orig) => ({
   }),
 }))
 
-import { initDatabase, getDb, createAgentMessage, getAgentMessage } from '../db.js'
+import { createAgentMessage, getAgentMessage } from '../db.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import {
   buildRoutingContext, gateDeliveryBatch, judgeRoute, type SenderIdentity,
 } from '../web/sender-routing-wire.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
+
+// A foreign audit row (another action, another agent): the audit filter must leave it alone. The cells that expect no
+// route audit check that it is still there, so an empty result cannot pass by accident.
+const FOREIGN_AUDIT_ENTITY = 'foreign-audit-entity'
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  const db = getDb()
+})
+beforeEach(async () => {
+  MODE = undefined
+  const seed = seedDbx(dbx)
   const now = Math.floor(Date.now() / 1000)
   for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'main-t']] as const) {
-    db.prepare('INSERT OR REPLACE INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?)').run(id, id, now, main)
+    await seed.run(
+      'INSERT INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET main_agent_id = EXCLUDED.main_agent_id',
+      id, id, now, main,
+    )
   }
-  db.prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('default', 'agent-d', now)
-  db.prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('default', 'agent-a', now)
-  db.prepare('INSERT OR REPLACE INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES (?, ?, ?, ?)').run('partner-bot', 'tenant-x', 'p', 'test')
+  await seed.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)', 'default', 'agent-d', now)
+  await seed.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)', 'default', 'agent-a', now)
+  await seed.run('INSERT INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES (?, ?, ?, ?)', 'partner-bot', 'tenant-x', 'p', 'test')
+  await seed.run(
+    "INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail) VALUES ('agent-d', 'message', 'create', ?, ?)",
+    FOREIGN_AUDIT_ENTITY, JSON.stringify({ from: 'agent-d', to: 'agent-a' }),
+  )
 })
-beforeEach(() => { MODE = undefined })
 
-const auditRows = () => (getDb().prepare("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE action = 'sender_route_checked' ORDER BY id").all() as { agent_id: string; entity_id: string | null; detail: string }[])
-  .map((r) => ({ ...r, d: JSON.parse(r.detail) as Record<string, unknown> }))
-const clearAudit = () => getDb().prepare("DELETE FROM agent_audit_log WHERE action = 'sender_route_checked'").run()
-const count = () => (getDb().prepare('SELECT COUNT(*) AS c FROM agent_messages').get() as { c: number }).c
+const auditRows = async () => (await dbx.all<{ agent_id: string; entity_id: string | null; detail: string }>(
+  "SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE action = 'sender_route_checked' ORDER BY id",
+)).map((r) => ({ ...r, d: JSON.parse(r.detail) as Record<string, unknown> }))
+const clearAudit = () => dbx.run("DELETE FROM agent_audit_log WHERE action = 'sender_route_checked'")
+const foreignAuditPresent = async () => (await dbx.all<{ id: number }>('SELECT id FROM agent_audit_log WHERE entity_id = ?', FOREIGN_AUDIT_ENTITY)).length === 1
+const count = async () => Number((await dbx.get<{ c: number | string }>('SELECT COUNT(*) AS c FROM agent_messages'))!.c)
 
 type Principal = { opts: Partial<RouteContext>; from: string }
 const fleet = (agent: string): Principal => ({
@@ -90,12 +107,12 @@ describe('POST /api/messages: a fleet agent writing to itself', () => {
   for (const mode of ['audit', 'enforce'] as const) {
     it(`${mode} mode: 200, one message written, audit row ok:true with no reason and denied:false`, async () => {
       MODE = mode
-      clearAudit()
-      const before = count()
+      await clearAudit()
+      const before = await count()
       const out = await post(fleet('agent-a'), 'agent-a')
       expect(out.status).toBe(200)
-      expect(count()).toBe(before + 1)
-      const rows = auditRows()
+      expect(await count()).toBe(before + 1)
+      const rows = await auditRows()
       expect(rows).toHaveLength(1)
       expect(rows[0].d).toMatchObject({
         stage: 'route', mode, lane: 'routed', senderClass: 'fleet_agent', from: 'agent-a', to: 'agent-a', ok: true, reason: null, denied: false,
@@ -111,12 +128,12 @@ describe('POST /api/messages: a fleet agent writing to itself', () => {
 
   it('a pair that is not a trusted peer is still refused in enforce mode (not_trusted_peer, 403, nothing written)', async () => {
     MODE = 'enforce'
-    clearAudit()
-    const before = count()
+    await clearAudit()
+    const before = await count()
     const out = await post(fleet('agent-a'), 'agent-t')
     expect(out.status).toBe(403)
-    expect(count()).toBe(before)
-    expect(auditRows()[0].d).toMatchObject({ ok: false, reason: 'not_trusted_peer', denied: true })
+    expect(await count()).toBe(before)
+    expect((await auditRows())[0].d).toMatchObject({ ok: false, reason: 'not_trusted_peer', denied: true })
   })
 
   it('a direct reportsTo pair is allowed in both directions at route level (the hierarchy needs no code, it is pinned)', async () => {
@@ -209,10 +226,11 @@ describe('the delivery gate: the same rule, from the stored row', () => {
 
   it('a self-row writes no delivery audit row (an allowed routed message is audited by the route only)', async () => {
     MODE = 'enforce'
-    clearAudit()
+    await clearAudit()
     const self = await row('agent-a', 'agent-a')
     await gateDeliveryBatch([self])
-    expect(auditRows()).toHaveLength(0)
+    expect(await auditRows()).toHaveLength(0)
+    expect(await foreignAuditPresent()).toBe(true)
   })
 
   it('a non-peer pair row is refused as before', async () => {

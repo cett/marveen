@@ -428,6 +428,9 @@ function takeRefusalNoticeSlot(sender: string, nowMs: number): 'notice' | 'summa
 /** Forget the noise-guard counters (tests). */
 export function resetRefusalNoticeWindows(): void { refusalNoticeWindows.clear() }
 
+/** Forget which messages were audited at delivery (tests): a test database starts its message ids again. */
+export function resetDeliveryAuditedForTests(): void { auditedAtDelivery.clear() }
+
 async function notifyRefusedSender(m: DeliveryRow, identity: SenderIdentity): Promise<void> {
   try {
     const row = await getAgentMessage(m.id)

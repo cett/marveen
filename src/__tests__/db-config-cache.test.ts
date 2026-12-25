@@ -10,7 +10,7 @@ import {
 } from '../db.js'
 import { loadSystemConfigCacheAsync } from '../db/config-cache.js'
 import { getEffectiveSettingValue } from '../settings-store.js'
-import { useTestDb } from './helpers/with-test-db.js'
+import { testDbMode, useTestDb } from './helpers/with-test-db.js'
 
 useTestDb()
 
@@ -115,5 +115,53 @@ describe('the settings layer on top', () => {
     expect(getEffectiveSettingValue('MEMORY_RERANK_ENABLED')).toBe('true')
     await deleteSystemConfig('MEMORY_RERANK_ENABLED')
     expect(getEffectiveSettingValue('MEMORY_RERANK_ENABLED')).toBe(before)
+  })
+})
+
+// A write that lands while the FIRST full load is still reading the table. PostgreSQL only: the load is one SELECT on the
+// pool, so the test can hold its snapshot back on purpose (the SQLite load is synchronous and has no such window).
+describe('a write during the first full load (PostgreSQL)', () => {
+  const KEY = 'cache_first_load_race'
+
+  /** The first `dbx.all` of the load reads the table NOW (the snapshot before the write) and waits until released. */
+  function holdFirstLoadSnapshot(): { reached: Promise<void>; release: () => void } {
+    const realAll = dbx.all.bind(dbx)
+    let atRead!: () => void
+    const reached = new Promise<void>((r) => { atRead = r })
+    let release!: () => void
+    const released = new Promise<void>((r) => { release = r })
+    vi.spyOn(dbx, 'all').mockImplementationOnce(async (sql: string, ...params: unknown[]) => {
+      const rows = await realAll(sql, ...params)
+      atRead()
+      await released
+      return rows
+    })
+    return { reached, release }
+  }
+
+  it.runIf(testDbMode() === 'pg')('a write (set) during the first load stays in the cache when the load finishes after it', async () => {
+    await setSystemConfig(KEY, 'old')
+    clearSystemConfigCache()
+    const { reached, release } = holdFirstLoadSnapshot()
+    const loading = loadSystemConfigCacheAsync()
+    await reached
+    await setSystemConfig(KEY, 'new')
+    release()
+    await loading
+    expect(getSystemConfig(KEY)?.value).toBe('new')
+    expect(await dbRow(KEY)).toMatchObject({ value: 'new' })
+  })
+
+  it.runIf(testDbMode() === 'pg')('a delete during the first load stays deleted when the load finishes after it', async () => {
+    await setSystemConfig(KEY, 'old')
+    clearSystemConfigCache()
+    const { reached, release } = holdFirstLoadSnapshot()
+    const loading = loadSystemConfigCacheAsync()
+    await reached
+    await deleteSystemConfig(KEY)
+    release()
+    await loading
+    expect(getSystemConfig(KEY)).toBeUndefined()
+    expect(await dbRow(KEY)).toBeUndefined()
   })
 })

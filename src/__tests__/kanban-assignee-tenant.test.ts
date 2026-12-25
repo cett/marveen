@@ -1,15 +1,16 @@
 // The assignee of a kanban card is a name the caller writes (the claimant of POST /:id/claim, the `assignee` of
 // PUT /:id and of POST /). A tenant-bound, non-admin caller must not put the name of ANOTHER tenant's agent there; the
 // rule is a DENY rule (an agent name is refused unless it serves the caller's tenant), free text passes. A refused
-// request answers 404 and writes nothing. Real in-memory database, the gate chain of web.ts in miniature (harness as in
-// kanban-id-routes-tenant.test.ts). Neutral fixtures only: tenant 'acme' stands for the second tenant.
+// request answers 404 and writes nothing. Real database (SQLite, or PostgreSQL in the PG run), the gate chain of web.ts
+// in miniature (harness as in kanban-id-routes-tenant.test.ts). Neutral fixtures only: tenant 'acme' stands for the
+// second tenant.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, insertApiToken, createKanbanCard, setTenantAgentAvailability, getKanbanCard,
+  createTenant, insertApiToken, createKanbanCard, setTenantAgentAvailability, getKanbanCard,
 } from '../db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
@@ -18,6 +19,7 @@ import { MAX_ASSIGNEE_LENGTH } from '../web/routes/kanban-assignee-tenant.js'
 import { generateBreakdown } from '../web/llm-breakdown.js'
 import { OWNER_NAME } from '../config.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
 
 // `calls` records the agent name of every served-tenants lookup, so a test can count the lookups of one request.
 const lookup = vi.hoisted(() => ({ fail: false, calls: [] as string[] }))
@@ -33,14 +35,14 @@ vi.mock('../db/agents.js', async (importOriginal) => {
 })
 // `update` records the fields handed to updateKanbanCard; `beforeUpdate` runs right before the real write (after the
 // route's tenant read and verdict), to stand in for a write by another caller in between.
-const update = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, beforeUpdate: null as null | (() => void) }))
+const update = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, beforeUpdate: null as null | (() => unknown) }))
 vi.mock('../db.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../db.js')>()
   return {
     ...real,
-    updateKanbanCard: (...a: Parameters<typeof real.updateKanbanCard>) => {
+    updateKanbanCard: async (...a: Parameters<typeof real.updateKanbanCard>) => {
       update.calls.push({ ...a[1] })
-      update.beforeUpdate?.()
+      await update.beforeUpdate?.()
       return real.updateKanbanCard(...a)
     },
   }
@@ -60,17 +62,19 @@ vi.mock('../web/agent-process.js', async (importOriginal) => ({
 }))
 vi.mock('../web/llm-breakdown.js', () => ({ generateBreakdown: vi.fn() }))
 
+const { dbx } = useTestDb()
+
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 
 // The gate of web.ts in miniature. `declared` makes the caller anonymous with an X-Agent-Id (a self-declared claimant).
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown, declared?: string) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // A real readable body: an emitter that ends on setImmediate loses its 'end' when the route reads the body after a
+  // PostgreSQL round trip (the read starts after the emit), and the call never answers.
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -107,9 +111,16 @@ type Caller = 'default' | 'acme'
 const callerAuth = async (c: Caller): Promise<AuthResult> => (c === 'default' ? tokenAuth('tok-alpha') : session('acme'))
 const ownCard = (c: Caller) => (c === 'default' ? 'card-default' : 'card-acme')
 
-const cardState = (id: string) => getDb().prepare('SELECT assignee, updated_at, title FROM kanban_cards WHERE id = ?').get(id) as { assignee: string | null; updated_at: number; title: string }
-const auditCount = () => (getDb().prepare('SELECT COUNT(*) AS c FROM agent_audit_log').get() as { c: number }).c
-const cardsTitled = (t: string) => (getDb().prepare('SELECT COUNT(*) AS c FROM kanban_cards WHERE title = ?').get(t) as { c: number }).c
+const cardState = async (id: string) => (await dbx.get<{ assignee: string | null; updated_at: number; title: string }>('SELECT assignee, updated_at, title FROM kanban_cards WHERE id = ?', id))!
+// COUNT(*) is a string on PostgreSQL, a number on SQLite: both are read as a number here
+const count = async (sql: string, ...params: unknown[]) => Number((await dbx.get<{ c: number | string }>(sql, ...params))!.c)
+const auditCount = () => count('SELECT COUNT(*) AS c FROM agent_audit_log')
+const cardsTitled = (t: string) => count('SELECT COUNT(*) AS c FROM kanban_cards WHERE title = ?', t)
+const cardCount = () => count('SELECT COUNT(*) AS c FROM kanban_cards')
+const commentCount = (card: string) => count('SELECT COUNT(*) AS c FROM kanban_comments WHERE card_id = ?', card)
+const childRows = (parent: string) => dbx.all<{ assignee: string | null; title: string }>('SELECT assignee, title FROM kanban_cards WHERE parent_id = ? ORDER BY sort_order ASC', parent)
+// a raw write of a fixture (the app role is not the one that writes these in production)
+const setAssignee = (id: string, value: string | null) => seedDbx(dbx).run('UPDATE kanban_cards SET assignee = ? WHERE id = ?', value, id)
 
 // [caller tenant, assignee value, allowed]
 const CASES: Array<[Caller, string, boolean]> = [
@@ -141,38 +152,41 @@ beforeEach(async () => {
   lookup.calls.length = 0
   update.calls.length = 0
   update.beforeUpdate = null
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
-  getDb().prepare("UPDATE tenants SET main_agent_id = 'main-a' WHERE id = 'default'").run()
-  getDb().prepare("UPDATE tenants SET main_agent_id = 'main-b' WHERE id = 'acme'").run()
+  await seedDbx(dbx).run("UPDATE tenants SET main_agent_id = 'main-a' WHERE id = 'default'")
+  await seedDbx(dbx).run("UPDATE tenants SET main_agent_id = 'main-b' WHERE id = 'acme'")
   await setTenantAgentAvailability('default', 'carmen', true)
   await setTenantAgentAvailability('acme', 'carmen', true)
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'alpha' })
   await createKanbanCard({ id: 'card-default', title: 'Default card', tenant_id: 'default' })
   await createKanbanCard({ id: 'card-acme', title: 'Acme card', tenant_id: 'acme' })
+  // Foreign rows for the empty answers (checked by expectForeignRows): a card with a child and a comment, of the acme tenant.
+  await createKanbanCard({ id: 'card-foreign', title: 'Foreign card', tenant_id: 'acme' })
+  await createKanbanCard({ id: 'sub-foreign', title: 'Foreign child', tenant_id: 'acme', parent_id: 'card-foreign' })
+  await seedDbx(dbx).run("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES (?, 'beta', 'foreign comment', 1)", 'card-foreign')
 })
 
 describe('PUT /api/kanban/:id: the assignee names no foreign tenant agent', () => {
   it.each(CASES)('%s caller, assignee %j -> allowed: %s', async (caller, value, allowed) => {
     const id = ownCard(caller)
-    const before = cardState(id)
-    const audits = auditCount()
+    const before = await cardState(id)
+    const audits = await auditCount()
     const out = await callAs(await callerAuth(caller), 'PUT', `/api/kanban/${id}`, { title: 'Renamed', assignee: value })
     if (allowed) {
       expect(out.status).toBe(200)
-      expect(cardState(id)).toMatchObject({ assignee: value, title: 'Renamed' })
+      expect(await cardState(id)).toMatchObject({ assignee: value, title: 'Renamed' })
     } else {
       expect(out.status).toBe(404)
       expect(out.body).toMatchObject({ error: 'not_found', field: 'assignee' })
-      expect(cardState(id)).toEqual(before) // no other field of the PUT is written either
-      expect(auditCount()).toBe(audits)
+      expect(await cardState(id)).toEqual(before) // no other field of the PUT is written either
+      expect(await auditCount()).toBe(audits)
     }
   })
 
   it('the admin may name any agent', async () => {
     const out = await callAs(await tokenAuth('the-file-token'), 'PUT', '/api/kanban/card-default', { assignee: 'main-b' })
     expect(out.status).toBe(200)
-    expect(cardState('card-default').assignee).toBe('main-b')
+    expect((await cardState('card-default')).assignee).toBe('main-b')
   })
 
   it('unassigning (null, empty string, blanks) is not judged', async () => {
@@ -189,12 +203,12 @@ describe('PUT /api/kanban/:id: the assignee names no foreign tenant agent', () =
   })
 
   it('a failing lookup is a 500 and writes nothing (fail closed)', async () => {
-    const before = cardState('card-default')
+    const before = await cardState('card-default')
     lookup.fail = true
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: 'main-a' })
     expect(out.status).toBe(500)
     expect(out.body.error).toBe('internal_error')
-    expect(cardState('card-default')).toEqual(before)
+    expect(await cardState('card-default')).toEqual(before)
   })
 })
 
@@ -204,11 +218,12 @@ describe('POST /api/kanban: the assignee names no foreign tenant agent', () => {
     const out = await callAs(await callerAuth(caller), 'POST', '/api/kanban', { title, assignee: value })
     if (allowed) {
       expect(out.status).toBe(200)
-      expect(cardsTitled(title)).toBe(1)
+      expect(await cardsTitled(title)).toBe(1)
     } else {
       expect(out.status).toBe(404)
       expect(out.body).toMatchObject({ error: 'not_found', field: 'assignee' })
-      expect(cardsTitled(title)).toBe(0)
+      expect(await cardsTitled(title)).toBe(0)
+      expect(await cardsTitled('Foreign card')).toBe(1) // the same query finds a seeded row, so the 0 is not a broken query
     }
   })
 
@@ -226,7 +241,8 @@ describe('POST /api/kanban: the assignee names no foreign tenant agent', () => {
     lookup.fail = true
     const out = await callAs(await callerAuth('default'), 'POST', '/api/kanban', { title: 'Lookup down', assignee: 'main-a' })
     expect(out.status).toBe(500)
-    expect(cardsTitled('Lookup down')).toBe(0)
+    expect(await cardsTitled('Lookup down')).toBe(0)
+    expect(await cardsTitled('Foreign card')).toBe(1)
   })
 })
 
@@ -234,17 +250,17 @@ describe('POST /api/kanban/:id/claim: the claimant names no foreign tenant agent
   // a self-declared claimant (X-Agent-Id, any name) of each tenant
   it.each(CASES)('%s caller, X-Agent-Id %j -> allowed: %s', async (caller, value, allowed) => {
     const id = ownCard(caller)
-    const before = cardState(id)
-    const audits = auditCount()
+    const before = await cardState(id)
+    const audits = await auditCount()
     const out = await callAs(session(caller), 'POST', `/api/kanban/${id}/claim`, undefined, value)
     if (allowed) {
       expect(out.status).toBe(200)
-      expect(cardState(id).assignee).toBe(value)
+      expect((await cardState(id)).assignee).toBe(value)
     } else {
       expect(out.status).toBe(404)
       expect(out.body).toMatchObject({ error: 'not_found', field: 'agent' })
-      expect(cardState(id)).toEqual(before)
-      expect(auditCount()).toBe(audits)
+      expect(await cardState(id)).toEqual(before)
+      expect(await auditCount()).toBe(audits)
     }
   })
 
@@ -257,13 +273,13 @@ describe('POST /api/kanban/:id/claim: the claimant names no foreign tenant agent
   it('the token agent of the caller claims its own card', async () => {
     const out = await callAs(await callerAuth('default'), 'POST', '/api/kanban/card-default/claim')
     expect(out.status).toBe(200)
-    expect(cardState('card-default').assignee).toBe('alpha')
+    expect((await cardState('card-default')).assignee).toBe('alpha')
   })
 
   it('the admin may claim as any name', async () => {
     const out = await callAs(await tokenAuth('the-file-token'), 'POST', '/api/kanban/card-default/claim', undefined, 'main-b')
     expect(out.status).toBe(200)
-    expect(cardState('card-default').assignee).toBe('main-b')
+    expect((await cardState('card-default')).assignee).toBe('main-b')
   })
 
   it('a foreign CARD still answers 404 before the claimant is looked at', async () => {
@@ -274,10 +290,10 @@ describe('POST /api/kanban/:id/claim: the claimant names no foreign tenant agent
 
   it('a failing lookup is a 500 and claims nothing (fail closed)', async () => {
     lookup.fail = true
-    const before = cardState('card-default')
+    const before = await cardState('card-default')
     const out = await callAs(session('default'), 'POST', '/api/kanban/card-default/claim', undefined, 'main-a')
     expect(out.status).toBe(500)
-    expect(cardState('card-default')).toEqual(before)
+    expect(await cardState('card-default')).toEqual(before)
     expect((await getKanbanCard('card-default'))?.assignee ?? null).toBe(before.assignee)
   })
 })
@@ -302,13 +318,13 @@ describe('PUT /api/kanban/:id: the assignee is a string or null for a tenant-bou
   for (const caller of callers) {
     it.each(NON_STRING)(`${caller} caller, %s -> 400 invalid_value, nothing written`, async (_label, value) => {
       const id = ownCard(caller)
-      const before = cardState(id)
-      const audits = auditCount()
+      const before = await cardState(id)
+      const audits = await auditCount()
       const out = await callAs(await callerAuth(caller), 'PUT', `/api/kanban/${id}`, { title: 'Renamed', assignee: value })
       expect(out.status).toBe(400)
       expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
-      expect(cardState(id)).toEqual(before)
-      expect(auditCount()).toBe(audits)
+      expect(await cardState(id)).toEqual(before)
+      expect(await auditCount()).toBe(audits)
     })
   }
 
@@ -316,13 +332,13 @@ describe('PUT /api/kanban/:id: the assignee is a string or null for a tenant-bou
     const out = await callAs(session('acme'), 'PUT', '/api/kanban/card-acme', { assignee: ['alpha'] })
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')
-    expect(cardState('card-acme').assignee).toBeNull()
+    expect((await cardState('card-acme')).assignee).toBeNull()
   })
 
   it('null and an empty string still unassign, a plain string follows the tenant rule', async () => {
     await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: null })).status).toBe(200)
-    expect(cardState('card-default').assignee).toBeNull()
+    expect((await cardState('card-default')).assignee).toBeNull()
     await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: '' })).status).toBe(200)
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })).status).toBe(200)
@@ -332,7 +348,7 @@ describe('PUT /api/kanban/:id: the assignee is a string or null for a tenant-bou
   it('a body without the key leaves the assignee alone', async () => {
     await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Only a title' })).status).toBe(200)
-    expect(cardState('card-default')).toMatchObject({ assignee: 'beta', title: 'Only a title' })
+    expect(await cardState('card-default')).toMatchObject({ assignee: 'beta', title: 'Only a title' })
   })
 
   it('a foreign CARD and a foreign parent still answer 404 before the assignee type is looked at', async () => {
@@ -355,12 +371,13 @@ describe('POST /api/kanban: the assignee is a string or null for a tenant-bound 
   for (const caller of callers) {
     it.each(NON_STRING)(`${caller} caller, %s -> 400 invalid_value, no card created`, async (label, value) => {
       const title = `Typed ${caller} ${label}`
-      const cards = (getDb().prepare('SELECT COUNT(*) AS c FROM kanban_cards').get() as { c: number }).c
+      const cards = await cardCount()
       const out = await callAs(await callerAuth(caller), 'POST', '/api/kanban', { title, assignee: value })
       expect(out.status).toBe(400)
       expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
-      expect(cardsTitled(title)).toBe(0)
-      expect((getDb().prepare('SELECT COUNT(*) AS c FROM kanban_cards').get() as { c: number }).c).toBe(cards)
+      expect(await cardsTitled(title)).toBe(0)
+      expect(await cardsTitled('Foreign card')).toBe(1)
+      expect(await cardCount()).toBe(cards)
     })
   }
 
@@ -368,13 +385,13 @@ describe('POST /api/kanban: the assignee is a string or null for a tenant-bound 
     const out = await callAs(session('acme'), 'POST', '/api/kanban', { title: 'Array of a foreign agent', assignee: ['alpha'] })
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')
-    expect(cardsTitled('Array of a foreign agent')).toBe(0)
+    expect(await cardsTitled('Array of a foreign agent')).toBe(0)
   })
 
   it('null still creates an unassigned card', async () => {
     const out = await callAs(await callerAuth('default'), 'POST', '/api/kanban', { title: 'Null assignee', assignee: null })
     expect(out.status).toBe(200)
-    expect(cardsTitled('Null assignee')).toBe(1)
+    expect(await cardsTitled('Null assignee')).toBe(1)
   })
 
   it('a foreign parent still answers 404 before the assignee type is looked at', async () => {
@@ -400,8 +417,9 @@ describe('an agent that only the tenant availability list names (no agents/ fold
       : await callAs(session('acme'), 'POST', '/api/kanban', { title: 'Ghost card', assignee: 'ghost' })
     expect(out.status).toBe(404)
     expect(out.body).toMatchObject({ error: 'not_found', field: 'assignee' })
-    expect(cardsTitled('Ghost card')).toBe(0)
-    expect(cardState('card-acme').assignee).toBeNull()
+    expect(await cardsTitled('Ghost card')).toBe(0)
+    expect(await cardsTitled('Foreign card')).toBe(1)
+    expect((await cardState('card-acme')).assignee).toBeNull()
   })
 
   it('the claim: the acme caller claiming as it is a 404', async () => {
@@ -421,19 +439,19 @@ describe('the admin bypass holds with a ?tenant= narrowing as well', () => {
   it('PUT', async () => {
     const out = await callAs(await tokenAuth('the-file-token'), 'PUT', '/api/kanban/card-acme?tenant=acme', { assignee: 'main-a' })
     expect(out.status).toBe(200)
-    expect(cardState('card-acme').assignee).toBe('main-a')
+    expect((await cardState('card-acme')).assignee).toBe('main-a')
   })
 
   it('POST', async () => {
     const out = await callAs(await tokenAuth('the-file-token'), 'POST', '/api/kanban?tenant=acme', { title: 'Admin narrowed', assignee: 'main-a' })
     expect(out.status).toBe(200)
-    expect(cardsTitled('Admin narrowed')).toBe(1)
+    expect(await cardsTitled('Admin narrowed')).toBe(1)
   })
 
   it('claim', async () => {
     const out = await callAs(await tokenAuth('the-file-token'), 'POST', '/api/kanban/card-acme/claim?tenant=acme', undefined, 'main-a')
     expect(out.status).toBe(200)
-    expect(cardState('card-acme').assignee).toBe('main-a')
+    expect((await cardState('card-acme')).assignee).toBe('main-a')
   })
 })
 
@@ -443,10 +461,14 @@ describe('the admin bypass holds with a ?tenant= narrowing as well', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 const acceptPath = (parent: string, query = '') => `/api/kanban/${parent}/breakdown/accept${query}`
-const childRows = (parent: string) => getDb().prepare('SELECT assignee, title FROM kanban_cards WHERE parent_id = ? ORDER BY rowid').all(parent) as Array<{ assignee: string | null; title: string }>
-const commentCount = (card: string) => (getDb().prepare('SELECT COUNT(*) AS c FROM kanban_comments WHERE card_id = ?').get(card) as { c: number }).c
-const cardCount = () => (getDb().prepare('SELECT COUNT(*) AS c FROM kanban_cards').get() as { c: number }).c
-const sub = (title: string, extra: Record<string, unknown> = {}) => ({ title, description: '', priority: 'normal', ...extra })
+const sub =(title: string, extra: Record<string, unknown> = {}) => ({ title, description: '', priority: 'normal', ...extra })
+
+// The foreign rows (the child and the comment of card-foreign, seeded in beforeEach) are still there. Every empty answer
+// of the breakdown tests is checked against them, so an empty child or comment count cannot pass by a broken query.
+async function expectForeignRows(): Promise<void> {
+  expect(await childRows('card-foreign')).toEqual([{ assignee: null, title: 'Foreign child' }])
+  expect(await commentCount('card-foreign')).toBe(1)
+}
 
 // per caller: the parent card it owns, an agent of ANOTHER tenant, an agent of its own tenant
 const ACCEPT_CALLERS: Array<[Caller, string, string]> = [
@@ -455,21 +477,23 @@ const ACCEPT_CALLERS: Array<[Caller, string, string]> = [
 ]
 const acceptAuth = (c: Caller) => (c === 'default' ? callerAuth(c) : Promise.resolve(session('acme')))
 
-// Nothing about the parent or the board changed: no child, no comment, no audit row, same parent row.
-function snapshotBoard(parent: string) {
-  return { parent: cardState(parent), cards: cardCount(), comments: commentCount(parent), audits: auditCount() }
+// Nothing about the parent or the board changed: no child, no comment, no audit row, same parent row. The foreign rows
+// are checked on both sides as well (see expectForeignRows).
+async function snapshotBoard(parent: string) {
+  await expectForeignRows()
+  return { parent: await cardState(parent), cards: await cardCount(), comments: await commentCount(parent), audits: await auditCount() }
 }
 
 describe.each(ACCEPT_CALLERS)('breakdown/accept, %s caller: the subtask assignees', (caller, foreign, own) => {
   const parent = ownCard(caller)
 
   it('a foreign tenant agent on the 2nd of 3 subtasks is a 404 on subtasks[1].assignee and nothing is written', async () => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), sub('two', { assignee: foreign }), sub('three')] })
     expect(out.status).toBe(404)
     expect(out.body).toMatchObject({ error: 'not_found', field: 'subtasks[1].assignee' })
-    expect(childRows(parent)).toEqual([])
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await childRows(parent)).toEqual([])
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it('free text, an own tenant agent, null, a blank and an absent assignee all pass and the children are created', async () => {
@@ -477,7 +501,7 @@ describe.each(ACCEPT_CALLERS)('breakdown/accept, %s caller: the subtask assignee
       subtasks: [sub('a', { assignee: 'Some Person' }), sub('b', { assignee: own }), sub('c', { assignee: null }), sub('d', { assignee: '   ' }), sub('e')],
     })
     expect(out.status).toBe(200)
-    const rows = childRows(parent)
+    const rows = await childRows(parent)
     expect(rows.map((r) => r.title)).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(rows[0].assignee).toBe('Some Person')
     expect(rows[1].assignee).toBe(own)
@@ -485,42 +509,43 @@ describe.each(ACCEPT_CALLERS)('breakdown/accept, %s caller: the subtask assignee
   })
 
   it('a comma list with one foreign part refuses the whole batch', async () => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), sub('two', { assignee: `${own}, ${foreign}` })] })
     expect(out.status).toBe(404)
     expect(out.body.field).toBe('subtasks[1].assignee')
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it('the LAST subtask is judged too (not only the first)', async () => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), sub('two'), sub('three'), sub('four', { assignee: foreign })] })
     expect(out.status).toBe(404)
     expect(out.body.field).toBe('subtasks[3].assignee')
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it.each([['null', null], ['a number', 5], ['a string', 'x'], ['an array', []], ['a boolean', true]])('an element that is %s is a 400 on subtasks', async (_l, el) => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), el] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'subtasks' })
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it.each(NON_STRING)('the 3rd subtask with assignee %s is a 400 on subtasks[2].assignee and nothing is written', async (_l, value) => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), sub('two'), sub('three', { assignee: value })] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'subtasks[2].assignee' })
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it('the type comes first: a one-element array naming a foreign agent is a 400, not a 200 and not a 404', async () => {
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one', { assignee: [foreign] })] })
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')
-    expect(childRows(parent)).toEqual([])
+    expect(await childRows(parent)).toEqual([])
+    await expectForeignRows()
   })
 
   it('the elements are judged in order: the first refusal wins', async () => {
@@ -546,12 +571,12 @@ describe.each(ACCEPT_CALLERS)('breakdown/accept, %s caller: the subtask assignee
   })
 
   it('a failing lookup is a 500 and nothing is written (fail closed)', async () => {
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     lookup.fail = true
     const out = await callAs(await acceptAuth(caller), 'POST', acceptPath(parent), { subtasks: [sub('one'), sub('two', { assignee: own })] })
     expect(out.status).toBe(500)
     expect(out.body.error).toBe('internal_error')
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 })
 
@@ -574,50 +599,50 @@ describe('breakdown/accept and the body assignee: the admin', () => {
     expect(plain.status).toBe(200)
     const narrowed = await callAs(await ADMIN(), 'POST', acceptPath('card-acme', '?tenant=acme'), { subtasks: [sub('one', { assignee: 'main-a' })] })
     expect(narrowed.status).toBe(200)
-    expect(childRows('card-acme')[0].assignee).toBe('main-a')
+    expect((await childRows('card-acme'))[0].assignee).toBe('main-a')
   })
 
   it('a null element is a 400 on subtasks, no longer an unhandled TypeError', async () => {
-    const before = snapshotBoard('card-default')
+    const before = await snapshotBoard('card-default')
     const out = await callAs(await ADMIN(), 'POST', acceptPath('card-default'), { subtasks: [sub('one'), null] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'subtasks' })
-    expect(snapshotBoard('card-default')).toEqual(before)
+    expect(await snapshotBoard('card-default')).toEqual(before)
   })
 
   // the old admin behaviour (a one-element array written as text, a longer one or an object thrown by the database
   // layer, a number written as "123.0") is gone: a 400 and nothing written, on all three routes
   it.each(NON_STRING)('PUT with assignee %s is a 400 and nothing is written', async (_l, value) => {
-    const before = cardState('card-default')
-    const audits = auditCount()
+    const before = await cardState('card-default')
+    const audits = await auditCount()
     const out = await callAs(await ADMIN(), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: value })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
-    expect(cardState('card-default')).toEqual(before)
-    expect(auditCount()).toBe(audits)
+    expect(await cardState('card-default')).toEqual(before)
+    expect(await auditCount()).toBe(audits)
   })
 
   it.each(NON_STRING)('PUT ?tenant=acme with assignee %s is a 400 as well', async (_l, value) => {
-    const before = cardState('card-acme')
+    const before = await cardState('card-acme')
     const out = await callAs(await ADMIN(), 'PUT', '/api/kanban/card-acme?tenant=acme', { assignee: value })
     expect(out.status).toBe(400)
-    expect(cardState('card-acme')).toEqual(before)
+    expect(await cardState('card-acme')).toEqual(before)
   })
 
   it.each(NON_STRING)('POST with assignee %s is a 400 and no card is created', async (label, value) => {
-    const cards = cardCount()
+    const cards = await cardCount()
     const out = await callAs(await ADMIN(), 'POST', '/api/kanban', { title: `Admin typed ${label}`, assignee: value })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
-    expect(cardCount()).toBe(cards)
+    expect(await cardCount()).toBe(cards)
   })
 
   it.each(NON_STRING)('breakdown/accept with a subtask assignee %s is a 400 on subtasks[1].assignee and nothing is written', async (_l, value) => {
-    const before = snapshotBoard('card-default')
+    const before = await snapshotBoard('card-default')
     const out = await callAs(await ADMIN(), 'POST', acceptPath('card-default'), { subtasks: [sub('one'), sub('two', { assignee: value })] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'subtasks[1].assignee' })
-    expect(snapshotBoard('card-default')).toEqual(before)
+    expect(await snapshotBoard('card-default')).toEqual(before)
   })
 
   it('null and a string still go through on PUT and POST', async () => {
@@ -633,7 +658,6 @@ describe('breakdown/accept and the body assignee: the admin', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 const ADMIN_AUTH = () => tokenAuth('the-file-token')
-const setAssignee = (id: string, value: string | null) => { getDb().prepare('UPDATE kanban_cards SET assignee = ? WHERE id = ?').run(value, id) }
 
 describe('PUT /api/kanban/:id: the tenant verdict judges a change, not the value the card already holds', () => {
   it('pins the contract values', () => {
@@ -642,21 +666,21 @@ describe('PUT /api/kanban/:id: the tenant verdict judges a change, not the value
   })
 
   it('a full-card PUT that sends the foreign assignee back unchanged is a 200 and the other fields are written', async () => {
-    setAssignee('card-default', 'main-b') // an admin gave the card to the other tenant's agent
+    await setAssignee('card-default', 'main-b') // an admin gave the card to the other tenant's agent
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: 'main-b' })
     expect(out.status).toBe(200)
-    expect(cardState('card-default')).toMatchObject({ assignee: 'main-b', title: 'Renamed' })
+    expect(await cardState('card-default')).toMatchObject({ assignee: 'main-b', title: 'Renamed' })
   })
 
   it('the same on the other tenant (an own card held by a foreign agent)', async () => {
-    setAssignee('card-acme', 'main-a')
+    await setAssignee('card-acme', 'main-a')
     const out = await callAs(await callerAuth('acme'), 'PUT', '/api/kanban/card-acme', { title: 'Renamed', assignee: 'main-a' })
     expect(out.status).toBe(200)
-    expect(cardState('card-acme')).toMatchObject({ assignee: 'main-a', title: 'Renamed' })
+    expect(await cardState('card-acme')).toMatchObject({ assignee: 'main-a', title: 'Renamed' })
   })
 
   it('and no agent lookup is made for the unchanged value', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'main-b' })
     expect(lookup.calls).toEqual([])
   })
@@ -670,33 +694,33 @@ describe('PUT /api/kanban/:id: the tenant verdict judges a change, not the value
     ['a comma list that starts with the stored value', 'main-b, beta'],
     ['the stored value as a list part of a longer one', 'beta, main-b'],
   ])('a foreign value that differs from the stored one is a 404 and writes nothing: %s', async (_l, value) => {
-    setAssignee('card-default', 'main-b')
-    const before = cardState('card-default')
-    const audits = auditCount()
+    await setAssignee('card-default', 'main-b')
+    const before = await cardState('card-default')
+    const audits = await auditCount()
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: value })
     expect(out.status).toBe(404)
     expect(out.body).toMatchObject({ error: 'not_found', field: 'assignee' })
-    expect(cardState('card-default')).toEqual(before)
-    expect(auditCount()).toBe(audits)
+    expect(await cardState('card-default')).toEqual(before)
+    expect(await auditCount()).toBe(audits)
   })
 
   it.each([[null], [''], ['   ']])('a card whose assignee is %j has no unchanged value: a foreign name is a 404', async (stored) => {
-    setAssignee('card-default', stored)
+    await setAssignee('card-default', stored)
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'main-b' })
     expect(out.status).toBe(404)
-    expect(cardState('card-default').assignee).toBe(stored)
+    expect((await cardState('card-default')).assignee).toBe(stored)
   })
 
   it('a card held by a foreign agent can still be handed to an own-tenant agent, and the unassign works', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })).status).toBe(200)
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: null })).status).toBe(200)
   })
 
   it('the length cap still runs on an unchanged value (a stored over-long assignee is not a way past it)', async () => {
     const huge = 'x'.repeat(MAX_ASSIGNEE_LENGTH + 1)
-    setAssignee('card-default', huge)
+    await setAssignee('card-default', huge)
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: huge })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
@@ -708,26 +732,26 @@ describe('PUT /api/kanban/:id: the tenant verdict judges a change, not the value
     ['a foreign first part of the stored list', 'main-b, beta', 'main-b'],
     ['a foreign first part followed by blanks', 'main-b   ', 'main-b'],
   ])('a body that is only a prefix of the stored value is a 404, the card is not changed and nothing is updated: %s', async (_l, stored, body) => {
-    setAssignee('card-default', stored)
-    const before = cardState('card-default')
-    const audits = auditCount()
+    await setAssignee('card-default', stored)
+    const before = await cardState('card-default')
+    const audits = await auditCount()
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: body })
     expect(out.status).toBe(404)
     expect(out.body).toMatchObject({ error: 'not_found', field: 'assignee' })
-    expect(cardState('card-default')).toEqual(before)
-    expect(auditCount()).toBe(audits)
+    expect(await cardState('card-default')).toEqual(before)
+    expect(await auditCount()).toBe(audits)
     expect(update.calls).toEqual([]) // updateKanbanCard is never called
   })
 
   it('the type rule still runs on a card that holds a foreign agent', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: ['main-b'] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
   })
 
   it('an unchanged assignee is not handed to updateKanbanCard, the other fields are', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: 'main-b' })
     expect(out.status).toBe(200)
     expect(update.calls).toHaveLength(1)
@@ -736,36 +760,37 @@ describe('PUT /api/kanban/:id: the tenant verdict judges a change, not the value
   })
 
   it('an assignee an admin sets between the tenant read and the write survives the unchanged PUT', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     update.beforeUpdate = () => setAssignee('card-default', 'main-a') // the admin write lands after the route read the card
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: 'main-b' })
     expect(out.status).toBe(200)
-    expect(cardState('card-default')).toMatchObject({ assignee: 'main-a', title: 'Renamed' }) // not rolled back to main-b
+    expect(await cardState('card-default')).toMatchObject({ assignee: 'main-a', title: 'Renamed' }) // not rolled back to main-b
   })
 
   it('a changed assignee is still handed to updateKanbanCard', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: 'beta' })).status).toBe(200)
     expect(update.calls[0]).toMatchObject({ assignee: 'beta' })
   })
 
   it('the admin is not affected: the assignee is passed on as sent', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     expect((await callAs(await ADMIN_AUTH(), 'PUT', '/api/kanban/card-default', { assignee: 'main-b' })).status).toBe(200)
     expect(update.calls[0]).toMatchObject({ assignee: 'main-b' })
   })
 
   it('the admin sends the same unchanged value and a new one: both 200', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     expect((await callAs(await ADMIN_AUTH(), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: 'main-b' })).status).toBe(200)
     expect((await callAs(await ADMIN_AUTH(), 'PUT', '/api/kanban/card-default', { assignee: 'main-a' })).status).toBe(200)
   })
 
   it('POST has no current value: a foreign agent is a 404 even when the board holds the same name elsewhere', async () => {
-    setAssignee('card-default', 'main-b')
+    await setAssignee('card-default', 'main-b')
     const out = await callAs(await callerAuth('default'), 'POST', '/api/kanban', { title: 'New one', assignee: 'main-b' })
     expect(out.status).toBe(404)
-    expect(cardsTitled('New one')).toBe(0)
+    expect(await cardsTitled('New one')).toBe(0)
+    expect(await cardsTitled('Foreign card')).toBe(1)
   })
 })
 
@@ -777,13 +802,13 @@ describe('the assignee is at most 500 characters, for every caller', () => {
 
   it('PUT: 500 passes, 501 is a 400 with the hint and nothing is written', async () => {
     expect((await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { assignee: at })).status).toBe(200)
-    const before = cardState('card-default')
-    const audits = auditCount()
+    const before = await cardState('card-default')
+    const audits = await auditCount()
     const out = await callAs(await callerAuth('default'), 'PUT', '/api/kanban/card-default', { title: 'Renamed', assignee: over })
     expect(out.status).toBe(400)
     expect(out.body).toEqual({ error: 'invalid_value', field: 'assignee', hint: 'assignee must be at most 500 characters' })
-    expect(cardState('card-default')).toEqual(before)
-    expect(auditCount()).toBe(audits)
+    expect(await cardState('card-default')).toEqual(before)
+    expect(await auditCount()).toBe(audits)
   })
 
   it('POST: 500 passes, 501 is a 400 and no card is created', async () => {
@@ -791,18 +816,18 @@ describe('the assignee is at most 500 characters, for every caller', () => {
     const out = await callAs(await callerAuth('default'), 'POST', '/api/kanban', { title: 'Over the cap', assignee: over })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'assignee' })
-    expect(cardsTitled('Over the cap')).toBe(0)
+    expect(await cardsTitled('Over the cap')).toBe(0)
   })
 
   it('accept: 500 passes, 501 on the 2nd subtask is a 400 on subtasks[1].assignee and nothing is written', async () => {
     const ok = await callAs(await callerAuth('default'), 'POST', acceptPath('card-default'), { subtasks: [sub('a', { assignee: at })] })
     expect(ok.status).toBe(200)
-    getDb().prepare('DELETE FROM kanban_cards WHERE parent_id = ?').run('card-default')
-    const before = snapshotBoard('card-default')
+    await seedDbx(dbx).run('DELETE FROM kanban_cards WHERE parent_id = ?', 'card-default')
+    const before = await snapshotBoard('card-default')
     const out = await callAs(await callerAuth('default'), 'POST', acceptPath('card-default'), { subtasks: [sub('a'), sub('b', { assignee: over })] })
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'subtasks[1].assignee' })
-    expect(snapshotBoard('card-default')).toEqual(before)
+    expect(await snapshotBoard('card-default')).toEqual(before)
   })
 
   it('a megabyte is a 400 and is never handed to the agent lookup', async () => {
@@ -885,17 +910,17 @@ describe('breakdown/accept: a batch of at most 50 subtasks', () => {
     const parent = who === 'acme' ? 'card-acme' : 'card-default'
     const out = await callAs(auth, 'POST', acceptPath(parent), { subtasks: many(MAX_BREAKDOWN_ACCEPT_SUBTASKS) })
     expect(out.status).toBe(200)
-    expect(childRows(parent)).toHaveLength(50)
+    expect(await childRows(parent)).toHaveLength(50)
   })
 
   it.each<[Caller | 'admin']>([['default'], ['acme'], ['admin']])('%s: 51 are a 400 limit_exceeded on subtasks and nothing is written', async (who) => {
     const auth = who === 'admin' ? await ADMIN_AUTH() : await callerAuth(who)
     const parent = who === 'acme' ? 'card-acme' : 'card-default'
-    const before = snapshotBoard(parent)
+    const before = await snapshotBoard(parent)
     const out = await callAs(auth, 'POST', acceptPath(parent), { subtasks: many(MAX_BREAKDOWN_ACCEPT_SUBTASKS + 1) })
     expect(out.status).toBe(400)
     expect(out.body).toEqual({ error: 'limit_exceeded', field: 'subtasks', hint: 'At most 50 subtasks per request' })
-    expect(snapshotBoard(parent)).toEqual(before)
+    expect(await snapshotBoard(parent)).toEqual(before)
   })
 
   it('the cap comes before the per-element check: 51 elements whose first is not an object are limit_exceeded', async () => {
@@ -928,11 +953,11 @@ describe('breakdown/accept: the body must be a JSON object', () => {
     ['a boolean', true],
   ])('%s is a 400 invalid_value on body and nothing is written', async (_l, body) => {
     for (const auth of [await callerAuth('default'), await ADMIN_AUTH()]) {
-      const before = snapshotBoard('card-default')
+      const before = await snapshotBoard('card-default')
       const out = await callAs(auth, 'POST', acceptPath('card-default'), body)
       expect(out.status).toBe(400)
       expect(out.body).toEqual({ error: 'invalid_value', field: 'body', hint: 'The body must be a JSON object' })
-      expect(snapshotBoard('card-default')).toEqual(before)
+      expect(await snapshotBoard('card-default')).toEqual(before)
     }
   })
 
@@ -941,7 +966,7 @@ describe('breakdown/accept: the body must be a JSON object', () => {
     expect(empty.body).toMatchObject({ error: 'required', field: 'subtasks' })
     const ok = await callAs(await callerAuth('default'), 'POST', acceptPath('card-default'), { subtasks: [sub('a')] })
     expect(ok.status).toBe(200)
-    expect(childRows('card-default')).toHaveLength(1)
+    expect(await childRows('card-default')).toHaveLength(1)
   })
 })
 

@@ -1,12 +1,16 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase, db, clearSystemConfigCache, reloadSystemConfigCache } from '../db.js'
+import { clearSystemConfigCache } from '../db.js'
+import { loadSystemConfigCacheAsync } from '../db/config-cache.js'
+import { dbx as facadeDbx } from '../db/facade.js'
+import { useTestDb, testDdl, seedDbx, testDbMode } from './helpers/with-test-db.js'
+import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { checkBearerToken } from '../web/dashboard-auth.js'
-import { getFederationConfigRaw } from '../db/federation.js'
+import { getFederationConfigRaw, FEDERATION_CONFIG_KEY } from '../db/federation.js'
 import {
   validateFederationConfig,
   getFederationConfig,
@@ -39,9 +43,7 @@ async function writeConfigFile(obj: unknown): Promise<void> {
   await _seedFederationConfigForTest(obj as string | Record<string, unknown>)
 }
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
 beforeEach(async () => {
   await _clearFederationConfigForTest()
@@ -235,7 +237,7 @@ describe('fail-closed store reads', () => {
     expect(getFederationConfig().enabled).toBe(true) // sanity: would be true if the read worked
 
     const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => logger)
-    db.exec('ALTER TABLE system_config RENAME TO system_config_test_down')
+    await testDdl(dbx, 'ALTER TABLE system_config RENAME TO system_config_test_down')
     try {
       clearSystemConfigCache() // the system_config read cache would answer without touching the table
       reloadFederationForTest() // clear the cache so the next read actually hits the DB
@@ -247,8 +249,8 @@ describe('fail-closed store reads', () => {
       expect(msgArg).toMatch(/DB read failed/)
       expect(logArg).toHaveProperty('err')
     } finally {
-      db.exec('ALTER TABLE system_config_test_down RENAME TO system_config')
-      reloadSystemConfigCache()
+      await testDdl(dbx, 'ALTER TABLE system_config_test_down RENAME TO system_config')
+      await loadSystemConfigCacheAsync()
       errorSpy.mockRestore()
       reloadFederationForTest()
     }
@@ -361,20 +363,51 @@ describe('overlapping writes and the auth gate (writers are awaited read-modify-
     }
   })
 
-  it('many overlapping routing-mode and enabled writes: the last one of each kind wins and nothing else changes', async () => {
+  // The writes of one round are started one at a time, each only after the previous one is seen WAITING on the config
+  // lock (the advisory lock updateSystemConfig takes first), so they queue in the order given and commit in that order.
+  // Promise.all alone would leave the order to the event loop. Two writers per round: the test pool has four connections
+  // (holder, poll, two writers). Without PostgreSQL there is no lock to queue on; the writers then run in the same order.
+  const CONFIG_LOCK = `sysconfig:${FEDERATION_CONFIG_KEY}`
+  async function queueWriters(writers: Array<() => Promise<unknown>>): Promise<void> {
+    if (testDbMode() !== 'pg') {
+      for (const w of writers) await w()
+      return
+    }
+    const il = interleave()
+    il.hold('locked')
+    const holder = dbx.tx(async (tx) => {
+      await tx.run('SELECT pg_advisory_xact_lock(hashtext(?))', CONFIG_LOCK)
+      await il.pass('locked')
+    })
+    await il.reached('locked')
+    const running: Promise<unknown>[] = []
+    try {
+      for (const [i, w] of writers.entries()) {
+        running.push(w())
+        await waitBlockedOnLock(dbx, i + 1)
+      }
+    } finally {
+      il.open('locked')
+    }
+    await holder
+    await Promise.all(running)
+  }
+
+  it('many overlapping routing-mode and enabled writes: the last one of each kind wins, the peers survive, the cache equals the database', async () => {
     await writeConfigFile({ enabled: true, routingMode: 'catalog-first', peers: validPeers })
-    await Promise.all([
-      setFederationRoutingModePreservingFile('advisory'),
-      setFederationEnabledPreservingFile(false),
-      setFederationRoutingModePreservingFile('strong'),
-      setFederationEnabledPreservingFile(true),
-      setFederationRoutingModePreservingFile('advisory'),
-    ])
+    // Rounds, in issue order: the last routing-mode write is 'advisory' (the fifth write), the last enabled write is 'true'
+    // (the fourth). A round starts only after the previous one has committed. In the third round the last routing write
+    // follows a write of the other kind, so a writer that built its document from a stale copy would undo the 'true'.
+    await queueWriters([() => setFederationRoutingModePreservingFile('advisory'), () => setFederationEnabledPreservingFile(false)])
+    await queueWriters([() => setFederationEnabledPreservingFile(true), () => setFederationRoutingModePreservingFile('strong')])
+    await queueWriters([() => setFederationRoutingModePreservingFile('advisory')])
     const raw = JSON.parse(getFederationConfigRaw()!)
     expect(raw.routingMode).toBe('advisory')
     expect(raw.enabled).toBe(true)
     expect(raw.peers).toHaveLength(1)
     expect(getFederationConfig()).toMatchObject({ enabled: true, routingMode: 'advisory' })
+    const stored = await seedDbx(dbx).get<{ value: string }>('SELECT value FROM system_config WHERE key = ?', FEDERATION_CONFIG_KEY)
+    expect(stored!.value).toBe(getFederationConfigRaw())
   })
 
   it('the gate refuses the moment a disable resolves (a switched-off federation accepts no peer)', async () => {
@@ -422,6 +455,168 @@ describe('overlapping writes and the auth gate (writers are awaited read-modify-
     expect(await setFederationEnabledPreservingFile(true)).toBe(false)
     expect(JSON.parse(getFederationConfigRaw()!)).toMatchObject({ enabled: true })
     expect(JSON.parse(getFederationConfigRaw()!).peers).toHaveLength(1)
+    expect(gate()).toBeNull()
+  })
+})
+
+// ---- PG read-back order --------------------------------------------------------------------------------------------
+// The seam: the facade's `get` and `all` are wrapped for the test. A hold lets the NEXT matching statement run for real
+// (its snapshot of the table is taken right then), signal `taken`, and return its rows only after `release()`. Each
+// hold is used once. No sleeps: the order of the cells is forced by the awaited `taken` signals.
+type ReadFn = (sql: string, ...params: unknown[]) => Promise<unknown>
+type ReadMethod = 'get' | 'all'
+interface ReadHold {
+  method: ReadMethod
+  matches: (sql: string, params: unknown[]) => boolean
+  taken: () => void
+  released: Promise<void>
+}
+interface HeldRead {
+  taken: Promise<void>
+  release: () => void
+}
+
+const READ_BACK_SQL = 'SELECT key, value, updated_at, source FROM system_config WHERE key = ?'
+const LOAD_SQL = 'SELECT key, value, updated_at, source FROM system_config ORDER BY key'
+let armedHolds: ReadHold[] = []
+let allHolds: HeldRead[] = []
+let readSpies: Array<{ mockRestore: () => void }> = []
+
+function installReadHolds(): void {
+  const real: Record<ReadMethod, ReadFn> = {
+    get: facadeDbx.get as unknown as ReadFn,
+    all: facadeDbx.all as unknown as ReadFn,
+  }
+  const dispatch = async (method: ReadMethod, sql: string, params: unknown[]): Promise<unknown> => {
+    const i = armedHolds.findIndex((h) => h.method === method && h.matches(sql, params))
+    if (i < 0) return real[method].call(facadeDbx, sql, ...params)
+    const [hold] = armedHolds.splice(i, 1)
+    const rows = await real[method].call(facadeDbx, sql, ...params)
+    hold!.taken()
+    await hold!.released
+    return rows
+  }
+  for (const method of ['get', 'all'] as const) {
+    readSpies.push(
+      vi.spyOn(facadeDbx, method).mockImplementation(((sql: string, ...params: unknown[]) => dispatch(method, sql, params)) as never),
+    )
+  }
+}
+
+function holdNextRead(method: ReadMethod, matches: (sql: string, params: unknown[]) => boolean): HeldRead {
+  let taken!: () => void
+  let release!: () => void
+  const takenP = new Promise<void>((r) => { taken = r })
+  const releasedP = new Promise<void>((r) => { release = r })
+  armedHolds.push({ method, matches, taken, released: releasedP })
+  const held = { taken: takenP, release }
+  allHolds.push(held)
+  return held
+}
+
+/** The read-back of the federation row (cacheAfterWriteAsync's `dbx.get`). */
+const holdReadBack = (): HeldRead =>
+  holdNextRead('get', (sql, params) => sql === READ_BACK_SQL && params[0] === FEDERATION_CONFIG_KEY)
+/** The full reload (loadSystemConfigCacheAsync's `dbx.all`). */
+const holdLoad = (): HeldRead => holdNextRead('all', (sql) => sql === LOAD_SQL)
+
+describe('PG read-back order: a late read cannot undo a later write', () => {
+  const bearer = `Bearer ${IN_TOKEN}`
+  const gate = (): string | null => identifyFederationCaller(bearer, checkBearerToken)
+
+  beforeEach(() => {
+    armedHolds = []
+    allHolds = []
+    readSpies = []
+    installReadHolds()
+  })
+
+  afterEach(() => {
+    // a cell that failed midway must not leave a statement parked: let every hold go, then restore the facade
+    for (const h of allHolds) h.release()
+    armedHolds = []
+    allHolds = []
+    for (const s of readSpies) s.mockRestore()
+    readSpies = []
+  })
+
+  it('a late older read-back does not replace a newer value', async () => {
+    await writeConfigFile({ enabled: true, peers: validPeers })
+    expect(gate()).toBe('arthur') // primes the caches with the enabled document
+    const readA = holdReadBack()
+    const a = setFederationRoutingModePreservingFile('strong') // its read-back snapshot still says enabled
+    await readA.taken
+    expect(await setFederationEnabledPreservingFile(false)).toBe(true) // newer write, read-back not held
+    expect(gate()).toBeNull()
+    readA.release()
+    expect(await a).toBe(true)
+    expect(gate()).toBeNull()
+    const stored = await seedDbx(dbx).get<{ value: string }>('SELECT value FROM system_config WHERE key = ?', FEDERATION_CONFIG_KEY)
+    expect(getFederationConfigRaw()).toBe(stored!.value)
+    expect(getFederationConfig().enabled).toBe(false)
+  })
+
+  it('an older write is not dropped while a newer read is in flight', async () => {
+    await writeConfigFile({ enabled: true, peers: validPeers })
+    expect(gate()).toBe('arthur')
+    const readA = holdReadBack()
+    const a = setFederationEnabledPreservingFile(false) // snapshot: disabled
+    await readA.taken
+    const readB = holdReadBack()
+    const b = setFederationRoutingModePreservingFile('strong') // issued later, snapshot: disabled
+    await readB.taken
+    readA.release()
+    expect(await a).toBe(true)
+    expect(gate()).toBeNull()
+    readB.release()
+    expect(await b).toBe(true)
+    expect(gate()).toBeNull()
+  })
+
+  it('a full reload that started before a write does not undo it', async () => {
+    await writeConfigFile({ enabled: true, peers: validPeers })
+    expect(gate()).toBe('arthur')
+    const load = holdLoad()
+    const loading = loadSystemConfigCacheAsync() // snapshot: enabled
+    await load.taken
+    expect(await setFederationEnabledPreservingFile(false)).toBe(true)
+    load.release()
+    await loading
+    reloadFederationForTest()
+    expect(gate()).toBeNull()
+  })
+
+  it('a read-back that outlives a reload lands in the live map', async () => {
+    await writeConfigFile({ enabled: true, peers: validPeers })
+    expect(gate()).toBe('arthur')
+    const load = holdLoad()
+    const loading = loadSystemConfigCacheAsync() // snapshot: enabled
+    await load.taken
+    const readB = holdReadBack()
+    const disable = setFederationEnabledPreservingFile(false) // its read-back is held after the commit
+    await readB.taken
+    load.release()
+    await loading
+    readB.release()
+    expect(await disable).toBe(true)
+    expect(gate()).toBeNull()
+  })
+
+  it('an older full reload that returns last does not replace a newer one', async () => {
+    await writeConfigFile({ enabled: true, peers: validPeers })
+    expect(gate()).toBe('arthur')
+    const older = holdLoad()
+    const olderLoad = loadSystemConfigCacheAsync() // snapshot: enabled
+    await older.taken
+    // the disable reaches the table past this process's writers, so only a full reload can bring it in
+    const disabled = JSON.stringify({ ...(JSON.parse(getFederationConfigRaw()!) as object), enabled: false })
+    await seedDbx(dbx).run('UPDATE system_config SET value = ? WHERE key = ?', disabled, FEDERATION_CONFIG_KEY)
+    await loadSystemConfigCacheAsync()
+    reloadFederationForTest()
+    expect(gate()).toBeNull()
+    older.release()
+    await olderLoad
+    reloadFederationForTest()
     expect(gate()).toBeNull()
   })
 })

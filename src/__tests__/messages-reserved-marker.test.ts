@@ -2,11 +2,12 @@
 // server-only marker is refused (400 `invalid_value` + code `reserved_marker`), the sender `system` cannot
 // be claimed over HTTP (403 `forbidden` + code `reserved_sender`), and the outcome text of a message is
 // held to the same rule, because it is copied into the notice that goes back to the sender. The routes run
-// against a real in-memory database; only the set of "registered" agents is replaced.
+// against a real database (PostgreSQL in the PG run); only the set of "registered" agents is replaced.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
 
 const KNOWN = vi.hoisted(() => new Set(['agent-a', 'agent-b', 'agent-c', 'system']))
 
@@ -24,11 +25,12 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 
 import {
-  initDatabase, createAgentMessage, getPendingMessages, getAgentMessage, createPartnerSender,
+  createAgentMessage, getPendingMessages, getAgentMessage, createPartnerSender,
 } from '../db.js'
-import { db } from '../db/connection.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import { MARKER_APPROVAL_RESOLVED, SERVER_ONLY_MARKERS } from '../server-markers.js'
+
+const { dbx } = useTestDb()
 
 const RESOLVED = MARKER_APPROVAL_RESOLVED
 const ZWSP = String.fromCodePoint(0x200b)
@@ -70,12 +72,23 @@ async function call(method: string, path: string, caller: Caller, body?: unknown
 const post = (caller: Caller, body: Record<string, unknown>) => call('POST', '/api/messages', caller, body)
 const put = (caller: Caller, id: number, body: Record<string, unknown>) => call('PUT', `/api/messages/${id}`, caller, body)
 const inbox = async (agent: string) => (await getPendingMessages(agent)).map(m => m.content)
-const auditActions = () =>
-  (db.prepare("SELECT action FROM agent_audit_log WHERE action = 'reserved_marker_denied'").all() as Array<{ action: string }>).length
+const auditActions = async () =>
+  (await dbx.all<{ action: string }>("SELECT action FROM agent_audit_log WHERE action = 'reserved_marker_denied'")).length
 
-beforeEach(() => {
-  initDatabase(':memory:')
+// Foreign rows the filters must leave out: an ordinary message from agent-b to agent-c (the inbox of agent-a must not
+// show it), and an audit row of another action (the marker-refusal filter must not count it). The cells that expect an
+// empty result check that both are still there.
+const FOREIGN_TEXT = 'ordinary note for agent-c'
+
+beforeEach(async () => {
+  await createAgentMessage('agent-b', 'agent-c', FOREIGN_TEXT)
+  await seedDbx(dbx).run("INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail) VALUES ('agent-b', 'message', 'create', 'msg-foreign', '{}')")
 })
+
+async function expectForeignRowsPresent(): Promise<void> {
+  expect(await inbox('agent-c')).toEqual([FOREIGN_TEXT])
+  expect((await dbx.all("SELECT action FROM agent_audit_log WHERE action = 'create' AND entity = 'message'")).length).toBeGreaterThan(0)
+}
 
 describe('POST /api/messages -- the marker filter', () => {
   it.each(SERVER_ONLY_MARKERS)('refuses %s from an agent: 400, stable code, nothing stored', async (marker) => {
@@ -86,6 +99,7 @@ describe('POST /api/messages -- the marker filter', () => {
     expect(out.body.field).toBe('content')
     expect(out.body.hint).toContain(marker)
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses the marker on a later line, behind hidden characters, in another case', async () => {
@@ -101,6 +115,7 @@ describe('POST /api/messages -- the marker filter', () => {
       expect(out.body.code).toBe('reserved_marker')
     }
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses the marker wrapped in Markdown emphasis or a heading: a renderer would strip just that', async () => {
@@ -111,6 +126,7 @@ describe('POST /api/messages -- the marker filter', () => {
       expect(out.body.code).toBe('reserved_marker')
     }
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses it for every kind of caller: shared token, fleet-agent token, human session', async () => {
@@ -124,6 +140,7 @@ describe('POST /api/messages -- the marker filter', () => {
     expect(noFrom.status).toBe(400)
     expect(noFrom.body.code).toBe('reserved_marker')
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses it for a partner-tenant caller, allowlisted sender or not', async () => {
@@ -135,23 +152,26 @@ describe('POST /api/messages -- the marker filter', () => {
       expect(out.body.code).toBe('reserved_marker')
     }
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses it for a neighbouring system sender too: nobody posts a marker over HTTP', async () => {
     const out = await post(SHARED_TOKEN, { from: 'neighbour-x', to: 'agent-a', content: RESOLVED })
     expect(out.status).toBe(400)
     expect(out.body.code).toBe('reserved_marker')
+    await expectForeignRowsPresent()
   })
 
   it('journals the refusal without the text of the message', async () => {
     await post(SHARED_TOKEN, { from: 'agent-b', to: 'agent-a', content: `${RESOLVED} secret-looking-detail` })
-    const rows = db.prepare("SELECT agent_id, entity, detail FROM agent_audit_log WHERE action = 'reserved_marker_denied'").all() as Array<{ agent_id: string; entity: string; detail: string }>
+    const rows = await dbx.all<{ agent_id: string; entity: string; detail: string }>("SELECT agent_id, entity, detail FROM agent_audit_log WHERE action = 'reserved_marker_denied'")
     expect(rows).toHaveLength(1)
     expect(rows[0].agent_id).toBe('agent-b')
     expect(rows[0].entity).toBe('message')
     const detail = JSON.parse(rows[0].detail)
     expect(detail.marker).toBe(RESOLVED)
     expect(rows[0].detail).not.toContain('secret-looking-detail')
+    await expectForeignRowsPresent()
   })
 
   it('delivers ordinary text, and text that only mentions a marker mid-line or quoted', async () => {
@@ -160,7 +180,8 @@ describe('POST /api/messages -- the marker filter', () => {
       expect(out.status, content).toBe(200)
     }
     expect(await inbox('agent-a')).toHaveLength(5)
-    expect(auditActions()).toBe(0)
+    expect(await auditActions()).toBe(0)
+    await expectForeignRowsPresent()
   })
 
   it('answers a non-string from, to or content with 400 invalid_value, not a crash', async () => {
@@ -176,6 +197,7 @@ describe('POST /api/messages -- the marker filter', () => {
       expect(out.body.error).toBe('invalid_value')
     }
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('keeps answering a missing field with 400 required', async () => {
@@ -193,6 +215,7 @@ describe('POST /api/messages -- claiming to be the server', () => {
     expect(out.body.error).toBe('forbidden')
     expect(out.body.code).toBe('reserved_sender')
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses a marker sent as `system` the same way: the claim is the refusal, not a way round the filter', async () => {
@@ -200,6 +223,7 @@ describe('POST /api/messages -- claiming to be the server', () => {
     expect(out.status).toBe(403)
     expect(out.body.code).toBe('reserved_sender')
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses every spelling that sanitizes to `system`', async () => {
@@ -209,6 +233,7 @@ describe('POST /api/messages -- claiming to be the server', () => {
       expect(out.body.code).toBe('reserved_sender')
     }
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('refuses it from a fleet-agent token too: the token cannot name another sender, and a token agent called system is refused', async () => {
@@ -219,6 +244,7 @@ describe('POST /api/messages -- claiming to be the server', () => {
     expect(asSystem.status).toBe(403)
     expect(asSystem.body.code).toBe('reserved_sender')
     expect(await inbox('agent-a')).toEqual([])
+    await expectForeignRowsPresent()
   })
 
   it('does not touch the neighbouring-system sender or an ordinary agent', async () => {
@@ -255,7 +281,8 @@ describe('PUT /api/messages/:id -- the outcome text', () => {
     expect((await getAgentMessage(id))?.status).toBe('pending')
     expect((await getAgentMessage(id))?.result).toBeNull()
     expect(await inbox('agent-b')).toEqual([])
-    expect(auditActions()).toBe(3)
+    expect(await auditActions()).toBe(3)
+    await expectForeignRowsPresent()
   })
 
   it('refuses it for failed and refused outcomes as well', async () => {
@@ -286,6 +313,7 @@ describe('PUT /api/messages/:id -- the outcome text', () => {
     expect(notice).toHaveLength(1)
     expect(notice[0]).toContain('[Eredmény]')
     expect(notice[0]).toContain(`the ${RESOLVED} line was not needed`)
+    await expectForeignRowsPresent()
   })
 
   it('still closes a message without a result, and answers 404 for a missing one', async () => {

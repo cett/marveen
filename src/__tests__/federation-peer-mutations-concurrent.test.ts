@@ -3,7 +3,6 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase } from '../db.js'
 import { tryHandleFederation, _resetInboxDedupForTest } from '../web/routes/federation.js'
 import {
   _setFederationStoreDirForTest,
@@ -15,6 +14,7 @@ import {
 import { getFederationConfigRaw } from '../db/federation.js'
 import { checkBearerToken } from '../web/dashboard-auth.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // The peer mutations (add, patch, remove, rotate) are read-modify-writes of the whole stored document. Since the
 // write became an awaited one, two requests in flight at once must still both land: each reads what the other
@@ -58,9 +58,10 @@ const storedPeers = (): Array<Record<string, unknown>> => JSON.parse(getFederati
 const storedIds = (): string[] => storedPeers().map((p) => p.id as string).sort()
 const add = (id: string) => call('POST', '/api/federation/peers', { id, baseUrl: `https://${id}.example.ts.net` })
 
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 beforeEach(async () => {

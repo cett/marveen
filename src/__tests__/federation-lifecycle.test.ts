@@ -4,13 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  initDatabase,
   createAgentMessage,
   markMessageDelivered,
   markMessageDone,
   failPendingFederatedMessages,
   getAgentMessage,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleFederation, _resetInboxDedupForTest } from '../web/routes/federation.js'
 import {
   _setFederationStoreDirForTest,
@@ -56,9 +56,10 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
   return { statusCode: res.statusCode || 200, json: parsed }
 }
 
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 beforeEach(async () => {
