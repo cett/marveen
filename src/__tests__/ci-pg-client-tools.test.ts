@@ -36,9 +36,67 @@ describe('pg-suite installs the PostgreSQL client tools the restore drill needs'
   it('runs the three PostgreSQL suites as matrix legs that cannot be skipped and do not cancel each other', () => {
     const strategy = (doc.jobs['pg-suite'] as unknown as { strategy: { 'fail-fast': boolean; matrix: { leg: Array<{ name: string; command: string; if?: string }> } } }).strategy
     expect(strategy['fail-fast']).toBe(false)
-    expect(strategy.matrix.leg.map((l) => l.command)).toEqual(['npm run test:pg', 'npm run test:pg-modules', 'npm run test:pg-modules-app'])
+    expect(strategy.matrix.leg.map((l) => l.command)).toEqual([
+      'npm run test:pg',
+      'npm run test:pg-modules -- --shard=1/2 --passWithNoTests=false',
+      'npm run test:pg-modules -- --shard=2/2 --passWithNoTests=false',
+      'npm run test:pg-modules-app -- --shard=1/2 --passWithNoTests=false',
+      'npm run test:pg-modules-app -- --shard=2/2 --passWithNoTests=false',
+    ])
     expect(strategy.matrix.leg.every((l) => l.if === undefined)).toBe(true)
     expect((doc.jobs['pg-suite'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
+  })
+
+  // A shard that is not in the list is a part of the test files nobody runs, in a job that stays green. Independent of the
+  // exact list above: whatever the number of shards becomes, every 1..N has to be there, once.
+  describe('every shard of the two module scripts is in the matrix', () => {
+    const commands = (doc.jobs['pg-suite'] as unknown as { strategy: { matrix: { leg: Array<{ command: string }> } } }).strategy.matrix.leg.map((l) => l.command)
+
+    /** null when the legs of `script` are the shards 1..N of one N, each once and each red on an empty run; else why not. */
+    function shardGap(list: string[], script: string): string | null {
+      const legs = list.filter((c) => c === `npm run ${script}` || c.startsWith(`npm run ${script} `))
+      if (legs.length === 0) return 'no leg runs the script'
+      const shape = new RegExp(`^npm run ${script} -- --shard=([1-9]\\d*)/([1-9]\\d*) --passWithNoTests=false$`)
+      const shards: number[] = []
+      const totals = new Set<number>()
+      for (const leg of legs) {
+        const m = shape.exec(leg)
+        if (!m) return `not a shard command: ${leg}`
+        shards.push(Number(m[1]))
+        totals.add(Number(m[2]))
+      }
+      if (totals.size !== 1) return 'the legs do not agree on the number of shards'
+      const [total] = totals
+      const want = Array.from({ length: total }, (_, i) => i + 1)
+      shards.sort((a, b) => a - b)
+      return shards.join(',') === want.join(',') ? null : `shards ${shards.join(',')} of ${total}`
+    }
+
+    const scripts = ['test:pg-modules', 'test:pg-modules-app']
+
+    it.each(scripts)('%s', (script) => {
+      expect(shardGap(commands, script)).toBeNull()
+    })
+
+    it.each(scripts)('%s: the check is red when any one of its rows is deleted or doubled', (script) => {
+      const rows = commands.flatMap((c, i) => (c.startsWith(`npm run ${script} `) ? [i] : []))
+      expect(rows.length).toBeGreaterThan(1)
+      for (const row of rows) {
+        expect(shardGap(commands.filter((_, i) => i !== row), script), `without row ${row}`).not.toBeNull()
+        expect(shardGap([...commands, commands[row]], script), `row ${row} twice`).not.toBeNull()
+      }
+    })
+
+    it.each([
+      ['no leg at all', ['npm run test:pg']],
+      ['one shard of two', ['npm run s -- --shard=1/2 --passWithNoTests=false']],
+      ['two different totals', ['npm run s -- --shard=1/2 --passWithNoTests=false', 'npm run s -- --shard=2/3 --passWithNoTests=false']],
+      ['a shard above the total', ['npm run s -- --shard=1/1 --passWithNoTests=false', 'npm run s -- --shard=2/1 --passWithNoTests=false']],
+      ['an empty shard allowed to pass', ['npm run s -- --shard=1/1']],
+      ['a file filter on a shard', ['npm run s -- --shard=1/1 --passWithNoTests=false one-file']],
+    ])('the check is red on %s', (_label, list) => {
+      expect(shardGap(list, 's')).not.toBeNull()
+    })
   })
 
   it('the matrix suite step runs exactly the leg command, with no if and no continue-on-error (a leg must not pass by skipping)', () => {

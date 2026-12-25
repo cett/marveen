@@ -155,8 +155,10 @@ describe('the PG module run is wired', () => {
     const legCommands = (job: string): string[] => (doc.jobs[job]?.strategy?.matrix?.leg ?? []).map((l) => l.command ?? '')
     const mentions = (job: string): boolean =>
       legCommands(job).some((c) => c.includes('test:pg-modules')) || (doc.jobs[job]?.steps ?? []).some((s) => (s.run ?? '').includes('test:pg-modules'))
-    expect(legCommands('pg-suite')).toContain('npm run test:pg-modules')
-    expect(legCommands('pg-suite')).toContain('npm run test:pg-modules-app')
+    // by prefix: the legs carry shard arguments, and ci-pg-client-tools.test.ts pins that every shard is there
+    const runs = (script: string): boolean => legCommands('pg-suite').some((c) => c === `npm run ${script}` || c.startsWith(`npm run ${script} `))
+    expect(runs('test:pg-modules')).toBe(true)
+    expect(runs('test:pg-modules-app')).toBe(true)
     for (const job of Object.keys(doc.jobs)) {
       if (job !== 'pg-suite') expect(mentions(job)).toBe(false)
     }
