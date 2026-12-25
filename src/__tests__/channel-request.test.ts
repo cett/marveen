@@ -1,22 +1,31 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  initDatabase,
-  getDb,
   upsertChannelRequest,
   listPendingChannelRequests,
   updateChannelRequestStatus,
   updateChannelRequestName,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  // In-memory DB so the test never writes to the real store/claudeclaw.db.
-  process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
+const { dbx } = useTestDb()
+
+// Foreign rows in front of every cell, so a clause that forgets the agent or the channel changes a result: another
+// agent holds a pending and a recently denied request on the channel the cells use, and the cells' own agent has a
+// recently denied request on another channel.
+beforeEach(async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const seed = (agent: string, channel: string, status: string, resolvedAt: number | null) => dbx.run(
+    'INSERT INTO pending_channel_requests (agent, channel_id, requested_at, status, resolved_at) VALUES (?, ?, ?, ?, ?)',
+    agent, channel, now, status, resolvedAt,
+  )
+  await seed('agent-other', 'C123', 'pending', null)
+  await seed('agent-denied', 'C123', 'denied', now)
+  await seed('test-agent', 'C999', 'denied', now)
 })
 
-beforeEach(() => {
-  getDb().exec("DELETE FROM pending_channel_requests")
-})
+const foreignPending = () => dbx.get<{ status: string; resolved_at: number | null; channel_name: string | null }>(
+  'SELECT status, resolved_at, channel_name FROM pending_channel_requests WHERE agent = ? AND channel_id = ?', 'agent-other', 'C123',
+)
 
 describe('upsertChannelRequest', () => {
   it('inserts a new pending request', async () => {
@@ -51,7 +60,7 @@ describe('upsertChannelRequest', () => {
     const rows = await listPendingChannelRequests('test-agent')
     await updateChannelRequestStatus(rows[0].id, 'denied')
     const eightDaysAgo = Math.floor(Date.now() / 1000) - 8 * 86400
-    getDb().prepare('UPDATE pending_channel_requests SET resolved_at = ? WHERE id = ?').run(eightDaysAgo, rows[0].id)
+    await dbx.run('UPDATE pending_channel_requests SET resolved_at = ? WHERE id = ?', eightDaysAgo, rows[0].id)
     expect(await upsertChannelRequest('test-agent', 'C123')).toBe(true)
   })
 
@@ -68,18 +77,20 @@ describe('updateChannelRequestStatus', () => {
     await upsertChannelRequest('test-agent', 'C123')
     const rows = await listPendingChannelRequests('test-agent')
     await updateChannelRequestStatus(rows[0].id, 'approved')
-    const row = getDb().prepare('SELECT resolved_at, status FROM pending_channel_requests WHERE id = ?').get(rows[0].id) as { resolved_at: number; status: string }
+    const row = (await dbx.get<{ resolved_at: number; status: string }>('SELECT resolved_at, status FROM pending_channel_requests WHERE id = ?', rows[0].id))!
     expect(row.status).toBe('approved')
     expect(row.resolved_at).toBeGreaterThan(0)
+    expect(await foreignPending()).toMatchObject({ status: 'pending', resolved_at: null })
   })
 
   it('sets resolved_at when denying', async () => {
     await upsertChannelRequest('test-agent', 'C123')
     const rows = await listPendingChannelRequests('test-agent')
     await updateChannelRequestStatus(rows[0].id, 'denied')
-    const row = getDb().prepare('SELECT resolved_at, status FROM pending_channel_requests WHERE id = ?').get(rows[0].id) as { resolved_at: number; status: string }
+    const row = (await dbx.get<{ resolved_at: number; status: string }>('SELECT resolved_at, status FROM pending_channel_requests WHERE id = ?', rows[0].id))!
     expect(row.status).toBe('denied')
     expect(row.resolved_at).toBeGreaterThan(0)
+    expect(await foreignPending()).toMatchObject({ status: 'pending', resolved_at: null })
   })
 
   it('returns false for non-existent id', async () => {
@@ -101,6 +112,7 @@ describe('updateChannelRequestName', () => {
     await updateChannelRequestName(rows[0].id, 'general')
     const updated = await listPendingChannelRequests('test-agent')
     expect(updated[0].channel_name).toBe('general')
+    expect((await foreignPending())!.channel_name).toBeNull()
   })
 })
 

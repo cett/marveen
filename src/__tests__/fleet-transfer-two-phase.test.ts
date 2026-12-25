@@ -5,9 +5,10 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import type { Tx } from '../db/facade.js'
 import {
-  initDatabase, getDb, upsertModelProfileMapEntry, setAgentSetting, listAutonomyCategories, insertEgressAllowlistEntry,
+  dbx, upsertModelProfileMapEntry, setAgentSetting, listAutonomyCategories, insertEgressAllowlistEntry,
   listEgressAllowlistRows,
 } from '../db.js'
+import { testDdl, useTestDb } from './helpers/with-test-db.js'
 import { setDesiredAgents, getDesiredAgents } from '../web/agent-desired-state.js'
 import { writeModelFallbackFieldsRaw, readModelFallbackFieldsRaw } from '../web/model-fallback-store.js'
 import { writeTerminalInputEnabled, readTerminalInputEnabledRaw } from '../web/terminal-input-store.js'
@@ -265,7 +266,16 @@ interface Probe {
   cache?: () => unknown
 }
 
-const rows = (sql: string, ...args: unknown[]) => getDb().prepare(sql).all(...args)
+const rows = (sql: string, ...args: unknown[]) => dbx.all(sql, ...args)
+
+/**
+ * The row refusal the skill cells need: every insert into `skills` raises. SQLite raised it from a trigger body; the
+ * PostgreSQL trigger calls a function that raises (a trigger cannot hold its own body).
+ */
+async function refuseSkillRows(): Promise<void> {
+  await testDdl(dbx, "CREATE OR REPLACE FUNCTION refuse_skill_rows_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'skill row refused'; END $$")
+  await testDdl(dbx, 'CREATE TRIGGER refuse_skill_rows BEFORE INSERT ON skills FOR EACH ROW EXECUTE FUNCTION refuse_skill_rows_fn()')
+}
 
 const PROBES: Probe[] = [
   {
@@ -335,18 +345,20 @@ function tree(dir = ROOT, out: Record<string, string> = {}): Record<string, stri
 const strays = () => Object.keys(tree()).filter((p) => p.endsWith('.import-new') || p.endsWith('.import-bak') || p.endsWith('.tmp'))
 
 /** The three write-through caches hold exactly what the tables hold. */
-function expectCachesMatchTables(): void {
-  expect(cachedSystemConfigList()).toEqual(rows('SELECT key, value, updated_at, source FROM system_config ORDER BY key'))
-  expect(cachedModelProfileMapList()).toEqual(rows('SELECT profile_id, model_id, updated_at, updated_by FROM model_profile_map ORDER BY profile_id'))
+async function expectCachesMatchTables(): Promise<void> {
+  expect(cachedSystemConfigList()).toEqual(await rows('SELECT key, value, updated_at, source FROM system_config ORDER BY key'))
+  expect(cachedModelProfileMapList()).toEqual(await rows('SELECT profile_id, model_id, updated_at, updated_by FROM model_profile_map ORDER BY profile_id'))
   const fromTable: Record<string, unknown> = {}
-  for (const r of rows("SELECT agent_id, setting_value FROM agent_settings WHERE setting_key = 'auto_restart'") as { agent_id: string; setting_value: string }[]) {
+  for (const r of await rows("SELECT agent_id, setting_value FROM agent_settings WHERE setting_key = 'auto_restart'") as { agent_id: string; setting_value: string }[]) {
     fromTable[r.agent_id] = JSON.parse(r.setting_value)
   }
   expect(cachedAgentSettingsByKey('auto_restart')).toEqual(fromTable)
 }
 
+// a fresh database each test (one PostgreSQL clone, or the SQLite in-memory one)
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   probe.keepLeftovers = false // first: the cleanup below must really run
   rmSync(ROOT, { recursive: true, force: true })
   for (const d of [PROJECT, STORE, HOME, AGENTS, TASKS]) mkdirSync(d, { recursive: true })
@@ -378,7 +390,7 @@ describe('a row that fails inside the transaction leaves nothing applied', () =>
 
   it('fails the import with the row error, after the transaction began and rolled back', () => {
     expect(error).toBeInstanceOf(Error)
-    expect(String((error as Error).message)).toMatch(/NOT NULL/)
+    expect(String((error as Error).message)).toMatch(/not[ -]null/i) // SQLite: "NOT NULL constraint failed", PostgreSQL: "violates not-null constraint"
     expect(probe.events).toEqual(['begin', 'rollback'])
   })
 
@@ -388,13 +400,13 @@ describe('a row that fails inside the transaction leaves nothing applied', () =>
     if (p.cache) expect(p.cache()).toEqual(before.cache[i])
   })
 
-  it('the caches hold exactly what the tables hold', () => {
-    expectCachesMatchTables()
+  it('the caches hold exactly what the tables hold', async () => {
+    await expectCachesMatchTables()
   })
 
-  it('rolls back the rows imported before the failing one, and the skill rows', () => {
-    expect(rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([])
-    expect(rows("SELECT id FROM skills WHERE id IN ('global/skill-g', 'agent/agent-b/skill-a')")).toEqual([])
+  it('rolls back the rows imported before the failing one, and the skill rows', async () => {
+    expect(await rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([])
+    expect(await rows("SELECT id FROM skills WHERE id IN ('global/skill-g', 'agent/agent-b/skill-a')")).toEqual([])
   })
 
   it('every file is byte-identical, and no staged file, backup, directory or other file is left', () => {
@@ -413,7 +425,7 @@ describe('a row that fails inside the transaction leaves nothing applied', () =>
 
 describe('a skills SQL failure is not swallowed', () => {
   it('fails the import and rolls the transaction back, files and settings included', async () => {
-    getDb().exec("CREATE TRIGGER refuse_skill_rows BEFORE INSERT ON skills BEGIN SELECT RAISE(ABORT, 'skill row refused'); END")
+    await refuseSkillRows()
     const before = await snapshotProbes()
     const filesBefore = tree()
 
@@ -423,7 +435,7 @@ describe('a skills SQL failure is not swallowed', () => {
     const after = await snapshotProbes()
     expect(after).toEqual(before)
     expect(tree()).toEqual(filesBefore)
-    expectCachesMatchTables()
+    await expectCachesMatchTables()
   })
 })
 
@@ -440,11 +452,11 @@ describe('a memory row with no visible text in the bundle', () => {
     }
 
     expect(result.ok).toBe(true)
-    expect(rows("SELECT content FROM memories ORDER BY content")).toEqual([{ content: 'first memory' }, { content: 'second memory' }])
+    expect(await rows("SELECT content FROM memories ORDER BY content")).toEqual([{ content: 'first memory' }, { content: 'second memory' }])
     expect(result.imported.memories).toBe(2)
     expect(result.warnings?.some((w) => w.includes('2 sor'))).toBe(true)
     // the import was not rolled back: another table of the same bundle is in place
-    expect(rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([{ id: 'card-a' }])
+    expect(await rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([{ id: 'card-a' }])
     expect(probe.events).not.toContain('rollback')
   })
 
@@ -473,11 +485,11 @@ describe('a successful import', () => {
     expect(getFederationConfig().systemId).toBe('system-new')
     expect((await listCostBudgets('default')).map((b) => b.id)).toEqual(['budget-new'])
     expect((await listEgressAllowlistRows(null)).map((r) => r.value)).toEqual(expect.arrayContaining(['imported.example.com', 'target-only.example.com']))
-    expect(rows("SELECT id FROM skills WHERE id IN ('global/skill-g', 'agent/agent-b/skill-a') ORDER BY id")).toEqual([{ id: 'agent/agent-b/skill-a' }, { id: 'global/skill-g' }])
-    expect(rows("SELECT content FROM kanban_comments")).toEqual([{ content: 'a comment' }])
+    expect(await rows("SELECT id FROM skills WHERE id IN ('global/skill-g', 'agent/agent-b/skill-a') ORDER BY id")).toEqual([{ id: 'agent/agent-b/skill-a' }, { id: 'global/skill-g' }])
+    expect(await rows("SELECT content FROM kanban_comments")).toEqual([{ content: 'a comment' }])
     expect((await listVaultBindings('default')).map((b) => b.envVar)).toEqual(['VAR_NEW'])
     // caches
-    expectCachesMatchTables()
+    await expectCachesMatchTables()
     // files
     expect(readFileSync(join(PROJECT, 'CLAUDE.md'), 'utf-8')).toBe('new claude\n')
     expect(readFileSync(join(PROJECT, 'SOUL.md'), 'utf-8')).toBe('new soul\n')
@@ -539,10 +551,10 @@ describe('a failure after the commit', () => {
     expect(readFileSync(join(PROJECT, 'SOUL.md'), 'utf-8')).toBe(OLD.soul)
     // the database stays committed, caches included
     expect(probe.events.slice(0, 2)).toEqual(['begin', 'commit'])
-    expect(rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([{ id: 'card-a' }])
+    expect(await rows("SELECT id FROM kanban_cards WHERE id = 'card-a'")).toEqual([{ id: 'card-a' }])
     expect((await listCostBudgets('default')).map((b) => b.id)).toEqual(['budget-new'])
     expect(readTerminalInputEnabledRaw()).toBe(true)
-    expectCachesMatchTables()
+    await expectCachesMatchTables()
     // the vault step and .env never ran
     expect(readFileSync(join(STORE, '.vault-key'), 'utf-8')).toBe(OLD.vaultKey)
     expect(await listVaultBindings('default')).toEqual([])
@@ -668,7 +680,7 @@ describe('a backup left by an earlier import', () => {
     expect(await snapshotProbes()).toEqual(before)
     expect(probe.events).toEqual([])
     expect(updateEnvFile).not.toHaveBeenCalled()
-    expectCachesMatchTables()
+    await expectCachesMatchTables()
   }
 
   it('refuses the import and keeps the backup, for a file that exists', async () => {
@@ -709,7 +721,7 @@ describe('two imports applied at once', () => {
     expect(readFileSync(join(PROJECT, 'CLAUDE.md'), 'utf-8')).toBe('claude ONE\n')
     expect(probe.events.filter((e) => e === 'begin' || e === 'commit')).toEqual(['begin', 'commit'])
     expect(strays()).toEqual([])
-    expectCachesMatchTables()
+    await expectCachesMatchTables()
   })
 
   it('the same import twice (a double click): one succeeds, the other is refused, nothing is left behind', async () => {
@@ -802,7 +814,7 @@ describe('the leftover scan finds what an interrupted import really left', () =>
   })
 
   it('reports the staged files and backups of an import that failed before its commit', async () => {
-    getDb().exec("CREATE TRIGGER refuse_skill_rows BEFORE INSERT ON skills BEGIN SELECT RAISE(ABORT, 'skill row refused'); END")
+    await refuseSkillRows()
     probe.keepLeftovers = true
     // channel pairing files stage two levels (main agent) and four levels (sub-agent) below their roots
     const withChannels = bundle() as unknown as { mainAgent: { channelsAccess: object }; agents: { channelsAccess: object }[] }

@@ -3,15 +3,22 @@
 //  - every one of them is ONE dbx.tx and every statement of it runs on the tx handle (none through dbx itself),
 //  - a failing statement rolls the whole unit back (a delete trigger / a raising trigger forces the failure),
 //  - overlapped calls all land.
-// Real in-memory database.
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+// Real database, one per test.
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  dbx, getDb, initDatabase, saveAgentMemory, runMemoryMaintenance, recordMemoryReadBatch,
-  upsertOtelSpan, markOtelSpansExported, recordTokenUsageCalls, getTokenUsageCursor, logToolCall,
+  saveAgentMemory, runMemoryMaintenance, recordMemoryReadBatch, upsertOtelSpan, markOtelSpansExported, recordTokenUsageCalls, getTokenUsageCursor, logToolCall,
 } from '../db.js'
 import type { TokenUsageCall } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { refuseWrite } from './helpers/refuse-write.js'
+import { interleave } from './helpers/interleave.js'
+import { parkFirstTxAt, untilSettledOrBlocked } from './helpers/tx-park.js'
 
-beforeEach(() => { initDatabase(':memory:') })
+// saveAgentMemory starts an embedding in the background: on a machine with an embedding server its late UPDATE lands in
+// the middle of a test and shows up among the facade calls.
+vi.mock('../db/vector.js', async (orig) => ({ ...(await orig<typeof import('../db/vector.js')>()), generateEmbedding: () => Promise.resolve(null) }))
+
+const { dbx } = useTestDb()
 afterEach(() => { vi.restoreAllMocks() })
 
 const DAY = 86400
@@ -19,13 +26,13 @@ const nowS = () => Math.floor(Date.now() / 1000)
 
 async function mem(content: string, category: string, agentId: string, ageDays = 0): Promise<number> {
   await saveAgentMemory(agentId, content, category, 'kw')
-  const row = getDb().prepare('SELECT id FROM memories WHERE agent_id = ? ORDER BY id DESC LIMIT 1').get(agentId) as { id: number }
-  getDb().prepare('UPDATE memories SET created_at = ? WHERE id = ?').run(nowS() - ageDays * DAY, row.id)
+  const row = (await dbx.get('SELECT id FROM memories WHERE agent_id = ? ORDER BY id DESC LIMIT 1', agentId)) as { id: number }
+  await dbx.run('UPDATE memories SET created_at = ? WHERE id = ?', nowS() - ageDays * DAY, row.id)
   return row.id
 }
 
-function cat(id: number): string {
-  return (getDb().prepare('SELECT category FROM memories WHERE id = ?').get(id) as { category: string }).category
+async function cat(id: number): Promise<string> {
+  return ((await dbx.get('SELECT category FROM memories WHERE id = ?', id)) as { category: string }).category
 }
 
 /** Counts the facade entry points used OUTSIDE a transaction handle, and the transactions opened. */
@@ -59,7 +66,7 @@ describe('recordMemoryReadBatch', () => {
     await recordMemoryReadBatch('ag', ids, 'search')
     expect(spy.txs.n).toBe(1)
     expect(spy.direct).toEqual([])
-    expect(getDb().prepare("SELECT COUNT(*) c FROM span_reads WHERE agent_id = 'ag' AND context = 'search'").get()).toEqual({ c: 3 })
+    expect(await dbx.get("SELECT COUNT(*) c FROM span_reads WHERE agent_id = 'ag' AND context = 'search'")).toEqual({ c: 3 })
   })
 
   it('an empty batch opens no transaction', async () => {
@@ -71,10 +78,9 @@ describe('recordMemoryReadBatch', () => {
 
   it('a failing insert in the middle rolls the whole batch back', async () => {
     const ids = [await mem('m1', 'warm', 'ag'), await mem('m2', 'warm', 'ag'), await mem('m3', 'warm', 'ag')]
-    getDb().exec(`CREATE TRIGGER fail_read BEFORE INSERT ON span_reads WHEN NEW.memory_id = ${ids[1]}
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await refuseWrite(dbx, { name: 'fail_read', table: 'span_reads', message: 'forced', when: { column: 'memory_id', equals: String(ids[1]) } })
     await expect(recordMemoryReadBatch('ag', ids, 'direct')).rejects.toThrow('forced')
-    expect(getDb().prepare('SELECT COUNT(*) c FROM span_reads').get()).toEqual({ c: 0 })
+    expect(await dbx.get('SELECT COUNT(*) c FROM span_reads')).toEqual({ c: 0 })
   })
 
   it('overlapped batches all land', async () => {
@@ -85,7 +91,7 @@ describe('recordMemoryReadBatch', () => {
       recordMemoryReadBatch('ag', [a, b], 'heartbeat'),
       recordMemoryReadBatch('ag2', [a], 'direct'),
     ])
-    expect(getDb().prepare('SELECT COUNT(*) c FROM span_reads').get()).toEqual({ c: 5 })
+    expect(await dbx.get('SELECT COUNT(*) c FROM span_reads')).toEqual({ c: 5 })
   })
 })
 
@@ -98,16 +104,19 @@ describe('markOtelSpansExported', () => {
     }
     return out
   }
-  const exported = () => (getDb().prepare('SELECT COUNT(*) c FROM otel_spans WHERE exported_at IS NOT NULL').get() as { c: number }).c
+  const exported = async () => ((await dbx.get('SELECT COUNT(*) c FROM otel_spans WHERE exported_at IS NOT NULL')) as { c: number }).c
 
   it('marks the batch in one transaction on the tx handle', async () => {
     const pairs = await spans(3)
+    // same span id under another trace: not part of the batch
+    await upsertOtelSpan({ trace_id: 't2', span_id: 's0', agent_id: 'ag', operation: 'op', start_ms: 1, end_ms: 2, status: 'ok', parent_span_id: null, attributes: null })
     const spy = spyFacade()
     await markOtelSpansExported(pairs, 777)
     expect(spy.txs.n).toBe(1)
     expect(spy.direct).toEqual([])
-    expect(exported()).toBe(3)
-    expect(getDb().prepare('SELECT DISTINCT exported_at e FROM otel_spans').all()).toEqual([{ e: 777 }])
+    expect(await exported()).toBe(3)
+    expect(await dbx.all("SELECT DISTINCT exported_at e FROM otel_spans WHERE trace_id = 't1'")).toEqual([{ e: 777 }])
+    expect(await dbx.all("SELECT exported_at e FROM otel_spans WHERE trace_id = 't2'")).toEqual([{ e: null }])
   })
 
   it('an empty batch is a no-op without a transaction', async () => {
@@ -118,48 +127,45 @@ describe('markOtelSpansExported', () => {
 
   it('a failing update rolls the marks already set back', async () => {
     const pairs = await spans(3)
-    getDb().exec(`CREATE TRIGGER fail_mark BEFORE UPDATE OF exported_at ON otel_spans WHEN NEW.span_id = 's2'
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await refuseWrite(dbx, { name: 'fail_mark', table: 'otel_spans', event: 'UPDATE', message: 'forced', when: { column: 'span_id', equals: 's2' } })
     await expect(markOtelSpansExported(pairs, 5)).rejects.toThrow('forced')
-    expect(exported()).toBe(0)
+    expect(await exported()).toBe(0)
   })
 })
 
 describe('recordTokenUsageCalls', () => {
-  const rows = () => (getDb().prepare('SELECT COUNT(*) c FROM token_usage').get() as { c: number }).c
+  const rows = async () => ((await dbx.get('SELECT COUNT(*) c FROM token_usage')) as { c: number }).c
 
   it('upserts the calls and moves the cursor in one transaction on the tx handle', async () => {
     const spy = spyFacade()
     await recordTokenUsageCalls([call({ timestamp: 1 }), call({ timestamp: 2 })], 'tenant-x', '/f.jsonl', 7, 99)
     expect(spy.txs.n).toBe(1)
     expect(spy.direct).toEqual([])
-    expect(rows()).toBe(2)
-    expect(getDb().prepare('SELECT DISTINCT tenant_id t FROM token_usage').all()).toEqual([{ t: 'tenant-x' }])
+    expect(await rows()).toBe(2)
+    expect(await dbx.all('SELECT DISTINCT tenant_id t FROM token_usage')).toEqual([{ t: 'tenant-x' }])
     expect(await getTokenUsageCursor('/f.jsonl')).toEqual({ last_line: 7, last_size: 99 })
   })
 
   it('a cursor write that fails takes the inserted calls with it', async () => {
-    getDb().exec(`CREATE TRIGGER fail_cursor BEFORE INSERT ON token_usage_cursors
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await refuseWrite(dbx, { name: 'fail_cursor', table: 'token_usage_cursors', message: 'forced' })
     await expect(recordTokenUsageCalls([call({ timestamp: 1 })], 'default', '/f.jsonl', 1, 1)).rejects.toThrow('forced')
-    expect(rows()).toBe(0)
+    expect(await rows()).toBe(0)
     expect(await getTokenUsageCursor('/f.jsonl')).toBeUndefined()
   })
 
   it('a failing call insert leaves the cursor where it was', async () => {
-    getDb().prepare('INSERT INTO token_usage_cursors (file_path, last_line, last_size) VALUES (?, ?, ?)').run('/f.jsonl', 1, 1)
-    getDb().exec(`CREATE TRIGGER fail_call BEFORE INSERT ON token_usage WHEN NEW.timestamp = 2
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await dbx.run('INSERT INTO token_usage_cursors (file_path, last_line, last_size) VALUES (?, ?, ?)', '/f.jsonl', 1, 1)
+    await refuseWrite(dbx, { name: 'fail_call', table: 'token_usage', message: 'forced', when: { column: 'timestamp', equals: '2' } })
     await expect(recordTokenUsageCalls([call({ timestamp: 1 }), call({ timestamp: 2 })], 'default', '/f.jsonl', 9, 9)).rejects.toThrow('forced')
-    expect(rows()).toBe(0)
+    expect(await rows()).toBe(0)
     expect(await getTokenUsageCursor('/f.jsonl')).toEqual({ last_line: 1, last_size: 1 })
   })
 
   it('a repeated call fills a missing model instead of duplicating the row', async () => {
     await recordTokenUsageCalls([call({ model: null })], 'default', '/f.jsonl', 1, 1)
     await recordTokenUsageCalls([call({ model: 'm-1' })], 'default', '/f.jsonl', 2, 2)
-    expect(rows()).toBe(1)
-    expect(getDb().prepare('SELECT model FROM token_usage').get()).toEqual({ model: 'm-1' })
+    expect(await rows()).toBe(1)
+    expect(await dbx.get('SELECT model FROM token_usage')).toEqual({ model: 'm-1' })
   })
 })
 
@@ -169,42 +175,39 @@ describe('runMemoryMaintenance', () => {
     const cold = await mem('cold read by two', 'cold', 'ag', 40)
     const t = nowS() - DAY
     for (const agent of ['x', 'y']) {
-      getDb().prepare('INSERT INTO span_reads (agent_id, memory_id, read_at, context) VALUES (?, ?, ?, ?)').run(agent, cold, t, 'direct')
+      await dbx.run('INSERT INTO span_reads (agent_id, memory_id, read_at, context) VALUES (?, ?, ?, ?)', agent, cold, t, 'direct')
     }
     return { warm, cold }
   }
-  const versions = () => getDb().prepare("SELECT memory_id, category FROM memory_versions WHERE changed_by = 'system:maintenance' ORDER BY id").all()
+  const versions = async () => dbx.all("SELECT memory_id, category FROM memory_versions WHERE changed_by = 'system:maintenance' ORDER BY id")
 
   it('runs both tier moves, their version log and the prune as ONE transaction on the tx handle', async () => {
     const { warm, cold } = await seed()
-    getDb().prepare('INSERT INTO memory_versions(memory_id, content, category, keywords, changed_at, changed_by, change_type) VALUES (?,?,?,?,?,?,?)')
-      .run(warm, 'ancient', 'warm', null, 1, 'old', 'update')
+    await dbx.run('INSERT INTO memory_versions(memory_id, content, category, keywords, changed_at, changed_by, change_type) VALUES (?,?,?,?,?,?,?)', warm, 'ancient', 'warm', null, 1, 'old', 'update')
     const spy = spyFacade()
     const res = await runMemoryMaintenance()
     expect(spy.txs.n).toBe(1)
     expect(spy.direct).toEqual([])
     expect(res).toEqual({ warmToCold: 1, coldToWarm: 1, prunedVersions: 1 })
-    expect(cat(warm)).toBe('cold')
-    expect(cat(cold)).toBe('warm')
-    expect(versions()).toEqual([{ memory_id: warm, category: 'cold' }, { memory_id: cold, category: 'warm' }])
+    expect(await cat(warm)).toBe('cold')
+    expect(await cat(cold)).toBe('warm')
+    expect(await versions()).toEqual([{ memory_id: warm, category: 'cold' }, { memory_id: cold, category: 'warm' }])
   })
 
   it('a failure in the cold -> warm step rolls the warm -> cold move and its version rows back', async () => {
     const { warm, cold } = await seed()
-    getDb().exec(`CREATE TRIGGER fail_up BEFORE UPDATE OF category ON memories WHEN NEW.category = 'warm'
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await refuseWrite(dbx, { name: 'fail_up', table: 'memories', event: 'UPDATE', message: 'forced', when: { column: 'category', equals: 'warm' } })
     await expect(runMemoryMaintenance()).rejects.toThrow('forced')
-    expect(cat(warm)).toBe('warm')
-    expect(cat(cold)).toBe('cold')
-    expect(versions()).toEqual([])
+    expect(await cat(warm)).toBe('warm')
+    expect(await cat(cold)).toBe('cold')
+    expect(await versions()).toEqual([])
   })
 
   it('a failing version log insert leaves the category untouched', async () => {
     const { warm } = await seed()
-    getDb().exec(`CREATE TRIGGER fail_log BEFORE INSERT ON memory_versions WHEN NEW.changed_by = 'system:maintenance'
-      BEGIN SELECT RAISE(ABORT, 'forced'); END`)
+    await refuseWrite(dbx, { name: 'fail_log', table: 'memory_versions', message: 'forced', when: { column: 'changed_by', equals: 'system:maintenance' } })
     await expect(runMemoryMaintenance()).rejects.toThrow('forced')
-    expect(cat(warm)).toBe('warm')
+    expect(await cat(warm)).toBe('warm')
   })
 
   it('a log row is written for exactly the memories that move (the candidate list matches the update)', async () => {
@@ -212,7 +215,7 @@ describe('runMemoryMaintenance', () => {
     await mem('young warm', 'warm', 'ag', 1)
     await mem('hot stays', 'hot', 'ag', 400)
     await runMemoryMaintenance()
-    expect((versions() as { memory_id: number; category: string }[]).filter((v) => v.category === 'cold')).toEqual([{ memory_id: warm, category: 'cold' }])
+    expect((await versions() as { memory_id: number; category: string }[]).filter((v) => v.category === 'cold')).toEqual([{ memory_id: warm, category: 'cold' }])
   })
 
   it('overlapped runs do not double-move or double-log', async () => {
@@ -220,15 +223,60 @@ describe('runMemoryMaintenance', () => {
     const [a, b] = await Promise.all([runMemoryMaintenance(), runMemoryMaintenance()])
     expect(a.warmToCold + b.warmToCold).toBe(1)
     expect(a.coldToWarm + b.coldToWarm).toBe(1)
-    expect(cat(warm)).toBe('cold')
-    expect(cat(cold)).toBe('warm')
-    expect(versions()).toHaveLength(2)
+    expect(await cat(warm)).toBe('cold')
+    expect(await cat(cold)).toBe('warm')
+    expect(await versions()).toHaveLength(2)
+  })
+
+  // The Promise.all cell above overlaps the two runs only by luck. Here the first run is parked after it read its
+  // candidates and before it logs them, so the second one starts while those rows are still unmoved.
+  async function parkedAtFirstLog<T>(other: () => Promise<T>): Promise<{ first: Awaited<ReturnType<typeof runMemoryMaintenance>>; other: T; state: string }> {
+    const il = interleave()
+    il.hold('first')
+    const park = parkFirstTxAt(il, 'first', /^INSERT INTO memory_versions/)
+    const first = runMemoryMaintenance()
+    await il.reached('first')
+    const second = other()
+    const state = await untilSettledOrBlocked(second)
+    il.open('first')
+    const done = { first: await first, other: await second, state }
+    park.mockRestore()
+    return done
+  }
+
+  it('a second run waits for the warm candidates of an open one and logs nothing twice', async () => {
+    const { warm, cold } = await seed()
+    const r = await parkedAtFirstLog(() => runMemoryMaintenance())
+    expect(r.state).toBe('blocked')
+    expect(r.first.warmToCold + r.other.warmToCold).toBe(1)
+    expect(r.first.coldToWarm + r.other.coldToWarm).toBe(1)
+    expect(await versions()).toEqual([{ memory_id: warm, category: 'cold' }, { memory_id: cold, category: 'warm' }])
+  })
+
+  it('a second run waits for the cold candidates of an open one and logs nothing twice', async () => {
+    const cold = await mem('cold read by two', 'cold', 'ag', 40)
+    for (const agent of ['x', 'y']) {
+      await dbx.run('INSERT INTO span_reads (agent_id, memory_id, read_at, context) VALUES (?, ?, ?, ?)', agent, cold, nowS() - DAY, 'direct')
+    }
+    const r = await parkedAtFirstLog(() => runMemoryMaintenance())
+    expect(r.state).toBe('blocked')
+    expect(r.first.coldToWarm + r.other.coldToWarm).toBe(1)
+    expect(await versions()).toEqual([{ memory_id: cold, category: 'warm' }])
+  })
+
+  // span_reads has a foreign key to memories: the lock of the run must not be one that the key check waits for, or the
+  // read log stalls behind maintenance (and a batch and a run can deadlock on two rows).
+  it('an open run does not hold up the read log of its candidates', async () => {
+    const { warm, cold } = await seed()
+    const r = await parkedAtFirstLog(() => recordMemoryReadBatch('z', [warm, cold], 'search'))
+    expect(r.state).toBe('settled')
+    expect(await dbx.get("SELECT COUNT(*) c FROM span_reads WHERE agent_id = 'z'")).toEqual({ c: 2 })
   })
 })
 
 // logToolCall writes through upsertOtelSpan: with the module on dbx a driver-level test reaches it.
 describe('logToolCall through the facade', () => {
-  const spans = () => (getDb().prepare('SELECT COUNT(*) c FROM otel_spans').get() as { c: number }).c
+  const spans = async () => ((await dbx.get('SELECT COUNT(*) c FROM otel_spans')) as { c: number }).c
 
   function slowOrFailingRun(mode: 'slow' | 'fail'): { release: () => void } {
     const real = dbx.run.bind(dbx)
@@ -249,15 +297,15 @@ describe('logToolCall through the facade', () => {
     const p = logToolCall('sess', 'Bash', 'ls', true, 'ag', 'toolu_1', 5).then(() => { done = true })
     await new Promise((r) => setTimeout(r, 20))
     expect(done).toBe(false)
-    expect(spans()).toBe(0)
+    expect(await spans()).toBe(0)
     release()
     await p
-    expect(spans()).toBe(1)
+    expect(await spans()).toBe(1)
   })
 
   it('a failing driver surfaces as a rejection, nothing is stored', async () => {
     slowOrFailingRun('fail')
     await expect(logToolCall('sess', 'Bash', 'ls', true, 'ag', 'toolu_2', 5)).rejects.toThrow('driver down')
-    expect(spans()).toBe(0)
+    expect(await spans()).toBe(0)
   })
 })

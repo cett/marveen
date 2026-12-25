@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Memory: the paged memory lists no longer repeat or skip a row
+
+- Memories with the same last-access time came out in no fixed order, so a row could show on two pages and be missing from the next one; the lists now order ties by newest id.
+
+### PostgreSQL: overlapping memory maintenance runs log a tier move once
+
+- Two memory maintenance runs at the same time each wrote a version history row for the same move on PostgreSQL; the second run now waits for the first and logs nothing twice.
+
 ### Overview: no activity feed for a fleet agent token
 
 - **[API]** `GET /api/overview` answers a fleet agent token with an empty `activity` list. The owner and dashboard users see the feed as before.

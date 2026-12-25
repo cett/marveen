@@ -5,9 +5,15 @@
 // every section landed correctly in one combined run -- not just per-table in
 // isolation (that's what the four fleet-transfer-*.test.ts files above already
 // cover in depth).
+//
+// PostgreSQL module run: the test database is one clone per test (useTestDb), so the "fresh target" is made by removing
+// exactly the rows the source seed wrote (the same rows, through the same facade). The baseline egress domains stay, as
+// the migrations seed them. The filesystem side (vault.json, costops-config.json) is reset as before.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase, getDb, insertEgressAllowlistEntry, listEgressAllowlistRows, setSystemConfig } from '../db.js'
-import { getFederationConfigRaw, setFederationConfigRaw } from '../db/federation.js'
+import { dbx, insertEgressAllowlistEntry, listEgressAllowlistRows, setSystemConfig } from '../db.js'
+import { deleteFederationConfigRaw, getFederationConfigRaw, setFederationConfigRaw } from '../db/federation.js'
+import { deleteSystemConfig } from '../db/system-config.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -52,28 +58,36 @@ vi.mock('../env.js', () => ({ updateEnvFile: vi.fn() }))
 import { writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+useTestDb()
+
+const SOURCE_EGRESS = ['source.example.com', 'shared.example.com']
+const MODEL_FALLBACK_KEYS = ['model_fallback_enabled', 'model_fallback_chain', 'model_fallback_revert_after_minutes']
+
 async function seedSourceFleet() {
   const now = Math.floor(Date.now() / 1000)
-  const db = getDb()
 
-  db.prepare(
+  await dbx.run(
     `INSERT INTO schedules (id, prompt, description, schedule, agent, type, enabled, tenant_id, created_at, updated_at)
-     VALUES ('morning-chain', 'p', 'd', '0 7 * * *', 'agent-a', 'task', 1, 'default', ?, ?)`
-  ).run(now, now)
+     VALUES ('morning-chain', 'p', 'd', '0 7 * * *', 'agent-a', 'task', 1, 'default', ?, ?)`,
+    now, now,
+  )
 
-  db.prepare(
+  await dbx.run(
     `INSERT INTO import_sources (id, type, path, label, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id)
-     VALUES ('local-docs', 'local', '/home/user/docs', 'Docs', 4, 1, ?, ?, ?, 'default')`
-  ).run(now, now, now)
+     VALUES ('local-docs', 'local', '/home/user/docs', 'Docs', 4, 1, ?, ?, ?, 'default')`,
+    now, now, now,
+  )
 
-  db.prepare(
+  await dbx.run(
     `INSERT INTO vault_ssh_keys (id, label, username, vault_key_id, public_key, fingerprint, key_type, created_at, tenant_id)
-     VALUES ('abc123', 'Deploy key', 'deploy', 'ssh-key-abc123', 'ssh-ed25519 AAAA test', 'SHA256:test', 'ed25519', ?, 'default')`
-  ).run(now)
-  db.prepare(
+     VALUES ('abc123', 'Deploy key', 'deploy', 'ssh-key-abc123', 'ssh-ed25519 AAAA test', 'SHA256:test', 'ed25519', ?, 'default')`,
+    now,
+  )
+  await dbx.run(
     `INSERT INTO vault_ssh_servers (id, name, host, port, username, ssh_key_id, description, tenant_id, created_at, updated_at)
-     VALUES ('srv-1', 'Prod server', 'prod.example.com', 22, 'deploy', 'abc123', NULL, 'default', ?, ?)`
-  ).run(now, now)
+     VALUES ('srv-1', 'Prod server', 'prod.example.com', 22, 'deploy', 'abc123', NULL, 'default', ?, ?)`,
+    now, now,
+  )
 
   writeFileSync(join(STORE_DIR, '.vault-key'), 'fake-vault-master-key-material', 'utf-8')
   writeFileSync(join(STORE_DIR, 'vault.json'), JSON.stringify({
@@ -86,19 +100,24 @@ async function seedSourceFleet() {
   await setSystemConfig('model_fallback_revert_after_minutes', '60')
   await setFederationConfigRaw(JSON.stringify({ enabled: true, systemId: 'source-system' }))
   writeFileSync(join(STORE_DIR, 'costops-config.json'), JSON.stringify({ version: 1, currency: 'USD', budgets: [] }), 'utf-8')
-  // egress_allowlist is DB-backed (migration 0056) -- every fresh initDatabase()
-  // call above already seeded the 199 baseline domains; these two are this
-  // test's own additions on top of that baseline.
+  // egress_allowlist is DB-backed (migration 0056) -- every fresh database above already
+  // carries the 199 baseline domains; these two are this test's own additions on top of that baseline.
   await insertEgressAllowlistEntry({ value: 'source.example.com', type: 'domain' })
   await insertEgressAllowlistEntry({ value: 'shared.example.com', type: 'domain' })
 }
 
+// The "fresh target": every row the source seed wrote is removed through the facade (so the synchronous caches follow),
+// the filesystem side is reset, and the target's own egress domains are added back.
 async function resetToFreshTarget(preserveEgressDomains: string[] | null) {
-  initDatabase(':memory:') // re-seeds the 199 baseline egress_allowlist domains fresh
+  await dbx.run('DELETE FROM schedules WHERE id = ?', 'morning-chain')
+  await dbx.run('DELETE FROM import_sources WHERE id = ?', 'local-docs')
+  await dbx.run('DELETE FROM vault_ssh_servers WHERE id = ?', 'srv-1')
+  await dbx.run('DELETE FROM vault_ssh_keys WHERE id = ?', 'abc123')
+  for (const key of MODEL_FALLBACK_KEYS) await deleteSystemConfig(key)
+  await deleteFederationConfigRaw()
+  await dbx.run(`DELETE FROM egress_allowlist WHERE type = 'domain' AND value IN (${SOURCE_EGRESS.map(() => '?').join(', ')})`, ...SOURCE_EGRESS)
   writeFileSync(join(STORE_DIR, 'vault.json'), JSON.stringify({ entries: [] }), 'utf-8')
   writeFileSync(join(STORE_DIR, '.vault-key'), '', 'utf-8')
-  // federation's system_config row is already absent after the fresh
-  // initDatabase(':memory:') above -- no file to reset.
   writeFileSync(join(STORE_DIR, 'costops-config.json'), '{}', 'utf-8')
   for (const domain of preserveEgressDomains ?? []) {
     await insertEgressAllowlistEntry({ value: domain, type: 'domain' })
@@ -106,7 +125,6 @@ async function resetToFreshTarget(preserveEgressDomains: string[] | null) {
 }
 
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
 })
 
@@ -136,18 +154,18 @@ describe('end-to-end: export a fully-populated source fleet, apply onto a fresh 
     expect(applied.imported.vaultSshServers).toBe(1)
 
     // P1: schedule landed, force-disabled
-    const schedule = getDb().prepare('SELECT * FROM schedules WHERE id = ?').get('morning-chain') as any
+    const schedule = await dbx.get('SELECT * FROM schedules WHERE id = ?', 'morning-chain') as any
     expect(schedule.enabled).toBe(0)
 
     // P2: import source landed, force-disabled, last_run_at cleared
-    const source = getDb().prepare('SELECT * FROM import_sources WHERE id = ?').get('local-docs') as any
+    const source = await dbx.get('SELECT * FROM import_sources WHERE id = ?', 'local-docs') as any
     expect(source.enabled).toBe(0)
     expect(source.last_run_at).toBeNull()
 
     // P4: SSH key metadata + server landed, and the actual secret was re-materialized
-    const key = getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').get('abc123') as any
+    const key = await dbx.get('SELECT * FROM vault_ssh_keys WHERE id = ?', 'abc123') as any
     expect(key.public_key).toContain('ssh-ed25519')
-    const server = getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').get('srv-1') as any
+    const server = await dbx.get('SELECT * FROM vault_ssh_servers WHERE id = ?', 'srv-1') as any
     expect(server.ssh_key_id).toBe('abc123')
     const targetVault = JSON.parse(readFileSync(join(STORE_DIR, 'vault.json'), 'utf-8'))
     expect(targetVault.entries.some((e: any) => e.id === 'ssh-key-abc123' && e.encrypted === 'FAKE-CIPHERTEXT')).toBe(true)
@@ -176,9 +194,9 @@ describe('end-to-end: export a fully-populated source fleet, apply onto a fresh 
     const secondApply = await importFleet(exported.data, { apply: true, vaultPassword: 'correct-horse-battery-staple' }) as any
     expect(secondApply.ok).toBe(true)
 
-    expect(getDb().prepare('SELECT * FROM schedules WHERE id = ?').all('morning-chain')).toHaveLength(1)
-    expect(getDb().prepare('SELECT * FROM import_sources WHERE id = ?').all('local-docs')).toHaveLength(1)
-    expect(getDb().prepare('SELECT * FROM vault_ssh_keys WHERE id = ?').all('abc123')).toHaveLength(1)
-    expect(getDb().prepare('SELECT * FROM vault_ssh_servers WHERE id = ?').all('srv-1')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM schedules WHERE id = ?', 'morning-chain')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM import_sources WHERE id = ?', 'local-docs')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM vault_ssh_keys WHERE id = ?', 'abc123')).toHaveLength(1)
+    expect(await dbx.all('SELECT * FROM vault_ssh_servers WHERE id = ?', 'srv-1')).toHaveLength(1)
   })
 })

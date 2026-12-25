@@ -8,7 +8,7 @@
  * mocks @huggingface/transformers instead and needs the real rerank()
  * implementation -- it cannot share a file with these).
  *
- * Uses real in-memory SQLite via db.js.
+ * Uses the real database via db.js (useTestDb).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
@@ -31,8 +31,11 @@ vi.mock('../logger.js', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 
-import { initDatabase, saveAgentMemory, hybridSearch } from '../db.js'
+import { dbx, saveAgentMemory, hybridSearch } from '../db.js'
 import type { Memory } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 function make768dBlobFixed(): Buffer {
   const buf = Buffer.allocUnsafe(768 * 4)
@@ -54,7 +57,6 @@ beforeEach(() => {
   mockRerank.mockClear()
   mockRerank.mockResolvedValue([])
   mockGetEffectiveSettingValue.mockImplementation((_key: string) => '0')
-  initDatabase(':memory:')
 })
 
 afterEach(() => {
@@ -64,8 +66,7 @@ afterEach(() => {
 describe('MEMORY_RERANK_ENABLED flag -- OFF (default)', () => {
   it('does not call reranker when flag is OFF and vector candidates exist', async () => {
     const m = await saveAgentMemory('agent-a', 'machine learning concepts', 'warm', 'ml')
-    const { getDb } = await import('../db.js')
-    getDb().prepare('UPDATE memories SET embedding_blob = ? WHERE id = ?').run(make768dBlobFixed(), m.id)
+    await dbx.run('UPDATE memories SET embedding_blob = ? WHERE id = ?', make768dBlobFixed(), m.id)
 
     // Simulate Ollama returning a valid query embedding
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -96,9 +97,8 @@ describe('MEMORY_RERANK_ENABLED flag -- ON', () => {
   it('invokes reranker when flag is ON and vector candidates exist', async () => {
     const m1 = await saveAgentMemory('agent-a', 'machine learning concepts', 'warm', 'ml')
     const m2 = await saveAgentMemory('agent-a', 'deep learning neural networks', 'warm', 'dl')
-    const { getDb } = await import('../db.js')
-    getDb().prepare('UPDATE memories SET embedding_blob = ? WHERE id = ?').run(make768dBlobFixed(), m1.id)
-    getDb().prepare('UPDATE memories SET embedding_blob = ? WHERE id = ?').run(make768dBlobFixed(), m2.id)
+    await dbx.run('UPDATE memories SET embedding_blob = ? WHERE id = ?', make768dBlobFixed(), m1.id)
+    await dbx.run('UPDATE memories SET embedding_blob = ? WHERE id = ?', make768dBlobFixed(), m2.id)
 
     const fakeReranked: Memory[] = [
       {
@@ -165,10 +165,8 @@ describe('hybridSearch reranker integration', () => {
     const m1 = await saveAgentMemory('agent-a', 'machine learning concepts', 'warm', 'ml')
     const m2 = await saveAgentMemory('agent-a', 'deep learning neural networks', 'warm', 'dl')
 
-    const { getDb } = await import('../db.js')
-    const db = getDb()
-    db.prepare('UPDATE memories SET embedding_blob = ? WHERE id = ?').run(make768dBlobRandom(), m1.id)
-    db.prepare('UPDATE memories SET embedding_blob = ? WHERE id = ?').run(make768dBlobRandom(), m2.id)
+    await dbx.run('UPDATE memories SET embedding_blob = ? WHERE id = ?', make768dBlobRandom(), m1.id)
+    await dbx.run('UPDATE memories SET embedding_blob = ? WHERE id = ?', make768dBlobRandom(), m2.id)
 
     const fakeReranked: Memory[] = [
       { id: m2.id, content: 'deep learning neural networks', agent_id: 'agent-a',

@@ -9,22 +9,18 @@
 //     to a PREVIOUS session, so a freshly restarted agent looked 400k+ deep;
 //   - status reports / completion reports an agent had sent stayed 'delivered'
 //     for good and were counted as dispatched work still awaiting a result.
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  initDatabase,
-  createAgentMessage,
-  markMessageDelivered,
-  getDispatchedPendingStats,
-  hasOpenInboundQuestion,
-  getDb,
+  createAgentMessage, markMessageDelivered, getDispatchedPendingStats, hasOpenInboundQuestion,
 } from '../db.js'
 import { streakBelongsToPreviousSession, SESSION_START_TOLERANCE_MS } from '../context-restart-gate.js'
 import { readContextTokensFromProjectDir, readContextTokensDetailed } from '../web/active-model.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+const { dbx } = useTestDb()
 
 const uniq = (p: string) => `${p}-${Date.now()}-${Math.floor(performance.now() * 1000)}`
 const HOUR_MS = 3_600_000
@@ -33,12 +29,18 @@ const CUTOFF_MS = 2 * HOUR_MS
 async function addMessage(from: string, to: string, content: string, opts: { ageSeconds?: number; deliver?: boolean } = {}): Promise<number> {
   const m = await createAgentMessage(from, to, content)
   if (opts.deliver !== false) await markMessageDelivered(m.id)
-  if (opts.ageSeconds) getDb().exec(`UPDATE agent_messages SET created_at = created_at - ${opts.ageSeconds} WHERE id = ${m.id}`)
+  if (opts.ageSeconds) await dbx.run('UPDATE agent_messages SET created_at = created_at - ? WHERE id = ?', opts.ageSeconds, m.id)
   return m.id
 }
 
 describe('getDispatchedPendingStats: only messages that await a result', () => {
   const now = () => Date.now()
+
+  // Somebody else's delegations, a fresh and an old one: no cell may count them.
+  beforeEach(async () => {
+    await addMessage('other-sender', 'other-peer', 'not yours')
+    await addMessage('other-sender', 'other-peer', 'not yours, old', { ageSeconds: 5 * 3600 })
+  })
 
   it('a delivered delegation counts', async () => {
     const exec = uniq('exec')
@@ -81,22 +83,26 @@ describe('getDispatchedPendingStats: only messages that await a result', () => {
 
 describe('hasOpenInboundQuestion: a stale inbound is not live work', () => {
   const nowSec = () => Math.floor(Date.now() / 1000)
-  function ledger(agent: string, direction: 'in' | 'out', createdAt: number): void {
-    getDb().prepare(
-      'INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(agent, 'chat', direction, String(Math.random()), 'x', createdAt)
+  async function ledger(agent: string, direction: 'in' | 'out', createdAt: number): Promise<void> {
+    await dbx.run('INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)', agent, 'chat', direction, String(Math.random()), 'x', createdAt)
   }
   const opts = () => ({ nowMs: Date.now(), staleCutoffMs: CUTOFF_MS })
 
+  // Other agents' rows: a fresh open question and a fresh reply, neither is the asked agent's.
+  beforeEach(async () => {
+    await ledger('other-asked', 'in', nowSec() - 30)
+    await ledger('other-answered', 'out', nowSec() - 5)
+  })
+
   it('a recent unanswered inbound is open', async () => {
     const a = uniq('q')
-    ledger(a, 'in', nowSec() - 60)
+    await ledger(a, 'in', nowSec() - 60)
     expect(await hasOpenInboundQuestion(a, opts())).toBe(true)
   })
 
   it('an unanswered inbound older than the cutoff no longer blocks (logging stopped months ago)', async () => {
     const a = uniq('q')
-    ledger(a, 'in', nowSec() - 100 * 24 * 3600)
+    await ledger(a, 'in', nowSec() - 100 * 24 * 3600)
     expect(await hasOpenInboundQuestion(a, opts())).toBe(false)
     // Legacy call shape (no cutoff): the old behaviour, untouched.
     expect(await hasOpenInboundQuestion(a)).toBe(true)
@@ -104,17 +110,17 @@ describe('hasOpenInboundQuestion: a stale inbound is not live work', () => {
 
   it('just inside the cutoff still blocks, at the cutoff it does not', async () => {
     const inside = uniq('q')
-    ledger(inside, 'in', nowSec() - (CUTOFF_MS / 1000) + 30)
+    await ledger(inside, 'in', nowSec() - (CUTOFF_MS / 1000) + 30)
     expect(await hasOpenInboundQuestion(inside, opts())).toBe(true)
     const edge = uniq('q')
-    ledger(edge, 'in', nowSec() - (CUTOFF_MS / 1000) - 1)
+    await ledger(edge, 'in', nowSec() - (CUTOFF_MS / 1000) - 1)
     expect(await hasOpenInboundQuestion(edge, opts())).toBe(false)
   })
 
   it('an answered inbound is closed either way', async () => {
     const a = uniq('q')
-    ledger(a, 'in', nowSec() - 120)
-    ledger(a, 'out', nowSec() - 60)
+    await ledger(a, 'in', nowSec() - 120)
+    await ledger(a, 'out', nowSec() - 60)
     expect(await hasOpenInboundQuestion(a, opts())).toBe(false)
   })
 })

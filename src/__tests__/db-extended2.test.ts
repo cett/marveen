@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { APP_TZ, ALLOWED_CHAT_ID } from '../config.js'
 import {
-  initDatabase, getDb,
+  dbx,
   // Session
   getSession, setSession, incrementSessionCount, clearSession,
   // Memory
@@ -20,8 +20,6 @@ import {
   listArchivedKanbanCards, listKanbanProjects, archiveKanbanCard, createKanbanCard,
   // Task runs
   appendTaskRun, listTaskRunHistory, getActiveScheduledTaskCount,
-  // Telegram history
-  saveTelegramMessage, getTelegramHistory,
   // Ideas
   listIdeas, getIdeaStatusCounts, createIdea, updateIdea, deleteIdea, listIdeaCategories,
   getIdeaComments, addIdeaComment, logIdeaStatusChange, getIdeaStatusLog,
@@ -31,38 +29,11 @@ import {
   computeSshKeyStatus, listVaultSshServers, getVaultSshServer,
   createVaultSshServer, updateVaultSshServer, deleteVaultSshServer,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-  // telegram_history is not in the baseline migration — create it for tests
-  getDb().exec(`
-    CREATE TABLE IF NOT EXISTS telegram_history (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      chat_id    TEXT NOT NULL,
-      message_id TEXT NOT NULL,
-      user_id    TEXT,
-      direction  TEXT NOT NULL CHECK(direction IN ('in','out')),
-      text       TEXT NOT NULL,
-      ts         INTEGER NOT NULL,
-      UNIQUE(chat_id, message_id)
-    )
-  `)
-})
-
-afterAll(() => {
-  const db = getDb()
-  db.exec("DELETE FROM sessions WHERE chat_id LIKE 'test-sess-%'")
-  db.exec("DELETE FROM memories WHERE agent_id LIKE 'db2-test-%'")
-  db.exec("DELETE FROM daily_logs WHERE agent_id LIKE 'db2-test-%'")
-  db.exec("DELETE FROM background_tasks WHERE agent_id LIKE 'db2-test-%'")
-  db.exec("DELETE FROM scheduled_tasks WHERE chat_id LIKE 'db2-test-%'")
-  db.exec("DELETE FROM kanban_cards WHERE id LIKE 'db2-card-%'")
-  db.exec("DELETE FROM task_runs WHERE name LIKE 'db2-task-%'")
-  db.exec("DELETE FROM telegram_history WHERE chat_id LIKE 'db2-tg-%'")
-  db.exec("DELETE FROM idea_box WHERE id LIKE 'db2-idea-%'")
-  db.exec("DELETE FROM vault_ssh_keys WHERE id LIKE 'db2-key-%'")
-  db.exec("DELETE FROM vault_ssh_servers WHERE id LIKE 'db2-srv-%'")
-})
+// Every test gets a fresh database (useTestDb), so the cleanup of the old file is not needed, and the seeding that ran once
+// per describe (beforeAll) runs before each test instead: a PostgreSQL clone is empty until the test writes to it.
+useTestDb()
 
 // --- Session management ---
 
@@ -96,7 +67,7 @@ describe('session functions', () => {
 // --- Memory functions ---
 
 describe('memory functions', () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await saveAgentMemory('db2-test-memo', 'Active task about integration tests', 'hot', 'testing,unit')
     await saveAgentMemory('db2-test-memo', 'Config preference: use vitest', 'warm', 'vitest,config')
     await saveAgentMemory('db2-test-memo', 'Old decision log', 'cold', 'history')
@@ -111,7 +82,7 @@ describe('memory functions', () => {
   it('touchMemory updates accessed_at', async () => {
     const mems = await getMemoriesForChat('chat-x', 10)
     await saveAgentMemory('db2-test-touch', 'Touchable memory', 'hot', '')
-    const all = getDb().prepare("SELECT id FROM memories WHERE agent_id = 'db2-test-touch'").all() as { id: number }[]
+    const all = await dbx.all<{ id: number }>("SELECT id FROM memories WHERE agent_id = 'db2-test-touch'")
     if (all.length > 0) {
       await expect(touchMemory(all[0].id)).resolves.toBeUndefined()
     }
@@ -122,7 +93,8 @@ describe('memory functions', () => {
   })
 
   it('touchMemoriesAccessed updates accessed_at for given ids', async () => {
-    const all = getDb().prepare("SELECT id FROM memories WHERE agent_id = 'db2-test-touch'").all() as { id: number }[]
+    await saveAgentMemory('db2-test-touch', 'Touchable memory', 'hot', '')
+    const all = await dbx.all<{ id: number }>("SELECT id FROM memories WHERE agent_id = 'db2-test-touch'")
     if (all.length > 0) {
       await expect(touchMemoriesAccessed(all.map(r => r.id))).resolves.toBeUndefined()
     }
@@ -165,21 +137,8 @@ describe('memory functions', () => {
     expect(globalAfter.total).toBe(globalBefore.total + 2)
   })
 
-  it('getMemoryStats.withEmbedding counts embedding_blob, not just the legacy JSON column', async () => {
-    const db = getDb()
-    // Simulate the post-0005-migration state: a memory whose vector lives in the
-    // binary embedding_blob column, with the legacy `embedding` JSON column NULL.
-    const before = (await getMemoryStats()).withEmbedding
-    // 768-dim to satisfy the vec_memories(embedding FLOAT[768]) insert trigger.
-    const buf = Buffer.from(new Float32Array(768).fill(0.1).buffer)
-    db.prepare(
-      "INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, agent_id, category, embedding, embedding_blob) VALUES ('c', 'blob-only vector', 'semantic', 1.0, unixepoch(), unixepoch(), 'stat-blob-test', 'warm', NULL, ?)"
-    ).run(buf)
-    expect((await getMemoryStats()).withEmbedding).toBe(before + 1)
-  })
-
   it('updateMemory updates content and returns true', async () => {
-    const all = getDb().prepare("SELECT id FROM memories WHERE agent_id = 'db2-test-memo' LIMIT 1").all() as { id: number }[]
+    const all = await dbx.all<{ id: number }>("SELECT id FROM memories WHERE agent_id = 'db2-test-memo' LIMIT 1")
     if (all.length > 0) {
       const ok = await updateMemory(all[0].id, 'Updated content text', 'warm', 'db2-test-memo', 'updated')
       expect(ok).toBe(true)
@@ -192,19 +151,37 @@ describe('memory functions', () => {
   })
 })
 
+// --- Embedding stats ---
+
+// Not in the 'memory functions' describe: its beforeEach saves rows with saveAgentMemory, which writes the embedding in
+// the background (fire-and-forget), so a seeded row can land during the count and the cell would race.
+describe('memory embedding stats', () => {
+  it('getMemoryStats.withEmbedding counts embedding_blob, not just the legacy JSON column', async () => {
+    // Simulate the post-0005-migration state: a memory whose vector lives in the
+    // binary embedding_blob column, with the legacy `embedding` JSON column NULL.
+    const before = (await getMemoryStats()).withEmbedding
+    // 768-dim: the SQLite build checks it with the vec_memories(embedding FLOAT[768]) insert trigger; PostgreSQL stores the bytes as bytea.
+    const buf = Buffer.from(new Float32Array(768).fill(0.1).buffer)
+    await dbx.run(
+      "INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, agent_id, category, embedding, embedding_blob) VALUES ('c', 'blob-only vector', 'semantic', 1.0, EXTRACT(EPOCH FROM now())::bigint, EXTRACT(EPOCH FROM now())::bigint, 'stat-blob-test', 'warm', NULL, ?)",
+      buf,
+    )
+    expect((await getMemoryStats()).withEmbedding).toBe(before + 1)
+  })
+})
+
 // --- Memory pagination (#861) ---
 
 describe('getAgentMemories / getMemoriesForChat pagination', () => {
   const AGENT = 'db2-page-agent'
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     for (let i = 0; i < 25; i++) {
       await saveAgentMemory(AGENT, `page memory ${i}`, 'warm', '')
     }
-  })
-
-  afterAll(() => {
-    getDb().exec(`DELETE FROM memories WHERE agent_id = '${AGENT}'`)
+    // Every row gets the same accessed_at, so ORDER BY accessed_at alone leaves the order of the
+    // rows open. The pages must then still come out newest insert first (id DESC).
+    await dbx.run('UPDATE memories SET accessed_at = 1000 WHERE agent_id = ?', AGENT)
   })
 
   it('countAgentMemories reports a total independent of limit, not just the page length', async () => {
@@ -228,6 +205,8 @@ describe('getAgentMemories / getMemoriesForChat pagination', () => {
 
     const unpaged = await getAgentMemories(AGENT, 30)
     expect([...ids1, ...ids2, ...ids3]).toEqual(unpaged.map(m => m.id))
+    const newestFirst = [...ids1, ...ids2, ...ids3]
+    expect(newestFirst).toEqual([...newestFirst].sort((a, b) => b - a))
   })
 
   it('an out-of-range offset returns an empty page but keeps the real total', async () => {
@@ -247,6 +226,8 @@ describe('getAgentMemories / getMemoriesForChat pagination', () => {
     // not chat_id (every saveAgentMemory row shares the same ALLOWED_CHAT_ID),
     // so the count here is exact regardless of what other tests in this file
     // have already inserted.
+    // Same tie as above, for every warm row of this chat: the window has to come out id DESC.
+    await dbx.run('UPDATE memories SET accessed_at = 1000 WHERE chat_id = ? AND category = ?', ALLOWED_CHAT_ID, 'warm')
     const totalWarm = await countMemoriesForChat(ALLOWED_CHAT_ID, undefined, 'warm')
     expect(totalWarm).toBeGreaterThanOrEqual(25)
 
@@ -254,6 +235,9 @@ describe('getAgentMemories / getMemoriesForChat pagination', () => {
     const page2 = await getMemoriesForChat(ALLOWED_CHAT_ID, 10, undefined, 'warm', 10)
     const unpaged = await getMemoriesForChat(ALLOWED_CHAT_ID, 20, undefined, 'warm', 0)
     expect([...page1, ...page2].map(m => m.id)).toEqual(unpaged.map(m => m.id))
+    const everyWarm = (await getMemoriesForChat(ALLOWED_CHAT_ID, totalWarm, undefined, 'warm', 0)).map(m => m.id)
+    expect(everyWarm).toEqual([...everyWarm].sort((a, b) => b - a))
+    expect(unpaged.map(m => m.id)).toEqual(everyWarm.slice(0, 20))
   })
 })
 
@@ -270,6 +254,7 @@ describe('daily log functions', () => {
   })
 
   it('getDailyLogDates returns distinct dates', async () => {
+    await appendDailyLog('db2-test-logs', 'Dated entry')
     const dates = await getDailyLogDates('db2-test-logs')
     expect(Array.isArray(dates)).toBe(true)
     expect(dates.length).toBeGreaterThanOrEqual(1)
@@ -284,10 +269,14 @@ describe('daily log functions', () => {
 // --- Background tasks ---
 
 describe('background task functions', () => {
+  beforeEach(async () => {
+    await createBackgroundTaskAtomic('db2-bg-1', 'db2-test-agent', 'run tests', 'sess-x', 5)
+  })
+
   it('createBackgroundTaskAtomic creates a task when under concurrency limit', async () => {
-    const task = await createBackgroundTaskAtomic('db2-bg-1', 'db2-test-agent', 'run tests', 'sess-x', 5)
+    const task = await createBackgroundTaskAtomic('db2-bg-create', 'db2-test-agent', 'run tests', 'sess-x', 5)
     expect(task).not.toBeNull()
-    expect(task?.id).toBe('db2-bg-1')
+    expect(task?.id).toBe('db2-bg-create')
     expect(task?.status).toBe('running')
   })
 
@@ -337,11 +326,15 @@ describe('background task functions', () => {
 describe('scheduled task functions', () => {
   const taskId = 'db2-sched-1'
 
+  beforeEach(async () => {
+    await createTask(taskId, 'db2-test-chat', 'daily check', '0 9 * * *', Math.floor(Date.now() / 1000) + 3600)
+  })
+
   it('createTask + getTask roundtrip', async () => {
     const nextRun = Math.floor(Date.now() / 1000) + 3600
-    await createTask(taskId, 'db2-test-chat', 'daily check', '0 9 * * *', nextRun)
-    const t = await getTask(taskId)
-    expect(t?.id).toBe(taskId)
+    await createTask('db2-sched-create', 'db2-test-chat', 'daily check', '0 9 * * *', nextRun)
+    const t = await getTask('db2-sched-create')
+    expect(t?.id).toBe('db2-sched-create')
     expect(t?.status).toBe('active')
   })
 
@@ -382,6 +375,7 @@ describe('scheduled task functions', () => {
   })
 
   it('deleteTask removes the task', async () => {
+    await createTask('db2-sched-due', 'db2-test-chat', 'overdue', '* * * * *', Math.floor(Date.now() / 1000) - 60)
     const ok = await deleteTask('db2-sched-due')
     expect(ok).toBe(true)
     expect(await getTask('db2-sched-due')).toBeUndefined()
@@ -398,8 +392,11 @@ describe('scheduled task functions', () => {
 // --- Kanban extended ---
 
 describe('kanban extended functions', () => {
-  it('listKanbanCardsSummary returns cards with required fields', async () => {
+  beforeEach(async () => {
     await createKanbanCard({ id: 'db2-card-1', title: 'Test card', status: 'planned', priority: 'normal' })
+  })
+
+  it('listKanbanCardsSummary returns cards with required fields', async () => {
     const summary = await listKanbanCardsSummary()
     expect(Array.isArray(summary)).toBe(true)
     const card = summary.find(c => c.id === 'db2-card-1')
@@ -409,8 +406,7 @@ describe('kanban extended functions', () => {
   it('markKanbanCardDispatched marks a card as dispatched', async () => {
     const ok = await markKanbanCardDispatched('db2-card-1')
     expect(ok).toBe(true)
-    const db = getDb()
-    const row = db.prepare("SELECT dispatched_at FROM kanban_cards WHERE id = 'db2-card-1'").get() as any
+    const row = await dbx.get<any>("SELECT dispatched_at FROM kanban_cards WHERE id = 'db2-card-1'")
     expect(row?.dispatched_at).not.toBeNull()
   })
 
@@ -420,10 +416,10 @@ describe('kanban extended functions', () => {
   })
 
   it('unarchiveKanbanCard restores an archived card', async () => {
+    await archiveKanbanCard('db2-card-1')
     const ok = await unarchiveKanbanCard('db2-card-1')
     expect(ok).toBe(true)
-    const db = getDb()
-    const row = db.prepare("SELECT archived_at FROM kanban_cards WHERE id = 'db2-card-1'").get() as any
+    const row = await dbx.get<any>("SELECT archived_at FROM kanban_cards WHERE id = 'db2-card-1'")
     expect(row?.archived_at).toBeNull()
   })
 
@@ -443,6 +439,10 @@ describe('kanban extended functions', () => {
 // --- Task runs ---
 
 describe('task run functions', () => {
+  beforeEach(async () => {
+    await appendTaskRun('db2-task-heartbeat', 'agent-a', 'fired')
+  })
+
   it('appendTaskRun inserts a run entry', async () => {
     await appendTaskRun('db2-task-heartbeat', 'agent-a', 'fired')
     const history = await listTaskRunHistory('db2-task-heartbeat', 10)
@@ -456,37 +456,20 @@ describe('task run functions', () => {
   })
 })
 
-// --- Telegram history ---
-
-describe('telegram history functions', () => {
-  it('saveTelegramMessage + getTelegramHistory roundtrip', async () => {
-    await saveTelegramMessage('db2-tg-chat1', 'msg-1', 'in', 'Hello from user', 'user-999')
-    await saveTelegramMessage('db2-tg-chat1', 'msg-2', 'out', 'Hello back!', undefined)
-    const history = await getTelegramHistory('db2-tg-chat1', 50)
-    expect(history.length).toBeGreaterThanOrEqual(2)
-    expect(history.some(h => h.text === 'Hello from user')).toBe(true)
-  })
-
-  it('INSERT OR IGNORE prevents duplicate message_ids', async () => {
-    await saveTelegramMessage('db2-tg-chat1', 'msg-1', 'in', 'Duplicate attempt')
-    const history = await getTelegramHistory('db2-tg-chat1', 50)
-    const msgOnes = history.filter(h => h.message_id === 'msg-1')
-    expect(msgOnes.length).toBe(1)
-  })
-
-  it('getTelegramHistory returns empty for unknown chat', async () => {
-    const history = await getTelegramHistory('db2-tg-unknown-x99', 10)
-    expect(history).toEqual([])
-  })
-})
+// The telegram history cells (saveTelegramMessage, getTelegramHistory) are removed: the functions have no caller in the
+// product code, and no migration creates telegram_history, so the cells tested dead code that needed a table made by the test.
 
 // --- Ideas ---
 
 describe('idea box functions', () => {
-  it('createIdea + listIdeas roundtrip', async () => {
+  beforeEach(async () => {
     await createIdea({ id: 'db2-idea-1', title: 'Great idea', description: 'Details here', category: 'Fejlesztes', status: 'new', source: 'agent-a', kanban_id: null, impact: 4, effort: 2, tenant_id: 'default' })
+  })
+
+  it('createIdea + listIdeas roundtrip', async () => {
+    await createIdea({ id: 'db2-idea-rt', title: 'Roundtrip idea', description: null, category: 'Fejlesztes', status: 'new', source: 'agent-a', kanban_id: null, impact: null, effort: null, tenant_id: 'default' })
     const { items: ideas } = await listIdeas()
-    expect(ideas.some(i => i.id === 'db2-idea-1')).toBe(true)
+    expect(ideas.some(i => i.id === 'db2-idea-rt')).toBe(true)
   })
 
   it('listIdeas filters by status', async () => {
@@ -569,6 +552,8 @@ describe('idea box functions', () => {
   })
 
   it('getIdeaStatusCounts tallies by status, tenant-scoped', async () => {
+    await createIdea({ id: 'db2-idea-c1', title: 'C1', description: null, category: 'Egyeb', status: 'new', source: 'agent-a', kanban_id: null, impact: null, effort: null, tenant_id: 'default' })
+    await createIdea({ id: 'db2-idea-c2', title: 'C2', description: null, category: 'Egyeb', status: 'new', source: 'agent-a', kanban_id: null, impact: null, effort: null, tenant_id: 'default' })
     const counts = await getIdeaStatusCounts('default')
     expect(counts.new).toBeGreaterThanOrEqual(2)
     expect(typeof counts.kanban).toBe('number')
@@ -578,6 +563,28 @@ describe('idea box functions', () => {
 // --- Vault SSH ---
 
 describe('vault SSH functions', () => {
+  beforeEach(async () => {
+    await createVaultSshKey({
+      id: 'db2-key-1',
+      label: 'Test Key',
+      username: 'root',
+      vault_key_id: 'vault-key-abc',
+      public_key: 'ssh-rsa AAAAB3N...',
+      fingerprint: 'SHA256:abc',
+      key_type: 'ed25519',
+      tenant_id: 'default',
+    })
+    await createVaultSshServer({
+      id: 'db2-srv-1',
+      name: 'Test Server',
+      host: '192.168.1.1',
+      port: 22,
+      username: 'deploy',
+      description: 'Test server',
+      tenant_id: 'default',
+    })
+  })
+
   it('computeSshKeyStatus returns "missing" for null key', () => {
     const server: any = { ssh_key_id: null }
     expect(computeSshKeyStatus(server)).toBe('missing')
@@ -590,18 +597,18 @@ describe('vault SSH functions', () => {
 
   it('createVaultSshKey + getVaultSshKey roundtrip', async () => {
     const key = await createVaultSshKey({
-      id: 'db2-key-1',
-      label: 'Test Key',
+      id: 'db2-key-rt',
+      label: 'Roundtrip Key',
       username: 'root',
-      vault_key_id: 'vault-key-abc',
+      vault_key_id: 'vault-key-rt',
       public_key: 'ssh-rsa AAAAB3N...',
-      fingerprint: 'SHA256:abc',
+      fingerprint: 'SHA256:rt',
       key_type: 'ed25519',
       tenant_id: 'default',
     })
-    expect(key.id).toBe('db2-key-1')
-    const retrieved = await getVaultSshKey('db2-key-1')
-    expect(retrieved?.label).toBe('Test Key')
+    expect(key.id).toBe('db2-key-rt')
+    const retrieved = await getVaultSshKey('db2-key-rt')
+    expect(retrieved?.label).toBe('Roundtrip Key')
   })
 
   it('listVaultSshKeys returns created key', async () => {
@@ -635,19 +642,19 @@ describe('vault SSH functions', () => {
 
   it('createVaultSshServer + getVaultSshServer roundtrip', async () => {
     const server = await createVaultSshServer({
-      id: 'db2-srv-1',
-      name: 'Test Server',
-      host: '192.168.1.1',
+      id: 'db2-srv-rt',
+      name: 'Roundtrip Server',
+      host: '192.168.1.3',
       port: 22,
       username: 'deploy',
-      description: 'Test server',
+      description: 'Roundtrip server',
       tenant_id: 'default',
     })
-    expect(server.id).toBe('db2-srv-1')
+    expect(server.id).toBe('db2-srv-rt')
     expect(server.ssh_key_id).toBeNull()
     expect(server.tenant_id).toBe('default')
-    const retrieved = await getVaultSshServer('db2-srv-1')
-    expect(retrieved?.name).toBe('Test Server')
+    const retrieved = await getVaultSshServer('db2-srv-rt')
+    expect(retrieved?.name).toBe('Roundtrip Server')
   })
 
   it('listVaultSshServers returns created server', async () => {

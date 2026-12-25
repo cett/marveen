@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase, createAgentMessage,
+  createAgentMessage,
   markMessageDone, markMessageFailed, getAgentMessage, listAgentMessages,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // Contract tests for the completion-notification feature.
 //
@@ -14,12 +15,14 @@ import {
 //   3. The notification message is created with the right from/to/content
 //   4. self-messages do not create a notification
 
-beforeAll(() => { initDatabase(':memory:') })
+useTestDb()
 
 describe('completion-notification contract', () => {
   it('getAgentMessage returns the saved message after markMessageDone', async () => {
+    const bystander = await createAgentMessage('orin', 'dex', 'Unrelated task')
     const msg = await createAgentMessage('orin', 'dex', 'Research something')
     expect(await markMessageDone(msg.id, 'Done: result')).toBe(true)
+    expect(await getAgentMessage(bystander.id)).toMatchObject({ status: 'pending', result: null })
     const fetched = await getAgentMessage(msg.id)
     expect(fetched).toBeDefined()
     expect(fetched!.from_agent).toBe('orin')
@@ -55,8 +58,10 @@ describe('completion-notification contract', () => {
   })
 
   it('failed message also triggers notification with status:failed', async () => {
+    const bystander = await createAgentMessage('orin', 'lex', 'Unrelated task')
     const msg = await createAgentMessage('orin', 'lex', 'Some task')
     await markMessageFailed(msg.id, 'Network error')
+    expect(await getAgentMessage(bystander.id)).toMatchObject({ status: 'pending', result: null })
     const failed = (await getAgentMessage(msg.id))!
     expect(failed.status).toBe('failed')
 

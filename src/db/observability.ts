@@ -4,7 +4,7 @@
 import { vecExtensionLoaded } from './connection.js'
 import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
-import { forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
+import { forNoKeyUpdate, forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
 import { DashboardUser, DashboardUserPublic, lockAdminRows } from './sessions.js'
@@ -98,6 +98,8 @@ export async function runMemoryMaintenance(opts: {
 
     // Log warm->cold transitions before UPDATE so memory_versions has an audit trail.
     // SELECT candidates first (same WHERE as the UPDATE below), then bulk-insert versions.
+    // Both candidate reads lock their rows: an overlapping run waits here and, once this one commits, no longer matches
+    // the moved rows, so a move is logged once. No ORDER BY: the rows are locked in the order the UPDATE locked them.
     type CandRow = { id: number; content: string; keywords: string | null }
     const warmToColdCandidates = await tx.all<CandRow>(`
       SELECT id, content, keywords FROM memories
@@ -108,6 +110,7 @@ export async function runMemoryMaintenance(opts: {
           WHERE span_reads.memory_id = memories.id
             AND span_reads.read_at > ?
         )
+      ${forNoKeyUpdate()}
     `, warmCutoff, warmCutoff)
 
     if (warmToColdCandidates.length > 0) {
@@ -141,6 +144,7 @@ export async function runMemoryMaintenance(opts: {
           GROUP BY memory_id
           HAVING COUNT(DISTINCT agent_id) >= ?
         )
+      ${forNoKeyUpdate()}
     `, coldCutoff, minAgents)
 
     if (coldToWarmCandidates.length > 0) {

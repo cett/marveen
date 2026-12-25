@@ -84,9 +84,6 @@
     "no-misused-promises": 19,
     "require-await": 14
   },
-  "src/__tests__/import-memories.test.ts": {
-    "require-await": 1
-  },
   "src/__tests__/import-strip-markup-entities.test.ts": {
     "require-await": 2
   },
@@ -170,9 +167,6 @@
   },
   "src/__tests__/token-identity-gate-http.test.ts": {
     "no-misused-promises": 1
-  },
-  "src/__tests__/token-usage-collect.test.ts": {
-    "require-await": 4
   },
   "src/__tests__/update-checker-coverage.test.ts": {
     "require-await": 1

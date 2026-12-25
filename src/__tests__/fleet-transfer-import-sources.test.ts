@@ -3,13 +3,17 @@
 // Previously dropped outright -- a fleet migration lost every configured
 // import source, silently, with no warning.
 //
-// Uses the REAL db.ts (in-memory SQLite) so exportFleet()/importFleet() exercise
-// real SQL against the real import_sources schema, and the REAL node:fs (pointed
+// Uses the REAL db (one clone per test through useTestDb) so exportFleet()/importFleet()
+// exercise real SQL against the real import_sources schema, and the REAL node:fs (pointed
 // at a throwaway temp dir via PROJECT_ROOT/STORE_DIR) rather than a mocked fs --
 // see fleet-transfer-schedules.test.ts for why a mocked fs is unsafe here (it
 // would also break db-migrations.ts's real migration-file loading).
+//
+// PostgreSQL module run: the "fresh target" the SQLite version made by re-opening an empty
+// database is made by removing the import rows of the test (the tables the import writes).
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -50,6 +54,8 @@ vi.mock('../config.js', () => ({
 vi.mock('../web/vault-bindings.js', () => ({ getBindings: () => [] }))
 vi.mock('../env.js', () => ({ updateEnvFile: vi.fn() }))
 
+useTestDb()
+
 const MINIMAL_FLEET_FIELDS = {
   schemaVersion: 1,
   exportedAt: '2026-01-01T00:00:00.000Z',
@@ -65,17 +71,16 @@ const MINIMAL_FLEET_FIELDS = {
   dashboardSettings: { autonomy: {}, autoRestart: {}, agentsDesired: {}, norbertPersonal: {} },
 }
 
-function insertImportSource(overrides: Partial<{
+async function insertImportSource(overrides: Partial<{
   id: string; type: string; path: string; enabled: number; last_run_at: number | null
   vault_token_ref: string | null; confluence_email: string | null; base_url: string | null; tenant_id: string
 }> = {}) {
   const now = Math.floor(Date.now() / 1000)
-  getDb().prepare(
+  await dbx.run(
     `INSERT INTO import_sources
      (id, type, path, label, interval_hours, enabled, last_run_at, created_at, updated_at,
       tenant_id, vault_token_ref, confluence_email, base_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     overrides.id ?? 'local-docs',
     overrides.type ?? 'local',
     overrides.path ?? '/home/user/docs',
@@ -91,16 +96,21 @@ function insertImportSource(overrides: Partial<{
   )
 }
 
+// The fresh target: the import tables are emptied through the facade, as a new database would have them.
+async function freshTarget() {
+  await dbx.run('DELETE FROM import_memories')
+  await dbx.run('DELETE FROM import_sources')
+}
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
 })
 
 describe('exportFleet -- importSources', () => {
   it('exports every import_sources row, force-disabled with last_run_at cleared', async () => {
     const { exportFleet } = await import('../web/fleet-transfer.js')
-    insertImportSource({ id: 'local-docs', enabled: 1 })
-    insertImportSource({
+    await insertImportSource({ id: 'local-docs', enabled: 1 })
+    await insertImportSource({
       id: 'conf-space', type: 'confluence', path: 'MYSPACE', enabled: 1,
       vault_token_ref: 'conf-token-1', confluence_email: 'user@example.com', base_url: 'https://example.atlassian.net',
     })
@@ -119,10 +129,10 @@ describe('exportFleet -- importSources', () => {
 describe('importFleet -- importSources', () => {
   it('dry-run reports the source as new and warns about disabled/vault-dependent re-enable', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    insertImportSource({ id: 'local-docs' })
+    await insertImportSource({ id: 'local-docs' })
     const exported = await exportFleet()
 
-    initDatabase(':memory:') // fresh target -- no sources yet
+    await freshTarget() // fresh target -- no sources yet
 
     const dry = await importFleet(exported.data, { apply: false }) as any
     expect(dry.wouldCreate.importSources).toBe(1)
@@ -131,19 +141,19 @@ describe('importFleet -- importSources', () => {
 
   it('apply inserts the source disabled with last_run_at cleared, preserving config fields', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    insertImportSource({
+    await insertImportSource({
       id: 'conf-space', type: 'confluence', path: 'MYSPACE', enabled: 1, last_run_at: 1700000000,
       vault_token_ref: 'conf-token-1', confluence_email: 'user@example.com', base_url: 'https://example.atlassian.net',
     })
     const exported = await exportFleet()
 
-    initDatabase(':memory:') // fresh target
+    await freshTarget() // fresh target
 
     const applied = await importFleet(exported.data, { apply: true }) as any
     expect(applied.ok).toBe(true)
     expect(applied.imported.importSources).toBe(1)
 
-    const row = getDb().prepare('SELECT * FROM import_sources WHERE id = ?').get('conf-space') as any
+    const row = await dbx.get('SELECT * FROM import_sources WHERE id = ?', 'conf-space') as any
     expect(row).toBeTruthy()
     expect(row.enabled).toBe(0)
     expect(row.last_run_at).toBeNull()
@@ -156,14 +166,14 @@ describe('importFleet -- importSources', () => {
 
   it('is idempotent on id -- re-applying the same export does not duplicate the row', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    insertImportSource({ id: 'local-docs' })
+    await insertImportSource({ id: 'local-docs' })
     const exported = await exportFleet()
 
-    initDatabase(':memory:')
+    await freshTarget()
     await importFleet(exported.data, { apply: true })
     await importFleet(exported.data, { apply: true })
 
-    const rows = getDb().prepare('SELECT * FROM import_sources WHERE id = ?').all('local-docs') as any[]
+    const rows = await dbx.all('SELECT * FROM import_sources WHERE id = ?', 'local-docs') as any[]
     expect(rows).toHaveLength(1)
   })
 
@@ -178,25 +188,26 @@ describe('importFleet -- importSources', () => {
     })
     const applied = await importFleet(fleetJson, { apply: true }) as any
     expect(applied.ok).toBe(true)
-    expect(getDb().prepare('SELECT * FROM import_sources WHERE id = ?').get('bad-row')).toBeUndefined()
-    expect(getDb().prepare('SELECT * FROM import_sources WHERE id = ?').get('good-row')).toBeTruthy()
+    expect(await dbx.get('SELECT * FROM import_sources WHERE id = ?', 'bad-row')).toBeUndefined()
+    expect(await dbx.get('SELECT * FROM import_sources WHERE id = ?', 'good-row')).toBeTruthy()
   })
 
   it('does not migrate import_memories content along with the source', async () => {
     const { exportFleet, importFleet } = await import('../web/fleet-transfer.js')
-    insertImportSource({ id: 'local-docs' })
+    await insertImportSource({ id: 'local-docs' })
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(
+    await dbx.run(
       `INSERT INTO import_memories (id, source_id, file_path, file_name, content_hash, content, last_seen_at, created_at, updated_at)
-       VALUES ('mem-1', 'local-docs', '/home/user/docs/a.md', 'a.md', 'hash1', 'content', ?, ?, ?)`
-    ).run(now, now, now)
+       VALUES ('mem-1', 'local-docs', '/home/user/docs/a.md', 'a.md', 'hash1', 'content', ?, ?, ?)`,
+      now, now, now,
+    )
 
     const exported = await exportFleet()
     const fleet = JSON.parse(exported.data)
     expect(fleet.importMemories).toBeUndefined()
 
-    initDatabase(':memory:')
+    await freshTarget()
     await importFleet(exported.data, { apply: true })
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM import_memories').get() as any).toEqual({ n: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM import_memories')).toEqual({ n: 0 })
   })
 })
