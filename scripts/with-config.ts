@@ -25,7 +25,6 @@ const SCRIPTS = [
   'claude-plan-rotate-check',
   'regen-skills',
   'tenant-count',
-  'eval/recall-eval-pg',
 ] as const
 
 const name = process.argv[2]

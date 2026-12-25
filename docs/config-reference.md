@@ -284,12 +284,11 @@ MARVEEN_ names that the scripts in `scripts/` mention and the application does n
 | `MARVEEN_MEM_WARN_PCT` | operator | Memory percentage at which the memory gate warns; default 80. | scripts/fleet-memory-gate.sh |
 | `MARVEEN_NOTIFY_TO` | test | Recipient key that the digest email test clears from its environment. | scripts/__tests__/send-digest-email.test.py |
 | `MARVEEN_PG` | test | Prefix the tests use to remove every PostgreSQL variable from a child environment. It is not a variable. | scripts/__tests__/context-watchdog-pg.test.py, scripts/__tests__/context-watchdog.test.py, scripts/__tests__/doctor-pg-env.test.sh, scripts/__tests__/hook-pg-reads.test.py, scripts/__tests__/tenant_route_stub.py, scripts/doctor.sh, scripts/hooks/auth-admin-gate.py, scripts/pg-installer-step.sh |
-| `MARVEEN_PG_EVAL_URL` | secret | Admin connection URL of the PostgreSQL recall evaluation. The value is never shown. | scripts/eval/README.md, scripts/eval/recall-eval-pg.ts |
 | `MARVEEN_PG_TEST_BIN` | test | Path of the PostgreSQL binaries for the local test cluster; the cluster test replaces it with a stub. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
 | `MARVEEN_PG_TEST_DIR` | test | Directory of the local PostgreSQL test cluster. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
 | `MARVEEN_PG_TEST_LOCALE` | test | Locale of the local PostgreSQL test cluster; default en_US.UTF-8. | scripts/pg-test-cluster.sh |
 | `MARVEEN_PG_TEST_PORT` | test | Port of the local PostgreSQL test cluster. | scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
-| `MARVEEN_PG_TEST_URL` | test | Connection URL of the PostgreSQL test server. The value is never shown. | scripts/__tests__/hook-send-identity.test.py, scripts/__tests__/pg-test-cluster.test.sh, scripts/eval/recall-eval-pg.ts, scripts/pg-test-cluster.sh |
+| `MARVEEN_PG_TEST_URL` | test | Connection URL of the PostgreSQL test server. The value is never shown. | scripts/__tests__/hook-send-identity.test.py, scripts/__tests__/pg-test-cluster.test.sh, scripts/pg-test-cluster.sh |
 | `MARVEEN_PROBE_URL` | internal | URL the PostgreSQL installer step passes to its probe script. | scripts/pg-installer-step.sh, scripts/pg-probe.mjs |
 | `MARVEEN_PROD_CHECKOUT_OK` | switch | When 1, lets a checkout run in the production tree (guard hook override). | scripts/install-prod-tree-guard-hook.sh |
 | `MARVEEN_PROD_COMMIT_OK` | switch | When 1, lets a commit go into the production tree (guard hook override). | scripts/install-prod-tree-guard-hook.sh |
