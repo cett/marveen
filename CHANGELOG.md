@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### PostgreSQL: the route filter of the RBAC shadow log works
+
+- `GET /api/v1/rbac/shadow-log?route=...` answered an error on PostgreSQL (the query used a function only SQLite has). It filters by substring again.
+
 ### Workspace: the expiry sweep no longer removes a document saved during it
 
 - **[API]** Only the agent that owns a workspace document can change, overwrite (same `doc_key`) or delete it. `POST`, `PATCH` and `DELETE /api/workspace` answer 403 (`code: not_document_owner`) for another agent's document, the main agent's token included. The operator (dashboard login for delete, browser or operator token) can still do all of them. A token that names no agent and is not admin can no longer write.

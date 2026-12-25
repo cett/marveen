@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, createTenant, updateTenant, getTenantForMainAgent, setTenantAgentAvailability, getTenantsForAgent } from '../db.js'
-import { getDb } from '../db.js'
+import { createTenant, updateTenant, getTenantForMainAgent, setTenantAgentAvailability, getTenantsForAgent, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // getTenantForMainAgent/getTenantsForAgent back the Agents screen's tenant
-// main-agent badge and tenant visibility chips. Real in-memory SQLite so a
-// broken query is caught even when route-level tests mock db.js entirely.
+// main-agent badge and tenant visibility chips. Real database so a broken query
+// is caught even when route-level tests mock db.js entirely.
+//
+// Every filter cell has a row of ANOTHER agent or tenant in place: a query that
+// drops its filter must return that row and turn the cell red.
+
+useTestDb()
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await createTenant('other-co', 'Other Co')
 })
@@ -15,29 +19,31 @@ beforeEach(async () => {
 // updateTenant() also accepts main_agent_id (see 'updateTenant' describe
 // block below); these tests predate that and just set the column directly
 // to keep getTenantForMainAgent/getTenantsForAgent coverage independent of it.
-function setMainAgent(tenantId: string, agentId: string | null): void {
-  getDb().prepare('UPDATE tenants SET main_agent_id = ? WHERE id = ?').run(agentId, tenantId)
+async function setMainAgent(tenantId: string, agentId: string | null): Promise<void> {
+  await dbx.run('UPDATE tenants SET main_agent_id = ? WHERE id = ?', agentId, tenantId)
 }
 
 describe('getTenantForMainAgent', () => {
   it('returns undefined when no tenant designates this agent as main', async () => {
+    await setMainAgent('other-co', 'agent-other')
     expect(await getTenantForMainAgent('agent-a')).toBeUndefined()
   })
 
   it('returns the tenant whose main_agent_id matches', async () => {
-    setMainAgent('acme', 'agent-a')
+    await setMainAgent('other-co', 'agent-other')
+    await setMainAgent('acme', 'agent-a')
     const tenant = await getTenantForMainAgent('agent-a')
     expect(tenant?.id).toBe('acme')
     expect(tenant?.display_name).toBe('Acme')
   })
 
   it('does not match a different agent', async () => {
-    setMainAgent('acme', 'agent-a')
+    await setMainAgent('acme', 'agent-a')
     expect(await getTenantForMainAgent('agent-b')).toBeUndefined()
   })
 
   it('excludes a disabled tenant even if main_agent_id still points at this agent', async () => {
-    setMainAgent('acme', 'agent-a')
+    await setMainAgent('acme', 'agent-a')
     await updateTenant('acme', { disabled: true })
     expect(await getTenantForMainAgent('agent-a')).toBeUndefined()
   })
@@ -48,6 +54,8 @@ describe('updateTenant main_agent_id patch', () => {
     const updated = await updateTenant('acme', { main_agent_id: 'agent-a' })
     expect(updated?.main_agent_id).toBe('agent-a')
     expect((await getTenantForMainAgent('agent-a'))?.id).toBe('acme')
+    const other = await dbx.get<{ main_agent_id: string | null }>("SELECT main_agent_id FROM tenants WHERE id = 'other-co'")
+    expect(other?.main_agent_id ?? null).toBeNull()
   })
 
   it('leaves main_agent_id untouched when the patch omits it', async () => {
@@ -66,6 +74,7 @@ describe('updateTenant main_agent_id patch', () => {
 
 describe('getTenantsForAgent', () => {
   it('returns an empty list for an agent with no availability rows', async () => {
+    await setTenantAgentAvailability('acme', 'agent-b', true)
     expect(await getTenantsForAgent('agent-a')).toEqual([])
   })
 

@@ -2,16 +2,16 @@
 // admin:all: a fleet_agent token and a tenant user (role agent) got a 403 on a plain edit. This is the
 // endpoint table the other way round: for every role, the PUT is reachable or refused as intended, the
 // routes keep their tenant scoping (a foreign row is a 404), and a fleet token closes only the messages
-// addressed to its own agent. Real in-memory database, the gate chain of web.ts in miniature.
+// addressed to its own agent. Real database (a throwaway one), the gate chain of web.ts in miniature.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, insertApiToken, createKanbanCard, saveAgentMemory, createAgentMessage,
-  getAgentMessage, getKanbanCard,
+  createTenant, insertApiToken, createKanbanCard, saveAgentMemory, createAgentMessage, getAgentMessage, getKanbanCard, dbx,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { resolveRequiredPermission } from '../web/rbac.js'
@@ -34,11 +34,10 @@ const HANDLERS: RouteHandler[] = [tryHandleKanban, tryHandleMemories, tryHandleM
 // The gate of web.ts in miniature, from an already resolved principal.
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // Readable, not an emitter: the route may query the database before it reads the body.
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -73,8 +72,9 @@ const session = (role: 'admin' | 'agent' | 'read_only' | 'viewer', tenantId: str
 let cardDefault = ''
 let cardAcme = ''
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   for (const [raw, agent] of [['tok-alpha', 'alpha'], ['tok-beta', 'beta']] as const) {
     await insertApiToken({ tokenHash: sha(raw), name: `fleet:${agent}`, role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: agent })
@@ -162,12 +162,12 @@ describe('PUT /api/kanban/:id by role', () => {
 })
 
 describe('the audit row of a card edit names the caller', () => {
-  const rows = () =>
-    getDb().prepare("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ? ORDER BY id").all(cardDefault) as Array<{ agent_id: string; detail: string }>
+  const rows = async () =>
+    (await dbx.all("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ? ORDER BY id", cardDefault)) as Array<{ agent_id: string; detail: string }>
 
   it('a fleet token: the agent of the token, not the assignee of the card (beta)', async () => {
     await callAs(await tokenAuth('tok-alpha'), 'PUT', `/api/kanban/${cardDefault}`, { description: 'x' })
-    const r = rows()
+    const r = await rows()
     expect(r).toHaveLength(1)
     expect(r[0].agent_id).toBe('alpha')
     expect(JSON.parse(r[0].detail)).toMatchObject({ actor_source: 'token' })
@@ -175,7 +175,7 @@ describe('the audit row of a card edit names the caller', () => {
 
   it('a signed-in user: the username, one row (not one for the user and one for the assignee)', async () => {
     await callAs(session('admin', null), 'PUT', `/api/kanban/${cardDefault}`, { description: 'x' })
-    const r = rows()
+    const r = await rows()
     expect(r).toHaveLength(1)
     expect(r[0].agent_id).toBe('u-admin')
     expect(JSON.parse(r[0].detail)).toMatchObject({ actor_source: 'session' })
@@ -183,7 +183,7 @@ describe('the audit row of a card edit names the caller', () => {
 
   it('the shared token with no identity: falls back to the assignee, as before', async () => {
     await callAs(await tokenAuth('the-file-token'), 'PUT', `/api/kanban/${cardDefault}`, { description: 'x' })
-    const r = rows()
+    const r = await rows()
     expect(r).toHaveLength(1)
     expect(r[0].agent_id).toBe('beta')
     expect(JSON.parse(r[0].detail).actor_source).toBeUndefined()
@@ -201,7 +201,7 @@ describe('PUT /api/memories/:id by role', () => {
   it('a fleet token and a tenant user edit a memory of their tenant (200)', async () => {
     expect((await callAs(await tokenAuth('tok-alpha'), 'PUT', `/api/memories/${memDefault}`, { content: 'edited by alpha' })).status).toBe(200)
     expect((await callAs(session('agent', 'acme'), 'PUT', `/api/memories/${memAcme}`, { content: 'edited by user' })).status).toBe(200)
-    const row = getDb().prepare('SELECT content FROM memories WHERE id = ?').get(memAcme) as { content: string }
+    const row = (await dbx.get('SELECT content FROM memories WHERE id = ?', memAcme)) as { content: string }
     expect(row.content).toBe('edited by user')
   })
 
@@ -214,7 +214,7 @@ describe('PUT /api/memories/:id by role', () => {
   it("another tenant's memory is a 404 and stays untouched", async () => {
     expect((await callAs(await tokenAuth('tok-alpha'), 'PUT', `/api/memories/${memAcme}`, { content: 'cross' })).status).toBe(404)
     expect((await callAs(session('agent', 'acme'), 'PUT', `/api/memories/${memDefault}`, { content: 'cross' })).status).toBe(404)
-    const row = getDb().prepare('SELECT content FROM memories WHERE id = ?').get(memAcme) as { content: string }
+    const row = (await dbx.get('SELECT content FROM memories WHERE id = ?', memAcme)) as { content: string }
     expect(row.content).toBe('acme memory')
   })
 })
@@ -246,7 +246,7 @@ describe('PUT /api/messages/:id by role', () => {
 
   it('the refusal is audited with the reason', async () => {
     await callAs(await tokenAuth('tok-alpha'), 'PUT', `/api/messages/${toBeta}`, { status: 'done' })
-    const row = getDb().prepare("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'message' ORDER BY id DESC LIMIT 1").get() as { agent_id: string; detail: string }
+    const row = (await dbx.get("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'message' ORDER BY id DESC LIMIT 1")) as { agent_id: string; detail: string }
     expect(row.agent_id).toBe('alpha')
     expect(JSON.parse(row.detail)).toMatchObject({ reason: 'not_recipient_denied', message_to: 'beta' })
   })

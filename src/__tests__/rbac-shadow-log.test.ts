@@ -1,30 +1,24 @@
 // Persistent RBAC shadow log: migration 0068, the recorder, the gate wiring (runRbacGate),
 // retention, the query/summary helpers and the admin-only GET /api/v1/rbac/shadow-log route.
-// Real DB (migrations applied to :memory:), real gate, real route handler. No persistence mocks.
+// Real DB (the migrated test database), real gate, real route handler. No persistence mocks.
 //
 // Privacy: neutral fixtures only (user-a, token-a, device-a, peer-a, tenant-a/b).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type http from 'node:http'
-import type Database from 'better-sqlite3'
 import type { AuthResult } from '../web/auth-gate.js'
 import type { RouteContext } from '../web/routes/types.js'
 import type { Role } from '../web/rbac.js'
+import * as log from '../web/rbac-shadow-log.js'
+import * as route from '../web/routes/rbac-shadow-log.js'
+import { logger } from '../logger.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 
-let dbMod: typeof import('../db.js')
-let log: typeof import('../web/rbac-shadow-log.js')
-let route: typeof import('../web/routes/rbac-shadow-log.js')
-let db: Database.Database
+const { dbx } = useTestDb()
 
 const NOW = 1_800_000_000
 const DAY = 86_400
 
-beforeEach(async () => {
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  db = dbMod.getDb()
-  log = await import('../web/rbac-shadow-log.js')
-  route = await import('../web/routes/rbac-shadow-log.js')
+beforeEach(() => {
   log.resetPruneThrottleForTests()
 })
 
@@ -33,7 +27,7 @@ afterEach(() => {
 })
 
 const session = (role?: Role, tenantId?: string | null): AuthResult => ({ kind: 'session', user: 'user-a', role, tenantId })
-const rows = () => db.prepare('SELECT * FROM rbac_shadow_log ORDER BY id').all() as Array<Record<string, unknown>>
+const rows = () => dbx.all<Record<string, unknown>>('SELECT * FROM rbac_shadow_log ORDER BY id')
 const res = () => {
   const out = { status: 0, body: '' }
   const r = {
@@ -45,23 +39,24 @@ const res = () => {
 }
 
 /** Direct insert with explicit ts, bypassing the recorder (and its prune). */
-function seed(over: Partial<{ ts: number; tenant_id: string | null; principal_kind: string; principal: string; role: string; method: string; route: string; permission: string; decision: string; reason: string }> = {}) {
+async function seed(over: Partial<{ ts: number; tenant_id: string | null; principal_kind: string; principal: string; role: string; method: string; route: string; permission: string; decision: string; reason: string }> = {}) {
   const v = { ts: NOW, tenant_id: 'tenant-a', principal_kind: 'session', principal: 'user-a', role: 'viewer', method: 'POST', route: '/api/kanban/cards', permission: 'kanban:write', decision: 'would-deny', reason: 'r', ...over }
-  db.prepare(
+  await dbx.run(
     'INSERT INTO rbac_shadow_log (ts, tenant_id, principal_kind, principal, role, method, route, permission, decision, reason) VALUES (?,?,?,?,?,?,?,?,?,?)',
-  ).run(v.ts, v.tenant_id, v.principal_kind, v.principal, v.role, v.method, v.route, v.permission, v.decision, v.reason)
+    v.ts, v.tenant_id, v.principal_kind, v.principal, v.role, v.method, v.route, v.permission, v.decision, v.reason,
+  )
 }
 
 describe('migration 0068', () => {
-  it('creates the table with the decision CHECK constraint', () => {
-    expect(() => seed({ decision: 'bogus' })).toThrow(/CHECK/i)
-    expect(() => seed({ decision: 'would-deny' })).not.toThrow()
-    expect(() => seed({ decision: 'denied' })).not.toThrow()
-    expect(() => seed({ decision: 'permitted' })).not.toThrow()
+  it('creates the table with the decision CHECK constraint', async () => {
+    await expect(seed({ decision: 'bogus' })).rejects.toThrow(/CHECK/i)
+    await expect(seed({ decision: 'would-deny' })).resolves.toBeUndefined()
+    await expect(seed({ decision: 'denied' })).resolves.toBeUndefined()
+    await expect(seed({ decision: 'permitted' })).resolves.toBeUndefined()
   })
 
-  it('creates the ts and decision+ts indexes the retention prune and the filters rely on', () => {
-    const idx = (db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='rbac_shadow_log'").all() as Array<{ name: string }>).map(r => r.name)
+  it('creates the ts and decision+ts indexes the retention prune and the filters rely on', async () => {
+    const idx = (await dbx.all<{ name: string }>("SELECT indexname AS name FROM pg_indexes WHERE tablename = 'rbac_shadow_log'")).map(r => r.name)
     expect(idx).toEqual(expect.arrayContaining(['idx_rbac_shadow_log_ts', 'idx_rbac_shadow_log_decision_ts']))
   })
 })
@@ -69,7 +64,7 @@ describe('migration 0068', () => {
 describe('recordRbacDecision', () => {
   it('stores the caller, tenant, role, required permission and reason', async () => {
     expect(await log.recordRbacDecision(session('viewer', 'tenant-a'), 'POST', '/api/kanban/cards', 'would-deny', 'role lacks permission', NOW)).toBe(true)
-    expect(rows()).toEqual([
+    expect(await rows()).toEqual([
       expect.objectContaining({
         ts: NOW, tenant_id: 'tenant-a', principal_kind: 'session', principal: 'user-a', role: 'viewer',
         method: 'POST', route: '/api/kanban/cards', permission: 'kanban:write', decision: 'would-deny', reason: 'role lacks permission',
@@ -84,28 +79,27 @@ describe('recordRbacDecision', () => {
     ['federation peer', { kind: 'federation', peer: 'peer-a' } as AuthResult, 'federation', 'peer-a', 'default'],
   ])('principal label: %s', async (_n, auth, kind, name, tenant) => {
     await log.recordRbacDecision(auth, 'GET', '/api/memories', 'permitted', '', NOW)
-    expect(rows()[0]).toMatchObject({ principal_kind: kind, principal: name, tenant_id: tenant })
+    expect((await rows())[0]).toMatchObject({ principal_kind: kind, principal: name, tenant_id: tenant })
   })
 
   it('a global-scope session (tenantId null) is stored as NULL, not as a tenant', async () => {
     await log.recordRbacDecision(session('viewer', null), 'GET', '/api/memories', 'permitted', '', NOW)
-    expect(rows()[0]!['tenant_id']).toBeNull()
+    expect((await rows())[0]!['tenant_id']).toBeNull()
   })
 
   it('an unmapped route is recorded with the strictest permission, admin:all', async () => {
     await log.recordRbacDecision(session('viewer'), 'GET', '/api/no-such-route-anywhere', 'would-deny', 'x', NOW)
-    expect(rows()[0]!['permission']).toBe('admin:all')
+    expect((await rows())[0]!['permission']).toBe('admin:all')
   })
 
   it('unauthenticated principals are never recorded', async () => {
     expect(await log.recordRbacDecision({ kind: 'none' }, 'GET', '/api/memories', 'permitted', '', NOW)).toBe(false)
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 
   it('a failed insert never throws into the request path and says so', async () => {
-    const { logger } = await import('../logger.js')
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
-    db.exec('DROP TABLE rbac_shadow_log')
+    await testDdl(dbx, 'DROP TABLE rbac_shadow_log')
     await expect(log.recordRbacDecision(session('viewer'), 'GET', '/api/memories', 'permitted', '', NOW)).resolves.toBe(false)
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ decision: 'permitted' }), expect.stringContaining('insert failed'))
   })
@@ -114,11 +108,11 @@ describe('recordRbacDecision', () => {
 describe('retention', () => {
   it('prunes strictly older than 30 days: the boundary second survives, one second older goes', async () => {
     const cutoff = NOW - log.RETENTION_DAYS * DAY
-    seed({ ts: cutoff - 1, route: '/old' })
-    seed({ ts: cutoff, route: '/boundary' })
-    seed({ ts: NOW, route: '/new' })
+    await seed({ ts: cutoff - 1, route: '/old' })
+    await seed({ ts: cutoff, route: '/boundary' })
+    await seed({ ts: NOW, route: '/new' })
     expect(await log.pruneShadowLog(NOW)).toBe(1)
-    expect((rows().map(r => r['route']))).toEqual(['/boundary', '/new'])
+    expect(((await rows()).map(r => r['route']))).toEqual(['/boundary', '/new'])
   })
 
   it('retention is 30 days', () => {
@@ -126,18 +120,18 @@ describe('retention', () => {
   })
 
   it('a record opportunistically prunes old rows', async () => {
-    seed({ ts: NOW - 31 * DAY, route: '/old' })
+    await seed({ ts: NOW - 31 * DAY, route: '/old' })
     await log.recordRbacDecision(session('viewer'), 'GET', '/api/memories', 'permitted', '', NOW)
-    expect(rows().map(r => r['route'])).toEqual(['/api/memories'])
+    expect((await rows()).map(r => r['route'])).toEqual(['/api/memories'])
   })
 
   it('the opportunistic prune is throttled to once per interval', async () => {
     await log.recordRbacDecision(session('viewer'), 'GET', '/api/memories', 'permitted', '', NOW) // prunes, arms the throttle
-    seed({ ts: NOW - 31 * DAY, route: '/old' })
+    await seed({ ts: NOW - 31 * DAY, route: '/old' })
     await log.recordRbacDecision(session('viewer'), 'GET', '/api/memories', 'permitted', '', NOW + log.PRUNE_INTERVAL_SEC - 1)
-    expect(rows().some(r => r['route'] === '/old')).toBe(true) // still inside the interval: not pruned
+    expect((await rows()).some(r => r['route'] === '/old')).toBe(true) // still inside the interval: not pruned
     await log.recordRbacDecision(session('viewer'), 'GET', '/api/memories', 'permitted', '', NOW + log.PRUNE_INTERVAL_SEC)
-    expect(rows().some(r => r['route'] === '/old')).toBe(false)
+    expect((await rows()).some(r => r['route'] === '/old')).toBe(false)
   })
 })
 
@@ -145,7 +139,7 @@ describe('runRbacGate (the web.ts wiring)', () => {
   it('shadow: a viewer write is let through and recorded as would-deny', async () => {
     const { r } = res()
     expect(await log.runRbacGate(session('viewer', 'tenant-a'), 'POST', '/api/kanban/cards', r, 'shadow')).toBe(true)
-    expect(rows()).toEqual([expect.objectContaining({ decision: 'would-deny', permission: 'kanban:write', role: 'viewer' })])
+    expect(await rows()).toEqual([expect.objectContaining({ decision: 'would-deny', permission: 'kanban:write', role: 'viewer' })])
     expect(r.writeHead).not.toHaveBeenCalled()
   })
 
@@ -153,30 +147,30 @@ describe('runRbacGate (the web.ts wiring)', () => {
     const { r, out } = res()
     expect(await log.runRbacGate(session('viewer', 'tenant-a'), 'POST', '/api/kanban/cards', r, 'enforce')).toBe(false)
     expect(out.status).toBe(403)
-    expect(rows()).toEqual([expect.objectContaining({ decision: 'denied', permission: 'kanban:write' })])
+    expect(await rows()).toEqual([expect.objectContaining({ decision: 'denied', permission: 'kanban:write' })])
   })
 
   it.each(['shadow', 'enforce'] as const)('%s: a permitted non-admin request is recorded as permitted', async (mode) => {
     const { r } = res()
     expect(await log.runRbacGate(session('viewer', 'tenant-a'), 'GET', '/api/memories', r, mode)).toBe(true)
-    expect(rows()).toEqual([expect.objectContaining({ decision: 'permitted', role: 'viewer', reason: '' })])
+    expect(await rows()).toEqual([expect.objectContaining({ decision: 'permitted', role: 'viewer', reason: '' })])
   })
 
   it.each(['shadow', 'enforce'] as const)('%s: admin traffic (bearer token and admin session) writes nothing', async (mode) => {
     for (const auth of [{ kind: 'token' } as AuthResult, session('admin', null)]) {
       expect(await log.runRbacGate(auth, 'POST', '/api/kanban/cards', res().r, mode)).toBe(true)
     }
-    expect(rows()).toHaveLength(0)
+    expect(await rows()).toHaveLength(0)
   })
 
   it('would-deny and permitted are mutually exclusive: one row per request', async () => {
     await log.runRbacGate(session('viewer'), 'POST', '/api/kanban/cards', res().r, 'shadow')
     await log.runRbacGate(session('viewer'), 'GET', '/api/memories', res().r, 'shadow')
-    expect(rows().map(r => r['decision'])).toEqual(['would-deny', 'permitted'])
+    expect((await rows()).map(r => r['decision'])).toEqual(['would-deny', 'permitted'])
   })
 
   it('a logging fault does not change the gate decision (enforce still refuses, shadow still passes)', async () => {
-    db.exec('DROP TABLE rbac_shadow_log')
+    await testDdl(dbx, 'DROP TABLE rbac_shadow_log')
     const { r, out } = res()
     expect(await log.runRbacGate(session('viewer'), 'POST', '/api/kanban/cards', r, 'enforce')).toBe(false)
     expect(out.status).toBe(403)
@@ -185,10 +179,10 @@ describe('runRbacGate (the web.ts wiring)', () => {
 })
 
 describe('queryShadowLog', () => {
-  beforeEach(() => {
-    seed({ ts: NOW - 30, tenant_id: 'tenant-a', principal: 'user-a', role: 'viewer', route: '/api/kanban/cards', permission: 'kanban:write', decision: 'would-deny' })
-    seed({ ts: NOW - 20, tenant_id: 'tenant-b', principal: 'user-b', role: 'agent', route: '/api/memories', permission: 'memories:read', decision: 'permitted' })
-    seed({ ts: NOW - 10, tenant_id: 'tenant-a', principal: 'user-a', role: 'viewer', route: '/api/schedules/x', permission: 'schedules:write', decision: 'denied' })
+  beforeEach(async () => {
+    await seed({ ts: NOW - 30, tenant_id: 'tenant-a', principal: 'user-a', role: 'viewer', route: '/api/kanban/cards', permission: 'kanban:write', decision: 'would-deny' })
+    await seed({ ts: NOW - 20, tenant_id: 'tenant-b', principal: 'user-b', role: 'agent', route: '/api/memories', permission: 'memories:read', decision: 'permitted' })
+    await seed({ ts: NOW - 10, tenant_id: 'tenant-a', principal: 'user-a', role: 'viewer', route: '/api/schedules/x', permission: 'schedules:write', decision: 'denied' })
   })
 
   it('returns newest first with the total', async () => {
@@ -198,8 +192,8 @@ describe('queryShadowLog', () => {
   })
 
   it('same-second rows are ordered newest id first', async () => {
-    seed({ ts: NOW, route: '/first' })
-    seed({ ts: NOW, route: '/second' })
+    await seed({ ts: NOW, route: '/first' })
+    await seed({ ts: NOW, route: '/second' })
     expect((await log.queryShadowLog({})).entries.slice(0, 2).map(e => e.route)).toEqual(['/second', '/first'])
   })
 
@@ -248,9 +242,9 @@ describe('summarizeShadowLog', () => {
   })
 
   it('counts by decision and ranks denial shapes; permitted rows are not a denial signal', async () => {
-    for (let i = 0; i < 3; i++) seed({ route: '/api/kanban/cards', decision: 'would-deny', principal: 'user-a' })
-    seed({ route: '/api/schedules/x', permission: 'schedules:write', decision: 'denied', principal: 'user-b', role: 'agent' })
-    for (let i = 0; i < 5; i++) seed({ route: '/api/memories', permission: 'memories:read', decision: 'permitted', principal: 'user-c' })
+    for (let i = 0; i < 3; i++) await seed({ route: '/api/kanban/cards', decision: 'would-deny', principal: 'user-a' })
+    await seed({ route: '/api/schedules/x', permission: 'schedules:write', decision: 'denied', principal: 'user-b', role: 'agent' })
+    for (let i = 0; i < 5; i++) await seed({ route: '/api/memories', permission: 'memories:read', decision: 'permitted', principal: 'user-c' })
     const s = await log.summarizeShadowLog()
     expect(s.by_decision).toEqual({ 'would-deny': 3, denied: 1, permitted: 5 })
     expect(s.total).toBe(9)
@@ -263,9 +257,9 @@ describe('summarizeShadowLog', () => {
   })
 
   it('respects the time window and the tenant filter in every aggregate', async () => {
-    seed({ ts: NOW - 100, decision: 'would-deny', tenant_id: 'tenant-a', principal: 'user-old' })
-    seed({ ts: NOW - 5, decision: 'would-deny', tenant_id: 'tenant-a', principal: 'user-a' })
-    seed({ ts: NOW - 5, decision: 'would-deny', tenant_id: 'tenant-b', principal: 'user-b' })
+    await seed({ ts: NOW - 100, decision: 'would-deny', tenant_id: 'tenant-a', principal: 'user-old' })
+    await seed({ ts: NOW - 5, decision: 'would-deny', tenant_id: 'tenant-a', principal: 'user-a' })
+    await seed({ ts: NOW - 5, decision: 'would-deny', tenant_id: 'tenant-b', principal: 'user-b' })
     const windowed = await log.summarizeShadowLog({ from: NOW - 10 })
     expect(windowed.by_decision['would-deny']).toBe(2)
     expect(windowed.denied_principals.map(p => p.principal).sort()).toEqual(['user-a', 'user-b'])
@@ -276,7 +270,7 @@ describe('summarizeShadowLog', () => {
   })
 
   it('caps the ranked lists at 20 entries', async () => {
-    for (let i = 0; i < 25; i++) seed({ route: `/api/r${i}`, principal: `user-${i}` })
+    for (let i = 0; i < 25; i++) await seed({ route: `/api/r${i}`, principal: `user-${i}` })
     const s = await log.summarizeShadowLog()
     expect(s.top_denials).toHaveLength(20)
     expect(s.denied_principals).toHaveLength(20)
@@ -297,7 +291,7 @@ describe('GET /api/v1/rbac/shadow-log', () => {
   }
 
   it.each(['viewer', 'agent', 'read_only', undefined] as const)('non-admin (%s) gets 403 and no data, even in shadow mode', async (role) => {
-    seed()
+    await seed()
     const r = await call('', { role })
     expect(r.status).toBe(403)
     expect(r.body).toEqual({ error: 'forbidden', hint: expect.any(String) })
@@ -305,8 +299,8 @@ describe('GET /api/v1/rbac/shadow-log', () => {
   })
 
   it('an admin lists rows with filters', async () => {
-    seed({ route: '/api/a', decision: 'would-deny' })
-    seed({ route: '/api/b', decision: 'permitted' })
+    await seed({ route: '/api/a', decision: 'would-deny' })
+    await seed({ route: '/api/b', decision: 'permitted' })
     const r = await call('?decision=permitted')
     expect(r.status).toBe(200)
     expect(r.body['total']).toBe(1)
@@ -314,7 +308,7 @@ describe('GET /api/v1/rbac/shadow-log', () => {
   })
 
   it('?summary=1 returns the aggregate, not rows', async () => {
-    seed({ decision: 'would-deny' })
+    await seed({ decision: 'would-deny' })
     const r = await call('?summary=1')
     expect(r.status).toBe(200)
     expect(r.body['by_decision']).toMatchObject({ 'would-deny': 1 })
@@ -323,8 +317,8 @@ describe('GET /api/v1/rbac/shadow-log', () => {
 
   it('since_hours windows by the clock', async () => {
     const now = Math.floor(Date.now() / 1000)
-    seed({ ts: now - 3 * 3600, route: '/api/old' })
-    seed({ ts: now - 60, route: '/api/recent' })
+    await seed({ ts: now - 3 * 3600, route: '/api/old' })
+    await seed({ ts: now - 60, route: '/api/recent' })
     const r = await call('?since_hours=1')
     expect(r.body['entries'].map((e: { route: string }) => e.route)).toEqual(['/api/recent'])
   })

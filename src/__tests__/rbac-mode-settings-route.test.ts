@@ -1,4 +1,4 @@
-// Who may change RBAC_MODE through POST /api/settings, against a real in-memory database and real
+// Who may change RBAC_MODE through POST /api/settings, against a real database (a throwaway one) and real
 // dashboard sessions. Tightening (shadow -> enforce) is open to any admin caller, whatever the human-only
 // switch says. LOOSENING (-> shadow) is a global-admin human session only, with no dashboard user at all
 // and for every kind of token, AND only while APPROVAL_HUMAN_ONLY_ENFORCE is on: with it off a token can
@@ -6,11 +6,13 @@
 // tested in both switch positions). A refusal leaves system_config untouched and is journalled. The switch
 // is flipped per test through a live getter on the config mock.
 //
-// ISOLATION: initDatabase(':memory:') only. A shadow row in the shared store would loosen the live gate.
+// ISOLATION: useTestDb() only. A shadow row in the shared store would loosen the live gate.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { readFileSync } from 'node:fs'
+import { useTestDb } from './helpers/with-test-db.js'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type http from 'node:http'
@@ -27,8 +29,7 @@ vi.mock('../config.js', async (importOriginal) => ({
   },
 }))
 
-import { initDatabase, createDashboardUser, getSystemConfig, setSystemConfig, logConfigChange } from '../db.js'
-import { db } from '../db/connection.js'
+import { createDashboardUser, getSystemConfig, setSystemConfig, logConfigChange, dbx } from '../db.js'
 import { createSession, _clearSessionCacheForTest } from '../web/auth-sessions.js'
 import { SESSION_COOKIE_NAME } from '../web/auth-gate.js'
 import type { AuthResult } from '../web/auth-gate.js'
@@ -42,7 +43,7 @@ let cookies: Record<string, string>
 
 async function makeUser(name: string, role: string, tenant: string | null): Promise<string> {
   const u = await createDashboardUser(name, HASH)
-  db.prepare('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?').run(role, tenant, u.id)
+  await dbx.run('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?', role, tenant, u.id)
   return createSession({ userId: u.id, username: u.username })
 }
 
@@ -57,7 +58,7 @@ const CALLERS: Record<string, Caller> = {
   adminToken: { auth: { kind: 'token', tokenName: 'ops' } as AuthResult, role: 'admin' },
   operatorToken: { auth: { kind: 'token' } as AuthResult, role: 'admin' },
   mainAgentToken: { auth: { kind: 'token', tokenName: 'main' } as AuthResult, role: 'admin', tokenAgentId: 'main-agent' },
-  fleetAgentToken: { auth: { kind: 'token', tokenName: 'zack' } as AuthResult, role: 'fleet_agent', tokenAgentId: 'zack' },
+  fleetAgentToken: { auth: { kind: 'token', tokenName: 'agent-a' } as AuthResult, role: 'fleet_agent', tokenAgentId: 'agent-a' },
   deviceKey: { auth: { kind: 'device', device: 'laptop' } as unknown as AuthResult, role: 'admin' },
   federationPeer: { auth: { kind: 'federation', peer: 'peer-1' } as unknown as AuthResult, role: 'admin' },
 }
@@ -76,11 +77,15 @@ async function getRows(caller: Caller): Promise<Record<string, any>[]> {
   return JSON.parse(out).settings
 }
 
+// A request whose body stays readable however late the route gets to it (a route may query the database first).
+function bodyRequest(body: object, headers: Record<string, string>): http.IncomingMessage {
+  const req = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage
+  req.headers = headers
+  return req
+}
+
 async function post(caller: Caller, body: object): Promise<{ status: number; body: any }> {
-  const raw = JSON.stringify(body)
-  const em = new EventEmitter() as any
-  em.headers = caller.cookie ? { cookie: `${SESSION_COOKIE_NAME}=${caller.cookie}` } : {}
-  setImmediate(() => { em.emit('data', Buffer.from(raw)); em.emit('end') })
+  const req = bodyRequest(body, caller.cookie ? { cookie: `${SESSION_COOKIE_NAME}=${caller.cookie}` } : {})
   let status = 200
   let out = ''
   const res = {
@@ -90,7 +95,7 @@ async function post(caller: Caller, body: object): Promise<{ status: number; bod
   }
   const url = new URL('http://localhost/api/settings')
   const ctx = {
-    req: em as http.IncomingMessage,
+    req,
     res: res as unknown as http.ServerResponse,
     path: url.pathname,
     method: 'POST',
@@ -110,26 +115,23 @@ function storedValue(): string | undefined {
   return getSystemConfig('RBAC_MODE')?.value
 }
 
-function refusals(): Array<{ entity_id: string }> {
-  return db
-    .prepare("SELECT entity_id FROM agent_audit_log WHERE action = 'security.human_session_required' AND entity_id = 'settings.rbac_mode.loosen'")
-    .all() as Array<{ entity_id: string }>
+async function refusals(): Promise<Array<{ entity_id: string }>> {
+  return (await dbx.all("SELECT entity_id FROM agent_audit_log WHERE action = 'security.human_session_required' AND entity_id = 'settings.rbac_mode.loosen'")) as Array<{ entity_id: string }>
 }
 
-function lastJournal(): { old_value: string | null; new_value: string | null; actor: string } | undefined {
-  return db
-    .prepare("SELECT old_value, new_value, actor FROM config_change_log WHERE key = 'RBAC_MODE' ORDER BY id DESC LIMIT 1")
-    .get() as any
+async function lastJournal(): Promise<{ old_value: string | null; new_value: string | null; actor: string } | undefined> {
+  return (await dbx.get("SELECT old_value, new_value, actor FROM config_change_log WHERE key = 'RBAC_MODE' ORDER BY id DESC LIMIT 1")) as any
 }
 
-function noticesToMainAgent(): string[] {
-  return (db.prepare("SELECT content FROM agent_messages WHERE to_agent = 'main-agent'").all() as Array<{ content: string }>).map((r) => r.content)
+async function noticesToMainAgent(): Promise<string[]> {
+  return ((await dbx.all("SELECT content FROM agent_messages WHERE to_agent = 'main-agent'")) as Array<{ content: string }>).map((r) => r.content)
 }
+
+useTestDb()
 
 beforeEach(async () => {
   flags.enforce = true
   flags.unreadable = false
-  initDatabase(':memory:')
   _clearSessionCacheForTest()
   stopRbacModeRefresh()
   cookies = {
@@ -152,9 +154,9 @@ describe('loosening RBAC_MODE', () => {
     expect(r.body.code).toBe('human_session_required')
     expect(storedValue()).toBe('enforce')
     expect(getRbacMode()).toBe('enforce')
-    expect(refusals()).toHaveLength(1)
-    expect(noticesToMainAgent()).toHaveLength(0)
-    expect(lastJournal()).toBeUndefined()
+    expect(await refusals()).toHaveLength(1)
+    expect(await noticesToMainAgent()).toHaveLength(0)
+    expect(await lastJournal()).toBeUndefined()
   })
 
   it('is refused for a session that is not a global admin (tenant admin, viewer)', async () => {
@@ -163,7 +165,7 @@ describe('loosening RBAC_MODE', () => {
       expect(r.status, who).toBe(403)
     }
     expect(storedValue()).toBe('enforce')
-    expect(refusals()).toHaveLength(2)
+    expect(await refusals()).toHaveLength(2)
   })
 
   it('is refused for a forged or missing session cookie', async () => {
@@ -181,7 +183,7 @@ describe('loosening RBAC_MODE', () => {
   })
 
   it('is refused with no dashboard user at all: the first-run bearer exemption does not apply', async () => {
-    db.prepare('DELETE FROM dashboard_users').run()
+    await dbx.run('DELETE FROM dashboard_users')
     const r = await post(CALLERS['operatorToken']!, loosen)
     expect(r.status).toBe(403)
     expect(storedValue()).toBe('enforce')
@@ -192,9 +194,9 @@ describe('loosening RBAC_MODE', () => {
     expect(r.status).toBe(200)
     expect(storedValue()).toBe('shadow')
     expect(getRbacMode()).toBe('shadow')
-    expect(lastJournal()).toEqual({ old_value: 'enforce', new_value: 'shadow', actor: 'owner' })
-    expect(refusals()).toHaveLength(0)
-    const notices = noticesToMainAgent()
+    expect(await lastJournal()).toEqual({ old_value: 'enforce', new_value: 'shadow', actor: 'owner' })
+    expect(await refusals()).toHaveLength(0)
+    const notices = await noticesToMainAgent()
     expect(notices).toHaveLength(1)
     expect(notices[0]).toContain('shadow')
   })
@@ -208,33 +210,28 @@ describe('loosening RBAC_MODE', () => {
     const r = await post(CALLERS['mainAgentToken']!, { key: 'RBAC_MODE', value: 'off' })
     expect(r.status).toBe(400)
     expect(storedValue()).toBe('enforce')
-    expect(refusals()).toHaveLength(0)
+    expect(await refusals()).toHaveLength(0)
   })
 })
 
 // The user-creation route a token reaches while the human-only switch is off.
 async function createUserAs(caller: Caller, body: object): Promise<{ status: number; body: any }> {
-  const raw = JSON.stringify(body)
-  const em = new EventEmitter() as any
-  em.headers = {}
-  setImmediate(() => { em.emit('data', Buffer.from(raw)); em.emit('end') })
+  const req = bodyRequest(body, {})
   let status = 200
   let out = ''
   const res = { writeHead: (c: number) => { status = c }, setHeader: () => {}, end: (d?: string) => { out = d ?? '' } }
   const url = new URL('http://localhost/api/admin/users')
   const ctx = {
-    req: em as http.IncomingMessage, res: res as unknown as http.ServerResponse, path: url.pathname, method: 'POST', url,
+    req, res: res as unknown as http.ServerResponse, path: url.pathname, method: 'POST', url,
     auth: caller.auth, role: caller.role, tokenAgentId: caller.tokenAgentId,
   } as unknown as RouteContext
   await tryHandleAdminB2b(ctx)
   return { status, body: out ? JSON.parse(out) : undefined }
 }
 
-function switchRefusals(): number {
+async function switchRefusals(): Promise<number> {
   return (
-    db
-      .prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'security.human_only_enforce_required' AND entity_id = 'settings.rbac_mode.loosen'")
-      .get() as { n: number }
+    (await dbx.get("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'security.human_only_enforce_required' AND entity_id = 'settings.rbac_mode.loosen'")) as { n: number }
   ).n
 }
 
@@ -248,9 +245,9 @@ describe('loosening needs the human-only switch on', () => {
     expect(r.body.code).toBe('human_only_enforce_required')
     expect(storedValue()).toBe('enforce')
     expect(getRbacMode()).toBe('enforce')
-    expect(switchRefusals()).toBe(1)
-    expect(noticesToMainAgent()).toHaveLength(0)
-    expect(lastJournal()).toBeUndefined()
+    expect(await switchRefusals()).toBe(1)
+    expect(await noticesToMainAgent()).toHaveLength(0)
+    expect(await lastJournal()).toBeUndefined()
   })
 
   it.each(Object.keys(CALLERS))('is refused for %j while the switch is off, with the switch code', async (name) => {
@@ -292,7 +289,7 @@ describe('loosening needs the human-only switch on', () => {
 
     async function loginAs(username: string): Promise<Caller> {
       // The login route only verifies the password and then issues exactly this session.
-      const u = db.prepare('SELECT id, username FROM dashboard_users WHERE username = ?').get(username) as { id: number; username: string }
+      const u = (await dbx.get('SELECT id, username FROM dashboard_users WHERE username = ?', username)) as { id: number; username: string }
       return { auth: { kind: 'session', user: username } as AuthResult, role: 'admin', cookie: await createSession({ userId: u.id, username: u.username }) }
     }
 
@@ -301,7 +298,7 @@ describe('loosening needs the human-only switch on', () => {
       for (const who of ['mainAgentToken', 'adminToken']) {
         const minted = await createUserAs(CALLERS[who]!, { ...NEW_USER, username: `minted-${who}` })
         expect(minted.status, who).toBe(201)
-        const row = db.prepare('SELECT role, tenant_id FROM dashboard_users WHERE username = ?').get(`minted-${who}`) as { role: string; tenant_id: string | null }
+        const row = (await dbx.get('SELECT role, tenant_id FROM dashboard_users WHERE username = ?', `minted-${who}`)) as { role: string; tenant_id: string | null }
         expect(row).toEqual({ role: 'admin', tenant_id: null })
         const r = await post(await loginAs(`minted-${who}`), loosen)
         expect(r.status, who).toBe(403)
@@ -312,13 +309,13 @@ describe('loosening needs the human-only switch on', () => {
     })
 
     it('switch ON: the token cannot mint the user at all, so there is no session to loosen with', async () => {
-      const before = (db.prepare('SELECT COUNT(*) AS n FROM dashboard_users').get() as { n: number }).n
+      const before = ((await dbx.get('SELECT COUNT(*) AS n FROM dashboard_users')) as { n: number }).n
       for (const who of ['mainAgentToken', 'adminToken', 'operatorToken']) {
         const minted = await createUserAs(CALLERS[who]!, { ...NEW_USER, username: `minted-${who}` })
         expect(minted.status, who).toBe(403)
         expect(minted.body.code).toBe('human_session_required')
       }
-      expect((db.prepare('SELECT COUNT(*) AS n FROM dashboard_users').get() as { n: number }).n).toBe(before)
+      expect(((await dbx.get('SELECT COUNT(*) AS n FROM dashboard_users')) as { n: number }).n).toBe(before)
       expect((await post({ ...CALLERS['mainAgentToken']!, cookie: 'forged' }, loosen)).status).toBe(403)
       expect(storedValue()).toBe('enforce')
     })
@@ -334,13 +331,13 @@ describe('tightening RBAC_MODE', () => {
   })
 
   it.each(['adminToken', 'mainAgentToken', 'operatorToken'])('is open to %j and takes effect at once', async (name) => {
-    const noticesBefore = noticesToMainAgent().length
+    const noticesBefore = (await noticesToMainAgent()).length
     const r = await post(CALLERS[name]!, tighten)
     expect(r.status).toBe(200)
     expect(storedValue()).toBe('enforce')
     expect(getRbacMode()).toBe('enforce')
-    expect(lastJournal()?.new_value).toBe('enforce')
-    expect(noticesToMainAgent()).toHaveLength(noticesBefore)
+    expect((await lastJournal())?.new_value).toBe('enforce')
+    expect(await noticesToMainAgent()).toHaveLength(noticesBefore)
   })
 
   it('is open to a global admin session too', async () => {
