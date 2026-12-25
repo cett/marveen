@@ -199,15 +199,10 @@ async function vecEnabled(): Promise<boolean> {
 // never leaves the surrounding transaction in an aborted state.
 async function syncVecDelete(tx: Tx, docId: string): Promise<void> {
   if (!(await vecEnabled())) return
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: the side row (a parent delete cascades by itself; this covers the explicit delete).
-    try {
-      await tx.tx(async (t) => { await t.run('DELETE FROM workspace_doc_embeddings WHERE doc_id = ?', docId) })
-    } catch (err) {
-      logger.warn({ err, docId }, 'workspace document embedding not removed on PostgreSQL')
-    }
-    return
-  }
+  // PostgreSQL: nothing to do, the side row goes with its document (ON DELETE CASCADE, migration 0007). Removing it
+  // here first locked the embedding before the document, while every writer locks the document first: a delete and a
+  // concurrent save or patch with an embedding deadlocked, and one of them failed.
+  if (dbxDialect() === 'pg') return
   try {
     await tx.tx(async (t) => { await t.run('DELETE FROM vec_workspace_docs WHERE doc_id = ?', docId) })
   } catch { /* no-op */ }

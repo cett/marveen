@@ -5,10 +5,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPgDbx } from '../../db/pg/index.js'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
-import { patchWorkspaceDoc, saveWorkspaceDoc, sweepExpiredWorkspaceDocs } from '../../db/workspace.js'
-import { EMBEDDING_DIM, floatsToBlob } from '../../db/vector.js'
+import {
+  deleteWorkspaceDoc, patchWorkspaceDoc, saveWorkspaceDoc, storeWorkspaceDocEmbedding, sweepExpiredWorkspaceDocs,
+} from '../../db/workspace.js'
+import { EMBEDDING_DIM, floatsToBlob, generateEmbedding } from '../../db/vector.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { withDefaultSystemContext } from '../helpers/pg-app-role.js'
+
+vi.mock('../../db/vector.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../db/vector.js')>()
+  return { ...orig, generateEmbedding: vi.fn(() => Promise.resolve(null)) }
+})
 
 /** Advisory lock keys (two-int form, so they cannot meet the module's own document locks). */
 const GATE_CLASS = 424242
@@ -160,6 +167,49 @@ describe.each(['admin', 'app'] as const)('workspace sweep on PostgreSQL (%s role
       expect(await docRows(id)).toBe(patched ? 1 : 0)
       expect(await vecRows(id)).toBe(await docRows(id))
       expect(swept).toBe(patched ? 0 : 1)
+    })
+  })
+
+  describe('a delete that runs while a writer does', () => {
+    // The delete is parked where the embedding goes, the writer starts and has to wait; neither may be rejected.
+    async function writeDuringDelete<T>(id: string, write: () => Promise<T>): Promise<T> {
+      return holding(HOLD_EMBEDDING_DELETE, async (release) => {
+        const deleting = deleteWorkspaceDoc(id)
+        await waiting(1)
+        const writing = write()
+        await waiting(2)
+        await release()
+        const [d, w] = await Promise.allSettled([deleting, writing])
+        expect([d.status, w.status]).toEqual(['fulfilled', 'fulfilled'])
+        expect([await docRows(id), await vecRows(id)]).toEqual([0, 0])
+        return (w as PromiseFulfilledResult<T>).value
+      })
+    }
+
+    it('a patch with an embedding waits for the delete and finds nothing', async () => {
+      const id = await expired()
+      expect(await writeDuringDelete(id, () => patchWorkspaceDoc(id, { title: 'x', embedding_blob: blob(2) }))).toBeNull()
+    })
+
+    it('the embedding store waits for the delete and leaves nothing behind', async () => {
+      const id = await expired()
+      vi.mocked(generateEmbedding).mockResolvedValueOnce(vec(3))
+      await writeDuringDelete(id, () => storeWorkspaceDocEmbedding(id, base.agent_id, base.tenant_id, 'some text'))
+    })
+
+    // The other order: the writer holds the document first, the delete comes second.
+    it('a delete that starts during a patch with an embedding removes the patched document', async () => {
+      const id = await expired()
+      await holding(HOLD_WRITE, async (release) => {
+        const writing = patchWorkspaceDoc(id, { title: 'held', embedding_blob: blob(2) })
+        await waiting(1)
+        const deleting = deleteWorkspaceDoc(id)
+        await waiting(2)
+        await release()
+        const [w, d] = await Promise.allSettled([writing, deleting])
+        expect([w.status, d.status]).toEqual(['fulfilled', 'fulfilled'])
+      })
+      expect([await docRows(id), await vecRows(id)]).toEqual([0, 0])
     })
   })
 
