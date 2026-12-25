@@ -835,6 +835,14 @@ jobs:
           done
           exit 1
 
+      - name: Stub external binaries (claude, tmux) for module-load resolution
+        # Same stubs as in the `vitest` job: test files moved from there import modules that resolve these at load.
+        run: |
+          mkdir -p "$HOME/bin"
+          printf '#!/bin/sh\necho stub\n' > "$HOME/bin/claude"; chmod +x "$HOME/bin/claude"
+          printf '#!/bin/sh\necho stub\n' > "$HOME/bin/tmux"; chmod +x "$HOME/bin/tmux"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
       - name: Install the PostgreSQL 16 client tools (pg_dump, pg_restore, psql)
         # The restore-drill test (scripts/__tests__/pg-restore-drill.pg.test.ts) runs the real pg_dump / pg_restore against the
         # service container, and refuses a client whose major is not the server's (16, the image above); a missing client is an
