@@ -158,6 +158,8 @@ describe('issueAgentToken: overlapping calls', () => {
     expect(active).toHaveLength(1)
     expect(sha(read(agentTokenPath('alpha')))).toBe(active[0].token_hash)
     expect(results.map(r => r.status).sort()).toEqual(['issued', 'kept'])
+    // Whichever call minted, both answers name the one active row.
+    expect(results.map(r => r.tokenId)).toEqual([active[0].id, active[0].id])
   })
 
   it('two parallel rotations without a file (the lost-file case) leave one active row too', async () => {
@@ -167,6 +169,9 @@ describe('issueAgentToken: overlapping calls', () => {
     expect(active).toHaveLength(1)
     expect(sha(read(agentTokenPath('alpha')))).toBe(active[0].token_hash)
     expect(results.map(r => r.status)).toEqual(['issued', 'rotated'])
+    // The in-process lock runs the calls one after the other, so the later call's row is the one that stays active.
+    expect(results[1].tokenId).toBe(active[0].id)
+    expect(results[0].tokenId).not.toBe(active[0].id)
   })
 
   it('the loser of a delayed transaction does not leave its file behind: file and active row stay the same token', async () => {
@@ -179,11 +184,13 @@ describe('issueAgentToken: overlapping calls', () => {
       return original(fn, opts)
     })
 
-    await Promise.all([issueAgentToken('alpha', { rotate: true }), issueAgentToken('alpha', { rotate: true })])
+    const results = await Promise.all([issueAgentToken('alpha', { rotate: true }), issueAgentToken('alpha', { rotate: true })])
 
     const active = await activeRows('alpha')
     expect(active).toHaveLength(1)
     expect(sha(read(agentTokenPath('alpha')))).toBe(active[0].token_hash)
+    // The active row is the one the call that finished last wrote (the lock keeps the calls in order).
+    expect(results[1].tokenId).toBe(active[0].id)
   })
 
   it('the lock is per name: another agent is not held up by a slow transaction', async () => {

@@ -349,10 +349,13 @@ describe('overlapping writes and the auth gate (writers are awaited read-modify-
   it('an enabled flip and a routing-mode change started together both land, in either order', async () => {
     for (const order of ['flip-first', 'mode-first'] as const) {
       await writeConfigFile({ enabled: true, routingMode: 'catalog-first', peers: validPeers })
-      const flip = (): Promise<boolean> => setFederationEnabledPreservingFile(false)
-      const mode = (): Promise<boolean> => setFederationRoutingModePreservingFile('strong')
-      const results = order === 'flip-first' ? await Promise.all([flip(), mode()]) : (await Promise.all([mode(), flip()])).reverse()
-      expect(results).toEqual([true, true])
+      // Each order is pinned with queueWriters: the writers queue on the config lock in the order given, so the
+      // order named by the loop is the order they commit in (Promise.all alone would leave it to the event loop).
+      const results: Record<'flip' | 'mode', boolean | undefined> = { flip: undefined, mode: undefined }
+      const flip = async (): Promise<void> => { results.flip = await setFederationEnabledPreservingFile(false) }
+      const mode = async (): Promise<void> => { results.mode = await setFederationRoutingModePreservingFile('strong') }
+      await queueWriters(order === 'flip-first' ? [flip, mode] : [mode, flip])
+      expect([results.flip, results.mode]).toEqual([true, true])
       const raw = JSON.parse(getFederationConfigRaw()!)
       expect(raw.enabled, order).toBe(false)
       expect(raw.routingMode, order).toBe('strong')

@@ -39,7 +39,16 @@ describe('API token replacement under a race: one active token per name', () => 
     await holder
     const outcomes = await Promise.allSettled([a, b])
     expect(outcomes.every((o) => o.status === 'fulfilled')).toBe(true)
-    expect((await listActiveApiTokensByName('agent-x', NOW)).length).toBe(1)
+    const rows = outcomes.map((o) => (o as PromiseFulfilledResult<Awaited<typeof a>>).value)
+    expect(rows.map((r) => r.rotated)).toEqual([false, false])
+    expect(rows.map((r) => r.row.token_hash).sort()).toEqual(['hash-race-a', 'hash-race-b'])
+    // The lock queue decides which replacement runs last, so the winner is read from the result: the later insert (higher
+    // id) is the one that stays active, and the earlier one is revoked by it.
+    const [winner, loser] = rows[0]!.row.id > rows[1]!.row.id ? [rows[0]!.row, rows[1]!.row] : [rows[1]!.row, rows[0]!.row]
+    const active = await listActiveApiTokensByName('agent-x', NOW)
+    expect(active.map((r) => r.id)).toEqual([winner.id])
+    expect(active[0]?.token_hash).toBe(winner.token_hash)
+    expect((await getApiTokenRowById(loser.id))?.revoked_at).toBe(NOW)
   })
 
   it('the shared dashboard rotation waits for the same name lock: exactly one active dashboard token', async () => {
@@ -58,16 +67,34 @@ describe('API token replacement under a race: one active token per name', () => 
       il.open('dashboard-lock-held')
     }
     await holder
-    await Promise.allSettled([a, b])
-    expect((await listActiveApiTokensByName('dashboard', NOW)).length).toBe(1)
+    const outcomes = await Promise.allSettled([a, b])
+    expect(outcomes.every((o) => o.status === 'fulfilled')).toBe(true)
+    const results = outcomes.map((o) => (o as PromiseFulfilledResult<Awaited<typeof a>>).value)
+    // The lock queue decides which rotation runs first, so the roles are read from the results: the first one inserts a
+    // fresh row (rotated false), the second one rotates that row (rotated true) and is the one that stays active.
+    const first = results.find((r) => !r.rotated)
+    const second = results.find((r) => r.rotated)
+    expect(first, 'the rotation that inserted').toBeDefined()
+    expect(second, 'the rotation that rotated').toBeDefined()
+    expect([first!.row.token_hash, second!.row.token_hash].sort()).toEqual(['hash-dash-a', 'hash-dash-b'])
+    const active = await listActiveApiTokensByName('dashboard', NOW)
+    expect(active.map((r) => r.id)).toEqual([second!.row.id])
+    expect(active[0]?.rotated_from).toBe(first!.row.id)
+    expect((await getApiTokenRowById(first!.row.id))?.revoked_at).toBe(NOW)
   })
 
   it('concurrent pairs on eight names with no active token: each name ends with exactly one active token', async () => {
     const counts: number[] = []
     for (let i = 0; i < 8; i++) {
       const name = `pair-${i}`
-      await Promise.all([replace(name, `pair-${i}-a`), replace(name, `pair-${i}-b`)])
-      counts.push((await listActiveApiTokensByName(name, NOW)).length)
+      const pair = await Promise.all([replace(name, `pair-${i}-a`), replace(name, `pair-${i}-b`)])
+      const active = await listActiveApiTokensByName(name, NOW)
+      counts.push(active.length)
+      // Either call may commit last: the active row is the later insert (higher id) of the two, the other one is revoked.
+      const [winner, loser] = pair[0].row.id > pair[1].row.id ? [pair[0].row, pair[1].row] : [pair[1].row, pair[0].row]
+      expect(active.map((r) => r.id), `active row of ${name}`).toEqual([winner.id])
+      expect([`pair-${i}-a`, `pair-${i}-b`]).toContain(active[0]?.token_hash)
+      expect((await getApiTokenRowById(loser.id))?.revoked_at, `loser of ${name}`).toBe(NOW)
     }
     expect(counts, 'active tokens per name').toEqual([1, 1, 1, 1, 1, 1, 1, 1])
   })

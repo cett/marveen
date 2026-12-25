@@ -132,11 +132,22 @@ describe('replaceActiveApiToken', () => {
   it('two overlapping calls leave exactly one active row, the later commit', async () => {
     await mint('t-replace', 'current-hash')
 
-    await Promise.all([replace('current-hash', 'new-1'), replace('current-hash', 'new-2')])
+    const start = (await listActiveApiTokensByName('t-replace', NOW))[0]!
+    const results = await Promise.all([replace('current-hash', 'new-1'), replace('current-hash', 'new-2')])
 
     const active = await activeHashes('t-replace')
     expect(active).toHaveLength(1)
     expect(['new-1', 'new-2']).toContain(active[0])
+    // Either call may commit first, so the roles are read from the results: the earlier commit rotated the file's row
+    // (rotated true), the later one found that row revoked and replaced the earlier commit's row with a fresh one.
+    const earlier = results.find((r) => r.rotated)
+    const later = results.find((r) => !r.rotated)
+    expect(earlier, 'the call that rotated').toBeDefined()
+    expect(later, 'the call that inserted').toBeDefined()
+    expect(earlier!.row.rotated_from).toBe(start.id)
+    expect(active).toEqual([later!.row.token_hash])
+    expect((await getApiTokenRowById(earlier!.row.id))?.revoked_at).toBe(NOW)
+    expect((await getApiTokenRowById(start.id))?.revoked_at).toBe(NOW)
   })
 
   // One connection serializes the callers already (the facade lock), so only the transaction mode tells that a
@@ -305,11 +316,18 @@ describe('rotation nested in a larger transaction', () => {
   })
 
   it('two overlapping rotations leave exactly one active dashboard row', async () => {
-    await mint('dashboard', 'start-hash', 'admin')
-    await Promise.all([rotateSharedDashboardToken('rot-1', NOW), rotateSharedDashboardToken('rot-2', NOW)])
+    const start = await mint('dashboard', 'start-hash', 'admin')
+    const results = await Promise.all([rotateSharedDashboardToken('rot-1', NOW), rotateSharedDashboardToken('rot-2', NOW)])
     const active = await activeHashes('dashboard')
     expect(active).toHaveLength(1)
     expect(['rot-1', 'rot-2']).toContain(active[0])
+    // Either call may run second, so the chain is read from the results: both rotated (the second one rotates the first
+    // one's row), the later one (higher id) is the active row and points at the earlier one, which points at the start row.
+    expect(results.map((r) => r.rotated)).toEqual([true, true])
+    const [earlier, later] = results[0]!.row.id < results[1]!.row.id ? [results[0]!.row, results[1]!.row] : [results[1]!.row, results[0]!.row]
+    expect(active).toEqual([later.token_hash])
+    expect(later.rotated_from).toBe(earlier.id)
+    expect(earlier.rotated_from).toBe(start.id)
   })
 
   it.runIf(testDbMode() === 'sqlite')('opens its transaction IMMEDIATE (the active rows are read under the write lock)', async () => {

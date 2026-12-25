@@ -94,12 +94,16 @@ describe('POST /api/auth/users, two requests with one name', () => {
 
   it('treats names that differ only in case as the same name', async () => {
     gate.expected = 2
-    const outs = await Promise.all([
-      call('POST', '/api/auth/users', { username: 'Newuser', password: PASSWORD }),
-      call('POST', '/api/auth/users', { username: 'newuser', password: PASSWORD }),
-    ])
+    const names = ['Newuser', 'newuser']
+    const outs = await Promise.all(names.map((username) => call('POST', '/api/auth/users', { username, password: PASSWORD })))
     expect(outs.map((o) => o.status).sort()).toEqual([201, 409])
     expect(await rowsNamed('newuser')).toBe(1)
+    // Either spelling may win: the stored name is the spelling of the request that got the 201, and the 409 carries the conflict.
+    const winnerName = names[outs.findIndex((o) => o.status === 201)]
+    const stored = await dbx.all<{ username: string }>('SELECT username FROM dashboard_users WHERE lower(username) = ?', 'newuser')
+    expect(stored.map((r) => r.username)).toEqual([winnerName])
+    expect(outs.find((o) => o.status === 201)!.body.user.username).toBe(winnerName)
+    expect(outs.find((o) => o.status === 409)!.body).toEqual({ error: 'conflict' })
   })
 
   it('still answers 409 for the plain repeat (the check before the hash)', async () => {
@@ -125,6 +129,8 @@ describe('POST /api/admin/users, two requests with one name', () => {
     expect(outs.map((o) => o.status).sort()).toEqual([201, 409])
     expect(outs.find((o) => o.status === 409)!.body).toMatchObject({ error: 'conflict', field: 'username' })
     expect(await rowsNamed('newadmin')).toBe(1)
+    // The two bodies are identical, so whichever request won, the stored row is the one the 201 describes.
+    expect(await dbx.get("SELECT role FROM dashboard_users WHERE username = 'newadmin'")).toEqual({ role: 'admin' })
   })
 
   it('does not turn another insert failure into a 409 (negative control)', async () => {

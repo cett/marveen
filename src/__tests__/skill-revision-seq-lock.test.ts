@@ -54,7 +54,14 @@ describe('skill revision seq: two writers of one skill', () => {
     expect(r1?.seq).toBeDefined()
     expect(r2?.seq).toBeDefined()
     expect([r1!.seq, r2!.seq].sort()).toEqual([1, 2])
-    const seqs = await dbx.all<{ seq: number }>("SELECT seq FROM skill_revisions WHERE skill_id = 'global/demo-a' AND action = 'modify' ORDER BY seq")
+    const seqs = await dbx.all<{ seq: number; content: string | null; content_sha256: string | null; prev_sha256: string | null }>(
+      "SELECT seq, content, content_sha256, prev_sha256 FROM skill_revisions WHERE skill_id = 'global/demo-a' AND action = 'modify' ORDER BY seq")
     expect(seqs.map((s) => s.seq)).toEqual([1, 2])
+    // Which writer took the lock first is not fixed; each returned row is the row its own writer stored, and the second
+    // one in seq order points at the first (it read the first one's committed state, not the old one).
+    expect(seqs.find((s) => s.seq === r1!.seq)?.content).toBe('# v1\n')
+    expect(seqs.find((s) => s.seq === r2!.seq)?.content).toBe('# v2\n')
+    expect(seqs[0]!.prev_sha256).toBeNull()
+    expect(seqs[1]!.prev_sha256).toBe(seqs[0]!.content_sha256)
   })
 })

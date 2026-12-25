@@ -31,13 +31,24 @@ async function approved(): Promise<string> {
 const p = { content_hash: HASH, principal: 'agent-a', tenant_id: 'default', window_s: WINDOW, now: NOW }
 const N = 8
 
+// Which caller won is decided by the commit order, which these cells do not pin: the winner is READ from the results, and every
+// other fact (the stored row, the journal row, the answer given to each loser) must name that same winner.
+const winnerOf = (out: Array<{ ok: boolean; replayed?: boolean }>): number => out.findIndex((o) => o.ok && !o.replayed)
+
 describe('concurrent consumption: exactly one winner', () => {
   it('consume by id with distinct refs: one ok, the rest refused', async () => {
     const id = await approved()
-    const out = await Promise.all(Array.from({ length: N }, (_, i) => consumeApproval({ ...p, id, ref: `r-${i}` })))
+    const refs = Array.from({ length: N }, (_, i) => `r-${i}`)
+    const out = await Promise.all(refs.map((ref) => consumeApproval({ ...p, id, ref })))
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
     expect(out.filter((o) => !o.ok)).toHaveLength(N - 1)
     expect(await dbx.get("SELECT COUNT(*) AS n FROM approval_events WHERE event = 'consumed'")).toEqual({ n: 1 })
+    const w = winnerOf(out)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(out[w]).toMatchObject({ ok: true, replayed: false, approval: { id, consumed_ref: refs[w] } })
+    expect(await dbx.get('SELECT consumed_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: refs[w] })
+    expect(await dbx.get("SELECT ref FROM approval_events WHERE event = 'consumed'")).toEqual({ ref: refs[w] })
+    for (const [i, o] of out.entries()) if (i !== w) expect(o).toMatchObject({ ok: false, reason: 'already_consumed', approval: { id, consumed_ref: refs[w] } })
   })
 
   it('consume by id with the SAME ref: one consumed, the rest replayed', async () => {
@@ -46,39 +57,70 @@ describe('concurrent consumption: exactly one winner', () => {
     expect(out.every((o) => o.ok)).toBe(true)
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
     expect(await dbx.get("SELECT COUNT(*) AS n FROM approval_events WHERE event = 'consumed'")).toEqual({ n: 1 })
+    // every answer, the replays too, names the one row the one consume used up
+    for (const o of out) expect(o).toMatchObject({ ok: true, approval: { id, consumed_ref: 'same' } })
+    expect(await dbx.get('SELECT consumed_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: 'same' })
+    expect(await dbx.get("SELECT ref FROM approval_events WHERE event = 'consumed'")).toEqual({ ref: 'same' })
   })
 
   it('claim by hash with distinct refs: one ok', async () => {
-    await approved()
-    const out = await Promise.all(Array.from({ length: N }, (_, i) => claimApproval({ ...p, category: 'email_send', ref: `c-${i}` })))
+    const id = await approved()
+    const refs = Array.from({ length: N }, (_, i) => `c-${i}`)
+    const out = await Promise.all(refs.map((ref) => claimApproval({ ...p, category: 'email_send', ref })))
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
     expect(out.filter((o) => !o.ok)).toHaveLength(N - 1)
+    const w = winnerOf(out)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(out[w]).toMatchObject({ ok: true, replayed: false, approval: { id, consumed_ref: refs[w] } })
+    expect(await dbx.get('SELECT consumed_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: refs[w] })
+    expect(await dbx.get("SELECT ref FROM approval_events WHERE event = 'consumed'")).toEqual({ ref: refs[w] })
+    for (const [i, o] of out.entries()) if (i !== w) expect(o).toMatchObject({ ok: false, reason: 'already_consumed', approval: { id, consumed_ref: refs[w] } })
   })
 
   it('claim by hash with the SAME ref: one consumed, the rest replayed', async () => {
-    await approved()
+    const id = await approved()
     const out = await Promise.all(Array.from({ length: N }, () => claimApproval({ ...p, category: 'email_send', ref: 'same-claim' })))
     expect(out.every((o) => o.ok)).toBe(true)
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
+    // every answer, the replays too, names the one row the one claim used up
+    for (const o of out) expect(o).toMatchObject({ ok: true, approval: { id, consumed_ref: 'same-claim' } })
+    expect(await dbx.get("SELECT COUNT(*) AS n FROM approval_events WHERE event = 'consumed'")).toEqual({ n: 1 })
+    expect(await dbx.get('SELECT consumed_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: 'same-claim' })
   })
 
   it('consume by id and claim by hash racing for the same row: one winner over both doors', async () => {
     const id = await approved()
-    const jobs = [
-      ...Array.from({ length: 4 }, (_, i) => consumeApproval({ ...p, id, ref: `i-${i}` })),
-      ...Array.from({ length: 4 }, (_, i) => claimApproval({ ...p, category: 'email_send', ref: `h-${i}` })),
+    const refs = [
+      ...Array.from({ length: 4 }, (_, i) => `i-${i}`),
+      ...Array.from({ length: 4 }, (_, i) => `h-${i}`),
     ]
+    const jobs = refs.map((ref) => (ref.startsWith('i-') ? consumeApproval({ ...p, id, ref }) : claimApproval({ ...p, category: 'email_send', ref })))
     const out = await Promise.all(jobs)
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
+    const w = winnerOf(out)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(out[w]).toMatchObject({ ok: true, replayed: false, approval: { id, consumed_ref: refs[w] } })
+    expect(await dbx.get('SELECT consumed_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: refs[w] })
+    expect(await dbx.get("SELECT COUNT(*) AS n FROM approval_events WHERE event = 'consumed'")).toEqual({ n: 1 })
+    expect(await dbx.get("SELECT ref FROM approval_events WHERE event = 'consumed'")).toEqual({ ref: refs[w] })
+    for (const [i, o] of out.entries()) if (i !== w) expect(o).toMatchObject({ ok: false, reason: 'already_consumed', approval: { id, consumed_ref: refs[w] } })
   })
 
   it('send mode: one gate reservation, several senders racing to adopt it: exactly one adopts', async () => {
-    await approved()
+    const id = await approved()
     const gate = await claimApproval({ ...p, category: 'email_send', ref: 'gate-send-1' })
     expect(gate.ok).toBe(true)
-    const out = await Promise.all(Array.from({ length: 6 }, (_, i) => claimApproval({ ...p, category: 'email_send', mode: 'send', ref: `snd-${i}` })))
+    const refs = Array.from({ length: 6 }, (_, i) => `snd-${i}`)
+    const out = await Promise.all(refs.map((ref) => claimApproval({ ...p, category: 'email_send', mode: 'send', ref })))
     expect(out.filter((o) => o.ok && !o.replayed)).toHaveLength(1)
     expect(await dbx.get('SELECT COUNT(*) AS n FROM approvals WHERE used_at IS NOT NULL')).toEqual({ n: 1 })
+    const w = winnerOf(out)
+    expect(w).toBeGreaterThanOrEqual(0)
+    expect(out[w]).toMatchObject({ ok: true, replayed: false, adopted: true, approval: { id, used_ref: refs[w] } })
+    // the sealed row carries the winner's ref, the gate's reservation stays as it was
+    expect(await dbx.get('SELECT consumed_ref, used_ref FROM approvals WHERE id = ?', id)).toEqual({ consumed_ref: 'gate-send-1', used_ref: refs[w] })
+    expect(await dbx.get("SELECT ref FROM approval_events WHERE event = 'used'")).toEqual({ ref: refs[w] })
+    for (const [i, o] of out.entries()) if (i !== w) expect(o).toMatchObject({ ok: false, reason: 'already_used', approval: { id, used_ref: refs[w] } })
   })
 })
 
@@ -183,6 +225,10 @@ describe('open-once under the max_pending limit: overlapping creates', () => {
     expect(out.filter((o) => o.ok && !o.deduplicated)).toHaveLength(2)
     expect(out.filter((o) => !o.ok && o.reason === 'too_many_pending')).toHaveLength(4)
     expect(await pendingCount()).toBe(2)
+    // which two got the slots is the lock queue's order: the pending rows must be exactly the two that were answered as created
+    const created = out.flatMap((o) => (o.ok && !o.deduplicated ? [o.approval.id] : [])).sort()
+    const stored = (await dbx.all<{ id: string }>("SELECT id FROM approvals WHERE agent_id = 'agent-a' AND category = 'email_send' AND status = 'pending'")).map((r) => r.id).sort()
+    expect(stored).toEqual(created)
   })
 
   it.runIf(testDbMode() === 'pg')('a second create that starts while the first sits between its count and its insert waits for it: one pending row at a limit of one (PostgreSQL)', async () => {
@@ -200,6 +246,10 @@ describe('open-once under the max_pending limit: overlapping creates', () => {
     spy.mockRestore()
     expect([a, b].filter((o) => o.ok)).toHaveLength(1)
     expect(await pendingCount()).toBe(1)
+    // the order is pinned here (the first create holds the lock): the first one is created, the second is refused by the limit
+    expect(a).toMatchObject({ ok: true, deduplicated: false, approval: { id: 'oo-0' } })
+    expect(b).toEqual({ ok: false, reason: 'too_many_pending' })
+    expect(await dbx.get("SELECT id FROM approvals WHERE agent_id = 'agent-a' AND category = 'email_send' AND status = 'pending'")).toEqual({ id: 'oo-0' })
   })
 })
 

@@ -62,6 +62,11 @@ describe('createDashboardUser (first user wins)', () => {
   it('many overlapping sign-ups still yield one admin', async () => {
     const created = await Promise.all(Array.from({ length: 6 }, (_, i) => createDashboardUser(`user-${i}`, 'h')))
     expect(created.filter((u) => u.role === 'admin')).toHaveLength(1)
+    // Whichever sign-up won the admin seat, the stored rows agree with what each call returned.
+    const rows = await dbx.all<{ username: string; role: string }>('SELECT username, role FROM dashboard_users')
+    expect(rows).toHaveLength(6)
+    expect(rows.filter((r) => r.role === 'admin')).toHaveLength(1)
+    for (const u of created) expect(rows.find((r) => r.username === u.username)?.role).toBe(u.role)
   })
 })
 
@@ -77,6 +82,9 @@ describe('deleteDashboardUserKeepingLastAdmin', () => {
     expect([...outcomes].sort()).toEqual(['deleted', 'last_admin'])
     const left = await dbx.all<{ role: string }>("SELECT role FROM dashboard_users WHERE role = 'admin' AND disabled = 0")
     expect(left).toHaveLength(1)
+    // Either deletion may go first: the row that survives is the one whose deletion was refused, the other is gone.
+    const names = ['admin-a', 'admin-b']
+    expect(await usernames()).toEqual([names[outcomes.indexOf('last_admin')]])
   })
 
   it('refuses the only admin and keeps the row', async () => {

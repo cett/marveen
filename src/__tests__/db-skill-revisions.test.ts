@@ -280,7 +280,14 @@ describe('atomicity and ordering', () => {
     await traced('global/a', 'baseline', noop, SYSTEM)
     const write = (text: string) => traced('global/a', 'modify', (tx) => tx.run('UPDATE skills SET content = ? WHERE id = ?', text, 'global/a').then(() => undefined))
     await Promise.all([write('v1'), write('v2'), write('v3')])
-    expect((await revisions('global/a')).map((r) => r.seq)).toEqual([1, 2, 3, 4])
+    const rows = await revisions('global/a')
+    expect(rows.map((r) => r.seq)).toEqual([1, 2, 3, 4])
+    // The commit order is not fixed: whatever it was, the trail must be consistent with it. Every text was written once, each
+    // row points at the one before it in seq order, and the live text is the one of the highest seq (the last committer).
+    expect(rows[0]!.content).toBe('v0')
+    expect(rows.slice(1).map((r) => r.content).sort()).toEqual(['v1', 'v2', 'v3'])
+    for (let i = 1; i < rows.length; i++) expect(rows[i]!.prev_sha256).toBe(rows[i - 1]!.content_sha256)
+    expect((await dbMod.getSkill('global/a'))?.content).toBe(rows[rows.length - 1]!.content)
   })
 
   it('numbers each skill on its own', async () => {

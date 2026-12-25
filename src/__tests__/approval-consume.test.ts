@@ -332,15 +332,23 @@ describe('createApprovalOnce', () => {
   const req = { agent_id: 'main', category: 'email_send', action_description: 'x', content_hash: HASH, human_only: true, max_pending: 10 }
 
   it('returns the open request instead of writing a second one', async () => {
+    // Which of the ten racing requests commits first is up to PostgreSQL: the cell reads the actual winner and ties
+    // the stored row, the losers' answers and the deduplication events to it.
     let n = 0
-    const results = await Promise.all(Array.from({ length: 10 }, () => createApprovalOnce({ ...req, id: `req-${++n}` })))
+    const ids = Array.from({ length: 10 }, () => `req-${++n}`)
+    const results = await Promise.all(ids.map((id) => createApprovalOnce({ ...req, id })))
+    const created = results.filter((r) => r.ok && !r.deduplicated)
+    expect(created).toHaveLength(1)
+    const winner = created[0]
+    if (!winner.ok) throw new Error('the winner must be an ok result')
+    const winnerId = winner.approval.id
+    expect(ids).toContain(winnerId)
     const rows = await dbx.all("SELECT id FROM approvals WHERE category = 'email_send'")
-    expect(rows).toHaveLength(1)
-    expect(results.filter((r) => r.ok && !r.deduplicated)).toHaveLength(1)
-    expect(results.filter((r) => r.ok && r.deduplicated)).toHaveLength(9)
-    const first = results[0]
-    expect(first.ok && first.approval.id).toBe('req-1')
-    expect((await listApprovalEvents('req-1')).filter((e) => e.event === 'created_deduplicated')).toHaveLength(9)
+    expect(rows).toEqual([{ id: winnerId }])
+    const losers = results.filter((r) => r !== winner)
+    expect(losers).toHaveLength(9)
+    for (const r of losers) expect(r).toMatchObject({ ok: true, deduplicated: true, approval: { id: winnerId } })
+    expect((await listApprovalEvents(winnerId)).filter((e) => e.event === 'created_deduplicated')).toHaveLength(9)
   })
 
   it('a different hash, agent or tenant is a request of its own', async () => {

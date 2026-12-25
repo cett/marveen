@@ -228,6 +228,13 @@ describe('the same mail twice, and too many mails', () => {
     expect(outs.filter((o) => o.status === 201)).toHaveLength(1)
     expect(outs.filter((o) => o.status === 200 && o.body.deduplicated)).toHaveLength(9)
     expect(deliverToChannel).toHaveBeenCalledTimes(1)
+    // which request created the row is not pinned: read it from the answers, and tie the row, the nine answers and the journal to it
+    const created = outs.find((o) => o.status === 201)
+    const id = created?.body.id as string
+    expect(typeof id).toBe('string')
+    expect((await rows()).map((r) => r.id)).toEqual([id])
+    for (const o of outs.filter((o) => o.status === 200)) expect(o.body).toMatchObject({ id, deduplicated: true })
+    expect((await listApprovalEvents(id)).filter((e) => e.event === 'created_deduplicated')).toHaveLength(9)
   })
 
   it('a decided request is no longer open: the same mail asked again is a new request', async () => {

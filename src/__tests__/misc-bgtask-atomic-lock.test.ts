@@ -34,8 +34,14 @@ describe('background task start: the per-agent limit under concurrency', () => {
     const [r1, r2] = await Promise.all([s1, s2])
     await holder
     expect([r1 !== null, r2 !== null].sort()).toEqual([false, true])
+    // Which start got the lock first is not fixed; the stored row is tied to the one that actually started.
+    const winner = (r1 ?? r2)!
+    expect(['task-1', 'task-2']).toContain(winner.id)
     const running = await dbx.get<{ c: number }>("SELECT COUNT(*) AS c FROM background_tasks WHERE agent_id = 'agent-a' AND status = 'running'")
     expect(running?.c).toBe(1)
+    const rows = await dbx.all<{ id: string; tmux_session: string }>("SELECT id, tmux_session FROM background_tasks WHERE agent_id = 'agent-a'")
+    expect(rows).toEqual([{ id: winner.id, tmux_session: winner.tmux_session }])
+    expect(winner.tmux_session).toBe(winner.id === 'task-1' ? 'session-1' : 'session-2')
   })
 
   it('a finished task (done or failed) does not count as running against the limit', async () => {

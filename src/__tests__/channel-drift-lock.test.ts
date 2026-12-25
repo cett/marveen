@@ -34,5 +34,11 @@ describe('channel drift check: two checks of one channel', () => {
     const [r1, r2] = await Promise.all([c1, c2])
     await holder
     expect([r1, r2].sort()).toEqual([false, true])
+    // Which check took the lock first is not fixed; the stored episode is tied to the one that actually started it. The
+    // episode began at the starter's time, and the other check (the later committer) only moved last_checked_at.
+    const [starterAt, otherAt] = r1 ? [1000, 1001] : [1001, 1000]
+    const row = await dbx.get<{ drift_state: string; drift_since: number; last_checked_at: number }>(
+      "SELECT drift_state, drift_since, last_checked_at FROM channel_credential_baseline WHERE tenant_id = 'default' AND agent_id = 'agent-a' AND provider = 'telegram'")
+    expect(row).toMatchObject({ drift_state: 'token', drift_since: starterAt, last_checked_at: otherAt })
   })
 })

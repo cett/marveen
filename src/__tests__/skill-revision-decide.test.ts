@@ -237,13 +237,23 @@ describe('decideSkillRevision', () => {
   })
 
   it('of two concurrent decides on the same pending revision, only one wins', async () => {
+    // Either the activate or the reject may commit first: the cell reads the actual winner and checks that the
+    // stored revision, the live skill and the loser's answer all agree with it.
     const id = await pendingCreate('agent/a/concurrent')
     const [a, b] = await Promise.all([
       decideSkillRevision(id, 'activate', { kind: 'human', id: 'r1' }),
       decideSkillRevision(id, 'reject', { kind: 'human', id: 'r2' }),
     ])
-    const outcomes = [a.outcome, b.outcome].sort()
-    expect(outcomes).toEqual(['activated', 'not_pending'].sort())
+    const activateWon = a.outcome !== 'not_pending'
+    const winner = activateWon ? a : b
+    const loser = activateWon ? b : a
+    const winnerDecider = activateWon ? 'r1' : 'r2'
+    expect(loser.outcome).toBe('not_pending')
+    expect(['activated', 'rejected']).toContain(winner.outcome)
+    const stored = await dbx.get<{ status: string; decided_by: string }>('SELECT status, decided_by FROM skill_revisions WHERE id = ?', id)
+    expect(stored).toEqual({ status: winner.outcome, decided_by: winnerDecider })
+    if (winner.outcome === 'activated') expect(await getSkill('agent/a/concurrent')).toMatchObject({ status: 'live' })
+    else expect(await getSkill('agent/a/concurrent')).toBeUndefined()
   })
 })
 

@@ -200,8 +200,13 @@ describe('expected_status does not match -> 409 status_conflict, nothing written
     ])
     expect(results.map((r) => r.status).sort()).toEqual([200, 409])
     const won = results[0].status === 200 ? 'done' : 'waiting'
+    // The loser is told the status the winner left, not the one it expected.
+    const lost = results.find((r) => r.status === 409)!
+    expect(lost.body.current_status).toBe(won)
     expect((await card(CARD)).status).toBe(won)
     expect((await events(CARD)).map((e) => e.to_status)).toEqual([won])
+    // The one event is the winner's: its actor and the status the compare-and-set proved.
+    expect(await events(CARD)).toEqual([{ from_status: 'planned', to_status: won, actor: won === 'done' ? 'agent-a' : 'agent-b' }])
   })
 })
 
