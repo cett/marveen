@@ -6,6 +6,7 @@ import { getErrorMessage } from './error-message.js'
 import { renderMarkdown } from './docs-research.js'
 import { can } from './rbac-client.js'
 import { mergeSkills, skillFlags, scanFailures, usageKey } from './skills-merge.js'
+import { lineDiff, skillReviewErrorKey, SKILL_REVIEW_RELOAD_STATUSES, visibleText, hasHiddenChars, describeProposedFile, reviewChanges, frontmatterDescriptionOf } from './skill-review.js'
 
 
 let _openModal = null, _closeModal = null
@@ -342,7 +343,320 @@ export async function loadGlobalSkills() {
     console.error('Skills betoltes hiba:', err)
     skillsGrid.innerHTML = `<div class="connector-loading">${t('skills.error')}</div>`
   }
+  loadPendingSkillRevisions()
 }
+
+// -- Pending skill revisions: the approval list. Admin dashboard session only; the server refuses everyone else.
+// A skill's text is data: every line goes into the page with textContent, never as HTML.
+
+let _reviewRevisions = []
+let _reviewCurrentId = null
+let _reviewBusy = false
+// The message of a decision whose activation wrote the database but not the disk copy. The pending-list reload that
+// follows must not wipe it (loadGlobalSkills reloads the list without waiting for it). The next decision clears it.
+let _reviewNotice = ''
+
+async function skillReviewFetch(url, init) {
+  let res
+  try {
+    res = await fetch(url, init)
+  } catch {
+    return { ok: false, status: 0, body: {} }
+  }
+  const body = await res.json().catch(() => ({}))
+  return { ok: res.ok, status: res.status, body }
+}
+
+function _setReviewError(el, text) {
+  el.textContent = text || ''
+  el.hidden = !text
+}
+
+function _setSkillReviewButtons(enabled) {
+  document.getElementById('skillReviewApproveBtn').disabled = !enabled
+  document.getElementById('skillReviewRejectBtn').disabled = !enabled
+}
+
+function formatReviewTime(epochSec) {
+  if (!epochSec) return '-'
+  return new Date(epochSec * 1000).toLocaleString(undefined, { timeZone: 'Europe/Budapest' })
+}
+
+function _reviewMetaItem(label, value) {
+  const span = document.createElement('span')
+  span.className = 'skill-review-meta-item'
+  span.textContent = `${label}: ${value}`
+  return span
+}
+
+function _reviewBadge(text) {
+  const span = document.createElement('span')
+  span.className = 'skill-review-badge'
+  span.textContent = text
+  return span
+}
+
+function buildSkillReviewRow(rev) {
+  const row = document.createElement('div')
+  row.className = 'skills-review-row'
+  const info = document.createElement('div')
+  info.className = 'skills-review-info'
+  const name = document.createElement('strong')
+  name.textContent = rev.skill_id
+  info.append(
+    name,
+    _reviewMetaItem(t('skills.review.col.submitted_by'), rev.submitted_by || '-'),
+    _reviewMetaItem(t('skills.review.col.created_at'), formatReviewTime(rev.created_at)),
+  )
+  if (rev.action === 'create') info.append(_reviewBadge(t('skills.review.new_skill')))
+  if (rev.touches_privilege) info.append(_reviewBadge(t('skills.review.privilege')))
+  if (rev.has_scripts) info.append(_reviewBadge(t('skills.review.scripts')))
+  const openBtn = document.createElement('button')
+  openBtn.className = 'btn'
+  openBtn.dataset.variant = 'secondary'
+  openBtn.dataset.size = 'compact'
+  openBtn.textContent = t('skills.review.open')
+  openBtn.addEventListener('click', () => openSkillReview(rev))
+  row.append(info, openBtn)
+  return row
+}
+
+export async function loadPendingSkillRevisions() {
+  const panel = document.getElementById('skillsReviewPanel')
+  if (!panel) return
+  panel.hidden = !_skillsIsAdmin
+  if (!_skillsIsAdmin) return
+  const listEl = document.getElementById('skillsReviewList')
+  const countEl = document.getElementById('skillsReviewCount')
+  const errEl = document.getElementById('skillsReviewError')
+  const r = await skillReviewFetch('/api/skills/sql/revisions/pending')
+  if (!r.ok) {
+    _reviewRevisions = []
+    listEl.replaceChildren()
+    countEl.textContent = ''
+    _setReviewError(errEl, t(skillReviewErrorKey(r.status, r.body)))
+    return
+  }
+  _setReviewError(errEl, _reviewNotice)
+  _reviewRevisions = r.body.revisions || []
+  countEl.textContent = t('skills.review.count', { n: _reviewRevisions.length })
+  if (_reviewRevisions.length === 0) {
+    const empty = document.createElement('p')
+    empty.className = 'skills-review-empty'
+    empty.textContent = t('skills.review.empty')
+    listEl.replaceChildren(empty)
+  } else {
+    listEl.replaceChildren(..._reviewRevisions.map(buildSkillReviewRow))
+  }
+}
+
+function renderSkillReviewMeta(rev) {
+  const meta = document.getElementById('skillReviewMeta')
+  meta.replaceChildren(
+    _reviewMetaItem(t('skills.review.col.skill'), rev.skill_id),
+    _reviewMetaItem(t('skills.review.col.submitted_by'), rev.submitted_by || '-'),
+    _reviewMetaItem(t('skills.review.col.created_at'), formatReviewTime(rev.created_at)),
+  )
+  if (rev.action === 'create') meta.append(_reviewBadge(t('skills.review.new_skill')))
+  if (rev.touches_privilege) meta.append(_reviewBadge(t('skills.review.privilege')))
+  if (rev.has_scripts) meta.append(_reviewBadge(t('skills.review.scripts')))
+}
+
+function _reviewTextBlock(label, text) {
+  const wrap = document.createElement('div')
+  const heading = document.createElement('h3')
+  heading.textContent = label
+  const pre = document.createElement('pre')
+  pre.className = 'skill-review-text'
+  pre.textContent = visibleText(text)
+  wrap.append(heading, pre)
+  return wrap
+}
+
+// fc: compareFiles() of the proposal against the live files. Each group carries its own label; a removed file shows
+// the live text, so the reviewer reads what the activation deletes.
+function _reviewFilesBlock(fc) {
+  const wrap = document.createElement('div')
+  const heading = document.createElement('h3')
+  heading.textContent = t('skills.review.files', { added: fc.added.length, modified: fc.modified.length, removed: fc.removed.length })
+  wrap.append(heading)
+  const entries = [
+    ...fc.added.map((file) => ({ file, status: 'skills.review.file_added' })),
+    ...fc.modified.map((file) => ({ file, status: 'skills.review.file_modified' })),
+    ...fc.removed.map((file) => ({ file, status: 'skills.review.file_removed' })),
+  ]
+  for (const { file, status } of entries) {
+    const d = describeProposedFile(file)
+    const row = document.createElement('div')
+    row.className = `skill-review-file skill-review-file--${status.split('.').pop()}`
+    const head = document.createElement('div')
+    head.className = 'skill-review-file-head'
+    head.textContent = `${t(status)}: ${visibleText(d.path)} (${t('skills.review.file_mode')} ${d.mode}, ${d.size} B)`
+    row.append(head)
+    if (d.text === null) {
+      const note = document.createElement('p')
+      note.textContent = t('skills.review.file_binary')
+      row.append(note)
+    } else {
+      const pre = document.createElement('pre')
+      pre.className = 'skill-review-text'
+      pre.textContent = visibleText(d.text)
+      row.append(pre)
+    }
+    wrap.append(row)
+  }
+  return wrap
+}
+
+// info: {before, after, files, currentDescription, proposedDescription}. Everything the activation changes is shown:
+// the text, the companion files and the description. "No difference" only when none of the three changes.
+function renderSkillDiff(container, info) {
+  container.replaceChildren()
+  const changes = reviewChanges(info)
+  const hidden = hasHiddenChars(info.before) || hasHiddenChars(info.after)
+    || info.files.some((f) => hasHiddenChars(f.rel_path) || (f.content_base64 && hasHiddenChars(describeProposedFile(f).text || '')))
+  if (hidden) {
+    const warn = document.createElement('div')
+    warn.className = 'skill-review-warning'
+    warn.setAttribute('role', 'alert')
+    warn.textContent = t('skills.review.hidden_chars')
+    container.append(warn)
+  }
+  if (changes.descriptionChanged) {
+    const desc = document.createElement('div')
+    desc.className = 'skill-review-desc'
+    desc.textContent = `${t('skills.review.desc_current')}: ${visibleText(info.currentDescription)}`
+    const proposed = document.createElement('div')
+    proposed.textContent = `${t('skills.review.desc_proposed')}: ${visibleText(info.proposedDescription)}`
+    container.append(desc, proposed)
+  }
+  if (changes.textChanged) {
+    const lines = lineDiff(info.before, info.after)
+    if (lines === null) {
+      container.append(_reviewTextBlock(t('skills.review.current'), info.before), _reviewTextBlock(t('skills.review.proposed'), info.after))
+    } else {
+      const block = document.createElement('div')
+      block.className = 'skill-review-lines'
+      for (const l of lines) {
+        const div = document.createElement('div')
+        div.className = `skill-review-line skill-review-line--${l.type}`
+        div.textContent = (l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  ') + visibleText(l.text)
+        block.append(div)
+      }
+      container.append(block)
+    }
+  }
+  if (changes.fileCount > 0) container.append(_reviewFilesBlock(changes.files))
+  if (changes.noDiff) {
+    const p = document.createElement('p')
+    p.textContent = t('skills.review.no_diff')
+    container.append(p)
+  }
+}
+
+// The review modal scrolls as a whole (.modal, not .modal-body). Without this, a long diff that was scrolled to its end on
+// the previous review opens scrolled down, and the decision buttons and the warning above them are out of sight.
+function resetSkillReviewScroll() {
+  const modal = document.querySelector('#skillReviewOverlay .modal')
+  if (modal) modal.scrollTop = 0
+}
+
+async function openSkillReview(rev) {
+  if (_reviewBusy) return
+  _reviewCurrentId = rev.id
+  const overlay = document.getElementById('skillReviewOverlay')
+  const errEl = document.getElementById('skillReviewError')
+  const diffEl = document.getElementById('skillReviewDiff')
+  _setReviewError(errEl, '')
+  document.getElementById('skillReviewReason').value = ''
+  renderSkillReviewMeta(rev)
+  diffEl.textContent = t('skills.review.loading')
+  _setSkillReviewButtons(false)
+  _openModal?.(overlay)
+  resetSkillReviewScroll()  // a hidden element ignores scrollTop, so this runs once the modal is shown
+  const r = await skillReviewFetch(`/api/skills/sql/revisions/${encodeURIComponent(rev.id)}`)
+  if (_reviewCurrentId !== rev.id) return  // closed or switched while loading
+  if (!r.ok) {
+    diffEl.replaceChildren()
+    _setReviewError(errEl, t(skillReviewErrorKey(r.status, r.body)))
+    resetSkillReviewScroll()
+    return
+  }
+  const revision = r.body.revision || {}
+  const before = r.body.current_content || ''
+  renderSkillDiff(diffEl, {
+    before,
+    after: revision.content || '',
+    files: revision.files || [],
+    liveFiles: r.body.current_files || [],
+    // the live description column against the effective proposed one: the server derives it from the proposed SKILL.md when
+    // the proposal carries none (proposed_description null), so the page does the same
+    currentDescription: r.body.current_description ?? '',
+    proposedDescription: revision.proposed_description ?? frontmatterDescriptionOf(revision.content || ''),
+  })
+  _setSkillReviewButtons(true)
+  resetSkillReviewScroll()  // the loaded diff is taller than the loading text: the top, with the buttons, stays in view
+}
+
+function closeSkillReview() {
+  _closeModal?.(document.getElementById('skillReviewOverlay'))
+  _reviewCurrentId = null
+}
+
+async function decideSkillReview(decision) {
+  if (_reviewBusy || !_reviewCurrentId) return
+  _reviewBusy = true
+  _setSkillReviewButtons(false)
+  const id = _reviewCurrentId
+  const errEl = document.getElementById('skillReviewError')
+  const panelErrEl = document.getElementById('skillsReviewError')
+  _setReviewError(errEl, '')
+  _reviewNotice = ''
+  const reason = document.getElementById('skillReviewReason').value.trim()
+  const payload = decision === 'reject' && reason ? { decision, reason } : { decision }
+  const r = await skillReviewFetch(`/api/skills/sql/revisions/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  _reviewBusy = false
+  if (r.ok) {
+    closeSkillReview()
+    showToast(t(decision === 'activate' ? 'skills.review.done_approved' : 'skills.review.done_rejected'))
+    await loadPendingSkillRevisions()
+    loadGlobalSkills()
+    return
+  }
+  const key = skillReviewErrorKey(r.status, r.body)
+  if (key === 'skills.review.err.write_error') {
+    // activated: the list and the skill are stale, the message says what is left to check
+    _reviewNotice = t(key)
+    closeSkillReview()
+    await loadPendingSkillRevisions()
+    _setReviewError(panelErrEl, t(key))
+    loadGlobalSkills()
+    return
+  }
+  if (SKILL_REVIEW_RELOAD_STATUSES.includes(r.status)) {
+    closeSkillReview()
+    await loadPendingSkillRevisions()
+    _setReviewError(panelErrEl, t(key))
+    return
+  }
+  // 403, 400, 500 and a network failure: the modal stays open with the message, so the decision can be made again
+  _setReviewError(errEl, t(key))
+  _setSkillReviewButtons(true)
+}
+
+;(() => {
+  const overlay = document.getElementById('skillReviewOverlay')
+  if (!overlay) return
+  document.getElementById('skillReviewClose').addEventListener('click', closeSkillReview)
+  document.getElementById('skillReviewCancelBtn').addEventListener('click', closeSkillReview)
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSkillReview() })
+  document.getElementById('skillReviewApproveBtn').addEventListener('click', () => decideSkillReview('activate'))
+  document.getElementById('skillReviewRejectBtn').addEventListener('click', () => decideSkillReview('reject'))
+})()
 
 // Wire search, filter, and export controls once DOM is ready
 ;(() => {

@@ -337,6 +337,8 @@ export async function submitPendingRevision(tx: SqlOps, opts: SubmitPendingRevis
 
 /** The revisions waiting for a decision, oldest first: hashes and who proposed, never the text. Optionally one skill. */
 export interface PendingRevisionMeta {
+  /** The revision id the decide route takes (an integer: a JS number on both engines). */
+  id: number
   skill_id: string
   tenant_id: string
   seq: number
@@ -354,7 +356,7 @@ export interface PendingRevisionMeta {
 
 export async function listPendingRevisions(skillId?: string): Promise<PendingRevisionMeta[]> {
   const rows = await dbx.all<Omit<PendingRevisionMeta, 'has_scripts' | 'touches_privilege'> & { has_scripts: number; touches_privilege: number }>(`
-    SELECT skill_id, tenant_id, seq, action, content_sha256, prev_sha256, files_sha256, has_scripts, touches_privilege,
+    SELECT id, skill_id, tenant_id, seq, action, content_sha256, prev_sha256, files_sha256, has_scripts, touches_privilege,
            author_kind, submitted_by, source_ref, created_at
     FROM skill_revisions WHERE status = 'pending'${skillId === undefined ? '' : ' AND skill_id = ?'} ORDER BY created_at, skill_id, seq`,
     ...(skillId === undefined ? [] : [skillId]))
@@ -618,6 +620,16 @@ export interface SkillRevisionFileView {
 
 export interface SkillRevisionDetail extends SkillRevisionRow {
   files: SkillRevisionFileView[]
+}
+
+/**
+ * The live companion files of a skill, for the reviewer's comparison with a proposal: path, mode and bytes (base64). Read
+ * only. A live file missing from a proposal is deleted when the proposal is activated (the proposal is the complete set).
+ */
+export async function listLiveSkillFiles(skillId: string): Promise<Array<{ rel_path: string; mode: number; content_base64: string }>> {
+  const rows = await dbx.all<{ rel_path: string; mode: number; content: Buffer }>(
+    'SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ? ORDER BY rel_path', skillId)
+  return rows.map((f) => ({ rel_path: f.rel_path, mode: Number(f.mode), content_base64: f.content.toString('base64') }))
 }
 
 /**
