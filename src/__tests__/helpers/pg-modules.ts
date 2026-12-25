@@ -157,6 +157,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/memories-enforce-scope.test.ts',
   'src/__tests__/memories-docs-agent-filter.test.ts',
   'src/__tests__/db-vault-secret-acl.test.ts',
+  'src/__tests__/vault-delete-tenant-bindings.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
