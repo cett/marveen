@@ -2,12 +2,28 @@
 // One cell per row of the write-path table: a human admin creating a live task, a tenant user creating a draft, a
 // token creating a draft, a content edit, an edit that is not content, an activation, a tenant move. Each "stays as
 // it was" cell has a positive pair in the same set-up (the same caller changes the content and the author moves).
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+
+// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// into a temp directory before any import of the code under test runs.
+const { tmp, prevHome, prevStore } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const tmp: string = mkdtempSync(join(tmpdir(), 'sched-author-'))
+  const prevHome = process.env['HOME']
+  const prevStore = process.env['MARVEEN_STORE_DIR']
+  process.env['HOME'] = tmp
+  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  return { tmp, prevHome, prevStore }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -24,11 +40,14 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let route: typeof import('../web/routes/schedules.js')
-let io: typeof import('../web/scheduled-tasks-io.js')
+import * as dbMod from '../db.js'
+import * as route from '../web/routes/schedules.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { resetReviewNotifyThrottle } from '../web/schedule-review-effects.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
+
 let ownerId: number
 let tenantUserId: number
 
@@ -39,20 +58,14 @@ const tenantUser: Principal = { role: 'agent', tenantId: 'tenant-b', auth: { kin
 const scopedToken: Principal = { role: 'agent', tenantId: 'tenant-b', auth: { kind: 'token', tokenName: 'ci-key' } }
 
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-author-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  route = await import('../web/routes/schedules.js')
-  io = await import('../web/scheduled-tasks-io.js')
+  // a clean disk for every test, as a clean database: nothing a write mirrored to files survives into the next one
+  for (const dir of ['.claude', 'store']) rmSync(join(tmp, dir), { recursive: true, force: true })
+  resetReviewNotifyThrottle()
 
   // The first dashboard user is the global admin; the second one is made a tenant user of tenant-b.
   ownerId = (await dbMod.createDashboardUser('owner', 'hash-a')).id
   tenantUserId = (await dbMod.createDashboardUser('tenant-user-a', 'hash-b')).id
-  dbMod.getDb().prepare("UPDATE dashboard_users SET role = 'agent', tenant_id = 'tenant-b' WHERE id = ?").run(tenantUserId)
+  await dbx.run("UPDATE dashboard_users SET role = 'agent', tenant_id = 'tenant-b' WHERE id = ?", tenantUserId)
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -76,19 +89,19 @@ beforeEach(async () => {
   })
 })
 
-afterEach(() => {
+afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 
 async function call(method: string, pathAndQuery: string, body: object | undefined, who: Principal) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = who.agentId ? { 'x-agent-id': who.agentId } : {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -109,10 +122,9 @@ const authorOf = async (name: string) => {
   const r = (await dbMod.getScheduleFromDb(name))!
   return { userId: r.author_user_id, label: r.author_label, by: r.activated_by, at: r.activated_at, status: r.status }
 }
-const auditDetail = (name: string, action: string) => {
-  const rows = dbMod.getDb()
-    .prepare("SELECT detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? AND action = ? ORDER BY id")
-    .all(name, action) as Array<{ detail: string }>
+const auditDetail = async (name: string, action: string) => {
+  const rows = await dbx.all<{ detail: string }>(
+    "SELECT detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? AND action = ? ORDER BY id", name, action)
   return JSON.parse(rows[rows.length - 1]!.detail) as Record<string, unknown>
 }
 const newTask = (name: string, over: object = {}) => ({ name, prompt: 'Do the thing', schedule: '0 9 * * *', tenant_id: 'tenant-b', agent: 'tenant-agent', ...over })
@@ -126,14 +138,14 @@ describe('creating a task records its author', () => {
     expect(a).toMatchObject({ userId: ownerId, label: 'owner', by: 'owner', status: 'live' })
     expect(a.at).toBeGreaterThanOrEqual(before)
     expect(a.at).toBeLessThanOrEqual(before + 5)
-    expect(auditDetail('c-human', 'create')).toMatchObject({ author_label: 'owner', activated_by: 'owner' })
+    expect(await auditDetail('c-human', 'create')).toMatchObject({ author_label: 'owner', activated_by: 'owner' })
   })
 
   it('a tenant user creating a task makes a draft with the user as author and nobody as activator', async () => {
     const r = await post('/api/schedules', { name: 'c-tenant', prompt: 'Do the thing', schedule: '0 9 * * *', agent: 'tenant-agent' }, tenantUser)
     expect(r.status).toBe(200)
     expect(await authorOf('c-tenant')).toEqual({ userId: tenantUserId, label: 'tenant-user-a', by: null, at: null, status: 'draft' })
-    expect(auditDetail('c-tenant', 'create')).toMatchObject({ author_label: 'tenant-user-a', activated_by: null })
+    expect(await auditDetail('c-tenant', 'create')).toMatchObject({ author_label: 'tenant-user-a', activated_by: null })
   })
 
   it('a scoped token creating a task is a draft with no user id and the token as the label', async () => {
@@ -164,34 +176,34 @@ describe('creating a task records its author', () => {
 })
 
 describe('a failing user lookup fails the write', () => {
-  // A real database error, not a mock: with the users table gone the username lookup throws inside the route.
-  const breakLookup = (): void => { dbMod.getDb().exec('DROP TABLE dashboard_users') }
-  const rowCount = (): number => (dbMod.getDb().prepare('SELECT COUNT(*) AS c FROM schedules').get() as { c: number }).c
+  // A real database error, not a mock: with the users table gone (renamed away) the username lookup throws inside the route.
+  const breakLookup = (): Promise<void> => testDdl(dbx, 'ALTER TABLE dashboard_users RENAME TO dashboard_users_gone')
+  const rowCount = async (): Promise<number> => Number((await dbx.get<{ c: number }>('SELECT COUNT(*) AS c FROM schedules'))!.c)
 
   it('a create by a session is not stored without an author when the lookup fails', async () => {
-    const before = rowCount()
-    breakLookup()
-    await expect(post('/api/schedules', newTask('f1-create'), human())).rejects.toThrow()
-    expect(rowCount()).toBe(before)
+    const before = await rowCount()
+    await breakLookup()
+    await expect(post('/api/schedules', newTask('f1-create'), human())).rejects.toThrow(/dashboard_users/)
+    expect(await rowCount()).toBe(before)
     expect(await dbMod.getScheduleFromDb('f1-create')).toBeUndefined()
   })
 
   it('a content edit by a session leaves the row as it was when the lookup fails', async () => {
     const before = await dbMod.getScheduleFromDb('t-live')
-    breakLookup()
-    await expect(put('t-live', { prompt: 'Rewritten while the lookup is down' }, human())).rejects.toThrow()
+    await breakLookup()
+    await expect(put('t-live', { prompt: 'Rewritten while the lookup is down' }, human())).rejects.toThrow(/dashboard_users/)
     expect(await dbMod.getScheduleFromDb('t-live')).toEqual(before)
   })
 
   it('an edit that names no reviewed field needs no lookup and still lands (the lookup is not asked for a toggle)', async () => {
-    breakLookup()
+    await breakLookup()
     const r = await put('t-live', { enabled: false }, human())
     expect(r.status).toBe(200)
     expect((await dbMod.getScheduleFromDb('t-live'))!.enabled).toBe(0)
   })
 
   it('a caller that is not a session never asks the lookup, so a token create lands even when it is down', async () => {
-    breakLookup()
+    await breakLookup()
     const r = await post('/api/schedules', { name: 'f1-token', prompt: 'Do the thing', schedule: '0 9 * * *', agent: 'tenant-agent' }, scopedToken)
     expect(r.status).toBe(200)
     expect(await authorOf('f1-token')).toMatchObject({ userId: null, label: 'token:ci-key', status: 'draft' })
@@ -210,18 +222,18 @@ describe('editing a task', () => {
 
   it('a content edit by a tenant user sends the task back to review and makes the user the author', async () => {
     // Start from a live task whose author is somebody else, so "the author moved" is visible.
-    dbMod.getDb().prepare("UPDATE schedules SET author_user_id = ?, author_label = 'owner' WHERE id = 't-live'").run(ownerId)
+    await dbx.run("UPDATE schedules SET author_user_id = ?, author_label = 'owner' WHERE id = 't-live'", ownerId)
     const r = await put('t-live', { prompt: 'Something else' }, tenantUser)
     expect(r.status).toBe(200)
     expect(await authorOf('t-live')).toEqual({ userId: tenantUserId, label: 'tenant-user-a', by: 'owner', at: 1000, status: 'pending_review' })
-    expect(auditDetail('t-live', 'review_requested')).toMatchObject({ author_label: 'tenant-user-a', activated_by: 'owner' })
+    expect(await auditDetail('t-live', 'review_requested')).toMatchObject({ author_label: 'tenant-user-a', activated_by: 'owner' })
   })
 
   it('a content edit by a human admin makes the admin the author and keeps the status and the activator', async () => {
     const r = await put('t-live', { prompt: 'Admin wording' }, human())
     expect(r.status).toBe(200)
     expect(await authorOf('t-live')).toEqual({ userId: ownerId, label: 'owner', by: 'owner', at: 1000, status: 'live' })
-    expect(auditDetail('t-live', 'update')).toMatchObject({ author_label: 'owner', activated_by: 'owner' })
+    expect(await auditDetail('t-live', 'update')).toMatchObject({ author_label: 'owner', activated_by: 'owner' })
   })
 
   it('a content edit by a token leaves no user id: the task is then not bound to any user', async () => {
@@ -243,7 +255,7 @@ describe('editing a task', () => {
     const r = await put('t-shared', { tenant_id: 'default' }, human())
     expect(r.status).toBe(200)
     expect(await authorOf('t-shared')).toEqual({ userId: tenantUserId, label: 'tenant-user-a', by: null, at: null, status: 'draft' })
-    expect(auditDetail('t-shared', 'update')).toMatchObject({ author_label: 'tenant-user-a', activated_by: null, moved_to_tenant: 'default' })
+    expect(await auditDetail('t-shared', 'update')).toMatchObject({ author_label: 'tenant-user-a', activated_by: null, moved_to_tenant: 'default' })
   })
 
   it('a tenant move sent with the whole unchanged dashboard body still keeps the author (only a changed reviewed field counts)', async () => {
@@ -318,7 +330,7 @@ describe('activating a task records the activator and leaves the author', () => 
     expect(a).toMatchObject({ userId: tenantUserId, label: 'tenant-user-a', by: 'owner', status: 'live' })
     expect(a.at).toBeGreaterThanOrEqual(before)
     expect(a.at).toBeLessThanOrEqual(before + 5)
-    expect(auditDetail('t-draft', 'activate')).toMatchObject({ author_label: 'tenant-user-a', activated_by: 'owner' })
+    expect(await auditDetail('t-draft', 'activate')).toMatchObject({ author_label: 'tenant-user-a', activated_by: 'owner' })
   })
 
   it('a token cannot activate, and nothing is recorded', async () => {

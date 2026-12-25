@@ -1,9 +1,9 @@
 // A companion file that an activation drops, and that somebody edited by hand on disk: it is neither deleted (it may hold
 // work the database does not have) nor left where it is (the boot-time companion import would seed it back into the live
 // skill without a review). It is moved aside under the SKILL.md quarantine name, and the import skips that name.
-// Real SQLite, real skill-regen, real route; only HOME is a throwaway directory.
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+// Real database, real skill-regen, real route; only HOME is a throwaway directory.
+import { describe, it, expect, afterAll, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -31,13 +31,14 @@ vi.mock('../web/agent-config.js', () => ({
   listAgentNames: () => [],
 }))
 
-import { initDatabase, dbx, createSkill, putSkillFile, getSkillFile, submitPendingRevision, listSkillFiles } from '../db.js'
+import { dbx, createSkill, putSkillFile, getSkillFile, submitPendingRevision, listSkillFiles } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import type { RouteContext } from '../web/routes/types.js'
 import { regenSingleSkillFile, removeGeneratedCompanionFile, importSkillCompanionFilesFromDisk } from '../web/skill-regen.js'
 
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
-beforeEach(() => { initDatabase(':memory:') })
+useTestDb()
 
 const SYSTEM = { kind: 'system' as const, id: null }
 const AGENT = { kind: 'agent' as const, id: 'agent-a' }
@@ -48,10 +49,10 @@ const EDITED = '#!/bin/sh\necho hand edit\n'
 
 async function call(path: string, body: unknown, method = 'POST') {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which is after its database lookups
+  const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = { status: 200, body: null as any }
   const res = {

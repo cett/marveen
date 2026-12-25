@@ -1,10 +1,10 @@
 // A body field of the wrong TYPE on the skills write routes (content: null on PUT /api/skills/sql/:id answered 500, a
 // number as a name or description reached the sanitizer and the generator). One helper, requireStringFields, runs after
 // the route's 403/404 decisions and before anything is written: 400 invalid_value with the field name, and NOTHING
-// changes (the row, the revision trail, the disk, no regeneration). Real in-memory SQLite and the real route handlers;
+// changes (the row, the revision trail, the disk, no regeneration). Real database and the real route handlers;
 // HOME and the project root are throwaway directories.
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -27,7 +27,8 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ reason: 'ok' }),
 }))
 
-import { initDatabase, createSkill, getSkill, listSkillRevisions, db } from '../db.js'
+import { createSkill, getSkill, listSkillRevisions, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import { regenSingleSkillFile } from '../web/skill-regen.js'
@@ -39,8 +40,9 @@ const WRONG: Array<[string, unknown]> = [['null', null], ['a number', 5], ['a bo
 const skillsRoot = join(FAKE_HOME, '.claude', 'skills')
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   vi.mocked(regenSingleSkillFile).mockClear()
   mkdirSync(join(skillsRoot, 'ft-skill'), { recursive: true })
   writeFileSync(join(skillsRoot, 'ft-skill', 'SKILL.md'), PLAIN)
@@ -52,10 +54,10 @@ beforeEach(async () => {
 
 async function call(handler: (c: RouteContext) => Promise<boolean>, method: string, path: string, body: unknown, extras: Partial<RouteContext> = {}) {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which is after its database lookups
+  const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = { status: 200, body: null as any }
   const res = {
@@ -75,7 +77,7 @@ const expectRefused = (out: { status: number; body: { error?: string; field?: st
   expect(out.body).toMatchObject({ error: 'invalid_value', field, hint: `${field} must be a string` })
 }
 const trailCount = async () => (await listSkillRevisions(ID)).length
-const rowCount = () => (db.prepare('SELECT COUNT(*) AS n FROM skills').get() as { n: number }).n
+const rowCount = async () => ((await dbx.get('SELECT COUNT(*) AS n FROM skills')) as { n: number }).n
 
 describe('PUT /api/skills/sql/:id (update): content, description and name must be strings', () => {
   for (const field of ['content', 'description', 'name']) {
@@ -108,11 +110,11 @@ describe('PUT /api/skills/sql/:id (update): content, description and name must b
   })
 
   it('the create branch (a file-backed id with no row yet): a wrong description is 400 and no row appears', async () => {
-    const before = rowCount()
+    const before = await rowCount()
     for (const [, value] of WRONG) {
       expectRefused(await call(tryHandleSkills, 'PUT', `/api/skills/sql/${enc('global/ft-new')}`, { content: PLAIN, description: value }), 'description')
     }
-    expect(rowCount()).toBe(before)
+    expect(await rowCount()).toBe(before)
     expect(regenSingleSkillFile).not.toHaveBeenCalled()
   })
 })
@@ -120,16 +122,16 @@ describe('PUT /api/skills/sql/:id (update): content, description and name must b
 describe('POST /api/skills/sql (tenant create): description must be a string, null still means none', () => {
   for (const [label, value] of WRONG.filter(([l]) => l !== 'null')) {
     it(`description as ${label}: 400 and no row`, async () => {
-      const before = rowCount()
+      const before = await rowCount()
       expectRefused(await call(tryHandleSkills, 'POST', '/api/skills/sql', { name: 'tenant skill', content: PLAIN, description: value }), 'description')
-      expect(rowCount()).toBe(before)
+      expect(await rowCount()).toBe(before)
     })
   }
 
   it('twin pair, on purpose: description null is accepted here (stored as empty) and is 400 on the update route', async () => {
     const created = await call(tryHandleSkills, 'POST', '/api/skills/sql', { name: 'twin skill', content: PLAIN, description: null })
     expect(created.status).toBeLessThan(300)
-    expect(rowCount()).toBe(2)
+    expect(await rowCount()).toBe(2)
     expectRefused(await call(tryHandleSkills, 'PUT', `/api/skills/sql/${enc(ID)}`, { description: null }), 'description')
   })
 })
@@ -176,7 +178,7 @@ describe('the type check comes after the 403/404 decisions (PUT /api/skills/sql/
 
   it('a skill of the caller\'s own tenant that is not live (revoked), caller not an admin: 404, not 400', async () => {
     await createSkill({ id: 'co-x-ft-revoked', name: 'ft-revoked', description: 'd', content: PLAIN, tenant_id: 'co-x', is_global: false }, { kind: 'system', id: null })
-    db.prepare("UPDATE skills SET status = 'disabled' WHERE id = 'co-x-ft-revoked'").run()
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'co-x-ft-revoked'")
     const out = await put('co-x-ft-revoked', { auth: { kind: 'session', user: 'viewer' }, role: 'viewer', tenantId: 'co-x' } as Partial<RouteContext>)
     expect(out.status).toBe(404)
     expect(out.body).toMatchObject({ error: 'not_found' })
@@ -192,32 +194,32 @@ describe('the type check comes after the 403/404 decisions (PUT /api/skills/sql/
 // is_global was read by truthiness: the string "false" or the number 1 made a skill global. Only a boolean is a flag.
 describe('is_global must be a boolean (PUT /api/skills/sql/:id and POST /api/skills/sql)', () => {
   const NOT_BOOLEAN: Array<[string, unknown]> = [['the string "false"', 'false'], ['the string "true"', 'true'], ['the number 1', 1], ['the number 0', 0], ['an array', []], ['an object', {}]]
-  const globalFlag = () => (db.prepare('SELECT is_global FROM skills WHERE id = ?').get(ID) as { is_global: number }).is_global
+  const globalFlag = async () => ((await dbx.get('SELECT is_global FROM skills WHERE id = ?', ID)) as { is_global: number }).is_global
 
   for (const [label, value] of NOT_BOOLEAN) {
     it(`PUT with is_global as ${label}: 400, the flag and the row are unchanged, nothing is regenerated`, async () => {
-      db.prepare("UPDATE skills SET is_global = 0 WHERE id = ?").run(ID)
+      await dbx.run("UPDATE skills SET is_global = 0 WHERE id = ?", ID)
       const before = JSON.stringify(await getSkill(ID))
       const out = await call(tryHandleSkills, 'PUT', `/api/skills/sql/${enc(ID)}`, { is_global: value })
       expect(out.status).toBe(400)
       expect(out.body).toMatchObject({ error: 'invalid_value', field: 'is_global', hint: 'is_global must be a boolean' })
       expect(JSON.stringify(await getSkill(ID))).toBe(before)
-      expect(globalFlag()).toBe(0)
+      expect(await globalFlag()).toBe(0)
       expect(regenSingleSkillFile).not.toHaveBeenCalled()
     })
 
     it(`POST (tenant create) with is_global as ${label}: 400 and no row`, async () => {
-      const before = rowCount()
+      const before = await rowCount()
       const out = await call(tryHandleSkills, 'POST', '/api/skills/sql', { name: 'flag skill', content: PLAIN, is_global: value })
       expect(out.status).toBe(400)
       expect(out.body).toMatchObject({ error: 'invalid_value', field: 'is_global' })
-      expect(rowCount()).toBe(before)
+      expect(await rowCount()).toBe(before)
     })
   }
 
   it('a real boolean still works on both routes, null still means not global on create, and a non-admin gets the 403 before the type check', async () => {
     expect([200, 202]).toContain((await call(tryHandleSkills, 'PUT', `/api/skills/sql/${enc(ID)}`, { is_global: false })).status)
-    expect(rowCount()).toBe(1)
+    expect(await rowCount()).toBe(1)
     expect((await call(tryHandleSkills, 'POST', '/api/skills/sql', { name: 'flag ok', content: PLAIN, is_global: false })).status).toBeLessThan(300)
     expect((await call(tryHandleSkills, 'POST', '/api/skills/sql', { name: 'flag null', content: PLAIN, is_global: null })).status).toBeLessThan(300)
     const viewer = { auth: { kind: 'session', user: 'viewer' }, role: 'viewer', tenantId: 'fleet' } as Partial<RouteContext>

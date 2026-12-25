@@ -1,12 +1,27 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs'
+import { describe, it, expect, afterAll, vi } from 'vitest'
+import { rmSync, writeFileSync, mkdirSync, mkdtempSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 
-// Real SQLite: every skill writer in db/tasks.ts leaves exactly the trail the brief asks for, in the same transaction.
-let dbMod: typeof import('../db.js')
-let facade: typeof import('../db/facade.js')
-let storeDir: string
+// The store dir is read once, when the config module loads: it has to be set before the imports below.
+const storeDir = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs = require('node:fs') as typeof import('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const path = require('node:path') as typeof import('node:path')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const os = require('node:os') as typeof import('node:os')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-revisions-writers-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return dir
+})
+
+import * as dbMod from '../db.js'
+import * as facade from '../db/facade.js'
+import { runAs } from '../db/context.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+import { refuseWrite } from './helpers/refuse-write.js'
+
+// A real test database: every skill writer in db/tasks.ts leaves exactly the trail the brief asks for, in the same transaction.
 
 const HUMAN = { kind: 'human', id: 'user-a' } as const
 const AGENT = { kind: 'agent', id: 'agent-a' } as const
@@ -14,16 +29,9 @@ const SYSTEM = { kind: 'system', id: null } as const
 const IMPORT = { kind: 'import', id: 'user-a' } as const
 const HEADER = '<!-- GENERATED from the skills DB (skill global/a). Edit through the dashboard. -->\n'
 
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'skill-revisions-writers-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  facade = await import('../db/facade.js')
-  dbMod.initDatabase(':memory:')
-})
+useTestDb()
 
-afterEach(() => {
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
@@ -38,8 +46,13 @@ const mk = (id = 'global/a', content = 'v1') => dbMod.createSkill({ id, name: id
 const rawSkill = (id: string, content: string) => facade.dbx.run(
   "INSERT INTO skills (id, name, description, content, tenant_id, is_global, created_at, updated_at) VALUES (?, ?, '', ?, 'fleet', 1, 1, 1)", id, id, content)
 /** Makes every insert of the given action into skill_revisions fail, standing in for any failure of the trail write. */
-const breakTrail = (action: string) => facade.dbx.exec(
-  `CREATE TRIGGER break_trail BEFORE INSERT ON skill_revisions WHEN NEW.action = '${action}' BEGIN SELECT RAISE(ABORT, 'simulated trail failure'); END`)
+const breakTrail = (action: string) => refuseWrite(facade.dbx, { name: 'break_trail', table: 'skill_revisions', message: 'simulated trail failure', when: { column: 'action', equals: action } })
+const healTrail = () => testDdl(facade.dbx, 'DROP TRIGGER break_trail ON skill_revisions; DROP FUNCTION break_trail()')
+/** A second skill with a companion file of the same path: what a write on global/a must never reach. */
+async function neighbourWithFile(rel: string): Promise<void> {
+  await mk('global/neighbour', 'neighbour text')
+  await dbMod.putSkillFile('global/neighbour', rel, Buffer.from('neighbour'), undefined, HUMAN)
+}
 
 describe('createSkill', () => {
   it('writes one create row with the actor, and hashes the stored text (the generated header is stripped first)', async () => {
@@ -177,9 +190,12 @@ describe('deleteSkill', () => {
   it('keeps the last text and the file-set hash in a delete row, and the trail outlives the skill', async () => {
     await mk('global/a', 'last words')
     await dbMod.putSkillFile('global/a', 'scripts/run.sh', Buffer.from('echo'), 0o755, HUMAN)
+    await neighbourWithFile('scripts/run.sh')
     expect(await dbMod.deleteSkill('global/a', HUMAN, { reason: 'obsolete' })).toBe(true)
     expect(await dbMod.getSkill('global/a')).toBeUndefined()
     expect(await dbMod.countSkillFiles('global/a')).toBe(0)
+    expect(await dbMod.getSkill('global/neighbour')).toBeDefined()
+    expect(await dbMod.countSkillFiles('global/neighbour')).toBe(1)
     const rows = await revs('global/a')
     expect(rows.map((r) => r.action)).toEqual(['create', 'file_put', 'delete'])
     expect(rows[2]).toMatchObject({ content: 'last words', content_sha256: dbMod.sha256Hex('last words'), has_scripts: 1, reason: 'obsolete' })
@@ -226,6 +242,7 @@ describe('companion files', () => {
 
   it('seedSkillFileIfAbsent: a new file is a file_seed row, an existing one writes nothing', async () => {
     await mk()
+    await neighbourWithFile('x.txt')   // the same path on another skill does not count as "already there"
     expect(await dbMod.seedSkillFileIfAbsent('global/a', 'x.txt', Buffer.from('first'), undefined, SYSTEM, { sourceRef: 'boot-companion-import' })).toBe(true)
     expect(await dbMod.seedSkillFileIfAbsent('global/a', 'x.txt', Buffer.from('second'), undefined, SYSTEM)).toBe(false)
     expect((await revs('global/a')).map((r) => r.action)).toEqual(['create', 'file_seed'])
@@ -235,8 +252,11 @@ describe('companion files', () => {
   it('deleteSkillFile: a file_delete row; a path that is not there writes nothing', async () => {
     await mk()
     await dbMod.putSkillFile('global/a', 'scripts/run.sh', Buffer.from('x'), 0o755, HUMAN)
+    await neighbourWithFile('nope.txt')
+    await dbMod.putSkillFile('global/neighbour', 'scripts/run.sh', Buffer.from('n'), 0o755, HUMAN)
     expect(await dbMod.deleteSkillFile('global/a', 'nope.txt', HUMAN)).toBe(false)
     expect(await dbMod.deleteSkillFile('global/a', 'scripts/run.sh', HUMAN)).toBe(true)
+    expect(await dbMod.countSkillFiles('global/neighbour')).toBe(2)
     const rows = await revs('global/a')
     expect(rows.map((r) => r.action)).toEqual(['create', 'file_put', 'file_delete'])
     expect(rows[2]).toMatchObject({ has_scripts: 0, files_sha256: null })
@@ -281,11 +301,11 @@ describe('atomicity: the skill write and its trail commit or roll back together'
     await expect(dbMod.putSkillFile('global/a', 'keep.txt', Buffer.from('changed'), undefined, HUMAN)).rejects.toThrow()
     expect((await dbMod.getSkillFile('global/a', 'keep.txt'))?.content.toString()).toBe('keep')
     expect(await dbMod.getSkillFile('global/a', 'new.txt')).toBeUndefined()
-    await facade.dbx.exec('DROP TRIGGER break_trail')
+    await healTrail()
     await breakTrail('file_seed')
     await expect(dbMod.seedSkillFileIfAbsent('global/a', 'seeded.txt', Buffer.from('s'), undefined, SYSTEM)).rejects.toThrow()
     expect(await dbMod.getSkillFile('global/a', 'seeded.txt')).toBeUndefined()
-    await facade.dbx.exec('DROP TRIGGER break_trail')
+    await healTrail()
     await breakTrail('file_delete')
     await expect(dbMod.deleteSkillFile('global/a', 'keep.txt', HUMAN)).rejects.toThrow()
     expect(await dbMod.getSkillFile('global/a', 'keep.txt')).toBeDefined()
@@ -299,7 +319,7 @@ describe('atomicity: the skill write and its trail commit or roll back together'
 
   it('a failing audit-log insert rolls the write back too', async () => {
     await mk()
-    await facade.dbx.exec("CREATE TRIGGER break_audit BEFORE INSERT ON agent_audit_log WHEN NEW.entity = 'skill' BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END")
+    await refuseWrite(facade.dbx, { name: 'break_audit', table: 'agent_audit_log', message: 'simulated audit failure', when: { column: 'entity', equals: 'skill' } })
     await expect(dbMod.updateSkill('global/a', { content: 'v2' }, HUMAN)).rejects.toThrow('simulated audit failure')
     expect((await dbMod.getSkill('global/a'))?.content).toBe('v1')
     expect(await actions('global/a')).toEqual(['create'])
@@ -377,9 +397,12 @@ describe('boot paths', () => {
     await dbMod.createTenant('tenant-x', 'Tenant X')
     await dbMod.createSkill({ id: 'tenant-x-s', name: 's', content: 'c', tenant_id: 'tenant-x' }, HUMAN)
     await mk()
-    await dbMod.deleteTenant('tenant-x')
+    await dbMod.createTenant('tenant-y', 'Tenant Y')
+    await dbMod.createSkill({ id: 'tenant-y-s', name: 's', content: 'c', tenant_id: 'tenant-y' }, HUMAN)
+    await runAs.admin('owner', () => dbMod.deleteTenant('tenant-x'))
     expect(await revs('tenant-x-s')).toEqual([])
     expect(await actions('global/a')).toEqual(['create'])
+    expect(await actions('tenant-y-s')).toEqual(['create'])
   })
 })
 

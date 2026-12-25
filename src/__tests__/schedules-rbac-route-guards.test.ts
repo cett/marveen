@@ -1,12 +1,28 @@
 // Route-level rules for non-admin callers of /api/schedules*, and the per-tenant cap on tasks
 // waiting for review, through the REAL route + DB (no persistence mocks). They hold whatever
 // RBAC_MODE is, so each test names the request that must be refused and checks the stored row.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+
+// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// into a temp directory before any import of the code under test runs.
+const { tmp, prevHome, prevStore } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const tmp: string = mkdtempSync(join(tmpdir(), 'sched-guards-'))
+  const prevHome = process.env['HOME']
+  const prevStore = process.env['MARVEEN_STORE_DIR']
+  process.env['HOME'] = tmp
+  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  return { tmp, prevHome, prevStore }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -23,11 +39,14 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let route: typeof import('../web/routes/schedules.js')
-let io: typeof import('../web/scheduled-tasks-io.js')
+import * as dbMod from '../db.js'
+import * as route from '../web/routes/schedules.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { resetReviewNotifyThrottle } from '../web/schedule-review-effects.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
+
 
 type Principal = { role: string; tenantId: string | null; auth: Record<string, unknown>; agentId?: string }
 const human: Principal = { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'owner' } }
@@ -38,15 +57,9 @@ const device: Principal = { role: 'agent', tenantId: 'default', auth: { kind: 'd
 const federation: Principal = { role: 'agent', tenantId: 'tenant-b', auth: { kind: 'federation', peer: 'p' } }
 
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-guards-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  route = await import('../web/routes/schedules.js')
-  io = await import('../web/scheduled-tasks-io.js')
+  // a clean disk for every test, as a clean database: nothing a write mirrored to files survives into the next one
+  for (const dir of ['.claude', 'store']) rmSync(join(tmp, dir), { recursive: true, force: true })
+  resetReviewNotifyThrottle()
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -60,19 +73,19 @@ beforeEach(async () => {
   await dbMod.upsertSchedule('t-other', { ...base, agent: 'fleet-agent', type: 'task', tenant_id: 'default', status: 'live' })
 })
 
-afterEach(() => {
+afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 
 async function call(method: string, pathAndQuery: string, body: object | undefined, who: Principal) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },

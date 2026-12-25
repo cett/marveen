@@ -1,33 +1,16 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect } from 'vitest'
+import * as dbMod from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // guard.gatePrivilege on updateSkill/putSkillFile (db/tasks.ts): a write that touches privilege (a new/changed
 // runnable companion file, or a changed frontmatter privilege block -- including description, see
 // skill-privilege.ts) is queued as a pending revision instead of landing on the live row.
-let dbMod: typeof import('../db.js')
-let facade: typeof import('../db/facade.js')
-let storeDir: string
+const { dbx } = useTestDb()
 
 const HUMAN = { kind: 'human', id: 'user-a' } as const
 
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'skill-privilege-gate-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  facade = await import('../db/facade.js')
-  dbMod.initDatabase(':memory:')
-})
-
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
-
 type Rev = import('../db/skill-revisions.js').SkillRevisionRow
-const revs = (id: string) => facade.dbx.all<Rev>('SELECT * FROM skill_revisions WHERE skill_id = ? ORDER BY seq', id)
+const revs = (id: string) => dbx.all<Rev>('SELECT * FROM skill_revisions WHERE skill_id = ? ORDER BY seq', id)
 const PRIVILEGED = '---\nname: a\ndescription: d\nallowed-tools: Bash\n---\nbody'
 const mk = (id = 'global/a', content = PRIVILEGED, description = 'd') =>
   dbMod.createSkill({ id, name: id, description, content, tenant_id: 'fleet', is_global: true }, HUMAN)
@@ -88,7 +71,7 @@ describe('updateSkill with guard.gatePrivilege', () => {
 
   it('requireLive is still decided first: a not-live row is not_found before the privilege check ever runs', async () => {
     await mk()
-    await facade.dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'global/a'")
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'global/a'")
     const result = await dbMod.updateSkill('global/a', { description: 'changed' }, HUMAN, {}, { requireLive: true, gatePrivilege: true })
     expect(result.outcome).toBe('not_found')
     expect(await revs('global/a')).toHaveLength(1)

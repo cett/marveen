@@ -1,11 +1,11 @@
 // decideSkillRevision (DB) + the 3 decide-route endpoints (quarantine, step 3's missing piece): a pending
 // revision is queued by createSkill/updateSkill's privilege gate, and until this, nothing could ever move it out
-// of 'pending' again. Real in-memory SQLite throughout; only on-disk regeneration is stubbed (a different concern).
+// of 'pending' again. Real database throughout; only on-disk regeneration is stubbed (a different concern).
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
-  initDatabase, db, createSkill, updateSkill, getSkill, getSkillFile, revokeSkill, deleteSkill,
-  decideSkillRevision, listPendingRevisions, getRevisionDetail, hashFileSet, sha256Hex,
+  createSkill, updateSkill, getSkill, getSkillFile, revokeSkill, deleteSkill, decideSkillRevision, listPendingRevisions, getRevisionDetail, hashFileSet, sha256Hex, dbx,
 } from '../db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { resolveRequiredPermission } from '../web/rbac.js'
@@ -19,8 +19,9 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 
+useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.mocked(regenSingleSkillFile).mockClear()
   vi.mocked(removeGeneratedCompanionFile).mockClear()
 })
@@ -40,10 +41,10 @@ const TENANT_SESSION: Extras ={ auth: { kind: 'session', user: 'viewer' }, role:
 async function call(method: string, path: string, body: unknown, extras: Extras) {
   // A string body is sent as-is (to exercise a body that is not JSON); anything else is JSON-encoded.
   const buf = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body ?? {}))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which is after its database lookups
+  const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = { status: 200, body: null as any }
   const res = {
@@ -91,19 +92,18 @@ describe('decideSkillRevision', () => {
     const r = await createSkill({ id: 'agent/a/with-files', name: 'x', content: PLAIN, tenant_id: 'fleet' }, SYSTEM, {})
     expect(r.outcome).toBe('created')
     // seed a live companion file that the proposal below does NOT carry
-    db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)')
-      .run('agent/a/with-files', 'old.txt', Buffer.from('old'), 0o644)
+    await dbx.run('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)', 'agent/a/with-files', 'old.txt', Buffer.from('old'), 0o644)
     // Built directly on the tables (not via updateSkill, which always carries the CURRENT file set into its own
     // proposal): this revision's proposed set is deliberately just scripts/run.sh, so activate must remove old.txt.
     // prev_sha256/files_sha256 are set to what decideSkillRevision's own integrity/staleness checks require
     // (the hash of the skill's content at propose time, and of the proposed file set, respectively).
     const proposedFiles = [{ rel_path: 'scripts/run.sh', mode: 0o755, content: Buffer.from('#!/bin/sh\n') }]
-    const revisionId = db.prepare(`
+    const revisionId = (await dbx.get<{ id: number }>(`
       INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, content_sha256, prev_sha256, files_sha256, author_kind, status)
       VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM skill_revisions WHERE skill_id = ?), 'modify', ?, ?, ?, ?, 'human', 'pending')
-    `).run('agent/a/with-files', 'fleet', 'agent/a/with-files', PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN), hashFileSet(proposedFiles)).lastInsertRowid as number
-    db.prepare('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)')
-      .run(revisionId, 'scripts/run.sh', 0o755, Buffer.from('#!/bin/sh\n'))
+      RETURNING id
+    `, 'agent/a/with-files', 'fleet', 'agent/a/with-files', PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN), hashFileSet(proposedFiles)))!.id
+    await dbx.run('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)', revisionId, 'scripts/run.sh', 0o755, Buffer.from('#!/bin/sh\n'))
     await decideSkillRevision(revisionId, 'activate', { kind: 'human', id: 'reviewer' })
     expect(await getSkillFile('agent/a/with-files', 'old.txt')).toBeUndefined()
     const newFile = await getSkillFile('agent/a/with-files', 'scripts/run.sh')
@@ -167,16 +167,16 @@ describe('decideSkillRevision', () => {
     // The row lock (a no-op UPDATE) comes first, the live-state read and the staleness check after it, the real write
     // last (see the comment in decideSkillRevision). A stale refusal still rolls back the status flip of the decision:
     // the newer live text survives and the stale revision stays pending.
-    // NOTE: on serial SQLite the lock itself cannot be told from its absence (the order only matters under Postgres READ
-    // COMMITTED, migration checklist), so a mutant that drops the lock is not killed here. The read-after-write mistake
-    // IS killed (skill-revision-state-staleness.test.ts: the unchanged live state must activate).
+    // NOTE: the decisions here run one after the other, so the lock itself cannot be told from its absence (the order only
+    // matters between concurrent transactions under READ COMMITTED), and a mutant that drops the lock is not killed here.
+    // The read-after-write mistake IS killed (skill-revision-state-staleness.test.ts: the unchanged live state must activate).
     expect((await getSkill('agent/a/stale'))?.content).toBe(PRIVILEGED.replace('body', 'body v2'))
     expect(await listPendingRevisions('agent/a/stale')).toHaveLength(1)
   })
 
   it('a proposal whose stored text no longer matches its recorded hash is refused as corrupt and stays pending', async () => {
     const id = await pendingCreate('agent/a/tampered-text')
-    db.prepare('UPDATE skill_revisions SET content = ? WHERE id = ?').run(PRIVILEGED + 'injected\n', id)
+    await dbx.run('UPDATE skill_revisions SET content = ? WHERE id = ?', PRIVILEGED + 'injected\n', id)
     const result = await decideSkillRevision(id, 'activate', { kind: 'human', id: 'reviewer' })
     expect(result).toEqual({ outcome: 'corrupt_proposal' })
     expect((await getSkill('agent/a/tampered-text'))?.status).toBe('pending_review')
@@ -186,8 +186,7 @@ describe('decideSkillRevision', () => {
   it('a proposal whose stored companion files no longer match their recorded hash is refused as corrupt and stays pending', async () => {
     const id = await pendingCreate('agent/a/tampered-files')
     // the proposal recorded NO file set (files_sha256 null); a row appearing in skill_revision_files afterwards is a mismatch
-    db.prepare('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)')
-      .run(id, 'scripts/evil.sh', 0o755, Buffer.from('#!/bin/sh\n'))
+    await dbx.run('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)', id, 'scripts/evil.sh', 0o755, Buffer.from('#!/bin/sh\n'))
     const result = await decideSkillRevision(id, 'activate', { kind: 'human', id: 'reviewer' })
     expect(result).toEqual({ outcome: 'corrupt_proposal' })
     expect((await getSkill('agent/a/tampered-files'))?.status).toBe('pending_review')
@@ -196,7 +195,7 @@ describe('decideSkillRevision', () => {
 
   it('reject does not run the integrity checks: a tampered proposal can still be withdrawn', async () => {
     const id = await pendingCreate('agent/a/tampered-reject')
-    db.prepare('UPDATE skill_revisions SET content = ? WHERE id = ?').run('garbage', id)
+    await dbx.run('UPDATE skill_revisions SET content = ? WHERE id = ?', 'garbage', id)
     expect((await decideSkillRevision(id, 'reject', { kind: 'human', id: 'reviewer' })).outcome).toBe('rejected')
   })
 
@@ -352,7 +351,7 @@ describe('POST /api/skills/sql/revisions/:id/decide', () => {
   })
   it('a corrupt proposal is a 500 internal_error at the route, and the revision stays pending', async () => {
     const id = await pendingCreate('agent/a/corrupt-route')
-    db.prepare('UPDATE skill_revisions SET content = ? WHERE id = ?').run(PRIVILEGED + 'injected\n', id)
+    await dbx.run('UPDATE skill_revisions SET content = ? WHERE id = ?', PRIVILEGED + 'injected\n', id)
     const out = await call('POST', `/api/skills/sql/revisions/${id}/decide`, { decision: 'activate' }, SESSION)
     expect(out.status).toBe(500)
     expect(out.body).toMatchObject({ error: 'internal_error' })
@@ -386,17 +385,16 @@ describe('POST /api/skills/sql/revisions/:id/decide', () => {
 async function pendingModifyWithFiles(id: string, live: Record<string, string>, proposed: Record<string, string>, tenant = 'fleet'): Promise<number> {
   await createSkill({ id, name: 'x', content: PLAIN, tenant_id: tenant }, SYSTEM, {})
   for (const [rel, text] of Object.entries(live)) {
-    db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)')
-      .run(id, rel, Buffer.from(text), 0o755)
+    await dbx.run('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)', id, rel, Buffer.from(text), 0o755)
   }
   const files = Object.entries(proposed).map(([rel_path, text]) => ({ rel_path, mode: 0o755, content: Buffer.from(text) }))
-  const revisionId = db.prepare(`
+  const revisionId = (await dbx.get<{ id: number }>(`
     INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, content_sha256, prev_sha256, files_sha256, author_kind, status)
     VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM skill_revisions WHERE skill_id = ?), 'modify', ?, ?, ?, ?, 'human', 'pending')
-  `).run(id, tenant, id, PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN), hashFileSet(files)).lastInsertRowid as number
+    RETURNING id
+  `, id, tenant, id, PRIVILEGED, sha256Hex(PRIVILEGED), sha256Hex(PLAIN), hashFileSet(files)))!.id
   for (const f of files) {
-    db.prepare('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)')
-      .run(revisionId, f.rel_path, f.mode, f.content)
+    await dbx.run('INSERT INTO skill_revision_files (revision_id, rel_path, mode, content) VALUES (?, ?, ?, ?)', revisionId, f.rel_path, f.mode, f.content)
   }
   return revisionId
 }
@@ -546,9 +544,8 @@ describe('reject of a create: only a still-pending_review skill is deleted', () 
     const id = `agent/a/m8-${status}`
     const revisionId = await pendingCreate(id)
     // another path took the skill out of pending_review between the propose and this reject
-    db.prepare('UPDATE skills SET status = ? WHERE id = ?').run(status, id)
-    db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)')
-      .run(id, 'scripts/run.sh', Buffer.from('#!/bin/sh\n'), 0o755)
+    await dbx.run('UPDATE skills SET status = ? WHERE id = ?', status, id)
+    await dbx.run('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)', id, 'scripts/run.sh', Buffer.from('#!/bin/sh\n'), 0o755)
     const result = await decideSkillRevision(revisionId, 'reject', REVIEWER)
     expect(result).toEqual({ outcome: 'rejected' })
     expect((await getSkill(id))?.status).toBe(status)
@@ -559,9 +556,8 @@ describe('reject of a create: only a still-pending_review skill is deleted', () 
   it('the same through the route: 200, skill row and file still there', async () => {
     const id = 'agent/a/m8-route'
     const revisionId = await pendingCreate(id)
-    db.prepare("UPDATE skills SET status = 'live' WHERE id = ?").run(id)
-    db.prepare('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)')
-      .run(id, 'a.sh', Buffer.from('A'), 0o755)
+    await dbx.run("UPDATE skills SET status = 'live' WHERE id = ?", id)
+    await dbx.run('INSERT INTO skill_files (skill_id, rel_path, content, mode, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)', id, 'a.sh', Buffer.from('A'), 0o755)
     const out = await call('POST', `/api/skills/sql/revisions/${revisionId}/decide`, { decision: 'reject' }, SESSION)
     expect(out.status).toBe(200)
     expect(await getSkill(id)).toBeDefined()

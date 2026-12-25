@@ -2,13 +2,14 @@
 // and sends that agent's OWN fleet_agent token. The endpoint had no row in the endpoint table, so it resolved
 // to admin:all and every write-back of an agent's own SKILL.md was a 403. It is reachable with skills:write
 // now, and a fleet token is held to the skills of its own agent, as on PUT /api/skills/sql/:id. This is the gate
-// chain of web.ts in miniature over a real in-memory database.
+// chain of web.ts in miniature over a real test database.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
-import { initDatabase, getDb, createTenant, createSkill, getSkill, getSkillFile, insertApiToken, setTenantAgentAvailability } from '../db.js'
+import { createTenant, createSkill, getSkill, getSkillFile, insertApiToken, setTenantAgentAvailability, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { resolveRequiredPermission } from '../web/rbac.js'
@@ -24,11 +25,10 @@ const b64 = (s: string) => Buffer.from(s).toString('base64')
 
 async function callAs(auth: AuthResult, body: unknown) {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // a real stream: the body stays buffered until the route listens, which may be after its database lookups
+  const req = Readable.from([buf]) as unknown as http.IncomingMessage
   req.method = 'POST'
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -57,11 +57,12 @@ async function tokenAuth(raw: string): Promise<AuthResult> {
 }
 const session = (role: 'admin' | 'agent' | 'read_only' | 'viewer', tenantId: string | null): AuthResult => ({ kind: 'session', user: `u-${role}`, role, tenantId })
 
-const shadowRows = (): Array<{ category: string; caller: string; target: string }> =>
-  getDb().prepare("SELECT category, caller, target FROM token_usage_shadow WHERE category = 'fleet_skill_write_denied'").all() as Array<{ category: string; caller: string; target: string }>
+const shadowRows = async (): Promise<Array<{ category: string; caller: string; target: string }>> =>
+  (await dbx.all("SELECT category, caller, target FROM token_usage_shadow WHERE category = 'fleet_skill_write_denied'")) as Array<{ category: string; caller: string; target: string }>
+
+useTestDb()
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   resetTokenShadowForTests()
   for (const agent of ['alpha', 'beta']) {
     await insertApiToken({ tokenHash: sha(`tok-${agent}`), name: `fleet:${agent}`, role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: agent })
@@ -93,7 +94,7 @@ describe('a fleet_agent token writes back the skills of its own agent', () => {
     expect(r.status).toBe(200)
     expect(r.body).toEqual({ ok: true, message: 'upserted agent/alpha/mine' })
     expect((await getSkill('agent/alpha/mine'))!.content).toBe('edited')
-    expect(shadowRows()).toEqual([])
+    expect(await shadowRows()).toEqual([])
   })
 
   it('a new skill of its own agent is created in the home tenant of the agent', async () => {
@@ -122,7 +123,7 @@ describe('and nothing else: another agent\'s skill, a global one, a tenant one s
     const r = await callAs(await tokenAuth('tok-alpha'), { kind: 'skill', skill_id: 'agent/beta/theirs', content: 'evil' })
     expect(r.status).toBe(403)
     expect((await getSkill('agent/beta/theirs'))!.content).toBe('old')
-    expect(shadowRows()).toEqual([{ category: 'fleet_skill_write_denied', caller: 'alpha', target: 'beta' }])
+    expect(await shadowRows()).toEqual([{ category: 'fleet_skill_write_denied', caller: 'alpha', target: 'beta' }])
   })
 
   it('a new skill under another agent\'s name is not created either', async () => {
@@ -135,7 +136,7 @@ describe('and nothing else: another agent\'s skill, a global one, a tenant one s
     const r = await callAs(await tokenAuth('tok-alpha'), { kind: 'skill', skill_id: 'global/shared', content: 'evil' })
     expect(r.status).toBe(403)
     expect((await getSkill('global/shared'))!.content).toBe('old')
-    expect(shadowRows()).toEqual([{ category: 'fleet_skill_write_denied', caller: 'alpha', target: 'global' }])
+    expect(await shadowRows()).toEqual([{ category: 'fleet_skill_write_denied', caller: 'alpha', target: 'global' }])
   })
 
   it('an id that only starts like its own agent\'s', async () => {
@@ -176,7 +177,7 @@ describe('the admin keeps the whole endpoint', () => {
     expect((await callAs(await tokenAuth('tok-admin'), { kind: 'skill', skill_id: 'global/shared', content: 'by admin' })).status).toBe(200)
     expect((await getSkill('agent/beta/theirs'))!.content).toBe('by admin')
     expect((await getSkill('global/shared'))!.content).toBe('by admin')
-    expect(shadowRows()).toEqual([])
+    expect(await shadowRows()).toEqual([])
   })
   it('an admin session too', async () => {
     expect((await callAs(session('admin', null), { kind: 'skill', skill_id: 'agent/beta/theirs', content: 'by session' })).status).toBe(200)

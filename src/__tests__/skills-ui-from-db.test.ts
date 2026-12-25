@@ -1,14 +1,15 @@
 // The Skills screen lists from the database: GET /api/skills/sql is the list of record, and for the ADMIN each row says whether
 // its canonical SKILL.md is on disk (file_present), so a skill whose file is gone is badged instead of vanishing, and can still be
-// deleted. Real in-memory SQLite and the real route handler, HOME pointed at a temporary directory; the regeneration is stubbed.
+// deleted. A real test database and the real route handler, HOME pointed at a temporary directory; the regeneration is stubbed.
 //
 // Neutral fixtures only: tenant-a, agent-a, user-a.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initDatabase, createSkill, getSkill, db, type SkillActor } from '../db.js'
+import { createSkill, getSkill, type SkillActor, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkills, skillFilePresent } from '../web/routes/skills.js'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -27,7 +28,7 @@ let savedHome: string | undefined
 
 async function seed(id: string, tenant: string, status: 'live' | 'disabled' = 'live') {
   await createSkill({ id, name: id, content: BODY, tenant_id: tenant, is_global: tenant === 'fleet' && id.startsWith('global/') }, ACTOR)
-  if (status !== 'live') db.prepare('UPDATE skills SET status = ? WHERE id = ?').run(status, id)
+  if (status !== 'live') await dbx.run('UPDATE skills SET status = ? WHERE id = ?', status, id)
 }
 
 /** The generated cache of a global skill: ~/.claude/skills/<name>/SKILL.md. */
@@ -37,11 +38,12 @@ function writeGlobalFile(name: string): void {
   writeFileSync(join(dir, 'SKILL.md'), BODY)
 }
 
+useTestDb()
+
 beforeEach(() => {
   savedHome = process.env.HOME
   home = mkdtempSync(join(tmpdir(), 'skills-ui-'))
   process.env.HOME = home // os.homedir() reads it at call time
-  initDatabase(':memory:')
 })
 
 afterEach(() => {
@@ -53,10 +55,10 @@ afterEach(() => {
 type Extras = Partial<Pick<RouteContext, 'auth' | 'role' | 'tokenAgentId' | 'agentId' | 'tenantId'>>
 
 async function call(method: string, path: string, extras: Extras) {
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which may be after its database lookups
+  const req = Readable.from([Buffer.from('{}')]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', Buffer.from('{}')); (req as NodeJS.EventEmitter).emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -131,11 +133,13 @@ describe('GET /api/skills/sql: file_present for the admin', () => {
 describe('a skill whose file is gone can be deleted from the list', () => {
   it('DELETE /api/skills/sql/:id removes the row of a skill that has no file', async () => {
     await seed('global/no-file', 'fleet')
-    expect((await call('GET', '/api/skills/sql', ADMIN)).body.skills.map((s: any) => s.id)).toEqual(['global/no-file'])
+    await seed('global/other', 'fleet')   // the delete takes the named skill only
+    const listed = async () => (await call('GET', '/api/skills/sql', ADMIN)).body.skills.map((s: any) => s.id).sort()
+    expect(await listed()).toEqual(['global/no-file', 'global/other'])
     const del = await call('DELETE', `/api/skills/sql/${enc('global/no-file')}`, ADMIN)
     expect(del.status).toBe(200)
     expect(del.body).toEqual({ ok: true })
     expect(await getSkill('global/no-file')).toBeUndefined()
-    expect((await call('GET', '/api/skills/sql', ADMIN)).body.skills).toEqual([])
+    expect(await listed()).toEqual(['global/other'])
   })
 })

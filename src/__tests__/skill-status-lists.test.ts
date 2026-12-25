@@ -1,13 +1,13 @@
-// Only a live skill reaches an agent, a tenant caller or an export. Real in-memory SQLite and the real route handler;
+// Only a live skill reaches an agent, a tenant caller or an export. A real test database and the real route handler;
 // the on-disk regeneration (covered in skill-status-regen.test.ts) is stubbed.
 //
 // Neutral fixtures only: tenant-a / tenant-b, agent-a / agent-b, user-a.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import {
-  initDatabase, db, createSkill, getSkill, grantSkillAccess, listAllSkills, listLiveSkills, listSkillsForTenant,
-  listAgentOwnedSkills, listGlobalFleetSkills, type SkillActor,
+  createSkill, getSkill, grantSkillAccess, listAllSkills, listLiveSkills, listSkillsForTenant, listAgentOwnedSkills, listGlobalFleetSkills, type SkillActor, dbx,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -18,18 +18,22 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
 }))
 
+// No sub-agent is known here, whatever the checkout the test runs in holds under agents/.
+vi.mock('../web/agent-config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../web/agent-config.js')>()),
+  listAgentNames: () => [],
+}))
+
 const ACTOR: SkillActor = { kind: 'system', id: null }
 const BODY = '---\nname: x\ndescription: d\n---\nbody\n'
 
 async function seed(id: string, tenant: string, status: 'live' | 'pending_review' | 'disabled' | 'expired' = 'live') {
   await createSkill({ id, name: id, content: BODY, tenant_id: tenant, is_global: tenant === 'fleet' && id.startsWith('global/') }, ACTOR)
-  if (status !== 'live') db.prepare('UPDATE skills SET status = ? WHERE id = ?').run(status, id)
+  if (status !== 'live') await dbx.run('UPDATE skills SET status = ? WHERE id = ?', status, id)
 }
 const ids = (rows: Array<{ id: string }>) => rows.map(r => r.id).sort()
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('the DB lists', () => {
   beforeEach(async () => {
@@ -42,6 +46,7 @@ describe('the DB lists', () => {
     await seed('tenant-a-off', 'tenant-a', 'disabled')
     await seed('tenant-b-live', 'tenant-b')
     await seed('tenant-b-expired', 'tenant-b', 'expired')
+    await seed('agent/agent-b/live-b', 'fleet')   // another agent's skill: not agent-a's
     await grantSkillAccess('tenant-b-live', 'tenant-a')
     await grantSkillAccess('tenant-b-expired', 'tenant-a')
   })
@@ -53,14 +58,14 @@ describe('the DB lists', () => {
 
   it('listAllSkills (the admin list) shows every skill with its status, whatever the state', async () => {
     const all = await listAllSkills()
-    expect(all).toHaveLength(9)
+    expect(all).toHaveLength(10)
     expect(Object.fromEntries(all.map(r => [r.id, r.status]))).toMatchObject({
       'global/off-g': 'disabled', 'agent/agent-a/pending-a': 'pending_review', 'tenant-b-expired': 'expired', 'tenant-a-live': 'live',
     })
   })
 
   it('listLiveSkills returns the live ones only, from every tenant', async () => {
-    expect(ids(await listLiveSkills())).toEqual(['agent/agent-a/live-a', 'global/live-g', 'tenant-a-live', 'tenant-b-live'])
+    expect(ids(await listLiveSkills())).toEqual(['agent/agent-a/live-a', 'agent/agent-b/live-b', 'global/live-g', 'tenant-a-live', 'tenant-b-live'])
   })
 
   it('listSkillsForTenant: own live skills plus live granted ones; a disabled own skill and an expired granted one are out', async () => {
@@ -77,22 +82,22 @@ describe('the DB lists', () => {
   })
 
   it('a skill that was revoked drops out of every agent-facing list at once and stays in the admin list', async () => {
-    db.prepare("UPDATE skills SET status = 'disabled' WHERE id IN ('global/live-g', 'agent/agent-a/live-a', 'tenant-a-live')").run()
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id IN ('global/live-g', 'agent/agent-a/live-a', 'tenant-a-live')")
     expect(await listGlobalFleetSkills()).toEqual([])
     expect(await listAgentOwnedSkills('agent-a')).toEqual([])
     expect(ids(await listSkillsForTenant('tenant-a'))).toEqual(['tenant-b-live'])
-    expect(ids(await listLiveSkills())).toEqual(['tenant-b-live'])
-    expect(await listAllSkills()).toHaveLength(9)
+    expect(ids(await listLiveSkills())).toEqual(['agent/agent-b/live-b', 'tenant-b-live'])
+    expect(await listAllSkills()).toHaveLength(10)
   })
 })
 
 type Extras = Partial<Pick<RouteContext, 'auth' | 'role' | 'tokenAgentId' | 'agentId' | 'tenantId'>>
 
 async function call(method: string, path: string, extras: Extras) {
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream: the body stays buffered until the route listens, which may be after its database lookups
+  const req = Readable.from([Buffer.from('{}')]) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', Buffer.from('{}')); (req as NodeJS.EventEmitter).emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -118,6 +123,7 @@ describe('GET /api/skills/sql', () => {
     await seed('agent/agent-a/off-a', 'fleet', 'disabled')
     await seed('tenant-a-live', 'tenant-a')
     await seed('tenant-a-off', 'tenant-a', 'disabled')
+    await seed('tenant-b-live', 'tenant-b')   // another tenant: never in tenant-a's list
   })
 
   it('the admin sees the disabled skills, with their status', async () => {
@@ -150,7 +156,7 @@ describe('GET /api/skills/sql/:id and its files', () => {
     await seed('agent/agent-a/off-a', 'fleet', 'disabled')
     await seed('tenant-a-live', 'tenant-a')
     await seed('tenant-a-off', 'tenant-a', 'disabled')
-    db.prepare("INSERT INTO skill_files (skill_id, rel_path, content, mode) VALUES ('tenant-a-off', 'ref/a.md', x'41', 420), ('tenant-a-live', 'ref/a.md', x'41', 420)").run()
+    await dbx.run("INSERT INTO skill_files (skill_id, rel_path, content, mode) VALUES ('tenant-a-off', 'ref/a.md', ?, 420), ('tenant-a-live', 'ref/a.md', ?, 420)", Buffer.from('A'), Buffer.from('A'))
   })
 
   it('the admin reads a disabled skill (status included): that is how a revoke is checked', async () => {
