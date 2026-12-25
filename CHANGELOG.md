@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### PostgreSQL: the route filter of the RBAC shadow log works
+
+- `GET /api/v1/rbac/shadow-log?route=...` answered an error on PostgreSQL (the query used a function only SQLite has). It filters by substring again.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.

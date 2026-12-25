@@ -1082,8 +1082,8 @@ function buildShadowWhere(f: ShadowLogFilter): { sql: string; params: unknown[] 
   if (f.role) { clauses.push('role = ?'); params.push(f.role) }
   if (f.permission) { clauses.push('permission = ?'); params.push(f.permission) }
   if (f.route) {
-    // instr() is a plain substring test: no LIKE wildcard in the input is special.
-    clauses.push('instr(route, ?) > 0')
+    // A plain substring test: no LIKE wildcard in the input is special. PostgreSQL has no instr().
+    clauses.push(dbxDialect() === 'pg' ? 'strpos(route, ?) > 0' : 'instr(route, ?) > 0')
     params.push(f.route)
   }
   if (f.from !== undefined) { clauses.push('ts >= ?'); params.push(f.from) }
