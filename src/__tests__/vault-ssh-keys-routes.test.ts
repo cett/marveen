@@ -11,9 +11,9 @@
 // job is the HTTP layer wrapped around it (validation, tenant scoping,
 // error shapes).
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import type { RouteContext } from '../web/routes/types.js'
 
 const ED25519_PUB = 'ssh-ed25519 ' + Buffer.from('ed25519-fixture-bytes').toString('base64') + ' test@marveen'
@@ -68,9 +68,7 @@ vi.mock('../web/vault.js', () => ({
 
 import { tryHandleVaultSshKeys, extractPublicKeyFromVault } from '../web/routes/vault-ssh-keys.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 beforeEach(() => {
   execFileSync.mockClear().mockImplementation(() => ED25519_PUB)
@@ -132,14 +130,17 @@ describe('tryHandleVaultSshKeys', () => {
   })
 
   describe('GET /api/vault/ssh-keys', () => {
-    it('lists only the caller tenant\'s keys for a non-admin', async () => {
+    // Each test gets a fresh database (PostgreSQL: one clone per test), so the two keys are written before every cell.
+    beforeEach(async () => {
       await tryHandleVaultSshKeys(makeCtx('POST', '/api/vault/ssh-keys', {
         body: { label: 'tenant-a key', username: 'deploy' }, role: 'user', tenantId: 'tenant-a',
       }).ctx)
       await tryHandleVaultSshKeys(makeCtx('POST', '/api/vault/ssh-keys', {
         body: { label: 'tenant-b key', username: 'deploy' }, role: 'user', tenantId: 'tenant-b',
       }).ctx)
+    })
 
+    it('lists only the caller tenant\'s keys for a non-admin', async () => {
       const { ctx, out } = makeCtx('GET', '/api/vault/ssh-keys', { role: 'user', tenantId: 'tenant-a' })
       expect(await tryHandleVaultSshKeys(ctx)).toBe(true)
       expect(out.body.keys.map((k: any) => k.label)).toEqual(['tenant-a key'])
