@@ -2,13 +2,12 @@
  * Schedule CRUD helpers in src/db/tasks.ts that had no direct test coverage:
  * countSchedules, listSchedulesFromDb (tenant/fleet filtering), patchSchedule
  * (camelCase->snake_case column mapping + allowlist), deleteSchedule,
- * setScheduleEnabled. Real in-memory DB, mirrors the upsertSchedule/
+ * setScheduleEnabled. Real PostgreSQL database, mirrors the upsertSchedule/
  * activateSchedule pattern in schedules-activate.test.ts.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
-  initDatabase,
-  getDb,
   upsertSchedule,
   countSchedules,
   listSchedulesFromDb,
@@ -18,13 +17,7 @@ import {
   getScheduleFromDb,
 } from '../db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterAll(() => {
-  getDb().exec("DELETE FROM schedules WHERE id LIKE 'test-crud-%'")
-})
+useTestDb()
 
 const baseOpts = {
   prompt: 'do the thing',

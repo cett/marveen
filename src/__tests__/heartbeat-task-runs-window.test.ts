@@ -1,10 +1,11 @@
-// counts.task_runs_1h through the real route and a real SQLite database: a run 59 minutes old is in the one-hour window,
+// counts.task_runs_1h through the real route and a real database: a run 59 minutes old is in the one-hour window,
 // a run 61 minutes old is not. Privileged caller (admin), no mocks of the read itself.
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type http from 'node:http'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDb, initDatabase, insertApiToken } from '../db.js'
+import { insertApiToken } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
@@ -52,13 +53,14 @@ async function tokenAuth(raw: string): Promise<AuthResult> {
 
 const PATH = '/api/kanban/heartbeat-summary'
 
+const { dbx } = useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await insertApiToken({ tokenHash: sha('tok-admin'), name: 'admin', role: 'admin', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: null })
 })
 
-function insertRun(tsMs: number, status: string): void {
-  getDb().prepare("INSERT INTO task_runs (name, agent, ts, status, tenant_id) VALUES ('task-a', 'agent-a', ?, ?, 'default')").run(tsMs, status)
+async function insertRun(tsMs: number, status: string): Promise<void> {
+  await dbx.run("INSERT INTO task_runs (name, agent, ts, status, tenant_id) VALUES ('task-a', 'agent-a', ?, ?, 'default')", tsMs, status)
 }
 
 // The edge is pinned with runs 55 and 65 minutes old: 10 minutes of margin each side (a slow machine stays clear of it), and a
@@ -66,10 +68,10 @@ function insertRun(tsMs: number, status: string): void {
 describe('counts.task_runs_1h is the one-hour window, measured through the route', () => {
   it('the runs inside the hour are counted, the runs outside it are not', async () => {
     const now = Date.now()
-    insertRun(now - 5 * MIN, 'fired')
-    insertRun(now - 55 * MIN, 'fired')
-    insertRun(now - 65 * MIN, 'fired')
-    insertRun(now - 90 * MIN, 'fired')
+    await insertRun(now - 5 * MIN, 'fired')
+    await insertRun(now - 55 * MIN, 'fired')
+    await insertRun(now - 65 * MIN, 'fired')
+    await insertRun(now - 90 * MIN, 'fired')
     const r = await callAs(await tokenAuth('tok-admin'), PATH)
     expect(r.status).toBe(200)
     expect((r.body.counts as { task_runs_1h: Record<string, number> }).task_runs_1h).toEqual({ fired: 2 })

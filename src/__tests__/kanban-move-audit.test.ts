@@ -6,22 +6,21 @@
 // nothing. getKanbanCardEvents returns a card's events in chronological order.
 //
 // These tests call the real production entry points (moveKanbanCard,
-// getKanbanCardEvents) on an in-memory database seeded with the production
+// getKanbanCardEvents) on a test database seeded with the production
 // schema, the same way the other kanban db tests do.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, createKanbanCard, moveKanbanCard, getKanbanCardEvents } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { createKanbanCard, moveKanbanCard, getKanbanCardEvents } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  // Re-init with an in-memory database for isolation.
-  initDatabase(':memory:')
-})
+// A fresh database for each test.
+useTestDb()
 
 describe('kanban move audit trail', () => {
   it('records exactly one event with correct from/to status and actor on a status change', async () => {
     await createKanbanCard({ id: 'card-a', title: 'Audited card' })
 
-    const moved = await moveKanbanCard('card-a', 'in_progress', 1, 'marveen')
+    const moved = await moveKanbanCard('card-a', 'in_progress', 1, 'agent-a')
     expect(moved).toBe(true)
 
     const events = await getKanbanCardEvents('card-a')
@@ -29,7 +28,7 @@ describe('kanban move audit trail', () => {
     expect(events[0].card_id).toBe('card-a')
     expect(events[0].from_status).toBe('planned')
     expect(events[0].to_status).toBe('in_progress')
-    expect(events[0].actor).toBe('marveen')
+    expect(events[0].actor).toBe('agent-a')
     expect(typeof events[0].created_at).toBe('number')
   })
 
@@ -37,13 +36,13 @@ describe('kanban move audit trail', () => {
     await createKanbanCard({ id: 'card-b', title: 'Reordered card' })
 
     // Same status (planned), only sort_order differs -> not a transition.
-    const moved = await moveKanbanCard('card-b', 'planned', 5, 'marveen')
+    const moved = await moveKanbanCard('card-b', 'planned', 5, 'agent-a')
     expect(moved).toBe(true)
     expect(await getKanbanCardEvents('card-b')).toHaveLength(0)
   })
 
   it('records no event when no row matches', async () => {
-    const moved = await moveKanbanCard('nonexistent-card', 'done', 0, 'marveen')
+    const moved = await moveKanbanCard('nonexistent-card', 'done', 0, 'agent-a')
     expect(moved).toBe(false)
     expect(await getKanbanCardEvents('nonexistent-card')).toHaveLength(0)
   })
@@ -62,9 +61,9 @@ describe('kanban move audit trail', () => {
   it('returns events in chronological order across multiple moves', async () => {
     await createKanbanCard({ id: 'card-d', title: 'Multi-move card' })
 
-    await moveKanbanCard('card-d', 'in_progress', 0, 'marveen')
-    await moveKanbanCard('card-d', 'waiting', 0, 'samu')
-    await moveKanbanCard('card-d', 'done', 0, 'marveen')
+    await moveKanbanCard('card-d', 'in_progress', 0, 'agent-a')
+    await moveKanbanCard('card-d', 'waiting', 0, 'agent-b')
+    await moveKanbanCard('card-d', 'done', 0, 'agent-a')
 
     const events = await getKanbanCardEvents('card-d')
     expect(events.map((e) => e.to_status)).toEqual(['in_progress', 'waiting', 'done'])

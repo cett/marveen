@@ -1,13 +1,14 @@
 // Kanban: the atomic claim (POST /:id/claim), the stale-write guard of PUT /:id (expected_updated_at) and the
-// taken-id answer of POST. Real in-memory database and the real route (same harness as
+// taken-id answer of POST. Real test database and the real route (same harness as
 // kanban-dispatch-guard-clear.test.ts). Neutral fixtures only.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
-import { dbx } from '../db/facade.js'
-import { initDatabase, getDb, insertApiToken, createKanbanCard, claimKanbanCard, updateKanbanCard, createTenant, setTenantAgentAvailability } from '../db.js'
+import { insertApiToken, createKanbanCard, claimKanbanCard, updateKanbanCard, createTenant, setTenantAgentAvailability } from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+import { raceOnLockedRow } from './helpers/pg-row-race.js'
 import { isKanbanIdTaken } from '../db/kanban-id-taken.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
@@ -31,11 +32,9 @@ const NOW = () => Math.floor(Date.now() / 1000)
 
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: any } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -67,12 +66,26 @@ async function tokenAuth(raw: string): Promise<AuthResult> {
 
 const asAdmin = async () => tokenAuth('the-file-token')
 const asAgent = async (raw: string) => tokenAuth(raw)
-const row = (id: string) => getDb().prepare('SELECT assignee, updated_at, title FROM kanban_cards WHERE id = ?').get(id) as { assignee: string | null; updated_at: number; title: string }
+const { dbx } = useTestDb()
+
+const row = async (id: string) => (await dbx.get<{ assignee: string | null; updated_at: number; title: string }>('SELECT assignee, updated_at, title FROM kanban_cards WHERE id = ?', id))!
+const stamp = async (id: string) => (await dbx.get<{ dispatched_at: number | null }>('SELECT dispatched_at FROM kanban_cards WHERE id = ?', id))!.dispatched_at
+const countByTitle = async (title: string) => Number((await dbx.get<{ c: number }>('SELECT COUNT(*) AS c FROM kanban_cards WHERE title = ?', title))!.c)
+const LOCK_CARD = 'SELECT id FROM kanban_cards WHERE id = ? FOR UPDATE'
+
+/** Calls `onInsert` for every card INSERT of the db layer (createKanbanCard writes it on its transaction handle); it may throw. */
+function spyCardInsert(onInsert: () => void) {
+  const real = dbx.tx.bind(dbx)
+  return vi.spyOn(dbx, 'tx').mockImplementation((fn: (tx: any) => Promise<unknown>, o?: any) =>
+    real((tx: any) => fn({ ...tx, run: async (sql: string, ...params: unknown[]) => {
+      if (/^INSERT INTO kanban_cards/.test(sql.trim())) onInsert()
+      return await tx.run(sql, ...params)
+    } }), o) as never)
+}
 
 const CARD = 'card-1'
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await insertApiToken({ tokenHash: sha('tok-agent-a'), name: 'fleet:agent-a', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'agent-a' })
   await insertApiToken({ tokenHash: sha('tok-agent-b'), name: 'fleet:agent-b', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'agent-b' })
   await createKanbanCard({ id: CARD, title: 'Unassigned card', tenant_id: 'default' })
@@ -80,10 +93,10 @@ beforeEach(async () => {
 
 describe('claimKanbanCard', () => {
   it('two claims of an unassigned card started together: exactly one wins and the other is told who holds it', async () => {
-    const [a, b] = await Promise.all([claimKanbanCard(CARD, 'agent-a'), claimKanbanCard(CARD, 'agent-b')])
+    const [a, b] = await raceOnLockedRow(LOCK_CARD, [CARD], [() => claimKanbanCard(CARD, 'agent-a'), () => claimKanbanCard(CARD, 'agent-b')])
     expect([a.status, b.status].sort()).toEqual(['claimed', 'taken'])
     const winner = a.status === 'claimed' ? 'agent-a' : 'agent-b'
-    expect(row(CARD).assignee).toBe(winner)
+    expect((await row(CARD)).assignee).toBe(winner)
     expect((a.status === 'taken' ? a : b)).toEqual({ status: 'taken', assignee: winner })
   })
 
@@ -91,7 +104,7 @@ describe('claimKanbanCard', () => {
     expect(await claimKanbanCard(CARD, 'agent-a')).toEqual({ status: 'claimed' })
     expect(await claimKanbanCard(CARD, 'agent-a')).toEqual({ status: 'claimed' })
     expect(await claimKanbanCard('no-such-card', 'agent-a')).toEqual({ status: 'not_found' })
-    getDb().prepare('UPDATE kanban_cards SET archived_at = 1, assignee = NULL WHERE id = ?').run(CARD)
+    await dbx.run('UPDATE kanban_cards SET archived_at = 1, assignee = NULL WHERE id = ?', CARD)
     expect(await claimKanbanCard(CARD, 'agent-a')).toEqual({ status: 'not_found' })
   })
 })
@@ -104,15 +117,15 @@ describe('POST /api/kanban/:id/claim', () => {
     const second = await callAs(await asAgent('tok-agent-b'), 'POST', `/api/kanban/${CARD}/claim`)
     expect(second.status).toBe(409)
     expect(second.body).toMatchObject({ error: 'conflict', reason: 'already_claimed', assignee: 'agent-a' })
-    expect(row(CARD).assignee).toBe('agent-a')
+    expect((await row(CARD)).assignee).toBe('agent-a')
     expect((await callAs(await asAgent('tok-agent-a'), 'POST', `/api/kanban/${CARD}/claim`)).status).toBe(200)
   })
 
   it('writes an audit row naming the claimant and the proven identity source; a name in the body is refused', async () => {
     expect((await callAs(await asAgent('tok-agent-a'), 'POST', `/api/kanban/${CARD}/claim`, { agent: 'agent-b' })).status).toBe(400)
-    expect(row(CARD).assignee).toBeNull()
+    expect((await row(CARD)).assignee).toBeNull()
     expect((await callAs(await asAgent('tok-agent-a'), 'POST', `/api/kanban/${CARD}/claim`)).status).toBe(200)
-    const audit = getDb().prepare("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ?").all(CARD) as { agent_id: string; detail: string }[]
+    const audit = await dbx.all<{ agent_id: string; detail: string }>("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ?", CARD)
     expect(audit).toHaveLength(1)
     expect(audit[0].agent_id).toBe('agent-a')
     expect(JSON.parse(audit[0].detail)).toMatchObject({ op: 'claim', actor_source: 'token' })
@@ -126,30 +139,30 @@ describe('POST /api/kanban/:id/claim', () => {
 
 describe('PUT /api/kanban/:id with expected_updated_at', () => {
   it('writes when the card is still the version the caller read, and the guard key is not stored', async () => {
-    const v = row(CARD).updated_at
+    const v = (await row(CARD)).updated_at
     const out = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Renamed', expected_updated_at: v })
     expect(out.status).toBe(200)
-    expect(row(CARD).title).toBe('Renamed')
+    expect((await row(CARD)).title).toBe('Renamed')
   })
 
   it('answers 409 stale_revision with the current version when the card changed since, and writes nothing', async () => {
-    const v = row(CARD).updated_at
-    getDb().prepare('UPDATE kanban_cards SET updated_at = ? WHERE id = ?').run(v + 5, CARD)
+    const v = (await row(CARD)).updated_at
+    await dbx.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', v + 5, CARD)
     const out = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Lost update', expected_updated_at: v })
     expect(out.status).toBe(409)
     expect(out.body).toMatchObject({ error: 'stale_revision', current_updated_at: v + 5 })
-    expect(row(CARD).title).toBe('Unassigned card')
+    expect((await row(CARD)).title).toBe('Unassigned card')
   })
 
   it('a missing card stays 404 with the guard, a non-integer guard is 400, and without the guard the PUT is unchanged', async () => {
     expect((await callAs(await asAdmin(), 'PUT', '/api/kanban/no-such-card', { title: 'x', expected_updated_at: 1 })).status).toBe(404)
     expect((await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'x', expected_updated_at: 'now' })).status).toBe(400)
     expect((await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Plain' })).status).toBe(200)
-    expect(row(CARD).title).toBe('Plain')
+    expect((await row(CARD)).title).toBe('Plain')
   })
 
   it('updateKanbanCard itself refuses a stale expectedUpdatedAt', async () => {
-    const v = row(CARD).updated_at
+    const v = (await row(CARD)).updated_at
     expect(await updateKanbanCard(CARD, { title: 'Stale' }, undefined, { expectedUpdatedAt: v - 1 })).toBe(false)
     expect(await updateKanbanCard(CARD, { title: 'Fresh' }, undefined, { expectedUpdatedAt: v })).toBe(true)
   })
@@ -158,27 +171,38 @@ describe('PUT /api/kanban/:id with expected_updated_at', () => {
   // runs BEFORE the field validation, so a stale write is refused (false) even when its fields are invalid. Without it
   // the same call would throw on the invalid due_date. The UPDATE's own condition cannot give this answer.
   it('updateKanbanCard answers false, and does not throw, for a stale version with an invalid due_date; a fresh version throws', async () => {
-    const before = row(CARD)
+    const before = await row(CARD)
     const invalid = { title: 'Never written', due_date: 'not-a-date' as unknown as number }
     expect(await updateKanbanCard(CARD, invalid, undefined, { expectedUpdatedAt: before.updated_at - 1 })).toBe(false)
     // the same fields on the CURRENT version are what throws: the due_date really is invalid at this layer
     await expect(updateKanbanCard(CARD, invalid, undefined, { expectedUpdatedAt: before.updated_at })).rejects.toThrow(/Invalid due_date/)
-    expect(row(CARD)).toEqual(before)
+    expect(await row(CARD)).toEqual(before)
   })
 
   // The route validates due_date itself before it calls updateKanbanCard, so there the invalid value is a 400 whether the
   // version is stale or not (it never reaches the db layer); a stale version with a VALID due_date is the 409.
   it('PUT: a stale version with an invalid due_date is the route\'s 400 (not a 409, not a 500) and writes nothing; with a valid one it is the 409', async () => {
-    const v = row(CARD).updated_at
-    getDb().prepare('UPDATE kanban_cards SET updated_at = ? WHERE id = ?').run(v + 5, CARD)
-    const before = row(CARD)
+    const v = (await row(CARD)).updated_at
+    await dbx.run('UPDATE kanban_cards SET updated_at = ? WHERE id = ?', v + 5, CARD)
+    const before = await row(CARD)
     const bad = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Lost update', due_date: 'not-a-date', expected_updated_at: v })
     expect(bad.status).toBe(400)
     expect(bad.body).toMatchObject({ error: 'invalid_value', field: 'due_date' })
     const good = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Lost update', due_date: '2026-12-31', expected_updated_at: v })
     expect(good.status).toBe(409)
     expect(good.body).toMatchObject({ error: 'stale_revision', current_updated_at: v + 5 })
-    expect(row(CARD)).toEqual(before)
+    expect(await row(CARD)).toEqual(before)
+  })
+
+  it('two writers of the same version in flight at once: the guard of the UPDATE lets exactly one through', async () => {
+    await dbx.run('UPDATE kanban_cards SET updated_at = 1000 WHERE id = ?', CARD)
+    // both have passed the read at the top of updateKanbanCard when the lock is released: only the UPDATE can refuse
+    const results = await raceOnLockedRow(LOCK_CARD, [CARD], [
+      () => updateKanbanCard(CARD, { title: 'Writer one' }, undefined, { expectedUpdatedAt: 1000 }),
+      () => updateKanbanCard(CARD, { title: 'Writer two' }, undefined, { expectedUpdatedAt: 1000 }),
+    ])
+    expect([...results].sort()).toEqual([false, true])
+    expect((await row(CARD)).title).toBe(results[0] ? 'Writer one' : 'Writer two')
   })
 
   // PostgreSQL cannot type a bare `? IS NULL` parameter, so the guard is in the SQL only when the caller asks for it.
@@ -208,16 +232,16 @@ describe('PUT /api/kanban/:id with expected_updated_at', () => {
 
     it('the dispatch stamp is cleared in the SQL text, not by a CASE parameter: NULL when the write leaves in_progress, the column itself otherwise', async () => {
       // A title-only write keeps the stamp; a write that moves the card out of in_progress clears it.
-      getDb().prepare("UPDATE kanban_cards SET status = 'in_progress', dispatched_at = 123 WHERE id = ?").run(CARD)
+      await dbx.run("UPDATE kanban_cards SET status = 'in_progress', dispatched_at = 123 WHERE id = ?", CARD)
       const keep = await runUpdate()
       expect(keep.sql).toMatch(/dispatched_at=dispatched_at/)
-      expect((getDb().prepare('SELECT dispatched_at FROM kanban_cards WHERE id = ?').get(CARD) as { dispatched_at: number | null }).dispatched_at).toBe(123)
+      expect(await stamp(CARD)).toBe(123)
       expect(await updateKanbanCard(CARD, { status: 'done' })).toBe(true)
-      expect((getDb().prepare('SELECT dispatched_at FROM kanban_cards WHERE id = ?').get(CARD) as { dispatched_at: number | null }).dispatched_at).toBeNull()
+      expect(await stamp(CARD)).toBeNull()
     })
 
     it('a guarded write adds exactly AND updated_at=? and the expected version is its last parameter', async () => {
-      const v = row(CARD).updated_at
+      const v = (await row(CARD)).updated_at
       const u = await runUpdate({ expectedUpdatedAt: v })
       expect(u.sql).toMatch(/WHERE id=\? AND updated_at=\?/)
       expect((u.sql.match(/\?/g) ?? []).length).toBe(u.params.length)
@@ -228,15 +252,11 @@ describe('PUT /api/kanban/:id with expected_updated_at', () => {
 
 describe('POST /api/kanban: a taken id', () => {
   it('draws a new id on a clash and answers 409 conflict (id_taken) after three clashes', async () => {
-    const real = getDb().prepare.bind(getDb())
     let inserts = 0
-    vi.spyOn(getDb(), 'prepare').mockImplementation(((text: string) => {
-      if (/^INSERT INTO kanban_cards/.test(text.trim())) {
-        inserts++
-        throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
-      }
-      return real(text)
-    }) as never)
+    spyCardInsert(() => {
+      inserts++
+      throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
+    })
     const out = await callAs(await asAdmin(), 'POST', '/api/kanban', { title: 'New card' })
     vi.restoreAllMocks()
     expect(out.status).toBe(409)
@@ -251,11 +271,9 @@ describe('POST /api/kanban: a taken id', () => {
 type CtxOpts = { role?: string; tenantId?: string | null; tokenAgentId?: string; agentId?: string; auth?: unknown; raw?: string }
 async function callCtx(o: CtxOpts, method: string, path: string, body?: unknown) {
   const buf = o.raw !== undefined ? Buffer.from(o.raw) : body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: any } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -271,7 +289,7 @@ async function callCtx(o: CtxOpts, method: string, path: string, body?: unknown)
   out.status = 404
   return out
 }
-const claimAudit = (id: string) => (getDb().prepare("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ? ORDER BY rowid").all(id) as { agent_id: string; detail: string }[])
+const claimAudit = async (id: string) => (await dbx.all<{ agent_id: string; detail: string }>("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'kanban' AND action = 'update' AND entity_id = ? ORDER BY id", id))
   .map((r) => ({ agent: r.agent_id, ...JSON.parse(r.detail) }))
 const tenantCaller = (tenantId: string, extra: CtxOpts = {}): CtxOpts => ({ role: 'agent', tenantId, ...extra })
 
@@ -285,13 +303,13 @@ describe('POST /api/kanban/:id/claim -- tenant boundary', () => {
     const caller = tenantCaller('default', { tokenAgentId: 'agent-a', agentId: 'agent-a' })
     const free = await callCtx(caller, 'POST', '/api/kanban/card-x/claim')
     expect(free.status).toBe(404)
-    expect(row('card-x').assignee).toBeNull()
-    getDb().prepare("UPDATE kanban_cards SET assignee = 'holder-x' WHERE id = 'card-x'").run()
+    expect((await row('card-x')).assignee).toBeNull()
+    await dbx.run("UPDATE kanban_cards SET assignee = 'holder-x' WHERE id = 'card-x'")
     const held = await callCtx(caller, 'POST', '/api/kanban/card-x/claim')
     expect(held.status).toBe(404)
     expect(JSON.stringify(held.body)).not.toContain('holder-x')
-    expect(row('card-x').assignee).toBe('holder-x')
-    expect(claimAudit('card-x')).toEqual([])
+    expect((await row('card-x')).assignee).toBe('holder-x')
+    expect(await claimAudit('card-x')).toEqual([])
   })
 
   it('the same caller can claim a card of its OWN tenant (the 404 above is the tenant line, not a general refusal)', async () => {
@@ -299,7 +317,7 @@ describe('POST /api/kanban/:id/claim -- tenant boundary', () => {
     await setTenantAgentAvailability('tenant-x', 'agent-a', true)
     const out = await callCtx(tenantCaller('tenant-x', { tokenAgentId: 'agent-a', agentId: 'agent-a' }), 'POST', '/api/kanban/card-x/claim')
     expect(out.status).toBe(200)
-    expect(row('card-x').assignee).toBe('agent-a')
+    expect((await row('card-x')).assignee).toBe('agent-a')
   })
 })
 
@@ -308,70 +326,70 @@ describe('POST /api/kanban/:id/claim -- identity, audit, body, archived', () => 
     const out = await callCtx({ role: 'admin', tokenAgentId: 'agent-a', agentId: 'agent-b' }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(out.status).toBe(200)
     expect(out.body.assignee).toBe('agent-a')
-    expect(row(CARD).assignee).toBe('agent-a')
-    expect(claimAudit(CARD)[0]).toMatchObject({ agent: 'agent-a', op: 'claim', actor_source: 'token' })
+    expect((await row(CARD)).assignee).toBe('agent-a')
+    expect((await claimAudit(CARD))[0]).toMatchObject({ agent: 'agent-a', op: 'claim', actor_source: 'token' })
   })
 
   it('a signed-in user claims as that user (session); a bare X-Agent-Id claims as that agent (self_declared)', async () => {
     const session = await callCtx({ role: 'admin', auth: { kind: 'session', user: 'user-1' } }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(session.status).toBe(200)
-    expect(row(CARD).assignee).toBe('user-1')
-    expect(claimAudit(CARD)[0]).toMatchObject({ agent: 'user-1', actor_source: 'session' })
+    expect((await row(CARD)).assignee).toBe('user-1')
+    expect((await claimAudit(CARD))[0]).toMatchObject({ agent: 'user-1', actor_source: 'session' })
     await createKanbanCard({ id: 'card-2', title: 'Second', tenant_id: 'default' })
     const declared = await callCtx({ role: 'admin', agentId: 'agent-b' }, 'POST', '/api/kanban/card-2/claim')
     expect(declared.status).toBe(200)
-    expect(claimAudit('card-2')[0]).toMatchObject({ agent: 'agent-b', actor_source: 'self_declared' })
+    expect((await claimAudit('card-2'))[0]).toMatchObject({ agent: 'agent-b', actor_source: 'self_declared' })
   })
 
   it('a caller with no identity at all is a 400 required, not a crash, and nothing is written', async () => {
     const out = await callCtx({ role: 'admin' }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'required', field: 'agent' })
-    expect(row(CARD).assignee).toBeNull()
+    expect((await row(CARD)).assignee).toBeNull()
   })
 
   it('a failing audit write does not abort the claim', async () => {
-    getDb().exec('DROP TABLE agent_audit_log')
+    await testDdl(dbx, 'DROP TABLE agent_audit_log')
     const out = await callCtx({ role: 'admin', tokenAgentId: 'agent-a', agentId: 'agent-a' }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(out.status).toBe(200)
-    expect(row(CARD).assignee).toBe('agent-a')
+    expect((await row(CARD)).assignee).toBe('agent-a')
   })
 
   it.each([['null', 'null'], ['an empty array', '[]'], ['a number', '5'], ['a string', '"x"']])('%s as the body is a 400 and claims nothing', async (_label, raw) => {
     const out = await callCtx({ role: 'admin', tokenAgentId: 'agent-a', agentId: 'agent-a', raw }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'invalid_value', field: 'body' })
-    expect(row(CARD).assignee).toBeNull()
+    expect((await row(CARD)).assignee).toBeNull()
   })
 
   it('an empty object body is a normal claim', async () => {
     const out = await callCtx({ role: 'admin', tokenAgentId: 'agent-a', agentId: 'agent-a', raw: '{}' }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(out.status).toBe(200)
-    expect(row(CARD).assignee).toBe('agent-a')
+    expect((await row(CARD)).assignee).toBe('agent-a')
   })
 
   it('an archived card is a 404 through the route, also with a holder set (never 409 or 200)', async () => {
-    getDb().prepare("UPDATE kanban_cards SET archived_at = 1, assignee = 'agent-b' WHERE id = ?").run(CARD)
+    await dbx.run("UPDATE kanban_cards SET archived_at = 1, assignee = 'agent-b' WHERE id = ?", CARD)
     const admin = await callCtx({ role: 'admin', tokenAgentId: 'agent-a', agentId: 'agent-a' }, 'POST', `/api/kanban/${CARD}/claim`)
     expect(admin.status).toBe(404)
     const bound = await callCtx(tenantCaller('default', { tokenAgentId: 'agent-a', agentId: 'agent-a' }), 'POST', `/api/kanban/${CARD}/claim`)
     expect(bound.status).toBe(404)
-    expect(row(CARD).assignee).toBe('agent-b')
+    expect((await row(CARD)).assignee).toBe('agent-b')
   })
 
   it('a card whose assignee is the empty string can be claimed', async () => {
-    getDb().prepare("UPDATE kanban_cards SET assignee = '' WHERE id = ?").run(CARD)
+    await dbx.run("UPDATE kanban_cards SET assignee = '' WHERE id = ?", CARD)
     expect(await claimKanbanCard(CARD, 'agent-a')).toEqual({ status: 'claimed' })
-    expect(row(CARD).assignee).toBe('agent-a')
+    expect((await row(CARD)).assignee).toBe('agent-a')
   })
 
   it('a claim moves updated_at, so a PUT that read the card before the claim is stale (409)', async () => {
-    getDb().prepare('UPDATE kanban_cards SET updated_at = 1000 WHERE id = ?').run(CARD)
+    await dbx.run('UPDATE kanban_cards SET updated_at = 1000 WHERE id = ?', CARD)
     expect(await claimKanbanCard(CARD, 'agent-a')).toEqual({ status: 'claimed' })
-    expect(row(CARD).updated_at).toBeGreaterThan(1000)
+    expect((await row(CARD)).updated_at).toBeGreaterThan(1000)
     const put = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Late', expected_updated_at: 1000 })
     expect(put.status).toBe(409)
-    expect(row(CARD).title).toBe('Unassigned card')
+    expect((await row(CARD)).title).toBe('Unassigned card')
   })
 })
 
@@ -380,39 +398,35 @@ describe('PUT /api/kanban/:id expected_updated_at -- parsing and refusals', () =
     const fractional = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'x', expected_updated_at: 1.5 })
     expect(fractional.status).toBe(400)
     expect(fractional.body).toMatchObject({ error: 'invalid_value', field: 'expected_updated_at' })
-    expect(row(CARD).title).toBe('Unassigned card')
+    expect((await row(CARD)).title).toBe('Unassigned card')
     const none = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'y', expected_updated_at: null })
     expect(none.status).toBe(200)
-    expect(row(CARD).title).toBe('y')
+    expect((await row(CARD)).title).toBe('y')
   })
 
   it('a write the update refuses for another reason (a parent change into the own subtree) with the CURRENT version is not a stale 409', async () => {
     await createKanbanCard({ id: 'child-1', title: 'Child', tenant_id: 'default', parent_id: CARD } as any)
-    const before = row(CARD)
+    const before = await row(CARD)
     const out = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { parent_id: 'child-1', expected_updated_at: before.updated_at })
     expect(out.status).not.toBe(409)
     expect(out.body.error).not.toBe('stale_revision')
-    expect(row(CARD)).toEqual(before)
+    expect(await row(CARD)).toEqual(before)
   })
 })
 
 describe('POST /api/kanban -- the id redraw', () => {
   it('two clashes and then a free id: the card is created once and answered 200 (not a 409 for a card that exists)', async () => {
-    const real = getDb().prepare.bind(getDb())
     let inserts = 0
-    const spy = vi.spyOn(getDb(), 'prepare').mockImplementation(((text: string) => {
-      if (/^INSERT INTO kanban_cards/.test(text.trim())) {
-        inserts++
-        if (inserts <= 2) throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
-      }
-      return real(text)
-    }) as never)
+    const spy = spyCardInsert(() => {
+      inserts++
+      if (inserts <= 2) throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
+    })
     try {
       const out = await callAs(await asAdmin(), 'POST', '/api/kanban', { title: 'After clashes' })
       expect(out.status).toBe(200)
       expect(inserts).toBe(3)
     } finally { spy.mockRestore() }
-    expect((getDb().prepare("SELECT COUNT(*) AS c FROM kanban_cards WHERE title = 'After clashes'").get() as { c: number }).c).toBe(1)
+    expect(await countByTitle('After clashes')).toBe(1)
   })
 })
 
@@ -420,48 +434,48 @@ describe('claimKanbanCard: updated_at moves only when the assignee changes', () 
   const OLD = 1_000
   const CLAIM_AT = 5_000
   const setCard = (assignee: string | null, archivedAt: number | null = null) =>
-    getDb().prepare('UPDATE kanban_cards SET assignee = ?, updated_at = ?, archived_at = ? WHERE id = ?').run(assignee, OLD, archivedAt, CARD)
+    dbx.run('UPDATE kanban_cards SET assignee = ?, updated_at = ?, archived_at = ? WHERE id = ?', assignee, OLD, archivedAt, CARD)
   const claimAt = async (agent: string) => {
     const spy = vi.spyOn(Date, 'now').mockReturnValue(CLAIM_AT * 1000)
     try { return await claimKanbanCard(CARD, agent) } finally { spy.mockRestore() }
   }
 
   it('the holder claiming again: claimed, assignee stays, updated_at is NOT bumped', async () => {
-    setCard('agent-a')
+    await setCard('agent-a')
     expect(await claimAt('agent-a')).toEqual({ status: 'claimed' })
-    expect(row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: OLD })
+    expect(await row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: OLD })
   })
 
   it('the first claim (no assignee): updated_at is the claim time', async () => {
-    setCard(null)
+    await setCard(null)
     expect(await claimAt('agent-a')).toEqual({ status: 'claimed' })
-    expect(row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: CLAIM_AT })
+    expect(await row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: CLAIM_AT })
   })
 
   it('the first claim (empty assignee): updated_at is the claim time', async () => {
-    setCard('')
+    await setCard('')
     expect(await claimAt('agent-a')).toEqual({ status: 'claimed' })
-    expect(row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: CLAIM_AT })
+    expect(await row(CARD)).toMatchObject({ assignee: 'agent-a', updated_at: CLAIM_AT })
   })
 
   it('another agent holds it: taken, nothing is written', async () => {
-    setCard('agent-b')
+    await setCard('agent-b')
     expect(await claimAt('agent-a')).toEqual({ status: 'taken', assignee: 'agent-b' })
-    expect(row(CARD)).toMatchObject({ assignee: 'agent-b', updated_at: OLD })
+    expect(await row(CARD)).toMatchObject({ assignee: 'agent-b', updated_at: OLD })
   })
 
   it('archived: not_found, nothing is written', async () => {
-    setCard(null, 1)
+    await setCard(null, 1)
     expect(await claimAt('agent-a')).toEqual({ status: 'not_found' })
-    expect(row(CARD)).toMatchObject({ assignee: null, updated_at: OLD })
+    expect(await row(CARD)).toMatchObject({ assignee: null, updated_at: OLD })
   })
 
   it('a repeated claim leaves the stale-write guard intact: a PUT that read the card before it is not refused as stale', async () => {
-    setCard('agent-a')
+    await setCard('agent-a')
     await claimAt('agent-a')
     const out = await callAs(await asAdmin(), 'PUT', `/api/kanban/${CARD}`, { title: 'Renamed', expected_updated_at: OLD })
     expect(out.status).toBe(200)
-    expect(row(CARD).title).toBe('Renamed')
+    expect((await row(CARD)).title).toBe('Renamed')
   })
 })
 
@@ -490,15 +504,11 @@ describe('isKanbanIdTaken', () => {
 
 describe('POST /api/kanban: the id redraw on a PostgreSQL unique violation', () => {
   const insertFailing = (failures: number, error: () => Error) => {
-    const real = getDb().prepare.bind(getDb())
     const state = { inserts: 0 }
-    vi.spyOn(getDb(), 'prepare').mockImplementation(((text: string) => {
-      if (/^INSERT INTO kanban_cards/.test(text.trim())) {
-        state.inserts++
-        if (state.inserts <= failures) throw error()
-      }
-      return real(text)
-    }) as never)
+    spyCardInsert(() => {
+      state.inserts++
+      if (state.inserts <= failures) throw error()
+    })
     return state
   }
   const pkClash = () => Object.assign(new Error('duplicate key value violates unique constraint "kanban_cards_pkey"'), { code: '23505', constraint: 'kanban_cards_pkey' })
@@ -512,7 +522,7 @@ describe('POST /api/kanban: the id redraw on a PostgreSQL unique violation', () 
       expect(typeof out.body.id).toBe('string')
       expect(state.inserts).toBe(2)
     } finally { vi.restoreAllMocks() }
-    expect((getDb().prepare("SELECT COUNT(*) AS c FROM kanban_cards WHERE title = 'After a pg clash'").get() as { c: number }).c).toBe(1)
+    expect(await countByTitle('After a pg clash')).toBe(1)
   })
 
   it('three clashes in a row: 409 conflict (id_taken), three draws, no card', async () => {

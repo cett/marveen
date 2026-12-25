@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduledTask } from '../web/scheduled-tasks-io.js'
 import type { TaskInflightEntry } from '../web/schedule-runner.js'
+import * as db from '../db.js'
+import { currentDbContext, getDbContextStats } from '../db/context.js'
+import { loadSystemConfigCacheAsync } from '../db/config-cache.js'
 import { SCHEDULED_INFLIGHT_KEY } from '../web/schedule-inflight-store.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { freshScheduleRunner, RUNNER_FAKE_TIMERS } from './helpers/fresh-schedule-runner.js'
+import { trackDbCalls, type DbSettler } from './helpers/settle-db.js'
 
 // The eight audit rows of the schedule-runner tick (row-level security, step S2b). Every one is written with the agent id
 // `scheduler` and NO tenant argument, so the row is stamped by the writer from that agent id: the scheduler serves no tenant,
@@ -9,12 +15,14 @@ import { SCHEDULED_INFLIGHT_KEY } from '../web/schedule-inflight-store.js'
 // detail text, not the stamp). A row stamped `default` written in a block of another tenant is what the policy of a
 // tenant-stamped table refuses, so none of the eight can move into the block of its task: all eight stay in the job's own
 // `system` context. Stamping them with the task tenant is a behaviour change (it changes whose audit view shows them) and is
-// parked for a decision. The cells run the real tick on the real in-memory database with a recorder around the real writer
+// parked for a decision. The cells run the real tick on a real PostgreSQL database with a recorder around the real writer
 // (the recorder proves the WRAPPER, the table proves the STAMP); each asserts its own construction first.
+
+// config.ts reads the zone once, at import
+vi.hoisted(() => { process.env['SCHEDULER_TZ'] = 'Europe/Budapest' })
 
 type Seen = { fn: string; args: unknown[]; ctx: unknown }
 const mockSeen: Seen[] = []
-let mockCtx: () => unknown = () => undefined
 let mockReady = false
 let mockPane: string | null = null
 let mockAuthorMode: 'enforce' | 'shadow' = 'enforce'
@@ -22,9 +30,9 @@ let mockAuthorVerdict: 'ok' | 'inactive' | 'unverifiable' = 'ok'
 let mockOrphanTenants = new Set<string>()
 let mockDbRunnable: string[] = []
 type Runner = typeof import('../web/schedule-runner.js')
-type Db = typeof import('../db.js')
-let runnerModule: Runner | undefined
-let db: Db | undefined
+let settler: DbSettler
+
+const { dbx } = useTestDb()
 
 const mockListScheduledTasks = vi.fn<() => Promise<ScheduledTask[]>>()
 
@@ -39,7 +47,7 @@ vi.mock('../db.js', async () => {
   return {
     ...actual,
     writeAgentAuditLog: (...args: Parameters<typeof actual.writeAgentAuditLog>) => {
-      mockSeen.push({ fn: 'writeAgentAuditLog', args, ctx: mockCtx() })
+      mockSeen.push({ fn: 'writeAgentAuditLog', args, ctx: currentDbContext() })
       return actual.writeAgentAuditLog(...args)
     },
   }
@@ -111,56 +119,45 @@ function task(name: string, over: Partial<ScheduledTask> & { status?: string } =
   } as ScheduledTask
 }
 
-async function loadRunner(): Promise<Runner> {
-  vi.resetModules()
-  runnerModule = await import('../web/schedule-runner.js')
-  // the runner's own module graph owns the AsyncLocalStorage of the db context and the database of the cells
-  mockCtx = (await import('../db/context.js')).currentDbContext
-  db = await import('../db.js')
-  db.initDatabase(':memory:')
-  await db.createTenant('tenant-a', 'Tenant A')
-  await db.createTenant('tenant-b', 'Tenant B')
-  return runnerModule
-}
-
 async function runTick(runner: Runner, ms = 5_000): Promise<void> {
   const stop = runner.startScheduleRunner()
-  await vi.advanceTimersByTimeAsync(ms)
+  await settler.advance(ms)
   clearInterval(stop)
 }
 
 // The audit rows of one action, as stored.
-function rowsOf(action: string): Array<{ agent_id: string; entity_id: string | null; tenant_id: string | null }> {
-  return db!.getDb().prepare('SELECT agent_id, entity_id, tenant_id FROM agent_audit_log WHERE action = ? ORDER BY id').all(action) as Array<{ agent_id: string; entity_id: string | null; tenant_id: string | null }>
+async function rowsOf(action: string): Promise<Array<{ agent_id: string; entity_id: string | null; tenant_id: string | null }>> {
+  return dbx.all<{ agent_id: string; entity_id: string | null; tenant_id: string | null }>('SELECT agent_id, entity_id, tenant_id FROM agent_audit_log WHERE action = ? ORDER BY id', action)
 }
 
 // The cell of one site: the writer was called once for the action, as the system job, with no tenant argument, and the
 // stored row is stamped `default` for a task of another tenant.
 async function expectSystemWrite(action: string, entityId: string): Promise<void> {
-  const calls = mockSeen.filter((s) => s.fn === 'writeAgentAuditLog' && (s.args[0] as { action: string }).action === action)
-  expect(calls).toHaveLength(1)
-  const arg = calls[0]!.args[0] as Record<string, unknown>
+  const writes = mockSeen.filter((s) => s.fn === 'writeAgentAuditLog' && (s.args[0] as { action: string }).action === action)
+  expect(writes).toHaveLength(1)
+  const arg = writes[0]!.args[0] as Record<string, unknown>
   expect(arg['agent_id']).toBe('scheduler')
   expect(arg['entity_id']).toBe(entityId)
   expect(arg).not.toHaveProperty('tenant_id')
-  expect(calls[0]!.ctx).toEqual(SYSTEM_CTX)
-  expect(rowsOf(action)).toEqual([{ agent_id: 'scheduler', entity_id: entityId, tenant_id: 'default' }])
-  const { getDbContextStats } = await import('../db/context.js')
+  expect(writes[0]!.ctx).toEqual(SYSTEM_CTX)
+  expect(await rowsOf(action)).toEqual([{ agent_id: 'scheduler', entity_id: entityId, tenant_id: 'default' }])
   expect(getDbContextStats().escalations).toBe(0)
 }
 
 // A queued retry row on the real table (the retry loop reads it before the cron loop).
 async function seedRetry(taskName: string): Promise<void> {
-  await db!.insertPendingTaskRetryIfNew(taskName, 'agent-a', Date.now() - 60_000, 'busy')
+  await db.insertPendingTaskRetryIfNew(taskName, 'agent-a', Date.now() - 60_000, 'busy')
   mockSeen.length = 0
 }
 
 describe('schedule runner: the audit rows of the tick are written in the system context, stamped default (all eight sites)', () => {
-  beforeEach(() => {
-    vi.stubEnv('SCHEDULER_TZ', 'Europe/Budapest')
+  beforeEach(async () => {
+    await db.createTenant('tenant-a', 'Tenant A')
+    await db.createTenant('tenant-b', 'Tenant B')
     vi.clearAllMocks()
     mockSeen.length = 0
-    vi.useFakeTimers()
+    settler = trackDbCalls()
+    vi.useFakeTimers({ toFake: [...RUNNER_FAKE_TIMERS] })
     vi.setSystemTime(QUIET)
     mockListScheduledTasks.mockResolvedValue([])
     mockReady = false
@@ -169,22 +166,21 @@ describe('schedule runner: the audit rows of the tick are written in the system 
     mockAuthorVerdict = 'ok'
     mockOrphanTenants = new Set()
     mockDbRunnable = []
-    runnerModule = undefined
-    db = undefined
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settler.settle()
     vi.useRealTimers()
-    vi.unstubAllEnvs()
+    settler.restore()
   })
 
   it('site 1, a task whose tenant and agent pair no longer holds (skip_tenant_mismatch)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockOrphanTenants = new Set(['tenant-a'])
     const t = task('hb-a')
     mockListScheduledTasks.mockResolvedValue([t])
     expect(t.tenantId).toBe('tenant-a')
-    expect(rowsOf('skip_tenant_mismatch')).toEqual([])
+    expect(await rowsOf('skip_tenant_mismatch')).toEqual([])
     await runTick(runner)
     await expectSystemWrite('skip_tenant_mismatch', 'hb-a')
     // the tenant of the task is a value in the detail, not the stamp
@@ -193,39 +189,39 @@ describe('schedule runner: the audit rows of the tick are written in the system 
   })
 
   it('site 2, a task whose author is no longer allowed, enforce mode (skip_author_inactive)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockAuthorMode = 'enforce'
     mockAuthorVerdict = 'inactive'
     // due now: the cron loop is where a blocked task raises its alert
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { schedule: '* * * * *' })])
-    expect(rowsOf('skip_author_inactive')).toEqual([])
+    expect(await rowsOf('skip_author_inactive')).toEqual([])
     await runTick(runner)
     await expectSystemWrite('skip_author_inactive', 'hb-a')
   })
 
   it('site 3, the shadow note of the author check (author_gate_shadow)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockAuthorMode = 'shadow'
     mockAuthorVerdict = 'inactive'
     mockListScheduledTasks.mockResolvedValue([task('hb-a')])
-    expect(rowsOf('author_gate_shadow')).toEqual([])
+    expect(await rowsOf('author_gate_shadow')).toEqual([])
     await runTick(runner)
     await expectSystemWrite('author_gate_shadow', 'hb-a')
   })
 
   it('site 4, most enabled tasks held back at once (mass_skip): a row about the scheduler, not about a task', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     const names = ['hb-1', 'hb-2', 'hb-3', 'hb-4']
     // all four were runnable at the baseline, and are now disabled: a mass disable
     mockDbRunnable = names
     mockListScheduledTasks.mockResolvedValue(names.map((n) => task(n, { enabled: false, schedule: '* * * * *' })))
-    expect(rowsOf('mass_skip')).toEqual([])
+    expect(await rowsOf('mass_skip')).toEqual([])
     await runTick(runner)
     await expectSystemWrite('mass_skip', 'scheduler')
   })
 
   it('site 5, a restored in-flight entry with no evidence of a turn (inflight_restored_unverified)', async () => {
-    const first = await loadRunner()
+    const first = await freshScheduleRunner()
     mockListScheduledTasks.mockResolvedValue([task('hb-a')])
     const entry: TaskInflightEntry = {
       taskName: 'hb-a', agentName: 'agent-a', session: 'agent-agent-a', host: null, injectedAt: Date.now() - 120_000,
@@ -233,38 +229,39 @@ describe('schedule runner: the audit rows of the tick are written in the system 
       blackboardSnapshot: undefined, tenantId: 'tenant-a',
     }
     await first.trackInflight(entry)
-    const raw = db!.getSystemConfig(SCHEDULED_INFLIGHT_KEY)?.value
-    expect(raw).toBeDefined()
-    const runner = await loadRunner()
-    await db!.setSystemConfig(SCHEDULED_INFLIGHT_KEY, raw!)
+    // the restart: the cache is read from the database again, as a boot does, and a new runner instance starts empty
+    await loadSystemConfigCacheAsync()
+    expect(db.getSystemConfig(SCHEDULED_INFLIGHT_KEY)?.value).toBeDefined()
+    const runner = await freshScheduleRunner()
+    expect(runner.listInflightEntries()).toEqual([])
     expect(runner.restoreInflightFromStore(Date.now())).toBe(1)
     // the pane is idle and nothing showed a turn: past the grace the decision is lost, and a restored entry is not re-queued
     mockPane = 'idle'
-    expect(rowsOf('inflight_restored_unverified')).toEqual([])
+    expect(await rowsOf('inflight_restored_unverified')).toEqual([])
     mockSeen.length = 0
     await runTick(runner)
     await expectSystemWrite('inflight_restored_unverified', 'hb-a')
   })
 
   it('site 6, a queued retry of a task that was disabled meanwhile (skip_not_live, retry_dropped)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { enabled: false })])
     await seedRetry('hb-a')
-    expect(rowsOf('skip_not_live')).toEqual([])
+    expect(await rowsOf('skip_not_live')).toEqual([])
     await runTick(runner)
     // the retry loop writes the row; the cron loop later writes its own (not-live alert) for the same disabled task
     const retry = mockSeen.filter((s) => (s.args[0] as { detail?: { reason?: string } }).detail?.reason === 'retry_dropped')
     expect(retry).toHaveLength(1)
     expect(retry[0]!.ctx).toEqual(SYSTEM_CTX)
     expect(retry[0]!.args[0]).not.toHaveProperty('tenant_id')
-    const stored = rowsOf('skip_not_live')
+    const stored = await rowsOf('skip_not_live')
     expect(stored.length).toBeGreaterThanOrEqual(1)
     expect(stored.map((r) => r.tenant_id)).toEqual(stored.map(() => 'default'))
-    expect((await db!.listPendingTaskRetries())).toEqual([])
+    expect((await db.listPendingTaskRetries())).toEqual([])
   })
 
   it('site 7, a queued retry of a task whose author was blocked meanwhile, enforce mode (skip_not_live, author)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockAuthorMode = 'enforce'
     mockAuthorVerdict = 'inactive'
     mockListScheduledTasks.mockResolvedValue([task('hb-a')])
@@ -274,14 +271,14 @@ describe('schedule runner: the audit rows of the tick are written in the system 
     expect(dropped).toHaveLength(1)
     expect(dropped[0]!.ctx).toEqual(SYSTEM_CTX)
     expect(dropped[0]!.args[0]).not.toHaveProperty('tenant_id')
-    expect((rowsOf('skip_not_live')).map((r) => r.tenant_id)).toEqual(['default'])
-    expect((await db!.listPendingTaskRetries())).toEqual([])
+    expect((await rowsOf('skip_not_live')).map((r) => r.tenant_id)).toEqual(['default'])
+    expect((await db.listPendingTaskRetries())).toEqual([])
   })
 
   it('site 8, a disabled task met by the cron loop (skip_not_live)', async () => {
-    const runner = await loadRunner()
+    const runner = await freshScheduleRunner()
     mockListScheduledTasks.mockResolvedValue([task('hb-a', { enabled: false })])
-    expect(rowsOf('skip_not_live')).toEqual([])
+    expect(await rowsOf('skip_not_live')).toEqual([])
     await runTick(runner)
     await expectSystemWrite('skip_not_live', 'hb-a')
   })

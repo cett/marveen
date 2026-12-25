@@ -2,18 +2,19 @@
  * activateSchedule / patchSchedule with an async db: every await is a point where a second caller can run.
  * Both write only the columns they own and decide "row exists" from the statement's own match count, so two
  * overlapping calls cannot drop each other's change and a delete in between cannot resurrect or crash a row.
- * Real in-memory DB.
+ * Real PostgreSQL database. The cells that claim an overlap hold the row lock until both writes wait on it.
  */
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
-import { initDatabase, getDb, upsertSchedule, patchSchedule, activateSchedule, deleteSchedule, getScheduleFromDb } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
+import { raceOnLockedRow } from './helpers/pg-row-race.js'
+import { upsertSchedule, patchSchedule, activateSchedule, deleteSchedule, getScheduleFromDb } from '../db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
-afterEach(() => {
-  getDb().exec("DELETE FROM schedules WHERE id LIKE 'test-conc-%'")
-})
+// Both writes are in flight (each seen waiting on the row lock) before either one commits.
+function overlapOn<T>(id: string, competitors: Array<() => Promise<T>>): Promise<T[]> {
+  return raceOnLockedRow('SELECT id FROM schedules WHERE id = ? FOR UPDATE', [id], competitors)
+}
 
 const baseOpts = {
   prompt: 'do the thing',
@@ -55,7 +56,7 @@ describe('activateSchedule', () => {
   it('a double activation ends live; both calls return the live row and no other column moves', async () => {
     await seed('test-conc-double')
     const before = (await getScheduleFromDb('test-conc-double'))!
-    const [a, b] = await Promise.all([activateSchedule('test-conc-double'), activateSchedule('test-conc-double')])
+    const [a, b] = await overlapOn('test-conc-double', [() => activateSchedule('test-conc-double'), () => activateSchedule('test-conc-double')])
     expect(a?.status).toBe('live')
     expect(b?.status).toBe('live')
     const after = (await getScheduleFromDb('test-conc-double'))!
@@ -73,9 +74,9 @@ describe('activateSchedule', () => {
 
   it('an activation racing a patch of another column keeps both changes', async () => {
     await seed('test-conc-act-patch')
-    const [activated, patched] = await Promise.all([
-      activateSchedule('test-conc-act-patch'),
-      patchSchedule('test-conc-act-patch', { prompt: 'edited meanwhile' }),
+    const [activated, patched] = await overlapOn('test-conc-act-patch', [
+      () => activateSchedule('test-conc-act-patch'),
+      () => patchSchedule('test-conc-act-patch', { prompt: 'edited meanwhile' }),
     ])
     expect(activated).not.toBeNull()
     expect(patched).not.toBeNull()
@@ -98,9 +99,9 @@ describe('patchSchedule', () => {
 
   it('two overlapping patches of different columns both survive (no lost update)', async () => {
     await seed('test-conc-two-patches')
-    await Promise.all([
-      patchSchedule('test-conc-two-patches', { prompt: 'new prompt' }),
-      patchSchedule('test-conc-two-patches', { description: 'new description' }),
+    await overlapOn('test-conc-two-patches', [
+      () => patchSchedule('test-conc-two-patches', { prompt: 'new prompt' }),
+      () => patchSchedule('test-conc-two-patches', { description: 'new description' }),
     ])
     expect(await getScheduleFromDb('test-conc-two-patches')).toMatchObject({ prompt: 'new prompt', description: 'new description' })
   })

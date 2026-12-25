@@ -8,6 +8,7 @@ import {
   deleteDashboardUserKeepingLastAdmin, deleteDashboardUser, countDashboardUsers,
 } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
+import { raceOnLockedRow } from './helpers/pg-row-race.js'
 
 const { dbx } = useTestDb()
 
@@ -68,7 +69,11 @@ describe('deleteDashboardUserKeepingLastAdmin', () => {
   it('two overlapping deletions of the only two admins: one goes, one is kept', async () => {
     await seedUser('admin-a', 'admin')
     await seedUser('admin-b', 'admin')
-    const outcomes = await Promise.all([deleteDashboardUserKeepingLastAdmin('admin-a'), deleteDashboardUserKeepingLastAdmin('admin-b')])
+    // Both admin rows are held until both deletions wait on them, so neither can finish before the other has started.
+    const outcomes = await raceOnLockedRow("SELECT id FROM dashboard_users WHERE role = 'admin' ORDER BY id FOR UPDATE", [], [
+      () => deleteDashboardUserKeepingLastAdmin('admin-a'),
+      () => deleteDashboardUserKeepingLastAdmin('admin-b'),
+    ])
     expect([...outcomes].sort()).toEqual(['deleted', 'last_admin'])
     const left = await dbx.all<{ role: string }>("SELECT role FROM dashboard_users WHERE role = 'admin' AND disabled = 0")
     expect(left).toHaveLength(1)
