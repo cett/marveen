@@ -284,6 +284,32 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     expect(r.stdout).toBe('')
   }, 120_000)
 
+  it('--check exits 1 with ONE line and no id when the companion files cannot be read (it does not say "all present")', async () => {
+    const db = await freshDb()
+    expect((await run('--force')).code).toBe(0) // everything on disk: a check that cannot look would otherwise read as all clear
+    await db.pool.query('ALTER TABLE skill_files RENAME TO skill_files_unreadable')
+    try {
+      const r = await run('--check')
+      expect(r.code).toBe(1)
+      expect(r.stderr).toBe('Error: skill file gap check could not be made: the companion files of a skill could not be read\n')
+      expect(r.stdout).not.toContain('present on disk')
+      for (const secret of ['alpha-skill', 'tenant-a', 'tenant-b', 'agent-a', 'agent-b']) expect(r.stderr, secret).not.toContain(secret)
+      expect(await appConnections(db)).toBe(0) // the pool is ended on the exit-1 path too
+    } finally {
+      await db.pool.query('ALTER TABLE skill_files_unreadable RENAME TO skill_files')
+    }
+  }, 120_000)
+
+  it('an empty skills table: --check exits 0 (nothing to restore)', async () => {
+    const db = await freshDb()
+    await db.pool.query('DELETE FROM skill_files')
+    await db.pool.query('DELETE FROM skills')
+    const r = await run('--check')
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stdout).toBe('All skills, companion files and tenant copies in the DB are present on disk.\n')
+    expect(await appConnections(db)).toBe(0)
+  }, 120_000)
+
   it('no connection URL and no password reaches a stream or the log', async () => {
     const db = await freshDb()
     const spies = (['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const).map((l) => vi.spyOn(logger, l))
