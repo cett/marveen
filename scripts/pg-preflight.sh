@@ -50,7 +50,7 @@ pg_preflight_check() {
     else
       echo "The store holds no SQLite install either: nothing is configured to run on."
     fi
-    echo "Provision PostgreSQL (docs/pg-provisioning.md), copy the data (docs/pg-copy.md), set MARVEEN_PG_URL (secret mount, environment or the 0600 .env of the install), then update again."
+    echo "Provision PostgreSQL and move the data (docs/pg-provisioning.md; the copy tool is in the build tagged ${PG_PREFLIGHT_LAST_SQLITE_REF}), set MARVEEN_PG_URL (secret mount, environment or the 0600 .env of the install), then update again."
     echo "To stay on SQLite, stay on the build tagged ${PG_PREFLIGHT_LAST_SQLITE_REF}."
   } >&2
   return 78

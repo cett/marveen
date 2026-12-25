@@ -76,14 +76,14 @@ describe('the script runner (scripts/with-config.ts), as a child process', () =>
   }, 120_000)
 
   // the argv contract: the script sees its own path as argv[1] (its entry guard runs) and its own arguments from argv[2]
-  it('(d) the script runs its own body through the runner: install-seed-tenant without its arguments prints its own usage and exits 2', () => {
-    const { status, output } = run('', ['install-seed-tenant'])
-    expect(output).toContain('Usage: install-seed-tenant')
+  it('(d) the script runs its own body through the runner: agent-tokens without a verb prints its own usage and exits 2', () => {
+    const { status, output } = run('', ['agent-tokens'])
+    expect(output).toContain('Usage:')
     expect(status).toBe(2)
   }, 120_000)
 
   it('(e) the script gets its own arguments, not the runner name: a script that dispatches on argv[2] is not refused as usage', () => {
-    const { status, output } = run('', ['agent-tokens', 'archive-shared-age', join(tmpdir(), 'carl-no-such-archive-placeholder.db')])
+    const { status, output } = run('', ['agent-tokens', 'check'])
     // agent-tokens prints its own 'Usage:' (exit 2) when argv[2] is not its command: that is what a missing shift produces
     expect(output).not.toContain('Usage:')
     expect(status).not.toBeNull()

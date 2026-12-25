@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/backup.sh: the archive holds the whole database and the channel secrets, so the backups directory, the archive and
+# scripts/backup.sh: the archive holds the vault and the channel secrets, so the backups directory, the archive and
 # its checksum sidecar (and the vault key sidecar) are owner-only, whatever umask the caller runs under and whatever mode
 # the directory already had.
 # Run: bash scripts/__tests__/backup-permissions.test.sh
@@ -8,8 +8,6 @@
 # are never touched. BACKUP_SECURITY_BIN is a stub that fails, so the real keychain is never asked.
 
 set -u
-
-if ! command -v sqlite3 >/dev/null 2>&1; then echo "SKIP: sqlite3 not installed"; exit 0; fi
 
 PASS=0; FAIL=0
 TMPDIR_BASE="$(mktemp -d)"
@@ -28,15 +26,14 @@ check_mode() { # check_mode <label> <path> <expected>
 KEYCHAIN_STUB="$TMPDIR_BASE/security-stub"
 printf '#!/bin/bash\nexit 44\n' > "$KEYCHAIN_STUB"; chmod 755 "$KEYCHAIN_STUB"
 
-# mkrepo <name>: a temp repo with the script, an empty HOME, a database, a vault and its key file.
+# mkrepo <name>: a temp PostgreSQL install with the script, an empty HOME, a vault and its key file.
 mkrepo() {
   local r="$TMPDIR_BASE/$1"
   mkdir -p "$r/scripts" "$r/store" "$r/home"
   # BACKUP_SH: another copy of the script (how a mutant is run against these checks)
   cp "${BACKUP_SH:-$INSTALL_DIR/scripts/backup.sh}" "$r/scripts/backup.sh"
   cp "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
-  sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE a(x); INSERT INTO a VALUES (1),(2);' >/dev/null
-  chmod 600 "$r/store/claudeclaw.db"
+  : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
   echo '{}' > "$r/store/vault.json"
   echo 'key-fixture-0451' > "$r/store/.vault-key"
   echo "$r"
@@ -75,9 +72,9 @@ check_mode "the checksum sidecar" "${ARC%.tar.gz}.sha256" 600
 echo "(d) the owner-only archive is still a good archive (checksum verifies, listing works)"
 ( cd "$R/backups" && { sha256sum -c "$(basename "${ARC%.tar.gz}").sha256" >/dev/null 2>&1 || shasum -a 256 -c "$(basename "${ARC%.tar.gz}").sha256" >/dev/null 2>&1; } ) \
   && pass "the sidecar checksum matches the archive" || fail "the sidecar checksum does not match"
-tar -tzf "$ARC" | grep -qx 'repo/store/claudeclaw.db' && pass "the database is in the archive" || fail "no database in the archive"
+tar -tzf "$ARC" | grep -qx 'repo/store/vault.json' && pass "the vault is in the archive" || fail "no vault in the archive"
 
-echo "(e) pre-modify-backup.sh: the snapshot directory, the database copy and the copied secrets are owner-only"
+echo "(e) pre-modify-backup.sh: the snapshot directory and the copied secrets are owner-only"
 # PRE_MODIFY_SH: another copy of the script (how a mutant is run against these checks)
 R="$(mkrepo e)"
 cp "${PRE_MODIFY_SH:-$INSTALL_DIR/scripts/pre-modify-backup.sh}" "$R/scripts/pre-modify-backup.sh"
@@ -88,10 +85,8 @@ mkdir -p "$R/store/backups"; chmod 755 "$R/store/backups"
 OUT="$( umask 022; cd "$R" && HOME="$R/home" bash scripts/pre-modify-backup.sh perm 2>&1 )"; RC=$?
 [ $RC -eq 0 ] && pass "pre-modify-backup.sh exits 0" || fail "pre-modify-backup.sh exit $RC: $OUT"
 SNAP="$(ls -1d "$R"/store/backups/*-perm | head -1)"
-[ -f "$SNAP/claudeclaw.db" ] && pass "the database snapshot is there" || fail "no database snapshot in $SNAP"
 check_mode "store/backups" "$R/store/backups" 700
 check_mode "the snapshot directory" "$SNAP" 700
-check_mode "the database snapshot" "$SNAP/claudeclaw.db" 600
 check_mode "the copied vault.json" "$SNAP/vault.json" 600
 check_mode "the copied vault key" "$SNAP/.vault-key" 600
 check_mode "the copied dashboard token" "$SNAP/.dashboard-token" 600

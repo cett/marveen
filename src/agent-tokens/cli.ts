@@ -4,7 +4,6 @@
 //   npm run agent-tokens -- issue-operator [--rotate]
 //   npm run agent-tokens -- rotate-shared                               # new shared dashboard token; refuses when DASHBOARD_TOKEN is set
 //   npm run agent-tokens -- check [<agent>...]                          # read-only; exit 1 if any file is not ok
-//   npm run agent-tokens -- archive-shared-age <extracted-archive.db>   # read-only; predates | current | unknown
 //   npm run agent-tokens -- list
 //   npm run agent-tokens -- revoke <agent>
 //
@@ -43,7 +42,7 @@ import {
   AGENT_TOKENS_MUTATING_VERBS, agentSessionGuard, realGuardDeps, type GuardDeps,
 } from '../agent-session-guard.js'
 import {
-  agentTokenPath, archiveSharedTokenAge, checkAgentTokens, issueAgentToken, issueOperatorToken, rotateSharedToken,
+  agentTokenPath, checkAgentTokens, issueAgentToken, issueOperatorToken, rotateSharedToken,
 } from '../agent-tokens.js'
 
 /** The output of one run. The script passes the process streams; a test passes its own. */
@@ -75,7 +74,6 @@ const USAGE =
   '  agent-tokens issue-operator [--rotate]\n' +
   '  agent-tokens rotate-shared\n' +
   '  agent-tokens check [<agent>...]\n' +
-  '  agent-tokens archive-shared-age <extracted-archive.db>\n' +
   '  agent-tokens list\n' +
   '  agent-tokens revoke <agent>\n'
 
@@ -84,14 +82,13 @@ type Parsed =
   | { cmd: 'issue-operator'; rotate: boolean }
   | { cmd: 'rotate-shared' }
   | { cmd: 'check'; names: string[] }
-  | { cmd: 'archive-shared-age'; path: string }
   | { cmd: 'list' }
   | { cmd: 'revoke'; name: string }
 
 /**
  * The command line, checked BEFORE anything is opened: a usage error must not boot the backend (the old script opened the
  * database first). The shapes are the old script's: flags are every `--x` argument, names every other argument; the verbs
- * that took no name argument still ignore stray ones, `archive-shared-age` and `revoke` take exactly one.
+ * that took no name argument still ignore stray ones, `revoke` takes exactly one.
  */
 function parse(argv: string[]): Parsed | undefined {
   const [cmd, ...rest] = argv
@@ -102,7 +99,6 @@ function parse(argv: string[]): Parsed | undefined {
     case 'issue-operator': return { cmd, rotate: flags.has('--rotate') }
     case 'rotate-shared': return { cmd }
     case 'check': return { cmd, names }
-    case 'archive-shared-age': return names.length === 1 ? { cmd, path: names[0]! } : undefined
     case 'list': return { cmd }
     case 'revoke': return names.length === 1 ? { cmd, name: names[0]! } : undefined
     default: return undefined
@@ -210,11 +206,6 @@ async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg', refusal?:
       if (!ok) throw new CliExit(1)
       break
     }
-    case 'archive-shared-age':
-      // Used by verify-restore.sh on its extracted copy of an archive's database: predates | current | unknown. The archive
-      // is read with its own SQLite handle (a throwaway copy); only the live side goes through the backend.
-      io.stdout(`${await archiveSharedTokenAge(p.path)}\n`)
-      break
     case 'list':
       for (const t of (await listApiTokenRows()).filter((r) => r.revoked_at === null)) {
         io.stdout(`${t.id}\t${t.name}\t${t.role}\t${t.agent_id ?? '-'}\t${t.tenant_id}\t${new Date(t.created_at * 1000).toISOString()}\n`)

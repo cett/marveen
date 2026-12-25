@@ -1,12 +1,8 @@
 // The retention count of the backup script when BACKUP_KEEP is not in its shell environment: stored, then .env, then 30, and
 // a value that is not a positive whole number refuses instead of falling through (a wrong count can prune archives).
-// Neutral fixtures only: the counts are plain numbers, the store is a temp file.
-import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import Database from 'better-sqlite3'
-import { decideBackupKeep, readStoredRetentionRows, BACKUP_KEEP_DEFAULT } from '../backup-retention.js'
+// Neutral fixtures only: the counts are plain numbers.
+import { describe, it, expect } from 'vitest'
+import { decideBackupKeep, BACKUP_KEEP_DEFAULT } from '../backup-retention.js'
 
 const MARKED = { markerPresent: true }
 
@@ -46,38 +42,5 @@ describe('decideBackupKeep', () => {
   it('the upper edge: 999999999 is a valid count, 1000000000 is not', () => {
     expect(decideBackupKeep({ ...MARKED, stored: '999999999', env: undefined })).toEqual({ ok: true, keep: 999999999, from: 'stored' })
     expect(decideBackupKeep({ ...MARKED, stored: '1000000000', env: undefined }).ok).toBe(false)
-  })
-})
-
-describe('readStoredRetentionRows', () => {
-  let dir: string | undefined
-
-  afterEach(() => {
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
-    dir = undefined
-  })
-
-  function fixtureDb(rows: [string, string][]): string {
-    dir = mkdtempSync(join(tmpdir(), 'backup-retention-'))
-    const file = join(dir, 'claudeclaw.db')
-    const db = new Database(file)
-    db.exec("CREATE TABLE system_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'db')")
-    const ins = db.prepare('INSERT INTO system_config (key, value) VALUES (?, ?)')
-    for (const [k, v] of rows) ins.run(k, v)
-    db.close()
-    return file
-  }
-
-  it('returns only the requested keys that have a row', () => {
-    const file = fixtureDb([['settings_inert_purge_v1', 'marker-a'], ['BACKUP_KEEP', '60'], ['WEB_PORT', '9000']])
-    expect(readStoredRetentionRows(file, ['settings_inert_purge_v1', 'BACKUP_KEEP'])).toEqual({
-      settings_inert_purge_v1: 'marker-a',
-      BACKUP_KEEP: '60',
-    })
-  })
-
-  it('a missing row is simply absent from the answer', () => {
-    const file = fixtureDb([['settings_inert_purge_v1', 'marker-a']])
-    expect(readStoredRetentionRows(file, ['settings_inert_purge_v1', 'BACKUP_KEEP'])).toEqual({ settings_inert_purge_v1: 'marker-a' })
   })
 })

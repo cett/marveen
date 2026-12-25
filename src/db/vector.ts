@@ -95,7 +95,9 @@ export interface VectorBackfillResult {
  * session that takes a snapshot while the transaction runs.
  * ON CONFLICT DO NOTHING only guards a race with the live write seam (a side row written between the read and the insert
  * keeps its value). The cells run serially and do not cover that race; the NOT EXISTS guard is what they test.
- * The artifacts are not covered: their table has no blob column on PostgreSQL (the vectors exist on the SQLite side only).
+ * The artifacts are not covered: their table has no blob column on PostgreSQL (reembedArtifacts rebuilds those).
+ * Run by the operator command pg-embeddings-backfill: it repairs a row that has its blob and no side row (a failed side
+ * write; the boot backfill only takes rows without a blob).
  */
 export async function backfillPgEmbeddings(
   target: VectorBackfillTarget,

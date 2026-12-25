@@ -1,5 +1,5 @@
 // Parity of the stale-SQLite guard (G5, A5): the shell detection function (scripts/pg-configured.sh, and the copies inlined
-// in scripts/backup.sh and scripts/restore-drill.sh) and the app's own rule (resolvePgUrl() or the marker that the guard
+// in scripts/backup.sh and scripts/pre-modify-backup.sh) and the app's own rule (resolvePgUrl() or the marker that the guard
 // refuses on) must give the same answer on the same fixture. A divergence is a finding about the fixture, resolved
 // toward the app. Every copy is run, so a copy that drifts cannot hide behind the others.
 //
@@ -54,7 +54,7 @@ const FIXTURES: Fixture[] = [
   { name: 'a URL in the mount and the marker', mount: `${URL}\n`, marker: true },
 ]
 
-// One source: backup.sh and restore-drill.sh source scripts/pg-configured.sh, so the function that runs is this one.
+// One source: backup.sh and pre-modify-backup.sh source scripts/pg-configured.sh, so the function that runs is this one.
 const COPIES = [{ file: 'scripts/pg-configured.sh', extract: (t: string) => t.slice(t.indexOf('pg_configured() {')) }]
 
 let root: string
@@ -148,10 +148,10 @@ describe('the stale-SQLite guard: every shell copy agrees with the app', () => {
     expect([...answers].filter((a) => a !== 'unreadable').sort()).toEqual(['PG', 'SQLite'])
   })
 
-  it('backup.sh and restore-drill.sh source the one reference and hold no copy of the function', () => {
-    for (const name of ['backup.sh', 'restore-drill.sh']) {
+  it('backup.sh and pre-modify-backup.sh source the one reference and hold no copy of the function', () => {
+    for (const name of ['backup.sh', 'pre-modify-backup.sh']) {
       const text = readFileSync(join(INSTALL, 'scripts', name), 'utf-8')
-      expect(text, name).toContain('. "${REPO_ROOT}/scripts/pg-configured.sh"')
+      expect(text, name).toMatch(/^\. "\$(\{REPO_ROOT\}|REPO)\/scripts\/pg-configured\.sh"/m)
       expect(text, name).not.toMatch(/^pg_configured\(\) \{/m)
     }
   })

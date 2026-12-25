@@ -1217,7 +1217,7 @@ export async function countSkills(): Promise<number> {
   return ((await dbx.get('SELECT COUNT(*) AS n FROM skills')) as { n: number }).n
 }
 
-/** Live skills owned locally by one agent (id prefix 'agent/<agentId>/', per materialize-skills.ts's ID scheme). */
+/** Live skills owned locally by one agent (id prefix 'agent/<agentId>/'). */
 export async function listAgentOwnedSkills(agentId: string): Promise<SkillRow[]> {
   return dbx.all<SkillRow>(`
     SELECT * FROM skills WHERE id LIKE ? ESCAPE '\\' AND status = 'live' ORDER BY name

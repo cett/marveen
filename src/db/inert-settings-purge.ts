@@ -9,6 +9,7 @@
 //
 // A failure is not caught here: the boot stops, so no consumer reads a value the purge was meant to remove.
 
+import { INERT_PURGE_MARKER_KEY } from './inert-purge-marker.js'
 import { db } from './connection.js'
 import { dbx } from './facade.js'
 import { advisoryLockKeyed } from './dialect.js'
@@ -17,7 +18,7 @@ import { refreshSystemConfigCacheIfLive, loadSystemConfigCacheAsync } from './co
 import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
 
-export const INERT_PURGE_MARKER_KEY = 'settings_inert_purge_v1'
+export { INERT_PURGE_MARKER_KEY }
 
 export const INERT_PURGE_KEYS: readonly string[] = [
   'TELEGRAM_BOT_TOKEN', 'ALLOWED_CHAT_ID', 'CHANNEL_PROVIDER', 'MAIN_AGENT_ID', 'WEB_PORT', 'OWNER_NAME', 'BOT_NAME',
