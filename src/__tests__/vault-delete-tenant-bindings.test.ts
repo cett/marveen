@@ -14,7 +14,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, PROJECT_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -105,10 +105,11 @@ const MCP_FILE = join(PROJECT_DIR, '.mcp.json')
 const SECRET_ID = 'shared-id'
 const ENV_VAR = 'SERVICE_TOKEN'
 
+useTestDb()
+
 beforeEach(() => {
   if (existsSync(VAULT_JSON)) unlinkSync(VAULT_JSON)
   if (existsSync(VAULT_KEY)) unlinkSync(VAULT_KEY)
-  initDatabase(':memory:')
   mkdirSync(PROJECT_DIR, { recursive: true })
   writeFileSync(MCP_FILE, JSON.stringify({ mcpServers: { svc: { command: 'node', args: ['server.js'] } } }))
 })

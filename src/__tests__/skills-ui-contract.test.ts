@@ -15,6 +15,60 @@ function body(startMarker: string): string {
   return SOURCE.slice(start, start + 2600)
 }
 
+describe('an activation write error stays on the screen through the pending-list reload', () => {
+  const decide = body('async function decideSkillReview(decision)')
+  const pending = body('export async function loadPendingSkillRevisions()')
+
+  it('the decision keeps the message in _reviewNotice before it reloads the list', () => {
+    expect(decide).toContain("if (key === 'skills.review.err.write_error')")
+    expect(decide).toContain('_reviewNotice = t(key)')
+  })
+
+  it('the pending-list reload renders the notice instead of clearing the panel error', () => {
+    expect(pending).toContain('_setReviewError(errEl, _reviewNotice)')
+  })
+})
+
+describe('a proposed new skill is marked in the list row and in the review modal', () => {
+  const row = body('function buildSkillReviewRow(rev)')
+  const meta = body('function renderSkillReviewMeta(rev)')
+
+  it('both places show the badge for a create proposal', () => {
+    expect(row).toContain("if (rev.action === 'create') info.append(_reviewBadge(t('skills.review.new_skill')))")
+    expect(meta).toContain("if (rev.action === 'create') meta.append(_reviewBadge(t('skills.review.new_skill')))")
+  })
+
+  it('the badge text exists in hu and en', () => {
+    const en = readFileSync(join(here, '../../web/lang/en.js'), 'utf8')
+    const hu = readFileSync(join(here, '../../web/lang/hu.js'), 'utf8')
+    expect(en).toContain("'skills.review.new_skill':")
+    expect(hu).toContain("'skills.review.new_skill':")
+  })
+})
+
+describe('the review modal opens at its top, also after the diff loads', () => {
+  const open = body('async function openSkillReview(rev)')
+  const reset = body('function resetSkillReviewScroll()')
+
+  it('the reset scrolls the .modal of the overlay (the scroll container), not the .modal-body', () => {
+    expect(reset).toContain("document.querySelector('#skillReviewOverlay .modal')")
+    expect(reset).toContain('modal.scrollTop = 0')
+    expect(reset).not.toContain('modal-body')
+  })
+
+  it('it runs after the modal is shown, because a hidden element ignores scrollTop', () => {
+    const shown = open.indexOf('_openModal?.(overlay)')
+    expect(shown).toBeGreaterThan(-1)
+    expect(open.indexOf('resetSkillReviewScroll()', shown)).toBeGreaterThan(shown)
+  })
+
+  it('it runs again after the loaded diff is rendered, so the top stays in view', () => {
+    const rendered = open.indexOf('renderSkillDiff(diffEl')
+    expect(rendered).toBeGreaterThan(-1)
+    expect(open.indexOf('resetSkillReviewScroll()', rendered)).toBeGreaterThan(rendered)
+  })
+})
+
 describe('Skills screen contract', () => {
   const load = body('export async function loadGlobalSkills()')
 

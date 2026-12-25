@@ -1,30 +1,28 @@
-// Tenant handling of the conversation ledger: the 0075 backfill, the server-side tenant stamp from the
-// chat binding, the shared-agent read rules and the registered-agent check. Real in-memory SQLite.
+// Tenant handling of the conversation ledger: the server-side tenant stamp from the chat binding, the shared-agent
+// read rules and the registered-agent check. The test database of useTestDb (SQLite, or PostgreSQL in the PG run).
+// The 0075 SQLite backfill is not here: it upgrades the rows of an existing SQLite install, and the PostgreSQL baseline
+// creates the table fresh, so there is no legacy row for it to act on.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import Database from 'better-sqlite3'
-import { EventEmitter } from 'node:events'
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { applyMigrations } from '../db-migrations.js'
+import { Readable } from 'node:stream'
 import {
-  initDatabase, db, createTenant, updateTenant, setTenantAgentAvailability, setChannelBinding,
-  logLedgerTurn, recentLedgerTurns, openLedgerQuestion, isSharedLedgerAgent,
+  createTenant, updateTenant, setTenantAgentAvailability, setChannelBinding, logLedgerTurn, recentLedgerTurns, openLedgerQuestion, isSharedLedgerAgent, dbx,
 } from '../db.js'
 import { tryHandleConversationLedger } from '../web/routes/conversation-ledger.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
   listAgentNames: () => ['solo', 'shared'],
 }))
 
-const tenantOf = (messageId: string) =>
-  (db.prepare('SELECT tenant_id FROM conversation_log WHERE message_id = ?').get(messageId) as { tenant_id: string | null }).tenant_id
+const tenantOf = async (messageId: string) =>
+  ((await dbx.get('SELECT tenant_id FROM conversation_log WHERE message_id = ?', messageId)) as { tenant_id: string | null }).tenant_id
+
+useTestDb()
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await createTenant('beta', 'Beta')
   await setTenantAgentAvailability('acme', 'shared', true)
@@ -36,75 +34,32 @@ function turn(over: Record<string, unknown>) {
   return { agent_id: 'solo', chat_id: '1', direction: 'in', message_id: 'm', text: 't', created_at: 1000, ...over } as Parameters<typeof logLedgerTurn>[0]
 }
 
-describe('migration 0075 backfill (Q3b)', () => {
-  it('marks the rows of a shared agent _multi_ and every other row default', () => {
-    const src = join(__dirname, '..', 'migrations')
-    const dir = mkdtempSync(join(tmpdir(), 'convlog-migr-'))
-    try {
-      const files = readdirSync(src).filter(f => f.endsWith('.sql')).sort()
-      for (const f of files.filter(f => f < '0075')) copyFileSync(join(src, f), join(dir, f))
-      const old = new Database(':memory:')
-      applyMigrations(old, dir)
-      old.pragma('foreign_keys = OFF')
-      old.exec(`
-        INSERT INTO tenants (id, display_name, created_at) VALUES ('t1', 'T1', 0), ('t2', 'T2', 0);
-        INSERT INTO tenants (id, display_name, created_at) VALUES ('t3', 'T3', 0);
-        UPDATE tenants SET main_agent_id = 'coord' WHERE id = 't1';
-        UPDATE tenants SET main_agent_id = 'dup' WHERE id = 't3';
-        UPDATE tenants SET main_agent_id = 'boss' WHERE id = 't2';
-        INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES
-          ('t1', 'multi', 1), ('t2', 'multi', 1), ('t1', 'single', 1), ('t1', 'half', 1), ('t2', 'half', 0),
-          ('t2', 'coord', 1), ('t2', 'boss', 1), ('t3', 'dup', 1);
-        INSERT INTO conversation_log (agent_id, chat_id, direction, message_id, text, created_at) VALUES
-          ('multi', '1', 'in', 'a', 'x', 1), ('single', '1', 'in', 'b', 'x', 1),
-          ('half', '1', 'in', 'c', 'x', 1), ('nobody', '1', 'in', 'd', 'x', 1),
-          ('coord', '1', 'in', 'e', 'x', 1), ('boss', '1', 'in', 'f', 'x', 1), ('dup', '1', 'in', 'g', 'x', 1);
-      `)
-      copyFileSync(join(src, files.find(f => f.startsWith('0075'))!), join(dir, files.find(f => f.startsWith('0075'))!))
-      applyMigrations(old, dir)
-      const rows = old.prepare('SELECT message_id, tenant_id FROM conversation_log ORDER BY message_id').all()
-      expect(rows).toEqual([
-        { message_id: 'a', tenant_id: '_multi_' },   // two enabled tenants
-        { message_id: 'b', tenant_id: 'default' },   // one tenant
-        { message_id: 'c', tenant_id: 'default' },   // the second availability row is disabled
-        { message_id: 'd', tenant_id: 'default' },   // not in the matrix at all
-        { message_id: 'e', tenant_id: '_multi_' },   // coordinates t1 and is enabled for t2
-        { message_id: 'f', tenant_id: 'default' },   // coordinates t2 and is enabled for t2: ONE tenant
-        { message_id: 'g', tenant_id: 'default' },   // coordinates t3 and is enabled for t3: ONE tenant
-      ])
-      old.close()
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-})
-
 describe('server-side tenant stamp from the chat binding', () => {
   it('stamps the tenant bound to the chat, for inbound and outbound alike', async () => {
     await setChannelBinding('shared', 'telegram', '555', 'acme', 'test')
     await setChannelBinding('shared', 'telegram', '666', 'beta', 'test')
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: '555', message_id: 'in1' }))
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: '666', direction: 'out', message_id: 'out1' }))
-    expect(tenantOf('in1')).toBe('acme')
-    expect(tenantOf('out1')).toBe('beta')
+    expect(await tenantOf('in1')).toBe('acme')
+    expect(await tenantOf('out1')).toBe('beta')
   })
 
   it('leaves an unbound chat NULL (unknown), not default', async () => {
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: '777', message_id: 'unbound' }))
-    expect(tenantOf('unbound')).toBeNull()
+    expect(await tenantOf('unbound')).toBeNull()
   })
 
   it('ignores a stale agent_tenant_context: the binding of THIS chat decides', async () => {
     await setChannelBinding('shared', 'telegram', '555', 'acme', 'test')
-    db.prepare("INSERT INTO agent_tenant_context (agent_id, tenant_id, status) VALUES ('shared', 'beta', 'bound')").run()
+    await dbx.run("INSERT INTO agent_tenant_context (agent_id, tenant_id, status) VALUES ('shared', 'beta', 'bound')")
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: '555', message_id: 'x' }))
-    expect(tenantOf('x')).toBe('acme')
+    expect(await tenantOf('x')).toBe('acme')
   })
 
   it('does not take the binding of another agent for the same chat id', async () => {
     await setChannelBinding('solo', 'telegram', '555', 'acme', 'test')
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: '555', message_id: 'y' }))
-    expect(tenantOf('y')).toBeNull()
+    expect(await tenantOf('y')).toBeNull()
   })
 })
 
@@ -117,8 +72,9 @@ describe('a coordinator enabled for a second tenant is shared (main agent + avai
     await logLedgerTurn(turn({ agent_id: 'coord', chat_id: 'A', message_id: 'a1', text: 'acme question', created_at: 1000 }))
     await logLedgerTurn(turn({ agent_id: 'coord', chat_id: 'B', message_id: 'b1', text: 'beta question', created_at: 1010 }))
   })
-  const ctxFor = (tenant: string) =>
-    db.prepare("INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES ('coord', ?, 'bound', unixepoch())").run(tenant)
+  const ctxFor = async (tenant: string) =>
+    dbx.run(`INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES ('coord', ?, 'bound', ?)
+      ON CONFLICT (agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, updated_at = excluded.updated_at`, tenant, Math.floor(Date.now() / 1000))
 
   it('is shared although it has a single availability row', async () => {
     expect(await isSharedLedgerAgent('coord')).toBe(true)
@@ -131,9 +87,9 @@ describe('a coordinator enabled for a second tenant is shared (main agent + avai
 
   it('open question comes only from the serving tenant, null without a context', async () => {
     expect(await openLedgerQuestion('coord')).toBeNull()
-    ctxFor('acme')
+    await ctxFor('acme')
     expect((await openLedgerQuestion('coord'))?.text).toBe('acme question')
-    ctxFor('beta')
+    await ctxFor('beta')
     expect((await openLedgerQuestion('coord'))?.text).toBe('beta question')
   })
 
@@ -150,9 +106,9 @@ describe('read rules', () => {
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: 'A', message_id: 'a1', text: 'acme question', created_at: 1000 }))
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: 'B', message_id: 'b1', text: 'beta question', created_at: 1010 }))
   }
-  const setContext = (tenant: string, status = 'bound', ageSeconds = 0) =>
-    db.prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, unixepoch() - ?)')
-      .run('shared', tenant, status, ageSeconds)
+  const setContext = async (tenant: string, status = 'bound', ageSeconds = 0) =>
+    dbx.run(`INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES ('shared', ?, ?, ?)
+      ON CONFLICT (agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, updated_at = excluded.updated_at`, tenant, status, Math.floor(Date.now() / 1000) - ageSeconds)
 
   it('replay of a shared agent is EMPTY: the tenant B session never gets tenant A turns', async () => {
     await seedBothTenants()
@@ -199,40 +155,40 @@ describe('read rules', () => {
 
   it('open question of a shared agent comes only from the tenant it is serving now', async () => {
     await seedBothTenants()
-    setContext('acme')
+    await setContext('acme')
     expect((await openLedgerQuestion('shared'))?.text).toBe('acme question')
-    setContext('beta')
+    await setContext('beta')
     expect((await openLedgerQuestion('shared'))?.text).toBe('beta question')
   })
 
   it('an answer in the OTHER tenant does not close this tenant\'s question', async () => {
     await seedBothTenants()
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: 'B', direction: 'out', message_id: 'o1', text: 'beta answer', created_at: 1020 }))
-    setContext('acme')
+    await setContext('acme')
     expect((await openLedgerQuestion('shared'))?.text).toBe('acme question')
-    setContext('beta')
+    await setContext('beta')
     expect(await openLedgerQuestion('shared')).toBeNull()
   })
 
   it('no context, a stale one, an unknown/conflict one, or a tenant the agent no longer serves: null', async () => {
     await seedBothTenants()
     expect(await openLedgerQuestion('shared')).toBeNull()                 // no row
-    setContext('acme', 'bound', 50 * 3600)
+    await setContext('acme', 'bound', 50 * 3600)
     expect(await openLedgerQuestion('shared')).toBeNull()                 // stale
-    setContext('acme', 'unknown')
+    await setContext('acme', 'unknown')
     expect(await openLedgerQuestion('shared')).toBeNull()
-    setContext('acme', 'conflict')
+    await setContext('acme', 'conflict')
     expect(await openLedgerQuestion('shared')).toBeNull()
     await createTenant('gamma', 'Gamma')
     await setTenantAgentAvailability('gamma', 'shared', true)
     await setTenantAgentAvailability('acme', 'shared', false)             // still shared (beta + gamma), acme dropped
-    setContext('acme')
+    await setContext('acme')
     expect(await openLedgerQuestion('shared')).toBeNull()                 // a context for a tenant it no longer serves
   })
 
   it('NULL-tenant rows are invisible to a shared agent', async () => {
     await logLedgerTurn(turn({ agent_id: 'shared', chat_id: 'nobound', message_id: 'n1', text: 'unresolved' }))
-    setContext('acme')
+    await setContext('acme')
     expect(await openLedgerQuestion('shared')).toBeNull()
   })
 
@@ -245,10 +201,10 @@ describe('read rules', () => {
 describe('registered agents only', () => {
   async function call(method: string, path: string, body?: unknown) {
     const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-    const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+    // a real stream: the handler reads the body after its own awaits, as on PostgreSQL
+    const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
     req.method = method
     req.headers = {}
-    setImmediate(() => { ;(req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
     const out = { status: 200, body: null as any }
     const res = {
       writeHead(s: number) { out.status = s },
@@ -265,13 +221,13 @@ describe('registered agents only', () => {
     expect((await call('POST', '/api/conversation-ledger', entry('scripts'))).status).toBe(400)
     expect((await call('GET', '/api/conversation-ledger/scripts/recent')).status).toBe(400)
     expect((await call('GET', '/api/conversation-ledger/pg-prep-handoff/open-question')).status).toBe(400)
-    expect((db.prepare('SELECT COUNT(*) AS n FROM conversation_log').get() as { n: number }).n).toBe(0)
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM conversation_log')) as { n: number }).n).toBe(0)
   })
 
   it('rejects a whole batch when one entry names an unknown agent', async () => {
     const res = await call('POST', '/api/conversation-ledger', { entries: [entry('solo'), entry('verify-716')] })
     expect(res.status).toBe(400)
-    expect((db.prepare('SELECT COUNT(*) AS n FROM conversation_log').get() as { n: number }).n).toBe(0)
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM conversation_log')) as { n: number }).n).toBe(0)
   })
 
   it('accepts a registered agent', async () => {

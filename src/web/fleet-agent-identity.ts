@@ -6,8 +6,9 @@
 // ever narrows the fleet_agent role.
 //
 // The endpoints that call these helpers today: the conversation ledger, agent state and task state,
-// the daily log, spans and the sender of an inter-agent message. Endpoints a fleet_agent can reach
-// but that do not call them (memories, workspace, kanban, blackboard, recall) are reachable by
+// the daily log, spans and the sender of an inter-agent message. Workspace writes are held to the
+// owner by their own rule (routes/workspace.ts). Endpoints a fleet_agent can reach
+// but that do not call them (memories, kanban, blackboard, recall) are reachable by
 // permission only; the token counter watches them and, with TOKEN_IDENTITY_MODE=enforce, the gate in
 // web.ts (token-shadow.ts) refuses the requests that name another agent. The one thing the routes
 // themselves do under enforce is enforcedSelfScope below.

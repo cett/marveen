@@ -7,8 +7,8 @@
 // Real in-memory DB (tenants/tenant_agent_availability/agent_settings), real
 // route handler -- only filesystem-touching collaborators outside the RBAC
 // path under test are mocked, mirroring agents-process-routes-extended.test.ts.
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -44,19 +44,17 @@ vi.mock('../web/agent-config.js', async (importOriginal) => {
   }
 })
 
-import { initDatabase, getDb, createTenant, setTenantAgentAvailability, reloadAgentSettingsCache } from '../db.js'
+import { createTenant, setTenantAgentAvailability, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleAgentsProcess } from '../web/routes/agents-process.js'
 
-beforeAll(async () => {
-  initDatabase(':memory:')
+useTestDb()
+
+// A fresh database per test (useTestDb): the tenants are seeded for each test, so no row survives into the next one.
+beforeEach(async () => {
   await createTenant('rbac-tenant-owner', 'Owner Tenant')
   await createTenant('rbac-tenant-other', 'Other Tenant')
   await setTenantAgentAvailability('rbac-tenant-owner', 'rbac-agent', true)
-})
-
-afterEach(() => {
-  getDb().exec("DELETE FROM agent_settings WHERE agent_id = 'rbac-agent'")
-  reloadAgentSettingsCache() // the raw DELETE above bypasses the write-through cache (agent-settings-cache.ts)
 })
 
 function makeCtx(opts: {
@@ -67,12 +65,10 @@ function makeCtx(opts: {
   tenantId?: RouteContext['tenantId']
 }): { ctx: RouteContext; statusCode: () => number; responseBody: () => unknown } {
   const { method, path, body = '', role, tenantId } = opts
-  const em = new EventEmitter()
+  // A readable stream, not a bare EventEmitter fired on a timer: the handler awaits the tenant lookup (PostgreSQL: a real
+  // round trip) before it reads the body, and a body emitted before that read is gone, so the read would wait forever.
+  const em = Readable.from(body ? [Buffer.from(body)] : [])
   Object.assign(em, { headers: {}, method, url: path })
-  setImmediate(() => {
-    if (body) em.emit('data', Buffer.from(body))
-    em.emit('end')
-  })
   let code = 200
   let resBody = ''
   const res = {
@@ -142,7 +138,7 @@ describe('the config a PUT stores is filed under the owning tenant', () => {
     })
     expect(await tryHandleAgentsProcess(ctx)).toBe(true)
     expect(statusCode()).toBe(200)
-    const rows = getDb().prepare("SELECT tenant_id FROM agent_settings WHERE agent_id = 'rbac-agent'").all() as Array<{ tenant_id: string }>
+    const rows = await dbx.all<{ tenant_id: string }>("SELECT tenant_id FROM agent_settings WHERE agent_id = 'rbac-agent'")
     expect(rows.length).toBeGreaterThan(0)
     expect(rows.every(r => r.tenant_id === 'rbac-tenant-owner')).toBe(true)
   })
@@ -225,9 +221,9 @@ describe('write tenant stamping', () => {
       tenantId: 'rbac-tenant-other',
     })
     await tryHandleAgentsProcess(ctx)
-    const row = getDb().prepare(
+    const row = await dbx.get<{ tenant_id: string }>(
       `SELECT tenant_id FROM agent_settings WHERE agent_id = 'rbac-agent' AND setting_key = 'auto_restart'`,
-    ).get() as { tenant_id: string }
-    expect(row.tenant_id).toBe('rbac-tenant-owner')
+    )
+    expect(row?.tenant_id).toBe('rbac-tenant-owner')
   })
 })

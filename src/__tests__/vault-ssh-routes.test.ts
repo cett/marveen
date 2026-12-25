@@ -6,15 +6,15 @@
 // node:child_process (ssh-keygen, via the real generateSshKeyPair import from
 // vault-ssh-keys.js) and node:fs (the scratch tmp-dir dance around it) are
 // mocked the same way vault-ssh-keys-routes.test.ts mocks them, so no real
-// key material touches disk. web/vault.js (setSecret) is mocked too. db.js is
-// real (in-memory sqlite) -- this file's job is the HTTP layer wrapped around
-// it (validation, tenant scoping, error shapes), not the CRUD helpers
+// key material touches disk. web/vault.js (setSecret) is mocked too. The
+// database is real (PostgreSQL) -- this file's job is the HTTP layer wrapped
+// around it (validation, tenant scoping, error shapes), not the CRUD helpers
 // themselves.
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, dbx } from '../db.js'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const ED25519_PUB = 'ssh-ed25519 ' + Buffer.from('ed25519-fixture-bytes').toString('base64') + ' test@marveen'
 const PRIVATE_KEY_FIXTURE = 'FAKE-SSH-PRIVATE-KEY-MATERIAL-fixture-not-a-real-key'
@@ -55,17 +55,13 @@ vi.mock('../web/vault.js', () => ({
 
 import { tryHandleVaultSsh } from '../web/routes/vault-ssh.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-// One database for the file, so every test starts from empty tables: a test that needs servers creates them itself
+// A fresh database per test, so every test starts from empty tables: a test that needs servers creates them itself
 // (the order of the tests does not matter, `--sequence.shuffle` included).
-beforeEach(async () => {
+useTestDb()
+
+beforeEach(() => {
   execFileSync.mockClear().mockImplementation(() => ED25519_PUB)
   setSecret.mockClear()
-  await dbx.run('DELETE FROM vault_ssh_servers')
-  await dbx.run('DELETE FROM vault_ssh_keys')
 })
 
 function makeCtx(
@@ -75,10 +71,11 @@ function makeCtx(
 ): { ctx: RouteContext; out: { status: number; body: any } } {
   const bodyStr = opts.body === undefined ? undefined : typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)
   const buf = bodyStr ? Buffer.from(bodyStr) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookup
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },

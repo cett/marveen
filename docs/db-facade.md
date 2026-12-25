@@ -301,8 +301,8 @@ PostgreSQL is the target and the better behavior wins where they differ.
   so the second spelling is refused with `23505`. Nothing is changed in the code: a user created on SQLite with two such
   spellings is a collision at the import into PostgreSQL (check `SELECT lower(username), count(*) ... GROUP BY 1 HAVING count(*) > 1`
   before the cutover). The ASCII rule (`Agent-A` and `agent-a` collide) is the same on both. The case-insensitive lookup in
-  `write-tenant.ts` already uses `lower(username) = lower(?)`. Cells: `src/__tests__/db-username-case-divergence.test.ts`
-  (SQLite: both accepted) and `src/__tests__/pg/baseline-parity.pg.test.ts` ("a non-ASCII username folds ...": the second is
+  `write-tenant.ts` already uses `lower(username) = lower(?)`. Cells: `src/__tests__/pg/dashboard-user-cli.pg.test.ts` (ASCII case refused)
+  and `src/__tests__/pg/baseline-parity.pg.test.ts` ("a non-ASCII username folds ...": the second is
   refused; it asserts the precondition that the test server has a UTF-8 ctype).
 
 ## Known limits
@@ -665,14 +665,14 @@ job); `MARVEEN_PG_MODULES_ALL=1` runs every file instead, to re-measure what is 
 |---|---|---|
 | `p2-4-concurrency` | 0 | the test is about SQLite's one-connection concurrency semantics: replaced in P2-4 |
 | `raw-db` | 0 | the test or the module under test still reads the raw SQLite handle |
-| `vec` | 1 | needs sqlite-vec: Phase 3 |
+| `vec` | 0 | needs sqlite-vec: Phase 3 |
 | `sqlite-only` | 2 | the subject is the SQLite side of the facade or of the test harness itself |
 | `unported-sql` | 0 | SQL that has no common text for both dialects yet |
 | `sync-cache` | 0 | the synchronous cache and its loader (they move with the async cache load) |
 | `boot-twin` | 0 | the synchronous boot chain |
 | `fts` | 0 | needs FTS5: Phase 3 |
 
-116 files are ported, 3 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
+147 files are ported, 2 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
 
 ### Moving a test onto the facade
 

@@ -2,7 +2,9 @@
 //
 // RBAC: GET = memories:read, POST/PATCH/DELETE = memories:write.
 // Write access is restricted to fleet-agent callers (auth.kind === 'token').
-// Session (user-token) callers get 403 on mutating requests.
+// Session (user-token) callers get 403 on create and patch.
+// Inside a tenant only the owning agent changes, overwrites or deletes its document (mayChangeDoc);
+// reads stay open across agents for handoffs.
 //
 // No SUSPICIOUS_PATTERNS filter -- workspace_docs accepts source code and
 // incident reports that legitimately contain `rm -rf`, `bash -c`, etc.
@@ -24,6 +26,21 @@ const VALID_CONTENT_TYPES = new Set<WorkspaceContentType>(['text', 'code', 'bina
 
 function agentOnly(ctx: RouteContext): boolean {
   return ctx.auth?.kind === 'token'
+}
+
+// Who may change or delete a workspace document: the agent that owns it. A principal whose token names
+// an agent is that agent, the main agent's admin token included. A principal that names no agent and
+// holds the admin role (dashboard login, browser token, operator or file token) is the operator.
+// Always on: TOKEN_IDENTITY_MODE does not switch it.
+function mayChangeDoc(ctx: RouteContext, ownerAgentId: string): boolean {
+  if (ctx.tokenAgentId) return ctx.tokenAgentId === ownerAgentId
+  return ctx.role === 'admin'
+}
+
+function refuseForeignDoc(ctx: RouteContext, ownerAgentId: string, id?: string): true {
+  logger.warn({ id, owner: ownerAgentId, caller: ctx.tokenAgentId ?? null, role: ctx.role }, 'workspace_doc write refused: not the owner')
+  json(ctx.res, { error: 'forbidden', code: 'not_document_owner', hint: 'Only the owner agent may change or delete this document' }, 403)
+  return true
 }
 
 // Longest search box content accepted; a longer one is not a search for words.
@@ -113,10 +130,9 @@ export async function tryHandleWorkspace(ctx: RouteContext): Promise<boolean> {
       json(res, { error: 'parse_error', hint: 'Invalid JSON body' }, 400); return true
     }
 
-    // agent_id is self-declared in the body because all fleet agents share the
-    // same dashboard token — the auth layer carries no per-agent identity yet.
-    // Admin callers may intentionally author docs on behalf of other agents.
-    const agentId   = typeof parsed.agent_id === 'string'    ? parsed.agent_id.trim()    : ''
+    // agent_id comes from the body and is held to the token's agent below (mayChangeDoc): the upsert key
+    // is (agent_id, doc_key), so this covers overwriting a document and creating one under another name.
+    const agentId  = typeof parsed.agent_id === 'string'    ? parsed.agent_id.trim()    : ''
     const title     = typeof parsed.title === 'string'       ? parsed.title.trim()       : ''
     const contentRaw = typeof parsed.content === 'string'    ? parsed.content            : null
     const docKey    = typeof parsed.doc_key === 'string'     ? parsed.doc_key.trim()     : null
@@ -125,7 +141,8 @@ export async function tryHandleWorkspace(ctx: RouteContext): Promise<boolean> {
     const docType   = (typeof parsed.type === 'string'       ? parsed.type             : 'plan') as WorkspaceDocType
 
     if (!agentId) { json(res, { error: 'required', field: 'agent_id' }, 400); return true }
-    if (!title)   { json(res, { error: 'required', field: 'title' }, 400); return true }
+    if (!mayChangeDoc(ctx, agentId)) return refuseForeignDoc(ctx, agentId)
+    if (!title)  { json(res, { error: 'required', field: 'title' }, 400); return true }
     if (!VALID_CONTENT_TYPES.has(contentType)) {
       json(res, { error: 'invalid_value', field: 'content_type', hint: `Allowed: ${[...VALID_CONTENT_TYPES].join(', ')}` }, 400)
       return true
@@ -216,6 +233,7 @@ export async function tryHandleWorkspace(ctx: RouteContext): Promise<boolean> {
     if (ctx.role !== 'admin' && meta.tenant_id !== (ctx.tenantId ?? 'default')) {
       json(res, { error: 'not_found', field: 'id' }, 404); return true
     }
+    if (!mayChangeDoc(ctx, meta.agent_id)) return refuseForeignDoc(ctx, meta.agent_id, id)
     // Shadow existing for title fallback and size-limit check (no last_accessed_at bump).
     const existing = { ...meta } as { title: string; content_type: WorkspaceContentType }
 
@@ -277,10 +295,7 @@ export async function tryHandleWorkspace(ctx: RouteContext): Promise<boolean> {
     if (ctx.role !== 'admin' && meta.tenant_id !== (ctx.tenantId ?? 'default')) {
       json(res, { error: 'not_found', field: 'id' }, 404); return true
     }
-    // Note: per-agent ownership cannot be enforced here because all fleet agents
-    // share the same dashboard token (ctx.auth has no agent_id field).  Any
-    // fleet-agent token may delete any doc within its tenant.  Per-agent token
-    // differentiation is a future work item.
+    if (!mayChangeDoc(ctx, meta.agent_id)) return refuseForeignDoc(ctx, meta.agent_id, id)
 
     await deleteWorkspaceDoc(id)
     logger.info({ id, agent_id: meta.agent_id }, 'workspace_doc deleted')

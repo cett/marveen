@@ -60,6 +60,12 @@ export const PORTED: readonly string[] = [
   'src/__tests__/db-tenant-agent-availability.test.ts',
   'src/__tests__/db-tenant-channel-bindings.test.ts',
   'src/__tests__/egress-allowlist-routes.test.ts',
+  'src/__tests__/vault-tenant-routes.test.ts',
+  'src/__tests__/vault-ssh-routes.test.ts',
+  'src/__tests__/approvals-list-window.test.ts',
+  'src/__tests__/heartbeat-hot-memories-tenant.test.ts',
+  'src/__tests__/kanban-id-routes-tenant.test.ts',
+  'src/__tests__/schedules-tenant-put-guard.test.ts',
   'src/__tests__/db-context-route.test.ts',
   'src/__tests__/db-cost-budgets-month.test.ts',
   'src/__tests__/db-dashboard-user-delete-case.test.ts',
@@ -150,6 +156,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/fts-rank-normalization.test.ts',
   'src/__tests__/workspace-artifact-phrase-w2.test.ts',
   'src/__tests__/workspace-artifact-phrase-w2c.test.ts',
+  'src/__tests__/workspace-owner-check.test.ts',
   'src/__tests__/db-import-transactions.test.ts',
   'src/__tests__/import-tx-handle.test.ts',
   'src/__tests__/like-escape-memory-searches.test.ts',
@@ -188,17 +195,36 @@ export const PORTED: readonly string[] = [
   'src/__tests__/tenant-scope.test.ts',
   'src/__tests__/token-lifecycle.test.ts',
   'src/__tests__/messages-close-cas.test.ts',
+  'src/__tests__/memories-enforce-scope.test.ts',
+  'src/__tests__/memories-docs-agent-filter.test.ts',
+  'src/__tests__/db-vault-secret-acl.test.ts',
+  'src/__tests__/vault-delete-tenant-bindings.test.ts',
+  'src/__tests__/vault-ssh-keys-routes.test.ts',
+  'src/__tests__/db-vault-bindings.test.ts',
+  'src/__tests__/memories-get-agent-id-alias.test.ts',
+  'src/__tests__/agent-settings-rbac.test.ts',
+  'src/__tests__/channel-coordinator-handoff-tenant.test.ts',
+  'src/__tests__/conversation-ledger-route.test.ts',
+  'src/__tests__/workspace-docs-content-search.test.ts',
+  'src/__tests__/agent-tokens-issue.test.ts',
+  'src/__tests__/agent-tokens-rotate-shared.test.ts',
+  'src/__tests__/fleet-agent-tokens.test.ts',
+  'src/__tests__/fleet-import-autonomy-gate.test.ts',
+  'src/__tests__/fleet-transfer-vault-refs.test.ts',
+  'src/__tests__/fleet-transfer-vault-ssh.test.ts',
+  'src/__tests__/agent-tokens-check.test.ts',
+  'src/__tests__/conversation-ledger-tenant.test.ts',
+  'src/__tests__/vector-memory-facade.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
 export const EXCLUDED: Readonly<Record<string, ExcludeReason>> = {
-  'src/__tests__/vector-memory-facade.test.ts': 'vec',
   'src/__tests__/db-facade-backend.test.ts': 'sqlite-only',
   'src/__tests__/with-test-db.test.ts': 'sqlite-only',
 }
 
 /** The number of EXCLUDED files the partition test accepts. It only goes down. */
-export const EXCLUDED_BASELINE = 3
+export const EXCLUDED_BASELINE = 2
 
 /** A file uses useTestDb when it imports the helper AND calls useTestDb( (a file that only imports resetDbTestState or testDbMode does not). */
 const IMPORT = /from\s+['"][^'"]*helpers\/with-test-db(\.js)?['"]/

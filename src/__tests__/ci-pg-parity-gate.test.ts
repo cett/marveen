@@ -97,7 +97,7 @@ describe('the gate decides pg-parity from pg-decide and pg-suite', () => {
 
 describe('the test job is red unless the gate is green', () => {
   const test = stepRun('test', 'Both halves succeeded')
-  const green = { VITEST_RESULT: 'success', GATES_RESULT: 'success', GATES_SLOW_RESULT: 'success', PYTHON_TESTS_RESULT: 'success', PG_DECIDE_RESULT: 'success', PG_DECIDE_OUTPUT: 'true' }
+  const green = { VITEST_RESULT: 'success', GATES_RESULT: 'success', GATES_SLOW_RESULT: 'success', PYTHON_TESTS_RESULT: 'success', PG_DECIDE_RESULT: 'success', PG_DECIDE_OUTPUT: 'true', EVENT: 'pull_request', COVERAGE_RESULT: 'skipped' }
   it('green when the gate is success', () => {
     expect(exitOf(test, { ...green, PG_PARITY_RESULT: 'success' })).toBe(0)
   })
