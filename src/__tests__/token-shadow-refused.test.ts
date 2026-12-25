@@ -29,8 +29,9 @@ function reqWith(headers: Record<string, string>): http.IncomingMessage {
 }
 
 interface Row { day: string; category: string; method: string; route: string; caller: string; caller_source: string; client: string; target: string; count: number; last_ts: number }
+// COLLATE "C": the locale of the database decides how punctuation in a route sorts, and it differs between machines.
 const refusedRows = (): Promise<Row[]> =>
-  dbx.all<Row>("SELECT * FROM token_usage_shadow WHERE category = 'shared_token_refused' ORDER BY route, caller")
+  dbx.all<Row>("SELECT * FROM token_usage_shadow WHERE category = 'shared_token_refused' ORDER BY route COLLATE \"C\", caller")
 const refusedTotal = async (): Promise<number> => (await refusedRows()).reduce((n, r) => n + r.count, 0)
 
 /** The rotation the straggler is left behind by: the old shared value is revoked, `current` is the live one. */

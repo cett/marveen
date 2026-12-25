@@ -85,8 +85,9 @@ async function request(rawToken: string | null, method: string, path: string, bo
 }
 
 interface Row { category: string; method: string; route: string; caller: string; caller_source: string; target: string; count: number }
+// COLLATE "C": the locale of the database decides how punctuation in a route sorts, and it differs between machines.
 const rows = (category: string): Promise<Row[]> =>
-  dbx.all<Row>('SELECT * FROM token_usage_shadow WHERE category = ? ORDER BY route, method, caller, target', category)
+  dbx.all<Row>('SELECT * FROM token_usage_shadow WHERE category = ? ORDER BY route COLLATE "C", method, caller, target', category)
 const total = async (category: string): Promise<number> => (await rows(category)).reduce((n, r) => n + r.count, 0)
 
 // A fixture row the production writers would refuse under row-level security (the tenant context is set by the test).

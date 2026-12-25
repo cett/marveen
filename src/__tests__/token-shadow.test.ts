@@ -65,8 +65,9 @@ async function observe(auth: AuthResult, method: string, pathWithQuery: string, 
 }
 
 interface Row { day: string; category: string; method: string; route: string; caller: string; caller_source: string; client: string; target: string; count: number }
+// COLLATE "C": the locale of the database decides how punctuation in a route sorts, and it differs between machines.
 const rows = async (category?: string): Promise<Row[]> =>
-  (await dbx.all<Row>('SELECT * FROM token_usage_shadow ORDER BY category, route, method, caller, target, day, caller_source, client'))
+  (await dbx.all<Row>('SELECT * FROM token_usage_shadow ORDER BY category, route COLLATE "C", method, caller, target, day, caller_source, client'))
     .filter((r) => !category || r.category === category)
 const total = async (category: string): Promise<number> => (await rows(category)).reduce((n, r) => n + r.count, 0)
 
