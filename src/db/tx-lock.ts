@@ -11,7 +11,7 @@
 //     context in context.ts) marks the body and everything it awaits.
 //
 // What it does NOT cover:
-//   - another connection: `db-migrations.ts` and `config.ts` open their own short-lived connection and never
+//   - another connection: `db-migrations-pg.ts` and `config.ts` open their own short-lived connection and never
 //     go through this lock,
 //   - another process: the channel coordinator is a separate process and talks to the file through SQLite's
 //     own locking (busy timeout), not through this lock.

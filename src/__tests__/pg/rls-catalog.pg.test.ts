@@ -55,7 +55,7 @@ describe('the catalog against the registry', () => {
 
   it('row-level security is ENABLED and FORCED on all 88 tables', async () => {
     const r = await db.pool.query<{ relname: string }>(
-      `SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+      `SELECT relname FROM pg_class WHERE relkind IN ('r', 'p') AND relnamespace = 'public'::regnamespace
           AND NOT (relrowsecurity AND relforcerowsecurity) ORDER BY relname`)
     expect(r.rows).toEqual([])
   })
@@ -133,7 +133,7 @@ describe('the helpers and the grants', () => {
 
   it('the serving role has no TRUNCATE, REFERENCES or TRIGGER anywhere and no write on schema_version', async () => {
     const r = await db.pool.query<{ relname: string }>(
-      `SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+      `SELECT relname FROM pg_class WHERE relkind IN ('r', 'p') AND relnamespace = 'public'::regnamespace
           AND (has_table_privilege($1, oid, 'TRUNCATE') OR has_table_privilege($1, oid, 'REFERENCES') OR has_table_privilege($1, oid, 'TRIGGER'))`, [PG_TEST_APP_ROLE])
     expect(r.rows).toEqual([])
     const sv = await db.pool.query<{ w: boolean }>(

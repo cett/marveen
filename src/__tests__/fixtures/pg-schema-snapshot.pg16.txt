@@ -1,0 +1,1548 @@
+# PostgreSQL schema snapshot, rendered by PostgreSQL major 16 from src/migrations-pg (baseline and migrations).
+# One line per schema fact (src/__tests__/helpers/pg-schema-snapshot.ts). No exception list: a PG-only object is a line too.
+# Regenerate after a new migration, locally, and review the diff; CI only reads this file:
+#   bash scripts/pg-test-cluster.sh run -- env PG_SCHEMA_SNAPSHOT_UPDATE=1 npx vitest run --config vitest.pg.config.ts src/__tests__/pg/schema-snapshot.pg.test.ts
+column agent_active_plans.activated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column agent_active_plans.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_active_plans.last_heartbeat type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column agent_active_plans.plan_id type=text notnull=yes identity=- generated=- default=-
+column agent_active_plans.source type=text notnull=yes identity=- generated=- default=-
+column agent_audit_log.action type=text notnull=yes identity=- generated=- default=-
+column agent_audit_log.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_audit_log.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column agent_audit_log.detail type=text notnull=no identity=- generated=- default=-
+column agent_audit_log.entity type=text notnull=yes identity=- generated=- default=-
+column agent_audit_log.entity_id type=text notnull=no identity=- generated=- default=-
+column agent_audit_log.id type=bigint notnull=yes identity=d generated=- default=-
+column agent_audit_log.span_id type=text notnull=no identity=- generated=- default=-
+column agent_audit_log.tenant_id type=text notnull=no identity=- generated=- default=-
+column agent_audit_log.trace_id type=text notnull=no identity=- generated=- default=-
+column agent_blackboard_tier.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_blackboard_tier.tier type=text notnull=yes identity=- generated=- default='default'::text
+column agent_inflight_turns.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_inflight_turns.consumed_at type=bigint notnull=no identity=- generated=- default=-
+column agent_inflight_turns.msg_id type=text notnull=no identity=- generated=- default=-
+column agent_inflight_turns.preview type=text notnull=no identity=- generated=- default=-
+column agent_inflight_turns.prompt_hash type=text notnull=yes identity=- generated=- default=-
+column agent_inflight_turns.source type=text notnull=yes identity=- generated=- default=-
+column agent_inflight_turns.started_at type=bigint notnull=yes identity=- generated=- default=-
+column agent_inflight_turns.tenant_id type=text notnull=no identity=- generated=- default=-
+column agent_inflight_turns.turn_id type=text notnull=yes identity=- generated=- default=-
+column agent_messages.completed_at type=bigint notnull=no identity=- generated=- default=-
+column agent_messages.content type=text notnull=yes identity=- generated=- default=-
+column agent_messages.created_at type=bigint notnull=yes identity=- generated=- default=-
+column agent_messages.delivered_at type=bigint notnull=no identity=- generated=- default=-
+column agent_messages.envelope type=text notnull=no identity=- generated=- default=-
+column agent_messages.from_agent type=text notnull=yes identity=- generated=- default=-
+column agent_messages.id type=bigint notnull=yes identity=d generated=- default=-
+column agent_messages.no_session_at type=bigint notnull=no identity=- generated=- default=-
+column agent_messages.origin_note type=text notnull=no identity=- generated=- default=-
+column agent_messages.parent_span_id type=text notnull=no identity=- generated=- default=-
+column agent_messages.refused_reason type=text notnull=no identity=- generated=- default=-
+column agent_messages.result type=text notnull=no identity=- generated=- default=-
+column agent_messages.span_id type=text notnull=no identity=- generated=- default=-
+column agent_messages.status type=text notnull=yes identity=- generated=- default='pending'::text
+column agent_messages.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column agent_messages.to_agent type=text notnull=yes identity=- generated=- default=-
+column agent_messages.trace_id type=text notnull=no identity=- generated=- default=-
+column agent_settings.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_settings.id type=bigint notnull=yes identity=d generated=- default=-
+column agent_settings.setting_key type=text notnull=yes identity=- generated=- default=-
+column agent_settings.setting_value type=text notnull=yes identity=- generated=- default=-
+column agent_settings.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column agent_settings.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column agent_state.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_state.id type=bigint notnull=yes identity=d generated=- default=-
+column agent_state.state_key type=text notnull=yes identity=- generated=- default=-
+column agent_state.state_value type=text notnull=yes identity=- generated=- default=-
+column agent_state.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column agent_state.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column agent_tenant_context.agent_id type=text notnull=yes identity=- generated=- default=-
+column agent_tenant_context.session_id type=text notnull=yes identity=- generated=- default=''::text
+column agent_tenant_context.source type=text notnull=yes identity=- generated=- default=''::text
+column agent_tenant_context.status type=text notnull=yes identity=- generated=- default=-
+column agent_tenant_context.tenant_id type=text notnull=yes identity=- generated=- default=-
+column agent_tenant_context.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column api_tokens.agent_id type=text notnull=no identity=- generated=- default=-
+column api_tokens.created_at type=bigint notnull=yes identity=- generated=- default=-
+column api_tokens.expires_at type=bigint notnull=no identity=- generated=- default=-
+column api_tokens.id type=bigint notnull=yes identity=d generated=- default=-
+column api_tokens.last_used_at type=bigint notnull=no identity=- generated=- default=-
+column api_tokens.name type=text notnull=yes identity=- generated=- default=-
+column api_tokens.revoked_at type=bigint notnull=no identity=- generated=- default=-
+column api_tokens.role type=text notnull=yes identity=- generated=- default=-
+column api_tokens.rotated_from type=bigint notnull=no identity=- generated=- default=-
+column api_tokens.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column api_tokens.token_hash type=text notnull=yes identity=- generated=- default=-
+column approval_events.actor type=text notnull=no identity=- generated=- default=-
+column approval_events.approval_id type=text notnull=yes identity=- generated=- default=-
+column approval_events.created_at type=bigint notnull=yes identity=- generated=- default=-
+column approval_events.event type=text notnull=yes identity=- generated=- default=-
+column approval_events.id type=bigint notnull=yes identity=d generated=- default=-
+column approval_events.reason type=text notnull=no identity=- generated=- default=-
+column approval_events.ref type=text notnull=no identity=- generated=- default=-
+column approval_events.span_id type=text notnull=no identity=- generated=- default=-
+column approval_events.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column approval_events.trace_id type=text notnull=no identity=- generated=- default=-
+column approvals.action_description type=text notnull=yes identity=- generated=- default=-
+column approvals.action_payload type=text notnull=no identity=- generated=- default=-
+column approvals.agent_id type=text notnull=yes identity=- generated=- default=-
+column approvals.category type=text notnull=yes identity=- generated=- default=-
+column approvals.consumed_at type=bigint notnull=no identity=- generated=- default=-
+column approvals.consumed_by type=text notnull=no identity=- generated=- default=-
+column approvals.consumed_ref type=text notnull=no identity=- generated=- default=-
+column approvals.content_hash type=text notnull=no identity=- generated=- default=-
+column approvals.human_only type=smallint notnull=yes identity=- generated=- default=0
+column approvals.id type=text notnull=yes identity=- generated=- default=-
+column approvals.requested_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column approvals.resolved_at type=bigint notnull=no identity=- generated=- default=-
+column approvals.resolved_by type=text notnull=no identity=- generated=- default=-
+column approvals.resolved_via type=text notnull=no identity=- generated=- default=-
+column approvals.status type=text notnull=yes identity=- generated=- default='pending'::text
+column approvals.telegram_message_id type=bigint notnull=no identity=- generated=- default=-
+column approvals.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column approvals.timeout_at type=bigint notnull=no identity=- generated=- default=-
+column approvals.used_at type=bigint notnull=no identity=- generated=- default=-
+column approvals.used_ref type=text notnull=no identity=- generated=- default=-
+column artifact_embeddings.artifact_id type=text notnull=yes identity=- generated=- default=-
+column artifact_embeddings.embedding type=vector(768) notnull=yes identity=- generated=- default=-
+column artifacts.agent_id type=text notnull=yes identity=- generated=- default=-
+column artifacts.cloud_url type=text notnull=no identity=- generated=- default=-
+column artifacts.content type=bytea notnull=yes identity=- generated=- default=-
+column artifacts.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column artifacts.fts type=tsvector notnull=no identity=- generated=s default=((((setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(meta)), 'B'::"char")) || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm( CASE WHEN (kind = ANY (ARRAY['html'::text, 'markdown'::text, 'json'::text, 'text'::text])) THEN fts_bytes_text(content) ELSE ''::text END)), 'C'::"char"))
+column artifacts.id type=text notnull=yes identity=- generated=- default=(gen_random_uuid())::text
+column artifacts.kind type=text notnull=yes identity=- generated=- default=-
+column artifacts.meta type=text notnull=yes identity=- generated=- default='{}'::text
+column artifacts.mime type=text notnull=yes identity=- generated=- default='application/octet-stream'::text
+column artifacts.source type=text notnull=no identity=- generated=- default=-
+column artifacts.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column artifacts.title type=text notnull=yes identity=- generated=- default=-
+column artifacts.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column auth_sessions.created_at type=bigint notnull=yes identity=- generated=- default=-
+column auth_sessions.id_hash type=text notnull=yes identity=- generated=- default=-
+column auth_sessions.last_seen_at type=bigint notnull=yes identity=- generated=- default=-
+column auth_sessions.remote_note type=text notnull=no identity=- generated=- default=-
+column auth_sessions.user_agent type=text notnull=no identity=- generated=- default=-
+column auth_sessions.user_id type=bigint notnull=yes identity=- generated=- default=-
+column auth_sessions.username type=text notnull=yes identity=- generated=- default=-
+column autonomy_categories.human_only type=smallint notnull=yes identity=- generated=- default=0
+column autonomy_categories.key type=text notnull=yes identity=- generated=- default=-
+column autonomy_categories.label type=text notnull=yes identity=- generated=- default=-
+column autonomy_categories.level type=bigint notnull=yes identity=- generated=- default=1
+column autonomy_categories.locked type=smallint notnull=yes identity=- generated=- default=0
+column autonomy_categories.max_level type=bigint notnull=yes identity=- generated=- default=3
+column autonomy_categories.timeout_minutes type=bigint notnull=no identity=- generated=- default=-
+column autonomy_categories.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column autonomy_categories.updated_by type=text notnull=yes identity=- generated=- default='system'::text
+column background_tasks.agent_id type=text notnull=yes identity=- generated=- default=-
+column background_tasks.finished_at type=bigint notnull=no identity=- generated=- default=-
+column background_tasks.id type=text notnull=yes identity=- generated=- default=-
+column background_tasks.output type=text notnull=no identity=- generated=- default=-
+column background_tasks.prompt type=text notnull=yes identity=- generated=- default=-
+column background_tasks.started_at type=bigint notnull=yes identity=- generated=- default=-
+column background_tasks.status type=text notnull=yes identity=- generated=- default='running'::text
+column background_tasks.tenant_id type=text notnull=no identity=- generated=- default=-
+column background_tasks.tmux_session type=text notnull=no identity=- generated=- default=-
+column channel_allowed_chats.adopted_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column channel_allowed_chats.adopted_by type=text notnull=yes identity=- generated=- default=-
+column channel_allowed_chats.agent_id type=text notnull=yes identity=- generated=- default=-
+column channel_allowed_chats.chat_id type=text notnull=yes identity=- generated=- default=-
+column channel_allowed_chats.position type=bigint notnull=yes identity=- generated=- default=0
+column channel_allowed_chats.provider type=text notnull=yes identity=- generated=- default=-
+column channel_allowed_chats.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column channel_credential_baseline.adopted_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column channel_credential_baseline.adopted_by type=text notnull=yes identity=- generated=- default=-
+column channel_credential_baseline.agent_id type=text notnull=yes identity=- generated=- default=-
+column channel_credential_baseline.allow_sha256 type=text notnull=yes identity=- generated=- default=-
+column channel_credential_baseline.drift_since type=bigint notnull=no identity=- generated=- default=-
+column channel_credential_baseline.drift_state type=text notnull=yes identity=- generated=- default='ok'::text
+column channel_credential_baseline.last_checked_at type=bigint notnull=no identity=- generated=- default=-
+column channel_credential_baseline.provider type=text notnull=yes identity=- generated=- default=-
+column channel_credential_baseline.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column channel_credential_baseline.token_sha256 type=text notnull=yes identity=- generated=- default=-
+column claude_plans_registry.channels_allowed type=smallint notnull=yes identity=- generated=- default=0
+column claude_plans_registry.config_dir type=text notnull=yes identity=- generated=- default=-
+column claude_plans_registry.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column claude_plans_registry.expected_email type=text notnull=no identity=- generated=- default=-
+column claude_plans_registry.expected_org_type type=text notnull=no identity=- generated=- default=-
+column claude_plans_registry.id type=text notnull=yes identity=- generated=- default=-
+column claude_plans_registry.label type=text notnull=yes identity=- generated=- default=-
+column claude_plans_registry.plan_type type=text notnull=yes identity=- generated=- default=-
+column claude_plans_registry.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column config_change_log.actor type=text notnull=yes identity=- generated=- default='unknown'::text
+column config_change_log.created_at type=bigint notnull=yes identity=- generated=- default=-
+column config_change_log.id type=bigint notnull=yes identity=d generated=- default=-
+column config_change_log.key type=text notnull=yes identity=- generated=- default=-
+column config_change_log.new_value type=text notnull=no identity=- generated=- default=-
+column config_change_log.old_value type=text notnull=no identity=- generated=- default=-
+column config_change_log.span_id type=text notnull=no identity=- generated=- default=-
+column config_change_log.trace_id type=text notnull=no identity=- generated=- default=-
+column conversation_log.agent_id type=text notnull=yes identity=- generated=- default=-
+column conversation_log.chat_id type=text notnull=yes identity=- generated=- default=-
+column conversation_log.created_at type=bigint notnull=yes identity=- generated=- default=-
+column conversation_log.direction type=text notnull=yes identity=- generated=- default=-
+column conversation_log.id type=bigint notnull=yes identity=d generated=- default=-
+column conversation_log.message_id type=text notnull=no identity=- generated=- default=-
+column conversation_log.tenant_id type=text notnull=no identity=- generated=- default=-
+column conversation_log.text type=text notnull=no identity=- generated=- default=-
+column conversation_log.ts type=text notnull=no identity=- generated=- default=-
+column cost_budgets.amount type=double precision notnull=yes identity=- generated=- default=-
+column cost_budgets.block_on_hard type=smallint notnull=yes identity=- generated=- default=0
+column cost_budgets.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column cost_budgets.currency type=text notnull=yes identity=- generated=- default='HUF'::text
+column cost_budgets.hard_threshold type=double precision notnull=yes identity=- generated=- default=1.0
+column cost_budgets.id type=text notnull=yes identity=- generated=- default=-
+column cost_budgets.name type=text notnull=yes identity=- generated=- default=-
+column cost_budgets.scope type=text notnull=yes identity=- generated=- default='global'::text
+column cost_budgets.scope_ref type=text notnull=no identity=- generated=- default=-
+column cost_budgets.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column cost_budgets.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column cost_budgets.warning_threshold type=double precision notnull=yes identity=- generated=- default=0.8
+column cost_line_items.billed_cost type=double precision notnull=yes identity=- generated=- default=-
+column cost_line_items.charge_category type=text notnull=yes identity=- generated=- default=-
+column cost_line_items.charge_period_end type=bigint notnull=yes identity=- generated=- default=-
+column cost_line_items.charge_period_start type=bigint notnull=yes identity=- generated=- default=-
+column cost_line_items.confidence type=text notnull=yes identity=- generated=- default=-
+column cost_line_items.consumed_quantity type=double precision notnull=no identity=- generated=- default=-
+column cost_line_items.consumed_unit type=text notnull=no identity=- generated=- default=-
+column cost_line_items.created_at type=bigint notnull=yes identity=- generated=- default=-
+column cost_line_items.currency type=text notnull=yes identity=- generated=- default='HUF'::text
+column cost_line_items.data_freshness type=bigint notnull=yes identity=- generated=- default=-
+column cost_line_items.dedup_key type=text notnull=no identity=- generated=- default=-
+column cost_line_items.effective_cost type=double precision notnull=no identity=- generated=- default=-
+column cost_line_items.id type=bigint notnull=yes identity=d generated=- default=-
+column cost_line_items.service_name type=text notnull=no identity=- generated=- default=-
+column cost_line_items.source_id type=text notnull=yes identity=- generated=- default=-
+column cost_line_items.source_ref type=text notnull=no identity=- generated=- default=-
+column cost_line_items.tenant_id type=text notnull=no identity=- generated=- default=-
+column cost_line_items.usage_type type=text notnull=no identity=- generated=- default=-
+column cost_sources.account_ref type=text notnull=no identity=- generated=- default=-
+column cost_sources.active type=smallint notnull=yes identity=- generated=- default=1
+column cost_sources.created_at type=bigint notnull=yes identity=- generated=- default=-
+column cost_sources.currency type=text notnull=yes identity=- generated=- default='HUF'::text
+column cost_sources.id type=text notnull=yes identity=- generated=- default=-
+column cost_sources.name type=text notnull=yes identity=- generated=- default=-
+column cost_sources.notes type=text notnull=no identity=- generated=- default=-
+column cost_sources.provider type=text notnull=yes identity=- generated=- default=-
+column cost_sources.source_type type=text notnull=yes identity=- generated=- default=-
+column cost_sources.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column daily_logs.agent_id type=text notnull=yes identity=- generated=- default=-
+column daily_logs.content type=text notnull=yes identity=- generated=- default=-
+column daily_logs.created_at type=bigint notnull=yes identity=- generated=- default=-
+column daily_logs.date type=text notnull=yes identity=- generated=- default=-
+column daily_logs.id type=bigint notnull=yes identity=d generated=- default=-
+column daily_logs.tenant_id type=text notnull=no identity=- generated=- default=-
+column dashboard_users.created_at type=bigint notnull=yes identity=- generated=- default=-
+column dashboard_users.disabled type=smallint notnull=yes identity=- generated=- default=0
+column dashboard_users.display_name type=text notnull=no identity=- generated=- default=-
+column dashboard_users.email type=text notnull=no identity=- generated=- default=-
+column dashboard_users.id type=bigint notnull=yes identity=d generated=- default=-
+column dashboard_users.password_hash type=text notnull=yes identity=- generated=- default=-
+column dashboard_users.role type=text notnull=yes identity=- generated=- default='viewer'::text
+column dashboard_users.tenant_id type=text notnull=no identity=- generated=- default=-
+column dashboard_users.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column dashboard_users.username type=text notnull=yes identity=- generated=- default=-
+column device_keys.created_at type=bigint notnull=yes identity=- generated=- default=-
+column device_keys.expires_at type=bigint notnull=no identity=- generated=- default=-
+column device_keys.id type=bigint notnull=yes identity=d generated=- default=-
+column device_keys.install_id type=text notnull=no identity=- generated=- default=-
+column device_keys.key_hash type=text notnull=yes identity=- generated=- default=-
+column device_keys.last_used_at type=bigint notnull=no identity=- generated=- default=-
+column device_keys.name type=text notnull=yes identity=- generated=- default=-
+column device_keys.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column egress_allowlist.added_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column egress_allowlist.added_by type=text notnull=yes identity=- generated=- default='system'::text
+column egress_allowlist.id type=bigint notnull=yes identity=d generated=- default=-
+column egress_allowlist.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column egress_allowlist.type type=text notnull=yes identity=- generated=- default=-
+column egress_allowlist.value type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard.agent_id type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard.blocked_by type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard.blocked_reason type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard.id type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard.status type=text notnull=yes identity=- generated=- default='active'::text
+column fleet_blackboard.summary type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard.task_ref type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column fleet_blackboard.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column fleet_blackboard_history.agent_id type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard_history.blocked_by type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard_history.blocked_reason type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard_history.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column fleet_blackboard_history.id type=bigint notnull=yes identity=d generated=- default=-
+column fleet_blackboard_history.resolved_by type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard_history.span_id type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard_history.status type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard_history.summary type=text notnull=yes identity=- generated=- default=-
+column fleet_blackboard_history.task_ref type=text notnull=no identity=- generated=- default=-
+column fleet_blackboard_history.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column fleet_blackboard_history.trace_id type=text notnull=no identity=- generated=- default=-
+column gate_decision_counts.count type=bigint notnull=yes identity=- generated=- default=0
+column gate_decision_counts.decision type=text notnull=yes identity=- generated=- default=-
+column gate_decision_counts.first_at type=bigint notnull=yes identity=- generated=- default=-
+column gate_decision_counts.gate type=text notnull=yes identity=- generated=- default=-
+column gate_decision_counts.reason type=text notnull=yes identity=- generated=- default=''::text
+column gate_decision_counts.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column homoglyph_findings.found_at type=bigint notnull=yes identity=- generated=- default=-
+column homoglyph_findings.id type=bigint notnull=yes identity=d generated=- default=-
+column homoglyph_findings.resolved_at type=bigint notnull=no identity=- generated=- default=-
+column homoglyph_findings.sample type=text notnull=yes identity=- generated=- default=-
+column homoglyph_findings.src_id type=text notnull=yes identity=- generated=- default=-
+column homoglyph_findings.src_table type=text notnull=yes identity=- generated=- default=-
+column hook_audit_log.agent_id type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.content_hash type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.hook_type type=text notnull=yes identity=- generated=- default=-
+column hook_audit_log.id type=bigint notnull=yes identity=d generated=- default=-
+column hook_audit_log.reason type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.session_id type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.span_id type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.tenant_id type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.tool_name type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.trace_id type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.trigger_source type=text notnull=no identity=- generated=- default=-
+column hook_audit_log.ts type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column hook_audit_log.verdict type=text notnull=yes identity=- generated=- default=-
+column idea_box.category type=text notnull=yes identity=- generated=- default='Egy\u{e9}b'::text
+column idea_box.created_at type=bigint notnull=yes identity=- generated=- default=-
+column idea_box.description type=text notnull=no identity=- generated=- default=-
+column idea_box.effort type=bigint notnull=no identity=- generated=- default=-
+column idea_box.id type=text notnull=yes identity=- generated=- default=-
+column idea_box.impact type=bigint notnull=no identity=- generated=- default=-
+column idea_box.kanban_id type=text notnull=no identity=- generated=- default=-
+column idea_box.source type=text notnull=yes identity=- generated=- default='marveen'::text
+column idea_box.status type=text notnull=yes identity=- generated=- default='new'::text
+column idea_box.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column idea_box.title type=text notnull=yes identity=- generated=- default=-
+column idea_box.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column idea_comments.author type=text notnull=yes identity=- generated=- default=-
+column idea_comments.content type=text notnull=yes identity=- generated=- default=-
+column idea_comments.created_at type=bigint notnull=yes identity=- generated=- default=-
+column idea_comments.id type=bigint notnull=yes identity=d generated=- default=-
+column idea_comments.idea_id type=text notnull=yes identity=- generated=- default=-
+column idea_status_log.actor type=text notnull=yes identity=- generated=- default='system'::text
+column idea_status_log.created_at type=bigint notnull=yes identity=- generated=- default=-
+column idea_status_log.from_status type=text notnull=no identity=- generated=- default=-
+column idea_status_log.id type=bigint notnull=yes identity=d generated=- default=-
+column idea_status_log.idea_id type=text notnull=yes identity=- generated=- default=-
+column idea_status_log.note type=text notnull=no identity=- generated=- default=-
+column idea_status_log.to_status type=text notnull=yes identity=- generated=- default=-
+column import_audit_log.error type=text notnull=no identity=- generated=- default=-
+column import_audit_log.files_added type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_scanned type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_skipped_hash type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_skipped_secret type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_skipped_size type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_skipped_type type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.files_updated type=bigint notnull=yes identity=- generated=- default=0
+column import_audit_log.id type=bigint notnull=yes identity=d generated=- default=-
+column import_audit_log.run_at type=bigint notnull=yes identity=- generated=- default=-
+column import_audit_log.source_id type=text notnull=yes identity=- generated=- default=-
+column import_audit_log.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column import_memories.content type=text notnull=yes identity=- generated=- default=-
+column import_memories.content_hash type=text notnull=yes identity=- generated=- default=-
+column import_memories.created_at type=bigint notnull=yes identity=- generated=- default=-
+column import_memories.file_name type=text notnull=yes identity=- generated=- default=-
+column import_memories.file_path type=text notnull=yes identity=- generated=- default=-
+column import_memories.id type=text notnull=yes identity=- generated=- default=-
+column import_memories.keywords type=text notnull=no identity=- generated=- default=-
+column import_memories.last_seen_at type=bigint notnull=yes identity=- generated=- default=-
+column import_memories.memory_shadow_id type=bigint notnull=no identity=- generated=- default=-
+column import_memories.source_id type=text notnull=yes identity=- generated=- default=-
+column import_memories.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column import_memories.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column import_sources.base_url type=text notnull=no identity=- generated=- default=-
+column import_sources.confluence_email type=text notnull=no identity=- generated=- default=-
+column import_sources.created_at type=bigint notnull=yes identity=- generated=- default=-
+column import_sources.enabled type=smallint notnull=yes identity=- generated=- default=1
+column import_sources.id type=text notnull=yes identity=- generated=- default=-
+column import_sources.interval_hours type=bigint notnull=yes identity=- generated=- default=4
+column import_sources.label type=text notnull=no identity=- generated=- default=-
+column import_sources.last_run_at type=bigint notnull=no identity=- generated=- default=-
+column import_sources.path type=text notnull=yes identity=- generated=- default=-
+column import_sources.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column import_sources.type type=text notnull=yes identity=- generated=- default=-
+column import_sources.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column import_sources.vault_token_ref type=text notnull=no identity=- generated=- default=-
+column incoming_events.agent_message_id type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.chat_id type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.content type=text notnull=no identity=- generated=- default=-
+column incoming_events.created_at type=bigint notnull=yes identity=- generated=- default=-
+column incoming_events.delivered_at type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.error type=text notnull=no identity=- generated=- default=-
+column incoming_events.id type=bigint notnull=yes identity=d generated=- default=-
+column incoming_events.kind type=text notnull=yes identity=- generated=- default='message'::text
+column incoming_events.message_id type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.meta type=text notnull=no identity=- generated=- default=-
+column incoming_events.source type=text notnull=yes identity=- generated=- default='telegram'::text
+column incoming_events.status type=text notnull=yes identity=- generated=- default='pending'::text
+column incoming_events.tg_date type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.update_id type=bigint notnull=yes identity=- generated=- default=-
+column incoming_events.user_id type=bigint notnull=no identity=- generated=- default=-
+column incoming_events.username type=text notnull=no identity=- generated=- default=-
+column kanban_card_events.actor type=text notnull=no identity=- generated=- default=-
+column kanban_card_events.card_id type=text notnull=yes identity=- generated=- default=-
+column kanban_card_events.created_at type=bigint notnull=yes identity=- generated=- default=-
+column kanban_card_events.from_status type=text notnull=no identity=- generated=- default=-
+column kanban_card_events.id type=bigint notnull=yes identity=d generated=- default=-
+column kanban_card_events.span_id type=text notnull=no identity=- generated=- default=-
+column kanban_card_events.to_status type=text notnull=yes identity=- generated=- default=-
+column kanban_card_events.trace_id type=text notnull=no identity=- generated=- default=-
+column kanban_card_labels.card_id type=text notnull=yes identity=- generated=- default=-
+column kanban_card_labels.created_at type=bigint notnull=yes identity=- generated=- default=-
+column kanban_card_labels.label_id type=text notnull=yes identity=- generated=- default=-
+column kanban_cards.archived_at type=bigint notnull=no identity=- generated=- default=-
+column kanban_cards.assignee type=text notnull=no identity=- generated=- default=-
+column kanban_cards.blocked_by type=text notnull=no identity=- generated=- default=-
+column kanban_cards.blocked_reason type=text notnull=no identity=- generated=- default=-
+column kanban_cards.created_at type=bigint notnull=yes identity=- generated=- default=-
+column kanban_cards.depth type=bigint notnull=yes identity=- generated=- default=0
+column kanban_cards.description type=text notnull=no identity=- generated=- default=-
+column kanban_cards.dispatched_at type=bigint notnull=no identity=- generated=- default=-
+column kanban_cards.due_date type=bigint notnull=no identity=- generated=- default=-
+column kanban_cards.id type=text notnull=yes identity=- generated=- default=-
+column kanban_cards.parent_id type=text notnull=no identity=- generated=- default=-
+column kanban_cards.phase type=text notnull=no identity=- generated=- default=-
+column kanban_cards.priority type=text notnull=yes identity=- generated=- default='normal'::text
+column kanban_cards.progress type=bigint notnull=no identity=- generated=- default=-
+column kanban_cards.project type=text notnull=no identity=- generated=- default=-
+column kanban_cards.resolved_by type=text notnull=no identity=- generated=- default=-
+column kanban_cards.seq type=bigint notnull=yes identity=d generated=- default=-
+column kanban_cards.sort_order type=double precision notnull=yes identity=- generated=- default=0
+column kanban_cards.status type=text notnull=yes identity=- generated=- default='planned'::text
+column kanban_cards.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column kanban_cards.title type=text notnull=yes identity=- generated=- default=-
+column kanban_cards.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column kanban_cards.waiting_for type=text notnull=no identity=- generated=- default=-
+column kanban_comments.author type=text notnull=yes identity=- generated=- default=-
+column kanban_comments.card_id type=text notnull=yes identity=- generated=- default=-
+column kanban_comments.content type=text notnull=yes identity=- generated=- default=-
+column kanban_comments.created_at type=bigint notnull=yes identity=- generated=- default=-
+column kanban_comments.id type=bigint notnull=yes identity=d generated=- default=-
+column labels.color type=text notnull=yes identity=- generated=- default=-
+column labels.created_at type=bigint notnull=yes identity=- generated=- default=-
+column labels.id type=text notnull=yes identity=- generated=- default=-
+column labels.name type=text notnull=yes identity=- generated=- default=-
+column labels.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column memories.accessed_at type=bigint notnull=yes identity=- generated=- default=-
+column memories.agent_id type=text notnull=yes identity=- generated=- default='marveen'::text
+column memories.auto_generated type=smallint notnull=yes identity=- generated=- default=0
+column memories.category type=text notnull=yes identity=- generated=- default='warm'::text
+column memories.chat_id type=text notnull=yes identity=- generated=- default=-
+column memories.content type=text notnull=yes identity=- generated=- default=-
+column memories.created_at type=bigint notnull=yes identity=- generated=- default=-
+column memories.embedding type=text notnull=no identity=- generated=- default=-
+column memories.embedding_blob type=bytea notnull=no identity=- generated=- default=-
+column memories.fts type=tsvector notnull=no identity=- generated=s default=(setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(content)), 'A'::"char") || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(keywords)), 'B'::"char"))
+column memories.id type=bigint notnull=yes identity=d generated=- default=-
+column memories.keywords type=text notnull=no identity=- generated=- default=-
+column memories.salience type=double precision notnull=yes identity=- generated=- default=1.0
+column memories.sector type=text notnull=yes identity=- generated=- default=-
+column memories.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column memories.topic_key type=text notnull=no identity=- generated=- default=-
+column memories.updated_at type=bigint notnull=no identity=- generated=- default=-
+column memory_embeddings.embedding type=vector(768) notnull=yes identity=- generated=- default=-
+column memory_embeddings.memory_id type=bigint notnull=yes identity=- generated=- default=-
+column memory_links.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column memory_links.dst_id type=bigint notnull=yes identity=- generated=- default=-
+column memory_links.id type=bigint notnull=yes identity=d generated=- default=-
+column memory_links.last_traversed_at type=bigint notnull=no identity=- generated=- default=-
+column memory_links.link_type type=text notnull=yes identity=- generated=- default=-
+column memory_links.src_id type=bigint notnull=yes identity=- generated=- default=-
+column memory_links.weight type=double precision notnull=yes identity=- generated=- default=1.0
+column memory_versions.category type=text notnull=yes identity=- generated=- default=-
+column memory_versions.change_type type=text notnull=yes identity=- generated=- default=-
+column memory_versions.changed_at type=bigint notnull=yes identity=- generated=- default=-
+column memory_versions.changed_by type=text notnull=yes identity=- generated=- default=-
+column memory_versions.content type=text notnull=yes identity=- generated=- default=-
+column memory_versions.id type=bigint notnull=yes identity=d generated=- default=-
+column memory_versions.keywords type=text notnull=no identity=- generated=- default=-
+column memory_versions.memory_id type=bigint notnull=yes identity=- generated=- default=-
+column model_profile_map.model_id type=text notnull=yes identity=- generated=- default=-
+column model_profile_map.profile_id type=text notnull=yes identity=- generated=- default=-
+column model_profile_map.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column model_profile_map.updated_by type=text notnull=yes identity=- generated=- default='system'::text
+column otel_logs_export_state.last_id type=bigint notnull=yes identity=- generated=- default=-
+column otel_logs_export_state.source type=text notnull=yes identity=- generated=- default=-
+column otel_logs_hash_salt.id type=bigint notnull=yes identity=- generated=- default=-
+column otel_logs_hash_salt.salt type=text notnull=yes identity=- generated=- default=-
+column otel_metrics_export_state.id type=bigint notnull=yes identity=- generated=- default=-
+column otel_metrics_export_state.last_export_ms type=bigint notnull=yes identity=- generated=- default=0
+column otel_spans.agent_id type=text notnull=yes identity=- generated=- default=-
+column otel_spans.attributes type=text notnull=no identity=- generated=- default=-
+column otel_spans.end_ms type=bigint notnull=no identity=- generated=- default=-
+column otel_spans.exported_at type=bigint notnull=no identity=- generated=- default=-
+column otel_spans.operation type=text notnull=yes identity=- generated=- default=-
+column otel_spans.parent_span_id type=text notnull=no identity=- generated=- default=-
+column otel_spans.seq type=bigint notnull=yes identity=d generated=- default=-
+column otel_spans.span_id type=text notnull=yes identity=- generated=- default=-
+column otel_spans.start_ms type=bigint notnull=yes identity=- generated=- default=-
+column otel_spans.status type=text notnull=yes identity=- generated=- default='ok'::text
+column otel_spans.tenant_id type=text notnull=no identity=- generated=- default=-
+column otel_spans.trace_id type=text notnull=yes identity=- generated=- default=-
+column partner_senders.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column partner_senders.created_by type=text notnull=yes identity=- generated=- default=-
+column partner_senders.disabled_at type=bigint notnull=no identity=- generated=- default=-
+column partner_senders.display_name type=text notnull=yes identity=- generated=- default=''::text
+column partner_senders.sender_id type=text notnull=yes identity=- generated=- default=-
+column partner_senders.tenant_id type=text notnull=yes identity=- generated=- default=-
+column pending_channel_requests.agent type=text notnull=yes identity=- generated=- default=-
+column pending_channel_requests.channel_id type=text notnull=yes identity=- generated=- default=-
+column pending_channel_requests.channel_name type=text notnull=no identity=- generated=- default=-
+column pending_channel_requests.id type=bigint notnull=yes identity=d generated=- default=-
+column pending_channel_requests.requested_at type=bigint notnull=yes identity=- generated=- default=-
+column pending_channel_requests.resolved_at type=bigint notnull=no identity=- generated=- default=-
+column pending_channel_requests.status type=text notnull=yes identity=- generated=- default='pending'::text
+column pending_channel_requests.user_id type=text notnull=no identity=- generated=- default=-
+column pending_task_retries.agent_name type=text notnull=yes identity=- generated=- default=-
+column pending_task_retries.alert_sent_at type=bigint notnull=no identity=- generated=- default=-
+column pending_task_retries.attempt_count type=bigint notnull=yes identity=- generated=- default=1
+column pending_task_retries.first_attempt type=bigint notnull=yes identity=- generated=- default=-
+column pending_task_retries.id type=bigint notnull=yes identity=d generated=- default=-
+column pending_task_retries.last_attempt type=bigint notnull=yes identity=- generated=- default=-
+column pending_task_retries.last_reason type=text notnull=no identity=- generated=- default=-
+column pending_task_retries.task_name type=text notnull=yes identity=- generated=- default=-
+column poll_offset.last_update_id type=bigint notnull=yes identity=- generated=- default=0
+column poll_offset.source type=text notnull=yes identity=- generated=- default=-
+column poll_offset.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.decision type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.id type=bigint notnull=yes identity=d generated=- default=-
+column rbac_shadow_log.method type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.permission type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.principal type=text notnull=yes identity=- generated=- default=''::text
+column rbac_shadow_log.principal_kind type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.reason type=text notnull=yes identity=- generated=- default=''::text
+column rbac_shadow_log.role type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.route type=text notnull=yes identity=- generated=- default=-
+column rbac_shadow_log.span_id type=text notnull=no identity=- generated=- default=-
+column rbac_shadow_log.tenant_id type=text notnull=no identity=- generated=- default=-
+column rbac_shadow_log.trace_id type=text notnull=no identity=- generated=- default=-
+column rbac_shadow_log.ts type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column restore_log.archive_path type=text notnull=yes identity=- generated=- default=-
+column restore_log.checksum type=text notnull=no identity=- generated=- default=-
+column restore_log.id type=bigint notnull=yes identity=d generated=- default=-
+column restore_log.integrity_ok type=smallint notnull=yes identity=- generated=- default=-
+column restore_log.note type=text notnull=no identity=- generated=- default=-
+column restore_log.restored_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column scheduled_tasks.chat_id type=text notnull=yes identity=- generated=- default=-
+column scheduled_tasks.created_at type=bigint notnull=yes identity=- generated=- default=-
+column scheduled_tasks.id type=text notnull=yes identity=- generated=- default=-
+column scheduled_tasks.last_result type=text notnull=no identity=- generated=- default=-
+column scheduled_tasks.last_run type=bigint notnull=no identity=- generated=- default=-
+column scheduled_tasks.next_run type=bigint notnull=yes identity=- generated=- default=-
+column scheduled_tasks.prompt type=text notnull=yes identity=- generated=- default=-
+column scheduled_tasks.schedule type=text notnull=yes identity=- generated=- default=-
+column scheduled_tasks.status type=text notnull=yes identity=- generated=- default='active'::text
+column schedules.activated_at type=bigint notnull=no identity=- generated=- default=-
+column schedules.activated_by type=text notnull=no identity=- generated=- default=-
+column schedules.agent type=text notnull=yes identity=- generated=- default=-
+column schedules.author_label type=text notnull=no identity=- generated=- default=-
+column schedules.author_user_id type=bigint notnull=no identity=- generated=- default=-
+column schedules.catch_up_max_age_minutes type=bigint notnull=no identity=- generated=- default=-
+column schedules.command type=text notnull=no identity=- generated=- default=-
+column schedules.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column schedules.description type=text notnull=yes identity=- generated=- default=''::text
+column schedules.enabled type=smallint notnull=yes identity=- generated=- default=1
+column schedules.fail_threshold type=bigint notnull=no identity=- generated=- default=-
+column schedules.force_send type=smallint notnull=yes identity=- generated=- default=0
+column schedules.id type=text notnull=yes identity=- generated=- default=-
+column schedules.last_run_at type=bigint notnull=no identity=- generated=- default=-
+column schedules.last_run_result type=text notnull=no identity=- generated=- default=-
+column schedules.pre_check type=text notnull=no identity=- generated=- default=-
+column schedules.prompt type=text notnull=yes identity=- generated=- default=''::text
+column schedules.requires type=text notnull=no identity=- generated=- default=-
+column schedules.schedule type=text notnull=yes identity=- generated=- default=-
+column schedules.skip_if_busy type=smallint notnull=yes identity=- generated=- default=0
+column schedules.status type=text notnull=yes identity=- generated=- default='live'::text
+column schedules.stuck_after_minutes type=bigint notnull=no identity=- generated=- default=-
+column schedules.target_session type=text notnull=no identity=- generated=- default=-
+column schedules.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column schedules.timeout_ms type=bigint notnull=no identity=- generated=- default=-
+column schedules.type type=text notnull=yes identity=- generated=- default='task'::text
+column schedules.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column schema_version.applied_at type=bigint notnull=yes identity=- generated=- default=-
+column schema_version.checksum type=text notnull=no identity=- generated=- default=-
+column schema_version.description type=text notnull=yes identity=- generated=- default=-
+column schema_version.version type=bigint notnull=yes identity=- generated=- default=-
+column sessions.chat_id type=text notnull=yes identity=- generated=- default=-
+column sessions.message_count type=bigint notnull=yes identity=- generated=- default=0
+column sessions.session_id type=text notnull=yes identity=- generated=- default=-
+column sessions.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column skill_files.content type=bytea notnull=yes identity=- generated=- default=-
+column skill_files.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column skill_files.mode type=bigint notnull=yes identity=- generated=- default=420
+column skill_files.rel_path type=text notnull=yes identity=- generated=- default=-
+column skill_files.skill_id type=text notnull=yes identity=- generated=- default=-
+column skill_files.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column skill_revision_files.content type=bytea notnull=yes identity=- generated=- default=-
+column skill_revision_files.mode type=bigint notnull=yes identity=- generated=- default=420
+column skill_revision_files.rel_path type=text notnull=yes identity=- generated=- default=-
+column skill_revision_files.revision_id type=bigint notnull=yes identity=- generated=- default=-
+column skill_revisions.action type=text notnull=yes identity=- generated=- default=-
+column skill_revisions.author_id type=text notnull=no identity=- generated=- default=-
+column skill_revisions.author_kind type=text notnull=yes identity=- generated=- default=-
+column skill_revisions.content type=text notnull=no identity=- generated=- default=-
+column skill_revisions.content_sha256 type=text notnull=no identity=- generated=- default=-
+column skill_revisions.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column skill_revisions.decided_at type=bigint notnull=no identity=- generated=- default=-
+column skill_revisions.decided_by type=text notnull=no identity=- generated=- default=-
+column skill_revisions.decision_ref type=text notnull=no identity=- generated=- default=-
+column skill_revisions.files_sha256 type=text notnull=no identity=- generated=- default=-
+column skill_revisions.has_scripts type=smallint notnull=yes identity=- generated=- default=0
+column skill_revisions.id type=bigint notnull=yes identity=d generated=- default=-
+column skill_revisions.prev_sha256 type=text notnull=no identity=- generated=- default=-
+column skill_revisions.prev_state_sha256 type=text notnull=no identity=- generated=- default=-
+column skill_revisions.proposed_description type=text notnull=no identity=- generated=- default=-
+column skill_revisions.reason type=text notnull=no identity=- generated=- default=-
+column skill_revisions.seq type=bigint notnull=yes identity=- generated=- default=-
+column skill_revisions.skill_id type=text notnull=yes identity=- generated=- default=-
+column skill_revisions.source_ref type=text notnull=no identity=- generated=- default=-
+column skill_revisions.status type=text notnull=yes identity=- generated=- default='activated'::text
+column skill_revisions.submitted_by type=text notnull=no identity=- generated=- default=-
+column skill_revisions.tenant_id type=text notnull=yes identity=- generated=- default=-
+column skill_revisions.touches_privilege type=smallint notnull=yes identity=- generated=- default=0
+column skill_tenant_access.granted_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column skill_tenant_access.granted_by type=text notnull=no identity=- generated=- default=-
+column skill_tenant_access.skill_id type=text notnull=yes identity=- generated=- default=-
+column skill_tenant_access.tenant_id type=text notnull=yes identity=- generated=- default=-
+column skill_usage.agent_id type=text notnull=yes identity=- generated=- default=-
+column skill_usage.created_at type=bigint notnull=yes identity=- generated=- default=-
+column skill_usage.id type=bigint notnull=yes identity=d generated=- default=-
+column skill_usage.session_id type=text notnull=no identity=- generated=- default=-
+column skill_usage.skill_name type=text notnull=yes identity=- generated=- default=-
+column skill_usage.source type=text notnull=no identity=- generated=- default=-
+column skill_usage.tenant_id type=text notnull=no identity=- generated=- default=-
+column skill_usage.trigger_type type=text notnull=yes identity=- generated=- default=-
+column skills.content type=text notnull=yes identity=- generated=- default=-
+column skills.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column skills.created_by type=text notnull=no identity=- generated=- default=-
+column skills.description type=text notnull=yes identity=- generated=- default=''::text
+column skills.id type=text notnull=yes identity=- generated=- default=-
+column skills.is_global type=smallint notnull=yes identity=- generated=- default=0
+column skills.name type=text notnull=yes identity=- generated=- default=-
+column skills.status type=text notnull=yes identity=- generated=- default='live'::text
+column skills.tenant_id type=text notnull=yes identity=- generated=- default=-
+column skills.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column span_reads.agent_id type=text notnull=yes identity=- generated=- default=-
+column span_reads.context type=text notnull=no identity=- generated=- default=-
+column span_reads.id type=bigint notnull=yes identity=d generated=- default=-
+column span_reads.memory_id type=bigint notnull=yes identity=- generated=- default=-
+column span_reads.read_at type=bigint notnull=yes identity=- generated=- default=-
+column store_file_audit.agent type=text notnull=no identity=- generated=- default=-
+column store_file_audit.created_at type=bigint notnull=yes identity=- generated=- default=-
+column store_file_audit.event_type type=text notnull=yes identity=- generated=- default=-
+column store_file_audit.file_size type=bigint notnull=no identity=- generated=- default=-
+column store_file_audit.id type=bigint notnull=yes identity=d generated=- default=-
+column store_file_audit.is_sensitive type=smallint notnull=yes identity=- generated=- default=0
+column store_file_audit.rel_path type=text notnull=yes identity=- generated=- default=-
+column store_file_audit.tenant_id type=text notnull=no identity=- generated=- default=-
+column system_config.key type=text notnull=yes identity=- generated=- default=-
+column system_config.source type=text notnull=yes identity=- generated=- default='db'::text
+column system_config.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column system_config.value type=text notnull=yes identity=- generated=- default=-
+column task_runs.agent type=text notnull=yes identity=- generated=- default=-
+column task_runs.id type=bigint notnull=yes identity=d generated=- default=-
+column task_runs.name type=text notnull=yes identity=- generated=- default=-
+column task_runs.status type=text notnull=yes identity=- generated=- default='fired'::text
+column task_runs.tenant_id type=text notnull=no identity=- generated=- default=-
+column task_runs.ts type=bigint notnull=yes identity=- generated=- default=-
+column tenant_agent_availability.agent_id type=text notnull=yes identity=- generated=- default=-
+column tenant_agent_availability.enabled type=smallint notnull=yes identity=- generated=- default=1
+column tenant_agent_availability.tenant_id type=text notnull=yes identity=- generated=- default=-
+column tenant_agent_availability.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column tenant_channel_bindings.agent_id type=text notnull=yes identity=- generated=- default=-
+column tenant_channel_bindings.channel type=text notnull=yes identity=- generated=- default=-
+column tenant_channel_bindings.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column tenant_channel_bindings.created_by type=text notnull=yes identity=- generated=- default=''::text
+column tenant_channel_bindings.external_id type=text notnull=yes identity=- generated=- default=-
+column tenant_channel_bindings.tenant_id type=text notnull=yes identity=- generated=- default=-
+column tenant_channel_bindings.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column tenants.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column tenants.disabled_at type=bigint notnull=no identity=- generated=- default=-
+column tenants.display_name type=text notnull=yes identity=- generated=- default=-
+column tenants.id type=text notnull=yes identity=- generated=- default=-
+column tenants.main_agent_id type=text notnull=no identity=- generated=- default=-
+column token_usage.agent type=text notnull=yes identity=- generated=- default=-
+column token_usage.cache_creation_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage.cache_read_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage.content_preview type=text notnull=no identity=- generated=- default=-
+column token_usage.id type=bigint notnull=yes identity=d generated=- default=-
+column token_usage.input_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage.model type=text notnull=no identity=- generated=- default=-
+column token_usage.output_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage.project type=text notnull=no identity=- generated=- default=-
+column token_usage.session_id type=text notnull=yes identity=- generated=- default=-
+column token_usage.task_title type=text notnull=no identity=- generated=- default=-
+column token_usage.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column token_usage.thinking_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage.timestamp type=bigint notnull=yes identity=- generated=- default=-
+column token_usage.tool_name type=text notnull=no identity=- generated=- default=-
+column token_usage_cursors.file_path type=text notnull=yes identity=- generated=- default=-
+column token_usage_cursors.last_line type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_cursors.last_size type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.agent type=text notnull=yes identity=- generated=- default=-
+column token_usage_daily.cache_creation_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.cache_read_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.day type=text notnull=yes identity=- generated=- default=-
+column token_usage_daily.input_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.model type=text notnull=yes identity=- generated=- default=''::text
+column token_usage_daily.output_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.row_count type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_daily.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column token_usage_daily.thinking_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.agent type=text notnull=yes identity=- generated=- default=-
+column token_usage_monthly.cache_creation_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.cache_read_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.input_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.model type=text notnull=yes identity=- generated=- default=''::text
+column token_usage_monthly.month type=text notnull=yes identity=- generated=- default=-
+column token_usage_monthly.output_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.row_count type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.session_count type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_monthly.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column token_usage_monthly.thinking_tokens type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_shadow.caller type=text notnull=yes identity=- generated=- default=''::text
+column token_usage_shadow.caller_source type=text notnull=yes identity=- generated=- default=-
+column token_usage_shadow.category type=text notnull=yes identity=- generated=- default=-
+column token_usage_shadow.client type=text notnull=yes identity=- generated=- default='none'::text
+column token_usage_shadow.count type=bigint notnull=yes identity=- generated=- default=0
+column token_usage_shadow.day type=text notnull=yes identity=- generated=- default=-
+column token_usage_shadow.last_ts type=bigint notnull=yes identity=- generated=- default=-
+column token_usage_shadow.method type=text notnull=yes identity=- generated=- default=-
+column token_usage_shadow.route type=text notnull=yes identity=- generated=- default=-
+column token_usage_shadow.target type=text notnull=yes identity=- generated=- default=''::text
+column vault_bindings.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column vault_bindings.env_var type=text notnull=yes identity=- generated=- default=-
+column vault_bindings.targets type=text notnull=yes identity=- generated=- default='[]'::text
+column vault_bindings.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column vault_bindings.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column vault_bindings.vault_secret_id type=text notnull=yes identity=- generated=- default=-
+column vault_secret_acl.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column vault_secret_acl.grantee type=text notnull=yes identity=- generated=- default=-
+column vault_secret_acl.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column vault_secret_acl.vault_secret_id type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.created_at type=bigint notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.fingerprint type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.id type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.key_type type=text notnull=yes identity=- generated=- default='ed25519'::text
+column vault_ssh_keys.label type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.public_key type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column vault_ssh_keys.username type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_keys.vault_key_id type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.created_at type=bigint notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.description type=text notnull=no identity=- generated=- default=-
+column vault_ssh_servers.host type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.id type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.name type=text notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.port type=bigint notnull=yes identity=- generated=- default=22
+column vault_ssh_servers.ssh_key_id type=text notnull=no identity=- generated=- default=-
+column vault_ssh_servers.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column vault_ssh_servers.updated_at type=bigint notnull=yes identity=- generated=- default=-
+column vault_ssh_servers.username type=text notnull=yes identity=- generated=- default=-
+column workspace_doc_embeddings.doc_id type=text notnull=yes identity=- generated=- default=-
+column workspace_doc_embeddings.embedding type=vector(768) notnull=yes identity=- generated=- default=-
+column workspace_docs.agent_id type=text notnull=yes identity=- generated=- default=-
+column workspace_docs.content type=text notnull=no identity=- generated=- default=-
+column workspace_docs.content_blob type=bytea notnull=no identity=- generated=- default=-
+column workspace_docs.content_type type=text notnull=yes identity=- generated=- default='text'::text
+column workspace_docs.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+column workspace_docs.doc_key type=text notnull=no identity=- generated=- default=-
+column workspace_docs.embedding_blob type=bytea notnull=no identity=- generated=- default=-
+column workspace_docs.fts type=tsvector notnull=no identity=- generated=s default=((setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm( CASE WHEN (content_type = 'binary'::text) THEN ''::text ELSE COALESCE(content, ''::text) END)), 'B'::"char"))
+column workspace_docs.id type=text notnull=yes identity=- generated=- default=-
+column workspace_docs.last_accessed_at type=bigint notnull=no identity=- generated=- default=-
+column workspace_docs.size_bytes type=bigint notnull=yes identity=- generated=- default=0
+column workspace_docs.task_ref type=text notnull=no identity=- generated=- default=-
+column workspace_docs.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
+column workspace_docs.title type=text notnull=yes identity=- generated=- default=-
+column workspace_docs.type type=text notnull=yes identity=- generated=- default='plan'::text
+column workspace_docs.updated_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
+constraint agent_active_plans agent_active_plans_pkey kind=p PRIMARY KEY (agent_id)
+constraint agent_active_plans agent_active_plans_plan_id_fkey kind=f FOREIGN KEY (plan_id) REFERENCES claude_plans_registry(id)
+constraint agent_active_plans agent_active_plans_source_check kind=c CHECK ((source = ANY (ARRAY['manual'::text, 'rotation'::text, 'handoff-recovery'::text])))
+constraint agent_audit_log agent_audit_log_pkey kind=p PRIMARY KEY (id)
+constraint agent_blackboard_tier agent_blackboard_tier_pkey kind=p PRIMARY KEY (agent_id)
+constraint agent_blackboard_tier agent_blackboard_tier_tier_check kind=c CHECK ((tier = ANY (ARRAY['orchestrator'::text, 'interactive'::text, 'short-running'::text, 'default'::text])))
+constraint agent_inflight_turns agent_inflight_turns_pkey kind=p PRIMARY KEY (agent_id)
+constraint agent_messages agent_messages_pkey kind=p PRIMARY KEY (id)
+constraint agent_messages agent_messages_status_check kind=c CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'done'::text, 'failed'::text])))
+constraint agent_settings agent_settings_agent_id_setting_key_key kind=u UNIQUE (agent_id, setting_key)
+constraint agent_settings agent_settings_pkey kind=p PRIMARY KEY (id)
+constraint agent_settings agent_settings_setting_key_check kind=c CHECK ((setting_key = ANY (ARRAY['context_guard'::text, 'auto_restart'::text, 'context_restart_gate'::text])))
+constraint agent_state agent_state_agent_id_state_key_key kind=u UNIQUE (agent_id, state_key)
+constraint agent_state agent_state_pkey kind=p PRIMARY KEY (id)
+constraint agent_tenant_context agent_tenant_context_pkey kind=p PRIMARY KEY (agent_id)
+constraint agent_tenant_context agent_tenant_context_status_check kind=c CHECK ((status = ANY (ARRAY['bound'::text, 'default'::text, 'unknown'::text, 'conflict'::text])))
+constraint api_tokens api_tokens_check kind=c CHECK (((role <> 'fleet_agent'::text) OR ((agent_id IS NOT NULL) AND (agent_id <> ''::text))))
+constraint api_tokens api_tokens_pkey kind=p PRIMARY KEY (id)
+constraint api_tokens api_tokens_role_check kind=c CHECK ((role = ANY (ARRAY['admin'::text, 'agent'::text, 'read_only'::text, 'viewer'::text, 'fleet_agent'::text])))
+constraint api_tokens api_tokens_rotated_from_fkey kind=f FOREIGN KEY (rotated_from) REFERENCES api_tokens(id)
+constraint api_tokens api_tokens_token_hash_key kind=u UNIQUE (token_hash)
+constraint approval_events approval_events_pkey kind=p PRIMARY KEY (id)
+constraint approvals approvals_human_only_check kind=c CHECK ((human_only = ANY (ARRAY[0, 1])))
+constraint approvals approvals_pkey kind=p PRIMARY KEY (id)
+constraint approvals approvals_status_check kind=c CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'timeout'::text])))
+constraint artifact_embeddings artifact_embeddings_artifact_id_fkey kind=f FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE CASCADE
+constraint artifact_embeddings artifact_embeddings_pkey kind=p PRIMARY KEY (artifact_id)
+constraint artifacts artifacts_cloud_url_key kind=u UNIQUE (cloud_url)
+constraint artifacts artifacts_kind_check kind=c CHECK ((kind = ANY (ARRAY['html'::text, 'markdown'::text, 'json'::text, 'text'::text, 'binary'::text])))
+constraint artifacts artifacts_pkey kind=p PRIMARY KEY (id)
+constraint auth_sessions auth_sessions_pkey kind=p PRIMARY KEY (id_hash)
+constraint autonomy_categories autonomy_categories_human_only_check kind=c CHECK ((human_only = ANY (ARRAY[0, 1])))
+constraint autonomy_categories autonomy_categories_level_check kind=c CHECK (((level >= 1) AND (level <= 3)))
+constraint autonomy_categories autonomy_categories_locked_check kind=c CHECK ((locked = ANY (ARRAY[0, 1])))
+constraint autonomy_categories autonomy_categories_max_level_check kind=c CHECK (((max_level >= 1) AND (max_level <= 3)))
+constraint autonomy_categories autonomy_categories_pkey kind=p PRIMARY KEY (key)
+constraint background_tasks background_tasks_pkey kind=p PRIMARY KEY (id)
+constraint background_tasks background_tasks_status_check kind=c CHECK ((status = ANY (ARRAY['running'::text, 'done'::text, 'failed'::text, 'timeout'::text])))
+constraint channel_allowed_chats channel_allowed_chats_pkey kind=p PRIMARY KEY (tenant_id, agent_id, provider, chat_id)
+constraint channel_credential_baseline channel_credential_baseline_pkey kind=p PRIMARY KEY (tenant_id, agent_id, provider)
+constraint claude_plans_registry claude_plans_registry_channels_allowed_check kind=c CHECK ((channels_allowed = ANY (ARRAY[0, 1])))
+constraint claude_plans_registry claude_plans_registry_pkey kind=p PRIMARY KEY (id)
+constraint claude_plans_registry claude_plans_registry_plan_type_check kind=c CHECK ((plan_type = ANY (ARRAY['personal'::text, 'team'::text])))
+constraint config_change_log config_change_log_pkey kind=p PRIMARY KEY (id)
+constraint conversation_log conversation_log_agent_id_chat_id_direction_message_id_key kind=u UNIQUE (agent_id, chat_id, direction, message_id)
+constraint conversation_log conversation_log_direction_check kind=c CHECK ((direction = ANY (ARRAY['in'::text, 'out'::text])))
+constraint conversation_log conversation_log_pkey kind=p PRIMARY KEY (id)
+constraint cost_budgets cost_budgets_block_on_hard_check kind=c CHECK ((block_on_hard = ANY (ARRAY[0, 1])))
+constraint cost_budgets cost_budgets_pkey kind=p PRIMARY KEY (id, tenant_id)
+constraint cost_line_items cost_line_items_dedup_key_key kind=u UNIQUE (dedup_key)
+constraint cost_line_items cost_line_items_pkey kind=p PRIMARY KEY (id)
+constraint cost_line_items cost_line_items_source_id_fkey kind=f FOREIGN KEY (source_id) REFERENCES cost_sources(id)
+constraint cost_sources cost_sources_active_check kind=c CHECK ((active = ANY (ARRAY[0, 1])))
+constraint cost_sources cost_sources_pkey kind=p PRIMARY KEY (id)
+constraint daily_logs daily_logs_pkey kind=p PRIMARY KEY (id)
+constraint dashboard_users dashboard_users_disabled_check kind=c CHECK ((disabled = ANY (ARRAY[0, 1])))
+constraint dashboard_users dashboard_users_pkey kind=p PRIMARY KEY (id)
+constraint dashboard_users dashboard_users_role_check kind=c CHECK ((role = ANY (ARRAY['admin'::text, 'agent'::text, 'read_only'::text, 'viewer'::text])))
+constraint device_keys device_keys_key_hash_key kind=u UNIQUE (key_hash)
+constraint device_keys device_keys_pkey kind=p PRIMARY KEY (id)
+constraint device_keys device_keys_tenant_id_fkey kind=f FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+constraint egress_allowlist egress_allowlist_pkey kind=p PRIMARY KEY (id)
+constraint egress_allowlist egress_allowlist_type_check kind=c CHECK ((type = ANY (ARRAY['domain'::text, 'prefix'::text, 'quarantine_domain'::text])))
+constraint egress_allowlist egress_allowlist_value_type_tenant_id_key kind=u UNIQUE (value, type, tenant_id)
+constraint fleet_blackboard fleet_blackboard_agent_id_key kind=u UNIQUE (agent_id)
+constraint fleet_blackboard fleet_blackboard_pkey kind=p PRIMARY KEY (id)
+constraint fleet_blackboard fleet_blackboard_status_check kind=c CHECK ((status = ANY (ARRAY['active'::text, 'done'::text, 'blocked'::text, 'stale'::text, 'assigned'::text])))
+constraint fleet_blackboard fleet_blackboard_summary_check kind=c CHECK ((length(summary) <= 500))
+constraint fleet_blackboard_history fleet_blackboard_history_pkey kind=p PRIMARY KEY (id)
+constraint fleet_blackboard_history fleet_blackboard_history_status_check kind=c CHECK ((status = ANY (ARRAY['active'::text, 'done'::text, 'blocked'::text, 'stale'::text, 'assigned'::text])))
+constraint gate_decision_counts gate_decision_counts_pkey kind=p PRIMARY KEY (gate, decision, reason)
+constraint homoglyph_findings homoglyph_findings_pkey kind=p PRIMARY KEY (id)
+constraint hook_audit_log hook_audit_log_pkey kind=p PRIMARY KEY (id)
+constraint idea_box idea_box_pkey kind=p PRIMARY KEY (id)
+constraint idea_box idea_box_status_check kind=c CHECK ((status = ANY (ARRAY['new'::text, 'reviewed'::text, 'kanban'::text, 'rejected'::text])))
+constraint idea_comments idea_comments_idea_id_fkey kind=f FOREIGN KEY (idea_id) REFERENCES idea_box(id) ON DELETE CASCADE
+constraint idea_comments idea_comments_pkey kind=p PRIMARY KEY (id)
+constraint idea_status_log idea_status_log_idea_id_fkey kind=f FOREIGN KEY (idea_id) REFERENCES idea_box(id) ON DELETE CASCADE
+constraint idea_status_log idea_status_log_pkey kind=p PRIMARY KEY (id)
+constraint import_audit_log import_audit_log_pkey kind=p PRIMARY KEY (id)
+constraint import_audit_log import_audit_log_source_id_fkey kind=f FOREIGN KEY (source_id) REFERENCES import_sources(id) ON DELETE CASCADE
+constraint import_memories import_memories_memory_shadow_id_fkey kind=f FOREIGN KEY (memory_shadow_id) REFERENCES memories(id)
+constraint import_memories import_memories_pkey kind=p PRIMARY KEY (id)
+constraint import_memories import_memories_source_id_file_path_key kind=u UNIQUE (source_id, file_path)
+constraint import_memories import_memories_source_id_fkey kind=f FOREIGN KEY (source_id) REFERENCES import_sources(id) ON DELETE CASCADE
+constraint import_sources import_sources_enabled_check kind=c CHECK ((enabled = ANY (ARRAY[0, 1])))
+constraint import_sources import_sources_pkey kind=p PRIMARY KEY (id)
+constraint import_sources import_sources_type_check kind=c CHECK ((type = ANY (ARRAY['local'::text, 'gdrive'::text, 'sharepoint'::text, 'confluence'::text])))
+constraint incoming_events incoming_events_pkey kind=p PRIMARY KEY (id)
+constraint incoming_events incoming_events_status_check kind=c CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'done'::text, 'failed'::text])))
+constraint kanban_card_events kanban_card_events_card_id_fkey kind=f FOREIGN KEY (card_id) REFERENCES kanban_cards(id) ON DELETE CASCADE
+constraint kanban_card_events kanban_card_events_pkey kind=p PRIMARY KEY (id)
+constraint kanban_card_labels kanban_card_labels_card_id_fkey kind=f FOREIGN KEY (card_id) REFERENCES kanban_cards(id) ON DELETE CASCADE
+constraint kanban_card_labels kanban_card_labels_pkey kind=p PRIMARY KEY (card_id, label_id)
+constraint kanban_cards kanban_cards_parent_id_fkey kind=f FOREIGN KEY (parent_id) REFERENCES kanban_cards(id)
+constraint kanban_cards kanban_cards_phase_check kind=c CHECK (((phase IS NULL) OR (phase = ANY (ARRAY['plan'::text, 'dev'::text, 'gates'::text, 'ci'::text, 'review'::text, 'qa'::text, 'merge'::text, 'measure'::text]))))
+constraint kanban_cards kanban_cards_pkey kind=p PRIMARY KEY (id)
+constraint kanban_cards kanban_cards_priority_check kind=c CHECK ((priority = ANY (ARRAY['low'::text, 'normal'::text, 'high'::text, 'urgent'::text])))
+constraint kanban_cards kanban_cards_progress_check kind=c CHECK (((progress IS NULL) OR ((progress >= 0) AND (progress <= 100))))
+constraint kanban_cards kanban_cards_seq_key kind=u UNIQUE (seq)
+constraint kanban_cards kanban_cards_status_check kind=c CHECK ((status = ANY (ARRAY['planned'::text, 'in_progress'::text, 'testing'::text, 'waiting'::text, 'done'::text])))
+constraint kanban_comments kanban_comments_card_id_fkey kind=f FOREIGN KEY (card_id) REFERENCES kanban_cards(id) ON DELETE CASCADE
+constraint kanban_comments kanban_comments_pkey kind=p PRIMARY KEY (id)
+constraint labels labels_pkey kind=p PRIMARY KEY (id)
+constraint memories memories_auto_generated_check kind=c CHECK ((auto_generated = ANY (ARRAY[0, 1])))
+constraint memories memories_category_check kind=c CHECK ((category = ANY (ARRAY['hot'::text, 'warm'::text, 'cold'::text, 'shared'::text])))
+constraint memories memories_content_check kind=c CHECK ((btrim(content, ' \u{ad} \u{180e} \u{200b}\u{200c}\u{200d} \u{2060} '::text) <> ''::text))
+constraint memories memories_pkey kind=p PRIMARY KEY (id)
+constraint memories memories_sector_check kind=c CHECK ((sector = ANY (ARRAY['semantic'::text, 'episodic'::text])))
+constraint memory_embeddings memory_embeddings_memory_id_fkey kind=f FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+constraint memory_embeddings memory_embeddings_pkey kind=p PRIMARY KEY (memory_id)
+constraint memory_links memory_links_dst_id_fkey kind=f FOREIGN KEY (dst_id) REFERENCES memories(id) ON DELETE CASCADE
+constraint memory_links memory_links_link_type_check kind=c CHECK ((link_type = ANY (ARRAY['semantic'::text, 'explicit'::text, 'entity'::text, 'cooccurrence'::text])))
+constraint memory_links memory_links_pkey kind=p PRIMARY KEY (id)
+constraint memory_links memory_links_src_id_dst_id_link_type_key kind=u UNIQUE (src_id, dst_id, link_type)
+constraint memory_links memory_links_src_id_fkey kind=f FOREIGN KEY (src_id) REFERENCES memories(id) ON DELETE CASCADE
+constraint memory_links memory_links_weight_check kind=c CHECK (((weight > (0)::double precision) AND (weight <= (1)::double precision)))
+constraint memory_versions memory_versions_change_type_check kind=c CHECK ((change_type = ANY (ARRAY['create'::text, 'update'::text, 'category_change'::text])))
+constraint memory_versions memory_versions_memory_id_fkey kind=f FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+constraint memory_versions memory_versions_pkey kind=p PRIMARY KEY (id)
+constraint model_profile_map model_profile_map_pkey kind=p PRIMARY KEY (profile_id)
+constraint model_profile_map model_profile_map_profile_id_check kind=c CHECK ((profile_id = ANY (ARRAY['premium_reasoning'::text, 'build_strong'::text, 'analysis_efficient'::text, 'routine_lowcost'::text])))
+constraint otel_logs_export_state otel_logs_export_state_pkey kind=p PRIMARY KEY (source)
+constraint otel_logs_hash_salt otel_logs_hash_salt_id_check kind=c CHECK ((id = 1))
+constraint otel_logs_hash_salt otel_logs_hash_salt_pkey kind=p PRIMARY KEY (id)
+constraint otel_metrics_export_state otel_metrics_export_state_id_check kind=c CHECK ((id = 1))
+constraint otel_metrics_export_state otel_metrics_export_state_pkey kind=p PRIMARY KEY (id)
+constraint otel_spans otel_spans_pkey kind=p PRIMARY KEY (trace_id, span_id)
+constraint otel_spans otel_spans_status_check kind=c CHECK ((status = ANY (ARRAY['ok'::text, 'error'::text, 'timeout'::text, 'running'::text])))
+constraint partner_senders partner_senders_pkey kind=p PRIMARY KEY (sender_id, tenant_id)
+constraint pending_channel_requests pending_channel_requests_pkey kind=p PRIMARY KEY (id)
+constraint pending_channel_requests pending_channel_requests_status_check kind=c CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'denied'::text])))
+constraint pending_task_retries pending_task_retries_pkey kind=p PRIMARY KEY (id)
+constraint pending_task_retries pending_task_retries_task_name_agent_name_key kind=u UNIQUE (task_name, agent_name)
+constraint poll_offset poll_offset_pkey kind=p PRIMARY KEY (source)
+constraint rbac_shadow_log rbac_shadow_log_decision_check kind=c CHECK ((decision = ANY (ARRAY['would-deny'::text, 'denied'::text, 'permitted'::text])))
+constraint rbac_shadow_log rbac_shadow_log_pkey kind=p PRIMARY KEY (id)
+constraint restore_log restore_log_integrity_ok_check kind=c CHECK ((integrity_ok = ANY (ARRAY[0, 1])))
+constraint restore_log restore_log_pkey kind=p PRIMARY KEY (id)
+constraint scheduled_tasks scheduled_tasks_pkey kind=p PRIMARY KEY (id)
+constraint scheduled_tasks scheduled_tasks_status_check kind=c CHECK ((status = ANY (ARRAY['active'::text, 'paused'::text])))
+constraint schedules schedules_enabled_check kind=c CHECK ((enabled = ANY (ARRAY[0, 1])))
+constraint schedules schedules_force_send_check kind=c CHECK ((force_send = ANY (ARRAY[0, 1])))
+constraint schedules schedules_pkey kind=p PRIMARY KEY (id)
+constraint schedules schedules_skip_if_busy_check kind=c CHECK ((skip_if_busy = ANY (ARRAY[0, 1])))
+constraint schedules schedules_type_check kind=c CHECK ((type = ANY (ARRAY['task'::text, 'heartbeat'::text, 'command'::text])))
+constraint schema_version schema_version_pkey kind=p PRIMARY KEY (version)
+constraint sessions sessions_pkey kind=p PRIMARY KEY (chat_id)
+constraint skill_files skill_files_pkey kind=p PRIMARY KEY (skill_id, rel_path)
+constraint skill_files skill_files_skill_id_fkey kind=f FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+constraint skill_revision_files skill_revision_files_pkey kind=p PRIMARY KEY (revision_id, rel_path)
+constraint skill_revision_files skill_revision_files_revision_id_fkey kind=f FOREIGN KEY (revision_id) REFERENCES skill_revisions(id) ON DELETE CASCADE
+constraint skill_revisions skill_revisions_action_check kind=c CHECK ((action = ANY (ARRAY['baseline'::text, 'create'::text, 'modify'::text, 'seed'::text, 'delete'::text, 'file_put'::text, 'file_delete'::text, 'file_seed'::text, 'activate'::text, 'revoke'::text, 'reject'::text, 'expire'::text])))
+constraint skill_revisions skill_revisions_author_kind_check kind=c CHECK ((author_kind = ANY (ARRAY['human'::text, 'agent'::text, 'import'::text, 'system'::text, 'auto'::text, 'operator'::text])))
+constraint skill_revisions skill_revisions_has_scripts_check kind=c CHECK ((has_scripts = ANY (ARRAY[0, 1])))
+constraint skill_revisions skill_revisions_pkey kind=p PRIMARY KEY (id)
+constraint skill_revisions skill_revisions_skill_id_seq_key kind=u UNIQUE (skill_id, seq)
+constraint skill_revisions skill_revisions_status_check kind=c CHECK ((status = ANY (ARRAY['activated'::text, 'pending'::text, 'rejected'::text, 'expired'::text])))
+constraint skill_revisions skill_revisions_touches_privilege_check kind=c CHECK ((touches_privilege = ANY (ARRAY[0, 1])))
+constraint skill_tenant_access skill_tenant_access_pkey kind=p PRIMARY KEY (skill_id, tenant_id)
+constraint skill_tenant_access skill_tenant_access_skill_id_fkey kind=f FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+constraint skill_usage skill_usage_pkey kind=p PRIMARY KEY (id)
+constraint skill_usage skill_usage_trigger_type_check kind=c CHECK ((trigger_type = ANY (ARRAY['tool_call'::text, 'skill_read'::text])))
+constraint skills skills_is_global_check kind=c CHECK ((is_global = ANY (ARRAY[0, 1])))
+constraint skills skills_pkey kind=p PRIMARY KEY (id)
+constraint skills skills_status_check kind=c CHECK ((status = ANY (ARRAY['live'::text, 'pending_review'::text, 'disabled'::text, 'expired'::text])))
+constraint span_reads span_reads_context_check kind=c CHECK ((context = ANY (ARRAY['heartbeat'::text, 'search'::text, 'direct'::text])))
+constraint span_reads span_reads_memory_id_fkey kind=f FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+constraint span_reads span_reads_pkey kind=p PRIMARY KEY (id)
+constraint store_file_audit store_file_audit_is_sensitive_check kind=c CHECK ((is_sensitive = ANY (ARRAY[0, 1])))
+constraint store_file_audit store_file_audit_pkey kind=p PRIMARY KEY (id)
+constraint system_config system_config_pkey kind=p PRIMARY KEY (key)
+constraint task_runs task_runs_pkey kind=p PRIMARY KEY (id)
+constraint tenant_agent_availability tenant_agent_availability_enabled_check kind=c CHECK ((enabled = ANY (ARRAY[0, 1])))
+constraint tenant_agent_availability tenant_agent_availability_pkey kind=p PRIMARY KEY (tenant_id, agent_id)
+constraint tenant_agent_availability tenant_agent_availability_tenant_id_fkey kind=f FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+constraint tenant_channel_bindings tenant_channel_bindings_pkey kind=p PRIMARY KEY (agent_id, channel, external_id)
+constraint tenant_channel_bindings tenant_channel_bindings_tenant_id_fkey kind=f FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+constraint tenants tenants_pkey kind=p PRIMARY KEY (id)
+constraint token_usage token_usage_pkey kind=p PRIMARY KEY (id)
+constraint token_usage_cursors token_usage_cursors_pkey kind=p PRIMARY KEY (file_path)
+constraint token_usage_daily token_usage_daily_pkey kind=p PRIMARY KEY (day, agent, model, tenant_id)
+constraint token_usage_monthly token_usage_monthly_pkey kind=p PRIMARY KEY (month, agent, model, tenant_id)
+constraint token_usage_shadow token_usage_shadow_caller_source_check kind=c CHECK ((caller_source = ANY (ARRAY['self_declared'::text, 'token'::text, 'none'::text])))
+constraint token_usage_shadow token_usage_shadow_pkey kind=p PRIMARY KEY (day, category, method, route, caller, caller_source, client, target)
+constraint vault_bindings vault_bindings_pkey kind=p PRIMARY KEY (vault_secret_id, env_var, tenant_id)
+constraint vault_secret_acl vault_secret_acl_pkey kind=p PRIMARY KEY (vault_secret_id, tenant_id, grantee)
+constraint vault_ssh_keys vault_ssh_keys_pkey kind=p PRIMARY KEY (id)
+constraint vault_ssh_servers vault_ssh_servers_pkey kind=p PRIMARY KEY (id)
+constraint vault_ssh_servers vault_ssh_servers_ssh_key_id_fkey kind=f FOREIGN KEY (ssh_key_id) REFERENCES vault_ssh_keys(id)
+constraint workspace_doc_embeddings workspace_doc_embeddings_doc_id_fkey kind=f FOREIGN KEY (doc_id) REFERENCES workspace_docs(id) ON DELETE CASCADE
+constraint workspace_doc_embeddings workspace_doc_embeddings_pkey kind=p PRIMARY KEY (doc_id)
+constraint workspace_docs workspace_docs_content_type_check kind=c CHECK ((content_type = ANY (ARRAY['text'::text, 'code'::text, 'binary'::text])))
+constraint workspace_docs workspace_docs_pkey kind=p PRIMARY KEY (id)
+constraint workspace_docs workspace_docs_type_check kind=c CHECK ((type = ANY (ARRAY['plan'::text, 'brief'::text, 'report'::text, 'notes'::text])))
+extension plpgsql schema=pg_catalog
+extension unaccent schema=public
+extension vector schema=public
+function app.agent() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:c796e616e3e6ff8468022599d5464ec5027883000105e30948391a2113ffd5c8
+function app.auth_login_user(p_username text) kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:e40b412c09a4e6af1c45afe559af70f08f89ee6e3a610b7b5adcfe8539fc3864
+function app.auth_session_create(p_id_hash text, p_user_id bigint, p_username text, p_now bigint, p_user_agent text, p_remote_note text) kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:93dd3dba9db90df17c4e57c6b7e620e58a52e4a9e39f818b7164c71e785cf483
+function app.auth_session_revoke(p_id_hash text) kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:2abb0bef978992cc28329dccee48358956568ba5d9c3937cc9a7c1328d1d7c5d
+function app.auth_user_counts() kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:c9dfb765d08fd5b266b9e8d4323641878cbe01adcec6e6275d71532947287fbd
+function app.job() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:f91b21e9577ddf80779464a4337cc25a8ca146026854d655b5661f7d111db761
+function app.privileged() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:e1d7170e2fe29eb3bd05ac7736f9968a7300c7f367f3152b823aa430575f08c1
+function app.role() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:d1e844da745abd42c66e4385f0123558b9df9032ea4f9abe7f323426c1cb41a6
+function app.tenant() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:1f8fb48056b27cace7cb682e12b2acea78d8df5889c221209f6de971a2c6643d
+function app.user_id() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:bcf4febd3c7a31786cfc0c99c2d19a44da3888d85d407d79ec049ca25e650975
+function public.approvals_decision_guard() kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:ea9a687e88e932fc292d1d6d45ac8609bcfdf3c012429bb852828c10d08b58d5
+function public.fts_bytes_text(b bytea) kind=f secdef=no volatile=i leakproof=no config=- prosrc=sha256:9e3e3b99f2f63cef75d0de47b46fc33614128906182cc9ad1d12918440bf1fcd
+function public.fts_norm(t text) kind=f secdef=no volatile=i leakproof=no config=- prosrc=sha256:4afa5406f265f708c571d86f4283db661c828473cdb5c658fd05ef9dc68fa04f
+function public.marveen_agent_messages_delivered_needs_ts() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:471bad13c83208e7df7230e87b05af3032180b7c88c777bc92fa2decf23e990b
+function public.marveen_artifacts_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:061693af3d185f884d705f9acb1a5065aa79afc51851893fd91e734092bbcc40
+function public.marveen_homoglyph_kanban_cards_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:72b6128fae275973d3a544b2d4c682a56aef77d085738590b33b74d7418ad1f2
+function public.marveen_homoglyph_kanban_comments_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:a438a2a5352aa2f2940077e547849e8b1cf96d3aa570844ee5fd9c99473dbf6a
+function public.marveen_kanban_cards_status_bumps_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:f80a1da150cef5e763359664993bf8c4b6b2ad39d65025d40cd01b39ed905bc5
+function public.unixepoch() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:35cbbabd2e5670975122818399a200586c312323b6c2683f8259b5837788dd9b
+grant agent_active_plans marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_blackboard_tier marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_inflight_turns marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_messages marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_settings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_state marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_tenant_context marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant api_tokens marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant approval_events marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant approvals marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant artifact_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant artifacts marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant auth_sessions marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant autonomy_categories marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant background_tasks marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant channel_allowed_chats marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant channel_credential_baseline marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant claude_plans_registry marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant config_change_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant conversation_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_budgets marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_line_items marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_sources marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant daily_logs marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant dashboard_users marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant device_keys marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant egress_allowlist marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant fleet_blackboard marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant fleet_blackboard_history marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant gate_decision_counts marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant homoglyph_findings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant hook_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_box marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_comments marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_status_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant import_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant import_memories marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant import_sources marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant incoming_events marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_card_events marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_card_labels marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_cards marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_comments marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant labels marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant memories marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_links marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_versions marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant model_profile_map marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_logs_export_state marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_logs_hash_salt marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_metrics_export_state marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_spans marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant partner_senders marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant pending_channel_requests marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant pending_task_retries marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant poll_offset marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant rbac_shadow_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant restore_log marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant scheduled_tasks marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant schedules marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant schema_version marveen_app=SELECT
+grant sessions marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_files marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_revision_files marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_revisions marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_tenant_access marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_usage marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant skills marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant span_reads marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant store_file_audit marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant system_config marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant task_runs marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant tenant_agent_availability marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant tenant_channel_bindings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant tenants marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_cursors marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_daily marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_monthly marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_shadow marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_bindings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_secret_acl marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_ssh_keys marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_ssh_servers marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant workspace_doc_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant workspace_docs marveen_app=SELECT,INSERT,UPDATE,DELETE
+index agent_active_plans_pkey CREATE UNIQUE INDEX agent_active_plans_pkey ON public.agent_active_plans USING btree (agent_id)
+index agent_audit_log_pkey CREATE UNIQUE INDEX agent_audit_log_pkey ON public.agent_audit_log USING btree (id)
+index agent_blackboard_tier_pkey CREATE UNIQUE INDEX agent_blackboard_tier_pkey ON public.agent_blackboard_tier USING btree (agent_id)
+index agent_inflight_turns_pkey CREATE UNIQUE INDEX agent_inflight_turns_pkey ON public.agent_inflight_turns USING btree (agent_id)
+index agent_messages_pkey CREATE UNIQUE INDEX agent_messages_pkey ON public.agent_messages USING btree (id)
+index agent_settings_agent_id_setting_key_key CREATE UNIQUE INDEX agent_settings_agent_id_setting_key_key ON public.agent_settings USING btree (agent_id, setting_key)
+index agent_settings_pkey CREATE UNIQUE INDEX agent_settings_pkey ON public.agent_settings USING btree (id)
+index agent_state_agent_id_state_key_key CREATE UNIQUE INDEX agent_state_agent_id_state_key_key ON public.agent_state USING btree (agent_id, state_key)
+index agent_state_pkey CREATE UNIQUE INDEX agent_state_pkey ON public.agent_state USING btree (id)
+index agent_tenant_context_pkey CREATE UNIQUE INDEX agent_tenant_context_pkey ON public.agent_tenant_context USING btree (agent_id)
+index api_tokens_pkey CREATE UNIQUE INDEX api_tokens_pkey ON public.api_tokens USING btree (id)
+index api_tokens_token_hash_key CREATE UNIQUE INDEX api_tokens_token_hash_key ON public.api_tokens USING btree (token_hash)
+index approval_events_pkey CREATE UNIQUE INDEX approval_events_pkey ON public.approval_events USING btree (id)
+index approvals_pkey CREATE UNIQUE INDEX approvals_pkey ON public.approvals USING btree (id)
+index artifact_embeddings_pkey CREATE UNIQUE INDEX artifact_embeddings_pkey ON public.artifact_embeddings USING btree (artifact_id)
+index artifacts_cloud_url_key CREATE UNIQUE INDEX artifacts_cloud_url_key ON public.artifacts USING btree (cloud_url)
+index artifacts_fts_gin CREATE INDEX artifacts_fts_gin ON public.artifacts USING gin (fts)
+index artifacts_pkey CREATE UNIQUE INDEX artifacts_pkey ON public.artifacts USING btree (id)
+index artifacts_tenant CREATE INDEX artifacts_tenant ON public.artifacts USING btree (tenant_id)
+index auth_sessions_pkey CREATE UNIQUE INDEX auth_sessions_pkey ON public.auth_sessions USING btree (id_hash)
+index autonomy_categories_pkey CREATE UNIQUE INDEX autonomy_categories_pkey ON public.autonomy_categories USING btree (key)
+index background_tasks_pkey CREATE UNIQUE INDEX background_tasks_pkey ON public.background_tasks USING btree (id)
+index channel_allowed_chats_pkey CREATE UNIQUE INDEX channel_allowed_chats_pkey ON public.channel_allowed_chats USING btree (tenant_id, agent_id, provider, chat_id)
+index channel_credential_baseline_pkey CREATE UNIQUE INDEX channel_credential_baseline_pkey ON public.channel_credential_baseline USING btree (tenant_id, agent_id, provider)
+index claude_plans_registry_pkey CREATE UNIQUE INDEX claude_plans_registry_pkey ON public.claude_plans_registry USING btree (id)
+index config_change_log_pkey CREATE UNIQUE INDEX config_change_log_pkey ON public.config_change_log USING btree (id)
+index conversation_log_agent_id_chat_id_direction_message_id_key CREATE UNIQUE INDEX conversation_log_agent_id_chat_id_direction_message_id_key ON public.conversation_log USING btree (agent_id, chat_id, direction, message_id)
+index conversation_log_pkey CREATE UNIQUE INDEX conversation_log_pkey ON public.conversation_log USING btree (id)
+index cost_budgets_pkey CREATE UNIQUE INDEX cost_budgets_pkey ON public.cost_budgets USING btree (id, tenant_id)
+index cost_line_items_dedup_key_key CREATE UNIQUE INDEX cost_line_items_dedup_key_key ON public.cost_line_items USING btree (dedup_key)
+index cost_line_items_pkey CREATE UNIQUE INDEX cost_line_items_pkey ON public.cost_line_items USING btree (id)
+index cost_sources_pkey CREATE UNIQUE INDEX cost_sources_pkey ON public.cost_sources USING btree (id)
+index daily_logs_pkey CREATE UNIQUE INDEX daily_logs_pkey ON public.daily_logs USING btree (id)
+index dashboard_users_pkey CREATE UNIQUE INDEX dashboard_users_pkey ON public.dashboard_users USING btree (id)
+index dashboard_users_username_key CREATE UNIQUE INDEX dashboard_users_username_key ON public.dashboard_users USING btree (lower(username))
+index device_keys_key_hash_key CREATE UNIQUE INDEX device_keys_key_hash_key ON public.device_keys USING btree (key_hash)
+index device_keys_pkey CREATE UNIQUE INDEX device_keys_pkey ON public.device_keys USING btree (id)
+index egress_allowlist_pkey CREATE UNIQUE INDEX egress_allowlist_pkey ON public.egress_allowlist USING btree (id)
+index egress_allowlist_value_type_tenant_id_key CREATE UNIQUE INDEX egress_allowlist_value_type_tenant_id_key ON public.egress_allowlist USING btree (value, type, tenant_id)
+index fleet_blackboard_agent_id_key CREATE UNIQUE INDEX fleet_blackboard_agent_id_key ON public.fleet_blackboard USING btree (agent_id)
+index fleet_blackboard_history_pkey CREATE UNIQUE INDEX fleet_blackboard_history_pkey ON public.fleet_blackboard_history USING btree (id)
+index fleet_blackboard_pkey CREATE UNIQUE INDEX fleet_blackboard_pkey ON public.fleet_blackboard USING btree (id)
+index gate_decision_counts_pkey CREATE UNIQUE INDEX gate_decision_counts_pkey ON public.gate_decision_counts USING btree (gate, decision, reason)
+index homoglyph_findings_pkey CREATE UNIQUE INDEX homoglyph_findings_pkey ON public.homoglyph_findings USING btree (id)
+index hook_audit_log_pkey CREATE UNIQUE INDEX hook_audit_log_pkey ON public.hook_audit_log USING btree (id)
+index idea_box_pkey CREATE UNIQUE INDEX idea_box_pkey ON public.idea_box USING btree (id)
+index idea_comments_pkey CREATE UNIQUE INDEX idea_comments_pkey ON public.idea_comments USING btree (id)
+index idea_status_log_pkey CREATE UNIQUE INDEX idea_status_log_pkey ON public.idea_status_log USING btree (id)
+index idx_aal_agent CREATE INDEX idx_aal_agent ON public.agent_audit_log USING btree (agent_id, created_at DESC)
+index idx_aal_created CREATE INDEX idx_aal_created ON public.agent_audit_log USING btree (created_at DESC)
+index idx_aal_entity CREATE INDEX idx_aal_entity ON public.agent_audit_log USING btree (entity, created_at DESC)
+index idx_aap_last_heartbeat CREATE INDEX idx_aap_last_heartbeat ON public.agent_active_plans USING btree (last_heartbeat)
+index idx_aap_plan_id CREATE INDEX idx_aap_plan_id ON public.agent_active_plans USING btree (plan_id)
+index idx_agent_audit_log_trace CREATE INDEX idx_agent_audit_log_trace ON public.agent_audit_log USING btree (trace_id) WHERE (trace_id IS NOT NULL)
+index idx_agent_messages_status CREATE INDEX idx_agent_messages_status ON public.agent_messages USING btree (status, to_agent)
+index idx_agent_messages_thread CREATE INDEX idx_agent_messages_thread ON public.agent_messages USING btree (from_agent, to_agent, created_at)
+index idx_agent_msg_tenant CREATE INDEX idx_agent_msg_tenant ON public.agent_messages USING btree (tenant_id, status, to_agent)
+index idx_agent_settings_tenant CREATE INDEX idx_agent_settings_tenant ON public.agent_settings USING btree (tenant_id)
+index idx_agent_state_tenant CREATE INDEX idx_agent_state_tenant ON public.agent_state USING btree (tenant_id)
+index idx_api_tokens_agent CREATE INDEX idx_api_tokens_agent ON public.api_tokens USING btree (agent_id, revoked_at)
+index idx_api_tokens_hash CREATE INDEX idx_api_tokens_hash ON public.api_tokens USING btree (token_hash)
+index idx_api_tokens_tenant CREATE INDEX idx_api_tokens_tenant ON public.api_tokens USING btree (tenant_id, role, revoked_at)
+index idx_approval_events_approval CREATE INDEX idx_approval_events_approval ON public.approval_events USING btree (approval_id, created_at)
+index idx_approvals_agent CREATE INDEX idx_approvals_agent ON public.approvals USING btree (agent_id, requested_at)
+index idx_approvals_category_hash CREATE INDEX idx_approvals_category_hash ON public.approvals USING btree (category, content_hash, status)
+index idx_approvals_status CREATE INDEX idx_approvals_status ON public.approvals USING btree (status, requested_at)
+index idx_approvals_tenant CREATE INDEX idx_approvals_tenant ON public.approvals USING btree (tenant_id, requested_at)
+index idx_artifacts_agent_created CREATE INDEX idx_artifacts_agent_created ON public.artifacts USING btree (agent_id, created_at DESC)
+index idx_artifacts_cloud_url CREATE INDEX idx_artifacts_cloud_url ON public.artifacts USING btree (cloud_url) WHERE (cloud_url IS NOT NULL)
+index idx_artifacts_kind CREATE INDEX idx_artifacts_kind ON public.artifacts USING btree (kind)
+index idx_auth_sessions_user CREATE INDEX idx_auth_sessions_user ON public.auth_sessions USING btree (user_id)
+index idx_bg_tasks_agent CREATE INDEX idx_bg_tasks_agent ON public.background_tasks USING btree (agent_id, status)
+index idx_card_labels_label CREATE INDEX idx_card_labels_label ON public.kanban_card_labels USING btree (label_id)
+index idx_channel_allowed_chats_agent CREATE INDEX idx_channel_allowed_chats_agent ON public.channel_allowed_chats USING btree (agent_id, provider)
+index idx_config_change_log_key CREATE INDEX idx_config_change_log_key ON public.config_change_log USING btree (key, created_at)
+index idx_config_change_log_trace CREATE INDEX idx_config_change_log_trace ON public.config_change_log USING btree (trace_id) WHERE (trace_id IS NOT NULL)
+index idx_convlog_agent CREATE INDEX idx_convlog_agent ON public.conversation_log USING btree (agent_id, created_at)
+index idx_cost_line_items_period CREATE INDEX idx_cost_line_items_period ON public.cost_line_items USING btree (charge_period_start, charge_period_end)
+index idx_cost_line_items_source CREATE INDEX idx_cost_line_items_source ON public.cost_line_items USING btree (source_id)
+index idx_daily_logs_date CREATE INDEX idx_daily_logs_date ON public.daily_logs USING btree (agent_id, date)
+index idx_fb_agent CREATE INDEX idx_fb_agent ON public.fleet_blackboard USING btree (agent_id)
+index idx_fb_status CREATE INDEX idx_fb_status ON public.fleet_blackboard USING btree (status)
+index idx_fb_tenant CREATE INDEX idx_fb_tenant ON public.fleet_blackboard USING btree (tenant_id)
+index idx_fb_updated CREATE INDEX idx_fb_updated ON public.fleet_blackboard USING btree (updated_at DESC)
+index idx_fbh_agent CREATE INDEX idx_fbh_agent ON public.fleet_blackboard_history USING btree (agent_id)
+index idx_fbh_created CREATE INDEX idx_fbh_created ON public.fleet_blackboard_history USING btree (created_at DESC)
+index idx_fbh_status CREATE INDEX idx_fbh_status ON public.fleet_blackboard_history USING btree (status)
+index idx_fbh_tenant CREATE INDEX idx_fbh_tenant ON public.fleet_blackboard_history USING btree (tenant_id)
+index idx_hook_audit_agent_id CREATE INDEX idx_hook_audit_agent_id ON public.hook_audit_log USING btree (agent_id, ts DESC)
+index idx_hook_audit_log_trace CREATE INDEX idx_hook_audit_log_trace ON public.hook_audit_log USING btree (trace_id) WHERE (trace_id IS NOT NULL)
+index idx_hook_audit_trigger_source CREATE INDEX idx_hook_audit_trigger_source ON public.hook_audit_log USING btree (trigger_source, ts DESC)
+index idx_hook_audit_ts CREATE INDEX idx_hook_audit_ts ON public.hook_audit_log USING btree (ts DESC)
+index idx_hook_audit_verdict CREATE INDEX idx_hook_audit_verdict ON public.hook_audit_log USING btree (verdict, ts DESC)
+index idx_idea_box_category CREATE INDEX idx_idea_box_category ON public.idea_box USING btree (category)
+index idx_idea_box_status CREATE INDEX idx_idea_box_status ON public.idea_box USING btree (status)
+index idx_idea_box_tenant CREATE INDEX idx_idea_box_tenant ON public.idea_box USING btree (tenant_id)
+index idx_idea_box_tenant_created CREATE INDEX idx_idea_box_tenant_created ON public.idea_box USING btree (tenant_id, created_at DESC)
+index idx_idea_comments_idea CREATE INDEX idx_idea_comments_idea ON public.idea_comments USING btree (idea_id)
+index idx_idea_status_log_idea CREATE INDEX idx_idea_status_log_idea ON public.idea_status_log USING btree (idea_id, created_at)
+index idx_import_audit_source CREATE INDEX idx_import_audit_source ON public.import_audit_log USING btree (source_id, run_at DESC)
+index idx_import_audit_tenant CREATE INDEX idx_import_audit_tenant ON public.import_audit_log USING btree (tenant_id, run_at DESC)
+index idx_import_mem_tenant CREATE INDEX idx_import_mem_tenant ON public.import_memories USING btree (tenant_id, source_id)
+index idx_import_memories_hash CREATE INDEX idx_import_memories_hash ON public.import_memories USING btree (content_hash)
+index idx_import_memories_source CREATE INDEX idx_import_memories_source ON public.import_memories USING btree (source_id)
+index idx_import_shadow CREATE INDEX idx_import_shadow ON public.import_memories USING btree (memory_shadow_id)
+index idx_import_sources_tenant CREATE INDEX idx_import_sources_tenant ON public.import_sources USING btree (tenant_id)
+index idx_incoming_events_source_update CREATE UNIQUE INDEX idx_incoming_events_source_update ON public.incoming_events USING btree (source, update_id)
+index idx_incoming_events_status CREATE INDEX idx_incoming_events_status ON public.incoming_events USING btree (status, created_at)
+index idx_kanban_comments_card CREATE INDEX idx_kanban_comments_card ON public.kanban_comments USING btree (card_id)
+index idx_kanban_events_card CREATE INDEX idx_kanban_events_card ON public.kanban_card_events USING btree (card_id, created_at)
+index idx_kanban_parent CREATE INDEX idx_kanban_parent ON public.kanban_cards USING btree (parent_id)
+index idx_kanban_status CREATE INDEX idx_kanban_status ON public.kanban_cards USING btree (status, archived_at)
+index idx_kanban_status_sort CREATE INDEX idx_kanban_status_sort ON public.kanban_cards USING btree (status, sort_order, created_at DESC) WHERE (archived_at IS NULL)
+index idx_kanban_tenant CREATE INDEX idx_kanban_tenant ON public.kanban_cards USING btree (tenant_id, status, archived_at)
+index idx_memories_agent CREATE INDEX idx_memories_agent ON public.memories USING btree (agent_id, category)
+index idx_memories_tenant CREATE INDEX idx_memories_tenant ON public.memories USING btree (tenant_id, agent_id, category)
+index idx_memory_links_dst CREATE INDEX idx_memory_links_dst ON public.memory_links USING btree (dst_id, weight DESC)
+index idx_memory_links_src CREATE INDEX idx_memory_links_src ON public.memory_links USING btree (src_id, weight DESC)
+index idx_memory_links_traversed CREATE INDEX idx_memory_links_traversed ON public.memory_links USING btree (last_traversed_at)
+index idx_memory_versions_memory CREATE INDEX idx_memory_versions_memory ON public.memory_versions USING btree (memory_id, changed_at DESC)
+index idx_otel_spans_agent CREATE INDEX idx_otel_spans_agent ON public.otel_spans USING btree (agent_id, start_ms)
+index idx_otel_spans_tenant CREATE INDEX idx_otel_spans_tenant ON public.otel_spans USING btree (tenant_id, start_ms)
+index idx_otel_spans_trace CREATE INDEX idx_otel_spans_trace ON public.otel_spans USING btree (trace_id, start_ms)
+index idx_otel_spans_unexported CREATE INDEX idx_otel_spans_unexported ON public.otel_spans USING btree (end_ms) WHERE (exported_at IS NULL)
+index idx_pcr_agent_channel CREATE UNIQUE INDEX idx_pcr_agent_channel ON public.pending_channel_requests USING btree (agent, channel_id) WHERE (status = 'pending'::text)
+index idx_pending_retries_first_attempt CREATE INDEX idx_pending_retries_first_attempt ON public.pending_task_retries USING btree (first_attempt)
+index idx_ps_sender CREATE INDEX idx_ps_sender ON public.partner_senders USING btree (sender_id)
+index idx_ps_tenant CREATE INDEX idx_ps_tenant ON public.partner_senders USING btree (tenant_id)
+index idx_rbac_shadow_log_decision_ts CREATE INDEX idx_rbac_shadow_log_decision_ts ON public.rbac_shadow_log USING btree (decision, ts)
+index idx_rbac_shadow_log_ts CREATE INDEX idx_rbac_shadow_log_ts ON public.rbac_shadow_log USING btree (ts)
+index idx_rl_restored CREATE INDEX idx_rl_restored ON public.restore_log USING btree (restored_at DESC)
+index idx_schedules_status CREATE INDEX idx_schedules_status ON public.schedules USING btree (status)
+index idx_skill_revisions_pending CREATE INDEX idx_skill_revisions_pending ON public.skill_revisions USING btree (status, skill_id)
+index idx_skill_revisions_tenant_created CREATE INDEX idx_skill_revisions_tenant_created ON public.skill_revisions USING btree (tenant_id, created_at)
+index idx_skill_usage_agent CREATE INDEX idx_skill_usage_agent ON public.skill_usage USING btree (agent_id, created_at)
+index idx_skill_usage_skill CREATE INDEX idx_skill_usage_skill ON public.skill_usage USING btree (skill_name, created_at)
+index idx_skills_global CREATE INDEX idx_skills_global ON public.skills USING btree (is_global) WHERE (is_global = 1)
+index idx_skills_tenant CREATE INDEX idx_skills_tenant ON public.skills USING btree (tenant_id, name)
+index idx_span_reads_agent_memory CREATE INDEX idx_span_reads_agent_memory ON public.span_reads USING btree (agent_id, memory_id, read_at DESC)
+index idx_span_reads_memory CREATE INDEX idx_span_reads_memory ON public.span_reads USING btree (memory_id, read_at DESC)
+index idx_sta_tenant CREATE INDEX idx_sta_tenant ON public.skill_tenant_access USING btree (tenant_id)
+index idx_store_file_audit_ts CREATE INDEX idx_store_file_audit_ts ON public.store_file_audit USING btree (created_at)
+index idx_task_runs_ts CREATE INDEX idx_task_runs_ts ON public.task_runs USING btree (ts)
+index idx_tasks_status_next CREATE INDEX idx_tasks_status_next ON public.scheduled_tasks USING btree (status, next_run)
+index idx_tcb_tenant CREATE INDEX idx_tcb_tenant ON public.tenant_channel_bindings USING btree (tenant_id)
+index idx_token_usage_agent CREATE INDEX idx_token_usage_agent ON public.token_usage USING btree (agent)
+index idx_token_usage_agent_ts CREATE INDEX idx_token_usage_agent_ts ON public.token_usage USING btree (agent, "timestamp")
+index idx_token_usage_dedup CREATE UNIQUE INDEX idx_token_usage_dedup ON public.token_usage USING btree (agent, session_id, "timestamp", input_tokens, output_tokens)
+index idx_token_usage_shadow_day CREATE INDEX idx_token_usage_shadow_day ON public.token_usage_shadow USING btree (day)
+index idx_token_usage_tenant CREATE INDEX idx_token_usage_tenant ON public.token_usage USING btree (tenant_id, "timestamp")
+index idx_token_usage_ts CREATE INDEX idx_token_usage_ts ON public.token_usage USING btree ("timestamp")
+index idx_vault_ssh_keys_label CREATE INDEX idx_vault_ssh_keys_label ON public.vault_ssh_keys USING btree (label)
+index idx_vault_ssh_keys_tenant CREATE INDEX idx_vault_ssh_keys_tenant ON public.vault_ssh_keys USING btree (tenant_id)
+index idx_vault_ssh_servers_key CREATE INDEX idx_vault_ssh_servers_key ON public.vault_ssh_servers USING btree (ssh_key_id)
+index idx_vault_ssh_servers_name CREATE INDEX idx_vault_ssh_servers_name ON public.vault_ssh_servers USING btree (name)
+index idx_vault_ssh_servers_tenant CREATE INDEX idx_vault_ssh_servers_tenant ON public.vault_ssh_servers USING btree (tenant_id)
+index idx_workspace_docs_tenant_created CREATE INDEX idx_workspace_docs_tenant_created ON public.workspace_docs USING btree (tenant_id, created_at DESC)
+index import_audit_log_pkey CREATE UNIQUE INDEX import_audit_log_pkey ON public.import_audit_log USING btree (id)
+index import_memories_pkey CREATE UNIQUE INDEX import_memories_pkey ON public.import_memories USING btree (id)
+index import_memories_source_id_file_path_key CREATE UNIQUE INDEX import_memories_source_id_file_path_key ON public.import_memories USING btree (source_id, file_path)
+index import_sources_pkey CREATE UNIQUE INDEX import_sources_pkey ON public.import_sources USING btree (id)
+index incoming_events_pkey CREATE UNIQUE INDEX incoming_events_pkey ON public.incoming_events USING btree (id)
+index kanban_card_events_pkey CREATE UNIQUE INDEX kanban_card_events_pkey ON public.kanban_card_events USING btree (id)
+index kanban_card_labels_pkey CREATE UNIQUE INDEX kanban_card_labels_pkey ON public.kanban_card_labels USING btree (card_id, label_id)
+index kanban_cards_pkey CREATE UNIQUE INDEX kanban_cards_pkey ON public.kanban_cards USING btree (id)
+index kanban_cards_seq_key CREATE UNIQUE INDEX kanban_cards_seq_key ON public.kanban_cards USING btree (seq)
+index kanban_comments_pkey CREATE UNIQUE INDEX kanban_comments_pkey ON public.kanban_comments USING btree (id)
+index labels_pkey CREATE UNIQUE INDEX labels_pkey ON public.labels USING btree (id)
+index memories_fts_gin CREATE INDEX memories_fts_gin ON public.memories USING gin (fts)
+index memories_pkey CREATE UNIQUE INDEX memories_pkey ON public.memories USING btree (id)
+index memory_embeddings_pkey CREATE UNIQUE INDEX memory_embeddings_pkey ON public.memory_embeddings USING btree (memory_id)
+index memory_links_pkey CREATE UNIQUE INDEX memory_links_pkey ON public.memory_links USING btree (id)
+index memory_links_src_id_dst_id_link_type_key CREATE UNIQUE INDEX memory_links_src_id_dst_id_link_type_key ON public.memory_links USING btree (src_id, dst_id, link_type)
+index memory_versions_pkey CREATE UNIQUE INDEX memory_versions_pkey ON public.memory_versions USING btree (id)
+index model_profile_map_pkey CREATE UNIQUE INDEX model_profile_map_pkey ON public.model_profile_map USING btree (profile_id)
+index otel_logs_export_state_pkey CREATE UNIQUE INDEX otel_logs_export_state_pkey ON public.otel_logs_export_state USING btree (source)
+index otel_logs_hash_salt_pkey CREATE UNIQUE INDEX otel_logs_hash_salt_pkey ON public.otel_logs_hash_salt USING btree (id)
+index otel_metrics_export_state_pkey CREATE UNIQUE INDEX otel_metrics_export_state_pkey ON public.otel_metrics_export_state USING btree (id)
+index otel_spans_pkey CREATE UNIQUE INDEX otel_spans_pkey ON public.otel_spans USING btree (trace_id, span_id)
+index partner_senders_pkey CREATE UNIQUE INDEX partner_senders_pkey ON public.partner_senders USING btree (sender_id, tenant_id)
+index pending_channel_requests_pkey CREATE UNIQUE INDEX pending_channel_requests_pkey ON public.pending_channel_requests USING btree (id)
+index pending_task_retries_pkey CREATE UNIQUE INDEX pending_task_retries_pkey ON public.pending_task_retries USING btree (id)
+index pending_task_retries_task_name_agent_name_key CREATE UNIQUE INDEX pending_task_retries_task_name_agent_name_key ON public.pending_task_retries USING btree (task_name, agent_name)
+index poll_offset_pkey CREATE UNIQUE INDEX poll_offset_pkey ON public.poll_offset USING btree (source)
+index rbac_shadow_log_pkey CREATE UNIQUE INDEX rbac_shadow_log_pkey ON public.rbac_shadow_log USING btree (id)
+index restore_log_pkey CREATE UNIQUE INDEX restore_log_pkey ON public.restore_log USING btree (id)
+index scheduled_tasks_pkey CREATE UNIQUE INDEX scheduled_tasks_pkey ON public.scheduled_tasks USING btree (id)
+index schedules_agent CREATE INDEX schedules_agent ON public.schedules USING btree (agent)
+index schedules_enabled CREATE INDEX schedules_enabled ON public.schedules USING btree (enabled)
+index schedules_pkey CREATE UNIQUE INDEX schedules_pkey ON public.schedules USING btree (id)
+index schedules_tenant_id CREATE INDEX schedules_tenant_id ON public.schedules USING btree (tenant_id)
+index schema_version_pkey CREATE UNIQUE INDEX schema_version_pkey ON public.schema_version USING btree (version)
+index sessions_pkey CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (chat_id)
+index skill_files_pkey CREATE UNIQUE INDEX skill_files_pkey ON public.skill_files USING btree (skill_id, rel_path)
+index skill_revision_files_pkey CREATE UNIQUE INDEX skill_revision_files_pkey ON public.skill_revision_files USING btree (revision_id, rel_path)
+index skill_revisions_pkey CREATE UNIQUE INDEX skill_revisions_pkey ON public.skill_revisions USING btree (id)
+index skill_revisions_skill_id_seq_key CREATE UNIQUE INDEX skill_revisions_skill_id_seq_key ON public.skill_revisions USING btree (skill_id, seq)
+index skill_tenant_access_pkey CREATE UNIQUE INDEX skill_tenant_access_pkey ON public.skill_tenant_access USING btree (skill_id, tenant_id)
+index skill_usage_pkey CREATE UNIQUE INDEX skill_usage_pkey ON public.skill_usage USING btree (id)
+index skills_pkey CREATE UNIQUE INDEX skills_pkey ON public.skills USING btree (id)
+index span_reads_pkey CREATE UNIQUE INDEX span_reads_pkey ON public.span_reads USING btree (id)
+index store_file_audit_pkey CREATE UNIQUE INDEX store_file_audit_pkey ON public.store_file_audit USING btree (id)
+index system_config_pkey CREATE UNIQUE INDEX system_config_pkey ON public.system_config USING btree (key)
+index task_runs_pkey CREATE UNIQUE INDEX task_runs_pkey ON public.task_runs USING btree (id)
+index tenant_agent_availability_pkey CREATE UNIQUE INDEX tenant_agent_availability_pkey ON public.tenant_agent_availability USING btree (tenant_id, agent_id)
+index tenant_channel_bindings_pkey CREATE UNIQUE INDEX tenant_channel_bindings_pkey ON public.tenant_channel_bindings USING btree (agent_id, channel, external_id)
+index tenants_pkey CREATE UNIQUE INDEX tenants_pkey ON public.tenants USING btree (id)
+index token_usage_cursors_pkey CREATE UNIQUE INDEX token_usage_cursors_pkey ON public.token_usage_cursors USING btree (file_path)
+index token_usage_daily_pkey CREATE UNIQUE INDEX token_usage_daily_pkey ON public.token_usage_daily USING btree (day, agent, model, tenant_id)
+index token_usage_monthly_pkey CREATE UNIQUE INDEX token_usage_monthly_pkey ON public.token_usage_monthly USING btree (month, agent, model, tenant_id)
+index token_usage_pkey CREATE UNIQUE INDEX token_usage_pkey ON public.token_usage USING btree (id)
+index token_usage_shadow_pkey CREATE UNIQUE INDEX token_usage_shadow_pkey ON public.token_usage_shadow USING btree (day, category, method, route, caller, caller_source, client, target)
+index vault_bindings_pkey CREATE UNIQUE INDEX vault_bindings_pkey ON public.vault_bindings USING btree (vault_secret_id, env_var, tenant_id)
+index vault_secret_acl_pkey CREATE UNIQUE INDEX vault_secret_acl_pkey ON public.vault_secret_acl USING btree (vault_secret_id, tenant_id, grantee)
+index vault_ssh_keys_pkey CREATE UNIQUE INDEX vault_ssh_keys_pkey ON public.vault_ssh_keys USING btree (id)
+index vault_ssh_servers_pkey CREATE UNIQUE INDEX vault_ssh_servers_pkey ON public.vault_ssh_servers USING btree (id)
+index workspace_doc_embeddings_pkey CREATE UNIQUE INDEX workspace_doc_embeddings_pkey ON public.workspace_doc_embeddings USING btree (doc_id)
+index workspace_docs_agent_key CREATE UNIQUE INDEX workspace_docs_agent_key ON public.workspace_docs USING btree (agent_id, doc_key) WHERE (doc_key IS NOT NULL)
+index workspace_docs_agent_tenant CREATE INDEX workspace_docs_agent_tenant ON public.workspace_docs USING btree (agent_id, tenant_id, type)
+index workspace_docs_fts_gin CREATE INDEX workspace_docs_fts_gin ON public.workspace_docs USING gin (fts)
+index workspace_docs_pkey CREATE UNIQUE INDEX workspace_docs_pkey ON public.workspace_docs USING btree (id)
+index workspace_docs_task_ref CREATE INDEX workspace_docs_task_ref ON public.workspace_docs USING btree (task_ref) WHERE (task_ref IS NOT NULL)
+policy agent_active_plans privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy agent_audit_log tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy agent_blackboard_tier privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy agent_blackboard_tier read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy agent_inflight_turns tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy agent_messages tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy agent_settings tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy agent_state tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy agent_tenant_context tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy api_tokens api_tokens_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy api_tokens api_tokens_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged))
+policy api_tokens api_tokens_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy api_tokens api_tokens_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged))
+policy approval_events tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy approvals approvals_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=-
+policy approvals approvals_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (status = 'pending'::text) AND (resolved_by IS NULL) AND (resolved_via IS NULL) AND (resolved_at IS NULL) AND (consumed_at IS NULL) AND (consumed_by IS NULL) AND (consumed_ref IS NULL) AND (used_at IS NULL) AND (used_ref IS NULL)) OR ( SELECT app.privileged() AS privileged))
+policy approvals approvals_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy approvals approvals_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy artifact_embeddings via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM artifacts p WHERE (p.id = artifact_embeddings.artifact_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM artifacts p WHERE (p.id = artifact_embeddings.artifact_id)))
+policy artifacts tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy auth_sessions own_session cmd=ALL permissive=PERMISSIVE roles=public qual=(( SELECT app.privileged() AS privileged) OR (user_id = ( SELECT app.user_id() AS user_id))) with_check=(( SELECT app.privileged() AS privileged) OR (user_id = ( SELECT app.user_id() AS user_id)))
+policy autonomy_categories privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy autonomy_categories read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy background_tasks tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy channel_allowed_chats channel_allowed_chats_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy channel_allowed_chats channel_allowed_chats_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy channel_allowed_chats channel_allowed_chats_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy channel_allowed_chats channel_allowed_chats_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy channel_credential_baseline tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy claude_plans_registry privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy claude_plans_registry read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy config_change_log privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy conversation_log tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy cost_budgets cost_budgets_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy cost_budgets cost_budgets_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy cost_budgets cost_budgets_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy cost_budgets cost_budgets_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy cost_line_items tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy cost_sources privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy cost_sources read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy daily_logs tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy dashboard_users own_row cmd=SELECT permissive=PERMISSIVE roles=public qual=(id = ( SELECT app.user_id() AS user_id)) with_check=-
+policy dashboard_users tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (role <> 'admin'::text)) OR ( SELECT app.privileged() AS privileged))
+policy device_keys device_keys_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy device_keys device_keys_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy device_keys device_keys_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy device_keys device_keys_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy egress_allowlist egress_allowlist_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy egress_allowlist egress_allowlist_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy egress_allowlist egress_allowlist_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy egress_allowlist egress_allowlist_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy fleet_blackboard tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy fleet_blackboard_history tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy gate_decision_counts privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy homoglyph_findings append_only cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=true
+policy homoglyph_findings privileged_all cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy hook_audit_log tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy idea_box tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy idea_comments via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM idea_box p WHERE (p.id = idea_comments.idea_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM idea_box p WHERE (p.id = idea_comments.idea_id)))
+policy idea_status_log via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM idea_box p WHERE (p.id = idea_status_log.idea_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM idea_box p WHERE (p.id = idea_status_log.idea_id)))
+policy import_audit_log tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy import_memories tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy import_sources tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy incoming_events privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy kanban_card_events via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_card_events.card_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_card_events.card_id)))
+policy kanban_card_labels via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_card_labels.card_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_card_labels.card_id)))
+policy kanban_cards tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy kanban_comments via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_comments.card_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM kanban_cards p WHERE (p.id = kanban_comments.card_id)))
+policy labels tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy memories tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy memory_embeddings via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_embeddings.memory_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_embeddings.memory_id)))
+policy memory_links via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=(((EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_links.src_id))) AND (EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_links.dst_id)))) OR ( SELECT app.privileged() AS privileged)) with_check=((EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_links.src_id))) AND (EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_links.dst_id))))
+policy memory_versions via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_versions.memory_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM memories p WHERE (p.id = memory_versions.memory_id)))
+policy model_profile_map privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy model_profile_map read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy otel_logs_export_state privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy otel_logs_hash_salt privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy otel_metrics_export_state privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy otel_spans tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy partner_senders partner_senders_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy partner_senders partner_senders_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy partner_senders partner_senders_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy partner_senders partner_senders_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy pending_channel_requests privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy pending_task_retries privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy poll_offset privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy rbac_shadow_log tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy restore_log privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy scheduled_tasks privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy schedules tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy schema_version privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy schema_version read_all cmd=SELECT permissive=PERMISSIVE roles=public qual=true with_check=-
+policy sessions privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy skill_files own_tenant_skill cmd=ALL permissive=PERMISSIVE roles=public qual=(EXISTS ( SELECT 1 FROM skills s WHERE ((s.id = skill_files.skill_id) AND (((s.tenant_id = ( SELECT app.tenant() AS tenant)) AND (s.is_global = 0)) OR ( SELECT app.privileged() AS privileged))))) with_check=(EXISTS ( SELECT 1 FROM skills s WHERE ((s.id = skill_files.skill_id) AND (((s.tenant_id = ( SELECT app.tenant() AS tenant)) AND (s.is_global = 0)) OR ( SELECT app.privileged() AS privileged)))))
+policy skill_files visible_through_skill cmd=SELECT permissive=PERMISSIVE roles=public qual=(EXISTS ( SELECT 1 FROM skills s WHERE (s.id = skill_files.skill_id))) with_check=-
+policy skill_revision_files via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM skill_revisions p WHERE (p.id = skill_revision_files.revision_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM skill_revisions p WHERE (p.id = skill_revision_files.revision_id)))
+policy skill_revisions tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (NOT (EXISTS ( SELECT 1 FROM skills s WHERE ((s.id = skill_revisions.skill_id) AND (s.is_global = 1)))))) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (NOT (EXISTS ( SELECT 1 FROM skills s WHERE ((s.id = skill_revisions.skill_id) AND (s.is_global = 1)))))) OR ( SELECT app.privileged() AS privileged))
+policy skill_tenant_access own_grants cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy skill_tenant_access privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy skill_usage tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy skills global_or_granted cmd=SELECT permissive=PERMISSIVE roles=public qual=((is_global = 1) OR (EXISTS ( SELECT 1 FROM skill_tenant_access a WHERE ((a.skill_id = skills.id) AND (a.tenant_id = ( SELECT app.tenant() AS tenant)))))) with_check=-
+policy skills tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (is_global = 0)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (is_global = 0)) OR ( SELECT app.privileged() AS privileged))
+policy span_reads via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM memories p WHERE (p.id = span_reads.memory_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM memories p WHERE (p.id = span_reads.memory_id)))
+policy store_file_audit tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy system_config privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy task_runs tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy tenant_agent_availability tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy tenant_channel_bindings tenant_channel_bindings_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy tenant_channel_bindings tenant_channel_bindings_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy tenant_channel_bindings tenant_channel_bindings_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy tenant_channel_bindings tenant_channel_bindings_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy tenants own_tenant cmd=SELECT permissive=PERMISSIVE roles=public qual=((id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy tenants privileged_write cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy token_usage tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy token_usage_cursors privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy token_usage_daily tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy token_usage_monthly tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy token_usage_shadow privileged_only cmd=ALL permissive=PERMISSIVE roles=public qual=( SELECT app.privileged() AS privileged) with_check=( SELECT app.privileged() AS privileged)
+policy vault_bindings vault_bindings_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy vault_bindings vault_bindings_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy vault_bindings vault_bindings_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy vault_bindings vault_bindings_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy vault_secret_acl vault_secret_acl_delete cmd=DELETE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy vault_secret_acl vault_secret_acl_insert cmd=INSERT permissive=PERMISSIVE roles=public qual=- with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy vault_secret_acl vault_secret_acl_select cmd=SELECT permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=-
+policy vault_secret_acl vault_secret_acl_update cmd=UPDATE permissive=PERMISSIVE roles=public qual=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged)) with_check=(((tenant_id = ( SELECT app.tenant() AS tenant)) AND (( SELECT app.role() AS role) IS DISTINCT FROM 'agent'::text)) OR ( SELECT app.privileged() AS privileged))
+policy vault_ssh_keys tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy vault_ssh_servers tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+policy workspace_doc_embeddings via_parent cmd=ALL permissive=PERMISSIVE roles=public qual=((EXISTS ( SELECT 1 FROM workspace_docs p WHERE (p.id = workspace_doc_embeddings.doc_id))) OR ( SELECT app.privileged() AS privileged)) with_check=(EXISTS ( SELECT 1 FROM workspace_docs p WHERE (p.id = workspace_doc_embeddings.doc_id)))
+policy workspace_docs tenant_isolation cmd=ALL permissive=PERMISSIVE roles=public qual=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged)) with_check=((tenant_id = ( SELECT app.tenant() AS tenant)) OR ( SELECT app.privileged() AS privileged))
+relation agent_active_plans kind=r rls=on force=on
+relation agent_audit_log kind=r rls=on force=on
+relation agent_audit_log_id_seq kind=S rls=off force=off
+relation agent_blackboard_tier kind=r rls=on force=on
+relation agent_inflight_turns kind=r rls=on force=on
+relation agent_messages kind=r rls=on force=on
+relation agent_messages_id_seq kind=S rls=off force=off
+relation agent_settings kind=r rls=on force=on
+relation agent_settings_id_seq kind=S rls=off force=off
+relation agent_state kind=r rls=on force=on
+relation agent_state_id_seq kind=S rls=off force=off
+relation agent_tenant_context kind=r rls=on force=on
+relation api_tokens kind=r rls=on force=on
+relation api_tokens_id_seq kind=S rls=off force=off
+relation approval_events kind=r rls=on force=on
+relation approval_events_id_seq kind=S rls=off force=off
+relation approvals kind=r rls=on force=on
+relation artifact_embeddings kind=r rls=on force=on
+relation artifacts kind=r rls=on force=on
+relation auth_sessions kind=r rls=on force=on
+relation autonomy_categories kind=r rls=on force=on
+relation background_tasks kind=r rls=on force=on
+relation channel_allowed_chats kind=r rls=on force=on
+relation channel_credential_baseline kind=r rls=on force=on
+relation claude_plans_registry kind=r rls=on force=on
+relation config_change_log kind=r rls=on force=on
+relation config_change_log_id_seq kind=S rls=off force=off
+relation conversation_log kind=r rls=on force=on
+relation conversation_log_id_seq kind=S rls=off force=off
+relation cost_budgets kind=r rls=on force=on
+relation cost_line_items kind=r rls=on force=on
+relation cost_line_items_id_seq kind=S rls=off force=off
+relation cost_sources kind=r rls=on force=on
+relation daily_logs kind=r rls=on force=on
+relation daily_logs_id_seq kind=S rls=off force=off
+relation dashboard_users kind=r rls=on force=on
+relation dashboard_users_id_seq kind=S rls=off force=off
+relation device_keys kind=r rls=on force=on
+relation device_keys_id_seq kind=S rls=off force=off
+relation egress_allowlist kind=r rls=on force=on
+relation egress_allowlist_id_seq kind=S rls=off force=off
+relation fleet_blackboard kind=r rls=on force=on
+relation fleet_blackboard_history kind=r rls=on force=on
+relation fleet_blackboard_history_id_seq kind=S rls=off force=off
+relation gate_decision_counts kind=r rls=on force=on
+relation homoglyph_findings kind=r rls=on force=on
+relation homoglyph_findings_id_seq kind=S rls=off force=off
+relation hook_audit_log kind=r rls=on force=on
+relation hook_audit_log_id_seq kind=S rls=off force=off
+relation idea_box kind=r rls=on force=on
+relation idea_comments kind=r rls=on force=on
+relation idea_comments_id_seq kind=S rls=off force=off
+relation idea_status_log kind=r rls=on force=on
+relation idea_status_log_id_seq kind=S rls=off force=off
+relation import_audit_log kind=r rls=on force=on
+relation import_audit_log_id_seq kind=S rls=off force=off
+relation import_memories kind=r rls=on force=on
+relation import_sources kind=r rls=on force=on
+relation incoming_events kind=r rls=on force=on
+relation incoming_events_id_seq kind=S rls=off force=off
+relation kanban_card_events kind=r rls=on force=on
+relation kanban_card_events_id_seq kind=S rls=off force=off
+relation kanban_card_labels kind=r rls=on force=on
+relation kanban_cards kind=r rls=on force=on
+relation kanban_cards_seq_seq kind=S rls=off force=off
+relation kanban_comments kind=r rls=on force=on
+relation kanban_comments_id_seq kind=S rls=off force=off
+relation labels kind=r rls=on force=on
+relation memories kind=r rls=on force=on
+relation memories_id_seq kind=S rls=off force=off
+relation memory_embeddings kind=r rls=on force=on
+relation memory_links kind=r rls=on force=on
+relation memory_links_id_seq kind=S rls=off force=off
+relation memory_versions kind=r rls=on force=on
+relation memory_versions_id_seq kind=S rls=off force=off
+relation model_profile_map kind=r rls=on force=on
+relation otel_logs_export_state kind=r rls=on force=on
+relation otel_logs_hash_salt kind=r rls=on force=on
+relation otel_metrics_export_state kind=r rls=on force=on
+relation otel_spans kind=r rls=on force=on
+relation otel_spans_seq_seq kind=S rls=off force=off
+relation partner_senders kind=r rls=on force=on
+relation pending_channel_requests kind=r rls=on force=on
+relation pending_channel_requests_id_seq kind=S rls=off force=off
+relation pending_task_retries kind=r rls=on force=on
+relation pending_task_retries_id_seq kind=S rls=off force=off
+relation poll_offset kind=r rls=on force=on
+relation rbac_shadow_log kind=r rls=on force=on
+relation rbac_shadow_log_id_seq kind=S rls=off force=off
+relation restore_log kind=r rls=on force=on
+relation restore_log_id_seq kind=S rls=off force=off
+relation scheduled_tasks kind=r rls=on force=on
+relation schedules kind=r rls=on force=on
+relation schema_version kind=r rls=on force=on
+relation sessions kind=r rls=on force=on
+relation skill_files kind=r rls=on force=on
+relation skill_revision_files kind=r rls=on force=on
+relation skill_revisions kind=r rls=on force=on
+relation skill_revisions_id_seq kind=S rls=off force=off
+relation skill_tenant_access kind=r rls=on force=on
+relation skill_usage kind=r rls=on force=on
+relation skill_usage_id_seq kind=S rls=off force=off
+relation skills kind=r rls=on force=on
+relation span_reads kind=r rls=on force=on
+relation span_reads_id_seq kind=S rls=off force=off
+relation store_file_audit kind=r rls=on force=on
+relation store_file_audit_id_seq kind=S rls=off force=off
+relation system_config kind=r rls=on force=on
+relation task_runs kind=r rls=on force=on
+relation task_runs_id_seq kind=S rls=off force=off
+relation tenant_agent_availability kind=r rls=on force=on
+relation tenant_channel_bindings kind=r rls=on force=on
+relation tenants kind=r rls=on force=on
+relation token_usage kind=r rls=on force=on
+relation token_usage_cursors kind=r rls=on force=on
+relation token_usage_daily kind=r rls=on force=on
+relation token_usage_id_seq kind=S rls=off force=off
+relation token_usage_monthly kind=r rls=on force=on
+relation token_usage_shadow kind=r rls=on force=on
+relation vault_bindings kind=r rls=on force=on
+relation vault_secret_acl kind=r rls=on force=on
+relation vault_ssh_keys kind=r rls=on force=on
+relation vault_ssh_servers kind=r rls=on force=on
+relation workspace_doc_embeddings kind=r rls=on force=on
+relation workspace_docs kind=r rls=on force=on
+trigger agent_messages_delivered_needs_ts on agent_messages enabled=O CREATE TRIGGER agent_messages_delivered_needs_ts BEFORE UPDATE OF status ON public.agent_messages FOR EACH ROW EXECUTE FUNCTION marveen_agent_messages_delivered_needs_ts()
+trigger approvals_decision_guard on approvals enabled=O CREATE TRIGGER approvals_decision_guard BEFORE UPDATE ON public.approvals FOR EACH ROW EXECUTE FUNCTION approvals_decision_guard()
+trigger artifacts_updated_at on artifacts enabled=O CREATE TRIGGER artifacts_updated_at BEFORE UPDATE ON public.artifacts FOR EACH ROW EXECUTE FUNCTION marveen_artifacts_updated_at()
+trigger homoglyph_kanban_cards_ai on kanban_cards enabled=O CREATE TRIGGER homoglyph_kanban_cards_ai AFTER INSERT ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION marveen_homoglyph_kanban_cards_ai()
+trigger homoglyph_kanban_comments_ai on kanban_comments enabled=O CREATE TRIGGER homoglyph_kanban_comments_ai AFTER INSERT ON public.kanban_comments FOR EACH ROW EXECUTE FUNCTION marveen_homoglyph_kanban_comments_ai()
+trigger kanban_cards_status_bumps_updated_at on kanban_cards enabled=O CREATE TRIGGER kanban_cards_status_bumps_updated_at BEFORE UPDATE OF status ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION marveen_kanban_cards_status_bumps_updated_at()

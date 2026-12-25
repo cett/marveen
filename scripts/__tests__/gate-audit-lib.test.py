@@ -46,7 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
 REPO = os.path.dirname(SCRIPTS)
 REAL_HOOKS = os.path.join(SCRIPTS, 'hooks')
-MIGRATIONS = os.path.join(REPO, 'src', 'migrations')
+MIGRATIONS = os.path.join(HERE, 'fixtures', 'sqlite-ddl')
 
 sys.path.insert(0, HERE)
 # The library under test comes from an isolated install root (a copy with an empty store): a real PostgreSQL marker in this

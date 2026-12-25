@@ -452,7 +452,7 @@ before each test, so these tests need a throwaway server (see "The test database
 
 ## What the facade does not cover
 
-The migration runner (`db-migrations.ts`) and `config.ts` use their own connections and do not go through the
+The migration runner (`db-migrations-pg.ts`) and `config.ts` use their own connections and do not go through the
 lock. The channel coordinator is a separate process. Neither is serialized by `dbx.tx`.
 
 A write on the RAW connection (`db.prepare(...).run()`, `db.transaction(...)()`) is not serialized by the lock
@@ -544,9 +544,9 @@ changed baseline builds a new template. Building and cloning run under one advis
 a template another session is using), and a template is built under a temporary name and renamed when complete. A
 `bigint` is read as a JS number and a value beyond `Number.MAX_SAFE_INTEGER` throws instead of rounding.
 
-`src/__tests__/pg/baseline-parity.pg.test.ts` compares the baseline with the SQLite chain (tables, columns, keys,
-`CHECK`s, indexes, triggers) and runs its own mutants: DDL changes inside a rolled-back transaction that the comparison
-must report. Nothing in `src/` uses PostgreSQL yet; the facade has one working backend, SQLite.
+`src/__tests__/pg/schema-snapshot.pg.test.ts` holds the schema of the baseline (tables, columns, keys, `CHECK`s, indexes,
+triggers, policies, functions) as a fixture, with mutants: DDL changes inside a rolled-back transaction that the comparison
+must report. The SQLite migration chain it used to be compared with was removed.
 
 ## The PostgreSQL adapter
 
@@ -630,11 +630,10 @@ a moment.
 one was tried and dropped: the rows a test writes through the raw handle are invisible to the reads that go to PG, and
 it hides exactly the leaks this mode exists to find.
 
-**The seed.** The baseline carries the rows the SQLite migration chain seeds (the default tenant, `system_config`, the
+**The seed.** The baseline carries the rows of the six seeded tables (the default tenant, `system_config`, the
 autonomy categories, `model_profile_map`, the egress allowlist, the telemetry export state) and the `unixepoch()`
-function, so a clone looks like a migrated SQLite database. The block is generated from the migrated SQLite chain by
-`scripts/generate-pg-baseline-seed.ts` (never typed by hand), and `seed-parity.pg.test.ts` holds the two to each other,
-table by table, with mutants.
+function. The row counts are pinned in `seed-parity.pg.test.ts`, and the block's text is pinned by the migration pins
+(`migrations-pg-pins.test.ts`); a change to the seed has to change both on purpose.
 
 ### The synchronous caches on PostgreSQL
 

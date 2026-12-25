@@ -90,7 +90,7 @@ jobs:
         # dist/ must be cached together with .tsbuildinfo: a fresh runner has no
         # dist/ at all, and if tsc's incremental state (restored from cache)
         # believes the sources are already compiled, it emits nothing -- the
-        # later `cp -r src/migrations dist/migrations` then fails because dist/
+        # later `cp -r src/migrations-pg dist/migrations-pg` then fails because dist/
         # was never created. Caching both under the same key keeps them in sync.
         uses: actions/cache@v4
         with:
@@ -799,8 +799,8 @@ jobs:
             command: npm run test:app-role -- --shard=1/2 --passWithNoTests=false
           - name: app-2
             command: npm run test:app-role -- --shard=2/2 --passWithNoTests=false
-    # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ against the
-    # SQLite migration chain, its mutants, and the PG test harness. They have a config of their own, outside the default
+    # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ (its schema
+    # snapshot, pins and behaviour cells) and the PG test harness. They have a config of their own, outside the default
     # vitest run; this job gives them a throwaway PostgreSQL 16 service container.
     # A missing or unreachable server fails the job, it never skips the tests. No other job depends on it, but the
     # gate `pg-parity` aggregates it: a red pg-suite is a red gate, and so a red `test`; a flaky service container is a re-run.

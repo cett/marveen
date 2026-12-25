@@ -1,8 +1,8 @@
-// The marveen_fts configuration, the normalizer and the bytea wrapper, against FTS5 (phase 3, c1). PostgreSQL only: the
-// SQLite side of every differential is an in-memory FTS5 table of the same test, so the two engines are compared on the
-// same input in the same run. The preflight is tested on throwaway databases (a missing extension, a non-UTF8 encoding).
+// The marveen_fts configuration, the normalizer and the bytea wrapper (phase 3, c1). PostgreSQL only. The hit sets of the
+// differential cells are literals: the sets FTS5 (unicode61) returned for the same docs and probes, recorded when the two
+// engines were still compared live. A change of the PostgreSQL side that moves a hit set fails here, and the literal says
+// what the old engine answered. The preflight is tested on throwaway databases (a missing extension, a non-UTF8 encoding).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import Database from 'better-sqlite3'
 import pg from 'pg'
 import { createPgTestDb, pgTestUrl, type PgTestDb } from '../helpers/pg-test-db.js'
 import { pgPreflight, PgPreflightError } from '../../db/pg/preflight.js'
@@ -37,27 +37,18 @@ async function pgHits(docs: string[], probe: string): Promise<number[]> {
   }
 }
 
-/** The same question on SQLite FTS5 (default unicode61 tokenizer), for the same docs. */
-function sqliteHits(docs: string[], probe: string): number[] {
-  const s = new Database(':memory:')
-  try {
-    s.exec('CREATE VIRTUAL TABLE f USING fts5(body)')
-    const ins = s.prepare('INSERT INTO f (rowid, body) VALUES (?, ?)')
-    docs.forEach((d, i) => ins.run(i + 1, d))
-    return (s.prepare('SELECT rowid FROM f WHERE f MATCH ? ORDER BY rowid').all(`${probe}*`) as Array<{ rowid: number }>)
-      .map((r) => Number(r.rowid))
-  } finally {
-    s.close()
-  }
-}
+/** Hit sets of FTS5 (unicode61) for the accent docs below, by probe: the documents are numbered in the order they are inserted. */
+const FTS5_ACCENT: Record<string, number[]> = { a: [1, 2], e: [3, 4], i: [5, 6], o: [7, 8, 9, 10, 11, 12], u: [13, 14, 15, 16, 17, 18] }
+/** The hit set of FTS5 for the one-word probes of the punctuation text (a single document, number 1). */
+const FTS5_WORD_HIT = [1]
 
-describe('the accent fold: nine Hungarian letters, both cases, against FTS5', () => {
+describe('the accent fold: nine Hungarian letters, both cases, against the pinned FTS5 hit sets', () => {
   // Each letter in its own doc, lower and upper case. The probe is the ASCII vowel the letter folds to.
   const letters = ['á', 'é', 'í', 'ó', 'ö', 'ő', 'ú', 'ü', 'ű']
   const docs = letters.flatMap((l) => [l, l.toUpperCase()])
-  it('the hit sets of every vowel probe are the same on PostgreSQL and FTS5', async () => {
+  it('the hit set of every vowel probe is the one FTS5 gave', async () => {
     for (const probe of ['a', 'e', 'i', 'o', 'u']) {
-      expect(await pgHits(docs, probe)).toEqual(sqliteHits(docs, probe))
+      expect(await pgHits(docs, probe), `probe ${probe}`).toEqual(FTS5_ACCENT[probe])
     }
   })
 
@@ -70,14 +61,12 @@ describe('the accent fold: nine Hungarian letters, both cases, against FTS5', ()
   })
 })
 
-describe('punctuation: the same words are found on both engines', () => {
+describe('punctuation: every word of the text is found, as FTS5 found it', () => {
   const doc = 'serper.dev rank-check a_b http://x.hu/p?q=1 jo@ex.com'
   const words = ['serper', 'dev', 'rank', 'check', 'a', 'b', 'http', 'x', 'hu', 'p', 'q', 'jo', 'ex', 'com']
-  it('every word of the text is found, and the same way as FTS5 finds it', async () => {
+  it('every word of the text is found on PostgreSQL, with the FTS5 hit set', async () => {
     for (const w of words) {
-      const pgs = await pgHits([doc], w)
-      expect(pgs, `word ${w}`).toEqual(sqliteHits([doc], w))
-      expect(pgs, `word ${w}`).toEqual([1])
+      expect(await pgHits([doc], w), `word ${w}`).toEqual(FTS5_WORD_HIT)
     }
   })
 })
@@ -117,8 +106,8 @@ describe('size: a 2 MB text indexes, and the 300000-character cap is the pinned 
               to_tsvector(${CFG}, fts_norm($1)) @@ to_tsquery(${CFG}, 'tailzzz:*') AS tail`,
       [text],
     )
+    // the recorded FTS5 answer for the tail word is the one document (hit set [1]): FTS5 indexes it, this side does not
     expect(r.rows[0]).toEqual({ lead: true, tail: false })
-    expect(sqliteHits([text], 'tailzzz')).toEqual([1])
   })
 })
 

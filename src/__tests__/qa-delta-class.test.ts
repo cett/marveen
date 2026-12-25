@@ -84,7 +84,7 @@ function baseCommit() {
   put('src/a.ts', 'export const a = 1\nexport const b = 2\n')
   put('src/__tests__/a.test.ts', "import { it } from 'vitest'\nit('x', () => {})\n")
   put('docs/guide.md', lines(4, 'doc'))
-  put('src/migrations/0001_init.sql', 'CREATE TABLE t (id INTEGER);\n')
+  put('src/migrations-pg/0001_init.sql', 'CREATE TABLE t (id INTEGER);\n')
   put('scripts/hooks/guard.py', lines(5, 'guard'))
   put('tools/qa/tool.mjs', lines(5, 'tool'))
   put('.github/workflows/ci.yml', lines(3, 'ci'))
@@ -100,8 +100,8 @@ describe('classifyPath', () => {
     ['src/web/routes/skills.ts', 'src'],
     ['web/app.js', 'src'],
     ['scripts/ci-vitest-related.sh', 'src'],
-    ['src/migrations/0095_skill_revision_prev_state.sql', 'migracio'],
-    ['src/migrations/README.md', 'src'],
+    ['src/migrations-pg/0095_skill_revision_prev_state.sql', 'migracio'],
+    ['src/migrations-pg/README.md', 'src'],
     ['src/__tests__/qa-t1.test.ts', 'teszt'],
     ['src/foo.test.ts', 'teszt'],
     ['src/foo.spec.mts', 'teszt'],
@@ -165,7 +165,7 @@ describe('classifyPath', () => {
   })
 
   it('a migration wins over everything: the .sql in src/migrations is never a test or src', () => {
-    expect(classify('src/migrations/0001_x.sql')).toBe('migracio')
+    expect(classify('src/migrations-pg/0001_x.sql')).toBe('migracio')
   })
 })
 
@@ -210,7 +210,7 @@ describe('parseDelta and summarize (no git)', () => {
     const r = summarize([
       { path: 'docs/was-src.md', oldPath: 'src/was-src.ts', status: 'R', added: 2, deleted: 3, binary: false },
       { path: 'docs/was-gate.md', oldPath: 'scripts/hooks/was-gate.py', status: 'R', added: 0, deleted: 0, binary: false },
-      { path: 'docs/was-mig.md', oldPath: 'src/migrations/0002_was.sql', status: 'R', added: 0, deleted: 0, binary: false },
+      { path: 'docs/was-mig.md', oldPath: 'src/migrations-pg/0002_was.sql', status: 'R', added: 0, deleted: 0, binary: false },
     ])
     expect(r.srcLinesChanged).toBe(5)
     expect(r.touchesGateFiles).toBe(true)
@@ -226,7 +226,7 @@ describe('deltaClass on a throwaway repository', () => {
     put('src/a.ts', 'export const a = 1\nexport const b = 2\nexport async function f() {\n  return await Promise.resolve(3)\n}\n')
     put('src/__tests__/a.test.ts', "import { it } from 'vitest'\nit('x', async () => { await Promise.resolve() })\n")
     put('docs/guide.md', lines(4, 'doc') + 'one more\n')
-    put('src/migrations/0002_more.sql', 'CREATE TABLE u (id INTEGER);\n')
+    put('src/migrations-pg/0002_more.sql', 'CREATE TABLE u (id INTEGER);\n')
     put('scripts/hooks/guard.py', lines(5, 'guard') + 'extra\n')
     put('tools/qa/tool.mjs', lines(5, 'tool') + 'async function g() { await 1 }\n')
     put('.github/workflows/ci.yml', lines(3, 'ci') + 'more\n')
@@ -245,7 +245,7 @@ describe('deltaClass on a throwaway repository', () => {
       ['src/a.ts', 'M', 'src'],
       ['src/edit-new.ts', 'R', 'src'],
       ['src/gone.ts', 'D', 'src'],
-      ['src/migrations/0002_more.sql', 'A', 'migracio'],
+      ['src/migrations-pg/0002_more.sql', 'A', 'migracio'],
       ['tools/qa/move.mjs', 'R', 'ci/tools'],
       ['tools/qa/tool.mjs', 'M', 'ci/tools'],
     ])
@@ -257,7 +257,7 @@ describe('deltaClass on a throwaway repository', () => {
     expect(byPath(r, 'src/gone.ts')).toMatchObject({ added: 0, deleted: 6 })
     expect(byPath(r, 'tools/qa/move.mjs')).toMatchObject({ oldPath: 'src/move.ts', oldClass: 'src', added: 0, deleted: 0 })
     expect(r.srcLinesChanged).toBe(3 + 2 + 6)
-    expect(r.migrations).toEqual(['src/migrations/0002_more.sql'])
+    expect(r.migrations).toEqual(['src/migrations-pg/0002_more.sql'])
     expect(r.touchesGateFiles).toBe(true)
     expect(r.testsOnly).toBe(false)
     expect(r.docsOnly).toBe(false)
@@ -335,10 +335,10 @@ describe('deltaClass on a throwaway repository', () => {
 
   it('a migration is reported by path, a changed (not added) one too', () => {
     const base = baseCommit()
-    put('src/migrations/0001_init.sql', 'CREATE TABLE t (id INTEGER, name TEXT);\n')
+    put('src/migrations-pg/0001_init.sql', 'CREATE TABLE t (id INTEGER, name TEXT);\n')
     commit('edit a shipped migration')
     const r = delta(repo, base, { tsRoot: REPO_ROOT })
-    expect(r.migrations).toEqual(['src/migrations/0001_init.sql'])
+    expect(r.migrations).toEqual(['src/migrations-pg/0001_init.sql'])
     expect(r.counts.migracio).toBe(1)
   })
 

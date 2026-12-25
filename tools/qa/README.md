@@ -89,7 +89,7 @@ no commit).
 | `depsChanged` | a `package.json` or `package-lock.json` (any directory, so `tools/eslint` and `tools/codemod` too) is in the delta, either path of a rename. Data only: the class stays `ci/tools`, and the lines of a lock file are not in `srcLinesChanged` (thousands of them would bury the number) |
 | `dirty` | a tracked file has an uncommitted change (the awaits are read from the working tree, the rest from the commits) |
 
-Classes, first matching rule wins: `migracio` (`src/migrations/*.sql`), `kapu-fajl` (`scripts/hooks/` and
+Classes, first matching rule wins: `migracio` (`src/migrations-pg/*.sql`), `kapu-fajl` (`scripts/hooks/` and
 `scripts/lib/` except tests, a `scripts/` file with "gate" in its name, the gate-adjacent scripts and sources
 `self-pace-gate.mjs` guards, the secret-gate workflow), `teszt` (`__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`,
 `test/` and `tests/` directories), `docs` (`*.md`, `LICENSE`, and prose or assets under `docs/`: txt, rst, images,

@@ -140,7 +140,7 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
 
     // Stuck scheduled tasks: active tasks whose next_run was more than 10 minutes ago.
     // NOTE: this reads the legacy `scheduled_tasks` table (Telegram-era API,
-    // superseded by the `schedules` table -- see src/migrations/0029_schedules.sql),
+    // superseded by the `schedules` table -- see the schedules table in src/migrations-pg/0001_baseline.sql),
     // which nothing writes to anymore and has no tenant_id column at all, so
     // it cannot be tenant-scoped and is left as a fleet-level figure. Wiring
     // this up against the live `schedules` table's actual stuck/watchdog state
