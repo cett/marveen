@@ -11,10 +11,12 @@ import {
   getFederationConfig,
   identifyFederationCaller,
 } from '../web/federation/config.js'
-import { getFederationConfigRaw } from '../db/federation.js'
+import { FEDERATION_CONFIG_KEY, getFederationConfigRaw } from '../db/federation.js'
+import { dbx } from '../db.js'
 import { checkBearerToken } from '../web/dashboard-auth.js'
 import type { RouteContext } from '../web/routes/types.js'
-import { useTestDb } from './helpers/with-test-db.js'
+import { useTestDb, testDbMode } from './helpers/with-test-db.js'
+import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
 
 // The peer mutations (add, patch, remove, rotate) are read-modify-writes of the whole stored document. Since the
 // write became an awaited one, two requests in flight at once must still both land: each reads what the other
@@ -57,6 +59,32 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
 const storedPeers = (): Array<Record<string, unknown>> => JSON.parse(getFederationConfigRaw()!).peers as Array<Record<string, unknown>>
 const storedIds = (): string[] => storedPeers().map((p) => p.id as string).sort()
 const add = (id: string) => call('POST', '/api/federation/peers', { id, baseUrl: `https://${id}.example.ts.net` })
+
+// Two requests in flight at once, in a FIXED commit order. PostgreSQL does not promise that the request issued first
+// commits first, so a cell that expects an order holds the config lock (the advisory lock updateSystemConfig takes
+// first), starts each request only when the previous one is seen waiting on it, and then lets them go.
+async function overlapInOrder<A, B>(first: () => Promise<A>, second: () => Promise<B>): Promise<[A, B]> {
+  if (testDbMode() !== 'pg') return Promise.all([first(), second()])
+  const il = interleave()
+  il.hold('locked')
+  const holder = dbx.tx(async (tx) => {
+    await tx.run('SELECT pg_advisory_xact_lock(hashtext(?))', `sysconfig:${FEDERATION_CONFIG_KEY}`)
+    await il.pass('locked')
+  })
+  await il.reached('locked')
+  let both: Promise<[A, B]>
+  try {
+    const a = first()
+    await waitBlockedOnLock(dbx, 1)
+    const b = second()
+    both = Promise.all([a, b])
+    await waitBlockedOnLock(dbx, 2)
+  } finally {
+    il.open('locked')
+  }
+  await holder
+  return both
+}
 
 useTestDb()
 
@@ -113,22 +141,23 @@ describe('overlapping peer mutations all land', () => {
 
   it('two rotations at once: the stored token is the last one handed out, never a token nobody got', async () => {
     await _seedFederationConfigForTest({ enabled: true, peers: [peer('arthur', { inboundToken: IN_TOKEN })] })
-    const [r1, r2] = await Promise.all([
-      call('POST', '/api/federation/peers/arthur/rotate-inbound-token'),
-      call('POST', '/api/federation/peers/arthur/rotate-inbound-token'),
-    ])
+    const rotate = () => call('POST', '/api/federation/peers/arthur/rotate-inbound-token')
+    const [r1, r2] = await overlapInOrder(rotate, rotate)
     expect(r1.json.inboundToken).not.toBe(r2.json.inboundToken)
     expect(storedPeers()[0]!.inboundToken).toBe(r2.json.inboundToken)
   })
 
-  it('a removal and a rotation of the same peer at once: the peer does not come back', async () => {
+  it.each([
+    { order: 'removal first', rotateStatus: 404 }, // the rotation runs after the removal and sees no such peer
+    { order: 'rotation first', rotateStatus: 200 }, // the removal runs last and takes the rotated peer away
+  ])('a removal and a rotation of the same peer at once, $order: the peer does not come back', async ({ order, rotateStatus }) => {
     await _seedFederationConfigForTest({ enabled: true, peers: [peer('arthur', { inboundToken: IN_TOKEN })] })
-    const [removed, rotated] = await Promise.all([
-      call('DELETE', '/api/federation/peers/arthur'),
-      call('POST', '/api/federation/peers/arthur/rotate-inbound-token'),
-    ])
-    expect(removed.statusCode).toBe(200)
-    expect(rotated.statusCode).toBe(404) // it ran after the removal and saw no such peer
+    const remove = () => call('DELETE', '/api/federation/peers/arthur')
+    const rotate = () => call('POST', '/api/federation/peers/arthur/rotate-inbound-token')
+    const statuses = order === 'removal first'
+      ? (await overlapInOrder(remove, rotate)).map((r) => r.statusCode)
+      : (await overlapInOrder(rotate, remove)).map((r) => r.statusCode).reverse()
+    expect(statuses).toEqual([200, rotateStatus]) // [removal, rotation]
     expect(storedPeers()).toEqual([])
     expect(getFederationConfig().peers).toEqual([])
   })
