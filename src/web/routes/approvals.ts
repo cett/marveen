@@ -375,7 +375,8 @@ export async function tryHandleApprovals(ctx: RouteContext): Promise<boolean> {
     // aggregates (the oldest-pending row would be another agent's request).
     if (ctx.role === 'fleet_agent') {
       if (agent_id !== undefined && denyForeignAgent(ctx, agent_id)) return true
-      const own = { agent_id: ctx.tokenAgentId, category, status, content_hash }
+      // The scope is the exact identifier; category and status stay the caller's own filters.
+      const own = { own_agent_id: ctx.tokenAgentId ?? '', category, status, content_hash }
       json(res, { items: await listApprovals({ ...own, limit, offset }), total: await countApprovals(own), offset, limit, counts: {}, oldest_pending: null, window_s: APPROVAL_CONSUME_WINDOW_S })
       return true
     }

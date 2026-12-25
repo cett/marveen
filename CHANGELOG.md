@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Approvals: the own list of an agent token
+
+- **[API]** `GET /api/approvals` with an agent token matches the token's agent identifier exactly, in the list and in its total; the `agent` search of the other callers is unchanged.
+
 ### PostgreSQL: a late read cannot undo a newer system setting
 
 - On PostgreSQL, the in-memory copy of the system settings could take back a change that had already been saved. A read of a setting that finished after a newer save of the same setting, or a full reload that started before the save, put the old value back. A read now applies only if no newer read of that setting, and no newer full reload, has been applied. SQLite is unchanged.

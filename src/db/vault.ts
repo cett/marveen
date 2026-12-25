@@ -746,7 +746,10 @@ export async function createApprovalOnce(params: Parameters<typeof createApprova
 // re-filtered the (unpaginated, up-to-500) result set itself; once the UI
 // switches to server-side pagination that client-side re-filter goes away,
 // so the DB filter must implement the same substring semantics.
+// own_agent_id is not a search filter but the scope the server sets (a caller's own list): the whole
+// identifier, compared exactly, as GET /api/approvals/:id does. Present but empty matches no row.
 function approvalsWhere(opts: {
+  own_agent_id?: string
   agent_id?: string
   category?: string
   status?: string
@@ -755,6 +758,7 @@ function approvalsWhere(opts: {
 }): { where: string; params: unknown[] } {
   const conditions: string[] = []
   const params: unknown[] = []
+  if (opts.own_agent_id !== undefined) { conditions.push('agent_id = ?'); params.push(opts.own_agent_id) }
   if (opts.agent_id) { conditions.push(likeNoCase('agent_id', '?')); params.push(likeContains(opts.agent_id)) }
   if (opts.category) { conditions.push(likeNoCase('category', '?')); params.push(likeContains(opts.category)) }
   if (opts.status) { conditions.push('status = ?'); params.push(opts.status) }
@@ -767,6 +771,7 @@ function approvalsWhere(opts: {
 }
 
 export async function listApprovals(opts: {
+  own_agent_id?: string
   agent_id?: string
   category?: string
   status?: string
@@ -782,6 +787,7 @@ export async function listApprovals(opts: {
 }
 
 export async function countApprovals(opts: {
+  own_agent_id?: string
   agent_id?: string
   category?: string
   status?: string
