@@ -15,9 +15,8 @@
 // the bootstrap (channel-coordinator.ts) has already moved it out of process.env. Nothing here reads or logs it.
 import { assertPgOnlyEntry } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
-import { closeDatabase } from '../db/connection.js'
 
-export type CoordinatorBackend = 'sqlite' | 'pg'
+export type CoordinatorBackend = 'pg'
 
 let booted: CoordinatorBackend | null = null
 
@@ -37,5 +36,4 @@ export async function closeCoordinatorDb(): Promise<void> {
   const was = booted
   booted = null
   if (was === 'pg') await closePgBackend()
-  else if (was === 'sqlite') closeDatabase()
 }

@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   dbx, createTenant, createAgentMessage, claimPendingForAgent, closeMessagesWithoutDelivery,
   getAgentConversationThreads, upsertBlackboard, markBlackboardStale, findBlackboardRowByAgent,
-  listBlackboardHistory, setTenantAgentAvailability, resolveAgentOwningTenantId, resolveAgentOwningTenantIdSync,
+  listBlackboardHistory, setTenantAgentAvailability, resolveAgentOwningTenantId,
 } from '../db.js'
 import { dbxDialect } from '../db/facade.js'
 import { readFileSync } from 'node:fs'
@@ -422,35 +422,5 @@ describe('setTenantAgentAvailability: availability and context in one step', () 
     const seen = spyFacade()
     await setTenantAgentAvailability('acme', 'agent-t', false)
     expect(seen.filter((s) => /tenant_agent_availability|agent_tenant_context/.test(s))).toEqual([])
-  })
-})
-
-describe('resolveAgentOwningTenantIdSync: the boot twin agrees with the asynchronous resolver', () => {
-  // SQLite-only by design (boot-twin): the synchronous resolver reads the SQLite handle at start-up, before the async
-  // facade is in use. On PostgreSQL it is never called, so there is nothing to agree with; the cell skips there by name.
-  it.runIf(testDbMode() === 'sqlite')('main agent of a tenant, agent enabled for a tenant, enabled for two, disabled, unknown', async () => {
-    await createTenant('acme', 'Acme')
-    await createTenant('beta', 'Beta')
-    await dbx.run("UPDATE tenants SET main_agent_id = 'coordinator' WHERE id = 'beta'")
-    await setTenantAgentAvailability('acme', 'worker', true)
-    await setTenantAgentAvailability('acme', 'shared', true)
-    await setTenantAgentAvailability('beta', 'shared', true)
-    await setTenantAgentAvailability('acme', 'off', false)
-    // a main agent that is also enabled elsewhere resolves to the tenant it coordinates
-    await setTenantAgentAvailability('acme', 'coordinator', true)
-    for (const agent of ['coordinator', 'worker', 'shared', 'off', 'nobody']) {
-      expect(resolveAgentOwningTenantIdSync(agent), agent).toBe(await resolveAgentOwningTenantId(agent))
-    }
-    expect(resolveAgentOwningTenantIdSync('coordinator')).toBe('beta')
-    expect(resolveAgentOwningTenantIdSync('worker')).toBe('acme')
-    expect(resolveAgentOwningTenantIdSync('off')).toBe('default')
-  })
-})
-
-describe('the boot import of the agent settings uses the twin', () => {
-  it('db/index.ts stamps the imported rows with the synchronous resolver, never the asynchronous one', () => {
-    const text = readFileSync(join(import.meta.dirname, '..', 'db', 'index.ts'), 'utf-8')
-    expect(text).toMatch(/importAgentSettingsFromFile\(key, raw as Record<string, unknown>, resolveAgentOwningTenantIdSync\)/)
-    expect(text).not.toMatch(/\bresolveAgentOwningTenantId\b(?!Sync)/)
   })
 })

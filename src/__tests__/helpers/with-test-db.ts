@@ -19,7 +19,7 @@
 // any transaction; they belong to the backend epoch (cache-owner.ts), so the next test never reads this test's cache.
 
 import { beforeEach, afterEach, expect } from 'vitest'
-import { db, dbx, type Dbx } from '../../db.js'
+import { dbx, type Dbx } from '../../db.js'
 import { useDbxBackend } from '../../db/facade.js'
 import { createPgDbx } from '../../db/pg/index.js'
 import { loadSystemConfigCacheAsync } from '../../db/config-cache.js'
@@ -116,7 +116,6 @@ export function useTestDb(): { dbx: Dbx } {
   })
   afterEach(async () => {
     resetDbTestState()
-    try { db?.close() } catch { /* never opened, or closed by the test */ }
     const toClose = current
     current = undefined
     ownerDdlPool = undefined

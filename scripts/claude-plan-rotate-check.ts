@@ -40,17 +40,31 @@ import { fileURLToPath } from 'node:url'
 import { decideAndRecord } from '../src/claude-plan-rotate-heartbeat.js'
 import { readClaudePlans } from '../src/web/claude-plans.js'
 import { readClaudePlansState, writeClaudePlansState } from '../src/web/claude-plans-state.js'
-import { getEffectiveSettingValue } from '../src/settings-store.js'
+import { rotationGateOpen } from '../src/claude-plan-rotate-gate.js'
 import { MAIN_AGENT_ID } from '../src/config.js'
+import { bootPgBackend, closePgBackend } from '../src/db/pg-boot.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = join(__dirname, '..')
 
-function settingIsOn(key: string): boolean {
-  try { return String(getEffectiveSettingValue(key)) === '1' } catch { return false }
+async function main(): Promise<void> {
+  // On a PostgreSQL install the switches are rows of system_config. Before this boot the read saw only the file defaults,
+  // so a switch turned on in the dashboard was invisible here and the heartbeat never rotated. Boot first, read after.
+  try {
+    await bootPgBackend({ migrateUrl: '' })
+  } catch (err) {
+    // Silent on stdout (no action taken), loud on stderr: the scheduled task's failure log shows it.
+    console.error('claude-plan-rotate-check: the database could not be opened:', err instanceof Error ? err.message : err)
+    return
+  }
+  try {
+    runCheck()
+  } finally {
+    await closePgBackend()
+  }
 }
 
-function main(): void {
+function runCheck(): void {
   let raw: unknown
   try {
     const out = execFileSync('python3', [join(PROJECT_ROOT, 'scripts', 'usage-collect.py'), '--json'], {
@@ -67,7 +81,7 @@ function main(): void {
     return
   }
 
-  if (!settingIsOn('CLAUDE_ROTATION_ENABLED') || !settingIsOn('MAIN_AGENT_ISOLATED_CONFIG')) return
+  if (!rotationGateOpen()) return
 
   const result = decideAndRecord({
     agentId: MAIN_AGENT_ID,
@@ -81,4 +95,4 @@ function main(): void {
   if (result.printLine) console.log(result.printLine)
 }
 
-main()
+void main()

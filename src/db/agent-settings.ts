@@ -27,10 +27,8 @@
 // connection: it is the boot-sync twin (db/index.ts's migrator), the same
 // shape as cost-budgets.ts/vault-bindings.ts's file migrators.
 
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
-import { db } from './connection.js'
-import { skipOnPg } from './sqlite-only-guard.js'
-import { cachedAgentSetting, cachedAgentSettingsByKey, cacheAfterAgentSettingWrite, cacheAfterAgentSettingWriteAsync } from './agent-settings-cache.js'
+import { dbx, type SqlOps } from './facade.js'
+import { cachedAgentSetting, cachedAgentSettingsByKey, cacheAfterAgentSettingWriteAsync } from './agent-settings-cache.js'
 
 export type AgentSettingKey = 'context_guard' | 'auto_restart' | 'context_restart_gate'
 
@@ -45,11 +43,7 @@ export interface AgentSettingRow {
 const SELECT_COLUMNS = 'agent_id, setting_key, setting_value, tenant_id, updated_at'
 
 export function getAgentSetting(agentId: string, key: AgentSettingKey): AgentSettingRow | undefined {
-  const cached = cachedAgentSetting(agentId, key)
-  if (cached !== null) return cached
-  return db
-    .prepare(`SELECT ${SELECT_COLUMNS} FROM agent_settings WHERE agent_id = ? AND setting_key = ?`)
-    .get(agentId, key) as AgentSettingRow | undefined
+  return cachedAgentSetting(agentId, key) ?? undefined
 }
 
 /**
@@ -69,39 +63,7 @@ export async function setAgentSetting(agentId: string, key: AgentSettingKey, val
       tenant_id = excluded.tenant_id,
       updated_at = excluded.updated_at
   `, agentId, key, JSON.stringify(value), tenantId)
-  if (dbxDialect() === 'pg') await cacheAfterAgentSettingWriteAsync(agentId, key, ops)
-  else cacheAfterAgentSettingWrite(agentId, key) // database first, then the cache
-}
-
-/**
- * One-time import of a JSON side-car's `{ [agentId]: config }` map into
- * agent_settings, mirroring migrateScheduleLastRunFromFile's (db/tasks.ts)
- * "only if absent" idempotence -- INSERT OR IGNORE per row, so a later
- * dashboard edit (or a prior boot's import) is never clobbered by a stale
- * file re-read after restart. `resolveTenantId` lets the caller (db/index.ts)
- * stamp each imported row with its agent's actual owning tenant instead of a
- * blind 'default', using the same lookup the write-check itself uses (see
- * db/agents.ts's resolveAgentOwningTenantId/agentBelongsToTenant). Returns
- * the number of rows actually inserted.
- */
-// @boot-sync-twin
-export function importAgentSettingsFromFile(
-  key: AgentSettingKey,
-  entries: Record<string, unknown>,
-  resolveTenantId: (agentId: string) => string,
-): number {
-  if (skipOnPg('importAgentSettingsFromFile')) return 0
-  let migrated = 0
-  const stmt = db.prepare(`
-    INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id, updated_at)
-    VALUES (?, ?, ?, ?, unixepoch())
-    ON CONFLICT DO NOTHING
-  `)
-  for (const [agentId, cfg] of Object.entries(entries)) {
-    if (cfg === null || cfg === undefined) continue
-    if (stmt.run(agentId, key, JSON.stringify(cfg), resolveTenantId(agentId)).changes > 0) migrated++
-  }
-  return migrated
+  await cacheAfterAgentSettingWriteAsync(agentId, key, ops)
 }
 
 /** All agents with an explicit row for `key`, keyed by agent_id, parsed
@@ -109,14 +71,5 @@ export function importAgentSettingsFromFile(
  *  used by fleet-transfer.ts export and by any future "list every agent's
  *  config" caller. */
 export function listAgentSettingsByKey(key: AgentSettingKey): Record<string, unknown> {
-  const cached = cachedAgentSettingsByKey(key)
-  if (cached !== null) return cached
-  const rows = db
-    .prepare(`SELECT agent_id, setting_value FROM agent_settings WHERE setting_key = ?`)
-    .all(key) as { agent_id: string; setting_value: string }[]
-  const out: Record<string, unknown> = {}
-  for (const row of rows) {
-    try { out[row.agent_id] = JSON.parse(row.setting_value) } catch { /* skip a corrupt row */ }
-  }
-  return out
+  return cachedAgentSettingsByKey(key) ?? {}
 }

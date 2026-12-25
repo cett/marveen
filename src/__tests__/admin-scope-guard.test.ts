@@ -107,15 +107,6 @@ describe('the guard grants and removes nothing for anyone else', () => {
     expect(out.body).toBeNull()
   })
 
-  it('SQLite: nothing is guarded, the bearer keeps working there (no row-level security to refuse it)', async () => {
-    useDbxBackend(null)
-    for (const [method, path] of GUARDED) {
-      const { refused, out } = await guard(method, path, BEARER)
-      expect(refused, `${method} ${path}`).toBe(false)
-      expect(out.body).toBeNull()
-    }
-  })
-
   it('a caller whose role is not admin is left to the route\'s own gate (the answer it always had)', async () => {
     for (const role of ['fleet_agent', 'agent', 'read_only', 'viewer']) {
       for (const [method, path] of GUARDED) {

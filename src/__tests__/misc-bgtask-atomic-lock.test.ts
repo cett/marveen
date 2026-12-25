@@ -18,7 +18,7 @@ describe('background task start: the per-agent limit under concurrency', () => {
     const il = interleave()
     il.hold('agent-locked')
     const holder = dbx.tx(async (tx) => {
-      const lock = advisoryLockKeyed('bgtask:', 'agent-a', testDbMode())
+      const lock = advisoryLockKeyed('bgtask:', 'agent-a')
       if (lock) await tx.run(lock.sql, ...lock.params)
       await il.pass('agent-locked')
     })

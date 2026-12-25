@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import { searchArtifactsByVector } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
 import {
   createArtifact, listArtifacts, getArtifact, deleteArtifact, storeArtifactEmbedding,
@@ -587,33 +586,17 @@ describe('createArtifact cloud_slug: the backfill marker does not outlive a newe
   })
 })
 
-describe('searchArtifactsByVector', () => {
-  it('always returns an array (with or without Ollama)', async () => {
-    const results = await searchArtifactsByVector('semantic query about reports')
-    expect(Array.isArray(results)).toBe(true)
-  })
-
-  it('result items have the ArtifactPointer shape (no content field)', async () => {
-    // Create an artifact so there is at least one candidate in the index
-    await createArtifact({ agent_id: 'agent-a', title: 'Vector search target', kind: 'text', content: Buffer.from('vec') })
-    const results = await searchArtifactsByVector('vector search target')
+describe('the search result is a pointer: no content field', () => {
+  // The vector search (searchArtifactsByVector) is gone with the SQLite entry; the pointer shape is what the FTS list returns.
+  it('listArtifacts with q returns pointer items without content', async () => {
+    await createArtifact({ agent_id: 'agent-a', title: 'Pointer shape target', kind: 'text', content: Buffer.from('ptr') })
+    const results = await listArtifacts({ q: 'Pointer shape target' })
+    expect(results.length).toBeGreaterThan(0)
     for (const item of results) {
-      // Must have pointer fields
       expect(typeof item.id).toBe('string')
       expect(typeof item.title).toBe('string')
       expect(typeof item.kind).toBe('string')
-      expect(typeof item.created_at).toBe('number')
-      expect(typeof item.score).toBe('number')
-      // Must NOT expose content -- pointer-only pattern
       expect((item as unknown as Record<string, unknown>).content).toBeUndefined()
     }
-  })
-
-  it('respects the limit parameter', async () => {
-    for (let i = 0; i < 5; i++) {
-      await createArtifact({ agent_id: 'agent-a', title: `vec-limit-item-${i}`, kind: 'text', content: Buffer.from('x') })
-    }
-    const results = await searchArtifactsByVector('vec limit item', 3)
-    expect(results.length).toBeLessThanOrEqual(3)
   })
 })

@@ -20,10 +20,8 @@
 // domain module into src/db/ (kept acyclic, see db/index.ts). Callers that
 // create/update/delete a plan (src/web/routes/claude-plans.ts) write the
 // file first (unchanged) and best-effort mirror the same write here.
-import { db } from './connection.js'
 import { D2_JOBS, runAs } from './context.js'
 import { dbx } from './facade.js'
-import { skipOnPg } from './sqlite-only-guard.js'
 
 export type ClaudePlanType = 'personal' | 'team'
 export type ActivePlanSource = 'manual' | 'rotation' | 'handoff-recovery'
@@ -123,26 +121,6 @@ export async function replaceClaudePlanRows(plans: ClaudePlanInput[]): Promise<v
   })
 }
 
-/**
- * Boot-synchronous twin of replaceClaudePlanRows: the registry seed of initDatabase() cannot await. Same
- * statements, run in a synchronous transaction on the raw connection; only db/index.ts calls it.
- */
-// @boot-sync-twin
-export function replaceClaudePlanRowsSync(plans: ClaudePlanInput[]): void {
-  if (skipOnPg('replaceClaudePlanRowsSync')) return
-  db.transaction(() => {
-    const incomingIds = new Set(plans.map((p) => p.id))
-    const existingIds = (db.prepare('SELECT id FROM claude_plans_registry').all() as { id: string }[]).map((r) => r.id)
-    const removedIds = existingIds.filter((id) => !incomingIds.has(id))
-    if (removedIds.length > 0) {
-      const placeholders = removedIds.map(() => '?').join(',')
-      db.prepare(`DELETE FROM agent_active_plans WHERE plan_id IN (${placeholders})`).run(...removedIds)
-      db.prepare(`DELETE FROM claude_plans_registry WHERE id IN (${placeholders})`).run(...removedIds)
-    }
-    for (const plan of plans) db.prepare(UPSERT_PLAN_SQL).run(...upsertPlanArgs(plan))
-  })()
-}
-
 export async function deleteClaudePlanRow(id: string): Promise<void> {
   await dbx.tx(async (tx) => {
     await tx.run('DELETE FROM agent_active_plans WHERE plan_id = ?', id)
@@ -179,13 +157,6 @@ const ACTIVATE_PLAN_SQL = `
 // privileged. Each runs as its own named system job; the one agent id the caller names is the whole scope of the SQL.
 export async function activatePlanForAgent(agentId: string, planId: string, source: ActivePlanSource): Promise<void> {
   await runAs.system(D2_JOBS.activatePlanForAgent, () => dbx.run(ACTIVATE_PLAN_SQL, agentId, planId, source))
-}
-
-/** Boot-synchronous twin of activatePlanForAgent (the mirror seed of initDatabase() cannot await); only db/index.ts calls it. */
-// @boot-sync-twin
-export function activatePlanForAgentSync(agentId: string, planId: string, source: ActivePlanSource): void {
-  if (skipOnPg('activatePlanForAgentSync')) return
-  db.prepare(ACTIVATE_PLAN_SQL).run(agentId, planId, source)
 }
 
 // Called by every write path that means "this agent no longer has a plan

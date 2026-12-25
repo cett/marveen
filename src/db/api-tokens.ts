@@ -3,7 +3,6 @@
 // feeds the auth gate lives in web/auth-gate.ts.
 
 import { dbx, type SqlOps, type Dbx, type Tx } from './facade.js'
-import { db } from './connection.js'
 import { advisoryKeyOf, advisoryLockKeyed } from './dialect.js'
 import { currentDbContext, D2_JOBS, runAs } from './context.js'
 

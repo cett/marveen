@@ -20,7 +20,7 @@ const HASH_B = 'b'.repeat(64)
 /** Holds the create key of (agent-a, default, email_send) until the gate opens, as the creates of that key take it. */
 function holdCreateKey(il: ReturnType<typeof interleave>, point: string): Promise<void> {
   return dbx.tx(async (tx) => {
-    const lock = advisoryLockKeyed('approval:', advisoryKeyOf('agent-a', 'default', 'email_send'), testDbMode())
+    const lock = advisoryLockKeyed('approval:', advisoryKeyOf('agent-a', 'default', 'email_send'))
     if (lock) await tx.run(lock.sql, ...lock.params)
     await il.pass(point)
   })

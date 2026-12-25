@@ -23,9 +23,7 @@ async function load() {
   // the same empty snapshot first (config.ts refuses a PostgreSQL URL without one)
   ;(await import('../config-snapshot.js')).setConfigSnapshot({})
   const url = await import('../db/pg/url.js')
-  const db = await import('../db.js')
-  const conn = await import('../db/connection.js')
-  return { url, db, conn }
+  return { url }
 }
 
 beforeEach(() => {
@@ -99,53 +97,33 @@ describe('resolvePgUrl', () => {
   })
 })
 
-describe('the SQLite entry guard', () => {
-  it('with a URL configured, initDatabase() without a database of its own throws and names the variable', async () => {
+// The SQLite entry is gone; the guard that refused it stays as the refusal of the boot on an unmarked or PostgreSQL store.
+describe('the SQLite entry guard (refusal helper)', () => {
+  it('with a URL configured, the guard throws and names the variable', async () => {
     vi.stubEnv('MARVEEN_PG_URL', URL_A)
-    const { db, url } = await load()
-    expect(() => db.initDatabase()).toThrow(url.SqliteEntryRefusedError)
-    expect(() => db.initDatabase()).toThrow(/MARVEEN_PG_URL is set/)
+    const { url } = await load()
+    expect(() => url.assertSqliteEntryAllowed('initDatabase()')).toThrow(url.SqliteEntryRefusedError)
+    expect(() => url.assertSqliteEntryAllowed('initDatabase()')).toThrow(/MARVEEN_PG_URL is set/)
   })
 
   it('the message never carries the URL or its password', async () => {
     vi.stubEnv('MARVEEN_PG_URL', URL_A)
-    const { db } = await load()
+    const { url } = await load()
     let message = ''
-    try { db.initDatabase() } catch (err) { message = (err as Error).message }
+    try { url.assertSqliteEntryAllowed('initDatabase()') } catch (err) { message = (err as Error).message }
     expect(message).not.toBe('')
     expect(message).not.toContain('secret-a')
     expect(message).not.toContain('host-a')
   })
 
-  it('the guard sits in the connection layer: the connection initialiser called directly refuses too', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_A)
-    const { conn, url } = await load()
-    expect(() => conn.initDatabase()).toThrow(url.SqliteEntryRefusedError)
-  })
-
-  it('it refuses BEFORE anything is opened or created: the store directory stays empty', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_A)
-    const { db } = await load()
-    expect(() => db.initDatabase()).toThrow()
-    expect(readdirSync(storeDir)).toEqual([])
-  })
-
   it('a URL that only the .env file or the secret mount holds switches the guard on as well', async () => {
     writeEnvFile(`MARVEEN_PG_URL=${URL_C}`)
     const first = await load()
-    expect(() => first.db.initDatabase()).toThrow(first.url.SqliteEntryRefusedError)
+    expect(() => first.url.assertSqliteEntryAllowed('initDatabase()')).toThrow(first.url.SqliteEntryRefusedError)
     rmSync(join(envDir, '.env'))
     writeSecret(URL_A)
     const second = await load()
-    expect(() => second.db.initDatabase()).toThrow(second.url.SqliteEntryRefusedError)
-  })
-
-  it('a caller that names its own database (a test, a throwaway file) is not an entry point: ":memory:" still opens', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_A)
-    const { db, conn } = await load()
-    expect(() => db.initDatabase(':memory:')).not.toThrow()
-    expect(conn.db).toBeDefined()
-    conn.closeDatabase()
+    expect(() => second.url.assertSqliteEntryAllowed('initDatabase()')).toThrow(second.url.SqliteEntryRefusedError)
   })
 
   it('without a URL the guard lets the entry point through', async () => {

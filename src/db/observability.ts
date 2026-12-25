@@ -1,20 +1,19 @@
 // Split from the former monolithic src/db.ts (see db/index.ts for the
 // re-export surface and boot orchestration).
 
-import { vecExtensionLoaded } from './connection.js'
 import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
 import { forNoKeyUpdate, forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
 import { DashboardUser, DashboardUserPublic, lockAdminRows } from './sessions.js'
-import { syncVecMemoryDelete } from './vector.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { assertTenantForRole, isBlankTenant, roleNeedsTenant, TENANTLESS_ROLES_SQL_LIST } from './user-tenant-rule.js'
 import { loadAgentSettingsCacheAsync } from './agent-settings-cache.js'
 import { logger } from '../logger.js'
 import { purgeSecretsForTenant } from '../web/vault.js'
 import { GENAI_TOKEN_BUCKET_BOUNDS } from '../otel-genai.js'
+import { syncVecMemoryDelete } from './vector.js'
 
 export async function recordMemoryRead(
   agentId: string,
@@ -672,14 +671,6 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
     }
     await tx.run('DELETE FROM skills WHERE tenant_id = ?', tenantId)
 
-    // 12. Drop workspace_docs -- vec_workspace_docs has no trigger, sync manually before main delete.
-    // @sqlite-only: the sqlite-vec `vec0` table (the PostgreSQL phase moves it to pgvector).
-    // On PostgreSQL the embeddings of these documents go with the DELETE below (workspace_doc_embeddings cascades).
-    if (dbxDialect() === 'sqlite' && vecExtensionLoaded) {
-      // A savepoint (a nested tx on the handle), like the workspace vec helpers: the failure is swallowed, and on
-      // PostgreSQL a failed statement in a transaction aborts it (25P02) unless it ran in a savepoint that is rolled back.
-      try { await tx.tx(async (t) => { await t.run('DELETE FROM vec_workspace_docs WHERE tenant_id = ?', tenantId) }) } catch { /* vec0 unavailable */ }
-    }
     await tx.run('DELETE FROM workspace_docs WHERE tenant_id = ?', tenantId)
 
     // 13. Drop tenant_agent_availability (foreign_keys is on by default; the explicit delete is redundant with the cascade but harmless)

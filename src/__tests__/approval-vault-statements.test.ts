@@ -11,12 +11,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import Database from 'better-sqlite3'
 import {
-  db, dbx, createApproval, getApproval, resolveApproval, listApprovalEvents,
+  dbx, createApproval, getApproval, resolveApproval, listApprovalEvents,
   consumeApproval, claimApproval, createApprovalOnce, useUpApproval, adoptReservation, journalConsumeRefusal,
 } from '../db.js'
 import type { Tx } from '../db/facade.js'
@@ -24,7 +20,6 @@ import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { interleave } from './helpers/interleave.js'
 import { asAdmin, seedRun } from './helpers/as-admin.js'
 
-const FILE_DB = join(mkdtempSync(join(tmpdir(), 'approval-vault-')), 'test.db')
 useTestDb()
 // The database is a file (a second connection must see it), so the rows of one test are removed before the next.
 beforeEach(async () => {
@@ -162,33 +157,6 @@ describe('the sender adopting the gate reservation: each condition of the adopti
 })
 
 describe('a second writer between the deciding read and the write', () => {
-  // The transaction lock keeps other FACADE callers out of the body; it does not stop another connection or
-  // process. The WHERE of the write is then the only line: the row the read picked is gone, so the claim answers
-  // refused, not ok. On SQLite there is one connection, so the other writer is a raw write inside the open
-  // transaction. On PostgreSQL the claim is parked before its guarded write (it holds no row lock yet), a second
-  // connection writes and commits, and only then does the claim go on.
-  it.runIf(testDbMode() === 'sqlite')('claim: the usable row is used up after the read -> not ok, nothing of this claim written (one connection)', async () => {
-    const id = await approved()
-    let fired = false
-    hookTx({ afterGet: (sql) => { if (!fired && /status = 'approved' AND consumed_at IS NULL/.test(sql)) { fired = true; db.prepare("UPDATE approvals SET consumed_at = 1, consumed_by = 'someone-else', consumed_ref = 'x'").run() } } })
-    const out = await claimApproval({ ...claim, ref: 'r-1' })
-    expect(fired).toBe(true)
-    expect(out.ok).toBe(false)
-    expect(await getApproval(id)).toMatchObject({ consumed_by: 'someone-else' })
-    expect(await listApprovalEvents(id)).toHaveLength(1) // only the refusal journal row
-  })
-
-  it.runIf(testDbMode() === 'sqlite')('claim send: the gate reservation is sealed by someone else after the read -> not adopted (one connection)', async () => {
-    const id = await approved()
-    db.prepare("UPDATE approvals SET consumed_at = ?, consumed_by = 'agent-a', consumed_ref = 'gate-send-1' WHERE id = ?").run(NOW - 5, id)
-    let fired = false
-    hookTx({ afterGet: (sql) => { if (!fired && /consumed_ref LIKE 'gate-send-%' ESCAPE '\\' AND used_at IS NULL/.test(sql)) { fired = true; db.prepare('UPDATE approvals SET used_at = 1, used_ref = ?').run('other-sender') } } })
-    const out = await claimApproval({ ...claim, now: NOW, ref: 'send-1', mode: 'send' })
-    expect(fired).toBe(true)
-    expect(out.ok && out.adopted).not.toBe(true)
-    expect(await getApproval(id)).toMatchObject({ used_ref: 'other-sender' })
-  })
-
   // Parks the transaction before its first statement that matches, so the test can run the other writer in between.
   function parkBefore(match: RegExp, il: ReturnType<typeof interleave>, name: string) {
     const real = dbx.tx.bind(dbx) as (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => Promise<unknown>
@@ -278,35 +246,6 @@ describe('the success and its journal row are one transaction', () => {
   })
 })
 
-// SQLite's lock modes (deferred, BEGIN IMMEDIATE, SQLITE_BUSY): PostgreSQL has no such modes, so these cells stay SQLite-only.
-describe.runIf(testDbMode() === 'sqlite')('the transaction modes are kept', () => {
-  it('consume and claim take the default (deferred) mode, open-once the immediate one', async () => {
-    const id = await approved()
-    const { modes } = hookTx({})
-    await consumeApproval({ ...params, id, ref: 'r-1' })
-    await claimApproval({ ...claim, ref: 'r-2' })
-    await createApprovalOnce({ id: 'req-1', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: OTHER, max_pending: 5 })
-    expect(modes).toEqual([undefined, undefined, 'immediate'])
-  })
-
-  // BEGIN IMMEDIATE takes the write lock at once: a second connection cannot start a write while the body is open.
-  it('open-once holds the write lock from its first statement: a second connection is refused', async () => {
-    const other = new Database(FILE_DB, { timeout: 0 })
-    try {
-      let refused = ''
-      hookTx({
-        afterGet: () => {
-          try { other.exec('BEGIN IMMEDIATE'); other.exec('ROLLBACK') } catch (err) { refused = (err as { code?: string }).code ?? String(err) }
-        },
-      })
-      await createApprovalOnce({ id: 'req-1', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: OTHER, max_pending: 5 })
-      expect(refused).toBe('SQLITE_BUSY')
-    } finally {
-      other.close()
-    }
-  })
-})
-
 describe('the best-effort journal never fails the answer', () => {
   // The write is awaited INSIDE the try. Without the await a rejection escapes the catch as an unhandled rejection
   // (which ends the process by default), while the answer itself would still look fine.
@@ -387,31 +326,6 @@ describe('a database error rejects, it never answers ok', () => {
     await expect(createApprovalOnce({ id: 'req-1', agent_id: 'agent-a', category: 'email_send', action_description: 'x', content_hash: HASH, max_pending: 5 }))
       .rejects.toThrow('database unavailable')
     expect(seen.at(-1)).toMatch(/INSERT INTO approvals/)
-  })
-})
-
-describe.runIf(testDbMode() === 'sqlite')('a raw-connection writer meets an open facade transaction (known limit)', () => {
-  // The tenant delete still writes `approvals` on the raw connection. On one SQLite connection such a write does
-  // not wait for the facade's transaction lock: it runs INSIDE the transaction that is open at that moment, and is
-  // rolled back with it. The tenant delete moves onto the facade later; until then this is the behaviour.
-  it('a raw write joins the open transaction and is undone with it', async () => {
-    const id = await approved()
-    await expect(dbx.tx(async (tx) => {
-      await tx.run('SELECT 1')
-      db.prepare("UPDATE approvals SET action_description = 'raw' WHERE id = ?").run(id)
-      throw new Error('roll back')
-    })).rejects.toThrow('roll back')
-    expect((await getApproval(id))?.action_description).toBe('x')
-  })
-
-  it('a raw transaction opened inside it becomes a savepoint of it', async () => {
-    const id = await approved()
-    await expect(dbx.tx(async (tx) => {
-      await tx.run('SELECT 1')
-      db.transaction(() => { db.prepare("UPDATE approvals SET action_description = 'raw' WHERE id = ?").run(id) })()
-      throw new Error('roll back')
-    })).rejects.toThrow('roll back')
-    expect((await getApproval(id))?.action_description).toBe('x')
   })
 })
 

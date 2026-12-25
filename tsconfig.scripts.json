@@ -9,6 +9,7 @@
     "scripts/agent-tokens.ts",
     "scripts/backup-keep.ts",
     "scripts/budget-alert-check.ts",
+    "scripts/claude-plan-rotate-check.ts",
     "scripts/dashboard-user.ts",
     "scripts/orphan-children-count.ts",
     "scripts/pg-embeddings-backfill.ts",

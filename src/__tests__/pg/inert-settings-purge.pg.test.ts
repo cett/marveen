@@ -228,11 +228,9 @@ describe('inert settings purge on PostgreSQL', () => {
     const { writeFileSync, rmSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { STORE_DIR } = await import('../../config.js')
-    const sysMod = await import('../../db/system-config.js')
     const file = join(STORE_DIR, 'config-overrides.json')
     writeFileSync(file, JSON.stringify({ WEB_PORT: '9000', KANBAN_WIP_PLANNED: '7' }))
     try {
-      expect(sysMod.migrateConfigOverridesToSystemConfig()).toBe(0)
       expect(await rowValue('WEB_PORT')).toBeUndefined()
       expect(await rowValue('KANBAN_WIP_PLANNED')).toBe('5')
     } finally {

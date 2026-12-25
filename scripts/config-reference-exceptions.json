@@ -144,7 +144,6 @@
     {"name": "MARVEEN_HOMOGLYPH_BIN", "class": "test", "reason": "Path of the homoglyph checker the agent message test replaces with an empty one."},
     {"name": "MARVEEN_INSTALL_ROOT", "class": "internal", "reason": "Install root the channel watchdog exports into the service environment; the ownership check reads it from other processes."},
     {"name": "MARVEEN_LANG", "class": "operator", "reason": "Language of the PostgreSQL installer step (hu or en, default hu); install.sh, update.sh, migrate.sh, start.sh and stop.sh set it themselves."},
-    {"name": "MARVEEN_LIVE_STORE", "class": "operator", "reason": "Path of the live store database the recall evaluation script reads; default the store directory."},
     {"name": "MARVEEN_MEM_GATE_DISABLE", "class": "switch", "reason": "When 1, the memory gate is turned off."},
     {"name": "MARVEEN_MEM_GATE_OBSERVE", "class": "switch", "reason": "When 1, the memory gate only observes and does not act."},
     {"name": "MARVEEN_MEM_HARD_PCT", "class": "operator", "reason": "Memory percentage at which the memory gate acts hard; default 90."},

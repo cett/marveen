@@ -10,11 +10,10 @@
 // A failure is not caught here: the boot stops, so no consumer reads a value the purge was meant to remove.
 
 import { INERT_PURGE_MARKER_KEY } from './inert-purge-marker.js'
-import { db } from './connection.js'
 import { dbx } from './facade.js'
 import { advisoryLockKeyed } from './dialect.js'
-import { skipOnPg } from './sqlite-only-guard.js'
-import { refreshSystemConfigCacheIfLive, loadSystemConfigCacheAsync } from './config-cache.js'
+import { loadSystemConfigCacheAsync } from './config-cache.js'
+
 import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
 
@@ -82,34 +81,6 @@ function noticeText(removed: readonly string[]): string {
 function reportPurge(removed: readonly string[]): void {
   // Key names only: the warning names the removed settings, never their values.
   if (removed.length > 0) logger.warn({ keys: [...removed] }, 'Stored rows of settings without effect were removed (key names only)')
-}
-
-/** SQLite boot (the synchronous chain of initDatabase()). Resolves to the keys whose rows were removed this run. */
-// @boot-sync-twin
-export function purgeInertSettingsSync(): string[] {
-  if (skipOnPg('purgeInertSettingsSync')) return []
-  const removed = db.transaction((): string[] => {
-    if (db.prepare('SELECT value FROM system_config WHERE key = ?').get(INERT_PURGE_MARKER_KEY) !== undefined) return []
-    const now = Math.floor(Date.now() / 1000)
-    const done: string[] = []
-    for (const key of INERT_PURGE_KEYS) {
-      const row = db.prepare('SELECT value FROM system_config WHERE key = ?').get(key) as { value: string } | undefined
-      if (row === undefined) continue
-      db.prepare(
-        'INSERT INTO config_change_log (key, old_value, new_value, actor, created_at, trace_id, span_id) VALUES (?, ?, NULL, ?, ?, NULL, NULL)',
-      ).run(key, journalValue(key, row.value), PURGE_ACTOR, now)
-      db.prepare('DELETE FROM system_config WHERE key = ?').run(key)
-      done.push(key)
-    }
-    db.prepare(MARKER_UPSERT).run(INERT_PURGE_MARKER_KEY, new Date().toISOString(), now)
-    if (done.length > 0) db.prepare(NOTICE_INSERT).run(NOTICE_FROM, MAIN_AGENT_ID, noticeText(done), now)
-    return done
-  })()
-  // The journal and the notice are written and the log line is out before the cache is re-read: a failing
-  // re-read must not swallow the one-time warning.
-  reportPurge(removed)
-  refreshSystemConfigCacheIfLive()
-  return removed
 }
 
 /** PostgreSQL boot (initDatabaseAsync). One transaction with the marker; a second boot waits on the lock, then finds the marker. */

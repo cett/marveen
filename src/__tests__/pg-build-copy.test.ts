@@ -19,7 +19,7 @@ describe('the build copies the PG migration files to dist', () => {
     expect(buildScript()).toContain(`cp -r src/${rel} dist/${rel}`)
   })
 
-  it('positive pair: the SQLite migration directory is still copied by the same script', () => {
-    expect(buildScript()).toContain('cp -r src/migrations dist/migrations')
+  it('the SQLite migration directory is no longer copied: the build has no SQLite runner to feed', () => {
+    expect(buildScript()).not.toContain('cp -r src/migrations dist/migrations')
   })
 })

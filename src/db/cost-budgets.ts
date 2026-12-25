@@ -11,12 +11,10 @@
 // budget/cost figures out of tracked files).
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { db } from './connection.js'
 import { dbx, type Dbx, type Tx } from './facade.js'
 import { epochLocalMonth } from './dialect.js'
 import { STORE_DIR } from '../config.js'
 import { logger } from '../logger.js'
-import { skipOnPg } from './sqlite-only-guard.js'
 import type { BudgetEntry } from '../costops/config.js'
 
 interface CostBudgetRow {
@@ -85,33 +83,6 @@ export async function replaceCostBudgets(tenantId: string, budgets: BudgetEntry[
       )
     }
   })
-}
-
-// One-time backfill of an existing install's store/costops-config.json
-// `budgets[]` array into cost_budgets. INSERT OR IGNORE per row (same
-// idiom as the other #985 group file-backfill migrators): an operator's
-// later DB edit is never overwritten by a stale re-read, and a fresh
-// install with no file gets zero rows -- matching loadCostopsConfig()'s own
-// pre-migration default of an empty budgets array. Safe to call on every boot.
-// @boot-sync-twin
-export function migrateCostBudgetsFromFile(): number {
-  if (skipOnPg('migrateCostBudgetsFromFile')) return 0
-  const entries = readBudgetFileEntries(costopsConfigPath())
-  if (entries === null) return 0
-
-  const stmt = db.prepare(
-    `INSERT INTO cost_budgets
-       (id, name, scope, scope_ref, amount, currency, warning_threshold, hard_threshold, block_on_hard, tenant_id, created_at, updated_at)
-     VALUES (@id, @name, @scope, @scope_ref, @amount, @currency, @warning_threshold, @hard_threshold, @block_on_hard, 'default', unixepoch(), unixepoch())
-     ON CONFLICT DO NOTHING`
-  )
-  let migrated = 0
-  for (const e of entries) {
-    const row = budgetImportRow(e)
-    if (row === null) continue
-    if (stmt.run(row).changes > 0) migrated++
-  }
-  return migrated
 }
 
 /**

@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ambientInTx, testDbMode, useTestDb } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
-import { createKanbanCard, createKanbanSubtasks, deleteKanbanCard, promoteIdeaToKanban, createIdea, getKanbanCard, getDb } from '../db.js'
+import { createKanbanCard, createKanbanSubtasks, deleteKanbanCard, promoteIdeaToKanban, createIdea, getKanbanCard } from '../db.js'
 import { dbx } from '../db.js'
 import { currentTxScope } from '../db/tx-lock.js'
 import { logger } from '../logger.js'
@@ -58,13 +58,6 @@ async function recordExec(): Promise<string[]> {
     } as never)
     return seen
   }
-  const db = getDb()
-  const original = db.exec.bind(db)
-  vi.spyOn(db, 'exec').mockImplementation((sql: string) => {
-    const c = control(sql)
-    if (c !== undefined) seen.push(c)
-    return original(sql)
-  })
   return seen
 }
 
@@ -92,15 +85,6 @@ function expectOneRolledBackSavepoint(sql: string[]): void {
   expect(sql[at + 1]).toBe(`RELEASE ${name}`)
   expect(sql[sql.length - 1]).toBe('COMMIT')
 }
-
-describe('the harness', () => {
-  it('sees a facade call and a nested facade transaction made while a transaction is open (so zero below is not an empty claim)', async () => {
-    watchFacade()
-    await ambientInTx(() => dbx.tx(async () => { await dbx.run('SELECT 1'); await dbx.tx(() => Promise.resolve()) }))
-    // the spy reads SQLite's transaction scope, which PostgreSQL does not have: there the refusal above is the observation
-    if (testDbMode() !== 'pg') expect(insideTx.map((c) => c.op)).toEqual(['run', 'tx'])
-  })
-})
 
 /**
  * Wraps the handles dbx.tx hands out and records the nesting depth (0 = the transaction, 1 = a savepoint of it) of

@@ -82,7 +82,7 @@ describe('bootPgBackend: the url step', () => {
 })
 
 describe('bootPgBackend: the pool step', () => {
-  it('a server that cannot be reached refuses at step "pool", leaves the facade on SQLite, and never echoes the password', async () => {
+  it('a server that cannot be reached refuses at step "pool", leaves the facade unbooted, and never echoes the password', async () => {
     const { boot, facade } = await load()
     const err = await boot.bootPgBackend({ url: DEAD_URL }).then(() => null, (e: unknown) => e as InstanceType<typeof boot.PgBootError>)
     expect(err).toBeInstanceOf(boot.PgBootError)
@@ -90,7 +90,7 @@ describe('bootPgBackend: the pool step', () => {
     expect(err!.message).toMatch(/step "pool"/)
     expect(err!.message).not.toContain('secret-a')
     expect(err!.message).not.toContain(DEAD_URL)
-    expect(facade.dbxDialect()).toBe('sqlite')
+    await expect(facade.dbx.get('SELECT 1')).rejects.toBeInstanceOf(facade.DbxNotBootedError)
   })
 
   it('a refused boot leaves nothing registered: the next boot attempt is a fresh one, not "already booted"', async () => {
@@ -99,11 +99,11 @@ describe('bootPgBackend: the pool step', () => {
     await expect(boot.bootPgBackend({ url: DEAD_URL })).rejects.toMatchObject({ step: 'pool' })
   })
 
-  it('closePgBackend with nothing booted is a no-op that keeps the facade on SQLite', async () => {
+  it('closePgBackend with nothing booted is a no-op that keeps the facade unbooted', async () => {
     const { boot, facade } = await load()
     await boot.closePgBackend()
     await boot.closePgBackend()
-    expect(facade.dbxDialect()).toBe('sqlite')
+    await expect(facade.dbx.get('SELECT 1')).rejects.toBeInstanceOf(facade.DbxNotBootedError)
   })
 })
 
@@ -194,8 +194,8 @@ describe('what a boot error exposes to the logger', () => {
       expect(json).toContain('PgBootError')
       expect(json).not.toContain('secret-a')
       expect(json).not.toContain('user-a')
-      // a refused boot at any step leaves the facade back on SQLite
-      expect(facade.dbxDialect()).toBe('sqlite')
+      // a refused boot at any step leaves the facade unbooted
+      await expect(facade.dbx.get('SELECT 1')).rejects.toBeInstanceOf(facade.DbxNotBootedError)
     },
   )
 
@@ -226,7 +226,7 @@ describe('what a boot error exposes to the logger', () => {
       expect(text).not.toContain('user-m')
       expect(text).not.toContain('secret-a')
     }
-    expect(facade.dbxDialect()).toBe('sqlite')
+    await expect(facade.dbx.get('SELECT 1')).rejects.toBeInstanceOf(facade.DbxNotBootedError)
   })
 
   it('a migration URL that is not a postgres URL refuses at the schema step, and the message names the key, not the value', async () => {
@@ -331,7 +331,7 @@ describe('pgRolePreflight: what it cannot read it refuses', () => {
     }
     expect(migrate).not.toHaveBeenCalled()
     expect(assertCurrent).not.toHaveBeenCalled()
-    expect(facade.dbxDialect()).toBe('sqlite')
+    await expect(facade.dbx.get('SELECT 1')).rejects.toBeInstanceOf(facade.DbxNotBootedError)
   })
 })
 

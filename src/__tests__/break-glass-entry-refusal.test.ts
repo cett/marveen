@@ -7,7 +7,6 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
 import { AGENT_SESSION_ENV, type GuardDeps, type PaneInfo, type ProcInfo } from '../agent-session-guard.js'
 import { entryRefusalFor, refuseScriptInAgentSession, type EntryRefusalIo } from '../break-glass-entry-refusal.js'
 import { skipOwnerOnlyCell } from './helpers/inside-agent-session.js'
@@ -111,20 +110,6 @@ describe('the real scripts: exit 77 at the entry, a throw-away store and ssh dir
     expect(r.status, r.stderr).toBe(77)
     expect(r.stdout).toBe('')
     expect(r.stderr.split('\n').filter((l) => l.includes(`${script}: refused`))).toHaveLength(1)
-  }, 130_000)
-
-  it.each(SCRIPTS)('%s with the marker: one audit row that names the script only (config_change_log, actor cli)', (script) => {
-    const r = run(script, ['--name', 'device-x', 'ssh-ed25519 AAAAexample marveen-remote:fixture'], { [AGENT_SESSION_ENV]: 'agent-a' })
-    expect(r.status, r.stderr).toBe(77)
-    const db = new Database(join(storeDir, 'claudeclaw.db'), { readonly: true })
-    try {
-      const rows = db.prepare("SELECT key, old_value, new_value, actor FROM config_change_log WHERE key = 'security.cli_refused'").all()
-      expect(rows).toEqual([{ key: 'security.cli_refused', old_value: null, new_value: script, actor: 'cli' }])
-      expect(JSON.stringify(rows)).not.toContain('device-x')
-      expect(JSON.stringify(rows)).not.toContain('AAAAexample')
-    } finally {
-      db.close()
-    }
   }, 130_000)
 
   it('remote-access-enroll with the marker writes no authorized_keys and creates nothing in the ssh dir', () => {

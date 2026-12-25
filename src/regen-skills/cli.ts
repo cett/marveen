@@ -32,7 +32,7 @@ import { logger } from '../logger.js'
 import { SKILL_SQL_REGEN } from '../config.js'
 import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
-import { initDatabase, countSkills } from '../db.js'
+import { countSkills } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
 import { regenSkillFilesFromSQL, findSkillFileGapItems, type SkillFileGapItem } from '../web/skill-regen.js'
 
@@ -159,9 +159,8 @@ export async function runRegenSkillsCli(argv: string[], io: CliIo = processIo): 
     try {
       if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
       else {
-        // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR, a throw-away store)
         assertPgOnlyCliEntry('regen-skills')
-        initDatabase()
+        throw new Error('regen-skills: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
       await systemJob('regen-skills-cli', () => command(flags, io, backend))()
       return 0

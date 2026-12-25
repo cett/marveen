@@ -6,10 +6,9 @@ import { useTestDb, testDbMode } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
 import {
-  db, dbx, beginInflightTurn, endInflightTurn, replaceClaudePlanRows, deleteClaudePlanRow, activatePlanForAgent,
+  dbx, beginInflightTurn, endInflightTurn, replaceClaudePlanRows, deleteClaudePlanRow, activatePlanForAgent,
   getActivePlanForAgent, listClaudePlanRows, sweepStaleActivePlans, getOtelLogCursor, getOtelLogHashSalt,
 } from '../db.js'
-import { replaceClaudePlanRowsSync } from '../db/claude-plans.js'
 
 useTestDb()
 afterEach(() => { vi.restoreAllMocks() })
@@ -45,26 +44,6 @@ describe('replaceClaudePlanRows', () => {
     expect(spies.map((s) => s.mock.calls.length)).toEqual([0, 0, 0])
   })
 
-  // SQLite's deferred mode (db.transaction, no BEGIN IMMEDIATE): PostgreSQL has no such mode, so this cell is SQLite-only.
-  it.runIf(testDbMode() === 'sqlite')('the transaction is deferred, as db.transaction was (no BEGIN IMMEDIATE)', async () => {
-    const exec = vi.spyOn(db, 'exec')
-    await replaceClaudePlanRows([plan('p1')])
-    await deleteClaudePlanRow('p1')
-    const begins = exec.mock.calls.map((c) => String(c[0])).filter((sql) => sql.startsWith('BEGIN'))
-    expect(begins).toEqual(['BEGIN', 'BEGIN'])
-  })
-
-  // The boot-synchronous twin runs on the raw SQLite connection (@boot-sync-twin): SQLite-only.
-  it.runIf(testDbMode() === 'sqlite')('the boot twin leaves the same rows and bindings as the async function for the same input', async () => {
-    await replaceClaudePlanRows([plan('p1'), plan('p2')])
-    await activatePlanForAgent('agent-a', 'p1', 'manual')
-    await activatePlanForAgent('agent-b', 'p2', 'manual')
-    replaceClaudePlanRowsSync([{ ...plan('p2'), label: 'renamed' }, plan('p3')])
-    expect(await ids()).toEqual(['p2', 'p3'])
-    expect((await listClaudePlanRows()).find((r) => r.id === 'p2')?.label).toBe('renamed')
-    expect(await getActivePlanForAgent('agent-a')).toBeNull()
-    expect((await getActivePlanForAgent('agent-b'))?.id).toBe('p2')
-  })
 })
 
 describe('deleteClaudePlanRow', () => {

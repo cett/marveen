@@ -1,25 +1,20 @@
-// src/db/dialect.ts against both engines: the SAME inputs on SQLite (better-sqlite3, in memory) and on a real PostgreSQL
-// server (MARVEEN_PG_TEST_URL, `npm run test:pg`), the same output, plus an oracle that is neither engine (JS Intl for the
-// days, a byte comparison for the order). The shape of the fragments without a server: src/__tests__/dialect.test.ts.
+// src/db/dialect.ts on a real PostgreSQL server (MARVEEN_PG_TEST_URL, `npm run test:pg`), checked against oracles that are
+// not PostgreSQL: JS Intl for the local days, a byte comparison for the order, and a table of expected results for the
+// case-insensitive matches. The shape of the fragments without a server: src/__tests__/dialect.test.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import Database from 'better-sqlite3'
 import { checkZoneName, epochLocalDate, epochLocalMonth, eqNoCase, groupConcatDistinct, likeNoCase, localTimeZone, orderBytes, orderNoCase } from '../../db/dialect.js'
 import { likeContains, likePrefix } from '../../db/like.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 
 let pgdb: PgTestDb
-let sq: Database.Database
 const ORIGINAL_TZ = process.env.TZ
 
 beforeAll(async () => {
   pgdb = await createPgTestDb()
-  sq = new Database(':memory:')
   await pgdb.pool.query('CREATE TABLE ord_t (id bigint PRIMARY KEY, name text)')
-  sq.exec('CREATE TABLE ord_t (id INTEGER PRIMARY KEY, name TEXT)')
 }, 60000)
 
 afterAll(async () => {
-  sq?.close()
   await pgdb?.close()
 })
 
@@ -28,22 +23,19 @@ afterEach(() => {
   else process.env.TZ = ORIGINAL_TZ
 })
 
-/** Runs `sql` on both engines and returns the rows of each, as plain arrays of column values. */
-async function both(sqliteSql: string, pgSql: string): Promise<{ sqlite: unknown[][]; pg: unknown[][] }> {
-  const s = sq.prepare(sqliteSql).raw().all() as unknown[][]
-  const p = await pgdb.pool.query({ text: pgSql, rowMode: 'array' })
-  return { sqlite: s, pg: p.rows as unknown[][] }
+/** Runs `sql` on PostgreSQL and returns the rows as plain arrays of column values. */
+async function pgRows(sql: string): Promise<unknown[][]> {
+  const p = await pgdb.pool.query({ text: sql, rowMode: 'array' })
+  return p.rows as unknown[][]
 }
 
 const sqlText = (v: string | null): string => (v === null ? 'NULL' : `'${v.replace(/'/g, "''")}'`)
 
-/** Local day/month labels of `epochs` on both engines, in the order given. */
-async function labels(epochs: (number | null)[], fn: typeof epochLocalDate): Promise<{ sqlite: unknown[]; pg: unknown[] }> {
-  const rows = (d: 'sqlite' | 'pg'): string =>
-    epochs.map((e, i) => `SELECT ${i} AS i, ${e === null ? 'NULL' : e} AS v`).join(' UNION ALL ')
-  const make = (d: 'sqlite' | 'pg'): string => `SELECT ${fn('v', d)} AS label FROM (${rows(d)}) ORDER BY i`
-  const r = await both(make('sqlite'), make('pg'))
-  return { sqlite: r.sqlite.map((x) => x[0]), pg: r.pg.map((x) => x[0]) }
+/** Local day/month labels of `epochs` on PostgreSQL, in the order given. */
+async function labels(epochs: (number | null)[], fn: typeof epochLocalDate): Promise<unknown[]> {
+  const rows = epochs.map((e, i) => `SELECT ${i} AS i, ${e === null ? 'NULL' : e} AS v`).join(' UNION ALL ')
+  const r = await pgRows(`SELECT ${fn('v')} AS label FROM (${rows}) ORDER BY i`)
+  return r.map((x) => x[0])
 }
 
 const utc = (iso: string): number => Date.parse(iso) / 1000
@@ -79,15 +71,11 @@ const EDGES: number[] = [
 ]
 
 describe.each(['Europe/Budapest', 'America/New_York', 'UTC'])('local day and month, process zone %s', (zone) => {
-  it('PostgreSQL gives the same label as SQLite, and both give what the wall clock says', async () => {
+  it('the labels are the local day and month the wall clock shows, NULL stays NULL', async () => {
     process.env.TZ = zone
     expect(localTimeZone()).toBe(zone)
-    const day = await labels([...EDGES, null], epochLocalDate)
-    const month = await labels([...EDGES, null], epochLocalMonth)
-    expect(day.pg).toEqual(day.sqlite)
-    expect(month.pg).toEqual(month.sqlite)
-    expect(day.sqlite).toEqual([...EDGES.map((e) => oracle(zone, e, 'day')), null])
-    expect(month.sqlite).toEqual([...EDGES.map((e) => oracle(zone, e, 'month')), null])
+    expect(await labels([...EDGES, null], epochLocalDate)).toEqual([...EDGES.map((e) => oracle(zone, e, 'day')), null])
+    expect(await labels([...EDGES, null], epochLocalMonth)).toEqual([...EDGES.map((e) => oracle(zone, e, 'month')), null])
   })
 
   it('PostgreSQL knows the zone name the fragment puts in the SQL text', async () => {
@@ -97,63 +85,48 @@ describe.each(['Europe/Budapest', 'America/New_York', 'UTC'])('local day and mon
   })
 })
 
-describe('a DST day is 23 or 25 hours long, on both engines', () => {
+describe('a DST day is 23 or 25 hours long on PostgreSQL', () => {
   it('Europe/Budapest: 23 hourly instants on 2026-03-29, 25 on 2026-10-25, 24 on a normal day', async () => {
     process.env.TZ = 'Europe/Budapest'
     const start = utc('2026-03-27T00:00:00Z')
-    // one instant per hour to the end of October, generated inside each engine (a compound SELECT has a term limit)
-    const make = (d: 'sqlite' | 'pg'): string => `
+    // one instant per hour to the end of October, generated inside PostgreSQL by a recursive CTE
+    const r = await pgRows(`
       WITH RECURSIVE h(i, v) AS (
         SELECT CAST(0 AS BIGINT), CAST(${start} AS BIGINT)
         UNION ALL SELECT i + 1, v + 3600 FROM h WHERE i < ${24 * 215})
-      SELECT ${epochLocalDate('v', d)} AS day, count(*) AS n FROM h GROUP BY 1 ORDER BY 1`
-    const r = await both(make('sqlite'), make('pg'))
-    const toMap = (rows: unknown[][]): Record<string, number> => Object.fromEntries(rows.map((x) => [String(x[0]), Number(x[1])]))
-    const sMap = toMap(r.sqlite)
-    const pMap = toMap(r.pg)
-    expect(pMap).toEqual(sMap)
-    for (const m of [sMap, pMap]) {
-      expect(m['2026-03-29']).toBe(23)
-      expect(m['2026-10-25']).toBe(25)
-      expect(m['2026-06-15']).toBe(24)
-    }
+      SELECT ${epochLocalDate('v')} AS day, count(*) AS n FROM h GROUP BY 1 ORDER BY 1`)
+    const m: Record<string, number> = Object.fromEntries(r.map((x) => [String(x[0]), Number(x[1])]))
+    expect(m['2026-03-29']).toBe(23)
+    expect(m['2026-10-25']).toBe(25)
+    expect(m['2026-06-15']).toBe(24)
   })
 })
 
 describe('eqNoCase', () => {
   const PAIRS: [string | null, string | null, 0 | 1 | null][] = [
     ['A', 'a', 1], ['a_b', 'A_B', 1], ['', '', 1], ['abc', 'abd', 0],
-    ['Ő', 'ő', 0],                  // O-double-acute vs o-double-acute: SQLite NOCASE folds ASCII only
-    ['É', 'é', 0],                  // E-acute vs e-acute
+    ['Ő', 'ő', 0],                  // O-double-acute vs o-double-acute: the fold is ASCII only, so not equal
+    ['É', 'é', 0],                  // E-acute vs e-acute: not equal
     ['straße', 'STRASSE', 0],
     [null, 'a', null], ['a', null, null], [null, null, null], ['', null, null],
   ]
 
-  it('both engines agree with each other and with the table, NULL is unknown on both', async () => {
-    const rows = (d: 'sqlite' | 'pg'): string =>
-      PAIRS.map(([a, b], i) => `SELECT ${i} AS i, ${sqlText(a)} AS a, ${sqlText(b)} AS b`).join(' UNION ALL ')
-    const make = (d: 'sqlite' | 'pg'): string => `SELECT ${eqNoCase('a', 'b', d)} AS r FROM (${rows(d)}) ORDER BY i`
-    const r = await both(make('sqlite'), make('pg'))
+  it('matches the table: the fold is ASCII only, NULL is unknown', async () => {
+    const rows = PAIRS.map(([a, b], i) => `SELECT ${i} AS i, ${sqlText(a)} AS a, ${sqlText(b)} AS b`).join(' UNION ALL ')
+    const r = await pgRows(`SELECT ${eqNoCase('a', 'b')} AS r FROM (${rows}) ORDER BY i`)
     const norm = (v: unknown): 0 | 1 | null => (v === null ? null : v === true || v === 1 ? 1 : 0)
-    expect(r.sqlite.map((x) => norm(x[0]))).toEqual(PAIRS.map((p) => p[2]))
-    expect(r.pg.map((x) => norm(x[0]))).toEqual(PAIRS.map((p) => p[2]))
+    expect(r.map((x) => norm(x[0]))).toEqual(PAIRS.map((p) => p[2]))
   })
 
   it('works against a column and a bound parameter too', async () => {
     await pgdb.pool.query('CREATE TABLE eq_t (id bigint PRIMARY KEY, u text)')
-    sq.exec('CREATE TABLE eq_t (id INTEGER PRIMARY KEY, u TEXT)')
     const names = ['Alice', 'alice2', 'Őra', 'Bob']
     for (const [i, n] of names.entries()) {
       await pgdb.pool.query('INSERT INTO eq_t VALUES ($1, $2)', [i, n])
-      sq.prepare('INSERT INTO eq_t VALUES (?, ?)').run(i, n)
     }
-    const s = sq.prepare(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '?', 'sqlite')} ORDER BY id`).all('ALICE')
-    const p = await pgdb.pool.query(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '$1', 'pg')} ORDER BY id`, ['ALICE'])
-    expect(s).toEqual([{ id: 0 }])
+    const p = await pgdb.pool.query(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '$1')} ORDER BY id`, ['ALICE'])
     expect(p.rows).toEqual([{ id: 0 }])
-    const s2 = sq.prepare(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '?', 'sqlite')}`).all('őRA')   // o-double-acute: no match
-    const p2 = await pgdb.pool.query(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '$1', 'pg')}`, ['őRA'])
-    expect(s2).toEqual([])
+    const p2 = await pgdb.pool.query(`SELECT id FROM eq_t WHERE ${eqNoCase('u', '$1')}`, ['őRA'])   // o-double-acute: no match
     expect(p2.rows).toEqual([])
   })
 })
@@ -165,7 +138,7 @@ describe('likeNoCase', () => {
     // ASCII case: equal in every combination of upper / lower on the two sides (a one-sided fold goes red here)
     ['a', 'A', 1], ['A', 'a', 1], ['ALICE', 'ALICE', 1], ['alice', 'alice', 1], ['Alice', 'aLICE', 1],
     ['Alice', likeContains('ALI'), 1], ['ALICE', likePrefix('ali'), 1], ['alice', likePrefix('ALI'), 1], ['Bob', likePrefix('ali'), 0],
-    // non-ASCII is NOT folded (SQLite does not): O-double-acute vs o-double-acute, E-acute, sharp s
+    // non-ASCII is NOT folded: O-double-acute vs o-double-acute, E-acute, sharp s
     ['Őra', 'őra', 0], ['őra', 'ŐRA', 0], ['Őra', likeContains('ő'), 0], ['Őra', likeContains('Ő'), 1], ['É', 'é', 0], ['straße', 'STRASSE', 0],
     ['Őra', 'őRA%', 0], ['ŐRA', 'Őra', 1],
     // wildcards unescaped stay wildcards
@@ -174,7 +147,7 @@ describe('likeNoCase', () => {
     ['a%b', likeContains('%'), 1], ['ab', likeContains('%'), 0], ['a_b', likeContains('_'), 1], ['ab', likeContains('_'), 0],
     ['a\\b', likeContains('\\'), 1], ['ab', likeContains('\\'), 0], ['A_B', likePrefix('a_'), 1], ['AXB', likePrefix('a_'), 0],
     ['100%', likeContains('0%'), 1], ['1000', likeContains('0%'), 0],
-    // NULL is unknown on both engines
+    // NULL is unknown
     [null, '%', null], ['a', null, null], [null, null, null],
     // empty string
     ['', '', 1], ['', '%', 1], ['a', '', 0], ['', likeContains(''), 1], ['', likePrefix('a'), 0],
@@ -182,35 +155,28 @@ describe('likeNoCase', () => {
     [LONG, likeContains('nEEDLE'), 1], [LONG, likeContains('needlez'), 0], [LONG, likePrefix('XXX'), 1],
   ]
 
-  it('both engines agree with each other and with the table', async () => {
-    const rows = PAIRS_SQL(CASES)
-    const make = (d: 'sqlite' | 'pg'): string => `SELECT i, ${likeNoCase('v', 'p', d)} AS r FROM (${rows}) ORDER BY i`
-    const r = await both(make('sqlite'), make('pg'))
+  it('matches the table, case-insensitively for ASCII only', async () => {
+    const rows = CASES_SQL(CASES)
+    const r = await pgRows(`SELECT i, ${likeNoCase('v', 'p')} AS r FROM (${rows}) ORDER BY i`)
     const norm = (v: unknown): 0 | 1 | null => (v === null ? null : v === true || v === 1 ? 1 : 0)
-    const expected = CASES.map((c) => c[2])
-    expect(r.sqlite.map((x) => norm(x[1]))).toEqual(expected)
-    expect(r.pg.map((x) => norm(x[1]))).toEqual(expected)
+    expect(r.map((x) => norm(x[1]))).toEqual(CASES.map((c) => c[2]))
   })
 
-  it('works against a column and a bound parameter, upper and lower case, on both engines', async () => {
+  it('works against a column and a bound parameter, upper and lower case', async () => {
     await pgdb.pool.query('CREATE TABLE like_t (id bigint PRIMARY KEY, name text)')
-    sq.exec('CREATE TABLE like_t (id INTEGER PRIMARY KEY, name TEXT)')
     const names = ['Alice', 'alicia', 'Őra', 'Bob_x', 'BobXx', null]
     for (const [i, n] of names.entries()) {
       await pgdb.pool.query('INSERT INTO like_t VALUES ($1, $2)', [i, n])
-      sq.prepare('INSERT INTO like_t VALUES (?, ?)').run(i, n)
     }
     for (const [text, ids] of [['ALI', [0, 1]], ['ali', [0, 1]], ['ő', []], ['Ő', [2]], ['bob_', [3]], ['%', []]] as [string, number[]][]) {
-      const s = sq.prepare(`SELECT id FROM like_t WHERE ${likeNoCase('name', '?', 'sqlite')} ORDER BY id`).all(likeContains(text))
-      const p = await pgdb.pool.query(`SELECT id FROM like_t WHERE ${likeNoCase('name', '$1', 'pg')} ORDER BY id`, [likeContains(text)])
-      expect(s.map((x) => (x as { id: number }).id), text).toEqual(ids)
+      const p = await pgdb.pool.query(`SELECT id FROM like_t WHERE ${likeNoCase('name', '$1')} ORDER BY id`, [likeContains(text)])
       expect(p.rows.map((x) => Number(x.id)), text).toEqual(ids)
     }
   })
 })
 
 /** `SELECT i, v, p` rows (UNION ALL of literals) for the likeNoCase table. */
-function PAIRS_SQL(cases: [string | null, string | null, 0 | 1 | null][]): string {
+function CASES_SQL(cases: [string | null, string | null, 0 | 1 | null][]): string {
   return cases.map(([v, p], i) => `SELECT ${i} AS i, ${sqlText(v)} AS v, ${sqlText(p)} AS p`).join(' UNION ALL ')
 }
 
@@ -234,49 +200,34 @@ describe('orderNoCase and orderBytes', () => {
       bytes.rows.map((r) => Number(r.id)))
   })
 
-  it('both engines return the same order, and it is the byte order of the folded name with a byte tie-break', async () => {
+  it('the order is the byte order of the folded name, with a byte tie-break', async () => {
     await pgdb.pool.query('TRUNCATE ord_t')
-    sq.exec('DELETE FROM ord_t')
     for (const [id, n] of NAMES.entries()) {
       await pgdb.pool.query('INSERT INTO ord_t VALUES ($1, $2)', [id, n])
-      sq.prepare('INSERT INTO ord_t VALUES (?, ?)').run(id, n)
     }
-    const q = (d: 'sqlite' | 'pg'): string =>
-      `SELECT id FROM ord_t ORDER BY ${orderNoCase('name', d)}, ${orderBytes('name', d)}, id`
-    const r = await both(q('sqlite'), q('pg'))
-    const want = expected()
-    expect(r.sqlite.map((x) => Number(x[0]))).toEqual(want)
-    expect(r.pg.map((x) => Number(x[0]))).toEqual(want)
+    const r = await pgRows(`SELECT id FROM ord_t ORDER BY ${orderNoCase('name')}, ${orderBytes('name')}, id`)
+    expect(r.map((x) => Number(x[0]))).toEqual(expected())
   })
 
   it('names that tie after the fold (Ab, ab, AB, aB) come out in byte order of the raw name', async () => {
-    const q = (d: 'sqlite' | 'pg'): string =>
-      `SELECT name FROM ord_t WHERE ${eqNoCase('name', "'ab'", d)} ORDER BY ${orderNoCase('name', d)}, ${orderBytes('name', d)}, id`
-    const r = await both(q('sqlite'), q('pg'))
-    expect(r.sqlite.map((x) => x[0])).toEqual(['AB', 'Ab', 'aB', 'ab'])
-    expect(r.pg.map((x) => x[0])).toEqual(['AB', 'Ab', 'aB', 'ab'])
+    const r = await pgRows(
+      `SELECT name FROM ord_t WHERE ${eqNoCase('name', "'ab'")} ORDER BY ${orderNoCase('name')}, ${orderBytes('name')}, id`)
+    expect(r.map((x) => x[0])).toEqual(['AB', 'Ab', 'aB', 'ab'])
   })
 
-  it('NULL: the engines differ by default (SQLite first, PostgreSQL last), and NULLS FIRST / NULLS LAST make them agree', async () => {
+  it('NULL sorts LAST for ASC by default on PostgreSQL; NULLS FIRST and NULLS LAST make it explicit', async () => {
     await pgdb.pool.query('CREATE TABLE ord_n (id bigint PRIMARY KEY, name text)')
-    sq.exec('CREATE TABLE ord_n (id INTEGER PRIMARY KEY, name TEXT)')
     const rows: [number, string | null][] = [[1, 'b'], [2, null], [3, 'A'], [4, null], [5, 'a']]
     for (const [id, n] of rows) {
       await pgdb.pool.query('INSERT INTO ord_n VALUES ($1, $2)', [id, n])
-      sq.prepare('INSERT INTO ord_n VALUES (?, ?)').run(id, n)
     }
-    const q = (d: 'sqlite' | 'pg', nulls: string): string =>
-      `SELECT id FROM ord_n ORDER BY ${orderNoCase('name', d)} ${nulls}, ${orderBytes('name', d)} ${nulls}, id`
+    const q = (nulls: string): string =>
+      `SELECT id FROM ord_n ORDER BY ${orderNoCase('name')} ${nulls}, ${orderBytes('name')} ${nulls}, id`
     const ids = (r: unknown[][]): number[] => r.map((x) => Number(x[0]))
-    const dflt = await both(q('sqlite', ''), q('pg', ''))
-    expect(ids(dflt.sqlite)).toEqual([2, 4, 3, 5, 1])      // SQLite: NULL first
-    expect(ids(dflt.pg)).toEqual([3, 5, 1, 2, 4])          // PostgreSQL: NULL last: the default is NOT portable
-    const first = await both(q('sqlite', 'NULLS FIRST'), q('pg', 'NULLS FIRST'))
-    expect(ids(first.sqlite)).toEqual([2, 4, 3, 5, 1])
-    expect(ids(first.pg)).toEqual([2, 4, 3, 5, 1])
-    const last = await both(q('sqlite', 'NULLS LAST'), q('pg', 'NULLS LAST'))
-    expect(ids(last.sqlite)).toEqual([3, 5, 1, 2, 4])
-    expect(ids(last.pg)).toEqual([3, 5, 1, 2, 4])
+    // Folded: 'a' (id 3, byte order puts 'A' first), 'a' (id 5), 'b' (id 1), then the two NULLs by id.
+    expect(ids(await pgRows(q('')))).toEqual([3, 5, 1, 2, 4])
+    expect(ids(await pgRows(q('NULLS FIRST')))).toEqual([2, 4, 3, 5, 1])
+    expect(ids(await pgRows(q('NULLS LAST')))).toEqual([3, 5, 1, 2, 4])
   })
 })
 
@@ -291,40 +242,29 @@ describe('groupConcatDistinct', () => {
   ]
 
   /** Per group: the distinct values as a sorted list (the order is not portable), or null for a NULL aggregate. */
-  async function groups(col: string): Promise<{ sqlite: Record<number, string[] | null>; pg: Record<number, string[] | null> }> {
+  async function groups(col: string): Promise<Record<number, string[] | null>> {
     await pgdb.pool.query('CREATE TABLE IF NOT EXISTS agg_t (g bigint, s text, n bigint)')
-    sq.exec('CREATE TABLE IF NOT EXISTS agg_t (g INTEGER, s TEXT, n INTEGER)')
     await pgdb.pool.query('TRUNCATE agg_t')
-    sq.exec('DELETE FROM agg_t')
     for (const r of ROWS) {
       await pgdb.pool.query('INSERT INTO agg_t VALUES ($1, $2, $3)', r)
-      sq.prepare('INSERT INTO agg_t VALUES (?, ?, ?)').run(...r)
     }
-    const q = (d: 'sqlite' | 'pg'): string => `SELECT g, ${groupConcatDistinct(col, d)} AS v FROM agg_t GROUP BY g ORDER BY g`
-    const r = await both(q('sqlite'), q('pg'))
-    const shape = (rows: unknown[][]): Record<number, string[] | null> =>
-      Object.fromEntries(rows.map((x) => [Number(x[0]), x[1] === null ? null : String(x[1]).split(',').sort()]))
-    return { sqlite: shape(r.sqlite), pg: shape(r.pg) }
+    const rows = await pgRows(`SELECT g, ${groupConcatDistinct(col)} AS v FROM agg_t GROUP BY g ORDER BY g`)
+    return Object.fromEntries(rows.map((x) => [Number(x[0]), x[1] === null ? null : String(x[1]).split(',').sort()]))
   }
 
-  it('text column: the same distinct values per group on both engines (sorted, the order is not portable)', async () => {
-    const r = await groups('s')
+  it('text column: the distinct values per group (sorted, the order is not portable)', async () => {
     const want = { 1: ['a', 'b', 'c'], 2: null, 3: [''], 4: ['x', 'y'], 5: ['only'] }
-    expect(r.sqlite).toEqual(want)
-    expect(r.pg).toEqual(want)
+    expect(await groups('s')).toEqual(want)
   })
 
-  it('integer column: decimal text on both engines, duplicates collapsed', async () => {
-    const r = await groups('n')
+  it('integer column: decimal text, duplicates collapsed', async () => {
     const want = { 1: ['1', '2', '3'], 2: null, 3: ['7'], 4: ['4'], 5: ['5'] }
-    expect(r.sqlite).toEqual(want)
-    expect(r.pg).toEqual(want)
+    expect(await groups('n')).toEqual(want)
   })
 
-  it('the separator is a bare comma on both engines (no space)', async () => {
-    const q = (d: 'sqlite' | 'pg'): string => `SELECT ${groupConcatDistinct('s', d)} AS v FROM agg_t WHERE g = 1`
-    const r = await both(q('sqlite'), q('pg'))
-    expect(String(r.sqlite[0]![0])).toMatch(/^[abc](,[abc]){2}$/)
-    expect(String(r.pg[0]![0])).toBe('a,b,c')
+  it('the separator is a bare comma (no space)', async () => {
+    await groups('s')   // loads the fixture rows this cell reads
+    const r = await pgRows(`SELECT ${groupConcatDistinct('s')} AS v FROM agg_t WHERE g = 1`)
+    expect(String(r[0]![0])).toBe('a,b,c')
   })
 })

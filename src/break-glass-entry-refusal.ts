@@ -21,8 +21,8 @@ export interface EntryRefusalIo {
   audit: (script: string) => Promise<void>
 }
 
-/** The audit row of the real run: the same system job and boot as the other break-glass CLIs (PostgreSQL: the serving pool on the
- *  application role, no migrate URL; SQLite: the unchanged initDatabase chain). Imported lazily: only a refusal gets here. */
+/** The audit row of the real run: the same system job and boot as the other break-glass CLIs (the serving pool on the
+ *  application role, no migrate URL). Imported lazily: only a refusal gets here. */
 async function auditToDatabase(script: string): Promise<void> {
   // the refusal prints ONE line: the database boot (migration and schema lines) is silenced, and stdout is never written
   process.env.LOG_LEVEL = 'silent'
@@ -31,11 +31,11 @@ async function auditToDatabase(script: string): Promise<void> {
   await ensureConfigSnapshot()
   const { resolvePgUrl } = await import('./db/pg/url.js')
   const { bootPgBackend, closePgBackend } = await import('./db/pg-boot.js')
-  const { initDatabase, logConfigChange } = await import('./db.js')
+  const { logConfigChange } = await import('./db.js')
   const { systemJob } = await import('./db/background-jobs.js')
   try {
     if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
-    else initDatabase()
+    else throw new Error('break-glass-entry-refusal: no PostgreSQL database is configured (MARVEEN_PG_URL)')
     await systemJob('break-glass-entry-refusal', () => logConfigChange('security.cli_refused', null, script, 'cli'))()
   } finally {
     await closePgBackend()

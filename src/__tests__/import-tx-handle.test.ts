@@ -5,21 +5,14 @@
 // PostgreSQL the facade call would be another connection and another transaction: the shadow-id SELECT would not see
 // the detach, the DELETE could commit in part (a shadow `memories` row without its import row, or the reverse), and the
 // read-then-write of the upsert would lose its atomicity. This test therefore watches the facade itself: while a
-// transaction scope is open, NOTHING may reach it (a nested dbx.tx included). Plus the atomicity that rests on it and
-// the rule that the ANN (vec0) delete runs after the commit and never after a rollback.
+// transaction scope is open, NOTHING may reach it (a nested dbx.tx included). Plus the atomicity that rests on it.
 //
 // Privacy: neutral fixtures only (src-a, a.md).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const vec = vi.hoisted(() => ({ calls: [] as Array<{ id: number; insideTx: boolean }>, scope: (() => false) as () => boolean }))
-vi.mock('../db/vector.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../db/vector.js')>()),
-  syncVecMemoryDelete: (id: number) => { vec.calls.push({ id, insideTx: vec.scope() }) },
-}))
-
-import { dbx, getDb, insertImportSource, upsertImportMemory, deleteImportSource, wipeImportMemories } from '../db.js'
+import { dbx, insertImportSource, upsertImportMemory, deleteImportSource, wipeImportMemories } from '../db.js'
 import { currentTxScope } from '../db/tx-lock.js'
-import { ambientInTx, testDbMode, useTestDb } from './helpers/with-test-db.js'
+import { ambientInTx, useTestDb } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 
 useTestDb()
@@ -56,17 +49,8 @@ const shadowIds = async (): Promise<number[]> =>
 const abortOn = (name: string, event: string, table: string): Promise<void> =>
   refuseWrite(dbx, { name, table, message: name, event: event as 'INSERT' | 'UPDATE' | 'DELETE' })
 
-beforeEach(() => { vi.restoreAllMocks(); vec.calls.length = 0; vec.scope = () => currentTxScope() !== undefined })
+beforeEach(() => { vi.restoreAllMocks() })
 afterEach(() => { vi.restoreAllMocks() })
-
-describe('the harness', () => {
-  it('sees a facade call and a nested facade transaction made while a transaction is open (so zero below is not an empty claim)', async () => {
-    watchFacade()
-    await ambientInTx(() => dbx.tx(async () => { await dbx.run('SELECT 1'); await dbx.tx(() => Promise.resolve()) }))
-    // the spy reads SQLite's transaction scope, which PostgreSQL does not have: there the refusal above is the observation
-    if (testDbMode() !== 'pg') expect(insideTx.map((c) => c.op)).toEqual(['run', 'tx'])
-  })
-})
 
 describe('deleteImportSource: every statement runs on the transaction handle', () => {
   async function seeded(): Promise<void> {
@@ -84,8 +68,6 @@ describe('deleteImportSource: every statement runs on the transaction handle', (
     expect(await count('import_sources')).toBe(0)
     expect(await count('import_memories')).toBe(0)
     expect(await count('memories', "agent_id = 'import'")).toBe(0)
-    expect(vec.calls.map((c) => c.id).sort()).toEqual([...ids].sort())
-    expect(vec.calls.every((c) => !c.insideTx)).toBe(true)
   })
 
   it('a source without shadow rows: 0 facade calls inside, nothing to drop', async () => {
@@ -94,24 +76,6 @@ describe('deleteImportSource: every statement runs on the transaction handle', (
     expect(await deleteImportSource('src-a')).toBe(true)
     expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
     expect(await count('import_sources')).toBe(0)
-    expect(vec.calls).toEqual([])
-  })
-
-  // SQLite only: the row whose source is gone is made with the foreign keys switched off (a PRAGMA; PostgreSQL has no such
-  // switch for an ordinary session), so the cell is SQLite-only.
-  it.runIf(testDbMode() === 'sqlite')('an absent source: false, 0 facade calls inside, no ANN delete; the rows it had detached stay detached (as before)', async () => {
-    await source()
-    await upsert('a.md', 'text a')
-    // an import row whose source row is gone: the detach runs, the source delete changes nothing, the unit commits
-    getDb().pragma('foreign_keys = OFF')
-    await dbx.run("UPDATE import_memories SET source_id = 'src-gone'")
-    getDb().pragma('foreign_keys = ON')
-    watchFacade()
-    expect(await deleteImportSource('src-gone')).toBe(false)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
-    expect(await count('import_memories', 'memory_shadow_id IS NULL')).toBe(1)
-    expect(await count('memories', "agent_id = 'import'")).toBe(1)
-    expect(vec.calls).toEqual([])
   })
 
   it('a shadow delete that cannot be written rolls back the detach, the source delete and the shadow rows; no ANN delete', async () => {
@@ -121,7 +85,6 @@ describe('deleteImportSource: every statement runs on the transaction handle', (
     expect(await count('import_sources')).toBe(1)
     expect(await count('import_memories', 'memory_shadow_id IS NOT NULL')).toBe(2)
     expect(await count('memories', "agent_id = 'import'")).toBe(2)
-    expect(vec.calls).toEqual([])
   })
 })
 
@@ -141,8 +104,6 @@ describe('wipeImportMemories: every statement runs on the transaction handle', (
     expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
     expect(await count('import_memories')).toBe(1)
     expect(await shadowIds()).toEqual([kept])
-    expect(vec.calls).toHaveLength(1)
-    expect(vec.calls[0].insideTx).toBe(false)
   })
 
   it('every source: 0 facade calls inside; all rows and shadow rows go', async () => {
@@ -152,7 +113,6 @@ describe('wipeImportMemories: every statement runs on the transaction handle', (
     expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
     expect(await count('import_memories')).toBe(0)
     expect(await count('memories', "agent_id = 'import'")).toBe(0)
-    expect(vec.calls).toHaveLength(2)
   })
 
   it('a shadow delete that cannot be written rolls back the detach and the row delete; no ANN delete', async () => {
@@ -161,7 +121,6 @@ describe('wipeImportMemories: every statement runs on the transaction handle', (
     await expect(wipeImportMemories('src-a')).rejects.toThrow('shadow_delete_refused')
     expect(await count('import_memories')).toBe(2)
     expect(await count('import_memories', 'memory_shadow_id IS NOT NULL')).toBe(2)
-    expect(vec.calls).toEqual([])
   })
 })
 
@@ -183,7 +142,6 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     expect(await upsert('a.md', 'new text')).toBe('updated')
     expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
     expect(await dbx.get('SELECT content FROM memories WHERE id = ?', shadow)).toEqual({ content: 'new text' })
-    expect(vec.calls).toEqual([{ id: shadow, insideTx: false }])
   })
 
   it('updated, hash only: 0 facade calls inside; the ANN entry is kept', async () => {
@@ -191,7 +149,6 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     watchFacade()
     expect(await upsert('a.md', 'same text', 'hash-2')).toBe('updated')
     expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
-    expect(vec.calls).toEqual([])
   })
 
   it('hash_match: 0 facade calls inside', async () => {
@@ -225,6 +182,5 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     await abortOn('shadow_update_refused', 'UPDATE', 'memories')
     await expect(upsert('a.md', 'new text', 'hash-new')).rejects.toThrow('shadow_update_refused')
     expect(await dbx.get('SELECT content_hash, content FROM import_memories', )).toEqual({ content_hash: 'hash-old', content: 'old text' })
-    expect(vec.calls).toEqual([])
   })
 })

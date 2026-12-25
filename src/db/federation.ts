@@ -19,13 +19,11 @@
 // system_config carries no per-row file permission of its own, but it lives
 // inside the database (on SQLite the file is created 0600 by src/db/connection.ts)
 // -- the same protection vault_bindings' migration note relies on.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { getSystemConfig, setSystemConfig, setSystemConfigSync, updateSystemConfig, deleteSystemConfig } from './system-config.js'
+
+
+import { getSystemConfig, setSystemConfig, updateSystemConfig, deleteSystemConfig } from './system-config.js'
 import type { SqlOps } from './facade.js'
-import { STORE_DIR } from '../config.js'
-import { logger } from '../logger.js'
-import { skipOnPg } from './sqlite-only-guard.js'
+
 
 export const FEDERATION_CONFIG_KEY = 'federation_config_json'
 
@@ -50,33 +48,4 @@ export function updateFederationConfigRaw(
 
 export async function deleteFederationConfigRaw(): Promise<void> {
   await deleteSystemConfig(FEDERATION_CONFIG_KEY)
-}
-
-// One-time backfill of an existing install's store/federation.json into
-// system_config. Skipped entirely once the key already exists -- whether set
-// by an operator (source='db') or a previous run of this same migration --
-// same never-overwrite guarantee migrateVaultBindingsFromFile() gives (INSERT
-// OR IGNORE there; the equivalent here is the getSystemConfig() guard, since
-// setSystemConfig() itself is an unconditional upsert). The raw file text is
-// stored AS-IS, even if it turns out to be invalid JSON: the same "keep the
-// raw bytes, validate only at read time" contract the file gave
-// loadConfigFromDisk() in web/federation/config.ts. Safe to call on every
-// boot.
-// Boot twin: initDatabase() runs it before anything can await, so it writes through the synchronous twin of
-// setFederationConfigRaw. Only db/index.ts calls it (db-boot-sync-twins.test.ts).
-// @boot-sync-twin
-export function migrateFederationConfigFromFile(): boolean {
-  if (skipOnPg('migrateFederationConfigFromFile')) return false
-  if (getSystemConfig(FEDERATION_CONFIG_KEY) !== undefined) return false
-  const filePath = join(STORE_DIR, 'federation.json')
-  if (!existsSync(filePath)) return false
-  let content: string
-  try {
-    content = readFileSync(filePath, 'utf-8')
-  } catch (err) {
-    logger.warn({ err, filePath }, 'federation migration: failed to read federation.json, skipping')
-    return false
-  }
-  setSystemConfigSync(FEDERATION_CONFIG_KEY, content, 'migrated_from_json')
-  return true
 }

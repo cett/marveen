@@ -4,7 +4,7 @@
 // so its counts are its own.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createPgDbx } from '../../db/pg/index.js'
-import { useDbxBackend as setBackend } from '../../db/facade.js'
+import { DbxNotBootedError, useDbxBackend as setBackend } from '../../db/facade.js'
 import { artifactEmbeddingText, reembedArtifacts, setArtifactEmbedding, storeArtifactEmbedding } from '../../db/artifacts.js'
 import { EMBEDDING_DIM, floatsToBlob } from '../../db/vector.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
@@ -217,13 +217,16 @@ describe('the re-embed terminates when the embedder answers nothing (the keyset 
   }, 20_000)
 })
 
-describe('the re-embed refuses a SQLite backend with its named error', () => {
-  it('on the SQLite backend the PostgreSQL-only guard throws, and nothing is read', async () => {
+describe('the re-embed refuses an unbooted backend before it reads anything', () => {
+  it('on an unbooted backend the call is refused with DbxNotBootedError, and the pool is never asked for a row', async () => {
+    const query = vi.spyOn(db.pool, 'query')
     setBackend(null)
     try {
-      await expect(reembedArtifacts()).rejects.toThrow('reembedArtifacts runs on the PostgreSQL backend only')
+      await expect(reembedArtifacts()).rejects.toBeInstanceOf(DbxNotBootedError)
+      expect(query).not.toHaveBeenCalled()
     } finally {
       setBackend(createPgDbx(db.pool), 'pg')
+      query.mockRestore()
     }
   })
 })

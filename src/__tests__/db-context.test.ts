@@ -2,7 +2,7 @@
 // The first group pins the AsyncLocalStorage traps the migration waves rely on.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { initDatabase, dbx, runAs, currentDbContext, getDbContextStats, resetDbContextStats, endDbBootPhase, withTrace, withUserId } from '../db.js'
+import { dbx, runAs, currentDbContext, getDbContextStats, resetDbContextStats, endDbBootPhase, withTrace, withUserId } from '../db.js'
 import { logger } from '../logger.js'
 import { ambientInTx, testDbMode, testDdl, useTestDb } from './helpers/with-test-db.js'
 

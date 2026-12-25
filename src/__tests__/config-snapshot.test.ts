@@ -43,11 +43,11 @@ function writeStaleSqlite(key: string, value: string): void {
 
 const PG_URL = 'postgres://user:secret-placeholder@db.invalid:5432/marveen'
 
-describe('config.ts without a PostgreSQL URL: the SQLite path is unchanged', () => {
-  it('reads system_config from the SQLite file', async () => {
+describe('config.ts without a PostgreSQL URL: the SQLite file is no source', () => {
+  it('a stale system_config row in the SQLite file is not read: no overrides', async () => {
     writeStaleSqlite('SCHEDULER_TZ', 'Europe/Berlin')
     const config = await import('../config.js')
-    expect(config.APP_TZ).toBe('Europe/Berlin')
+    expect(config.APP_TZ).not.toBe('Europe/Berlin')
   })
 
   it('a missing SQLite file is tolerated: the defaults apply, no throw', async () => {
