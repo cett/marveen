@@ -1,14 +1,14 @@
-// The embeddings stage of the SQLite -> PostgreSQL copy (P-G1, spec 2.5). The copy carries the blob columns over, so the side
-// tables of memories and workspace docs are filled from them (backfillPgEmbeddings, keyset, resumable). The artifacts have
-// no blob on PostgreSQL, so they are re-embedded from their title and meta (reembedArtifacts, P-G4). Both are idempotent: a
-// second run embeds nothing, and an interrupted run continues where the side rows stop.
-// It runs on the app-role backend (booted by the CLI through bootPgBackend) in a system context for the job, so it also
-// proves that the serving role can write the side tables. A row the embedder does not answer for is `pending`, not an error.
+// The repair of missing search vectors on PostgreSQL (scripts/pg-embeddings-backfill.ts). The side tables of memories and
+// workspace docs are filled from the stored blobs (backfillPgEmbeddings, keyset, resumable). The artifacts have no blob on
+// PostgreSQL, so they are re-embedded from their title and meta (reembedArtifacts). Both are idempotent: a second run embeds
+// nothing, and an interrupted run continues where the side rows stop.
+// It runs on the app-role backend (booted by the CLI through bootPgBackend) in a system context for the job. A row the
+// embedder does not answer for is `pending`, not an error.
 
-import { runAs } from '../context.js'
-import { dbx } from '../facade.js'
-import { backfillPgEmbeddings, type VectorBackfillResult } from '../vector.js'
-import { reembedArtifacts, type ArtifactReembedResult } from '../artifacts.js'
+import { runAs } from './context.js'
+import { dbx } from './facade.js'
+import { backfillPgEmbeddings, type VectorBackfillResult } from './vector.js'
+import { reembedArtifacts, type ArtifactReembedResult } from './artifacts.js'
 
 export interface EmbeddingsStageReport {
   memory: VectorBackfillResult

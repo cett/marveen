@@ -178,12 +178,6 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
     expect(r.stderr).not.toContain('agent-tokens: refused')
   })
 
-  it('archive-shared-age is read-only: with the marker it is not refused (its last line is read by verify-restore.sh)', () => {
-    const r = cli(['archive-shared-age', join(storeDir, 'no-such-archive.db')], { [AGENT_SESSION_ENV]: 'agent-a' })
-    expect(r.status).not.toBe(77)
-    expect(r.stderr).not.toContain('agent-tokens: refused')
-  })
-
   it('a positive signal and a database that cannot be opened: no mutation, no token file', () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '',

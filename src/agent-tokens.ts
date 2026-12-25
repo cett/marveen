@@ -17,8 +17,7 @@ import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { MAIN_AGENT_ID, STORE_DIR } from './config.js'
 import {
-  archiveDashboardTokenCreatedAt, getApiTokenRowByHash, latestActiveDashboardTokenAt, listActiveApiTokensByName,
-  replaceActiveApiToken, rotateSharedDashboardToken,
+  getApiTokenRowByHash, listActiveApiTokensByName, replaceActiveApiToken, rotateSharedDashboardToken,
 } from './db.js'
 import { AsyncLock } from './db/tx-lock.js'
 import { FLEET_AGENT_TOKEN_PREFIX, MAIN_AGENT_TOKEN_PREFIX } from './reserved-token-names.js'
@@ -175,29 +174,6 @@ export async function rotateSharedToken(opts: { now?: number } = {}): Promise<Ro
   // The active rows are read inside the transaction (see rotateSharedDashboardToken), not here.
   const { row, rotated } = await rotateSharedDashboardToken(hash, now)
   return { status: rotated ? 'rotated' : 'issued', path, tokenId: row.id }
-}
-
-export type ArchiveSharedAge = 'predates' | 'current' | 'unknown'
-
-/**
- * Whether a backup's database holds an OLDER shared token than the live one. The archive carries the
- * `dashboard` token row and the token file, so restoring an archive taken before a rotation brings the
- * replaced shared token back to life: `predates` says so. `unknown` when either side has no active
- * `dashboard` row, or the archive database cannot be read (an older backup without the table).
- * `archiveDbPath` is normally a throwaway copy (verify-restore extracts it into a temp dir). The file is only
- * READ (into memory, a regular file up to 1 GiB; the peak is about twice that, the buffer and the database's copy of it):
- * nothing is written to the path and no sidecar file appears next to it, so even a live database file given by mistake stays
- * untouched. A WAL-mode archive is read as it is on disk: pages still in an un-checkpointed -wal file are not seen.
- */
-export async function archiveSharedTokenAge(archiveDbPath: string): Promise<ArchiveSharedAge> {
-  try {
-    const archived = archiveDashboardTokenCreatedAt(archiveDbPath) ?? 0
-    const live = await latestActiveDashboardTokenAt()
-    if (archived <= 0 || live <= 0) return 'unknown'
-    return live > archived ? 'predates' : 'current'
-  } catch {
-    return 'unknown'
-  }
 }
 
 export type CheckStatus =

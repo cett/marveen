@@ -1,7 +1,6 @@
 // A command-line tool that opens the database logs at startup (every migration it applies, the schema
 // report). Those lines belong on stderr: shell scripts and tests read the tool's stdout. doctor.sh splits
-// `agent-tokens check` into tab-separated fields, verify-restore.sh takes the last line of
-// `agent-tokens archive-shared-age` as its verdict, and `dashboard-user list` is read by a person or a script.
+// `agent-tokens check` into tab-separated fields, and `dashboard-user list` is read by a person or a script.
 // scripts/lib/log-to-stderr.ts is the switch; this test pins that every such tool imports it first, and
 // that the two stdout formats a script depends on stay clean.
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
@@ -55,13 +54,6 @@ describe('agent-tokens stdout is only its result', () => {
       cwd: ROOT, encoding: 'utf-8', env: { ...process.env, MARVEEN_STORE_DIR: storeDir },
     })
   }
-
-  it('archive-shared-age prints exactly one word (verify-restore.sh reads the last line)', () => {
-    const r = cli(['archive-shared-age', join(storeDir, 'no-such-archive.db')])
-    expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout).toBe('unknown\n')
-    expect(r.stderr).toContain('schema: db')
-  })
 
   it('check prints only subject, status, role and path, tab separated (doctor.sh splits on tabs)', () => {
     const r = cli(['check'])

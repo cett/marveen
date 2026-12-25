@@ -68,8 +68,8 @@ describe('scripts/pg-preflight.sh', () => {
     expect(r.stderr).toContain(db)
     expect(r.stderr).toContain(`${statSync(db).size} bytes`)
     expect(r.stderr).toContain('docs/pg-provisioning.md')
-    expect(r.stderr).toContain('docs/pg-copy.md')
-    expect(r.stderr).toContain('last-sqlite-build')
+    expect(r.stderr).toContain('the copy tool is in the build tagged last-sqlite-build')
+    expect(r.stderr).toContain('To stay on SQLite, stay on the build tagged last-sqlite-build')
     expect(r.stderr).not.toContain('sentinel-content-must-not-leak')
     expect(sha(db)).toBe(before.sum)
     expect(readdirSync(join(root, 'store')).sort()).toEqual(before.files)
@@ -452,9 +452,6 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
       expect(src, f).not.toContain('tenant_seed_')
       expect(src, f).not.toMatch(/main agent is set in the dashboard/)
     }
-    const seed = readFileSync(join(ROOT, 'scripts/install-seed-tenant.ts'), 'utf-8')
-    expect(seed).not.toMatch(/main agent is set in the dashboard/)
-    expect(seed).toContain('MAIN_AGENT_ID of the .env')
   })
 
   it('reads a URL from an earlier .env, so a rerun of the installer does not ask again (the probe then decides)', () => {

@@ -6,7 +6,6 @@
     "scripts/generate-pg-baseline-seed.ts": "C",
     "scripts/hooks/auth-admin-gate.py": "A",
     "scripts/hooks/hook_db_path.py": "A",
-    "scripts/migrate-main-agent-id.sh": "C",
     "scripts/pg-preflight.sh": "C",
     "scripts/pre-modify-backup.sh": "C",
     "scripts/start.sh": "C",
@@ -23,14 +22,9 @@
       }
     },
     "scripts/backup.sh": {
-      "dialect": {
-        "GLOB": 1,
-        "PRAGMA": 6,
-        "raw LIKE": 2
-      },
+      "dialect": {},
       "direct": {
-        "claudeclaw.db": 9,
-        "sqlite3 CLI": 9
+        "claudeclaw.db": 2
       }
     },
     "scripts/ensure-native-modules.sh": {
@@ -61,13 +55,6 @@
         "claudeclaw.db": 1
       }
     },
-    "scripts/migrate-main-agent-id.sh": {
-      "dialect": {},
-      "direct": {
-        "claudeclaw.db": 1,
-        "sqlite3 CLI": 1
-      }
-    },
     "scripts/pg-preflight.sh": {
       "dialect": {},
       "direct": {
@@ -77,8 +64,7 @@
     "scripts/pre-modify-backup.sh": {
       "dialect": {},
       "direct": {
-        "claudeclaw.db": 3,
-        "sqlite3 CLI": 1
+        "claudeclaw.db": 2
       }
     },
     "scripts/start.sh": {
@@ -94,14 +80,9 @@
       }
     },
     "scripts/verify-restore.sh": {
-      "dialect": {
-        "GLOB": 1,
-        "PRAGMA": 3,
-        "raw LIKE": 2
-      },
+      "dialect": {},
       "direct": {
-        "claudeclaw.db": 6,
-        "sqlite3 CLI": 4
+        "claudeclaw.db": 1
       }
     },
     "seed-skills/fleet-helper/scripts/mail_triage.py": {

@@ -5,13 +5,8 @@
 // does NOT fall through to the next layer or to 30, because a wrong count can prune archives the operator meant to keep.
 // Nothing before the one-time settings purge counts: an old stored row would still be honoured there.
 
-import { readSystemConfigRowsFromFile } from './db/system-config-readonly-file.js'
-
 export const BACKUP_KEEP_DEFAULT = 30
 const VALID_COUNT = /^[1-9][0-9]{0,8}$/
-
-/** The named rows of system_config in a SQLite database file, read-only (no migration, no purge, no write). */
-export const readStoredRetentionRows = readSystemConfigRowsFromFile
 
 export type BackupKeepDecision =
   | { ok: true; keep: number; from: 'stored' | 'env' | 'default' }

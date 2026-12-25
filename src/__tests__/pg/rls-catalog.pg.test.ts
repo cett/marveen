@@ -276,6 +276,41 @@ describe('what a tenant must not do to the tables that decide access (skills, da
     expect(r.rows.map((x) => x.tablename).sort()).toEqual(RLS_REGISTRY.filter((e) => e.class === 'C' && !e.extension).map((e) => e.table).sort())
     for (const x of r.rows) expect(x.qual, x.tablename).toContain('app.privileged()')
   })
+
+  // A write policy that reads another table and has no foreign key on the same pair lets the parent disappear under the
+  // child: the orphan is then invisible to every tenant. The one pair without a key is a lookup, not a parent: the tenant
+  // policy of skill_revisions reads skills.is_global inside a NOT EXISTS, which a missing skill satisfies.
+  it('every INSERT or ALL policy that reads another table has a foreign key on the same pair, the skill lookup excepted', async () => {
+    const unbacked = async (c: pg.PoolClient): Promise<string[]> => {
+      const r = await c.query<{ pair: string }>(
+        `SELECT DISTINCT (t.relname || ' -> ' || ref.relname)::text AS pair
+           FROM pg_policy p
+           JOIN pg_class t ON t.oid = p.polrelid
+           JOIN pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_class'::regclass
+           JOIN pg_class ref ON ref.oid = d.refobjid
+          WHERE t.relnamespace = 'public'::regnamespace AND ref.relnamespace = 'public'::regnamespace
+            AND ref.oid <> t.oid AND p.polcmd IN ('*', 'a')
+            AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = t.oid AND k.confrelid = ref.oid)
+          ORDER BY pair`)
+      return r.rows.map((x) => x.pair)
+    }
+    // its own clone: an earlier cell drops the kanban_comments key in the shared one
+    const own = await createPgTestDb()
+    try {
+      await inContext(own.ownerPool, undefined, async (c) => {
+        expect(await unbacked(c)).toEqual(['skill_revisions -> skills'])
+        // positive control: a child policy with no key on its pair is named (rolled back with the transaction)
+        await c.query('CREATE TABLE scratch_unbacked_child (id text PRIMARY KEY, card_ref text)')
+        await c.query('ALTER TABLE scratch_unbacked_child ENABLE ROW LEVEL SECURITY')
+        await c.query(
+          'CREATE POLICY via_parent ON scratch_unbacked_child FOR ALL ' +
+            'USING (EXISTS (SELECT 1 FROM kanban_cards p WHERE p.id = scratch_unbacked_child.card_ref))')
+        expect(await unbacked(c)).toEqual(['scratch_unbacked_child -> kanban_cards', 'skill_revisions -> skills'])
+      })
+    } finally {
+      await own.close()
+    }
+  })
 })
 
 describe('skill grants (class F): only a privileged role grants, the grantee reads', () => {

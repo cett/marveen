@@ -136,8 +136,7 @@ export function realGuardDeps(): GuardDeps {
   return { env: process.env, pid: process.pid, proc: readProcess, panes: readPanes }
 }
 
-/** Break-glass verbs that change state. The read verbs (`check`, `list`, and `archive-shared-age`, which only reads an archive) are
- *  never refused. */
+/** Break-glass verbs that change state. The read verbs (`check` and `list`) are never refused. */
 export const AGENT_TOKENS_MUTATING_VERBS: readonly string[] = ['issue', 'issue-operator', 'rotate-shared', 'revoke']
 
 /** Dashboard-user verbs that change state. `list` is the only read verb and is never refused. */

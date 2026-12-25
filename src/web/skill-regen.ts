@@ -74,7 +74,7 @@ export interface RegenResult {
  * Derive the on-disk SKILL.md path from a SQL skill id.
  * Returns null for malformed or path-unsafe IDs.
  *
- * ID conventions (set by materialize-skills.ts):
+ * ID conventions:
  *   global/<name>              -> ~/.claude/skills/<name>/SKILL.md
  *   agent/<agentId>/<name>     -> <project>/agents/<agentId>/.claude/skills/<name>/SKILL.md
  *   agent/<MAIN_AGENT_ID>/<name> -> <project>/.claude/skills/<name>/SKILL.md

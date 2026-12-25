@@ -305,9 +305,9 @@ interface ReembedRow {
 }
 
 /**
- * Embed, on PostgreSQL, every artifact that has no side row (P-G4). The SQLite vectors do not travel with the data: the
- * PostgreSQL `artifacts` table has no blob column, so the cutover re-embeds the artifacts here, from the same title + meta
- * text as the live write path (artifactEmbeddingText). Resumable by design: the NOT EXISTS guard reads only the rows
+ * Embed, on PostgreSQL, every artifact that has no side row (P-G4). The `artifacts` table has no blob column, so a missing
+ * vector (the embedder was down at save time, or a data move) can only be rebuilt from the same title + meta text as the live
+ * write path (artifactEmbeddingText). Run by the operator command pg-embeddings-backfill. Resumable by design: the NOT EXISTS guard reads only the rows
  * without a side row, so an interrupted run continues where the side rows stop, and a second run over a complete table
  * embeds nothing. Serial (one embedding at a time), so a slow or absent Ollama costs time, not a burst of requests.
  * The job runs in `runAs.system('artifact-reembed')`: a job of the dashboard itself, not of a tenant.

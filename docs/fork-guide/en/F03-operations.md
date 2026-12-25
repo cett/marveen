@@ -361,8 +361,7 @@ To run the backup nightly, schedule it as a `type: command` task (see F07, "Comm
 The archive has two groups:
 
 **`repo/` group** (relative to the project root):
-- `store/claudeclaw.db` (+ `-shm`/`-wal`) — database (after WAL checkpoint)
-- the `api_tokens` rows (token hashes) inside the database
+- **not the database:** the data lives in PostgreSQL, its restore point is the PostgreSQL dump (see "Backup and restore on a PostgreSQL install"); the `api_tokens` rows are part of it
 - `store/vault.json` — the *encrypted* secret vault (the key is not in the archive)
 - `.env` — main configuration
 - `agents/*/CLAUDE.md`, `SOUL.md`, `.mcp.json` — agent identities
@@ -382,7 +381,7 @@ The archive has two groups:
 
 `store/vault.json` is encrypted; the master key lives in the macOS Keychain (item `com.marveen.vault` / `master-key`) or, as a fallback, in `store/.vault-key`. The key is deliberately **not** in the archive: anyone holding the archive and the key can decrypt the vault. `backup.sh` writes it to `backups/claudeclaw-YYYYMMDD-HHMMSS.vault-key` (0600). **Store that file somewhere other than the archive** (a different disk or a password manager). If no key can be found at backup time, the backup still completes and prints a warning -- the vault in that archive cannot be decrypted. To restore the key: copy the file to `store/.vault-key` (`chmod 600`), or import it into the Keychain without putting the key on a command line (arguments are visible to other processes via `ps`): run `security add-generic-password -U -s com.marveen.vault -a master-key -w` with `-w` as the last option and no value, and paste the key when it prompts.
 
-`scripts/backup.sh` takes the database with `sqlite3 .backup` (one consistent snapshot, no `-wal`/`-shm`; it stops with exit 2 when the sqlite3 CLI is missing) and records the row count of every ordinary table in `MANIFEST.txt`. `scripts/verify-restore.sh` extracts the archived database and compares its tables and row counts with the manifest (a missing table, a table that is empty where the manifest recorded rows, any other difference, or a database with no tables fails; the output reads `N of M tables, X of Y rows`; an archive from before the counts only warns). The seeded `weekly-restore-drill` task (Sunday 03:30) runs `scripts/restore-drill.sh`, i.e. `verify-restore.sh --drill` on the newest archive, and fails when that archive is older than 36 hours. `scripts/verify-restore.sh` fails if a key file is found *inside* an archive, and warns if `vault.json` is archived but the `.vault-key` sidecar is not next to it. It also fails if an agent, operator or shared dashboard token file is found inside an archive (the backup scope changed), warns if the archive's shared token row is older than the live one (the archive predates a rotation), and ends with the token steps below; the `restore_log` note then reads `token-step pending`.
+`scripts/verify-restore.sh <archive>` checks the files of an archive: checksum, gzip and tar integrity, the `MANIFEST.txt` with its `database: not included` line, no vault key and no agent, operator or shared dashboard token file inside, and a warning when `vault.json` is archived but the `.vault-key` sidecar is not next to it. It ends with the token steps below. It takes no option (an option is a usage error) and it says nothing about the data: that is proven by `scripts/pg-restore-drill.sh` (below). An archive made by an older build that holds a SQLite database ends `NOT VERIFIED` with exit 3; check it with the `last-sqlite-build` tag.
 
 ### Restore
 
@@ -422,7 +421,7 @@ bash scripts/doctor.sh
 # 5. only now start the dashboard and the agents
 ```
 
-`agent-tokens` works on both backends. On a SQLite install it opens `store/claudeclaw.db`; on a PostgreSQL install it connects with the install's PostgreSQL URL as the application role (no migrate URL, no owner credential, no schema change) and runs the whole command as one system job, because the token table is under row-level security and a run without that context would see no rows. The commands, the output lines and the exit codes (0 ok, 1 failed, 2 usage) are the same on both. Each run writes one info line to stderr (backend, command, number of active tokens seen; no token, no name, no hash): "seen 0" on an install that has tokens means the run was blind, and `issue` must not be trusted then. The write verbs (`issue`, `issue-operator`, `rotate-shared`, `revoke`) are the owner's: the auth-admin gate refuses them in an agent session, and only `check` and `archive-shared-age` pass (`list` prints every tenant's token ids and names: run it on the machine); run the write verbs yourself on the machine. Every write leaves one row in the config journal (actor `cli`, the agent id, `operator` or `shared`, never a token).
+`agent-tokens` connects with the install's PostgreSQL URL as the application role (no migrate URL, no owner credential, no schema change) and runs the whole command as one system job, because the token table is under row-level security and a run without that context would see no rows. Exit codes: 0 ok, 1 failed, 2 usage. Each run writes one info line to stderr (backend, command, number of active tokens seen; no token, no name, no hash): "seen 0" on an install that has tokens means the run was blind, and `issue` must not be trusted then. The write verbs (`issue`, `issue-operator`, `rotate-shared`, `revoke`) are the owner's: the auth-admin gate refuses them in an agent session, and only `check` passes (`list` prints every tenant's token ids and names: run it on the machine); run the write verbs yourself on the machine. Every write leaves one row in the config journal (actor `cli`, the agent id, `operator` or `shared`, never a token).
 `agent-tokens issue-operator` is also what the operator scripts (`fleet-safe-start`, `pre-pr-review`, `settings-verify`, `doctor.sh` and the like) tell you to run when `store/.operator-token` is missing: they take no other token.
 
 `agent-tokens check` is read-only and never prints a token. One line per file, `subject  status  role  path`, exit code 1 when anything is not `ok`:
@@ -445,11 +444,6 @@ bash scripts/doctor.sh
 The skills database is the source of truth; the `SKILL.md` files and their `scripts/`, `references/` companions under `~/.claude/skills/` and `agents/*/.claude/skills/` are a cache generated from it (the archive still contains `.claude/skills`, so a full restore brings them back too). When the database was restored without the files, or the files are older than the database:
 
 ```bash
-# 0. SQLite installs only. Files that exist on disk but not in the DB yet (e.g. a newer file restore): insert-if-absent, never overwrites a row
-#    (on a PostgreSQL install a real run refuses with exit 1: the skills are in the database; `--dry-run` is only supported through
-#    the runner, and running the script directly on PostgreSQL is not supported: it ends in a config-snapshot error)
-npx tsx scripts/with-config.ts materialize-skills
-
 # 1. List what the DB has but the disk lacks (skills, companion files, tenant copies); exit 1 if anything
 npx tsx scripts/regen-skills.ts --check
 
@@ -457,7 +451,7 @@ npx tsx scripts/regen-skills.ts --check
 npx tsx scripts/regen-skills.ts --force
 ```
 
-Steps 1 and 2 (`regen-skills`) run on SQLite and on PostgreSQL. On PostgreSQL the command connects with the application role from `MARVEEN_PG_URL` (no migration, no owner credential), counts and reads the skills of every tenant, writes files only and no database row, names in its gap lists only the global skills and the default tenant's items (the items of other tenants are counted as `N item(s) of other tenants (not listed)`; the dashboard shows which skills, per tenant), and its first stderr line says the backend and how many skills it saw (a run that saw fewer than the database holds is the thing to look for). `scripts/install-seed-tenant.ts` and `scripts/materialize-skills.ts` are SQLite-install tools: on a PostgreSQL install they print one line and exit 1 (the default tenant's main agent follows `MAIN_AGENT_ID` of the `.env`; no installer step and no admin route sets `tenants.main_agent_id`). Without a PostgreSQL URL they refuse too, with exit 78, before they import anything. The dashboard does the same as step 2 at every start unless `SKILL_SQL_REGEN=0`; with the switch off it logs a `Skills exist in the DB but their files are missing` warning instead. A file that differs from its DB row is restored from the row (with a warning), so a hand-edited file that never reached the DB is overwritten: save it first if it matters.
+The command (`regen-skills`) connects with the application role from `MARVEEN_PG_URL` (no migration, no owner credential), counts and reads the skills of every tenant, writes files only and no database row, names in its gap lists only the global skills and the default tenant's items (the items of other tenants are counted as `N item(s) of other tenants (not listed)`; the dashboard shows which skills, per tenant), and its first stderr line says the backend and how many skills it saw (a run that saw fewer than the database holds is the thing to look for). `scripts/install-seed-tenant.ts` and `scripts/materialize-skills.ts` are SQLite-install tools: on a PostgreSQL install they print one line and exit 1 (the default tenant's main agent follows `MAIN_AGENT_ID` of the `.env`; no installer step and no admin route sets `tenants.main_agent_id`). Without a PostgreSQL URL they refuse too, with exit 78, before they import anything. The dashboard does the same as step 2 at every start unless `SKILL_SQL_REGEN=0`; with the switch off it logs a `Skills exist in the DB but their files are missing` warning instead. A file that differs from its DB row is restored from the row (with a warning), so a hand-edited file that never reached the DB is overwritten: save it first if it matters.
 
 Running agent sessions load their skills at start, so restart them afterwards (the loop covers the sub-agents; the main agent is restarted the same way with `POST /api/agents/<MAIN_AGENT_ID>/restart`, which goes through its channels service):
 
@@ -570,30 +564,25 @@ Each machine running Marveen is an independent installation — there is no dist
 
 ## Backup and restore on a PostgreSQL install
 
-With a PostgreSQL URL configured (the mount, the environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1`
-that the app sets at start) the SQLite database is not the live data, so the backup guard changes what the tools say:
+The files are in the archive, the data is in the nightly PostgreSQL dump. With a PostgreSQL URL configured (the mount, the
+environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1` that the app sets at start):
 
-- `backup.sh` writes the archive without the stale `store/claudeclaw.db`. Everything else is archived as before. The
-  `MANIFEST.txt` gets the line `database: not included (PostgreSQL install)` and stderr gets a NOTICE: back the
-  PostgreSQL data up separately, that is the operator's duty.
+- `backup.sh` writes the archive without a database. The `MANIFEST.txt` gets the line
+  `database: not included (PostgreSQL install)` and stderr gets a NOTICE: back the PostgreSQL data up separately, that is
+  the operator's duty.
 - `verify-restore.sh` checks the archive for everything except the database and says so (`[SKIP] database not in this
-  archive`). With `--drill` it ends `NOT APPLICABLE` with exit 3, never OK.
-- `restore-drill.sh` answers `NOT APPLICABLE` with exit 3 before it looks at any archive. The weekly task alerts on the
-  non-zero exit, so the operator is told until the task is disabled (the cutover runbook disables it on purpose).
-- The 24-hour return source is the last archive taken before the URL was set: keep it aside by name before the switch.
-  The planned rollback window is 24 hours. The archive stays in the rotation only while the newest `BACKUP_KEEP` archives are
-  kept (default 30, one a night, so about 30 days), and then it is pruned: copy it aside, do not rely on the rotation.
+  archive`). A pass means the files are intact, nothing about the data.
+- Without a PostgreSQL configuration, an install that still holds `store/claudeclaw.db` is refused by `backup.sh` (exit 2)
+  and `pre-modify-backup.sh` (exit 1) before anything is written or pruned: use the `last-sqlite-build` tag there.
+- Restore order: the files of the archive, then the PostgreSQL dump, then the token steps below.
 - **The PostgreSQL install marker** `store/.pg-installed` is written once by the first PostgreSQL boot and never rewritten. The
-  shell tools and the hooks read it as a fact that the install is PostgreSQL, even when the URL is lost from the `.env`. To go
-  back to SQLite on purpose (a written decision, not a repair): unset `MARVEEN_PG_URL` and delete `store/.pg-installed`. Nothing
+  shell tools and the hooks read it as a fact that the install is PostgreSQL, even when the URL is lost from the `.env`. Nothing
   deletes it automatically. A backup of a PostgreSQL install archives the marker, so a restore comes up marked.
 
-The detection rules are in `scripts/pg-configured.sh`, which `backup.sh`, `verify-restore.sh`, `restore-drill.sh`, `pre-modify-backup.sh` and `migrate-main-agent-id.sh` source: one copy of the
+The detection rules are in `scripts/pg-configured.sh`, which `backup.sh` and `pre-modify-backup.sh` source: one copy of the
 function, so the scripts cannot drift apart. A `.env` that cannot be read while the marker is set counts as PostgreSQL. The shell tools and the hooks look for the marker in both places: `<install>/store`, and the store named by `MARVEEN_STORE_DIR` when that variable is set (either place counts). The app reads only its own store, so an isolated instance (its own `MARVEEN_STORE_DIR`) sees the live install's marker in the shell and the hooks, not in its own store.
 
-On a PostgreSQL install `backup.sh` does not open `store/claudeclaw.db` at all: the file is frozen, and the database is in the nightly PostgreSQL dump.
-
-After a PostgreSQL dump is restored and the files of the archive are back, the token files need the same four steps as on SQLite (see "After a restore: API tokens"), run by the operator on the machine, before the dashboard and the agents start: `npm run agent-tokens -- issue`, `issue-operator`, `rotate-shared`, then `check` and `scripts/doctor.sh`. They work on PostgreSQL. `verify-restore.sh` step 5b compares an old SQLite archive's shared token row with the LIVE PostgreSQL row on such an install (`predates` is a warning); an archive taken on a PostgreSQL install has no database inside, so that step is skipped for it.
+After a PostgreSQL dump is restored and the files of the archive are back, the token files need four steps (see "After a restore: API tokens"), run by the operator on the machine, before the dashboard and the agents start: `npm run agent-tokens -- issue`, `issue-operator`, `rotate-shared`, then `check` and `scripts/doctor.sh`. They work on PostgreSQL. An old archive that holds a SQLite database ends `NOT VERIFIED` (exit 3) and its token row is not compared: `rotate-shared` is required there too.
 
 ### The weekly restore drill on PostgreSQL
 
@@ -641,7 +630,7 @@ Schedule (a command task, Sunday 03:45, 15 minutes after the old SQLite drill's 
 }
 ```
 
-The SQLite `weekly-restore-drill` seed is enabled by default. On a PostgreSQL install `restore-drill.sh` answers `NOT APPLICABLE`
-(exit 3) on purpose, and the weekly task alerts on that exit until the task is disabled on the install. The new PostgreSQL
-drill (`docs/pg-provisioning.md`, "The weekly restore drill") replaces it. Run the new one by hand first:
-`bash scripts/pg-restore-drill.sh`.
+An upgraded install may still hold a task that runs the removed `restore-drill.sh` (the old seeded
+`weekly-restore-drill`). Delete it only if its command still names `restore-drill.sh`; a task of that name that runs
+`pg-restore-drill.sh` stays. This drill (`docs/pg-provisioning.md`, "The weekly restore drill") replaces the removed one.
+Run it by hand first: `bash scripts/pg-restore-drill.sh`.

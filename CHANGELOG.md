@@ -11,6 +11,17 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Backup tools: no SQLite database anymore
+
+- **[Ops]** `backup.sh`, `pre-modify-backup.sh` and `verify-restore.sh` no longer read or write a SQLite database. On a PostgreSQL install backup, verification and pruning work as before. An install that still holds `store/claudeclaw.db` and has no PostgreSQL configuration is refused before anything is written or pruned: use the `last-sqlite-build` tag.
+- **[Ops]** Protection touched: `verify-restore.sh` no longer warns that an archive holds an older shared dashboard token, and it does not check the database of an old archive (it ends `NOT VERIFIED`, exit 3). The `--drill` option, `restore-drill.sh` and the seed of the `weekly-restore-drill` task are removed. On an upgraded install delete a task only if its command still names `restore-drill.sh`; a task of that name that runs `pg-restore-drill.sh` stays. `scripts/pg-restore-drill.sh` proves the database restore.
+- **[Ops]** Removed with them: `materialize-skills`, `install-seed-tenant`, `migrate-main-agent-id.sh` and the `agent-tokens archive-shared-age` verb.
+
+### The SQLite to PostgreSQL copy tool is removed
+
+- This build no longer carries the copy tool (`scripts/migrate-sqlite-to-pg.ts` with its `check`, `copy` and `embeddings` commands, and `docs/pg-copy.md`). An old SQLite install is moved with the tool of the build tagged `last-sqlite-build`, then updated to this build (`docs/pg-provisioning.md`, "Moving the data from SQLite"). The messages of the boot refusal and of `update.sh` say the same.
+- Filling missing search vectors on PostgreSQL has its own command: `npx tsx scripts/with-config.ts pg-embeddings-backfill` (it replaces the `embeddings` command of the copy tool and does the same work).
+
 ### Memory: the paged memory lists no longer repeat or skip a row
 
 - Memories with the same last-access time came out in no fixed order, so a row could show on two pages and be missing from the next one; the lists now order ties by newest id.

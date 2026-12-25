@@ -179,14 +179,29 @@ A refused step ends the process. It never continues on SQLite, because a silent 
 
 ## Moving the data from SQLite
 
-The data itself comes from the SQLite file, through the copy tool (`check`, `copy`, then the `embeddings` stage). The operator steps, their order and the reports are in `docs/pg-copy.md`. The copy runs against an empty target, before `MARVEEN_PG_URL` is set on the install.
+This build carries no copy tool. An old SQLite install is moved with the tool of the build tagged `last-sqlite-build`, and is updated to this build afterwards:
+
+1. Provision PostgreSQL (the steps on this page).
+2. Bring the SQLite install to `last-sqlite-build` (`git checkout last-sqlite-build`, install, build) and start it once, so that its SQLite schema is the one the tool knows. Stop it again.
+3. In that checkout, run the copy (`check`, `copy`, then the `embeddings` stage) as its `docs/pg-copy.md` says, before `MARVEEN_PG_URL` is set on the install. The target database is empty and gets its schema from that checkout, not from this build.
+4. Update to this build and start it once with `MARVEEN_PG_MIGRATE_URL` ("The migration run"), which applies the migrations that came after the tag.
+
+## Filling missing search vectors
+
+A memory, a workspace document or an artifact can be left without its search vector: the embedder was down when an artifact was saved, or the write of the vector failed. The command below fills what is missing and leaves the rest alone, so it can be run again:
+
+```sh
+npx tsx scripts/with-config.ts pg-embeddings-backfill
+```
+
+It runs as the application role (`MARVEEN_PG_URL`), never changes the schema, and may run while the dashboard is serving. Memories and workspace documents are filled from the stored blob; artifacts are embedded again by the local Ollama (`OLLAMA_URL`). The report on stdout holds counts only: `pending` is an artifact the embedder did not answer for (the next run tries it again), `skipped` a row with a bad blob or an artifact with no text. It refuses when a side table carries a user trigger. Exit codes: `0` done (also with rows left pending), `2` usage or connection error; it takes no argument.
 
 ## Upgrading an install that is still on SQLite
 
 This build does not create or open a SQLite install. With no `MARVEEN_PG_URL` (secret mount, process environment, `.env`) the dashboard and the channel coordinator refuse to start, and that is the same for an install that holds `store/claudeclaw.db` and for a fresh machine. The check runs before any database is touched and uses `stat`, never an open: the SQLite file is byte-identical afterwards and no `-wal` or `-shm` file appears. The message says what the store holds (path, size, date, never the content), that nothing was changed, and what to run:
 
 1. Provision PostgreSQL: the steps on this page.
-2. Copy the data: `docs/pg-copy.md` (`check`, `copy`, `embeddings`), on an empty target and before the URL is set on the install.
+2. Move the data: "Moving the data from SQLite" above (the copy tool is in the build tagged `last-sqlite-build`).
 3. Set `MARVEEN_PG_URL` (secret mount, environment, or the `0600` `.env`), then start again.
 
 To stay on SQLite for now, stay on the build tagged `last-sqlite-build`; this build will not run on it.

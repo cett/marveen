@@ -52,7 +52,6 @@ describe('PORTCHAIN1: the port chain follows WEB_PORT on a NON-default port', ()
     'scripts/doctor.sh',
     'scripts/pre-pr-review.sh',
     'scripts/start.sh',
-    'scripts/migrate-main-agent-id.sh',
     'scripts/set-bot-menu.sh',
   ])('%s resolves WEB_PORT from .env, not 3420', (script) => {
     expect(resolvedPort(script, dir)).toBe(PORT)
@@ -66,7 +65,6 @@ describe('PORTCHAIN1: the port chain follows WEB_PORT on a NON-default port', ()
     'scripts/pre-pr-review.sh',
     'scripts/start.sh',
     'scripts/migrate.sh',
-    'scripts/migrate-main-agent-id.sh',
     'scripts/set-bot-menu.sh',
     'src/web/channel-monitor.ts',
     'templates/settings.json.template',
