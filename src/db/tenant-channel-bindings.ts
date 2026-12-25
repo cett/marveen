@@ -58,7 +58,7 @@ export async function setChannelBinding(agentId: string, channel: string, extern
     // The per-binding lock comes first: `previous` decides whether the context is dropped, so it must be read after any
     // concurrent change of this binding has committed (on PostgreSQL, READ COMMITTED would read the older tenant).
     const lock = advisoryLockKeyed('channel:', advisoryKeyOf(agentId, ch, externalId))
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     const previous = (await tx.get<{ tenant_id: string }>('SELECT tenant_id FROM tenant_channel_bindings WHERE agent_id = ? AND channel = ? AND external_id = ?', agentId, ch, externalId))?.tenant_id ?? null
     await tx.run(`
       INSERT INTO tenant_channel_bindings (agent_id, channel, external_id, tenant_id, created_by, created_at, updated_at)

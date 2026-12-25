@@ -8,7 +8,7 @@ import { TOOL_TIMEOUTS } from '../tool-timeouts.js'
 import { rerank } from '../reranker.js'
 
 
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { dbx, type SqlOps } from './facade.js'
 import { Memory, reRankByRecency, searchAgentMemories } from './memory.js'
 import { Tenant } from './observability.js'
 import { ArtifactPointer } from './sessions.js'
@@ -102,7 +102,6 @@ export async function backfillPgEmbeddings(
   target: VectorBackfillTarget,
   batchSize: number = VECTOR_BACKFILL_BATCH_SIZE,
 ): Promise<VectorBackfillResult> {
-  if (dbxDialect() !== 'pg') throw new Error('backfillPgEmbeddings runs on the PostgreSQL backend only')
   const t = BACKFILL_TARGETS[target]
   const select = `
     SELECT s.id, s.embedding_blob FROM ${t.source} s
@@ -231,9 +230,9 @@ export async function vectorSearch(
   const tc = (!crossAgent && tenantId) ? ' AND tenant_id = ?' : ''
   const tp = (!crossAgent && tenantId) ? [tenantId] : []
 
-  // PostgreSQL: the pgvector search, filter first. crossAgent (the link-building path) stays on the blob full-scan below,
-  // as on SQLite. A failure (a wrong-length query vector, the table missing) falls back to that full-scan, logged.
-  if (dbxDialect() === 'pg' && !crossAgent) {
+  // The pgvector search, filter first. crossAgent (the link-building path) stays on the blob full-scan below.
+  // A failure (a wrong-length query vector, the table missing) falls back to that full-scan, logged.
+  if (!crossAgent) {
     try {
       candidates = await pgVectorCandidates(agentId, queryEmbedding, limit, tenantId, nowSec)
     } catch (err) {
@@ -241,10 +240,10 @@ export async function vectorSearch(
     }
   }
 
-  // crossAgent skips ANN entirely: the vec_memories index may have orphan rows
-  // (entries whose backing memories row was deleted or never backfilled), so an
-  // ANN hit set is unreliable for cross-fleet searches. BLOB full-scan is the
-  // safe path because it reads directly from the source of truth.
+  // crossAgent skips the index search entirely: the side rows cover only the
+  // memories that were embedded or backfilled, so their hit set is incomplete
+  // for cross-fleet searches. BLOB full-scan is the safe path because it reads
+  // directly from the source of truth.
   if (candidates.length === 0) {
     // BLOB cosine fallback: full-scan. Recall ranks by cosine * recency decay;
     // crossAgent (link-building) ranks by pure cosine -- see the scoring note below.
@@ -288,7 +287,7 @@ const LINK_TRAVERSAL_DECAY = 0.5
 export async function hybridSearch(agentId: string, query: string, limit: number = 10, tenantId?: string): Promise<Memory[]> {
   const k = 60 // RRF constant
 
-  // FTS5 results
+  // Full-text results
   const ftsResults = await searchAgentMemories(agentId, query, limit * 2, tenantId)
 
   // Vector results

@@ -2,7 +2,7 @@
 // re-export surface and boot orchestration).
 
 import { moveOwnSkillsToHomeTenant } from './agents.js'
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { dbx, type SqlOps } from './facade.js'
 import { forNoKeyUpdate, forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
@@ -541,7 +541,7 @@ export interface TenantDeleteResult {
 //   5. Drop agent_messages and import_memories.
 //   6. Drop kanban child tables before kanban_cards.
 //   7. Drop memories row-by-row with vec0 sync (safe path chosen 2026-08-30).
-//   8. Drop artifacts (vec_artifacts cleaned by DELETE trigger).
+//   8. Drop artifacts (artifact_embeddings goes with its row, ON DELETE CASCADE).
 //   9. Drop schedules, with their pending retries.
 //  10. Drop skill_tenant_access before skills (FK; foreign_keys is on by default, so the order matters).
 //  11. Drop skills.
@@ -579,7 +579,6 @@ export class TenantDeleteNotPrivilegedError extends Error {
 }
 
 async function assertDeletePrivileged(tx: SqlOps): Promise<void> {
-  if (dbxDialect() !== 'pg') return
   const row = await tx.get<{ privileged: unknown }>('SELECT app.privileged() AS privileged')
   if (row?.privileged !== true) throw new TenantDeleteNotPrivilegedError()
 }
@@ -646,7 +645,7 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
       await tx.run('DELETE FROM memories WHERE id = ?', id)
     }
 
-    // 8. Drop artifacts (vec_artifacts kept in sync by the vec_artifacts_ad DELETE trigger)
+    // 8. Drop artifacts (artifact_embeddings goes with its row, ON DELETE CASCADE)
     await tx.run('DELETE FROM artifacts WHERE tenant_id = ?', tenantId)
 
     // 9. Drop schedules, with the retries still pending for them (a retry of a task that no
@@ -1094,13 +1093,10 @@ export interface ModelDistEntry {
  * Whether token_usage has its `model` column. The column is in the CREATE TABLE of both baselines, but an install that
  * predates it (it came with an inline ALTER TABLE before the migration runner; bootstrapLegacyInstall marks such a
  * database as baseline-applied without adding the column) answers false, so the guard stays and the cell drops the
- * column to hold it. The two spellings are the engines' catalogs: pragma_table_info on SQLite, information_schema on
- * PostgreSQL (current_schema(): the schema the connection resolves the table in).
+ * column to hold it. The catalog is read for current_schema(): the schema the connection resolves the table in.
  */
 async function tokenUsageHasModelColumn(): Promise<boolean> {
-  const sql = dbxDialect() === 'pg'
-    ? "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'token_usage' AND column_name = 'model'" // dual-sql
-    : "SELECT COUNT(*) as n FROM pragma_table_info('token_usage') WHERE name='model'" // dual-sql
+  const sql = "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'token_usage' AND column_name = 'model'"
   return ((await dbx.get(sql)) as { n: number }).n > 0
 }
 

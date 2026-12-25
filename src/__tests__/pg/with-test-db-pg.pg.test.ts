@@ -3,7 +3,6 @@
 // SQLite handle is not there to catch a stray raw call, and no backend survives into a file that does not ask for one.
 import { describe, expect, it, vi } from 'vitest'
 import * as dbModule from '../../db.js'
-import { dbxDialect } from '../../db/facade.js'
 import { currentDbContext, getDbContextStats, runAs } from '../../db/context.js'
 import { logger } from '../../logger.js'
 import { cacheAfterWriteAsync, cachedSystemConfig, cachedSystemConfigList } from '../../db/config-cache.js'
@@ -16,7 +15,6 @@ const { dbx } = useTestDb()
 describe('useTestDb in PG mode', () => {
   it('the mode is pg, dbx is the PG adapter, and the server says PostgreSQL', async () => {
     expect(testDbMode()).toBe('pg')
-    expect(dbxDialect()).toBe('pg')
     expect((await dbx.get<{ v: string }>('SELECT version() AS v'))!.v).toMatch(/^PostgreSQL/)
   })
 

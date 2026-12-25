@@ -37,7 +37,6 @@ vi.mock('../../config.js', async (importOriginal) => ({ ...(await importOriginal
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { runAs } from '../../db/context.js'
 import { initDatabaseAsync, closePgBackend } from '../../db.js'
-import { dbxDialect } from '../../db/facade.js'
 import { collectTokenUsage } from '../../web/token-usage.js'
 
 let db: PgTestDb
@@ -57,12 +56,10 @@ afterAll(async () => {
 })
 
 describe('the token-usage collector runs on PostgreSQL at the dashboard boot', () => {
-  it('the first run inserts the fixture calls, the second run is idempotent, the backend stays PostgreSQL', async () => {
+  it('the first run inserts the fixture calls, the second run is idempotent', async () => {
     const first = await runAs.system('token-usage-collector', () => collectTokenUsage())
     expect(first.inserted).toBeGreaterThan(0)
-    expect(dbxDialect()).toBe('pg')
     const second = await runAs.system('token-usage-collector', () => collectTokenUsage())
     expect(second.inserted).toBe(0)
-    expect(dbxDialect()).toBe('pg')
   }, 120000)
 })

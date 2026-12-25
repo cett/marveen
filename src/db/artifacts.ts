@@ -1,13 +1,10 @@
-import { dbx, dbxDialect } from './facade.js'
+import { dbx } from './facade.js'
 import { likeNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { runAs } from './context.js'
 import { blobToVectorLiteral, floatsToBlob, generateEmbedding } from './vector.js'
 import { logger } from '../logger.js'
-import { ftsEscape, FTS_MATCH, PG_FTS_CONFIG, PG_PHRASE_VERIFY_CHARS, pgCandidateTsq, pgPhraseIn } from './fts.js'
-
-// At this row count the HNSW graph may benefit from a periodic re-index.
-const VEC_REBUILD_THRESHOLD = 10_000
+import { PG_FTS_CONFIG,PG_PHRASE_VERIFY_CHARS, pgCandidateTsq, pgPhraseIn } from './fts.js'
 
 export type ArtifactKind = 'html' | 'markdown' | 'json' | 'text' | 'binary'
 
@@ -215,8 +212,8 @@ export function artifactEmbeddingText(title: string, meta: string): string {
 }
 
 /**
- * Generate and store a title+meta embedding for an artifact in vec_artifacts.
- * No-op when Ollama is unavailable or sqlite-vec extension is not loaded.
+ * Generate and store a title+meta embedding for an artifact in artifact_embeddings, keyed by the artifact id.
+ * No-op when Ollama is unavailable.
  */
 export async function storeArtifactEmbedding(
   id: string,
@@ -229,45 +226,16 @@ export async function storeArtifactEmbedding(
   const embedding = await generateEmbedding(text).catch(() => null)
   if (!embedding) return
 
-  // PostgreSQL: the side table, keyed by the artifact id (there is no rowid to look up).
-  if (dbxDialect() === 'pg') {
-    await setArtifactEmbedding(id, floatsToBlob(embedding))
-    return
-  }
-
-  const rowRow = await dbx.get<{ rowid: number }>('SELECT rowid FROM artifacts WHERE id = ?', id)
-  if (!rowRow) return
-
-  // Encode as little-endian Float32 buffer (same format as vec_memories)
-  const buf = Buffer.allocUnsafe(embedding.length * 4)
-  for (let i = 0; i < embedding.length; i++) buf.writeFloatLE(embedding[i], i * 4)
-
-  try {
-    // A vec0 virtual table has no ON CONFLICT upsert, and INSERT OR REPLACE does not replace there either: the second
-    // embedding of the same artifact (a renamed title, a changed meta) fails with "UNIQUE constraint failed on
-    // vec_artifacts primary key", which the catch below swallowed, so the vector of a changed artifact stayed stale.
-    // DELETE then INSERT in one transaction, until the pgvector phase replaces the table.
-    await dbx.tx(async (tx) => {
-      await tx.run('DELETE FROM vec_artifacts WHERE artifact_rowid = ?', BigInt(rowRow.rowid))
-      await tx.run('INSERT INTO vec_artifacts(artifact_rowid, embedding) VALUES(?, ?)', BigInt(rowRow.rowid), buf)
-    })
-    const { c } = (await dbx.get('SELECT COUNT(*) as c FROM vec_artifacts')) as { c: number }
-    if (c >= VEC_REBUILD_THRESHOLD) {
-      logger.warn({ vec_count: c }, 'vec_artifacts index approaching rebuild threshold; consider running a periodic VACUUM or re-index')
-    }
-  } catch {
-    // vec_artifacts is absent when sqlite-vec extension is unavailable -- graceful no-op
-  }
+  await setArtifactEmbedding(id, floatsToBlob(embedding))
 }
 
 /**
- * The PostgreSQL vector side of one artifact (phase 3, step 6b, c6): one embedding per artifact in the side table, a
+ * The vector side of one artifact (phase 3, step 6b, c6): one embedding per artifact in the side table, a
  * re-embed replaces the value. A wrong-length or non-finite blob is refused by blobToVectorLiteral inside the try and
- * logged: the artifact is saved without an embedding, as on SQLite. Only the PostgreSQL dialect writes here.
+ * logged: the artifact is saved without an embedding.
  * Resolves true when the side row is written, false when it is not (the re-embed counts that as pending).
  */
 export async function setArtifactEmbedding(id: string, embeddingBlob: Buffer): Promise<boolean> {
-  if (dbxDialect() !== 'pg') return false
   try {
     const literal = blobToVectorLiteral(embeddingBlob)
     await dbx.tx(async (tx) => {
@@ -317,7 +285,6 @@ export function reembedArtifacts(batchSize: number = ARTIFACT_REEMBED_BATCH_SIZE
 }
 
 async function reembedArtifactsRows(batchSize: number): Promise<ArtifactReembedResult> {
-  if (dbxDialect() !== 'pg') throw new Error('reembedArtifacts runs on the PostgreSQL backend only')
   let cursor = ''
   let embedded = 0
   let pending = 0
@@ -398,8 +365,8 @@ export async function listArtifacts(opts: ListArtifactsOptions = {}): Promise<Ar
   const kindBind   = opts.kind && ARTIFACT_KINDS.has(opts.kind as ArtifactKind) ? [opts.kind] : []
   const q = opts.q?.trim()
 
-  if (q && dbxDialect() === 'pg') {
-    // PostgreSQL: one phrase (consecutive words) on the generated index: title, meta, and the body of the textual kinds.
+  if (q) {
+    // One phrase (consecutive words) on the generated index: title, meta, and the body of the textual kinds.
     const phrase = pgArtifactPhrase(q)
     const agentCond  = agentBind.length  ? 'AND a.agent_id = ?'   : ''
     const tenantCond = tenantBind.length ? 'AND a.tenant_id = ?'  : ''
@@ -412,20 +379,6 @@ export async function listArtifacts(opts: ListArtifactsOptions = {}): Promise<Ar
       ORDER BY a.created_at DESC
       LIMIT ? OFFSET ?
     `, ...phrase.params, ...agentBind, ...tenantBind, ...kindBind, limit, offset)
-  }
-  if (q) {
-    // FTS5 MATCH: searches title, meta JSON, and textual body of non-binary artifacts
-    const agentCond  = agentBind.length  ? 'AND a.agent_id = ?'   : ''
-    const tenantCond = tenantBind.length ? 'AND a.tenant_id = ?'  : ''
-    const kindCond   = kindBind.length   ? 'AND a.kind = ?'       : ''
-    return dbx.all<ArtifactSummary>(`
-      SELECT a.id, a.agent_id, a.tenant_id, a.title, a.kind, a.mime, a.meta, a.source, a.cloud_url, a.created_at, a.updated_at
-      FROM artifacts a
-      WHERE a.rowid IN (SELECT rowid FROM artifacts_fts WHERE ${FTS_MATCH.artifact})
-      ${agentCond} ${tenantCond} ${kindCond}
-      ORDER BY a.created_at DESC
-      LIMIT ? OFFSET ?
-    `, ftsEscape(q), ...agentBind, ...tenantBind, ...kindBind, limit, offset)
   }
 
   const conditions: string[] = []
@@ -453,7 +406,7 @@ export async function countArtifacts(opts: Omit<ListArtifactsOptions, 'limit' | 
   const kindBind   = opts.kind && ARTIFACT_KINDS.has(opts.kind as ArtifactKind) ? [opts.kind] : []
   const q = opts.q?.trim()
 
-  if (q && dbxDialect() === 'pg') {
+  if (q) {
     const agentCond  = agentBind.length  ? 'AND a.agent_id = ?'   : ''
     const tenantCond = tenantBind.length ? 'AND a.tenant_id = ?'  : ''
     const kindCond   = kindBind.length   ? 'AND a.kind = ?'       : ''
@@ -466,18 +419,6 @@ export async function countArtifacts(opts: Omit<ListArtifactsOptions, 'limit' | 
     `, ...phrase.params, ...agentBind, ...tenantBind, ...kindBind)) as { c: number }
     return c
   }
-  if (q) {
-    const agentCond  = agentBind.length  ? 'AND a.agent_id = ?'   : ''
-    const tenantCond = tenantBind.length ? 'AND a.tenant_id = ?'  : ''
-    const kindCond   = kindBind.length   ? 'AND a.kind = ?'       : ''
-    const { c } = (await dbx.get(`
-      SELECT COUNT(*) AS c
-      FROM artifacts a
-      WHERE a.rowid IN (SELECT rowid FROM artifacts_fts WHERE ${FTS_MATCH.artifact})
-      ${agentCond} ${tenantCond} ${kindCond}
-    `, ftsEscape(q), ...agentBind, ...tenantBind, ...kindBind)) as { c: number }
-    return c
-  }
 
   const conditions: string[] = []
   if (agentBind.length)  conditions.push('agent_id = ?')
@@ -487,9 +428,6 @@ export async function countArtifacts(opts: Omit<ListArtifactsOptions, 'limit' | 
   const { c } = (await dbx.get(`SELECT COUNT(*) AS c FROM artifacts ${where}`, ...agentBind, ...tenantBind, ...kindBind)) as { c: number }
   return c
 }
-
-// Escape FTS5 special characters to prevent query-syntax errors on user input.
-// Wraps the term in double quotes so it is treated as a phrase, not as FTS5 operators.
 
 export async function getArtifact(id: string): Promise<ArtifactRow | undefined> {
   return dbx.get<ArtifactRow>('SELECT * FROM artifacts WHERE id = ?', id)
@@ -504,8 +442,7 @@ export const ARTIFACT_TITLE_MAX_LENGTH = 250
 
 /**
  * Rename an artifact's title. Returns true on success, false when the id is
- * not found. The FTS index is updated automatically via the artifacts_fts_au
- * trigger defined in migration 0010.
+ * not found. The full-text column is generated, so it follows the title.
  */
 export async function renameArtifact(id: string, title: string): Promise<boolean> {
   const result = await dbx.run('UPDATE artifacts SET title = ? WHERE id = ?', title, id)
@@ -518,30 +455,17 @@ export async function renameArtifact(id: string, title: string): Promise<boolean
 
 export interface ArtifactStats {
   artifact_count: number
-  /**
-   * Number of rows in vec_artifacts (the sqlite-vec ANN index). -1 when there is no such table: sqlite-vec is unavailable
-   * (SQLite), or the backend is PostgreSQL, which keeps its vectors in pgvector and has no vec_artifacts relation. A PG
-   * install never sends the vec query, so it logs no error per call.
-   */
+  /** Always -1: the vectors live in pgvector, there is no separate index table to count. Kept for the response shape. */
   vec_count: number
-  /** True when vec_count exceeds the rebuild-consideration threshold. Always false when vec_count is -1. */
+  /** Always false. Kept for the response shape. */
   vec_rebuild_suggested: boolean
 }
 
 export async function getArtifactStats(): Promise<ArtifactStats> {
   const { c: artifact_count } = (await dbx.get('SELECT COUNT(*) as c FROM artifacts')) as { c: number }
-  let vec_count = -1
-  if (dbxDialect() !== 'pg') {
-    try {
-      const row = await dbx.get<{ c: number }>('SELECT COUNT(*) as c FROM vec_artifacts')
-      if (row) vec_count = row.c
-    } catch {
-      // sqlite-vec extension unavailable -- graceful no-op
-    }
-  }
   return {
     artifact_count,
-    vec_count,
-    vec_rebuild_suggested: vec_count >= VEC_REBUILD_THRESHOLD,
+    vec_count: -1,
+    vec_rebuild_suggested: false,
   }
 }

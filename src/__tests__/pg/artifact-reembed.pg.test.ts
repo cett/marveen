@@ -13,7 +13,7 @@ let db: PgTestDb
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(createPgDbx(db.pool), 'pg')
+  setBackend(createPgDbx(db.pool))
 })
 
 afterAll(async () => {
@@ -186,13 +186,13 @@ describe('the re-embed under the serving role: row-level security shows the rows
     await drain()
     const a = await artifact('served one', '{"s":1}', 'tenant-x')
     const b = await artifact('served two', '{"s":2}', 'tenant-y')
-    setBackend(createPgDbx(db.appPool), 'pg')
+    setBackend(createPgDbx(db.appPool))
     try {
       stubEmbedder(() => true)
       const result = await reembedArtifacts()
       expect(result).toMatchObject({ embedded: 2, pending: 0 })
     } finally {
-      setBackend(createPgDbx(db.pool), 'pg')
+      setBackend(createPgDbx(db.pool))
     }
     expect(await embeddingCount(a)).toBe(1)
     expect(await embeddingCount(b)).toBe(1)
@@ -225,7 +225,7 @@ describe('the re-embed refuses an unbooted backend before it reads anything', ()
       await expect(reembedArtifacts()).rejects.toBeInstanceOf(DbxNotBootedError)
       expect(query).not.toHaveBeenCalled()
     } finally {
-      setBackend(createPgDbx(db.pool), 'pg')
+      setBackend(createPgDbx(db.pool))
       query.mockRestore()
     }
   })

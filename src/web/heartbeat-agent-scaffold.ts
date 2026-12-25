@@ -298,9 +298,9 @@ When you receive the heartbeat prompt:
      do not fall back to your own query, and never fill the line with 0.
 
      DB size: report \`system.db_size_mb\` from that same call, and the
-     backend from \`system.backend\` (\`pg\` or \`sqlite\`). The server
-     measures the database it runs on; the file in the store is not the
-     database on a PostgreSQL install, so never measure a file yourself.
+     backend from \`system.backend\` (\`pg\`). The server measures the
+     database it runs on; no file in the store is that database, so never
+     measure a file yourself.
      If \`system.db_size_mb\` is null or the \`system\` key is missing, write
      \`DB size: nincs adat\` -- never 0, never a file size you looked up.
 

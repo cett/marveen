@@ -22,7 +22,7 @@ afterAll(async () => {
 
 /** Runs the keyed lock as the first statement of a transaction (the caller's pattern). */
 async function lockKeyed(tx: { run: (sql: string, ...p: unknown[]) => Promise<unknown> }, prefix: 'bgtask:' | 'approval:', id: string): Promise<void> {
-  const l = advisoryLockKeyed(prefix, id, 'pg')
+  const l = advisoryLockKeyed(prefix, id)
   if (l) await tx.run(l.sql, ...l.params)
 }
 

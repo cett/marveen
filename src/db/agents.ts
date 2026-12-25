@@ -2,12 +2,10 @@
 // re-export surface and boot orchestration).
 
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
-import { join } from 'node:path'
 import { writeAgentAuditLog } from './audit.js'
 import { deactivatePlanForAgent } from './claude-plans.js'
-import { DB_FILENAME, MAIN_AGENT_ID, STORE_DIR } from '../config.js'
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { MAIN_AGENT_ID } from '../config.js'
+import { dbx, type SqlOps } from './facade.js'
 import { forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
 import { getDelegationTenant } from './tenant-channel-bindings.js'
@@ -122,23 +120,18 @@ export async function countNewHotMemories(agentId: string, tenantId: string | nu
 }
 
 /**
- * The size of the live database in bytes, for the heartbeat's "DB size" line, its warning and the summary's `system` key.
- * PostgreSQL: the server's own measure of the current database (no table is read, so no row-level security applies).
- * SQLite: the size of the live file, as the heartbeat has always read it. On a PostgreSQL install the file in the store is
- * the frozen pre-cutover copy, so it is never read there. Throws when the file is missing (the caller decides the fallback).
- * PostgreSQL: a failed read gives null, never 0: an unknown size must not read as an empty database.
+ * The size of the live database in bytes, for the heartbeat's "DB size" line, its warning and the summary's `system`
+ * key: the server's own measure of the current database (no table is read, so no row-level security applies). A failed
+ * read gives null, never 0: an unknown size must not read as an empty database.
  */
-export async function getDatabaseSizeBytes(sqlitePath: string = join(STORE_DIR, DB_FILENAME)): Promise<number | null> {
-  if (dbxDialect() === 'pg') {
-    try {
-      const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
-      return row?.n === undefined || row.n === null ? null : Number(row.n)
-    } catch (err) {
-      logger.warn({ err }, 'database size read failed on PostgreSQL: reported as unknown, never as 0')
-      return null
-    }
+export async function getDatabaseSizeBytes(): Promise<number | null> {
+  try {
+    const row = await dbx.get<{ n: number | string }>('SELECT pg_database_size(current_database()) AS n')
+    return row?.n === undefined || row.n === null ? null : Number(row.n)
+  } catch (err) {
+    logger.warn({ err }, 'database size read failed on PostgreSQL: reported as unknown, never as 0')
+    return null
   }
-  return statSync(sqlitePath).size
 }
 
 export interface AgentMessage {

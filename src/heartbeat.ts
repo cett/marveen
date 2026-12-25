@@ -8,15 +8,15 @@ import { wrapUntrusted } from './prompt-safety.js'
 interface SystemInfo {
   dbSizeMB: number
   dbWarning: boolean
-  /** The warning threshold the dbWarning was judged against (MB). Absent in old fixtures: the SQLite threshold. */
+  /** The warning threshold the dbWarning was judged against (MB). */
   warnMB?: number
 }
 
-export { HEARTBEAT_DB_WARN_MB_SQLITE, HEARTBEAT_DB_WARN_MB_PG } from './heartbeat-db-threshold.js'
+export { HEARTBEAT_DB_WARN_MB_PG } from './heartbeat-db-threshold.js'
 
-/** The size (bytes) judged against the threshold of the backend. Pure, exported for tests. */
-export function systemInfoFromSize(backend: 'sqlite' | 'pg', sizeBytes: number): SystemInfo {
-  const j = judgeDbSize(backend, sizeBytes)
+/** The size (bytes) judged against the threshold. Pure, exported for tests. */
+export function systemInfoFromSize(sizeBytes: number): SystemInfo {
+  const j = judgeDbSize(sizeBytes)
   return { dbSizeMB: j.sizeMB, dbWarning: j.dbWarning, warnMB: j.warnMB }
 }
 

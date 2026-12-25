@@ -17,7 +17,7 @@ let db: PgTestDb
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(createPgDbx(db.pool), 'pg')
+  setBackend(createPgDbx(db.pool))
 })
 
 afterAll(async () => {
@@ -46,7 +46,7 @@ describe('the database size on PostgreSQL is the server\'s own number', () => {
       const after = await getDbSize()
       expect(after).toBe(before)
       expect(after).not.toBe(150 * MB)
-      expect(systemInfoFromSize('pg', after ?? 0).dbWarning).toBe(false)
+      expect(systemInfoFromSize(after ?? 0).dbWarning).toBe(false)
     } finally {
       // the planted file belongs to this process's throwaway store only (vitest.pg.config.ts); it is not the checkout's
       writeFileSync(planted, '')
@@ -54,8 +54,8 @@ describe('the database size on PostgreSQL is the server\'s own number', () => {
   })
 
   it('the PostgreSQL threshold judges the server\'s size: a database above it warns, one below it does not', () => {
-    expect(systemInfoFromSize('pg', (HEARTBEAT_DB_WARN_MB_PG + 1) * MB).dbWarning).toBe(true)
-    expect(systemInfoFromSize('pg', 551.6 * MB).dbWarning).toBe(false)
+    expect(systemInfoFromSize((HEARTBEAT_DB_WARN_MB_PG + 1) * MB).dbWarning).toBe(true)
+    expect(systemInfoFromSize(551.6 * MB).dbWarning).toBe(false)
   })
 })
 

@@ -88,7 +88,7 @@ let db: PgTestDb
 beforeAll(async () => {
   fake.root = mkdtempSync(join(tmpdir(), 'agent-skills-home-'))
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => { setBackend(null); await db.close(); rmSync(fake.root, { recursive: true, force: true }) })
 
@@ -304,7 +304,7 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
     for (const f of readdirSync(source)) if (f.endsWith('.sql') && f < '0014') cpSync(join(source, f), join(dir, f))
     before = await createPgTestDb({ migrationsDir: dir })
   })
-  afterAll(async () => { setBackend(db.appDbx(), 'pg'); await before.close(); rmSync(dir, { recursive: true, force: true }) })
+  afterAll(async () => { setBackend(db.appDbx()); await before.close(); rmSync(dir, { recursive: true, force: true }) })
 
   it('moves rows and revisions, keeps shared and global ones fleet, leaves the content alone, the sequence goes on, and the reverse of the header undoes it', async () => {
     await seedTenants(before)
@@ -324,7 +324,7 @@ describe('migration 0014: the existing agent skills move to the home tenant', ()
     expect((await before.pool.query("SELECT content, updated_at::int AS u FROM skills WHERE id = 'agent/agent-a/one'")).rows).toEqual([{ content: 'text of agent/agent-a/one', u: 7 }])
 
     // the agent can now save the migrated skill, and a new skill on the deleted id continues its revision sequence
-    setBackend(before.appDbx(), 'pg')
+    setBackend(before.appDbx())
     // (no frontmatter: a new description would be queued for review, which is not what this cell is about)
     expect((await call('PUT', sqlPath('agent/agent-a/one'), A, { content: 'after' })).status).toBe(200)
     expect((await call('PUT', sqlPath('agent/agent-b/deleted'), B, { content: md('deleted', 'back') })).status).toBe(201)

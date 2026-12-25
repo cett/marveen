@@ -87,7 +87,7 @@ let db: PgTestDb
 beforeAll(async () => {
   TMP.dir = mkdtempSync(join(tmpdir(), 'authority-routes-'))
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => {
   setBackend(null)

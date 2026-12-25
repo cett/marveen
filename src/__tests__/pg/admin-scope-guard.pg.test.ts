@@ -29,7 +29,7 @@ import { tryHandleFederation } from '../../web/routes/federation.js'
 import { normalizePath } from '../../web/routes/versioning.js'
 
 let db: PgTestDb
-beforeAll(async () => { db = await createPgTestDb(); setBackend(db.appDbx(), 'pg') })
+beforeAll(async () => { db = await createPgTestDb(); setBackend(db.appDbx()) })
 afterAll(async () => { setBackend(null); await db.close() })
 
 interface Who { role: string; tenantId: string | null; kind: 'token' | 'session' }

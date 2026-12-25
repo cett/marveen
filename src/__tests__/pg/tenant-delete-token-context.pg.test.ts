@@ -111,7 +111,7 @@ async function seed(): Promise<void> {
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 
 beforeEach(async () => {

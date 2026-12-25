@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest'
 import { dbx, recallSearch, searchAgentMemories, searchMemories } from '../db.js'
 import { useTestDb, testDbMode, testDdl } from './helpers/with-test-db.js'
-import { rebuildMemoriesFts } from '../db/fleet-transfer.js'
 
 useTestDb()
 
@@ -23,8 +22,8 @@ async function mem(p: {
   return Number(row?.id)
 }
 
-describe('a bulk insert is searchable after the rebuild call, on both engines (no rebuild is needed on PostgreSQL)', () => {
-  it('fifty rows written in one transaction, rebuild with the transaction handle, all found', async () => {
+describe('a bulk insert is searchable at once (the index is a generated column)', () => {
+  it('fifty rows written in one transaction, all found', async () => {
     await dbx.tx(async (tx) => {
       for (let i = 0; i < 50; i++) {
         await tx.run(
@@ -33,7 +32,6 @@ describe('a bulk insert is searchable after the rebuild call, on both engines (n
           `bulkword row ${i}`, NOW, NOW,
         )
       }
-      await rebuildMemoriesFts(tx)
     })
     expect((await searchMemories('bulkword', 'chat-bulk', 100)).length).toBe(50)
   })

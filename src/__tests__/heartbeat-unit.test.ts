@@ -191,17 +191,17 @@ describe('heartbeat OAuth bridge from Keychain to .credentials.json (#250 follow
 describe('buildHeartbeatSummaryResponse (pure)', () => {
   // The server-side inputs the route passes: the runs of the hour per status, and the backend with its size in bytes.
   const TR = { succeeded: 4, giveup: 1 }
-  const SYS = { backend: 'sqlite' as const, dbSizeBytes: 1024 * 1024 * 12.34 }
+  const SYS = { backend: 'pg' as const, dbSizeBytes: 1024 * 1024 * 12.34 }
   const PRIV = { taskRuns1h: TR, system: SYS }
 
   it('system comes right after counts, and counts.task_runs_1h carries the per-status runs of the hour', () => {
     const r = buildHeartbeatSummaryResponse(bigSummary(), 2, 305, PRIV)
     expect(Object.keys(r)).toEqual(['counts', 'system', 'urgent', 'waiting', 'waiting_shown'])
     expect(r.counts.task_runs_1h).toEqual({ succeeded: 4, giveup: 1 })
-    expect(r.system).toMatchObject({ backend: 'sqlite', db_size_mb: 12.3, db_warning: false, warn_mb: 100 })
+    expect(r.system).toMatchObject({ backend: 'pg', db_size_mb: 12.3, db_warning: false, warn_mb: 3072 })
   })
 
-  it('db_size_mb is null when the size could not be read, and the PG backend is named as such', () => {
+  it('db_size_mb is null when the size could not be read, and the backend is still named', () => {
     const unread = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend: 'pg', dbSizeBytes: null } })
     expect(unread.system).toMatchObject({ backend: 'pg', db_size_mb: null, db_warning: null })
     const pg = buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend: 'pg', dbSizeBytes: 551.6 * 1024 * 1024 } })
@@ -226,16 +226,13 @@ describe('buildHeartbeatSummaryResponse (pure)', () => {
 
   it('the privileged system block carries db_warning and warn_mb from the one threshold; null size gives db_warning null', () => {
     const MB = 1024 * 1024
-    const at = (bytes: number | null, backend: 'sqlite' | 'pg') =>
-      buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend, dbSizeBytes: bytes } }).system
-    // PostgreSQL: exactly 3 GiB is not a warning, one byte above it is
-    expect(at(3 * 1024 * MB, 'pg')).toEqual({ backend: 'pg', db_size_mb: 3072, db_warning: false, warn_mb: 3072 })
-    expect(at(3 * 1024 * MB + 1, 'pg')).toMatchObject({ db_warning: true, warn_mb: 3072 })
-    // SQLite keeps 100 MB
-    expect(at(100 * MB, 'sqlite')).toMatchObject({ db_warning: false, warn_mb: 100 })
-    expect(at(100 * MB + 1, 'sqlite')).toMatchObject({ db_warning: true, warn_mb: 100 })
-    // unknown size: no judgement, but the threshold of the backend is still named
-    expect(at(null, 'pg')).toEqual({ backend: 'pg', db_size_mb: null, db_warning: null, warn_mb: 3072 })
+    const at = (bytes: number | null) =>
+      buildHeartbeatSummaryResponse(bigSummary(), 0, 0, { taskRuns1h: {}, system: { backend: 'pg', dbSizeBytes: bytes } }).system
+    // exactly 3 GiB is not a warning, one byte above it is
+    expect(at(3 * 1024 * MB)).toEqual({ backend: 'pg', db_size_mb: 3072, db_warning: false, warn_mb: 3072 })
+    expect(at(3 * 1024 * MB + 1)).toMatchObject({ db_warning: true, warn_mb: 3072 })
+    // unknown size: no judgement, but the threshold is still named
+    expect(at(null)).toEqual({ backend: 'pg', db_size_mb: null, db_warning: null, warn_mb: 3072 })
   })
 
   it('counts is the FIRST serialized key, so truncated reads lose lists, never numbers', () => {

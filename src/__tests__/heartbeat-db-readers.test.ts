@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { testDbMode, useTestDb } from './helpers/with-test-db.js'
 import { countTaskRunsSince } from '../db/tasks.js'
 import { getDatabaseSizeBytes } from '../db/agents.js'
-import { HEARTBEAT_DB_WARN_MB_PG, HEARTBEAT_DB_WARN_MB_SQLITE, systemInfoFromSize } from '../heartbeat.js'
+import { HEARTBEAT_DB_WARN_MB_PG, systemInfoFromSize } from '../heartbeat.js'
 
 const { dbx } = useTestDb()
 
@@ -46,38 +46,15 @@ describe('countTaskRunsSince: the runs of the window per status, in milliseconds
   })
 })
 
-// On the PostgreSQL run the function answers with the server's size whatever path it is given, so this SQLite cell is
-// skipped there; the PostgreSQL cells of src/__tests__/pg/heartbeat-db-readers.pg.test.ts pin that side.
-describe.skipIf(testDbMode() === 'pg')('getDatabaseSizeBytes on SQLite: the size of the live file', () => {
-  it('returns the byte size of the file it is given', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hb-size-'))
-    try {
-      const file = join(dir, 'claudeclaw.db')
-      writeFileSync(file, Buffer.alloc(4321))
-      expect(await getDatabaseSizeBytes(file)).toBe(4321)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('the DB-size warning: the threshold of the backend, judged on the size it was given', () => {
-  it('SQLite keeps 100 MB: above it warns, at it does not', () => {
-    expect(HEARTBEAT_DB_WARN_MB_SQLITE).toBe(100)
-    expect(systemInfoFromSize('sqlite', 100 * MB).dbWarning).toBe(false)
-    const over = systemInfoFromSize('sqlite', 100 * MB + 1)
-    expect(over.dbWarning).toBe(true)
-    expect(over.warnMB).toBe(100)
-  })
-
-  it('PostgreSQL warns above its own threshold, 3 GiB (4x the live size at the cutover, rounded up to a GiB), not at 100 MB', () => {
+describe('the DB-size warning, judged on the size it was given', () => {
+  it('warns above 3 GiB (4x the live size at the cutover, rounded up to a GiB), not at 100 MB', () => {
     expect(HEARTBEAT_DB_WARN_MB_PG).toBe(3 * 1024)
-    // the live database at the cutover was 551.6 MiB: a size far above the SQLite 100 MB and far below the PG threshold
-    const live = systemInfoFromSize('pg', 551.6 * MB)
+    // the live database at the cutover was 551.6 MiB: a size far above 100 MB and far below the threshold
+    const live = systemInfoFromSize(551.6 * MB)
     expect(live.dbWarning).toBe(false)
     expect(live.dbSizeMB).toBe(551.6)
-    expect(systemInfoFromSize('pg', 3 * 1024 * MB).dbWarning).toBe(false)
-    const over = systemInfoFromSize('pg', 3 * 1024 * MB + 1)
+    expect(systemInfoFromSize(3 * 1024 * MB).dbWarning).toBe(false)
+    const over = systemInfoFromSize(3 * 1024 * MB + 1)
     expect(over.dbWarning).toBe(true)
     expect(over.warnMB).toBe(3 * 1024)
   })

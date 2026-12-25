@@ -139,7 +139,7 @@ export function refusalFor(verb: string | undefined, guard: GuardDeps): string |
   return verdict.refuse ? verdict.reason : undefined
 }
 
-async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg', refusal?: string): Promise<void> {
+async function command(argv: string[], io: CliIo, refusal?: string): Promise<void> {
   const [cmd, ...rest] = argv
   if (refusal !== undefined) {
     // One line, no username, no password, no path: the audit row names the verb only.
@@ -153,7 +153,7 @@ async function command(argv: string[], io: CliIo, backend: 'sqlite' | 'pg', refu
   const seen = (await listDashboardUsers()).length
   // The verb only when it is one of the known ones: a password typed as the first argument must not reach the log.
   const verb = KNOWN_VERBS.includes(cmd ?? '') ? cmd : 'unknown'
-  logger.info({ backend, command: verb, users: seen }, 'dashboard-user: run')
+  logger.info({ backend: 'pg', command: verb, users: seen }, 'dashboard-user: run')
 
   switch (cmd) {
     case 'add': {
@@ -290,14 +290,13 @@ export async function runDashboardUserCli(argv: string[], io: CliIo = processIo,
   const refusal = refusalFor(argv[0], guard)
   try {
     if (argv[0] === undefined) usage(io)
-    const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
     try {
-      if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
+      if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('dashboard-user')
         throw new Error('dashboard-user: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
-      await systemJob('dashboard-user-cli', () => command(argv, io, backend, refusal))()
+      await systemJob('dashboard-user-cli', () => command(argv, io, refusal))()
       return 0
     } finally {
       await closePgBackend()

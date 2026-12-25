@@ -4,7 +4,7 @@
 // settings layer on top behaves as before. The PostgreSQL owner (the backend epoch) is in pg/pg-boot.pg.test.ts.
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  dbx, dbxDialect,
+  dbx,
   getSystemConfig, listSystemConfig, setSystemConfig, deleteSystemConfig,
   clearSystemConfigCache,
 } from '../db.js'
@@ -90,17 +90,12 @@ describe('the table written behind the cache', () => {
     expect(getSystemConfig('cache_raw')?.value).toBe('r')
   })
 
-  it('a cleared cache: SQLite reads the table as before, PostgreSQL refuses and names the loader', async () => {
+  it('a cleared cache refuses and names the loader', async () => {
     await dbx.run("INSERT INTO system_config (key, value, updated_at, source) VALUES ('cache_uncached', 'u', 1, 'db')")
     clearSystemConfigCache()
-    if (dbxDialect() === 'pg') {
-      expect(() => getSystemConfig('cache_uncached')).toThrow(/cache not loaded in PG mode: call loadSystemConfigCacheAsync\(\)/)
-      expect(() => listSystemConfig()).toThrow(/loadSystemConfigCacheAsync/)
-    } else {
-      expect(getSystemConfig('cache_uncached')?.value).toBe('u')
-      expect(listSystemConfig().some((r) => r.key === 'cache_uncached')).toBe(true)
-    }
-    // either way a load makes it served again, and a write while it was cleared reached the table
+    expect(() => getSystemConfig('cache_uncached')).toThrow(/cache not loaded in PG mode: call loadSystemConfigCacheAsync\(\)/)
+    expect(() => listSystemConfig()).toThrow(/loadSystemConfigCacheAsync/)
+    // a load makes it served again, and a write while it was cleared reached the table
     await setSystemConfig('cache_uncached', 'u2')
     await loadSystemConfigCacheAsync()
     expect(getSystemConfig('cache_uncached')?.value).toBe('u2')

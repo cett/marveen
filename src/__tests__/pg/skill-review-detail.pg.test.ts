@@ -30,7 +30,7 @@ let db: PgTestDb
 let revisionId = 0
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg') // the facade runs as the app role: row-level security binds every call
+  setBackend(db.appDbx()) // the facade runs as the app role: row-level security binds every call
 })
 afterAll(async () => {
   setBackend(null)

@@ -103,7 +103,6 @@ vi.mock('../db/fleet-transfer.js', () => ({
   fleetRowExists: () => Promise.resolve(false),
   importFleetRows: vi.fn(() => Promise.resolve(0)),
   listEnabledTenantIds: vi.fn(() => Promise.resolve([] as string[])),
-  rebuildMemoriesFts: vi.fn(() => Promise.resolve()),
   inFleetImportTransaction: vi.fn((fn: (tx: Tx) => Promise<void>) => fn(FAKE_TX)),
 }))
 
@@ -574,7 +573,6 @@ describe('importFleet: the import transaction is awaited', () => {
     const t = await import('../db/fleet-transfer.js')
     vi.mocked(t.importFleetRows).mockReset().mockImplementation(() => Promise.resolve(0))
     vi.mocked(t.listEnabledTenantIds).mockReset().mockImplementation(() => Promise.resolve(['t-local']))
-    vi.mocked(t.rebuildMemoriesFts).mockReset().mockImplementation(() => Promise.resolve())
     vi.mocked(t.inFleetImportTransaction).mockReset().mockImplementation((fn) => fn(FAKE_TX))
     const { updateEnvFile } = await import('../env.js')
     vi.mocked(updateEnvFile).mockClear()
@@ -635,7 +633,7 @@ describe('importFleet: the import transaction is awaited', () => {
       egressAllowlist: [{ value: 'imported.example.com', type: 'domain' }],
     }
     for (const m of [sc.setSystemConfig, sc.setSystemConfigMany, cb.replaceCostBudgets, db.upsertAutonomyCategory, db.upsertModelProfileMapEntry,
-      db.setAgentSetting, db.mergeEgressAllowlistEntries, db.seedSkillIfAbsent, t.listEnabledTenantIds, t.rebuildMemoriesFts]) (m as unknown as Mock).mockClear()
+      db.setAgentSetting, db.mergeEgressAllowlistEntries, db.seedSkillIfAbsent, t.listEnabledTenantIds]) (m as unknown as Mock).mockClear()
 
     await importFleet(JSON.stringify(fleet), { apply: true, humanSession: true })
 
@@ -649,17 +647,10 @@ describe('importFleet: the import transaction is awaited', () => {
       replaceCostBudgets: cb.replaceCostBudgets, upsertAutonomyCategory: db.upsertAutonomyCategory,
       upsertModelProfileMapEntry: db.upsertModelProfileMapEntry, setAgentSetting: db.setAgentSetting,
       mergeEgressAllowlistEntries: db.mergeEgressAllowlistEntries, seedSkillIfAbsent: db.seedSkillIfAbsent,
-      listEnabledTenantIds: t.listEnabledTenantIds, rebuildMemoriesFts: t.rebuildMemoriesFts,
+      listEnabledTenantIds: t.listEnabledTenantIds,
     })) {
       expect(last(m), name).toEqual([FAKE_TX])
     }
-  })
-
-  it('the memory index rebuild is awaited too', async () => {
-    const t = await import('../db/fleet-transfer.js')
-    const { importFleet } = await import('../web/fleet-transfer.js')
-    vi.mocked(t.rebuildMemoriesFts).mockImplementation(() => Promise.reject(new Error('rebuild refused')))
-    await expect(importFleet(FLEET_WITH_SCHEDULES, { apply: true })).rejects.toThrow('rebuild refused')
   })
 
   it('a transaction that cannot commit fails the import before the .env mirror', async () => {
@@ -684,20 +675,18 @@ describe('importFleet: the import transaction is awaited', () => {
     expect(rows.map((r) => [r.id, r.tenant_id, r.enabled])).toEqual([['s-known', 't-local', 0], ['s-foreign', 'default', 0]])
   })
 
-  it('runs the memory index rebuild after the last table, inside the same transaction', async () => {
+  it('inserts every table inside one transaction, in the order of the references', async () => {
     const t = await import('../db/fleet-transfer.js')
     const { importFleet } = await import('../web/fleet-transfer.js')
     const order: string[] = []
     vi.mocked(t.importFleetRows).mockImplementation((table) => { order.push(`insert:${table}`); return Promise.resolve(0) })
-    vi.mocked(t.rebuildMemoriesFts).mockImplementation(() => { order.push('fts'); return Promise.resolve() })
     vi.mocked(t.inFleetImportTransaction).mockImplementation(async (fn) => { order.push('begin'); await fn(FAKE_TX); order.push('commit') })
 
     await importFleet(FLEET_WITH_SCHEDULES, { apply: true })
 
     expect(order[0]).toBe('begin')
     expect(order.at(-1)).toBe('commit')
-    expect(order.at(-2)).toBe('fts')
-    expect(order.at(-3)).toBe('insert:idea_status_log')
+    expect(order.at(-2)).toBe('insert:idea_status_log')
     expect(order.indexOf('insert:labels')).toBeLessThan(order.indexOf('insert:kanban_cards'))
   })
 })

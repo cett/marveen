@@ -8,29 +8,29 @@ import { writeAgentAuditLog } from './audit.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { updateIdeaWithStatusLog } from './misc.js'
 import { logger } from '../logger.js'
-import { dbx, dbxDialect, type Dbx, type SqlOps, type Tx } from './facade.js'
+import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 import { eqNoCase, likeNoCase, searchNoCase } from './dialect.js'
 import { likeContains, likePrefix } from './like.js'
 import { currentTraceColumns } from './context.js'
 
 /**
- * The select list of a kanban card with its running number (#N), shared with the tenant-scoped list. On SQLite the
- * number is the rowid (insertion order, never reused); in PostgreSQL the table has no rowid and the number is the
- * identity column `seq`, which `*` already returns. `alias` qualifies the columns when the table has one.
+ * The select list of a kanban card with its running number (#N), shared with the tenant-scoped list. The number is
+ * the identity column `seq` (insertion order, never reused), which `*` already returns. `alias` qualifies the columns
+ * when the table has one.
  */
-export function kanbanSeqColumn(): 'seq' | 'rowid' {
-  return dbxDialect() === 'pg' ? 'seq' : 'rowid'
+export function kanbanSeqColumn(): 'seq' {
+  return 'seq'
 }
 
 export function kanbanSelectList(alias?: string): string {
   const q = alias ? `${alias}.` : ''
-  return dbxDialect() === 'pg' ? `${q}*` : `${q}rowid AS seq, ${q}*`
+  return `${q}*`
 }
 
 export interface KanbanCard {
   id: string
-  // Stable running number (insertion order, never reused): the SQLite rowid, or
-  // the identity column seq in PostgreSQL -- a human-friendly "#N" shown next to the 8-char hex id.
+  // Stable running number (insertion order, never reused): the identity column
+  // seq -- a human-friendly "#N" shown next to the 8-char hex id.
   seq?: number
   title: string
   description: string | null

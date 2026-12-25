@@ -30,7 +30,7 @@ let db: PgTestDb
 beforeAll(async () => {
   fake.root = mkdtempSync(join(tmpdir(), 'agent-write-scope-pg-'))
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => { setBackend(null); await db.close(); rmSync(fake.root, { recursive: true, force: true }) })
 

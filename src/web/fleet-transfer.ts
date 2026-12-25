@@ -30,7 +30,7 @@ import { readTerminalInputEnabledRaw, writeTerminalInputEnabled } from './termin
 import { listCostBudgets, replaceCostBudgets } from '../db/cost-budgets.js'
 import {
   exportTableRows, exportMemoryRows, exportDailyLogRows, fleetRowIdExists, fleetRowExists, importFleetRows,
-  listEnabledTenantIds, rebuildMemoriesFts, inFleetImportTransaction,
+  listEnabledTenantIds, inFleetImportTransaction,
 } from '../db/fleet-transfer.js'
 import { validateConfig, type BudgetEntry } from '../costops/config.js'
 import { listVaultBindings, replaceVaultBindings, type VaultBinding } from '../db/vault-bindings.js'
@@ -2188,9 +2188,6 @@ async function runImportFleet(
 
       // idea_status_log -- M5: idempotent on (idea_id, created_at, to_status)
       await importFleetRows('idea_status_log', fleet.ideaBox?.statusLog ?? [], tx)
-
-      // FTS rebuild after all memory inserts
-      await rebuildMemoriesFts(tx)
     })
 
     await importTx()

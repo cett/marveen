@@ -85,9 +85,6 @@ const unbootedDbx: Dbx = {
   tx: <T>(): Promise<T> => refuseUnbooted<T>(),
 }
 
-/** The dialect of the database behind `dbx`. One dialect remains (PostgreSQL); the code that asks is removed with the next step. */
-export type DbxDialect = 'pg'
-
 let backend: Dbx = unbootedDbx
 let backendEpoch = 0
 
@@ -97,8 +94,7 @@ let backendEpoch = 0
  * the tests through useTestDb. The switch is not safe while a transaction is open, and `resetDbTestState` puts the
  * unbooted state back between tests so a backend never leaks from one test into the next.
  */
-export function useDbxBackend(next: Dbx | null, dialect: DbxDialect = 'pg'): void {
-  void dialect
+export function useDbxBackend(next: Dbx | null): void {
   backend = next ?? unbootedDbx
   backendEpoch++
 }
@@ -109,11 +105,6 @@ export function useDbxBackend(next: Dbx | null, dialect: DbxDialect = 'pg'): voi
  */
 export function dbxBackendEpoch(): number {
   return backendEpoch
-}
-
-/** The dialect of the current backend: always PostgreSQL in this build. */
-export function dbxDialect(): DbxDialect {
-  return 'pg'
 }
 
 // A thin delegate: the backend is looked up on EVERY call, so a module that imported `dbx` before a switch talks to the

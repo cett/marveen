@@ -23,7 +23,7 @@ let db: PgTestDb
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(createPgDbx(db.pool), 'pg')
+  setBackend(createPgDbx(db.pool))
 })
 
 afterAll(async () => {

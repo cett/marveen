@@ -31,9 +31,9 @@ export async function bootCoordinatorDb(): Promise<CoordinatorBackend> {
   return booted
 }
 
-/** Ends the pool or closes the file. Safe to call twice and before a boot. */
+/** Ends the pool. Safe to call twice and before a boot. */
 export async function closeCoordinatorDb(): Promise<void> {
   const was = booted
   booted = null
-  if (was === 'pg') await closePgBackend()
+  if (was !== null) await closePgBackend()
 }

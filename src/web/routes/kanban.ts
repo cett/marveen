@@ -18,7 +18,6 @@ import {
   countPlannedKanbanCards,
   countTaskRunsSince,
   getDatabaseSizeBytes,
-  dbxDialect,
   writeAgentAuditLog, createKanbanSubtasks,
   type KanbanCard,
   type KanbanAuditActor,
@@ -26,7 +25,7 @@ import {
 } from '../../db.js'
 import { isKanbanIdTaken } from '../../db/kanban-id-taken.js'
 import { HEARTBEAT_AGENT_NAME } from '../heartbeat-principal.js'
-import { dbWarnMB, judgeDbSize } from '../../heartbeat-db-threshold.js'
+import { HEARTBEAT_DB_WARN_MB_PG, judgeDbSize } from '../../heartbeat-db-threshold.js'
 import { MAX_ASSIGNEE_LENGTH, refuseBodyAssignee, refuseForeignAssignee, refuseSubtaskAssignees, tenantBreakdownAssignees } from './kanban-assignee-tenant.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, PROJECT_ROOT, WEB_HOST, WEB_PORT } from '../../config.js'
@@ -264,7 +263,7 @@ export const HEARTBEAT_TASK_RUNS_WINDOW_MS = 60 * 60 * 1000
  */
 export type HeartbeatSummaryPrivileged = {
   taskRuns1h: Record<string, number>
-  system: { backend: 'sqlite' | 'pg'; dbSizeBytes: number | null }
+  system: { backend: 'pg'; dbSizeBytes: number | null }
 }
 
 /**
@@ -308,23 +307,23 @@ export function buildHeartbeatSummaryResponse(
       new_hot_memories_1h: newHotMemories1h,
       // Privileged callers only (see mayReadHeartbeatSystem). Runs per status in the last hour, computed here for the same
       // reason (the agent copies, never queries). Scope: privileged callers only; not tenant-scoped in the SQL (the caller's
-      // context decides the rows: every tenant on SQLite, row-level security on PostgreSQL).
+      // context decides the rows: row-level security).
       // A status with no run is absent from the object.
       ...(privileged ? { task_runs_1h: privileged.taskRuns1h } : {}),
     },
-    // Privileged callers only. The database this instance runs on (PostgreSQL or SQLite) and its size; right after counts,
+    // Privileged callers only. The database this instance runs on and its size; right after counts,
     // so a truncated read keeps it. db_size_mb is null when the size could not be read: the agent writes "nincs adat".
     ...(privileged ? {
       system: {
         backend: privileged.system.backend,
         db_size_mb: privileged.system.dbSizeBytes === null
           ? null
-          : judgeDbSize(privileged.system.backend, privileged.system.dbSizeBytes).sizeMB,
+          : judgeDbSize(privileged.system.dbSizeBytes).sizeMB,
         // The same judgement the heartbeat makes (one threshold, heartbeat-db-threshold.ts); null when the size is unknown.
         db_warning: privileged.system.dbSizeBytes === null
           ? null
-          : judgeDbSize(privileged.system.backend, privileged.system.dbSizeBytes).dbWarning,
-        warn_mb: dbWarnMB(privileged.system.backend),
+          : judgeDbSize(privileged.system.dbSizeBytes).dbWarning,
+        warn_mb: HEARTBEAT_DB_WARN_MB_PG,
       },
     } : {}),
     urgent: summary.urgent.map(slim),
@@ -434,8 +433,8 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     // The privileged fields are read only for a caller that may see them (admin, or the heartbeat agent's own token):
     // every other caller gets the old shape and no query for them runs.
     // The kanban and memory counts and lists are scoped to the caller's tenant (effectiveTenantId: an admin with no
-    // ?tenant= sees every tenant, as before). The task-run counts are read in the caller's context: every tenant on SQLite;
-    // on PostgreSQL row-level security (task_runs is class B) limits them to the rows the caller's tenant may see. The system
+    // ?tenant= sees every tenant, as before). The task-run counts are read in the caller's context:
+    // row-level security (task_runs is class B) limits them to the rows the caller's tenant may see. The system
     // block is the install's database. Both are privileged callers only.
     let privileged: HeartbeatSummaryPrivileged | null = null
     if (mayReadHeartbeatSystem(ctx)) {
@@ -448,7 +447,7 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
       }
       privileged = {
         taskRuns1h: await countTaskRunsSince(Date.now() - HEARTBEAT_TASK_RUNS_WINDOW_MS),
-        system: { backend: dbxDialect() === 'pg' ? 'pg' : 'sqlite', dbSizeBytes },
+        system: { backend: 'pg', dbSizeBytes },
       }
     }
     json(res, buildHeartbeatSummaryResponse(

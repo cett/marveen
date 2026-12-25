@@ -119,7 +119,7 @@ const auditTokenWrite = (status: 'issued' | 'rotated', target: string): Promise<
 /** The main agent first, then every agent with a directory: the default target set of `issue` and `check`. */
 const allAgents = (): string[] => [MAIN_AGENT_ID, ...listAgentNames().filter((n) => n !== MAIN_AGENT_ID)]
 
-async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg', refusal?: string): Promise<void> {
+async function command(p: Parsed, io: CliIo, refusal?: string): Promise<void> {
   if (refusal !== undefined) {
     // X2/B e1: a mutating verb from an agent session. One line, no token, no path; the audit row names the verb only.
     io.stderr(`agent-tokens: refused (${p.cmd}): ${refusal}. Run it from a normal terminal.\n`)
@@ -130,7 +130,7 @@ async function command(p: Parsed, io: CliIo, backend: 'sqlite' | 'pg', refusal?:
   const now = Math.floor(Date.now() / 1000)
   const seen = (await listApiTokenRows()).filter((r) => r.revoked_at === null && (r.expires_at === null || r.expires_at > now)).length
   // The verb is one of the parsed ones by construction (an unknown first argument never gets here).
-  logger.info({ backend, command: p.cmd, activeTokens: seen }, 'agent-tokens: run')
+  logger.info({ backend: 'pg', command: p.cmd, activeTokens: seen }, 'agent-tokens: run')
 
   switch (p.cmd) {
     case 'issue': {
@@ -240,14 +240,13 @@ export async function runAgentTokensCli(
     if (verdict.refuse) refusal = verdict.reason
   }
   try {
-    const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
     try {
-      if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
+      if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('agent-tokens')
         throw new Error('agent-tokens: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
-      await systemJob('agent-tokens-cli', () => command(parsed, io, backend, refusal))()
+      await systemJob('agent-tokens-cli', () => command(parsed, io, refusal))()
       return 0
     } finally {
       await closePgBackend()

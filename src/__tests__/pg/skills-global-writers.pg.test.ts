@@ -57,7 +57,7 @@ beforeAll(async () => {
   fakeHome.home = mkdtempSync(join(tmpdir(), 'g2b-home-'))
   mkdirSync(join(fakeHome.home, '.claude', 'skills', 'gx'), { recursive: true })
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
   fakeAgents.root = mkdtempSync(join(tmpdir(), 'g2-agents-'))
   mkdirSync(join(fakeAgents.root, 'agent-b', '.claude', 'skills', 'gz-agent-probe'), { recursive: true })
   writeFileSync(join(fakeAgents.root, 'agent-b', '.claude', 'skills', 'gz-agent-probe', 'SKILL.md'), '---\nname: gz-agent-probe\ndescription: probe\n---\nbody')

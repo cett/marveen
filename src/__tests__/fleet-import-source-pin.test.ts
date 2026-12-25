@@ -5,8 +5,8 @@
 //   1. A transaction callback in production code that takes no handle (`.tx(async () => ...)`). On SQLite such a body
 //      only works through the facade's ambient scope, on PostgreSQL it is refused; the scanner of the db layer does not
 //      look at the shape of the callback.
-//   2. A call of the import body that does not pass the handle but is a no-op or an ambient call on the engine the test
-//      runs on (rebuildMemoriesFts: nothing to do on PostgreSQL, ambient on SQLite).
+//   2. A call of the import body that does not pass the handle and does nothing in the behaviour cells, so no cell
+//      would see it.
 //
 // It reads source text only: no database. The harness cells at the top prove the matchers fire, so "zero hits" below is
 // not an empty claim.
@@ -118,7 +118,6 @@ const CALLEES: Record<string, { calls: number; lastArg: (a: string) => boolean }
   mergeEgressAllowlistEntries: { calls: 1, lastArg: (a) => a === 'tx' },
   seedSkillIfAbsent: { calls: 1, lastArg: (a) => a === 'tx' },
   enabledLocalTenantIds: { calls: 1, lastArg: (a) => a === 'tx' },
-  rebuildMemoriesFts: { calls: 1, lastArg: (a) => a === 'tx' },
 }
 
 describe('the body of the fleet import transaction', () => {

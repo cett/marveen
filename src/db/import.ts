@@ -258,7 +258,7 @@ export async function upsertImportMemory(
   const rowId = createHash('sha256').update(`${sourceId}:${filePath}`).digest('hex').slice(0, 16)
   const lock = advisoryLockKeyed('import:', rowId)
   const result = await dbx.tx(async (tx): Promise<'added' | 'updated' | 'hash_match'> => {
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     const existing = await tx.get<{ id: string; content_hash: string; content: string; keywords: string | null; memory_shadow_id: number | null }>("SELECT id, content_hash, content, keywords, memory_shadow_id FROM import_memories WHERE source_id = ? AND file_path = ?", sourceId, filePath)
 
     if (existing) {

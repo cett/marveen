@@ -17,7 +17,7 @@ export function tryHandlePgRuntimeStatus(ctx: RouteContext): Promise<boolean> {
   const shipped = Math.max(0, ...loadPgMigrationFiles().map((f) => f.version))
   const padded = (v: number | null | undefined): string | null => (v == null ? null : String(v).padStart(4, '0'))
   json(ctx.res, {
-    backend: state ? 'pg' : 'sqlite',
+    backend: 'pg',
     runningOnNewerDatabase: state?.runningOnNewerDatabase ?? false,
     overrideEnabled: allowNewerFromEnv(),
     databaseHighest: padded(state?.databaseHighest ?? null),

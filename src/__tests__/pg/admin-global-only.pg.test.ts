@@ -9,7 +9,7 @@ import { adminGlobalCells } from '../helpers/admin-global-cells.js'
 let db: PgTestDb | undefined
 beforeEach(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 
 // Registered before the cells: after-hooks run in reverse order, so the server of the cells is closed first.

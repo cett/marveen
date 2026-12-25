@@ -21,7 +21,7 @@ import { deleteTenant } from '../../db/observability.js'
 let db: PgTestDb
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => { setBackend(null); await db.close() })
 

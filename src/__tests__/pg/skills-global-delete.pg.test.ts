@@ -35,7 +35,7 @@ const G = 'global/gx'
 const A = 'agent/agent-a/ay'
 const T = 'tenant-t1-own'
 let db: PgTestDb
-beforeAll(async () => { db = await createPgTestDb(); setBackend(db.appDbx(), 'pg') })
+beforeAll(async () => { db = await createPgTestDb(); setBackend(db.appDbx()) })
 afterAll(async () => { setBackend(null); await db.close() })
 
 async function seed(): Promise<void> {

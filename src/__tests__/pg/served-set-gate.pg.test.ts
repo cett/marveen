@@ -20,7 +20,7 @@ vi.mock('../../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), erro
 let db: PgTestDb
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => { setBackend(null); await db.close() })
 

@@ -31,7 +31,7 @@ describe.each(['admin', 'app'] as const)('workspace sweep on PostgreSQL (%s role
 
   beforeAll(async () => {
     db = await createPgTestDb()
-    setBackend(createPgDbx(role === 'app' ? (withDefaultSystemContext(db.appPool) as typeof db.appPool) : db.pool), 'pg')
+    setBackend(createPgDbx(role === 'app' ? (withDefaultSystemContext(db.appPool) as typeof db.appPool) : db.pool))
     await db.pool.query(`
       CREATE FUNCTION public.test_hold() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN

@@ -23,7 +23,7 @@ import { runBudgetAlertCheck } from './budget-alert-runner.js'
 import type { BudgetStatus } from './budget-alert.js'
 
 export interface BudgetAlertJobResult {
-  backend: 'sqlite' | 'pg'
+  backend: 'pg'
   statuses: BudgetStatus[]
   /** Budget ids whose due alert did not reach the channel this run. */
   undelivered: string[]
@@ -31,9 +31,8 @@ export interface BudgetAlertJobResult {
 
 /** One evaluation+notify pass on the database of this process. `nowMs` is the clock of the evaluation (tests pass a fixed one). */
 export async function runBudgetAlertJob(nowMs: number = Date.now()): Promise<BudgetAlertJobResult> {
-  const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
   try {
-    if (backend === 'pg') {
+    if (resolvePgUrl() !== undefined) {
       // migrateUrl '' = none, whatever the environment says (see channel-coordinator/boot.ts)
       await bootPgBackend({ migrateUrl: '' })
     } else {
@@ -43,14 +42,14 @@ export async function runBudgetAlertJob(nowMs: number = Date.now()): Promise<Bud
     const { statuses, undelivered } = await systemJob('budget-alert-check', () => runBudgetAlertCheck(nowMs))()
     logger.info(
       {
-        backend,
+        backend: 'pg',
         budgets: statuses.length,
         undelivered: undelivered.length,
         results: statuses.map((s) => ({ id: s.budget.id, level: s.level, ratio: Math.round(s.ratio * 100) / 100 })),
       },
       'budget-alert-check: evaluated',
     )
-    return { backend, statuses, undelivered }
+    return { backend: 'pg', statuses, undelivered }
   } finally {
     await closePgBackend()
   }
