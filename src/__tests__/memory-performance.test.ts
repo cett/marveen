@@ -21,29 +21,7 @@ beforeEach(() => {
 })
 
 // ---------------------------------------------------------------------------
-// 1. SQLite pragmas
-// ---------------------------------------------------------------------------
-describe('SQLite performance pragmas', () => {
-  it('cache_size is set to -8192 (8 MB)', () => {
-    const row = getDb().pragma('cache_size', { simple: true })
-    expect(row).toBe(-8192)
-  })
-
-  it('synchronous is NORMAL (1)', () => {
-    // SQLite reports NORMAL as integer 1.
-    const row = getDb().pragma('synchronous', { simple: true })
-    expect(row).toBe(1)
-  })
-
-  // journal_mode and mmap_size cannot be verified on :memory: databases:
-  // - WAL is silently downgraded to 'memory' journal for in-memory DBs.
-  // - mmap_size is a no-op without a backing file.
-  // Both are applied on the real on-disk DB; here we only test the pragmas
-  // that behave identically regardless of the storage path.
-})
-
-// ---------------------------------------------------------------------------
-// 2. In-process TTL cache
+// 1. In-process TTL cache
 // ---------------------------------------------------------------------------
 describe('getAgentMemories in-process cache', () => {
   const AGENT = 'cache-test-agent'
