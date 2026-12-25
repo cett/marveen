@@ -197,6 +197,27 @@ describe.each(['admin', 'app'] as const)('workspace sweep on PostgreSQL (%s role
       await writeDuringDelete(id, () => storeWorkspaceDocEmbedding(id, base.agent_id, base.tenant_id, 'some text'))
     })
 
+    // A save by key reads the row first: the read must wait for the delete, or the UPDATE that follows finds nothing.
+    it.each([
+      ['a delete', (id: string): Promise<unknown> => deleteWorkspaceDoc(id)],
+      ['the sweep', (): Promise<unknown> => sweepExpiredWorkspaceDocs(30)],
+    ])('a save under the key of a document %s is removing stores it as a new one, with its embedding', async (_name, remove) => {
+      const id = await expired()
+      const saved = await holding(HOLD_EMBEDDING_DELETE, async (release) => {
+        const removing = remove(id)
+        await waiting(1)
+        const saving = saveWorkspaceDoc({ ...base, doc_key: 'k', title: 'again', content: 'new', embedding_blob: blob(2) })
+        await waiting(2)
+        await release()
+        const [r, s] = await Promise.allSettled([removing, saving])
+        expect([r.status, s.status]).toEqual(['fulfilled', 'fulfilled'])
+        return (s as PromiseFulfilledResult<Awaited<typeof saving>>).value
+      })
+      expect(saved.id).not.toBe(id)
+      expect([await docRows(id), await docRows(saved.id), await vecRows(saved.id)]).toEqual([0, 1, 1])
+      expect(await storedVec(saved.id)).toBe(blob(2).readFloatLE(0))
+    })
+
     // The other order: the writer holds the document first, the delete comes second.
     it('a delete that starts during a patch with an embedding removes the patched document', async () => {
       const id = await expired()

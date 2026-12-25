@@ -269,8 +269,10 @@ export async function saveWorkspaceDoc(input: SaveWorkspaceDocInput): Promise<Wo
   return dbx.tx(async (tx) => {
     if (lock) await tx.run(lock.sql, ...lock.params)
     if (input.doc_key) {
-      // UPSERT: check if (agent_id, doc_key) already exists
-      const existing = await tx.get<{ id: string }>('SELECT id FROM workspace_docs WHERE agent_id = ? AND doc_key = ?', input.agent_id, input.doc_key)
+      // UPSERT: check if (agent_id, doc_key) already exists. The row is locked as it is read: a delete or the expiry sweep
+      // does not take the advisory lock, and if one of them holds the row, this read waits and then finds nothing, so the
+      // save inserts. An unlocked read would see the row, and the UPDATE after the delete would change nothing.
+      const existing = await tx.get<{ id: string }>(`SELECT id FROM workspace_docs WHERE agent_id = ? AND doc_key = ? ${forUpdate()}`, input.agent_id, input.doc_key)
 
       if (existing) {
         await tx.run(`

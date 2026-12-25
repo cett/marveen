@@ -15,6 +15,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - On PostgreSQL, the sweep of expired workspace documents could delete a document that was being saved at that moment, or keep it and remove its search embedding. It now deletes in one step that checks the expiry again, so a saved document and its embedding stay.
 - On PostgreSQL, deleting a document while a save or patch with an embedding ran on it could make one of the two requests fail with a deadlock. Both now succeed.
+- On PostgreSQL, saving a document under its key while it was being deleted (by hand or by the sweep) could fail; the save now stores it as a new document.
 
 ### Backups: retention Save after a failed load
 
