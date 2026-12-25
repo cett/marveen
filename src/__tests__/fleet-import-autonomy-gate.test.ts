@@ -3,9 +3,10 @@
 // in to the dashboard. The import validates every autonomy row and refuses, before anything is staged or written, an apply
 // that WIDENS (a higher level or max_level, an unlocked category, a new category above level 1) without a dashboard
 // session. Lowering and equal rows pass on a token, every level change is audited, a dry run lists the widenings.
-// Real in-memory SQLite and the real importFleet; the same throwaway-directory harness as fleet-transfer-store-configs.
+// The real importFleet on the test database (useTestDb); the same throwaway-directory harness as fleet-transfer-store-configs.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { initDatabase, db, upsertAutonomyCategory, getAutonomyCategory } from '../db.js'
+import { upsertAutonomyCategory, getAutonomyCategory, dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR, TASKS_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -50,14 +51,15 @@ const fleet = (autonomy: unknown) => JSON.stringify({
 const TOKEN = { apply: true, actor: 'main-token' }
 const PERSON = { apply: true, humanSession: true, actor: 'owner' }
 const stored = async (key: string) => { const r = await getAutonomyCategory(key); return r ? { level: r.level, locked: r.locked, max_level: r.max_level } : undefined }
-const audits = () => (db.prepare("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE entity = 'approval' ORDER BY id").all() as Array<{ agent_id: string; entity_id: string; detail: string }>)
+const audits = async () => ((await dbx.all("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE entity = 'approval' ORDER BY id")) as Array<{ agent_id: string; entity_id: string; detail: string }>)
   .map((a) => ({ ...a, detail: JSON.parse(a.detail) as Record<string, unknown> }))
 const refusal = async (p: Promise<unknown>) => { try { await p } catch (e) { return e as AutonomyImportRefusedError } return null }
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
-  db.prepare('DELETE FROM agent_audit_log').run()
+  await dbx.run('DELETE FROM agent_audit_log')
   await upsertAutonomyCategory({ key: 'skill_patch', label: 'Skill patch', level: 2, locked: 0, max_level: 3, timeout_minutes: null, updated_by: 'db' })
   await upsertAutonomyCategory({ key: 'capped', label: 'Capped', level: 2, locked: 0, max_level: 2, timeout_minutes: null, updated_by: 'db' })
   await upsertAutonomyCategory({ key: 'payment', label: 'Payment', level: 1, locked: 1, max_level: 1, timeout_minutes: null, updated_by: 'db' })
@@ -70,7 +72,7 @@ describe('an apply that widens needs a dashboard session', () => {
     expect(e?.kind).toBe('human_session_required')
     expect(e?.message).toContain('skill_patch')
     expect(await stored('skill_patch')).toEqual({ level: 2, locked: 0, max_level: 3 })
-    expect(audits()).toEqual([])
+    expect(await audits()).toEqual([])
   })
 
   it('a token unlocking a locked category is refused, the category stays locked', async () => {
@@ -103,7 +105,7 @@ describe('an apply that widens needs a dashboard session', () => {
     const res = await importFleet(fleet([row('skill_patch', 3)]), PERSON) as { ok: boolean }
     expect(res.ok).toBe(true)
     expect((await stored('skill_patch'))?.level).toBe(3)
-    expect(audits()).toEqual([{ agent_id: 'owner', entity_id: 'skill_patch', detail: { autonomy_category: 'skill_patch', level_from: 2, level_to: 3 } }])
+    expect(await audits()).toEqual([{ agent_id: 'owner', entity_id: 'skill_patch', detail: { autonomy_category: 'skill_patch', level_from: 2, level_to: 3 } }])
   })
 })
 
@@ -112,7 +114,7 @@ describe('equal and lowering rows stay on the token', () => {
     const res = await importFleet(fleet([row('skill_patch', 2), row('capped', 1, { max_level: 2 })]), TOKEN) as { ok: boolean }
     expect(res.ok).toBe(true)
     expect((await stored('capped'))?.level).toBe(1)
-    expect(audits()).toEqual([{ agent_id: 'main-token', entity_id: 'capped', detail: { autonomy_category: 'capped', level_from: 2, level_to: 1 } }])
+    expect(await audits()).toEqual([{ agent_id: 'main-token', entity_id: 'capped', detail: { autonomy_category: 'capped', level_from: 2, level_to: 1 } }])
   })
 
   it('lowering max_level and locking a category are tightening: a token may', async () => {
@@ -144,7 +146,7 @@ describe('an invalid row is a 400 before anything is written', () => {
       expect(e?.kind).toBe('invalid_value')
       expect(e?.field).toBe(field)
       expect((await stored('capped'))?.level).toBe(2)
-      expect(audits()).toEqual([])
+      expect(await audits()).toEqual([])
     })
   }
 })

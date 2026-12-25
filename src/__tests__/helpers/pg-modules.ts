@@ -165,6 +165,12 @@ export const PORTED: readonly string[] = [
   'src/__tests__/channel-coordinator-handoff-tenant.test.ts',
   'src/__tests__/conversation-ledger-route.test.ts',
   'src/__tests__/workspace-docs-content-search.test.ts',
+  'src/__tests__/agent-tokens-issue.test.ts',
+  'src/__tests__/agent-tokens-rotate-shared.test.ts',
+  'src/__tests__/fleet-agent-tokens.test.ts',
+  'src/__tests__/fleet-import-autonomy-gate.test.ts',
+  'src/__tests__/fleet-transfer-vault-refs.test.ts',
+  'src/__tests__/fleet-transfer-vault-ssh.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */

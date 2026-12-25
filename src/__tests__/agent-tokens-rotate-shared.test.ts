@@ -20,20 +20,23 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   agentConfigRoot: (name: string) => (name === 'main-agent' ? state.root : join(state.root, 'agents', name)),
 }))
 
-import { initDatabase, enrollDashboardApiToken, getApiTokenRowByHash, getDb } from '../db.js'
+import { enrollDashboardApiToken, getApiTokenRowByHash, dbx } from '../db.js'
 import { checkAgentTokens, rotateSharedToken, SharedTokenInEnvError } from '../agent-tokens.js'
 import { resolveAuth } from '../web/auth-gate.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import type http from 'node:http'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const sharedFile = () => join(state.root, 'store', '.dashboard-token')
 const readShared = () => readFileSync(sharedFile(), 'utf-8').trim()
 const NOW = () => Math.floor(Date.now() / 1000)
-const activeDashboardRows = () =>
-  getDb().prepare("SELECT token_hash FROM api_tokens WHERE name = 'dashboard' AND revoked_at IS NULL").all() as Array<{ token_hash: string }>
+const activeDashboardRows = async () =>
+  (await dbx.all("SELECT token_hash FROM api_tokens WHERE name = 'dashboard' AND revoked_at IS NULL")) as Array<{ token_hash: string }>
 
 let savedEnvDir: string | undefined
 let savedEnvToken: string | undefined
+
+useTestDb()
 
 beforeEach(() => {
   state.root = mkdtempSync(join(tmpdir(), 'agent-tokens-rotate-shared-'))
@@ -42,7 +45,6 @@ beforeEach(() => {
   savedEnvToken = process.env.DASHBOARD_TOKEN
   process.env.CLAUDECLAW_ENV_DIR = state.root
   delete process.env.DASHBOARD_TOKEN
-  initDatabase(':memory:')
 })
 afterEach(() => {
   rmSync(state.root, { recursive: true, force: true })
@@ -63,7 +65,7 @@ describe('rotateSharedToken', () => {
     expect(fresh).toMatch(/^[0-9a-f]{64}$/)
     expect((statSync(sharedFile()).mode & 0o777).toString(8)).toBe('600')
     expect((await getApiTokenRowByHash(sha('old-shared-value')))?.revoked_at).not.toBeNull() // kept, revoked, hash intact
-    expect(activeDashboardRows()).toEqual([{ token_hash: sha(fresh) }])
+    expect(await activeDashboardRows()).toEqual([{ token_hash: sha(fresh) }])
     expect(await getApiTokenRowByHash(sha(fresh))).toMatchObject({ name: 'dashboard', role: 'admin', rotated_from: expect.any(Number) })
   })
 
@@ -80,20 +82,20 @@ describe('rotateSharedToken', () => {
     const first = readShared()
     expect((await rotateSharedToken()).status).toBe('rotated')
     expect(readShared()).not.toBe(first)
-    expect(activeDashboardRows()).toHaveLength(1)
+    expect(await activeDashboardRows()).toHaveLength(1)
   })
 
   it('issues one when no dashboard row was active (fresh DB, file missing)', async () => {
     const r = await rotateSharedToken()
     expect(r.status).toBe('issued')
-    expect(activeDashboardRows()).toEqual([{ token_hash: sha(readShared()) }])
+    expect(await activeDashboardRows()).toEqual([{ token_hash: sha(readShared()) }])
   })
 
   it('revokes every other active dashboard row too, so exactly one stays valid', async () => {
-    getDb().prepare("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, 'dashboard', 'admin', 'default', ?)").run(sha('a'), NOW() - 20)
-    getDb().prepare("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, 'dashboard', 'admin', 'default', ?)").run(sha('b'), NOW() - 10)
+    await dbx.run("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, 'dashboard', 'admin', 'default', ?)", sha('a'), NOW() - 20)
+    await dbx.run("INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES (?, 'dashboard', 'admin', 'default', ?)", sha('b'), NOW() - 10)
     await rotateSharedToken()
-    expect(activeDashboardRows()).toHaveLength(1)
+    expect(await activeDashboardRows()).toHaveLength(1)
     expect((await getApiTokenRowByHash(sha('a')))?.revoked_at).not.toBeNull()
     expect((await getApiTokenRowByHash(sha('b')))?.revoked_at).not.toBeNull()
   })
@@ -104,7 +106,7 @@ describe('rotateSharedToken', () => {
     process.env.DASHBOARD_TOKEN = 'from-env'
     await expect(rotateSharedToken()).rejects.toThrow(SharedTokenInEnvError)
     expect(readShared()).toBe('old-shared-value')
-    expect(activeDashboardRows()).toEqual([{ token_hash: sha('old-shared-value') }])
+    expect(await activeDashboardRows()).toEqual([{ token_hash: sha('old-shared-value') }])
   })
 
   it('refuses when DASHBOARD_TOKEN is in .env', async () => {
