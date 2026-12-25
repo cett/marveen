@@ -300,7 +300,7 @@ class TestTenantContextPg(Base):
         # the file has a valid answer; with the dashboard down the marked prompt must be refused, not served from the file
         db = os.path.join(self.tmp.name, "live.db")
         con = sqlite3.connect(db)
-        with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
+        with open(os.path.join(ROOT, "scripts", "__tests__", "fixtures", "sqlite-ddl", "0065_agent_tenant_context.sql")) as f:
             con.executescript(f.read())
         con.execute("CREATE TABLE tenant_channel_bindings (agent_id TEXT, channel TEXT, external_id TEXT, tenant_id TEXT)")
         con.execute("INSERT INTO tenant_channel_bindings VALUES ('agent-a','telegram','111','tenant-x')")
@@ -363,7 +363,7 @@ class TestTenantContextPg(Base):
     def test_without_pg_mode_the_dashboard_is_not_asked(self):
         db = os.path.join(self.tmp.name, "t.db")
         con = sqlite3.connect(db)
-        with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
+        with open(os.path.join(ROOT, "scripts", "__tests__", "fixtures", "sqlite-ddl", "0065_agent_tenant_context.sql")) as f:
             con.executescript(f.read())
         con.commit(); con.close()
         d = self.serve(routing())
@@ -519,7 +519,7 @@ class TestSkillGatePg(Base):
         # a file that would ALLOW the call: the gate must not consult it in PG mode
         db = os.path.join(self.tmp.name, "live.db")
         con = sqlite3.connect(db)
-        with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
+        with open(os.path.join(ROOT, "scripts", "__tests__", "fixtures", "sqlite-ddl", "0065_agent_tenant_context.sql")) as f:
             con.executescript(f.read())
         con.execute("CREATE TABLE skills (id TEXT, name TEXT, content TEXT, tenant_id TEXT)")
         con.commit(); con.close()

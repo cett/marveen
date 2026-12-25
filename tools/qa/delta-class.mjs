@@ -11,7 +11,7 @@
 //
 // Classes (one per file, by the first rule that matches; a path no rule names is `src`, so "no src lines" is
 // never claimed for a file the rules do not know):
-//   migracio   src/migrations/*.sql
+//   migracio   src/migrations-pg/*.sql
 //   kapu-fajl  a gate: scripts/hooks/ and scripts/lib/ (except tests), scripts/ files with "gate" in the name, the
 //              gate-adjacent scripts and sources self-pace-gate.mjs guards, the secret-gate workflow
 //   teszt      __tests__/, *.test.* / *.spec.*, test_*.py, test/ and tests/ directories
@@ -50,7 +50,7 @@ const isTestPath =(p) => /(^|\/)(__tests__|tests?)\//.test(p)
 
 /** The class of one repo-relative path (forward slashes). */
 export function classifyPath(p) {
-  if (/^src\/migrations\/[^/]+\.sql$/.test(p)) return 'migracio'
+  if (/^src\/migrations-pg\/[^/]+\.sql$/.test(p)) return 'migracio'
   if (GATE_ADJACENT.has(p)) return 'kapu-fajl'
   if (/^scripts\/(hooks|lib)\//.test(p) && !isTestPath(p)) return 'kapu-fajl'
   if (/^scripts\/[^/]*gate[^/]*$/i.test(p) && !isTestPath(p)) return 'kapu-fajl'

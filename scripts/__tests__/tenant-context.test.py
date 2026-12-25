@@ -32,7 +32,7 @@ from tenant_route_stub import RouteHarness, ModelFacts, TenantModel, FACTS  # no
 CHAN = '<channel source="plugin:telegram:telegram" chat_id="%s" message_id="1" user="u" ts="2026-01-01T00:00:00Z">\n%s\n</channel>'
 
 
-MIGRATION_0065 = os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")
+MIGRATION_0065 = os.path.join(ROOT, "scripts", "__tests__", "fixtures", "sqlite-ddl", "0065_agent_tenant_context.sql")
 
 
 def frame(msg_id, wrapped="hello"):

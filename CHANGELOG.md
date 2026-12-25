@@ -13,6 +13,8 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### The database layer keeps its PostgreSQL side only
 
+- The SQLite migration chain, its runner and the tests that compared the PostgreSQL schema with it are removed. The PostgreSQL schema is defined by `src/migrations-pg/` alone and is held by a catalog snapshot, pinned migration checksums and behaviour cells.
+- The `SCHEMA_STRICT` switch is removed: only the removed SQLite runner read it, so it had no effect after that runner went. On PostgreSQL, a database whose schema is newer than the build is refused by default. `MARVEEN_PG_ALLOW_NEWER_DATABASE=1` lets the start continue without migrating, with a warning; use it only after a rollback of the build.
 - The SQLite branches of the database modules, the FTS5 query builders, the dialect switch of the SQL helpers and the memory index rebuild of the fleet import are removed. PostgreSQL behaviour is unchanged.
 - **[API]** `GET /api/kanban/heartbeat-summary` (`system.backend`) and `GET /api/admin/pg-runtime-status` (`backend`) always answer `pg`. The database size warning has one threshold, 3 GiB. No field was removed.
 

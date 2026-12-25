@@ -1,5 +1,5 @@
 // A memory's content is never blank: isBlankContent, the DB layer (updateMemory, updateTenantMemory), the
-// import path (upsertImportMemory) and the memories triggers of migration 0087. Real in-memory SQLite.
+// import path (upsertImportMemory) and the not-blank CHECK of the PostgreSQL baseline.
 //
 // The bug this holds: a source that came out empty (an emptied file, a markup-only page) overwrote the
 // memory's text with '' through the import path, with no version row and the embedding dropped.
@@ -49,7 +49,6 @@ describe('isBlankContent', () => {
 // ── the triggers of migration 0087 ───────────────────────────────────────────
 
 const here = dirname(fileURLToPath(import.meta.url))
-const MIGRATION = readFileSync(join(here, '..', 'migrations', '0087_memories_content_not_blank.sql'), 'utf-8')
 const PG_BASELINE = readFileSync(join(here, '..', 'migrations-pg', '0001_baseline.sql'), 'utf-8')
 
 /** What the engine says when the guard refuses: the SQLite trigger's message, or PostgreSQL's CHECK violation. */
@@ -88,14 +87,7 @@ async function insertRow(content: string, agentId = 'zack'): Promise<number> {
 }
 const contentOf = async (id: number): Promise<string> => ((await dbx.get('SELECT content FROM memories WHERE id = ?', id)) as { content: string }).content
 
-describe('memories content triggers (migration 0087)', () => {
-  it('the code points the triggers trim are exactly the ones isBlankContent treats as blank', () => {
-    const lists = [...MIGRATION.matchAll(/char\(([\d,]+)\)/g)].map((m) => m[1]!.split(',').map(Number))
-    expect(lists).toHaveLength(2) // insert and update trigger
-    const expected = blankCodePoints()
-    for (const list of lists) expect(list).toEqual(expected)
-  })
-
+describe('memories content not-blank CHECK (PostgreSQL baseline)', () => {
   it('the code points of the PostgreSQL baseline CHECK are exactly the ones isBlankContent treats as blank', () => {
     const checks = [...PG_BASELINE.matchAll(/CHECK \(btrim\(content, E'([^']*)'\) <> ''\)/g)]
     expect(checks).toHaveLength(1) // the memories table

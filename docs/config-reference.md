@@ -5,7 +5,7 @@
 
 Values marked "not shown" are secrets: their defaults are never written here.
 
-Settings: 77. Environment variables read by the code that are not settings: 93.
+Settings: 77. Environment variables read by the code that are not settings: 92.
 
 ## agents
 
@@ -197,7 +197,6 @@ Not in the settings registry, so the Settings page cannot set them; the Source c
 | `RESPAWN_ENABLED` | switch | Forces agent auto-respawn on or off. Any other value falls through to the RESPAWN_HOST check. | enabled, unless RESPAWN_HOST is set and the host name does not contain it | 1 or true (on); 0 or false (off); case-insensitive | .env file only | src/config.ts, src/main.ts |
 | `RESPAWN_HOST` | switch | When RESPAWN_ENABLED is not 1, true, 0 or false, respawn is allowed only on hosts whose name contains this text (case-insensitive). | empty: no host gate | any string | .env file only | src/config.ts |
 | `SCHEDULE_AUTHOR_GATE` | switch | shadow runs the schedule author check in log-only mode; any other value enforces it. | empty: enforce | shadow (trimmed, any case) or any other value | process environment, then .env file | src/config.ts |
-| `SCHEMA_STRICT` | switch | When on, the start refuses a database whose schema is newer than the code. When off, the start continues with a warning. | unset: off | on: 1, true, yes, on; off: empty, 0, false, no, off; case and surrounding spaces ignored; any other value is off and logs a warning | process environment only | src/db-migrations.ts |
 | `SECRET_MOUNT_DIR` | operator | Directory the secret files, such as the PostgreSQL URLs, are read from. | /run/secrets | any string; trailing slashes are removed; an empty or root value fails closed in the TypeScript reader | process environment only | src/secret-resolver.ts |
 | `SERVICE_ID` | operator | Service identifier that names the OS service labels and the channel unit names used for recovery. | the main agent id | any string | .env file only | src/config.ts |
 | `SKILL_SQL_REGEN` | switch | Kill-switch for writing skill files back from the database. | unset: on | 0, false, off or no (trimmed, any case) turn it off; any other value leaves it on | process environment, then .env file | src/config.ts |

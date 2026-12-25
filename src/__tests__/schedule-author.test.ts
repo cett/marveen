@@ -1,11 +1,6 @@
 // The pure parts of the author check: the decision table, the per-tick memo, the mode word, the ledger kind and its
-// precedence, the dead-letter view, and the live-data cell built through the real migration chain.
+// precedence and the dead-letter view.
 import { describe, expect, it, vi } from 'vitest'
-import Database from 'better-sqlite3'
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { applyMigrations } from '../db-migrations.js'
 import { authorGateMode, createAuthorChecker, decideAuthor, parseAuthorGateMode, type AuthorUser } from '../web/schedule-author.js'
 import {
   MASS_SKIP_MIN_TASKS, SKIP_STATUS_AUTHOR_INACTIVE, SKIP_STATUS_AUTHOR_UNVERIFIABLE, classifyTask, createSkipTracker, type SkipLedgerDeps,
@@ -133,45 +128,5 @@ describe('dead-letter statuses', () => {
   it('lists both author statuses (so the view shows what the author check held back)', () => {
     expect(DEAD_LETTER_RUN_STATUSES).toContain('skipped_author_inactive')
     expect(DEAD_LETTER_RUN_STATUSES).toContain('skipped_author_unverifiable')
-  })
-})
-
-describe('live data through the real migration chain: 28 schedules of the default tenant, admin id 1 with no tenant', () => {
-  const SRC = join(__dirname, '..', 'migrations')
-  const build = (): { db: Database.Database; dir: string } => {
-    const dir = mkdtempSync(join(tmpdir(), 'author-live-'))
-    const files = readdirSync(SRC).filter(f => f.endsWith('.sql')).sort()
-    for (const f of files.filter(x => x < '0096')) copyFileSync(join(SRC, f), join(dir, f))
-    const db = new Database(':memory:')
-    applyMigrations(db, dir)
-    db.prepare("INSERT INTO dashboard_users (id, username, password_hash, role, tenant_id, disabled, created_at, updated_at) VALUES (1, 'admin-a', 'h', 'admin', NULL, 0, 1, 1)").run()
-    const ins = db.prepare("INSERT INTO schedules (id, prompt, description, schedule, agent, type, enabled, tenant_id, status, command, created_at, updated_at) VALUES (?, 'p', 'd', '0 9 * * *', 'agent-a', ?, 1, 'default', 'live', ?, 1, 1)")
-    for (const [type, n] of [['command', 9], ['heartbeat', 12], ['task', 7]] as const) {
-      for (let i = 0; i < n; i++) ins.run(`${type}-${i}`, type, type === 'command' ? 'echo hi' : null)
-    }
-    copyFileSync(join(SRC, files.find(f => f.startsWith('0096'))!), join(dir, files.find(f => f.startsWith('0096'))!))
-    applyMigrations(db, dir)
-    return { db, dir }
-  }
-  const lookupIn = (db: Database.Database) => vi.fn((id: number) => Promise.resolve(db.prepare('SELECT disabled, role, tenant_id FROM dashboard_users WHERE id = ?').get(id) as AuthorUser | undefined))
-
-  it('all 28 pass the check with one lookup; with the admin disabled all 28 are blocked (the cell measures)', async () => {
-    const { db, dir } = build()
-    try {
-      const tasks = (db.prepare('SELECT * FROM schedules ORDER BY id').all() as Parameters<typeof rowToTask>[0][]).map(rowToTask)
-      expect(tasks).toHaveLength(28)
-      expect(tasks.every(x => x.authorUserId === 1 && x.tenantId === 'default')).toBe(true)
-      const lookup = lookupIn(db)
-      const check = createAuthorChecker(lookup)
-      expect(await Promise.all(tasks.map(check))).toEqual(Array(28).fill('ok'))
-      expect(lookup).toHaveBeenCalledTimes(1)
-
-      db.prepare('UPDATE dashboard_users SET disabled = 1 WHERE id = 1').run()
-      const blocked = createAuthorChecker(lookupIn(db))
-      expect(await Promise.all(tasks.map(blocked))).toEqual(Array(28).fill('inactive'))
-    } finally {
-      db.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

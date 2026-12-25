@@ -1,69 +1,51 @@
 # Where the database schema comes from
 
-The product runs on PostgreSQL only; its schema is in `src/migrations-pg/`. This page is about the SQLite
-migration chain the PostgreSQL baseline was made from. The test suite and the parity test still use that chain.
+The product runs on PostgreSQL only. Its schema is the numbered files in `src/migrations-pg/`, applied by the PostgreSQL
+runner (`src/db-migrations-pg.ts`). There is no other source. The SQLite migration chain the baseline was cut from
+(`src/migrations/`, its runner and its parity tests) was removed; the history of that cut is in the baseline's header.
 
-The schema of `store/claudeclaw.db` is defined by the numbered files in `src/migrations/`, applied by
-`applyMigrations()` (`src/db-migrations.ts`). A schema built from those files alone is the baseline a
-PostgreSQL port starts from, so DDL that lives anywhere else is listed here with the reason it is still
-there. Add a line when you add such DDL; prefer a migration.
-
-## One runner, two processes
-
-The dashboard (`initDatabase()`) and the channel-coordinator (`initIngestDb()`) both run
-`applyMigrations()` at start-up and may do so at the same moment on a boot. Each migration runs in an
-`IMMEDIATE` transaction that re-checks `schema_version` under the lock, so the process that loses the
-race waits (the connection's `busy_timeout`) and then skips what the winner applied.
-
-## DDL outside the migrations
-
-| Where | What | Why it stays |
-|---|---|---|
-| `src/db-migrations.ts` | `schema_version` | The runner's own bookkeeping table. |
-| `src/db/vector.ts` | `vec_memories`, `vec_artifacts` (and its `vec_artifacts_ad` trigger), `vec_workspace_docs` (sqlite-vec `vec0` virtual tables) | They need the sqlite-vec extension, which may not be loaded; created only when it is. A pgvector column replaces them in the PostgreSQL phase. |
-
-Moved into the migrations: `incoming_events` and `poll_offset` (0073, previously created only by the
-coordinator, together with a copy of the `agent_messages` DDL that had already drifted once), and the
-`agent_messages_delivered_needs_ts` trigger (0074, previously created by `initDatabase()` on every start).
+Add DDL only as a numbered migration. If a schema object is created anywhere else, it is a defect to fix, not an entry to add.
 
 ## The PostgreSQL baseline
 
-`src/migrations-pg/0001_baseline.sql` is the PostgreSQL end state of the chain above, cut at `schema_version` 95
-(94 files; the cut point is the highest version the SQLite chain had when the port started). On a PostgreSQL install the
-boot reads it through the PG migration runner (`src/db-migrations-pg.ts`); on a SQLite install nothing reads it, and the
-PG test harness builds its databases from it. It was generated from
-an empty database after `applyMigrations()`, not written by hand, and its header lists the type map and what it
-leaves out.
+`src/migrations-pg/0001_baseline.sql` is the schema at the cut point (the SQLite `schema_version` 95), written as PostgreSQL.
+Its header lists the type map and what the baseline leaves out, as it stood when it was cut.
 
-- Types: `TEXT` is `text`, `INTEGER` is `bigint`, `REAL` is `double precision`, `BLOB` is `bytea`; the 18 columns that
-  hold 0 or 1 are `smallint` with `CHECK (col IN (0, 1))` (not `boolean`, the code compares them with `= 1`);
-  `unixepoch()` is `floor(extract(epoch from now()))::bigint`; `AUTOINCREMENT` (and the two rowid-alias keys) is an identity column.
-- `kanban_cards` has no rowid in PostgreSQL: its running number is the identity column `seq`. Other rowid users
-  (`otel_spans` ordering, the `artifacts` and `workspace_docs` rowid joins) are a later migration, not part of 0001.
-- Left out until their phase: the FTS5 tables and their nine sync triggers, the `vec_*` tables (above), the two
-  `kanban_cards_due_date_integer_*` triggers (`due_date` is a `bigint`; the application passes an epoch).
-- Triggers with a twin keep their name: `agent_messages_delivered_needs_ts`, `artifacts_updated_at`,
-  `kanban_cards_status_bumps_updated_at` and the two `homoglyph_*` finders. The two `memories_content_not_blank_*`
-  triggers are one `CHECK` on `memories.content`.
+- Types: `TEXT` is `text`, `INTEGER` is `bigint`, `REAL` is `double precision`, `BLOB` is `bytea`; the columns that hold
+  0 or 1 are `smallint` with `CHECK (col IN (0, 1))` (not `boolean`, the code compares them with `= 1`);
+  `unixepoch()` is `floor(extract(epoch from now()))::bigint`.
+- `kanban_cards` has no rowid in PostgreSQL: its running number is the identity column `seq`.
 
-`src/__tests__/pg/baseline-parity.pg.test.ts` holds the baseline to the chain, both ways, and the exceptions above are
-constants in `src/__tests__/helpers/pg-parity.ts` with their reason. A new SQLite migration after the cut point
-therefore fails the `pg-parity` CI job until the PostgreSQL side carries the same change (a new numbered file in
-`src/migrations-pg/`, with its exception entry if it is not a plain mirror). Run it locally with a throwaway
-server: `MARVEEN_PG_TEST_URL=postgres://... npm run test:pg` (see `docs/db-facade.md`).
+Known stale history: the comments of `0001_baseline.sql` and of `0008_cost_budgets_amount.sql` still name the removed
+generator (`scripts/generate-pg-baseline-seed.ts`) and the removed twins helper (`helpers/pg-twins.ts`). They are kept
+byte for byte, because the migration files are pinned by sha256 and an applied file must not change. Read those
+references as history.
 
-Migration numbers are not required to be contiguous (there is no 0014): the runner orders files by
-version and applies everything above the highest recorded one.
+## Tests that hold the schema
+
+- `src/__tests__/pg/schema-snapshot.pg.test.ts` holds the catalog of the database (tables, columns, keys, `CHECK`s,
+  indexes, triggers, row-level security, functions) against `src/__tests__/fixtures/pg-schema-snapshot.pg16.txt`. A
+  deliberate change is regenerated with `PG_SCHEMA_SNAPSHOT_UPDATE=1` (refused under CI).
+- `src/__tests__/fixtures/migrations-pg.sha256` pins the sha256 of every migration file. The check is in
+  `src/__tests__/migrations-pg-pins.test.ts`, which runs in the default suite. A changed file fails it: write a new numbered
+  file instead.
+- `src/__tests__/pg/memories-blank-check.pg.test.ts` checks that the not-blank `CHECK` on `memories.content` blanks exactly
+  the code points `src/blank-content.ts` blanks.
+- `src/__tests__/pg/seed-parity.pg.test.ts` and `seed-pin.pg.test.ts` pin the seed rows of the six seeded tables (row
+  counts and digests).
+- `src/__tests__/pg/baseline-parity.pg.test.ts` holds the behaviour the `CHECK`s and triggers were ported for.
+
+Run the PostgreSQL tests locally with a throwaway server: `MARVEEN_PG_TEST_URL=postgres://... npm run test:pg` (see
+`docs/db-facade.md`).
 
 ## The PostgreSQL runner
 
 `src/db-migrations-pg.ts` applies the numbered files of `src/migrations-pg/` (`NNNN_description.sql`; a `.sql` file with
-another name is an error, it would never run). The PostgreSQL number is its own line: 0001 is the SQLite baseline 95, 0002 is
-SQLite 0096, so a SQLite migration `N` above 95 has its twin at `N - 94`, and a test (`pg-migration-twins.test.ts`, no
-server needed) fails a new SQLite migration that has none.
+another name is an error, it would never run). Migration numbers are not required to be contiguous: the runner orders
+files by version and applies everything above the highest recorded one.
 
 - Each file runs in one transaction together with its `schema_version` row (`version`, `applied_at`, `description`,
-  `checksum`, the shape the baseline gives the table). A file that fails leaves nothing behind, the files before it stay.
+  `checksum`). A file that fails leaves nothing behind, the files before it stay.
 - A session advisory lock covers the whole run, so two processes that start together apply every file once between them.
   The wait for the lock is bounded (`lockTimeoutMs`, default 60 s): a stuck migrator fails the later start with a message
   that names the lock instead of blocking it for ever.
@@ -82,4 +64,4 @@ server needed) fails a new SQLite migration that has none.
 - A file runs inside a transaction, so `CREATE INDEX CONCURRENTLY`, `VACUUM`, `ALTER SYSTEM` and `CREATE DATABASE` cannot
   be in one; such a step is run by hand before the file that needs it, and the file says so in a comment.
 
-The production boot calls the runner on a PostgreSQL install (`src/db/pg-boot.ts`); a SQLite install does not call it.
+The production boot calls the runner on a PostgreSQL install (`src/db/pg-boot.ts`).

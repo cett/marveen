@@ -498,7 +498,7 @@ def make_sqlite_that_would_allow(path):
     """A REAL SQLite file with the old gate's schema and rows: tenant-x owns tenant-x-demo and agent-a's context is a fresh
     `bound` tenant-x row the agent is enabled for. A gate that still read the file would ALLOW the Skill call below."""
     con = sqlite3.connect(path)
-    with open(os.path.join(ROOT, "src", "migrations", "0065_agent_tenant_context.sql")) as f:
+    with open(os.path.join(ROOT, "scripts", "__tests__", "fixtures", "sqlite-ddl", "0065_agent_tenant_context.sql")) as f:
         con.executescript(f.read())
     for ddl in ("CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT, content TEXT, tenant_id TEXT)",
                 "CREATE TABLE skill_tenant_access (skill_id TEXT, tenant_id TEXT)",

@@ -5,10 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import pg from 'pg'
-import Database from 'better-sqlite3'
-import { applyMigrations } from '../../db-migrations.js'
 import { applyPgMigrations, loadPgMigrationFiles } from '../../db-migrations-pg.js'
-import { actualFromPg, diffSchemas, expectedFromSqlite } from '../helpers/pg-parity.js'
 import { dropPgTestDatabase, ensurePgTestRoles, pgTestUrl } from '../helpers/pg-test-db.js'
 
 const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
@@ -48,21 +45,10 @@ afterEach(async () => {
 })
 
 describe('the real files', () => {
-  it('an empty database through the runner has the same schema as the SQLite chain (the runner is the path, not the harness)', async () => {
+  // the schema of this database is the snapshot (schema-snapshot.pg.test.ts): this cell only says the runner applies every file
+  it('an empty database through the runner applies every shipped file, in version order (the runner is the path, not the harness)', async () => {
     const result = await applyPgMigrations(pool)
     expect(result.applied).toEqual(loadPgMigrationFiles().map((f) => f.version))
-    const sqlite = new Database(':memory:')
-    applyMigrations(sqlite)
-    const probe = await pool.connect()
-    try {
-      const expected = await expectedFromSqlite(sqlite, probe)
-      const actual = await actualFromPg(probe)
-      expect(expected.problems).toEqual([])
-      expect(diffSchemas(expected.model, actual)).toEqual([])
-    } finally {
-      probe.release()
-      sqlite.close()
-    }
   })
 
   it('records one schema_version row per file with its checksum, and the second run changes nothing', async () => {

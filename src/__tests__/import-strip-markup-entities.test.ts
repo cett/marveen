@@ -1,17 +1,14 @@
 // stripMarkup decodes HTML character references instead of blanking them, and the
-// rows that were imported with the old behaviour are re-imported (migration 0072).
+// rows that were imported with the old behaviour are re-imported (the resync marker of the PostgreSQL baseline).
 // Unit tests on the pure function, then the three callers it feeds: the local
 // crawler, the Confluence crawler (both through crawlSource against a real
 // test database) and the shadow-memory/embedding bookkeeping in upsertImportMemory.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, writeFileSync, readdirSync, copyFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
+import { join } from 'node:path'
 import { dbx } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
-import { applyMigrations } from '../db-migrations.js'
 
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 vi.mock('../db.js', async (importOriginal) => {
@@ -23,8 +20,6 @@ vi.mock('../web/vault.js', () => ({ getSecret: (...args: [string, string?]) => m
 
 import { stripMarkup } from '../web/import-utils.js'
 import { crawlSource, upsertImportMemory } from '../web/import-crawler.js'
-
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations')
 
 describe('stripMarkup -- character references', () => {
   it('decodes Hungarian accents written as named, decimal and hex references', () => {
@@ -152,50 +147,8 @@ describe('upsertImportMemory -- shadow embedding bookkeeping', () => {
   })
 })
 
-describe('migration 0072', () => {
+describe('a re-crawl re-imports a row marked by an earlier resync', () => {
   useTestDb()
-  const FILE = '0072_import_html_entity_resync.sql'
-
-  function setup(dir: string) {
-    for (const f of readdirSync(MIGRATIONS_DIR)) if (f.endsWith('.sql') && f < '0072') copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f))
-    const db = new Database(':memory:')
-    applyMigrations(db, dir)
-    const src = db.prepare(`INSERT INTO import_sources (id, type, path, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id) VALUES (?, ?, 'p', 4, 1, ?, 1, 1, 'default')`)
-    src.run('loc', 'local', 1_700_000_000)
-    src.run('conf', 'confluence', 1_700_000_000)
-    src.run('gd', 'gdrive', 1_700_000_000)
-    const mem = db.prepare(`INSERT INTO import_memories (id, source_id, file_path, file_name, content_hash, content, last_seen_at, created_at, updated_at, tenant_id) VALUES (?, ?, ?, ?, 'real-hash', 'c', 1, 1, 1, 'default')`)
-    mem.run('m1', 'loc', '/a.html', 'a.html')
-    mem.run('m2', 'loc', '/b.XML', 'b.XML')
-    mem.run('m3', 'loc', '/c.txt', 'c.txt')
-    mem.run('m4', 'conf', 'confluence/S/1', 'Page.html')
-    mem.run('m5', 'gd', 'g1', 'g.html')
-    return db
-  }
-  const hash = (db: Database.Database, id: string) => (db.prepare('SELECT content_hash AS h FROM import_memories WHERE id = ?').get(id) as any).h
-  const lastRun = (db: Database.Database, id: string) => (db.prepare('SELECT last_run_at AS t FROM import_sources WHERE id = ?').get(id) as any).t
-
-  it('marks local markup rows and every Confluence row, clears Confluence last_run_at, touches nothing else', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'strip-0072-'))
-    try {
-      const db = setup(dir)
-      copyFileSync(join(MIGRATIONS_DIR, FILE), join(dir, FILE))
-      applyMigrations(db, dir)
-      expect(['m1', 'm2', 'm4'].map(i => hash(db, i))).toEqual(['resync-0072', 'resync-0072', 'resync-0072'])
-      expect(['m3', 'm5'].map(i => hash(db, i))).toEqual(['real-hash', 'real-hash'])
-      expect(lastRun(db, 'conf')).toBeNull()
-      expect(lastRun(db, 'loc')).toBe(1_700_000_000)
-      expect(lastRun(db, 'gd')).toBe(1_700_000_000)
-      // runs once: a later crawl's hash survives another applyMigrations
-      db.prepare("UPDATE import_memories SET content_hash = 'new' WHERE id = 'm1'").run()
-      applyMigrations(db, dir)
-      expect(hash(db, 'm1')).toBe('new')
-    } finally { rmSync(dir, { recursive: true, force: true }) }
-  })
-
-  it('applies cleanly on a database with no import rows', () => {
-    expect(() => applyMigrations(new Database(':memory:'), MIGRATIONS_DIR)).not.toThrow()
-  })
 
   it('the next local crawl re-imports a marked row even though the raw file did not change', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'strip-0072-crawl-'))
