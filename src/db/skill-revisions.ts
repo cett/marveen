@@ -337,6 +337,8 @@ export async function submitPendingRevision(tx: SqlOps, opts: SubmitPendingRevis
 
 /** The revisions waiting for a decision, oldest first: hashes and who proposed, never the text. Optionally one skill. */
 export interface PendingRevisionMeta {
+  /** The revision id the decide route takes (an integer: a JS number on both engines). */
+  id: number
   skill_id: string
   tenant_id: string
   seq: number
@@ -354,7 +356,7 @@ export interface PendingRevisionMeta {
 
 export async function listPendingRevisions(skillId?: string): Promise<PendingRevisionMeta[]> {
   const rows = await dbx.all<Omit<PendingRevisionMeta, 'has_scripts' | 'touches_privilege'> & { has_scripts: number; touches_privilege: number }>(`
-    SELECT skill_id, tenant_id, seq, action, content_sha256, prev_sha256, files_sha256, has_scripts, touches_privilege,
+    SELECT id, skill_id, tenant_id, seq, action, content_sha256, prev_sha256, files_sha256, has_scripts, touches_privilege,
            author_kind, submitted_by, source_ref, created_at
     FROM skill_revisions WHERE status = 'pending'${skillId === undefined ? '' : ' AND skill_id = ?'} ORDER BY created_at, skill_id, seq`,
     ...(skillId === undefined ? [] : [skillId]))
