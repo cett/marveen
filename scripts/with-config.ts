@@ -25,8 +25,6 @@ const SCRIPTS = [
   'claude-plan-rotate-check',
   'regen-skills',
   'tenant-count',
-  'eval/recall-eval',
-  'eval/recall-eval-run',
   'eval/recall-eval-pg',
 ] as const
 

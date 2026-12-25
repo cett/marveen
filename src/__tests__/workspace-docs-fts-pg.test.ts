@@ -108,10 +108,6 @@ describe('the body cap (PostgreSQL) and the engine difference', () => {
     expect(await ids('tailword')).toEqual([])
   })
 
-  it.runIf(testDbMode() === 'sqlite')('the same word after the cap is found by FTS5', async () => {
-    const d = await doc({ title: 'Long body', content: longText })
-    expect(await ids('tailword')).toEqual([d.id])
-  })
 })
 
 // Cells adopted from the QA probe note (scope, phrase scope, count filters, empty query, offset pages, rank order, binary

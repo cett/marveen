@@ -1,9 +1,6 @@
 import { DISTRIBUTION_DEFAULT_AGENT_MODEL } from './config-registry.js'
 import { CronExpressionParser } from 'cron-parser'
-import Database from 'better-sqlite3'
 import { hostname } from 'node:os'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { readEnvFile } from './env.js'
 import { PROJECT_ROOT, STORE_DIR } from './paths.js'
 import { getProviderType, getChannelToken, getChannelChatId, type ChannelProviderType } from './channel-provider.js'
@@ -29,37 +26,6 @@ export const PID_FILENAME = 'claudeclaw.pid'
 
 const env = readEnvFile()
 
-// Reads the whole system_config table (migration 0051) into a flat
-// key->value map, tolerant of the DB file or the table not existing yet
-// (pre-install, or an install that hasn't run its migrations yet) -- returns
-// {} rather than throwing. Exported so the tolerance behaviour is
-// unit-tested against real throwaway sqlite files without touching the
-// app's own store.
-//
-// This opens its OWN short-lived readonly connection rather than importing
-// db/connection.ts's shared `db` handle: db/connection.ts imports STORE_DIR
-// from THIS file, so a static import the other way would cycle back here.
-// A readonly better-sqlite3 handle needs no coordination with the app's own
-// read-write connection (opened later, in initDatabase()).
-export function readSystemConfigTable(dbPath: string): Record<string, string> {
-  let sqlite: InstanceType<typeof Database> | undefined
-  try {
-    if (!existsSync(dbPath)) return {}
-    sqlite = new Database(dbPath, { readonly: true, fileMustExist: true })
-    const rows = sqlite.prepare('SELECT key, value FROM system_config').all() as { key: string; value: string }[]
-    const out: Record<string, string> = {}
-    for (const row of rows) out[row.key] = row.value
-    return out
-  } catch {
-    // File/table not migrated yet, or any other read failure (including an
-    // fs mock in a unit test that doesn't stub existsSync) -- treat as "no
-    // system_config overrides yet".
-    return {}
-  } finally {
-    try { sqlite?.close() } catch { /* never opened, or already closed */ }
-  }
-}
-
 let systemConfigCache: Record<string, string> | undefined
 // Lazy + cached: the table is read at most once per process (first cfg()
 // call that needs it), not on every cfg() call.
@@ -68,14 +34,13 @@ function readSystemConfigCache(): Record<string, string> {
   return systemConfigCache
 }
 
-// The overrides of this process. A snapshot set by the bootstrap wins. A PostgreSQL install without one refuses: the SQLite
-// file is never read when a PostgreSQL URL is configured (a stale file would be a silent divergence). Only the SQLite path
-// keeps the tolerance of readSystemConfigTable (a missing file or table is no overrides).
+// The overrides of this process. A snapshot set by the bootstrap wins. A PostgreSQL install without one refuses. Without a
+// URL and without a snapshot there is no override store left to read (the SQLite file is no longer a source), so: no overrides.
 function systemConfigRows(): Record<string, string> {
   const snap = getConfigSnapshot()
   if (snap !== undefined) return { ...snap }
   if (resolvePgUrl() !== undefined) throw new ConfigSnapshotMissingError()
-  return readSystemConfigTable(join(STORE_DIR, DB_FILENAME))
+  return {}
 }
 
 // Pure precedence resolver for cfg(), reporting WHICH layer won alongside the

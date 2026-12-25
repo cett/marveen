@@ -11,7 +11,6 @@ import {
   searchMemoriesLike, searchMemoriesLikeForAgent, likeContains, dbx,
   touchMemoriesAccessed, decayMemories, createArtifact, storeArtifactEmbedding, syncVecMemoryEmbeddingUpdate,
 } from '../db.js'
-import { vecExtensionLoaded } from '../db/connection.js'
 import { interleave, waitBlockedOnLock, type Interleave } from './helpers/interleave.js'
 
 useTestDb()
@@ -270,8 +269,7 @@ describe('the writes of touch and decay', () => {
 })
 
 describe('the vector paths', () => {
-  it('syncVecMemoryEmbeddingUpdate replaces the entry, and two overlapping calls leave exactly one', async (ctx) => {
-    if (!vecExtensionLoaded && testDbMode() === 'sqlite') ctx.skip()
+  it('syncVecMemoryEmbeddingUpdate replaces the entry, and two overlapping calls leave exactly one', async () => {
     const id = await addMemory('v')
     await Promise.all([syncVecMemoryEmbeddingUpdate(id, blobOf(embedding(0.1))), syncVecMemoryEmbeddingUpdate(id, blobOf(embedding(0.2)))])
     expect(await vecCount(id)).toBe(1)
@@ -306,16 +304,14 @@ describe('the vector paths', () => {
     }
   })
 
-  it('hybridSearch answers a memory that only the ANN index knows (no blob, no full-text hit)', async (ctx) => {
-    if (!vecExtensionLoaded && testDbMode() === 'sqlite') ctx.skip()
+  it('hybridSearch answers a memory that only the ANN index knows (no blob, no full-text hit)', async () => {
     const id = await addMemory('unrelated words only')
     await syncVecMemoryEmbeddingUpdate(id, blobOf(embedding(0.1)))
     stubEmbeddings(embedding(0))
     expect((await hybridSearch('agent-r', 'zzzzqueryzzzz', 5)).map((m) => m.id)).toEqual([id])
   })
 
-  it('runLinkMaintenance embeds a memory that has none, indexes it, and reports numeric prune and orphan counts', async (ctx) => {
-    if (!vecExtensionLoaded && testDbMode() === 'sqlite') ctx.skip()
+  it('runLinkMaintenance embeds a memory that has none, indexes it, and reports numeric prune and orphan counts', async () => {
     const id = await addMemory('needs an embedding')
     stubEmbeddings(embedding(0.3))
     const result = await runLinkMaintenance()
@@ -327,8 +323,7 @@ describe('the vector paths', () => {
     expect(await vecCount(id)).toBe(1)
   })
 
-  it('searchArtifactsByVector answers the pointer of the artifact the ANN index finds', async (ctx) => {
-    if (!vecExtensionLoaded && testDbMode() === 'sqlite') ctx.skip()
+  it('searchArtifactsByVector answers the pointer of the artifact the ANN index finds', async () => {
     // the artifact is created without an embedding (the endpoint answers nothing), then its title embedding is stored
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) })))
     const created = await createArtifact({ agent_id: 'agent-r', title: 'Quarterly plan', kind: 'text', mime: 'text/plain', content: Buffer.from('a') })
@@ -359,7 +354,7 @@ describe('the LIKE fallbacks take the user\'s text literally', () => {
     ['100%', '100% sure', '100X sure'],
     ['snake_case', 'snake_case name', 'snakeXcase name'],
     ['a\\b', 'path a\\b here', 'path aXb here'],
-  ])('a query of %s matches only the memory that contains it, in the LIKE fallbacks (both engines); a failed full-text search falls back to LIKE on SQLite and surfaces its error on PostgreSQL', async (query, hit, miss) => {
+  ])('a query of %s matches only the memory that contains it, in the LIKE fallbacks; a failed full-text search surfaces its error (no LIKE fallback on PostgreSQL)', async (query, hit, miss) => {
     const h = await addMemory(hit)
     await addMemory(miss)
     expect(ids(await searchMemoriesLikeForAgent('agent-r', query, 10))).toEqual([h])
@@ -370,8 +365,7 @@ describe('the LIKE fallbacks take the user\'s text literally', () => {
     const spy = vi.spyOn(dbx, 'all').mockImplementationOnce(() => Promise.reject(new Error('fts failed')))
     try {
       const found = searchAgentMemories('agent-r', query, 10)
-      if (testDbMode() === 'sqlite') expect(ids(await found)).toEqual([h])
-      else await expect(found).rejects.toThrow(/^fts failed$/)
+      await expect(found).rejects.toThrow(/^fts failed$/)
     } finally {
       spy.mockRestore()
     }

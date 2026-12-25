@@ -3,18 +3,8 @@
     "scripts/eval/recall-eval-pg-io.ts": {
       "prepare": 2
     },
-    "scripts/eval/recall-eval-run.ts": {
-      "prepare": 2
-    },
-    "scripts/eval/recall-eval.ts": {
-      "getDb": 1,
-      "prepare": 9
-    },
     "scripts/generate-pg-baseline-seed.ts": {
       "prepare": 4
-    },
-    "src/config.ts": {
-      "prepare": 1
     },
     "src/db-migrations.ts": {
       "prepare": 6,
@@ -23,10 +13,7 @@
   },
   "notes": {
     "scripts/eval/recall-eval-pg-io.ts": "offline recall evaluation harness over an isolated copy of the database (loads the SQLite eval copy into PostgreSQL)",
-    "scripts/eval/recall-eval-run.ts": "offline recall evaluation harness over an isolated copy of the database",
-    "scripts/eval/recall-eval.ts": "offline recall evaluation harness over an isolated copy of the database",
     "scripts/generate-pg-baseline-seed.ts": "dev tool that reads the migrated SQLite chain to generate the PostgreSQL baseline seed block; it has no PostgreSQL form and is retired with the SQLite chain",
-    "src/config.ts": "its own short-lived readonly connection: db/connection.ts imports STORE_DIR from config.ts, so importing the db layer would cycle",
     "src/db-migrations.ts": "the migration runner; it opens the schema before the db layer exists"
   }
 }

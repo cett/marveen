@@ -18,7 +18,7 @@ describe('skill usage dedup: two logs of one invocation', () => {
     const il = interleave()
     il.hold('usage-key-held')
     const holder = dbx.tx(async (tx) => {
-      const lock = advisoryLockKeyed('skill-usage:', advisoryKeyOf('agent-a', 'skill-a'), testDbMode())
+      const lock = advisoryLockKeyed('skill-usage:', advisoryKeyOf('agent-a', 'skill-a'))
       if (lock) await tx.run(lock.sql, ...lock.params)
       await il.pass('usage-key-held')
     })

@@ -12,9 +12,10 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { kanbanSelectList, kanbanWriteClearsDispatch } from './kanban.js'
 import { dbx } from './facade.js'
-import { syncVecMemoryDelete } from './vector.js'
+
 import { assertNoReservedMarker } from '../server-markers.js'
 import { BlankContentError, isBlankContent } from '../blank-content.js'
+import { syncVecMemoryDelete } from './vector.js'
 
 export interface ScopedMemory {
   id: number

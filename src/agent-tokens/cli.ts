@@ -35,7 +35,7 @@ import { logger } from '../logger.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
-import { initDatabase, listApiTokenRows, logConfigChange, revokeApiTokensForAgent } from '../db.js'
+import { listApiTokenRows, logConfigChange, revokeApiTokensForAgent } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
 import { listAgentNames } from '../web/agent-config.js'
 import {
@@ -244,9 +244,8 @@ export async function runAgentTokensCli(
     try {
       if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
       else {
-        // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR, a throw-away store)
         assertPgOnlyCliEntry('agent-tokens')
-        initDatabase()
+        throw new Error('agent-tokens: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
       await systemJob('agent-tokens-cli', () => command(parsed, io, backend, refusal))()
       return 0

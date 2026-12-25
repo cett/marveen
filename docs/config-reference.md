@@ -278,7 +278,6 @@ MARVEEN_ names that the scripts in `scripts/` mention and the application does n
 | `MARVEEN_HOMOGLYPH_BIN` | test | Path of the homoglyph checker the agent message test replaces with an empty one. | scripts/__tests__/agent-msg-homoglyph.test.sh, scripts/agent-msg.sh |
 | `MARVEEN_INSTALL_ROOT` | internal | Install root the channel watchdog exports into the service environment; the ownership check reads it from other processes. | scripts/channel-watchdog.sh, scripts/channels.sh, scripts/stuck-modal-guard.sh |
 | `MARVEEN_LANG` | operator | Language of the PostgreSQL installer step (hu or en, default hu); install.sh, update.sh, migrate.sh, start.sh and stop.sh set it themselves. | scripts/migrate.sh, scripts/pg-installer-step.sh, scripts/start.sh, scripts/stop.sh |
-| `MARVEEN_LIVE_STORE` | operator | Path of the live store database the recall evaluation script reads; default the store directory. | scripts/eval/recall-eval.ts |
 | `MARVEEN_MEM_GATE_DISABLE` | switch | When 1, the memory gate is turned off. | scripts/fleet-memory-gate.sh |
 | `MARVEEN_MEM_GATE_OBSERVE` | switch | When 1, the memory gate only observes and does not act. | scripts/fleet-memory-gate.sh |
 | `MARVEEN_MEM_HARD_PCT` | operator | Memory percentage at which the memory gate acts hard; default 90. | scripts/fleet-memory-gate.sh |

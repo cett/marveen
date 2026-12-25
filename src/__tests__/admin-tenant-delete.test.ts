@@ -23,13 +23,6 @@ vi.mock('../web/approval-human-only.js', async (importOriginal) => ({
   humanSessionOf: vi.fn().mockResolvedValue({ user: 'admin-user' }),
 }))
 vi.mock('../db.js', () => ({
-  getDb: vi.fn().mockReturnValue({
-    prepare: vi.fn().mockReturnValue({
-      run: vi.fn().mockReturnValue({ lastInsertRowid: 1 }),
-      get: vi.fn().mockReturnValue(null),
-      all: vi.fn().mockReturnValue([]),
-    }),
-  }),
   createTenant: vi.fn(),
   getTenant: vi.fn(),
   listTenants: vi.fn(),
@@ -112,13 +105,6 @@ const SAMPLE_TENANT: db.Tenant = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(db.getDb).mockReturnValue({
-    prepare: vi.fn().mockReturnValue({
-      run: vi.fn().mockReturnValue({ lastInsertRowid: 1 }),
-      get: vi.fn().mockReturnValue(null),
-      all: vi.fn().mockReturnValue([]),
-    }),
-  } as any)
 })
 
 describe('DELETE /api/v1/admin/tenants/:id', () => {

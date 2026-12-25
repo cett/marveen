@@ -6,8 +6,9 @@ import { createHash } from 'node:crypto'
 import { dbx, type SqlOps } from './facade.js'
 import { advisoryLockKeyed, searchNoCase } from './dialect.js'
 import { likeContains } from './like.js'
-import { syncVecMemoryDelete } from './vector.js'
+
 import { isBlankContent } from '../blank-content.js'
+import { syncVecMemoryDelete } from './vector.js'
 
 export type ImportSourceRow = {
   id: string; type: string; path: string; label: string | null

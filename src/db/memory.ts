@@ -7,6 +7,7 @@ import { dbx, dbxDialect } from './facade.js'
 import { forUpdate, searchNoCase } from './dialect.js'
 import { BlankContentError, isBlankContent } from '../blank-content.js'
 import { floatsToBlob, generateEmbedding, linkToNeighbors, syncVecMemoryEmbeddingUpdate } from './vector.js'
+
 import { buildFtsMatchExpression, FTS_MATCH, ftsPgTsQuery, ftsTokens, PG_FTS_CONFIG, pgRankSql } from './fts.js'
 
 export interface Memory {

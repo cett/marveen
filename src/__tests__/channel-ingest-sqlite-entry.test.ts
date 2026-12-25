@@ -26,29 +26,14 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-async function loadConnection(): Promise<typeof import('../db/connection.js')> {
+async function emptySnapshot(): Promise<void> {
   const snapshot = await import('../config-snapshot.js')
   snapshot.setConfigSnapshot({})
-  return import('../db/connection.js')
 }
 
 describe('the coordinator process database on an install', () => {
-  it('with a PostgreSQL URL, the default SQLite path is refused and no file is created', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
-    const connection = await loadConnection()
-    expect(() => connection.initProcessDatabase()).toThrow(/initProcessDatabase\(\)/)
-    expect(existsSync(join(scratch, 'store', 'claudeclaw.db'))).toBe(false)
-  })
-
-  it('with a PostgreSQL URL, a named file is still allowed (it is not an install entry point)', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
-    const connection = await loadConnection()
-    expect(() => connection.initProcessDatabase(':memory:')).not.toThrow()
-    connection.closeDatabase()
-  })
-
   it('with no URL, the coordinator boot REFUSES (PostgreSQL-only build) and no SQLite file is created', async () => {
-    await loadConnection()
+    await emptySnapshot()
     const { bootCoordinatorDb } = await import('../channel-coordinator/boot.js')
     await expect(bootCoordinatorDb()).rejects.toMatchObject({ name: 'PgOnlyRefusedError', reason: 'no-url', exitCode: 78 })
     expect(existsSync(join(scratch, 'store', 'claudeclaw.db'))).toBe(false)
@@ -56,16 +41,11 @@ describe('the coordinator process database on an install', () => {
 
   it('with no URL and an unmarked SQLite file, the coordinator boot refuses and does not touch the file (no -wal, no -shm)', async () => {
     writeFileSync(join(scratch, 'store', 'claudeclaw.db'), 'not-a-real-database')
-    await loadConnection()
+    await emptySnapshot()
     const { bootCoordinatorDb } = await import('../channel-coordinator/boot.js')
     await expect(bootCoordinatorDb()).rejects.toMatchObject({ name: 'PgOnlyRefusedError', reason: 'sqlite-install' })
     expect(readdirSync(join(scratch, 'store')).sort()).toEqual(['claudeclaw.db'])
     expect(readFileSync(join(scratch, 'store', 'claudeclaw.db'), 'utf-8')).toBe('not-a-real-database')
   })
 
-  it('the synchronous initProcessDatabase() itself stays (tests): it is not the install entry any more', async () => {
-    const connection = await loadConnection()
-    connection.initProcessDatabase(':memory:')
-    connection.closeDatabase()
-  })
 })

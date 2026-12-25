@@ -19,8 +19,7 @@
 // shell/Python hook touches it directly). A script or a test that writes the table directly calls
 // `reloadModelProfileMapCache()`.
 
-import { db } from './connection.js'
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { dbx, noteUnbootedRead, type SqlOps } from './facade.js'
 import { notLoadedInPg, ownerLive, ownerNow, type CacheOwner } from './cache-owner.js'
 import type { ModelProfileMapRow } from './model-profile-map.js'
 
@@ -29,23 +28,6 @@ const SELECT_ALL = `SELECT ${SELECT_COLUMNS} FROM model_profile_map ORDER BY pro
 
 let rows: Map<string, ModelProfileMapRow> | null = null
 let owner: CacheOwner | null = null
-
-function readTable(): ModelProfileMapRow[] {
-  return db.prepare(SELECT_ALL).all() as ModelProfileMapRow[]
-}
-
-/** Load the cache from the table for the CURRENT connection. Called by `initDatabase()` after the migrations. */
-export function loadModelProfileMapCache(): void {
-  const next = new Map<string, ModelProfileMapRow>()
-  for (const row of readTable()) next.set(row.profile_id, row)
-  rows = next
-  owner = { handle: db, epoch: null }
-}
-
-/** Re-read the table: for a script or a test that wrote `model_profile_map` directly. */
-export function reloadModelProfileMapCache(): void {
-  loadModelProfileMapCache()
-}
 
 /** Forget the cache (the next reads go to the table until the next load). */
 export function clearModelProfileMapCache(): void {
@@ -56,7 +38,7 @@ export function clearModelProfileMapCache(): void {
 /** A synchronous reader: on the PG backend an unloaded cache is an error that names the loader. */
 function liveForRead(): ReturnType<typeof live> {
   const map = live()
-  if (map === null && dbxDialect() === 'pg') throw notLoadedInPg('loadModelProfileMapCacheAsync()')
+  if (map === null) { noteUnbootedRead('loadModelProfileMapCacheAsync()'); throw notLoadedInPg('loadModelProfileMapCacheAsync()') }
   return map
 }
 
@@ -75,17 +57,6 @@ export function cachedModelProfileMapList(): ModelProfileMapRow[] | null {
   const map = liveForRead()
   if (map === null) return null
   return [...map.values()].sort((a, b) => (a.profile_id < b.profile_id ? -1 : a.profile_id > b.profile_id ? 1 : 0)).map((r) => ({ ...r }))
-}
-
-/** After a write: put the row the database now holds in the cache (only if the cache is live). */
-export function cacheAfterModelProfileWrite(profileId: string): void {
-  const map = live()
-  if (map === null) return
-  const row = db.prepare(`SELECT ${SELECT_COLUMNS} FROM model_profile_map WHERE profile_id = ?`).get(profileId) as
-    | ModelProfileMapRow
-    | undefined
-  if (row === undefined) map.delete(profileId)
-  else map.set(profileId, row)
 }
 
 /**
@@ -113,10 +84,6 @@ export async function loadModelProfileMapCacheAsync(): Promise<void> {
  * uncommitted value; a caller whose transaction rolls back re-reads the cache afterwards.
  */
 export async function cacheAfterModelProfileWriteAsync(profileId: string, ops: SqlOps = dbx): Promise<void> {
-  if (dbxDialect() !== 'pg') {
-    cacheAfterModelProfileWrite(profileId)
-    return
-  }
   const map = live()
   if (map === null) return
   const row = await ops.get<ModelProfileMapRow>(`SELECT ${SELECT_COLUMNS} FROM model_profile_map WHERE profile_id = ?`, profileId)

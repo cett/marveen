@@ -27,7 +27,7 @@ import { setFederationConfigRaw } from '../db/federation.js'
 import { setDesiredAgents } from '../web/agent-desired-state.js'
 import { writeModelFallbackFieldsRaw } from '../web/model-fallback-store.js'
 import { writeTerminalInputEnabled } from '../web/terminal-input-store.js'
-import { testDbMode, useTestDb } from './helpers/with-test-db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { countFacadeCalls } from './helpers/single-transaction.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 
@@ -241,17 +241,9 @@ describe('cost budgets, egress allowlist, skill seeds, tenant list and index reb
     expect(await revisionRows()).toEqual([])
   })
 
-  it('rebuildMemoriesFts: SQLite brings the index up to date on the handle, Postgres has none and does nothing', async () => {
+  it('rebuildMemoriesFts: PostgreSQL has no memories index and does nothing', async () => {
     await dbx.run("INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, agent_id, category, auto_generated) VALUES ('', 'quokka-needle', 'semantic', 1, 5, 5, 'agent-a', 'warm', 0)")
-    if (testDbMode() === 'sqlite') {
-      await dbx.run("INSERT INTO memories_fts(memories_fts) VALUES('delete-all')") // the index forgets everything
-      const hits = () => dbx.all("SELECT rowid FROM memories_fts WHERE memories_fts MATCH 'quokka'")
-      expect(await hits()).toHaveLength(0)
-      await inFleetImportTransaction((tx) => rebuildMemoriesFts(tx))
-      expect(await hits()).toHaveLength(1)
-    } else {
-      await expect(inFleetImportTransaction((tx) => rebuildMemoriesFts(tx))).resolves.toBeUndefined()
-    }
+    await expect(inFleetImportTransaction((tx) => rebuildMemoriesFts(tx))).resolves.toBeUndefined()
   })
 })
 

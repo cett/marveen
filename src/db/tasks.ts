@@ -2,9 +2,7 @@
 // re-export surface and boot orchestration).
 
 import { AgentMessage } from './agents.js'
-import { db } from './connection.js'
 import { D2_JOBS, runAs } from './context.js'
-import { skipOnPg } from './sqlite-only-guard.js'
 import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 import { likePrefix } from './like.js'
 import { ensureSkillBaseline, lockSkillForRevision, writeSkillRevision, submitPendingRevision, type ProposedFile, type SkillActor, type SkillRevisionRow, type SkillWriteMeta } from './skill-revisions.js'
@@ -525,29 +523,6 @@ export async function clearScheduleLastRunIfMatches(id: string, expectedLastRunA
   return (await dbx.run('UPDATE schedules SET last_run_at = NULL, last_run_result = NULL WHERE id = ? AND last_run_at = ?', id, expectedLastRunAt)).changes > 0
 }
 
-// One-time import of store/schedule-last-run.json into the last_run_at
-// column this migration added, mirroring migrateConfigOverridesToSystemConfig()'s
-// shape (called from db/index.ts's initDatabase(), same every-boot-but-
-// effectively-once semantics). Only ever writes a schedule's last_run_at
-// when it is still NULL, so an operator action or a later runner tick that
-// already set it is never clobbered by a stale JSON value re-imported after
-// a restart. Entries for a schedule id no longer present in the table are
-// silently skipped (the UPDATE simply matches zero rows) rather than
-// resurrected as new schedule rows -- inventing prompt/schedule/agent values
-// for a soft-deleted schedule would pollute the live admin UI with rows that
-// have no other content.
-// @boot-sync-twin
-export function migrateScheduleLastRunFromFile(entries: Record<string, unknown>): number {
-  if (skipOnPg('migrateScheduleLastRunFromFile')) return 0
-  let migrated = 0
-  const stmt = db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ? AND last_run_at IS NULL')
-  for (const [id, ts] of Object.entries(entries)) {
-    if (typeof ts !== 'number' || !Number.isFinite(ts)) continue
-    if (stmt.run(ts, id).changes > 0) migrated++
-  }
-  return migrated
-}
-
 // INSERT OR IGNORE: seed a schedule from file only if it does not already exist
 // in the DB. Safe to run on every boot -- never overwrites hand-edited rows.
 const SCHEDULE_TYPES = ['task', 'heartbeat', 'command']
@@ -577,7 +552,6 @@ export async function seedScheduleIfAbsent(id: string, opts: UpsertScheduleOpts)
   )
   return result.changes > 0  // true = newly inserted, false = already existed (skipped)
 }
-
 
 /**
  * Lifecycle state of a skill (migration 0093). Only 'live' skills reach the agents. 'pending_review' and 'expired'

@@ -21,10 +21,6 @@ vi.mock('../db.js', () => ({
   reparentKanbanCard: vi.fn().mockResolvedValue({ ok: true }),
   propagateStatus: vi.fn(),
   createKanbanSubtasks: vi.fn().mockResolvedValue(['SUB1', 'SUB2']),
-  getDb: vi.fn().mockReturnValue({
-    prepare: vi.fn().mockReturnValue({ all: vi.fn().mockReturnValue([]), get: vi.fn().mockReturnValue(null) }),
-    transaction: vi.fn().mockImplementation((fn: () => any) => fn),
-  }),
   createAgentMessage: vi.fn(),
   markKanbanCardDispatched: vi.fn().mockResolvedValue(true),
   releaseKanbanCardDispatch: vi.fn().mockResolvedValue(undefined),
@@ -498,10 +494,6 @@ describe('tryHandleKanban', () => {
   })
 
   it('POST /api/kanban/:id/breakdown/accept creates subtasks', async () => {
-    const db = await import('../db.js')
-    vi.mocked(db.getDb).mockReturnValueOnce({
-      transaction: vi.fn().mockImplementation((fn: () => any) => () => ['sub1', 'sub2']),
-    } as any)
     const { ctx, out } = makeCtx('POST', '/api/kanban/card1/breakdown/accept', {
       subtasks: [{ title: 'Sub', description: '', assignee: null, priority: 'normal' }],
     })

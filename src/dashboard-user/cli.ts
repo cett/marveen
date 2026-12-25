@@ -29,7 +29,7 @@
 import { logger } from '../logger.js'
 import { assertPgOnlyCliEntry, resolvePgUrl } from '../db/pg/url.js'
 import { bootPgBackend, closePgBackend } from '../db/pg-boot.js'
-import { initDatabase, createDashboardUser, getDashboardUser, listDashboardUsers, deleteDashboardUser, updateDashboardUserPassword, logConfigChange } from '../db.js'
+import { createDashboardUser, getDashboardUser, listDashboardUsers, deleteDashboardUser, updateDashboardUserPassword, logConfigChange } from '../db.js'
 import { systemJob } from '../db/background-jobs.js'
 import { hashPassword, assertPasswordPolicy, PasswordPolicyError } from '../web/password-hash.js'
 import { revokeAllForUser, revokeAllSessions } from '../web/auth-sessions.js'
@@ -294,9 +294,8 @@ export async function runDashboardUserCli(argv: string[], io: CliIo = processIo,
     try {
       if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
       else {
-        // PostgreSQL-only build: no URL refuses, except in a store the caller named itself (MARVEEN_STORE_DIR, a throw-away store)
         assertPgOnlyCliEntry('dashboard-user')
-        initDatabase()
+        throw new Error('dashboard-user: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
       await systemJob('dashboard-user-cli', () => command(argv, io, backend, refusal))()
       return 0

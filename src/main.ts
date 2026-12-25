@@ -19,7 +19,7 @@ import { isTemporaryRoot, isWorktreeRoot } from './web/hook-registration-guard.j
 import { readEnvFile } from './env.js'
 import { runSigtermFlushes } from './web/sigterm-flush.js'
 import { startBootMarker } from './web/boot-marker.js'
-import { closePgBackend, backfillEmbeddings, closeDatabase } from './db.js'
+import { closePgBackend, backfillEmbeddings } from './db.js'
 import { bootProcessDatabase } from './process-db-boot.js'
 import { refusalExitCode } from './db/pg/url.js'
 import { flushLedgerSpool } from './conversation-ledger-spool.js'
@@ -456,7 +456,6 @@ const shutdown = (signal?: string): void => {
 
     const finish = (): void => {
       try {
-        try { closeDatabase() } catch (err) { logger.warn({ err }, 'closeDatabase threw during shutdown') }
         // fire and forget: the process exits right below; the pool end only lets the server see an orderly goodbye
         void closePgBackend().catch(() => undefined)
 

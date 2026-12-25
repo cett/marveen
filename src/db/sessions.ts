@@ -2,7 +2,6 @@
 // re-export surface and boot orchestration).
 
 import { APP_TZ } from '../config.js'
-import { db } from './connection.js'
 import { dbx, dbxDialect, type Tx } from './facade.js'
 import { advisoryLockSql, eqNoCase, forUpdate, searchNoCase, orderBytes, orderNoCase } from './dialect.js'
 import { resolveWriteTenant } from './write-tenant.js'

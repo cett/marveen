@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_SESSION_ENV } from '../../agent-session-guard.js'
+import { AGENT_SESSION_ENV, AGENT_TOKENS_MUTATING_VERBS } from '../../agent-session-guard.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 
 const REPO = join(__dirname, '..', '..', '..')
@@ -49,6 +49,15 @@ describe('agent-tokens CLI on PostgreSQL: the refusal of the mutating verbs (the
     expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)
   }, 130_000)
 
+  it('every mutating verb of the CLI is refused with the marker (the real script, one spawn per verb)', () => {
+    const args: Record<string, string[]> = { issue: [], 'issue-operator': [], 'rotate-shared': [], revoke: ['agent-a'] }
+    for (const verb of AGENT_TOKENS_MUTATING_VERBS) {
+      const r = cli('scripts/agent-tokens.ts', [verb, ...(args[verb] ?? [])], { [AGENT_SESSION_ENV]: 'agent-a' })
+      expect(r.status, `${verb}: ${r.stderr}`).toBe(77)
+      expect(r.stderr, verb).toContain(`refused (${verb})`)
+    }
+  }, 300_000)
+
   it('the refusal writes one audit row with the verb only (config_change_log, actor cli, no value)', async () => {
     const before = (await refusedRows()).length
     const r = cli('scripts/agent-tokens.ts', ['issue-operator'], { [AGENT_SESSION_ENV]: 'agent-a' })
@@ -57,10 +66,13 @@ describe('agent-tokens CLI on PostgreSQL: the refusal of the mutating verbs (the
     expect(rows).toEqual([{ key: 'security.cli_refused', old_value: null, new_value: 'issue-operator', actor: 'cli' }])
   }, 130_000)
 
-  it('a read verb with the marker is never refused', () => {
-    const r = cli('scripts/agent-tokens.ts', ['check'], { [AGENT_SESSION_ENV]: 'agent-a' })
-    expect(r.status).not.toBe(77)
+  it('a read verb with the marker is never refused: check runs on the database and prints its own rows', () => {
+    // No token file in the store yet: both rows are `missing`, so check exits 1 by its own rule, not by the guard.
+    const r = cli('scripts/agent-tokens.ts', ['check', 'agent-a'], { [AGENT_SESSION_ENV]: 'agent-a' })
     expect(r.stderr).not.toContain('agent-tokens: refused')
+    expect(r.status, r.stderr).toBe(1)
+    const rows = r.stdout.trim().split('\n').map((l) => l.split('\t').slice(0, 3))
+    expect(rows).toEqual([['agent-a', 'missing', 'fleet_agent'], ['operator', 'missing', 'admin']])
   }, 130_000)
 
   it('a positive signal and a database that cannot be reached: no mutation, no token file', () => {

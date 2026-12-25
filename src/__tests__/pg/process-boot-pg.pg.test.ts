@@ -24,7 +24,6 @@ vi.mock('../../config.js', async (importOriginal) => ({ ...(await importOriginal
 
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { closePgBackend, listAgentSettingsByKey, listSystemConfig } from '../../db.js'
-import { db as sqliteHandle } from '../../db/connection.js'
 import { dbxDialect } from '../../db/facade.js'
 import { bootProcessDatabase } from '../../process-db-boot.js'
 
@@ -55,7 +54,6 @@ describe('the database part of the process boot reaches ready on PostgreSQL', ()
     const backend = await bootProcessDatabase()
     expect(backend).toBe('pg')
     expect(dbxDialect()).toBe('pg')
-    expect(sqliteHandle).toBeUndefined()
     expect(() => listAgentSettingsByKey('context_guard')).not.toThrow()
     expect(() => listSystemConfig()).not.toThrow()
   }, 120000)

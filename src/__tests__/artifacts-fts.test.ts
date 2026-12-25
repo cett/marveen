@@ -74,8 +74,4 @@ describe('the body cap (PostgreSQL) and the engine difference', () => {
     expect(await ids('tailword')).toEqual([])
   })
 
-  it.runIf(testDbMode() === 'sqlite')('the same word after the cap is found by FTS5 (SQLite indexes the whole body)', async () => {
-    const a = await createArtifact({ agent_id: 'agent-a', title: 'Long', kind: 'text', content: Buffer.from(longText) })
-    expect(await ids('tailword')).toEqual([a.id])
-  })
 })

@@ -132,9 +132,9 @@ describe('shutdown wiring (source pin)', () => {
 
   it('main.ts closes the database only inside finish(), after the awaited SIGTERM flushes', () => {
     const src = stripComments(read('../main.ts'))
-    expect(src.match(/closeDatabase\(\)/g)).toHaveLength(1)
+    expect(src.match(/closePgBackend\(\)/g)).toHaveLength(1)
     const finishStart = src.indexOf('const finish = (): void => {')
-    const closeAt = src.indexOf('closeDatabase()')
+    const closeAt = src.indexOf('closePgBackend()')
     const flushAt = src.indexOf('runSigtermFlushes(SIGTERM_FLUSH_BUDGET_MS).then(finish, finish)')
     expect(finishStart).toBeGreaterThan(-1)
     expect(closeAt).toBeGreaterThan(finishStart) // inside finish

@@ -1,6 +1,6 @@
 // The PostgreSQL boot (db/pg-boot.ts) against a live server: the success path, and a refusal per step that needs one
 // (schema, preflight, caches). The steps that need no server (url, pool) are in ../pg-boot-refusal.test.ts.
-// Each refusal must leave nothing behind: the facade back on SQLite, the pool ended (no session left on the database),
+// Each refusal must leave nothing behind: the facade unbooted (a dbx call is refused), the pool ended (no session left on the database),
 // and the next boot attempt a fresh one.
 //
 // Privacy: neutral fixtures only.
@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { createPgTestDb, pgTestUrl, PG_TEST_APP_ROLE, PG_TEST_OWNER_ROLE, type PgTestDb } from '../helpers/pg-test-db.js'
 import { bootPgBackend, closePgBackend, PgBootError } from '../../db/pg-boot.js'
 import { pgRolePreflight } from '../../db/pg/preflight.js'
-import { dbxDialect, useDbxBackend } from '../../db/facade.js'
+import { DbxNotBootedError, useDbxBackend } from '../../db/facade.js'
 import { runAs } from '../../db/context.js'
 import { createPgDbx } from '../../db/pg/dbx.js'
 import { loadSystemConfigCacheAsync } from '../../db/config-cache.js'
@@ -81,7 +81,7 @@ describe('bootPgBackend: success', () => {
   it('boots a database that already carries the baseline: the facade runs on PostgreSQL and the caches are served', async () => {
     const db = await baselineDb()
     const result = await bootPgBackend({ url: db.appUrl })
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
     expect(result.migrations.applied).toEqual([])
     expect(result.migrations.alreadyApplied).toBe(loadPgMigrationFiles().length)
     // a synchronous cache reader answers (it throws "cache not loaded in PG mode" when nothing was loaded for this backend)
@@ -105,15 +105,15 @@ describe('bootPgBackend: success', () => {
       `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${PG_TEST_APP_ROLE}`)
     const result = await bootPgBackend({ url: db.appUrl, migrateUrl: db.url })
     expect(result.migrations.applied.length).toBe(loadPgMigrationFiles().length)
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
     expect(Array.isArray(listSystemConfig())).toBe(true)
   })
 
-  it('closePgBackend puts the facade back on SQLite and ends the pool', async () => {
+  it('closePgBackend leaves the facade unbooted and ends the pool', async () => {
     const db = await baselineDb()
     await bootPgBackend({ url: db.appUrl })
     await closePgBackend()
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 
@@ -139,7 +139,7 @@ describe('bootPgBackend: success', () => {
     const db = await baselineDb()
     await bootPgBackend({ url: db.appUrl })
     await expect(bootPgBackend({ url: db.appUrl })).rejects.toThrow(/already booted/)
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
   })
 })
 
@@ -167,7 +167,7 @@ describe('bootPgBackend: the boot split (the serving pool is the app role, the m
     await sql(db, 'CREATE EXTENSION IF NOT EXISTS unaccent', 'CREATE EXTENSION IF NOT EXISTS vector')
     const result = await bootPgBackend({ url: db.appUrl, migrateUrl: db.ownerUrl })
     expect(result.migrations.applied.length).toBe(loadPgMigrationFiles().length)
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
     expect((await dbx.get<{ u: string }>('SELECT current_user AS u'))!.u).toBe(PG_TEST_APP_ROLE)
     // the objects the migrations made belong to the owner, not to the role that serves
     const owners = await dbx.get<{ n: number }>("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user")
@@ -178,7 +178,7 @@ describe('bootPgBackend: the boot split (the serving pool is the app role, the m
     const db = await emptyDb()
     await sql(db, 'CREATE EXTENSION IF NOT EXISTS unaccent', 'CREATE EXTENSION IF NOT EXISTS vector')
     await bootPgBackend({ url: db.appUrl, migrateUrl: db.ownerUrl })
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
     expect(await sessionsOfRole(db, PG_TEST_OWNER_ROLE)).toBe(0)
   })
 
@@ -207,7 +207,7 @@ describe('bootPgBackend: the boot split (the serving pool is the app role, the m
     expect(err!.step).toBe('schema')
     expect(err!.message).toMatch(/1 migration file\(s\) are not applied/)
     expect(err!.message).not.toContain(db.appUrl)
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
     // nothing was applied by the refused boot: the row is still missing
     const c = new pg.Client({ connectionString: db.url })
@@ -232,7 +232,7 @@ describe('bootPgBackend: the boot split (the serving pool is the app role, the m
       expect(text).not.toContain(new URL(db.ownerUrl).password)
       expect(text).not.toContain(wrong.toString())
     }
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 })
@@ -458,7 +458,7 @@ describe('bootPgBackend: the role step (the serving role must be one that row-le
     expect(err!.message).not.toContain(url)
     const password = new URL(url).password
     if (password) expect(err!.message).not.toContain(password)
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 
@@ -484,7 +484,7 @@ describe('bootPgBackend: the role step (the serving role must be one that row-le
     expect(err).toBeInstanceOf(PgBootError)
     expect(err!.step).toBe('role')
     expect(err!.message).toMatch(/owns a table in the database/)
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 
@@ -499,7 +499,7 @@ describe('bootPgBackend: the role step (the serving role must be one that row-le
     const db = await baselineDb()
     expect((await refusalOf(bootPgBackend({ url: db.ownerUrl, migrateUrl: '' })))!.step).toBe('role')
     await bootPgBackend({ url: db.appUrl, migrateUrl: '' })
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
   })
 })
 
@@ -511,7 +511,7 @@ describe('bootPgBackend: a refusal per step', () => {
       const err = await refusalOf(bootPgBackend({ url: db.appUrl, migrateUrl }))
       expect(err).toBeInstanceOf(PgBootError)
       expect(err!.step).toBe('schema')
-      expect(dbxDialect()).toBe('sqlite')
+      await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
       expect(await sessionsOn(db)).toBe(0)
     }
   })
@@ -523,7 +523,7 @@ describe('bootPgBackend: a refusal per step', () => {
     expect(err).toBeInstanceOf(PgBootError)
     expect(err!.step).toBe('preflight')
     expect(err!.message).toMatch(/unaccent/)
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 
@@ -533,7 +533,7 @@ describe('bootPgBackend: a refusal per step', () => {
     const err = await refusalOf(bootPgBackend({ url: db.appUrl }))
     expect(err).toBeInstanceOf(PgBootError)
     expect(err!.step).toBe('caches')
-    expect(dbxDialect()).toBe('sqlite')
+    await expect(dbx.get('SELECT 1')).rejects.toBeInstanceOf(DbxNotBootedError)
     expect(await sessionsOn(db)).toBe(0)
   })
 
@@ -543,7 +543,7 @@ describe('bootPgBackend: a refusal per step', () => {
     expect((await refusalOf(bootPgBackend({ url: db.appUrl })))!.step).toBe('preflight')
     await sql(db, 'CREATE EXTENSION unaccent')
     await bootPgBackend({ url: db.appUrl })
-    expect(dbxDialect()).toBe('pg')
+    await expect(dbx.get<{ n: number }>('SELECT 1 AS n')).resolves.toEqual({ n: 1 })
   })
 
   it('no refusal message carries the URL or its password', async () => {
