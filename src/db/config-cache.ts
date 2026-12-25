@@ -34,6 +34,10 @@ let owner: CacheOwner | null = null
 let issued = 0
 let floor = 0
 const applied = new Map<string, number>()
+// Full loads on PG that have been issued and have not finished yet. A write that finds the cache not loaded while one of
+// them runs cannot know whether that load's snapshot predates the write, so it starts a newer full load (see
+// cacheAfterWriteAsync).
+let loadsInFlight = 0
 
 function readTable(): SystemConfigRow[] {
   return db.prepare(SELECT_ALL).all() as SystemConfigRow[]
@@ -107,7 +111,13 @@ export async function loadSystemConfigCacheAsync(): Promise<void> {
   const mine = ownerNow()
   // null on SQLite: no ordering there, the SQLite loads and read-backs are unchanged
   const seq = dbxDialect() === 'pg' ? ++issued : null
-  const all = await dbx.all<SystemConfigRow>(SELECT_ALL)
+  let all: SystemConfigRow[]
+  if (seq !== null) loadsInFlight++
+  try {
+    all = await dbx.all<SystemConfigRow>(SELECT_ALL)
+  } finally {
+    if (seq !== null) loadsInFlight--
+  }
   // a newer full load is already applied: this snapshot is older than it
   if (!ownerLive(mine) || (seq !== null && seq < floor)) return
   const next: Map<string, SystemConfigRow> = new Map()
@@ -145,7 +155,15 @@ export async function cacheAfterWriteAsync(key: string, ops: SqlOps = dbx): Prom
     cacheAfterWrite(key)
     return
   }
-  if (live() === null) return
+  if (live() === null) {
+    // The first full load is still reading: its snapshot may predate this write, and it would then stay in the cache.
+    // A full load started now is issued after the write's commit and has the larger number, so it is the one applied;
+    // the older snapshot is dropped on arrival (seq < floor). Nothing is loaded when no load is running (unchanged).
+    // A write inside the caller's transaction (ops is not the outer dbx) is not committed yet: the caller reloads after
+    // its commit, as the comment on loadSystemConfigCacheAsync says.
+    if (loadsInFlight > 0 && ops === dbx) await loadSystemConfigCacheAsync()
+    return
+  }
   const mine = ownerNow()
   const seq = ++issued
   const row = await ops.get<SystemConfigRow>('SELECT key, value, updated_at, source FROM system_config WHERE key = ?', key)
