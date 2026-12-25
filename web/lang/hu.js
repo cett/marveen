@@ -859,6 +859,7 @@ window._i18n.hu = {
   'skills.review.col.skill':        'Skill',
   'skills.review.col.submitted_by': 'Beküldő',
   'skills.review.col.created_at':   'Időpont',
+  'skills.review.new_skill':     'Új skill',
   'skills.review.privilege':     'Jogosultságot érint',
   'skills.review.scripts':       'Scriptet tartalmaz',
   'skills.review.current':       'Jelenlegi szöveg',

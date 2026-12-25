@@ -408,6 +408,7 @@ function buildSkillReviewRow(rev) {
     _reviewMetaItem(t('skills.review.col.submitted_by'), rev.submitted_by || '-'),
     _reviewMetaItem(t('skills.review.col.created_at'), formatReviewTime(rev.created_at)),
   )
+  if (rev.action === 'create') info.append(_reviewBadge(t('skills.review.new_skill')))
   if (rev.touches_privilege) info.append(_reviewBadge(t('skills.review.privilege')))
   if (rev.has_scripts) info.append(_reviewBadge(t('skills.review.scripts')))
   const openBtn = document.createElement('button')
@@ -456,6 +457,7 @@ function renderSkillReviewMeta(rev) {
     _reviewMetaItem(t('skills.review.col.submitted_by'), rev.submitted_by || '-'),
     _reviewMetaItem(t('skills.review.col.created_at'), formatReviewTime(rev.created_at)),
   )
+  if (rev.action === 'create') meta.append(_reviewBadge(t('skills.review.new_skill')))
   if (rev.touches_privilege) meta.append(_reviewBadge(t('skills.review.privilege')))
   if (rev.has_scripts) meta.append(_reviewBadge(t('skills.review.scripts')))
 }

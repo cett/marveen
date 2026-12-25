@@ -29,6 +29,23 @@ describe('an activation write error stays on the screen through the pending-list
   })
 })
 
+describe('a proposed new skill is marked in the list row and in the review modal', () => {
+  const row = body('function buildSkillReviewRow(rev)')
+  const meta = body('function renderSkillReviewMeta(rev)')
+
+  it('both places show the badge for a create proposal', () => {
+    expect(row).toContain("if (rev.action === 'create') info.append(_reviewBadge(t('skills.review.new_skill')))")
+    expect(meta).toContain("if (rev.action === 'create') meta.append(_reviewBadge(t('skills.review.new_skill')))")
+  })
+
+  it('the badge text exists in hu and en', () => {
+    const en = readFileSync(join(here, '../../web/lang/en.js'), 'utf8')
+    const hu = readFileSync(join(here, '../../web/lang/hu.js'), 'utf8')
+    expect(en).toContain("'skills.review.new_skill':")
+    expect(hu).toContain("'skills.review.new_skill':")
+  })
+})
+
 describe('Skills screen contract', () => {
   const load = body('export async function loadGlobalSkills()')
 

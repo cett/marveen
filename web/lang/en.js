@@ -606,6 +606,7 @@ window._i18n.en = {
   'skills.review.col.skill':        'Skill',
   'skills.review.col.submitted_by': 'Submitted by',
   'skills.review.col.created_at':   'Time',
+  'skills.review.new_skill':     'New skill',
   'skills.review.privilege':     'Affects permissions',
   'skills.review.scripts':       'Contains scripts',
   'skills.review.current':       'Current text',
