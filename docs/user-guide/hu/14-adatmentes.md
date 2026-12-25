@@ -1,6 +1,8 @@
 # 14 - Adatmentés
 
-Az Adatmentés nézet a rendszer SQLite adatbázisának biztonsági mentéseit kezeli. Innen indíthatsz manuális mentést, ellenőrizheted a mentések épségét, és törölheted a régi fájlokat.
+Az Adatmentés nézet a telepítés fájlalapú biztonsági mentéseit kezeli (titkok, vault, skillek, ütemezett feladatok, ágens-fájlok). Innen indíthatsz manuális mentést, ellenőrizheted a mentések épségét, és törölheted a régi fájlokat.
+
+Az adatbázis PostgreSQL, és **nincs benne** ezekben az archívumokban: azt külön, `pg_dump`-pal kell menteni (lásd `docs/pg-provisioning.md`).
 
 ---
 
@@ -35,7 +37,7 @@ A mentés minden éjjel automatikusan is lefuthat parancs típusú feladatként 
 
 - ütemezés: `0 3 * * *` (minden éjjel 03:00, a szerver időzónája szerint)
 - típus: `command`, a parancs `bash <telepítési könyvtár>/scripts/backup.sh`
-- `timeoutMs`: az adatbázis méretéhez elég hosszú (például 120000)
+- `timeoutMs`: a mentendő fájlok méretéhez elég hosszú (például 120000)
 - `failThreshold`: `1`, így a sikertelen mentés már az első hibánál Telegram-riasztást küld, nem csak a másodiknál; egy későbbi sikeres futás "helyreállt" üzenetet küld
 
 Az egyes futások eredménye a `store/command-task-health.json` fájlban rögzítődik. Friss telepítés nem tartalmazza ezt a feladatot; a Feladatok fejezetben leírtak szerint kell létrehozni. Az általa készített mentések a fenti listában ugyanúgy megjelennek, mint a kézi mentések.

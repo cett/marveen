@@ -315,11 +315,11 @@ Also available: `POST .../<name>/toggle`, `POST .../<name>/activate[?expected_ha
 
 For the full cron format and payload reference, see the `dashboard-schedule-crud` skill.
 
-> Do not write directly to the SQLite `scheduled_tasks` table -- that is a deprecated API. Use the dashboard API or the file-based directories.
+> Do not write directly to the `scheduled_tasks` database table -- that is a deprecated API. Use the dashboard API or the file-based directories.
 
 ### Tenant ownership of scheduled tasks
 
-Every task belongs to exactly one tenant: `schedules.tenant_id` is `'default'` or a tenant id, never empty. The column stays nullable in SQLite (it cannot become `NOT NULL` in place) and the application keeps it filled. Migration 0066 gave every row without a tenant the `default` tenant (`UPDATE schedules SET tenant_id = 'default' WHERE tenant_id IS NULL`, idempotent, rows that already name a tenant are untouched). The tenant-context hook already read a missing tenant and `default` the same way, so nothing changed at run time and no task moved. The tenant-less "fleet" scope is gone: `?tenant=fleet` matches nothing, and a stored NULL (a row older than the migration) still reads as `default` everywhere (`rowToTask`, the tenant filter of the list).
+Every task belongs to exactly one tenant: `schedules.tenant_id` is `'default'` or a tenant id, never empty. The column is `NOT NULL`, its default value is `'default'`. Migration 0066 gave every row without a tenant the `default` tenant (`UPDATE schedules SET tenant_id = 'default' WHERE tenant_id IS NULL`, idempotent, rows that already name a tenant are untouched). The tenant-context hook already read a missing tenant and `default` the same way, so nothing changed at run time and no task moved. The tenant-less "fleet" scope is gone: `?tenant=fleet` matches nothing.
 
 Before an upgrade, back up (`scripts/backup.sh`); after the restart, `SELECT tenant_id, count(*) FROM schedules GROUP BY 1` must show no NULL.
 

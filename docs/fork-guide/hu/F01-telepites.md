@@ -157,7 +157,7 @@ A telepítő automatikusan elvégzi:
 A telepítő létrehozza:
 
 - `.env` -- fő konfiguráció (bot token, csatorna, port)
-- `store/` -- adatkönyvtár (SQLite, token, stb.)
+- `store/` -- futásidejű állapot (tokenek, jelölők, stb.; az adatbázis PostgreSQL, nem itt van)
 - `CLAUDE.md` -- az ágens személyiség- és konfigurációs fájlja (sablonból)
 - `SOUL.md` -- az ágens hangnem- és viselkedési fájlja (sablonból)
 - `~/.claude/channels/<provider>/` -- csatorna-specifikus konfiguráció

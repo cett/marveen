@@ -157,7 +157,7 @@ The installer performs these steps automatically:
 The installer creates:
 
 - `.env` — main configuration (bot token, channel, port)
-- `store/` — data directory (SQLite, token, etc.)
+- `store/` - runtime state (tokens, markers, etc.; the database is PostgreSQL and is not here)
 - `CLAUDE.md` — agent personality and configuration file (generated from template)
 - `SOUL.md` — agent tone and behavior file (generated from template)
 - `~/.claude/channels/<provider>/` — channel-specific configuration

@@ -1,6 +1,8 @@
 # 14 - Backups
 
-The Backups view manages database backups of the system's SQLite data. From here you can trigger manual backups, verify backup integrity, and delete old files.
+The Backups view manages the file backups of the install (secrets, vault, skills, scheduled tasks, agent files). From here you can trigger manual backups, verify backup integrity, and delete old files.
+
+The database is PostgreSQL and is **not included** in these archives: back it up separately with `pg_dump` (see `docs/pg-provisioning.md`).
 
 ---
 
@@ -35,7 +37,7 @@ A backup can run automatically every night as a command task (see [06 - Tasks](0
 
 - schedule: `0 3 * * *` (every night at 03:00, server time zone)
 - type: `command`, with the command `bash <install directory>/scripts/backup.sh`
-- `timeoutMs`: enough for your database size (for example 120000)
+- `timeoutMs`: enough for the size of the files (for example 120000)
 - `failThreshold`: `1`, so a failed backup raises a Telegram alert on the very first failure instead of the second; a later successful run sends a "recovered" message
 
 The result of each run is recorded in `store/command-task-health.json`. A fresh install does not ship with this task; create it as described in the Tasks chapter. The backups it produces appear in the list above like manual ones.

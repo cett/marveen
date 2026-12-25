@@ -2,7 +2,7 @@
 
 ## Overview
 
-Marveen consists of two independent processes that coordinate through a shared SQLite database:
+Marveen consists of two independent processes that coordinate through a shared PostgreSQL database:
 
 | Process | Managed by | Role |
 |---------|-----------|------|
@@ -57,14 +57,13 @@ marveen/
     channel-coordinator/  -- agent orchestration, spawn, auth
     db/                   -- database CRUD modules
     web/                  -- API routes, web server
-    migrations/           -- SQL migrations (0001..N.sql)
+    migrations-pg/        -- PostgreSQL SQL migrations (0001..N.sql)
 
   dist/                   -- TypeScript build output (gitignored)
 
   web/                    -- frontend static files (SPA)
 
   store/                  -- runtime state (gitignored)
-    claudeclaw.db         -- SQLite database
     .dashboard-token      -- shared Bearer token (0600), the fallback and the admin-only calls until enforcement
     .operator-token       -- the operator's own admin token (0600), `npm run agent-tokens -- issue-operator`
     .claude-oauth-token   -- Fleet OAuth token (0600)
@@ -108,7 +107,7 @@ The `~/.claude/` user home directory holds Claude Code global configuration:
 
 ## Database
 
-The database is the SQLite file at `store/claudeclaw.db`. The schema is built from numbered SQL files in `src/migrations/`; on every startup the dashboard automatically runs any pending migrations.
+The database is PostgreSQL; the serving connection is `MARVEEN_PG_URL`. The schema is built from numbered SQL files in `src/migrations-pg/`. Pending migrations run at startup through the owner connection (`MARVEEN_PG_MIGRATE_URL`); without it the boot only checks the schema and stops when a migration has not been applied. Server and role setup: `docs/pg-provisioning.md`.
 
 ### Table groups
 
@@ -152,7 +151,7 @@ The database is the SQLite file at `store/claudeclaw.db`. The schema is built fr
 | Table | Contents |
 |-------|---------|
 | `scheduled_tasks` | Scheduled task definitions |
-| `schedules` | Schedule entries. Each row has a `tenant_id` (`default` or a tenant id; since migration 0066 never NULL in practice, the column stays nullable because SQLite cannot add `NOT NULL` in place) and a review `status` (`draft`, `pending_review`, `live`). The `(tenant_id, agent)` pair must be valid; see F07, "Tenant ownership of scheduled tasks" |
+| `schedules` | Schedule entries. Each row has a `tenant_id` (`default` or a tenant id; the column is `NOT NULL`, its default value is `default`) and a review `status` (`draft`, `pending_review`, `live`). The `(tenant_id, agent)` pair must be valid; see F07, "Tenant ownership of scheduled tasks" |
 | `task_runs` | Run log |
 | `background_tasks` | Background tasks (async operations) |
 | `pending_task_retries` | Tasks waiting for retry |
@@ -234,7 +233,7 @@ User message (Telegram/Slack/Discord)
          v
   Main agent processes it (per CLAUDE.md instructions)
          |
-         |-- SQLite (memory read/write, kanban, blackboard)
+         |-- PostgreSQL, through the dashboard API (memory read/write, kanban, blackboard)
          |
          |-- inter-agent message --> sub-agent (agent-<name> tmux session)
          |
