@@ -315,6 +315,36 @@ describe('security:reset: every device key and every session, one audit row, one
 
 // The red side: the same rows, read or changed without the system job. These are the answers a removed wrapper gives.
 describe('without the system job the same rows are blind', () => {
+  it('list on an empty table says there is no login, in one stdout line; a listing never carries a password or its hash', async () => {
+    const db = await freshDb()
+    const empty = capture()
+    expect(await ownerRun(['list'], empty.io)).toBe(0)
+    expect(empty.stdout()).toContain('No dashboard users')
+    expect(empty.stdout().trim().split('\n')).toHaveLength(1)
+
+    await seedUser(db, 'user-a', 'admin')
+    const listed = capture()
+    expect(await ownerRun(['list'], listed.io)).toBe(0)
+    expect(listed.stdout()).toMatch(/^user-a /m)
+    expect(listed.stdout()).not.toContain(PASSWORD)
+    expect(listed.stdout()).not.toMatch(/scrypt|\$/)
+  })
+
+  it('list shows a tenant admin with its tenant and a disabled login with (disabled) and its own role, one line each', async () => {
+    const db = await freshDb()
+    await seedUser(db, 'user-a', 'admin')
+    await seedUser(db, 'user-b', 'viewer')
+    await db.pool.query("UPDATE dashboard_users SET role = 'admin', tenant_id = 'tenant-b' WHERE username = 'user-b'")
+    await seedUser(db, 'user-c', 'viewer')
+    await db.pool.query("UPDATE dashboard_users SET disabled = 1 WHERE username = 'user-c'")
+
+    const listed = capture()
+    expect(await ownerRun(['list'], listed.io)).toBe(0)
+    expect(listed.stdout()).toMatch(/^user-b {2}role=admin {2}tenant=tenant-b {2}created /m)
+    expect(listed.stdout()).toMatch(/^user-c \(disabled\) {2}role=viewer {2}tenant=global {2}created /m)
+    expect(listed.stdout().trim().split('\n')).toHaveLength(3)
+  })
+
   it('a read sees no dashboard user while the table has two, so list would say token-only mode and reset-password would say not found', async () => {
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')

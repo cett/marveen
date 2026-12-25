@@ -15,7 +15,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -618,6 +618,40 @@ describe('archive-shared-age: a SQLite archive against the live PostgreSQL row',
     const big = archive(1000)
     truncateSync(big, 1024 * 1024 * 1024 + 1)
     expect((await run('archive-shared-age', big)).stdout).toBe('unknown\n')
+  })
+
+  // The archive is a WAL-mode file: a plain read-only open of it with no -wal / -shm beside it fails, so the verb must read it
+  // without creating a sidecar, leave its bytes as they are, and work in a directory nobody may write to.
+  it('reads a WAL-mode archive without writing: predates, the same bytes, no sidecar file, and a read-only directory is enough', async () => {
+    const db = await freshDb()
+    await seedRow(db, { hash: 'live', name: 'dashboard', role: 'admin', createdAt: 2000 })
+    const wal = (path: string, createdAt: number): string => {
+      const a = new Database(path)
+      a.pragma('journal_mode = WAL')
+      a.exec('CREATE TABLE api_tokens (id INTEGER PRIMARY KEY, token_hash TEXT, name TEXT, created_at INTEGER, revoked_at INTEGER)')
+      a.prepare("INSERT INTO api_tokens (token_hash, name, created_at, revoked_at) VALUES ('h', 'dashboard', ?, NULL)").run(createdAt)
+      a.close() // the last connection checkpoints and removes the sidecars
+      return path
+    }
+    const path = wal(join(state.root, 'wal-old.db'), 1000)
+    expect(readdirSync(state.root).filter((f) => f.startsWith('wal-old.db'))).toEqual(['wal-old.db'])
+    const before = readFileSync(path)
+    const listing = readdirSync(state.root).sort()
+    const r = await run('archive-shared-age', path)
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stdout).toBe('predates\n')
+    expect(readFileSync(path).equals(before)).toBe(true)
+    expect(readdirSync(state.root).sort()).toEqual(listing) // no -wal / -shm / -journal appeared
+
+    const roDir = join(state.root, 'ro')
+    mkdirSync(roDir)
+    const inRo = wal(join(roDir, 'wal-ro.db'), 1000)
+    chmodSync(roDir, 0o555)
+    try {
+      expect((await run('archive-shared-age', inRo)).stdout).toBe('predates\n')
+    } finally {
+      chmodSync(roDir, 0o755)
+    }
   })
 })
 

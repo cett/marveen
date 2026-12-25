@@ -21,6 +21,15 @@ beforeAll(async () => {
   await mem('hot fresh one', now - 60)
   await mem('hot fresh two', now - 3500)
   await mem('hot old', now - 7200)
+  // the other agent's own hot row (the heartbeat must not count the main agent's rows by id), and a warm row of the main agent
+  await db.pool.query(
+    "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, tenant_id) VALUES ('c', 'heartbeat own hot', 'semantic', $1, $1, 'heartbeat', 'hot', 'tenant-t1')",
+    [now - 60],
+  )
+  await db.pool.query(
+    "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, agent_id, category, tenant_id) VALUES ('c', 'fresh but warm', 'semantic', $1, $1, 'agent-main', 'warm', 'tenant-t1')",
+    [now - 60],
+  )
 })
 
 beforeEach(async () => { await bootPgBackend({ url: db.appUrl }) })
@@ -38,5 +47,12 @@ describe('the shipped hot-memory statement on PostgreSQL', () => {
 
   it('the count function gives the same number on PostgreSQL', async () => {
     expect(await asAdmin(() => countNewHotMemories('agent-main', null))).toBe(2)
+  })
+
+  it('counts only the given agent and only hot rows: the heartbeat id sees its own row, the main agent sees neither that nor the warm one, an agent with no rows sees 0', async () => {
+    const forHeartbeat = await asAdmin(() => dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, 'heartbeat'))
+    expect(forHeartbeat?.n).toBe(1)
+    expect(await asAdmin(() => dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, 'agent-main'))).toEqual({ n: 2 })
+    expect(await asAdmin(() => dbx.get<{ n: number }>(HEARTBEAT_NEW_HOT_MEMORIES_SQL, 'nobody'))).toEqual({ n: 0 })
   })
 })

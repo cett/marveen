@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { execSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { PORTED, listUseTestDbFiles } from './src/__tests__/helpers/pg-modules.ts'
+import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE, coveragePartReporters, isCoveragePart } from './src/__tests__/helpers/coverage-part.ts'
 
 // The PostgreSQL MODULE run: the `useTestDb` test files of the PORTED list (src/__tests__/helpers/pg-modules.ts), in PG
 // mode (MARVEEN_TEST_DB=pg). The default suite leaves them out (vitest.config.ts excludes the PORTED list), so this run is
@@ -13,6 +14,8 @@ const root = process.cwd()
 const all = process.env.MARVEEN_PG_MODULES_ALL === '1'
 // the same MARVEEN_SCRIPTS_DIR as the default config (the main working tree, also from a linked worktree), see vitest.config.ts
 const mainRepoRoot = dirname(resolve(execSync('git rev-parse --git-common-dir').toString().trim()))
+// On a push this run is one of the two coverage parts (helpers/coverage-part.ts); the thresholds are not its business.
+const coveragePart = isCoveragePart('pg-modules')
 
 export default defineConfig({
   test: {
@@ -25,5 +28,13 @@ export default defineConfig({
     hookTimeout: 60000,
     // one clone per test takes the template lock for a moment: a few workers, not all cores
     maxWorkers: 4,
+    ...(coveragePart ? { reporters: coveragePartReporters('pg-modules') } : {}),
+    // the same files are measured as in the default suite, so the two reports merge into one
+    coverage: {
+      provider: 'v8',
+      include: [...COVERAGE_INCLUDE],
+      exclude: [...COVERAGE_EXCLUDE],
+      ...(coveragePart ? { enabled: true, reporter: ['text-summary'] } : {}),
+    },
   },
 })

@@ -1,17 +1,18 @@
 // Every kanban route that reaches a card by the id in its path must hold the tenant line for a non-admin
 // caller: move, archive, unarchive, comments (read and write), events, tokens, labels (read, attach, detach),
 // breakdown, children, subtree. A foreign id answers 404 exactly like a missing one and the row stays as it
-// was; an own card keeps working; an admin keeps the cross-tenant reach. Real in-memory database, the gate
+// was; an own card keeps working; an admin keeps the cross-tenant reach. Real PostgreSQL database, the gate
 // chain of web.ts in miniature.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, insertApiToken, createKanbanCard, createLabel, addLabelToCard, archiveKanbanCard,
+  createTenant, insertApiToken, createKanbanCard, createLabel, addLabelToCard, archiveKanbanCard,
   addKanbanComment, getKanbanComments, getLabelsForCard, getKanbanCard,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
@@ -32,11 +33,11 @@ const NOW = () => Math.floor(Date.now() / 1000)
 // The gate of web.ts in miniature, from an already resolved principal.
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -76,12 +77,13 @@ const alpha = async () => tokenAuth('tok-alpha') // fleet_agent, tenant default
 const acmeUser = () => session('agent', 'acme') // tenant user of acme
 const admin = async () => tokenAuth('the-file-token')
 
-const row = (id: string) => getDb().prepare('SELECT status, archived_at, dispatched_at FROM kanban_cards WHERE id = ?').get(id) as
+const row = async (id: string) => (await dbx.get('SELECT status, archived_at, dispatched_at FROM kanban_cards WHERE id = ?', id)) as
   { status: string; archived_at: number | null; dispatched_at: number | null }
+
+const { dbx } = useTestDb()
 
 beforeEach(async () => {
   generateBreakdown.mockClear()
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'alpha' })
   await createKanbanCard({ id: DEFAULT_CARD, title: 'Default card', assignee: 'beta', tenant_id: 'default' })
@@ -144,23 +146,23 @@ describe("a foreign card id on a /api/kanban/:id/* route is a 404 for a non-admi
   it('an archived foreign card is covered too', async () => {
     expect((await callAs(await alpha(), 'POST', `/api/kanban/${ACME_ARCHIVED}/unarchive`)).status).toBe(404)
     expect((await callAs(await alpha(), 'GET', `/api/kanban/${ACME_ARCHIVED}/comments`)).status).toBe(404)
-    expect(row(ACME_ARCHIVED).archived_at).not.toBeNull()
+    expect((await row(ACME_ARCHIVED)).archived_at).not.toBeNull()
   })
 })
 
 describe('a foreign card is left exactly as it was', () => {
   it('move does not change the status and does not dispatch', async () => {
     await callAs(await alpha(), 'POST', `/api/kanban/${ACME_CARD}/move`, { status: 'in_progress', sort_order: 1 })
-    expect(row(ACME_CARD)).toMatchObject({ status: 'planned', dispatched_at: null })
-    const msgs = getDb().prepare('SELECT COUNT(*) AS n FROM agent_messages').get() as { n: number }
+    expect(await row(ACME_CARD)).toMatchObject({ status: 'planned', dispatched_at: null })
+    const msgs = (await dbx.get('SELECT COUNT(*) AS n FROM agent_messages')) as { n: number }
     expect(msgs.n).toBe(0)
   })
 
   it('archive and unarchive change nothing', async () => {
     await callAs(await alpha(), 'POST', `/api/kanban/${ACME_CARD}/archive`)
-    expect(row(ACME_CARD).archived_at).toBeNull()
+    expect((await row(ACME_CARD)).archived_at).toBeNull()
     await callAs(await alpha(), 'POST', `/api/kanban/${ACME_ARCHIVED}/unarchive`)
-    expect(row(ACME_ARCHIVED).archived_at).not.toBeNull()
+    expect((await row(ACME_ARCHIVED)).archived_at).not.toBeNull()
   })
 
   it('a comment is not written, the existing one is not readable', async () => {
@@ -185,7 +187,7 @@ describe('a foreign card is left exactly as it was', () => {
     await callAs(await alpha(), 'PATCH', '/api/kanban/acme-child/parent', { parent_id: null })
     expect((await getKanbanCard('acme-child') as { parent_id: string | null }).parent_id).toBe(ACME_CARD)
     await callAs(await alpha(), 'POST', `/api/kanban/${ACME_CARD}/breakdown/accept`, { subtasks: [{ title: 'intruder', description: '', assignee: null, priority: 'normal' }] })
-    const kids = getDb().prepare('SELECT COUNT(*) AS n FROM kanban_cards WHERE parent_id = ?').get(ACME_CARD) as { n: number }
+    const kids = (await dbx.get('SELECT COUNT(*) AS n FROM kanban_cards WHERE parent_id = ?', ACME_CARD)) as { n: number }
     expect(kids.n).toBe(1)
     expect((await getKanbanComments(ACME_CARD)).map((c) => c.content)).toEqual(['secret acme comment'])
   })
@@ -199,41 +201,41 @@ describe('a foreign card is left exactly as it was', () => {
 })
 
 describe('move: the orderedIds column list is cut down to the caller\'s own tenant', () => {
-  const sortOrder = (id: string) => (getDb().prepare('SELECT sort_order FROM kanban_cards WHERE id = ?').get(id) as { sort_order: number }).sort_order
+  const sortOrder = async (id: string) => ((await dbx.get('SELECT sort_order FROM kanban_cards WHERE id = ?', id)) as { sort_order: number }).sort_order
 
   it("a foreign card id in orderedIds keeps its sort_order, the own cards are renumbered", async () => {
     await createKanbanCard({ id: 'default-b', title: 'Default b', tenant_id: 'default' })
-    getDb().prepare('UPDATE kanban_cards SET sort_order = 777 WHERE id = ?').run(ACME_CARD)
+    await dbx.run('UPDATE kanban_cards SET sort_order = 777 WHERE id = ?', ACME_CARD)
     const res = await callAs(await alpha(), 'POST', `/api/kanban/${DEFAULT_CARD}/move`, {
       status: 'waiting', sort_order: 0, orderedIds: ['default-b', ACME_CARD, DEFAULT_CARD],
     })
     expect(res.status).toBe(200)
-    expect(sortOrder(ACME_CARD)).toBe(777)
-    expect(sortOrder('default-b')).toBe(0)
-    expect(sortOrder(DEFAULT_CARD)).toBe(1)
+    expect(await sortOrder(ACME_CARD)).toBe(777)
+    expect(await sortOrder('default-b')).toBe(0)
+    expect(await sortOrder(DEFAULT_CARD)).toBe(1)
   })
 
   it('an admin renumbers a list that crosses tenants, as before', async () => {
-    getDb().prepare('UPDATE kanban_cards SET sort_order = 777 WHERE id = ?').run(ACME_CARD)
+    await dbx.run('UPDATE kanban_cards SET sort_order = 777 WHERE id = ?', ACME_CARD)
     await callAs(await admin(), 'POST', `/api/kanban/${DEFAULT_CARD}/move`, { status: 'waiting', sort_order: 0, orderedIds: [DEFAULT_CARD, ACME_CARD] })
-    expect(sortOrder(ACME_CARD)).toBe(1)
+    expect(await sortOrder(ACME_CARD)).toBe(1)
   })
 })
 
 describe('PATCH /parent and breakdown/accept: the references and the tenant of what is created', () => {
-  const tree = (id: string) => getDb().prepare('SELECT parent_id, tenant_id FROM kanban_cards WHERE id = ?').get(id) as { parent_id: string | null; tenant_id: string }
+  const tree = async (id: string) => (await dbx.get('SELECT parent_id, tenant_id FROM kanban_cards WHERE id = ?', id)) as { parent_id: string | null; tenant_id: string }
 
   it("an own card cannot be moved under another tenant's card (404, unchanged)", async () => {
     expect((await callAs(await alpha(), 'PATCH', `/api/kanban/${DEFAULT_CARD}/parent`, { parent_id: ACME_CARD })).status).toBe(404)
     expect((await callAs(acmeUser(), 'PATCH', `/api/kanban/${ACME_CARD}/parent`, { parent_id: DEFAULT_CARD })).status).toBe(404)
-    expect(tree(DEFAULT_CARD).parent_id).toBeNull()
-    expect(tree(ACME_CARD).parent_id).toBeNull()
+    expect((await tree(DEFAULT_CARD)).parent_id).toBeNull()
+    expect((await tree(ACME_CARD)).parent_id).toBeNull()
   })
 
   it('an own card moves under an own parent and detaches again (200); an admin may cross', async () => {
     await createKanbanCard({ id: 'parent-default', title: 'P', tenant_id: 'default' })
     expect((await callAs(await alpha(), 'PATCH', `/api/kanban/${DEFAULT_CARD}/parent`, { parent_id: 'parent-default' })).status).toBe(200)
-    expect(tree(DEFAULT_CARD).parent_id).toBe('parent-default')
+    expect((await tree(DEFAULT_CARD)).parent_id).toBe('parent-default')
     expect((await callAs(await alpha(), 'PATCH', `/api/kanban/${DEFAULT_CARD}/parent`, { parent_id: null })).status).toBe(200)
     expect((await callAs(await admin(), 'PATCH', `/api/kanban/${ACME_CARD}/parent`, { parent_id: 'parent-default' })).status).toBe(200)
   })
@@ -241,25 +243,25 @@ describe('PATCH /parent and breakdown/accept: the references and the tenant of w
   it('the subtasks of an accepted breakdown carry the tenant of the card they hang under', async () => {
     const subtasks = { subtasks: [{ title: 'sub', description: '', assignee: null, priority: 'normal' }] }
     expect((await callAs(acmeUser(), 'POST', `/api/kanban/${ACME_CARD}/breakdown/accept`, subtasks)).status).toBe(200)
-    const kids = getDb().prepare("SELECT tenant_id FROM kanban_cards WHERE parent_id = ? AND title = 'sub'").all(ACME_CARD) as Array<{ tenant_id: string }>
+    const kids = (await dbx.all("SELECT tenant_id FROM kanban_cards WHERE parent_id = ? AND title = 'sub'", ACME_CARD)) as Array<{ tenant_id: string }>
     expect(kids).toEqual([{ tenant_id: 'acme' }])
   })
 })
 
 describe('POST /api/kanban: a parent_id in the body is held to the caller\'s tenant', () => {
-  const count = () => (getDb().prepare('SELECT COUNT(*) AS n FROM kanban_cards').get() as { n: number }).n
+  const count = async () => ((await dbx.get('SELECT COUNT(*) AS n FROM kanban_cards')) as { n: number }).n
 
   it("a card cannot be created under another tenant's card (404, nothing created)", async () => {
-    const before = count()
+    const before = await count()
     expect((await callAs(await alpha(), 'POST', '/api/kanban', { title: 'sneaky', parent_id: ACME_CARD })).status).toBe(404)
     expect((await callAs(acmeUser(), 'POST', '/api/kanban', { title: 'sneaky', parent_id: DEFAULT_CARD })).status).toBe(404)
-    expect(count()).toBe(before)
+    expect(await count()).toBe(before)
   })
 
   it('under an own card it is created in the caller\'s tenant (200)', async () => {
     const res = await callAs(await alpha(), 'POST', '/api/kanban', { title: 'child', parent_id: DEFAULT_CARD })
     expect(res.status).toBe(200)
-    const created = getDb().prepare('SELECT tenant_id, parent_id FROM kanban_cards WHERE id = ?').get((res.body as { id: string }).id)
+    const created = await dbx.get('SELECT tenant_id, parent_id FROM kanban_cards WHERE id = ?', (res.body as { id: string }).id)
     expect(created).toEqual({ tenant_id: 'default', parent_id: DEFAULT_CARD })
   })
 
@@ -354,7 +356,7 @@ describe('POST /api/kanban never takes the card id from the body', () => {
 describe('an own card keeps working', () => {
   it('move, comments, labels, events, children and subtree answer 200 for the owning tenant', async () => {
     expect((await callAs(await alpha(), 'POST', `/api/kanban/${DEFAULT_CARD}/move`, { status: 'waiting', sort_order: 1 })).status).toBe(200)
-    expect(row(DEFAULT_CARD).status).toBe('waiting')
+    expect((await row(DEFAULT_CARD)).status).toBe('waiting')
     expect((await callAs(await alpha(), 'POST', `/api/kanban/${DEFAULT_CARD}/comments`, { author: 'a', content: 'mine' })).status).toBe(200)
     expect((await callAs(await alpha(), 'GET', `/api/kanban/${DEFAULT_CARD}/comments`)).status).toBe(200)
     expect((await callAs(await alpha(), 'POST', `/api/kanban/${DEFAULT_CARD}/labels`, { labelId: 'lbl-default' })).status).toBe(200)
@@ -372,12 +374,12 @@ describe('an own card keeps working', () => {
 
   it('a tenant user reaches the archived card of its own tenant (unarchive 200)', async () => {
     expect((await callAs(acmeUser(), 'POST', `/api/kanban/${ACME_ARCHIVED}/unarchive`)).status).toBe(200)
-    expect(row(ACME_ARCHIVED).archived_at).toBeNull()
+    expect((await row(ACME_ARCHIVED)).archived_at).toBeNull()
   })
 
   it('archive of an own card works', async () => {
     expect((await callAs(acmeUser(), 'POST', `/api/kanban/${ACME_CARD}/archive`)).status).toBe(200)
-    expect(row(ACME_CARD).archived_at).not.toBeNull()
+    expect((await row(ACME_CARD)).archived_at).not.toBeNull()
   })
 
   it('breakdown of an own card reaches the generator', async () => {
