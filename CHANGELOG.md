@@ -34,6 +34,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - **[API]** `GET /api/overview` answers a fleet agent token with an empty `activity` list. The owner and dashboard users see the feed as before.
 
+### Update: a failed build also restores the old packages
+
+- When `npm ci` of the new version failed, `update.sh` stopped with the new source on disk and possibly no packages. It now resets to the old source and installs its packages again.
+- When an update installed new dependencies and the build then failed, `update.sh` went back to the old source without reinstalling the old packages. It now runs `npm ci` again in that case. "rolled-back" is reported only when the old packages and the old build both succeeded; otherwise the result is `failed`, it names the command to run, and the next run builds again. The fix protects the update that starts with this `update.sh`, not the one that pulls it.
+
 ### Approvals: the own list of an agent token
 
 - **[API]** `GET /api/approvals` with an agent token matches the token's agent identifier exactly, in the list and in its total; the `agent` search of the other callers is unchanged.
