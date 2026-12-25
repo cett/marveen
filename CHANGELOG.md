@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Agent messages: messages of the same second are delivered in the order they were sent
+
+- Pending messages were ordered by their creation second alone, so messages sent within one second could be typed into the recipient's session in any order. The send order now breaks the tie.
+
 ### Backup tools: no SQLite database anymore
 
 - **[Ops]** `backup.sh`, `pre-modify-backup.sh` and `verify-restore.sh` no longer read or write a SQLite database. On a PostgreSQL install backup, verification and pruning work as before. An install that still holds `store/claudeclaw.db` and has no PostgreSQL configuration is refused before anything is written or pruned: use the `last-sqlite-build` tag.

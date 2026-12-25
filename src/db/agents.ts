@@ -218,10 +218,11 @@ export async function createAgentMessage(
 export async function getPendingMessages(toAgent?: string, tenantId?: string): Promise<AgentMessage[]> {
   const tc = tenantId ? ' AND tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
+  // FIFO: created_at is whole seconds, so id (the send order) breaks the tie; PostgreSQL gives tied rows no order.
   if (toAgent) {
-    return dbx.all<AgentMessage>(`SELECT * FROM agent_messages WHERE status = 'pending' AND to_agent = ?${tc} ORDER BY created_at ASC`, toAgent, ...tp)
+    return dbx.all<AgentMessage>(`SELECT * FROM agent_messages WHERE status = 'pending' AND to_agent = ?${tc} ORDER BY created_at ASC, id ASC`, toAgent, ...tp)
   }
-  return dbx.all<AgentMessage>(`SELECT * FROM agent_messages WHERE status = 'pending'${tc} ORDER BY created_at ASC`, ...tp)
+  return dbx.all<AgentMessage>(`SELECT * FROM agent_messages WHERE status = 'pending'${tc} ORDER BY created_at ASC, id ASC`, ...tp)
 }
 
 // Status-guarded (pending only): the federation removal path bulk-fails
