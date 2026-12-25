@@ -3,19 +3,21 @@
 // guard, `null` made the route throw a TypeError (the top-level handler's 500), a number / string / boolean made
 // POST and PUT /api/kanban throw the same, and on the label update and the reparent route every one of them was a
 // silent success (the reparent of `5` moved the card to the root). Also: the X-Agent-Id a claim takes its claimant
-// from (self_declared only) is at most MAX_ASSIGNEE_LENGTH characters. Real in-memory database, the real routes.
+// from (self_declared only) is at most MAX_ASSIGNEE_LENGTH characters. Real database, the real routes.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
 import type http from 'node:http'
+import { Readable } from 'node:stream'
 import { getServedTenantIds as realGetServedTenantIds } from '../db/agents.js'
-import { initDatabase, getDb, createKanbanCard, createLabel, createTenant } from '../db.js'
+import { createKanbanCard, createLabel, createTenant, dbx } from '../db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import { MAX_ASSIGNEE_LENGTH } from '../web/routes/kanban-assignee-tenant.js'
 import { isInvalidJsonBodyError, json, parseJsonObject } from '../web/http-helpers.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { kanbanSnapshot } from './helpers/kanban-snapshot.js'
 
 const servedLookups = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../db/agents.js', async (importOriginal) => {
@@ -32,11 +34,10 @@ interface CtxOpts { role?: string; tenantId?: string | null; tokenAgentId?: stri
 async function callRaw(method: string, path: string, raw: string | undefined, o: CtxOpts = {}): Promise<Reply> {
   const authReq = { headers: { authorization: 'Bearer the-file-token' } } as unknown as http.IncomingMessage
   const auth = await resolveAuth(authReq, new URL('http://x/api/me'), '/api/me', 'GET', 'the-file-token', true)
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const buf = Buffer.from(raw ?? '')
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', Buffer.from(raw ?? '')); req.emit('end') })
   const out: Reply = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -63,15 +64,6 @@ async function callRaw(method: string, path: string, raw: string | undefined, o:
   return out
 }
 
-// Every row of every kanban / label / audit table: what a request that must not write leaves untouched.
-function snapshot(): string {
-  const db = getDb()
-  const tables = (db.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'kanban%' OR name LIKE '%label%' OR name = 'agent_audit_log') AND name NOT LIKE '%fts%' ORDER BY name",
-  ).all() as { name: string }[]).map((t) => t.name)
-  return JSON.stringify(tables.map((t) => [t, db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()]))
-}
-
 // name, method, path -- the seven routes that read a JSON object body, and the accept route that already guarded.
 const ROUTES: Array<[string, string, string]> = [
   ['label create', 'POST', '/api/kanban/labels'],
@@ -86,9 +78,10 @@ const ROUTES: Array<[string, string, string]> = [
 const NOT_AN_OBJECT = ['null', '5', '"x"', '[]', 'true']
 const CASES = ROUTES.flatMap(([name, method, path]) => NOT_AN_OBJECT.map((raw) => [name, method, path, raw] as const))
 
+useTestDb()
+
 beforeEach(async () => {
   servedLookups.count = 0
-  initDatabase(':memory:')
   await createKanbanCard({ id: 'parent', title: 'Parent' })
   await createKanbanCard({ id: 'c1', title: 'Card' })
   await createLabel({ id: 'l1', name: 'L', color: '#f00' })
@@ -96,19 +89,19 @@ beforeEach(async () => {
 
 describe('a body that is valid JSON but not an object', () => {
   it.each(CASES)('%s: %s %s %s -> 400 invalid_value on the body, nothing written', async (_name, method, path, raw) => {
-    const before = snapshot()
+    const before = await kanbanSnapshot()
     const res = await callRaw(method, path, raw)
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'invalid_value', field: 'body', hint: 'The body must be a JSON object' })
-    expect(snapshot()).toBe(before)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it('a reparent with a non-object body does not move the card to the root', async () => {
     await callRaw('PATCH', '/api/kanban/c1/parent', JSON.stringify({ parent_id: 'parent' }))
-    const parentOf = () => (getDb().prepare('SELECT parent_id FROM kanban_cards WHERE id = ?').get('c1') as { parent_id: string | null }).parent_id
-    expect(parentOf()).toBe('parent')
+    const parentOf = async () => ((await dbx.get('SELECT parent_id FROM kanban_cards WHERE id = ?', 'c1')) as { parent_id: string | null }).parent_id
+    expect(await parentOf()).toBe('parent')
     expect((await callRaw('PATCH', '/api/kanban/c1/parent', '5')).status).toBe(400)
-    expect(parentOf()).toBe('parent')
+    expect(await parentOf()).toBe('parent')
   })
 })
 
@@ -133,11 +126,11 @@ describe('the answers an object body gets are the ones develop gave (pinned befo
   })
 
   it.each(ROUTES)('%s: a body that is not JSON at all is still the 400 parse_error, nothing written', async (_name, method, path) => {
-    const before = snapshot()
+    const before = await kanbanSnapshot()
     const res = await callRaw(method, path, '{"a":')
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'parse_error', hint: 'Invalid JSON body' })
-    expect(snapshot()).toBe(before)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it('valid bodies still work on every route', async () => {
@@ -149,7 +142,7 @@ describe('the answers an object body gets are the ones develop gave (pinned befo
     const card = await callRaw('POST', '/api/kanban', JSON.stringify({ title: 'Made', due_date: '2030-01-02' }))
     expect(card.status).toBe(200)
     expect(card.body).toMatchObject({ ok: true })
-    expect((getDb().prepare('SELECT title FROM kanban_cards WHERE id = ?').get(card.body.id) as { title: string }).title).toBe('Made')
+    expect(((await dbx.get('SELECT title FROM kanban_cards WHERE id = ?', card.body.id)) as { title: string }).title).toBe('Made')
     expect((await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ title: 'Edited' }))).body).toEqual({ ok: true })
     expect((await callRaw('POST', '/api/kanban/c1/comments', JSON.stringify({ author: 'bot', content: 'note' }))).body).toMatchObject({ card_id: 'c1', content: 'note' })
     expect((await callRaw('PATCH', '/api/kanban/c1/parent', JSON.stringify({ parent_id: 'parent' }))).body).toEqual({ ok: true })
@@ -173,8 +166,8 @@ describe('parseJsonObject', () => {
 
 describe('POST /api/kanban/:id/claim -- the X-Agent-Id length', () => {
   const CARD = 'claim-card'
-  const assignee = () => (getDb().prepare('SELECT assignee FROM kanban_cards WHERE id = ?').get(CARD) as { assignee: string | null }).assignee
-  const auditRows = () => (getDb().prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'kanban'").get() as { n: number }).n
+  const assignee = async () => ((await dbx.get('SELECT assignee FROM kanban_cards WHERE id = ?', CARD)) as { assignee: string | null }).assignee
+  const auditRows = async () => ((await dbx.get("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'kanban'")) as { n: number }).n
   const LONG = (n: number) => 'x'.repeat(n)
 
   beforeEach(async () => {
@@ -186,7 +179,7 @@ describe('POST /api/kanban/:id/claim -- the X-Agent-Id length', () => {
     const name = LONG(MAX_ASSIGNEE_LENGTH)
     const res = await callRaw('POST', `/api/kanban/${CARD}/claim`, undefined, { role: 'admin', tenantId: null, agentId: name })
     expect(res.status).toBe(200)
-    expect(assignee()).toBe(name)
+    expect(await assignee()).toBe(name)
   })
 
   it('a tenant-bound caller with exactly MAX_ASSIGNEE_LENGTH characters still gets the tenant verdict (free text passes)', async () => {
@@ -196,32 +189,32 @@ describe('POST /api/kanban/:id/claim -- the X-Agent-Id length', () => {
   })
 
   it.each([['admin', null], ['agent', 'tenant-x']] as const)('one character more is a 400 for a %s caller: nothing is written, no lookup is made', async (role, tenantId) => {
-    const audits = auditRows()
+    const audits = await auditRows()
     const res = await callRaw('POST', `/api/kanban/${CARD}/claim`, undefined, { role, tenantId, agentId: LONG(MAX_ASSIGNEE_LENGTH + 1) })
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'invalid_value', field: 'agent', hint: `X-Agent-Id must be at most ${MAX_ASSIGNEE_LENGTH} characters` })
-    expect(assignee()).toBeNull()
-    expect(auditRows()).toBe(audits)
+    expect(await assignee()).toBeNull()
+    expect(await auditRows()).toBe(audits)
     expect(servedLookups.count).toBe(0)
   })
 
   it('the agent of a token is who the caller is: a long header next to it does not matter (no cap on the token path)', async () => {
     const res = await callRaw('POST', `/api/kanban/${CARD}/claim`, undefined, { role: 'admin', tenantId: null, tokenAgentId: 'agent-a', agentId: LONG(600) })
     expect(res.status).toBe(200)
-    expect(assignee()).toBe('agent-a')
+    expect(await assignee()).toBe('agent-a')
   })
 
   it('a signed-in user claims as that user: the header is not used, so its length does not matter either', async () => {
     const res = await callRaw('POST', `/api/kanban/${CARD}/claim`, undefined, { role: 'admin', tenantId: null, auth: { kind: 'session', user: 'alice' }, agentId: LONG(600) })
     expect(res.status).toBe(200)
-    expect(assignee()).toBe('alice')
+    expect(await assignee()).toBe('alice')
   })
 
   it('the cap is on what the caller WRITES (the header), not on who it is: a long signed-in user or token agent name still claims', async () => {
     const user = LONG(MAX_ASSIGNEE_LENGTH + 1)
     const session = await callRaw('POST', `/api/kanban/${CARD}/claim`, undefined, { role: 'admin', tenantId: null, auth: { kind: 'session', user } })
     expect(session.status).toBe(200)
-    expect(assignee()).toBe(user)
+    expect(await assignee()).toBe(user)
     await createKanbanCard({ id: 'second-card', title: 'Second', tenant_id: 'tenant-x' })
     const agent = LONG(MAX_ASSIGNEE_LENGTH + 1)
     const token = await callRaw('POST', '/api/kanban/second-card/claim', undefined, { role: 'admin', tenantId: null, tokenAgentId: agent })
@@ -236,8 +229,8 @@ describe('POST /api/kanban/:id/claim -- the X-Agent-Id length', () => {
 })
 
 describe('POST /api/kanban -- the title is required', () => {
-  const cardCount = () => (getDb().prepare('SELECT COUNT(*) AS n FROM kanban_cards').get() as { n: number }).n
-  const titleOf = (id: string) => (getDb().prepare('SELECT title FROM kanban_cards WHERE id = ?').get(id) as { title: string }).title
+  const cardCount = async () => ((await dbx.get('SELECT COUNT(*) AS n FROM kanban_cards')) as { n: number }).n
+  const titleOf = async (id: string) => ((await dbx.get('SELECT title FROM kanban_cards WHERE id = ?', id)) as { title: string }).title
   const ADMIN = { role: 'admin', tenantId: null } as const
   const TENANT = { role: 'agent', tenantId: 'tenant-x' } as const
 
@@ -258,39 +251,39 @@ describe('POST /api/kanban -- the title is required', () => {
   ]
   it.each(REQUIRED)('%s -> 400 required on title, nothing written (admin and tenant caller alike)', async (_name, body) => {
     for (const who of [ADMIN, TENANT]) {
-      const before = snapshot()
+      const before = await kanbanSnapshot()
       const res = await callRaw('POST', '/api/kanban', JSON.stringify(body), who)
       expect(res.status).toBe(400)
       expect(res.body).toEqual({ error: 'required', field: 'title', hint: 'title is required and must not be blank' })
-      expect(snapshot()).toBe(before)
+      expect(await kanbanSnapshot()).toBe(before)
     }
   })
 
   // Any other non-string is `invalid_value`: a card with a numeric / array / object title must not be written either.
   const NOT_A_STRING: Array<[string, unknown]> = [['number', 5], ['zero', 0], ['true', true], ['false', false], ['array', []], ['object', {}]]
   it.each(NOT_A_STRING)('title as %s -> 400 invalid_value on title, nothing written', async (_name, title) => {
-    const before = snapshot()
+    const before = await kanbanSnapshot()
     const res = await callRaw('POST', '/api/kanban', JSON.stringify({ title }), ADMIN)
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'invalid_value', field: 'title', hint: 'title must be a string' })
-    expect(snapshot()).toBe(before)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it('a refused create writes no card, no comment, no label row and no audit row', async () => {
-    const cards = cardCount()
-    const before = snapshot()
+    const cards = await cardCount()
+    const before = await kanbanSnapshot()
     await callRaw('POST', '/api/kanban', '{}', { ...ADMIN, auth: { kind: 'session', user: 'alice' } })
-    expect(cardCount()).toBe(cards)
-    expect(snapshot()).toBe(before)
+    expect(await cardCount()).toBe(cards)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it('a usable title is a 200 and is stored exactly as sent (no trim on write)', async () => {
     const plain = await callRaw('POST', '/api/kanban', JSON.stringify({ title: 'x' }), ADMIN)
     expect(plain.status).toBe(200)
-    expect(titleOf(plain.body.id)).toBe('x')
+    expect(await titleOf(plain.body.id)).toBe('x')
     const padded = await callRaw('POST', '/api/kanban', JSON.stringify({ title: '  padded  ' }), TENANT)
     expect(padded.status).toBe(200)
-    expect(titleOf(padded.body.id)).toBe('  padded  ')
+    expect(await titleOf(padded.body.id)).toBe('  padded  ')
   })
 
   it('observed, not promised: a title of only zero-width characters is not blank to String.trim and creates a card; there is no length cap', async () => {
@@ -298,7 +291,7 @@ describe('POST /api/kanban -- the title is required', () => {
     expect(hidden.status).toBe(200)
     const long = await callRaw('POST', '/api/kanban', JSON.stringify({ title: 'y'.repeat(5000) }), ADMIN)
     expect(long.status).toBe(200)
-    expect(titleOf(long.body.id)).toHaveLength(5000)
+    expect(await titleOf(long.body.id)).toHaveLength(5000)
   })
 
   // The title check runs last: the answers the other fields gave before it are the ones they still give.
@@ -325,7 +318,7 @@ describe('POST /api/kanban -- the title is required', () => {
   it('PUT /api/kanban/:id stays a partial update: a body without a title is a 200 and the title is kept', async () => {
     const res = await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ description: 'changed' }), ADMIN)
     expect(res.status).toBe(200)
-    expect(titleOf('c1')).toBe('Card')
+    expect(await titleOf('c1')).toBe('Card')
   })
 
   it('the breakdown accept route is another path: its subtask titles are not covered by this check', async () => {
@@ -347,11 +340,11 @@ describe('non-JSON bodies on every kanban body route: the clean 400 parse_error,
   const BODIES: Array<[string, string]> = [['raw text', 'hello'], ['truncated', '{"title":'], ['BOM then JSON', `${BOM}{"title":"x"}`], ['large non-JSON', 'x'.repeat(300 * 1024)]]
   const CASES = ALL.flatMap(([n, m, p]) => BODIES.map(([bn, b]) => [n, m, p, bn, b] as const))
   it.each(CASES)('%s %s %s: %s', async (_n, method, path, _bn, raw) => {
-    const before = snapshot()
+    const before = await kanbanSnapshot()
     const res = await callRaw(method, path, raw)
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'parse_error', hint: 'Invalid JSON body' })
-    expect(snapshot()).toBe(before)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it.each(ROUTES)('%s: an empty and a whitespace-only body are a parse_error too', async (_n, method, path) => {
@@ -377,8 +370,8 @@ describe('PUT /api/kanban/:id -- a title key must carry a usable title', () => {
   const EM_SPACE = String.fromCharCode(0x2003)
   const ADMIN = { role: 'admin', tenantId: null } as const
   const TENANT = { role: 'agent', tenantId: 'tenant-x' } as const
-  const row = (id: string) => getDb().prepare('SELECT * FROM kanban_cards WHERE id = ?').get(id) as Record<string, unknown>
-  const auditRows = () => (getDb().prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'kanban'").get() as { n: number }).n
+  const row = async (id: string) => (await dbx.get('SELECT * FROM kanban_cards WHERE id = ?', id)) as Record<string, unknown>
+  const auditRows = async () => ((await dbx.get("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'kanban'")) as { n: number }).n
 
   beforeEach(async () => {
     await createTenant('tenant-x', 'Tenant X')
@@ -388,46 +381,46 @@ describe('PUT /api/kanban/:id -- a title key must carry a usable title', () => {
   const BLANK: Array<[string, unknown]> = [['null', null], ['empty string', ''], ['spaces', '   '], ['tab and line feed', '\t\n'], ['no-break space', NBSP], ['em space', EM_SPACE]]
   it.each(BLANK)('title %s -> 400 required, the card, its updated_at and the audit log are untouched (admin and tenant caller)', async (_name, title) => {
     for (const [who, id] of [[ADMIN, 'c1'], [TENANT, 'tc1']] as const) {
-      const before = snapshot()
-      const rowBefore = row(id)
-      const audits = auditRows()
+      const before = await kanbanSnapshot()
+      const rowBefore = await row(id)
+      const audits = await auditRows()
       const res = await callRaw('PUT', `/api/kanban/${id}`, JSON.stringify({ title, description: 'must not land' }), { ...who, auth: { kind: 'session', user: 'alice' } })
       expect(res.status).toBe(400)
       expect(res.body).toEqual({ error: 'required', field: 'title', hint: 'title is required and must not be blank' })
-      expect(row(id)).toEqual(rowBefore)
-      expect(auditRows()).toBe(audits)
-      expect(snapshot()).toBe(before)
+      expect(await row(id)).toEqual(rowBefore)
+      expect(await auditRows()).toBe(audits)
+      expect(await kanbanSnapshot()).toBe(before)
     }
   })
 
   const NOT_A_STRING: Array<[string, unknown]> = [['number', 5], ['zero', 0], ['true', true], ['false', false], ['array', []], ['object', {}]]
   it.each(NOT_A_STRING)('title as %s -> 400 invalid_value, nothing written', async (_name, title) => {
-    const before = snapshot()
+    const before = await kanbanSnapshot()
     const res = await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ title }), ADMIN)
     expect(res.status).toBe(400)
     expect(res.body).toEqual({ error: 'invalid_value', field: 'title', hint: 'title must be a string' })
-    expect(snapshot()).toBe(before)
+    expect(await kanbanSnapshot()).toBe(before)
   })
 
   it('no title key is a partial update: 200 and the title is kept (also with other fields)', async () => {
     expect((await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ description: 'changed' }), ADMIN)).status).toBe(200)
     expect((await callRaw('PUT', '/api/kanban/tc1', JSON.stringify({ priority: 'high' }), TENANT)).status).toBe(200)
-    expect(row('c1').title).toBe('Card')
-    expect(row('tc1').title).toBe('Tenant card')
+    expect((await row('c1')).title).toBe('Card')
+    expect((await row('tc1')).title).toBe('Tenant card')
   })
 
   it('a usable new title is a 200 and is stored exactly as sent (no trim on write)', async () => {
     expect((await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ title: '  padded  ' }), ADMIN)).status).toBe(200)
-    expect(row('c1').title).toBe('  padded  ')
+    expect((await row('c1')).title).toBe('  padded  ')
     expect((await callRaw('PUT', '/api/kanban/tc1', JSON.stringify({ title: 'Renamed' }), TENANT)).status).toBe(200)
-    expect(row('tc1').title).toBe('Renamed')
+    expect((await row('tc1')).title).toBe('Renamed')
   })
 
   it('the full-card PUT of the UI (the stored title sent back) is a 200', async () => {
-    const stored = row('c1')
+    const stored = await row('c1')
     const res = await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ ...stored, assignee: null }), ADMIN)
     expect(res.status).toBe(200)
-    expect(row('c1').title).toBe('Card')
+    expect((await row('c1')).title).toBe('Card')
   })
 
   // The title check runs after every other field answer: those answers are the ones they gave before it.
@@ -462,11 +455,11 @@ describe('PUT /api/kanban/:id -- a title key must carry a usable title', () => {
   it('the stale-write guard with a valid title is unchanged: a stale expected_updated_at is a 409, a current one a 200', async () => {
     const stale = await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ title: 'New', expected_updated_at: 1 }), ADMIN)
     expect(stale.status).toBe(409)
-    expect(row('c1').title).toBe('Card')
-    const current = row('c1').updated_at as number
+    expect((await row('c1')).title).toBe('Card')
+    const current = (await row('c1')).updated_at as number
     const ok = await callRaw('PUT', '/api/kanban/c1', JSON.stringify({ title: 'New', expected_updated_at: current }), ADMIN)
     expect(ok.status).toBe(200)
-    expect(row('c1').title).toBe('New')
+    expect((await row('c1')).title).toBe('New')
   })
 
   it('a blank title together with a stale expected_updated_at is the title answer (400), not a write and not the 409', async () => {

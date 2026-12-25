@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 vi.mock('../logger.js', () => ({
@@ -11,6 +9,12 @@ vi.mock('../logger.js', () => ({
 import { logger } from '../logger.js'
 import { registerSigtermFlush, runSigtermFlushes } from '../web/sigterm-flush.js'
 import { DEFAULT_GRACE_MS } from '../process-lock.js'
+import { closePgBackend } from '../db.js'
+import { addDesiredAgent, getDesiredAgents } from '../web/agent-desired-state.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The two database cells below run on a fresh database (useTestDb); the registry cells do not touch it.
+useTestDb()
 
 describe('sigterm-flush registry', () => {
   const unregister: Array<() => void> = []
@@ -97,50 +101,25 @@ describe('sigterm-flush registry', () => {
 
 // The reason the registry exists: with the database closed first, the desired run-state flush wrote into a closed
 // handle (the old web.ts listener ran AFTER index.ts's shutdown() had closed the database), and the next start
-// found the agents missing from the desired set. Both orders below run against a real database file.
+// found the agents missing from the desired set. On PostgreSQL the shutdown ends the backend (closePgBackend, called
+// from finish() in main.ts after the flushes): a write after that is refused, so the flush has to run first.
 describe('the flush against a database that is, or is not, closed yet', () => {
-  let storeDir: string
-  let dbMod: typeof import('../db.js')
-  let desired: typeof import('../web/agent-desired-state.js')
-  let dbFile: string
-
-  beforeEach(async () => {
-    storeDir = mkdtempSync(join(tmpdir(), 'sigterm-flush-test-'))
-    process.env['MARVEEN_STORE_DIR'] = storeDir
-    dbFile = join(storeDir, 'flush.db')
-    vi.resetModules()
-    dbMod = await import('../db.js')
-    desired = await import('../web/agent-desired-state.js')
-    dbMod.initDatabase(dbFile)
+  it('BEFORE (the old order): the backend is closed, then the flush runs -> the write is refused and the agent is lost', async () => {
+    vi.mocked(logger.error).mockClear()
+    await closePgBackend() // what finish() does first in the old order
+    await expect(addDesiredAgent('agent-running')).resolves.toBeUndefined() // the refused write is logged, not thrown
+    expect(logger.error).toHaveBeenCalledWith(expect.anything(), 'Failed to persist agents_desired to system_config')
+    expect([...getDesiredAgents()]).toEqual([])
   })
 
-  afterEach(() => {
-    try { dbMod.closeDatabase() } catch { /* already closed */ }
-    delete process.env['MARVEEN_STORE_DIR']
-    rmSync(storeDir, { recursive: true, force: true })
-  })
-
-  function persistedDesired(): string[] {
-    dbMod.initDatabase(dbFile) // a fresh handle on the file: what the next start would read
-    return [...desired.getDesiredAgents()].sort()
-  }
-
-  it('BEFORE (the old order): the database is closed, then the flush runs -> the agent is lost', async () => {
-    dbMod.closeDatabase()
-    await desired.addDesiredAgent('agent-running') // what the old SIGTERM listener did after shutdown() had closed it
-    expect(persistedDesired()).toEqual([])
-  })
-
-  it('AFTER (the shutdown order): the registered flush is awaited, then the database is closed -> the agent is kept', async () => {
-    const sig = await import('../web/sigterm-flush.js')
-    const off = sig.registerSigtermFlush('desired-run-state', () => desired.addDesiredAgent('agent-running'))
+  it('AFTER (the shutdown order): the registered flush is awaited while the backend is open -> the agent is kept', async () => {
+    const off = registerSigtermFlush('desired-run-state', () => addDesiredAgent('agent-running'))
     try {
-      await sig.runSigtermFlushes(3000)
-      dbMod.closeDatabase()
+      await runSigtermFlushes(3000)
+      expect([...getDesiredAgents()]).toEqual(['agent-running'])
     } finally {
       off()
     }
-    expect(persistedDesired()).toEqual(['agent-running'])
   })
 })
 

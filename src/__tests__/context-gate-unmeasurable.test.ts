@@ -8,8 +8,8 @@
 //     reach agent_state;
 //   - an unknown session start disabled the stale-streak guard silently, and the
 //     alert text only said "unmeasurable" without saying what or why.
-import { describe, it, expect, beforeAll } from 'vitest'
-import { initDatabase } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   decideGate,
   resetStreakIfPreviousSession,
@@ -25,7 +25,7 @@ import {
   persistentBlockAlertText,
 } from '../web/context-restart-gate-runner.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+useTestDb()
 
 const HOUR_MS = 3_600_000
 const NOW = 1_800_000_000_000

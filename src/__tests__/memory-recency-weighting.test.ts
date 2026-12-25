@@ -1,13 +1,12 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import {
-  initDatabase,
   saveAgentMemory,
   searchAgentMemories,
   recencyWeightedScore,
   reRankByRecency,
-  getDb,
   RECENCY_TAU_SEC,
 } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
 // Recency-weighted retrieval (Roitman 17.4.2): score = λ·relevance + (1−λ)·exp(−age/τ).
 // Pure-function tests pin the blend semantics; the integration test proves the
@@ -66,11 +65,11 @@ describe('recencyWeightedScore / reRankByRecency (pure)', () => {
   })
 })
 
-describe('searchAgentMemories recency tie-break (integration, in-memory FTS5)', () => {
+describe('searchAgentMemories recency tie-break (integration, FTS on a fresh database)', () => {
   beforeAll(() => {
     process.env.NODE_ENV = 'test'
-    initDatabase(':memory:')
   })
+  const { dbx } = useTestDb()
 
   it('azonos kulcsszavú régi és új memóriából az új jön előrébb', async () => {
     const now = Math.floor(Date.now() / 1000)
@@ -78,7 +77,7 @@ describe('searchAgentMemories recency tie-break (integration, in-memory FTS5)', 
     const oldId = (await saveAgentMemory('tester', 'A dizel generátor állapota: LEÁLLT tegnap óta.', 'hot', 'generátor, státusz')).id
     const newId = (await saveAgentMemory('tester', 'A dizel generátor állapota: ÚJRA MŰKÖDIK mostantól.', 'hot', 'generátor, státusz')).id
     // Backdate the first memory by 30 days directly in the DB.
-    getDb().prepare('UPDATE memories SET created_at = ? WHERE id = ?').run(now - 30 * DAY, oldId)
+    await seedDbx(dbx).run('UPDATE memories SET created_at = ? WHERE id = ?', now - 30 * DAY, oldId)
 
     const results = await searchAgentMemories('tester', 'generátor állapota', 5)
     const ids = results.map((m) => m.id)

@@ -25,7 +25,7 @@ import { interleave } from './helpers/interleave.js'
 import { asAdmin, seedRun } from './helpers/as-admin.js'
 
 const FILE_DB = join(mkdtempSync(join(tmpdir(), 'approval-vault-')), 'test.db')
-useTestDb({ path: FILE_DB })
+useTestDb()
 // The database is a file (a second connection must see it), so the rows of one test are removed before the next.
 beforeEach(async () => {
   await dbx.run('DELETE FROM approval_events')

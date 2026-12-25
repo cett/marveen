@@ -2,22 +2,28 @@
 // load through the facade, the owner (the backend epoch on PG, the handle on SQLite), the error of a reader with
 // nothing loaded, and the awaited write-through. No server: the other backend is an in-memory fake that answers the
 // cache statements. The SQLite behaviour of the caches is pinned by db-config-cache.test.ts and its siblings.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { db } from '../db/connection.js'
-import { dbxBackendEpoch, dbxDialect, useDbxBackend, type Dbx } from '../db/facade.js'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { dbxBackendEpoch, useDbxBackend, type Dbx } from '../db/facade.js'
 import { cachedSystemConfig, cachedSystemConfigList, clearSystemConfigCache, loadSystemConfigCacheAsync } from '../db/config-cache.js'
 import { cachedModelProfileMapEntry, cachedModelProfileMapList, clearModelProfileMapCache, loadModelProfileMapCacheAsync } from '../db/model-profile-map-cache.js'
 import { cachedAgentSetting, cachedAgentSettingsByKey, clearAgentSettingsCache, loadAgentSettingsCacheAsync } from '../db/agent-settings-cache.js'
 import { setSystemConfig, deleteSystemConfig, updateSystemConfig, setSystemConfigMany, insertSystemConfigIfAbsent } from '../db/system-config.js'
 import { setAgentSetting } from '../db/agent-settings.js'
 import { setModelProfileMapEntry, upsertModelProfileMapEntry } from '../db/model-profile-map.js'
-import { initDatabase } from '../db.js'
 import { resetDbTestState } from './helpers/with-test-db.js'
 
-// not the useTestDb helper: this file needs the SQLite handle AND a second backend side by side, so it sets both up itself
-// (and is not a PG-mode candidate for the partition lists)
-beforeEach(() => { resetDbTestState(); initDatabase(':memory:') })
-afterEach(() => { try { db?.close() } catch { /* closed */ } resetDbTestState() })
+// not the useTestDb helper: this file has no database at all. Every backend is a fake (below), so it runs without SQLite
+// and without PostgreSQL; the helper's state is only reset, so no test sees a backend left over from another. The
+// SQLite-handle cells of the earlier version (the fill of initDatabase, the null answer of the SQLite reader, the async
+// load from the SQLite table) are removed: the SQLite caches are pinned by db-config-cache.test.ts and its siblings.
+// The file is not a useTestDb file, so it is not in the partition lists.
+beforeEach(() => {
+  resetDbTestState()
+  useDbxBackend(null)
+  clearSystemConfigCache()
+  clearModelProfileMapCache()
+  clearAgentSettingsCache()
+})
 
 type Row = Record<string, unknown>
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -85,17 +91,6 @@ describe('a reader with nothing loaded', () => {
     for (const [, read] of readers) expect(read).toThrow(/cache not loaded in PG mode: call load\w+CacheAsync\(\)/)
   })
 
-  it('a cache filled for the SQLite handle (initDatabase) is not served once the backend is PG', () => {
-    expect(cachedSystemConfigList()?.length ?? 0).toBeGreaterThan(0) // the SQLite fill is there and readable
-    useDbxBackend(fake({}).backend)
-    for (const [, read] of readers) expect(read).toThrow(/cache not loaded in PG mode/)
-  })
-
-  it('on SQLite it still answers null (the table is read), as before', () => {
-    clearSystemConfigCache()
-    expect(dbxDialect()).toBe('sqlite')
-    expect(cachedSystemConfig('k1')).toBeNull()
-  })
 })
 
 describe('the async load through the facade', () => {
@@ -149,12 +144,6 @@ describe('the async load through the facade', () => {
     }
   })
 
-  it('on SQLite the async load fills the cache for the handle, from the table', async () => {
-    db.prepare("INSERT INTO system_config (key, value, source) VALUES ('async-k', 'async-v', 'db')").run()
-    await loadSystemConfigCacheAsync()
-    expect(cachedSystemConfig('async-k')?.value).toBe('async-v')
-    expect(dbxBackendEpoch()).toBeGreaterThan(0)
-  })
 })
 
 describe('the write-through read-back on PG is awaited', () => {

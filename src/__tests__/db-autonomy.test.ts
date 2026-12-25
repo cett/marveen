@@ -1,27 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect } from 'vitest'
+import * as dbMod from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Per-test STORE_DIR isolation, same rationale as db-system-config.test.ts:
-// STORE_DIR is a module-level const resolved once at import time, so each
-// test needs its own fresh module instance (vi.resetModules() + re-import)
-// rather than just a different directory on disk.
-let dbMod: typeof import('../db.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'db-autonomy-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-})
-
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
+// PostgreSQL only (PORTED). Every test starts on a fresh PostgreSQL clone (useTestDb). The seeded categories come from the
+// baseline seed block of src/migrations-pg/0001_baseline.sql (INSERT ... ON CONFLICT DO NOTHING, generated from the SQLite
+// chain, whose migration 0053 holds the same rows). The module is
+// imported once: the backend `dbx` points at is chosen by the harness, not by a module reset.
+useTestDb()
 
 describe('autonomy_categories read/write helpers', () => {
   it('returns undefined for a key that was never set', async () => {
@@ -81,11 +66,8 @@ describe('autonomy_categories read/write helpers', () => {
   })
 })
 
-// Migration 0053 hardcodes the 15 default categories directly in SQL (the
-// app-side JSON-file seed this test file used to cover was retired along
-// with store/autonomy-config.json itself). initDatabase() in beforeEach
-// already runs the full migration chain against a fresh :memory: DB, so by
-// the time each test starts, 0053 has already had its one shot at seeding.
+// The 15 default categories come from the baseline seed of the fresh schema (which inserts them once and is never re-run). The cell that re-ran the SQLite seed file by hand (INSERT OR IGNORE) is gone with
+// the SQLite migration block; the PostgreSQL baseline has no such guard to test.
 describe('migration 0053: hardcoded default category seed', () => {
   it('seeds exactly 15 categories on a fresh database', async () => {
     expect(await dbMod.listAutonomyCategories()).toHaveLength(15)
@@ -103,28 +85,5 @@ describe('migration 0053: hardcoded default category seed', () => {
     expect(payment.level).toBe(1)
     expect(payment.locked).toBe(1)
     expect(payment.max_level).toBe(1)
-  })
-
-  it('the seed SQL itself is a no-op for keys that already exist (INSERT OR IGNORE guard)', async () => {
-    // applyMigrations() only re-execs a migration file whose version exceeds
-    // schema_version's recorded max (see db-migrations.ts) -- it will never
-    // naturally re-run 0053 against this same connection. To verify the
-    // guard inside 0053's own SQL (not just that the outer bookkeeping skips
-    // it), exec the migration file's SQL directly a second time and confirm
-    // it does not touch a table whose keys already exist.
-    await dbMod.setAutonomyCategoryLevel('email_send', 1, 'dashboard')
-    const before = await dbMod.listAutonomyCategories()
-
-    const { readFileSync } = await import('node:fs')
-    const { fileURLToPath } = await import('node:url')
-    const { dirname, join: joinPath } = await import('node:path')
-    const __dirname = dirname(fileURLToPath(import.meta.url))
-    const sql = readFileSync(joinPath(__dirname, '../migrations/0053_autonomy_categories_seed.sql'), 'utf-8')
-    const { db } = await import('../db/connection.js')
-    db.exec(sql)
-
-    expect(await dbMod.listAutonomyCategories()).toEqual(before)
-    expect((await dbMod.getAutonomyCategory('email_send'))?.level).toBe(1)
-    expect((await dbMod.getAutonomyCategory('email_send'))?.updated_by).toBe('dashboard')
   })
 })

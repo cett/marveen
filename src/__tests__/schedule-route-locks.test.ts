@@ -4,11 +4,13 @@
 // then waits for the lock), move the row to the default tenant while the lock is held, release.
 // Adopted from the QA probe of the W3-4 review.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -31,14 +33,14 @@ let dbMod: typeof import('../db.js')
 let route: typeof import('../web/routes/schedules.js')
 let lockMod: typeof import('../web/schedule-lock.js')
 
+useTestDb()
+
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'schedule-route-locks-'))
   prevHome = process.env['HOME']
   process.env['HOME'] = tmp
   process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
   dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   route = await import('../web/routes/schedules.js')
   lockMod = await import('../web/schedule-lock.js')
   await dbMod.createTenant('tenant-b', 'Tenant B')
@@ -58,11 +60,11 @@ afterEach(() => {
 
 async function call(method: string, path: string, body?: object, human = false) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a stream that holds its body until it is read: an EventEmitter that emits on a timer would lose the body on PostgreSQL,
+  // where the route reaches the database before it reads the body (the request then ends with no data, and the call hangs)
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -119,8 +121,8 @@ describe('a tenant move that lands while the call waits for the lock', () => {
     const out = await raceWithTenantMove(() => call('DELETE', '/api/schedules/t-tenant-b', undefined, true))
     expect(out.status).toBe(200)
     expect(await dbMod.getScheduleFromDb('t-tenant-b')).toBeFalsy()
-    const audit = dbMod.getDb().prepare("SELECT detail FROM agent_audit_log WHERE entity = 'schedule' AND action = 'delete'").get() as { detail: string }
-    expect(JSON.parse(audit.detail).tenant).toBe('default')
+    const audit = await dbx.get<{ detail: string }>("SELECT detail FROM agent_audit_log WHERE entity = 'schedule' AND action = 'delete'")
+    expect(JSON.parse(audit!.detail).tenant).toBe('default')
   })
 
   it('DELETE of a row that is gone by the time the lock is free answers 404 and writes no audit entry', async () => {
@@ -134,8 +136,8 @@ describe('a tenant move that lands while the call waits for the lock', () => {
     await holder
     const out = await pending
     expect(out.status).toBe(404)
-    const audits = dbMod.getDb().prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'delete'").get() as { n: number }
-    expect(audits.n).toBe(0)
+    const audits = await dbx.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'delete'")
+    expect(audits!.n).toBe(0)
   })
 })
 

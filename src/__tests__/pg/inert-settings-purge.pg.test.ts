@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
 import { systemJob } from '../../db/background-jobs.js'
+import { dbx } from '../../db/facade.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 
 let db: PgTestDb
@@ -181,6 +182,9 @@ describe('inert settings purge on PostgreSQL', () => {
     await storeRow('ALERT_THRESHOLD_MS', '120000')
     const journalBefore = (await journal()).length
     const noticesBefore = (await notices()).length
+    // A warm pool: on a cold one the second run starts after the first has finished and finds the marker, so the cell is
+    // green without the advisory lock. The sleeps open the backend's connections before the two runs overlap.
+    await Promise.all(Array.from({ length: 4 }, () => dbx.get('SELECT pg_sleep(0.02)')))
 
     const [a, b] = await Promise.all([runPurge(), runPurge()])
 
@@ -216,5 +220,59 @@ describe('inert settings purge on PostgreSQL', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  // moved from the SQLite run: on PostgreSQL the leftover config-overrides.json is not migrated (the step is skipped by design),
+  // so the file value (7) of a normal key does not overwrite the stored one (5). The file lives in the test store dir (MARVEEN_STORE_DIR).
+  it('a leftover config-overrides.json is not migrated on PostgreSQL: the step is skipped, no row is written', async () => {
+    const { writeFileSync, rmSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { STORE_DIR } = await import('../../config.js')
+    const sysMod = await import('../../db/system-config.js')
+    const file = join(STORE_DIR, 'config-overrides.json')
+    writeFileSync(file, JSON.stringify({ WEB_PORT: '9000', KANBAN_WIP_PLANNED: '7' }))
+    try {
+      expect(sysMod.migrateConfigOverridesToSystemConfig()).toBe(0)
+      expect(await rowValue('WEB_PORT')).toBeUndefined()
+      expect(await rowValue('KANBAN_WIP_PLANNED')).toBe('5')
+    } finally {
+      rmSync(file, { force: true })
+    }
+  })
+
+  // moved from the SQLite run. These two leave rows and notices behind, so they stay the last cells of the file.
+  // The main agent gets one notice for this purge, with the key names and never a value; counted from before the purge,
+  // because the database is shared by the cells of this file.
+  it('the main agent gets one notice with the key names only, never a value', async () => {
+    await clearMarker()
+    await storeRow('WEB_PORT', '9000')
+    await storeRow('TELEGRAM_BOT_TOKEN', 'real-token-xyz-7731')
+    const before = (await notices()).length
+    await runPurge()
+    const added = (await notices()).slice(before)
+    expect(added).toHaveLength(1)
+    expect(added[0]?.to_agent).toBe(mainAgentId)
+    expect(added[0]?.content).toContain('WEB_PORT')
+    expect(added[0]?.content).toContain('TELEGRAM_BOT_TOKEN')
+    expect(added[0]?.content).not.toContain('9000')
+    expect(added[0]?.content).not.toContain('real-token-xyz-7731')
+  })
+
+  // moved from the SQLite run: a boot that finds no stored rows of the listed keys writes no notice.
+  it('no notice when nothing was stored: a boot that finds no rows writes none', async () => {
+    await clearMarker()
+    await db.pool.query('DELETE FROM system_config WHERE key = ANY($1)', [['WEB_PORT', 'TELEGRAM_BOT_TOKEN']])
+    const before = (await notices()).length
+    await runPurge()
+    expect((await notices()).slice(before)).toEqual([])
+  })
+
+  // moved from the SQLite run: the key list is pure, the same fifteen keys on both backends
+  it('the key list is exactly the fifteen keys of the decision', () => {
+    expect([...purge.INERT_PURGE_KEYS].sort()).toEqual([
+      'ALERT_THRESHOLD_MS', 'ALLOWED_CHAT_ID', 'BACKUP_KEEP', 'BOT_NAME', 'CHANNEL_PROVIDER', 'DEFAULT_REVERT_AFTER_MINUTES',
+      'HEARTBEAT_CALENDAR_ID', 'HEARTBEAT_END_HOUR', 'HEARTBEAT_INTERVAL_MS', 'HEARTBEAT_START_HOUR', 'KANBAN_LABEL_COLORS',
+      'MAIN_AGENT_ID', 'OWNER_NAME', 'TELEGRAM_BOT_TOKEN', 'WEB_PORT',
+    ])
   })
 })

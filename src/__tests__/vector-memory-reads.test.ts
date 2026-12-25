@@ -1,5 +1,5 @@
-// The read paths and the multi-statement writes of the vector and memory modules after the facade conversion, on both
-// engines (MARVEEN_TEST_DB=pg runs the same cells on PostgreSQL). Real database; the one stub is the embedding endpoint
+// The read paths and the multi-statement writes of the vector and memory modules after the facade conversion, on
+// PostgreSQL. Real database; the one stub is the embedding endpoint
 // (fetch). Written for the survivors of the per-await mutation sweep: each test fails when the await of the statement it
 // names is dropped. The cells that inject a failure with a trigger are per engine: SQLite RAISE(ABORT), PostgreSQL a
 // RAISE EXCEPTION trigger function; both prove the same product behaviour (a failed write leaves nothing behind).
@@ -12,7 +12,7 @@ import {
   touchMemoriesAccessed, decayMemories, createArtifact, storeArtifactEmbedding, syncVecMemoryEmbeddingUpdate,
 } from '../db.js'
 import { vecExtensionLoaded } from '../db/connection.js'
-import { interleave, type Interleave } from './helpers/interleave.js'
+import { interleave, waitBlockedOnLock, type Interleave } from './helpers/interleave.js'
 
 useTestDb()
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); clearMemoryCache() })
@@ -278,6 +278,32 @@ describe('the vector paths', () => {
     // Either call may commit last: the stored vector is the one of whichever call won, never a blend or a third value.
     const tilt = await vecTilt(id)
     expect([0.1, 0.2].some((t) => Math.abs(tilt - t) < 1e-6)).toBe(true)
+    if (testDbMode() === 'pg') {
+      // Fixed order (PostgreSQL): the first write stops inside its open transaction after its INSERT, the second write waits
+      // on that row and runs after the first commits. The upsert replaces the value, so the second value is the stored one.
+      // A plain INSERT (the second fails on the key and the error is logged) or a DO NOTHING keeps the first value: red here.
+      const other = await addMemory('v-ordered')
+      const il = interleave()
+      il.hold('first-written')
+      const real = dbx.tx.bind(dbx) as unknown as (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => Promise<unknown>
+      vi.spyOn(dbx, 'tx').mockImplementationOnce(((fn: (tx: unknown) => Promise<unknown>, opts?: unknown) =>
+        real(async (tx) => {
+          const out = await fn(tx)
+          await il.pass('first-written')
+          return out
+        }, opts)) as never)
+      const first = syncVecMemoryEmbeddingUpdate(other, blobOf(embedding(0.1)))
+      await il.reached('first-written')
+      const second = syncVecMemoryEmbeddingUpdate(other, blobOf(embedding(0.2)))
+      try {
+        await waitBlockedOnLock(dbx, 1, 'pg')
+      } finally {
+        il.open('first-written')
+      }
+      await Promise.all([first, second])
+      expect(await vecCount(other)).toBe(1)
+      expect(Math.abs((await vecTilt(other)) - 0.2) < 1e-6).toBe(true)
+    }
   })
 
   it('hybridSearch answers a memory that only the ANN index knows (no blob, no full-text hit)', async (ctx) => {

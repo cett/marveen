@@ -1,24 +1,16 @@
-// DB-backed since migration 0058 (#985 group 3/8) -- see
-// context-guard-store.test.ts's header comment for why the table isn't
-// cleared wholesale between tests (real fleet rows may already be imported
-// into the shared :memory: DB by initDatabase()'s boot importer).
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
-import { initDatabase, getDb, reloadAgentSettingsCache } from '../db.js'
+// DB-backed since migration 0058 (#985 group 3/8). Every test starts on a fresh database (useTestDb), so no
+// cleanup of the agent_settings rows is needed between tests.
+import { describe, it, expect } from 'vitest'
+import { loadAgentSettingsCacheAsync } from '../db/agent-settings-cache.js'
 import {
   readAutoRestartConfig,
   readAllAutoRestartConfigs,
   writeAutoRestartConfig,
 } from '../web/auto-restart-store.js'
 import { DEFAULT_AUTO_RESTART } from '../auto-restart.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterEach(() => {
-  getDb().exec("DELETE FROM agent_settings WHERE agent_id LIKE 'test-ar-%'")
-  reloadAgentSettingsCache() // the raw DELETE above bypasses the write-through cache (agent-settings-cache.ts)
-})
+const { dbx } = useTestDb()
 
 describe('readAutoRestartConfig', () => {
   it('returns disabled defaults when no row exists', () => {
@@ -55,21 +47,24 @@ describe('writeAutoRestartConfig', () => {
     expect(readAutoRestartConfig('test-ar-agent-d').enabled).toBe(false)
   })
 
-  it('survives a row whose setting_value is not valid JSON', () => {
-    getDb().prepare(
+  it('survives a row whose setting_value is not valid JSON', async () => {
+    // the raw INSERT bypasses the write-through cache (agent-settings-cache.ts): the cache is reloaded after it
+    await seedDbx(dbx).run(
       `INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id) VALUES (?, 'auto_restart', '{not valid json}', 'default')`,
-    ).run('test-ar-agent-a')
-    reloadAgentSettingsCache() // the raw INSERT above bypasses the write-through cache
+      'test-ar-agent-a',
+    )
+    await loadAgentSettingsCacheAsync()
     const cfg = readAutoRestartConfig('test-ar-agent-a')
     expect(cfg).toEqual(DEFAULT_AUTO_RESTART)
   })
 
   it('stamps the given tenant_id on the row', async () => {
-    await writeAutoRestartConfig('test-ar-agent-t', { enabled: true }, 'eszter')
-    const row = getDb().prepare(
+    await writeAutoRestartConfig('test-ar-agent-t', { enabled: true }, 'tenant-a')
+    const row = await seedDbx(dbx).get<{ tenant_id: string }>(
       `SELECT tenant_id FROM agent_settings WHERE agent_id = ? AND setting_key = 'auto_restart'`,
-    ).get('test-ar-agent-t') as { tenant_id: string }
-    expect(row.tenant_id).toBe('eszter')
+      'test-ar-agent-t',
+    )
+    expect(row?.tenant_id).toBe('tenant-a')
   })
 })
 

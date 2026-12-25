@@ -4,12 +4,12 @@
 //
 // Happy-path behaviour is not duplicated here.
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleFederation } from '../web/routes/federation.js'
 import {
   _setFederationStoreDirForTest,
@@ -56,9 +56,7 @@ function ctx(method: string, path: string, body?: unknown): {
   }
 }
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 beforeEach(async () => {
   _setFederationStoreDirForTest(TMP)

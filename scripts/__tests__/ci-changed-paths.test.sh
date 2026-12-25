@@ -19,13 +19,8 @@ SRC="${CI_CHANGED_PATHS_BIN:-$INSTALL_DIR/scripts/ci-changed-paths.sh}"
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 REPO="$ROOT/repo"
-mkdir -p "$REPO/src/__tests__/helpers" "$REPO/scripts"
+mkdir -p "$REPO/src/__tests__" "$REPO/scripts"
 cp "$SRC" "$REPO/ci-changed-paths.sh"
-cat > "$REPO/src/__tests__/helpers/pg-modules.ts" <<'EOF'
-export const PORTED: readonly string[] = [
-  'src/__tests__/ported-example.test.ts',
-]
-EOF
 git -C "$REPO" init -q
 git -C "$REPO" -c user.email=t@example.invalid -c user.name=t add -A
 git -C "$REPO" -c user.email=t@example.invalid -c user.name=t commit -qm base
@@ -92,8 +87,8 @@ HEAD_PG_DB="$(change src/db/tasks.ts)"
 cell true "pg: a src/db file runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_DB"
 
 git -C "$REPO" reset -q --hard "$BASE_SHA"
-HEAD_PG_PORTED="$(change src/__tests__/ported-example.test.ts)"
-cell true "pg: a PORTED test file runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_PORTED"
+HEAD_PG_DBTEST="$(change src/__tests__/db-example.test.ts)"
+cell true "pg: a database test file runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_DBTEST"
 
 git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_DRILL="$(change scripts/pg-restore-drill.sh)"
@@ -111,7 +106,7 @@ git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_CI="$(change .github/workflows/ci.yml)"
 cell true "pg: a change to ci.yml runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_CI"
 
-# S2a: the PORTED files run only in the PG module run, so a source change outside src/db must reach it too
+# the database tests also run as the app role in pg-suite, so a source change outside src/db must reach it too
 git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_APPROVALS="$(change src/web/routes/approvals.ts)"
 cell true "pg: a src/web route change (outside src/db) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_APPROVALS"
@@ -120,17 +115,17 @@ git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_VCFG="$(change vitest.config.ts)"
 cell true "pg: a change to the default vitest config runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_VCFG"
 
-# the watchdog hook is read as text by a PORTED test: a change to it must reach the PG module run
+# the watchdog hook is read as text by a database test: a change to it must reach pg-suite
 git -C "$REPO" reset -q --hard "$BASE_SHA"
 HEAD_PG_WATCHDOG="$(change scripts/hooks/context-watchdog.py)"
-cell true "pg: a change to the context-watchdog hook (read by a PORTED test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_WATCHDOG"
+cell true "pg: a change to the context-watchdog hook (read by a database test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_WATCHDOG"
 
-# the other inputs that PORTED tests read from outside src/
+# the other inputs that database tests read from outside src/
 for input in scripts/hooks/gate_audit_lib.py scripts/__tests__/gate-audit-lib.test.py docs/user-guide/en/11-settings.md \
   docs/user-guide/hu/11-beallitasok.md web/lang/en.js web/lang/hu.js; do
   git -C "$REPO" reset -q --hard "$BASE_SHA"
   HEAD_PG_INPUT="$(change "$input")"
-  cell true "pg: a change to $input (read by a PORTED test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_INPUT"
+  cell true "pg: a change to $input (read by a database test) runs the PG parity" pg "$BASE_SHA" "$HEAD_PG_INPUT"
 done
 
 cell false "pg: docs only is skipped" pg "$BASE_SHA" "$HEAD_DOCS"

@@ -1,15 +1,16 @@
-// GET /api/admin/otel-export-status: the OTLP exporter state seen from outside the exporter. Real in-memory DB, the
+// GET /api/admin/otel-export-status: the OTLP exporter state seen from outside the exporter. Real database (useTestDb), the
 // real exporter module and the real route handler; fetch and the settings registry are mocked like in
 // otel-push-exporter-logs.test.ts. Admin only, named in the RBAC table, wired in web.ts.
 //
 // Privacy: neutral fixtures only (collector.local, x-key-a, secret-value-a).
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { initDatabase, getDb, getOtelLogCursor, upsertOtelSpan, closeOtelSpan, setOtelMetricsExportWatermark } from '../db.js'
+import { getOtelLogCursor, upsertOtelSpan, closeOtelSpan, setOtelMetricsExportWatermark } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -50,9 +51,8 @@ import type { RouteContext } from '../web/routes/types.js'
 const ENDPOINT = 'http://collector.local:4318'
 const PATH = '/api/admin/otel-export-status'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb), so no table needs clearing between tests.
+const { dbx } = useTestDb()
 
 beforeEach(() => {
   cfg.OTEL_EXPORT_ENABLED = '1'
@@ -61,7 +61,6 @@ beforeEach(() => {
   for (const k of Object.keys(envFile)) delete envFile[k]
   resetOtelExporterStatus()
   resetMetricValues()
-  getDb().exec('DELETE FROM approval_events; DELETE FROM rbac_shadow_log; DELETE FROM config_change_log; DELETE FROM agent_audit_log; DELETE FROM hook_audit_log; DELETE FROM fleet_blackboard_history; DELETE FROM kanban_card_events; DELETE FROM otel_logs_export_state; DELETE FROM otel_spans; DELETE FROM token_usage;')
   vi.restoreAllMocks()
 })
 
@@ -92,15 +91,15 @@ async function seedSpan(id: string) {
 async function seedTokens() {
   // The metrics window opens at the watermark: start it at zero so the row is inside it.
   await setOtelMetricsExportWatermark(0)
-  getDb().prepare(`
+  await seedDbx(dbx).run(`
     INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
     VALUES ('agent-a', 's1', ?, 50, 10, 0, 0, 0, 'model-a', 'default')
-  `).run(Math.floor(Date.now() / 1000))
+  `, Math.floor(Date.now() / 1000))
 }
 /** Data for all three signals, so each one has something to send. */
 async function seedAllSignals() {
   await primeCursors()
-  seedConfigChange()
+  await seedConfigChange()
   await seedSpan('a')
   await seedTokens()
 }
@@ -109,8 +108,8 @@ function failOnly(signal: 'traces' | 'metrics' | 'logs') {
   vi.spyOn(global, 'fetch').mockImplementation((url) =>
     Promise.resolve(String(url).endsWith(`/v1/${signal}`) ? new Response('no', { status: 503 }) : new Response('{}', { status: 200 })))
 }
-function seedConfigChange() {
-  getDb().prepare("INSERT INTO config_change_log (key, old_value, new_value, actor, created_at) VALUES ('SOME_SETTING', 'a', 'b', 'user-a', 1700000000)").run()
+async function seedConfigChange() {
+  await seedDbx(dbx).run("INSERT INTO config_change_log (key, old_value, new_value, actor, created_at) VALUES ('SOME_SETTING', 'a', 'b', 'user-a', 1700000000)")
 }
 
 describe('the answer', () => {
@@ -132,7 +131,7 @@ describe('the answer', () => {
 
   it('shows a collector that answers 503: the failure count, the error text and the backoff of the signal that failed', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     const r = await call('GET', PATH)
@@ -147,7 +146,7 @@ describe('the answer', () => {
 
   it('shows the last success and clears the error once the collector answers again', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const spy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     expect((await call('GET', PATH)).body.logs.lastError).toBe('collector answered 503')
@@ -203,7 +202,7 @@ describe('the answer', () => {
 
   it('keeps a URL out of the error text even when the runtime puts it in the error message', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error(`connect failed ${ENDPOINT}/v1/logs?key=secret-value-a`))
     await tick()
     const r = await call('GET', PATH)
@@ -214,7 +213,7 @@ describe('the answer', () => {
 
   it('caps the error text of a transport failure', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error('x'.repeat(500)))
     await tick()
     const r = await call('GET', PATH)
@@ -225,7 +224,7 @@ describe('the answer', () => {
     envFile.OTEL_EXPORTER_OTLP_ENDPOINT = ENDPOINT
     envFile.OTEL_EXPORTER_OTLP_HEADERS = 'x-key-a=secret-value-a'
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     const r = await call('GET', PATH)
@@ -314,7 +313,7 @@ describe('a problem of a configuration that is no longer in force', () => {
 describe('the error text', () => {
   it('replaces EVERY URL in one message, not only the first', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error(`first ${ENDPOINT}/v1/logs then ${ENDPOINT}/v1/other?key=secret-value-a done`))
     await tick()
     const r = await call('GET', PATH)
@@ -324,7 +323,7 @@ describe('the error text', () => {
 
   it('replaces a URL whose scheme is in capitals', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error('connect failed HTTPS://COLLECTOR.LOCAL/v1/logs?key=secret-value-a'))
     await tick()
     const r = await call('GET', PATH)
@@ -335,7 +334,7 @@ describe('the error text', () => {
 
   it('replaces the URL BEFORE the cap: one that starts near the end is not left as a fragment', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     // The URL starts at character 194; cut at 200 first it would be the fragment "http:/".
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error(`${'x'.repeat(193)} ${ENDPOINT}/v1/logs?key=secret-value-a`))
     await tick()
@@ -392,7 +391,7 @@ describe('the three signals are independent', () => {
 describe('the overview is a copy', () => {
   it('changing the returned object does not reach the exporter state', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     cfg.OTEL_EXPORTER_OTLP_ENDPOINT = ENDPOINT
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()

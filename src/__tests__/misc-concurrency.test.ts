@@ -174,6 +174,10 @@ describe('B createBackgroundTaskAtomic', () => {
     expect(results.every((r) => r !== null)).toBe(true)
     expect(await getBackgroundTasks('agent-a')).toHaveLength(1)
     expect(await getBackgroundTasks('agent-b')).toHaveLength(1)
+    // Fixed order, which the parallel starts above cannot show: both starts are committed, and a third agent still gets its
+    // slot at a limit of 1, while agent-a stays at its own limit. A count over all agents answers null for agent-c.
+    expect(await createBackgroundTaskAtomic('P3', 'agent-c', 'p', 'bg-P3', 1)).not.toBeNull()
+    expect(await createBackgroundTaskAtomic('P4', 'agent-a', 'p', 'bg-P4', 1)).toBeNull()
   })
 
   it('a finished task no longer counts against the limit', async () => {

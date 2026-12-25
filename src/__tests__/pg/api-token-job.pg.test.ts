@@ -221,6 +221,9 @@ describe('rotation edge cases', () => {
 
   it('two rotations of the same token at once: exactly one wins, the other is "already revoked", one replacement exists', async () => {
     const target = await seed('default', 'admin')
+    // A warm pool: on a cold one the second transaction starts after the first has committed, and the cell is green without
+    // the revoke guard. Four parallel sleeps open the app-role connections first, so the two rotations really overlap.
+    await Promise.all(Array.from({ length: 4 }, () => db.appPool.query('SELECT pg_sleep(0.02)')))
     const results = await Promise.all([1, 2].map(() => failure(runAs.tenant('default', () => rotateApiTokenInScope(target.id, hashOf(), NOW, null)))))
     expect(results.filter((r) => r === undefined)).toHaveLength(1)
     expect(results.filter((r) => r instanceof ApiTokenAlreadyRevokedError)).toHaveLength(1)

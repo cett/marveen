@@ -7,9 +7,9 @@
 // later the context climbed over the threshold again, the pane was mid-turn, and
 // the first block of the new streak was measured from the old clock and became a
 // persistent-block alert at once.
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   decideGate,
   resetStreakIfBelowThreshold,
@@ -19,7 +19,7 @@ import {
 import { readGateRunState, writeGateRunState } from '../web/context-restart-gate-store.js'
 import { reconcileStreakWithContext } from '../web/context-restart-gate-runner.js'
 
-beforeAll(() => { initDatabase(':memory:') })
+useTestDb()
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS

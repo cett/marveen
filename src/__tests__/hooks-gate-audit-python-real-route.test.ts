@@ -7,7 +7,7 @@
 // slice, produced on the same sequence, and what the old differential test proved the route equal to), NOT read back from the
 // route under test. The sequence ends with a deny, the call that flushes the aggregated allow counts (an idle agent's allow counts
 // wait for its next gate call by design, see the runbook). Neutral fixtures only (agent-a).
-// PostgreSQL test mode only (the PG module run): the default suite excludes this file (PORTED in helpers/pg-modules.ts).
+// Runs on PostgreSQL (useTestDb).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import http from 'node:http'
 import { spawn } from 'node:child_process'

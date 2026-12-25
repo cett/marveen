@@ -1,16 +1,12 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createAgentMessage,
   getAgentConversation,
   getAgentConversationThreads,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  process.env.NODE_ENV = 'test'
-  // In-memory DB so the test is idempotent and never touches store/claudeclaw.db.
-  initDatabase(':memory:')
-})
+useTestDb()
 
 // Dashboard messages bug (2026-06-03): the old GET /api/messages?agent=X path
 // fetched the GLOBAL last-N then JS-filtered, so a rarely-active agent's thread
@@ -32,7 +28,9 @@ describe('getAgentConversation', () => {
   it('respects the limit', async () => {
     const a = 'tconv-limit'
     for (let i = 0; i < 5; i++) await createAgentMessage(a, 'marveen', `m${i}`)
-    expect((await getAgentConversation(a, 3)).length).toBe(3)
+    await createAgentMessage('someone-else', 'third', 'newer noise') // newest row, must not take a place in the page
+    const page = await getAgentConversation(a, 3)
+    expect(page.map(m => m.content)).toEqual(['m4', 'm3', 'm2'])
   })
 
   it('caps the limit at 200 and floors it at 1', async () => {
@@ -45,7 +43,10 @@ describe('getAgentConversation', () => {
   it('paginates older with beforeId (scroll-up)', async () => {
     const a = 'tconv-page'
     const ids: number[] = []
-    for (let i = 0; i < 6; i++) ids.push((await createAgentMessage(a, 'marveen', `p${i}`)).id)
+    for (let i = 0; i < 6; i++) {
+      ids.push((await createAgentMessage(a, 'marveen', `p${i}`)).id)
+      await createAgentMessage('someone-else', 'third', `between${i}`) // older-than pages must skip these too
+    }
     // newest-first page of 3 -> the 3 highest ids
     const page1 = await getAgentConversation(a, 3)
     expect(page1.map(m => m.id)).toEqual([ids[5], ids[4], ids[3]])

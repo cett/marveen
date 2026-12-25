@@ -15,6 +15,10 @@ import { currentDbContext, getDbContextStats, resetDbContextForTest, noteTenantR
 import { readBody, setRequestBodyObserver } from '../web/http-helpers.js'
 import { startDbContextReport, DB_CONTEXT_REPORT_INTERVAL_MS } from '../web/db-context-report.js'
 import { logger } from '../logger.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// PostgreSQL only (PORTED). Every test starts on a fresh database (useTestDb), which the cases that call dbx use.
+useTestDb()
 
 const SRC = join(__dirname, '..')
 const ROOT = join(SRC, '..')
@@ -325,8 +329,7 @@ describe('runAsRequest', () => {
   })
 
   it('counts a global viewer as expected, not as unexpected or anonymous', async () => {
-    const { dbx, initDatabase } = await import('../db.js')
-    initDatabase()
+    const { dbx } = await import('../db.js')
     resetDbContextForTest()
     await runAsRequest({ authenticated: true, role: 'viewer', tenantId: null }, async () => { await dbx.get('SELECT 1') })
     expect(getDbContextStats()).toMatchObject({ total: 1, unexpected: 0, anonymous: 0, byJob: { 'http-global-viewer': 1 } })
@@ -334,8 +337,6 @@ describe('runAsRequest', () => {
 
   it('counts a route served without a credential as anonymous, not as unexpected', async () => {
     const { dbx } = await import('../db.js')
-    const { initDatabase } = await import('../db.js')
-    initDatabase()
     resetDbContextForTest()
     await runAsRequest({ authenticated: false, role: undefined, tenantId: 'default' }, async () => { await dbx.get('SELECT 1') })
     expect(getDbContextStats()).toMatchObject({ total: 1, anonymous: 1, unexpected: 0 })
@@ -462,8 +463,7 @@ describe('the hourly report', () => {
     expect(info.mock.calls.some((c) => String(c[1]).includes('no unexpected call'))).toBe(true)
     expect(warn.mock.calls.some((c) => String(c[1]).includes('without a context'))).toBe(false)
 
-    const { initDatabase, dbx } = await import('../db.js')
-    initDatabase()
+    const { dbx } = await import('../db.js')
     await dbx.get('SELECT 1')
     await vi.advanceTimersByTimeAsync(DB_CONTEXT_REPORT_INTERVAL_MS)
     const w = warn.mock.calls.find((c) => String(c[1]).includes('without a context'))

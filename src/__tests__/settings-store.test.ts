@@ -1,38 +1,34 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { getSystemConfig } from '../db.js'
+import { getEffectiveSettingValue, setOverride } from '../settings-store.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Per-test STORE_DIR isolation (test-stability follow-up). STORE_DIR is
-// a module-level const in config.ts, resolved once (from MARVEEN_STORE_DIR)
-// at import time -- a statically imported db.js/settings-store.js would keep
-// pointing at whatever STORE_DIR (and whatever `db` connection) they
-// resolved on the FIRST import, before any test ran. vi.resetModules() +
-// dynamic re-import of BOTH db.js and settings-store.js together (same reset
-// generation) is required, not just one of them: settings-store.js's
-// getSystemConfig/setSystemConfig calls go through db/system-config.js's
-// `db` binding, and that must be the SAME instance db.js's initDatabase()
-// just (re)initialized -- a stale settings-store.js would hold a `db`
-// binding from a previous, possibly-closed connection.
-//
-// Before this, this file shared the real worktree store/ directory with
-// db-system-config.test.ts and settings-route-db-only-write.test.ts across
-// concurrently-running worker processes -- a demonstrated flaky race
-// (reproduced on the pre-this-change baseline too: 4 of 5 stress runs
-// failed there from this exact cross-file contention).
-let dbMod: typeof import('../db.js')
-let settingsMod: typeof import('../settings-store.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'settings-store-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  ;[dbMod, settingsMod] = await Promise.all([import('../db.js'), import('../settings-store.js')])
-  dbMod.initDatabase(':memory:')
+// STORE_DIR is a module-level const in config.ts, read once from MARVEEN_STORE_DIR at import time. The store directory
+// is a throwaway one, set before the static imports above run (vi.hoisted): the legacy-file cells write into it, and
+// the code under test must never touch it.
+const storeDir = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  const dir: string = mkdtempSync(join(tmpdir(), 'settings-store-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return dir
 })
 
-afterEach(() => {
+// Every test starts on a fresh database (useTestDb): the system_config rows of one test never reach the next one.
+useTestDb()
+
+beforeEach(() => {
+  // Each cell creates its own legacy file if it needs one; none may survive into the next cell.
+  rmSync(legacyOverridesPath(), { force: true })
+})
+
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
@@ -47,26 +43,26 @@ function legacyOverridesPath(): string {
 
 describe('settings-store', () => {
   it('falls back to the registry default when no DB and no .env value exist', () => {
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(80)
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#6b7280')
+    expect(getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(80)
+    expect(getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#6b7280')
   })
 
   it('throws for a key not in the registry', () => {
-    expect(() => settingsMod.getEffectiveSettingValue('NOT_A_REAL_KEY')).toThrow()
+    expect(() => getEffectiveSettingValue('NOT_A_REAL_KEY')).toThrow()
   })
 
   it('persists a valid override and resolves it ahead of the default', async () => {
-    const result = await settingsMod.setOverride('KANBAN_WIP_WARN_PCT', 42)
+    const result = await setOverride('KANBAN_WIP_WARN_PCT', 42)
     expect(result.ok).toBe(true)
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(42)
+    expect(getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(42)
   })
 
   it('writes ONLY to system_config -- config-overrides.json is never touched', async () => {
-    await settingsMod.setOverride('KANBAN_WIP_OK_COLOR', '#112233')
+    await setOverride('KANBAN_WIP_OK_COLOR', '#112233')
 
     expect(existsSync(legacyOverridesPath())).toBe(false)
 
-    const row = dbMod.getSystemConfig('KANBAN_WIP_OK_COLOR')
+    const row = getSystemConfig('KANBAN_WIP_OK_COLOR')
     expect(row?.value).toBe('#112233')
     expect(row?.source).toBe('db')
   })
@@ -79,39 +75,39 @@ describe('settings-store', () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(legacyOverridesPath(), JSON.stringify({ KANBAN_WIP_OK_COLOR: '#legacy1' }))
 
-    expect(dbMod.getSystemConfig('KANBAN_WIP_OK_COLOR')).toBeUndefined()
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#6b7280')
+    expect(getSystemConfig('KANBAN_WIP_OK_COLOR')).toBeUndefined()
+    expect(getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#6b7280')
   })
 
   it('a DB value resolves correctly even while an unrelated legacy config-overrides.json file exists on disk', async () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(legacyOverridesPath(), JSON.stringify({ KANBAN_WIP_OK_COLOR: '#111111' }))
 
-    await settingsMod.setOverride('KANBAN_WIP_OK_COLOR', '#222222')
+    await setOverride('KANBAN_WIP_OK_COLOR', '#222222')
 
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#222222')
+    expect(getEffectiveSettingValue('KANBAN_WIP_OK_COLOR')).toBe('#222222')
   })
 
   it('rejects an invalid value and does not change the effective value', async () => {
-    await settingsMod.setOverride('KANBAN_WIP_WARN_PCT', 50) // baseline valid override
-    const result = await settingsMod.setOverride('KANBAN_WIP_WARN_PCT', 0) // 0 disallowed (min: 1)
+    await setOverride('KANBAN_WIP_WARN_PCT', 50) // baseline valid override
+    const result = await setOverride('KANBAN_WIP_WARN_PCT', 0) // 0 disallowed (min: 1)
     expect(result.ok).toBe(false)
     // rollback: the earlier valid override must still be in effect, not 0
     // and not silently reset to the registry default either.
-    expect(settingsMod.getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(50)
+    expect(getEffectiveSettingValue('KANBAN_WIP_WARN_PCT')).toBe(50)
   })
 
   it('rejects an unknown key without writing to system_config', async () => {
-    const result = await settingsMod.setOverride('NOT_A_REAL_KEY', 'x')
+    const result = await setOverride('NOT_A_REAL_KEY', 'x')
     expect(result.ok).toBe(false)
-    expect(dbMod.getSystemConfig('NOT_A_REAL_KEY')).toBeUndefined()
+    expect(getSystemConfig('NOT_A_REAL_KEY')).toBeUndefined()
   })
 
   it('setOverride does not write to config-overrides.json even when an unrelated legacy file exists', async () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(legacyOverridesPath(), JSON.stringify({ KANBAN_WIP_WARN_PCT: 33 }))
 
-    await settingsMod.setOverride('KANBAN_WIP_OK_COLOR', '#abcdef')
+    await setOverride('KANBAN_WIP_OK_COLOR', '#abcdef')
 
     const onDisk = JSON.parse(readFileSync(legacyOverridesPath(), 'utf-8'))
     expect(onDisk).toEqual({ KANBAN_WIP_WARN_PCT: 33 })

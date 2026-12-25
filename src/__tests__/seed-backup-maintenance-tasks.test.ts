@@ -1,8 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { getScheduleFromDb, upsertSchedule, seedScheduleIfAbsent } from '../db.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The schedule files directory is computed from HOME when scheduled-tasks-io.ts is imported, and the store directory
+// when config.ts is: both are pointed at a temporary directory before the imports run.
+const HOME = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'seed-bm-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = dir
+  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  return { dir, previous }
+})
+
+afterAll(() => {
+  if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
+  delete process.env['MARVEEN_STORE_DIR']
+  rmSync(HOME.dir, { recursive: true, force: true })
+})
 
 // The nightly backup and the memory maintenance ship as LLM-free command tasks.
 // Guards two things: the shipped shape (what a fresh install gets, rendered the
@@ -90,15 +110,12 @@ describe('seed task shape', () => {
 })
 
 describe('seeding into the schedules DB', () => {
-  let tmp: string
-  let prevHome: string | undefined
-  let dbMod: typeof import('../db.js')
-  let io: typeof import('../web/scheduled-tasks-io.js')
+  useTestDb()
 
-  /** Install the two seed dirs into the tmp HOME the way update.sh does. */
+  /** Install the two seed dirs into the temporary HOME the way update.sh does. */
   function installSeeds(): void {
     for (const name of ['nightly-backup', 'memory-maintenance']) {
-      const target = join(tmp, '.claude', 'scheduled-tasks', name)
+      const target = join(HOME.dir, '.claude', 'scheduled-tasks', name)
       mkdirSync(target, { recursive: true })
       for (const f of readdirSync(join(SEED, name))) {
         writeFileSync(join(target, f), render(join(SEED, name, f), '/opt/marveen'))
@@ -106,35 +123,25 @@ describe('seeding into the schedules DB', () => {
     }
   }
 
-  beforeEach(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'seed-bm-'))
-    prevHome = process.env['HOME']
-    process.env['HOME'] = tmp
-    process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-    vi.resetModules()
-    dbMod = await import('../db.js')
-    dbMod.initDatabase(':memory:')
-    io = await import('../web/scheduled-tasks-io.js')
+  // registered after useTestDb(): the database of the test is open when this runs
+  beforeEach(() => {
+    // an empty task directory for every test, never the operator's own
+    expect(io.SCHEDULED_TASKS_DIR.startsWith(HOME.dir + sep)).toBe(true)
+    rmSync(join(HOME.dir, '.claude'), { recursive: true, force: true })
     installSeeds()
-  })
-
-  afterEach(() => {
-    if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-    delete process.env['MARVEEN_STORE_DIR']
-    rmSync(tmp, { recursive: true, force: true })
   })
 
   it('a fresh install gets both as command rows with no prompt and the rendered command', async () => {
     expect(await io.seedSchedulesFromFilesIfEmpty()).toBe(2)
 
-    const backup = await dbMod.getScheduleFromDb('nightly-backup')
+    const backup = await getScheduleFromDb('nightly-backup')
     expect(backup).toMatchObject({
       type: 'command', prompt: '', enabled: 1, agent: 'main-agent',
       schedule: '0 3 * * *', timeout_ms: 120000, fail_threshold: 1, status: 'live', tenant_id: 'default',
       command: "bash '/opt/marveen/scripts/backup.sh'",
     })
 
-    const maint = await dbMod.getScheduleFromDb('memory-maintenance')
+    const maint = await getScheduleFromDb('memory-maintenance')
     expect(maint).toMatchObject({
       type: 'command', prompt: '', enabled: 1, agent: 'main-agent',
       schedule: '15 3 * * *', timeout_ms: 480000, fail_threshold: 1, status: 'live',
@@ -148,41 +155,40 @@ describe('seeding into the schedules DB', () => {
   })
 
   it('an existing install keeps its own rows untouched and gains nothing from the files', async () => {
-    const custom = await dbMod.upsertSchedule('nightly-backup', {
+    const custom = await upsertSchedule('nightly-backup', {
       prompt: 'operator prompt', description: 'my backup', schedule: '30 1 * * *', agent: 'someone',
       type: 'command', enabled: false, skip_if_busy: false, force_send: false,
       command: 'bash /srv/my-backup.sh', timeout_ms: 900000, fail_threshold: 3,
       status: 'live', tenant_id: null,
     })
-    const before = { ...await dbMod.getScheduleFromDb('nightly-backup') }
+    const before = { ...await getScheduleFromDb('nightly-backup') }
 
     expect(await io.seedSchedulesFromFilesIfEmpty()).toBe(0)
 
-    expect(await dbMod.getScheduleFromDb('nightly-backup')).toEqual(before)
-    expect(await dbMod.getScheduleFromDb('nightly-backup')).toMatchObject({ command: 'bash /srv/my-backup.sh', schedule: '30 1 * * *', enabled: 0 })
+    expect(await getScheduleFromDb('nightly-backup')).toEqual(before)
+    expect(await getScheduleFromDb('nightly-backup')).toMatchObject({ command: 'bash /srv/my-backup.sh', schedule: '30 1 * * *', enabled: 0 })
     expect(custom.id).toBe('nightly-backup')
     // The table was not empty, so the memory-maintenance file is not imported either.
-    expect(await dbMod.getScheduleFromDb('memory-maintenance')).toBeUndefined()
+    expect(await getScheduleFromDb('memory-maintenance')).toBeUndefined()
   })
 
   it('a row for one seeded task survives even when the other is absent (insert-or-ignore)', async () => {
-    const seedIfAbsent = dbMod.seedScheduleIfAbsent
-    await dbMod.upsertSchedule('memory-maintenance', {
+    await upsertSchedule('memory-maintenance', {
       prompt: 'kept', description: 'mine', schedule: '45 4 * * *', agent: 'someone',
       type: 'task', enabled: true, skip_if_busy: true, force_send: false,
       status: 'live', tenant_id: null,
     })
-    const before = { ...await dbMod.getScheduleFromDb('memory-maintenance') }
+    const before = { ...await getScheduleFromDb('memory-maintenance') }
 
     const task = io.listScheduledTasksFromFiles().find(t => t.name === 'memory-maintenance')
     expect(task).toBeDefined()
-    expect(await seedIfAbsent('memory-maintenance', {
+    expect(await seedScheduleIfAbsent('memory-maintenance', {
       prompt: task!.prompt, description: task!.description, schedule: task!.schedule, agent: task!.agent,
       type: task!.type ?? 'task', enabled: task!.enabled, tenant_id: null,
       skip_if_busy: false, force_send: false,
       command: task!.command ?? null, timeout_ms: task!.timeoutMs ?? null, fail_threshold: task!.failThreshold ?? null,
     })).toBe(false)
 
-    expect(await dbMod.getScheduleFromDb('memory-maintenance')).toEqual(before)
+    expect(await getScheduleFromDb('memory-maintenance')).toEqual(before)
   })
 })

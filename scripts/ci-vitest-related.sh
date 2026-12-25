@@ -14,7 +14,9 @@
 #     (none found is a failure)
 #   - otherwise: `vitest related <files> --run --passWithNoTests` (no test reaching the files is no failure)
 #
-# Usage: scripts/ci-vitest-related.sh <base-sha>
+# Usage: scripts/ci-vitest-related.sh <base-sha> [vitest arguments...]
+# The arguments after the base go to every vitest call, whichever branch makes it: the CI job passes --shard=i/N, so
+# the shards split the same file list instead of each running all of it.
 # The runner is scripts/vitest-guard.py by default: vitest under a time limit (600 s for `related`, 1800 s for the
 # whole suite), the whole process group killed when it is over, so a hung run cannot hold the job and leave workers
 # behind. VITEST_CMD overrides the runner; the tests use it to record the call.
@@ -23,9 +25,10 @@ set -euo pipefail
 
 BASE_SHA="${1:-}"
 if [[ -z "${BASE_SHA}" ]]; then
-  echo "usage: $0 <base-sha>" >&2
+  echo "usage: $0 <base-sha> [vitest arguments...]" >&2
   exit 2
 fi
+shift
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VITEST_CMD="${VITEST_CMD:-python3 ${SCRIPT_DIR}/vitest-guard.py --}"
 
@@ -37,11 +40,12 @@ if [[ -z "${CHANGED}" ]]; then
   exit 0
 fi
 
-# A change that decides how every test runs: no import graph can narrow it down.
-if grep -qE '^(vitest\.(config|workspace|setup)[^/]*|vite\.config\.[^/]*|package\.json|package-lock\.json|tsconfig[^/]*\.json)$' <<<"${CHANGED}"; then
+# A change that decides how every test runs: no import graph can narrow it down (the config's own helpers and the global
+# setups are in no test's graph either).
+if grep -qE '^(vitest\.(config|workspace|setup)[^/]*|vite\.config\.[^/]*|package\.json|package-lock\.json|tsconfig[^/]*\.json|src/__tests__/helpers/(vitest-env|pg-global-setup-optional)\.ts|src/__tests__/pg/global-setup\.ts)$' <<<"${CHANGED}"; then
   echo "ci-vitest-related: test configuration or dependencies changed, running the whole suite."
   # shellcheck disable=SC2086
-  exec ${VITEST_CMD} run
+  exec ${VITEST_CMD} run "$@"
 fi
 
 # TypeScript/JavaScript sources and tests only; node_modules/dist never appear in a diff, agents/ is excluded by vitest.
@@ -68,4 +72,4 @@ echo "ci-vitest-related: running the tests that reach $(wc -l <<<"${FILES}" | tr
 sed 's/^/  /' <<<"${FILES}"
 # One word per line -> the argument list (paths in this repo contain no spaces).
 # shellcheck disable=SC2086
-exec ${VITEST_CMD} related $(tr '\n' ' ' <<<"${FILES}") --run --passWithNoTests
+exec ${VITEST_CMD} related $(tr '\n' ' ' <<<"${FILES}") --run --passWithNoTests "$@"

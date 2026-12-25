@@ -1,12 +1,13 @@
-import { describe, it, expect, beforeAll } from 'vitest'
-import { initDatabase, searchArtifactsByVector } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { searchArtifactsByVector } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   createArtifact, listArtifacts, getArtifact, deleteArtifact, storeArtifactEmbedding,
   getArtifactStats, renameArtifact, ARTIFACT_TITLE_MAX_LENGTH, ArtifactConflictError,
 } from '../db/artifacts.js'
-// One database for the whole file: the cases build on each other (an UPSERT after the first insert), so the
-// per-test reset of useTestDb does not fit here.
-beforeAll(() => { initDatabase(':memory:') })
+// Every case gets its own database (useTestDb): no case reads a row another case wrote. The UPSERT cases repeat the
+// first insert they build on.
+useTestDb()
 
 describe('createArtifact cloud_url UPSERT', () => {
   const CLOUD_URL = 'https://cloud.example.test/artifacts/unique-abc'
@@ -21,6 +22,10 @@ describe('createArtifact cloud_url UPSERT', () => {
   })
 
   it('second POST with same cloud_url updates in place (updated=true, single row)', async () => {
+    await createArtifact({
+      agent_id: 'agent-a', title: 'Cloud artifact v1', kind: 'html',
+      content: Buffer.from('<h1>v1</h1>'), source: 'cloud:artifact', cloud_url: CLOUD_URL,
+    })
     const r2 = await createArtifact({
       agent_id: 'agent-a', title: 'Cloud artifact v2', kind: 'html',
       content: Buffer.from('<h1>v2</h1>'), source: 'cloud:artifact', cloud_url: CLOUD_URL,
@@ -345,7 +350,9 @@ describe('listArtifacts', () => {
   })
 
   it('does not include content column in list results', async () => {
+    await createArtifact({ agent_id: 'agent-a', title: 'No content column', kind: 'text', content: Buffer.from('c') })
     const rows = await listArtifacts({ agent: 'agent-a' })
+    expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
       expect((row as unknown as Record<string, unknown>).content).toBeUndefined()
     }
@@ -556,10 +563,14 @@ describe('createArtifact cloud_slug: the backfill marker does not outlive a newe
   })
 
   it('a backfill write sets the marker again, and an explicit backfill:false does not keep it', async () => {
+    // An unmarked cloud row first (a live publish), then the backfill write goes through the merge branch and marks it.
+    const first = await createArtifact({ ...base, title: 'Live first', content: Buffer.from('<p>live page</p>') })
+    expect(await metaOf(first.id)).not.toHaveProperty('backfill')
     const again = await createArtifact({
       ...base, title: 'Read back again', content: Buffer.from('<p>second reading</p>'),
       meta: { version: 4, sha256: 'b'.repeat(64), backfill: true },
     })
+    expect(again).toEqual({ id: first.id, updated: true })
     expect((await metaOf(again.id)).backfill).toBe(true)
 
     await createArtifact({ ...base, title: 'Explicit', content: Buffer.from('<p>x</p>'), meta: { backfill: false } })

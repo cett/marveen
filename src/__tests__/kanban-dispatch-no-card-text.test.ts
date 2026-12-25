@@ -1,20 +1,20 @@
 // The kanban dispatch message names the card and says where to read it; it carries neither the title nor the
 // description (it goes out in the main agent's name, so the receiver reads it as a trusted peer). The card is
 // read through GET /api/kanban/:id, which holds the tenant line like every other route that takes a card id.
-// Real in-memory database, the gate chain of web.ts in miniature.
+// Real database, the gate chain of web.ts in miniature.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, insertApiToken, createKanbanCard, createLabel, addLabelToCard, archiveKanbanCard,
-  addKanbanComment, getKanbanComments, getLabelsForCard, getKanbanCard,
+  createTenant, insertApiToken, createKanbanCard, createLabel, addLabelToCard, archiveKanbanCard, addKanbanComment, getKanbanComments, getLabelsForCard, getKanbanCard, dbx,
 } from '../db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban, buildKanbanDispatchContent, DISPATCH_SAFE_CARD_ID_RE } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -35,11 +35,9 @@ const NOW = () => Math.floor(Date.now() / 1000)
 // The gate of web.ts in miniature, from an already resolved principal.
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -81,12 +79,13 @@ const alpha = async () => tokenAuth('tok-alpha') // fleet_agent, tenant default
 const acmeUser = () => session('agent', 'acme') // tenant user of acme
 const admin = async () => tokenAuth('the-file-token')
 
-const messages = () => getDb().prepare('SELECT to_agent, from_agent, content FROM agent_messages').all() as
+const messages = async () => (await dbx.all('SELECT to_agent, from_agent, content FROM agent_messages')) as
   { to_agent: string; from_agent: string; content: string }[]
-const dispatchedAt = (id: string) => (getDb().prepare('SELECT dispatched_at FROM kanban_cards WHERE id = ?').get(id) as { dispatched_at: number | null }).dispatched_at
+const dispatchedAt = async (id: string) => ((await dbx.get('SELECT dispatched_at FROM kanban_cards WHERE id = ?', id)) as { dispatched_at: number | null }).dispatched_at
+
+useTestDb()
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'alpha' })
   await createKanbanCard({ id: CARD, title: HOSTILE_TITLE, description: HOSTILE_DESC, assignee: 'alpha', priority: 'urgent', tenant_id: 'default' })
@@ -100,7 +99,7 @@ describe('the dispatch message does not carry the card text', () => {
   it('a card moved to in_progress wakes the assignee with the id, the assignee, the priority and the read command only', async () => {
     const res = await callAs(await admin(), 'POST', `/api/kanban/${CARD}/move`, { status: 'in_progress' })
     expect(res.status).toBe(200)
-    const sent = messages()
+    const sent = await messages()
     expect(sent).toHaveLength(1)
     expect(sent[0].to_agent).toBe('alpha')
     expect(sent[0].from_agent).toBe('main-agent')
@@ -116,7 +115,7 @@ describe('the dispatch message does not carry the card text', () => {
     expect(text).not.toContain('</untrusted>')
     expect(text).not.toContain('evil.example')
     expect(text).not.toContain('curl https')
-    expect(dispatchedAt(CARD)).not.toBeNull()
+    expect(await dispatchedAt(CARD)).not.toBeNull()
   })
 
   it('a card whose id is not a plain token sends nothing and is not marked as dispatched', async () => {
@@ -124,8 +123,8 @@ describe('the dispatch message does not carry the card text', () => {
     await createKanbanCard({ id: odd, title: 'imported', assignee: 'alpha', tenant_id: 'default' })
     const res = await callAs(await admin(), 'POST', `/api/kanban/${encodeURIComponent(odd)}/move`, { status: 'in_progress' })
     expect(res.status).toBe(200)
-    expect(messages()).toEqual([])
-    expect(dispatchedAt(odd)).toBeNull()
+    expect(await messages()).toEqual([])
+    expect(await dispatchedAt(odd)).toBeNull()
   })
 
   it('the builder takes no title or description, and an unknown priority becomes normal', () => {

@@ -11,23 +11,22 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 
 import {
-  initDatabase, db, createTenant, setTenantAgentAvailability,
+  dbx, createTenant, setTenantAgentAvailability,
   INFLIGHT_HEAD_MAX, INFLIGHT_PREVIEW_MAX, INFLIGHT_TURN_TTL_SECONDS,
   beginInflightTurn, endInflightTurn, inflightReplay, consumeInflightTurn, sweepInflightTurns,
   classifyPromptSource, extractMsgId, buildPreview, shouldReplayInflightTurn,
 } from '../db.js'
 import { tryHandleAgentInflightTurn } from '../web/routes/agent-inflight-turn.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 const T0 = 1_800_000_000
 const HASH = 'a1b2c3d4e5f60718'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
-
 const begin = async (agent: string, head: string, now = T0) => beginInflightTurn(agent, { head, prompt_hash: HASH, now })
-const rowCount = () => (db.prepare('SELECT COUNT(*) AS n FROM agent_inflight_turns').get() as { n: number }).n
+const rowCount = async (): Promise<number> => Number((await dbx.get<{ n: number }>('SELECT COUNT(*) AS n FROM agent_inflight_turns'))!.n)
 
 describe('classifyPromptSource / extractMsgId / buildPreview (pure)', () => {
   it('tells the four sources apart', () => {
@@ -99,7 +98,7 @@ describe('end (the Stop hook) is what keeps a finished turn quiet', () => {
     await begin('agent-a', 'finished work')
     expect(await endInflightTurn('agent-a')).toBe(true)
     expect((await inflightReplay('agent-a', 'startup', T0 + 1)).additionalContext).toBeNull()
-    expect(rowCount()).toBe(0)
+    expect(await rowCount()).toBe(0)
   })
 
   it('ending a turn that was never begun is a harmless false', async () => {
@@ -116,7 +115,7 @@ describe('end (the Stop hook) is what keeps a finished turn quiet', () => {
   it('a new prompt supersedes the previous row: one row per agent, the newest text wins', async () => {
     await begin('agent-a', 'first prompt', T0)
     await begin('agent-a', 'second prompt', T0 + 10)
-    expect(rowCount()).toBe(1)
+    expect(await rowCount()).toBe(1)
     const text = (await inflightReplay('agent-a', 'startup', T0 + 20)).additionalContext!
     expect(text).toContain('second prompt')
     expect(text).not.toContain('first prompt')
@@ -201,7 +200,7 @@ describe('orphan sweep', () => {
     await begin('agent-a', 'old', T0)
     await begin('agent-b', 'young', T0 + INFLIGHT_TURN_TTL_SECONDS + 100)
     // the begin of agent-b swept agent-a's expired row
-    expect(rowCount()).toBe(1)
+    expect(await rowCount()).toBe(1)
     expect((await inflightReplay('agent-b', 'startup', T0 + INFLIGHT_TURN_TTL_SECONDS + 101)).additionalContext).toContain('young')
   })
 
@@ -221,14 +220,14 @@ describe('tenants', () => {
     await setTenantAgentAvailability('tenant-y', 'agent-shared', true)
   })
 
-  const tenantOf = (agent: string) =>
-    (db.prepare('SELECT tenant_id FROM agent_inflight_turns WHERE agent_id = ?').get(agent) as { tenant_id: string | null }).tenant_id
+  const tenantOf = async (agent: string): Promise<string | null> =>
+    (await dbx.get<{ tenant_id: string | null }>('SELECT tenant_id FROM agent_inflight_turns WHERE agent_id = ?', agent))!.tenant_id
 
   it('stamps the one tenant a single-tenant agent serves, and default for a fleet-internal one', async () => {
     await begin('agent-a', 'x')
     await begin('agent-b', 'y')
-    expect(tenantOf('agent-a')).toBe('tenant-x')
-    expect(tenantOf('agent-b')).toBe('default')
+    expect(await tenantOf('agent-a')).toBe('tenant-x')
+    expect(await tenantOf('agent-b')).toBe('default')
   })
 
   it('an agent that BECAME shared after the begin gets no stored preview either (decided at replay, not only at begin)', async () => {
@@ -243,8 +242,8 @@ describe('tenants', () => {
 
   it('a shared agent keeps NO prompt text and its tenant stays NULL (unresolved), not default', async () => {
     await begin('agent-shared', 'tenant-x private request text')
-    expect(tenantOf('agent-shared')).toBeNull()
-    const stored = db.prepare('SELECT preview FROM agent_inflight_turns WHERE agent_id = ?').get('agent-shared') as { preview: string | null }
+    expect(await tenantOf('agent-shared')).toBeNull()
+    const stored = (await dbx.get<{ preview: string | null }>('SELECT preview FROM agent_inflight_turns WHERE agent_id = ?', 'agent-shared'))!
     expect(stored.preview).toBeNull()
     const text = (await inflightReplay('agent-shared', 'startup', T0 + 1)).additionalContext!
     expect(text).toContain('MEGSZAKADT TURN')
@@ -327,7 +326,7 @@ describe('HTTP: validation', () => {
       expect(r.status).toBe(400)
       expect(r.body).toMatchObject({ error: 'invalid_value', field })
     }
-    expect(rowCount()).toBe(0)
+    expect(await rowCount()).toBe(0)
   })
 
   it('accepts a head of exactly the maximum length', async () => {
@@ -353,7 +352,7 @@ describe('HTTP: validation', () => {
     expect((await call('POST', P('nobody', 'begin'), { prompt_head: 'x', prompt_hash: HASH })).status).toBe(400)
     expect((await call('GET', P('%00evil', 'replay'))).status).toBe(400)
     expect((await call('GET', P('%E0%A4%A', 'replay'))).status).toBe(400)
-    expect(rowCount()).toBe(0)
+    expect(await rowCount()).toBe(0)
   })
 
   it('does not handle other paths or the wrong method for an action', async () => {

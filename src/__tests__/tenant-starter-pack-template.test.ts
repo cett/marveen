@@ -1,15 +1,34 @@
 // The starter pack template is shipped to every install: it must name no person, no fleet agent,
 // no host path and no chat, must scope its data to the tenant, and must stay quiet unless the
 // runner hands it a delivery instruction. Plus the memory scoping the prompt relies on.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
 import { renderStarterPrompt } from '../web/tenant-starter-pack.js'
 import { BOT_NAME, MAIN_AGENT_ID, OWNER_NAME } from '../config.js'
 import { listAgentNames } from '../web/agent-config.js'
+import { createTenant, dbx } from '../db.js'
+import * as memories from '../web/routes/memories.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The roster and the names above come from the project root, so a temporary HOME does not change what they list.
+const HOME = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'starter-mem-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = dir
+  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  return { dir, previous }
+})
+
+afterAll(() => {
+  if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
+  delete process.env['MARVEEN_STORE_DIR']
+  rmSync(HOME.dir, { recursive: true, force: true })
+})
 
 const DIR = join(__dirname, '..', '..', 'templates', 'tenant-starter-pack', 'daily-summary')
 const body = readFileSync(join(DIR, 'SKILL.md'), 'utf-8')
@@ -60,33 +79,15 @@ describe('template content', () => {
 })
 
 describe('memory scoping the prompt depends on', () => {
-  let tmp: string
-  let prevHome: string | undefined
-  let dbMod: typeof import('../db.js')
-  let memories: typeof import('../web/routes/memories.js')
+  useTestDb()
 
   beforeEach(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'starter-mem-'))
-    prevHome = process.env['HOME']
-    process.env['HOME'] = tmp
-    process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-    vi.resetModules()
-    dbMod = await import('../db.js')
-    dbMod.initDatabase(':memory:')
-    memories = await import('../web/routes/memories.js')
-    await dbMod.createTenant('acme', 'Acme')
-  })
-  afterEach(() => {
-    if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-    delete process.env['MARVEEN_STORE_DIR']
-    rmSync(tmp, { recursive: true, force: true })
+    await createTenant('acme', 'Acme')
   })
 
   async function call(method: string, path: string, body: object | undefined, principal: object) {
-    const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-    const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
-    req.method = method; req.headers = {}; req.destroy = () => {}
-    setImmediate(() => { req.emit('data', buf); req.emit('end') })
+    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+    const req = Object.assign(Readable.from(chunks), { method, headers: {} as Record<string, string> })
     const out: { status: number; body: unknown } = { status: 200, body: {} }
     const res = {
       writeHead(s: number) { out.status = s },
@@ -101,13 +102,14 @@ describe('memory scoping the prompt depends on', () => {
 
   const sharedToken = { role: 'admin', tenantId: null, auth: { kind: 'token' } }
   const tenantUser = { role: 'agent', tenantId: 'acme', auth: { kind: 'session', user: 'acme-user' } }
-  const tenantOf = (id: number) => (dbMod.getDb().prepare('SELECT tenant_id FROM memories WHERE id = ?').get(id) as { tenant_id: string }).tenant_id
+  const tenantOf = async (id: number) =>
+    (await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM memories WHERE id = ?', id))?.tenant_id
 
   it('the shared token writes into the tenant named by ?tenant=, and into default without it', async () => {
     const scoped = await call('POST', '/api/memories?tenant=acme', { agent_id: 'acme-lead', content: 'scoped note' }, sharedToken)
     const bare = await call('POST', '/api/memories', { agent_id: 'acme-lead', content: 'bare note' }, sharedToken)
-    expect(tenantOf(scoped.body['id'] as number)).toBe('acme')
-    expect(tenantOf(bare.body['id'] as number)).toBe('default')
+    expect(await tenantOf(scoped.body['id'] as number)).toBe('acme')
+    expect(await tenantOf(bare.body['id'] as number)).toBe('default')
   })
 
   it('the query the prompt sends returns the tenant rows only, not the same agent\'s default rows', async () => {
@@ -120,6 +122,6 @@ describe('memory scoping the prompt depends on', () => {
 
   it('a tenant user\'s own write lands in the user\'s tenant whatever ?tenant= says', async () => {
     const r = await call('POST', '/api/memories?tenant=default', { agent_id: 'acme-lead', content: 'mine' }, tenantUser)
-    expect(tenantOf(r.body['id'] as number)).toBe('acme')
+    expect(await tenantOf(r.body['id'] as number)).toBe('acme')
   })
 })

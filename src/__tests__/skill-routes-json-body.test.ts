@@ -1,12 +1,13 @@
 // A JSON body that is not an object (null, an array, a string, a number) answered 500 internal_error on five skills
 // routes: JSON.parse('null') is null and the first field read threw. They share one guard now: 400 invalid_value with the
 // hint "Body must be a JSON object". Text that is not JSON still answers parse_error, and an object still reaches the
-// route's own validation. Real in-memory SQLite and the real route handler; only the on-disk regeneration is stubbed.
+// route's own validation. Real database and the real route handler; only the on-disk regeneration is stubbed.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, createSkill, submitPendingRevision, dbx } from '../db.js'
+import { Readable } from 'node:stream'
+import { createSkill, submitPendingRevision } from '../db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/skill-regen.js')>()),
@@ -19,17 +20,16 @@ const SYSTEM = { kind: 'system' as const, id: null }
 const PLAIN = '---\nname: x\ndescription: d\n---\nbody\n'
 const ID = 'global/json-body'
 
+const { dbx } = useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createSkill({ id: ID, name: 'json-body', description: 'd', content: PLAIN, tenant_id: 'fleet', is_global: true }, SYSTEM)
 })
 
 async function call(method: string, path: string, rawBody: string) {
   const buf = Buffer.from(rawBody)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
-  req.method = method
-  req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
+  // a stream that holds the body until it is read: the route may ask the database before it reads it
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { method, headers: {} as Record<string, string> })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = { status: 200, body: null as any }
   const res = {

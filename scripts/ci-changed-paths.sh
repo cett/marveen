@@ -25,9 +25,9 @@
 # checks that read those trees as a whole take seconds and run in scripts/ci-tree-guards.sh whenever the Python tests
 # are skipped.
 #
-# The `pg` group: every file under src/ (the PORTED test files run only in the PG module run, so a source change must
-# reach it), the inputs that PORTED tests read from outside src/ (listed in in_pg_group), vitest*.config.ts, the package
-# files, and .github/workflows/ci.yml.
+# The `pg` group: every file under src/ (pg-suite runs the PostgreSQL tests and the app-role run of the database tests,
+# so a source change must reach it), the inputs that the database tests read from outside src/ (listed in in_pg_group),
+# vitest*.config.ts, the package files, and .github/workflows/ci.yml.
 
 set -u
 
@@ -94,15 +94,15 @@ in_pg_group() {
     vitest.config.ts|vitest.pg*.config.ts|package.json|package-lock.json|.github/workflows/ci.yml) return 0 ;;
     # the PostgreSQL restore drill and its test (the test lives under scripts/, outside the PG test directory)
     scripts/pg-restore-drill.sh|scripts/__tests__/pg-restore-drill.pg.test.ts) return 0 ;;
-    # the hook that the PORTED hooks-watchdog-facts test reads as text (it lives under scripts/, outside src/)
+    # the hook that the hooks-watchdog-facts database test reads as text (it lives under scripts/, outside src/)
     scripts/hooks/context-watchdog.py) return 0 ;;
-    # the inputs that PORTED tests read as text from outside src/ (the audit-retention and gate-audit tests, the i18n
+    # the inputs that database tests read as text from outside src/ (the audit-retention and gate-audit tests, the i18n
     # contracts, the user guide's settings table). The push to develop runs the PG job unconditionally: it is the final net.
     scripts/hooks/gate_audit_lib.py|scripts/__tests__/gate-audit-lib.test.py) return 0 ;;
     docs/user-guide/en/11-settings.md|docs/user-guide/hu/11-beallitasok.md) return 0 ;;
     web/lang/en.js|web/lang/hu.js) return 0 ;;
   esac
-  # The PORTED test files are all under src/ (the first case of this function), so the PORTED list needs no parsing here.
+  # The database test files are all under src/ (the first case of this function).
   return 1
 }
 

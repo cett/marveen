@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  compareVersions, getClaudeUpdateStatus, rolloutStep, ROLLOUT_MAX_ATTEMPTS, ROLLOUT_STAGGER_MS,
+  compareVersions, ensureClaudeUpdateTask, getClaudeUpdateStatus, rolloutStep, ROLLOUT_MAX_ATTEMPTS, ROLLOUT_STAGGER_MS,
   CLAUDE_UPDATE_STALE_DAYS, type ClaudeUpdatePaths, type RolloutDeps, type RolloutTarget,
 } from '../web/claude-update.js'
+import * as dbMod from '../db.js'
+import { testDdl, useTestDb } from './helpers/with-test-db.js'
 
 let tmp: string
 let paths: ClaudeUpdatePaths
@@ -204,19 +206,15 @@ describe('getClaudeUpdateStatus', () => {
 })
 
 describe('ensureClaudeUpdateTask', () => {
-  let dbMod: typeof import('../db.js')
-  let mod: typeof import('../web/claude-update.js')
+  // A fresh database per test (useTestDb): the schedules row of one test never reaches the next.
+  const { dbx } = useTestDb()
 
-  beforeEach(async () => {
-    vi.resetModules()
-    dbMod = await import('../db.js')
-    dbMod.initDatabase(':memory:')
-    mod = await import('../web/claude-update.js')
+  beforeEach(() => {
     mkdirSync(join(tmp, 'store'), { recursive: true })
   })
 
   it('inserts the weekly Monday 06:00 command task once, pointing at the install dir', async () => {
-    expect(await mod.ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(true)
+    expect(await ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(true)
     expect(await dbMod.getScheduleFromDb('claude-update')).toMatchObject({
       type: 'command', prompt: '', enabled: 1, agent: 'main-agent', schedule: '0 6 * * 1',
       timeout_ms: 600000, fail_threshold: 1, status: 'live', tenant_id: 'default',
@@ -224,13 +222,13 @@ describe('ensureClaudeUpdateTask', () => {
     })
     // the marker keeps a deliberate deletion from coming back at the next boot
     await dbMod.deleteSchedule('claude-update')
-    expect(await mod.ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(false)
+    expect(await ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(false)
     expect(await dbMod.getScheduleFromDb('claude-update')).toBeUndefined()
   })
 
   it('a failing insert is reported and does not settle the marker, so the next start tries again', async () => {
-    dbMod.getDb().exec('DROP TABLE schedules')
-    await expect(mod.ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).rejects.toThrow()
+    await testDdl(dbx, 'DROP TABLE schedules')
+    await expect(ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).rejects.toThrow()
     expect(existsSync(join(tmp, 'store', 'claude-update.seeded'))).toBe(false)
   })
 
@@ -241,7 +239,7 @@ describe('ensureClaudeUpdateTask', () => {
       status: 'live', tenant_id: null,
     })
     const before = { ...await dbMod.getScheduleFromDb('claude-update') }
-    expect(await mod.ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(false)
+    expect(await ensureClaudeUpdateTask(join(tmp, 'store'), '/opt/marveen', 'main-agent')).toBe(false)
     expect(await dbMod.getScheduleFromDb('claude-update')).toEqual(before)
   })
 })

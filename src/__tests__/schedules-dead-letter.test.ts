@@ -1,12 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { rmSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
 import type { RouteContext } from '../web/routes/types.js'
+import * as route from '../web/routes/schedules.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// GET /api/schedules/dead-letter: scheduled occurrences that did not run. Real database (fresh :memory: per test),
+// GET /api/schedules/dead-letter: scheduled occurrences that did not run. Real database (fresh one per test),
 // real route and tenant helpers; only the heavy schedule-runner module and the agent runner are stubbed.
 
 vi.mock('../logger.js', () => ({
@@ -19,39 +20,33 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: () => ({ lastTickMs: null, ageSeconds: null, stale: true }),
 }))
 
-let dbMod: typeof import('../db.js')
-let conn: typeof import('../db/connection.js')
-let route: typeof import('../web/routes/schedules.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'dead-letter-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  conn = await import('../db/connection.js')
-  dbMod.initDatabase(':memory:')
-  route = await import('../web/routes/schedules.js')
+// config.ts reads the store directory when it is imported, so the temporary one is set before the imports run
+const STORE = vi.hoisted(() => {
+  const dir = (require('node:fs') as typeof import('node:fs')).mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'dead-letter-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return { dir }
 })
 
-afterEach(() => {
-  vi.restoreAllMocks()
+const { dbx } = useTestDb()
+
+afterEach(() => { vi.restoreAllMocks() })
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
+  rmSync(STORE.dir, { recursive: true, force: true })
 })
 
 const NOW = Date.now()
 const DAY = 86_400_000
 
-function addSchedule(id: string, tenant: string): void {
-  conn.db.prepare("INSERT INTO schedules (id, schedule, agent, tenant_id) VALUES (?, '0 9 * * *', 'agent-a', ?)").run(id, tenant)
+async function addSchedule(id: string, tenant: string): Promise<void> {
+  await dbx.run("INSERT INTO schedules (id, schedule, agent, tenant_id) VALUES (?, '0 9 * * *', 'agent-a', ?)", id, tenant)
 }
-function addRun(name: string, status: string, ageMs: number, agent = 'agent-a'): void {
-  conn.db.prepare('INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, ?)').run(name, agent, NOW - ageMs, status)
+async function addRun(name: string, status: string, ageMs: number, agent = 'agent-a'): Promise<void> {
+  await dbx.run('INSERT INTO task_runs (name, agent, ts, status) VALUES (?, ?, ?, ?)', name, agent, NOW - ageMs, status)
 }
-function addPending(task: string, reason: string, lastAgoMs: number): void {
-  conn.db.prepare('INSERT INTO pending_task_retries (task_name, agent_name, first_attempt, last_attempt, attempt_count, last_reason) VALUES (?, ?, ?, ?, 3, ?)')
-    .run(task, 'agent-a', NOW - lastAgoMs - 1000, NOW - lastAgoMs, reason)
+async function addPending(task: string, reason: string, lastAgoMs: number): Promise<void> {
+  await dbx.run('INSERT INTO pending_task_retries (task_name, agent_name, first_attempt, last_attempt, attempt_count, last_reason) VALUES (?, ?, ?, ?, 3, ?)',
+    task, 'agent-a', NOW - lastAgoMs - 1000, NOW - lastAgoMs, reason)
 }
 
 interface Out { status: number; body: unknown }
@@ -79,9 +74,9 @@ const body = (o: Out): Body => o.body as Body
 
 describe('the rows', () => {
   it('lists exactly the non-start statuses, never fired or fired_late', async () => {
-    addSchedule('task-a', 'default')
+    await addSchedule('task-a', 'default')
     for (const s of ['fired', 'fired_late', 'missed', 'lost', 'error', 'skipped', 'skipped_disabled', 'skipped_not_live', 'skipped_tenant_mismatch', 'skipped_author_inactive', 'skipped_author_unverifiable', 'missing-retrying']) {
-      addRun('task-a', s, 1000)
+      await addRun('task-a', s, 1000)
     }
     const o = await get('/api/schedules/dead-letter')
     expect(o.status).toBe(200)
@@ -90,16 +85,16 @@ describe('the rows', () => {
   })
 
   it('a run row carries exactly kind, task, agent, ts, status', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 5000)
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 5000)
     const item = body(await get('/api/schedules/dead-letter')).items[0]!
     expect(Object.keys(item).sort()).toEqual(['agent', 'kind', 'status', 'task', 'ts'])
     expect(item).toMatchObject({ kind: 'run', task: 'task-a', agent: 'agent-a', status: 'missed' })
   })
 
   it('a pending row carries exactly kind, task, agent, the attempt times and counts, the reason and the alert stamp', async () => {
-    addSchedule('task-a', 'default')
-    addPending('task-a', 'giveup', 2000)
+    await addSchedule('task-a', 'default')
+    await addPending('task-a', 'giveup', 2000)
     const item = body(await get('/api/schedules/dead-letter')).items[0]!
     expect(Object.keys(item).sort()).toEqual(
       ['agent', 'alert_sent_at', 'attempt_count', 'first_attempt', 'kind', 'last_attempt', 'reason', 'task'])
@@ -108,8 +103,8 @@ describe('the rows', () => {
 
   it('shows the pending reasons as stored (giveup, lane-busy, lost-injection)', async () => {
     for (const [i, reason] of ['giveup', 'lane-busy', 'lost-injection'].entries()) {
-      addSchedule(`task-${i}`, 'default')
-      addPending(`task-${i}`, reason, 1000 * (i + 1))
+      await addSchedule(`task-${i}`, 'default')
+      await addPending(`task-${i}`, reason, 1000 * (i + 1))
     }
     const reasons = body(await get('/api/schedules/dead-letter')).items.map((i) => i['reason'])
     expect(reasons).toEqual(['giveup', 'lane-busy', 'lost-injection'])
@@ -122,10 +117,10 @@ describe('the rows', () => {
   })
 
   it('runs and pending rows are merged newest first', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 9000)
-    addRun('task-a', 'error', 1000)
-    addPending('task-a', 'giveup', 5000)
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 9000)
+    await addRun('task-a', 'error', 1000)
+    await addPending('task-a', 'giveup', 5000)
     const order = body(await get('/api/schedules/dead-letter')).items.map((i) => i['kind'] === 'run' ? i['status'] : 'pending')
     expect(order).toEqual(['error', 'pending', 'missed'])
   })
@@ -133,23 +128,23 @@ describe('the rows', () => {
 
 describe('window and limit', () => {
   it('days narrows the run window; the default is 7 days', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 2 * DAY)
-    addRun('task-a', 'error', 8 * DAY)
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 2 * DAY)
+    await addRun('task-a', 'error', 8 * DAY)
     expect(body(await get('/api/schedules/dead-letter')).items.map((i) => i['status'])).toEqual(['missed'])
     expect(body(await get('/api/schedules/dead-letter?days=1')).items).toEqual([])
     expect(body(await get('/api/schedules/dead-letter?days=10')).items.map((i) => i['status'])).toEqual(['missed', 'error'])
   })
 
   it('a pending row older than the window is still listed (it is open now)', async () => {
-    addSchedule('task-a', 'default')
-    addPending('task-a', 'giveup', 20 * DAY)
+    await addSchedule('task-a', 'default')
+    await addPending('task-a', 'giveup', 20 * DAY)
     expect(body(await get('/api/schedules/dead-letter?days=1')).items).toHaveLength(1)
   })
 
   it('limit cuts the list and sets truncated; exactly limit rows is not truncated', async () => {
-    addSchedule('task-a', 'default')
-    for (let i = 1; i <= 5; i++) addRun('task-a', 'missed', i * 1000)
+    await addSchedule('task-a', 'default')
+    for (let i = 1; i <= 5; i++) await addRun('task-a', 'missed', i * 1000)
     const cut = body(await get('/api/schedules/dead-letter?limit=3'))
     expect(cut.items).toHaveLength(3)
     expect(cut.truncated).toBe(true)
@@ -159,10 +154,10 @@ describe('window and limit', () => {
   })
 
   it('the cut keeps the newest rows across both halves', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 9000)
-    addRun('task-a', 'error', 3000)
-    addPending('task-a', 'giveup', 1000)
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 9000)
+    await addRun('task-a', 'error', 3000)
+    await addPending('task-a', 'giveup', 1000)
     const o = body(await get('/api/schedules/dead-letter?limit=2'))
     expect(o.truncated).toBe(true)
     expect(o.items.map((i) => i['kind'] === 'run' ? i['status'] : 'pending')).toEqual(['pending', 'error'])
@@ -205,8 +200,8 @@ describe('a repeated days or limit', () => {
   })
 
   it('each parameter once, in any order, is the answer it always was', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 2 * DAY)
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 2 * DAY)
     for (const qs of ['days=2&limit=5', 'limit=5&days=2']) {
       const o = await get(`/api/schedules/dead-letter?${qs}`)
       expect(o.status).toBe(200)
@@ -265,15 +260,15 @@ describe('parseDeadLetterParams (pure)', () => {
 })
 
 describe('tenant isolation', () => {
-  beforeEach(() => {
-    addSchedule('task-a', 'tenant-a')
-    addSchedule('task-b', 'tenant-b')
-    addRun('task-a', 'missed', 1000)
-    addRun('task-b', 'error', 2000)
-    addRun('task-gone', 'lost', 3000) // its schedule was deleted
-    addPending('task-a', 'giveup', 4000)
-    addPending('task-b', 'lane-busy', 5000)
-    addPending('task-gone', 'lost-injection', 6000)
+  beforeEach(async () => {
+    await addSchedule('task-a', 'tenant-a')
+    await addSchedule('task-b', 'tenant-b')
+    await addRun('task-a', 'missed', 1000)
+    await addRun('task-b', 'error', 2000)
+    await addRun('task-gone', 'lost', 3000) // its schedule was deleted
+    await addPending('task-a', 'giveup', 4000)
+    await addPending('task-b', 'lane-busy', 5000)
+    await addPending('task-gone', 'lost-injection', 6000)
   })
 
   const tasks = (o: Out): string[] => body(o).items.map((i) => String(i['task'])).sort()
@@ -284,9 +279,9 @@ describe('tenant isolation', () => {
   })
 
   it('the two author statuses follow the same tenant filter: a tenant caller sees only their own, an admin sees both', async () => {
-    addRun('task-a', 'skipped_author_inactive', 7000)
-    addRun('task-b', 'skipped_author_unverifiable', 8000)
-    addRun('task-gone', 'skipped_author_inactive', 9000)
+    await addRun('task-a', 'skipped_author_inactive', 7000)
+    await addRun('task-b', 'skipped_author_unverifiable', 8000)
+    await addRun('task-gone', 'skipped_author_inactive', 9000)
     const statusesOf = (o: Out): string[] => body(o).items.filter((i) => i['kind'] === 'run').map((i) => `${String(i['task'])}|${String(i['status'])}`).sort()
     expect(statusesOf(await get('/api/schedules/dead-letter', 'viewer', 'tenant-a'))).toEqual(['task-a|missed', 'task-a|skipped_author_inactive'])
     expect(statusesOf(await get('/api/schedules/dead-letter', 'viewer', 'tenant-b'))).toEqual(['task-b|error', 'task-b|skipped_author_unverifiable'])
@@ -315,7 +310,7 @@ describe('tenant isolation', () => {
   })
 
   it('the limit counts after the tenant filter (another tenant\'s newer rows cannot crowd the caller out)', async () => {
-    for (let i = 0; i < 5; i++) addRun('task-b', 'missed', 100 + i)
+    for (let i = 0; i < 5; i++) await addRun('task-b', 'missed', 100 + i)
     const o = body(await get('/api/schedules/dead-letter?limit=1', 'viewer', 'tenant-a'))
     expect(o.items).toHaveLength(1)
     expect(o.items[0]!['task']).toBe('task-a')
@@ -326,8 +321,8 @@ describe('tenant isolation', () => {
   })
 
   it('a default-tenant schedule is visible to the default-tenant caller', async () => {
-    addSchedule('task-d', 'default')
-    addRun('task-d', 'missed', 500)
+    await addSchedule('task-d', 'default')
+    await addRun('task-d', 'missed', 500)
     expect(tasks(await get('/api/schedules/dead-letter', 'viewer', 'default'))).toEqual(['task-d'])
   })
 })
@@ -341,7 +336,7 @@ describe('routing', () => {
   })
 
   it('a schedule really named dead-letter is still reachable on its sub-routes (runs)', async () => {
-    addSchedule('dead-letter', 'default')
+    await addSchedule('dead-letter', 'default')
     const o = await get('/api/schedules/dead-letter/runs')
     expect(o.status).toBe(200)
     expect(Array.isArray(o.body)).toBe(true)
@@ -366,12 +361,15 @@ describe('routing', () => {
   })
 
   it('writes nothing: the tables are unchanged after a read', async () => {
-    addSchedule('task-a', 'default')
-    addRun('task-a', 'missed', 1000)
-    addPending('task-a', 'giveup', 1000)
-    const count = (t: string): number => (conn.db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get() as { c: number }).c
-    const before = [count('task_runs'), count('pending_task_retries'), count('schedules')]
+    await addSchedule('task-a', 'default')
+    await addRun('task-a', 'missed', 1000)
+    await addPending('task-a', 'giveup', 1000)
+    // the row count and the xmin of every row: an update in place changes the second, not the first
+    const snapshot = async (): Promise<unknown[]> => Promise.all(['task_runs', 'pending_task_retries', 'schedules'].map((t) =>
+      dbx.all(`SELECT xmin::text AS xmin FROM ${t} ORDER BY 1`)))
+    const before = await snapshot()
+    expect(before.map((rows) => (rows as unknown[]).length)).toEqual([1, 1, 1])
     await get('/api/schedules/dead-letter')
-    expect([count('task_runs'), count('pending_task_retries'), count('schedules')]).toEqual(before)
+    expect(await snapshot()).toEqual(before)
   })
 })

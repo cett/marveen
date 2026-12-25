@@ -1,15 +1,15 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
-import { initDatabase, getDb, appendTaskRun, upsertOtelSpan, getOtelTrace } from '../db.js'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { appendTaskRun, upsertOtelSpan, getOtelTrace } from '../db.js'
 import { collectRegistryMetrics, resetMetricValues } from '../otel-metrics.js'
 import { recordMessageDelivered, countExportFailure, countExportRejected } from '../otel-signals.js'
 import { recordMessageFailure } from '../web/message-router.js'
+import { seedDbx, testDdl, useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => initDatabase(':memory:'))
+// Every test starts on a fresh database (useTestDb), so no queue table needs clearing between tests.
+const { dbx } = useTestDb()
+
 beforeEach(() => {
   resetMetricValues()
-  getDb().exec('DELETE FROM agent_messages')
-  getDb().exec('DELETE FROM incoming_events')
-  getDb().exec('DELETE FROM gate_decision_counts')
 })
 
 const metric = async (name: string) => (await collectRegistryMetrics()).find((m) => m.name === name)
@@ -33,10 +33,11 @@ describe('scheduled runs', () => {
 describe('inter-agent messages', () => {
   it('reads queue depth and oldest pending age from the table, and counts neither content nor agents', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
-    const ins = getDb().prepare("INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES ('a', 'b', 'secret text', ?, ?)")
-    ins.run('pending', nowSec - 120)
-    ins.run('pending', nowSec - 30)
-    ins.run('done', nowSec - 500)
+    const ins = (status: string, createdAt: number) => seedDbx(dbx).run(
+      "INSERT INTO agent_messages (from_agent, to_agent, content, status, created_at) VALUES ('a', 'b', 'secret text', ?, ?)", status, createdAt)
+    await ins('pending', nowSec - 120)
+    await ins('pending', nowSec - 30)
+    await ins('done', nowSec - 500)
     expect((await points('marveen.agent_messages.pending'))[0].asDouble).toBe(2)
     expect((await points('marveen.agent_messages.oldest_pending_age'))[0].asDouble).toBeGreaterThanOrEqual(120)
     expect(JSON.stringify(await collectRegistryMetrics())).not.toContain('secret text')
@@ -76,11 +77,12 @@ describe('inter-agent messages', () => {
 describe('Telegram channel events', () => {
   it('exposes counts per status and the oldest pending age, never content or user names', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
-    const ins = getDb().prepare(
-      "INSERT INTO incoming_events (source, update_id, chat_id, user_id, username, message_id, kind, content, meta, status, created_at) VALUES ('telegram', ?, 1, 2, 'some_user', 3, 'text', 'hello private text', '{}', ?, ?)")
-    ins.run(1, 'pending', nowSec - 90)
-    ins.run(2, 'delivered', nowSec - 10)
-    ins.run(3, 'delivered', nowSec - 5)
+    const ins = (updateId: number, status: string, createdAt: number) => seedDbx(dbx).run(
+      "INSERT INTO incoming_events (source, update_id, chat_id, user_id, username, message_id, kind, content, meta, status, created_at) VALUES ('telegram', ?, 1, 2, 'some_user', 3, 'text', 'hello private text', '{}', ?, ?)",
+      updateId, status, createdAt)
+    await ins(1, 'pending', nowSec - 90)
+    await ins(2, 'delivered', nowSec - 10)
+    await ins(3, 'delivered', nowSec - 5)
     const byStatus = Object.fromEntries((await points('marveen.channel.events')).map((p) => [attrMap(p).status, p.asDouble]))
     expect(byStatus).toEqual({ pending: 1, delivered: 2 })
     expect((await points('marveen.channel.handoff.oldest_pending_age'))[0].asDouble).toBeGreaterThanOrEqual(90)
@@ -112,10 +114,11 @@ describe('exporter health counters', () => {
 })
 
 describe('marveen.gate.decisions (written by the gate hooks)', () => {
-  function seedCount(gate: string, decision: string, reason: string, count: number, firstAt = 1_700_000_000) {
-    getDb().prepare(
+  async function seedCount(gate: string, decision: string, reason: string, count: number, firstAt = 1_700_000_000) {
+    await seedDbx(dbx).run(
       'INSERT INTO gate_decision_counts (gate, decision, reason, count, first_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(gate, decision, reason, count, firstAt, firstAt)
+      gate, decision, reason, count, firstAt, firstAt,
+    )
   }
 
   it('is absent while no gate has counted anything', async () => {
@@ -123,8 +126,8 @@ describe('marveen.gate.decisions (written by the gate hooks)', () => {
   })
 
   it('is a cumulative monotonic sum with one point per gate, decision and reason', async () => {
-    seedCount('destructive-gate', 'allow', '', 120)
-    seedCount('destructive-gate', 'deny', 'denied', 3, 1_700_000_500)
+    await seedCount('destructive-gate', 'allow', '', 120)
+    await seedCount('destructive-gate', 'deny', 'denied', 3, 1_700_000_500)
     const m = (await metric('marveen.gate.decisions'))!
     expect(m.sum?.isMonotonic).toBe(true)
     expect(m.sum?.aggregationTemporality).toBe(2)
@@ -139,18 +142,18 @@ describe('marveen.gate.decisions (written by the gate hooks)', () => {
   })
 
   it('starts each series at the time of its first decision, not at the process start', async () => {
-    seedCount('secret-read-gate', 'allow', '', 5, 1_700_000_000)
+    await seedCount('secret-read-gate', 'allow', '', 5, 1_700_000_000)
     const [p] = await points('marveen.gate.decisions')
     expect(p.startTimeUnixNano).toBe('1700000000000000000')
   })
 
   it('is skipped, not fatal, when the table cannot be read', async () => {
-    getDb().exec('ALTER TABLE gate_decision_counts RENAME TO gate_decision_counts_gone')
+    await testDdl(dbx, 'ALTER TABLE gate_decision_counts RENAME TO gate_decision_counts_gone')
     try {
       await expect(collectRegistryMetrics()).resolves.toBeInstanceOf(Array)
       expect(await metric('marveen.gate.decisions')).toBeUndefined()
     } finally {
-      getDb().exec('ALTER TABLE gate_decision_counts_gone RENAME TO gate_decision_counts')
+      await testDdl(dbx, 'ALTER TABLE gate_decision_counts_gone RENAME TO gate_decision_counts')
     }
   })
 })

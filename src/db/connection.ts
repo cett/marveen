@@ -245,7 +245,7 @@ export function initProcessDatabase(dbPathOverride?: string): void {
     }
   }
   db = new Database(dbPath)
-  // the same values as initDatabase() (a cell compares the two); one loop, the dialect ratchet counts the calls
+  // the same values as initDatabase() (a cell compares the two)
   for (const setting of PROCESS_PRAGMAS) db.pragma(isMemory && setting.startsWith('mmap_size') ? 'mmap_size = 0' : setting)
   if (!isMemory) tightenDbPermissions(dbPath)
   // before the migrations, for the reason initDatabase() gives (the 2026-08-28 outage: a table rebuild reparses the schema)

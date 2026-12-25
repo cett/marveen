@@ -4,7 +4,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 // @ts-expect-error -- plain .mjs hook script, no types
 import { gateDecision, allowlistBashSegmentAllowed } from '../../scripts/self-pace-gate.mjs'
 import { agentGetsGovernanceGates, ensureGovernanceGateCommands } from '../web/agent-scaffold.js'
-import { initDatabase, getPendingMessages } from '../db.js'
+import { createAgentMessage, getPendingMessages } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   checkEgressAllowlistBaseline,
   VENDOR_HOSTS_TARGET,
@@ -313,7 +314,7 @@ describe('gate wiring: MultiEdit reaches the hook (fork addition)', () => {
 })
 
 describe('baseline: the report is a QUEUED message, not only a callback', () => {
-  beforeEach(() => { initDatabase(':memory:') })
+  useTestDb()
   const queued = async () => (await getPendingMessages(MAIN_AGENT_ID)).filter((m) => m.from_agent === 'system')
   // The notify callback is synchronous and queueAllowlistReport is async, as in production: keep every
   // queueing promise and settle them before looking at the queue.
@@ -326,6 +327,8 @@ describe('baseline: the report is a QUEUED message, not only a callback', () => 
     const { createHash } = await import('node:crypto')
     checkEgressAllowlistBaseline(store, notify)
     await settled()
+    // a system message for another agent is not part of the main agent's queue
+    await createAgentMessage('system', 'agent-b', 'other queue')
     expect(await queued()).toHaveLength(0)
     const bytes = JSON.stringify({ domains: ['a.example', 'b.example', 'evil.example'] })
     writeFileSync(join(store, ['egress', 'allowlist'].join('-') + '.json'), bytes)

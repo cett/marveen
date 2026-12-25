@@ -7,14 +7,14 @@
 //
 // The unit cells load the modules in a fresh graph (the mount directory is read when secret-resolver.ts loads). The process
 // cells run the three operator CLIs as child processes with a clean environment and no MARVEEN_STORE_DIR (naming a store is the
-// caller-named exemption, a different rule). The store of the checkout is compared before and after: nothing is created.
+// caller-named exemption, a different rule). They run from a private copy of the sources: its install store must not appear.
 //
 // Privacy: neutral fixtures only (host-a, user-a, secret-a, db-a).
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -282,17 +282,39 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
 
 // The operator CLIs (agent-tokens, dashboard-user, regen-skills) refuse before their bodies, and exit at once when a layer is
 // unreadable. Clean environment: no URL, the caller's HOME and .env directory are empty, no MARVEEN_STORE_DIR.
+//
+// They run from a private copy of the sources, so their install store is <copy>/store and nobody else writes there. The
+// checkout's own store/ is shared by every test file running in parallel (some create and remove it on purpose), so a
+// before/after comparison of it can fail on another file's work.
+let treeDir: string | undefined
+
+function cliTree(): string {
+  if (treeDir) return treeDir
+  treeDir = mkdtempSync(join(tmpdir(), 'pg-url-states-tree-'))
+  for (const dir of ['src', 'scripts']) {
+    cpSync(join(ROOT, dir), join(treeDir, dir), { recursive: true, filter: (src) => !/^(__tests__|__pycache__)$/.test(basename(src)) })
+  }
+  for (const file of ['package.json', 'tsconfig.json']) copyFileSync(join(ROOT, file), join(treeDir, file))
+  symlinkSync(join(ROOT, 'node_modules'), join(treeDir, 'node_modules'))
+  return treeDir
+}
+
+afterAll(() => {
+  if (treeDir) rmSync(treeDir, { recursive: true, force: true })
+})
+
 function runCli(script: string, secretDir: string) {
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '', HOME: home, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir }
-  return spawnSync(TSX, [join(ROOT, script), '--main-agent-id', 'probe-agent'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 120_000 })
+  const tree = cliTree()
+  // every run starts without a store, so a failure names the CLI that made one
+  rmSync(join(tree, 'store'), { recursive: true, force: true })
+  return spawnSync(TSX, [join(tree, script), '--main-agent-id', 'probe-agent'], { cwd: tree, encoding: 'utf-8', env, timeout: 120_000 })
 }
 
-function checkoutStore(): string[] | null {
-  const dir = join(ROOT, 'store')
-  return existsSync(dir) ? readdirSync(dir).sort() : null
-}
+/** The install store of the copy the CLI ran from: removed before each run, and a refusal must not create it. */
+const installStoreExists = () => existsSync(join(cliTree(), 'store'))
 
 describe.each([
   ['agent-tokens', 'scripts/agent-tokens.ts'],
@@ -301,21 +323,19 @@ describe.each([
   ['budget-alert-check', 'scripts/budget-alert-check.ts'],
 ])('the %s CLI as a real process, clean environment', (name, script) => {
   it('an unreadable mount exits 75 at once (no retry) and names the layer', () => {
-    const before = checkoutStore()
     const r = runCli(script, join(root, 'no-mount-here'))
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(75)
     expect(`${r.stdout}${r.stderr}`).toContain('secret mount')
     // a named refusal, not a raw stack from the body
     expect(r.stderr).not.toMatch(/^\s+at /m)
-    expect(checkoutStore()).toEqual(before)
+    expect(installStoreExists()).toBe(false)
   })
 
   it('an absent URL with an existing empty mount exits 78 with the refusal text, and creates nothing in the store', () => {
-    const before = checkoutStore()
     const r = runCli(script, mount)
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
     expect(r.stderr).toContain('this build is PostgreSQL-only')
-    expect(checkoutStore()).toEqual(before)
+    expect(installStoreExists()).toBe(false)
   })
 })
 

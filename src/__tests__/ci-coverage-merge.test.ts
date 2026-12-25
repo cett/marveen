@@ -1,5 +1,6 @@
-// The coverage gate of a push: two part runs write a blob report (the default suite and the PostgreSQL module run), the
-// job `coverage` merges them and enforces the thresholds, and the required context `test` is red unless that passed.
+// The job `vitest` and the coverage gate of a push: the default suite runs in shards, each with its own PostgreSQL, each
+// writes a blob report, the job `coverage` merges them and enforces the thresholds, and the required context `test` is
+// red unless that passed.
 // The `run:` scripts of ci.yml are executed here as they are, and the merge itself is run on a small fixture project, so
 // "a missing blob or a failed merge is red" is shown and not only read off the YAML. No network, no PostgreSQL.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -40,25 +41,21 @@ function exitOf(script: string, env: Record<string, string>, cwd: string = ROOT)
 
 describe('the part switch MARVEEN_COVERAGE_PART', () => {
   it('unset and empty are no part', () => {
-    expect(isCoveragePart('default', {})).toBe(false)
-    expect(isCoveragePart('default', { MARVEEN_COVERAGE_PART: '' })).toBe(false)
+    expect(isCoveragePart('default-1', {})).toBe(false)
+    expect(isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: '' })).toBe(false)
   })
 
-  it('a run is its own part only, and the two PG shards are two parts', () => {
-    expect(isCoveragePart('default', { MARVEEN_COVERAGE_PART: 'default' })).toBe(true)
-    expect(isCoveragePart('default', { MARVEEN_COVERAGE_PART: 'pg-modules-1' })).toBe(false)
-    expect(isCoveragePart('pg-modules-1', { MARVEEN_COVERAGE_PART: 'pg-modules-1' })).toBe(true)
-    expect(isCoveragePart('pg-modules-2', { MARVEEN_COVERAGE_PART: 'pg-modules-1' })).toBe(false)
+  it('a run is its own part only, the two shards are two parts', () => {
+    expect(isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: 'default-1' })).toBe(true)
+    expect(isCoveragePart('default-2', { MARVEEN_COVERAGE_PART: 'default-1' })).toBe(false)
   })
 
   it('an unknown name is an error, not a run that silently writes no blob (the unsharded name is unknown now)', () => {
-    for (const name of ['modules', 'pg-modules']) {
-      expect(() => isCoveragePart('default', { MARVEEN_COVERAGE_PART: name }), name).toThrow(/must be one of default, pg-modules-1, pg-modules-2/)
+    for (const name of ['default', 'pg-modules-1']) {
+      expect(() => isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: name }), name).toThrow(/must be one of default-1, default-2/)
     }
   })
 })
-
-const PG_PARTS = COVERAGE_PARTS.filter((p) => p !== 'default')
 
 interface CoverageCfg {
   provider?: string
@@ -96,76 +93,64 @@ describe('the vitest configs', () => {
     expect(cfg.test.coverage?.reporter).toContain('json-summary')
   })
 
-  it('as the default part it writes the blob and leaves the thresholds to the merge', async () => {
-    const cfg = await loadConfig('vitest.config.ts', 'default')
-    expect(cfg.test.coverage?.thresholds).toBeUndefined()
-    expect(cfg.test.reporters).toContainEqual(blobReporter('default'))
-  })
-
-  it.each(PG_PARTS)('the part name %s does not switch the thresholds of the default config off', async (part) => {
+  it.each(COVERAGE_PARTS)('as the %s part it writes the blob of that name and leaves the thresholds to the merge', async (part) => {
     const cfg = await loadConfig('vitest.config.ts', part)
-    expect(cfg.test.coverage?.thresholds).toBeDefined()
-    expect(cfg.test.reporters).toBeUndefined()
-  })
-
-  it('the PG module run measures the same files as the default suite', async () => {
-    const def = await loadConfig('vitest.config.ts', '')
-    const pg = await loadConfig('vitest.pg-modules.config.ts', '')
-    expect(pg.test.coverage?.provider).toBe(def.test.coverage?.provider)
-    expect(pg.test.coverage?.include).toEqual(def.test.coverage?.include)
-    expect(pg.test.coverage?.exclude).toEqual(def.test.coverage?.exclude)
-  })
-
-  it('without a part the PG module run is not instrumented and writes no blob', async () => {
-    const pg = await loadConfig('vitest.pg-modules.config.ts', '')
-    expect(pg.test.coverage?.enabled).toBeUndefined()
-    expect(pg.test.reporters).toBeUndefined()
-  })
-
-  it.each(PG_PARTS)('as the %s part it is instrumented and writes the blob of that name', async (part) => {
-    const pg = await loadConfig('vitest.pg-modules.config.ts', part)
-    expect(pg.test.coverage?.enabled).toBe(true)
-    expect(pg.test.reporters).toContainEqual(blobReporter(part))
-    expect(pg.test.coverage?.thresholds).toBeUndefined()
+    expect(cfg.test.coverage?.thresholds).toBeUndefined()
+    expect(cfg.test.reporters).toContainEqual(blobReporter(part))
   })
 })
 
-describe('the part runs in ci.yml', () => {
-  const legs = (doc.jobs['pg-suite'] as unknown as { strategy: { matrix: { leg: Array<{ name: string; command: string; coverage?: string }> } } }).strategy.matrix.leg
+describe('the vitest job in ci.yml', () => {
+  interface VitestJob {
+    'timeout-minutes'?: number
+    'continue-on-error'?: unknown
+    if?: string
+    strategy: { 'fail-fast': boolean; matrix: { shard: number[] } }
+    env?: Record<string, string>
+    services?: Record<string, { image?: string }>
+  }
+  const job = doc.jobs.vitest as unknown as VitestJob
+  const shards = job.strategy.matrix.shard
 
-  it('the vitest job is the default part', () => {
-    expect(stepNamed('vitest', 'Coverage').env?.MARVEEN_COVERAGE_PART).toBe('default')
+  it('runs shards 1..N, each once, none of them skippable, and a red one does not cancel the others', () => {
+    expect(shards.length).toBeGreaterThan(1)
+    expect(shards).toEqual(Array.from({ length: shards.length }, (_, i) => i + 1))
+    expect(job.strategy['fail-fast']).toBe(false)
+    expect(job.if).toBeUndefined()
+    expect(job['continue-on-error']).toBeUndefined()
+    for (const step of stepsOf('vitest')) expect(step['continue-on-error'], step.name).toBeUndefined()
   })
 
-  it('on a push each superuser module shard is its own part, and the matrix names every PG part exactly once', () => {
-    const step = stepsOf('pg-suite').find((s) => s.run === '${{ matrix.leg.command }}')
-    expect(step?.env?.MARVEEN_COVERAGE_PART).toBe("${{ github.event_name == 'push' && matrix.leg.coverage || '' }}")
-    expect(legs.flatMap((l) => (l.coverage ? [l.coverage] : []))).toEqual(PG_PARTS)
-    // the part of a leg is the one of its shard number, and only the superuser module run is measured
-    for (const leg of legs) {
-      const shard = /^npm run test:pg-modules -- --shard=(\d+)\//.exec(leg.command)?.[1]
-      expect(leg.coverage, leg.name).toBe(shard === undefined ? undefined : `pg-modules-${shard}`)
-    }
+  it('has a PostgreSQL server of the same image as pg-suite, and names it for the tests', () => {
+    const suite = doc.jobs['pg-suite'] as unknown as VitestJob
+    expect(job.services?.postgres?.image).toBe(suite.services?.postgres?.image)
+    expect(job.env?.MARVEEN_PG_TEST_URL).toBe(suite.env?.MARVEEN_PG_TEST_URL)
+    expect(job.env?.MARVEEN_PG_TEST_URL).toMatch(/^postgres:\/\//)
   })
 
-  it('each part uploads its blob under its own name, a missing file fails the upload, and the download takes all', () => {
+  it('both the pull request step and the push step pass their shard, and only the event decides which one runs', () => {
+    const related = stepNamed('vitest', 'Vitest on the changed files')
+    expect(related.if).toBe("github.event_name == 'pull_request'")
+    expect(related.env?.SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}')
+    expect(related.run).toBe('bash scripts/ci-vitest-related.sh "$BASE_SHA" "--shard=$SHARD"')
+    const full = stepNamed('vitest', 'Coverage')
+    expect(full.if).toBe("github.event_name == 'push'")
+    expect(full.env?.SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}')
+    expect(full.run).toBe('npm run coverage -- "--shard=$SHARD"')
+  })
+
+  it('each shard is the coverage part of its number, and the parts are exactly the shards', () => {
+    expect(stepNamed('vitest', 'Coverage').env?.MARVEEN_COVERAGE_PART).toBe('default-${{ matrix.shard }}')
+    expect(shards.map((n) => `default-${n}`)).toEqual([...COVERAGE_PARTS])
+  })
+
+  it('each shard uploads its blob under its own name, a missing file fails the upload, and the download takes all', () => {
     const download = stepNamed('coverage', 'Download the coverage blobs')
     expect(download.with).toEqual({ pattern: 'coverage-blob-*', path: COVERAGE_BLOB_DIR, 'merge-multiple': true })
-
-    const own = stepNamed('vitest', 'Upload the coverage blob')
-    expect(own.with?.name).toBe('coverage-blob-default')
-    expect(own.with?.path).toBe(`${COVERAGE_BLOB_DIR}/default.json`)
-
-    // the PG legs share one step: its name and path come from the leg, so two shards cannot overwrite each other
-    const shared = stepNamed('pg-suite', 'Upload the coverage blob')
-    expect(shared.if).toBe("github.event_name == 'push' && matrix.leg.coverage")
-    expect(shared.with?.name).toBe('coverage-blob-${{ matrix.leg.coverage }}')
-    expect(shared.with?.path).toBe(`${COVERAGE_BLOB_DIR}/\${{ matrix.leg.coverage }}.json`)
-
-    for (const upload of [own, shared]) {
-      expect(upload.with?.['if-no-files-found']).toBe('error')
-      expect(upload['continue-on-error']).toBeUndefined()
-    }
+    const upload = stepNamed('vitest', 'Upload the coverage blob')
+    expect(upload.with?.name).toBe('coverage-blob-default-${{ matrix.shard }}')
+    expect(upload.with?.path).toBe(`${COVERAGE_BLOB_DIR}/default-\${{ matrix.shard }}.json`)
+    expect(upload.with?.['if-no-files-found']).toBe('error')
   })
 
   it('no step overrides a threshold on the command line', () => {
@@ -175,7 +160,7 @@ describe('the part runs in ci.yml', () => {
 
 describe('the merge job coverage', () => {
   it('waits for every part, runs on a push, and nothing in it may fail quietly', () => {
-    expect(doc.jobs.coverage?.needs).toEqual(['vitest', 'pg-suite'])
+    expect(doc.jobs.coverage?.needs).toEqual(['vitest'])
     expect(doc.jobs.coverage?.if).toBe("github.event_name == 'push'")
     expect(doc.jobs.coverage?.['continue-on-error']).toBeUndefined()
     for (const step of stepsOf('coverage')) expect(step['continue-on-error'], step.name).toBeUndefined()
@@ -211,17 +196,16 @@ describe('the merge job coverage', () => {
 
     const all = Object.fromEntries(COVERAGE_PARTS.map((part) => [part, 'x']))
 
-    it('is green with all three blobs', () => {
+    it('is green with both blobs', () => {
       expect(withBlobs(all)).toBe(0)
     })
     it.each([
-      ['no default blob', { 'pg-modules-1': 'x', 'pg-modules-2': 'x' }],
-      ['no blob of the first PG shard', { default: 'x', 'pg-modules-2': 'x' }],
-      ['no blob of the second PG shard', { default: 'x', 'pg-modules-1': 'x' }],
-      ['an empty blob', { default: 'x', 'pg-modules-1': 'x', 'pg-modules-2': '' }],
+      ['no blob of the first shard', { 'default-2': 'x' }],
+      ['no blob of the second shard', { 'default-1': 'x' }],
+      ['an empty blob', { 'default-1': 'x', 'default-2': '' }],
       ['no blob at all', {}],
-      ['a fourth blob next to the three', { default: 'x', 'pg-modules-1': 'x', 'pg-modules-2': 'x', extra: 'x' }],
-      ['three blobs of which one is not a part', { default: 'x', 'pg-modules-1': 'x', extra: 'x' }],
+      ['a third blob next to the two', { 'default-1': 'x', 'default-2': 'x', extra: 'x' }],
+      ['two blobs of which one is not a part', { 'default-1': 'x', extra: 'x' }],
     ] as Array<[string, Record<string, string>]>)('is red with %s', (_label, blobs) => {
       expect(withBlobs(blobs)).toBe(1)
     })

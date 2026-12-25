@@ -1,28 +1,29 @@
 // The kanban routes that answer with the result of one converted db call (`json(res, await f())`): the body carries
 // the rows themselves. A call that lost its `await` would serialize the Promise as `{}`, which no type check, lint
-// rule or status assertion catches (W3-3 per-await sweep: these six survived every existing test). Real in-memory
-// database, the real route, admin token (same harness as kanban-dispatch-guard-clear.test.ts).
+// rule or status assertion catches (W3-3 per-await sweep: these six survived every existing test). Real database
+// (PostgreSQL module run), the real route, admin token (same harness as kanban-dispatch-guard-clear.test.ts).
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import {
-  initDatabase, createKanbanCard, createLabel, addLabelToCard, addKanbanComment, moveKanbanCard,
+  createKanbanCard, createLabel, addLabelToCard, addKanbanComment, moveKanbanCard,
 } from '../db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 async function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
   const authReq = { headers: { authorization: 'Bearer the-file-token' } } as unknown as http.IncomingMessage
   const auth = await resolveAuth(authReq, new URL('http://x/api/me'), '/api/me', 'GET', 'the-file-token', true)
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: any } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -43,7 +44,6 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
 }
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createKanbanCard({ id: 'parent', title: 'Parent' })
   await createKanbanCard({ id: 'child', title: 'Child', parent_id: 'parent' })
 })

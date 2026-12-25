@@ -3,24 +3,18 @@
 // fields; writes stay admin-only. Real route handlers and the real permission table.
 //
 // Privacy: neutral fixtures only.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RouteContext } from '../web/routes/types.js'
 import { applyRbacGate } from '../web/authz.js'
 import { ALL_ROLES, hasPermission, resolveRequiredPermission, type Role } from '../web/rbac.js'
 import { NON_ADMIN_MARVEEN_FIELDS, NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from '../web/non-admin-views.js'
+import * as marveen from '../web/routes/marveen.js'
+import * as settings from '../web/routes/settings.js'
+import * as registry from '../config-registry.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-let marveen: typeof import('../web/routes/marveen.js')
-let settings: typeof import('../web/routes/settings.js')
-let registry: typeof import('../config-registry.js')
-
-beforeEach(async () => {
-  vi.resetModules()
-  const dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  marveen = await import('../web/routes/marveen.js')
-  settings = await import('../web/routes/settings.js')
-  registry = await import('../config-registry.js')
-})
+// GET /api/marveen reads the agent settings, so the routes run on a real database.
+useTestDb()
 
 async function get(handler: 'marveen' | 'settings', role: Role | undefined) {
   const path = handler === 'marveen' ? '/api/marveen' : '/api/settings'

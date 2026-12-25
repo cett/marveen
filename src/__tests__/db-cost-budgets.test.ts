@@ -1,24 +1,24 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import * as dbMod from '../db.js'
+import { migrateCostBudgetsFromFileAsync } from '../db/cost-budgets.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Per-test STORE_DIR isolation (same pattern as db-system-config.test.ts):
-// each test gets its own module instance since STORE_DIR is a module-level
-// const in config.ts resolved once, at import time.
-let dbMod: typeof import('../db.js')
+// PostgreSQL only (PORTED). Every test starts on a fresh PostgreSQL clone (useTestDb). The file import reads a throwaway
+// costops-config.json in a per-test temp directory, passed to migrateCostBudgetsFromFileAsync: the store's own file is
+// never touched. (The SQLite-side sync importer is a no-op on PostgreSQL; db-cost-budgets-file-import.test.ts covers the
+// same import on the async path too.)
+useTestDb()
+
 let storeDir: string
 
-beforeEach(async () => {
+beforeEach(() => {
   storeDir = mkdtempSync(join(tmpdir(), 'db-cost-budgets-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
 })
 
 afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 
@@ -60,9 +60,9 @@ describe('listCostBudgets / replaceCostBudgets', () => {
   })
 })
 
-describe('migrateCostBudgetsFromFile', () => {
+describe('migrateCostBudgetsFromFileAsync', () => {
   it('returns 0 and writes nothing when the file does not exist', async () => {
-    expect(dbMod.migrateCostBudgetsFromFile()).toBe(0)
+    expect(await migrateCostBudgetsFromFileAsync(costopsPath())).toBe(0)
     expect(await dbMod.listCostBudgets('default')).toEqual([])
   })
 
@@ -76,7 +76,7 @@ describe('migrateCostBudgetsFromFile', () => {
       ],
     }))
 
-    const migrated = dbMod.migrateCostBudgetsFromFile()
+    const migrated = await migrateCostBudgetsFromFileAsync(costopsPath())
 
     expect(migrated).toBe(2)
     const rows = await dbMod.listCostBudgets('default')
@@ -90,20 +90,20 @@ describe('migrateCostBudgetsFromFile', () => {
       version: 1, currency: 'HUF', fixed_costs: [],
       budgets: [{ id: 'global-monthly', amount: 100 }],
     }))
-    dbMod.migrateCostBudgetsFromFile()
+    await migrateCostBudgetsFromFileAsync(costopsPath())
 
     await dbMod.replaceCostBudgets('default', [{ id: 'global-monthly', amount: 999 }])
-    const secondRun = dbMod.migrateCostBudgetsFromFile()
+    const secondRun = await migrateCostBudgetsFromFileAsync(costopsPath())
 
     expect(secondRun).toBe(0)
     expect((await dbMod.listCostBudgets('default'))[0].amount).toBe(999)
   })
 
-  it('skips a corrupt JSON file without throwing', () => {
+  it('skips a corrupt JSON file without throwing', async () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(costopsPath(), 'not valid json')
-    expect(() => dbMod.migrateCostBudgetsFromFile()).not.toThrow()
-    expect(dbMod.migrateCostBudgetsFromFile()).toBe(0)
+    expect(await migrateCostBudgetsFromFileAsync(costopsPath())).toBe(0)
+    expect(await dbMod.listCostBudgets('default')).toEqual([])
   })
 
   it('skips a budgets entry with a missing id or invalid amount, keeps the rest', async () => {
@@ -116,13 +116,13 @@ describe('migrateCostBudgetsFromFile', () => {
         { id: 'ok', amount: 50 },
       ],
     }))
-    expect(dbMod.migrateCostBudgetsFromFile()).toBe(1)
+    expect(await migrateCostBudgetsFromFileAsync(costopsPath())).toBe(1)
     expect(await dbMod.listCostBudgets('default')).toHaveLength(1)
   })
 
-  it('returns 0 when the file has no budgets array (version/currency/fixed_costs only)', () => {
+  it('returns 0 when the file has no budgets array (version/currency/fixed_costs only)', async () => {
     mkdirSync(storeDir, { recursive: true })
     writeFileSync(costopsPath(), JSON.stringify({ version: 1, currency: 'HUF', fixed_costs: [] }))
-    expect(dbMod.migrateCostBudgetsFromFile()).toBe(0)
+    expect(await migrateCostBudgetsFromFileAsync(costopsPath())).toBe(0)
   })
 })

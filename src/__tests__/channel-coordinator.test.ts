@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mapUpdate, getUpdates, TelegramApiError } from '../channel-coordinator/telegram-client.js'
@@ -20,10 +20,24 @@ import {
   reconcilePending,
 } from '../channel-coordinator-main.js'
 import { decideNativeChannelDown } from '../channel-coordinator/liveness.js'
-import { initProcessDatabase, closeDatabase, getDb } from '../db/connection.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { useAccessFile } from './helpers/coordinator-access.js'
 
 useAccessFile()
+useTestDb()
+
+// The database unavailable: every call of the facade rejects (the SQLite version closed the handle instead).
+function dbDown(): void {
+  const down = () => Promise.reject(new Error('database unavailable'))
+  vi.spyOn(dbx, 'get').mockImplementation(down as never)
+  vi.spyOn(dbx, 'all').mockImplementation(down as never)
+  vi.spyOn(dbx, 'run').mockImplementation(down as never)
+  vi.spyOn(dbx, 'exec').mockImplementation(down as never)
+  vi.spyOn(dbx, 'tx').mockImplementation(down as never)
+}
+
+afterEach(() => { vi.restoreAllMocks() })
 
 // ---- mapUpdate (pure normalization) -------------------------------------
 
@@ -86,12 +100,9 @@ describe('mapUpdate', () => {
   })
 })
 
-// ---- ingest (DB layer, in-memory) ---------------------------------------
+// ---- ingest (DB layer) ---------------------------------------------------
 
 describe('ingest', () => {
-  beforeEach(() => { initProcessDatabase(":memory:") })
-  afterEach(() => { closeDatabase() })
-
   const sampleEvent = (update_id: number) => ({
     update_id,
     kind: 'message',
@@ -119,15 +130,14 @@ describe('ingest', () => {
     await markEventDelivered(ins.eventId!, amId)
 
     // agent_messages row created for the main agent, pending, from coordinator
-    const db = getDb()
-    const am = db.prepare('SELECT * FROM agent_messages WHERE id = ?').get(amId) as any
-    expect(am.from_agent).toBe(COORDINATOR_AGENT_ID)
-    expect(am.status).toBe('pending')
-    expect(am.content).toContain('chat_id="1001"')
+    const am = await dbx.get<any>('SELECT * FROM agent_messages WHERE id = ?', amId)
+    expect(am!.from_agent).toBe(COORDINATOR_AGENT_ID)
+    expect(am!.status).toBe('pending')
+    expect(am!.content).toContain('chat_id="1001"')
 
-    const ev = db.prepare('SELECT * FROM incoming_events WHERE id = ?').get(ins.eventId) as any
-    expect(ev.status).toBe('delivered')
-    expect(ev.agent_message_id).toBe(amId)
+    const ev = await dbx.get<any>('SELECT * FROM incoming_events WHERE id = ?', ins.eventId)
+    expect(ev!.status).toBe('delivered')
+    expect(String(ev!.agent_message_id)).toBe(String(amId))
   })
 
   it('offset_persisted_after_processing / restart_resumes_from_persisted_offset', async () => {
@@ -148,18 +158,16 @@ describe('ingest', () => {
   })
 
   it('reconcile_returns_event_with_failed_agent_message (router abandon-window)', async () => {
-    const db = getDb()
     const ins = await insertIncomingEvent('telegram', sampleEvent(301))
     const amId = await createHandoffMessage(buildHandoffContent(sampleEvent(301)))
     await markEventDelivered(ins.eventId!, amId)
     // Router abandoned it after 1h:
-    db.prepare("UPDATE agent_messages SET status = 'failed' WHERE id = ?").run(amId)
+    await dbx.run("UPDATE agent_messages SET status = 'failed' WHERE id = ?", amId)
     const need = await getEventsNeedingHandoff('telegram')
     expect(need.map((e) => e.id)).toContain(ins.eventId)
   })
 
   it('reconcile_excludes_in_flight_and_delivered (no double-delivery)', async () => {
-    const db = getDb()
     // pending handoff (in-flight) -> excluded
     const a = await insertIncomingEvent('telegram', sampleEvent(302))
     const amA = await createHandoffMessage(buildHandoffContent(sampleEvent(302)))
@@ -168,7 +176,7 @@ describe('ingest', () => {
     const b = await insertIncomingEvent('telegram', sampleEvent(303))
     const amB = await createHandoffMessage(buildHandoffContent(sampleEvent(303)))
     await markEventDelivered(b.eventId!, amB)
-    db.prepare("UPDATE agent_messages SET status = 'delivered' WHERE id = ?").run(amB)
+    await dbx.run("UPDATE agent_messages SET status = 'delivered' WHERE id = ?", amB)
 
     const ids = (await getEventsNeedingHandoff('telegram')).map((e) => e.id)
     expect(ids).not.toContain(a.eventId)
@@ -176,29 +184,25 @@ describe('ingest', () => {
   })
 
   it('reconcile re-handoff is idempotent against the source event (dedup still holds)', async () => {
-    const db = getDb()
     const ins = await insertIncomingEvent('telegram', sampleEvent(304))
     const amId1 = await createHandoffMessage(buildHandoffContent(sampleEvent(304)))
     await markEventDelivered(ins.eventId!, amId1)
-    db.prepare("UPDATE agent_messages SET status = 'failed' WHERE id = ?").run(amId1)
+    await dbx.run("UPDATE agent_messages SET status = 'failed' WHERE id = ?", amId1)
     // Simulate a reconcile re-handoff: new agent_message, re-link.
     const amId2 = await createHandoffMessage(buildHandoffContent(sampleEvent(304)))
     await markEventDelivered(ins.eventId!, amId2)
     // Still exactly ONE source event (no duplicate incoming_events row).
-    const count = db.prepare("SELECT COUNT(*) c FROM incoming_events WHERE update_id = 304").get() as { c: number }
-    expect(count.c).toBe(1)
+    const count = await dbx.get<{ c: number }>("SELECT COUNT(*) c FROM incoming_events WHERE update_id = 304")
+    expect(Number(count!.c)).toBe(1)
     // And the event now points at the fresh (pending) handoff.
-    const ev = db.prepare('SELECT agent_message_id FROM incoming_events WHERE id = ?').get(ins.eventId) as any
-    expect(ev.agent_message_id).toBe(amId2)
+    const ev = await dbx.get<any>('SELECT agent_message_id FROM incoming_events WHERE id = ?', ins.eventId)
+    expect(String(ev!.agent_message_id)).toBe(String(amId2))
   })
 })
 
 // ---- processBatch (real branch logic: dedup + handoff + offset) --------
 
 describe('processBatch', () => {
-  beforeEach(() => { initProcessDatabase(":memory:") })
-  afterEach(() => { closeDatabase() })
-
   const rawMessage = (update_id: number, text: string) => ({
     update_id,
     message: {
@@ -211,32 +215,29 @@ describe('processBatch', () => {
   })
 
   it('inserts a new update and hands it off, returning the max update_id', async () => {
-    const db = getDb()
     const maxId = await processBatch([rawMessage(400, 'szia')])
     expect(maxId).toBe(400)
-    const ev = db.prepare('SELECT * FROM incoming_events WHERE update_id = 400').get() as any
-    expect(ev.status).toBe('delivered')
-    expect(ev.agent_message_id).not.toBeNull()
-    const am = db.prepare('SELECT * FROM agent_messages WHERE id = ?').get(ev.agent_message_id) as any
-    expect(am.content).toContain('szia')
+    const ev = await dbx.get<any>('SELECT * FROM incoming_events WHERE update_id = 400')
+    expect(ev!.status).toBe('delivered')
+    expect(ev!.agent_message_id).not.toBeNull()
+    const am = await dbx.get<any>('SELECT * FROM agent_messages WHERE id = ?', ev!.agent_message_id)
+    expect(am!.content).toContain('szia')
   })
 
   it('advances the offset past an unhandled update kind without inserting a row', async () => {
-    const db = getDb()
     const maxId = await processBatch([{ update_id: 401 } as any])
     expect(maxId).toBe(401) // offset still advances past it
-    const count = db.prepare('SELECT COUNT(*) c FROM incoming_events').get() as { c: number }
-    expect(count.c).toBe(0)
+    const count = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM incoming_events')
+    expect(Number(count!.c)).toBe(0)
   })
 
   it('skips re-handoff on a duplicate update_id (dedup) but still advances the offset', async () => {
-    const db = getDb()
     await processBatch([rawMessage(402, 'first')])
-    const before = db.prepare('SELECT COUNT(*) c FROM agent_messages').get() as { c: number }
+    const before = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM agent_messages')
     const maxId = await processBatch([rawMessage(402, 'first')])
-    const after = db.prepare('SELECT COUNT(*) c FROM agent_messages').get() as { c: number }
+    const after = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM agent_messages')
     expect(maxId).toBe(402)
-    expect(after.c).toBe(before.c) // no second handoff
+    expect(Number(after!.c)).toBe(Number(before!.c)) // no second handoff
   })
 
   it('tracks the highest update_id across a mixed batch (not insertion order)', async () => {
@@ -245,7 +246,7 @@ describe('processBatch', () => {
   })
 
   it('a broken DB (insert throws) is caught, the batch stops, and the offset does NOT advance past the update that was not stored', async () => {
-    closeDatabase() // requireDb() now throws inside insertIncomingEvent
+    dbDown() // insertIncomingEvent rejects inside the batch
     await expect(processBatch([rawMessage(420, 'szia')])).resolves.toBeNull()
   })
 })
@@ -253,9 +254,6 @@ describe('processBatch', () => {
 // ---- reconcilePending (no-message-loss replay, wired through the real fn) --
 
 describe('reconcilePending', () => {
-  beforeEach(() => { initProcessDatabase(":memory:") })
-  afterEach(() => { closeDatabase() })
-
   const sampleEvent = (update_id: number) => ({
     update_id,
     kind: 'message',
@@ -269,40 +267,37 @@ describe('reconcilePending', () => {
   })
 
   it('re-hands-off an event that was never handed off (crash between insert and handoff)', async () => {
-    const db = getDb()
     const ins = await insertIncomingEvent('telegram', sampleEvent(500))
     await reconcilePending()
-    const ev = db.prepare('SELECT * FROM incoming_events WHERE id = ?').get(ins.eventId) as any
-    expect(ev.status).toBe('delivered')
-    expect(ev.agent_message_id).not.toBeNull()
+    const ev = await dbx.get<any>('SELECT * FROM incoming_events WHERE id = ?', ins.eventId)
+    expect(ev!.status).toBe('delivered')
+    expect(ev!.agent_message_id).not.toBeNull()
   })
 
   it('tolerates malformed stored meta JSON (falls back to {})', async () => {
-    const db = getDb()
-    db.prepare(`
+    await dbx.run(`
       INSERT INTO incoming_events (source, update_id, chat_id, user_id, kind, content, meta, created_at)
       VALUES ('telegram', 501, 1001, 1001, 'message', 'x', 'not-json{{', ?)
-    `).run(Math.floor(Date.now() / 1000))
+    `, Math.floor(Date.now() / 1000))
     await expect(reconcilePending()).resolves.toBeUndefined()
-    const ev = db.prepare("SELECT * FROM incoming_events WHERE update_id = 501").get() as any
-    expect(ev.status).toBe('delivered')
+    const ev = await dbx.get<any>("SELECT * FROM incoming_events WHERE update_id = 501")
+    expect(ev!.status).toBe('delivered')
   })
 
   it('is a no-op when nothing needs handoff', async () => {
-    const db = getDb()
     await insertIncomingEvent('telegram', sampleEvent(502))
-    const before = db.prepare('SELECT COUNT(*) c FROM agent_messages').get() as { c: number }
+    const before = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM agent_messages')
     await reconcilePending() // re-queues event 502
     await reconcilePending() // second call: 502 is now in-flight (pending) -- no-op
-    const after1 = db.prepare('SELECT COUNT(*) c FROM agent_messages').get() as { c: number }
+    const after1 = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM agent_messages')
     await reconcilePending()
-    const after2 = db.prepare('SELECT COUNT(*) c FROM agent_messages').get() as { c: number }
-    expect(after2.c).toBe(after1.c)
-    expect(before.c).toBe(0)
+    const after2 = await dbx.get<{ c: number }>('SELECT COUNT(*) c FROM agent_messages')
+    expect(Number(after2!.c)).toBe(Number(after1!.c))
+    expect(Number(before!.c)).toBe(0)
   })
 
   it('a query failure (DB unavailable) is caught, not thrown', async () => {
-    closeDatabase()
+    dbDown()
     await expect(reconcilePending()).resolves.toBeUndefined()
   })
 })
@@ -560,4 +555,3 @@ describe('channel-monitor.ts -- restart-parity contract', () => {
     expect(launchctlLines.length).toBeGreaterThan(0)
   })
 })
-

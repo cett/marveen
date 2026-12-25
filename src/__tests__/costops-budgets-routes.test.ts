@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type http from 'node:http'
@@ -20,8 +20,11 @@ const { TMP_ROOT, STORE_DIR } = vi.hoisted(() => {
 vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: STORE_DIR }))
 vi.mock('../config.js', () => ({ PROJECT_ROOT: TMP_ROOT, STORE_DIR }))
 
-import { initDatabase, getDb } from '../db.js'
 import { tryHandleCostopsBudgets } from '../web/routes/costops-budgets.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
+
+// Every test starts on a fresh database (useTestDb).
+const { dbx } = useTestDb()
 
 const COSTOPS_CONFIG_PATH = join(STORE_DIR, 'costops-config.json')
 
@@ -29,9 +32,10 @@ function makeCtx(opts: { method: string; path: string; body?: object; role?: Rou
   ctx: RouteContext; status: () => number; body: () => any
 } {
   const raw = opts.body ? JSON.stringify(opts.body) : ''
-  const em = new EventEmitter() as any
+  // a Readable, not an EventEmitter fired on setImmediate: the route reads the body only after its first database call,
+  // and on PostgreSQL those events are gone by then (the cell would wait for an 'end' that never comes again)
+  const em = Readable.from(raw ? [Buffer.from(raw)] : []) as any
   em.headers = {}
-  setImmediate(() => { if (raw) em.emit('data', Buffer.from(raw)); em.emit('end') })
   let code = 200
   let resBody = ''
   const res = {
@@ -56,7 +60,6 @@ function makeCtx(opts: { method: string; path: string; body?: object; role?: Rou
 
 beforeEach(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
   try { rmSync(COSTOPS_CONFIG_PATH) } catch { /* fine */ }
 })
 
@@ -105,10 +108,10 @@ describe('costops budgets route -- CRUD', () => {
     }).ctx)
 
     const nowSec = Math.floor(Date.now() / 1000)
-    getDb().prepare(`
+    await seedDbx(dbx).run(`
       INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, tenant_id)
       VALUES ('agent-a', 'sess-1', ?, 900, 100, 'default')
-    `).run(nowSec)
+    `, nowSec)
 
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/costops/budgets', role: 'admin' })
     await tryHandleCostopsBudgets(ctx)

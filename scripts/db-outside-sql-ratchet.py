@@ -16,8 +16,7 @@ growing while it is being drained:
 
 What is left in the baseline has a note saying why it is not a plain move into src/db/ (a separate
 connection, a separate process, the migration runner, an operator CLI). It does not judge a use, only
-that the total does not grow. The dialect ratchet (sqlite-dialect-ratchet.py) looks at what the SQL says;
-this one looks at where the call sits.
+that the total does not grow. It looks at where the call sits, not at what the SQL says.
 
 Usage:
     python3 db-outside-sql-ratchet.py            # check (exit 1 on growth / a new file)

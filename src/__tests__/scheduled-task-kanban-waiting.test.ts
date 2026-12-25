@@ -1,12 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
-  initDatabase,
   createKanbanCard,
   getKanbanCard,
   findActiveKanbanCardByTitle,
   markScheduledTaskKanbanWaiting,
   archiveKanbanCard,
 } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // Tests for the post-fire timeout kanban coupling.
 //
@@ -14,12 +14,10 @@ import {
 // runner calls markScheduledTaskKanbanWaiting(taskName). This moves any active
 // kanban card whose title exactly matches the task name to 'waiting'.
 //
-// These tests call the real production db functions against an in-memory schema
-// (same pattern as kanban-labels.test.ts and kanban-delete-fk.test.ts).
+// These tests call the real production db functions against a fresh database
+// (same pattern as kanban-labels.test.ts).
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('findActiveKanbanCardByTitle', () => {
   it('finds an active card by exact title match', async () => {
@@ -79,6 +77,15 @@ describe('markScheduledTaskKanbanWaiting', () => {
 
     expect(result).toBeNull()
     expect(await findActiveKanbanCardByTitle('task-without-board-entry', 'default')).toBeUndefined()
+  })
+
+  it('leaves a card of the same title in another tenant alone', async () => {
+    await createKanbanCard({ id: 'card-b', title: 'daily-digest', status: 'in_progress', tenant_id: 'tenant-b' })
+
+    expect(await findActiveKanbanCardByTitle('daily-digest', 'tenant-a')).toBeUndefined()
+    expect(await markScheduledTaskKanbanWaiting('daily-digest', 'tenant-a')).toBeNull()
+    expect((await getKanbanCard('card-b'))!.status).toBe('in_progress')
+    expect(await markScheduledTaskKanbanWaiting('daily-digest', 'tenant-b')).toBe('card-b')
   })
 
   it('is a no-op for archived cards (does not revive them)', async () => {

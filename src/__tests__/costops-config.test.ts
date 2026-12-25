@@ -4,32 +4,38 @@
 // loadCostopsConfig/saveCostopsConfig/ensureExampleConfig by name, so the
 // branch/error-path coverage inside them was untested.
 //
-// `budgets` moved to the cost_budgets DB table (#985 group 6/8) -- this file
-// now also needs a live `db` handle (:memory:, per-test module instance, same
-// pattern as db-system-config.test.ts) alongside the STORE_DIR temp-dir
-// isolation for the still-file-backed version/currency/fixed_costs half.
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+// `budgets` moved to the cost_budgets DB table (#985 group 6/8): the file also runs on a per-test database (useTestDb),
+// alongside the STORE_DIR temp-dir for the still-file-backed version/currency/fixed_costs half.
+// STORE_DIR is read when paths.ts loads, so the temp dir is set in vi.hoisted, before the static imports; each test
+// starts with an empty dir (the file names are fixed), and the dir is removed after the file.
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+
+const { storeDir } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const dir: string = mkdtempSync(join(tmpdir(), 'costops-config-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return { storeDir: dir }
+})
 
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
-let mod: typeof import('../costops/config.js')
-let storeDir: string
+import * as mod from '../costops/config.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'costops-config-test-'))
+useTestDb()
+
+beforeEach(() => {
+  rmSync(storeDir, { recursive: true, force: true })
   mkdirSync(storeDir, { recursive: true })
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  const dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  mod = await import('../costops/config.js')
 })
 
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+afterAll(() => {
   rmSync(storeDir, { recursive: true, force: true })
 })
 

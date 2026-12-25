@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { OWNER_NAME } from '../config.js'
 import { _setFederationStoreDirForTest, _seedFederationConfigForTest, _clearFederationConfigForTest } from '../web/federation/config.js'
 import {
@@ -34,9 +34,7 @@ const NOW = 1_750_000_000_000
 const IN_TOKEN = 'i'.repeat(64)
 const OUT_TOKEN = 'o'.repeat(64)
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 beforeEach(async () => {
   rmSync(join(TMP, CAPABILITY_CACHE_FILENAME), { force: true })

@@ -1,30 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, vi } from 'vitest'
+import * as dbMod from '../db.js'
+import * as store from '../web/agent-desired-state.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // DB-fixture pattern (#985 group 5/8): agent-desired-state.ts now reads/writes
 // the single system_config row 'agents_desired' (a JSON array) instead of
-// store/agents-desired.json -- see db-system-config.test.ts for why each test
-// needs its own module instance (config.js/db/connection.js resolve STORE_DIR
-// once, at import time).
-let storeDir: string
-let dbMod: typeof import('../db.js')
-let store: typeof import('../web/agent-desired-state.js')
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'desired-state-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  store = await import('../web/agent-desired-state.js')
-})
-
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
+// store/agents-desired.json. useTestDb() gives every test a fresh PostgreSQL clone,
+// so the set starts empty.
+const { dbx } = useTestDb()
 
 describe('getDesiredAgents', () => {
   it('returns empty Set when no row exists', () => {
@@ -118,10 +101,10 @@ describe('overlapping writes (read-modify-write that cannot lose an update)', ()
 
   it('a failed write is answered, not thrown (start/stop paths): the set is unchanged', async () => {
     await store.addDesiredAgent('agent-a')
-    const failing = vi.spyOn(await import('../db/connection.js').then((m) => m.db), 'exec').mockImplementation(() => {
-      throw new Error('disk full')
-    })
+    // The write goes through dbx.tx (updateSystemConfig) on both backends, so the failure is injected there.
+    const failing = vi.spyOn(dbx, 'tx').mockRejectedValueOnce(new Error('disk full'))
     await expect(store.addDesiredAgent('agent-b')).resolves.toBeUndefined()
+    expect(failing).toHaveBeenCalledTimes(1)
     failing.mockRestore()
     expect([...store.getDesiredAgents()]).toEqual(['agent-a'])
   })

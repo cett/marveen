@@ -3,7 +3,7 @@
 // create (POST /api/agents/:name/skills). A body that is not JSON threw (500), and so did null on the first field read.
 // They parse through the shared parseObjectBody now. Real route handlers; HOME and the project root are throwaway.
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -26,16 +26,18 @@ vi.mock('../web/skill-regen.js', async (importOriginal) => ({
   regenSingleSkillFile: vi.fn().mockResolvedValue({ reason: 'ok' }),
 }))
 
-import { initDatabase, createSkill } from '../db.js'
+import { createSkill } from '../db.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const PLAIN = '---\nname: x\ndescription: d\n---\nbody\n'
 afterAll(() => { rmSync(FAKE_HOME, { recursive: true, force: true }) })
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   for (const root of [join(FAKE_HOME, '.claude', 'skills'), join(FAKE_PROJECT, '.claude', 'skills')]) {
     mkdirSync(join(root, 'jb-skill'), { recursive: true })
     writeFileSync(join(root, 'jb-skill', 'SKILL.md'), PLAIN)
@@ -46,10 +48,8 @@ beforeEach(async () => {
 
 async function call(handler: (c: RouteContext) => Promise<boolean>, method: string, path: string, rawBody: string) {
   const buf = Buffer.from(rawBody)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
-  req.method = method
-  req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
+  // a stream that holds the body until it is read: the route may ask the database before it reads it
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { method, headers: {} as Record<string, string> })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = { status: 200, body: null as any }
   const res = {

@@ -1,28 +1,16 @@
-// DB-backed since migration 0058 (#985 group 3/8) -- real in-memory DB,
-// mirrors the initDatabase(':memory:') pattern used by
-// db-tasks-schedule-crud.test.ts for other migrated stores. Test agent ids
-// are 'test-cg-*' prefixed and cleaned up per-test because initDatabase()
-// also runs the real migrateAgentSettingsFromFiles() importer against this
-// worktree's actual store/context-guard.json (same as every other DB-store
-// test in this suite) -- a shared :memory: DB can carry real fleet rows
-// alongside the test's own.
-import { describe, it, expect, beforeAll, afterEach } from 'vitest'
-import { initDatabase, getDb, reloadAgentSettingsCache } from '../db.js'
+// DB-backed since migration 0058 (#985 group 3/8). Every test starts on a fresh database (useTestDb), so no
+// cleanup of the agent_settings rows is needed between tests.
+import { describe, it, expect } from 'vitest'
+import { loadAgentSettingsCacheAsync } from '../db/agent-settings-cache.js'
 import {
   readContextGuardConfig,
   readAllContextGuardConfigs,
   writeContextGuardConfig,
 } from '../web/context-guard-store.js'
 import { DEFAULT_CONTEXT_GUARD } from '../context-guard.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
-
-afterEach(() => {
-  getDb().exec("DELETE FROM agent_settings WHERE agent_id LIKE 'test-cg-%'")
-  reloadAgentSettingsCache() // the raw DELETE above bypasses the write-through cache (agent-settings-cache.ts)
-})
+const { dbx } = useTestDb()
 
 describe('readContextGuardConfig', () => {
   it('returns disabled defaults when no row exists', () => {
@@ -55,20 +43,23 @@ describe('writeContextGuardConfig', () => {
     expect(readContextGuardConfig('test-cg-agent-d').enabled).toBe(false)
   })
 
-  it('survives a row whose setting_value is not valid JSON', () => {
-    getDb().prepare(
+  it('survives a row whose setting_value is not valid JSON', async () => {
+    // the raw INSERT bypasses the write-through cache (agent-settings-cache.ts): the cache is reloaded after it
+    await seedDbx(dbx).run(
       `INSERT INTO agent_settings (agent_id, setting_key, setting_value, tenant_id) VALUES (?, 'context_guard', 'INVALID', 'default')`,
-    ).run('test-cg-agent-a')
-    reloadAgentSettingsCache() // the raw INSERT above bypasses the write-through cache
+      'test-cg-agent-a',
+    )
+    await loadAgentSettingsCacheAsync()
     expect(readContextGuardConfig('test-cg-agent-a')).toEqual(DEFAULT_CONTEXT_GUARD)
   })
 
   it('stamps the given tenant_id on the row', async () => {
-    await writeContextGuardConfig('test-cg-agent-t', { enabled: true }, 'eszter')
-    const row = getDb().prepare(
+    await writeContextGuardConfig('test-cg-agent-t', { enabled: true }, 'tenant-b')
+    const row = await seedDbx(dbx).get<{ tenant_id: string }>(
       `SELECT tenant_id FROM agent_settings WHERE agent_id = ? AND setting_key = 'context_guard'`,
-    ).get('test-cg-agent-t') as { tenant_id: string }
-    expect(row.tenant_id).toBe('eszter')
+      'test-cg-agent-t',
+    )
+    expect(row?.tenant_id).toBe('tenant-b')
   })
 })
 

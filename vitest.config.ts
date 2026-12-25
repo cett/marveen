@@ -1,23 +1,12 @@
 import { defineConfig, configDefaults } from 'vitest/config'
-import { execSync } from 'node:child_process'
-import { resolve, dirname } from 'node:path'
-import { PORTED } from './src/__tests__/helpers/pg-modules.js'
-import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE, coveragePartReporters, isCoveragePart } from './src/__tests__/helpers/coverage-part.js'
+import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE, COVERAGE_PARTS, coveragePartReporters, isCoveragePart } from './src/__tests__/helpers/coverage-part.js'
+import { mainRepoRoot, testStoreDir } from './src/__tests__/helpers/vitest-env.js'
 
-// Resolve the main working tree root regardless of whether vitest is run from a
-// git worktree in /tmp. `git rev-parse --git-common-dir` always returns the main
-// repo's .git directory (absolute when called from a linked worktree, relative
-// ".git" when called from the main tree). resolve() normalises both cases to an
-// absolute path; dirname then strips the trailing /.git component.
-// This value is injected as MARVEEN_SCRIPTS_DIR so that agent-scaffold.ts resolves
-// hook-script paths to the real repo (not the /tmp worktree), keeping
-// isUnsafeHookCommand from blocking every inject* call in tests. PROJECT_ROOT is
-// deliberately left pointing at the worktree so agent-config lookups stay isolated.
-const gitCommonDir = resolve(execSync('git rev-parse --git-common-dir').toString().trim())
-const mainRepoRoot = dirname(gitCommonDir)
-
-// A push measures coverage in two parts and enforces the thresholds on their union (helpers/coverage-part.ts).
-const coveragePart = isCoveragePart('default')
+// The `useTestDb` files run on PostgreSQL (MARVEEN_PG_TEST_URL, or `npm run test:local`). Without a server the global
+// setup only warns: those files fail, the tests that need no database run.
+//
+// A push measures coverage in two shards and enforces the thresholds on their union (helpers/coverage-part.ts).
+const coveragePart = COVERAGE_PARTS.find((part) => isCoveragePart(part))
 
 // The Playwright smoke suite (tests/smoke/**) is driven by `npm run smoke`
 // (playwright.config.ts), not by `vitest run`. Playwright's test() API throws
@@ -30,8 +19,11 @@ const coveragePart = isCoveragePart('default')
 export default defineConfig({
   test: {
     env: {
-      MARVEEN_SCRIPTS_DIR: mainRepoRoot,
+      MARVEEN_SCRIPTS_DIR: mainRepoRoot(),
+      // a test run never writes into a checkout's store/ (helpers/vitest-env.ts)
+      MARVEEN_STORE_DIR: testStoreDir(),
     },
+    globalSetup: ['./src/__tests__/helpers/pg-global-setup-optional.ts'],
     // 'agents/**' and '.channels-config/**' are excluded because a shared working
     // tree (multiple fleet agents checking out worktrees/config under this repo
     // root) otherwise gets picked up by vitest's default glob, causing spurious
@@ -42,13 +34,13 @@ export default defineConfig({
     // 'tools/qa/fixture/**' holds the scanner fixture (tools/qa/check-scanners.mjs reads it as source text, on
     // purpose with a test file whose `expect` is not imported): it is data for the scanners, not a suite, and a
     // full run would pick it up and fail with "expect is not defined".
-    // PORTED (src/__tests__/helpers/pg-modules.ts): the PostgreSQL module files run only in the PG module run
-    // (npm run test:pg-modules, which needs MARVEEN_PG_TEST_URL), not in the default suite on SQLite.
-    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**', 'tools/codemod/fixture/**', 'src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts', ...PORTED],
-    // Default 5 s is too tight for DB-heavy tests in a fully-parallel suite run.
-    // Affected tests pass in isolation; the timeout is a concurrency artefact.
-    testTimeout: 15000,
-    ...(coveragePart ? { reporters: coveragePartReporters('default') } : {}),
+    exclude: [...configDefaults.exclude, 'tests/smoke/**', 'dist/**', 'agents/**', '.channels-config/**', 'tools/qa/fixture/**', 'tools/codemod/fixture/**', 'src/**/*.pg.test.ts', 'scripts/**/*.pg.test.ts'],
+    // A test with a database clones one per test: the limits of the PostgreSQL runs, and a few workers, not all cores
+    // (a clone takes the template lock for a moment).
+    testTimeout: 30000,
+    hookTimeout: 60000,
+    maxWorkers: 4,
+    ...(coveragePart ? { reporters: coveragePartReporters(coveragePart) } : {}),
     // `coverage` must live under `test` -- it was previously a top-level sibling
     // of `test`, which vitest 4.x silently ignores (no error, no warning), so
     // the configured thresholds never actually enforced. `npm run coverage`
@@ -255,8 +247,8 @@ export default defineConfig({
       // statements 71.36%, branches 69.77%, functions 70.44%, lines 72.73%.
       // Floor raised to match the measured value minus a modest ~1.5pt buffer.
       //
-      // Since the PORTED files run on PostgreSQL only, a push measures the default suite and the PG module run
-      // together: the thresholds apply to the merged report (job `coverage`), not to either part alone.
+      // A push measures the suite in two shards: the thresholds apply to the merged report (job `coverage`), not to a
+      // shard alone.
       thresholds: coveragePart
         ? undefined
         : {

@@ -2,12 +2,15 @@
 // POST /api/memories/import. memories-content-not-blank.test.ts covers the helper, the db functions and the
 // triggers; a route guard weakened back to `content.trim() === ''` stayed green there (a text of U+200B passes
 // trim()), and updateMemory would then throw BlankContentError, which no route catches. These tests call the real
-// route handlers on an in-memory database, with the characters built from code points.
-import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, getDb } from '../db.js'
+// route handlers on a real database (PostgreSQL module run), with the characters built from code points.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { dbx } from '../db.js'
 import { tryHandleMemories } from '../web/routes/memories.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 const ZWSP = String.fromCodePoint(0x200b)
 const ZWJ = String.fromCodePoint(0x200d)
@@ -31,10 +34,9 @@ const BLANKS: [string, string][] = [
 
 function makeCtx(method: string, path: string, body?: unknown): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as any
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -44,20 +46,18 @@ function makeCtx(method: string, path: string, body?: unknown): { ctx: RouteCont
   return { ctx: { req, res, path: url.pathname, method, url, role: 'admin', tenantId: null } as unknown as RouteContext, out }
 }
 
-const count = (): number => (getDb().prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n
-const contentOf = (id: number): string => (getDb().prepare('SELECT content FROM memories WHERE id = ?').get(id) as { content: string }).content
+const count = async (): Promise<number> => Number(((await dbx.get('SELECT COUNT(*) AS n FROM memories')) as { n: number }).n)
+const contentOf = async (id: number): Promise<string> => ((await dbx.get('SELECT content FROM memories WHERE id = ?', id)) as { content: string }).content
 
-function seed(content: string): number {
-  return (getDb().prepare(
+async function seed(content: string): Promise<number> {
+  return ((await dbx.get(
     `INSERT INTO memories (chat_id, topic_key, content, sector, salience, created_at, accessed_at, agent_id, category, auto_generated, keywords, tenant_id)
      VALUES ('0', NULL, ?, 'semantic', 1.0, 1000, 1000, 'agent-a', 'warm', 0, 'kw', 'default') RETURNING id`,
-  ).get(content) as { id: number }).id
+    content,
+  )) as { id: number }).id
 }
 
-beforeAll(() => { initDatabase(':memory:') })
-
 beforeEach(() => {
-  getDb().prepare('DELETE FROM memories').run()
   // The import route asks Ollama to categorise a chunk; with the call failing it falls back to a plain save, which
   // is what these tests need and keeps them off the network.
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('no network in this test') }))
@@ -71,21 +71,21 @@ describe('POST /api/memories', () => {
     expect(await tryHandleMemories(ctx)).toBe(true)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'required', field: 'content' })
-    expect(count()).toBe(0)
+    expect(await count()).toBe(0)
   })
 
   it.each([['a number', 5], ['null', null], ['an object', { a: 1 }]])('refuses %s as content with 400', async (_name, content) => {
     const { ctx, out } = makeCtx('POST', '/api/memories', { agent_id: 'agent-a', content, category: 'warm' })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
-    expect(count()).toBe(0)
+    expect(await count()).toBe(0)
   })
 
   it('refuses a body with no content key', async () => {
     const { ctx, out } = makeCtx('POST', '/api/memories', { agent_id: 'agent-a', category: 'warm' })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
-    expect(count()).toBe(0)
+    expect(await count()).toBe(0)
   })
 
   it('control: a text with visible characters is saved', async () => {
@@ -93,42 +93,42 @@ describe('POST /api/memories', () => {
     await tryHandleMemories(ctx)
     expect(out.status).toBe(200)
     expect(out.body.ok).toBe(true)
-    expect(count()).toBe(1)
+    expect(await count()).toBe(1)
   })
 })
 
 describe('PUT /api/memories/:id', () => {
   it.each(BLANKS)('refuses %s with 400 and the stored text stays', async (_name, blank) => {
-    const id = seed('the original text')
+    const id = await seed('the original text')
     const { ctx, out } = makeCtx('PUT', `/api/memories/${id}`, { content: blank })
     expect(await tryHandleMemories(ctx)).toBe(true)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'required', field: 'content' })
-    expect(contentOf(id)).toBe('the original text')
+    expect(await contentOf(id)).toBe('the original text')
   })
 
   it.each([['a number', 5], ['null', null]])('refuses %s as content with 400', async (_name, content) => {
-    const id = seed('the original text')
+    const id = await seed('the original text')
     const { ctx, out } = makeCtx('PUT', `/api/memories/${id}`, { content })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
-    expect(contentOf(id)).toBe('the original text')
+    expect(await contentOf(id)).toBe('the original text')
   })
 
   it('refuses a body with no content key', async () => {
-    const id = seed('the original text')
+    const id = await seed('the original text')
     const { ctx, out } = makeCtx('PUT', `/api/memories/${id}`, { category: 'cold' })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
-    expect(contentOf(id)).toBe('the original text')
+    expect(await contentOf(id)).toBe('the original text')
   })
 
   it('control: a text with visible characters replaces the stored one', async () => {
-    const id = seed('the original text')
+    const id = await seed('the original text')
     const { ctx, out } = makeCtx('PUT', `/api/memories/${id}`, { content: 'the new text' })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(200)
-    expect(contentOf(id)).toBe('the new text')
+    expect(await contentOf(id)).toBe('the new text')
   })
 })
 
@@ -140,7 +140,7 @@ describe('POST /api/memories/import', () => {
     expect(out.status).toBe(200)
     expect(out.body.imported).toBe(2)
     expect(out.body.skipped_blank).toBe(6)
-    expect(count()).toBe(2)
+    expect(await count()).toBe(2)
   })
 
   it('answers 400 when every chunk is blank, and writes nothing', async () => {
@@ -148,14 +148,14 @@ describe('POST /api/memories/import', () => {
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
     expect(out.body).toMatchObject({ error: 'required', field: 'chunks' })
-    expect(count()).toBe(0)
+    expect(await count()).toBe(0)
   })
 
   it.each([['an empty array', []], ['not an array', 'text'], ['a missing key', undefined]])('answers 400 for %s', async (_name, chunks) => {
     const { ctx, out } = makeCtx('POST', '/api/memories/import', { agent_id: 'agent-a', chunks })
     await tryHandleMemories(ctx)
     expect(out.status).toBe(400)
-    expect(count()).toBe(0)
+    expect(await count()).toBe(0)
   })
 
   it('reports skipped_blank 0 when nothing was dropped', async () => {

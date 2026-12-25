@@ -2,18 +2,16 @@
 // idea_box.tenant_id). Separate from
 // ideas-routes.test.ts, whose makeCtx defaults to role: 'admin' throughout
 // and predates tenant scoping -- this file exercises the non-admin path.
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { describe, it, expect, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
 import * as dbMod from '../db.js'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleIdeas } from '../web/routes/ideas.js'
 
 vi.mock('../web/llm-breakdown.js', () => ({ generateBreakdown: vi.fn(() => Promise.resolve({ subtasks: [] })) }))
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 function makeCtx(
   method: string,
@@ -22,10 +20,7 @@ function makeCtx(
   authCtx: { role?: RouteContext['role']; tenantId?: string | null },
 ): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body !== undefined ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
-  req.method = method
-  req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { method, headers: {} }) as any
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -81,6 +76,7 @@ describe('tryHandleIdeas: tenant-IDOR guard', () => {
     const { ctx, out } = makeCtx('PUT', `/api/ideas/${id}`, { title: 'hijacked' }, { role: 'agent', tenantId: 'tenant-a' })
     await tryHandleIdeas(ctx)
     expect(out.status).toBe(404)
+    expect((await dbMod.getIdeaById(id))?.title).toBe('idea B')
   })
 
   it('DELETE on another tenant\'s idea 404s for a non-admin caller', async () => {
@@ -88,6 +84,7 @@ describe('tryHandleIdeas: tenant-IDOR guard', () => {
     const { ctx, out } = makeCtx('DELETE', `/api/ideas/${id}`, undefined, { role: 'agent', tenantId: 'tenant-a' })
     await tryHandleIdeas(ctx)
     expect(out.status).toBe(404)
+    expect((await dbMod.getIdeaById(id))?.title).toBe('idea B')
   })
 
   it('idea comments GET/POST 404 on another tenant\'s idea for a non-admin caller', async () => {

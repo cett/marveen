@@ -1,9 +1,12 @@
 // An agent's own skills follow its first tenant. PostgreSQL run, the backend booted as the APP role under forced
-// row-level security; the cells are in helpers/skill-home-move-cells.ts, shared with the SQLite run.
+// row-level security; the cells are in helpers/skill-home-move-cells.ts.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterAll, beforeAll, vi } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { dbx, setTenantAgentAvailability } from '../../db.js'
+import { runAsRequest } from '../../db/background-jobs.js'
+import { runAs } from '../../db/context.js'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { defineSkillHomeMoveCells, MOVE_AGENTS } from '../helpers/skill-home-move-cells.js'
@@ -44,3 +47,14 @@ defineSkillHomeMoveCells(
     await db.pool.query('CREATE TRIGGER refuse_move BEFORE UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION refuse_move()')
   },
 )
+
+// A token of a global admin (dashboard token, main agent, operator) carries the tenant 'default', so it runs in a tenant
+// context. PostgreSQL row-level security refuses that context a write for another tenant: the move is refused, and the skill
+// keeps its tenant. (The SQLite run had the opposite expectation, which is why the file is not ported as it was.)
+it('a global admin calling with a token (tenant default) cannot move another tenant\'s agent: refused, the skill keeps its tenant', async () => {
+  await expect(
+    runAsRequest({ authenticated: true, role: 'admin', tenantId: 'default' }, () => setTenantAgentAvailability('co-a', 'agent-a', true)),
+  ).rejects.toThrow(/row-level security/)
+  const row = await runAs.system('move-test', () => dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM skills WHERE id = ?', 'agent/agent-a/notes'))
+  expect(row?.tenant_id).toBe('default')
+})

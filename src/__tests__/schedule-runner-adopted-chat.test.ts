@@ -1,7 +1,7 @@
 // resolveBoundChatId / buildTaskDeliveryPrefix once the owner has adopted the channel: the chat a
 // scheduled task reports to comes from the DB list, not from the access.json the agent can write.
 // Until adoption the file stays the (legacy) source.
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -25,9 +25,11 @@ vi.mock('../web/agent-config.js', async (importOriginal) => {
   return { ...actual, agentDir: (name: string) => join(TMP.dir, name) }
 })
 
-import { initDatabase, getDb } from '../db.js'
 import { adoptChannel } from '../web/channel-credentials.js'
 import { buildTaskDeliveryPrefix, resolveBoundChatId } from '../web/schedule-runner.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 const TOKEN = '111111111:ZED-token-aaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
@@ -38,11 +40,9 @@ function writeChannel(access: object): void {
   writeFileSync(join(dir, 'access.json'), JSON.stringify(access))
 }
 
-beforeAll(() => { initDatabase(':memory:') })
 afterAll(() => { rmSync(TMP.dir, { recursive: true, force: true }) })
 beforeEach(() => {
   vault.clear()
-  getDb().exec('DELETE FROM channel_allowed_chats; DELETE FROM channel_credential_baseline')
   rmSync(TMP.dir, { recursive: true, force: true })
 })
 

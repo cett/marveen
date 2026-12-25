@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import {
-  initDatabase,
-  getDb,
   saveAgentMemory,
   getAgentMemories,
   updateMemory,
@@ -9,11 +7,14 @@ import {
   getMemoryCacheSize,
   backfillEmbeddings,
 } from '../db.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// All tests use an in-memory SQLite database so they never touch the real store.
+// All tests run on the test database the helper sets up (SQLite in-memory, or a throw-away PostgreSQL database).
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 beforeEach(() => {
@@ -108,20 +109,21 @@ describe('backfillEmbeddings', () => {
     const BACKFILL_AGENT = 'backfill-test-agent'
 
     // Insert a memory bypassing saveAgentMemory so embedding stays NULL.
-    const db = getDb()
     const now = Math.floor(Date.now() / 1000)
-    const result = db.prepare(
+    const inserted = await dbx.get<{ id: number | string }>(
       `INSERT INTO memories (chat_id, topic_key, content, sector, salience,
        created_at, accessed_at, agent_id, category, auto_generated, keywords)
-       VALUES (?, NULL, ?, 'semantic', 1.0, ?, ?, ?, 'cold', 0, NULL)`
-    ).run('test-chat', 'Backfill target content', now, now, BACKFILL_AGENT)
-    const id = Number(result.lastInsertRowid)
+       VALUES (?, NULL, ?, 'semantic', 1.0, ?, ?, ?, 'cold', 0, NULL)
+       RETURNING id`,
+      'test-chat', 'Backfill target content', now, now, BACKFILL_AGENT,
+    )
+    const id = Number(inserted!.id)
 
     // Stub generateEmbedding so the test does not depend on a live Ollama.
     // We reach into the module internals via the DB update path and verify
     // the row stays untouched when the stub returns null (Ollama unavailable).
-    const rowBefore = db.prepare('SELECT embedding FROM memories WHERE id = ?').get(id) as { embedding: string | null }
-    expect(rowBefore.embedding).toBeNull()
+    const rowBefore = await dbx.get<{ embedding: string | null }>('SELECT embedding FROM memories WHERE id = ?', id)
+    expect(rowBefore!.embedding).toBeNull()
 
     // backfillEmbeddings calls generateEmbedding internally; without Ollama
     // it returns null and the row remains NULL — that is the correct no-op path.
@@ -129,11 +131,12 @@ describe('backfillEmbeddings', () => {
 
     // No assertion on count here: it depends on whether Ollama is reachable.
     // We just assert no exception is thrown and the row is still valid.
-    const rowAfter = db.prepare('SELECT embedding FROM memories WHERE id = ?').get(id) as { embedding: string | null }
+    const rowAfter = await dbx.get<{ embedding: string | null }>('SELECT embedding FROM memories WHERE id = ?', id)
+    expect(rowAfter).toBeDefined()
     // Embedding is either still null (Ollama unreachable) or a valid JSON array string.
-    if (rowAfter.embedding !== null) {
-      expect(() => JSON.parse(rowAfter.embedding!)).not.toThrow()
-      const parsed = JSON.parse(rowAfter.embedding!)
+    if (rowAfter!.embedding !== null) {
+      expect(() => JSON.parse(rowAfter!.embedding!)).not.toThrow()
+      const parsed = JSON.parse(rowAfter!.embedding!)
       expect(Array.isArray(parsed)).toBe(true)
     }
   })

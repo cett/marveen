@@ -1,6 +1,6 @@
 // /api/channel-credentials: admin only; the responses never carry a token.
-import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
@@ -32,9 +32,13 @@ vi.mock('../web/agent-config.js', async (importOriginal) => {
   return { ...actual, agentDir: (name: string) => join(TMP.dir, name), listAgentNames: () => ['zed', 'amy'] }
 })
 
-import { initDatabase, getDb } from '../db.js'
+import { createTenant } from '../db.js'
+import { adoptChannelCredential } from '../db/channel-credentials.js'
 import { tryHandleChannelCredentials } from '../web/routes/channel-credentials.js'
 import { hasPermission, resolveRequiredPermission } from '../web/rbac.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 const TOKEN_ZED = '111111111:ZED-token-aaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const TOKEN_AMY = '222222222:AMY-token-bbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -47,12 +51,8 @@ function writeChannel(agent: string, token: string, access: object): void {
 }
 
 async function call(method: string, path: string, body?: object, role: string = 'admin') {
-  const req = new EventEmitter() as unknown as RouteContext['req']
-  ;(req as unknown as { headers: object }).headers = {}
-  setImmediate(() => {
-    ;(req as unknown as EventEmitter).emit('data', Buffer.from(body ? JSON.stringify(body) : ''))
-    ;(req as unknown as EventEmitter).emit('end')
-  })
+  const buf = Buffer.from(body ? JSON.stringify(body) : '')
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { method, headers: {} }) as unknown as RouteContext['req']
   const out: { status: number; raw: string; body: Record<string, unknown> } = { status: 200, raw: '', body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -64,7 +64,14 @@ async function call(method: string, path: string, body?: object, role: string = 
   return { ...out, handled }
 }
 
-beforeAll(() => { initDatabase(':memory:') })
+// Another tenant's adoption of the same agent names: no answer of the route may show it or act on it.
+async function seedForeignAdoptions(): Promise<void> {
+  await createTenant('tenant-b', 'tenant-b')
+  for (const agentId of ['zed', 'amy']) {
+    await adoptChannelCredential({ agentId, provider: 'telegram', chatIds: ['999999'], tokenSha256: 'f'.repeat(64), allowSha256: 'f'.repeat(64), adoptedBy: 'foreign-user', tenantId: 'tenant-b' })
+  }
+}
+
 afterAll(() => { rmSync(TMP.dir, { recursive: true, force: true }) })
 beforeEach(() => {
   deliver.fn = async () => true
@@ -90,6 +97,7 @@ describe('/api/channel-credentials', () => {
   it('adopts an agent, lists it, and never returns a token', async () => {
     writeChannel('zed', TOKEN_ZED, { allowFrom: ['42'] })
     writeChannel('amy', TOKEN_AMY, { allowFrom: ['43'] })
+    await seedForeignAdoptions()
 
     const adopted = await call('POST', '/api/channel-credentials/adopt', { agent_id: 'zed' })
     expect(adopted.status).toBe(200)
@@ -123,6 +131,7 @@ describe('/api/channel-credentials', () => {
 
   it('check reports the drift state of one agent, 404 for an agent with no record', async () => {
     writeChannel('zed', TOKEN_ZED, { allowFrom: ['42'] })
+    await seedForeignAdoptions() // 'amy' has a record in another tenant only
     await call('POST', '/api/channel-credentials/adopt', { agent_id: 'zed' })
     expect((await call('POST', '/api/channel-credentials/check', { agent_id: 'zed' })).body).toEqual({ ok: true, agent_id: 'zed', drift_state: 'ok' })
     expect((await call('POST', '/api/channel-credentials/check', { agent_id: 'amy' })).status).toBe(404)
@@ -134,18 +143,12 @@ describe('POST /api/channel-credentials/check without agent_id (the sweep)', () 
   type Row = { agent_id: string; drift_state: string }
   const states = (body: Record<string, unknown>) => Object.fromEntries((body.adopted as Row[]).map((a) => [a.agent_id, a.drift_state]))
 
-  // The DB is shared by the whole file; the sweep covers every recorded channel, so start from none, and leave
-  // none behind: the rows these tests adopt would otherwise change what a test running after them sees
-  // (order-dependent under --sequence.shuffle).
-  const clearChannelRecords = () => getDb().exec('DELETE FROM channel_allowed_chats; DELETE FROM channel_credential_baseline; DELETE FROM token_usage_shadow')
-  beforeEach(clearChannelRecords)
-  afterEach(clearChannelRecords)
-
   it('answers only after every channel has been checked: the response carries the finished drift states', async () => {
     writeChannel('zed', TOKEN_ZED, { allowFrom: ['42'] })
     writeChannel('amy', TOKEN_AMY, { allowFrom: ['43'] })
     await call('POST', '/api/channel-credentials/adopt', { agent_id: 'zed' })
     await call('POST', '/api/channel-credentials/adopt', { agent_id: 'amy' })
+    await seedForeignAdoptions()
     // Both channels drift, and the owner message is slow: a route that does not wait for the sweep answers with
     // the first channel's state already written and the second one still at its adopted 'ok'.
     writeChannel('zed', '555555555:OTHER-token-ddddddddddddddddddddddd', { allowFrom: ['42'] })

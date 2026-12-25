@@ -1,27 +1,15 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import * as dbMod from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Per-test STORE_DIR isolation, same rationale as db-autonomy.test.ts:
-// STORE_DIR is a module-level const resolved once at import time, so each
-// test needs its own fresh module instance (vi.resetModules() + re-import)
-// rather than just a different directory on disk.
-let dbMod: typeof import('../db.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'db-model-profile-map-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-})
-
-afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
+// PostgreSQL only (PORTED). Every test starts on a fresh PostgreSQL clone (useTestDb), which also loads the
+// model_profile_map cache for that clone: the synchronous reads (listModelProfileMap, getModelProfileMapEntry) read it.
+// The module is imported once: the backend `dbx` points at is chosen by the harness, not by a module reset, and the
+// STORE_DIR of the SQLite run is not needed (there is no database file).
+const { dbx } = useTestDb()
 
 describe('model_profile_map read/write helpers', () => {
   it('returns undefined for a profile id that was never set', () => {
@@ -61,9 +49,9 @@ describe('model_profile_map read/write helpers', () => {
   })
 })
 
-// Migration 0054 hardcodes the 4 default profiles directly in SQL (no
-// app-side JSON-file seed exists for this table -- unlike autonomy_categories,
-// there was never a JSON-seed transitional step to retire).
+// Migration 0054 (SQLite) and the PostgreSQL baseline hardcode the 4 default profiles directly in SQL (no
+// app-side JSON-file seed exists for this table -- unlike autonomy_categories, there was never a JSON-seed
+// transitional step to retire).
 describe('migration 0054: hardcoded default profile seed', () => {
   it('seeds exactly 4 profiles on a fresh database', () => {
     expect(dbMod.listModelProfileMap()).toHaveLength(4)
@@ -77,24 +65,26 @@ describe('migration 0054: hardcoded default profile seed', () => {
     expect(dbMod.getModelProfileMapEntry('build_strong')?.updated_by).toBe('seed_migration')
   })
 
-  it('the seed SQL itself is a no-op for keys that already exist (INSERT OR IGNORE guard)', async () => {
-    // applyMigrations() only re-execs a migration file whose version exceeds
-    // schema_version's recorded max (see db-migrations.ts) -- it will never
-    // naturally re-run 0054 against this same connection. To verify the
-    // guard inside 0054's own SQL (not just that the outer bookkeeping skips
-    // it), exec the migration file's SQL directly a second time and confirm
-    // it does not touch a row whose profile id already exists.
+  it('the seed statement itself is a no-op for keys that already exist (ON CONFLICT DO NOTHING guard)', async () => {
+    // The seed is one statement of the PostgreSQL baseline (src/migrations-pg/0001_baseline.sql). It is cut out of the
+    // baseline text by its table name, so the test runs the same statement the database was built from. Running it
+    // again must leave an operator-edited row alone: the row is in the database, not only in the cache.
     await dbMod.setModelProfileMapEntry('build_strong', 'operator-edited-model', 'dashboard')
     const before = dbMod.listModelProfileMap()
 
-    const { readFileSync } = await import('node:fs')
-    const { fileURLToPath } = await import('node:url')
-    const { dirname, join: joinPath } = await import('node:path')
-    const __dirname = dirname(fileURLToPath(import.meta.url))
-    const sql = readFileSync(joinPath(__dirname, '../migrations/0054_model_profile_map.sql'), 'utf-8')
-    const { db } = await import('../db/connection.js')
-    db.exec(sql)
+    const here = dirname(fileURLToPath(import.meta.url))
+    const baseline = readFileSync(join(here, '../migrations-pg/0001_baseline.sql'), 'utf-8')
+    const seed = /INSERT INTO model_profile_map[\s\S]*?ON CONFLICT DO NOTHING;/.exec(baseline)?.[0]
+    expect(seed).toBeDefined()
+    await dbx.exec(seed!)
 
+    const rows = await dbx.all(
+      'SELECT profile_id, model_id, updated_by FROM model_profile_map ORDER BY profile_id',
+    ) as { profile_id: string; model_id: string; updated_by: string }[]
+    expect(rows).toHaveLength(4)
+    expect(rows.find(r => r.profile_id === 'build_strong')).toEqual({
+      profile_id: 'build_strong', model_id: 'operator-edited-model', updated_by: 'dashboard',
+    })
     expect(dbMod.listModelProfileMap()).toEqual(before)
     expect(dbMod.getModelProfileMapEntry('build_strong')?.model_id).toBe('operator-edited-model')
     expect(dbMod.getModelProfileMapEntry('build_strong')?.updated_by).toBe('dashboard')

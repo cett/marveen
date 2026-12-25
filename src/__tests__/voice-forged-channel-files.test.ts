@@ -2,7 +2,7 @@
 // where the agent forges the files it can write. Before the server-side record the route read the
 // pairing from <state_dir>/access.json and the token from <state_dir>/.env, so each test below that
 // expects a refusal or the vault token would have been a send on the forged value.
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,9 +43,9 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
 import { spawn } from 'node:child_process'
-import { initDatabase } from '../db.js'
 import { tryHandleVoice } from '../web/routes/voice.js'
 import { adoptChannel } from '../web/channel-credentials.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const TOKEN_ZED = '111111111:ZED-token-aaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const FOREIGN = '999999999:FOREIGN-token-ccccccccccccccccccccccc'
@@ -85,9 +85,8 @@ async function tts(body: object, role: 'fleet_agent' | 'admin' = 'fleet_agent') 
 
 const spoken = () => vi.mocked(spawn).mock.calls.map((c) => ({ args: c[1] as string[], env: (c[2] as { env?: Record<string, string> }).env ?? {} }))
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb): the adoption of one test never reaches the next one.
+useTestDb()
 afterAll(() => { rmSync(TMP.dir, { recursive: true, force: true }) })
 beforeEach(() => {
   vault.clear()
