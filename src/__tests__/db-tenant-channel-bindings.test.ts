@@ -17,6 +17,7 @@ const storeDir = vi.hoisted(() => {
 })
 
 import * as dbMod from '../db.js'
+import { runAs } from '../db/context.js'
 import { useTestDb, testDdl } from './helpers/with-test-db.js'
 
 const { dbx } = useTestDb()
@@ -97,7 +98,8 @@ describe('tenant channel bindings', () => {
     await dbMod.setChannelBinding('agent-a', 'telegram', '2', 'beta', 'admin')
     await putContext('agent-a', 'acme', 'bound')
     await putContext('agent-b', 'beta', 'bound')
-    await dbMod.deleteTenant('acme')
+    // a tenant delete needs a privileged database context, as the route gives it to a global admin session
+    await runAs.admin('tenant-delete-test', () => dbMod.deleteTenant('acme'))
     expect(await dbMod.getChannelBindingTenant('agent-a', 'telegram', '1')).toBeNull()
     expect(await dbMod.getChannelBindingTenant('agent-a', 'telegram', '2')).toBe('beta')
     // an agent's recorded active context must not keep naming a deleted tenant

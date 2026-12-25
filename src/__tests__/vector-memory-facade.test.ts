@@ -9,12 +9,18 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { useTestDb, testDbMode, testDdl } from './helpers/with-test-db.js'
 import type { Tx } from '../db/facade.js'
 import {
-  db, dbx, linkToNeighbors, upsertMemoryLink, syncVecMemoryDelete, insertImportSource, createTenant, deleteTenant,
+  db, dbx, linkToNeighbors, upsertMemoryLink, syncVecMemoryDelete, insertImportSource, createTenant,
+  deleteTenant as deleteTenantRaw,
   deleteMemoryRow,
 } from '../db.js'
 import { deleteTenantMemory } from '../db/tenant-scoped.js'
 import { backfillImportShadowRows, syncVecMemoryEmbeddingUpdate } from '../db/vector.js'
 import { vecExtensionLoaded } from '../db/connection.js'
+import { runAs } from '../db/context.js'
+
+// The delete runs the way the route runs it for a logged-in global admin: a tenant delete is refused outside a
+// privileged database context (tenant-delete-token-context.pg.test.ts covers the refusal).
+const deleteTenant = (id: string) => runAs.admin('tenant-delete-test', () => deleteTenantRaw(id))
 
 // vault.json is file I/O and not what this suite is about.
 vi.mock('../web/vault.js', () => ({ purgeSecretsForTenant: vi.fn().mockReturnValue(0) }))

@@ -6381,7 +6381,9 @@ paths:
         (settings, state, blackboard) of an agent that serves only this tenant are
         deleted; those of an agent that also serves another tenant are kept and
         re-tagged to `default`. API tokens stay as revoked tombstones. The `default`
-        tenant cannot be deleted. Requires `admin:all` role.
+        tenant cannot be deleted. Requires `admin:all` role and a dashboard session
+        logged in as a global admin: an API token (or any bearer credential) is refused
+        with `human_session_required`, and a refused call changes nothing.
       parameters:
         - name: tenant_id
           in: path
@@ -6415,7 +6417,7 @@ paths:
                     items:
                       type: string
         "403":
-          description: "`forbidden` — cannot delete the default tenant"
+          description: "`forbidden`: cannot delete the default tenant. `human_session_required`: the caller is not a dashboard session of a global admin (a bearer token is refused)"
           content:
             application/json:
               schema:

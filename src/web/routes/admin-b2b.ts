@@ -19,6 +19,7 @@ import {
   listTenants,
   updateTenant,
   deleteTenant,
+  TenantDeleteNotPrivilegedError,
   provisionDashboardUser,
   getDashboardUserById,
   deleteDashboardUserKeepingLastAdmin,
@@ -49,7 +50,9 @@ import { getHighRiskMcpServersForAgent } from '../mcp-risk-policy.js'
 import { regenTenantSkillFilesForAgentChange } from '../skill-regen.js'
 import { autoCreateStarterPack, createStarterPack, describeStarterPack, markStarterPackPending, reconcileStarterPack } from '../tenant-starter-pack.js'
 import { logger } from '../../logger.js'
-import { denyUnlessHumanSession, denyAgentUserManagement, denyFirstUserOverHttp } from '../session-only-guard.js'
+import {
+  denyUnlessHumanSession, denyUnlessHumanSessionAlways, denyAgentUserManagement, denyFirstUserOverHttp,
+} from '../session-only-guard.js'
 import { isUniqueViolationOn } from '../unique-violation.js'
 import { answerRlsRefusal } from '../rls-refusal-response.js'
 import { TenantlessRoleError } from '../../db/user-tenant-rule.js'
@@ -163,6 +166,10 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
   // checks decide on that): a tenant's own admin (admin:all too) is refused before anything is read or written.
   if (tenantByIdMatch && method === 'DELETE') {
     if (!requireGlobalAdmin(ctx)) return true
+    // A tenant delete (its rows and its vault secrets) is a person's decision: a bearer token, a device key or a federation
+    // peer is refused here, before anything is read or written, and the refusal is journalled. The database check in
+    // deleteTenant is the second layer (a request whose context is not privileged cannot delete, whatever the route says).
+    if (await denyUnlessHumanSessionAlways(ctx, 'admin.tenant.delete', 'Deleting a tenant needs a person logged in to the dashboard as a global admin')) return true
     const tenantId = tenantByIdMatch[1]
     if (tenantId === 'default') {
       json(res, { error: 'forbidden', hint: 'Default tenant cannot be deleted' }, 403)
@@ -176,6 +183,11 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
     try {
       result = await deleteTenant(tenantId)
     } catch (err) {
+      // Refused before the transaction wrote anything: nothing to finish, answer the refusal.
+      if (err instanceof TenantDeleteNotPrivilegedError) {
+        json(res, { error: 'forbidden', code: 'human_session_required', hint: 'Deleting a tenant needs a person logged in to the dashboard as a global admin' }, 403)
+        return true
+      }
       // The vault write failed AFTER the commit: the rows are gone, so a repeated delete cannot find the schedule
       // names again. The file mirror and the audit row do not depend on the vault outcome: do them here, then fail.
       const committed = (err as { tenantDeleteSqlResult?: { memoriesDeleted: number; scheduleNames?: string[]; purged?: Record<string, number>; exclusiveAgents?: string[] } } | null)?.tenantDeleteSqlResult
