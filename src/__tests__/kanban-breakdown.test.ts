@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import Database from 'better-sqlite3'
 import { validateSubtasks } from '../web/llm-breakdown.js'
 
 vi.mock('node:child_process', () => ({
@@ -11,109 +10,6 @@ vi.mock('node:child_process', () => ({
 // `claude -p`. Mock the agent module so the breakdown tests exercise the
 // parse/validate path without a live session.
 vi.mock('../agent.js', () => ({ runAgent: vi.fn() }))
-
-describe('kanban parent_id schema and subtask queries', () => {
-  let db: ReturnType<typeof Database>
-
-  beforeEach(() => {
-    db = new Database(':memory:')
-    db.exec(`
-      CREATE TABLE kanban_cards (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        description TEXT,
-        status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','in_progress','waiting','done')),
-        assignee TEXT,
-        priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('low','normal','high','urgent')),
-        project TEXT,
-        parent_id TEXT REFERENCES kanban_cards(id),
-        due_date INTEGER,
-        sort_order REAL NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        archived_at INTEGER
-      )
-    `)
-    db.exec('CREATE INDEX idx_kanban_parent ON kanban_cards(parent_id)')
-  })
-
-  it('creates a card with parent_id', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('PARENT01', 'Parent card', 'planned', 0, now, now)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run('CHILD001', 'Child card', 'planned', 'PARENT01', 1, now, now)
-
-    const child = db.prepare('SELECT * FROM kanban_cards WHERE id = ?').get('CHILD001') as any
-    expect(child.parent_id).toBe('PARENT01')
-  })
-
-  it('queries children of a parent', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('PARENT01', 'Big task', 'in_progress', 0, now, now)
-
-    for (let i = 1; i <= 4; i++) {
-      db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(`CHILD00${i}`, `Subtask ${i}`, 'planned', 'PARENT01', i, now, now)
-    }
-
-    const children = db.prepare('SELECT * FROM kanban_cards WHERE parent_id = ? AND archived_at IS NULL ORDER BY sort_order ASC').all('PARENT01') as any[]
-    expect(children).toHaveLength(4)
-    expect(children[0].title).toBe('Subtask 1')
-    expect(children[3].title).toBe('Subtask 4')
-  })
-
-  it('excludes archived children', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('PARENT01', 'Parent', 'planned', 0, now, now)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run('CHILD001', 'Active', 'planned', 'PARENT01', 1, now, now)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('CHILD002', 'Archived', 'done', 'PARENT01', 2, now, now, now)
-
-    const children = db.prepare('SELECT * FROM kanban_cards WHERE parent_id = ? AND archived_at IS NULL').all('PARENT01') as any[]
-    expect(children).toHaveLength(1)
-    expect(children[0].id).toBe('CHILD001')
-  })
-
-  it('card without parent_id has null', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('SOLO0001', 'Solo card', 'planned', 0, now, now)
-
-    const card = db.prepare('SELECT * FROM kanban_cards WHERE id = ?').get('SOLO0001') as any
-    expect(card.parent_id).toBeNull()
-  })
-
-  it('parent card lists no children when none exist', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('NOCHILDS', 'Leaf card', 'planned', 0, now, now)
-
-    const children = db.prepare('SELECT * FROM kanban_cards WHERE parent_id = ? AND archived_at IS NULL').all('NOCHILDS') as any[]
-    expect(children).toHaveLength(0)
-  })
-
-  it('transaction rolls back all inserts on failure', () => {
-    const now = Math.floor(Date.now() / 1000)
-    db.prepare('INSERT INTO kanban_cards (id, title, status, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('PARENT01', 'Parent', 'planned', 0, now, now)
-
-    expect(() => {
-      db.transaction(() => {
-        db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run('TX_OK_01', 'Good subtask', 'planned', 'PARENT01', 1, now, now)
-        db.prepare('INSERT INTO kanban_cards (id, title, status, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run('TX_OK_01', 'Duplicate id', 'planned', 'PARENT01', 2, now, now)
-      })()
-    }).toThrow()
-
-    const count = (db.prepare('SELECT COUNT(*) as c FROM kanban_cards WHERE parent_id = ?').get('PARENT01') as any).c
-    expect(count).toBe(0)
-  })
-})
 
 describe('validateSubtasks (from llm-breakdown)', () => {
   const validAssignees = new Set(['Szabolcs', 'Marveen', 'samu', 'zara'])

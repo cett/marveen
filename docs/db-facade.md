@@ -301,8 +301,8 @@ PostgreSQL is the target and the better behavior wins where they differ.
   so the second spelling is refused with `23505`. Nothing is changed in the code: a user created on SQLite with two such
   spellings is a collision at the import into PostgreSQL (check `SELECT lower(username), count(*) ... GROUP BY 1 HAVING count(*) > 1`
   before the cutover). The ASCII rule (`Agent-A` and `agent-a` collide) is the same on both. The case-insensitive lookup in
-  `write-tenant.ts` already uses `lower(username) = lower(?)`. Cells: `src/__tests__/db-username-case-divergence.test.ts`
-  (SQLite: both accepted) and `src/__tests__/pg/baseline-parity.pg.test.ts` ("a non-ASCII username folds ...": the second is
+  `write-tenant.ts` already uses `lower(username) = lower(?)`. Cells: `src/__tests__/pg/dashboard-user-cli.pg.test.ts` (ASCII case refused)
+  and `src/__tests__/pg/baseline-parity.pg.test.ts` ("a non-ASCII username folds ...": the second is
   refused; it asserts the precondition that the test server has a UTF-8 ctype).
 
 ## Known limits

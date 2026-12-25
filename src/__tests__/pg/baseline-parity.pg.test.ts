@@ -270,7 +270,7 @@ describe('PG twins of the SQLite behaviour', () => {
 
   // P45, an ACCEPTED divergence (docs/db-facade.md, "Accepted divergences"): SQLite's COLLATE NOCASE folds ASCII only, lower() of a
   // UTF-8 server folds a non-ASCII letter too, so a second spelling that differs only in the case of such a letter is refused here
-  // and accepted on SQLite (src/__tests__/db-username-case-divergence.test.ts pins that half). PG is the target engine and the
+  // and accepted on SQLite (the SQLite half was pinned in db-username-case-divergence.test.ts, removed with the SQLite engine). PG is the target engine and the
   // better behavior; nothing is changed. The precondition is asserted, not assumed: a server with a C ctype would not fold.
   it('dashboard_users: a non-ASCII username folds by lower() on PostgreSQL (SQLite does not): the second spelling is refused', async () => {
     const folds = await probe.query('SELECT lower($1::text) = $2::text AS folds', ['É', 'é'])

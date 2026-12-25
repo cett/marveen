@@ -236,6 +236,58 @@ describe('deleteTenant: drift guard', () => {
   })
 })
 
+// The three cascade behaviours admin-tenant-delete.test.ts used to check on a hand-copied schema. Real deleteTenant here.
+describe('deleteTenant: skills, schedules and SSH vault rows (the real cascade)', () => {
+  beforeEach(async () => {
+    initDatabase(':memory:')
+    await createTenant(TARGET, 'Gone')
+    await createTenant(SIBLING, 'Sibling')
+  })
+
+  it('deletes the skills of the tenant and its grants in both directions; a sibling skill stays', async () => {
+    db().exec(`
+      INSERT INTO skills (id, name, content, tenant_id) VALUES ('sk-gone', 'Gone skill', 'x', '${TARGET}');
+      INSERT INTO skills (id, name, content, tenant_id) VALUES ('sk-sib', 'Sibling skill', 'y', '${SIBLING}');
+      INSERT INTO skill_tenant_access (skill_id, tenant_id) VALUES ('sk-sib', '${TARGET}');
+      INSERT INTO skill_tenant_access (skill_id, tenant_id) VALUES ('sk-gone', '${SIBLING}');
+    `)
+    await deleteTenant(TARGET)
+    expect(db().prepare('SELECT id FROM skills WHERE id = ?').get('sk-gone')).toBeUndefined()
+    expect(db().prepare('SELECT skill_id FROM skill_tenant_access WHERE tenant_id = ?').all(TARGET)).toEqual([])
+    expect(db().prepare('SELECT skill_id FROM skill_tenant_access WHERE skill_id = ?').all('sk-gone')).toEqual([])
+    expect(db().prepare('SELECT id FROM skills WHERE id = ?').get('sk-sib')).toBeDefined()
+  })
+
+  it('deletes the schedules of the tenant and names them in the result; a sibling schedule stays', async () => {
+    db().exec(`
+      INSERT INTO schedules (id, prompt, schedule, agent, tenant_id) VALUES ('gone-daily', 'p', '0 9 * * *', 'a', '${TARGET}');
+      INSERT INTO schedules (id, prompt, schedule, agent, tenant_id) VALUES ('sib-daily', 'p', '0 9 * * *', 'a', '${SIBLING}');
+    `)
+    const result = await deleteTenant(TARGET)
+    expect(result.scheduleNames).toEqual(['gone-daily'])
+    expect(db().prepare('SELECT id FROM schedules WHERE id = ?').get('gone-daily')).toBeUndefined()
+    expect(db().prepare('SELECT id FROM schedules WHERE id = ?').get('sib-daily')).toBeDefined()
+  })
+
+  it('deletes the SSH keys and servers of the tenant; a sibling keeps both', async () => {
+    db().exec(`
+      INSERT INTO vault_ssh_keys (id, label, username, vault_key_id, public_key, fingerprint, created_at, tenant_id)
+        VALUES ('key-gone', 'Key G', 'deploy', 'vk-gone', 'ssh-ed25519 AAA', 'fp-gone', 1, '${TARGET}');
+      INSERT INTO vault_ssh_keys (id, label, username, vault_key_id, public_key, fingerprint, created_at, tenant_id)
+        VALUES ('key-sib', 'Key S', 'deploy', 'vk-sib', 'ssh-ed25519 BBB', 'fp-sib', 1, '${SIBLING}');
+      INSERT INTO vault_ssh_servers (id, name, host, username, ssh_key_id, created_at, updated_at, tenant_id)
+        VALUES ('srv-gone', 'Server G', 'host-gone.example', 'deploy', 'key-gone', 1, 1, '${TARGET}');
+      INSERT INTO vault_ssh_servers (id, name, host, username, ssh_key_id, created_at, updated_at, tenant_id)
+        VALUES ('srv-sib', 'Server S', 'host-sib.example', 'deploy', 'key-sib', 1, 1, '${SIBLING}');
+    `)
+    await deleteTenant(TARGET)
+    expect(count('vault_ssh_keys', TARGET)).toBe(0)
+    expect(count('vault_ssh_servers', TARGET)).toBe(0)
+    expect(db().prepare('SELECT id FROM vault_ssh_keys WHERE id = ?').get('key-sib')).toBeDefined()
+    expect(db().prepare('SELECT id FROM vault_ssh_servers WHERE id = ?').get('srv-sib')).toBeDefined()
+  })
+})
+
 describe('deleteTenant: tombstones and untouched rollups', () => {
   beforeEach(async () => {
     initDatabase(':memory:')

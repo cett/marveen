@@ -281,8 +281,9 @@ describe('POST /api/blackboard', () => {
     }
   })
 
-  // No-op detection and history writes are implemented inside upsertBlackboard (db.ts),
-  // which is tested against real SQLite in db-blackboard-history.test.ts.
+  // No-op detection and history writes are implemented inside upsertBlackboard (db.ts), which
+  // db-upsert-blackboard.test.ts covers. The history prune is tested on PostgreSQL in
+  // src/__tests__/pg/blackboard-history-prune.pg.test.ts.
   // The route's responsibility is forwarding valid input to upsertBlackboard.
   it('passes task_ref=null when omitted from POST body', async () => {
     mockUpsertBlackboard.mockReturnValueOnce({ ...ROW_A, task_ref: null })
