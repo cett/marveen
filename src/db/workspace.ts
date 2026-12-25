@@ -767,8 +767,24 @@ export async function sweepExpiredWorkspaceDocs(ttlDays: number): Promise<number
   const ttlSeconds = ttlDays * 86400
   const now = Math.floor(Date.now() / 1000)
 
-  // The id collection and the deletes share one transaction, so the vec index is cleaned for exactly the rows
-  // the DELETE removes.
+  // PostgreSQL: one statement, with the conditions on the deleted table itself. There is no global transaction lock
+  // here (READ COMMITTED), so ids collected first can be stale by the time they are deleted: a document saved in between
+  // was deleted anyway, or kept without its embedding. A single DELETE waits for a row that a save holds and then
+  // evaluates the conditions again on the committed version. The embedding goes with its row (ON DELETE CASCADE,
+  // migration 0007), so it is removed for exactly the deleted documents.
+  if (dbxDialect() === 'pg') {
+    const res = await dbx.run(`
+      DELETE FROM workspace_docs
+      WHERE content_type != 'binary'
+        AND (? - updated_at) > ?
+        AND (task_ref IS NULL
+             OR EXISTS (SELECT 1 FROM kanban_cards kc WHERE kc.id = workspace_docs.task_ref AND kc.status = 'done'))
+    `, now, ttlSeconds)
+    return res.changes
+  }
+
+  // SQLite: the facade's transaction lock keeps writers out. The id collection and the deletes share one transaction,
+  // so the vec index (no foreign key there) is cleaned for exactly the rows the DELETE removes.
   return dbx.tx(async (tx) => {
     // Collect IDs to delete first (so we can clean vec index).
     const toDelete = await tx.all<{ id: string }>(`

@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Workspace: the expiry sweep no longer removes a document saved during it
+
+- On PostgreSQL, the sweep of expired workspace documents could delete a document that was being saved at that moment, or keep it and remove its search embedding. It now deletes in one step that checks the expiry again, so a saved document and its embedding stay.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.
