@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { dbx, type SqlOps } from './facade.js'
 import { likeContains } from './like.js'
-import { advisoryKeyOf, advisoryLockKeyed, likeNoCase, searchNoCase } from './dialect.js'
+import { advisoryKeyOf, advisoryLockKeyed, likeNoCase } from './dialect.js'
 import { currentDbContext, currentTraceColumns, D2_JOBS, runAs } from './context.js'
 
 export interface VaultSshKey {
@@ -755,8 +755,8 @@ function approvalsWhere(opts: {
 }): { where: string; params: unknown[] } {
   const conditions: string[] = []
   const params: unknown[] = []
-  if (opts.agent_id) { conditions.push(searchNoCase('agent_id', '?')); params.push(likeContains(opts.agent_id)) }
-  if (opts.category) { conditions.push(searchNoCase('category', '?')); params.push(likeContains(opts.category)) }
+  if (opts.agent_id) { conditions.push(likeNoCase('agent_id', '?')); params.push(likeContains(opts.agent_id)) }
+  if (opts.category) { conditions.push(likeNoCase('category', '?')); params.push(likeContains(opts.category)) }
   if (opts.status) { conditions.push('status = ?'); params.push(opts.status) }
   // Exact match, unlike agent_id/category: a hash is looked up whole, never searched by substring.
   if (opts.content_hash) { conditions.push('content_hash = ?'); params.push(opts.content_hash) }

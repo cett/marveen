@@ -325,7 +325,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Fixed
 - **[API]** On PostgreSQL the text filters ignore case again. The free-text searches (audit log, token usage details,
   the token shadow `route` filter, kanban card title / project / assignee, memory and diary text match, imported
-  documents, the approvals `agent_id` / `category` filters) ignore case, accented letters included: `őz` finds `Őz`;
+  documents) ignore case, accented letters included: `őz` finds `Őz`;
   `oz` still does not. A database with a `C` / `POSIX` `LC_CTYPE` folds ASCII only. A kanban card assigned to `Name` is
   matched to the usage of agent `name` again (ASCII case). `%` and `_` stay literal. The full-text searches are not
   changed.

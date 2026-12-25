@@ -3,7 +3,7 @@
 // these cells use UPPER and LOWER case on purpose and run on both engines (useTestDb, also in the PG module run).
 import { describe, it, expect, beforeEach } from 'vitest'
 import { dbx, createApproval, resolveApproval, getApproval, listApprovals, countApprovals, adoptReservation, claimApproval, GATE_SEND_REF_PREFIX, SEND_ADOPT_WINDOW_S } from '../db.js'
-import { testDbMode, useTestDb } from './helpers/with-test-db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { asAdmin, seedRun } from './helpers/as-admin.js'
 
 useTestDb()
@@ -44,14 +44,11 @@ describe('listApprovals / countApprovals: agent_id and category are case-blind s
     expect(await countApprovals({ agent_id: 'AGENT' })).toBe(2)
   })
 
-  // PostgreSQL only: SQLite's LIKE folds A-Z, not the accented letters.
-  it.runIf(testDbMode() === 'pg')('accented letters match in either case in both filters, and the accent still counts', async () => {
+  it('does NOT fold non-ASCII (the two engines agree): O-double-acute is not o-double-acute', async () => {
     const s = await seedSet()
-    const small = await seed('agent-c', 'űrlap')
-    expect(await ids({ agent_id: 'őra' })).toEqual([s.acute])
-    expect(await ids({ category: 'ŰRLAP' })).toEqual([small])
-    expect(await countApprovals({ agent_id: 'őRA' })).toBe(1)
-    expect(await ids({ agent_id: 'ora' })).toEqual([])
+    expect(await ids({ agent_id: 'őra' })).toEqual([])
+    expect(await ids({ agent_id: 'Őra' })).toEqual([s.acute])
+    expect(await countApprovals({ agent_id: 'őRA' })).toBe(0)
   })
 
   it('a % or _ in the filter is a literal, not a wildcard', async () => {
