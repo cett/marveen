@@ -31,7 +31,7 @@ function makeCtx(
   method: string,
   rawPath: string,
   body?: object,
-  opts: { role?: string; tenantId?: string | null; authKind?: string } = {}
+  opts: { role?: string; tenantId?: string | null; authKind?: string; tokenAgentId?: string } = {}
 ): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
   const req = new EventEmitter() as any
@@ -49,7 +49,7 @@ function makeCtx(
   const tenantId = opts.tenantId !== undefined ? opts.tenantId : null
   const authKind = opts.authKind ?? 'token'
   return {
-    ctx: { req, res, path, method, url, role, tenantId, auth: { kind: authKind as any } } as RouteContext,
+    ctx: { req, res, path, method, url, role, tenantId, auth: { kind: authKind as any }, tokenAgentId: opts.tokenAgentId } as RouteContext,
     out,
   }
 }
@@ -401,5 +401,71 @@ describe('DELETE /api/workspace/:id answers only after the delete finished', () 
     finish(true)
     await done
     expect(out.body.ok).toBe(true)
+  })
+})
+
+// ── Owner check: DELETE, PATCH and save-by-key ────────────────────────────────
+
+describe('workspace writes are held to the owner agent', () => {
+  type Opts = Parameters<typeof makeCtx>[3]
+  const paths = [
+    { name: 'DELETE', method: 'DELETE', path: '/api/v1/workspace/abc123', body: undefined, ok: 200, write: () => store.deleteWorkspaceDoc },
+    { name: 'PATCH', method: 'PATCH', path: '/api/v1/workspace/abc123', body: { content: 'replaced' }, ok: 200, write: () => store.patchWorkspaceDoc },
+    { name: 'POST', method: 'POST', path: '/api/v1/workspace', body: { agent_id: 'agent-a', title: 't', doc_key: 'k', content: 'replaced' }, ok: 201, write: () => store.saveWorkspaceDoc },
+  ]
+  const owned = { ...SAMPLE_META, agent_id: 'agent-a', tenant_id: 'default' }
+
+  async function run(p: (typeof paths)[number], opts: Opts) {
+    vi.mocked(store.peekWorkspaceDoc).mockResolvedValue(owned as any)
+    vi.mocked(store.deleteWorkspaceDoc).mockResolvedValue(true)
+    vi.mocked(store.patchWorkspaceDoc).mockResolvedValue({ ...SAMPLE_DOC, agent_id: 'agent-a' } as any)
+    vi.mocked(store.saveWorkspaceDoc).mockResolvedValue({ ...SAMPLE_DOC, agent_id: 'agent-a' } as any)
+    const { ctx, out } = makeCtx(p.method, p.path, p.body, opts)
+    await tryHandleWorkspace(ctx)
+    return out
+  }
+
+  const refused: [string, Opts][] = [
+    ['another fleet agent', { role: 'fleet_agent', tokenAgentId: 'agent-b' }],
+    ['the main agent own admin token', { role: 'admin', tokenAgentId: 'main-agent' }],
+    ['a token of role agent that names no agent', { role: 'agent', tenantId: 'default' }],
+    ['a fleet agent token that names no agent', { role: 'fleet_agent' }],
+    ['the owner id in another letter case', { role: 'fleet_agent', tokenAgentId: 'Agent-A' }],
+  ]
+  const allowed: [string, Opts][] = [
+    ['the owner', { role: 'fleet_agent', tokenAgentId: 'agent-a' }],
+    ['the owner with an admin role token', { role: 'admin', tokenAgentId: 'agent-a' }],
+    ['an admin token that names no agent', { role: 'admin' }],
+  ]
+
+  for (const p of paths) {
+    it.each(refused)(`${p.name} by %s is 403 not_document_owner and writes nothing`, async (_who, opts) => {
+      const out = await run(p, opts)
+      expect(out.status).toBe(403)
+      expect(out.body).toMatchObject({ error: 'forbidden', code: 'not_document_owner' })
+      expect(vi.mocked(p.write())).not.toHaveBeenCalled()
+    })
+
+    it.each(allowed)(`${p.name} by %s goes through`, async (_who, opts) => {
+      const out = await run(p, opts)
+      expect(out.status).toBe(p.ok)
+      expect(vi.mocked(p.write())).toHaveBeenCalledTimes(1)
+    })
+  }
+
+  it('a dashboard admin session deletes a document it does not own', async () => {
+    const out = await run(paths[0], { role: 'admin', authKind: 'session' })
+    expect(out.status).toBe(200)
+  })
+
+  it('another tenant stays 404 for a fleet agent: the refusal does not say the document exists', async () => {
+    for (const p of paths.slice(0, 2)) {
+      vi.mocked(store.peekWorkspaceDoc).mockResolvedValue({ ...owned, tenant_id: 'other-tenant' } as any)
+      const { ctx, out } = makeCtx(p.method, p.path, p.body, { role: 'fleet_agent', tokenAgentId: 'agent-b', tenantId: 'default' })
+      await tryHandleWorkspace(ctx)
+      expect(out.status, p.name).toBe(404)
+      expect(out.body.code, p.name).toBeUndefined()
+      expect(vi.mocked(p.write())).not.toHaveBeenCalled()
+    }
   })
 })

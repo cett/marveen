@@ -5274,6 +5274,7 @@ paths:
       summary: Create or upsert a workspace doc
       description: |
         Fleet-agent token required (session callers get 403).
+        agent_id must be the agent the token names; an admin credential that names no agent may use any.
         If doc_key is provided, upserts on (agent_id, doc_key).
         content_type binary requires content_blob_b64 (base64).
         Size limits: text 2 MB, code 4 MB, binary 16 MB.
@@ -5293,7 +5294,7 @@ paths:
         "400":
           description: Validation error
         "403":
-          description: Caller is not a fleet agent
+          description: Caller is not a fleet agent, or agent_id is another agent's (code not_document_owner)
         "413":
           description: Content exceeds size limit
   /hooks/tenant-facts:
@@ -5704,7 +5705,7 @@ paths:
       tags: [workspace]
       operationId: patchWorkspaceDoc
       summary: Partially update a workspace doc
-      description: Fleet-agent token required.
+      description: Fleet-agent token required. Only the owning agent, or an admin token that names no agent, may update.
       parameters:
         - name: id
           in: path
@@ -5739,7 +5740,7 @@ paths:
         "400":
           description: Validation error or empty patch
         "403":
-          description: Caller is not a fleet agent
+          description: Caller is not a fleet agent, or does not own the doc (code not_document_owner)
         "404":
           description: Not found
         "413":
@@ -5748,7 +5749,7 @@ paths:
       tags: [workspace]
       operationId: deleteWorkspaceDoc
       summary: Delete a workspace doc
-      description: Fleet-agent token required. Only the owning agent may delete.
+      description: Fleet-agent token or admin session required. Only the owning agent, or an admin credential that names no agent, may delete.
       parameters:
         - name: id
           in: path
@@ -5766,7 +5767,7 @@ paths:
                   ok:
                     type: boolean
         "403":
-          description: Caller is not a fleet agent or not the owner
+          description: Caller may not delete, or does not own the doc (code not_document_owner)
         "404":
           description: Not found
 

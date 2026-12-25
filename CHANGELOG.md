@@ -13,6 +13,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Workspace: the expiry sweep no longer removes a document saved during it
 
+- **[API]** Only the agent that owns a workspace document can change, overwrite (same `doc_key`) or delete it. `POST`, `PATCH` and `DELETE /api/workspace` answer 403 (`code: not_document_owner`) for another agent's document, the main agent's token included. The operator (dashboard login for delete, browser or operator token) can still do all of them. A token that names no agent and is not admin can no longer write.
 - On PostgreSQL, the sweep of expired workspace documents could delete a document that was being saved at that moment, or keep it and remove its search embedding. It now deletes in one step that checks the expiry again, so a saved document and its embedding stay.
 - On PostgreSQL, deleting a document while a save or patch with an embedding ran on it could make one of the two requests fail with a deadlock. Both now succeed.
 - On PostgreSQL, saving a document under its key while it was being deleted (by hand or by the sweep) could fail; the save now stores it as a new document.
