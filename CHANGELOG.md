@@ -323,6 +323,9 @@ Extract a version for release: `npm run release-notes -- <version>`
   hand-edited file stays. A companion write-back that stores nothing answers `400` instead of `ok`.
 
 ### Fixed
+- **[API]** On PostgreSQL the text filters of the audit log, the token usage details and the token shadow counter (`route`)
+  ignore ASCII case again, as they did on SQLite, and a kanban card assigned to `Name` is matched to the usage of agent
+  `name` again. `%` and `_` stay literal.
 - **[API]** `POST /api/hook-audit` files a row sent without an `agent_id` under the agent of an agent-bound
   admin token (the main agent's token), as a fleet token already did. Such a row had a NULL agent and so a NULL tenant, which
   row-level security refuses, and the handoff row's dedup read (`prior_handoff`) found nothing. An explicit `agent_id` and a
