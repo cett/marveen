@@ -525,3 +525,30 @@
   font-size: 13px;
   cursor: pointer;
 }
+
+/* Pending skill revisions: the approval list above the grid, and the review modal */
+.skills-review { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); }
+.skills-review[hidden] { display: none; }
+.skills-review-head { display: flex; align-items: baseline; gap: 10px; }
+.skills-review-head h2 { margin: 0; font-size: 1rem; }
+.skills-review-count { color: var(--text-muted); font-size: 0.85rem; }
+.skills-review-error { margin: 8px 0; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; background: var(--warning-soft); color: var(--text); }
+.skills-review-error[hidden] { display: none; }
+.skills-review-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.skills-review-empty { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+.skills-review-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.skills-review-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 0.85rem; }
+.skill-review-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 12px; font-size: 0.85rem; color: var(--text-secondary); }
+.skill-review-badge { padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; background: var(--accent-soft); color: var(--text); }
+.skill-review-diff h3 { margin: 12px 0 4px; font-size: 0.85rem; color: var(--text-muted); }
+.skill-review-text, .skill-review-lines { max-height: 320px; overflow: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-code); font-family: var(--font-mono, monospace); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.skill-review-line { white-space: pre-wrap; unicode-bidi: plaintext; }
+.skill-review-warning { margin: 8px 0; padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; background: var(--warning-soft); color: var(--text); }
+.skill-review-desc { margin: 8px 0 2px; font-size: 0.85rem; }
+.skill-review-file { margin-top: 10px; }
+.skill-review-file-head { font-size: 0.85rem; font-weight: 600; unicode-bidi: plaintext; }
+.skill-review-text { unicode-bidi: plaintext; }
+.skill-review-line--add { background: var(--success-soft, rgba(46, 160, 67, 0.15)); color: var(--success); }
+.skill-review-line--del { background: var(--danger-soft, rgba(218, 54, 51, 0.15)); color: var(--danger); }
+.skill-review-reason-label { display: block; margin: 12px 0 4px; font-size: 0.85rem; color: var(--text-muted); }
+.skill-review-reason { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font: inherit; }

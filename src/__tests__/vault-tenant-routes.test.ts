@@ -5,15 +5,15 @@
 // ?tenant=.
 //
 // Uses the REAL vault.ts (compound tenant_id+id key) against a temp
-// vault.json, and the REAL db.ts vault_ssh_keys table (in-memory SQLite),
-// so the route layer and the storage layer are exercised together.
+// vault.json, and the REAL vault_ssh_keys table (a PostgreSQL database per
+// test), so the route layer and the storage layer are exercised together.
 
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { rmSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const { TMP_ROOT, STORE_DIR } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -121,9 +121,10 @@ function cleanVault(): void {
   if (existsSync(VAULT_KEY)) unlinkSync(VAULT_KEY)
 }
 
+useTestDb()
+
 beforeEach(() => {
   cleanVault()
-  initDatabase(':memory:')
   vi.clearAllMocks()
 })
 afterAll(() => rmSync(TMP_ROOT, { recursive: true, force: true }))
@@ -137,13 +138,11 @@ function makeCtx(
   opts: { role?: string; tenantId?: string | null } = {},
 ): { ctx: RouteContext; out: { status: number; body: unknown } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookup
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => {
-    ;(req as NodeJS.EventEmitter).emit('data', buf)
-    ;(req as NodeJS.EventEmitter).emit('end')
-  })
   const out = { status: 200, body: null as unknown }
   const res = {
     writeHead(s: number) { out.status = s },

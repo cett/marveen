@@ -4,12 +4,28 @@
 // Fleet: main-agent (main), shared-agent (enabled in default AND tenant-b), tenant-agent (main agent of
 // tenant-b), fleet-agent (no tenant row -> a default-tenant agent). Each assertion is the
 // negative half of a rule: the write that must NOT land, checked on the stored row.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+
+// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// into a temp directory before any import of the code under test runs.
+const { tmp, prevHome, prevStore } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const tmp: string = mkdtempSync(join(tmpdir(), 'sched-tenant-'))
+  const prevHome = process.env['HOME']
+  const prevStore = process.env['MARVEEN_STORE_DIR']
+  process.env['HOME'] = tmp
+  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  return { tmp, prevHome, prevStore }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -26,22 +42,17 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let route: typeof import('../web/routes/schedules.js')
+import * as dbMod from '../db.js'
+import * as route from '../web/routes/schedules.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 type Caller = 'human' | 'agent-token' | { tenant: string }
 
+useTestDb()
+
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-tenant-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  route = await import('../web/routes/schedules.js')
+  // a clean disk for every test, as a clean database: nothing a PUT mirrored to files survives into the next one
+  for (const dir of ['.claude', 'store']) rmSync(join(tmp, dir), { recursive: true, force: true })
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -55,19 +66,19 @@ beforeEach(async () => {
   await dbMod.upsertSchedule('t-legacy', { ...base, agent: 'fleet-agent', type: 'task', tenant_id: null, status: 'live' })
 })
 
-afterEach(() => {
+afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 
 async function call(method: string, path: string, body?: object, caller: Caller = 'human') {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a real stream, as http.IncomingMessage is: the body stays buffered until the route listens, which is after its
+  // database lookups
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },

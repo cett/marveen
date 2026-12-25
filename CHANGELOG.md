@@ -17,6 +17,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 - On PostgreSQL, deleting a document while a save or patch with an embedding ran on it could make one of the two requests fail with a deadlock. Both now succeed.
 - On PostgreSQL, saving a document under its key while it was being deleted (by hand or by the sweep) could fail; the save now stores it as a new document.
 
+### CI: coverage counts the PostgreSQL module run
+
+- On a push, the coverage thresholds now apply to the default test suite and the PostgreSQL module run together. Both write a report, and a new job `coverage` merges the two and checks the thresholds, which are unchanged. The required check `test` fails if that job fails or a report is missing. Pull requests run as before. No test runs twice.
+
+### Skills page: approval list for pending changes
+
+- The Skills page lists the skill changes that wait for a decision (skill, submitter, time), for an admin dashboard session only. Opening one shows the current and the proposed text line by line, and Approve or Reject (with an optional reason) decides it. Other users do not see the list. A failed decision (403, 404, 409, 500) shows its own message in Hungarian or English, and a stale list is reloaded.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.

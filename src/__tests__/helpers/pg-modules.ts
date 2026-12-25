@@ -26,6 +26,12 @@ export type ExcludeReason = 'fts' | 'vec' | 'p2-4-concurrency' | 'boot-twin' | '
 
 /** Test files (relative to the repository root, `/` separators) that also run in PG mode. */
 export const PORTED: readonly string[] = [
+  'src/__tests__/vault-tenant-routes.test.ts',
+  'src/__tests__/vault-ssh-routes.test.ts',
+  'src/__tests__/approvals-list-window.test.ts',
+  'src/__tests__/heartbeat-hot-memories-tenant.test.ts',
+  'src/__tests__/kanban-id-routes-tenant.test.ts',
+  'src/__tests__/schedules-tenant-put-guard.test.ts',
   'src/__tests__/db-context-route.test.ts',
   'src/__tests__/db-cost-budgets-month.test.ts',
   'src/__tests__/db-dashboard-user-delete-case.test.ts',
@@ -148,6 +154,12 @@ export const PORTED: readonly string[] = [
   'src/__tests__/admin-global-only.test.ts',
   'src/__tests__/fleet-live-route.test.ts',
   'src/__tests__/fleet-live-sources.test.ts',
+  'src/__tests__/blackboard-tenant.test.ts',
+  'src/__tests__/approvals.test.ts',
+  'src/__tests__/db-skill-revisions.test.ts',
+  'src/__tests__/tenant-scope.test.ts',
+  'src/__tests__/token-lifecycle.test.ts',
+  'src/__tests__/messages-close-cas.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
