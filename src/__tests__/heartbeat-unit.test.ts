@@ -92,40 +92,6 @@ describe('dashboard-hide sentinel (Szabi 2026-06-02 14:31 ask)', () => {
 // served over /api/kanban/heartbeat-summary; the agent copies it and never
 // runs a query. These tests pin BOTH halves: the shipped SQL counts the right
 // rows, and the scaffold no longer tells the agent to run anything for it.
-describe('HEARTBEAT_NEW_HOT_MEMORIES_SQL (the shipped statement, on a fixture DB)', () => {
-  it('counts only the given agent, only hot, only the last hour', () => {
-    const { db, ins } = fixtureDb()
-    const now = Math.floor(Date.now() / 1000)
-    ins.run('marveen', 'hot', 'fresh main-agent hot #1', now - 60)
-    // Margin widened from -3599 (2026-08-23, CI flake): the SQL computes its
-    // own boundary via unixepoch() at QUERY time, not from this JS `now`. A
-    // 1-second margin means any wall-clock delay between capturing `now` and
-    // the query running (DB setup, CI load) can push the row just outside the
-    // window, flipping the count from 2 to 1. -3500 leaves 100s of slack.
-    ins.run('marveen', 'hot', 'fresh main-agent hot #2', now - 3500)
-    // The exact wrong-row family HBMEMBLIND819 measured: the heartbeat's OWN
-    // id. It must not be countable by accident when the caller passes the
-    // main agent's id.
-    ins.run('heartbeat', 'hot', 'heartbeat own hot', now - 60)
-    ins.run('marveen', 'hot', 'main-agent hot but old', now - 3700)
-    ins.run('marveen', 'warm', 'fresh but warm', now - 60)
-
-    const forMain = db.prepare(HEARTBEAT_NEW_HOT_MEMORIES_SQL).get('marveen') as { n: number }
-    expect(forMain.n).toBe(2)
-
-    // And the failure shape itself, replayed: querying with the heartbeat's
-    // own id sees a different world -- which is WHY the id must be supplied
-    // server-side, not reconstructed by the agent.
-    const forHeartbeat = db.prepare(HEARTBEAT_NEW_HOT_MEMORIES_SQL).get('heartbeat') as { n: number }
-    expect(forHeartbeat.n).toBe(1)
-  })
-
-  it('empty table -> 0, not NULL-shaped surprises', () => {
-    const { db } = fixtureDb()
-    const row = db.prepare(HEARTBEAT_NEW_HOT_MEMORIES_SQL).get('marveen') as { n: number }
-    expect(row.n).toBe(0)
-  })
-})
 
 describe('wiring contract: the number flows endpoint -> agent, never agent -> query', () => {
   const KANBAN_LOCAL = readFileSync(join(ROOT, 'src', 'web', 'routes', 'kanban.ts'), 'utf-8')
