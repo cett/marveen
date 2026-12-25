@@ -227,16 +227,22 @@ jobs:
         # only runs on push to develop and to feature/pg-p1-*. PR pass/fail already
         # comes from build-checks (build + typecheck); the coverage gate itself is a
         # concern of those pushes.
+        # This is the `default` part of the measurement: it writes a blob report, and the job `coverage` enforces the
+        # thresholds on it merged with the PostgreSQL module run (src/__tests__/helpers/coverage-part.ts).
         if: github.event_name == 'push'
+        env:
+          MARVEEN_COVERAGE_PART: default
         run: npm run coverage
 
-      - name: Upload coverage report
+      - name: Upload the coverage blob
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
         with:
-          name: coverage-report
-          path: coverage/
-          retention-days: 30
+          name: coverage-blob-default
+          path: coverage-blobs/default.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   gates:
     # The static gates of the old `test` job: the shell tests, the five ratchets, the async lint and its self-tests.
@@ -547,12 +553,81 @@ jobs:
           echo "pg-suite is not accounted for: pg-decide answered '$PG_DECIDE_OUTPUT', pg-suite result '$PG_SUITE_RESULT'" >&2
           exit 1
 
+  coverage:
+    # The coverage gate of a push: it merges the blob reports of the two parts (the default suite of `vitest` and the
+    # PostgreSQL module run of `pg-suite`) and enforces the thresholds of vitest.config.ts on the union. It runs no test.
+    # Not a required check of its own: the required context `test` needs it. On a push it must succeed, on a pull request
+    # it is skipped.
+    needs: [vitest, pg-suite]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        # Three attempts, as in pg-suite: the job is aggregated into the required context `test`.
+        run: |
+          for attempt in 1 2 3; do
+            if npm ci; then
+              exit 0
+            fi
+            echo "npm ci failed (attempt $attempt of 3)" >&2
+            if [ "$attempt" -lt 3 ]; then
+              sleep 15
+            fi
+          done
+          exit 1
+
+      - name: Download the coverage blobs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-blob-*
+          path: coverage-blobs
+          merge-multiple: true
+
+      - name: Both coverage blobs are there
+        # A merge of one blob is a smaller measurement that could still pass the thresholds: refuse it. Exactly these two:
+        # the merge reads every file of the directory, so a third one would change what is measured.
+        run: |
+          count="$(find coverage-blobs -type f | wc -l | tr -d ' ')"
+          if [ "$count" != "2" ]; then
+            echo "expected exactly 2 coverage blobs, found '$count'" >&2
+            exit 1
+          fi
+          for part in default pg-modules; do
+            if [ ! -s "coverage-blobs/$part.json" ]; then
+              echo "the coverage blob of the part '$part' is missing or empty" >&2
+              exit 1
+            fi
+          done
+
+      - name: Merged coverage against the thresholds
+        run: npm run coverage -- --merge-reports=coverage-blobs --silent
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage/
+          overwrite: true
+          retention-days: 30
+
   test:
     # The required context. It fails unless vitest, gates, gates-slow and every python-tests shard succeeded AND the PostgreSQL
-    # gate (pg-parity) is green. A skipped or cancelled job is a failure, a step skipped inside a job is still a success of
+    # gate (pg-parity) is green, AND on a push the merged coverage passed (job `coverage`). A skipped or cancelled job is a
+    # failure (`coverage` skipped on a pull request excepted), a step skipped inside a job is still a success of
     # that job. A skipped required check counts as passing on GitHub, so the gate `pg-parity` never ends skipped: it is green
     # or red, decided in its own job.
-    needs: [vitest, gates, gates-slow, python-tests, pg-decide, pg-parity]
+    needs: [vitest, gates, gates-slow, python-tests, pg-decide, pg-parity, coverage]
     if: always()
     runs-on: ubuntu-latest
 
@@ -566,8 +641,10 @@ jobs:
           PG_DECIDE_RESULT: ${{ needs.pg-decide.result }}
           PG_DECIDE_OUTPUT: ${{ needs.pg-decide.outputs.pg }}
           PG_PARITY_RESULT: ${{ needs.pg-parity.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+          EVENT: ${{ github.event_name }}
         run: |
-          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, gates-slow: $GATES_SLOW_RESULT, python-tests: $PYTHON_TESTS_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT"
+          echo "vitest: $VITEST_RESULT, gates: $GATES_RESULT, gates-slow: $GATES_SLOW_RESULT, python-tests: $PYTHON_TESTS_RESULT, pg-decide: $PG_DECIDE_RESULT (pg=$PG_DECIDE_OUTPUT), pg-parity: $PG_PARITY_RESULT, coverage: $COVERAGE_RESULT"
           if [ "$VITEST_RESULT" != "success" ] || [ "$GATES_RESULT" != "success" ] || [ "$GATES_SLOW_RESULT" != "success" ]; then
             echo "a needed job did not succeed (vitest, gates or gates-slow)" >&2
             exit 1
@@ -575,6 +652,11 @@ jobs:
           # Every shard of the matrix must have succeeded: a skipped or failed shard leaves the aggregate non-success.
           if [ "$PYTHON_TESTS_RESULT" != "success" ]; then
             echo "a python-tests shard did not succeed: result '$PYTHON_TESTS_RESULT'" >&2
+            exit 1
+          fi
+          # The coverage gate: success, or skipped on a pull request (the job runs on a push only). Anything else is red.
+          if [ "$COVERAGE_RESULT" != "success" ] && ! { [ "$EVENT" = "pull_request" ] && [ "$COVERAGE_RESULT" = "skipped" ]; }; then
+            echo "the merged coverage did not pass: event '$EVENT', result '$COVERAGE_RESULT'" >&2
             exit 1
           fi
           # The gate job pg-parity decided already; its result is the whole PostgreSQL requirement.
@@ -796,7 +878,21 @@ jobs:
         # a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db context gets
         # the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of the bare cells
         # in src/__tests__/pg/
+        # On a push the modules leg is also the `pg-modules` part of the coverage measurement; the other legs and every
+        # pull request run without instrumentation.
+        env:
+          MARVEEN_COVERAGE_PART: ${{ github.event_name == 'push' && matrix.leg.name == 'modules' && 'pg-modules' || '' }}
         run: ${{ matrix.leg.command }}
+
+      - name: Upload the coverage blob
+        if: github.event_name == 'push' && matrix.leg.name == 'modules'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-blob-pg-modules
+          path: coverage-blobs/pg-modules.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
       - name: PostgreSQL RLS overhead (report only)
         # The cost of the row-level-security policies of migration 0009 on this runner: per statement and policy class, the

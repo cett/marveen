@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### CI: coverage counts the PostgreSQL module run
+
+- On a push, the coverage thresholds now apply to the default test suite and the PostgreSQL module run together. Both write a report, and a new job `coverage` merges the two and checks the thresholds, which are unchanged. The required check `test` fails if that job fails or a report is missing. Pull requests run as before. No test runs twice.
+
 ### Skills page: approval list for pending changes
 
 - The Skills page lists the skill changes that wait for a decision (skill, submitter, time), for an admin dashboard session only. Opening one shows the current and the proposed text line by line, and Approve or Reject (with an optional reason) decides it. Other users do not see the list. A failed decision (403, 404, 409, 500) shows its own message in Hungarian or English, and a stale list is reloaded.
