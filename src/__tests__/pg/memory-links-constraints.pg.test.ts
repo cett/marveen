@@ -60,6 +60,21 @@ describe('memory_links constraints on PostgreSQL', () => {
     expect((await db.pool.query('SELECT 1 FROM memory_links WHERE src_id = 1')).rows).toHaveLength(0)
   })
 
+  it('cascades the delete when the destination memory is removed', async () => {
+    const db = await freshDb()
+    await link(db, 1, 2, 'semantic', 0.9)
+    await link(db, 1, 3, 'semantic', 0.9)
+    await db.pool.query('DELETE FROM memories WHERE id = 2')
+    const left = (await db.pool.query('SELECT dst_id FROM memory_links')).rows
+    expect(left.map((r) => Number(r.dst_id))).toEqual([3])
+  })
+
+  it('rejects a link with an end that is not a memory (foreign key violation 23503)', async () => {
+    const db = await freshDb()
+    await expect(link(db, 99, 2, 'semantic', 0.5)).rejects.toMatchObject({ code: '23503' })
+    await expect(link(db, 1, 99, 'semantic', 0.5)).rejects.toMatchObject({ code: '23503' })
+  })
+
   it('the ON CONFLICT upsert replaces the weight of the same link', async () => {
     const db = await freshDb()
     await link(db, 1, 2, 'semantic', 0.5)

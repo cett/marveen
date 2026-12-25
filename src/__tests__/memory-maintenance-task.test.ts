@@ -1,10 +1,11 @@
 // The move of an installed `memory-maintenance` row from the stock inline curl chain to scripts/memory-maintenance.sh:
 // only a command that is still one of the stock forms is rewritten, an operator's own command never is.
-import { beforeEach, describe, expect, it } from 'vitest'
-import { initDatabase, getScheduleFromDb, upsertSchedule } from '../db.js'
+import { describe, expect, it } from 'vitest'
+import { getScheduleFromDb, upsertSchedule } from '../db.js'
 import {
   ensureMemoryMaintenanceCommand, isStockInlineMemoryMaintenanceCommand, memoryMaintenanceCommand,
 } from '../web/memory-maintenance-task.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const ROOT = '/opt/marveen'
 
@@ -25,9 +26,8 @@ async function seedRow(command: string, over: Partial<Parameters<typeof upsertSc
   })
 }
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb).
+useTestDb()
 
 describe('isStockInlineMemoryMaintenanceCommand', () => {
   it('with an agent given, an inline --agent has to be that agent; without --agent any agent fits', () => {

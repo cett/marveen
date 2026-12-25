@@ -3,12 +3,19 @@
 //
 // Fleet: acme (main agent acme-lead, plus acme-aux enabled), beta (the only enabled agent beta-one), gamma (two enabled
 // agents, so ambiguous), shared-agent (enabled for acme AND default), fleet-agent (enabled nowhere).
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import { dbx } from '../db/facade.js'
+import { runAsRequest } from '../db/background-jobs.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// One home dir for the whole file: the task mirror's directory is computed when the module loads
+// (scheduled-tasks-io.ts), so a per-test home would leave the later tests with a directory the first test removed.
+const HOME = mkdtempSync(join(tmpdir(), 'starter-pack-home-'))
 
 // A tenant delete needs a dashboard session: the human caller of call() carries one (its request is marked), the others do not.
 vi.mock('../web/approval-human-only.js', async (importOriginal) => ({
@@ -38,6 +45,8 @@ const ROOT = join(__dirname, '..', '..')
 let tmp: string
 let prevHome: string | undefined
 let dbMod: typeof import('../db.js')
+
+useTestDb()
 let io: typeof import('../web/scheduled-tasks-io.js')
 let admin: typeof import('../web/routes/admin-b2b.js')
 let schedules: typeof import('../web/routes/schedules.js')
@@ -48,11 +57,10 @@ type Caller = 'human' | 'agent-token' | 'tenant-user'
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'starter-pack-'))
   prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
+  process.env['HOME'] = HOME
+  rmSync(join(HOME, '.claude'), { recursive: true, force: true })
   process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
   dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   io = await import('../web/scheduled-tasks-io.js')
   admin = await import('../web/routes/admin-b2b.js')
   schedules = await import('../web/routes/schedules.js')
@@ -79,12 +87,11 @@ afterEach(() => {
 
 async function call(handler: 'admin' | 'schedules', method: string, path: string, body?: object, caller: Caller = 'human') {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a stream that holds its body until it is read (an emitter that fires on a timer loses the body on PostgreSQL)
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  req.destroy = () => {}
   ;(req as unknown as { __human?: boolean }).__human = caller === 'human'
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -101,7 +108,10 @@ async function call(handler: 'admin' | 'schedules', method: string, path: string
       ? { role: 'admin', tenantId: null, auth: { kind: 'token' } }
       : { role: 'agent', tenantId: 'acme', auth: { kind: 'session', user: 'acme-user' } }
   const ctx = { req, res, path: url.pathname, method, url, ...principal } as unknown as RouteContext
-  await (handler === 'admin' ? admin.tryHandleAdminB2b(ctx) : schedules.tryHandleSchedules(ctx))
+  const dispatch = () => (handler === 'admin' ? admin.tryHandleAdminB2b(ctx) : schedules.tryHandleSchedules(ctx))
+  // as web.ts does: a global admin session runs its request in the unrestricted database context (a tenant delete checks
+  // for it on PostgreSQL, and the modules run has no ambient context of its own)
+  await (principal.tenantId === null && principal.role === 'admin' ? runAsRequest({ authenticated: true, role: 'admin', tenantId: null }, dispatch) : dispatch())
   return out as { status: number; body: Record<string, unknown> }
 }
 
@@ -110,9 +120,12 @@ const post = (tenant: string, body?: object, caller: Caller = 'human') =>
 const get = (tenant: string, caller: Caller = 'human') =>
   call('admin', 'GET', `/api/admin/tenants/${tenant}/starter-pack`, undefined, caller)
 const row = async (name: string) => dbMod.getScheduleFromDb(name)
-const mirror = (name: string) => JSON.parse(readFileSync(join(tmp, '.claude', 'scheduled-tasks', name, 'task-config.json'), 'utf-8')) as Record<string, unknown>
-const auditCount = (action: string) =>
-  (dbMod.getDb().prepare('SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = ?').get(action) as { n: number }).n
+const mirror = (name: string) => JSON.parse(readFileSync(join(HOME, '.claude', 'scheduled-tasks', name, 'task-config.json'), 'utf-8')) as Record<string, unknown>
+// COUNT(*) is a bigint on PostgreSQL (a string in the driver): the cast keeps the cells comparing numbers
+const auditCount = async (action: string): Promise<number> =>
+  (await dbx.get<{ n: number }>('SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE action = ?', action))!.n
+
+afterAll(() => { rmSync(HOME, { recursive: true, force: true }) })
 
 describe('creating the starter task', () => {
   it('writes exactly one draft + disabled row for the tenant, with its file mirror', async () => {
@@ -123,7 +136,7 @@ describe('creating the starter task', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ id: 'acme-starter-daily-summary', tenant_id: 'acme', agent: 'acme-lead', status: 'draft', enabled: 0, type: 'task', schedule: '30 21 * * *' })
     expect(mirror('acme-starter-daily-summary')).toMatchObject({ status: 'draft', enabled: false, agent: 'acme-lead', tenantId: 'acme' })
-    expect(auditCount('create')).toBe(1)
+    expect(await auditCount('create')).toBe(1)
   })
 
   it('the pack ships exactly one template', () => {
@@ -145,12 +158,12 @@ describe('creating the starter task', () => {
     expect(again.status).toBe(200)
     expect(again.body).toMatchObject({ created: [], skipped: [{ name: 'acme-starter-daily-summary', reason: 'exists' }], retargeted: [] })
     expect(await row('acme-starter-daily-summary')).toMatchObject({ prompt: 'edited by hand', schedule: '5 4 * * *', enabled: 1, status: 'live' })
-    expect(auditCount('create')).toBe(1)
+    expect(await auditCount('create')).toBe(1)
   })
 
   it('a row the admin deleted comes back on the next explicit POST', async () => {
     await post('acme')
-    dbMod.getDb().prepare('DELETE FROM schedules WHERE id = ?').run('acme-starter-daily-summary')
+    await dbx.run('DELETE FROM schedules WHERE id = ?', 'acme-starter-daily-summary')
     const r = await post('acme')
     expect(r.body).toMatchObject({ created: ['acme-starter-daily-summary'] })
   })
@@ -241,11 +254,11 @@ describe('name collisions and tenant deletion', () => {
   it('deleting the tenant removes its starter row, its file mirror and nobody else\'s', async () => {
     await post('acme')
     await post('beta')
-    expect(existsSync(join(tmp, '.claude', 'scheduled-tasks', 'acme-starter-daily-summary'))).toBe(true)
+    expect(existsSync(join(HOME, '.claude', 'scheduled-tasks', 'acme-starter-daily-summary'))).toBe(true)
     const del = await call('admin', 'DELETE', '/api/admin/tenants/acme')
     expect(del.status).toBe(200)
     expect(await row('acme-starter-daily-summary')).toBeUndefined()
-    expect(existsSync(join(tmp, '.claude', 'scheduled-tasks', 'acme-starter-daily-summary'))).toBe(false)
+    expect(existsSync(join(HOME, '.claude', 'scheduled-tasks', 'acme-starter-daily-summary'))).toBe(false)
     expect(await row('beta-starter-daily-summary')).toBeDefined()
   })
 })
@@ -264,12 +277,12 @@ describe('who can reach it', () => {
     await post('acme')
     const after = await get('acme')
     expect(after.body).toMatchObject({ exists: true, state: 'ok', task: { agent: 'acme-lead', status: 'draft', enabled: false } })
-    expect(auditCount('create')).toBe(1)
+    expect(await auditCount('create')).toBe(1)
   })
 
   it('POST is audited', async () => {
     await post('acme')
-    const n = (dbMod.getDb().prepare("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'admin.tenant.starter_pack'").get() as { n: number }).n
+    const n = (await dbx.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE action = 'admin.tenant.starter_pack'"))!.n
     expect(n).toBe(1)
   })
 })

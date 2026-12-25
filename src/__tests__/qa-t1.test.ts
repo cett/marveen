@@ -62,8 +62,8 @@ jobs:
         run: npm run typecheck${target === 'build-checks' ? extra : ''}
   gates:
     steps:
-      - name: SQLite dialect ratchet
-        run: python3 scripts/sqlite-dialect-ratchet.py${target === 'gates' ? extra : ''}
+      - name: Raw SQL outside the db layer ratchet
+        run: python3 scripts/db-outside-sql-ratchet.py${target === 'gates' ? extra : ''}
 `
   writeFileSync(path.join(tmp, '.github', 'workflows', 'ci.yml'), yaml)
   return tmp
@@ -112,9 +112,9 @@ describe('ci.yml parity', () => {
   })
 
   it('MUTANT: dropping a row\'s own coverage (a ratchet "forgotten") turns parity red for that ci.yml step', () => {
-    const steps = allSteps(true).filter((s: StepDef) => s.id !== 'sqlite-dialect-ratchet')
+    const steps = allSteps(true).filter((s: StepDef) => s.id !== 'db-outside-sql-ratchet')
     const uncovered = uncoveredCiSteps(REPO_ROOT, steps)
-    expect(uncovered).toEqual([{ job: 'gates', name: 'SQLite dialect ratchet' }])
+    expect(uncovered).toEqual([{ job: 'gates', name: 'Raw SQL outside the db layer ratchet' }])
   })
 })
 

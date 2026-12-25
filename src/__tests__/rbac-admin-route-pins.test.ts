@@ -16,6 +16,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveRequiredPermission } from '../web/rbac.js'
 import type { AuthResult } from '../web/auth-gate.js'
+import { runRbacGate } from '../web/rbac-shadow-log.js'
+import { useDbxBackend } from '../db/facade.js'
+import { useDeadDb } from './helpers/dead-db.js'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (rel: string): string => readFileSync(join(SRC, rel), 'utf8')
@@ -30,13 +33,16 @@ const REFUSED: ReadonlyArray<readonly [string, AuthResult]> = [
   ['fleet agent token', { kind: 'token', role: 'fleet_agent', tenantId: 'default', agentId: 'agent-a' }],
 ]
 
-// The gate writes a decision row for a refusal: a real in-memory database, as the shadow log tests do.
-beforeEach(async () => {
-  vi.resetModules()
-  const dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
+// No database. The verdict of the gate must not come from one: every db call is recorded, and the only ones allowed are
+// those of the decision log (the gate writes a row for a refusal and for a non-admin pass, and prunes old rows). Its
+// failure is swallowed by design, so a refusal stands when the row cannot be written. A new db call turns a cell red.
+let dbCalls: string[]
+beforeEach(() => { dbCalls = useDeadDb() })
+afterEach(() => {
+  useDbxBackend(null)
+  vi.restoreAllMocks()
+  expect(dbCalls.filter((c) => !/^run (INSERT INTO|DELETE FROM) rbac_shadow_log\b/.test(c))).toEqual([])
 })
-afterEach(() => { vi.restoreAllMocks() })
 
 function mockRes(): { res: http.ServerResponse; status: () => number | undefined } {
   const writeHead = vi.fn()
@@ -45,7 +51,6 @@ function mockRes(): { res: http.ServerResponse; status: () => number | undefined
 }
 
 async function gate(auth: AuthResult, method: string, path: string): Promise<{ passed: boolean; status: number | undefined }> {
-  const { runRbacGate } = await import('../web/rbac-shadow-log.js')
   const { res, status } = mockRes()
   const passed = await runRbacGate(auth, method, path, res, 'enforce')
   return { passed, status: status() }
@@ -99,6 +104,8 @@ describe('the three admin-only routes: the agent delete, the terminal-input togg
       it(`${method} ${path}: ${label} gets 403 from the gate`, async () => {
         const r = await gate(auth, method, path)
         expect(r).toEqual({ passed: false, status: 403 })
+        // the failing backend was reached: the refusal tried to write its row, and stood without it
+        expect(dbCalls.filter((c) => c.startsWith('run INSERT INTO rbac_shadow_log'))).toHaveLength(1)
       })
     }
 

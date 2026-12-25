@@ -1,8 +1,9 @@
 // gen_ai.client.operation.duration (src/otel-genai-duration.ts + the exporter wiring): which spans carry a
 // trustworthy duration, how they are binned, and what happens when the send fails.
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
-import { initDatabase, getDb, upsertOtelSpan, closeOtelSpan, type OtelSpan } from '../db.js'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { upsertOtelSpan, closeOtelSpan, type OtelSpan } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -36,15 +37,12 @@ const { durationToOtelMetricsJson, EXPORT_ATTRIBUTE_ALLOWLIST, spansToOtelJson }
 const { GENAI_DURATION_BUCKET_BOUNDS, DURATION_MAX_SECONDS } = await import('../otel-genai.js')
 const { tick, resetOtelExporterStatus } = await import('../web/otel-push-exporter.js')
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb), so no row needs clearing between tests.
+useTestDb()
 
 beforeEach(() => {
   dur.resetPendingDurations()
   resetOtelExporterStatus()
-  getDb().exec("DELETE FROM otel_spans WHERE trace_id LIKE 'trace-dur-%'")
-  getDb().exec("DELETE FROM token_usage WHERE agent LIKE 'agent-dur-%'")
   vi.restoreAllMocks()
 })
 

@@ -1,8 +1,9 @@
 // OTel H5a: the opt-in log leg of the push loop (src/web/otel-push-exporter.ts exportLogs). Real in-memory DB,
 // mocked fetch and settings registry, like otel-push-exporter.test.ts.
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
-import { initDatabase, getDb, getOtelLogCursor } from '../db.js'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { getOtelLogCursor } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -37,9 +38,8 @@ const { tick, getOtelExporterStatus, resetOtelExporterStatus } = await import('.
 
 const ENDPOINT = 'http://collector.local:4318'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb), so no audit row needs clearing between tests.
+const { dbx } = useTestDb()
 
 beforeEach(() => {
   cfg.OTEL_EXPORT_ENABLED = '1'
@@ -48,14 +48,14 @@ beforeEach(() => {
   for (const k of Object.keys(envFile)) delete envFile[k]
   resetOtelExporterStatus()
   resetMetricValues()
-  getDb().exec('DELETE FROM approval_events; DELETE FROM rbac_shadow_log; DELETE FROM config_change_log; DELETE FROM agent_audit_log; DELETE FROM hook_audit_log; DELETE FROM fleet_blackboard_history; DELETE FROM kanban_card_events; DELETE FROM otel_logs_export_state;')
   vi.restoreAllMocks()
 })
 
-function seedConfigChange(key = 'SOME_SETTING') {
-  getDb().prepare(
+async function seedConfigChange(key = 'SOME_SETTING') {
+  await seedDbx(dbx).run(
     "INSERT INTO config_change_log (key, old_value, new_value, actor, created_at) VALUES (?, 'OLD-CONTENT', 'NEW-CONTENT', 'user-a', 1700000000)",
-  ).run(key)
+    key,
+  )
 }
 
 function logCalls(spy: ReturnType<typeof vi.spyOn>) {
@@ -75,7 +75,7 @@ describe('log export through tick', () => {
   it('sends nothing to /v1/logs while OTEL_EXPORT_LOGS is off, however many audit rows exist', async () => {
     cfg.OTEL_EXPORT_LOGS = '0'
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     expect(logCalls(fetchSpy)).toHaveLength(0)
@@ -84,7 +84,7 @@ describe('log export through tick', () => {
   it('sends nothing when the whole export is off even though OTEL_EXPORT_LOGS is on', async () => {
     cfg.OTEL_EXPORT_ENABLED = '0'
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -92,7 +92,7 @@ describe('log export through tick', () => {
 
   it('posts new audit rows to /v1/logs, and the payload carries no content and no actor name', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     const calls = logCalls(fetchSpy)
@@ -106,11 +106,11 @@ describe('log export through tick', () => {
   })
 
   it('does not replay the history that existed when the export was first switched on', async () => {
-    seedConfigChange('OLD_ROW')
+    await seedConfigChange('OLD_ROW')
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     expect(logCalls(fetchSpy)).toHaveLength(0)
-    seedConfigChange('NEW_ROW')
+    await seedConfigChange('NEW_ROW')
     await tick()
     const calls = logCalls(fetchSpy)
     expect(calls).toHaveLength(1)
@@ -120,7 +120,7 @@ describe('log export through tick', () => {
 
   it('does not send a row twice once the collector accepted it', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     await tick()
@@ -129,7 +129,7 @@ describe('log export through tick', () => {
 
   it('keeps the rows on a 401 (fixable), backs off, and sends them again once it works', async () => {
     await primeCursors()
-    seedConfigChange('KEPT_ROW')
+    await seedConfigChange('KEPT_ROW')
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 401 }))
     await tick()
     expect(logCalls(fetchSpy)).toHaveLength(1)
@@ -151,13 +151,13 @@ describe('log export through tick', () => {
 
   it('discards a batch the collector refuses for good (400) so it cannot block the rows behind it', async () => {
     await primeCursors()
-    seedConfigChange('BAD_ROW')
+    await seedConfigChange('BAD_ROW')
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('bad', { status: 400 }))
     await tick()
     const l = getOtelExporterStatus().logs
     expect(l.rejected).toBe(1)
     expect(l.consecutiveFailures).toBe(0)
-    seedConfigChange('NEXT_ROW')
+    await seedConfigChange('NEXT_ROW')
     fetchSpy.mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
     const calls = logCalls(fetchSpy)
@@ -167,7 +167,7 @@ describe('log export through tick', () => {
 
   it('counts a rejectedLogRecords partialSuccess and does not resend', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(
       new Response('{"partialSuccess":{"rejectedLogRecords":"1","errorMessage":"bad"}}', { status: 200 }))
     await tick()
@@ -178,7 +178,7 @@ describe('log export through tick', () => {
 
   it('never throws when fetch rejects, and leaves the rows for the next attempt', async () => {
     await primeCursors()
-    seedConfigChange()
+    await seedConfigChange()
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error('connection refused'))
     await expect(tick()).resolves.toBeUndefined()
     expect(getOtelExporterStatus().logs.failures).toBe(1)
@@ -186,10 +186,10 @@ describe('log export through tick', () => {
 
   it('sends a gate refusal and moves the hook_audit_log cursor only after the collector answered', async () => {
     await primeCursors()
-    getDb().prepare(
+    await seedDbx(dbx).run(
       `INSERT INTO hook_audit_log (ts, agent_id, hook_type, verdict, tool_name, content_hash, reason, session_id, trigger_source)
        VALUES (1700000003, 'agent-a', 'PreToolUse', 'deny', 'TOOL-CONTENT', 'HASH-CONTENT', 'denied', 'SESSION-CONTENT', 'destructive-gate')`,
-    ).run()
+    )
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     expect(logCalls(fetchSpy)).toHaveLength(1)
@@ -206,8 +206,10 @@ describe('log export through tick', () => {
 
   it('sends a blackboard post and a card move without their text, and the cursors move only after an answer', async () => {
     await primeCursors()
-    getDb().prepare("INSERT INTO fleet_blackboard_history (agent_id, task_ref, status, summary, created_at) VALUES ('agent-a', 'REF-CONTENT', 'blocked', 'TEXT-CONTENT', 1700000006)").run()
-    getDb().prepare("INSERT INTO kanban_card_events (card_id, from_status, to_status, actor, created_at) VALUES ('card-CONTENT', 'planned', 'done', 'user-a', 1700000007)").run()
+    await seedDbx(dbx).run("INSERT INTO fleet_blackboard_history (agent_id, task_ref, status, summary, created_at) VALUES ('agent-a', 'REF-CONTENT', 'blocked', 'TEXT-CONTENT', 1700000006)")
+    // the event's card must exist (a foreign key on PostgreSQL)
+    await seedDbx(dbx).run("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('card-CONTENT', 'card-title', 'done', 'normal', 1700000007, 1700000007, 'default')")
+    await seedDbx(dbx).run("INSERT INTO kanban_card_events (card_id, from_status, to_status, actor, created_at) VALUES ('card-CONTENT', 'planned', 'done', 'user-a', 1700000007)")
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     const first = bodyOf(logCalls(fetchSpy)[0])
@@ -225,11 +227,11 @@ describe('log export through tick', () => {
 
   it('does not write to any audit table (read-only)', async () => {
     await primeCursors()
-    seedConfigChange()
-    const before = getDb().prepare('SELECT COUNT(*) AS n FROM config_change_log').get() as { n: number }
+    await seedConfigChange()
+    const before = await seedDbx(dbx).get<{ n: number }>('SELECT COUNT(*) AS n FROM config_change_log')
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     await tick()
-    const after = getDb().prepare('SELECT COUNT(*) AS n FROM config_change_log').get() as { n: number }
-    expect(after.n).toBe(before.n)
+    const after = await seedDbx(dbx).get<{ n: number }>('SELECT COUNT(*) AS n FROM config_change_log')
+    expect(after!.n).toBe(before!.n)
   })
 })

@@ -1,4 +1,4 @@
-// Two boundary rules of the coordinator, on SQLite and (listed in pg-modules.ts) on PostgreSQL:
+// Two boundary rules of the coordinator, on PostgreSQL:
 //
 //   1. A NUL (0x00) byte in anything a sender wrote is removed at mapUpdate, before the gate and the insert. PostgreSQL refuses a
 //      NUL in a text value, so a message with one would fail its INSERT every time, a durable poison update that holds the offset

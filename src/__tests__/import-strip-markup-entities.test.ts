@@ -2,14 +2,14 @@
 // rows that were imported with the old behaviour are re-imported (migration 0072).
 // Unit tests on the pure function, then the three callers it feeds: the local
 // crawler, the Confluence crawler (both through crawlSource against a real
-// in-memory DB) and the shadow-memory/embedding bookkeeping in upsertImportMemory.
+// test database) and the shadow-memory/embedding bookkeeping in upsertImportMemory.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, writeFileSync, readdirSync, copyFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
-import { initDatabase, dbx } from '../db.js'
+import { dbx } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
 import { applyMigrations } from '../db-migrations.js'
 
@@ -153,6 +153,7 @@ describe('upsertImportMemory -- shadow embedding bookkeeping', () => {
 })
 
 describe('migration 0072', () => {
+  useTestDb()
   const FILE = '0072_import_html_entity_resync.sql'
 
   function setup(dir: string) {
@@ -197,7 +198,6 @@ describe('migration 0072', () => {
   })
 
   it('the next local crawl re-imports a marked row even though the raw file did not change', async () => {
-    initDatabase(':memory:')
     const tmp = mkdtempSync(join(tmpdir(), 'strip-0072-crawl-'))
     try {
       writeFileSync(join(tmp, 'doc.html'), '<p>jegyz&#337;k&ouml;nyv</p>', 'utf-8')

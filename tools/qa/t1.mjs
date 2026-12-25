@@ -250,8 +250,6 @@ function vitestStep(ctx) {
 const DEFAULT_PROFILE = [
   { id: 'typecheck', label: 'tsc --noEmit', covers: [{ job: 'build-checks', name: 'Type check' }], run: (ctx) => run('npm', ['run', 'typecheck'], { root: ctx.root }) },
   { id: 'readme-fork-diff', label: 'README fork-diff status', covers: [{ job: 'build-checks', name: 'Check README fork-diff status is fresh' }], run: pyStep('scripts/readme-fork-diff-check.py') },
-  { id: 'sqlite-dialect-ratchet', label: 'SQLite dialect ratchet', covers: [{ job: 'gates', name: 'SQLite dialect ratchet' }], run: pyStep('scripts/sqlite-dialect-ratchet.py') },
-  { id: 'non-ts-db-access-ratchet', label: 'Non-TS direct DB access ratchet', covers: [{ job: 'gates', name: 'Non-TS direct DB access ratchet' }], run: pyStep('scripts/non-ts-db-access-ratchet.py') },
   { id: 'db-outside-sql-ratchet', label: 'Raw SQL outside the db layer ratchet', covers: [{ job: 'gates', name: 'Raw SQL outside the db layer ratchet' }], run: pyStep('scripts/db-outside-sql-ratchet.py') },
   { id: 'log-message-literal-ratchet', label: 'Log message literal ratchet', covers: [{ job: 'gates', name: 'Log message literal ratchet' }], run: pyStep('scripts/log-message-literal-ratchet.py') },
   { id: 'gmail-send-route-ratchet', label: 'Gmail send route ratchet', covers: [{ job: 'gates', name: 'Gmail send route ratchet' }], run: pyStep('scripts/gmail-send-route-ratchet.py') },

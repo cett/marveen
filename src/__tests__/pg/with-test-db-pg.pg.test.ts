@@ -1,18 +1,16 @@
-// useTestDb in PG mode, against the real server (MARVEEN_PG_TEST_URL, `npm run test:pg`). The cells that make a "green on
+// useTestDb, against the real server (MARVEEN_PG_TEST_URL, `npm run test:pg`). The cells that make a "green on
 // PostgreSQL" mean PostgreSQL: dbx really is the PG adapter, every test starts on a clean clone of the baseline, the
 // SQLite handle is not there to catch a stray raw call, and no backend survives into a file that does not ask for one.
 import { describe, expect, it, vi } from 'vitest'
 import { db } from '../../db.js'
 import { dbxDialect } from '../../db/facade.js'
-import { getDbContextStats } from '../../db/context.js'
+import { currentDbContext, getDbContextStats, runAs } from '../../db/context.js'
 import { logger } from '../../logger.js'
 import { cacheAfterWriteAsync, cachedSystemConfig, cachedSystemConfigList } from '../../db/config-cache.js'
 import { cachedModelProfileMapList } from '../../db/model-profile-map-cache.js'
 import { cachedAgentSettingsByKey } from '../../db/agent-settings-cache.js'
 import { ambientInTx, testDbMode, useTestDb } from '../helpers/with-test-db.js'
 
-// before useTestDb() reads it: the hooks registered below are the PG ones
-process.env.MARVEEN_TEST_DB = 'pg'
 const { dbx } = useTestDb()
 
 describe('useTestDb in PG mode', () => {
@@ -65,6 +63,17 @@ describe('useTestDb in PG mode', () => {
     const configKeys = (await dbx.all<{ key: string }>('SELECT key FROM system_config')).map((r) => r.key).sort()
     expect(configKeys).not.toContain('cache-probe')
     expect(cachedSystemConfigList()?.map((r) => r.key).sort()).toEqual(configKeys)
+  })
+
+  it('a test that leaves call counters behind, one call in a context and one without', async () => {
+    await runAs.system('first', async () => { await dbx.get('SELECT 1 AS one') })
+    await dbx.get('SELECT 1 AS one')
+    expect(getDbContextStats().total).toBeGreaterThan(0)
+  })
+
+  it('the next test starts with zeroed counters and no db context', () => {
+    expect(getDbContextStats()).toMatchObject({ total: 0, withoutContext: 0, unexpected: 0, anonymous: 0, tenantMismatches: 0, lastCallSite: null, sites: [] })
+    expect(currentDbContext()).toBeUndefined()
   })
 
   let previousDatabase: string | undefined

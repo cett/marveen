@@ -1,6 +1,6 @@
 // #751 step 7: src/web/routes/agents-skills.ts was at 0%. Real filesystem
 // (mkdtempSync-based fake project/home, mirroring the skill-regen.test.ts
-// pattern) and a real in-memory DB for the skills table, since the route's
+// pattern) and a real database for the skills table, since the route's
 // whole job is filesystem/DB bookkeeping around skill dirs. The archive import
 // (real zips, the quarantine) is covered in skill-import-quarantine.test.ts.
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
@@ -8,7 +8,7 @@ import {
   existsSync, mkdirSync, writeFileSync, rmSync, readFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
@@ -48,21 +48,22 @@ vi.mock('../web/atomic-write.js', async (importOriginal) => {
 })
 
 import { generateSkillMd } from '../web/agent-scaffold.js'
-import { initDatabase, getSkill } from '../db.js'
+import { getSkill } from '../db.js'
 import { tryHandleAgentsSkills } from '../web/routes/agents-skills.js'
 import { tryHandleSkills } from '../web/routes/skills.js'
 import { MAX_SKILL_CONTENT_BYTES } from '../skill-files.js'
 import { addGeneratedHeader } from '../skill-header.js'
 import { SHARED_AGENT_SKILL_HINT } from '../web/skill-write-refusal.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 function makeCtx(opts: { method: string; path: string; body?: Buffer; contentType?: string; role?: string }): {
   ctx: RouteContext; status: () => number; body: () => unknown
 } {
-  const em = new EventEmitter() as any
-  em.headers = opts.contentType ? { 'content-type': opts.contentType } : {}
-  setImmediate(() => {
-    if (opts.body) em.emit('data', opts.body)
-    em.emit('end')
+  const em = Object.assign(Readable.from(opts.body?.length ? [opts.body] : []), {
+    method: opts.method,
+    headers: (opts.contentType ? { 'content-type': opts.contentType } : {}) as Record<string, string>,
   })
   let code = 200
   let resBody = ''
@@ -73,7 +74,7 @@ function makeCtx(opts: { method: string; path: string; body?: Buffer; contentTyp
   const url = new URL(`http://localhost${opts.path}`)
   return {
     // the web server always resolves a role for an authenticated caller; a write route refuses one without it
-    ctx: { req: em as http.IncomingMessage, res: res as unknown as http.ServerResponse, path: url.pathname, method: opts.method, url, auth: { kind: 'token' }, role: opts.role ?? 'admin' } as RouteContext,
+    ctx: { req: em as unknown as http.IncomingMessage, res: res as unknown as http.ServerResponse, path: url.pathname, method: opts.method, url, auth: { kind: 'token' }, role: opts.role ?? 'admin' } as RouteContext,
     status: () => code,
     body: () => { try { return JSON.parse(resBody) } catch { return resBody } },
   }
@@ -89,7 +90,6 @@ function writeSkillDir(root: string, name: string, opts: { skillMd?: string } = 
 }
 
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.mocked(generateSkillMd).mockReset()
   rmSync(GLOBAL_SKILLS_DIR, { recursive: true, force: true })
   rmSync(join(FAKE_PROJECT, 'agents'), { recursive: true, force: true })
@@ -109,6 +109,11 @@ describe('GET /api/agents/:name/skills', () => {
   it('lists the main agent\'s skills from SQL as source=global, deletable=true', async () => {
     const { createSkill } = await import('../db.js')
     await createSkill({ id: 'global/skill-a', name: 'skill-a', description: 'does A', content: '---\nname: skill-a\ndescription: "does A"\n---\nbody', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
+    // neither a sub-agent's own skill nor another tenant's global skill belongs to this list
+    const { createTenant } = await import('../db.js')
+    await createTenant('tenant-b', 'tenant-b')
+    await createSkill({ id: 'agent/agent-b/own-only', name: 'own-only', content: 'x', tenant_id: 'fleet', is_global: false }, { kind: 'system', id: null })
+    await createSkill({ id: 'global/tenant-only', name: 'tenant-only', content: 'x', tenant_id: 'tenant-b', is_global: true }, { kind: 'system', id: null })
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/agents/marveen/skills' })
     await tryHandleAgentsSkills(ctx)
     const skills = body() as any[]
@@ -130,6 +135,7 @@ describe('GET /api/agents/:name/skills', () => {
     await createSkill({ id: 'agent/agent-b/shared-name', name: 'shared-name', description: 'local version', content: 'x', tenant_id: 'fleet', is_global: false }, { kind: 'system', id: null })
     await createSkill({ id: 'global/shared-name', name: 'shared-name', description: 'global version', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
     await createSkill({ id: 'global/inherited-only', name: 'inherited-only', description: 'from global', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
+    await createSkill({ id: 'agent/agent-c/other-agents', name: 'other-agents', content: 'x', tenant_id: 'fleet', is_global: false }, { kind: 'system', id: null })
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/agents/agent-b/skills' })
     await tryHandleAgentsSkills(ctx)
     const skills = body() as any[]
@@ -160,22 +166,26 @@ describe('DELETE /api/agents/:name/skills/:skillName', () => {
     writeSkillDir(GLOBAL_SKILLS_DIR, 'doomed', { skillMd: '---\ndescription: x\n---\n' })
     const { createSkill } = await import('../db.js')
     await createSkill({ id: 'global/doomed', name: 'doomed', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
+    await createSkill({ id: 'agent/agent-b/doomed', name: 'doomed', content: 'x', tenant_id: 'fleet', is_global: false }, { kind: 'system', id: null })
     const { ctx, status } = makeCtx({ method: 'DELETE', path: '/api/agents/marveen/skills/doomed' })
     await tryHandleAgentsSkills(ctx)
     expect(status()).toBe(200)
     expect(existsSync(join(GLOBAL_SKILLS_DIR, 'doomed'))).toBe(false)
     expect(await getSkill('global/doomed')).toBeUndefined()
+    expect(await getSkill('agent/agent-b/doomed')).toMatchObject({ status: 'live' })
   })
 
   it('deletes a sub-agent skill dir using the agent/<name>/<skill> DB id', async () => {
     writeSkillDir(agentSkillsDir('agent-b'), 'doomed', { skillMd: '---\ndescription: x\n---\n' })
     const { createSkill } = await import('../db.js')
     await createSkill({ id: 'agent/agent-b/doomed', name: 'doomed', content: 'x', tenant_id: 'fleet', is_global: false }, { kind: 'system', id: null })
+    await createSkill({ id: 'global/doomed', name: 'doomed', content: 'x', tenant_id: 'fleet', is_global: true }, { kind: 'system', id: null })
     const { ctx, status } = makeCtx({ method: 'DELETE', path: '/api/agents/agent-b/skills/doomed' })
     await tryHandleAgentsSkills(ctx)
     expect(status()).toBe(200)
     expect(existsSync(join(agentSkillsDir('agent-b'), 'doomed'))).toBe(false)
     expect(await getSkill('agent/agent-b/doomed')).toBeUndefined()
+    expect(await getSkill('global/doomed')).toMatchObject({ status: 'live' })
   })
 })
 

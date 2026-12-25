@@ -1,7 +1,6 @@
 // SQL fragments for the few constructs that have no spelling shared by SQLite and PostgreSQL, chosen by the dialect of
 // the current backend (dbxDialect()). Where one portable spelling exists, the module SQL uses it directly (INSERT ... ON
-// CONFLICT, RETURNING); this file is the ONLY place that holds the SQLite-only spellings below, and the dialect ratchet
-// (scripts/sqlite-dialect-ratchet.py) does not count them here, so the count outside this file can only go down.
+// CONFLICT, RETURNING); this file is the ONLY place that holds the SQLite-only spellings below.
 //
 // The fragments take SQL TEXT (a column, a placeholder such as `?` or `@nowSec`) and return SQL text. They are not for
 // user input: every argument is a literal of the calling module. They must not call the database; the dialect is read

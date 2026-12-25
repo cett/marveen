@@ -5,17 +5,21 @@
 // Exercised through the real agent-config DB-backed layer (model_profile_map),
 // not the pure resolver, so this covers the part the unit tests
 // cannot: that readAgentModel still answers what it always answered. The map
-// used to live in a store/model-profile-map.json side-car written by this
-// test's beforeAll; it is now seeded into a real :memory: DB instead.
+// is seeded into the database of each test (useTestDb); the agent-config
+// fixtures stay on disk, as they are read from the agents directory.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, rmSync, readFileSync, mkdtempSync } from 'node:fs';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
+import { readAgentModel, resolveAgentModelDetailed, AGENTS_BASE_DIR } from '../web/agent-config.js';
+import { upsertModelProfileMapEntry } from '../db/model-profile-map.js';
+import { loadModelProfileMapCacheAsync } from '../db/model-profile-map-cache.js';
+import { seedDbx, useTestDb } from './helpers/with-test-db.js';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PROJECT_ROOT = join(SRC, '..');
+
+const { dbx } = useTestDb();
 
 const MAP: Record<string, string> = {
   premium_reasoning: 'claude-opus-5',
@@ -33,39 +37,27 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
   'mp-bad-profile': { modelProfile: 'turbo' },
 };
 
-let readAgentModel: typeof import('../web/agent-config.js').readAgentModel;
-let resolveAgentModelDetailed: typeof import('../web/agent-config.js').resolveAgentModelDetailed;
-let reloadModelProfileMapCache: typeof import('../db.js').reloadModelProfileMapCache;
-let AGENTS_BASE_DIR: string;
-let storeDir: string;
-
-beforeAll(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'model-profiles-wiring-test-'));
-  process.env['MARVEEN_STORE_DIR'] = storeDir;
-
-  const dbMod = await import('../db.js');
-  reloadModelProfileMapCache = dbMod.reloadModelProfileMapCache;
-  dbMod.initDatabase(':memory:');
+async function seedProfileMap(): Promise<void> {
   for (const [profileId, modelId] of Object.entries(MAP)) {
-    await dbMod.upsertModelProfileMapEntry({ profile_id: profileId, model_id: modelId, updated_by: 'test' });
+    await upsertModelProfileMapEntry({ profile_id: profileId, model_id: modelId, updated_by: 'test' });
   }
+  await loadModelProfileMapCacheAsync();
+}
 
-  const agentConfigMod = await import('../web/agent-config.js');
-  ({ readAgentModel, resolveAgentModelDetailed, AGENTS_BASE_DIR } = agentConfigMod);
-  reloadModelProfileMapCache();
-
+beforeAll(() => {
   for (const [name, cfg] of Object.entries(FIXTURES)) {
     mkdirSync(join(AGENTS_BASE_DIR, name), { recursive: true });
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(join(AGENTS_BASE_DIR, name, 'agent-config.json'), JSON.stringify(cfg));
   }
 });
 
+// Every test starts on a fresh database (useTestDb), so the map is seeded again for each one.
+beforeEach(async () => {
+  await seedProfileMap();
+});
+
 afterAll(() => {
   for (const name of Object.keys(FIXTURES)) rmSync(join(AGENTS_BASE_DIR, name), { recursive: true, force: true });
-  delete process.env['MARVEEN_STORE_DIR'];
-  rmSync(storeDir, { recursive: true, force: true });
-  reloadModelProfileMapCache();
 });
 
 describe('additive over the existing selector', () => {
@@ -104,21 +96,12 @@ describe('additive over the existing selector', () => {
 
 describe('fail-safe: DB miss never silently changes an agent already on an explicit model', () => {
   it('an empty model_profile_map table resolves to null (not an error, not a crash)', async () => {
-    const { db } = await import('../db/connection.js');
-    db.exec('DELETE FROM model_profile_map');
-    reloadModelProfileMapCache();
-    try {
-      expect(readAgentModel('mp-legacy-explicit')).toBe('claude-sonnet-5');
-      const r = resolveAgentModelDetailed('mp-profile-only');
-      expect(r.source).toBe('default');
-      expect(r.error).toBe('model_profile_map_missing');
-    } finally {
-      const dbMod = await import('../db.js');
-      for (const [profileId, modelId] of Object.entries(MAP)) {
-        await dbMod.upsertModelProfileMapEntry({ profile_id: profileId, model_id: modelId, updated_by: 'test' });
-      }
-      reloadModelProfileMapCache();
-    }
+    await seedDbx(dbx).run('DELETE FROM model_profile_map');
+    await loadModelProfileMapCacheAsync();
+    expect(readAgentModel('mp-legacy-explicit')).toBe('claude-sonnet-5');
+    const r = resolveAgentModelDetailed('mp-profile-only');
+    expect(r.source).toBe('default');
+    expect(r.error).toBe('model_profile_map_missing');
   });
 });
 

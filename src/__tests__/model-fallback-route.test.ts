@@ -1,11 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
-import { initDatabase, getSystemConfig } from '../db.js'
+import { getSystemConfig } from '../db.js'
 import { tryHandleModelFallback } from '../web/routes/model-fallback.js'
 import { defaultChainForInstall } from '../web/model-fallback-store.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 function makeCtx(opts: { method: string; path: string; body?: object; rawBody?: string; role?: RouteContext['role'] }): {
   ctx: RouteContext; status: () => number; body: () => any
@@ -36,9 +37,8 @@ function makeCtx(opts: { method: string; path: string; body?: object; rawBody?: 
   }
 }
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb).
+useTestDb()
 
 describe('model-fallback route -- auth gate', () => {
   it('rejects a non-admin caller with 403 on every method', async () => {

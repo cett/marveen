@@ -31,7 +31,8 @@ vi.mock('../web/agent-config.js', async (importOriginal) => {
   return { ...actual, agentDir: (name: string) => join(TMP.dir, name), listAgentNames: () => ['zed', 'amy'] }
 })
 
-import { initDatabase, getDb, listAdoptedChats, getChannelCredentialBaseline } from '../db.js'
+import { listAdoptedChats, getChannelCredentialBaseline } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
 import {
@@ -67,14 +68,15 @@ function writeChannel(agent: string, token: string, access: object): void {
 }
 const nowSec = () => Math.floor(Date.now() / 1000)
 
+// A fresh database per test (useTestDb), so the allowed-chat, baseline and usage-shadow rows of one test never reach the next.
+const { dbx } = useTestDb()
+
 beforeAll(() => {
-  initDatabase(':memory:')
   TMP.dir = mkdtempSync(join(tmpdir(), 'chan-cred-'))
 })
 afterAll(() => { rmSync(TMP.dir, { recursive: true, force: true }) })
 beforeEach(() => {
   vault.clear()
-  getDb().exec('DELETE FROM channel_allowed_chats; DELETE FROM channel_credential_baseline; DELETE FROM token_usage_shadow')
   rmSync(TMP.dir, { recursive: true, force: true })
   mkdirSync(TMP.dir, { recursive: true })
 })
@@ -299,7 +301,7 @@ describe('checkChannelDrift', () => {
     expect(String(send.mock.calls[0][0])).toContain('zed')
     expect(String(send.mock.calls[0][0])).not.toContain(FOREIGN)
     expect(String(send.mock.calls[0][0])).not.toContain(TOKEN_ZED)
-    const rows = getDb().prepare("SELECT category, caller, target, count FROM token_usage_shadow WHERE category = 'channel_credential_drift'").all()
+    const rows = await seedDbx(dbx).all("SELECT category, caller, target, count FROM token_usage_shadow WHERE category = 'channel_credential_drift'")
     expect(rows).toEqual([{ category: 'channel_credential_drift', caller: 'zed', target: 'token', count: 1 }])
     expect(await getChannelCredentialBaseline('zed', 'telegram')).toMatchObject({ drift_state: 'token', drift_since: t0 })
 

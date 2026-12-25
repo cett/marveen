@@ -217,7 +217,8 @@ describe('the boot wiring (source pin)', () => {
     expect(call, 'the boot scan is called from main.ts').not.toBeNull()
     expect(call![1]).not.toMatch(/await/)
     expect(call![1]).toContain('.catch(')
-    expect(index.indexOf('runBootImportLeftoverScan()')).toBeGreaterThan(index.indexOf('  initDatabase()'))
+    expect(index.indexOf('await bootProcessDatabase()')).toBeGreaterThan(-1)
+    expect(index.indexOf('runBootImportLeftoverScan()')).toBeGreaterThan(index.indexOf('await bootProcessDatabase()'))
   })
 })
 

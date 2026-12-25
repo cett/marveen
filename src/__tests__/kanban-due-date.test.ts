@@ -1,17 +1,19 @@
 // kanban_cards.due_date is an integer epoch (or null). The db layer normalises a calendar date and
 // refuses the rest; the routes turn the refusal into a 400.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, db, createKanbanCard, updateKanbanCard, parseKanbanDueDate } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { Readable } from 'node:stream'
+import { createKanbanCard, updateKanbanCard, parseKanbanDueDate } from '../db.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
-const stored = (id: string) => db.prepare('SELECT due_date, typeof(due_date) AS t FROM kanban_cards WHERE id = ?').get(id) as { due_date: number | null; t: string }
+// `t` is 'null' or 'integer' (any integer width of the column), so the cells say what was stored, not how wide it is.
+const stored = async (id: string) => (await dbx.get(`SELECT due_date,
+    CASE WHEN due_date IS NULL THEN 'null' WHEN pg_typeof(due_date)::text IN ('smallint', 'integer', 'bigint') THEN 'integer' ELSE pg_typeof(due_date)::text END AS t
+  FROM kanban_cards WHERE id = ?`, id)) as { due_date: number | null; t: string }
 
 describe('parseKanbanDueDate', () => {
   it('accepts integer epochs, digit strings, valid dates, null and the empty string', () => {
@@ -33,28 +35,25 @@ describe('parseKanbanDueDate', () => {
 describe('the db layer', () => {
   it('stores a date string as the UTC-midnight epoch on create and on update', async () => {
     await createKanbanCard({ id: 'c1', title: 't', due_date: '2026-07-15' })
-    expect(stored('c1')).toEqual({ due_date: 1784073600, t: 'integer' })
+    expect(await stored('c1')).toEqual({ due_date: 1784073600, t: 'integer' })
     expect(await updateKanbanCard('c1', { due_date: '2026-10-29' as unknown as number })).toBe(true)
-    expect(stored('c1').due_date).toBe(1793232000)
+    expect((await stored('c1')).due_date).toBe(1793232000)
     expect(await updateKanbanCard('c1', { due_date: null })).toBe(true)
-    expect(stored('c1').t).toBe('null')
+    expect((await stored('c1')).t).toBe('null')
   })
 
   it('throws on an invalid value instead of writing it', async () => {
     await expect(createKanbanCard({ id: 'c2', title: 't', due_date: 'tomorrow' })).rejects.toThrow(/due_date/)
     await createKanbanCard({ id: 'c3', title: 't' })
     await expect(updateKanbanCard('c3', { due_date: 'soon' as unknown as number })).rejects.toThrow(/due_date/)
-    expect(stored('c3').t).toBe('null')
+    expect((await stored('c3')).t).toBe('null')
   })
 })
 
 describe('the routes', () => {
   async function call(method: string, path: string, body: unknown) {
     const buf = Buffer.from(JSON.stringify(body))
-    const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
-    req.method = method
-    req.headers = {}
-    setImmediate(() => { ;(req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
+    const req = Object.assign(Readable.from([buf]), { method, headers: {} as Record<string, string> })
     const out = { status: 200, body: null as any }
     const res = {
       writeHead(s: number) { out.status = s },
@@ -74,10 +73,10 @@ describe('the routes', () => {
     const ok = await call('POST', '/api/kanban', { title: 'x', due_date: '2026-07-15' })
     expect(ok.status).toBe(200)
     const id = ok.body.id as string
-    expect(stored(id).due_date).toBe(1784073600)
+    expect((await stored(id)).due_date).toBe(1784073600)
     expect((await call('PUT', `/api/kanban/${id}`, { due_date: 'soon' })).status).toBe(400)
-    expect(stored(id).due_date).toBe(1784073600)
+    expect((await stored(id)).due_date).toBe(1784073600)
     expect((await call('PUT', `/api/kanban/${id}`, { due_date: 1790812800 })).status).toBe(200)
-    expect(stored(id).due_date).toBe(1790812800)
+    expect((await stored(id)).due_date).toBe(1790812800)
   })
 })

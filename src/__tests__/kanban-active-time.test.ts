@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sumInProgressSeconds, formatActiveTime } from '../../web/modules/kanban-active-time.js'
-import { initDatabase, createKanbanCard, moveKanbanCard, getKanbanCardEvents } from '../db.js'
+import { createKanbanCard, moveKanbanCard, getKanbanCardEvents } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -78,8 +79,11 @@ describe('formatActiveTime', () => {
 })
 
 describe('opening event row for a card created outside planned', () => {
-  beforeEach(() => {
-    initDatabase(':memory:')
+  useTestDb()
+
+  // another card with events of its own: the per-card read below must not pick them up
+  beforeEach(async () => {
+    await createKanbanCard({ id: 'other-card', title: 'Other card', status: 'in_progress', assignee: 'agent-b' })
   })
 
   it('a card created into in_progress gets an opening event with no from_status, so it is measurable', async () => {

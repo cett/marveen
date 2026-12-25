@@ -1,29 +1,31 @@
 // OTel H6a: the dashboard's HTTP server telemetry (src/otel-http.ts): the route template, the W3C trace id, what
 // is recorded (always the histogram, a span only for the slow and the failed), and the real server wiring.
 
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import net from 'node:net'
 import http from 'node:http'
-import { initDatabase, getDb, getOtelTrace, upsertOtelSpan, closeOtelSpan } from '../db.js'
+import { getOtelTrace, upsertOtelSpan, closeOtelSpan } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 import { collectRegistryMetrics, resetMetricValues } from '../otel-metrics.js'
 import { spansToOtelJson } from '../otel-exporter.js'
 import {
   instrumentHttpRequest, httpRouteTemplate, httpMethod, traceIdFromTraceparent, recordHttpRequest, resetSeenRoutes, MAX_DISTINCT_ROUTES, SLOW_REQUEST_SECONDS,
 } from '../otel-http.js'
 
-beforeAll(() => initDatabase(':memory:'))
+// Every test starts on a fresh database (useTestDb), so no span needs clearing between tests.
+const { dbx } = useTestDb()
 beforeEach(() => {
   resetMetricValues()
   resetSeenRoutes()
-  getDb().exec("DELETE FROM otel_spans WHERE operation = 'http.server'")
 })
 
 const metric = async () => (await collectRegistryMetrics()).find((m) => m.name === 'http.server.request.duration')
 const attrMap = (p: any) => Object.fromEntries(p.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue]))
-const httpSpans = () => getDb().prepare("SELECT * FROM otel_spans WHERE operation = 'http.server'").all() as any[]
+async function httpSpans(): Promise<any[]> {
+  return seedDbx(dbx).all<any>("SELECT * FROM otel_spans WHERE operation = 'http.server'")
+}
 
 async function upsertSessionSpan() {
-  getDb().exec("DELETE FROM otel_spans WHERE trace_id = 'session-a'")
   await upsertOtelSpan({ trace_id: 'session-a', span_id: 'span-1', parent_span_id: null, agent_id: 'agent-a', operation: 'tool.Bash', start_ms: 1, attributes: null })
   await closeOtelSpan('session-a', 'span-1', 2, 'ok')
 }
@@ -121,7 +123,7 @@ describe('recordHttpRequest', () => {
     const p = ((await metric())!.histogram!.dataPoints as any[])[0]
     expect(attrMap(p)).toEqual({ 'http.request.method': 'GET', 'http.route': '/api/kanban/{id}', 'http.response.status_code': '200' })
     expect(p.count).toBe('1')
-    expect(httpSpans()).toHaveLength(0)
+    expect(await httpSpans()).toHaveLength(0)
   })
 
   it('uses the conventional bounds in seconds', async () => {
@@ -136,14 +138,14 @@ describe('recordHttpRequest', () => {
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 200, seconds: SLOW_REQUEST_SECONDS })
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 404, seconds: 0.01 })
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 200, seconds: SLOW_REQUEST_SECONDS - 0.01 })
-    const spans = httpSpans()
+    const spans = await httpSpans()
     expect(spans.map((s) => s.status).sort()).toEqual(['error', 'ok'])
     expect(spans.every((s) => s.end_ms >= s.start_ms)).toBe(true)
   })
 
   it('exports the span as a SERVER span named by the template, never by the raw path', async () => {
     await recordHttpRequest({ method: 'GET', path: '/api/skills/secret-skill-name/run', status: 503, seconds: 0.5 })
-    const [row] = httpSpans()
+    const [row] = await httpSpans()
     const json = JSON.stringify(spansToOtelJson([row], 'ns-a', { serviceInstanceId: 'inst-a' }))
     const span = (JSON.parse(json).resourceSpans[0].scopeSpans[0].spans as any[])[0]
     expect(span.kind).toBe(2)
@@ -158,7 +160,7 @@ describe('recordHttpRequest', () => {
     const tid = '4bf92f3577b34da6a3ce929d0e0e4736'
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.1, traceparent: `00-${tid}-00f067aa0ba902b7-01`, authenticated: true })
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.1, traceparent: 'nonsense', authenticated: true })
-    const rows = httpSpans()
+    const rows = await httpSpans()
     expect(rows).toHaveLength(2)
     const exported = JSON.parse(JSON.stringify(spansToOtelJson(rows, 'ns-a', { serviceInstanceId: 'i' }))).resourceSpans
       .flatMap((r: any) => r.scopeSpans[0].spans) as any[]
@@ -172,7 +174,7 @@ describe('recordHttpRequest', () => {
   it('contract with the hooks: the trace id of a session is sha256(session id)[:32], which is what they send as traceparent', async () => {
     // pinned in scripts/__tests__/dashboard-api-traceparent.test.py as FIXED_TRACE
     await upsertSessionSpan()
-    const [row] = getDb().prepare("SELECT * FROM otel_spans WHERE trace_id = 'session-a'").all() as any[]
+    const [row] = await seedDbx(dbx).all<any>("SELECT * FROM otel_spans WHERE trace_id = 'session-a'")
     const exported = JSON.parse(JSON.stringify(spansToOtelJson([row], 'ns-a', { serviceInstanceId: 'i' })))
     expect(exported.resourceSpans[0].scopeSpans[0].spans[0].traceId).toBe('fa57a52dbf08190218529730a3e99db6')
   })
@@ -181,7 +183,7 @@ describe('recordHttpRequest', () => {
     const tid = '4bf92f3577b34da6a3ce929d0e0e4736'
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.1, traceparent: `00-${tid}-00f067aa0ba902b7-01` })
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.1, traceparent: `00-${tid}-00f067aa0ba902b7-01`, authenticated: false })
-    const ids = httpSpans().map((s) => s.trace_id)
+    const ids = (await httpSpans()).map((s) => s.trace_id)
     expect(ids).toHaveLength(2)
     expect(ids.some((i: string) => i.includes(tid))).toBe(false)
   })
@@ -256,11 +258,11 @@ describe('instrumentHttpRequest on a real HTTP server', () => {
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: `00-${tid}-00f067aa0ba902b7-01` } })).text()
       await new Promise((r) => setTimeout(r, 30))
-      expect(httpSpans().map((s) => s.trace_id)).toEqual([`w3c-${tid}`])
-      getDb().exec("DELETE FROM otel_spans WHERE operation = 'http.server'")
+      expect((await httpSpans()).map((s) => s.trace_id)).toEqual([`w3c-${tid}`])
+      await seedDbx(dbx).run("DELETE FROM otel_spans WHERE operation = 'http.server'")
       await (await fetch(`http://127.0.0.1:${stranger.port}/api/overview`, { headers: { traceparent: `00-${tid}-00f067aa0ba902b7-01` } })).text()
       await new Promise((r) => setTimeout(r, 30))
-      expect(httpSpans().map((s) => s.trace_id).some((i: string) => i.includes(tid))).toBe(false)
+      expect((await httpSpans()).map((s) => s.trace_id).some((i: string) => i.includes(tid))).toBe(false)
     } finally {
       await new Promise((r) => server.close(r))
       await new Promise((r) => stranger.server.close(r))

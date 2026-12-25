@@ -12,15 +12,17 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROJECT_ROOT } from '../config.js'
-import { initDatabase, replaceClaudePlanRows, activatePlanForAgent, getActivePlanForAgent, deactivatePlanForAgent } from '../db.js'
+import { replaceClaudePlanRows, activatePlanForAgent, getActivePlanForAgent, deactivatePlanForAgent } from '../db.js'
 import { appendActivePlanMarkerToHandoff, recoverActivePlanFromHandoff } from '../web/claude-plan-handoff-marker.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const PROBE = 'handoffmarker-probe'
 const probeDir = join(PROJECT_ROOT, 'agents', PROBE)
 const handoffPath = join(probeDir, 'HANDOFF.md')
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   if (existsSync(join(probeDir, 'HANDOFF.md'))) {
     throw new Error(`refusing: agents/${PROBE} looks like a live agent`)
   }

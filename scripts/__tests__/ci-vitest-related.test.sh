@@ -38,7 +38,7 @@ run_in() {
   local r="$1"
   local base; base="$(cd "$r" && git rev-list --max-parents=0 HEAD)"
   export STUB_LOG="$r/call.log"; rm -f "$STUB_LOG"
-  OUT="$(cd "$r" && VITEST_CMD="$STUB" bash "$SCRIPT" "$base" 2>&1)"; RC=$?
+  OUT="$(cd "$r" && VITEST_CMD="$STUB" bash "$SCRIPT" "$base" "${@:2}" 2>&1)"; RC=$?
   CALL=""; [ -f "$STUB_LOG" ] && CALL="$(cat "$STUB_LOG")"
 }
 commit_change() {  # commit_change <repo> <command...>
@@ -150,9 +150,29 @@ R="$(new_repo wfnotest)"; commit_change "$R" 'mkdir -p .github/workflows && echo
 run_in "$R"
 [ "$RC" -eq 1 ] && [ -z "$CALL" ] && pass "a workflow change with no test reading the workflows fails, it is not a silent skip" || fail "no workflow test: rc=$RC call='$CALL'"
 
+# The shard argument reaches every branch that calls the runner: a branch that dropped it would run the same files on
+# every shard and, with the whole list on one runner, hide that the shards no longer split anything.
+R="$(new_repo shardrelated)"; commit_change "$R" 'echo "export const b = 2" >> src/a.ts'
+run_in "$R" --shard=1/2
+[ "$CALL" = "related src/a.ts --run --passWithNoTests --shard=1/2" ] && pass "the shard argument reaches the related call" || fail "shard related: call='$CALL'"
+
+R="$(new_repo shardwhole)"; commit_change "$R" 'echo "{\"a\":1}" > package.json'
+run_in "$R" --shard=2/2
+[ "$CALL" = "run --shard=2/2" ] && pass "the shard argument reaches the whole-suite call" || fail "shard whole: call='$CALL'"
+
+R="$(wf_repo shardwf)"; commit_change "$R" 'echo "# x" >> .github/workflows/ci.yml'
+run_in "$R" --shard=1/2
+[ "$CALL" = "related $BOTH --run --passWithNoTests --shard=1/2" ] && pass "the shard argument reaches the workflow-tests call" || fail "shard workflow: call='$CALL' out='$OUT'"
+
+for cfg in src/__tests__/helpers/vitest-env.ts src/__tests__/helpers/pg-global-setup-optional.ts src/__tests__/pg/global-setup.ts; do
+  R="$(new_repo "setup-$(basename "$cfg" .ts)")"; commit_change "$R" "mkdir -p \"$(dirname "$cfg")\" && echo 'export {}' > $cfg"
+  run_in "$R"
+  [ "$CALL" = "run" ] && pass "$cfg changed (in no test's import graph): the whole suite" || fail "$cfg: call='$CALL'"
+done
+
 # The repository's own pins of the shard list, the matrix legs and the PostgreSQL gate are among the files the search
 # finds: a test that reaches the workflow in a way the search does not know would drop out, and this cell is red.
-PINS="ci-pg-client-tools ci-pg-parity-gate ci-python-shards pg-modules-partition"
+PINS="ci-pg-client-tools ci-pg-parity-gate ci-python-shards ci-coverage-merge"
 R="$(new_repo wfpins)"
 ( cd "$R" && mkdir -p .github/workflows && echo "jobs: {}" > .github/workflows/ci.yml \
   && for t in $PINS; do cp "$INSTALL_DIR/src/__tests__/$t.test.ts" src/__tests__/; done \

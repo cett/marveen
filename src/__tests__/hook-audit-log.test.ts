@@ -7,12 +7,12 @@
 // rows, the gates 'deny' rows -- see the comment above HookAuditLogEntry in
 // db/audit.ts.) These tests exercise the storage layer directly.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { initDatabase, insertHookAuditLog, listHookAuditLog, pruneHookAuditLog } from '../db.js'
+import { describe, it, expect, vi } from 'vitest'
+import { insertHookAuditLog, listHookAuditLog, pruneHookAuditLog } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb).
+useTestDb()
 
 describe('insertHookAuditLog / listHookAuditLog', () => {
   it('stores and retrieves a deny entry with all fields', async () => {

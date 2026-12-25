@@ -15,8 +15,6 @@ error-token-i18n
 gmail-send-route-ratchet
 hook-input-rewrite
 log-message-literal-ratchet
-non-ts-db-access-ratchet
-sqlite-dialect-ratchet
 unbounded-tag-rx-ratchet
 "
 

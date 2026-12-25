@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deleteSchedule, getDb, getScheduleFromDb, initDatabase, patchSchedule } from '../db.js'
+import { deleteSchedule, getScheduleFromDb, patchSchedule } from '../db.js'
 import { DAILY_LOG_SUMMARY_CRON, DAILY_LOG_SUMMARY_TASK, dailyLogSummaryCommand, ensureDailyLogSummaryTask } from '../web/daily-log-summary-task.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 let store: string
 beforeEach(() => {
   store = mkdtempSync(join(tmpdir(), 'daily-log-summary-seed-'))
-  initDatabase(':memory:')
 })
 afterEach(() => rmSync(store, { recursive: true, force: true }))
 
@@ -35,8 +37,8 @@ describe('ensureDailyLogSummaryTask', () => {
   })
 
   it('a failing insert is reported and does not settle the marker, so the next start tries again', async () => {
-    getDb().exec('DROP TABLE schedules')
-    await expect(seed()).rejects.toThrow()
+    await testDdl(dbx, 'DROP TABLE schedules')
+    await expect(seed()).rejects.toThrow(/schedules/)
     expect(existsSync(join(store, 'daily-log-summary.seeded'))).toBe(false)
   })
 

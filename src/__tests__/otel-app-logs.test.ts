@@ -1,8 +1,9 @@
 // OTel H6b: the application log export. What a captured line may carry (src/otel-app-logs.ts), the mapping
 // (src/otel-logs.ts appLogsToRecords), the real pino logger's hook, and the exporter leg.
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
-import { initDatabase } from '../db.js'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
+import { systemJob } from '../db/background-jobs.js'
 
 vi.mock('../logger.js', async (importOriginal) => importOriginal()) // the real logger: its hook is under test
 
@@ -36,9 +37,13 @@ const { scrubLogText } = await import('../otel-scrub.js')
 const { logger, appLogHooks } = await import('../logger.js')
 const pino = (await import('pino')).default
 const { tick, resetOtelExporterStatus, getOtelExporterStatus } = await import('../web/otel-push-exporter.js')
+// The exporter runs its tick as the system job it is registered under (the interval does the same): a tick outside a
+// db context makes the database layer warn, and that warning would land in the app-log buffer under test.
+const tickAsJob = systemJob('otel-push-exporter', tick)
 const { collectRegistryMetrics, resetMetricValues } = await import('../otel-metrics.js')
 
-beforeAll(() => initDatabase(':memory:'))
+// Every test starts on a fresh database (useTestDb): the exporter tick reads and writes the span, metrics and log state.
+useTestDb()
 beforeEach(() => {
   app.resetAppLogs()
   resetOtelExporterStatus()
@@ -225,15 +230,15 @@ describe('through tick', () => {
   it('sends nothing while OTEL_EXPORT_APP_LOGS is off, then the captured lines once it is on', async () => {
     app.captureLogCall(WARN, ['something to report'])
     const spy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
-    await tick()
+    await tickAsJob()
     expect(callsTo(spy)).toHaveLength(0)
     cfg.OTEL_EXPORT_APP_LOGS = '1'
-    await tick()
+    await tickAsJob()
     expect(callsTo(spy)).toHaveLength(1)
     const payload = JSON.parse(bodyOf(callsTo(spy)[0]))
     expect(payload.resourceLogs[0].scopeLogs[0].scope.name).toBe('marveen.app')
     expect(bodyOf(callsTo(spy)[0])).toContain('something to report')
-    await tick()
+    await tickAsJob()
     expect(callsTo(spy)).toHaveLength(1) // sent once
   })
 
@@ -241,7 +246,7 @@ describe('through tick', () => {
     cfg.OTEL_EXPORT_APP_LOGS = '1'
     app.captureLogCall(WARN, ['keep me'])
     const spy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
-    await tick()
+    await tickAsJob()
     expect(callsTo(spy)).toHaveLength(1)
     // the exporter's own failure line did not feed the buffer
     expect(app.pendingAppLogCount()).toBe(1)
@@ -249,7 +254,7 @@ describe('through tick', () => {
     expect(l.consecutiveFailures).toBe(1)
     vi.spyOn(Date, 'now').mockReturnValue(l.nextAttemptMs + 1)
     spy.mockResolvedValue(new Response('{}', { status: 200 }))
-    await tick()
+    await tickAsJob()
     expect(bodyOf(callsTo(spy)[1])).toContain('keep me')
     expect(app.pendingAppLogCount()).toBe(0)
   })
@@ -258,7 +263,7 @@ describe('through tick', () => {
     cfg.OTEL_EXPORT_APP_LOGS = '1'
     app.captureLogCall(WARN, ['refused'])
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response('bad', { status: 400 }))
-    await tick()
+    await tickAsJob()
     expect(app.pendingAppLogCount()).toBe(0)
     expect(getOtelExporterStatus().logs.rejected).toBe(1)
   })

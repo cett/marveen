@@ -8,7 +8,7 @@
 // that mode equal to the route: so they pin what the hooks always said, for every source kind (channel, message, scheduled,
 // mixed), for the gate's owner / grantee / foreign / no-context cases (a missing context row included), the minimised skill
 // answer (the owner masked as '*'), and the watchdog's HANDOFF text and rows. Neutral fixtures only.
-// PostgreSQL test mode only (the PG module run): the default suite excludes this file (PORTED in helpers/pg-modules.ts).
+// Runs on PostgreSQL (useTestDb).
 import { describe, it, expect, afterAll, beforeAll, beforeEach } from 'vitest'
 import { spawn } from 'node:child_process'
 import http from 'node:http'

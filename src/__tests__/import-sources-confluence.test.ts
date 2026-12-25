@@ -4,9 +4,9 @@
 // types (local/gdrive/sharepoint) are covered by import-memories.test.ts and
 // are deliberately not re-tested here.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase, getDb } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
@@ -18,8 +18,10 @@ vi.mock('../web/import-crawler.js', async (importOriginal) => {
 const mockGetSecret = vi.fn<(id: string, tenantId?: string) => string | null>()
 vi.mock('../web/vault.js', () => ({ getSecret: (...args: [string, string?]) => mockGetSecret(...args) }))
 
+// Every test starts on a fresh database (useTestDb).
+const { dbx } = useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:')
   vi.clearAllMocks()
   mockGetSecret.mockReturnValue(null)
 })
@@ -31,10 +33,11 @@ function makeCtx(
   opts: { role?: string; tenantId?: string | null } = {},
 ): { ctx: RouteContext; out: { status: number; body: unknown } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  // a Readable, not an EventEmitter fired on setImmediate: the route reads the body after its first database call,
+  // and on PostgreSQL those events are gone by then
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => { (req as NodeJS.EventEmitter).emit('data', buf); (req as NodeJS.EventEmitter).emit('end') })
   const out = { status: 200, body: null as unknown }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -111,7 +114,7 @@ describe('POST /api/import/sources -- confluence validation', () => {
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(200)
     expect((out.body as any).ok).toBe(true)
-    const row = getDb().prepare("SELECT * FROM import_sources WHERE id = ?").get((out.body as any).id) as any
+    const row = await seedDbx(dbx).get<any>("SELECT * FROM import_sources WHERE id = ?", (out.body as any).id)
     expect(row.type).toBe('confluence')
     expect(row.vault_token_ref).toBe('my-token')
     expect(row.confluence_email).toBe('user@example.com')
@@ -134,13 +137,13 @@ describe('POST /api/import/sources -- confluence validation', () => {
 })
 
 describe('PUT /api/import/sources/:id -- confluence validation', () => {
-  function seedConfluenceSource(overrides: Partial<{ vault_token_ref: string | null; confluence_email: string | null; base_url: string | null; enabled: number; tenant_id: string }> = {}): string {
+  async function seedConfluenceSource(overrides: Partial<{ vault_token_ref: string | null; confluence_email: string | null; base_url: string | null; enabled: number; tenant_id: string }> = {}): Promise<string> {
     const id = 'src-conf-1'
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(`
+    await seedDbx(dbx).run(`
       INSERT INTO import_sources (id, type, path, label, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id, vault_token_ref, confluence_email, base_url)
       VALUES (?, 'confluence', 'SPACE', NULL, 4, ?, NULL, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `,
       id,
       overrides.enabled ?? 1,
       now, now,
@@ -153,7 +156,7 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   }
 
   it('allows updating unrelated fields (label) without re-checking the vault', async () => {
-    const id = seedConfluenceSource()
+    const id = await seedConfluenceSource()
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { label: 'New label' })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(200)
@@ -161,7 +164,7 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   })
 
   it('re-validates the token when re-enabling a disabled confluence source', async () => {
-    const id = seedConfluenceSource({ enabled: 0 })
+    const id = await seedConfluenceSource({ enabled: 0 })
     mockGetSecret.mockReturnValue(null)
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { enabled: true })
     await tryHandleImportMemories(ctx)
@@ -170,17 +173,17 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   })
 
   it('allows re-enabling once the token exists', async () => {
-    const id = seedConfluenceSource({ enabled: 0 })
+    const id = await seedConfluenceSource({ enabled: 0 })
     mockGetSecret.mockReturnValue('FIXTURE-TOKEN-real-111')
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { enabled: true })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(200)
-    const row = getDb().prepare("SELECT enabled FROM import_sources WHERE id = ?").get(id) as any
+    const row = await seedDbx(dbx).get<any>("SELECT enabled FROM import_sources WHERE id = ?", id)
     expect(row.enabled).toBe(1)
   })
 
   it('re-validates when changing vault_token_ref on an enabled source', async () => {
-    const id = seedConfluenceSource({ enabled: 1 })
+    const id = await seedConfluenceSource({ enabled: 1 })
     mockGetSecret.mockReturnValue(null)
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { vault_token_ref: 'rotated-token' })
     await tryHandleImportMemories(ctx)
@@ -189,7 +192,7 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   })
 
   it('rejects setting an empty base_url on an enabled confluence source', async () => {
-    const id = seedConfluenceSource({ enabled: 1 })
+    const id = await seedConfluenceSource({ enabled: 1 })
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { base_url: '' })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(400)
@@ -198,7 +201,7 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   })
 
   it('rejects a malformed base_url on PUT', async () => {
-    const id = seedConfluenceSource({ enabled: 1 })
+    const id = await seedConfluenceSource({ enabled: 1 })
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { base_url: 'not-a-url' })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(400)
@@ -206,7 +209,7 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
   })
 
   it('disabling a confluence source never triggers a vault check', async () => {
-    const id = seedConfluenceSource({ enabled: 1 })
+    const id = await seedConfluenceSource({ enabled: 1 })
     const { ctx, out } = makeCtx('PUT', `/api/import/sources/${id}`, { enabled: false })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(200)
@@ -215,10 +218,10 @@ describe('PUT /api/import/sources/:id -- confluence validation', () => {
 
   it('updating a non-confluence source never triggers a vault check', async () => {
     const now = Math.floor(Date.now() / 1000)
-    getDb().prepare(`
+    await seedDbx(dbx).run(`
       INSERT INTO import_sources (id, type, path, label, interval_hours, enabled, last_run_at, created_at, updated_at, tenant_id)
       VALUES ('src-local-1', 'local', '/tmp', NULL, 4, 1, NULL, ?, ?, 'default')
-    `).run(now, now)
+    `, now, now)
     const { ctx, out } = makeCtx('PUT', '/api/import/sources/src-local-1', { enabled: true })
     await tryHandleImportMemories(ctx)
     expect(out.status).toBe(200)

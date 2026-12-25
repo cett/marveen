@@ -3,12 +3,12 @@
 // runs against actual SQL) and mocks fetch + the settings registry so each
 // test controls enabled/endpoint without touching the filesystem.
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  initDatabase, getDb,
   upsertOtelSpan, closeOtelSpan, getUnexportedOtelSpans,
   setOtelMetricsExportWatermark, getOtelMetricsExportState,
 } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -42,9 +42,8 @@ vi.mock('../env.js', async (importOriginal) => {
 const { resetMetricValues } = await import('../otel-metrics.js')
 const { tick, getOtelExporterStatus, resetOtelExporterStatus } = await import('../web/otel-push-exporter.js')
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb), so no span or token row needs clearing between tests.
+const { dbx } = useTestDb()
 
 beforeEach(async () => {
   settings.OTEL_EXPORT_ENABLED = '0'
@@ -55,8 +54,6 @@ beforeEach(async () => {
   resetOtelExporterStatus()
   resetMetricValues()
   await setOtelMetricsExportWatermark(0)
-  getDb().exec("DELETE FROM otel_spans WHERE trace_id LIKE 'trace-tick-test-%'")
-  getDb().exec("DELETE FROM token_usage WHERE agent LIKE 'agent-tick-test-%'")
   vi.restoreAllMocks()
 })
 
@@ -148,10 +145,10 @@ describe('tick', () => {
   it('posts token-usage metrics to <endpoint>/v1/metrics when usage exists in the window', async () => {
     settings.OTEL_EXPORT_ENABLED = '1'
     settings.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://collector.local:4318'
-    getDb().prepare(`
+    await seedDbx(dbx).run(`
       INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
       VALUES ('agent-tick-test', 's1', ?, 50, 10, 0, 0, 0, 'claude-sonnet-5', 'default')
-    `).run(Math.floor(Date.now() / 1000))
+    `, Math.floor(Date.now() / 1000))
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
 
     await tick()
@@ -165,10 +162,10 @@ describe('tick', () => {
   it('sends the window tokens as a DELTA gen_ai.client.token.usage histogram of one observation per type', async () => {
     settings.OTEL_EXPORT_ENABLED = '1'
     settings.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://collector.local:4318'
-    getDb().prepare(`
+    await seedDbx(dbx).run(`
       INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, tenant_id)
       VALUES ('agent-tick-test-hist', 's1', ?, 50, 10, 700, 0, 0, 'claude-sonnet-5', 'default')
-    `).run(Math.floor(Date.now() / 1000))
+    `, Math.floor(Date.now() / 1000))
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
 
     await tick()

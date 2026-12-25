@@ -27,12 +27,12 @@
 //   (d) duration_ms is stored as an integer
 //   (e) fix-revert guard: removing the new parameters → assertions fail
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, logToolCall, getRecentToolCalls } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { logToolCall, getRecentToolCalls } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb): the calls of one test never reach the next one.
+useTestDb()
 
 describe('tool call audit metadata: agent_id, trace_id, duration_ms storage', () => {
   it('stores agent_id, trace_id, and duration_ms and returns them via getRecentToolCalls', async () => {

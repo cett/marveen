@@ -66,9 +66,9 @@ vi.mock('../db.js', async (importOriginal) => {
   }
 })
 
-import { initDatabase, createDashboardUser, getSystemConfig, setSystemConfig, logConfigChange } from '../db.js'
+import { createDashboardUser, getSystemConfig, setSystemConfig, logConfigChange } from '../db.js'
 import { runAs } from '../db/context.js'
-import { db } from '../db/connection.js'
+import { testDdl, useTestDb } from './helpers/with-test-db.js'
 import { createSession, _clearSessionCacheForTest } from '../web/auth-sessions.js'
 import { SESSION_COOKIE_NAME } from '../web/auth-gate.js'
 import type { AuthResult } from '../web/auth-gate.js'
@@ -85,9 +85,12 @@ import { createPlanRotationMonitor } from '../web/plan-rotation-monitor.js'
 const HASH = '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5'
 let cookies: Record<string, string>
 
+// Every test starts on a fresh database (useTestDb): the users, the mode row and the journal of one test never reach the next.
+const { dbx } = useTestDb()
+
 async function makeUser(name: string, role: string, tenant: string | null): Promise<string> {
   const u = await createDashboardUser(name, HASH)
-  db.prepare('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?').run(role, tenant, u.id)
+  await dbx.run('UPDATE dashboard_users SET role = ?, tenant_id = ? WHERE id = ?', role, tenant, u.id)
   return createSession({ userId: u.id, username: u.username })
 }
 
@@ -139,10 +142,10 @@ const rotationRow = async (caller: Caller = CALLERS['adminToken']!) =>
   ((await call(caller, 'GET')).body.settings as Array<Record<string, any>>).find((r) => r.key === ROTATION_MODE_KEY)
 
 const stored = () => getSystemConfig(ROTATION_MODE_KEY)?.value
-const journalRows = () =>
-  db.prepare("SELECT old_value, new_value, actor FROM config_change_log WHERE key = ? ORDER BY id").all(ROTATION_MODE_KEY) as Array<{ old_value: string | null; new_value: string | null; actor: string }>
-const refusals = () =>
-  (db.prepare("SELECT action, entity_id FROM agent_audit_log WHERE entity_id = 'settings.rotation_mode.write'").all() as Array<{ action: string }>)
+const journalRows = async () =>
+  (await dbx.all('SELECT old_value, new_value, actor FROM config_change_log WHERE key = ? ORDER BY id', ROTATION_MODE_KEY)) as Array<{ old_value: string | null; new_value: string | null; actor: string }>
+const refusals = async () =>
+  (await dbx.all("SELECT action, entity_id FROM agent_audit_log WHERE entity_id = 'settings.rotation_mode.write'")) as Array<{ action: string }>
 
 function trippedBreakerOnDisk(): void {
   writeFileSync(
@@ -155,7 +158,6 @@ beforeEach(async () => {
   flags.enforce = true
   flags.unreadable = false
   flags.isolated = false
-  initDatabase(':memory:')
   _clearSessionCacheForTest()
   _resetRotationModeWarningForTest()
   cookies = {
@@ -180,9 +182,9 @@ describe('writing CLAUDE_ROTATION_MODE: who is refused', () => {
         expect(r.status).toBe(403)
         expect(r.body.error).toBe('forbidden')
         expect(stored()).toBeUndefined()
-        expect(journalRows()).toEqual([])
+        expect(await journalRows()).toEqual([])
         expect(readClaudePlansState().monitor?.breaker).toEqual({ tripped: true, since: 4 })
-        expect(refusals().length).toBeGreaterThan(0)
+        expect((await refusals()).length).toBeGreaterThan(0)
       })
     }
   }
@@ -214,7 +216,7 @@ describe('writing CLAUDE_ROTATION_MODE: who is refused', () => {
     const r = await post(CALLERS['mainAgentToken']!, 'off')
     expect(r.status).toBe(403)
     expect(stored()).toBe('act')
-    expect(journalRows()).toHaveLength(1)
+    expect(await journalRows()).toHaveLength(1)
   })
 })
 
@@ -224,7 +226,7 @@ describe('writing CLAUDE_ROTATION_MODE: the owner', () => {
       const r = await call(sessionCaller(cookies['owner']!), 'POST', { key: ROTATION_MODE_KEY, value, actor: 'someone-else' })
       expect(r.status).toBe(200)
       expect(stored()).toBe(value)
-      const rows = journalRows()
+      const rows = await journalRows()
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ new_value: value, actor: 'owner' })
       expect((await readRotationMode()).mode).toBe(value)
@@ -364,7 +366,7 @@ describe('reading: what the monitor applies', () => {
   })
 
   it('an unreadable table is observe', async () => {
-    db.prepare('DROP TABLE system_config').run()
+    await testDdl(dbx, 'DROP TABLE system_config')
     const r = await readRotationMode()
     expect(r.mode).toBe('observe')
     expect(r.reason).toBe('read_error')
@@ -477,15 +479,17 @@ describe('the other writers of system_config cannot reach CLAUDE_ROTATION_MODE',
     }
   })
 
-  it('a hostile config-overrides.json carrying act is migrated as migrated_from_json and reads as observe, journal or not', async () => {
+  // PostgreSQL port: the boot migration that copied config-overrides.json into system_config is SQLite-only (skipOnPg),
+  // so on PostgreSQL the file is never read and creates no row. The cell keeps the hostile file on disk and checks
+  // that the reader sees no row at all, journal or not.
+  it('a hostile config-overrides.json carrying act is never read on PostgreSQL: no row, observe, journal or not', async () => {
     const overrides = join(flags.storeDir, 'config-overrides.json')
     writeFileSync(overrides, JSON.stringify({ [ROTATION_MODE_KEY]: 'act' }))
     try {
-      initDatabase(':memory:') // runs the boot migration against the throwaway store
-      expect(getSystemConfig(ROTATION_MODE_KEY)).toMatchObject({ value: 'act', source: 'migrated_from_json' })
-      expect(await readRotationMode()).toMatchObject({ mode: 'observe', reason: 'not_db_source' })
+      expect(getSystemConfig(ROTATION_MODE_KEY)).toBeUndefined()
+      expect(await readRotationMode()).toEqual({ mode: 'observe', stored: null, reason: null })
       await logConfigChange(ROTATION_MODE_KEY, null, 'act', 'owner') // even a matching journal row
-      expect(await readRotationMode()).toMatchObject({ mode: 'observe', reason: 'not_db_source' })
+      expect(await readRotationMode()).toEqual({ mode: 'observe', stored: null, reason: null })
     } finally {
       unlinkSync(overrides)
     }

@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { MAIN_AGENT_ID, BOT_NAME } from '../config.js'
 import {
   tryHandleFederation,
@@ -49,9 +49,7 @@ async function getDirectory(): Promise<{ statusCode: number; json: any }> {
   return { statusCode: state.statusCode || 200, json: state.body ? JSON.parse(state.body) : null }
 }
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 beforeEach(async () => {
   await _clearFederationConfigForTest()

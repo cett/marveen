@@ -163,6 +163,15 @@ describe('issueAgentToken: overlapping calls', () => {
   })
 
   it('two parallel rotations without a file (the lost-file case) leave one active row too', async () => {
+    // The first call's transaction is held back, as in the delayed cell below. Without the in-process lock the second call
+    // writes its file and commits first; the first call's late commit then revokes that row, so file and active row differ.
+    // With the lock the calls run in order, so the hold-back changes nothing there.
+    const original = dbx.tx.bind(dbx)
+    vi.spyOn(dbx, 'tx').mockImplementationOnce(async (fn, opts) => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      return original(fn, opts)
+    })
+
     const results = await Promise.all([issueAgentToken('alpha', { rotate: true }), issueAgentToken('alpha', { rotate: true })])
 
     const active = await activeRows('alpha')

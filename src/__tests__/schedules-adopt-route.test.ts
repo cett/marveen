@@ -2,11 +2,13 @@
 // (no persistence mocks). Every "stays as it was" cell has a positive pair in the same set-up: the same caller
 // activates the same kind of task and the status DOES move, or adopts with the right hash and the author DOES change.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import { dbx } from '../db/facade.js'
+import { testDdl, useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -31,6 +33,8 @@ let ownerId: number
 let secondAdminId: number
 let tenantUserId: number
 
+useTestDb()
+
 type Principal = { role: string; tenantId: string | null; auth: Record<string, unknown>; agentId?: string }
 const human = (user = 'owner'): Principal => ({ role: 'admin', tenantId: null, auth: { kind: 'session', user } })
 const sharedToken: Principal = { role: 'admin', tenantId: null, auth: { kind: 'token' } }
@@ -43,16 +47,14 @@ beforeEach(async () => {
   prevHome = process.env['HOME']
   process.env['HOME'] = tmp
   process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
   dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   route = await import('../web/routes/schedules.js')
 
   ownerId = (await dbMod.createDashboardUser('owner', 'hash-a')).id
   secondAdminId = (await dbMod.createDashboardUser('admin-b', 'hash-b')).id
   tenantUserId = (await dbMod.createDashboardUser('tenant-user-a', 'hash-c')).id
-  dbMod.getDb().prepare("UPDATE dashboard_users SET role = 'admin' WHERE id = ?").run(secondAdminId)
-  dbMod.getDb().prepare("UPDATE dashboard_users SET role = 'agent', tenant_id = 'tenant-b' WHERE id = ?").run(tenantUserId)
+  await dbx.run("UPDATE dashboard_users SET role = 'admin' WHERE id = ?", secondAdminId)
+  await dbx.run("UPDATE dashboard_users SET role = 'agent', tenant_id = 'tenant-b' WHERE id = ?", tenantUserId)
 
   await dbMod.createTenant('tenant-b', 'Tenant B')
   await dbMod.updateTenant('tenant-b', { main_agent_id: 'tenant-agent' })
@@ -81,11 +83,10 @@ afterEach(() => {
 
 async function call(method: string, pathAndQuery: string, body: object | undefined, who: Principal) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
+  // a stream that holds its body until it is read (an emitter that fires on a timer loses the body on PostgreSQL)
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as Readable & { method: string; headers: Record<string, string> }
   req.method = method
   req.headers = who.agentId ? { 'x-agent-id': who.agentId } : {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: unknown } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -107,10 +108,9 @@ const list = async (who: Principal) => {
   return new Map((out.body as unknown as Array<Record<string, unknown>>).map(t => [t['name'] as string, t]))
 }
 const row = async (name: string) => (await dbMod.getScheduleFromDb(name))!
-const disable = (id: number): void => { dbMod.getDb().prepare('UPDATE dashboard_users SET disabled = 1 WHERE id = ?').run(id) }
-const auditRows = (name: string, action: string) => (dbMod.getDb()
-  .prepare("SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? AND action = ? ORDER BY id")
-  .all(name, action) as Array<{ agent_id: string; detail: string }>)
+const disable = async (id: number): Promise<void> => { await dbx.run('UPDATE dashboard_users SET disabled = 1 WHERE id = ?', id) }
+const auditRows = (name: string, action: string) => dbx.all<{ agent_id: string; detail: string }>(
+  "SELECT agent_id, detail FROM agent_audit_log WHERE entity = 'schedule' AND entity_id = ? AND action = ? ORDER BY id", name, action)
 
 describe('adopt: a signed-in admin takes the task over', () => {
   it('the author becomes the caller; the status, the content, the activation record and the pause flag stay as they were', async () => {
@@ -165,7 +165,7 @@ describe('adopt: a signed-in admin takes the task over', () => {
 
   it('one audit row, action adopt, by the caller, with who it was and who it is now', async () => {
     await adopt('t-live', human('admin-b'))
-    const rows = auditRows('t-live', 'adopt')
+    const rows = await auditRows('t-live', 'adopt')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.agent_id).toBe('admin-b')
     expect(JSON.parse(rows[0]!.detail)).toMatchObject({
@@ -192,10 +192,10 @@ describe('adopt: who may not', () => {
     expect(r.status).toBe(403)
     expect(r.body).toMatchObject({ error: 'forbidden' })
     expect(await row('t-live')).toEqual(before)
-    expect(auditRows('t-live', 'adopt')).toEqual([])
+    expect(await auditRows('t-live', 'adopt')).toEqual([])
     // positive pair: a signed-in admin, same task, same moment
     expect((await adopt('t-live', human())).status).toBe(200)
-    expect(auditRows('t-live', 'adopt')).toHaveLength(1)
+    expect(await auditRows('t-live', 'adopt')).toHaveLength(1)
   })
 
   it('a signed-in non-admin of the default tenant gets 403 too', async () => {
@@ -209,7 +209,7 @@ describe('adopt: who may not', () => {
     const r = await adopt('t-live', human('ghost-user'))
     expect(r.status).toBe(403)
     expect(await row('t-live')).toEqual(before)
-    expect(auditRows('t-live', 'adopt')).toEqual([])
+    expect(await auditRows('t-live', 'adopt')).toEqual([])
     // positive pair: a real login adopts
     expect((await adopt('t-live', human())).status).toBe(200)
   })
@@ -223,11 +223,11 @@ describe('adopt: the hash and the name', () => {
     expect(stale.status).toBe(409)
     expect(stale.body).toMatchObject({ error: 'stale_revision', content_hash: hash })
     expect(await row('t-live')).toEqual(before)
-    expect(auditRows('t-live', 'adopt')).toEqual([])
+    expect(await auditRows('t-live', 'adopt')).toEqual([])
     // positive pair
     const ok = await adopt('t-live', human(), `?expected_hash=${hash}`)
     expect(ok.status).toBe(200)
-    expect(JSON.parse(auditRows('t-live', 'adopt')[0]!.detail)).toMatchObject({ hash_checked: true })
+    expect(JSON.parse((await auditRows('t-live', 'adopt'))[0]!.detail)).toMatchObject({ hash_checked: true })
   })
 
   it('a hash taken before the content changed is stale', async () => {
@@ -241,7 +241,7 @@ describe('adopt: the hash and the name', () => {
     const r = await adopt('no-such-task', human())
     expect(r.status).toBe(404)
     expect(await dbMod.getScheduleFromDb('no-such-task')).toBeUndefined()
-    expect(auditRows('no-such-task', 'adopt')).toEqual([])
+    expect(await auditRows('no-such-task', 'adopt')).toEqual([])
   })
 
   it('a name that is not a task name is a 404 as well', async () => {
@@ -263,7 +263,7 @@ describe('the list carries authorState', () => {
   it('ok / inactive: the verdict follows the author, whatever the gate mode', async () => {
     expect((await list(human())).get('t-live')!['authorState']).toBe('ok')
     expect((await list(human())).get('f-paused')!['authorState']).toBe('ok')
-    disable(tenantUserId)
+    await disable(tenantUserId)
     const after = await list(human())
     expect(after.get('t-live')!['authorState']).toBe('inactive')
     expect(after.get('t-held')!['authorState']).toBe('inactive')
@@ -273,17 +273,17 @@ describe('the list carries authorState', () => {
   })
 
   it('an admin author on a default-tenant task is ok (the NULL tenant of an admin is not another tenant)', async () => {
-    dbMod.getDb().prepare('UPDATE dashboard_users SET tenant_id = NULL WHERE id = ?').run(ownerId)
+    await dbx.run('UPDATE dashboard_users SET tenant_id = NULL WHERE id = ?', ownerId)
     expect((await list(human())).get('f-paused')!['authorState']).toBe('ok')
   })
 
   it('an author who is no longer allowed to write schedules (demoted) is inactive', async () => {
-    dbMod.getDb().prepare("UPDATE dashboard_users SET role = 'viewer' WHERE id = ?").run(ownerId)
+    await dbx.run("UPDATE dashboard_users SET role = 'viewer' WHERE id = ?", ownerId)
     expect((await list(human('admin-b'))).get('f-paused')!['authorState']).toBe('inactive')
   })
 
   it('unverifiable: the user lookup fails (a real database error); a task with no author is none and does not need the lookup', async () => {
-    dbMod.getDb().exec('DROP TABLE dashboard_users')
+    await testDdl(dbx, 'DROP TABLE dashboard_users')
     const l = await list(sharedToken)
     expect(l.get('t-live')!['authorState']).toBe('unverifiable')
     expect(l.get('f-paused')!['authorState']).toBe('unverifiable')
@@ -291,7 +291,7 @@ describe('the list carries authorState', () => {
   })
 
   it('inactive -> adopt -> ok in the next list; the other tasks of the same author are untouched', async () => {
-    disable(tenantUserId)
+    await disable(tenantUserId)
     expect((await list(human())).get('t-live')!['authorState']).toBe('inactive')
     expect((await adopt('t-live', human())).status).toBe(200)
     const after = await list(human())
@@ -300,7 +300,7 @@ describe('the list carries authorState', () => {
   })
 
   it('admin sees the author id, label and activator; a tenant caller gets the state word and the activation time, nothing else', async () => {
-    disable(tenantUserId)
+    await disable(tenantUserId)
     const admin = (await list(human())).get('t-live')!
     expect(admin).toMatchObject({ authorUserId: tenantUserId, authorLabel: 'tenant-user-a', activatedBy: 'owner', activatedAt: 1000, authorState: 'inactive' })
     for (const who of [tenantUser, scopedToken]) {

@@ -1,8 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { getScheduleFromDb } from '../db.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The schedule files directory is computed from HOME when scheduled-tasks-io.ts is imported, and the store directory
+// when config.ts is: both are pointed at a temporary directory before the imports run.
+const HOME = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'seed-rbac-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = dir
+  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  return { dir, previous }
+})
+
+afterAll(() => {
+  if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
+  delete process.env['MARVEEN_STORE_DIR']
+  rmSync(HOME.dir, { recursive: true, force: true })
+})
 
 // The daily RBAC shadow-log summary ships as an LLM-free command task. Guards the shipped shape
 // (rendered the way the installer renders it) and that the script it runs exists, takes the
@@ -59,34 +79,20 @@ describe('rbac-shadow-monitor seed shape', () => {
 })
 
 describe('seeding into the schedules DB', () => {
-  let tmp: string
-  let prevHome: string | undefined
-  let dbMod: typeof import('../db.js')
-  let io: typeof import('../web/scheduled-tasks-io.js')
+  useTestDb()
 
-  beforeEach(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'seed-rbac-'))
-    prevHome = process.env['HOME']
-    process.env['HOME'] = tmp
-    process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-    vi.resetModules()
-    dbMod = await import('../db.js')
-    dbMod.initDatabase(':memory:')
-    io = await import('../web/scheduled-tasks-io.js')
-    const target = join(tmp, '.claude', 'scheduled-tasks', 'rbac-shadow-monitor')
+  beforeEach(() => {
+    // an empty task directory for every test, never the operator's own
+    expect(io.SCHEDULED_TASKS_DIR.startsWith(HOME.dir + sep)).toBe(true)
+    rmSync(join(HOME.dir, '.claude'), { recursive: true, force: true })
+    const target = join(HOME.dir, '.claude', 'scheduled-tasks', 'rbac-shadow-monitor')
     mkdirSync(target, { recursive: true })
     writeFileSync(join(target, 'task-config.json'), render(join(SEED, 'task-config.json'), '/opt/marveen'))
   })
 
-  afterEach(() => {
-    if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-    delete process.env['MARVEEN_STORE_DIR']
-    rmSync(tmp, { recursive: true, force: true })
-  })
-
   it('a fresh install gets it as a command row in the default tenant, no prompt', async () => {
     expect(await io.seedSchedulesFromFilesIfEmpty()).toBe(1)
-    expect(await dbMod.getScheduleFromDb('rbac-shadow-monitor')).toMatchObject({
+    expect(await getScheduleFromDb('rbac-shadow-monitor')).toMatchObject({
       type: 'command', prompt: '', enabled: 1, agent: 'main-agent', schedule: '30 7 * * *',
       fail_threshold: 1, status: 'live', tenant_id: 'default',
       command: expect.stringContaining("/opt/marveen/scripts/rbac-shadow-summary.py"),

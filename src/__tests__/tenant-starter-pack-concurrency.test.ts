@@ -1,17 +1,22 @@
 // Two callers of the starter pack for one tenant (a double click on the create button, the button racing the
 // agent-availability hook): the check for an existing row and the create are one step, so exactly one of them
 // creates and the other reconciles. Real DB + file mirror in a tmp HOME.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// The home directory stays pinned to the test's temp dir even after a test ended, so a write that a dropped await
-// delays past the test lands in that leftover dir and never in the real ~/.claude.
+// The home directory is one temp dir for the whole file, never the real ~/.claude. It is fixed for the file on purpose:
+// the task mirror's directory is computed once, when the module is first loaded (scheduled-tasks-io.ts), so a per-test
+// home would leave the later tests reading a directory the first test removed. A write a dropped await delays past its
+// test lands in this same dir, and the next test's mirror read sees the file the current test wrote.
+const HOME = mkdtempSync(join(tmpdir(), 'starter-concurrency-home-'))
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
-  return { ...actual, homedir: () => tmp || '/nonexistent-starter-test-home' }
+  return { ...actual, homedir: () => HOME }
 })
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -32,6 +37,8 @@ let prevHome: string | undefined
 let dbMod: typeof import('../db.js')
 let pack: typeof import('../web/tenant-starter-pack.js')
 
+useTestDb()
+
 const human = () => ({ role: 'admin', auth: { kind: 'session', user: 'root' } }) as unknown as RouteContext
 
 beforeEach(async () => {
@@ -39,9 +46,7 @@ beforeEach(async () => {
   prevHome = process.env['HOME']
   process.env['HOME'] = tmp
   process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
   dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   pack = await import('../web/tenant-starter-pack.js')
 
   await dbMod.createTenant('acme', 'Acme')
@@ -56,10 +61,13 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-const count = (sql: string) => (dbMod.getDb().prepare(sql).get() as { n: number }).n
-const starterRows = () => count(`SELECT COUNT(*) AS n FROM schedules WHERE id = '${NAME}'`)
-const createAudits = () => count(`SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'create' AND entity_id = '${NAME}'`)
-const mirror = () => JSON.parse(readFileSync(join(tmp, '.claude', 'scheduled-tasks', NAME, 'task-config.json'), 'utf-8')) as Record<string, unknown>
+// COUNT(*) is a bigint on PostgreSQL (a string in the driver): the cast keeps the cells comparing numbers
+const count = async (sql: string): Promise<number> => (await dbx.get<{ n: number }>(sql))!.n
+const starterRows = () => count(`SELECT COUNT(*)::int AS n FROM schedules WHERE id = '${NAME}'`)
+const createAudits = () => count(`SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'create' AND entity_id = '${NAME}'`)
+const mirror = () => JSON.parse(readFileSync(join(HOME, '.claude', 'scheduled-tasks', NAME, 'task-config.json'), 'utf-8')) as Record<string, unknown>
+
+afterAll(() => { rmSync(HOME, { recursive: true, force: true }) })
 
 describe('two concurrent createStarterPack calls', () => {
   it('create once and reconcile once: one row, one create audit, the second call reports the existing task', async () => {
@@ -70,8 +78,8 @@ describe('two concurrent createStarterPack calls', () => {
     expect(states).toEqual(['created', 'ok'])
     const second = [a, b].find((o) => o.ok && o.result.state === 'ok')
     expect(second?.ok && second.result.skipped).toEqual([{ name: NAME, reason: 'exists' }])
-    expect(starterRows()).toBe(1)
-    expect(createAudits()).toBe(1)
+    expect(await starterRows()).toBe(1)
+    expect(await createAudits()).toBe(1)
     expect(mirror()).toMatchObject({ agent: 'acme-lead', status: 'draft', enabled: false })
   })
 
@@ -83,8 +91,8 @@ describe('two concurrent createStarterPack calls', () => {
 
     expect(refused).toMatchObject({ ok: false, error: 'not_serving' })
     expect(created.ok && created.result.state).toBe('created')
-    expect(starterRows()).toBe(1)
-    expect(createAudits()).toBe(1)
+    expect(await starterRows()).toBe(1)
+    expect(await createAudits()).toBe(1)
   })
 
   it('a create racing a reconcile after a main agent change ends on the new agent, with one row', async () => {
@@ -95,9 +103,9 @@ describe('two concurrent createStarterPack calls', () => {
 
     expect(create.ok).toBe(true)
     expect(reconcile.state === 'retargeted' || reconcile.state === 'ok').toBe(true)
-    expect(starterRows()).toBe(1)
+    expect(await starterRows()).toBe(1)
     expect(await dbMod.getScheduleFromDb(NAME)).toMatchObject({ agent: 'acme-aux', status: 'draft', enabled: 0 })
     expect(mirror()).toMatchObject({ agent: 'acme-aux', status: 'draft', enabled: false })
-    expect(count("SELECT COUNT(*) AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'retarget'")).toBe(1)
+    expect(await count("SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE entity = 'schedule' AND action = 'retarget'")).toBe(1)
   })
 })

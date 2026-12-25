@@ -1,6 +1,6 @@
-// The PG module run under the APP role (MARVEEN_TEST_PG_ROLE=app, `npm run test:pg-modules-app`).
+// The useTestDb files under the APP role (MARVEEN_TEST_PG_ROLE=app, `npm run test:app-role`).
 //
-// The module suite normally talks to PostgreSQL as the superuser of the test server: it sees every row whatever the
+// The default suite normally talks to PostgreSQL as the superuser of the test server: it sees every row whatever the
 // policies say, so a module that works there can still fail as the role the dashboard runs as (marveen_app: DML rights
 // only, owns nothing, row-level security applies, FORCE on). This switch runs the SAME tests as that role, with the real
 // policies and the real `app.role` that the adapter sets from the db context. What it catches: a missing right, a DML or

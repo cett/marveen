@@ -11,7 +11,7 @@
 //   tenant-w: main tw-main
 //   default : main main-a, enabled: ag-d1, ag-d2
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 let MODE: string | undefined
 const KNOWN = new Set(['main-a', 'tx-main', 'ty-main', 'tw-main', 'ag-1', 'ag-2', 'ag-3', 'shared', 'ag-off', 'ag-d1', 'ag-d2', 'solo'])
@@ -52,29 +52,29 @@ vi.mock('../web/agent-process.js', () => ({
 vi.mock('../web/voice-directive.js', () => ({ resolveAgentChannelStateDir: () => '/tmp/none' }))
 vi.mock('../web/voice-modality.js', () => ({ setLastInboundModality: vi.fn() }))
 
-import { initDatabase, getDb, createAgentMessage, getAgentMessage } from '../db.js'
+import { createAgentMessage, getAgentMessage, setTenantAgentAvailability } from '../db.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import * as dbObservability from '../db/observability.js'
 import { runMessageRouterTick } from '../web/message-router.js'
 
-const avail = (tenant: string, agent: string, enabled = 1) => getDb()
-  .prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, ?, 1)').run(tenant, agent, enabled)
+// every test gets its own database (the helper), seeded here before the test's own setup
+useTestDb()
 
-beforeAll(() => {
+beforeEach(async () => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  const db = getDb()
-  for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'tx-main'], ['tenant-y', 'ty-main'], ['tenant-w', 'tw-main']] as const) {
-    db.prepare('INSERT OR REPLACE INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, 1, ?)').run(id, id, main)
-  }
-  for (const a of ['ag-1', 'ag-2', 'shared', 'tw-main']) avail('tenant-x', a)
-  avail('tenant-x', 'ag-off', 0)
-  for (const a of ['ag-3', 'shared']) avail('tenant-y', a)
-  for (const a of ['ag-d1', 'ag-d2']) avail('default', a)
-})
-beforeEach(() => {
   MODE = undefined
   sent.length = 0
-  getDb().prepare('DELETE FROM agent_messages').run()
+  for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'tx-main'], ['tenant-y', 'ty-main'], ['tenant-w', 'tw-main']] as const) {
+    await dbx.run(
+      'INSERT INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET main_agent_id = EXCLUDED.main_agent_id',
+      id, id, main,
+    )
+  }
+  for (const a of ['ag-1', 'ag-2', 'shared', 'tw-main']) await setTenantAgentAvailability('tenant-x', a, true)
+  await setTenantAgentAvailability('tenant-x', 'ag-off', false)
+  for (const a of ['ag-3', 'shared']) await setTenantAgentAvailability('tenant-y', a, true)
+  for (const a of ['ag-d1', 'ag-d2']) await setTenantAgentAvailability('default', a, true)
 })
 
 // [from, to, covered by the tenant rule]. The recipients are sub-agents: the main agent takes the pull path, not the router.
@@ -147,7 +147,7 @@ describe('the router, the gate and the framing agree on every pair (real tenant 
     const audit = await deliverAll()
     const trustedInAudit = audit.filter((r) => frameOf(r.id, r.from) === 'trusted').map((r) => `${r.from}>${r.to}`).sort()
     sent.length = 0
-    getDb().prepare('DELETE FROM agent_messages').run()
+    await dbx.run('DELETE FROM agent_messages')
     MODE = 'enforce'
     const enforce = await deliverAll()
     const deliveredInEnforce = enforce.filter((r) => frameOf(r.id, r.from) !== null).map((r) => `${r.from}>${r.to}`).sort()
@@ -184,14 +184,14 @@ describe('the router, the gate and the framing agree on every pair (real tenant 
   })
 
   it('a change of the tenant tables is picked up by the next tick, for the routing and the framing alike', async () => {
-    avail('tenant-x', 'ag-off', 1)
+    await setTenantAgentAvailability('tenant-x', 'ag-off', true)
     try {
       MODE = 'audit'
       const m = await createAgentMessage('tx-main', 'ag-off', 'now enabled', null, null, 'default')
       await runMessageRouterTick()
       expect(frameOf(m.id, 'tx-main')).toBe('trusted')
     } finally {
-      avail('tenant-x', 'ag-off', 0)
+      await setTenantAgentAvailability('tenant-x', 'ag-off', false)
     }
     sent.length = 0
     const again = await createAgentMessage('tx-main', 'ag-off', 'disabled again', null, null, 'default')

@@ -173,8 +173,36 @@ jobs:
   vitest:
     # The vitest half of the old `test` job: the related-tests run on a pull request, the whole suite with
     # coverage on a push. Runs in parallel with `gates`; the aggregate `test` job below decides the context.
+    # Two shards (vitest --shard splits the test files by a hash of their path), each on its own runner with its own
+    # PostgreSQL service: the database tests need a server, and a missing one fails them, it never skips them. The matrix
+    # value is the shard number and strategy.job-total the number of shards, so the matrix list is the one place to change
+    # (1..N, no gap), together with the coverage parts (helpers/coverage-part.ts). The required context `test` needs every
+    # shard.
     needs: build-checks
     runs-on: ubuntu-latest
+    # A shard is expected to take about 11-14 minutes; 45 leaves room for a slow runner.
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    env:
+      MARVEEN_PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
 
     steps:
       - name: Checkout
@@ -220,26 +248,28 @@ jobs:
           # little there: the limit is the whole-suite one (1800 s). The same tests run and a timeout still fails the
           # step, so the gate is not weaker; only the hang protection is as wide as the full run.
           VITEST_GUARD_SECS: '1800'
-        run: bash scripts/ci-vitest-related.sh "$BASE_SHA"
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: bash scripts/ci-vitest-related.sh "$BASE_SHA" "--shard=$SHARD"
 
       - name: Coverage
         # #894/B: the full vitest suite (with coverage instrumentation) now
         # only runs on push to develop and to feature/pg-p1-*. PR pass/fail already
         # comes from build-checks (build + typecheck); the coverage gate itself is a
         # concern of those pushes.
-        # This is the `default` part of the measurement: it writes a blob report, and the job `coverage` enforces the
-        # thresholds on it merged with the PostgreSQL module run (src/__tests__/helpers/coverage-part.ts).
+        # Each shard is a part of the measurement: it writes a blob report, and the job `coverage` enforces the
+        # thresholds on the two merged (src/__tests__/helpers/coverage-part.ts).
         if: github.event_name == 'push'
         env:
-          MARVEEN_COVERAGE_PART: default
-        run: npm run coverage
+          MARVEEN_COVERAGE_PART: default-${{ matrix.shard }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npm run coverage -- "--shard=$SHARD"
 
       - name: Upload the coverage blob
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-blob-default
-          path: coverage-blobs/default.json
+          name: coverage-blob-default-${{ matrix.shard }}
+          path: coverage-blobs/default-${{ matrix.shard }}.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -311,16 +341,6 @@ jobs:
         # The Python tests that read src/, web/ or docs/ as a whole, when the full run above was skipped.
         if: steps.paths.outputs.python == 'false'
         run: bash scripts/ci-tree-guards.sh
-
-      - name: SQLite dialect ratchet
-        # No SQLite-specific SQL construct count may grow past
-        # scripts/sqlite-dialect-baseline.json (PostgreSQL migration prep).
-        run: python3 scripts/sqlite-dialect-ratchet.py
-
-      - name: Non-TS direct DB access ratchet
-        # Direct database access outside src/ (Python, shell, skills, templates)
-        # may not grow past scripts/non-ts-db-access-baseline.json.
-        run: python3 scripts/non-ts-db-access-ratchet.py
 
       - name: Raw SQL outside the db layer ratchet
         # .prepare( / getDb( / .transaction( outside src/db/ (src/ and scripts/) may not grow
@@ -554,12 +574,11 @@ jobs:
           exit 1
 
   coverage:
-    # The coverage gate of a push: it merges the blob reports of the three parts (the default suite of `vitest` and the
-    # two shards of the PostgreSQL module run of `pg-suite`) and enforces the thresholds of vitest.config.ts on the union.
-    # It runs no test.
+    # The coverage gate of a push: it merges the blob reports of the two shards of `vitest` and enforces the thresholds of
+    # vitest.config.ts on the union. It runs no test.
     # Not a required check of its own: the required context `test` needs it. On a push it must succeed, on a pull request
     # it is skipped.
-    needs: [vitest, pg-suite]
+    needs: [vitest]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
@@ -596,14 +615,14 @@ jobs:
 
       - name: All coverage blobs are there
         # A merge without one of the blobs is a smaller measurement that could still pass the thresholds: refuse it. Exactly
-        # these three: the merge reads every file of the directory, so a fourth one would change what is measured.
+        # these two: the merge reads every file of the directory, so a third one would change what is measured.
         run: |
           count="$(find coverage-blobs -type f | wc -l | tr -d ' ')"
-          if [ "$count" != "3" ]; then
-            echo "expected exactly 3 coverage blobs, found '$count'" >&2
+          if [ "$count" != "2" ]; then
+            echo "expected exactly 2 coverage blobs, found '$count'" >&2
             exit 1
           fi
-          for part in default pg-modules-1 pg-modules-2; do
+          for part in default-1 default-2; do
             if [ ! -s "coverage-blobs/$part.json" ]; then
               echo "the coverage blob of the part '$part' is missing or empty" >&2
               exit 1
@@ -764,33 +783,25 @@ jobs:
   pg-suite:
     needs: pg-decide
     if: needs.pg-decide.outputs.pg == 'true'
-    # Five legs: the baseline suite, and the two module suites in two shards each (vitest --shard splits the test files by a
-    # hash of their path). Each leg has its own service container and its own test databases. No leg has an `if` of its
-    # own, so a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required gate
-    # `pg-parity` reads the result of this job: a red leg is a red job, and the job is green only when all five legs are.
+    # Three legs: the baseline suite, and the app-role run in two shards (vitest --shard splits the test files by a hash
+    # of their path). Each leg has its own service container and its own test databases. No leg has an `if` of its own, so
+    # a leg cannot be skipped; fail-fast is off, so a red leg does not cancel the others. The required gate `pg-parity`
+    # reads the result of this job: a red leg is a red job, and the job is green only when all three legs are.
     # A shard missing from this list would be files nobody runs in a green job: ci-pg-client-tools.test.ts asks for every
-    # shard 1..N of both scripts. --passWithNoTests=false overrides the module config: an empty shard is red.
-    # `coverage` names the coverage part of a leg (helpers/coverage-part.ts). Each shard is a part of its own: two legs
-    # with one blob name would overwrite each other, and half a measurement could still pass the thresholds.
+    # shard 1..N of the script. --passWithNoTests=false: an empty shard is red.
     strategy:
       fail-fast: false
       matrix:
         leg:
           - name: baseline
             command: npm run test:pg
-          - name: modules-1
-            command: npm run test:pg-modules -- --shard=1/2 --passWithNoTests=false
-            coverage: pg-modules-1
-          - name: modules-2
-            command: npm run test:pg-modules -- --shard=2/2 --passWithNoTests=false
-            coverage: pg-modules-2
-          - name: modules-app-1
-            command: npm run test:pg-modules-app -- --shard=1/2 --passWithNoTests=false
-          - name: modules-app-2
-            command: npm run test:pg-modules-app -- --shard=2/2 --passWithNoTests=false
+          - name: app-1
+            command: npm run test:app-role -- --shard=1/2 --passWithNoTests=false
+          - name: app-2
+            command: npm run test:app-role -- --shard=2/2 --passWithNoTests=false
     # The PostgreSQL tests (src/**/*.pg.test.ts, `npm run test:pg`): the baseline in src/migrations-pg/ against the
-    # SQLite migration chain, its mutants, and the PG test harness. They need a server, so they live outside the
-    # default vitest run; this job gives them a throwaway PostgreSQL 16 service container.
+    # SQLite migration chain, its mutants, and the PG test harness. They have a config of their own, outside the default
+    # vitest run; this job gives them a throwaway PostgreSQL 16 service container.
     # A missing or unreachable server fails the job, it never skips the tests. No other job depends on it, but the
     # gate `pg-parity` aggregates it: a red pg-suite is a red gate, and so a red `test`; a flaky service container is a re-run.
     runs-on: ubuntu-latest
@@ -892,27 +903,12 @@ jobs:
           done
 
       - name: PostgreSQL suite (matrix leg)
-        # baseline: the baseline parity and harness (npm run test:pg). modules: the PORTED files of the list in
-        # src/__tests__/helpers/pg-modules.ts (MARVEEN_TEST_DB=pg), which run only here. modules-app: the same list as the
-        # app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser and fails on
-        # a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db context gets
-        # the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of the bare cells
-        # in src/__tests__/pg/
-        # On a push the two modules shards are also the `pg-modules-1` and `pg-modules-2` parts of the coverage measurement;
-        # the other legs and every pull request run without instrumentation.
-        env:
-          MARVEEN_COVERAGE_PART: ${{ github.event_name == 'push' && matrix.leg.coverage || '' }}
+        # baseline: the baseline parity and harness (npm run test:pg). app: every useTestDb file of the default suite once
+        # more as the app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser
+        # and fails on a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db
+        # context gets the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of
+        # the bare cells in src/__tests__/pg/. The superuser run of the same files is the job `vitest`.
         run: ${{ matrix.leg.command }}
-
-      - name: Upload the coverage blob
-        if: github.event_name == 'push' && matrix.leg.coverage
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-blob-${{ matrix.leg.coverage }}
-          path: coverage-blobs/${{ matrix.leg.coverage }}.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
 
       - name: PostgreSQL RLS overhead (report only)
         # The cost of the row-level-security policies of migration 0009 on this runner: per statement and policy class, the

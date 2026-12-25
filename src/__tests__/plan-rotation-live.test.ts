@@ -43,7 +43,8 @@ vi.mock('../config.js', async (importOriginal) => {
 })
 vi.mock('../web/agent-process-session.js', () => ({ capturePane: () => null }))
 
-import { initDatabase, setSystemConfig } from '../db.js'
+import { setSystemConfig } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleClaudePlans } from '../web/routes/claude-plans.js'
 import { CLAUDE_PLANS_PATH } from '../web/claude-plans.js'
 import { configDirHash } from '../web/plan-config-hash.js'
@@ -109,9 +110,11 @@ function getState(): Promise<{ status: number; body: any; raw: string }> {
   return tryHandleClaudePlans(ctx).then(() => out)
 }
 
+// Every test starts on a fresh database (useTestDb): the mode row and the journal of one test never reach the next one.
+useTestDb()
+
 beforeEach(() => {
   flags.isolated = false
-  initDatabase(':memory:')
   mkdirSync(join(flags.storeDir), { recursive: true })
   writeFileSync(CLAUDE_PLANS_PATH, JSON.stringify([plan('plan-a', DIR_A), plan('plan-b', DIR_B)]))
 })

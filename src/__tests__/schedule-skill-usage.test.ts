@@ -1,6 +1,6 @@
 // A delivered scheduled task whose name is a skill of the agent writes one skill_usage row with source 'schedule'.
 // The real fire path (runScheduledTaskNow -> attemptFireTask) and the real database; only tmux, Telegram, the task
-// list and the author check are stand-ins. PostgreSQL only (helpers/pg-modules.ts), so the row is written through
+// list and the author check are stand-ins. PostgreSQL (useTestDb), so the row is written through
 // row-level security in the app-role run too.
 //
 // Privacy: neutral fixtures only (agent-a, agent-b, tenant-a, tenant-b, skill-*).

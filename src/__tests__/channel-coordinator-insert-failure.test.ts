@@ -4,7 +4,7 @@
 // first one fails. A handoff failure is a different case: the event is stored and the replay hands it off.
 //
 // The ingest module is wrapped: insertIncomingEvent throws for the update ids in `failing`, everything else is the real code on
-// the real (in-memory) SQLite database.
+// the real test database (a PostgreSQL clone, useTestDb).
 //
 // Privacy: neutral fixtures only.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -32,23 +32,26 @@ vi.mock('../channel-coordinator/ingest.js', async (importOriginal) => {
 })
 
 import { useAccessFile } from './helpers/coordinator-access.js'
-import { closeDatabase, getDb, initProcessDatabase } from '../db/connection.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { dbx } from '../db/facade.js'
 import { processBatch, resetInsertFailuresForTests, POISON_INSERT_FAILURES, lastBatchStoppedOnFailure, setPoisonMinAgeForTests, insertFailStreakValue } from '../channel-coordinator-main.js'
 
 // the sender gate is default-deny: the owner chat of the fixtures (1001) is on a throwaway access list
 useAccessFile()
+useTestDb()
 
 const upd = (id: number) => ({ update_id: id, message: { message_id: id, date: 1, text: 't', chat: { id: 1001 }, from: { id: 1001 } } })
-const stored = (): number[] => (getDb().prepare('SELECT update_id FROM incoming_events ORDER BY update_id').all() as { update_id: number }[]).map((r) => r.update_id)
+const stored = async (): Promise<number[]> =>
+  (await dbx.all<{ update_id: number }>('SELECT update_id FROM incoming_events ORDER BY update_id')).map((r) => Number(r.update_id))
 
-beforeEach(() => { alerts.length = 0; failing.clear(); probeFails = false; resetInsertFailuresForTests(); initProcessDatabase(':memory:') })
-afterEach(() => { closeDatabase(); vi.useRealTimers() })
+beforeEach(() => { alerts.length = 0; failing.clear(); probeFails = false; resetInsertFailuresForTests() })
+afterEach(() => { vi.useRealTimers() })
 
 describe('processBatch and a failed insert', () => {
   it('3 updates, the 2nd insert fails: the batch stops, the 3rd is not stored, the offset stays at the 1st', async () => {
     failing.add(2)
     expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(1)
-    expect(stored()).toEqual([1])
+    expect(await stored()).toEqual([1])
   })
 
   it('the next poll asks for the update again: with the database back, all three end up stored once', async () => {
@@ -57,13 +60,13 @@ describe('processBatch and a failed insert', () => {
     failing.clear()
     // Telegram sends everything above the confirmed offset (1) again; the dedupe key keeps the stored one single
     expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(3)
-    expect(stored()).toEqual([1, 2, 3])
+    expect(await stored()).toEqual([1, 2, 3])
   })
 
   it('the first insert fails: nothing is durable, null comes back (the caller does not move the offset)', async () => {
     failing.add(1)
     expect(await processBatch([upd(1), upd(2)])).toBeNull()
-    expect(stored()).toEqual([])
+    expect(await stored()).toEqual([])
   })
 
   it('the last insert fails: everything before it is durable', async () => {
@@ -84,7 +87,7 @@ describe('processBatch and a failed insert', () => {
 
   it('a batch with no failure is unchanged: the highest id comes back and everything is stored', async () => {
     expect(await processBatch([upd(5), upd(3), upd(4)])).toBe(5)
-    expect(stored()).toEqual([3, 4, 5])
+    expect(await stored()).toEqual([3, 4, 5])
   })
 })
 
@@ -96,7 +99,7 @@ describe('an insert that keeps failing does not hold the queue for ever', () => 
       expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(1)
       expect(lastBatchStoppedOnFailure()).toBe(true)
     }
-    expect(stored()).toEqual([1])
+    expect(await stored()).toEqual([1])
     expect(alerts).toEqual([]) // no alert before the limit
   })
 
@@ -105,7 +108,7 @@ describe('an insert that keeps failing does not hold the queue for ever', () => 
     for (let i = 1; i < POISON_INSERT_FAILURES; i++) await processBatch([upd(1), upd(2), upd(3)])
     expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(3)
     expect(lastBatchStoppedOnFailure()).toBe(false)
-    expect(stored()).toEqual([1, 3])
+    expect(await stored()).toEqual([1, 3])
     // given up LOUDLY: one alert, naming the update id and no content
     expect(alerts).toHaveLength(1)
     expect(alerts[0]?.[1]).toContain('update 2 ')
@@ -138,7 +141,7 @@ describe('the give-up needs the count AND the age AND a database that answers', 
     await failTimes(POISON_INSERT_FAILURES + 2)
     expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(1)
     expect(lastBatchStoppedOnFailure()).toBe(true)
-    expect(stored()).toEqual([1])
+    expect(await stored()).toEqual([1])
     expect(alerts).toEqual([])
   })
 
@@ -164,7 +167,7 @@ describe('the give-up needs the count AND the age AND a database that answers', 
     vi.setSystemTime(Date.now() + 10 * MIN)
     expect(await processBatch([upd(1), upd(2), upd(3)])).toBe(3)
     expect(lastBatchStoppedOnFailure()).toBe(false)
-    expect(stored()).toEqual([1, 3])
+    expect(await stored()).toEqual([1, 3])
     expect(alerts).toHaveLength(1)
     expect(alerts[0]?.[1]).toContain('update 2 ')
   })

@@ -1,5 +1,5 @@
-// The synchronous write-through cache of system_config, on BOTH engines (useTestDb: SQLite, and PostgreSQL under
-// MARVEEN_TEST_DB=pg): reads come from memory (no statement goes through the facade), a write is visible at once and is in
+// The synchronous write-through cache of system_config, on PostgreSQL (useTestDb):
+// reads come from memory (no statement goes through the facade), a write is visible at once and is in
 // the database, a delete is picked up, a table written behind the cache is seen after the ASYNCHRONOUS load, and the
 // settings layer on top behaves as before. The PostgreSQL owner (the backend epoch) is in pg/pg-boot.pg.test.ts.
 import { describe, it, expect, afterEach, vi } from 'vitest'

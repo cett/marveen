@@ -1,14 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, upsertBlackboard, findBlackboardRowByAgent, listBlackboardHistory } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { upsertBlackboard, findBlackboardRowByAgent, listBlackboardHistory } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// Test upsertBlackboard against the real exported function with an in-memory
-// SQLite database. This is the guard that mocked-route tests cannot provide:
-// if the change-detection or history-write logic inside upsertBlackboard is
-// broken, these tests catch it even when route-level mocks are all green.
+// Test upsertBlackboard against the real exported function on a fresh database per case (useTestDb, PostgreSQL only:
+// PORTED). This is the guard that mocked-route tests cannot provide: if the change-detection or history-write logic
+// inside upsertBlackboard is broken, these tests catch it even when route-level mocks are all green.
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('upsertBlackboard: no-op guard', () => {
   it('does not write a history row when the same values are posted twice', async () => {

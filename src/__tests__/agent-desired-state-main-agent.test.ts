@@ -1,33 +1,17 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, vi } from 'vitest'
+import * as dbMod from '../db.js'
+import * as store from '../web/agent-desired-state.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // The main agent ('boss' here) is never part of the desired run-state: its lifecycle is service-managed, so an entry
 // could never be removed again (/api/agents/<main>/stop answers 400) and the readers that start the desired agents
 // would open a second, unused `agent-<main>` session. Same DB-fixture pattern as agent-desired-state.test.ts.
-let storeDir: string
-let dbMod: typeof import('../db.js')
-let store: typeof import('../web/agent-desired-state.js')
+vi.mock('../config.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config.js')>()),
+  MAIN_AGENT_ID: 'boss',
+}))
 
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'desired-main-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  vi.doMock('../config.js', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('../config.js')>()),
-    MAIN_AGENT_ID: 'boss',
-  }))
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  store = await import('../web/agent-desired-state.js')
-})
-
-afterEach(() => {
-  vi.doUnmock('../config.js')
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
-})
+useTestDb()
 
 function stored(): string[] {
   const row = dbMod.getSystemConfig('agents_desired')

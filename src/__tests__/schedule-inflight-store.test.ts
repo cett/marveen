@@ -1,41 +1,44 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, afterEach, afterAll, vi } from 'vitest'
+import { rmSync } from 'node:fs'
+import { setSystemConfig, type Dbx } from '../db.js'
+import { useDbxBackend } from '../db/facade.js'
+import { logger } from '../logger.js'
+import * as store from '../web/schedule-inflight-store.js'
 import type { InflightRestoreEnv, PersistedInflight } from '../web/schedule-inflight-store.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // The durable mirror of the runner's in-flight map (schedule-inflight-store.ts): the writes (real database, a
-// fresh :memory: instance per test) and the strict read-back validation (pure). The session and host of a stored
+// fresh one per test) and the strict read-back validation (pure). The session and host of a stored
 // entry become tmux / ssh targets, so the read-back accepts only what the runner derives for that agent today.
 
 vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
 }))
 
-let dbMod: typeof import('../db.js')
-let conn: typeof import('../db/connection.js')
-let store: typeof import('../web/schedule-inflight-store.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'inflight-store-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  conn = await import('../db/connection.js')
-  store = await import('../web/schedule-inflight-store.js')
-  dbMod.initDatabase(':memory:')
+// config.ts reads the store directory when it is imported, so the temporary one is set before the imports run
+const STORE = vi.hoisted(() => {
+  const dir = (require('node:fs') as typeof import('node:fs')).mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'inflight-store-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return { dir }
 })
 
-afterEach(() => {
-  vi.restoreAllMocks()
+const { dbx } = useTestDb()
+
+afterEach(() => { vi.restoreAllMocks() })
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
-  rmSync(storeDir, { recursive: true, force: true })
+  rmSync(STORE.dir, { recursive: true, force: true })
 })
 
-function stored(): Record<string, Record<string, unknown>> | undefined {
-  const row = conn.db.prepare('SELECT value FROM system_config WHERE key = ?').get('scheduled_inflight') as { value: string } | undefined
-  return row ? (JSON.parse(row.value) as Record<string, Record<string, unknown>>) : undefined
+// `xmin` changes on every write of the row, also on one that leaves the value and the second-resolution stamp as they were
+function row(): Promise<{ value: string; updated_at: number; xmin: string } | undefined> {
+  return dbx.get<{ value: string; updated_at: number; xmin: string }>(
+    'SELECT value, updated_at, xmin::text AS xmin FROM system_config WHERE key = ?', 'scheduled_inflight')
+}
+
+async function stored(): Promise<Record<string, Record<string, unknown>> | undefined> {
+  const r = await row()
+  return r ? (JSON.parse(r.value) as Record<string, Record<string, unknown>>) : undefined
 }
 
 const NOW = 1_800_000_000_000
@@ -68,7 +71,7 @@ describe('persist writes', () => {
   it('an upsert stores exactly the persisted fields (no workingDir, configDir or restored marker)', async () => {
     const withExtras = { ...entry(), workingDir: '/some/dir', configDir: '/some/config', restored: true }
     await store.persistInflightUpsert(withExtras)
-    const all = stored()!
+    const all = (await stored())!
     expect(Object.keys(all)).toEqual(['task-a@agent-a'])
     expect(Object.keys(all['task-a@agent-a']!).sort()).toEqual(
       ['agentName', 'alerted', 'blackboardSnapshot', 'host', 'injectedAt', 'sawTurn', 'session', 'taskName', 'timeoutMs'])
@@ -80,38 +83,39 @@ describe('persist writes', () => {
       store.persistInflightUpsert(entry({ taskName: 'task-b' })),
       store.persistInflightUpsert(entry({ taskName: 'task-c', agentName: 'agent-b', session: 'agent-agent-b', host: 'remote-host-1' })),
     ])
-    expect(Object.keys(stored()!).sort()).toEqual(['task-a@agent-a', 'task-b@agent-a', 'task-c@agent-b'])
+    expect(Object.keys((await stored())!).sort()).toEqual(['task-a@agent-a', 'task-b@agent-a', 'task-c@agent-b'])
   })
 
   it('an upsert on an existing key replaces the older entry', async () => {
     await store.persistInflightUpsert(entry({ injectedAt: NOW - 120_000 }))
     await store.persistInflightUpsert(entry({ injectedAt: NOW - 10_000 }))
-    expect(stored()!['task-a@agent-a']!['injectedAt']).toBe(NOW - 10_000)
+    expect((await stored())!['task-a@agent-a']!['injectedAt']).toBe(NOW - 10_000)
   })
 
   it('a remove deletes only its key', async () => {
     await store.persistInflightUpsert(entry({ taskName: 'task-a' }))
     await store.persistInflightUpsert(entry({ taskName: 'task-b' }))
     await store.persistInflightRemove('task-a@agent-a')
-    expect(Object.keys(stored()!)).toEqual(['task-b@agent-a'])
+    expect(Object.keys((await stored())!)).toEqual(['task-b@agent-a'])
   })
 
   it('a remove of a key that is not stored writes nothing', async () => {
     await store.persistInflightUpsert(entry())
-    const before = conn.db.prepare('SELECT value, updated_at FROM system_config WHERE key = ?').get('scheduled_inflight')
+    const before = await row()
+    expect(before).toBeDefined()
     await store.persistInflightRemove('nothing@agent-a')
-    expect(conn.db.prepare('SELECT value, updated_at FROM system_config WHERE key = ?').get('scheduled_inflight')).toEqual(before)
+    expect(await row()).toEqual(before)
   })
 
   it('a remove with no stored value at all creates no row', async () => {
     await store.persistInflightRemove('task-a@agent-a')
-    expect(stored()).toBeUndefined()
+    expect(await stored()).toBeUndefined()
   })
 
   it('flags update the stored entry and keep the other fields', async () => {
     await store.persistInflightUpsert(entry())
     await store.persistInflightFlags('task-a@agent-a', { alerted: true, sawTurn: true })
-    const e = stored()!['task-a@agent-a']!
+    const e = (await stored())!['task-a@agent-a']!
     expect(e['alerted']).toBe(true)
     expect(e['sawTurn']).toBe(true)
     expect(e['session']).toBe('agent-agent-a')
@@ -122,28 +126,31 @@ describe('persist writes', () => {
     await store.persistInflightUpsert(entry())
     await store.persistInflightRemove('task-a@agent-a')
     await store.persistInflightFlags('task-a@agent-a', { alerted: true, sawTurn: true })
-    expect(stored()).toEqual({})
+    expect(await stored()).toEqual({})
   })
 
   it('a write survives a corrupt stored value (starts from empty)', async () => {
-    await dbMod.setSystemConfig('scheduled_inflight', '{not json')
+    await setSystemConfig('scheduled_inflight', '{not json')
     await store.persistInflightUpsert(entry())
-    expect(Object.keys(stored()!)).toEqual(['task-a@agent-a'])
+    expect(Object.keys((await stored())!)).toEqual(['task-a@agent-a'])
   })
 
   it('a write survives a stored value that is a JSON array (starts from empty)', async () => {
-    await dbMod.setSystemConfig('scheduled_inflight', '[1,2]')
+    await setSystemConfig('scheduled_inflight', '[1,2]')
     await store.persistInflightUpsert(entry())
-    expect(Object.keys(stored()!)).toEqual(['task-a@agent-a'])
+    expect(Object.keys((await stored())!)).toEqual(['task-a@agent-a'])
   })
 
   it('a failing database write is swallowed and logged, never thrown', async () => {
-    const { logger } = await import('../logger.js')
-    conn.db.close()
+    // every call on the backend fails, as on a closed connection; the harness puts the backend back after the test
+    useDbxBackend(new Proxy({} as Dbx, { get: () => () => Promise.reject(new Error('the database is gone')) }))
+    // only the warnings of the three writes below count
+    vi.mocked(logger.warn).mockClear()
     await expect(store.persistInflightUpsert(entry())).resolves.toBeUndefined()
     await expect(store.persistInflightRemove('task-a@agent-a')).resolves.toBeUndefined()
     await expect(store.persistInflightFlags('task-a@agent-a', { alerted: true, sawTurn: true })).resolves.toBeUndefined()
-    expect(vi.mocked(logger.warn).mock.calls.length).toBeGreaterThanOrEqual(3)
+    const logged = vi.mocked(logger.warn).mock.calls.map((c) => (c[0] as unknown as { err: Error }).err.message)
+    expect(logged).toEqual(['the database is gone', 'the database is gone', 'the database is gone'])
   })
 })
 
@@ -241,23 +248,24 @@ describe('parseStoredInflight', () => {
 
 describe('persistInflightCleanup', () => {
   it('a corrupt value is deleted', async () => {
-    await dbMod.setSystemConfig('scheduled_inflight', '{not json')
+    await setSystemConfig('scheduled_inflight', '{not json')
     await store.persistInflightCleanup(store.parseStoredInflight('{not json', env))
-    expect(stored()).toBeUndefined()
+    expect(await stored()).toBeUndefined()
   })
 
   it('a value with dropped entries is rewritten without them', async () => {
     const value = JSON.stringify({ 'task-a@agent-a': entry(), 'bad@agent-a': entry({ session: 'agent-x; id' }) })
-    await dbMod.setSystemConfig('scheduled_inflight', value)
+    await setSystemConfig('scheduled_inflight', value)
     await store.persistInflightCleanup(store.parseStoredInflight(value, env))
-    expect(Object.keys(stored()!)).toEqual(['task-a@agent-a'])
+    expect(Object.keys((await stored())!)).toEqual(['task-a@agent-a'])
   })
 
   it('a fully valid value is left untouched (no write)', async () => {
     const value = JSON.stringify({ 'task-a@agent-a': entry() })
-    await dbMod.setSystemConfig('scheduled_inflight', value)
-    const before = conn.db.prepare('SELECT value, updated_at FROM system_config WHERE key = ?').get('scheduled_inflight')
+    await setSystemConfig('scheduled_inflight', value)
+    const before = await row()
+    expect(before).toBeDefined()
     await store.persistInflightCleanup(store.parseStoredInflight(value, env))
-    expect(conn.db.prepare('SELECT value, updated_at FROM system_config WHERE key = ?').get('scheduled_inflight')).toEqual(before)
+    expect(await row()).toEqual(before)
   })
 })

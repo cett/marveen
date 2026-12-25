@@ -1,13 +1,16 @@
 // SQL parameters PostgreSQL cannot type, and the SQLite-only `IS <value>` null-safe compare (a syntax error there).
 // Each query that used one now builds its condition into the SQL text, or compares with a plain operator, so the
-// statement it sends has no `? IS NULL`, `@name IS NULL`, `IS ?` or `IS NOT ?`. Real in-memory database: the
-// behaviour of both branches is checked as well as the shape of the SQL.
+// statement it sends has no `? IS NULL`, `@name IS NULL`, `IS ?` or `IS NOT ?`. PostgreSQL only (PORTED): every case
+// runs on a fresh database (useTestDb), and the behaviour of both branches is checked as well as the shape of the SQL.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  initDatabase, getDb, createKanbanCard, listKanbanProjects, getMonthlyTokenSpend, logSkillUsage,
+  createKanbanCard, listKanbanProjects, getMonthlyTokenSpend, logSkillUsage,
   upsertOtelSpan, closeOtelSpan, markOtelSpansExported,
 } from '../db.js'
 import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 // The forbidden shapes, on the SQL text a statement actually runs with.
 const UNTYPED = /(\?|@\w+|:\w+)\s+IS\s+(NOT\s+)?NULL/i
@@ -46,7 +49,11 @@ function expectPortable(statements: Array<{ sql: string; params: unknown[] }>): 
   }
 }
 
-beforeEach(() => { initDatabase(':memory:') })
+/** 'YYYY-MM' of the local time of a Unix second: the key token_usage_monthly rows use (the same as the module's). */
+function localMonth(nowSec: number): string {
+  const d = new Date(nowSec * 1000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
 
 describe('listKanbanProjects', () => {
   beforeEach(async () => {
@@ -76,11 +83,11 @@ describe('listKanbanProjects', () => {
 
 describe('getMonthlyTokenSpend (agent total)', () => {
   const NOW = Math.floor(new Date('2026-06-15T10:00:00Z').getTime() / 1000)
-  beforeEach(() => {
-    const ins = getDb().prepare(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, tenant_id)
-      VALUES (?, ?, ?, ?, 0, 0, 0, 0, 'default')`)
-    ins.run('agent-a', 's1', NOW - 100, 10)
-    ins.run('agent-b', 's2', NOW - 200, 5)
+  beforeEach(async () => {
+    const ins = `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, tenant_id)
+      VALUES (?, ?, ?, ?, 0, 0, 0, 0, 'default')`
+    await dbx.run(ins, 'agent-a', 's1', NOW - 100, 10)
+    await dbx.run(ins, 'agent-b', 's2', NOW - 200, 5)
   })
 
   it('with an agent only its tokens count; without one every agent\'s do; the SQL carries the condition only when asked for', async () => {
@@ -120,33 +127,35 @@ describe('logSkillUsage dedup on the session', () => {
 
 describe('closeOtelSpan: the export mark is dropped only when the closing values differ', () => {
   const base = { trace_id: 't1', span_id: 'sp1', parent_span_id: null, agent_id: 'agent-a', operation: 'turn', start_ms: 1000, attributes: null }
-  const exportedAt = (id: string) => (getDb().prepare('SELECT exported_at FROM otel_spans WHERE span_id = ?').get(id) as { exported_at: number | null }).exported_at
+  const exportedAt = async (id: string): Promise<number | null> =>
+    (await dbx.get<{ exported_at: number | null }>('SELECT exported_at FROM otel_spans WHERE span_id = ?', id))!.exported_at
 
   it('the same end and status keep exported_at; another end, another status, or a span that was still open clear it', async () => {
     await upsertOtelSpan({ ...base, end_ms: 2000, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't1', span_id: 'sp1' }], 5000)
-    expect(exportedAt('sp1')).toBe(5000)
+    expect(await exportedAt('sp1')).toBe(5000)
     const statements = await sqlOf(async () => { await closeOtelSpan('t1', 'sp1', 2000, 'ok') })
     expectPortable(statements)
-    expect(exportedAt('sp1')).toBe(5000)
+    expect(await exportedAt('sp1')).toBe(5000)
     await closeOtelSpan('t1', 'sp1', 2001, 'ok')
-    expect(exportedAt('sp1')).toBeNull()
+    expect(await exportedAt('sp1')).toBeNull()
 
     await markOtelSpansExported([{ trace_id: 't1', span_id: 'sp1' }], 6000)
     await closeOtelSpan('t1', 'sp1', 2001, 'error')
-    expect(exportedAt('sp1')).toBeNull()
+    expect(await exportedAt('sp1')).toBeNull()
 
     await upsertOtelSpan({ ...base, span_id: 'sp2' })
     await markOtelSpansExported([{ trace_id: 't1', span_id: 'sp2' }], 7000)
     await closeOtelSpan('t1', 'sp2', 3000, 'ok')
-    expect(exportedAt('sp2')).toBeNull()
+    expect(await exportedAt('sp2')).toBeNull()
   })
 })
 
 // ---- closeOtelSpan: the "changed?" test must behave like SQLite's null-safe `IS NOT ?` for EVERY combination ----------
 describe('closeOtelSpan null-safe change test (end_ms and status, NULLs included)', () => {
   const base = { trace_id: 't9', parent_span_id: null, agent_id: 'agent-a', operation: 'turn', start_ms: 1000, attributes: null }
-  const exportedAt = (id: string) => (getDb().prepare('SELECT exported_at FROM otel_spans WHERE span_id = ?').get(id) as { exported_at: number | null }).exported_at
+  const exportedAt = async (id: string): Promise<number | null> =>
+    (await dbx.get<{ exported_at: number | null }>('SELECT exported_at FROM otel_spans WHERE span_id = ?', id))!.exported_at
   // Reference semantics (the old `end_ms IS NOT ? OR status IS NOT ?`): equal-or-both-NULL is "not changed".
   const changed = (oldEnd: number | null, oldStatus: string, end: number | null, status: string) => oldEnd !== end || oldStatus !== status
   const OLD_ENDS: Array<number | null> = [null, 2000]
@@ -162,7 +171,7 @@ describe('closeOtelSpan null-safe change test (end_ms and status, NULLs included
       await markOtelSpansExported([{ trace_id: 't9', span_id: id }], 5000)
       await closeOtelSpan('t9', id, end as never, status as never)
       const want = changed(oldEnd, oldStatus, end, status) ? null : 5000
-      expect({ oldEnd, oldStatus, end, status, exported: exportedAt(id) }).toEqual({ oldEnd, oldStatus, end, status, exported: want })
+      expect({ oldEnd, oldStatus, end, status, exported: await exportedAt(id) }).toEqual({ oldEnd, oldStatus, end, status, exported: want })
     }
     expect(n).toBe(OLD_ENDS.length * OLD_STATUSES.length * NEW_ENDS.length * NEW_STATUSES.length)
   })
@@ -170,43 +179,43 @@ describe('closeOtelSpan null-safe change test (end_ms and status, NULLs included
   it('a span that was never exported stays unexported whatever the close values are', async () => {
     await upsertOtelSpan({ ...base, span_id: 'never', end_ms: 2000, status: 'ok' })
     await closeOtelSpan('t9', 'never', 2001, 'error')
-    expect(exportedAt('never')).toBeNull()
+    expect(await exportedAt('never')).toBeNull()
   })
 
   it('a NULL end closes an already closed, exported span as a CHANGE: the stale export mark is dropped (the request body is not validated)', async () => {
     await upsertOtelSpan({ ...base, span_id: 'nul', end_ms: 2000, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't9', span_id: 'nul' }], 5000)
     expect(await closeOtelSpan('t9', 'nul', null as never, 'ok')).toBe(true)
-    expect(exportedAt('nul')).toBeNull()
-    const row = getDb().prepare('SELECT end_ms FROM otel_spans WHERE span_id = ?').get('nul') as { end_ms: number | null }
+    expect(await exportedAt('nul')).toBeNull()
+    const row = (await dbx.get<{ end_ms: number | null }>('SELECT end_ms FROM otel_spans WHERE span_id = ?', 'nul'))!
     expect(row.end_ms).toBeNull()
     // and a NULL end on a span that is already open (NULL end) is NOT a change
     await upsertOtelSpan({ ...base, span_id: 'nul2', end_ms: null, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't9', span_id: 'nul2' }], 6000)
     await closeOtelSpan('t9', 'nul2', null as never, 'ok')
-    expect(exportedAt('nul2')).toBe(6000)
+    expect(await exportedAt('nul2')).toBe(6000)
   })
 
   it('an open span (NULL end, status ok) closed with ok drops the export mark', async () => {
     await upsertOtelSpan({ ...base, span_id: 'open', end_ms: null, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't9', span_id: 'open' }], 5000)
     await closeOtelSpan('t9', 'open', 2000, 'ok')
-    expect(exportedAt('open')).toBeNull()
+    expect(await exportedAt('open')).toBeNull()
   })
 
   it('a LOWER end is a change too (2000 -> 1999), not only a higher one', async () => {
     await upsertOtelSpan({ ...base, span_id: 'low', end_ms: 2000, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't9', span_id: 'low' }], 5000)
     await closeOtelSpan('t9', 'low', 1999, 'ok')
-    expect(exportedAt('low')).toBeNull()
+    expect(await exportedAt('low')).toBeNull()
   })
 
   it('a NULL status is refused by the column (NOT NULL): the call rejects and the span is untouched', async () => {
     await upsertOtelSpan({ ...base, span_id: 'ns', end_ms: 2000, status: 'ok' })
     await markOtelSpansExported([{ trace_id: 't9', span_id: 'ns' }], 5000)
     await expect(closeOtelSpan('t9', 'ns', 2001, null as never)).rejects.toThrow()
-    expect(exportedAt('ns')).toBe(5000)
-    expect((getDb().prepare('SELECT end_ms FROM otel_spans WHERE span_id = ?').get('ns') as { end_ms: number }).end_ms).toBe(2000)
+    expect(await exportedAt('ns')).toBe(5000)
+    expect((await dbx.get<{ end_ms: number }>('SELECT end_ms FROM otel_spans WHERE span_id = ?', 'ns'))!.end_ms).toBe(2000)
   })
 
   it('the statement uses IS DISTINCT FROM, so PostgreSQL types both parameters from their columns, and passes the portability shapes', async () => {
@@ -217,10 +226,13 @@ describe('closeOtelSpan null-safe change test (end_ms and status, NULLs included
     expect(statements[0]?.sql).toMatch(/status IS DISTINCT FROM \?/)
   })
 
-  it('the bundled SQLite supports IS DISTINCT FROM (3.39+), the minimum this statement needs', () => {
-    const v = (getDb().prepare('SELECT sqlite_version() AS v').get() as { v: string }).v
-    const [maj, min] = v.split('.').map(Number) as [number, number]
-    expect(maj * 1000 + min).toBeGreaterThanOrEqual(3 * 1000 + 39)
+  it('the server compares NULL-safely with IS DISTINCT FROM, the compare the statement above relies on', async () => {
+    // The SQLite version of this cell read sqlite_version() (IS DISTINCT FROM needs 3.39+). On PostgreSQL the question is
+    // the operator itself: two NULLs are not distinct, a value and NULL are.
+    const r = (await dbx.get<{ same: boolean; differs: boolean }>(
+      'SELECT (NULL::int IS DISTINCT FROM NULL::int) AS same, (1 IS DISTINCT FROM NULL::int) AS differs',
+    ))!
+    expect(r).toEqual({ same: false, differs: true })
   })
 })
 
@@ -236,16 +248,15 @@ describe('logSkillUsage with an empty-string session', () => {
 
 describe('getMonthlyTokenSpend: the agent filter reaches BOTH sources (rolled-up months and raw rows)', () => {
   const NOW = Math.floor(new Date('2026-06-15T10:00:00Z').getTime() / 1000)
-  const month = (nowSec: number) => (getDb().prepare("SELECT strftime('%Y-%m', ?, 'unixepoch', 'localtime') AS m").get(nowSec) as { m: string }).m
-  beforeEach(() => {
-    const raw = getDb().prepare(`INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, tenant_id)
-      VALUES (?, ?, ?, ?, 0, 0, 0, 0, 'default')`)
-    raw.run('agent-a', 's1', NOW - 100, 10)
-    raw.run('agent-b', 's2', NOW - 200, 5)
-    const monthly = getDb().prepare(`INSERT INTO token_usage_monthly (month, agent, model, input_tokens) VALUES (?, ?, '', ?)`)
-    monthly.run(month(NOW), 'agent-a', 100)
-    monthly.run(month(NOW), 'agent-b', 1000)
-    monthly.run('2020-01', 'agent-a', 7777) // another month: never counted
+  beforeEach(async () => {
+    const raw = `INSERT INTO token_usage (agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, tenant_id)
+      VALUES (?, ?, ?, ?, 0, 0, 0, 0, 'default')`
+    await dbx.run(raw, 'agent-a', 's1', NOW - 100, 10)
+    await dbx.run(raw, 'agent-b', 's2', NOW - 200, 5)
+    const monthly = `INSERT INTO token_usage_monthly (month, agent, model, input_tokens) VALUES (?, ?, '', ?)`
+    await dbx.run(monthly, localMonth(NOW), 'agent-a', 100)
+    await dbx.run(monthly, localMonth(NOW), 'agent-b', 1000)
+    await dbx.run(monthly, '2020-01', 'agent-a', 7777) // another month: never counted
   })
 
   it('one agent: its raw rows plus its own rolled-up month, nothing of the other agent from either source', async () => {

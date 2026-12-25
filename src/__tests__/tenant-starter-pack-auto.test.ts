@@ -1,12 +1,27 @@
 // A tenant created from now on gets its starter task without anyone asking: made at creation when an agent can be
 // chosen, otherwise when one is enabled for it. Tenants that existed before (no pending marker) and a task an admin
 // deleted stay as they are. Real routes + DB + a tmp HOME and store, no persistence mocks.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import * as dbMod from '../db.js'
+import * as admin from '../web/routes/admin-b2b.js'
+import * as pack from '../web/tenant-starter-pack.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// The schedule files directory comes from HOME and the pending markers from the store directory, both read at
+// import time: they are pointed at a temporary directory before the imports run.
+const HOME = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'starter-auto-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = dir
+  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  return { dir, previous }
+})
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -26,38 +41,26 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let admin: typeof import('../web/routes/admin-b2b.js')
-let pack: typeof import('../web/tenant-starter-pack.js')
+useTestDb()
 
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'starter-auto-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  admin = await import('../web/routes/admin-b2b.js')
-  pack = await import('../web/tenant-starter-pack.js')
+  // Each test gets a fresh database, so the task files and pending markers of the previous one go too.
+  rmSync(join(HOME.dir, '.claude'), { recursive: true, force: true })
+  rmSync(join(HOME.dir, 'store'), { recursive: true, force: true })
+  mkdirSync(join(HOME.dir, 'store'), { recursive: true })
   // A tenant that existed before this feature: it has an agent and no marker.
   await dbMod.createTenant('old', 'Old')
   await dbMod.setTenantAgentAvailability('old', 'old-one', true)
 })
 
-afterEach(() => {
-  if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
+afterAll(() => {
+  if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
   delete process.env['MARVEEN_STORE_DIR']
-  rmSync(tmp, { recursive: true, force: true })
+  rmSync(HOME.dir, { recursive: true, force: true })
 })
 
 async function request(method: string, path: string, body: object) {
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
-  req.method = method; req.headers = {}; req.destroy = () => {}
-  const buf = Buffer.from(JSON.stringify(body))
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
+  const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method, headers: {} as Record<string, string> })
   const out: { status: number } = { status: 200 }
   const res = { writeHead(s: number) { out.status = s }, setHeader() {}, end() {} }
   const url = new URL(`http://localhost:3420${path}`)
@@ -80,9 +83,13 @@ describe('starter task for a new tenant', () => {
 
   it('the first usable agent that is enabled brings the draft + disabled task, and the marker goes', async () => {
     await createTenant('fresh')
+    // A second tenant that is also waiting: the change below is not about it.
+    await createTenant('other')
     expect((await setAvailability('fresh', 'solo-one', true)).status).toBe(200)
     expect(await starter('fresh')).toMatchObject({ tenant_id: 'fresh', agent: 'solo-one', status: 'draft', enabled: 0, type: 'task' })
     expect(marker('fresh')).toBe(false)
+    expect(await starter('other')).toBeUndefined()
+    expect(marker('other')).toBe(true)
   })
 
   it('a task an admin deleted afterwards is not brought back by a later availability change', async () => {

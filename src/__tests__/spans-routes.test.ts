@@ -2,8 +2,12 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase, getDb, createTenant, setTenantAgentAvailability } from '../db.js'
+import { createTenant, setTenantAgentAvailability } from '../db.js'
 import { tryHandleSpans } from '../web/routes/spans.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+// Every test starts on a fresh database (useTestDb): the spans of one test never reach the next one.
+const { dbx } = useTestDb()
 
 function makeCtx(opts: {
   method: string; path: string; body?: object; query?: Record<string, string>
@@ -41,7 +45,6 @@ function makeCtx(opts: {
 
 beforeEach(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 describe('spans route -- unrelated path', () => {
@@ -60,7 +63,7 @@ describe('POST /api/spans -- open', () => {
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: true })
-    const row = getDb().prepare('SELECT * FROM otel_spans WHERE trace_id = ? AND span_id = ?').get('t1', 's1') as any
+    const row = await dbx.get('SELECT * FROM otel_spans WHERE trace_id = ? AND span_id = ?', 't1', 's1') as any
     expect(row).toMatchObject({ agent_id: 'agent-a', operation: 'tool.call', start_ms: 1000, status: 'running', end_ms: null })
   })
 
@@ -86,7 +89,7 @@ describe('POST /api/spans -- open', () => {
       body: { trace_id: 't1', span_id: 's2', parent_span_id: 's1', agent_id: 'agent-a', operation: 'model.call', start_ms: 500, attributes: '{"model":"x"}' },
     })
     await tryHandleSpans(ctx)
-    const row = getDb().prepare('SELECT * FROM otel_spans WHERE span_id = ?').get('s2') as any
+    const row = await dbx.get('SELECT * FROM otel_spans WHERE span_id = ?', 's2') as any
     expect(row.parent_span_id).toBe('s1')
     expect(row.attributes).toBe('{"model":"x"}')
   })
@@ -94,10 +97,10 @@ describe('POST /api/spans -- open', () => {
 
 describe('POST /api/spans -- close', () => {
   it('closes an existing span (sets end_ms/status)', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.call', 1000, NULL, 'running', NULL)
-    `).run()
+    `)
     const { ctx, status, body } = makeCtx({
       method: 'POST', path: '/api/spans',
       body: { trace_id: 't1', span_id: 's1', end_ms: 2000, status: 'ok' },
@@ -105,18 +108,18 @@ describe('POST /api/spans -- close', () => {
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: true })
-    const row = getDb().prepare('SELECT end_ms, status FROM otel_spans WHERE span_id = ?').get('s1') as any
+    const row = await dbx.get('SELECT end_ms, status FROM otel_spans WHERE span_id = ?', 's1') as any
     expect(row).toEqual({ end_ms: 2000, status: 'ok' })
   })
 
   it('defaults close status to ok when omitted', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.call', 1000, NULL, 'running', NULL)
-    `).run()
+    `)
     const { ctx } = makeCtx({ method: 'POST', path: '/api/spans', body: { trace_id: 't1', span_id: 's1', end_ms: 2000 } })
     await tryHandleSpans(ctx)
-    const row = getDb().prepare('SELECT status FROM otel_spans WHERE span_id = ?').get('s1') as any
+    const row = await dbx.get('SELECT status FROM otel_spans WHERE span_id = ?', 's1') as any
     expect(row.status).toBe('ok')
   })
 
@@ -127,7 +130,7 @@ describe('POST /api/spans -- close', () => {
     })
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
-    const row = getDb().prepare('SELECT * FROM otel_spans WHERE span_id = ?').get('new-span') as any
+    const row = await dbx.get('SELECT * FROM otel_spans WHERE span_id = ?', 'new-span') as any
     expect(row).toMatchObject({ start_ms: 1500, end_ms: 2000, agent_id: 'agent-a', operation: 'tool.call' })
   })
 
@@ -143,10 +146,10 @@ describe('POST /api/spans -- close', () => {
 
 describe('GET /api/traces', () => {
   it('lists recent traces (default limit)', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.call', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, status, body } = makeCtx({ method: 'GET', path: '/api/traces' })
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
@@ -166,10 +169,10 @@ describe('GET /api/traces', () => {
 
 describe('GET /api/traces/:id', () => {
   it('returns the full span tree for a trace', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.call', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, status, body } = makeCtx({ method: 'GET', path: '/api/traces/t1' })
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
@@ -187,10 +190,10 @@ describe('GET /api/traces/:id', () => {
 
 describe('GET /api/otel-export', () => {
   it('exports spans in OTLP/JSON shape', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.call', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, status, body } = makeCtx({ method: 'GET', path: '/api/otel-export' })
     await tryHandleSpans(ctx)
     expect(status()).toBe(200)
@@ -200,10 +203,10 @@ describe('GET /api/otel-export', () => {
   })
 
   it('applies the attribute allowlist: a free-form attribute and input_summary stay inside', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'tool.Bash', 1000, 2000, 'ok', ?)
-    `).run(JSON.stringify({ tool_name: 'Bash', input_summary: 'ls /secret', body: 'message text' }))
+    `, JSON.stringify({ tool_name: 'Bash', input_summary: 'ls /secret', body: 'message text' }))
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/otel-export' })
     await tryHandleSpans(ctx)
     const keys = body().resourceSpans[0].scopeSpans[0].spans[0].attributes.map((a: any) => a.key)
@@ -214,11 +217,11 @@ describe('GET /api/otel-export', () => {
   })
 
   it('filters by agent, from, and to', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t1', 's1', NULL, 'agent-a', 'op-a', 1000, 2000, 'ok', NULL),
              ('t2', 's2', NULL, 'agent-b', 'op-b', 5000, 6000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, body } = makeCtx({
       method: 'GET', path: '/api/otel-export', query: { agent: 'agent-a', from: '0', to: '3000' },
     })
@@ -275,11 +278,11 @@ describe('spans route: tenant-IDOR guard', () => {
   })
 
   it('GET /api/traces excludes another tenant\'s traces for a non-admin caller', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t-a', 's1', NULL, 'tenant-a-agent', 'op-a', 1000, 2000, 'ok', NULL),
              ('t-b', 's2', NULL, 'tenant-b-agent', 'op-b', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/traces', role: 'agent', tenantId: 'tenant-spans-a' })
     await tryHandleSpans(ctx)
     const traceIds = body().map((t: any) => t.trace_id)
@@ -287,21 +290,21 @@ describe('spans route: tenant-IDOR guard', () => {
   })
 
   it('GET /api/traces returns everything for admin', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t-a', 's1', NULL, 'tenant-a-agent', 'op-a', 1000, 2000, 'ok', NULL),
              ('t-b', 's2', NULL, 'tenant-b-agent', 'op-b', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/traces', role: 'admin' })
     await tryHandleSpans(ctx)
     expect(body()).toHaveLength(2)
   })
 
   it('GET /api/traces/:id 404s (not 403, to avoid confirming existence) for another tenant\'s trace', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t-b', 's2', NULL, 'tenant-b-agent', 'op-b', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, status, body } = makeCtx({ method: 'GET', path: '/api/traces/t-b', role: 'agent', tenantId: 'tenant-spans-a' })
     await tryHandleSpans(ctx)
     expect(status()).toBe(404)
@@ -318,11 +321,11 @@ describe('spans route: tenant-IDOR guard', () => {
   })
 
   it('GET /api/otel-export with no agent param is scoped to the caller\'s own tenant', async () => {
-    getDb().prepare(`
+    await dbx.run(`
       INSERT INTO otel_spans (trace_id, span_id, parent_span_id, agent_id, operation, start_ms, end_ms, status, attributes)
       VALUES ('t-a', 's1', NULL, 'tenant-a-agent', 'op-a', 1000, 2000, 'ok', NULL),
              ('t-b', 's2', NULL, 'tenant-b-agent', 'op-b', 1000, 2000, 'ok', NULL)
-    `).run()
+    `)
     const { ctx, body } = makeCtx({ method: 'GET', path: '/api/otel-export', role: 'agent', tenantId: 'tenant-spans-a' })
     await tryHandleSpans(ctx)
     const spans = body().resourceSpans.flatMap((r: any) => r.scopeSpans[0].spans)
@@ -343,7 +346,7 @@ describe('POST /api/spans -- reserved w3c- ids', () => {
     await tryHandleSpans(ctx)
     expect(status()).toBe(400)
     expect(body().error).toBe('invalid_value')
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM otel_spans').get()).toEqual({ n: 0 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM otel_spans')).toEqual({ n: 0 })
   })
 
   it('still takes an ordinary id that merely contains w3c', async () => {

@@ -1,23 +1,25 @@
 // The request trace (assignRequestTrace): the route's db context and the http.server span share one trace_id/span_id,
 // and a stranger's traceparent steers neither. Companion to otel-http.test.ts.
 
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import net from 'node:net'
 import http from 'node:http'
-import { initDatabase, getDb } from '../db.js'
+import { seedDbx, useTestDb } from './helpers/with-test-db.js'
 import { resetMetricValues } from '../otel-metrics.js'
 import { instrumentHttpRequest, assignRequestTrace, recordHttpRequest, resetSeenRoutes, type HttpTrust } from '../otel-http.js'
 import { currentTrace } from '../db/context.js'
 import { runAsRequest } from '../db/background-jobs.js'
 
-beforeAll(() => initDatabase(':memory:'))
+// Every test starts on a fresh database (useTestDb), so no span needs clearing between tests.
+const { dbx } = useTestDb()
 beforeEach(() => {
   resetMetricValues()
   resetSeenRoutes()
-  getDb().exec("DELETE FROM otel_spans WHERE operation = 'http.server'")
 })
 
-const httpSpans = () => getDb().prepare("SELECT * FROM otel_spans WHERE operation = 'http.server'").all() as any[]
+async function httpSpans(): Promise<any[]> {
+  return seedDbx(dbx).all<any>("SELECT * FROM otel_spans WHERE operation = 'http.server'")
+}
 const TID = '4bf92f3577b34da6a3ce929d0e0e4736'
 const TRACEPARENT = `00-${TID}-00f067aa0ba902b7-01`
 
@@ -48,7 +50,7 @@ describe('the request trace: one trace for the route and the http.server span', 
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
       await new Promise((r) => setTimeout(r, 40))
-      const spans = httpSpans()
+      const spans = await httpSpans()
       expect(spans).toHaveLength(1)
       expect(seen).toHaveLength(1)
       expect(seen[0]).toEqual({ traceId: spans[0].trace_id, spanId: spans[0].span_id })
@@ -65,7 +67,7 @@ describe('the request trace: one trace for the route and the http.server span', 
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: TRACEPARENT } })).text()
       await new Promise((r) => setTimeout(r, 40))
       expect(seen[0]?.traceId).toBe(`w3c-${TID}`)
-      expect(httpSpans().map((s) => [s.trace_id, s.span_id])).toEqual([[seen[0]!.traceId, seen[0]!.spanId]])
+      expect((await httpSpans()).map((s) => [s.trace_id, s.span_id])).toEqual([[seen[0]!.traceId, seen[0]!.spanId]])
     } finally {
       await stop(server)
     }
@@ -77,7 +79,7 @@ describe('the request trace: one trace for the route and the http.server span', 
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: TRACEPARENT } })).text()
       await new Promise((r) => setTimeout(r, 40))
       expect(JSON.stringify(seen)).not.toContain(TID)
-      expect(JSON.stringify(httpSpans())).not.toContain(TID)
+      expect(JSON.stringify(await httpSpans())).not.toContain(TID)
       expect(seen[0]?.traceId).toMatch(/^[0-9a-f]{32}$/)
     } finally {
       await stop(server)
@@ -90,7 +92,7 @@ describe('the request trace: one trace for the route and the http.server span', 
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
       await (await fetch(`http://127.0.0.1:${port}/api/overview`)).text()
       await new Promise((r) => setTimeout(r, 40))
-      expect(httpSpans()).toEqual([])
+      expect(await httpSpans()).toEqual([])
       expect(seen).toHaveLength(2)
       expect(seen[0]!.traceId).not.toBe(seen[1]!.traceId)
       expect(seen[0]!.spanId).not.toBe(seen[1]!.spanId)
@@ -122,14 +124,14 @@ describe('the request trace: one trace for the route and the http.server span', 
 
   it('a request that ended before the auth gate (no ids on the trust) still records its span with ids of its own', async () => {
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.01, authenticated: false })
-    const spans = httpSpans()
+    const spans = await httpSpans()
     expect(spans).toHaveLength(1)
     expect(spans[0].trace_id).toMatch(/^[0-9a-f]{32}$/)
   })
 
   it('uses the given ids only when both are there', async () => {
     await recordHttpRequest({ method: 'GET', path: '/api/overview', status: 500, seconds: 0.01, traceId: 'only-a-trace-id' })
-    expect(httpSpans()[0].trace_id).not.toBe('only-a-trace-id')
+    expect((await httpSpans())[0].trace_id).not.toBe('only-a-trace-id')
   })
 
   it('is wired in the dashboard handler: assigned right after the trust is set, handed to runAsRequest', async () => {

@@ -5,9 +5,36 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { load as yamlLoad } from 'js-yaml'
+import { listUseTestDbFiles } from './helpers/use-test-db-files.js'
 
 const ROOT = path.resolve(__dirname, '..', '..')
+
+// The app-role legs run a file list derived from the tree. A broken marker would empty it, and a leg that runs nothing
+// must not be able to look green.
+describe('the file list of the app-role run', () => {
+  const files = listUseTestDbFiles(ROOT)
+  interface Cfg { test: { include?: string[]; env?: Record<string, string>; globalSetup?: string[]; passWithNoTests?: boolean } }
+  const load = async (): Promise<Cfg> =>
+    (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'vitest.pg-app-role.config.ts')).href) as { default: Cfg }).default
+
+  it('is not empty: it finds the database tests, one of them by name, and not a file that only imports the helper', () => {
+    expect(files.length).toBeGreaterThan(350)
+    expect(files).toContain('src/__tests__/approval-vault-statements.test.ts')
+    expect(files).not.toContain('src/__tests__/cache-owner.test.ts')
+  })
+
+  it('is what the config runs, as the app role, behind the strict server check, and red when empty', async () => {
+    const cfg = await load()
+    expect(cfg.test.include).toEqual(files)
+    expect(cfg.test.env?.MARVEEN_TEST_PG_ROLE).toBe('app')
+    expect(cfg.test.globalSetup).toEqual(['./src/__tests__/pg/global-setup.ts'])
+    expect(cfg.test.passWithNoTests).toBe(false)
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> }
+    expect(pkg.scripts['test:app-role']).toBe('vitest run --config vitest.pg-app-role.config.ts')
+  })
+})
 
 interface Step { name?: string; run?: string }
 interface Job { steps?: Step[]; services?: Record<string, { image?: string }> }
@@ -38,10 +65,8 @@ describe('pg-suite installs the PostgreSQL client tools the restore drill needs'
     expect(strategy['fail-fast']).toBe(false)
     expect(strategy.matrix.leg.map((l) => l.command)).toEqual([
       'npm run test:pg',
-      'npm run test:pg-modules -- --shard=1/2 --passWithNoTests=false',
-      'npm run test:pg-modules -- --shard=2/2 --passWithNoTests=false',
-      'npm run test:pg-modules-app -- --shard=1/2 --passWithNoTests=false',
-      'npm run test:pg-modules-app -- --shard=2/2 --passWithNoTests=false',
+      'npm run test:app-role -- --shard=1/2 --passWithNoTests=false',
+      'npm run test:app-role -- --shard=2/2 --passWithNoTests=false',
     ])
     expect(strategy.matrix.leg.every((l) => l.if === undefined)).toBe(true)
     expect((doc.jobs['pg-suite'] as unknown as { if?: string }).if).toBe("needs.pg-decide.outputs.pg == 'true'")
@@ -49,7 +74,7 @@ describe('pg-suite installs the PostgreSQL client tools the restore drill needs'
 
   // A shard that is not in the list is a part of the test files nobody runs, in a job that stays green. Independent of the
   // exact list above: whatever the number of shards becomes, every 1..N has to be there, once.
-  describe('every shard of the two module scripts is in the matrix', () => {
+  describe('every shard of the app-role script is in the matrix', () => {
     const commands = (doc.jobs['pg-suite'] as unknown as { strategy: { matrix: { leg: Array<{ command: string }> } } }).strategy.matrix.leg.map((l) => l.command)
 
     /** null when the legs of `script` are the shards 1..N of one N, each once and each red on an empty run; else why not. */
@@ -72,7 +97,7 @@ describe('pg-suite installs the PostgreSQL client tools the restore drill needs'
       return shards.join(',') === want.join(',') ? null : `shards ${shards.join(',')} of ${total}`
     }
 
-    const scripts = ['test:pg-modules', 'test:pg-modules-app']
+    const scripts = ['test:app-role']
 
     it.each(scripts)('%s', (script) => {
       expect(shardGap(commands, script)).toBeNull()

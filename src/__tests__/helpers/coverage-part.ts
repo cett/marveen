@@ -1,18 +1,16 @@
-// The coverage of a push is measured over runs on separate runners: the default suite (job `vitest` of ci.yml) and the
-// PostgreSQL module run (the two `modules` shards of `pg-suite`), which is the only run of the PORTED files. Each of them
-// writes a blob report, and the job `coverage` merges the three and enforces the thresholds of vitest.config.ts on the
-// union, so no test runs twice.
+// The coverage of a push is measured over runs on separate runners: the two shards of the default suite (job `vitest` of
+// ci.yml). Each of them writes a blob report, and the job `coverage` merges the two and enforces the thresholds of
+// vitest.config.ts on the union, so no test runs twice.
 //
 // MARVEEN_COVERAGE_PART names the part a run is. It is set by ci.yml only. Without it nothing changes: `npm run coverage`
-// measures the default suite alone and enforces the thresholds itself.
+// measures the whole suite in one run and enforces the thresholds itself.
 
 /** The files that are measured. The same in every part: the merged report is the union of the parts. */
 export const COVERAGE_INCLUDE = ['src/**/*.ts']
 export const COVERAGE_EXCLUDE = ['src/__tests__/**', 'dist/**']
 
-/** The shards of the PostgreSQL module run: one part, and one blob name, each. */
-export const PG_MODULES_COVERAGE_PARTS = ['pg-modules-1', 'pg-modules-2'] as const
-export const COVERAGE_PARTS = ['default', ...PG_MODULES_COVERAGE_PARTS] as const
+/** The shards of the default suite: one part, and one blob name, each. */
+export const COVERAGE_PARTS = ['default-1', 'default-2'] as const
 export type CoveragePart = (typeof COVERAGE_PARTS)[number]
 
 /** Where the parts write their blob report. Not a dot directory: the artifact upload leaves hidden files out. */

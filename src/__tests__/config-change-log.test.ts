@@ -1,12 +1,11 @@
-import { describe, it, expect, beforeAll } from 'vitest'
-import { initDatabase, logConfigChange, getRecentConfigChanges } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { logConfigChange, getRecentConfigChanges } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-// In-memory DB, never touches the real store/claudeclaw.db (same pattern as
-// db.test.ts) -- this table only matters as a background audit trail, no UI
-// reads it yet.
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// A fresh PostgreSQL clone per test (useTestDb),
+// never the real store/claudeclaw.db -- this table only matters as a background
+// audit trail, no UI reads it yet.
+useTestDb()
 
 describe('config change log', () => {
   it('records an old -> new change with the actor and can read it back newest-first', async () => {

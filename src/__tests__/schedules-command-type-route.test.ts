@@ -5,13 +5,16 @@
 // Regression: the Edit dialog only knew task/heartbeat. Opening a command task
 // (the nightly backup) showed it as a prompt task and saving PUT `type:'task'`,
 // silently turning a shell command into a prompt for an LLM.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { rmSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
 import { buildSchedulePayload } from '../../web/modules/schedule-payload.js'
+import { upsertSchedule, getScheduleFromDb } from '../db.js'
+import * as io from '../web/scheduled-tasks-io.js'
+import * as route from '../web/routes/schedules.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/schedule-runner.js', () => ({
   runScheduledTaskNow: vi.fn(),
@@ -19,24 +22,33 @@ vi.mock('../web/schedule-runner.js', () => ({
   computeTickStatus: vi.fn(),
 }))
 
-let tmp: string
-let prevHome: string | undefined
-let dbMod: typeof import('../db.js')
-let route: typeof import('../web/routes/schedules.js')
-let io: typeof import('../web/scheduled-tasks-io.js')
+// The schedule files directory is computed from HOME when scheduled-tasks-io.ts is imported, and the store directory
+// when config.ts is: both are pointed at a temporary directory before the imports run.
+const HOME = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'sched-cmd-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = dir
+  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  return { dir, previous }
+})
 
+useTestDb()
+
+afterAll(() => {
+  if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
+  delete process.env['MARVEEN_STORE_DIR']
+  rmSync(HOME.dir, { recursive: true, force: true })
+})
+
+// registered after useTestDb(): the database of the test is open when this runs
 beforeEach(async () => {
-  tmp = mkdtempSync(join(tmpdir(), 'sched-cmd-'))
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
-  io = await import('../web/scheduled-tasks-io.js')
-  route = await import('../web/routes/schedules.js')
+  // never the operator's own task directory
+  expect(io.SCHEDULED_TASKS_DIR.startsWith(HOME.dir + sep)).toBe(true)
+  rmSync(join(HOME.dir, '.claude'), { recursive: true, force: true })
   // A live nightly backup, shaped like the real row: type command, 120 s timeout, alert on the 1st failure.
-  await dbMod.upsertSchedule('nightly-backup', {
+  await upsertSchedule('nightly-backup', {
     prompt: 'Legacy LLM prompt that the command task ignores',
     description: 'Nightly data backup at 03:00',
     schedule: '0 3 * * *',
@@ -53,19 +65,10 @@ beforeEach(async () => {
   })
 })
 
-afterEach(() => {
-  if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
-  rmSync(tmp, { recursive: true, force: true })
-})
-
 async function call(method: string, path: string, body?: object, auth: 'session' | 'token' = 'session') {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
-  req.method = method
-  req.headers = {}
-  req.destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
+  // a stream that holds the body until it is read: the route asks the database before it reads it
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { method, headers: {} as Record<string, string> })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -82,7 +85,7 @@ async function call(method: string, path: string, body?: object, auth: 'session'
 }
 
 const row = async (name: string) => {
-  const r = await dbMod.getScheduleFromDb(name)
+  const r = await getScheduleFromDb(name)
   if (!r) return undefined
   const { updated_at: _u, ...rest } = r as unknown as Record<string, unknown>
   return rest
@@ -90,7 +93,7 @@ const row = async (name: string) => {
 
 /** What openEditSchedule puts into the modal for a stored task, saved untouched. */
 async function dialogPayloadFor(name: string) {
-  const task = io.rowToTask((await dbMod.getScheduleFromDb(name))!)
+  const task = io.rowToTask((await getScheduleFromDb(name))!)
   const built = buildSchedulePayload({
     name: task.name, description: task.description, prompt: task.prompt, schedule: task.schedule,
     agent: task.agent, type: task.type === 'heartbeat' || task.type === 'command' ? task.type : 'task',
@@ -154,7 +157,7 @@ describe('PUT refuses an implicit type change away from command', () => {
   })
 
   it('converting a prompt task to a command task needs a command', async () => {
-    await dbMod.upsertSchedule('plain', {
+    await upsertSchedule('plain', {
       prompt: 'p', description: '', schedule: '0 9 * * *', agent: 'main-agent', type: 'task',
       enabled: true, skip_if_busy: false, force_send: false, status: 'live', tenant_id: 'default',
     })

@@ -17,17 +17,19 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   agentConfigRoot: (name: string) => (name === 'main-agent' ? state.root : join(state.root, 'agents', name)),
 }))
 
-import { initDatabase, listApiTokenRows, enrollDashboardApiToken } from '../db.js'
+import { listApiTokenRows, enrollDashboardApiToken } from '../db.js'
 import { issueAgentToken, issueOperatorToken } from '../agent-tokens.js'
 import { isReservedTokenName } from '../reserved-token-names.js'
 import { deviceTokenName } from '../remote-enroll-device-key.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 beforeEach(() => {
   state.root = mkdtempSync(join(tmpdir(), 'reserved-token-names-'))
   mkdirSync(join(state.root, 'agents', 'alpha'), { recursive: true })
   mkdirSync(join(state.root, 'store'), { recursive: true })
-  initDatabase(':memory:')
 })
+// after the hook above: the database is opened once the temporary root exists
+useTestDb()
 afterEach(() => { rmSync(state.root, { recursive: true, force: true }) })
 
 describe('isReservedTokenName', () => {

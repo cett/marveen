@@ -2,15 +2,25 @@
 // fixture are byte-identical to what the synchronous-db version wrote (the golden file was produced by running
 // this same test on the commit before the tasks facade conversion, with GOLDEN_WRITE=1). A change to the
 // golden file is a change of what lands on disk and has to be deliberate.
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import * as db from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const GOLDEN = join(__dirname, 'golden', 'skill-regen-starter.golden.json')
 
-const { state } = vi.hoisted(() => ({ state: { home: '', project: '' } }))
+// One temporary home for the file, set before the imports run: config.ts reads the store directory when it is imported.
+const { state } = vi.hoisted(() => {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const home = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'skill-golden-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = home
+  process.env['MARVEEN_STORE_DIR'] = path.join(home, 'store')
+  return { state: { home, project: path.join(home, 'project'), previous } }
+})
 
 // The home directory is pinned to the test's own temp dir for the whole file, not through process.env: a write that
 // runs after a test ended (a dropped await) lands in the leftover temp dir, never in the real ~/.claude.
@@ -33,30 +43,21 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 vi.mock('../web/mcp-risk-policy.js', () => ({ getHighRiskMcpServersForAgent: () => [] }))
 
-let prevHome: string | undefined
 const human = () => ({ role: 'admin', auth: { kind: 'session', user: 'root' } }) as unknown as RouteContext
 
+useTestDb()
+
 beforeEach(() => {
-  const tmp = mkdtempSync(join(tmpdir(), 'skill-golden-'))
-  state.home = tmp
-  state.project = join(tmp, 'project')
-  prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
   for (const a of ['acme-lead', 'acme-aux']) mkdirSync(join(state.project, 'agents', a), { recursive: true })
   // The starter task template is read from <project>/templates: use the real one.
   cpSync(join(__dirname, '..', '..', 'templates', 'tenant-starter-pack'), join(state.project, 'templates', 'tenant-starter-pack'), { recursive: true })
-  vi.resetModules()
 })
 
-afterEach(() => {
-  if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
+afterAll(() => {
+  if (state.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = state.previous
   delete process.env['MARVEEN_STORE_DIR']
   rmSync(state.home, { recursive: true, force: true })
 })
-
-// state.home keeps pointing at the (removed) temp dir, so a late write recreates files there; clean those up too.
-afterAll(() => { rmSync(state.home, { recursive: true, force: true }) })
 
 /** Every file under the roots, as relative path -> mode + content (base64, so binary bytes count too). */
 function snapshot(roots: string[]): Record<string, { mode: string; content: string }> {
@@ -84,8 +85,6 @@ function snapshot(roots: string[]): Record<string, { mode: string; content: stri
 
 describe('skill-regen and tenant-starter-pack output', () => {
   it('writes the same bytes as the synchronous version', async () => {
-    const db = await import('../db.js')
-    db.initDatabase(':memory:')
     const regen = await import('../web/skill-regen.js')
     const pack = await import('../web/tenant-starter-pack.js')
 

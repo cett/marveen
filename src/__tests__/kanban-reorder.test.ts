@@ -8,12 +8,11 @@
 // desired visual order), moveKanbanCard renumbers ALL cards 0..N in a single
 // transaction so the position is stable and unambiguous.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, createKanbanCard, moveKanbanCard, listKanbanCards, getKanbanCardEvents } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { createKanbanCard, moveKanbanCard, listKanbanCards, getKanbanCardEvents } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('kanban column reorder via orderedIds', () => {
   it('places the moved card at its target position, not the bottom', async () => {
@@ -24,6 +23,9 @@ describe('kanban column reorder via orderedIds', () => {
     await createKanbanCard({ id: 'card-b', title: 'Beta',  status: 'planned' })
     await createKanbanCard({ id: 'card-c', title: 'Gamma', status: 'planned' })
     await createKanbanCard({ id: 'card-d', title: 'Delta', status: 'planned' })
+    // a card of another column is not part of the renumbering
+    await createKanbanCard({ id: 'card-w', title: 'Elsewhere', status: 'waiting' })
+    await moveKanbanCard('card-w', 'waiting', 7)
 
     // Move card-d from position 3 to position 1 (between card-a and card-b).
     // The frontend sends the full target-column order after the DOM reposition.
@@ -36,6 +38,7 @@ describe('kanban column reorder via orderedIds', () => {
     expect(cards.map(c => c.id)).toEqual(['card-a', 'card-d', 'card-b', 'card-c'])
     // sort_orders must be 0..N -- no gaps, no conflicts
     expect(cards.map(c => c.sort_order)).toEqual([0, 1, 2, 3])
+    expect((await listKanbanCards()).find(c => c.id === 'card-w')).toMatchObject({ status: 'waiting', sort_order: 7 })
   })
 
   it('works when cards have negative sort_orders (new-card MIN-1 pattern)', async () => {

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { dbx } from '../db.js'
 import { generateEmbedding } from '../db/vector.js'
 import {
   saveWorkspaceDoc,
@@ -11,6 +11,12 @@ import {
   vectorSearchDocs,
   hybridSearchDocs,
 } from '../db/workspace.js'
+import { useTestDb, testDbMode } from './helpers/with-test-db.js'
+import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
+
+// Runs on both engines (useTestDb). The ANN tenant-isolation cell of the SQLite build (vec0) is covered on PostgreSQL by
+// pg/workspace-vec.pg.test.ts ("tenant A's nearest document never comes from tenant B, even when tenant B holds the exact
+// vector"), so it is not ported here.
 
 // Wraps the real generateEmbedding so every existing test keeps hitting the
 // real (Ollama-less, always-null-in-CI) implementation by default -- only
@@ -21,15 +27,14 @@ vi.mock('../db/vector.js', async (importOriginal) => {
   return { ...orig, generateEmbedding: vi.fn(orig.generateEmbedding) }
 })
 
-beforeAll(() => {
-  initDatabase(':memory:')
+useTestDb()
+
+beforeEach(async () => {
+  await dbx.run('DELETE FROM workspace_docs')
+  await dbx.run('DELETE FROM kanban_cards')
 })
 
-beforeEach(() => {
-  getDb().prepare('DELETE FROM workspace_docs').run()
-  getDb().prepare('DELETE FROM kanban_cards').run()
-  getDb().prepare('DELETE FROM vec_workspace_docs').run()
-})
+const oneRow = async <T>(sql: string, ...params: unknown[]): Promise<T | undefined> => dbx.get<T>(sql, ...params)
 
 // ---------------------------------------------------------------------------
 // getWorkspaceDocUpdatedAtMs
@@ -45,11 +50,11 @@ describe('getWorkspaceDocUpdatedAtMs', () => {
       agent_id: 'agent-a', tenant_id: 'default', doc_key: 'handoff',
       title: 'Handoff', content: 'body', content_type: 'text', type: 'notes',
     })
-    const row = getDb().prepare(
-      'SELECT updated_at FROM workspace_docs WHERE agent_id = ? AND doc_key = ?',
-    ).get('agent-a', 'handoff') as { updated_at: number }
+    const row = await oneRow<{ updated_at: number | string }>(
+      'SELECT updated_at FROM workspace_docs WHERE agent_id = ? AND doc_key = ?', 'agent-a', 'handoff',
+    )
 
-    expect(await getWorkspaceDocUpdatedAtMs('agent-a', 'handoff')).toBe(row.updated_at * 1000)
+    expect(await getWorkspaceDocUpdatedAtMs('agent-a', 'handoff')).toBe(Number(row!.updated_at) * 1000)
   })
 
   it('does not touch last_accessed_at (unlike getWorkspaceDoc)', async () => {
@@ -58,10 +63,8 @@ describe('getWorkspaceDocUpdatedAtMs', () => {
       title: 'Handoff', content: 'body', content_type: 'text', type: 'notes',
     })
     await getWorkspaceDocUpdatedAtMs('agent-a', 'handoff')
-    const row = getDb().prepare(
-      'SELECT last_accessed_at FROM workspace_docs WHERE id = ?',
-    ).get(doc.id) as { last_accessed_at: number | null }
-    expect(row.last_accessed_at).toBeNull()
+    const row = await oneRow<{ last_accessed_at: number | null }>('SELECT last_accessed_at FROM workspace_docs WHERE id = ?', doc.id)
+    expect(row!.last_accessed_at).toBeNull()
   })
 
   it('scopes strictly by agent_id -- another agent with the same doc_key does not match', async () => {
@@ -81,10 +84,10 @@ describe('getWorkspaceDocUpdatedAtMs', () => {
       agent_id: 'agent-a', tenant_id: 'default', doc_key: 'handoff',
       title: 'Handoff', content: 'v2', content_type: 'text', type: 'notes',
     })
-    const count = (getDb().prepare(
+    const count = await oneRow<{ n: number | string }>(
       "SELECT COUNT(*) as n FROM workspace_docs WHERE agent_id = 'agent-a' AND doc_key = 'handoff'",
-    ).get() as { n: number }).n
-    expect(count).toBe(1)
+    )
+    expect(Number(count!.n)).toBe(1)
   })
 })
 
@@ -101,9 +104,41 @@ describe('concurrent writers', () => {
       saveWorkspaceDoc({ ...base, title: 'second', content: 'two' }),
     ])
     expect(first.id).toBe(second.id)
-    const rows = getDb().prepare("SELECT title FROM workspace_docs WHERE agent_id = 'agent-a' AND doc_key = 'race'").all() as { title: string }[]
+    const rows = await dbx.all<{ title: string; content: string }>("SELECT title, content FROM workspace_docs WHERE agent_id = 'agent-a' AND doc_key = 'race'")
     expect(rows).toHaveLength(1)
-    expect(rows[0].title).toBe('second')
+    // Nothing fixes which save commits last, so the cell names no winner: the stored row must be the row of the save
+    // that won, with its title and its content alike.
+    const winner = [first, second].find((d) => d.title === rows[0].title)
+    expect(winner).toBeDefined()
+    expect(rows[0].content).toBe(winner!.content)
+  })
+
+  it('a save that starts while another one is open waits for it, and the later one is what stays (PostgreSQL, fixed order)', async (ctx) => {
+    if (testDbMode() !== 'pg') ctx.skip()
+    const base = { agent_id: 'agent-a', tenant_id: 'default', doc_key: 'ordered', content_type: 'text' as const, type: 'notes' as const }
+    const il = interleave()
+    il.hold('first-written')
+    const real = dbx.tx.bind(dbx) as unknown as (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) => Promise<unknown>
+    vi.spyOn(dbx, 'tx').mockImplementationOnce(((fn: (tx: unknown) => Promise<unknown>, opts?: unknown) =>
+      real(async (tx) => {
+        const out = await fn(tx)
+        await il.pass('first-written')
+        return out
+      }, opts)) as never)
+    // The first save has taken the advisory lock and written its row, and stops before its commit. The second save must wait
+    // on that lock and run after the first commits, so the stored row is the second one's. Without the lock the second save
+    // inserts the same key, waits on the unique index and then fails: the Promise.all rejects, which is red here.
+    const first = saveWorkspaceDoc({ ...base, title: 'first', content: 'one' })
+    await il.reached('first-written')
+    const second = saveWorkspaceDoc({ ...base, title: 'second', content: 'two' })
+    try {
+      await waitBlockedOnLock(dbx, 1, 'pg')
+    } finally {
+      il.open('first-written')
+    }
+    await Promise.all([first, second])
+    const rows = await dbx.all<{ title: string; content: string }>("SELECT title, content FROM workspace_docs WHERE agent_id = 'agent-a' AND doc_key = 'ordered'")
+    expect(rows).toEqual([{ title: 'second', content: 'two' }])
   })
 
   it('two patches of different fields started together both land (no stale merge overwrites the other)', async () => {
@@ -114,7 +149,7 @@ describe('concurrent writers', () => {
       patchWorkspaceDoc(doc.id, { title: 'after' }),
       patchWorkspaceDoc(doc.id, { task_ref: 'card-1' }),
     ])
-    const row = getDb().prepare('SELECT title, task_ref FROM workspace_docs WHERE id = ?').get(doc.id) as { title: string; task_ref: string | null }
+    const row = await oneRow<{ title: string; task_ref: string | null }>('SELECT title, task_ref FROM workspace_docs WHERE id = ?', doc.id)
     expect(row).toEqual({ title: 'after', task_ref: 'card-1' })
   })
 })
@@ -128,47 +163,50 @@ describe('sweepExpiredWorkspaceDocs', () => {
   const OLD = Math.floor(Date.now() / 1000) - (TTL_DAYS + 1) * 86400
   const FRESH = Math.floor(Date.now() / 1000) - 60
 
-  function insertDoc(id: string, updatedAt: number, opts: { taskRef?: string; contentType?: string } = {}) {
-    getDb().prepare(`
+  async function insertDoc(id: string, updatedAt: number, opts: { taskRef?: string; contentType?: string } = {}) {
+    await dbx.run(`
       INSERT INTO workspace_docs (id, agent_id, tenant_id, doc_key, title, content, content_type, type, task_ref, created_at, updated_at)
       VALUES (?, 'agent-a', 'default', NULL, 'doc', 'body', ?, 'notes', ?, ?, ?)
-    `).run(id, opts.contentType ?? 'text', opts.taskRef ?? null, updatedAt, updatedAt)
+    `, id, opts.contentType ?? 'text', opts.taskRef ?? null, updatedAt, updatedAt)
   }
+  const exists = async (id: string) => (await oneRow('SELECT 1 AS one FROM workspace_docs WHERE id = ?', id)) !== undefined
 
   it('deletes an old doc with no task_ref', async () => {
-    insertDoc('doc-old-notask', OLD)
+    await insertDoc('doc-old-notask', OLD)
     expect(await sweepExpiredWorkspaceDocs(TTL_DAYS)).toBe(1)
-    expect(getDb().prepare('SELECT 1 FROM workspace_docs WHERE id = ?').get('doc-old-notask')).toBeUndefined()
+    expect(await exists('doc-old-notask')).toBe(false)
   })
 
   it('keeps a fresh doc with no task_ref', async () => {
-    insertDoc('doc-fresh-notask', FRESH)
+    await insertDoc('doc-fresh-notask', FRESH)
     expect(await sweepExpiredWorkspaceDocs(TTL_DAYS)).toBe(0)
-    expect(getDb().prepare('SELECT 1 FROM workspace_docs WHERE id = ?').get('doc-fresh-notask')).toBeDefined()
+    expect(await exists('doc-fresh-notask')).toBe(true)
   })
 
   it('deletes an old doc whose linked kanban card is done', async () => {
-    getDb().prepare(
+    await dbx.run(
       "INSERT INTO kanban_cards (id, title, status, created_at, updated_at) VALUES ('card-done', 'x', 'done', ?, ?)",
-    ).run(OLD, OLD)
-    insertDoc('doc-old-done-task', OLD, { taskRef: 'card-done' })
+      OLD, OLD,
+    )
+    await insertDoc('doc-old-done-task', OLD, { taskRef: 'card-done' })
     expect(await sweepExpiredWorkspaceDocs(TTL_DAYS)).toBe(1)
-    expect(getDb().prepare('SELECT 1 FROM workspace_docs WHERE id = ?').get('doc-old-done-task')).toBeUndefined()
+    expect(await exists('doc-old-done-task')).toBe(false)
   })
 
   it('keeps an old doc whose linked kanban card is still in_progress', async () => {
-    getDb().prepare(
+    await dbx.run(
       "INSERT INTO kanban_cards (id, title, status, created_at, updated_at) VALUES ('card-open', 'x', 'in_progress', ?, ?)",
-    ).run(OLD, OLD)
-    insertDoc('doc-old-open-task', OLD, { taskRef: 'card-open' })
+      OLD, OLD,
+    )
+    await insertDoc('doc-old-open-task', OLD, { taskRef: 'card-open' })
     expect(await sweepExpiredWorkspaceDocs(TTL_DAYS)).toBe(0)
-    expect(getDb().prepare('SELECT 1 FROM workspace_docs WHERE id = ?').get('doc-old-open-task')).toBeDefined()
+    expect(await exists('doc-old-open-task')).toBe(true)
   })
 
   it('exempts binary content even when old and task-less', async () => {
-    insertDoc('doc-old-binary', OLD, { contentType: 'binary' })
+    await insertDoc('doc-old-binary', OLD, { contentType: 'binary' })
     expect(await sweepExpiredWorkspaceDocs(TTL_DAYS)).toBe(0)
-    expect(getDb().prepare('SELECT 1 FROM workspace_docs WHERE id = ?').get('doc-old-binary')).toBeDefined()
+    expect(await exists('doc-old-binary')).toBe(true)
   })
 })
 
@@ -189,7 +227,7 @@ describe('storeWorkspaceDocEmbedding', () => {
       .resolves.toBeUndefined()
   })
 
-  it('computes the embedding outside the transaction: another statement is not held up while it is pending', async () => {
+  it('computes the embedding outside the transaction: a write to the document is not held up while it is pending', async () => {
     const doc = await saveWorkspaceDoc({
       agent_id: 'agent-a', tenant_id: 'default', doc_key: 'embed-lock',
       title: 'Embed-lock', content: 'some content to embed', content_type: 'text', type: 'notes',
@@ -201,14 +239,23 @@ describe('storeWorkspaceDocEmbedding', () => {
       return null
     })
     const pending = storeWorkspaceDocEmbedding(doc.id, 'agent-a', 'default', 'Embed-lock some content to embed')
-    // A transaction open across the embedding call would hold the connection lock, and this read would wait for it.
+    // A transaction open across the embedding call would hold the row (and, on SQLite, the connection lock): this write
+    // would wait for it. On PostgreSQL only a row lock can block it, so the probe is a write to the same row.
     const probe = await Promise.race([
-      getWorkspaceDocUpdatedAtMs('agent-a', 'embed-lock').then(() => 'read'),
+      patchWorkspaceDoc(doc.id, { title: 'Embed-lock probe' }).then(() => 'written'),
       new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 100)),
     ])
+    // A transaction opened around the embedding call stays "idle in transaction" while the call is pending. The count is
+    // taken before the release, and it is a PostgreSQL-only read (pg_stat_activity), so SQLite skips it.
+    const idleInTransaction = testDbMode() === 'pg'
+      ? Number((await dbx.get<{ c: number | string }>(
+        "SELECT COUNT(*) AS c FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'",
+      ))!.c)
+      : 0
     release()
     await pending
-    expect(probe).toBe('read')
+    expect(probe).toBe('written')
+    expect(idleInTransaction).toBe(0)
   })
 
   it('does not throw for an unknown doc id', async () => {
@@ -266,11 +313,13 @@ describe('backfillWorkspaceDocs', () => {
       agent_id: 'agent-a', tenant_id: 'default',
       title: 'Already-embedded', content: 'text', content_type: 'text', type: 'notes',
     })
-    getDb().prepare('UPDATE workspace_docs SET embedding_blob = ? WHERE id = ?').run(Buffer.from([1, 2, 3, 4]), doc.id)
-    const before = (getDb().prepare('SELECT embedding_blob FROM workspace_docs WHERE id = ?').get(doc.id) as { embedding_blob: Buffer }).embedding_blob
+    await dbx.run('UPDATE workspace_docs SET embedding_blob = ? WHERE id = ?', Buffer.from([1, 2, 3, 4]), doc.id)
+    const blobOf = async () => (await oneRow<{ embedding_blob: Buffer }>(
+      'SELECT embedding_blob FROM workspace_docs WHERE id = ?', doc.id,
+    ))!.embedding_blob
+    const before = await blobOf()
     await backfillWorkspaceDocs()
-    const after = (getDb().prepare('SELECT embedding_blob FROM workspace_docs WHERE id = ?').get(doc.id) as { embedding_blob: Buffer }).embedding_blob
-    expect(after).toEqual(before)
+    expect(await blobOf()).toEqual(before)
   })
 })
 
@@ -288,43 +337,6 @@ describe('backfillWorkspaceDocs', () => {
 describe('vectorSearchDocs', () => {
   it('resolves to an empty array when no embedding can be generated (Ollama unavailable)', async () => {
     await expect(vectorSearchDocs('anything', { limit: 5 })).resolves.toEqual([])
-  })
-})
-
-describe('vectorSearchDocs -- tenant isolation (critical)', () => {
-  // Same 768-dim vector for every doc/query: cosine distance is irrelevant
-  // here, this test only proves the ANN hit set's join back to
-  // workspace_docs is scoped by tenant_id at the SQL level, not post-filter.
-  const FAKE_EMBEDDING = new Array(768).fill(0).map((_, i) => Math.sin(i))
-
-  it('an ANN hit never crosses a tenant boundary even when both tenants embed identical content', async () => {
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(FAKE_EMBEDDING)
-    const docA = await saveWorkspaceDoc({
-      agent_id: 'agent-a', tenant_id: 'tenant-vec-a',
-      title: 'Vec doc A', content: 'vectorisolationprobe shared content', content_type: 'text', type: 'notes',
-    })
-    await storeWorkspaceDocEmbedding(docA.id, 'agent-a', 'tenant-vec-a', 'vectorisolationprobe shared content')
-
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(FAKE_EMBEDDING)
-    const docB = await saveWorkspaceDoc({
-      agent_id: 'agent-b', tenant_id: 'tenant-vec-b',
-      title: 'Vec doc B', content: 'vectorisolationprobe shared content', content_type: 'text', type: 'notes',
-    })
-    await storeWorkspaceDocEmbedding(docB.id, 'agent-b', 'tenant-vec-b', 'vectorisolationprobe shared content')
-
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(FAKE_EMBEDDING)
-    const resultsA = await vectorSearchDocs('vectorisolationprobe', { tenantId: 'tenant-vec-a', limit: 10 })
-    expect(resultsA.map(r => r.id)).toEqual([docA.id])
-    expect(resultsA.every(r => r.tenant_id === 'tenant-vec-a')).toBe(true)
-
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(FAKE_EMBEDDING)
-    const resultsB = await vectorSearchDocs('vectorisolationprobe', { tenantId: 'tenant-vec-b', limit: 10 })
-    expect(resultsB.map(r => r.id)).toEqual([docB.id])
-
-    // Admin (no tenantId) sees both -- by design, same contract as searchWorkspaceDocs.
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(FAKE_EMBEDDING)
-    const resultsAdmin = await vectorSearchDocs('vectorisolationprobe', { limit: 10 })
-    expect(resultsAdmin.map(r => r.id).sort()).toEqual([docA.id, docB.id].sort())
   })
 })
 

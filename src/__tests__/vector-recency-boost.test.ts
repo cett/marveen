@@ -3,7 +3,7 @@
  *
  * Verifies the decay formula, half-life, score bounds, and that the pipeline
  * (ANN/cosine -> recency boost -> rerank) produces valid output. The formula cells need no database; the pipeline
- * cells run on both engines (MARVEEN_TEST_DB=pg runs them on PostgreSQL).
+ * cells run on PostgreSQL.
  * The reranker is mocked; real ONNX model is not downloaded in CI.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'

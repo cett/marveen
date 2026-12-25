@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   _setFederationStoreDirForTest,
   _seedFederationConfigForTest,
@@ -39,9 +39,7 @@ function fetchReturning(status: number, body: unknown): typeof fetch {
   return (async () => new Response(JSON.stringify(body), { status })) as typeof fetch
 }
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 beforeEach(async () => {
   _setFederationStoreDirForTest(TMP)

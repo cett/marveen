@@ -1,17 +1,16 @@
 // OTel F2 (#800/#803): POST /api/tool-log also writes a closed tool.call
 // span to otel_spans, so PostToolUse hook data becomes exportable via the
-// OTel F1 push exporter without a second hook round-trip. Real in-memory DB
-// (not a db.js mock) so the route's actual upsertOtelSpan call is exercised.
+// OTel F1 push exporter without a second hook round-trip. Real database
+// (useTestDb, not a db.js mock) so the route's actual upsertOtelSpan call is exercised.
 
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { initDatabase, getDb } from '../db.js'
 import { tryHandleToolLog } from '../web/routes/tool-log.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeAll(() => {
-  initDatabase(':memory:')
-})
+// Every test starts on a fresh database (useTestDb): the spans of one test never reach the next one.
+const { dbx } = useTestDb()
 
 function makeCtx(method: string, path: string, body?: object): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
@@ -28,8 +27,8 @@ function makeCtx(method: string, path: string, body?: object): { ctx: RouteConte
   return { ctx: { req, res, path: url.pathname, method, url } as RouteContext, out }
 }
 
-function getSpan(traceId: string, spanId: string) {
-  return getDb().prepare('SELECT * FROM otel_spans WHERE trace_id = ? AND span_id = ?').get(traceId, spanId) as any
+async function getSpan(traceId: string, spanId: string) {
+  return (await dbx.get('SELECT * FROM otel_spans WHERE trace_id = ? AND span_id = ?', traceId, spanId)) as any
 }
 
 describe('POST /api/tool-log -- OTel span side effect', () => {
@@ -46,7 +45,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
     expect(handled).toBe(true)
     expect(out.status).toBe(200)
 
-    const span = getSpan('session-otel-1', 'tooluse-otel-1')
+    const span = await getSpan('session-otel-1', 'tooluse-otel-1')
     expect(span).toBeDefined()
     expect(span.agent_id).toBe('agent-a')
     expect(span.operation).toBe('tool.Bash')
@@ -63,7 +62,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-2',
     }).ctx)
 
-    const span = getSpan('session-otel-2', 'tooluse-otel-2')
+    const span = await getSpan('session-otel-2', 'tooluse-otel-2')
     expect(span.status).toBe('error')
   })
 
@@ -79,7 +78,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
     }).ctx)
     const after = Date.now()
 
-    const span = getSpan('session-otel-3', 'tooluse-otel-3')
+    const span = await getSpan('session-otel-3', 'tooluse-otel-3')
     expect(span.end_ms - span.start_ms).toBe(5000)
     expect(span.end_ms).toBeGreaterThanOrEqual(before)
     expect(span.end_ms).toBeLessThanOrEqual(after)
@@ -94,7 +93,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-4',
     }).ctx)
 
-    const span = getSpan('session-otel-4', 'tooluse-otel-4')
+    const span = await getSpan('session-otel-4', 'tooluse-otel-4')
     const attrs = JSON.parse(span.attributes)
     expect(attrs.tool_name).toBe('mcp__github__get_pull_request')
     expect(attrs.mcp_server).toBe('github')
@@ -113,7 +112,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-4b',
     }).ctx)
 
-    const span = getSpan('session-otel-4b', 'tooluse-otel-4b')
+    const span = await getSpan('session-otel-4b', 'tooluse-otel-4b')
     const attrs = JSON.parse(span.attributes)
     expect(attrs.mcp_server).toBe('plugin_telegram_telegram')
     expect(attrs.mcp_tool).toBe('reply')
@@ -129,7 +128,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-4c',
     }).ctx)
 
-    const span = getSpan('session-otel-4c', 'tooluse-otel-4c')
+    const span = await getSpan('session-otel-4c', 'tooluse-otel-4c')
     const attrs = JSON.parse(span.attributes)
     expect(attrs.input_summary).toBe('ls -la /tmp')
   })
@@ -143,7 +142,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-4d',
     }).ctx)
 
-    const span = getSpan('session-otel-4d', 'tooluse-otel-4d')
+    const span = await getSpan('session-otel-4d', 'tooluse-otel-4d')
     const attrs = JSON.parse(span.attributes)
     expect(attrs.input_summary).toBeUndefined()
   })
@@ -157,7 +156,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       trace_id: 'tooluse-otel-5',
     }).ctx)
 
-    const span = getSpan('session-otel-5', 'tooluse-otel-5')
+    const span = await getSpan('session-otel-5', 'tooluse-otel-5')
     const attrs = JSON.parse(span.attributes)
     expect(attrs.mcp_server).toBeUndefined()
     expect(attrs.mcp_tool).toBeUndefined()
@@ -171,7 +170,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
       agent_id: 'agent-a',
     }).ctx)
 
-    const rows = getDb().prepare('SELECT * FROM otel_spans WHERE trace_id = ?').all('session-otel-6')
+    const rows = await dbx.all('SELECT * FROM otel_spans WHERE trace_id = ?', 'session-otel-6')
     expect(rows).toHaveLength(0)
   })
 
@@ -185,7 +184,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
     await tryHandleToolLog(ctx)
     expect(out.status).toBe(200)
 
-    const rows = getDb().prepare('SELECT * FROM otel_spans WHERE trace_id = ?').all('session-otel-7')
+    const rows = await dbx.all('SELECT * FROM otel_spans WHERE trace_id = ?', 'session-otel-7')
     expect(rows).toHaveLength(0)
   })
 
@@ -193,7 +192,7 @@ describe('POST /api/tool-log -- OTel span side effect', () => {
     const { ctx, out } = makeCtx('POST', '/api/tool-log', { session_id: 'session-otel-8' })
     await tryHandleToolLog(ctx)
     expect(out.status).toBe(400)
-    const rows = getDb().prepare('SELECT * FROM otel_spans WHERE trace_id = ?').all('session-otel-8')
+    const rows = await dbx.all('SELECT * FROM otel_spans WHERE trace_id = ?', 'session-otel-8')
     expect(rows).toHaveLength(0)
   })
 

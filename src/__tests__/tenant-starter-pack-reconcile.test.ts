@@ -1,11 +1,18 @@
 // Re-aiming the tenant starter task when the agent behind it changes (reconcileStarterPack), and the
 // hook on PUT /api/admin/agent-availability. Real DB + file mirror in a tmp HOME.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
+import { dbx } from '../db/facade.js'
+import { useTestDb } from './helpers/with-test-db.js'
+import { resetReviewNotifyThrottle } from '../web/schedule-review-effects.js'
+
+// One home dir for the whole file: the task mirror's directory is computed when the module loads
+// (scheduled-tasks-io.ts), so a per-test home would leave the later tests with a directory the first test removed.
+const HOME = mkdtempSync(join(tmpdir(), 'starter-reconcile-home-'))
 
 vi.mock('../config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config.js')>()),
@@ -31,14 +38,18 @@ let admin: typeof import('../web/routes/admin-b2b.js')
 const human = () => ({ role: 'admin', auth: { kind: 'session', user: 'root' } }) as unknown as RouteContext
 const agentToken = () => ({ role: 'admin', auth: { kind: 'token' } }) as unknown as RouteContext
 
+// registered before the beforeEach below: the database of each test is ready before the test's own setup runs
+useTestDb()
+
 beforeEach(async () => {
+  // the one-hour throttle of the review message is per process: the module is not reloaded per test any more
+  resetReviewNotifyThrottle()
   tmp = mkdtempSync(join(tmpdir(), 'starter-reconcile-'))
   prevHome = process.env['HOME']
-  process.env['HOME'] = tmp
+  process.env['HOME'] = HOME
+  rmSync(join(HOME, '.claude'), { recursive: true, force: true })
   process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
-  vi.resetModules()
   dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   io = await import('../web/scheduled-tasks-io.js')
   pack = await import('../web/tenant-starter-pack.js')
   admin = await import('../web/routes/admin-b2b.js')
@@ -61,10 +72,14 @@ afterEach(() => {
 })
 
 const row = async (name = NAME) => dbMod.getScheduleFromDb(name)
-const mirror = (name = NAME) => JSON.parse(readFileSync(join(tmp, '.claude', 'scheduled-tasks', name, 'task-config.json'), 'utf-8')) as Record<string, unknown>
-const count = (sql: string) => (dbMod.getDb().prepare(sql).get() as { n: number }).n
-const retargetAudits = () => count("SELECT COUNT(*) AS n FROM agent_audit_log WHERE action = 'retarget'")
-const reviewMessages = () => (dbMod.getDb().prepare("SELECT content FROM agent_messages WHERE content LIKE '[SCHEDULE_REVIEW]%'").all() as { content: string }[]).map(r => r.content)
+afterAll(() => { rmSync(HOME, { recursive: true, force: true }) })
+
+const mirror = (name = NAME) => JSON.parse(readFileSync(join(HOME, '.claude', 'scheduled-tasks', name, 'task-config.json'), 'utf-8')) as Record<string, unknown>
+// COUNT(*) is a bigint on PostgreSQL (a string in the driver): the cast keeps the cells comparing numbers
+const count = async (sql: string): Promise<number> => (await dbx.get<{ n: number }>(sql))!.n
+const retargetAudits = () => count("SELECT COUNT(*)::int AS n FROM agent_audit_log WHERE action = 'retarget'")
+const reviewMessages = async (): Promise<string[]> =>
+  (await dbx.all<{ content: string }>("SELECT content FROM agent_messages WHERE content LIKE '[SCHEDULE_REVIEW]%'")).map(r => r.content)
 
 /** A live, enabled starter task on acme-lead that a person has already approved. */
 async function approvedStarter() {
@@ -110,8 +125,8 @@ describe('main agent change', () => {
     expect(again.state).toBe('ok')
     expect(again.retargeted).toEqual([])
     expect((await row())!.updated_at).toBe(stamp)
-    expect(retargetAudits()).toBe(1)
-    expect(reviewMessages()).toHaveLength(1)
+    expect(await retargetAudits()).toBe(1)
+    expect(await reviewMessages()).toHaveLength(1)
   })
 
   it('never moves to an agent that is shared with another tenant', async () => {
@@ -181,12 +196,12 @@ describe('who is told', () => {
     await approvedStarter()
     await dbMod.updateTenant('acme', { main_agent_id: 'acme-aux' })
     await pack.reconcileStarterPack(human(), 'acme')
-    expect(reviewMessages()).toEqual([])
+    expect(await reviewMessages()).toEqual([])
 
     await io.writeScheduledTask(NAME, { status: 'live', enabled: true })
     await dbMod.updateTenant('acme', { main_agent_id: 'acme-lead' })
     await pack.reconcileStarterPack(agentToken(), 'acme')
-    const msgs = reviewMessages()
+    const msgs = await reviewMessages()
     expect(msgs).toHaveLength(1)
     expect(msgs[0]).toContain(`task=${NAME}`)
     expect(msgs[0]).toContain('reason=retargeted')
@@ -198,8 +213,8 @@ describe('who is told', () => {
     await pack.reconcileStarterPack(agentToken(), 'acme')
     await dbMod.updateTenant('acme', { main_agent_id: 'acme-lead' })
     await pack.reconcileStarterPack(agentToken(), 'acme')
-    expect(retargetAudits()).toBe(2)
-    expect(reviewMessages()).toHaveLength(1)
+    expect(await retargetAudits()).toBe(2)
+    expect(await reviewMessages()).toHaveLength(1)
   })
 })
 
@@ -219,10 +234,10 @@ describe('the create button repairs', () => {
 
 describe('hook on PUT /api/admin/agent-availability', () => {
   async function putAvailability(tenant: string, agent: string, enabled: boolean) {
-    const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string>; destroy: () => void }
-    req.method = 'PUT'; req.headers = {}; req.destroy = () => {}
+    // a stream that holds its body until it is read (an emitter that fires on a timer loses the body on PostgreSQL)
     const buf = Buffer.from(JSON.stringify({ tenant_id: tenant, agent_id: agent, enabled }))
-    setImmediate(() => { req.emit('data', buf); req.emit('end') })
+    const req = Readable.from([buf]) as unknown as Readable & { method: string; headers: Record<string, string> }
+    req.method = 'PUT'; req.headers = {}
     const out: { status: number } = { status: 200 }
     const res = { writeHead(s: number) { out.status = s }, setHeader() {}, end() {} }
     const url = new URL('http://localhost:3420/api/admin/agent-availability')

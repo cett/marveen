@@ -8,8 +8,8 @@ configuration caches, the `vec0` helpers, the OTel gauge reads). This page says 
 ## The rules
 
 1. **A db operation is a function in `src/db/`.** Code outside `src/db/` does not write SQL and does not call
-   `getDb()` / `db.prepare()`; the ratchets (`scripts/db-outside-sql-ratchet.py`, `scripts/sqlite-dialect-ratchet.py`)
-   fail the build when those counts grow.
+   `getDb()` / `db.prepare()`; the ratchet (`scripts/db-outside-sql-ratchet.py`) fails the build when that count
+   grows.
 2. **A module that is on the facade uses `dbx`, not the raw `db` handle.** `dbx` has `get`, `all`, `run`, `exec`
    and `tx`; every one returns a Promise. A function that moves onto it returns a Promise, and every caller
    `await`s it. The lint (`no-floating-promises`, `no-misused-promises`, `await-thenable`, `require-await`)
@@ -447,9 +447,8 @@ it('writes a row', async () => {
 })
 ```
 
-`useTestDb()` resets the lock, the context carrier and the config cache and opens a fresh `:memory:` database
-before each test. The PostgreSQL step runs the same call against a template database, so the tests do not change.
-The tests that open the database by hand are moved over module by module.
+`useTestDb()` resets the lock, the context carrier and the config cache and clones a fresh PostgreSQL database
+before each test, so these tests need a throwaway server (see "The test database of `useTestDb`" below).
 
 ## What the facade does not cover
 
@@ -507,18 +506,25 @@ that the next deploy moves the rows again, and is valid only while 14 is the hig
 
 ## PostgreSQL test harness
 
-The tests that need a PostgreSQL server are the `src/**/*.pg.test.ts` files. The default `vitest run` excludes them
-with that one glob, so the default suite has no test that skips when there is no server; `npm run test:pg`
-(`vitest.pg.config.ts`) runs them and fails before any test when `MARVEEN_PG_TEST_URL` is missing or the server does not
-answer. The variable is the admin URL of a throwaway server (the `pg-parity` CI job uses a `postgres:16` service container).
+Two kinds of test need a PostgreSQL server. `MARVEEN_PG_TEST_URL` is the admin URL of a throwaway one (the CI jobs
+use a PostgreSQL 16 service container with pgvector).
 
-Run the suite on a server of its own with `npm run test:pg:local`. Create the cluster once with
-`scripts/pg-test-cluster.sh init` (en_US.UTF-8, as CI has it: the collation and accent cells fail under C); the run starts
-it when it is stopped. `scripts/pg-test-cluster.sh` starts a PostgreSQL 16 with
+| Files | Command | Without a server |
+|---|---|---|
+| The files that call `useTestDb()`, part of the default suite | `vitest run` (`npm test`) | the global setup warns, these files fail, the tests that need no database run |
+| The same files as the serving role | `npm run test:app-role` (`vitest.pg-app-role.config.ts`) | the run fails before any test |
+| `src/**/*.pg.test.ts` and `scripts/__tests__/**/*.pg.test.ts` | `npm run test:pg` (`vitest.pg.config.ts`) | the run fails before any test |
+
+The default `vitest run` excludes the `*.pg.test.ts` files. No database test skips when there is no server. A URL that
+is set but does not answer, or a server that holds the live database, stops any of the three runs before any test.
+
+`npm run test:local` runs the default suite and `npm run test:pg:local` the `*.pg.test.ts` files on a server of their
+own. Create the cluster once with `scripts/pg-test-cluster.sh init` (en_US.UTF-8, as CI has it: the collation and accent
+cells fail under C); the run starts it when it is stopped. `scripts/pg-test-cluster.sh` starts a PostgreSQL 16 with
 its own data directory and port (55432 by default; 5432 is refused), password-protected over TCP. The admin URL reaches
 the run through the environment and is never printed. `scripts/pg-test-cluster.sh destroy` deletes the directory, and
-only a directory that carries the script's marker. The module suites run on the same cluster:
-`bash scripts/pg-test-cluster.sh run -- npm run test:pg-modules`.
+only a directory that carries the script's marker. Any other command runs on the same cluster with
+`bash scripts/pg-test-cluster.sh run -- <command>`.
 
 The harness refuses a server that holds the live database, the one named `marveen`. `assertNotLiveCluster` reads
 `pg_database` once and throws `PgTestLiveClusterError` before any `CREATE ROLE`, `ALTER ROLE`, `CREATE DATABASE` or
@@ -603,24 +609,23 @@ check of the routes (`isUniqueViolationOn`) recognises both drivers, and for Pos
 
 **Not covered.** A statement PostgreSQL refuses inside a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE
 DATABASE`) cannot go through this facade. The wiring (`DB_BACKEND`), the row-level-security roles and policies, the
-pgvector are later steps (the `useTestDb` PostgreSQL mode is described below).
+pgvector are later steps (the test database of `useTestDb` is described below).
 
-## The PostgreSQL test mode
+## The test database of `useTestDb`
 
-`useTestDb()` (`src/__tests__/helpers/with-test-db.ts`) is the one entry point of a test that needs the database. With
-`MARVEEN_TEST_DB=pg` (and `MARVEEN_PG_TEST_URL`, the admin URL of a throwaway server) the same call runs the test on
-PostgreSQL and the test body does not change. Any other value than `pg` or `sqlite` is an error, so a typo cannot run
-SQLite quietly.
+`useTestDb()` (`src/__tests__/helpers/with-test-db.ts`) is the one entry point of a test that needs the database. It
+always runs on PostgreSQL and needs `MARVEEN_PG_TEST_URL`; the `MARVEEN_TEST_DB` switch is gone. `testDbMode()` still
+exists and returns `'pg'`, for the callers that have not been cleaned up yet.
 
 **One database per test.** Before each test a database is cloned from the baseline template (`pg-test-db.ts`), `dbx` is
 pointed at the PG adapter on a pool of that clone (`useDbxBackend`), and after the test the pool is closed and the clone
 dropped. A per-file database with a `TRUNCATE` between the tests was measured against it (85 tables on a local server):
 a clone took p50 169 ms and p95 200 ms, a `TRUNCATE ... RESTART IDENTITY CASCADE` of the 84 tables without seed rows
 took p50 183 ms and p95 212 ms even on empty tables, plus the seed would have to be written back. The cost is the same
-and a clone cannot leak a row or a sequence value. The whole `useTestDb` set runs in about 90 s on four workers of an
-idle development machine.
+and a clone cannot leak a row or a sequence value. The configs run four workers: a clone takes the template lock for
+a moment.
 
-**No SQLite handle.** In this mode `db` stays unset: a test or a module that still reads the raw handle fails with a
+**No SQLite handle.** `db` stays unset: a test or a module that still reads the raw handle fails with a
 `TypeError` instead of quietly running against a second database. A run with the SQLite database opened beside the PG
 one was tried and dropped: the rows a test writes through the raw handle are invisible to the reads that go to PG, and
 it hides exactly the leaks this mode exists to find.
@@ -652,27 +657,13 @@ the same class as overlapping writers; cross-process invalidation belongs to the
 reload call sites outside the cache modules still use the SQLite handle; they move with the PostgreSQL port of those
 modules.
 
-### Which test files run in PG mode
+### Which files run as the serving role
 
-Every test file that imports the helper and calls `useTestDb` is in exactly ONE of two lists in
-`src/__tests__/helpers/pg-modules.ts`: `PORTED` (it also runs in PG mode, next to its SQLite run in the default suite:
-the double CI) or `EXCLUDED`, with a reason code. `pg-modules-partition.test.ts` fails for a file in neither list, a stale
-entry, an unknown code and an excluded count above `EXCLUDED_BASELINE`; the baseline only goes down and is lowered by hand
-in the commit that ports a file. `npm run test:pg-modules` runs the ported list in PG mode (a CI step of the `pg-parity`
-job); `MARVEEN_PG_MODULES_ALL=1` runs every file instead, to re-measure what is still red.
-
-| Code | Files | Meaning |
-|---|---|---|
-| `p2-4-concurrency` | 0 | the test is about SQLite's one-connection concurrency semantics: replaced in P2-4 |
-| `raw-db` | 0 | the test or the module under test still reads the raw SQLite handle |
-| `vec` | 0 | needs sqlite-vec: Phase 3 |
-| `sqlite-only` | 2 | the subject is the SQLite side of the facade or of the test harness itself |
-| `unported-sql` | 0 | SQL that has no common text for both dialects yet |
-| `sync-cache` | 0 | the synchronous cache and its loader (they move with the async cache load) |
-| `boot-twin` | 0 | the synchronous boot chain |
-| `fts` | 0 | needs FTS5: Phase 3 |
-
-147 files are ported, 2 are excluded. The numbers are a snapshot of the lists, the lists are the authority.
+There is no hand-kept list. `src/__tests__/helpers/use-test-db-files.ts` derives from the tree every test file that
+imports the helper and calls `useTestDb(`; `vitest.pg-app-role.config.ts` runs exactly those, with
+`MARVEEN_TEST_PG_ROLE=app`. An empty list is an error, so a broken marker cannot give a green run of nothing. In CI the
+`pg-suite` job runs it in two shards next to the `*.pg.test.ts` files, and `ci-pg-client-tools.test.ts` asks for every
+shard.
 
 ### Moving a test onto the facade
 
@@ -680,12 +671,11 @@ job); `MARVEEN_PG_MODULES_ALL=1` runs every file instead, to re-measure what is 
 test bodies to `await dbx.*` (the handle is `db` imported from `db.js`, `getDb()`, or a local alias of it). What it only
 reports is the manual list: `db.transaction`, `vi.spyOn` on the handle, a handle passed to a helper, a handle the test
 opened itself, and a thrown-error assertion on a converted call (`expect(() => f()).toThrow()` can never fail once `f` is
-async; write `await expect(f()).rejects.toThrow()`). A rewritten test also runs on SQLite, so the conversion must not
-loosen an assertion.
+async; write `await expect(f()).rejects.toThrow()`). The conversion must not loosen an assertion.
 
-### What PG mode does not cover yet
+### Dialect notes for module SQL
 
-The dialect tokens (`rowid`, `INSERT OR`, `GLOB`, `COLLATE NOCASE`, `AUTOINCREMENT`, `PRAGMA`, and a raw `LIKE`: SQLite folds
-ASCII case there, PostgreSQL does not, so a query uses `likeNoCase()` from `db/dialect.ts` instead; `GROUP_CONCAT(DISTINCT x)`, which `groupConcatDistinct()` spells for both engines) and `dbx.*` calls that
-sit inside a transaction body without the `tx` handle (the adapter refuses them, see above) are source changes of the
-modules themselves, done with the next step. A file that needs one of them stays `EXCLUDED` until its module is ported.
+SQLite-only spellings (`rowid`, `INSERT OR`, `GLOB`, `COLLATE NOCASE`, `AUTOINCREMENT`, `PRAGMA`) do not run on
+PostgreSQL. A raw `LIKE` folds ASCII case on SQLite and does not on PostgreSQL, so a query uses `likeNoCase()` or
+`searchNoCase()` from `db/dialect.ts`; `GROUP_CONCAT(DISTINCT x)` is spelled by `groupConcatDistinct()`. No ratchet
+counts these spellings any more: the tests on PostgreSQL are what catches them.
