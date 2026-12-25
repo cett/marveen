@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { clearSystemConfigCache } from '../db.js'
 import { loadSystemConfigCacheAsync } from '../db/config-cache.js'
 import { dbx as facadeDbx } from '../db/facade.js'
-import { useTestDb, testDdl, seedDbx } from './helpers/with-test-db.js'
+import { useTestDb, testDdl, seedDbx, testDbMode } from './helpers/with-test-db.js'
+import { interleave, waitBlockedOnLock } from './helpers/interleave.js'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { checkBearerToken } from '../web/dashboard-auth.js'
@@ -362,22 +363,49 @@ describe('overlapping writes and the auth gate (writers are awaited read-modify-
     }
   })
 
-  it('many overlapping routing-mode and enabled writes: every write lands and the cache matches the database', async () => {
+  // The writes of one round are started one at a time, each only after the previous one is seen WAITING on the config
+  // lock (the advisory lock updateSystemConfig takes first), so they queue in the order given and commit in that order.
+  // Promise.all alone would leave the order to the event loop. Two writers per round: the test pool has four connections
+  // (holder, poll, two writers). Without PostgreSQL there is no lock to queue on; the writers then run in the same order.
+  const CONFIG_LOCK = `sysconfig:${FEDERATION_CONFIG_KEY}`
+  async function queueWriters(writers: Array<() => Promise<unknown>>): Promise<void> {
+    if (testDbMode() !== 'pg') {
+      for (const w of writers) await w()
+      return
+    }
+    const il = interleave()
+    il.hold('locked')
+    const holder = dbx.tx(async (tx) => {
+      await tx.run('SELECT pg_advisory_xact_lock(hashtext(?))', CONFIG_LOCK)
+      await il.pass('locked')
+    })
+    await il.reached('locked')
+    const running: Promise<unknown>[] = []
+    try {
+      for (const [i, w] of writers.entries()) {
+        running.push(w())
+        await waitBlockedOnLock(dbx, i + 1)
+      }
+    } finally {
+      il.open('locked')
+    }
+    await holder
+    await Promise.all(running)
+  }
+
+  it('many overlapping routing-mode and enabled writes: the last one of each kind wins, the peers survive, the cache equals the database', async () => {
     await writeConfigFile({ enabled: true, routingMode: 'catalog-first', peers: validPeers })
-    // The writers are separate requests: their issue order is not a guarantee, their commit order is. So the test
-    // pins what does not depend on it: each field holds a value one of the writes gave it, the peers survive, and
-    // the cache the gate reads from equals the stored row (read through the owner pool, not the app role).
-    await Promise.all([
-      setFederationRoutingModePreservingFile('advisory'),
-      setFederationEnabledPreservingFile(false),
-      setFederationRoutingModePreservingFile('strong'),
-      setFederationEnabledPreservingFile(true),
-      setFederationRoutingModePreservingFile('advisory'),
-    ])
-    const cached = JSON.parse(getFederationConfigRaw()!)
-    expect(['advisory', 'strong']).toContain(cached.routingMode)
-    expect(typeof cached.enabled).toBe('boolean')
-    expect(cached.peers).toHaveLength(1)
+    // Rounds, in issue order: the last routing-mode write is 'advisory' (the fifth write), the last enabled write is 'true'
+    // (the fourth). A round starts only after the previous one has committed. In the third round the last routing write
+    // follows a write of the other kind, so a writer that built its document from a stale copy would undo the 'true'.
+    await queueWriters([() => setFederationRoutingModePreservingFile('advisory'), () => setFederationEnabledPreservingFile(false)])
+    await queueWriters([() => setFederationEnabledPreservingFile(true), () => setFederationRoutingModePreservingFile('strong')])
+    await queueWriters([() => setFederationRoutingModePreservingFile('advisory')])
+    const raw = JSON.parse(getFederationConfigRaw()!)
+    expect(raw.routingMode).toBe('advisory')
+    expect(raw.enabled).toBe(true)
+    expect(raw.peers).toHaveLength(1)
+    expect(getFederationConfig()).toMatchObject({ enabled: true, routingMode: 'advisory' })
     const stored = await seedDbx(dbx).get<{ value: string }>('SELECT value FROM system_config WHERE key = ?', FEDERATION_CONFIG_KEY)
     expect(stored!.value).toBe(getFederationConfigRaw())
   })
