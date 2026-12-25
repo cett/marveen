@@ -6,8 +6,9 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { initDatabase, saveAgentMemory } from '../db.js'
+import { saveAgentMemory } from '../db.js'
 import { saveWorkspaceDoc } from '../db/workspace.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleMemories } from '../web/routes/memories.js'
 import { tryHandleRecall } from '../web/routes/recall.js'
 import { enforcedSelfScope } from '../web/fleet-agent-identity.js'
@@ -38,8 +39,9 @@ async function call(handler: (c: RouteContext) => Promise<boolean>, path: string
 const fleetA = (identityEnforced: boolean): Ctx => ({ role: 'fleet_agent', tokenAgentId: 'agent-a', identityEnforced })
 const contents = (body: any): string[] => (Array.isArray(body) ? body : body.memories).map((m: any) => m.content).sort()
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await saveAgentMemory('agent-a', 'a warm', 'warm')
   await saveAgentMemory('agent-a', 'a cold', 'cold')
   await saveAgentMemory('agent-b', 'b warm', 'warm')

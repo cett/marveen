@@ -154,6 +154,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/tenant-scope.test.ts',
   'src/__tests__/token-lifecycle.test.ts',
   'src/__tests__/messages-close-cas.test.ts',
+  'src/__tests__/memories-enforce-scope.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
