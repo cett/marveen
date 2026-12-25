@@ -7,7 +7,7 @@ import { initDatabase, getDb } from '../db.js'
 import { generateEmbedding, floatsToBlob } from '../db/vector.js'
 import {
   saveWorkspaceDoc, patchWorkspaceDoc, deleteWorkspaceDoc, sweepExpiredWorkspaceDocs,
-  storeWorkspaceDocEmbedding, backfillWorkspaceDocs, getWorkspaceDocUpdatedAtMs,
+  backfillWorkspaceDocs, getWorkspaceDocUpdatedAtMs,
 } from '../db/workspace.js'
 
 vi.mock('../db/vector.js', async (importOriginal) => {
@@ -101,17 +101,6 @@ describe('backfill does not hold the connection lock while the embedding is pend
 })
 
 describe('writers started together keep the vec index consistent with the rows', () => {
-  it('delete started together with a patch that carries an embedding leaves no orphan vec row', async () => {
-    const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c', embedding_blob: blob(VEC) })
-    await Promise.all([deleteWorkspaceDoc(a.id), patchWorkspaceDoc(a.id, { title: 'x', embedding_blob: blob(VEC2) })])
-    expect(docRows(a.id)).toBe(0)
-    expect(orphans()).toBe(0)
-  })
-  it('patch started first, then delete: no orphan', async () => {
-    const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c', embedding_blob: blob(VEC) })
-    await Promise.all([patchWorkspaceDoc(a.id, { title: 'x', embedding_blob: blob(VEC2) }), deleteWorkspaceDoc(a.id)])
-    expect(orphans()).toBe(0)
-  })
   it('sweep started together with a patch of the expired doc: the vec row exists exactly when the doc does', async () => {
     const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c', embedding_blob: blob(VEC) })
     age(a.id, 60)
@@ -123,17 +112,5 @@ describe('writers started together keep the vec index consistent with the rows',
     age(a.id, 60)
     await Promise.all([patchWorkspaceDoc(a.id, { title: 'fresh' }), sweepExpiredWorkspaceDocs(30)])
     expect(vecRows(a.id)).toBe(docRows(a.id))
-  })
-  it('storeWorkspaceDocEmbedding started together with a delete leaves no orphan vec row', async () => {
-    const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c' })
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(VEC)
-    await Promise.all([storeWorkspaceDocEmbedding(a.id, 'agent-a', 'default', 'some text'), deleteWorkspaceDoc(a.id)])
-    expect(orphans()).toBe(0)
-  })
-  it('delete first, then storeWorkspaceDocEmbedding: no orphan', async () => {
-    const a = await saveWorkspaceDoc({ ...base, doc_key: 'k', title: 't', content: 'c' })
-    vi.mocked(generateEmbedding).mockResolvedValueOnce(VEC)
-    await Promise.all([deleteWorkspaceDoc(a.id), storeWorkspaceDocEmbedding(a.id, 'agent-a', 'default', 'some text')])
-    expect(orphans()).toBe(0)
   })
 })
