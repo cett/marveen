@@ -15,9 +15,13 @@ export const GATE_AGENTS = ['agent-a', 'agent-c']
 
 const inSystem = <T>(fn: () => Promise<T>): Promise<T> => runAs.system('served-set-gate-test', fn)
 
+/** humanSessionOf for the suites below: a tenant delete looks the dashboard session up from the request itself. */
+export const gateHumanSessionOf = (req: unknown): Promise<{ user: string } | null> =>
+  Promise.resolve((req as { globalAdminSession?: boolean }).globalAdminSession ? { user: 'probe' } : null)
+
 /** A dashboard session on the tenant admin routes: `tenantId` null is a global admin. */
 async function asAdmin(tenantId: string | null, method: string, path: string, body?: unknown): Promise<number> {
-  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, headers: {} })
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, headers: {}, globalAdminSession: tenantId === null })
   const out = { status: 200 }
   const res = { writeHead(s: number) { out.status = s }, end() {}, setHeader() {}, headersSent: false } as never
   const url = new URL(`http://localhost:3420${path}`)
