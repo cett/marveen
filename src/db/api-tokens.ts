@@ -169,7 +169,7 @@ export async function revokeApiToken(id: number, now: number, ops: SqlOps = dbx)
  */
 export async function lockApiTokenName(tx: Tx, name: string): Promise<void> {
   const lock = advisoryLockKeyed('apitoken:', advisoryKeyOf(name))
-  if (lock) await tx.run(lock.sql, ...lock.params)
+  await tx.run(lock.sql, ...lock.params)
 }
 
 /** Thrown by rotateApiToken when the token is no longer active: another caller revoked or rotated it first. */

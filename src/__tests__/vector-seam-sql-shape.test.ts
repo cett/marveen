@@ -27,7 +27,7 @@ const vec = (seed: number): number[] => Array.from({ length: EMBEDDING_DIM }, (_
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const vecCalls = (): Call[] => calls.filter((c) => /<->/.test(c.sql))
 
-beforeEach(() => { calls = []; canned = () => []; useDbxBackend(stub(), 'pg') })
+beforeEach(() => { calls = []; canned = () => []; useDbxBackend(stub()) })
 afterEach(() => { useDbxBackend(null); vi.restoreAllMocks() })
 
 describe('Q1 memory search: the scope clause and the bind order', () => {

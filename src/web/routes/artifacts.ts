@@ -38,8 +38,8 @@ function crossTenantBlocked(ctx: RouteContext, artifactTenantId: string): boolea
 }
 
 // GET /api/artifacts/stats  — aggregate counts for monitoring
-// Returns artifact_count, vec_count (ANN index rows, -1 if unavailable),
-// and vec_rebuild_suggested (true when vec_count >= 10 000).
+// Returns artifact_count, and two fields kept for the response shape:
+// vec_count (always -1) and vec_rebuild_suggested (always false).
 async function handleStats(ctx: RouteContext): Promise<boolean> {
   json(ctx.res, await getArtifactStats())
   return true

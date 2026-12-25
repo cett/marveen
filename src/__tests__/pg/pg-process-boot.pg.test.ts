@@ -186,10 +186,14 @@ vi.mock('../../web/plan-rotation-monitor.js', async (importOriginal) => {
 
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { initDatabaseAsync, closePgBackend } from '../../db.js'
-import { dbxDialect } from '../../db/facade.js'
+import { dbx } from '../../db/facade.js'
 import { logger } from '../../logger.js'
 import { runAs } from '../../db/context.js'
 import { latestActiveDashboardTokenAt } from '../../db/api-tokens.js'
+
+/** The server behind the facade: throws before a boot, so it proves that the boot installed a PostgreSQL backend. */
+const serverVersion = async (): Promise<string> =>
+  (await runAs.system('boot-probe', () => dbx.get<{ v: string }>('SELECT version() AS v')))!.v
 
 // Warn/error lines the boot may log. Each entry names the reason; an empty list is the goal.
 const ALLOWED_LOG: Array<{ match: string; reason: string }> = [
@@ -233,13 +237,13 @@ afterAll(async () => {
 describe('the dashboard body starts on PostgreSQL', () => {
   it('startWebServer listens, the backend is PostgreSQL, the runners are called once each, no collector failure', async () => {
     const { startWebServer } = await import('../../web.js')
-    expect(dbxDialect()).toBe('pg')
+    expect(await serverVersion()).toMatch(/^PostgreSQL/)
     server = await startWebServer(PORT)
     expect(server.listening).toBe(true)
-    expect(dbxDialect()).toBe('pg')
+    expect(await serverVersion()).toMatch(/^PostgreSQL/)
     // the startup token collection runs in the background: give it time to finish, then check its log line
     await new Promise((r) => setTimeout(r, 3000))
-    expect(dbxDialect()).toBe('pg')
+    expect(await serverVersion()).toMatch(/^PostgreSQL/)
     const logged = [...(warnSpy?.mock.calls ?? []), ...(errorSpy?.mock.calls ?? [])].map((c) => String(c[1] ?? c[0]))
     const unexpected = logged.filter((m) => !ALLOWED_LOG.some((a) => m.includes(a.match)))
     expect(unexpected, 'no warn or error during the boot').toEqual([])

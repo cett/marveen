@@ -10,7 +10,7 @@
 // Privacy: neutral fixtures only (agent-a, model-a).
 import { describe, expect, it } from 'vitest'
 import { dbx } from '../db.js'
-import { inFleetImportTransaction, listEnabledTenantIds, rebuildMemoriesFts } from '../db/fleet-transfer.js'
+import { inFleetImportTransaction, listEnabledTenantIds } from '../db/fleet-transfer.js'
 import { replaceCostBudgets, listCostBudgets } from '../db/cost-budgets.js'
 import { mergeEgressAllowlistEntries } from '../db/egress-allowlist.js'
 import { seedSkillIfAbsent } from '../db/tasks.js'
@@ -203,11 +203,10 @@ async function writeTail(tx: Tx): Promise<string[]> {
   ], tx)
   expect(await seedSkillIfAbsent(skillSeed, { kind: 'import', id: null }, { sourceRef: 'fleet-transfer' }, tx)).toBe(true)
   const tenants = await listEnabledTenantIds(tx)
-  await rebuildMemoriesFts(tx)
   return tenants
 }
 
-describe('cost budgets, egress allowlist, skill seeds, tenant list and index rebuild on the import handle', () => {
+describe('cost budgets, egress allowlist, skill seeds and tenant list on the import handle', () => {
   it('the handle: one transaction and no plain facade call while the body runs', async () => {
     await seedTenants()
     await seedBefore()
@@ -241,10 +240,6 @@ describe('cost budgets, egress allowlist, skill seeds, tenant list and index reb
     expect(await revisionRows()).toEqual([])
   })
 
-  it('rebuildMemoriesFts: PostgreSQL has no memories index and does nothing', async () => {
-    await dbx.run("INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, agent_id, category, auto_generated) VALUES ('', 'quokka-needle', 'semantic', 1, 5, 5, 'agent-a', 'warm', 0)")
-    await expect(inFleetImportTransaction((tx) => rebuildMemoriesFts(tx))).resolves.toBeUndefined()
-  })
 })
 
 describe('setDesiredAgents', () => {

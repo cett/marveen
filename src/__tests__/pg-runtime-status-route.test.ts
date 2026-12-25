@@ -75,12 +75,12 @@ describe('GET /api/admin/pg-runtime-status', () => {
     expect(r.body.shippedHighest).toBe(SHIPPED)
   })
 
-  it('admin: 200 and exactly the documented shape; a SQLite install reports backend sqlite and no newer database', async () => {
+  it('admin: 200 and exactly the documented shape; without a recorded boot state no newer database is reported', async () => {
     const r = await call('GET', PATH, 'admin')
     expect(r.handled).toBe(true)
     expect(r.status).toBe(200)
     expect(Object.keys(r.body).sort()).toEqual(['backend', 'databaseHighest', 'overrideEnabled', 'runningOnNewerDatabase', 'shippedHighest'])
-    expect(r.body.backend).toBe('sqlite')
+    expect(r.body.backend).toBe('pg')
     expect(r.body.runningOnNewerDatabase).toBe(false)
     expect(r.body.databaseHighest).toBeNull()
     expect(r.body.shippedHighest).toMatch(/^\d{4}$/)

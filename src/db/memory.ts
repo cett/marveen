@@ -3,12 +3,12 @@
 
 import { ALLOWED_CHAT_ID } from '../config.js'
 import { writeAgentAuditLog } from './audit.js'
-import { dbx, dbxDialect } from './facade.js'
+import { dbx } from './facade.js'
 import { forUpdate, searchNoCase } from './dialect.js'
 import { BlankContentError, isBlankContent } from '../blank-content.js'
 import { floatsToBlob, generateEmbedding, linkToNeighbors, syncVecMemoryEmbeddingUpdate } from './vector.js'
 
-import { buildFtsMatchExpression, FTS_MATCH, ftsPgTsQuery, ftsTokens, PG_FTS_CONFIG, pgRankSql } from './fts.js'
+import { ftsPgTsQuery, ftsTokens, PG_FTS_CONFIG, pgRankSql } from './fts.js'
 
 export interface Memory {
   id: number
@@ -61,7 +61,6 @@ export async function saveMemory(
   await dbx.run('INSERT INTO memories (chat_id, topic_key, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?)', chatId, topicKey ?? null, content, sector, now, now, tenantId)
 }
 
-export { buildFtsMatchExpression } from './fts.js'
 
 // -- Recency-weighted retrieval (Roitman 17.4.2) --
 //
@@ -71,10 +70,10 @@ export { buildFtsMatchExpression } from './fts.js'
 // tool up"). The blend keeps relevance dominant (λ = 0.7) but breaks
 // near-ties in favour of the newer memory.
 //
-// FTS5 `rank` is bm25: negative, more negative = better. Normalized to 0..1
-// via −rank/(1−rank) (monotonic, no unbounded tail). The blend runs in JS on
-// an oversampled candidate set rather than in SQL so it does not depend on
-// SQLite being compiled with math functions, and stays unit-testable.
+// The search `rank` is the negated ts_rank: negative, more negative = better.
+// Normalized to 0..1 via −rank/(1−rank) (monotonic, no unbounded tail). The
+// blend runs in JS on an oversampled candidate set rather than in SQL, so it
+// stays unit-testable.
 export const RECENCY_LAMBDA = 0.7
 export const RECENCY_TAU_SEC = 7 * 86400
 // Candidates fetched per requested row before re-ranking. Bounded so a broad
@@ -117,33 +116,17 @@ export function withoutRank<T extends { rank: number }>(rows: T[]): Omit<T, 'ran
 }
 
 export async function searchMemories(query: string, chatId: string, limit = 3, tenantId?: string): Promise<Memory[]> {
-  const terms = buildFtsMatchExpression(query)
-  if (!terms) return []
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: the content weight only (the FTS5 content filter), no fallback: an error is an error.
-    const tsq = ftsPgTsQuery(ftsTokens(query), 'A')
-    if (!tsq) return []
-    const tc = tenantId ? ' AND m.tenant_id = ?' : ''
-    const tp = tenantId ? [tenantId] : []
-    const candidates = (await dbx.all(`SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank
-         FROM memories m
-         WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?) AND m.chat_id = ?${tc}
-         ORDER BY rank, m.id
-         LIMIT ?`, tsq, tsq, chatId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-    return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-  }
-  try {
-    const tc = tenantId ? ' AND m.tenant_id = ?' : ''
-    const tp = tenantId ? [tenantId] : []
-    const candidates = (await dbx.all(`SELECT m.*, f.rank AS rank FROM memories m
-         JOIN memories_fts f ON m.id = f.rowid
-         WHERE ${FTS_MATCH.memoryContent} AND m.chat_id = ?${tc}
-         ORDER BY rank
-         LIMIT ?`, terms, chatId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-    return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-  } catch {
-    return []
-  }
+  // The content weight only, no fallback: an error is an error. A query with no word matches nothing.
+  const tsq = ftsPgTsQuery(ftsTokens(query), 'A')
+  if (!tsq) return []
+  const tc = tenantId ? ' AND m.tenant_id = ?' : ''
+  const tp = tenantId ? [tenantId] : []
+  const candidates = (await dbx.all(`SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank
+       FROM memories m
+       WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?) AND m.chat_id = ?${tc}
+       ORDER BY rank, m.id
+       LIMIT ?`, tsq, tsq, chatId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
+  return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
 }
 
 export async function recentMemories(chatId: string, limit = 5, tenantId?: string): Promise<Memory[]> {
@@ -200,7 +183,7 @@ export async function countMemoriesForChat(chatId: string, tenantId?: string, ca
 }
 
 //
-// Avoids a SQLite round-trip on every context-fetch by keeping the most
+// Avoids a database round-trip on every context-fetch by keeping the most
 // recently read agent memory lists in a Map for up to MEMORY_CACHE_TTL_MS.
 // Any write to the memories table for a given agent evicts that agent's entry.
 // The cache is intentionally coarse-grained (per agentId+limit) to stay
@@ -312,32 +295,16 @@ export async function countAgentMemories(agentId: string, category?: string, ten
 }
 
 export async function searchAgentMemories(agentId: string, query: string, limit: number = 10, tenantId?: string): Promise<Memory[]> {
-  const terms = buildFtsMatchExpression(query)
-  if (!terms) return []
-  if (dbxDialect() === 'pg') {
-    // PostgreSQL: both weights (content and keywords), the agent's own rows and the shared ones; no LIKE fallback.
-    const tsq = ftsPgTsQuery(ftsTokens(query))
-    if (!tsq) return []
-    const tc = tenantId ? ' AND m.tenant_id = ?' : ''
-    const tp = tenantId ? [tenantId] : []
-    const candidates = (await dbx.all(`SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank
-         FROM memories m
-         WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?) AND (m.agent_id = ? OR m.category = 'shared')${tc}
-         ORDER BY rank, m.id LIMIT ?`, tsq, tsq, agentId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-    return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-  }
+  // Both weights (content and keywords), the agent's own rows and the shared ones; no LIKE fallback.
+  const tsq = ftsPgTsQuery(ftsTokens(query))
+  if (!tsq) return []
   const tc = tenantId ? ' AND m.tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
-  try {
-    const candidates = (await dbx.all(`SELECT m.*, f.rank AS rank FROM memories m
-       JOIN memories_fts f ON m.id = f.rowid
-       WHERE ${FTS_MATCH.memoryAll} AND (m.agent_id = ? OR m.category = 'shared')${tc}
-       ORDER BY rank LIMIT ?`, terms, agentId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-    return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-  } catch {
-    const tcFallback = tenantId ? ' AND tenant_id = ?' : ''
-    return await dbx.all<Memory>(`SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared') AND (content LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')${tcFallback} ORDER BY accessed_at DESC LIMIT ?`, agentId, likeContains(query), likeContains(query), ...tp, limit)
-  }
+  const candidates = (await dbx.all(`SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank
+       FROM memories m
+       WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?) AND (m.agent_id = ? OR m.category = 'shared')${tc}
+       ORDER BY rank, m.id LIMIT ?`, tsq, tsq, agentId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
+  return withoutRank(reRankByRecency(candidates, limit)) as Memory[]
 }
 
 export async function getMemoryStats(tenantId?: string): Promise<{ total: number; byAgent: Record<string, number>; byTier: Record<string, number>; withEmbedding: number; importCount: number }> {

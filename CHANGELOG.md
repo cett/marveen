@@ -11,6 +11,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The database layer keeps its PostgreSQL side only
+
+- The SQLite branches of the database modules, the FTS5 query builders, the dialect switch of the SQL helpers and the memory index rebuild of the fleet import are removed. PostgreSQL behaviour is unchanged.
+- **[API]** `GET /api/kanban/heartbeat-summary` (`system.backend`) and `GET /api/admin/pg-runtime-status` (`backend`) always answer `pg`. The database size warning has one threshold, 3 GiB. No field was removed.
+
 ### Agent messages: messages of the same second are delivered in the order they were sent
 
 - Pending messages were ordered by their creation second alone, so messages sent within one second could be typed into the recipient's session in any order. The send order now breaks the tie.

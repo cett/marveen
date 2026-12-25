@@ -23,7 +23,7 @@ import type { RouteContext } from '../../web/routes/types.js'
 let db: PgTestDb
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg')
+  setBackend(db.appDbx())
 })
 afterAll(async () => { setBackend(null); await db.close() })
 

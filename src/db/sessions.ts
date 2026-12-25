@@ -2,12 +2,12 @@
 // re-export surface and boot orchestration).
 
 import { APP_TZ } from '../config.js'
-import { dbx, dbxDialect, type Tx } from './facade.js'
+import { dbx, type Tx } from './facade.js'
 import { advisoryLockSql, eqNoCase, forUpdate, searchNoCase, orderBytes, orderNoCase } from './dialect.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { TENANTLESS_ROLES_SQL_LIST, isBlankTenant } from './user-tenant-rule.js'
-import { Memory, RECENCY_OVERSAMPLE, buildFtsMatchExpression, reRankByRecency, withoutRank } from './memory.js'
-import { FTS_MATCH, ftsPgTsQuery, ftsTokens, PG_FTS_CONFIG, pgRankSql } from './fts.js'
+import { Memory, RECENCY_OVERSAMPLE, reRankByRecency, withoutRank } from './memory.js'
+import { ftsPgTsQuery, ftsTokens, PG_FTS_CONFIG, pgRankSql } from './fts.js'
 
 /** The advisory key of the first-admin election (see createDashboardUser). */
 export const ELECTION_KEY = 'dashboard-users-election'
@@ -70,7 +70,7 @@ export async function createDashboardUser(username: string, passwordHash: string
   // The lock is transaction-level (pg_advisory_xact_lock): it is released at COMMIT or ROLLBACK, never kept by the pool.
   const { id, role } = await dbx.tx(async (tx) => {
     const lock = advisoryLockSql(ELECTION_KEY)
-    if (lock) await tx.run(lock)
+    await tx.run(lock)
     return (await tx.get<{ id: number; role: string }>(
       `INSERT INTO dashboard_users (username, password_hash, role, tenant_id, created_at, updated_at)
        VALUES (?, ?, CASE WHEN (SELECT COUNT(*) FROM dashboard_users) = 0 THEN 'admin' ELSE 'viewer' END, ?, ?, ?)
@@ -94,17 +94,13 @@ export interface LoginUser {
 }
 
 /**
- * The login lookup of a caller who has no session yet. On PostgreSQL it goes through the gateway function
+ * The login lookup of a caller who has no session yet. It goes through the gateway function
  * `app.auth_login_user` (migration 0009): the `public` context reads nothing of dashboard_users, and the function hands out
- * exactly these four columns for one case-folded name (an unknown name, `%` or the empty string: no row). On SQLite the same
- * four columns by the same case-insensitive match. The authenticated routes keep `getDashboardUser` (own row or privileged).
+ * exactly these four columns for one case-folded name (an unknown name, `%` or the empty string: no row).
+ * The authenticated routes keep `getDashboardUser` (own row or privileged).
  */
 export async function getLoginUser(username: string): Promise<LoginUser | undefined> {
-  if (dbxDialect() === 'pg') {
-    return dbx.get<LoginUser>('SELECT id, username, password_hash, disabled FROM app.auth_login_user(?)', username)
-  }
-  return dbx.get<LoginUser>(
-    `SELECT id, username, password_hash, disabled FROM dashboard_users WHERE ${eqNoCase('username', '?')}`, username)
+  return dbx.get<LoginUser>('SELECT id, username, password_hash, disabled FROM app.auth_login_user(?)', username)
 }
 
 export async function listDashboardUsers(): Promise<DashboardUserPublic[]> {
@@ -128,17 +124,11 @@ export async function countTenantlessWriteRoleUsers(): Promise<number> {
 
 // enabled-only count feeds `login_available`; total count feeds `setup_required`.
 export async function countDashboardUsers(includeDisabled = false): Promise<number> {
-  if (dbxDialect() === 'pg') {
-    // Through the gateway on every context: a direct COUNT would answer per the caller's row visibility (a tenant would count
-    // only the users of its own tenant, and a public caller zero, so the status route would say "setup required" on a database
-    // that has users). Same numbers for every caller.
-    const r = (await dbx.get<{ c: number | string }>(`SELECT ${includeDisabled ? 'total' : 'enabled'} AS c FROM app.auth_user_counts()`))!
-    return Number(r.c)
-  }
-  const sql = includeDisabled
-    ? 'SELECT COUNT(*) AS c FROM dashboard_users'
-    : 'SELECT COUNT(*) AS c FROM dashboard_users WHERE disabled = 0'
-  return ((await dbx.get(sql)) as { c: number }).c
+  // Through the gateway on every context: a direct COUNT would answer per the caller's row visibility (a tenant would count
+  // only the users of its own tenant, and a public caller zero, so the status route would say "setup required" on a database
+  // that has users). Same numbers for every caller.
+  const r = (await dbx.get<{ c: number | string }>(`SELECT ${includeDisabled ? 'total' : 'enabled'} AS c FROM app.auth_user_counts()`))!
+  return Number(r.c)
 }
 
 export async function updateDashboardUserPassword(userId: number, passwordHash: string): Promise<void> {
@@ -285,15 +275,13 @@ export async function recallByDateRange(from: string, to: string, agentId?: stri
 }
 
 export async function recallSearch(query: string, agentId?: string, limit = 50, tenantId?: string): Promise<RecallResult> {
-  const terms = buildFtsMatchExpression(query)
+  const tsq = ftsPgTsQuery(ftsTokens(query))
   let memories: Memory[] = []
   const escaped = escapeLike(query)
   const tc = tenantId ? ' AND m.tenant_id = ?' : ''
-  const tcFb = tenantId ? ' AND tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
-  if (terms && dbxDialect() === 'pg') {
-    // PostgreSQL: the tsvector of both weights, the agent's rows and the shared ones; no LIKE fallback (an error is an error).
-    const tsq = ftsPgTsQuery(ftsTokens(query)) ?? ''
+  if (tsq) {
+    // The tsvector of both weights, the agent's rows and the shared ones; no LIKE fallback (an error is an error).
     const sqlPg = agentId
       ? `SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank FROM memories m WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?) AND (m.agent_id = ? OR m.category = 'shared')${tc} ORDER BY rank, m.id LIMIT ?`
       : `SELECT m.*, ${pgRankSql('m.fts', `to_tsquery(${PG_FTS_CONFIG}, ?)`)} AS rank FROM memories m WHERE m.fts @@ to_tsquery(${PG_FTS_CONFIG}, ?)${tc} ORDER BY rank, m.id LIMIT ?`
@@ -301,28 +289,6 @@ export async function recallSearch(query: string, agentId?: string, limit = 50, 
       ? (await dbx.all(sqlPg, tsq, tsq, agentId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
       : (await dbx.all(sqlPg, tsq, tsq, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
     memories = withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-  } else if (terms) {
-    try {
-      // Was ORDER BY created_at DESC (pure recency, relevance ignored); now the
-      // same λ-blend as the other search paths, so a strongly matching older
-      // memory can still surface above barely-matching fresh noise.
-      const sql = agentId
-        ? `SELECT m.*, f.rank AS rank FROM memories m JOIN memories_fts f ON m.id = f.rowid WHERE ${FTS_MATCH.memoryAll} AND (m.agent_id = ? OR m.category = 'shared')${tc} ORDER BY rank LIMIT ?`
-        : `SELECT m.*, f.rank AS rank FROM memories m JOIN memories_fts f ON m.id = f.rowid WHERE ${FTS_MATCH.memoryAll}${tc} ORDER BY rank LIMIT ?`
-      const candidates = agentId
-        ? (await dbx.all(sql, terms, agentId, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-        : (await dbx.all(sql, terms, ...tp, limit * RECENCY_OVERSAMPLE)) as (Memory & { rank: number })[]
-      memories = withoutRank(reRankByRecency(candidates, limit)) as Memory[]
-    } catch {
-      const textMatch = `(${searchNoCase('content', '?')} OR ${searchNoCase('keywords', '?')})`
-      const sql = agentId
-        ? `SELECT * FROM memories WHERE (agent_id = ? OR category = 'shared') AND ${textMatch}${tcFb} ORDER BY created_at DESC LIMIT ?`
-        : `SELECT * FROM memories WHERE ${textMatch}${tcFb} ORDER BY created_at DESC LIMIT ?`
-      const pat = `%${escaped}%`
-      memories = agentId
-        ? await dbx.all<Memory>(sql, agentId, pat, pat, ...tp, limit)
-        : await dbx.all<Memory>(sql, pat, pat, ...tp, limit)
-    }
   }
 
   const logMatch = searchNoCase('content', '?')
@@ -367,23 +333,12 @@ export async function insertAuthSession(
   userAgent: string | null,
   remoteNote: string | null,
 ): Promise<void> {
-  if (dbxDialect() === 'pg') {
-    // The login of an unauthenticated or another user's cookie context: the gateway function is the one write it may do.
-    await dbx.run('SELECT app.auth_session_create(?, ?, ?, ?, ?, ?)', idHash, userId, username, now, userAgent, remoteNote)
-    return
-  }
-  await dbx.run(
-    'INSERT INTO auth_sessions (id_hash, user_id, username, created_at, last_seen_at, user_agent, remote_note) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    idHash, userId, username, now, now, userAgent, remoteNote,
-  )
+  // The login of an unauthenticated or another user's cookie context: the gateway function is the one write it may do.
+  await dbx.run('SELECT app.auth_session_create(?, ?, ?, ?, ?, ?)', idHash, userId, username, now, userAgent, remoteNote)
 }
 
 export async function deleteAuthSessionByHash(idHash: string): Promise<void> {
-  if (dbxDialect() === 'pg') {
-    await dbx.run('SELECT app.auth_session_revoke(?)', idHash)
-    return
-  }
-  await dbx.run('DELETE FROM auth_sessions WHERE id_hash = ?', idHash)
+  await dbx.run('SELECT app.auth_session_revoke(?)', idHash)
 }
 
 export async function getAuthSessionByHash(idHash: string): Promise<AuthSessionRow | undefined> {

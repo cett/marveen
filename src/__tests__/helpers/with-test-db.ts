@@ -98,7 +98,7 @@ export function useTestDb(): { dbx: Dbx } {
     const { createPgTestDb } = await import('./pg-test-db.js')
     current = await createPgTestDb()
     // MARVEEN_TEST_PG_ROLE=app: the same tests as the role the dashboard runs as (pg-app-role.ts), the admin pool otherwise
-    useDbxBackend(createPgDbx(testPgRole() === 'app' ? withDefaultSystemContext(current.appPool) : current.pool), 'pg')
+    useDbxBackend(createPgDbx(testPgRole() === 'app' ? withDefaultSystemContext(current.appPool) : current.pool))
     ownerDdlPool = current.ownerPool
     seedAdminDbx = createPgDbx(current.pool) as unknown as Dbx
     // Open the pool's connections before the test starts. On a cold pool the second transaction of a `Promise.all` waits

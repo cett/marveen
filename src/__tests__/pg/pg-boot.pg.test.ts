@@ -124,7 +124,7 @@ describe('bootPgBackend: success', () => {
     // a second switch is a new epoch (the same database, another pool): what the first epoch loaded belongs to nobody now
     const second = new pg.Pool({ connectionString: db.url, max: 1 })
     try {
-      useDbxBackend(createPgDbx(second), 'pg')
+      useDbxBackend(createPgDbx(second))
       expect(() => getSystemConfig('pg_boot_probe')).toThrow(/cache not loaded in PG mode: call loadSystemConfigCacheAsync\(\)/)
       expect(() => listSystemConfig()).toThrow(/loadSystemConfigCacheAsync/)
       await loadSystemConfigCacheAsync()

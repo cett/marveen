@@ -30,7 +30,7 @@ export async function createBackgroundTaskAtomic(id: string, agentId: string, pr
   const tenantId = await resolveWriteTenant(agentId)
   const result = await dbx.tx(async (tx) => {
     const lock = advisoryLockKeyed('bgtask:', agentId)
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     const running = ((await tx.get("SELECT COUNT(*) as c FROM background_tasks WHERE agent_id = ? AND status = 'running'", agentId)) as { c: number }).c
     if (running >= maxConcurrent) return null
     await tx.run('INSERT INTO background_tasks (id, agent_id, prompt, status, tmux_session, started_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)', id, agentId, prompt, 'running', tmuxSession, now, tenantId)

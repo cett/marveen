@@ -102,10 +102,10 @@ async function reportGaps(io: CliIo): Promise<number> {
   return items.filter((i) => i.kind !== 'foreign').length
 }
 
-async function command(f: Flags, io: CliIo, backend: 'sqlite' | 'pg'): Promise<void> {
+async function command(f: Flags, io: CliIo): Promise<void> {
   // The rows this run can see, counted inside the job: a count only, no id and no name.
   const totalRows = await countSkills()
-  logger.info({ backend, dryRun: f.dryRun, force: f.force, check: f.check, skillsSeen: totalRows }, 'regen-skills: run')
+  logger.info({ backend: 'pg', dryRun: f.dryRun, force: f.force, check: f.check, skillsSeen: totalRows }, 'regen-skills: run')
 
   if (f.check) {
     const n = await reportGaps(io)
@@ -155,14 +155,13 @@ export async function runRegenSkillsCli(argv: string[], io: CliIo = processIo): 
   }
 
   try {
-    const backend = resolvePgUrl() === undefined ? 'sqlite' : 'pg'
     try {
-      if (backend === 'pg') await bootPgBackend({ migrateUrl: '' })
+      if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('regen-skills')
         throw new Error('regen-skills: no PostgreSQL database is configured (MARVEEN_PG_URL)')
       }
-      await systemJob('regen-skills-cli', () => command(flags, io, backend))()
+      await systemJob('regen-skills-cli', () => command(flags, io))()
       return 0
     } finally {
       await closePgBackend()

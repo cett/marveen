@@ -9,7 +9,6 @@ import {
   dbx, upsertMemoryLink, linkToNeighbors, runLinkMaintenance, linkMaintenanceFailedSystemically,
   WEIGHT_ROUNDING_TOLERANCE,
 } from '../db.js'
-import { dbxDialect } from '../db/facade.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 import { testDdl, useTestDb } from './helpers/with-test-db.js'
 
@@ -145,19 +144,13 @@ describe('linkToNeighbors: all of a memory\'s links or none', () => {
     const a = await addMemory('a', OVER_ONE)
     await addMemory('b', OVER_ONE)
     await addMemory('c', OVER_ONE)
-    // The second link written for `a` fails, whichever neighbour that is. Both engines count the links of `a`
-    // already written; a trigger WHEN cannot hold that subquery on PostgreSQL, so the two spell it differently.
-    if (dbxDialect() === 'pg') {
-      await testDdl(dbx, `CREATE FUNCTION fail_second_fn() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN
+    // The second link written for `a` fails, whichever neighbour that is. The trigger function counts the links of
+    // `a` already written.
+    await testDdl(dbx, `CREATE FUNCTION fail_second_fn() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN
         IF NEW.src_id = ${a} AND (SELECT COUNT(*) FROM memory_links WHERE src_id = ${a}) >= 1 THEN
           RAISE EXCEPTION 'simulated write failure';
         END IF; RETURN NEW; END $fn$;
         CREATE TRIGGER fail_second BEFORE INSERT ON memory_links FOR EACH ROW EXECUTE FUNCTION fail_second_fn()`)
-    } else {
-      await testDdl(dbx, `CREATE TRIGGER fail_second BEFORE INSERT ON memory_links
-                  WHEN NEW.src_id = ${a} AND (SELECT COUNT(*) FROM memory_links WHERE src_id = ${a}) >= 1
-                  BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`)
-    }
     await expect(linkToNeighbors(a)).rejects.toThrow(/simulated write failure/)
     expect(await links(a)).toEqual([])
   })

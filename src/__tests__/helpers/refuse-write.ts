@@ -9,7 +9,6 @@
 // Both surface the message as the message of the rejected statement, so a test asserts on the same text on both. The
 // trigger lives and dies with the test database (an in-memory database, or the clone of the baseline).
 import type { Dbx } from '../../db.js'
-import { dbxDialect } from '../../db/facade.js'
 import { testDdl } from './with-test-db.js'
 
 export interface RefuseWriteOptions {
@@ -54,5 +53,5 @@ CREATE TRIGGER ${o.name} BEFORE ${event} ON ${o.table} FOR EACH ROW${cond ? ` WH
 }
 
 export async function refuseWrite(dbx: Dbx, o: RefuseWriteOptions): Promise<void> {
-  await testDdl(dbx, refuseWriteSql(dbxDialect(), o))
+  await testDdl(dbx, refuseWriteSql('pg', o))
 }

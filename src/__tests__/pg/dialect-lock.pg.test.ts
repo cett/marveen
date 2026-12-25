@@ -28,14 +28,14 @@ describe('advisory lock: the second transaction on the same key waits for the fi
     const log: string[] = []
     il.hold('held')
     const first = dbx.tx(async (tx) => {
-      await tx.run(advisoryLockSql('lock-key-a', 'pg'))
+      await tx.run(advisoryLockSql('lock-key-a'))
       log.push('a1')
       await il.pass('held')
       log.push('a2')
     })
     await il.reached('held')
     const second = dbx.tx(async (tx) => {
-      await tx.run(advisoryLockSql('lock-key-a', 'pg'))
+      await tx.run(advisoryLockSql('lock-key-a'))
       log.push('b1')
     })
     try {
@@ -52,13 +52,13 @@ describe('advisory lock: the second transaction on the same key waits for the fi
     const il = interleave()
     il.hold('held-other')
     const first = dbx.tx(async (tx) => {
-      await tx.run(advisoryLockSql('lock-key-a', 'pg'))
+      await tx.run(advisoryLockSql('lock-key-a'))
       await il.pass('held-other')
     })
     await il.reached('held-other')
     // would hang here (and fail on the test timeout) if the key were shared
     await dbx.tx(async (tx) => {
-      await tx.run(advisoryLockSql('lock-key-b', 'pg'))
+      await tx.run(advisoryLockSql('lock-key-b'))
     })
     il.open('held-other')
     await first
@@ -71,7 +71,7 @@ describe('row lock: FOR UPDATE makes the second transaction wait for the row', (
     const log: string[] = []
     il.hold('row-held')
     const first = dbx.tx(async (tx) => {
-      await tx.get(`SELECT v FROM dl_t WHERE id = 1 ${forUpdate('pg')}`)
+      await tx.get(`SELECT v FROM dl_t WHERE id = 1 ${forUpdate()}`)
       log.push('a1')
       await il.pass('row-held')
       await tx.run('UPDATE dl_t SET v = 1 WHERE id = 1')
@@ -79,7 +79,7 @@ describe('row lock: FOR UPDATE makes the second transaction wait for the row', (
     })
     await il.reached('row-held')
     const second = dbx.tx(async (tx) => {
-      await tx.get(`SELECT v FROM dl_t WHERE id = 1 ${forUpdate('pg')}`)
+      await tx.get(`SELECT v FROM dl_t WHERE id = 1 ${forUpdate()}`)
       log.push('b1')
     })
     try {

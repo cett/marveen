@@ -10,7 +10,7 @@ let db: PgTestDb
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(createPgDbx(db.pool), 'pg')
+  setBackend(createPgDbx(db.pool))
   const now = Math.floor(Date.now() / 1000)
   const card = (id: string, tenant: string, status: string, priority: string) => db.pool.query(
     'INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ($1, $2, $3, $4, $5, $5, $6)',

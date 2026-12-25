@@ -1,6 +1,6 @@
 // A bearer token that holds the admin ROLE is not a global admin DATABASE scope.
 //
-// The main-agent token (and every other admin bearer) resolves to role `admin` in the tenant `default`, so on PostgreSQL its
+// The main-agent token (and every other admin bearer) resolves to role `admin` in the tenant `default`, so its
 // request runs as a TENANT context (`runAsRequest`: only a tenant-less admin SESSION gets the unrestricted `admin` context).
 // The installation-wide tables (system_config: settings, the model-fallback chain, the terminal-input switch, the federation
 // document; dashboard_users of every tenant) are privileged-only under row-level security, so for that context:
@@ -9,19 +9,17 @@
 //   - a read of dashboard_users silently returns ZERO rows: the admin gets `200 {"users": []}`, a false "there are no users".
 //
 // Decision (owner, 2026-11-27): the main token stays a tenant database role; these operations are done from an admin SESSION.
-// This guard only makes the refusal explicit and early: on PostgreSQL, a caller that holds the admin role but runs in a
+// This guard only makes the refusal explicit and early: a caller that holds the admin role but runs in a
 // non-privileged database context gets `403 {error: 'forbidden', code: 'admin_session_required'}` on exactly the routes below,
 // BEFORE the route runs (nothing is validated, nothing is written, nothing is read as empty). It grants nothing and removes
 // nothing: the same caller was already refused (or, for the users list, shown an empty list).
 //
 // Deliberately NOT guarded:
-//   - SQLite (no row-level security: the bearer works there, and must keep working),
 //   - a caller whose role is not `admin` (the route's own role gate answers it, with the answer it always had),
 //   - a tenant-admin SESSION on the users list (its tenant's users are a real answer, not an empty one; see `bearerOnly`),
 //   - a privileged database context (a global admin session): it passes untouched.
 
 import { currentDbContext, noteAdminScopeRefusal } from '../db/context.js'
-import { dbxDialect } from '../db/facade.js'
 import { logger } from '../logger.js'
 import { json } from './http-helpers.js'
 import { refusalRouteKey } from './rls-refusal-response.js'
@@ -74,14 +72,13 @@ function contextIsPrivileged(): boolean {
 
 /**
  * Answers 403 `admin_session_required` and returns true when the request is an admin-role caller on a guarded route whose
- * database context is not privileged (PostgreSQL only); returns false, writing nothing, in every other case. It must run INSIDE
+ * database context is not privileged; returns false, writing nothing, in every other case. It must run INSIDE
  * the request's database context (`runAsRequest`), because the decision reads that context, not the credential.
  *
  * The refusal is logged at warn and counted per route in the db-context view (`adminScopeRefusals`, apart from `rlsRefusals`: the
  * database never saw this request), so the answer does not hide a caller that keeps trying.
  */
 export function answerAdminScopeRefusal(ctx: RouteContext): boolean {
-  if (dbxDialect() !== 'pg') return false
   if (ctx.role !== 'admin') return false
   const route = adminScopeRouteFor(ctx.method, ctx.path)
   if (!route) return false

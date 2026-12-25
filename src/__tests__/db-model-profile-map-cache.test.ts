@@ -4,7 +4,7 @@
 // pg/pg-boot.pg.test.ts.
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  dbx, dbxDialect,
+  dbx,
   listModelProfileMap, getModelProfileMapEntry, setModelProfileMapEntry, upsertModelProfileMapEntry,
   clearModelProfileMapCache,
 } from '../db.js'
@@ -70,16 +70,11 @@ describe('the table written behind the cache', () => {
     expect(getModelProfileMapEntry('build_strong')?.model_id).toBe('raw-write')
   })
 
-  it('a cleared cache: SQLite reads the table as before, PostgreSQL refuses and names the loader', async () => {
+  it('a cleared cache refuses and names the loader', async () => {
     await dbx.run("UPDATE model_profile_map SET model_id = 'uncached-write' WHERE profile_id = 'build_strong'")
     clearModelProfileMapCache()
-    if (dbxDialect() === 'pg') {
-      expect(() => getModelProfileMapEntry('build_strong')).toThrow(/cache not loaded in PG mode: call loadModelProfileMapCacheAsync\(\)/)
-      expect(() => listModelProfileMap()).toThrow(/loadModelProfileMapCacheAsync/)
-    } else {
-      expect(getModelProfileMapEntry('build_strong')?.model_id).toBe('uncached-write')
-      expect(listModelProfileMap().some((r) => r.model_id === 'uncached-write')).toBe(true)
-    }
+    expect(() => getModelProfileMapEntry('build_strong')).toThrow(/cache not loaded in PG mode: call loadModelProfileMapCacheAsync\(\)/)
+    expect(() => listModelProfileMap()).toThrow(/loadModelProfileMapCacheAsync/)
     await loadModelProfileMapCacheAsync()
     expect(getModelProfileMapEntry('build_strong')?.model_id).toBe('uncached-write')
   })

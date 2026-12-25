@@ -1,14 +1,10 @@
-// SQL fragments for the few constructs that have no spelling shared by SQLite and PostgreSQL, chosen by the dialect of
-// the current backend (dbxDialect()). Where one portable spelling exists, the module SQL uses it directly (INSERT ... ON
-// CONFLICT, RETURNING); this file is the ONLY place that holds the SQLite-only spellings below.
+// SQL fragments for the constructs that need more than a plain spelling: the local day and month of an epoch, the
+// ASCII-only case folding, the row and advisory locks.
 //
 // The fragments take SQL TEXT (a column, a placeholder such as `?` or `@nowSec`) and return SQL text. They are not for
-// user input: every argument is a literal of the calling module. They must not call the database; the dialect is read
-// when the fragment is built, and the backend does not change between building and running a statement in one call.
+// user input: every argument is a literal of the calling module. They must not call the database.
 //
-// Each fragment has a DIFFERENTIAL cell (src/__tests__/pg/dialect.pg.test.ts): the same inputs on SQLite and on
-// PostgreSQL, the same output, including the edges named below.
-import { dbxDialect, type DbxDialect } from './facade.js'
+// Each fragment has a cell on a real server (src/__tests__/pg/dialect*.pg.test.ts), including the edges named below.
 
 const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const LOWER = 'abcdefghijklmnopqrstuvwxyz'
@@ -17,9 +13,9 @@ const LOWER = 'abcdefghijklmnopqrstuvwxyz'
 const ZONE_NAME = /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)*$/
 
 /**
- * The zone SQLite's 'localtime' modifier uses, named explicitly so PostgreSQL uses the SAME one: the zone of this
- * process (Intl, which follows TZ when it is set). The name is checked against ZONE_NAME before it can enter SQL text;
- * a name that PostgreSQL does not know fails loudly in the differential cell (pg_timezone_names), not as a wrong day.
+ * The zone of this process (Intl, which follows TZ when it is set), named explicitly in the SQL so the server converts in
+ * the SAME zone. The name is checked against ZONE_NAME before it can enter SQL text; a name that PostgreSQL does not know
+ * fails loudly in the cell on a real server (pg_timezone_names), not as a wrong day.
  */
 export function localTimeZone(): string {
   return checkZoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -33,93 +29,62 @@ export function checkZoneName(zone: unknown): string {
   return zone
 }
 
-function pick<T>(dialect: DbxDialect, sqlite: () => T, pg: () => T): T {
-  return dialect === 'pg' ? pg() : sqlite()
-}
-
 /**
- * The local calendar day ('YYYY-MM-DD') of an epoch-seconds expression, in the process zone.
- * SQLite: date(x, 'unixepoch', 'localtime'). PostgreSQL: the instant converted to the same zone, then formatted.
- * Edges: the 23 h and 25 h days of a DST change (the day label follows the local wall clock, not 24 h blocks), an
- * instant late on the last day of a month in UTC that is already the next day locally, NULL (stays NULL).
+ * The local calendar day ('YYYY-MM-DD') of an epoch-seconds expression: the instant converted to the process zone, then
+ * formatted. Edges: the 23 h and 25 h days of a DST change (the day label follows the local wall clock, not 24 h blocks),
+ * an instant late on the last day of a month in UTC that is already the next day locally, NULL (stays NULL).
  */
-export function epochLocalDate(x: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `date(${x}, 'unixepoch', 'localtime')`,
-    () => `to_char(to_timestamp((${x})::double precision) AT TIME ZONE '${localTimeZone()}', 'YYYY-MM-DD')`,
-  )
+export function epochLocalDate(x: string): string {
+  return `to_char(to_timestamp((${x})::double precision) AT TIME ZONE '${localTimeZone()}', 'YYYY-MM-DD')`
 }
 
 /** The local month ('YYYY-MM') of an epoch-seconds expression, in the process zone. Same edges as epochLocalDate. */
-export function epochLocalMonth(x: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `strftime('%Y-%m', ${x}, 'unixepoch', 'localtime')`,
-    () => `to_char(to_timestamp((${x})::double precision) AT TIME ZONE '${localTimeZone()}', 'YYYY-MM')`,
-  )
+export function epochLocalMonth(x: string): string {
+  return `to_char(to_timestamp((${x})::double precision) AT TIME ZONE '${localTimeZone()}', 'YYYY-MM')`
 }
 
-/** `translate()` folding A-Z to a-z and nothing else: what SQLite's NOCASE does (ASCII only), unlike PostgreSQL's lower(). */
+/** `translate()` folding A-Z to a-z and nothing else (ASCII only), unlike lower(). */
 function asciiFold(x: string): string {
   return `translate(${x}, '${UPPER}', '${LOWER}')`
 }
 
 /**
- * `a = b` ignoring ASCII case, as SQLite's `a = b COLLATE NOCASE`. PostgreSQL: both sides folded by asciiFold, so 'A' = 'a'
- * but 'Ő' <> 'ő' (lower() would fold them: the two engines would disagree on a non-ASCII value). NULL on either side is
- * unknown (not true, not false) on both. Equality only: no index use on PostgreSQL without an expression index.
+ * `a = b` ignoring ASCII case: both sides folded by asciiFold, so 'A' = 'a' but 'Ő' <> 'ő'. NULL on either side is
+ * unknown (not true, not false). Equality only: no index use without an expression index.
  */
-export function eqNoCase(a: string, b: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `${a} = ${b} COLLATE NOCASE`,
-    () => `${asciiFold(a)} = ${asciiFold(b)}`,
-  )
+export function eqNoCase(a: string, b: string): string {
+  return `${asciiFold(a)} = ${asciiFold(b)}`
 }
 
 /**
- * An ORDER BY term that sorts like SQLite's `col COLLATE NOCASE`: bytes after the ASCII fold. PostgreSQL's ORDER BY uses the
- * database collation (en_US puts punctuation, '_' and accents elsewhere), so the folded value gets COLLATE "C" (byte
- * order). Names that tie after the fold (Ab and ab) need a tie-break that is byte order too: write
+ * An ORDER BY term that sorts by bytes after the ASCII fold. A plain ORDER BY uses the database collation (en_US puts
+ * punctuation, '_' and accents elsewhere), so the folded value gets COLLATE "C" (byte order). Names that tie after the
+ * fold (Ab and ab) need a tie-break that is byte order too: write
  * `ORDER BY ${orderNoCase('c')}, ${orderBytes('c')}, id` at the call site.
  *
- * This is true for VALUES only. NULL sorts differently by default: SQLite puts NULL first in an ascending order, PostgreSQL
- * puts it last. For a nullable column write `NULLS FIRST` (SQLite's order) or `NULLS LAST` after the term at the call
- * site; both engines accept it. A NOT NULL column (dashboard_users.username) needs nothing.
+ * This is true for VALUES only. NULL sorts last in an ascending order by default: for a nullable column write
+ * `NULLS FIRST` or `NULLS LAST` after the term at the call site. A NOT NULL column (dashboard_users.username) needs
+ * nothing.
  */
-export function orderNoCase(col: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `${col} COLLATE NOCASE`,
-    () => `${asciiFold(col)} COLLATE "C"`,
-  )
+export function orderNoCase(col: string): string {
+  return `${asciiFold(col)} COLLATE "C"`
 }
 
-/** An ORDER BY term in byte order: SQLite's default BINARY collation; PostgreSQL needs COLLATE "C" for the same order. */
-export function orderBytes(col: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => col,
-    () => `${col} COLLATE "C"`,
-  )
+/** An ORDER BY term in byte order (COLLATE "C"). */
+export function orderBytes(col: string): string {
+  return `${col} COLLATE "C"`
 }
 
 /**
- * `col LIKE param ESCAPE '\'` ignoring ASCII case, as SQLite's LIKE does. PostgreSQL's LIKE is case sensitive, and ILIKE is
- * no answer (it folds with lower(), so it also folds non-ASCII: 'Ő' would match 'ő' there and not on SQLite). So on
- * PostgreSQL BOTH sides go through asciiFold: the parameter may be any pattern (no pre-folding in JS), and the fold touches
- * letters only, so the wildcards (% and _) and the backslash escape stay intact. The fragment returns the LIKE and its
- * ESCAPE clause together: an ESCAPE-less shape cannot be written, so a user text always goes through likeContains /
- * likePrefix (db/like.ts) and a "%" or "_" in it stays a literal. NULL on either side is unknown on both engines.
- * No index use on PostgreSQL without an expression index (same as eqNoCase).
+ * `col LIKE param ESCAPE '\'` ignoring ASCII case. LIKE is case sensitive and ILIKE is no answer (it folds with lower(),
+ * so it also folds non-ASCII: 'Ő' would match 'ő'). So BOTH sides go through asciiFold: the parameter may be any pattern
+ * (no pre-folding in JS), and the fold touches letters only, so the wildcards (% and _) and the backslash escape stay
+ * intact. The fragment returns the LIKE and its ESCAPE clause together: an ESCAPE-less shape cannot be written, so a user
+ * text always goes through likeContains / likePrefix (db/like.ts) and a "%" or "_" in it stays a literal. NULL on either
+ * side is unknown. No index use without an expression index (same as eqNoCase).
  */
-export function likeNoCase(col: string, param: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `${col} LIKE ${param} ESCAPE '\\'`,
-    () => `${asciiFold(col)} LIKE ${asciiFold(param)} ESCAPE '\\'`,
-  )
+export function likeNoCase(col: string, param: string): string {
+  return `${asciiFold(col)} LIKE ${asciiFold(param)} ESCAPE '\\'`
 }
 
 /**
@@ -127,64 +92,51 @@ export function likeNoCase(col: string, param: string, dialect: DbxDialect = dbx
  * finds 'Őz'. The accent itself still counts ('oz' does not find 'őz'), and % / _ stay literal as in likeNoCase.
  * NOT for identifier matches (keys, refs, user names, the purge of a peer's messages): those keep likeNoCase /
  * eqNoCase, where 'Őr' and 'őr' are two different names.
- * Limit: PostgreSQL's lower() follows the database's LC_CTYPE. Under C / POSIX only ASCII folds (the preflight warns
- * about such a database). SQLite: a plain LIKE, which folds A-Z only, so accented letters keep their case there.
+ * Limit: lower() follows the database's LC_CTYPE. Under C / POSIX only ASCII folds (the preflight warns about such a
+ * database).
  */
-export function searchNoCase(col: string, param: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `${col} LIKE ${param} ESCAPE '\\'`,
-    () => `lower(${col}) LIKE lower(${param}) ESCAPE '\\'`,
-  )
+export function searchNoCase(col: string, param: string): string {
+  return `lower(${col}) LIKE lower(${param}) ESCAPE '\\'`
 }
 
 /**
  * The distinct values of `col` within a group as one comma separated text (an aggregate: use it in a GROUP BY query).
- * SQLite: GROUP_CONCAT(DISTINCT col), which cannot take a separator together with DISTINCT, so the default ',' it is.
- * PostgreSQL: string_agg(DISTINCT (col)::text, ','). NULLs are skipped on both and a group with no value is NULL on both;
- * an integer column comes out as its decimal text on both; an empty string is a value and counts. The ORDER of the
- * values is NOT portable (SQLite: the engine's choice, PostgreSQL: sorted, because DISTINCT sorts): a caller that
- * needs an order splits and sorts, and a value that contains a comma is indistinguishable from two values on both.
+ * NULLs are skipped and a group with no value is NULL; an integer column comes out as its decimal text; an empty string is
+ * a value and counts. The values come sorted (DISTINCT sorts), and a value that contains a comma is indistinguishable
+ * from two values.
  */
-export function groupConcatDistinct(col: string, dialect: DbxDialect = dbxDialect()): string {
-  return pick(
-    dialect,
-    () => `GROUP_CONCAT(DISTINCT ${col})`,
-    () => `string_agg(DISTINCT (${col})::text, ',')`,
-  )
+export function groupConcatDistinct(col: string): string {
+  return `string_agg(DISTINCT (${col})::text, ',')`
 }
 
 /**
- * The row lock of a SELECT: `FOR UPDATE` on PostgreSQL, '' on SQLite (one connection, the transaction itself is the lock).
- * It is the LAST clause of the statement (after ORDER BY and LIMIT). Inside a transaction body only: a lock taken outside
- * one is released at once.
+ * The row lock of a SELECT. It is the LAST clause of the statement (after ORDER BY and LIMIT). Inside a transaction body
+ * only: a lock taken outside one is released at once.
  */
-export function forUpdate(dialect: DbxDialect = dbxDialect()): string {
-  return pick(dialect, () => '', () => 'FOR UPDATE')
+export function forUpdate(): string {
+  return 'FOR UPDATE'
 }
 
 /**
- * The weaker row lock of a SELECT whose rows are UPDATEd (no key column) later in the transaction: `FOR NO KEY UPDATE` on
- * PostgreSQL, '' on SQLite. It is the lock such an UPDATE takes anyway, taken at the read. Unlike forUpdate it does not
- * hold up an insert that references the row (the foreign key check takes FOR KEY SHARE), so it adds no wait and no
- * deadlock with the writers of child rows. Same placement rules as forUpdate.
+ * The weaker row lock of a SELECT whose rows are UPDATEd (no key column) later in the transaction. It is the lock such an
+ * UPDATE takes anyway, taken at the read. Unlike forUpdate it does not hold up an insert that references the row (the
+ * foreign key check takes FOR KEY SHARE), so it adds no wait and no deadlock with the writers of child rows. Same
+ * placement rules as forUpdate.
  */
-export function forNoKeyUpdate(dialect: DbxDialect = dbxDialect()): string {
-  return pick(dialect, () => '', () => 'FOR NO KEY UPDATE')
+export function forNoKeyUpdate(): string {
+  return 'FOR NO KEY UPDATE'
 }
 
 const ADVISORY_KEY = /^[a-z0-9:_-]+$/
 
 /**
  * A transaction-scoped advisory lock, as the SQL text of ONE statement the caller runs first in the transaction: the lock is
- * held until COMMIT or ROLLBACK and another transaction on the same key waits for it. PostgreSQL:
- * `SELECT pg_advisory_xact_lock(hashtext('key'))`. SQLite: '' (the one connection already serializes the transactions); the
- * caller skips an empty statement. The key is a literal of the calling module (lower-case letters, digits, ':', '_', '-'),
- * checked here, never user input.
+ * held until COMMIT or ROLLBACK and another transaction on the same key waits for it. The key is a literal of the calling
+ * module (lower-case letters, digits, ':', '_', '-'), checked here, never user input.
  */
-export function advisoryLockSql(key: string, dialect: DbxDialect = dbxDialect()): string {
+export function advisoryLockSql(key: string): string {
   if (!ADVISORY_KEY.test(key)) throw new Error(`dialect: the advisory lock key ${JSON.stringify(key)} is not a plain key`)
-  return pick(dialect, () => '', () => `SELECT pg_advisory_xact_lock(hashtext('${key}'))`)
+  return `SELECT pg_advisory_xact_lock(hashtext('${key}'))`
 }
 
 /**
@@ -196,20 +148,14 @@ export const ADVISORY_PREFIXES = ['bgtask:', 'approval:', 'channel:', 'skill-usa
 export type AdvisoryPrefix = (typeof ADVISORY_PREFIXES)[number]
 
 /**
- * A transaction-scoped advisory lock on a keyed value, as ONE statement the caller runs first in the transaction:
- * `SELECT pg_advisory_xact_lock(hashtext(?))`, bound to the prefix plus the id. The id is a bound parameter, never part of the
- * statement text, so no id can change the SQL. On SQLite it returns null (the one connection already serializes the
- * transactions); the caller skips a null.
+ * A transaction-scoped advisory lock on a keyed value, as ONE statement the caller runs first in the transaction, bound to
+ * the prefix plus the id. The id is a bound parameter, never part of the statement text, so no id can change the SQL.
  */
-export function advisoryLockKeyed(
-  prefix: AdvisoryPrefix,
-  id: string,
-  dialect: DbxDialect = dbxDialect(),
-): { sql: string; params: string[] } | null {
+export function advisoryLockKeyed(prefix: AdvisoryPrefix, id: string): { sql: string; params: string[] } {
   if (!(ADVISORY_PREFIXES as readonly string[]).includes(prefix)) {
     throw new Error(`dialect: the advisory key prefix ${JSON.stringify(prefix)} is not a known prefix`)
   }
-  return pick(dialect, () => null, () => ({ sql: 'SELECT pg_advisory_xact_lock(hashtext(?))', params: [prefix + id] }))
+  return { sql: 'SELECT pg_advisory_xact_lock(hashtext(?))', params: [prefix + id] }
 }
 
 /**

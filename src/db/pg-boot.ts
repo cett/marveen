@@ -280,7 +280,7 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
   }
 
   try {
-    useDbxBackend(createPgDbx(pool), 'pg')
+    useDbxBackend(createPgDbx(pool))
     switched = true
     // after the switch: a cache belongs to the epoch the switch started
     // The caches hold every tenant's rows (system_config is privileged-only, agent_settings is a tenant table): read them

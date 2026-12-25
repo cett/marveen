@@ -24,8 +24,13 @@ vi.mock('../../config.js', async (importOriginal) => ({ ...(await importOriginal
 
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { closePgBackend, listAgentSettingsByKey, listSystemConfig } from '../../db.js'
-import { dbxDialect } from '../../db/facade.js'
+import { dbx } from '../../db/facade.js'
+import { runAs } from '../../db/context.js'
 import { bootProcessDatabase } from '../../process-db-boot.js'
+
+/** The server behind the facade: throws before a boot, so it proves that the boot installed a PostgreSQL backend. */
+const serverVersion = async (): Promise<string> =>
+  (await runAs.system('boot-probe', () => dbx.get<{ v: string }>('SELECT version() AS v')))!.v
 
 let pgDb: PgTestDb
 
@@ -53,14 +58,14 @@ describe('the database part of the process boot reaches ready on PostgreSQL', ()
   it('bootProcessDatabase resolves to pg, opens no SQLite handle, and the caches answer', async () => {
     const backend = await bootProcessDatabase()
     expect(backend).toBe('pg')
-    expect(dbxDialect()).toBe('pg')
+    expect(await serverVersion()).toMatch(/^PostgreSQL/)
     expect(() => listAgentSettingsByKey('context_guard')).not.toThrow()
     expect(() => listSystemConfig()).not.toThrow()
   }, 120000)
 
-  it('no source file was renamed: every retire source is still in place with no .deprecated sibling', () => {
+  it('no source file was renamed: every retire source is still in place with no .deprecated sibling', async () => {
     // the boot must have run (not refused before it): without this, the file check passes vacuously
-    expect(dbxDialect()).toBe('pg')
+    expect(await serverVersion()).toMatch(/^PostgreSQL/)
     for (const f of RETIRE_SOURCES) {
       expect(existsSync(join(STORE, f)), `${f} must stay in place on PostgreSQL`).toBe(true)
       expect(existsSync(join(STORE, `${f}.deprecated`)), `${f}.deprecated must not exist`).toBe(false)

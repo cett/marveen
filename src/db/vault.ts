@@ -715,7 +715,7 @@ export async function createApprovalOnce(params: Parameters<typeof createApprova
     // SELECT and the COUNT of the second one see the first one's insert. The tenant is part of the key, and the three values
     // are one JSON array, so no two keys can be the same text by a separator.
     const lock = advisoryLockKeyed('approval:', advisoryKeyOf(params.agent_id, tenant, params.category))
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     const now = nowSeconds()
     const same = await tx.get<Approval>(`
       SELECT * FROM approvals

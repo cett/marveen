@@ -55,7 +55,7 @@ async function guard(method: string, path: string, who: Who): Promise<{ refused:
   return { refused, out }
 }
 
-beforeEach(() => { useDbxBackend(stubBackend, 'pg'); resetDbContextStats(); loggerMock.warn.mockClear() })
+beforeEach(() => { useDbxBackend(stubBackend); resetDbContextStats(); loggerMock.warn.mockClear() })
 afterEach(() => { useDbxBackend(null) })
 
 const GUARDED: Array<[string, string]> = [

@@ -87,7 +87,7 @@ function reportPurge(removed: readonly string[]): void {
 export async function purgeInertSettings(): Promise<string[]> {
   const removed = await dbx.tx(async (tx) => {
     const lock = advisoryLockKeyed('sysconfig:', INERT_PURGE_MARKER_KEY)
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     if ((await tx.get('SELECT value FROM system_config WHERE key = ?', INERT_PURGE_MARKER_KEY)) !== undefined) return [] as string[]
     const now = Math.floor(Date.now() / 1000)
     const done: string[] = []

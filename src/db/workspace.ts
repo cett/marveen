@@ -10,12 +10,12 @@
 //   binary ≤ 16 MB
 
 import { randomBytes } from 'node:crypto'
-import { dbx, dbxDialect, type Tx } from './facade.js'
+import { dbx, type Tx } from './facade.js'
 import { advisoryKeyOf, advisoryLockKeyed, forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
 import { blobToVectorLiteral, generateEmbedding, floatsToBlob } from './vector.js'
 import { logger } from '../logger.js'
-import { ftsEscape, ftsAllTerms, FTS_MATCH, PG_FTS_CONFIG, PG_PHRASE_VERIFY_CHARS, pgRankSql, pgCandidateTsq, pgPhraseIn, pgWordsAnd } from './fts.js'
+import { PG_FTS_CONFIG,PG_PHRASE_VERIFY_CHARS, pgRankSql, pgCandidateTsq, pgPhraseIn, pgWordsAnd } from './fts.js'
 
 // -- PostgreSQL search (phase 3, c5; 6a W2) ----------------------------------------------------------------------------
 // The query is a tsquery over the generated index (migration 0006). The candidate is the position-free tsquery of the
@@ -37,7 +37,7 @@ function pgInTitleOrContent(q: string): { sql: string; params: unknown[] } {
 
 /**
  * The verification of the list search: every word of `q` (the words that count, fts.ts pgWordsAnd) passes the text check.
- * A hyphenated word is one phrase (its parts adjacent), as on SQLite; the candidate (pgCandidateTsq) only narrows the rows
+ * A hyphenated word is one phrase (its parts adjacent); the candidate (pgCandidateTsq) only narrows the rows
  * and does not check adjacency.
  */
 function pgWordsVerify(q: string): { sql: string; params: unknown[] } {
@@ -225,9 +225,9 @@ export async function saveWorkspaceDoc(input: SaveWorkspaceDocInput): Promise<Wo
 
   // The embedding arrives precomputed (input.embedding_blob), so nothing slow runs inside the transaction. The
   // lookup, the write and the vec sync are one unit. What keeps a concurrent save of the same (agent_id, doc_key) from
-  // interleaving between the existence check and the UPDATE/INSERT is, on SQLite, the facade's transaction lock. On
-  // PostgreSQL (one connection per transaction, READ COMMITTED, no global lock) it is a transaction-scoped advisory lock
-  // on (agent_id, doc_key), taken first: a row lock cannot do it, because the row may not exist yet. Without it two
+  // interleaving between the existence check and the UPDATE/INSERT (one connection per transaction, READ COMMITTED,
+  // no global lock) is a transaction-scoped advisory lock on (agent_id, doc_key), taken first: a row lock cannot do
+  // it, because the row may not exist yet. Without it two
   // creates of a new key both found nothing and the second hit the unique index, and two updates were last-writer-wins
   // on the whole row. A save without a doc_key is always a new row and takes no lock.
   const lock = input.doc_key ? advisoryLockKeyed('workspace-doc:', advisoryKeyOf(input.agent_id, input.doc_key)) : null
@@ -305,10 +305,6 @@ export async function getWorkspaceDocBlob(id: string): Promise<Buffer | null> {
   return row?.content_blob ?? null
 }
 
-// Escape FTS5 special characters to prevent query-syntax errors on user
-// input. Wraps the term in double quotes so it is treated as a phrase, not
-// as FTS5 operators -- mirrors db/artifacts.ts's ftsEscape.
-
 export interface WorkspaceDocSearchResult {
   id: string
   title: string
@@ -319,13 +315,13 @@ export interface WorkspaceDocSearchResult {
   doc_key: string | null
   created_at: number
   updated_at: number
-  /** Match-highlighted excerpt of the best-matching column; null when that column is empty (FTS5 snippet() gives NULL). */
+  /** Match-highlighted excerpt of the best-matching column; null when that column is empty. */
   snippet: string | null
 }
 
 /**
- * Full-text search over workspace_docs (title + content), joined back from
- * the workspace_docs_fts external-content index (migration 0040).
+ * Full-text search over workspace_docs (title + content) on the generated
+ * tsvector column.
  *
  * Tenant isolation is the critical property here -- this exists specifically
  * to bring workspace_docs into memory search, and the explicit
@@ -342,29 +338,13 @@ export async function searchWorkspaceDocs(
   opts: { agentId?: string; tenantId?: string; limit: number },
 ): Promise<WorkspaceDocSearchResult[]> {
   const { where, params } = workspaceDocsWhere({ agentId: opts.agentId, tenantId: opts.tenantId }, 'wd.')
-  if (dbxDialect() === 'pg') {
-    const cand = pgCandidateTsq(q)
-    if (!cand) return []
-    // the phrase is checked in the title and in the content, each on its own (a phrase never runs from one into the other);
-    // a binary content is no text
-    const phr = pgPhraseTsq(q)
-    const match = pgMatch({ sql: `wd.fts @@ (${phr.sql})`, params: phr.params }, pgInTitleOrContent(q))
-    return (await pgWorkspaceSearch(cand, where, params, { limit: opts.limit }, match)) as unknown as WorkspaceDocSearchResult[]
-  }
-  return dbx.all<WorkspaceDocSearchResult>(`
-    SELECT wd.id, wd.title, wd.agent_id, wd.tenant_id, wd.type,
-           wd.task_ref, wd.doc_key, wd.created_at, wd.updated_at,
-           snippet(workspace_docs_fts, -1, '[', ']', '...', 15) AS snippet
-    ${ftsFrom(where)}
-    ORDER BY rank
-    LIMIT ?
-  `, ...params, ftsEscape(q), opts.limit)
-}
-
-// The one place that joins the FTS index to workspace_docs (alias wd): `where` is a workspaceDocsWhere(.., 'wd.')
-// clause; the MATCH expression is the last bind parameter.
-function ftsFrom(where: string): string {
-  return `FROM workspace_docs_fts JOIN workspace_docs wd ON wd.rowid = workspace_docs_fts.rowid ${where} AND ${FTS_MATCH.workspace}`
+  const cand = pgCandidateTsq(q)
+  if (!cand) return []
+  // the phrase is checked in the title and in the content, each on its own (a phrase never runs from one into the other);
+  // a binary content is no text
+  const phr = pgPhraseTsq(q)
+  const match = pgMatch({ sql: `wd.fts @@ (${phr.sql})`, params: phr.params }, pgInTitleOrContent(q))
+  return (await pgWorkspaceSearch(cand, where, params, { limit: opts.limit }, match)) as unknown as WorkspaceDocSearchResult[]
 }
 
 /**
@@ -375,7 +355,7 @@ function ftsFrom(where: string): string {
  *
  * Same tenant-isolation contract as searchWorkspaceDocs: the ANN hit set is
  * joined back to workspace_docs with the SAME SQL-level tenant/agent WHERE
- * clause, so a vec0 hit can never surface a row outside the caller's scope.
+ * clause, so a vector hit can never surface a row outside the caller's scope.
  */
 /**
  * The vector hits of a query embedding on PostgreSQL (phase 3, step 6b, c5): the tenant, the agent and the binary guard
@@ -492,47 +472,29 @@ function workspaceDocsWhere(filter: ListWorkspaceDocsFilter, alias = ""): { wher
 export interface WorkspaceDocSearchHit extends WorkspaceDoc {
   /**
    * The matching excerpt of the column that matched best (the title for a title-only hit), the hit words between
-   * [ and ]. SQLite gives NULL when that column is empty, so a consumer must cope with null.
+   * [ and ]. NULL when that column is empty, so a consumer must cope with null.
    */
   snippet: string | null
 }
 
 /**
- * Content search for the Workspace Docs list: full-text over title and content (workspace_docs_fts), every word
+ * Content search for the Workspace Docs list: full-text over title and content, every word
  * of `q` required, best match first, combined with the same filters the list takes and paged the same way.
  * `filter.tenantId` is applied in SQL like everywhere else, so a tenant's search never sees another tenant's
  * documents; `undefined`/`null` means no tenant filter and is for an already verified admin caller only.
  * Rows carry metadata and a snippet, never the body. Binary documents have no text and so no hits.
  */
 export async function searchWorkspaceDocsPage(q: string, filter: ListWorkspaceDocsFilter): Promise<{ items: WorkspaceDocSearchHit[]; total: number }> {
-  if (dbxDialect() === 'pg') {
-    const t = pgCandidateTsq(q)
-    if (!t) return { items: [], total: 0 }
-    const m = pgMatch(pgWordsPhrase(q), pgWordsVerify(q))
-    const { where, params } = workspaceDocsWhere(filter, 'wd.')
-    const total = Number(((await dbx.get(
-      `SELECT COUNT(*) AS n FROM workspace_docs wd, LATERAL (SELECT ${t.sql} AS q) qq ${where} AND ${m.sql}`,
-      ...t.params, ...params, ...m.params,
-    )) as { n: number } | undefined)?.n ?? 0)
-    const rows = await pgWorkspaceSearch(t, where, params, { limit: filter.limit, offset: filter.offset }, m)
-    return { items: rows.map((r) => ({ ...rowToDocMeta(r), snippet: r.snippet })), total }
-  }
-  const match = ftsAllTerms(q)
-  if (!match) return { items: [], total: 0 }
+  const t = pgCandidateTsq(q)
+  if (!t) return { items: [], total: 0 }
+  const m = pgMatch(pgWordsPhrase(q), pgWordsVerify(q))
   const { where, params } = workspaceDocsWhere(filter, 'wd.')
-  const from = ftsFrom(where)
-  const total = ((await dbx.get(`SELECT COUNT(*) AS n ${from}`, ...params, match)) as { n: number }).n
-  let sql = `SELECT wd.id, wd.agent_id, wd.tenant_id, wd.doc_key, wd.title, wd.content_type, wd.type, wd.task_ref,
-                    wd.size_bytes, wd.created_at, wd.updated_at, wd.last_accessed_at,
-                    snippet(workspace_docs_fts, -1, '[', ']', '...', 15) AS snippet
-             ${from} ORDER BY rank, wd.updated_at DESC`
-  const pageParams: unknown[] = [...params, match]
-  if (filter.limit && filter.limit > 0) {
-    sql += ' LIMIT ?'; pageParams.push(filter.limit)
-    if (filter.offset && filter.offset > 0) { sql += ' OFFSET ?'; pageParams.push(filter.offset) }
-  }
-  const rows = (await dbx.all(sql, ...pageParams)) as (DbRow & { snippet: string | null })[]
-  return { items: rows.map(r => ({ ...rowToDocMeta(r), snippet: r.snippet })), total }
+  const total = Number(((await dbx.get(
+    `SELECT COUNT(*) AS n FROM workspace_docs wd, LATERAL (SELECT ${t.sql} AS q) qq ${where} AND ${m.sql}`,
+    ...t.params, ...params, ...m.params,
+  )) as { n: number } | undefined)?.n ?? 0)
+  const rows = await pgWorkspaceSearch(t, where, params, { limit: filter.limit, offset: filter.offset }, m)
+  return { items: rows.map((r) => ({ ...rowToDocMeta(r), snippet: r.snippet })), total }
 }
 
 export async function listWorkspaceDocs(filter: ListWorkspaceDocsFilter): Promise<WorkspaceDoc[]> {
@@ -566,9 +528,9 @@ export interface PatchWorkspaceDocInput {
 
 export async function patchWorkspaceDoc(id: string, patch: PatchWorkspaceDocInput): Promise<WorkspaceDoc | null> {
   // Read-modify-write: the merge below depends on the row as read, so the read and the UPDATE share one transaction.
-  // SQLite: the facade's transaction lock makes that enough. PostgreSQL (READ COMMITTED, one connection per transaction,
-  // no global lock): the FIRST read takes the row lock, so a concurrent patch waits here and merges onto the committed
-  // result instead of writing a stale merge over it (a full-column UPDATE would drop the other patch's fields).
+  // The transaction alone is not enough (READ COMMITTED, one connection per transaction, no global lock): the FIRST
+  // read takes the row lock, so a concurrent patch waits here and merges onto the committed result instead of writing
+  // a stale merge over it (a full-column UPDATE would drop the other patch's fields).
   return dbx.tx(async (tx) => {
     const existing = await tx.get<DbRow>(`SELECT * FROM workspace_docs WHERE id = ? ${forUpdate()}`, id)
     if (!existing) return null
@@ -687,48 +649,17 @@ export async function sweepExpiredWorkspaceDocs(ttlDays: number): Promise<number
   const ttlSeconds = ttlDays * 86400
   const now = Math.floor(Date.now() / 1000)
 
-  // PostgreSQL: one statement, with the conditions on the deleted table itself. There is no global transaction lock
-  // here (READ COMMITTED), so ids collected first can be stale by the time they are deleted: a document saved in between
-  // was deleted anyway, or kept without its embedding. A single DELETE waits for a row that a save holds and then
+  // One statement, with the conditions on the deleted table itself. There is no global transaction lock here (READ
+  // COMMITTED), so ids collected first can be stale by the time they are deleted: a document saved in between was
+  // deleted anyway, or kept without its embedding. A single DELETE waits for a row that a save holds and then
   // evaluates the conditions again on the committed version. The embedding goes with its row (ON DELETE CASCADE,
   // migration 0007), so it is removed for exactly the deleted documents.
-  if (dbxDialect() === 'pg') {
-    const res = await dbx.run(`
-      DELETE FROM workspace_docs
-      WHERE content_type != 'binary'
-        AND (? - updated_at) > ?
-        AND (task_ref IS NULL
-             OR EXISTS (SELECT 1 FROM kanban_cards kc WHERE kc.id = workspace_docs.task_ref AND kc.status = 'done'))
-    `, now, ttlSeconds)
-    return res.changes
-  }
-
-  // SQLite: the facade's transaction lock keeps writers out. The id collection and the deletes share one transaction,
-  // so the vec index (no foreign key there) is cleaned for exactly the rows the DELETE removes.
-  return dbx.tx(async (tx) => {
-    // Collect IDs to delete first (so we can clean vec index).
-    const toDelete = await tx.all<{ id: string }>(`
-      SELECT wd.id FROM workspace_docs wd
-      LEFT JOIN kanban_cards kc ON kc.id = wd.task_ref
-      WHERE
-        (wd.task_ref IS NULL OR kc.status = 'done')
-        AND (? - wd.updated_at) > ?
-        AND wd.content_type != 'binary'
-    `, now, ttlSeconds)
-
-    if (!toDelete.length) return 0
-
-    await tx.run(`
-      DELETE FROM workspace_docs
-      WHERE id IN (
-        SELECT wd.id FROM workspace_docs wd
-        LEFT JOIN kanban_cards kc ON kc.id = wd.task_ref
-        WHERE
-          (wd.task_ref IS NULL OR kc.status = 'done')
-          AND (? - wd.updated_at) > ?
-          AND wd.content_type != 'binary'
-      )
-    `, now, ttlSeconds)
-    return toDelete.length
-  })
+  const res = await dbx.run(`
+    DELETE FROM workspace_docs
+    WHERE content_type != 'binary'
+      AND (? - updated_at) > ?
+      AND (task_ref IS NULL
+           OR EXISTS (SELECT 1 FROM kanban_cards kc WHERE kc.id = workspace_docs.task_ref AND kc.status = 'done'))
+  `, now, ttlSeconds)
+  return res.changes
 }

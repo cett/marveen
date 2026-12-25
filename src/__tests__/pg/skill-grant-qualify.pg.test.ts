@@ -13,7 +13,7 @@ import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 let db: PgTestDb
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg') // the facade runs as the app role: row-level security binds every call
+  setBackend(db.appDbx()) // the facade runs as the app role: row-level security binds every call
 })
 afterAll(async () => {
   setBackend(null)

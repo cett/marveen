@@ -3,7 +3,7 @@
 
 import { logger } from '../logger.js'
 import { getEffectiveSettingValue } from '../settings-store.js'
-import { dbx, dbxDialect, type SqlOps } from './facade.js'
+import { dbx, type SqlOps } from './facade.js'
 import { advisoryKeyOf, advisoryLockKeyed, epochLocalDate, epochLocalMonth, searchNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { upsertOtelSpan } from './observability.js'
@@ -111,16 +111,15 @@ function toolCallRowFromSpan(span: OtelSpanRow, id: number): ToolCallLogRow {
   }
 }
 
-/** The column that orders otel_spans by insertion: SQLite's rowid, the identity column on PostgreSQL (which has no rowid). */
-export const spanInsertionColumn = (): string => (dbxDialect() === 'pg' ? 'seq' : 'rowid')
+/** The column that orders otel_spans by insertion: the identity column. */
+export const spanInsertionColumn = (): string => 'seq'
 
 export async function getRecentToolCalls(sinceSecs: number): Promise<ToolCallLogRow[]> {
   const cutoffMs = Date.now() - sinceSecs * 1000
   // Ordered by the insertion order of the row, not the derived start_ms:
   // start_ms is computed as end_ms - duration_ms, so two calls logged a
   // millisecond apart with very different durations can invert on start_ms
-  // alone. The rowid (SQLite) or the identity column seq (PostgreSQL, the table
-  // has no rowid) matches the old tool_call_log's autoincrement-id ordering,
+  // alone. The identity column seq matches the old tool_call_log's autoincrement-id ordering,
   // which is what callers actually rely on (calls in the order they happened).
   const insertionOrder = spanInsertionColumn()
   const rows = await dbx.all<OtelSpanRow>(`SELECT trace_id, span_id, agent_id, operation, start_ms, end_ms, status, attributes
@@ -239,7 +238,7 @@ export async function logSkillUsage(
   // No unique index can express the sliding window, so the lock is what serializes them; the statement is unchanged.
   const lock = advisoryLockKeyed('skill-usage:', advisoryKeyOf(agentId, skillName))
   const res = await dbx.tx(async (tx) => {
-    if (lock) await tx.run(lock.sql, ...lock.params)
+    await tx.run(lock.sql, ...lock.params)
     return tx.run(`INSERT INTO skill_usage (agent_id, skill_name, trigger_type, session_id, created_at, source, tenant_id)
      SELECT ?, ?, ?, ?, ?, ?, ?
       WHERE NOT EXISTS (
@@ -1085,8 +1084,8 @@ function buildShadowWhere(f: ShadowLogFilter): { sql: string; params: unknown[] 
   if (f.role) { clauses.push('role = ?'); params.push(f.role) }
   if (f.permission) { clauses.push('permission = ?'); params.push(f.permission) }
   if (f.route) {
-    // A plain substring test: no LIKE wildcard in the input is special. PostgreSQL has no instr().
-    clauses.push(dbxDialect() === 'pg' ? 'strpos(route, ?) > 0' : 'instr(route, ?) > 0')
+    // A plain substring test: no LIKE wildcard in the input is special.
+    clauses.push('strpos(route, ?) > 0')
     params.push(f.route)
   }
   if (f.from !== undefined) { clauses.push('ts >= ?'); params.push(f.from) }

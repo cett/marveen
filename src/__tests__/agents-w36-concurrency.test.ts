@@ -7,7 +7,6 @@ import {
   getAgentConversationThreads, upsertBlackboard, markBlackboardStale, findBlackboardRowByAgent,
   listBlackboardHistory, setTenantAgentAvailability, resolveAgentOwningTenantId,
 } from '../db.js'
-import { dbxDialect } from '../db/facade.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { useTestDb, testDbMode, testDdl } from './helpers/with-test-db.js'
@@ -23,9 +22,9 @@ beforeEach(async () => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-// A failure injection is dropped by its own name: PostgreSQL names the table too.
+// A failure injection is dropped by its own name and its table.
 const dropRefuse = (name: string, table: string): Promise<unknown> =>
-  testDdl(dbx, dbxDialect() === 'pg' ? `DROP TRIGGER ${name} ON ${table}` : `DROP TRIGGER ${name}`)
+  testDdl(dbx, `DROP TRIGGER ${name} ON ${table}`)
 
 function spyFacade(): string[] {
   const seen: string[] = []

@@ -2,7 +2,7 @@
 // is a closed whitelist: the table and column names below are never taken from
 // the fleet file, only the values are.
 
-import { dbx, dbxDialect, type Dbx, type SqlOps, type Tx } from './facade.js'
+import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 
 type Row = Record<string, unknown>
 type RowLike = object
@@ -142,23 +142,11 @@ export async function listEnabledTenantIds(ops: SqlOps = dbx): Promise<string[]>
 }
 
 /**
- * Rebuild the full-text index of `memories` after a bulk insert. SQLite only, by design: on PostgreSQL the index is the
- * generated column `memories.fts` (migration 0004), which the server maintains, so a bulk insert is
- * indexed as it lands and there is nothing to rebuild. The call does nothing there (the FTS5 statement would not exist).
- * `ops` is the transaction handle of a caller that holds one, `dbx` otherwise.
- */
-export async function rebuildMemoriesFts(ops: SqlOps = dbx): Promise<void> {
-  if (dbxDialect() === 'pg') return
-  await ops.run("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
-}
-
-/**
  * Run `fn` in one transaction; any throw or rejection rolls every write back. It does not wait for another transaction:
  * on PostgreSQL two imports can overlap, and running one at a time is the caller's job (see `importFleetRows`). The body
  * keeps a connection from BEGIN to COMMIT: only calls on the handle and pure row policy in it, no other I/O. `fn`
- * receives the transaction handle and every database call of the body runs on it: on Postgres a call on the outer
- * `dbx` inside a transaction body is refused (the strict rule), and on SQLite a call without the handle would only
- * work through the facade's ambient scope.
+ * receives the transaction handle and every database call of the body runs on it: a call on the outer
+ * `dbx` inside a transaction body is refused (the strict rule).
  */
 export async function inFleetImportTransaction(fn: (tx: Tx) => Promise<void>): Promise<void> {
   await dbx.tx(async (tx) => { await fn(tx) })

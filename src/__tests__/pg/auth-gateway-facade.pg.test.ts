@@ -14,7 +14,7 @@ let db: PgTestDb
 let idA = 0 // the id of User-A in the current test (the sequence moves on, so never a literal)
 beforeAll(async () => {
   db = await createPgTestDb()
-  setBackend(db.appDbx(), 'pg') // the facade now runs as the app role: row-level security binds every call
+  setBackend(db.appDbx()) // the facade now runs as the app role: row-level security binds every call
 })
 afterAll(async () => {
   setBackend(null)
