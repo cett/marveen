@@ -1,12 +1,13 @@
 // Deciding an approval is an admin's act. read_only and viewer see approvals (approvals:read) and never
 // decide one, not even one of their own tenant: the PATCH is refused at the permission gate (403) and the
-// request stays pending. Real in-memory database, the gate chain of web.ts in miniature; an admin goes
+// request stays pending. Real database, the gate chain of web.ts in miniature; an admin goes
 // through the real route and resolves the request.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
-import { initDatabase, createTenant, createApproval, getApproval } from '../db.js'
+import { createTenant, createApproval, getApproval } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import type { AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { hasPermission, ALL_ROLES } from '../web/rbac.js'
@@ -30,11 +31,9 @@ async function callAs(auth: AuthResult, method: string, path: string, body?: unk
   const decision = checkPermission(auth, method, url.pathname)
   if (!decision.allowed) return { status: decision.status, body: { error: 'denied', reason: decision.reason } as Record<string, unknown> }
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -53,8 +52,9 @@ async function callAs(auth: AuthResult, method: string, path: string, body?: unk
   return out
 }
 
+useTestDb()
+
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await createApproval({ id: 'appr-acme', agent_id: 'alpha', category: 'deploy', action_description: 'acme deploy', tenant_id: 'acme' })
   await createApproval({ id: 'appr-default', agent_id: 'alpha', category: 'deploy', action_description: 'default deploy', tenant_id: 'default' })

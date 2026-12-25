@@ -1,27 +1,49 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { rmSync } from 'node:fs'
 
 // tenant_channel_bindings (migration 0064): which tenant an incoming source belongs to.
-// Real SQLite, fresh module instance per test (STORE_DIR is resolved at import time).
-let dbMod: typeof import('../db.js')
-let storeDir: string
+// Runs on PostgreSQL (PORTED). deleteTenant also purges the tenant's vault.json entries, so the store directory is a
+// throwaway one, set before the first import (STORE_DIR is resolved at import time).
+const storeDir = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { join } = require('node:path')
+  const dir: string = mkdtempSync(join(tmpdir(), 'db-tenant-bindings-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return dir
+})
+
+import * as dbMod from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'db-tenant-bindings-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  dbMod.initDatabase(':memory:')
   await dbMod.createTenant('acme', 'Acme')
   await dbMod.createTenant('beta', 'Beta')
 })
 
-afterEach(() => {
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
+
+/** Writes the recorded active context of an agent, replacing an earlier one. */
+const putContext = (agent: string, tenant: string, status: string, updatedAt: number = Math.floor(Date.now() / 1000)) =>
+  dbx.run(
+    `INSERT INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (agent_id) DO UPDATE SET tenant_id = excluded.tenant_id, status = excluded.status, updated_at = excluded.updated_at`,
+    agent, tenant, status, updatedAt,
+  )
+
+const contextAgents = async () =>
+  ((await dbx.all('SELECT agent_id FROM agent_tenant_context ORDER BY agent_id')) as { agent_id: string }[]).map(r => r.agent_id)
+
+const enableAgent = (tenant: string, agent: string) =>
+  dbx.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)', tenant, agent)
 
 describe('tenant channel bindings', () => {
   it('a source without a binding is not bound and resolves to the default tenant', async () => {
@@ -69,55 +91,47 @@ describe('tenant channel bindings', () => {
   })
 
   it('deleting a tenant removes its bindings and leaves the other tenants\' bindings alone (FK cascade off: the purge itself does it)', async () => {
-    dbMod.getDb().pragma('foreign_keys = OFF')   // the FK cascade would mask a missing explicit purge
+    // the FK cascade would mask a missing explicit purge
+    await testDdl(dbx, 'ALTER TABLE tenant_channel_bindings DROP CONSTRAINT tenant_channel_bindings_tenant_id_fkey')
     await dbMod.setChannelBinding('agent-a', 'telegram', '1', 'acme', 'admin')
     await dbMod.setChannelBinding('agent-a', 'telegram', '2', 'beta', 'admin')
-    const ctx = dbMod.getDb().prepare("INSERT INTO agent_tenant_context (agent_id, tenant_id, status) VALUES (?, ?, 'bound')")
-    ctx.run('agent-a', 'acme'); ctx.run('agent-b', 'beta')
+    await putContext('agent-a', 'acme', 'bound')
+    await putContext('agent-b', 'beta', 'bound')
     await dbMod.deleteTenant('acme')
     expect(await dbMod.getChannelBindingTenant('agent-a', 'telegram', '1')).toBeNull()
     expect(await dbMod.getChannelBindingTenant('agent-a', 'telegram', '2')).toBe('beta')
     // an agent's recorded active context must not keep naming a deleted tenant
-    const left = dbMod.getDb().prepare('SELECT agent_id FROM agent_tenant_context').all() as { agent_id: string }[]
-    expect(left.map(r => r.agent_id)).toEqual(['agent-b'])
+    expect(await contextAgents()).toEqual(['agent-b'])
   })
 
   describe('a binding change takes effect at once (the recorded context of the agent is dropped)', () => {
-    const seedContext = () => {
-      const st = dbMod.getDb().prepare("INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status) VALUES (?, ?, 'bound')")
-      st.run('agent-a', 'acme'); st.run('agent-b', 'acme')
+    const seedContext = async () => {
+      await putContext('agent-a', 'acme', 'bound')
+      await putContext('agent-b', 'acme', 'bound')
     }
-    const contextAgents = () =>
-      (dbMod.getDb().prepare('SELECT agent_id FROM agent_tenant_context ORDER BY agent_id').all() as { agent_id: string }[]).map(r => r.agent_id)
 
     it('re-binding to another tenant and deleting a binding drop that agent\'s context only', async () => {
       await dbMod.setChannelBinding('agent-a', 'telegram', '1', 'acme', 'admin')
-      seedContext()
+      await seedContext()
       await dbMod.setChannelBinding('agent-a', 'telegram', '1', 'beta', 'admin')
-      expect(contextAgents()).toEqual(['agent-b'])
-      seedContext()
+      expect(await contextAgents()).toEqual(['agent-b'])
+      await seedContext()
       expect(await dbMod.deleteChannelBinding('agent-a', 'telegram', '1')).toBe(true)
-      expect(contextAgents()).toEqual(['agent-b'])
+      expect(await contextAgents()).toEqual(['agent-b'])
     })
 
     it('an unchanged re-PUT and a delete of a missing binding leave the context alone', async () => {
       await dbMod.setChannelBinding('agent-a', 'telegram', '1', 'acme', 'admin')
-      seedContext()
+      await seedContext()
       await dbMod.setChannelBinding('agent-a', 'telegram', '1', 'acme', 'admin')
       expect(await dbMod.deleteChannelBinding('agent-a', 'telegram', '999')).toBe(false)
-      expect(contextAgents()).toEqual(['agent-a', 'agent-b'])
+      expect(await contextAgents()).toEqual(['agent-a', 'agent-b'])
     })
   })
 
   describe('getDelegationTenant: a delegation inherits the tenant of the sender\'s active request', () => {
-    const setContext = (agent: string, tenant: string | null, status: string, updatedAt?: number) =>
-      dbMod.getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)')
-        .run(agent, tenant ?? '', status, updatedAt ?? Math.floor(Date.now() / 1000))
-    const enable = (tenant: string, agent: string) =>
-      dbMod.getDb().prepare('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)').run(tenant, agent)
-
     it('a bound, fresh context of an agent that serves the tenant is stamped onto the message', async () => {
-      enable('acme', 'agent-a'); setContext('agent-a', 'acme', 'bound')
+      await enableAgent('acme', 'agent-a'); await putContext('agent-a', 'acme', 'bound')
       expect(await dbMod.getDelegationTenant('agent-a')).toBe('acme')
       const msg = await dbMod.createAgentMessage('agent-a', 'agent-b', 'do it')
       expect(msg.tenant_id).toBe('acme')
@@ -125,34 +139,34 @@ describe('tenant channel bindings', () => {
     })
 
     it('the tenant\'s main agent needs no availability row', async () => {
-      dbMod.getDb().prepare("UPDATE tenants SET main_agent_id = 'main-x' WHERE id = 'acme'").run()
-      setContext('main-x', 'acme', 'bound')
+      await dbx.run("UPDATE tenants SET main_agent_id = 'main-x' WHERE id = 'acme'")
+      await putContext('main-x', 'acme', 'bound')
       expect(await dbMod.getDelegationTenant('main-x')).toBe('acme')
     })
 
-    it.each([
-      ['no context row', () => {}],
-      ['status default', () => setContext('agent-a', 'default', 'default')],
-      ['status unknown', () => setContext('agent-a', '', 'unknown')],
-      ['status conflict', () => setContext('agent-a', '', 'conflict')],
-      ['stale context', () => { enable('acme', 'agent-a'); setContext('agent-a', 'acme', 'bound', 1) }],
-      ['agent not enabled for the tenant', () => setContext('agent-a', 'acme', 'bound')],
-      ['agent disabled for the tenant', () => { enable('acme', 'agent-a'); dbMod.getDb().prepare('UPDATE tenant_agent_availability SET enabled = 0').run(); setContext('agent-a', 'acme', 'bound') }],
-      ['tenant disabled', () => { enable('acme', 'agent-a'); setContext('agent-a', 'acme', 'bound'); dbMod.getDb().prepare("UPDATE tenants SET disabled_at = 5 WHERE id = 'acme'").run() }],
+    it.each<[string, () => Promise<unknown>]>([
+      ['no context row', async () => {}],
+      ['status default', () => putContext('agent-a', 'default', 'default')],
+      ['status unknown', () => putContext('agent-a', '', 'unknown')],
+      ['status conflict', () => putContext('agent-a', '', 'conflict')],
+      ['stale context', async () => { await enableAgent('acme', 'agent-a'); await putContext('agent-a', 'acme', 'bound', 1) }],
+      ['agent not enabled for the tenant', () => putContext('agent-a', 'acme', 'bound')],
+      ['agent disabled for the tenant', async () => { await enableAgent('acme', 'agent-a'); await dbx.run('UPDATE tenant_agent_availability SET enabled = 0'); await putContext('agent-a', 'acme', 'bound') }],
+      ['tenant disabled', async () => { await enableAgent('acme', 'agent-a'); await putContext('agent-a', 'acme', 'bound'); await dbx.run("UPDATE tenants SET disabled_at = 5 WHERE id = 'acme'") }],
     ])('%s -> default (least-privileged stamp)', async (_name, arrange) => {
-      arrange()
+      await arrange()
       expect(await dbMod.getDelegationTenant('agent-a')).toBe('default')
       expect((await dbMod.createAgentMessage('agent-a', 'agent-b', 'x')).tenant_id).toBe('default')
     })
 
     it('an explicit partner tenant and a federated recipient are left as given', async () => {
-      enable('acme', 'agent-a'); setContext('agent-a', 'acme', 'bound')
+      await enableAgent('acme', 'agent-a'); await putContext('agent-a', 'acme', 'bound')
       expect((await dbMod.createAgentMessage('agent-a', 'agent-b', 'x', null, null, 'beta')).tenant_id).toBe('beta')
       expect((await dbMod.createAgentMessage('agent-a', 'peer/agent-z', 'x')).tenant_id).toBe('default')
     })
 
     it('pinTenant keeps the given tenant even while the sender serves another one (the [Eredmény] notice)', async () => {
-      enable('acme', 'agent-a'); setContext('agent-a', 'acme', 'bound')
+      await enableAgent('acme', 'agent-a'); await putContext('agent-a', 'acme', 'bound')
       // inherited: a plain send from a bound agent picks up its current tenant ...
       expect((await dbMod.createAgentMessage('agent-a', 'agent-b', 'x')).tenant_id).toBe('acme')
       // ... a pinned 'default' (reply to a fleet message) does not, and a pinned partner tenant stays as given
@@ -163,60 +177,58 @@ describe('tenant channel bindings', () => {
     })
 
     it('a DB error is the default stamp, not a crash', async () => {
-      dbMod.getDb().exec('DROP TABLE agent_tenant_context')
+      await testDdl(dbx, 'DROP TABLE agent_tenant_context')
       expect(await dbMod.getDelegationTenant('agent-a')).toBe('default')
     })
   })
 
   describe('disabling drops the affected agent contexts at once', () => {
-    const ctx = () => dbMod.getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status) VALUES (?, ?, \'bound\')')
-    const agents = () => (dbMod.getDb().prepare('SELECT agent_id FROM agent_tenant_context ORDER BY agent_id').all() as { agent_id: string }[]).map(r => r.agent_id)
+    const bind = async (...pairs: [string, string][]) => {
+      for (const [agent, tenant] of pairs) await putContext(agent, tenant, 'bound')
+    }
 
     it('disabling the agent for a tenant drops that agent\'s context for that tenant only', async () => {
-      ctx().run('agent-a', 'acme'); ctx().run('agent-b', 'acme'); ctx().run('agent-c', 'beta')
+      await bind(['agent-a', 'acme'], ['agent-b', 'acme'], ['agent-c', 'beta'])
       await dbMod.setTenantAgentAvailability('acme', 'agent-a', true)
-      expect(agents()).toEqual(['agent-a', 'agent-b', 'agent-c'])       // enabling changes nothing
+      expect(await contextAgents()).toEqual(['agent-a', 'agent-b', 'agent-c'])       // enabling changes nothing
       await dbMod.setTenantAgentAvailability('acme', 'agent-a', false)
-      expect(agents()).toEqual(['agent-b', 'agent-c'])
+      expect(await contextAgents()).toEqual(['agent-b', 'agent-c'])
       await dbMod.setTenantAgentAvailability('beta', 'agent-b', false)         // agent-b's context is acme's: untouched
-      expect(agents()).toEqual(['agent-b', 'agent-c'])
+      expect(await contextAgents()).toEqual(['agent-b', 'agent-c'])
     })
 
     it('disabling a tenant or changing its main agent drops every context of that tenant', async () => {
-      ctx().run('agent-a', 'acme'); ctx().run('agent-b', 'acme'); ctx().run('agent-c', 'beta')
+      await bind(['agent-a', 'acme'], ['agent-b', 'acme'], ['agent-c', 'beta'])
       await dbMod.updateTenant('acme', { display_name: 'Acme 2' })
-      expect(agents()).toEqual(['agent-a', 'agent-b', 'agent-c'])       // unrelated edit
+      expect(await contextAgents()).toEqual(['agent-a', 'agent-b', 'agent-c'])       // unrelated edit
       await dbMod.updateTenant('acme', { main_agent_id: 'agent-a' })
-      expect(agents()).toEqual(['agent-c'])
-      ctx().run('agent-b', 'beta')
+      expect(await contextAgents()).toEqual(['agent-c'])
+      await bind(['agent-b', 'beta'])
       await dbMod.updateTenant('beta', { disabled: true })
-      expect(agents()).toEqual([])
+      expect(await contextAgents()).toEqual([])
     })
   })
 
   describe('explainServingTenantMiss: why a shared agent has no tenant right now', () => {
     const NOW = 1_800_000_000
-    const setContext = (tenant: string, status: string, updatedAt = NOW) =>
-      dbMod.getDb().prepare('INSERT OR REPLACE INTO agent_tenant_context (agent_id, tenant_id, status, updated_at) VALUES (?, ?, ?, ?)')
-        .run('agent-a', tenant, status, updatedAt)
-    const enable = (tenant: string) =>
-      dbMod.getDb().prepare('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES (?, ?, 1)').run(tenant, 'agent-a')
+    const setContext = (tenant: string, status: string, updatedAt = NOW) => putContext('agent-a', tenant, status, updatedAt)
+    const enable = (tenant: string) => enableAgent(tenant, 'agent-a')
 
     it('names each reason, and agrees with getServingTenant about when there is an answer', async () => {
-      const cases: Array<[string, () => void, string, string | null]> = [
-        ['no row', () => {}, 'no_row', null],
+      const cases: Array<[string, () => Promise<unknown>, string, string | null]> = [
+        ['no row', async () => {}, 'no_row', null],
         ['unknown source', () => setContext('', 'unknown'), 'unknown', null],
         ['conflicting sources', () => setContext('', 'conflict'), 'conflict', null],
-        ['stale bound context', () => { enable('acme'); setContext('acme', 'bound', NOW - 43201) }, 'stale', null],
+        ['stale bound context', async () => { await enable('acme'); await setContext('acme', 'bound', NOW - 43201) }, 'stale', null],
         ['stale default context', () => setContext('default', 'default', NOW - 43201), 'stale', null],
         ['bound tenant the agent no longer serves', () => setContext('acme', 'bound'), 'not_serving', null],
-        ['fresh bound context', () => { enable('acme'); setContext('acme', 'bound') }, 'fresh', 'acme'],
+        ['fresh bound context', async () => { await enable('acme'); await setContext('acme', 'bound') }, 'fresh', 'acme'],
         ['fresh default context', () => setContext('default', 'default'), 'fresh', 'default'],
       ]
       for (const [name, arrange, reason, serving] of cases) {
-        dbMod.getDb().prepare('DELETE FROM agent_tenant_context').run()
-        dbMod.getDb().prepare('DELETE FROM tenant_agent_availability').run()
-        arrange()
+        await dbx.run('DELETE FROM agent_tenant_context')
+        await dbx.run('DELETE FROM tenant_agent_availability')
+        await arrange()
         expect([name, await dbMod.explainServingTenantMiss('agent-a', NOW)]).toEqual([name, reason])
         expect([name, await dbMod.getServingTenant('agent-a', NOW)]).toEqual([name, serving])
       }
