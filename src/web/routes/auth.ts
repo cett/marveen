@@ -59,8 +59,9 @@ import {
   logConfigChange,
 } from '../../db.js'
 import { notifySecurityEvent } from '../../notify.js'
-import { denyUnlessHumanSession, denyAgentCredentialIssue } from '../session-only-guard.js'
+import { denyUnlessHumanSession, denyAgentCredentialIssue, denyAgentUserManagement, denyFirstUserOverHttp } from '../session-only-guard.js'
 import { isUniqueViolationOn } from '../unique-violation.js'
+import { answerRlsRefusal } from '../rls-refusal-response.js'
 import type { RouteContext } from './types.js'
 
 const LOGIN_BODY_MAX_BYTES = 8 * 1024
@@ -272,6 +273,7 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
     } else if (auth?.kind === 'token') {
       // With enforcement on and a dashboard user present, the bearer may not reset anyone's password.
       if (await denyUnlessHumanSession(ctx, 'auth.password.reset')) return true
+      if (await denyAgentUserManagement(ctx, 'auth.password.reset')) return true
       // Bearer break-glass: may omit current_password but must name the target.
       // EXPLICITLY token-only -- a reset without the current password is the
       // strongest action here and must never leak to weaker credential kinds.
@@ -322,6 +324,8 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
 
   if (path === '/api/auth/users' && method === 'POST') {
     if (await denyUnlessHumanSession(ctx, 'auth.user.create')) return true
+    if (await denyFirstUserOverHttp(ctx, 'auth.user.create')) return true
+    if (await denyAgentUserManagement(ctx, 'auth.user.create')) return true
     if (!kindAllowed(auth, USER_ADMIN_KINDS)) {
       json(res, FORBIDDEN_KIND, 403)
       return true
@@ -359,6 +363,8 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
         json(res, { error: 'conflict' }, 409)
         return true
       }
+      // This route creates a global account, which a token's database context may not write: 403, logged at warn.
+      if (answerRlsRefusal(err, res, method, path)) return true
       throw err
     }
     logger.info({ username: created.username }, 'dashboard user created')
@@ -412,7 +418,14 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
       }
       installId = body.install_id
     }
-    const minted = await createDeviceKey(name, { expiresInDays, installId })
+    let minted: Awaited<ReturnType<typeof createDeviceKey>>
+    try {
+      minted = await createDeviceKey(name, { expiresInDays, installId })
+    } catch (err) {
+      // The caller's database context may not write a device key: 403, logged at warn. Any other fault stays a 500.
+      if (answerRlsRefusal(err, res, method, path)) return true
+      throw err
+    }
     logger.info({ id: minted.id, name: minted.name, expiresAt: minted.expiresAt, installId: minted.installId ?? undefined }, 'device key minted')
     // `key` is the one and only disclosure of the raw credential.
     json(res, { ok: true, id: minted.id, name: minted.name, key: minted.key, created_at: minted.createdAt, expires_at: minted.expiresAt, install_id: minted.installId }, 201)
@@ -453,6 +466,7 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
   const delMatch = /^\/api\/auth\/users\/([^/]+)$/.exec(path)
   if (delMatch && method === 'DELETE') {
     if (await denyUnlessHumanSession(ctx, 'auth.user.delete')) return true
+    if (await denyAgentUserManagement(ctx, 'auth.user.delete')) return true
     if (!kindAllowed(auth, USER_ADMIN_KINDS)) {
       json(res, FORBIDDEN_KIND, 403)
       return true

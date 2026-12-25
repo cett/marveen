@@ -49,8 +49,9 @@ import { getHighRiskMcpServersForAgent } from '../mcp-risk-policy.js'
 import { regenTenantSkillFilesForAgentChange } from '../skill-regen.js'
 import { autoCreateStarterPack, createStarterPack, describeStarterPack, markStarterPackPending, reconcileStarterPack } from '../tenant-starter-pack.js'
 import { logger } from '../../logger.js'
-import { denyUnlessHumanSession } from '../session-only-guard.js'
+import { denyUnlessHumanSession, denyAgentUserManagement, denyFirstUserOverHttp } from '../session-only-guard.js'
 import { isUniqueViolationOn } from '../unique-violation.js'
+import { answerRlsRefusal } from '../rls-refusal-response.js'
 import { TenantlessRoleError } from '../../db/user-tenant-rule.js'
 import type { RouteContext } from './types.js'
 
@@ -77,7 +78,7 @@ function userToPublic(u: { id: number; username: string; role: string; tenant_id
 async function auditAdmin(ctx: RouteContext, action: string, targetId: string | number, detail: Record<string, unknown>): Promise<void> {
   const actor = ctx.auth?.user ?? 'system'
   try {
-    await writeAdminAuditLog(actor, action, targetId, detail)
+    await writeAdminAuditLog(actor, action, targetId, detail, { actorIsSessionUser: ctx.auth?.kind === 'session' })
   } catch (err) {
     logger.warn({ err, action, targetId }, 'admin audit log write failed')
   }
@@ -231,6 +232,8 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
 
   if (path === '/api/admin/users' && method === 'POST') {
     if (await denyUnlessHumanSession(ctx, 'admin.user.create')) return true
+    if (await denyFirstUserOverHttp(ctx, 'admin.user.create')) return true
+    if (await denyAgentUserManagement(ctx, 'admin.user.create')) return true
     const body = JSON.parse((await readBody(req)).toString()) as Record<string, unknown>
     const username = typeof body.username === 'string' ? body.username.trim() : ''
     const password = typeof body.password === 'string' ? body.password : ''
@@ -285,6 +288,8 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
       if (err instanceof TenantlessRoleError) {
         json(res, { error: 'forbidden', field: 'tenant_id', hint: 'Non-admin requests must specify a tenant' }, 403); return true
       }
+      // A token's database context may not write every user row (a global account, for one): 403, logged at warn.
+      if (answerRlsRefusal(err, res, method, path)) return true
       throw err
     }
     await auditAdmin(ctx, 'admin.user.create', user.id, { username, role, tenant_id: finalTenantId })
@@ -303,6 +308,9 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
   const userPatchMatch = path.match(/^\/api\/admin\/users\/(\d+)$/)
   if (userPatchMatch && method === 'PATCH') {
     if (await denyUnlessHumanSession(ctx, 'admin.user.update')) return true
+    // Enabling a disabled account and giving it a password would make the first usable user just like a create.
+    if (await denyFirstUserOverHttp(ctx, 'admin.user.update')) return true
+    if (await denyAgentUserManagement(ctx, 'admin.user.update')) return true
     const userId = parseInt(userPatchMatch[1], 10)
     const existing = await getDashboardUserById(userId)
     if (!existing) { json(res, { error: 'not_found', field: 'userId', hint: 'User not found' }, 404); return true }
@@ -395,6 +403,7 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
 
   if (userPatchMatch && method === 'DELETE') {
     if (await denyUnlessHumanSession(ctx, 'admin.user.delete')) return true
+    if (await denyAgentUserManagement(ctx, 'admin.user.delete')) return true
     const userId = parseInt(userPatchMatch[1], 10)
     const existing = await getDashboardUserById(userId)
     if (!existing) { json(res, { error: 'not_found', field: 'userId', hint: 'User not found' }, 404); return true }

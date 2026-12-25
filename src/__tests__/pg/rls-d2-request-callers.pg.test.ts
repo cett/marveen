@@ -10,6 +10,7 @@
 //
 // Privacy: neutral fixtures only.
 import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import { bootPgBackend, closePgBackend } from '../../db/pg-boot.js'
@@ -21,11 +22,14 @@ import {
 } from '../../db/tasks.js'
 import { activatePlanForAgent, deactivatePlanForAgent, getActivePlanForAgent, listActivePlansForAgents } from '../../db/claude-plans.js'
 import { listPendingChannelRequests } from '../../db/misc.js'
+import { getRecentConfigChanges, logConfigChange, writeAdminAuditLog } from '../../db/audit.js'
+import { getDashboardUser } from '../../db/sessions.js'
 import { enrollBrowserApiToken, mintApiToken, revokeApiTokenInScope, revokeApiTokensForAgent, rotateApiTokenInScope } from '../../db/api-tokens.js'
 import { recordTokenShadow, resetTokenShadowForTests } from '../../web/token-shadow.js'
 import { tryHandleSchedules } from '../../web/routes/schedules.js'
 import { inflightKey, persistInflightUpsert, SCHEDULED_INFLIGHT_KEY } from '../../web/schedule-inflight-store.js'
 import { tryHandleOverview } from '../../web/routes/overview.js'
+import { tryHandleSettings } from '../../web/routes/settings.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
 const made: PgTestDb[] = []
@@ -281,6 +285,115 @@ describe('U9: the shadow counter written from a route handler of a fleet agent',
     const base = { method: 'POST', route: '/api/messages', client: 'other', caller: 'agent-t1', callerSource: 'none' } as const
     const err = await failure(runAs.agent('agent-t1', 'tenant-t1', () => recordTokenShadow(base, { category: 'shared_token_use', target: '' })))
     expect(err).toBeUndefined() // never throws, whatever the backend does
+  })
+})
+
+describe('U12: the admin audit row of a caller in a tenant context (a bearer token on a session-only route)', () => {
+  const rows = async (db: PgTestDb): Promise<Array<{ agent_id: string; action: string; tenant_id: string | null }>> =>
+    (await db.pool.query("SELECT agent_id, action, tenant_id FROM agent_audit_log WHERE entity = 'admin' ORDER BY id")).rows
+  const addUser = (db: PgTestDb, name: string, role: string, tenant: string | null): Promise<unknown> =>
+    db.pool.query('INSERT INTO dashboard_users (username, password_hash, role, tenant_id, created_at, updated_at) VALUES ($1, $2, $3, $4, 1, 1)', [name, 'x', role, tenant])
+
+  it('a token name has no user: the NULL-tenant row lands (a tenant context alone is refused it)', async () => {
+    const db = await bootedDb()
+    await runAs.tenant('default', () => writeAdminAuditLog('token-a', 'security.human_session_required', 'auth.user.create', { kind: 'token' }))
+    expect(await rows(db)).toEqual([{ agent_id: 'token-a', action: 'security.human_session_required', tenant_id: null }])
+  })
+
+  it("the row takes a signed-in actor's tenant, not the caller's: a user of another tenant, and a global admin", async () => {
+    const db = await bootedDb()
+    await addUser(db, 'user-t2', 'agent', 'tenant-t2')
+    await addUser(db, 'user-root', 'admin', null)
+    await runAs.tenant('default', () => writeAdminAuditLog('user-t2', 'probe.a', 'x', {}, { actorIsSessionUser: true }))
+    await runAs.agent('agent-t1', 'tenant-t1', () => writeAdminAuditLog('user-root', 'probe.b', 'x', {}, { actorIsSessionUser: true }))
+    expect((await rows(db)).map((r) => r.tenant_id)).toEqual(['tenant-t2', null])
+  })
+
+  it('a token named like a user of another tenant is not filed under that tenant', async () => {
+    const db = await bootedDb()
+    await addUser(db, 'user-t2', 'agent', 'tenant-t2')
+    await runAs.tenant('default', () => writeAdminAuditLog('user-t2', 'security.human_session_required', 'auth.user.create', { kind: 'token' }))
+    expect((await rows(db)).map((r) => r.tenant_id)).toEqual([null])
+  })
+
+  it('runs in its named job, counted as no escalation', async () => {
+    await bootedDb()
+    resetDbContextStats()
+    await runAs.tenant('default', () => writeAdminAuditLog('token-a', 'probe.a', 'x', {}))
+    const stats = getDbContextStats()
+    expect(stats.byJob[D2_JOBS.adminAuditWrite]).toBeGreaterThan(0)
+    expect(stats.escalations).toBe(0)
+  })
+
+  it('the job stays inside the writer: the same caller still reads no row of another tenant', async () => {
+    const db = await bootedDb()
+    await addUser(db, 'user-t2', 'agent', 'tenant-t2')
+    await runAs.tenant('tenant-t1', () => writeAdminAuditLog('user-t2', 'probe.a', 'x', {}, { actorIsSessionUser: true }))
+    expect(await runAs.tenant('tenant-t1', () => getDashboardUser('user-t2'))).toBeUndefined()
+    expect(await rows(db)).toHaveLength(1)
+  })
+})
+
+describe('U13: the config change journal of a caller in a tenant context (the table is privileged-only)', () => {
+  const rows = async (db: PgTestDb): Promise<Array<{ key: string; old_value: string | null; new_value: string | null; actor: string }>> =>
+    (await db.pool.query('SELECT key, old_value, new_value, actor FROM config_change_log ORDER BY id')).rows
+
+  it('the row lands from a tenant and from an agent context, with the values it was given', async () => {
+    const db = await bootedDb()
+    await runAs.tenant('default', () => logConfigChange('security.bridge_enroll', null, 'device-a', 'token'))
+    await runAs.agent('agent-t1', 'tenant-t1', () => logConfigChange('probe-key', 'a', 1, 'token'))
+    expect(await rows(db)).toEqual([
+      { key: 'security.bridge_enroll', old_value: null, new_value: 'device-a', actor: 'token' },
+      { key: 'probe-key', old_value: 'a', new_value: '1', actor: 'token' },
+    ])
+  })
+
+  it('runs in its named job, counted as no escalation; the caller still cannot read the journal', async () => {
+    await bootedDb()
+    resetDbContextStats()
+    await runAs.tenant('default', () => logConfigChange('probe-key', null, 'v', 'token'))
+    const stats = getDbContextStats()
+    expect(stats.byJob[D2_JOBS.configChangeWrite]).toBeGreaterThan(0)
+    expect(stats.escalations).toBe(0)
+    expect(await runAs.tenant('default', () => getRecentConfigChanges())).toEqual([])
+    expect(await runAs.admin('probe', () => getRecentConfigChanges())).toHaveLength(1)
+  })
+})
+
+// The journal writer no longer depends on the caller's context (U13), and a stored RBAC shadow is believed only when the
+// journal says so. The one thing that keeps a refused setting write out of the journal is the order in the route.
+describe('U14: a setting write the database refuses leaves no journal row', () => {
+  const setRbacMode = async (tenantId: string | null): Promise<number> => {
+    const req = Readable.from([Buffer.from(JSON.stringify({ key: 'RBAC_MODE', value: 'enforce' }))]) as unknown as RouteContext['req']
+    const out = { status: 200 }
+    const res = { setHeader() {}, writeHead(s: number) { out.status = s }, end() {} } as unknown as RouteContext['res']
+    const url = new URL('http://localhost:3420/api/settings')
+    const ctx = { req, res, path: url.pathname, method: 'POST', url, auth: { kind: 'token', tokenName: 'ops' }, role: 'admin', tenantId } as unknown as RouteContext
+    await asRequest('admin', tenantId, () => tryHandleSettings(ctx))
+    return out.status
+  }
+  const state = async (db: PgTestDb) => ({
+    stored: (await db.pool.query("SELECT value FROM system_config WHERE key = 'RBAC_MODE'")).rows.map((r: { value: string }) => r.value),
+    journal: (await db.pool.query("SELECT new_value FROM config_change_log WHERE key = 'RBAC_MODE'")).rows.map((r: { new_value: string }) => r.new_value),
+  })
+  const seeded = async (): Promise<PgTestDb> => {
+    const db = await createPgTestDb()
+    made.push(db)
+    await db.pool.query("INSERT INTO system_config (key, value, updated_at, source) VALUES ('RBAC_MODE', 'shadow', 1, 'db') ON CONFLICT (key) DO UPDATE SET value = 'shadow'")
+    await bootPgBackend({ url: db.appUrl })
+    return db
+  }
+
+  it('a token in its tenant context: the write is refused, the value stays and nothing is journalled', async () => {
+    const db = await seeded()
+    expect(await setRbacMode('default')).toBeGreaterThanOrEqual(400)
+    expect(await state(db)).toEqual({ stored: ['shadow'], journal: [] })
+  })
+
+  it('the control: the same write in the admin context lands, with its journal row', async () => {
+    const db = await seeded()
+    expect(await setRbacMode(null)).toBe(200)
+    expect(await state(db)).toEqual({ stored: ['enforce'], journal: ['enforce'] })
   })
 })
 

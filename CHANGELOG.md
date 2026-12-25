@@ -11,6 +11,14 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### PostgreSQL: the security journal is written for bearer callers again
+
+- A refused session-only request made with a token (user management, password reset) is journalled again: row-level security refused the row and it was only logged as a warning.
+- An admin journal row takes a tenant from a signed-in user only. The row of a token caller carries none (a global admin reads it), whatever the token is called.
+- Bridge pairing made with a token no longer answers 500 after the device was already enrolled, and the change journal row is written. The same applies to the other change journal writes made by a token caller (device key revoke, password reset).
+- **[API]** No token creates the first dashboard user any more: with no enabled user `POST /api/auth/users`, `POST /api/admin/users` and `PATCH /api/admin/users/:id` answer 403 (`code: first_user_cli_only`), the web "create login" form included. Use `npm run dashboard-user -- add <username>`.
+- **[API]** A token that carries an agent identity (the main agent's included) manages no dashboard user, whatever `APPROVAL_HUMAN_ONLY_ENFORCE` says: create, change, delete and the bearer password reset answer 403 (`code: agent_token_forbidden`, or `human_session_required` as before while the switch is on). The full block applies with `APPROVAL_HUMAN_ONLY_ENFORCE` on.
+
 ### PostgreSQL: the route filter of the RBAC shadow log works
 
 - `GET /api/v1/rbac/shadow-log?route=...` answered an error on PostgreSQL (the query used a function only SQLite has). It filters by substring again.

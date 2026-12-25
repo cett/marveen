@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { logger } from '../logger.js'
 import type http from 'node:http'
 import { Readable } from 'node:stream'
-import { initDatabase, getDb, getDashboardUser, dbx } from '../db.js'
+import { initDatabase, getDb, getDashboardUser, createDashboardUser, dbx } from '../db.js'
+import { hashPassword } from '../web/password-hash.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import { requiresAuth, parseCookies, SESSION_COOKIE_NAME } from '../web/auth-gate.js'
 import { resolveSession, _clearSessionCacheForTest, _cacheForTest } from '../web/auth-sessions.js'
@@ -79,9 +80,9 @@ const DEVICE_AUTH = { kind: 'device' } as unknown as RouteContext['auth']
 const FEDERATION_AUTH: RouteContext['auth'] = { kind: 'federation', peer: 'test-peer' }
 const GOOD_PW = 'super-secret-pw'
 
+// Written the way the command line writes it: no route creates the first user.
 async function seedUser(username: string, password = GOOD_PW): Promise<void> {
-  const r = await call('POST', '/api/auth/users', { auth: TOKEN_AUTH, body: { username, password } })
-  expect(r.res.statusCode).toBe(201)
+  await createDashboardUser(username, await hashPassword(password))
 }
 
 beforeAll(() => {
@@ -291,6 +292,7 @@ describe('users CRUD', () => {
   })
 
   it('rejects an invalid username', async () => {
+    await seedUser('alice') // with no user the route refuses before it reads the body
     const bad = await call('POST', '/api/auth/users', { auth: TOKEN_AUTH, body: { username: 'has space', password: GOOD_PW } })
     expect(bad.res.statusCode).toBe(400)
   })

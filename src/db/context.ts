@@ -145,6 +145,15 @@ export const D2_JOBS = {
   // context, or none, throws. The route keeps every check it has (fleet_agent 403, human-only session, self-approval, tenant IDOR) and
   // enters the function only after them. The timeout sweeper is its own system job and does not use this one.
   approvalDecide: 'approval-decide',
+  // agent_audit_log, the admin-console row (`writeAdminAuditLog`): its tenant is a signed-in ACTOR's (looked up from the dashboard user
+  // name, NULL for a global admin and for every caller that is not a signed-in user), not the caller's context. A bearer caller runs in
+  // the 'default' tenant context, which was refused the NULL-tenant row, so the journal of a refused request was lost. Only the lookup
+  // and the one INSERT run in this context.
+  adminAuditWrite: 'admin-audit-write',
+  // config_change_log is privileged-only, and the journal is written AFTER a change a route already made under its own checks
+  // (bridge enrolment, settings, device revoke, password reset). A tenant-context caller got a 500 there with the change in place and
+  // no row. The job adds the journal row only; it reads nothing and changes no other table.
+  configChangeWrite: 'config-change-write',
 } as const
 
 /**
