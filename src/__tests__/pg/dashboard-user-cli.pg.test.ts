@@ -315,6 +315,21 @@ describe('security:reset: every device key and every session, one audit row, one
 
 // The red side: the same rows, read or changed without the system job. These are the answers a removed wrapper gives.
 describe('without the system job the same rows are blind', () => {
+  it('list on an empty table says there is no login, in one stdout line; a listing never carries a password or its hash', async () => {
+    const db = await freshDb()
+    const empty = capture()
+    expect(await ownerRun(['list'], empty.io)).toBe(0)
+    expect(empty.stdout()).toContain('No dashboard users')
+    expect(empty.stdout().trim().split('\n')).toHaveLength(1)
+
+    await seedUser(db, 'user-a', 'admin')
+    const listed = capture()
+    expect(await ownerRun(['list'], listed.io)).toBe(0)
+    expect(listed.stdout()).toMatch(/^user-a /m)
+    expect(listed.stdout()).not.toContain(PASSWORD)
+    expect(listed.stdout()).not.toMatch(/scrypt|\$/)
+  })
+
   it('a read sees no dashboard user while the table has two, so list would say token-only mode and reset-password would say not found', async () => {
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')
