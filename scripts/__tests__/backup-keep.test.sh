@@ -11,8 +11,6 @@
 
 set -u
 
-if ! command -v sqlite3 >/dev/null 2>&1; then echo "SKIP: sqlite3 not installed"; exit 0; fi
-
 PASS=0; FAIL=0
 TMPDIR_BASE="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_BASE"' EXIT
@@ -23,7 +21,7 @@ INSTALL_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 KEYCHAIN_STUB="$TMPDIR_BASE/security-stub"
 printf '#!/bin/bash\nexit 44\n' > "$KEYCHAIN_STUB"; chmod 755 "$KEYCHAIN_STUB"
 
-# mkrepo <name> <old-count>: a temp repo with the script, an empty HOME, a database, and <old-count> older archives (each
+# mkrepo <name> <old-count>: a temp PostgreSQL install with the script, an empty HOME, and <old-count> older archives (each
 # with its checksum sidecar), the oldest first, mtimes in the past so the new archive is always the newest.
 mkrepo() {
   local r="$TMPDIR_BASE/$1" i
@@ -39,8 +37,7 @@ STUB
   chmod 755 "$r/notify-stub"
   # a stub that cannot deliver the notice (the dashboard is down)
   printf '#!/bin/bash\nexit 1\n' > "$r/notify-fail"; chmod 755 "$r/notify-fail"
-  sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE a(x); INSERT INTO a VALUES (1),(2);' >/dev/null
-  chmod 600 "$r/store/claudeclaw.db"
+  : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
   # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
   for ((i = 1; i <= $2; i++)); do
     local stamp

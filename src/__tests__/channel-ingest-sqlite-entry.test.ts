@@ -63,7 +63,7 @@ describe('the coordinator process database on an install', () => {
     expect(readFileSync(join(scratch, 'store', 'claudeclaw.db'), 'utf-8')).toBe('not-a-real-database')
   })
 
-  it('the synchronous initProcessDatabase() itself stays (tests, the copy tool): it is not the install entry any more', async () => {
+  it('the synchronous initProcessDatabase() itself stays (tests): it is not the install entry any more', async () => {
     const connection = await loadConnection()
     connection.initProcessDatabase(':memory:')
     connection.closeDatabase()

@@ -1,8 +1,8 @@
 // Where the production PostgreSQL connection URL comes from (phase 3, step 6c-1).
 //
 // `MARVEEN_PG_URL` is the single switch of the backend: present = PostgreSQL. Absent = the install entry points REFUSE (this
-// build is PostgreSQL-only, see assertPgOnlyEntry below); the synchronous SQLite code that remains serves the copy tool and
-// the tests, never an install.
+// build is PostgreSQL-only, see assertPgOnlyEntry below); the synchronous SQLite code that remains serves the tests, never
+// an install.
 // It is read BEFORE config.ts needs it and never from `system_config` (a database setting cannot name the database
 // that holds it). Precedence, the same shape as config.ts's cfg() without its database layer, FIRST NON-EMPTY wins:
 //   1. the secret mount (/run/secrets/MARVEEN_PG_URL), so the password stays out of .env,
@@ -215,7 +215,7 @@ export class PgOnlyRefusedError extends Error {
 
   constructor(entry: string, file: SqliteFileFacts | undefined) {
     const pointer =
-      `Provision PostgreSQL (docs/pg-provisioning.md), copy the data (docs/pg-copy.md), set ${PG_URL_KEY} ` +
+      `Provision PostgreSQL and move the data (docs/pg-provisioning.md; the copy tool is in the build tagged ${LAST_SQLITE_BUILD_REF}), set ${PG_URL_KEY} ` +
       '(secret mount, environment or the 0600 .env of the install), then start again.'
     const loop = 'A supervisor that restarts this process will keep refusing until the URL is set; that loop is expected.'
     super(
@@ -244,7 +244,7 @@ export function assertPgOnlyEntry(entry: string): void {
 }
 
 /**
- * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, install-seed-tenant, ...), with
+ * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, ...), with
  * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set to a directory that is NOT the install's store, by
  * device and inode) is a throw-away or isolated store, which is how the CLI test suites run a verb on SQLite. The install's own store
  * is never exempt, whether the variable is unset or points at it.

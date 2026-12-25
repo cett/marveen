@@ -26,6 +26,7 @@ export type ExcludeReason = 'fts' | 'vec' | 'p2-4-concurrency' | 'boot-twin' | '
 
 /** Test files (relative to the repository root, `/` separators) that also run in PG mode. */
 export const PORTED: readonly string[] = [
+  'src/__tests__/pg-embeddings-backfill.test.ts',
   'src/__tests__/claude-plans-registry-db.test.ts',
   'src/__tests__/context-gate-stale-signals.test.ts',
   'src/__tests__/observability-memory-otel-facade.test.ts',

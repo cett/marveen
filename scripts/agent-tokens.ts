@@ -10,7 +10,7 @@
 //
 // It talks to the database of this install directly (SQLite, or PostgreSQL when MARVEEN_PG_URL is set), so it works with the
 // dashboard stopped. Run inside an agent session, the mutating verbs (issue, issue-operator, rotate-shared, revoke) are refused:
-// exit 77, one stderr line, one audit row with the verb only; check, list and archive-shared-age are never refused. The signals and the named residuals
+// exit 77, one stderr line, one audit row with the verb only; check and list are never refused. The signals and the named residuals
 // are the same as for the dashboard-user CLI (src/agent-session-guard.ts): MARVEEN_AGENT_SESSION and the agent-pane ancestry, and
 // MARVEEN_AGENT_ID is deliberately NOT a signal (no spawner sets it; an owner shell may carry it). An owner runs it from a normal
 // terminal. The token files are written 0600 next to each agent's files; this command prints the agent, what

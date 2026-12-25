@@ -90,7 +90,7 @@ describe('scripts that import the database layer are type-checked', () => {
   it('the detector sees the real scripts (a guard over zero files passes vacuously)', () => {
     expect(scriptsImportingTheDb().length).toBeGreaterThan(4)
     // the thin entries (the body is src/<x>/cli.ts, loaded by a dynamic import) and the dynamic db imports are seen too
-    for (const entry of ['scripts/agent-tokens.ts', 'scripts/regen-skills.ts', 'scripts/install-seed-tenant.ts', 'scripts/materialize-skills.ts']) {
+    for (const entry of ['scripts/agent-tokens.ts', 'scripts/regen-skills.ts']) {
       expect(scriptsImportingTheDb()).toContain(entry)
     }
   })

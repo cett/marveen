@@ -2,28 +2,18 @@
 // only) on stdout and exits 0. Otherwise one line on stderr and exit 1: backup.sh then writes the archive and prunes nothing.
 //
 // Run through the config runner, which loads the PostgreSQL snapshot first: tsx scripts/with-config.ts backup-keep
-// On SQLite the stored values are read from the database file, read-only: no migration, no purge, no write.
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+// The stored values come from that snapshot only. The imports stay leaves on purpose: nothing here may load config.ts or
+// the database layer, so the retention does not depend on a package the database layer needs.
 import { getConfigSnapshot } from '../src/config-snapshot.js'
-import { STORE_DIR } from '../src/paths.js'
 import { readEnvFile } from '../src/env.js'
-import { DB_FILENAME } from '../src/config.js'
-import { INERT_PURGE_MARKER_KEY } from '../src/db/inert-settings-purge.js'
-import { decideBackupKeep, readStoredRetentionRows } from '../src/backup-retention.js'
+import { INERT_PURGE_MARKER_KEY } from '../src/db/inert-purge-marker.js'
+import { decideBackupKeep } from '../src/backup-retention.js'
 
 const KEY = 'BACKUP_KEEP'
 
-function storedRows(): Record<string, string> {
-  const snapshot = getConfigSnapshot()
-  if (snapshot !== undefined) return { ...snapshot }
-  const file = join(STORE_DIR, DB_FILENAME)
-  if (!existsSync(file)) throw new Error('no database file to read the stored settings from')
-  return readStoredRetentionRows(file, [INERT_PURGE_MARKER_KEY, KEY])
-}
-
 try {
-  const rows = storedRows()
+  const rows = getConfigSnapshot()
+  if (rows === undefined) throw new Error('no PostgreSQL configuration, so the stored settings cannot be read')
   const decision = decideBackupKeep({
     markerPresent: rows[INERT_PURGE_MARKER_KEY] !== undefined,
     stored: rows[KEY],

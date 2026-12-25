@@ -4,8 +4,9 @@
 # RULE: before ANY system modification (schema change,
 # feature deploy, config edit that the live service reads), snapshot the
 # critical mutable state first. Code is already safe in git; this captures the
-# state git does NOT track: the vault and runtime config, and the SQLite DB on a SQLite install (on a PostgreSQL install the
-# database is not captured here: the newest nightly dump is the restore point, and the script says so).
+# state git does NOT track: the vault and runtime config. The database is in PostgreSQL and is not captured here unless
+# --pg-dump asks for it: the newest nightly dump is the restore point, and the script says so. An install that still holds a
+# SQLite database and is not configured for PostgreSQL is refused (exit 1).
 #
 # Rolling retention: keep the newest $KEEP snapshots, prune the rest.
 # Usage: scripts/pre-modify-backup.sh [--pg-dump] [label]
@@ -15,7 +16,7 @@
 #   removes its partial dump: the caller asked for a restore point, and "warn and exit 0" would hide that there is none.
 #   A run killed by a signal leaves at most a hidden temporary file, never a marveen-pg.dump without its sidecar.
 #   The credential is the backup role's passfile (the one the nightly dump and the drill use): no new secret, no serving URL.
-#   On a SQLite install the flag is refused (exit 1); the SQLite .backup already covers that case.
+#   On an install that is not configured for PostgreSQL the flag is refused (exit 1).
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,16 +39,20 @@ DEST="$BKDIR/${TS}-${LABEL}"
 # portable_sha256 (sha256sum or shasum). A missing helper file only degrades the manifest to NOHASH entries.
 . "$REPO/scripts/lib/portable.sh" 2>/dev/null || echo "  WARN scripts/lib/portable.sh missing -- the manifest will carry NOHASH instead of hashes"
 
-# Is this install on PostgreSQL? Then store/claudeclaw.db is a frozen file and a sqlite3 snapshot of it would say
-# "consistent snapshot ok" about data the install no longer uses. The helper is REQUIRED: without it the script cannot
-# tell a PostgreSQL install from a SQLite one, and guessing SQLite is the false green this check exists to stop. This
-# script has no `set -e`, so a failed source must stop it by hand (backup.sh stops on its own through `set -e`).
+# Is this install configured for PostgreSQL? The helper is REQUIRED: without it the script cannot say where the data is.
+# This script has no `set -e`, so a failed source must stop it by hand (backup.sh stops on its own through `set -e`).
 # shellcheck source=scripts/pg-configured.sh
 . "$REPO/scripts/pg-configured.sh" || { echo "pre-modify-backup: ERROR -- scripts/pg-configured.sh is missing or unreadable; refusing to guess whether this install runs on PostgreSQL" >&2; exit 1; }
 
-# --pg-dump: refused before anything is created on a SQLite install (no snapshot directory is left behind).
+# --pg-dump: refused before anything is created on an install that is not on PostgreSQL (no snapshot directory is left behind).
 if [ "$PG_DUMP" -eq 1 ] && ! pg_configured "$REPO"; then
-  echo "pre-modify-backup: --pg-dump refused: this is not a PostgreSQL install (the SQLite .backup already covers it)" >&2
+  echo "pre-modify-backup: --pg-dump refused: this is not a PostgreSQL install" >&2
+  exit 1
+fi
+# An install with a SQLite database and no PostgreSQL: a snapshot without the database must not look like a restore point,
+# and its rotation would push out the older snapshots that do hold the data. Refused before anything is created.
+if [ -f "$STORE/claudeclaw.db" ] && ! pg_configured "$REPO"; then
+  echo "pre-modify-backup: ERROR -- store/claudeclaw.db exists and this install is not configured for PostgreSQL. This build cannot snapshot a SQLite database: use the last-sqlite-build tag. Nothing was created or pruned." >&2
   exit 1
 fi
 
@@ -162,11 +167,6 @@ if pg_configured "$REPO"; then
   else
     echo "  newest dump: none found in $PG_DUMP_DIR"
   fi
-# Consistent SQLite snapshot (NOT a raw cp -- the live dashboard may be mid-write).
-elif [ -f "$STORE/claudeclaw.db" ]; then
-  sqlite3 "$STORE/claudeclaw.db" ".backup '$DEST/claudeclaw.db'" \
-    && echo "  db: consistent snapshot ok" \
-    || echo "  db: WARNING snapshot failed"
 fi
 
 # --pg-dump: the restore point on a PostgreSQL install. A failure is recorded here and turned into a non-zero exit at the end.
@@ -184,8 +184,8 @@ fi
 # ~1.7G of large/regenerable data we deliberately do NOT copy.
 #
 # agents-desired.json, auto-restart.json and schedule-last-run.json are NOT
-# listed here (groups 3-5/8): their state now lives in the SQLite DB
-# (agent_settings / system_config), already captured by the .backup above --
+# listed here (groups 3-5/8): their state now lives in the database
+# (agent_settings / system_config), covered by the PostgreSQL dump --
 # copying the retired .json side-cars would back up stale, no-longer-read data.
 for f in vault.json .vault-key .dashboard-token \
          openrouter-models.json command-task-health.json; do
@@ -268,5 +268,5 @@ if [ "$ON_PG" -eq 1 ] && [ "$PG_DUMP" -eq 1 ]; then
 elif [ "$ON_PG" -eq 1 ]; then
   echo "backup ok: $DEST ($SIZE, retain newest $KEEP) -- DATABASE NOT INCLUDED (PostgreSQL install)"
 else
-  echo "backup ok: $DEST ($SIZE, retain newest $KEEP)"
+  echo "backup ok: $DEST ($SIZE, retain newest $KEEP) -- DATABASE NOT INCLUDED (no PostgreSQL configured)"
 fi

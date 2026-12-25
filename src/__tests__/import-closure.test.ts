@@ -26,10 +26,10 @@ const BOOTSTRAPPED = [
 // the runner's scripts: they reach config.ts, and the runner imports them only after the snapshot step
 const RUNNER_SCRIPTS = [
   'scripts/setup.ts', 'scripts/status.ts', 'scripts/remote-access-enroll.ts', 'scripts/dashboard-url.ts',
-  'scripts/agent-tokens.ts', 'scripts/install-seed-tenant.ts',
-  'scripts/backup-keep.ts', 'scripts/budget-alert-check.ts', 'scripts/orphan-children-count.ts', 'scripts/claude-plan-rotate-check.ts', 'scripts/materialize-skills.ts',
+  'scripts/agent-tokens.ts',
+  'scripts/backup-keep.ts', 'scripts/budget-alert-check.ts', 'scripts/orphan-children-count.ts', 'scripts/claude-plan-rotate-check.ts',
   'scripts/tenant-count.ts',
-  'scripts/migrate-sqlite-to-pg.ts',
+  'scripts/pg-embeddings-backfill.ts',
   'scripts/regen-skills.ts',
   'scripts/eval/recall-eval.ts', 'scripts/eval/recall-eval-run.ts', 'scripts/eval/recall-eval-pg.ts',
 ]

@@ -25,7 +25,7 @@ new_repo() {
   mkdir -p "$r/scripts" "$r/store" "$TMPDIR_BASE/home-$1"
   cp "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/scripts/verify-restore.sh" "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
   echo '[{"id":"x","encrypted":"ZW5jcnlwdGVk"}]' > "$r/store/vault.json"; chmod 600 "$r/store/vault.json"
-  if command -v sqlite3 >/dev/null 2>&1; then sqlite3 "$r/store/claudeclaw.db" 'CREATE TABLE t(x);'; fi
+  : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
   # Token files of every kind exist in the install; none of them may reach the archive.
   echo shared-fixture > "$r/store/.dashboard-token"; echo operator-fixture > "$r/store/.operator-token"
   echo main-fixture > "$r/.agent-token"
@@ -100,7 +100,7 @@ grep -q 'vault key: separate file' "$X/MANIFEST.txt" && pass "MANIFEST documents
 
 # ---------------------------------------------------------------------------
 echo ""; echo "(b) verify-restore.sh"
-if command -v sqlite3 >/dev/null 2>&1; then
+PG_LINE="database: not included (PostgreSQL install)"
   VOUT="$(bash "$R/scripts/verify-restore.sh" "$A" 2>&1)"; VRC=$?
   [ "$VRC" -eq 0 ] && pass "verify-restore passes a healthy archive" || fail "verify-restore rc=$VRC: $VOUT"
   echo "$VOUT" | grep -q 'vault key sidecar present' && pass "verify-restore sees the key sidecar" || fail "no sidecar line in verify output"
@@ -109,13 +109,13 @@ if command -v sqlite3 >/dev/null 2>&1; then
   [ "$VRC" -eq 0 ] && echo "$VOUT" | grep -q '\[WARN\] vault.json is archived' && pass "missing sidecar is a WARN, not a FAIL" || fail "missing-sidecar handling wrong (rc=$VRC)"
   mv "$SIDE.moved" "$SIDE"
   # Craft a bad archive that carries the key inside.
-  BAD="$TMPDIR_BASE/bad"; mkdir -p "$BAD/repo/store"; cp "$R/store/claudeclaw.db" "$BAD/repo/store/"; echo "$KEY_VALUE" > "$BAD/repo/store/.vault-key"; echo m > "$BAD/MANIFEST.txt"
+  BAD="$TMPDIR_BASE/bad"; mkdir -p "$BAD/repo/store"; echo "$KEY_VALUE" > "$BAD/repo/store/.vault-key"; echo "$PG_LINE" > "$BAD/MANIFEST.txt"
   ( cd "$BAD" && tar -czf "$R/backups/claudeclaw-20200101-000000.tar.gz" MANIFEST.txt repo )
   VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/claudeclaw-20200101-000000.tar.gz" 2>&1)"; VRC=$?
   [ "$VRC" -eq 1 ] && echo "$VOUT" | grep -q 'INSIDE the archive' && pass "verify-restore FAILS when the key is inside the archive" || fail "key-in-archive not caught (rc=$VRC)"
   rm -f "$R/backups/claudeclaw-20200101-000000.tar.gz"
   # Same, but the archived key is the .migrated variant (the regex's optional half).
-  BADM="$TMPDIR_BASE/badm"; mkdir -p "$BADM/repo/store"; cp "$R/store/claudeclaw.db" "$BADM/repo/store/"; echo "$KEY_VALUE" > "$BADM/repo/store/.vault-key.migrated"; echo m > "$BADM/MANIFEST.txt"
+  BADM="$TMPDIR_BASE/badm"; mkdir -p "$BADM/repo/store"; echo "$KEY_VALUE" > "$BADM/repo/store/.vault-key.migrated"; echo "$PG_LINE" > "$BADM/MANIFEST.txt"
   ( cd "$BADM" && tar -czf "$R/backups/claudeclaw-20200101-000001.tar.gz" MANIFEST.txt repo )
   VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/claudeclaw-20200101-000001.tar.gz" 2>&1)"; VRC=$?
   [ "$VRC" -eq 1 ] && echo "$VOUT" | grep -q 'INSIDE the archive' && pass "verify-restore FAILS when .vault-key.migrated is inside the archive" || fail ".vault-key.migrated in archive not caught (rc=$VRC)"
@@ -123,8 +123,8 @@ if command -v sqlite3 >/dev/null 2>&1; then
   # Regression: printf|grep -q under pipefail = SIGPIPE false negative once the
   # listing exceeds the pipe buffer. Pad the listing to >200 KB and put the
   # sentinels/key at the very START, so grep -q exits long before the writer is done.
-  BIG="$TMPDIR_BASE/big"; mkdir -p "$BIG/repo/store" "$BIG/repo/pad"; cp "$R/store/claudeclaw.db" "$BIG/repo/store/"
-  echo "$KEY_VALUE" > "$BIG/repo/store/.vault-key"; echo '[]' > "$BIG/repo/store/vault.json"; echo m > "$BIG/MANIFEST.txt"
+  BIG="$TMPDIR_BASE/big"; mkdir -p "$BIG/repo/store" "$BIG/repo/pad"
+  echo "$KEY_VALUE" > "$BIG/repo/store/.vault-key"; echo '[]' > "$BIG/repo/store/vault.json"; echo "$PG_LINE" > "$BIG/MANIFEST.txt"
   ( cd "$BIG/repo/pad" && for i in $(seq 1 3000); do : > "padding-file-with-a-fairly-long-name-to-inflate-the-listing-$i.txt"; done )
   BIGA="$R/backups/claudeclaw-20200101-000002.tar.gz"
   ( cd "$BIG" && tar -czf "$BIGA" MANIFEST.txt repo/store repo/pad )
@@ -132,11 +132,8 @@ if command -v sqlite3 >/dev/null 2>&1; then
   VOUT="$(bash "$R/scripts/verify-restore.sh" "$BIGA" 2>&1)"; VRC=$?
   [ "$VRC" -eq 1 ] && echo "$VOUT" | grep -q 'INSIDE the archive' && pass "verify-restore FAILS on a key inside a >200 KB listing (no SIGPIPE false negative)" || fail "large-listing key-in-archive missed (rc=$VRC)"
   echo "$VOUT" | grep -q 'vault key sidecar present\|\[WARN\] vault.json is archived' && pass "vault.json detected in a >200 KB listing" || fail "vault.json missed in a large listing"
-  echo "$VOUT" | grep -q 'MANIFEST.txt present' && echo "$VOUT" | grep -q 'repo/store/claudeclaw.db present' && pass "required sentinels found in a >200 KB listing" || fail "sentinel false FAIL in a large listing"
+  echo "$VOUT" | grep -q 'MANIFEST.txt present' && pass "required sentinel found in a >200 KB listing" || fail "sentinel false FAIL in a large listing"
   rm -f "$BIGA"
-else
-  echo "  SKIP: sqlite3 not installed"
-fi
 
 # ---------------------------------------------------------------------------
 echo ""; echo "(c) Keychain empty -> falls back to store/.vault-key"

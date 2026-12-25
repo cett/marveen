@@ -10,10 +10,8 @@
     "scripts/backup-keep.ts",
     "scripts/budget-alert-check.ts",
     "scripts/dashboard-user.ts",
-    "scripts/install-seed-tenant.ts",
-    "scripts/materialize-skills.ts",
-    "scripts/migrate-sqlite-to-pg.ts",
     "scripts/orphan-children-count.ts",
+    "scripts/pg-embeddings-backfill.ts",
     "scripts/regen-skills.ts",
     "scripts/tenant-count.ts"
   ],

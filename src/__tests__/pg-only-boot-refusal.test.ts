@@ -82,8 +82,8 @@ describe('initDatabaseAsync: the four-row boot table', () => {
     expect(err!.message).toContain(`${before.size} bytes`)
     expect(err!.message).toMatch(/modified \d{4}-\d{2}-\d{2}T/)
     expect(err!.message).toContain('docs/pg-provisioning.md')
-    expect(err!.message).toContain('docs/pg-copy.md')
-    expect(err!.message).toContain('last-sqlite-build')
+    expect(err!.message).toContain('the copy tool is in the build tagged last-sqlite-build')
+    expect(err!.message).toContain('To stay on SQLite, stay on the build tagged last-sqlite-build')
     expect(err!.message).toContain('Nothing was changed')
     // never the content, never the URL value
     expect(err!.message).not.toContain(CONTENT_SENTINEL)
