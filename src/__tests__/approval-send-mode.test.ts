@@ -1,13 +1,14 @@
 // The two phases of using up an email_send approval: the send gate RESERVES it (consumed_at, ref `gate-send-...`
 // when it read the call as the official sender), the sender ADOPTS that reservation and SEALS the effect
-// (used_at, used_ref) with claim mode `send`. Real in-memory database, no mocks: what matters is the guarded
+// (used_at, used_ref) with claim mode `send`. Real PostgreSQL database, no mocks: what matters is the guarded
 // write, so every adoption condition has a test that fails when that condition is removed from the SQL.
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  initDatabase, getDb, createApproval, getApproval, resolveApproval, listApprovalEvents, claimApproval,
-  CONSUME_REPLAY_WINDOW_S, SEND_ADOPT_WINDOW_S, GATE_SEND_REF_PREFIX, adoptReservation,
+  createApproval, getApproval, resolveApproval, listApprovalEvents, claimApproval, CONSUME_REPLAY_WINDOW_S,
+  SEND_ADOPT_WINDOW_S, GATE_SEND_REF_PREFIX, adoptReservation, dbx,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const HASH = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -23,7 +24,8 @@ async function approved(opts: { agent?: string; hash?: string; tenant?: string; 
     tenant_id: opts.tenant ?? 'default', human_only: true, content_hash: opts.hash ?? HASH,
   })
   expect(await asAdmin(() => resolveApproval(id, 'approved', 'human:session:owner', null, opts.via ?? 'dashboard_session'))).toBe(true)
-  getDb().prepare('UPDATE approvals SET resolved_at = ? WHERE id = ?').run(opts.resolvedAt ?? NOW - 10, id)
+  // a decided row is closed to every writer but a privileged one (migration 0012), so the fixtures change it as one
+  await seedRun('UPDATE approvals SET resolved_at = ? WHERE id = ?', opts.resolvedAt ?? NOW - 10, id)
   return id
 }
 
@@ -33,8 +35,8 @@ const gate = async (ref = `${GATE_SEND_REF_PREFIX}1`, now = NOW) => await claimA
 /** The sender's claim. */
 const send = async (ref = 'send-1', now = NOW + 1, extra: Record<string, unknown> = {}) => await claimApproval({ ...claim, now, ref, consumer: 'gmail-send', mode: 'send', ...extra })
 
+useTestDb()
 beforeEach(() => {
-  initDatabase(':memory:')
   seq = 0
 })
 
@@ -167,7 +169,7 @@ describe('what the sender may adopt (each condition is in the SQL, each has its 
   it('never turns a decision a token made into a mail: a reservation on a row that is not a dashboard-session decision is not adopted', async () => {
     const id = await approved()
     await gate()
-    getDb().prepare("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?").run(id)
+    await seedRun("UPDATE approvals SET resolved_via = 'bearer' WHERE id = ?", id)
     expect(await send('s', NOW + 1)).toMatchObject({ ok: false })
     expect((await getApproval(id))?.used_at).toBeNull()
   })
@@ -183,7 +185,7 @@ describe('what the sender may adopt (each condition is in the SQL, each has its 
     expect(await send('s', NOW)).toEqual({ ok: false, reason: 'none' })
     await createApproval({ id: 'open', agent_id: 'agent-a', category: 'email_send', action_description: 'x', tenant_id: 'default', human_only: true, content_hash: HASH })
     expect(await send('s', NOW)).toMatchObject({ ok: false, reason: 'pending', approval: { id: 'open' } })
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM approvals').get()).toEqual({ n: 1 })
+    expect(await dbx.get('SELECT COUNT(*) AS n FROM approvals')).toEqual({ n: 1 })
     expect(await getApproval('open')).toMatchObject({ status: 'pending', consumed_at: null, used_at: null })
   })
 
@@ -193,8 +195,8 @@ describe('what the sender may adopt (each condition is in the SQL, each has its 
   })
 })
 
-// await claimApproval() picks the candidate with a SELECT that repeats the adoption conditions, and inside one synchronous
-// transaction nothing can change between that SELECT and the UPDATE, so through await claimApproval() alone a condition
+// claimApproval() picks the candidate with a SELECT that repeats the adoption conditions, inside the same transaction as
+// the UPDATE, so through claimApproval() alone a condition
 // removed from the UPDATE's WHERE stays invisible. These tests run the UPDATE on its own against a reservation that
 // breaks exactly one condition: removing that condition from ADOPT_STATEMENT makes its row adopt, and the test fail.
 describe('adoptReservation: the UPDATE guards every condition on its own', () => {
@@ -205,7 +207,7 @@ describe('adoptReservation: the UPDATE guards every condition on its own', () =>
   const reservedWith = async (patch: string, value: unknown) => {
     const id = await approved()
     await gate()
-    getDb().prepare(`UPDATE approvals SET ${patch} = ? WHERE id = ?`).run(value, id)
+    await seedRun(`UPDATE approvals SET ${patch} = ? WHERE id = ?`, value, id)
     return id
   }
 
