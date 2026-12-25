@@ -124,40 +124,18 @@ export function likeNoCase(col: string, param: string, dialect: DbxDialect = dbx
 }
 
 /**
- * The letters a free-text search folds: A-Z, and every letter of U+00C0..U+017F (Latin-1 Supplement and Latin
- * Extended-A, so the whole Hungarian alphabet) whose lower case is one other character. Built here and handed to
- * translate(), so the result does not depend on the database's collation, ctype or ICU.
+ * The match of a FREE-TEXT search: `col LIKE param ESCAPE '\'` ignoring case, accented letters included, so 'őz'
+ * finds 'Őz'. The accent itself still counts ('oz' does not find 'őz'), and % / _ stay literal as in likeNoCase.
+ * NOT for identifier matches (keys, refs, user names, the purge of a peer's messages): those keep likeNoCase /
+ * eqNoCase, where 'Őr' and 'őr' are two different names.
+ * Limit: PostgreSQL's lower() follows the database's LC_CTYPE. Under C / POSIX only ASCII folds (the preflight warns
+ * about such a database). SQLite: a plain LIKE, which folds A-Z only, so accented letters keep their case there.
  */
-function textFoldTable(): { from: string; to: string } {
-  let from = UPPER
-  let to = LOWER
-  for (let code = 0x00c0; code <= 0x017f; code++) {
-    const c = String.fromCharCode(code)
-    const low = c.toLowerCase()
-    if (low === c || low.length !== 1) continue
-    from += c
-    to += low
-  }
-  return { from, to }
-}
-
-const TEXT_FOLD = textFoldTable()
-
-function textFold(x: string): string {
-  return `translate(${x}, '${TEXT_FOLD.from}', '${TEXT_FOLD.to}')`
-}
-
-/**
- * The match of a FREE-TEXT search: `col LIKE param ESCAPE '\'` ignoring the case of the letters above, so 'őz' finds
- * 'Őz'. The accent itself still counts ('oz' does not find 'őz'), and % / _ stay literal as in likeNoCase.
- * NOT for identifiers (agent ids, keys, refs, user names): those keep likeNoCase / eqNoCase, where 'Őr' and 'őr' are
- * two different names. SQLite: a plain LIKE, which folds A-Z only, so accented letters keep their case there.
- */
-export function likeText(col: string, param: string, dialect: DbxDialect = dbxDialect()): string {
+export function searchNoCase(col: string, param: string, dialect: DbxDialect = dbxDialect()): string {
   return pick(
     dialect,
     () => `${col} LIKE ${param} ESCAPE '\\'`,
-    () => `${textFold(col)} LIKE ${textFold(param)} ESCAPE '\\'`,
+    () => `lower(${col}) LIKE lower(${param}) ESCAPE '\\'`,
   )
 }
 

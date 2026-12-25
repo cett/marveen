@@ -1,6 +1,6 @@
 // searchImportMemories (db/import.ts) matches the query against the content, the keywords and the file name with one
 // LIKE group, in the item list and in the count. SQLite's LIKE folds ASCII case, PostgreSQL's does not: the group is a
-// free-text search and goes through likeText. Upper and lower case on purpose, each column on its own (useTestDb).
+// free-text search and goes through searchNoCase. Upper and lower case on purpose, each column on its own (useTestDb).
 import { describe, it, expect, beforeEach } from 'vitest'
 import { dbx, insertImportSource, searchImportMemories } from '../db.js'
 import { testDbMode, useTestDb } from './helpers/with-test-db.js'

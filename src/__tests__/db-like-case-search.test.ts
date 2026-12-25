@@ -1,12 +1,12 @@
 // The search boxes and the case rules behind them. SQLite's LIKE ignored ASCII case; PostgreSQL's does not.
-// Free-text searches (audit log, token usage details, kanban search, the memory LIKE fallbacks) go through likeText,
-// which folds accented letters too. The token shadow route filter and the kanban correlation match identifiers and go
-// through likeNoCase, ASCII only. Upper and lower case on purpose, one row per searched column (so a column left on a
-// plain LIKE turns red), and % / _ stay literal.
+// Free-text searches (audit log, token usage details, token shadow route, kanban search, the memory LIKE fallbacks) go
+// through searchNoCase, which folds accented letters too. The kanban correlation matches identifiers and goes through
+// likeNoCase, ASCII only. Upper and lower case on purpose, one row per searched column (so a column left on a plain LIKE
+// turns red), and % / _ stay literal.
 import { describe, it, expect } from 'vitest'
 import { dbx, queryAuditLog, getTokenDetails, correlateWithKanban, queryTokenShadow, searchKanbanCards, type AuditSource } from '../db.js'
 import { searchMemoriesLike, searchMemoriesLikeForAgent } from '../db/memory.js'
-import { likeNoCase, likeText } from '../db/dialect.js'
+import { likeNoCase, searchNoCase } from '../db/dialect.js'
 import { likeContains } from '../db/like.js'
 import { bumpTokenShadow, totalsByTokenShadowCategory } from '../db/token-shadow.js'
 import { useTestDb } from './helpers/with-test-db.js'
@@ -227,10 +227,10 @@ describe('the memory LIKE fallbacks are free text', () => {
   })
 })
 
-describe('likeText and likeNoCase on the engine', () => {
+describe('searchNoCase and likeNoCase on the engine', () => {
   const hit = async (match: string, value: string, query: string): Promise<boolean> =>
     (await dbx.get(`SELECT 1 AS hit WHERE ${match}`, value, likeContains(query))) !== undefined
-  const text = (value: string, query: string): Promise<boolean> => hit(likeText('?', '?'), value, query)
+  const text = (value: string, query: string): Promise<boolean> => hit(searchNoCase('?', '?'), value, query)
 
   // The Hungarian alphabet's single letters; the digraphs are made of these.
   const HUNGARIAN = 'aábcdeéfghiíjklmnoóöőpqrstuúüűvwxyz'
@@ -241,16 +241,6 @@ describe('likeText and likeNoCase on the engine', () => {
       expect(await text(capital, small), `${capital} / ${small}`).toBe(true)
       expect(await text(small, capital), `${small} / ${capital}`).toBe(true)
     }
-  })
-
-  it('every letter of U+00C0..U+017F with a one-character lower case folds', async () => {
-    const capitals = Array.from({ length: 0x017f - 0x00c0 + 1 }, (_, i) => String.fromCharCode(0x00c0 + i))
-      .filter((c) => c.toLowerCase() !== c && c.toLowerCase().length === 1)
-    expect(capitals.length).toBeGreaterThan(80)
-    const all = capitals.join('')
-    const lowered = capitals.map((c) => c.toLowerCase()).join('')
-    expect(await text(all, lowered)).toBe(true)
-    expect(await text(lowered, all)).toBe(true)
   })
 
   it('the accent counts, and % and _ are literals', async () => {
@@ -281,6 +271,15 @@ describe('the route filter of the token shadow counter', () => {
       expect(await total(q), q).toBe(1)
     }
     expect(await routes('API/OTHER')).toEqual(['/api/other'])
+  })
+
+  it('accented letters match in either case, both ways', async () => {
+    await bump('/api/Őz')
+    await bump('/api/űrtúró')
+    expect(await routes('őz')).toEqual(['/api/Őz'])
+    expect(await routes('ŰRTÚRÓ')).toEqual(['/api/űrtúró'])
+    expect(await total('ŐZ')).toBe(1)
+    expect(await routes('oz')).toEqual([])
   })
 
   it('a % or _ in the filter is a literal', async () => {

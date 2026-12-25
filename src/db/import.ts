@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto'
 import { dbx, type SqlOps } from './facade.js'
-import { advisoryLockKeyed, likeText } from './dialect.js'
+import { advisoryLockKeyed, searchNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { syncVecMemoryDelete } from './vector.js'
 import { isBlankContent } from '../blank-content.js'
@@ -167,8 +167,8 @@ export async function searchImportMemories(
   const tp = tenantId === null ? [] : [tenantId]
   const like = likeContains(query)
   const params = [like, like, like, ...tp]
-  // One text match for the item list and the count, a free-text search (likeText).
-  const textMatch = `(${likeText('im.content', '?')} OR ${likeText('im.keywords', '?')} OR ${likeText('im.file_name', '?')})`
+  // One text match for the item list and the count, a free-text search (searchNoCase).
+  const textMatch = `(${searchNoCase('im.content', '?')} OR ${searchNoCase('im.keywords', '?')} OR ${searchNoCase('im.file_name', '?')})`
   const items = await dbx.all(`
       SELECT im.id, im.source_id, im.file_path, im.file_name, im.keywords,
              substr(im.content, 1, 300) AS preview, im.created_at, im.updated_at

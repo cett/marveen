@@ -3,7 +3,7 @@
 // per-day row cap, the retention) lives in web/token-shadow.ts; this file is only the SQL.
 
 import { dbx } from './facade.js'
-import { likeNoCase } from './dialect.js'
+import { searchNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 
 export type TokenShadowCallerSource = 'self_declared' | 'token' | 'none'
@@ -69,8 +69,8 @@ function whereOf(f: Pick<TokenShadowFilter, 'fromDay' | 'category' | 'caller' | 
   const params: string[] = [f.fromDay]
   if (f.category) { clauses.push('category = ?'); params.push(f.category) }
   if (f.caller) { clauses.push('caller = ?'); params.push(f.caller) }
-  // A route filter is a literal substring ignoring ASCII case: '%', '_' and the escape char itself are not wildcards.
-  if (f.route) { clauses.push(likeNoCase('route', '?')); params.push(likeContains(f.route)) }
+  // A route filter is a free-text substring ignoring case: '%', '_' and the escape char itself are not wildcards.
+  if (f.route) { clauses.push(searchNoCase('route', '?')); params.push(likeContains(f.route)) }
   return { sql: `WHERE ${clauses.join(' AND ')}`, params }
 }
 
