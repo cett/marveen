@@ -170,12 +170,14 @@ describe('the writers stamp the tenant', () => {
     expect(await tenantsOf('agent_audit_log')).toEqual(['beta'])
   })
 
-  it('an admin audit row takes the tenant of the dashboard user, NULL for the global admin', async () => {
+  it('an admin audit row takes the tenant of a signed-in user, NULL for the global admin and for every other actor', async () => {
     await seed("INSERT INTO dashboard_users (username, password_hash, created_at, updated_at, tenant_id) VALUES ('tadmin', 'x', 0, 0, 'acme'), ('root', 'x', 0, 0, NULL)")
-    await writeAdminAuditLog('TAdmin', 'tenant.update', 'acme', {})
-    await writeAdminAuditLog('root', 'tenant.create', 'beta', {})
-    await writeAdminAuditLog('ghost', 'x', 'y', {})
-    expect(await tenantsOf('agent_audit_log', "entity = 'admin'")).toEqual(['acme', null, null])
+    await writeAdminAuditLog('TAdmin', 'tenant.update', 'acme', {}, { actorIsSessionUser: true })
+    await writeAdminAuditLog('root', 'tenant.create', 'beta', {}, { actorIsSessionUser: true })
+    await writeAdminAuditLog('ghost', 'x', 'y', {}, { actorIsSessionUser: true })
+    // The same name from a caller that is not a signed-in user (a token named like the user).
+    await writeAdminAuditLog('tadmin', 'x', 'y', {})
+    expect(await tenantsOf('agent_audit_log', "entity = 'admin'")).toEqual(['acme', null, null, null])
   })
 })
 

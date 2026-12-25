@@ -187,6 +187,7 @@ describe('DELETE /api/v1/admin/tenants/:id', () => {
       expect(vi.mocked(db.writeAdminAuditLog)).toHaveBeenCalledWith(
         expect.anything(), 'admin.tenant.delete', 'acme-corp',
         expect.objectContaining({ vault_purge_failed: true, memories_deleted: 4, schedules_deleted: 2, secrets_deleted: 0 }),
+        expect.objectContaining({ actorIsSessionUser: expect.any(Boolean) }),
       )
     })
 

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import type http from 'node:http'
 import { Readable } from 'node:stream'
 import { initDatabase, getDb, createDashboardUser } from '../db.js'
+import { hashPassword } from '../web/password-hash.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import { securityReset } from '../web/security-reset.js'
 import {
@@ -117,8 +118,7 @@ describe('securityReset', () => {
 
 describe('HTTP break-glass password reset audit', () => {
   it('writes an audit row with the target username on the token path', async () => {
-    const mk = await call('POST', '/api/auth/users', { auth: { kind: 'token' }, body: { username: 'alice', password: GOOD_PW } })
-    expect(mk.statusCode).toBe(201)
+    await createDashboardUser('alice', await hashPassword(GOOD_PW)) // as the command line does it
     const r = await call('POST', '/api/auth/password', { auth: { kind: 'token' }, body: { username: 'alice', new_password: GOOD_PW + 'x' } })
     expect(r.statusCode).toBe(200)
     const rows = auditRows('security.break_glass_password_reset')
@@ -130,7 +130,7 @@ describe('HTTP break-glass password reset audit', () => {
   })
 
   it('does NOT audit a normal session-path password change as break-glass', async () => {
-    await call('POST', '/api/auth/users', { auth: { kind: 'token' }, body: { username: 'bob', password: GOOD_PW } })
+    await createDashboardUser('bob', await hashPassword(GOOD_PW))
     getDb().prepare('DELETE FROM config_change_log').run()
     const r = await call('POST', '/api/auth/password', {
       auth: { kind: 'session', user: 'bob' },

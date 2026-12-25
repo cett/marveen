@@ -6584,8 +6584,11 @@ paths:
           description: >
             `forbidden`. With `APPROVAL_HUMAN_ONLY_ENFORCE=1` and at least one enabled dashboard user,
             only a person logged in as a global admin may create a user: any token, a device key and any
-            other session get `code` `human_session_required`. With no enabled user (first run) a bearer
-            token still works. Also returned for the tenant and role cross-field rules.
+            other session get `code` `human_session_required`. With no enabled user (first run) no token
+            creates one: `code` `first_user_cli_only`, the first user comes from the command line. A token
+            that carries an agent identity (the main agent's included) gets `code` `agent_token_forbidden`
+            whatever the switch says. Also returned for the tenant and role cross-field rules, and on
+            PostgreSQL, without a `code`, when the database refuses the write for the caller's scope.
           content:
             application/json:
               schema:
@@ -6686,7 +6689,9 @@ paths:
             `forbidden`. Self-disable or last-admin protection. With `APPROVAL_HUMAN_ONLY_ENFORCE=1` and at
             least one enabled dashboard user, only a person logged in as a global admin may change a user
             (role, password, disabled): any token, a device key and any other session get `code`
-            `human_session_required`.
+            `human_session_required`. A token that carries an agent identity (the main agent's included)
+            gets `code` `agent_token_forbidden` when the switch is off. With no enabled user (first run)
+            no token changes a user: `code` `first_user_cli_only`.
           content:
             application/json:
               schema:
@@ -6725,7 +6730,9 @@ paths:
           description: >
             `forbidden`. Self-delete or last-admin protection. With `APPROVAL_HUMAN_ONLY_ENFORCE=1` and at
             least one enabled dashboard user, only a person logged in as a global admin may delete a user:
-            any token, a device key and any other session get `code` `human_session_required`.
+            any token, a device key and any other session get `code` `human_session_required`. A token
+            that carries an agent identity (the main agent's included) gets `code` `agent_token_forbidden`
+            when the switch is off.
           content:
             application/json:
               schema:

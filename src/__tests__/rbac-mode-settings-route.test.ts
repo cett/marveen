@@ -295,15 +295,18 @@ describe('loosening needs the human-only switch on', () => {
 
     it('switch OFF: the token does mint a global admin, and that admin still cannot loosen', async () => {
       flags.enforce = false
-      for (const who of ['mainAgentToken', 'adminToken']) {
-        const minted = await createUserAs(CALLERS[who]!, { ...NEW_USER, username: `minted-${who}` })
-        expect(minted.status, who).toBe(201)
-        const row = (await dbx.get('SELECT role, tenant_id FROM dashboard_users WHERE username = ?', `minted-${who}`)) as { role: string; tenant_id: string | null }
-        expect(row).toEqual({ role: 'admin', tenant_id: null })
-        const r = await post(await loginAs(`minted-${who}`), loosen)
-        expect(r.status, who).toBe(403)
-        expect(r.body.code).toBe('human_only_enforce_required')
-      }
+      // The main agent's own token manages no user, whatever the switch says (owner decision 2026-12-25).
+      const own = await createUserAs(CALLERS['mainAgentToken']!, { ...NEW_USER, username: 'minted-mainAgentToken' })
+      expect(own.status).toBe(403)
+      expect(own.body.code).toBe('agent_token_forbidden')
+      expect(await dbx.get('SELECT id FROM dashboard_users WHERE username = ?', 'minted-mainAgentToken')).toBeUndefined()
+      const minted = await createUserAs(CALLERS['adminToken']!, { ...NEW_USER, username: 'minted-adminToken' })
+      expect(minted.status).toBe(201)
+      const row = (await dbx.get('SELECT role, tenant_id FROM dashboard_users WHERE username = ?', 'minted-adminToken')) as { role: string; tenant_id: string | null }
+      expect(row).toEqual({ role: 'admin', tenant_id: null })
+      const r = await post(await loginAs('minted-adminToken'), loosen)
+      expect(r.status).toBe(403)
+      expect(r.body.code).toBe('human_only_enforce_required')
       expect(storedValue()).toBe('enforce')
       expect(getRbacMode()).toBe('enforce')
     })

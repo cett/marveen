@@ -8,7 +8,7 @@ import { advisoryKeyOf, advisoryLockKeyed, epochLocalDate, epochLocalMonth } fro
 import { likeContains } from './like.js'
 import { upsertOtelSpan } from './observability.js'
 import { dashboardUserTenant, resolveWriteTenant } from './write-tenant.js'
-import { callerTraceId, currentTraceColumns } from './context.js'
+import { callerTraceId, currentTraceColumns, D2_JOBS, runAs } from './context.js'
 
 // mcp__<server>__<tool> -- split into (server, tool) for the OTel span
 // attributes. Split on the FIRST "__" so a server name that itself contains
@@ -416,6 +416,9 @@ export async function pruneOtelSpans(olderThanMs = 30 * 86400000, ops: SqlOps = 
 // Pass null for oldValue/newValue when the registry entry is secret:true --
 // this keeps secret values out of the audit trail entirely rather than
 // relying on a UI to not display them.
+//
+// The row is written in its own named system job (see D2_JOBS.configChangeWrite): the table is privileged-only, and
+// this is the record of a change the caller has already decided on and made, so it must not depend on who made it.
 export async function logConfigChange(
   key: string,
   oldValue: string | number | null,
@@ -423,7 +426,7 @@ export async function logConfigChange(
   actor: string,
 ): Promise<void> {
   const now = Math.floor(Date.now() / 1000)
-  await dbx.run('INSERT INTO config_change_log (key, old_value, new_value, actor, created_at, trace_id, span_id) VALUES (?, ?, ?, ?, ?, ?, ?)', key, oldValue === null ? null : String(oldValue), newValue === null ? null : String(newValue), actor, now, ...currentTraceColumns())
+  await runAs.system(D2_JOBS.configChangeWrite, () => dbx.run('INSERT INTO config_change_log (key, old_value, new_value, actor, created_at, trace_id, span_id) VALUES (?, ?, ?, ?, ?, ?, ?)', key, oldValue === null ? null : String(oldValue), newValue === null ? null : String(newValue), actor, now, ...currentTraceColumns()))
 }
 
 // Newest journalled value for one key, or undefined when the key was never journalled. The same
@@ -1128,7 +1131,19 @@ export async function summarizeRbacShadowRows(f: Pick<ShadowLogFilter, 'from' | 
   return { from: f.from ?? null, to: f.to ?? null, total, by_decision, top_denials, denied_principals }
 }
 
-/** Admin-console audit row; `entity` is fixed to 'admin' and the actor is a dashboard user name. */
-export async function writeAdminAuditLog(actor: string, action: string, targetId: string | number, detail: Record<string, unknown>): Promise<void> {
-  await dbx.run('INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail, tenant_id, trace_id, span_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', actor, 'admin', action, String(targetId), JSON.stringify(detail), await dashboardUserTenant(actor), ...currentTraceColumns())
+/**
+ * Admin-console audit row; `entity` is fixed to 'admin'. The actor is a dashboard user name for a signed-in person, anything
+ * else (a token name, 'system') for every other caller.
+ *
+ * The row's tenant is the actor's, and it is looked up ONLY when the caller says the actor is a signed-in user
+ * (`actorIsSessionUser`). A token name is chosen by whoever mints the token and can equal a user name of another tenant:
+ * looking it up would file the row under that tenant and that person. Every other actor gets tenant NULL (read by a global
+ * admin only), which is also the default, so a caller that forgets the flag cannot misfile a row.
+ * The lookup and the insert run in one named system job (D2_JOBS.adminAuditWrite), whatever context the caller is in.
+ */
+export async function writeAdminAuditLog(actor: string, action: string, targetId: string | number, detail: Record<string, unknown>, opts: { actorIsSessionUser?: boolean } = {}): Promise<void> {
+  await runAs.system(D2_JOBS.adminAuditWrite, async () => {
+    const tenantId = opts.actorIsSessionUser ? await dashboardUserTenant(actor) : null
+    await dbx.run('INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail, tenant_id, trace_id, span_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', actor, 'admin', action, String(targetId), JSON.stringify(detail), tenantId, ...currentTraceColumns())
+  })
 }
