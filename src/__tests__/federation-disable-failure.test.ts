@@ -10,8 +10,8 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase, createAgentMessage, getAgentMessage } from '../db.js'
-import { db } from '../db/connection.js'
+import { createAgentMessage, getAgentMessage } from '../db.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
 import { tryHandleFederation, _resetInboxDedupForTest } from '../web/routes/federation.js'
 import {
   _setFederationStoreDirForTest,
@@ -53,20 +53,21 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
   return { statusCode: res.statusCode || 200, json: parsed }
 }
 
+const { dbx } = useTestDb()
+
 /** Every write of the federation config row throws from now on (the database refuses it). */
-function breakConfigWrites(): void {
+async function breakConfigWrites(): Promise<void> {
+  await testDdl(dbx, `CREATE OR REPLACE FUNCTION fed_cfg_block() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'config write blocked'; END $$`)
   for (const op of ['INSERT', 'UPDATE']) {
-    db.exec(`CREATE TRIGGER fed_cfg_block_${op.toLowerCase()} BEFORE ${op} ON system_config WHEN NEW.key = '${FEDERATION_CONFIG_KEY}' BEGIN SELECT RAISE(ABORT, 'config write blocked'); END`)
+    await testDdl(dbx, `CREATE TRIGGER fed_cfg_block_${op.toLowerCase()} BEFORE ${op} ON system_config FOR EACH ROW WHEN (NEW.key = '${FEDERATION_CONFIG_KEY}') EXECUTE FUNCTION fed_cfg_block()`)
   }
 }
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
 beforeEach(async () => {
-  db.exec('DROP TRIGGER IF EXISTS fed_cfg_block_insert; DROP TRIGGER IF EXISTS fed_cfg_block_update')
   await _clearFederationConfigForTest()
   _setFederationStoreDirForTest(TMP)
   _resetInboxDedupForTest()
@@ -89,8 +90,10 @@ describe('PUT /api/federation/peers with a body that is not a valid config (flag
   it('answers 500 and leaves the switch on, the queue and the stored peers alone when the write fails', async () => {
     await _seedFederationConfigForTest(ENABLED_DOC)
     const q = await createAgentMessage('a', 'teodor/x', 'queued')
+    // a queued message to another peer: the refusal must leave it pending too
+    const other = await createAgentMessage('a', 'teodor/y', 'queued elsewhere')
     const before = getFederationConfigRaw()
-    breakConfigWrites()
+    await breakConfigWrites()
     const r = await call('PUT', '/api/federation/peers', { enabled: false, peers: 'oops' })
     expect(r.statusCode).toBe(500)
     expect(r.json.error).toBe('internal_error')
@@ -98,6 +101,7 @@ describe('PUT /api/federation/peers with a body that is not a valid config (flag
     expect(getFederationConfig().enabled).toBe(true)
     expect(getFederationConfigRaw()).toBe(before)
     expect((await getAgentMessage(q.id))?.status).toBe('pending')
+    expect((await getAgentMessage(other.id))?.status).toBe('pending')
   })
 })
 
@@ -113,8 +117,9 @@ describe('POST /api/federation/remove', () => {
     await _seedFederationConfigForTest(ENABLED_DOC)
     writeFileSync(join(TMP, '.federation-token'), 'legacy'.repeat(11))
     const q = await createAgentMessage('a', 'teodor/x', 'queued')
+    const other = await createAgentMessage('a', 'teodor/y', 'queued elsewhere')
     const before = getFederationConfigRaw()
-    breakConfigWrites()
+    await breakConfigWrites()
     const r = await call('POST', '/api/federation/remove')
     expect(r.statusCode).toBe(500)
     expect(String(r.json.hint)).toMatch(/stays enabled/)
@@ -122,6 +127,7 @@ describe('POST /api/federation/remove', () => {
     expect(getFederationConfigRaw()).toBe(before)
     expect(existsSync(join(TMP, '.federation-token'))).toBe(true)
     expect((await getAgentMessage(q.id))?.status).toBe('pending')
+    expect((await getAgentMessage(other.id))?.status).toBe('pending')
   })
 
   it('still clears a stored document that is unreadable garbage (already fail-closed)', async () => {

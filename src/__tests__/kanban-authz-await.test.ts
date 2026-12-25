@@ -1,12 +1,12 @@
 // Await-dependent gates of the kanban routes (tenant line and existence): each request below is refused by one gate only.
-// Real in-memory database, the gate chain of web.ts in miniature (harness as in kanban-parent-tenant.test.ts).
+// Real database (SQLite, or PostgreSQL in the PG run), the gate chain of web.ts in miniature (harness as in kanban-parent-tenant.test.ts).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
 import {
-  initDatabase, getDb, createTenant, insertApiToken, createKanbanCard, createLabel,
+  createTenant, insertApiToken, createKanbanCard, createLabel,
 } from '../db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
@@ -15,6 +15,7 @@ import { tryHandleKanban } from '../web/routes/kanban.js'
 import { tryHandleMemories } from '../web/routes/memories.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import type { RouteContext, RouteHandler } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -23,6 +24,8 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 }))
 vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../config.js')>()), MAIN_AGENT_ID: 'main-agent' }))
 
+const { dbx } = useTestDb()
+
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 const HANDLERS: RouteHandler[] = [tryHandleKanban, tryHandleMemories, tryHandleMessages]
@@ -30,11 +33,11 @@ const HANDLERS: RouteHandler[] = [tryHandleKanban, tryHandleMemories, tryHandleM
 // The gate of web.ts in miniature, from an already resolved principal.
 async function callAs(auth: AuthResult, method: string, path: string, body?: unknown) {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  // A real readable body: an emitter that ends on setImmediate loses its 'end' when the route reads the body after a
+  // PostgreSQL round trip (the read starts after the emit), and the call never answers.
+  const req = Readable.from(buf.length ? [buf] : []) as unknown as http.IncomingMessage
   req.method = method
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -70,10 +73,10 @@ const session = (role: 'admin' | 'agent' | 'read_only' | 'viewer', tenantId: str
 // W3-3 QA fix: the tenant and existence gates of the kanban routes decide on an awaited lookup. A gate whose
 // `await` is lost reads a Promise (always truthy), so `!lookup` is false and the request goes on. Each test below
 // is a request that ONLY that gate refuses, and checks that the row stays as it was.
-const cardRow = (id: string) => getDb().prepare('SELECT parent_id, tenant_id, title FROM kanban_cards WHERE id = ?').get(id) as { parent_id: string | null; tenant_id: string; title: string } | undefined
+const cardRow = (id: string) => dbx.get<{ parent_id: string | null; tenant_id: string; title: string }>('SELECT parent_id, tenant_id, title FROM kanban_cards WHERE id = ?', id)
+const cardCount = async () => Number((await dbx.get<{ n: number | string }>('SELECT COUNT(*) AS n FROM kanban_cards'))!.n)
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'alpha' })
   await createKanbanCard({ id: 'own-card', title: 'Own card', tenant_id: 'default' })
@@ -103,32 +106,32 @@ describe('the existence and tenant gates of the kanban routes hold on their awai
     const r = await callAs(await tokenAuth('tok-alpha'), 'PUT', '/api/kanban/own-card', { parent_id: 'foreign-parent', title: 'hijacked' })
     expect(r.status).toBe(404)
     expect(r.body).toMatchObject({ error: 'not_found', field: 'parent_id' })
-    expect(cardRow('own-card')).toMatchObject({ parent_id: null, title: 'Own card' })
+    expect(await cardRow('own-card')).toMatchObject({ parent_id: null, title: 'Own card' })
   })
 
   it('PUT /api/kanban/:id refuses a parent_id that does not exist', async () => {
     const r = await callAs(await tokenAuth('tok-alpha'), 'PUT', '/api/kanban/own-card', { parent_id: 'no-such-parent' })
     expect(r.status).toBe(404)
     expect(r.body).toMatchObject({ field: 'parent_id' })
-    expect(cardRow('own-card')?.parent_id).toBeNull()
+    expect((await cardRow('own-card'))?.parent_id).toBeNull()
   })
 
   it('PATCH /api/kanban/:id/parent cannot detach a card of another tenant (parent_id null) and leaves it under its parent', async () => {
     const r = await callAs(await tokenAuth('tok-alpha'), 'PATCH', '/api/kanban/foreign-child/parent', { parent_id: null })
     expect(r.status).toBe(404)
-    expect(cardRow('foreign-child')?.parent_id).toBe('foreign-parent')
+    expect((await cardRow('foreign-child'))?.parent_id).toBe('foreign-parent')
   })
 
   it('PATCH /api/kanban/:id/parent cannot attach a card of another tenant under a parent of the caller', async () => {
     const r = await callAs(await tokenAuth('tok-alpha'), 'PATCH', '/api/kanban/foreign-child/parent', { parent_id: 'own-parent' })
     expect(r.status).toBe(404)
-    expect(cardRow('foreign-child')?.parent_id).toBe('foreign-parent')
+    expect((await cardRow('foreign-child'))?.parent_id).toBe('foreign-parent')
   })
 
   it('POST /api/kanban/:id/breakdown/accept refuses a card of another tenant and creates nothing under it', async () => {
-    const before = (getDb().prepare('SELECT COUNT(*) AS n FROM kanban_cards').get() as { n: number }).n
+    const before = await cardCount()
     const r = await callAs(await tokenAuth('tok-alpha'), 'POST', '/api/kanban/foreign-parent/breakdown/accept', { subtasks: [{ title: 's', description: 'd', assignee: null, priority: 'normal' }] })
     expect(r.status).toBe(404)
-    expect((getDb().prepare('SELECT COUNT(*) AS n FROM kanban_cards').get() as { n: number }).n).toBe(before)
+    expect(await cardCount()).toBe(before)
   })
 })

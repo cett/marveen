@@ -3,8 +3,9 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { initDatabase, getPendingMessages } from '../db.js'
+import { createAgentMessage, getPendingMessages } from '../db.js'
 import { MAIN_AGENT_ID } from '../config.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
   validateInboxPayload,
   tryHandleFederation,
@@ -61,15 +62,21 @@ function fakeCtx(method: string, path: string, body?: string, fedPeer: string | 
   return { ctx: { req, res, path, method, url: new URL(`http://localhost${path}`), fedPeer }, res: state }
 }
 
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
+
+// A foreign row the inbox filter must leave out: an ordinary message to another local agent. The marker cell checks
+// that it is still there, so the main agent's inbox count cannot pass for a filter that works.
+const FOREIGN_TEXT = 'ordinary note for marketing'
 
 beforeEach(async () => {
   await _clearFederationConfigForTest()
   _setFederationStoreDirForTest(TMP)
   _resetInboxDedupForTest()
+  await createAgentMessage('arthur-helper', 'marketing', FOREIGN_TEXT)
 })
 
 afterAll(() => {
@@ -167,6 +174,7 @@ describe('tryHandleFederation -- inbox endpoint (HTTP + DB)', () => {
       expect(JSON.parse(res.body)).toMatchObject({ error: 'invalid_value', code: 'reserved_marker', field: 'content' })
     }
     expect((await getPendingMessages(MAIN_AGENT_ID)).length).toBe(before)
+    expect((await getPendingMessages('marketing')).map((m) => m.content)).toEqual([FOREIGN_TEXT])
 
     // The refused ref was not remembered as delivered: the same ref with clean text is a fresh insert.
     const clean = JSON.stringify({ from: 'teodor/teodor', to: MAIN_AGENT_ID, content: 'mentions [APPROVAL_RESOLVED] mid-line', ref: 'marker-1' })

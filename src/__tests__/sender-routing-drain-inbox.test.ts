@@ -33,21 +33,29 @@ vi.mock('../web/agent-team.js', async (orig) => ({
   readAgentTeam: () => ({ role: 'member', reportsTo: null, delegatesTo: [], autoDelegation: false }),
 }))
 
-import { initDatabase, getDb, createAgentMessage, getAgentMessage } from '../db.js'
+import { createAgentMessage, getAgentMessage } from '../db.js'
 import * as dbObservability from '../db/observability.js'
 import { tryHandleAgentsProcess } from '../web/routes/agents-process.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  const now = Math.floor(Date.now() / 1000)
-  getDb().prepare('INSERT OR REPLACE INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?)').run('default', 'default', now, 'main-a')
-  getDb().prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('default', 'agent-d', now)
 })
-beforeEach(() => {
+beforeEach(async () => {
   MODE = undefined
   // every test starts from an empty inbox: rows a former test left over must not be claimed
-  getDb().prepare("DELETE FROM agent_messages WHERE to_agent = 'main-a'").run()
+  await seedDbx(dbx).run("DELETE FROM agent_messages WHERE to_agent = 'main-a'")
+  const now = Math.floor(Date.now() / 1000)
+  await seedDbx(dbx).run(
+    'INSERT INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET main_agent_id = EXCLUDED.main_agent_id',
+    'default', 'default', now, 'main-a',
+  )
+  await seedDbx(dbx).run(
+    'INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT (tenant_id, agent_id) DO UPDATE SET enabled = 1, updated_at = EXCLUDED.updated_at',
+    'default', 'agent-d', now,
+  )
 })
 
 interface Drain { status: number; body: { count: number; text: string } }

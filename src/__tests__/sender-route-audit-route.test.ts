@@ -1,13 +1,13 @@
 // GET /api/admin/sender-route-audit: the real route handler, the real db query and the REAL audit writer
-// (auditRouteVerdict) over an in-memory database, so the rows the endpoint counts are the rows the rule writes, not
-// a hand-made shape. Neutral fixtures only (agent-a, agent-b, main-a, tenant-x).
+// (auditRouteVerdict) over a real database (SQLite, or PostgreSQL in the PG run), so the rows the endpoint counts are
+// the rows the rule writes, not a hand-made shape. Neutral fixtures only (agent-a, agent-b, main-a, tenant-x).
 
-import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { initDatabase, getDb, createAgentMessage } from '../db.js'
+import { createAgentMessage } from '../db.js'
 import { auditRouteVerdict, type RouteVerdict } from '../web/sender-routing-wire.js'
 import { tryHandleSenderRouteAudit } from '../web/routes/sender-route-audit.js'
 import { ENDPOINT_PERMISSION_TABLE, hasPermission, resolveRequiredPermission } from '../web/rbac.js'
@@ -15,15 +15,28 @@ import { SENDER_ROUTE_AUDIT_MAX_ROWS } from '../web/sender-route-audit.js'
 import { normalizePath } from '../web/routes/versioning.js'
 import type { Role } from '../web/rbac.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 const PATH = '/api/admin/sender-route-audit'
 const NOW = 1_800_000_000 // a fixed "now" in seconds
 
-beforeAll(() => { initDatabase(':memory:') })
-beforeEach(() => {
+// A row of another action and entity, with a verdict-shaped detail: the endpoint must not count it. The cells that
+// expect an empty block check that it is still there, so an empty count cannot pass by accident.
+const FOREIGN_DETAIL = JSON.stringify({ from: 'agent-b', to: 'agent-a' })
+const foreignRowPresent = async () => (await dbx.all<{ id: number }>("SELECT id FROM agent_audit_log WHERE action = 'create' AND detail = ?", FOREIGN_DETAIL)).length === 1
+
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW * 1000)
-  getDb().exec("DELETE FROM agent_audit_log; DELETE FROM agent_messages;")
+  const seed = seedDbx(dbx)
+  await seed.run('DELETE FROM agent_audit_log')
+  await seed.run('DELETE FROM agent_messages')
+  await seed.run(
+    "INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-b', 'message', 'create', ?, ?)",
+    FOREIGN_DETAIL, NOW - 10,
+  )
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -55,7 +68,7 @@ async function write(v: Partial<RouteVerdict> & { stage?: 'route' | 'delivery'; 
     decision: { ok: false, reason: 'not_trusted_peer' }, deny: false, ...v,
   }
   await auditRouteVerdict(verdict, v.stage ?? 'route', { ...(v.entityId !== undefined ? { entityId: v.entityId } : {}), principal: 'principal-a', principalSource: 'token' })
-  getDb().prepare("UPDATE agent_audit_log SET created_at = ? WHERE id = (SELECT MAX(id) FROM agent_audit_log)").run(NOW - ageSecs)
+  await seedDbx(dbx).run('UPDATE agent_audit_log SET created_at = ? WHERE id = (SELECT MAX(id) FROM agent_audit_log)', NOW - ageSecs)
 }
 
 describe('who may ask', () => {
@@ -188,10 +201,9 @@ describe('the window', () => {
 
   it('rows of other actions and other entities are not counted, even with a verdict-shaped detail', async () => {
     await write({})
-    const db = getDb()
     const detail = JSON.stringify({ stage: 'route', mode: 'audit', lane: 'routed', senderClass: 'fleet_agent', from: 'agent-a', to: 'agent-b', ok: false, reason: 'not_trusted_peer', denied: false })
-    db.prepare("INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'message', 'create', ?, ?)").run(detail, NOW - 10)
-    db.prepare("INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'memory', 'sender_route_checked', ?, ?)").run(detail, NOW - 10)
+    await seedDbx(dbx).run("INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'message', 'create', ?, ?)", detail, NOW - 10)
+    await seedDbx(dbx).run("INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'memory', 'sender_route_checked', ?, ?)", detail, NOW - 10)
     const r = await call('GET', PATH)
     expect(r.body.by_stage.route.total).toBe(1)
   })
@@ -216,6 +228,7 @@ describe('what is counted', () => {
       by_mode: { audit: { total: 1, would_deny: 1, denied: 0 } },
     })
     expect(r.body.by_stage.delivery).toMatchObject({ total: 0, would_deny: 0, denied: 0, by_reason: {}, by_mode: {} })
+    expect(await foreignRowPresent()).toBe(true)
   })
 
   it('enforce mode: a refusal is a would_deny and a denied', async () => {
@@ -282,20 +295,29 @@ describe('what is not in the answer', () => {
 
 describe('the row limit', () => {
   it('a window with exactly the limit is not truncated; one more is, and the newest rows are kept', async () => {
-    const db = getDb()
+    const seed = seedDbx(dbx)
     const detail = JSON.stringify({ stage: 'route', mode: 'audit', lane: 'routed', senderClass: 'fleet_agent', from: 'agent-a', to: 'agent-b', ok: true, reason: null, denied: false })
     const oldDetail = detail.replace('"ok":true', '"ok":false')
-    const ins = db.prepare("INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'message', 'sender_route_checked', ?, ?)")
-    db.transaction(() => {
-      ins.run(oldDetail, NOW - 100) // the oldest row: the one a truncated answer leaves out
-      for (let i = 1; i < SENDER_ROUTE_AUDIT_MAX_ROWS; i++) ins.run(detail, NOW - 50)
-    })()
+    // the oldest row (the one a truncated answer leaves out), then the rest of the limit in one statement
+    await seed.run(
+      "INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'message', 'sender_route_checked', ?, ?)",
+      oldDetail, NOW - 100,
+    )
+    await seed.run(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
+      "INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) " +
+      "SELECT 'agent-a', 'message', 'sender_route_checked', CAST(? AS TEXT), CAST(? AS INTEGER) FROM n",
+      SENDER_ROUTE_AUDIT_MAX_ROWS - 1, detail, NOW - 50,
+    )
     const exact = await call('GET', PATH)
     expect(exact.body.truncated).toBe(false)
     expect(exact.body.by_stage.route.total).toBe(SENDER_ROUTE_AUDIT_MAX_ROWS)
     expect(exact.body.by_stage.route.would_deny).toBe(1)
 
-    ins.run(detail, NOW - 40)
+    await seed.run(
+      "INSERT INTO agent_audit_log (agent_id, entity, action, detail, created_at) VALUES ('agent-a', 'message', 'sender_route_checked', ?, ?)",
+      detail, NOW - 40,
+    )
     const over = await call('GET', PATH)
     expect(over.body.truncated).toBe(true)
     expect(over.body.by_stage.route.total).toBe(SENDER_ROUTE_AUDIT_MAX_ROWS)

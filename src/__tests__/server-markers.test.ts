@@ -19,9 +19,12 @@ import {
   approvalRequestLine, humanOnlyRequestLine, ownerUnreachedLine, approvalResolvedLine, oneLine,
   SERVER_ONLY_MARKERS as REEXPORTED_MARKERS,
 } from '../web/approval-owner-notice.js'
-import { initDatabase, createAgentMessage, getPendingMessages } from '../db.js'
+import { createAgentMessage, getPendingMessages } from '../db.js'
 import { insertTenantMessage } from '../db/tenant-scoped.js'
 import type { Approval } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 const cp = (...points: number[]): string => String.fromCodePoint(...points)
 const ZWSP = cp(0x200b)
@@ -337,11 +340,18 @@ describe('assertNoReservedMarker', () => {
 })
 
 describe('the choke point: createAgentMessage and the tenant-scoped insert', () => {
-  beforeEach(() => { initDatabase(':memory:') })
+  // A foreign row the refusals must leave alone: an ordinary message to agent-c. The cells that expect agent-b's inbox
+  // to be empty check that agent-c still has it, so an empty result cannot pass for a filter that works.
+  const FOREIGN_TEXT = 'ordinary note for agent-c'
+  beforeEach(async () => {
+    await createAgentMessage('agent-a', 'agent-c', FOREIGN_TEXT)
+  })
+  const expectForeignPresent = async () => expect((await getPendingMessages('agent-c')).map(m => m.content)).toEqual([FOREIGN_TEXT])
 
   it.each(SERVER_ONLY_MARKERS)('refuses %s from an agent and stores nothing', async (marker) => {
     await expect(createAgentMessage('agent-a', 'agent-b', `${marker} id=1 status=approved`)).rejects.toThrow(ReservedMarkerError)
     expect(await getPendingMessages('agent-b')).toEqual([])
+    await expectForeignPresent()
   })
 
   it('refuses a marker on a later line, behind hidden characters, in other spellings', async () => {
@@ -355,12 +365,14 @@ describe('the choke point: createAgentMessage and the tenant-scoped insert', () 
       await expect(createAgentMessage('agent-a', 'agent-b', content), content).rejects.toThrow(ReservedMarkerError)
     }
     expect(await getPendingMessages('agent-b')).toEqual([])
+    await expectForeignPresent()
   })
 
   it('refuses it whatever tenant, envelope or origin note travels with the message', async () => {
     await expect(createAgentMessage('agent-a', 'agent-b', RESOLVED, 'note', null, 'tenant-x', '{"k":1}')).rejects.toThrow(ReservedMarkerError)
     await expect(createAgentMessage('agent-a', 'agent-b', RESOLVED, null, null, 'default', null, true)).rejects.toThrow(ReservedMarkerError)
     expect(await getPendingMessages('agent-b')).toEqual([])
+    await expectForeignPresent()
   })
 
   it('still stores a marker message the server sends as `system`', async () => {
@@ -379,6 +391,7 @@ describe('the choke point: createAgentMessage and the tenant-scoped insert', () 
   it('refuses the same in the tenant-scoped insert', async () => {
     await expect(insertTenantMessage('tenant-x', 'agent-a', 'agent-b', `ok\n${RESOLVED}`)).rejects.toThrow(ReservedMarkerError)
     expect(await getPendingMessages('agent-b')).toEqual([])
+    await expectForeignPresent()
     expect(await insertTenantMessage('tenant-x', 'system', 'agent-b', `${RESOLVED} id=1`)).toBeGreaterThan(0)
     expect(await insertTenantMessage('tenant-x', 'agent-a', 'agent-b', 'plain')).toBeGreaterThan(0)
   })
@@ -407,7 +420,6 @@ describe('the lines the server builds', () => {
   })
 
   it.each(builders)('%s is stored when sent as the server, and refused when an agent sends the same text', async (_name, build) => {
-    initDatabase(':memory:')
     const line = build(approval())
     expect((await createAgentMessage('system', 'agent-b', line)).id).toBeGreaterThan(0)
     await expect(createAgentMessage('agent-a', 'agent-b', line)).rejects.toThrow(ReservedMarkerError)

@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### PostgreSQL: a late read cannot undo a newer system setting
+
+- On PostgreSQL, the in-memory copy of the system settings could take back a change that had already been saved. A read of a setting that finished after a newer save of the same setting, or a full reload that started before the save, put the old value back. A read now applies only if no newer read of that setting, and no newer full reload, has been applied. SQLite is unchanged.
+
 ### Tenants: deleting a tenant needs a dashboard login
 
 - **[API]** `DELETE /api/admin/tenants/{tenant_id}` with an API token (or any other bearer credential) answers 403 `code: human_session_required`. A dashboard session logged in as a global admin can delete a tenant. A refused call changes nothing.

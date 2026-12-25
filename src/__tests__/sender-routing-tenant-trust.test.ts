@@ -1,7 +1,7 @@
 // The tenant rule of the trust graph (a non-default tenant's main agent and the agents enabled for it are mutual
 // trusted peers), as the sender routing sees it: ONE snapshot of the tenant tables, from which the routing decision
 // (routingContextFrom) and the framing predicate (tenantPeerFrom, handed out by the delivery gate) are derived.
-// Real in-memory database, real tenant tables; the agent registry and the team config are faked.
+// Real database (SQLite, or PostgreSQL in the PG run), real tenant tables; the agent registry and the team config are faked.
 // All fixtures are neutral: no real agent, tenant or user names.
 //
 //   tenant-x: main tx-main, enabled: ag-1, ag-2, shared, tw-main, unreg (not a registered agent), and ag-off (DISABLED)
@@ -37,30 +37,38 @@ vi.mock('../web/agent-team.js', async (orig) => ({
   readAgentTeam: () => ({ role: 'member', reportsTo: null, delegatesTo: [], autoDelegation: false }),
 }))
 
-import { initDatabase, getDb, createAgentMessage, getAgentMessage } from '../db.js'
+import { createAgentMessage, getAgentMessage } from '../db.js'
 import * as dbAgents from '../db/agents.js'
 import * as dbObservability from '../db/observability.js'
 import { isRouteAllowed } from '../web/sender-routing.js'
 import {
   buildRoutingContext, gateDeliveryBatch, isTrustedPeerWith, openDeliveryGate, readTenantSnapshot, routingContextFrom, tenantPeerFrom,
 } from '../web/sender-routing-wire.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
 
-const avail = (tenant: string, agent: string, enabled = 1) => getDb()
-  .prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, ?, 1)').run(tenant, agent, enabled)
+const { dbx } = useTestDb()
+
+const avail = (tenant: string, agent: string, enabled = 1) => seedDbx(dbx).run(
+  'INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, ?, 1) ON CONFLICT (tenant_id, agent_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = 1',
+  tenant, agent, enabled,
+)
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  const db = getDb()
-  for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'tx-main'], ['tenant-y', 'ty-main'], ['tenant-w', 'tw-main']] as const) {
-    db.prepare('INSERT OR REPLACE INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, 1, ?)').run(id, id, main)
-  }
-  for (const a of ['ag-1', 'ag-2', 'shared', 'tw-main', 'unreg']) avail('tenant-x', a)
-  avail('tenant-x', 'ag-off', 0)
-  for (const a of ['ag-3', 'shared']) avail('tenant-y', a)
-  for (const a of ['ag-d1', 'ag-d2']) avail('default', a)
 })
-beforeEach(() => { MODE = undefined })
+beforeEach(async () => {
+  MODE = undefined
+  for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'tx-main'], ['tenant-y', 'ty-main'], ['tenant-w', 'tw-main']] as const) {
+    await seedDbx(dbx).run(
+      'INSERT INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET main_agent_id = EXCLUDED.main_agent_id',
+      id, id, main,
+    )
+  }
+  for (const a of ['ag-1', 'ag-2', 'shared', 'tw-main', 'unreg']) await avail('tenant-x', a)
+  await avail('tenant-x', 'ag-off', 0)
+  for (const a of ['ag-3', 'shared']) await avail('tenant-y', a)
+  for (const a of ['ag-d1', 'ag-d2']) await avail('default', a)
+})
 
 // [a, b, peers by the tenant rule]. Every row is checked in BOTH orders.
 const PAIRS: ReadonlyArray<readonly [string, string, boolean, string]> = [
@@ -100,15 +108,15 @@ describe('tenantPeerFrom over a snapshot read from the real tenant tables', () =
   }
 
   it('a re-read sees a change: enabling the disabled row, and disabling an enabled one', async () => {
-    avail('tenant-x', 'ag-off', 1)
-    avail('tenant-x', 'ag-2', 0)
+    await avail('tenant-x', 'ag-off', 1)
+    await avail('tenant-x', 'ag-2', 0)
     try {
       const peer = tenantPeerFrom(await readTenantSnapshot())
       expect(peer('tx-main', 'ag-off')).toBe(true)
       expect(peer('tx-main', 'ag-2')).toBe(false)
     } finally {
-      avail('tenant-x', 'ag-off', 0)
-      avail('tenant-x', 'ag-2', 1)
+      await avail('tenant-x', 'ag-off', 0)
+      await avail('tenant-x', 'ag-2', 1)
     }
   })
 })

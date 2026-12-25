@@ -3,12 +3,15 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
-import { initDatabase, createAgentMessage, getAgentMessage, getPendingMessages } from '../db.js'
+import { createAgentMessage, getAgentMessage, getPendingMessages } from '../db.js'
 import { deliverFederatedBatch } from '../web/message-router.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
 import { _setFederationStoreDirForTest, _seedFederationConfigForTest } from '../web/federation/config.js'
 import { AGENTS_BASE_DIR } from '../web/agent-config.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 // Fixture agent directories required by the from-auth check in /api/messages.
 // 'localboss' is the fictional test sender used throughout this suite.
@@ -49,7 +52,6 @@ async function postMessage(body: unknown): Promise<{ statusCode: number; json: a
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
   // Create minimal fixture agent directories so isKnownAgent() recognises the
   // test senders. These are torn down in afterAll.
   for (const name of FIXTURE_AGENTS) {
@@ -57,9 +59,14 @@ beforeAll(() => {
   }
 })
 
+// A foreign row the filters must leave out: a pending message from localboss to localmate. The inbox cells below read
+// other recipients, so the check that localmate still has it shows that the result is not empty by accident.
+const FOREIGN_TEXT = 'ordinary note for localmate'
+
 beforeEach(async () => {
   _setFederationStoreDirForTest(TMP)
   await writeEnabledConfig()
+  await createAgentMessage('localboss', 'localmate', FOREIGN_TEXT)
 })
 
 afterAll(() => {
@@ -75,6 +82,7 @@ describe('POST /api/messages colon-form to guard (L5)', () => {
     expect(r.statusCode).toBe(400)
     expect(r.json.error).toBe('invalid_value')
     expect(r.json.hint).toMatch(/slash/i)
+    expect((await getPendingMessages('localmate')).map((m) => m.content)).toEqual([FOREIGN_TEXT])
   })
 
   it('still accepts a normal local recipient and a valid qualified one', async () => {
@@ -99,10 +107,11 @@ describe('delegation failure feedback (L5)', () => {
     expect(inbox[0].to_agent).toBe('localboss') // local -- never crosses the bridge
     expect(inbox[0].content).toContain(`#${old.id}`)
     expect(inbox[0].content).toContain('teodor/kutato')
+    expect((await getPendingMessages('localmate')).map((m) => m.content)).toEqual([FOREIGN_TEXT])
   })
 
   it('does NOT bounce a second notice when the row was already closed concurrently (status-guarded)', async () => {
-    // Distinct sender: the in-memory DB is shared across tests (no per-test reset).
+    // Distinct sender from the other cells, so the inbox count below is this cell's own.
     const old = await createAgentMessage('boss2', 'teodor/kutato', 'research Y')
     const now = old.created_at * 1000 + 2 * 60 * 60 * 1000
     // First pass: abandons + one notice.
@@ -112,5 +121,6 @@ describe('delegation failure feedback (L5)', () => {
     // must not re-fire, so no duplicate notice piles up.
     await deliverFederatedBatch([(await getAgentMessage(old.id))!], now + 1000)
     expect(await getPendingMessages('boss2')).toHaveLength(1) // still exactly one notice
+    expect((await getPendingMessages('localmate')).map((m) => m.content)).toEqual([FOREIGN_TEXT])
   })
 })

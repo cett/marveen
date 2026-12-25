@@ -1,17 +1,20 @@
 // GET /api/kanban/archived and GET /api/kanban-projects list across cards, so they must hold the tenant
 // line for a non-admin caller: a fleet token or a tenant user sees only its own tenant's archived cards
-// and project names; an admin sees every tenant, or one with ?tenant=. Real in-memory database, the gate
-// chain of web.ts in miniature.
+// and project names; an admin sees every tenant, or one with ?tenant=. Real database (SQLite, or PostgreSQL in the
+// PG run), the gate chain of web.ts in miniature.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import type http from 'node:http'
-import { initDatabase, createTenant, insertApiToken, createKanbanCard, archiveKanbanCard, createLabel, addLabelToCard } from '../db.js'
+import { createTenant, insertApiToken, createKanbanCard, archiveKanbanCard, createLabel, addLabelToCard } from '../db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
 import type { RouteContext } from '../web/routes/types.js'
+import { useTestDb } from './helpers/with-test-db.js'
+
+useTestDb()
 
 vi.mock('../web/agent-config.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/agent-config.js')>()),
@@ -67,7 +70,6 @@ const admin = async () => tokenAuth('the-file-token')
 const archivedIds = (body: unknown) => ((body as { cards: Array<{ id: string }> }).cards).map((c) => c.id).sort()
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   await createTenant('acme', 'Acme')
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW() - 10, expiresAt: null, agentId: 'alpha' })
   await createKanbanCard({ id: 'def-arch', title: 'Default archived', project: 'proj-default', tenant_id: 'default' })
@@ -95,6 +97,8 @@ describe('GET /api/kanban/archived', () => {
 
   it('the project and label filters stay inside the tenant (a foreign project name yields nothing)', async () => {
     expect(archivedIds((await callAs(await alpha(), 'GET', '/api/kanban/archived?project=proj-acme')).body)).toEqual([])
+    // the foreign card is there, and the same filter finds it for the admin: the empty answer is the tenant line, not a broken filter
+    expect(archivedIds((await callAs(await admin(), 'GET', '/api/kanban/archived?project=proj-acme')).body)).toEqual(['acme-arch'])
     expect(archivedIds((await callAs(await alpha(), 'GET', '/api/kanban/archived?label=urgent')).body)).toEqual(['def-arch'])
   })
 

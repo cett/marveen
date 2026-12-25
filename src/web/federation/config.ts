@@ -218,11 +218,15 @@ export function abandonWindowMsForPeer(cfg: FederationConfig, system: string): n
 // or writes federation.json anymore; unlike channel access.json, the config
 // has exactly one reader/writer: this module). Our own writes are awaited and
 // the cache is reset in the continuation right after the awaited write: the
-// database commit, the system_config row cache and `cachedConfig` all change
-// inside one chain of microtasks with no I/O callback between them, so the auth
-// gate (a request handler, a macrotask) never serves a request against a stale
-// pre-write enabled/token state. The reset must stay AFTER the await: a reset
-// before it would re-cache the pre-write document.
+// database commit, the system_config row cache and `cachedConfig` are all
+// updated before the write's promise resolves, so a request that starts after
+// the write resolved never serves a stale pre-write enabled/token state. On
+// SQLite the row cache changes synchronously with the commit. On PostgreSQL the
+// row is read back with an awaited query after the commit; that read is ordered
+// against the other reads of the same row (config-cache.ts), so an older read
+// that returns late cannot re-enable a document a later write disabled. The
+// reset must stay AFTER the await: a reset before it would re-cache the
+// pre-write document.
 //
 // D4 decision C (plan 984): a DB read failure is caught here and
 // logged at error level (not warn, unlike a merely invalid/garbage document

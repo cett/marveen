@@ -1,6 +1,6 @@
-// The sender routing rule wired into POST /api/messages and the delivery gate, against a real in-memory
-// database. The decision table itself is pinned cell by cell in sender-routing.test.ts; this file pins what
-// the wiring adds: the mode switch (code default audit, unknown value audit), the sender class worked out
+// The sender routing rule wired into POST /api/messages and the delivery gate, against a real database (SQLite, or
+// PostgreSQL in the PG run). The decision table itself is pinned cell by cell in sender-routing.test.ts; this file pins
+// what the wiring adds: the mode switch (code default audit, unknown value audit), the sender class worked out
 // from the principal, the system lane, the audit rows, the refusal at delivery time and the one-read context.
 // All fixtures are neutral (main-a, agent-d, tenant-x, ...): no real agent, tenant or user names.
 
@@ -39,31 +39,52 @@ vi.mock('../web/agent-team.js', async (orig) => ({
 }))
 
 import { getSettingDefinition } from '../config-registry.js'
-import { initDatabase, getDb, createAgentMessage, getAgentMessage } from '../db.js'
+import { createAgentMessage, getAgentMessage } from '../db.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
 import * as dbAgents from '../db/agents.js'
 import * as dbObservability from '../db/observability.js'
 import { tryHandleMessages } from '../web/routes/messages.js'
-import { buildRoutingContext, classifyDeliverySender, classifyRouteSender, gateDeliveryBatch, getSenderRoutingMode } from '../web/sender-routing-wire.js'
+import {
+  buildRoutingContext, classifyDeliverySender, classifyRouteSender, gateDeliveryBatch, getSenderRoutingMode, resetDeliveryAuditedForTests,
+} from '../web/sender-routing-wire.js'
+import { useTestDb, seedDbx } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
+
+// A foreign audit row (another action, another entity): the audit filters must leave it alone. The cells that expect
+// no route or delivery audit check that it is still there, so an empty audit list cannot pass by accident.
+const FOREIGN_AUDIT_ENTITY = 'foreign-audit-entity'
 
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
-  const db = getDb()
+})
+beforeEach(async () => {
+  MODE = undefined
+  // the audit-once set is process-wide and keyed by message id; each test database starts its ids again
+  resetDeliveryAuditedForTests()
+  const seed = seedDbx(dbx)
   const now = Math.floor(Date.now() / 1000)
   for (const [id, main] of [['default', 'main-a'], ['tenant-x', 'main-t'], ['partner-1', 'agent-p']] as const) {
-    db.prepare('INSERT OR REPLACE INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?)').run(id, id, now, main)
+    await seed.run(
+      'INSERT INTO tenants (id, display_name, created_at, main_agent_id) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET main_agent_id = EXCLUDED.main_agent_id',
+      id, id, now, main,
+    )
   }
-  db.prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('tenant-x', 'agent-t', now)
-  db.prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('default', 'agent-d', now)
-  db.prepare('INSERT OR REPLACE INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES (?, ?, ?, ?)').run('partner-bot', 'tenant-x', 'p', 'test')
+  await seed.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)', 'tenant-x', 'agent-t', now)
+  await seed.run('INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)', 'default', 'agent-d', now)
+  await seed.run('INSERT INTO partner_senders (sender_id, tenant_id, display_name, created_by) VALUES (?, ?, ?, ?)', 'partner-bot', 'tenant-x', 'p', 'test')
+  await seed.run(
+    "INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail) VALUES ('agent-d', 'message', 'create', ?, ?)",
+    FOREIGN_AUDIT_ENTITY, JSON.stringify({ from: 'agent-d', to: 'agent-a' }),
+  )
 })
-beforeEach(() => { MODE = undefined })
 
-const count = () => (getDb().prepare('SELECT COUNT(*) AS c FROM agent_messages').get() as { c: number }).c
-const auditRows = () => (getDb().prepare("SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE action = 'sender_route_checked' ORDER BY id").all() as { agent_id: string; entity_id: string | null; detail: string }[])
-  .map((r) => ({ ...r, d: JSON.parse(r.detail) as Record<string, unknown> }))
-const clearAudit = () => getDb().prepare("DELETE FROM agent_audit_log WHERE action = 'sender_route_checked'").run()
+const count = async () => Number((await dbx.get<{ c: number | string }>('SELECT COUNT(*) AS c FROM agent_messages'))!.c)
+const auditRows = async () => (await dbx.all<{ agent_id: string; entity_id: string | null; detail: string }>(
+  "SELECT agent_id, entity_id, detail FROM agent_audit_log WHERE action = 'sender_route_checked' ORDER BY id",
+)).map((r) => ({ ...r, d: JSON.parse(r.detail) as Record<string, unknown> }))
+const clearAudit = () => dbx.run("DELETE FROM agent_audit_log WHERE action = 'sender_route_checked'")
+const foreignAuditPresent = async () => (await dbx.all<{ id: number }>('SELECT id FROM agent_audit_log WHERE entity_id = ?', FOREIGN_AUDIT_ENTITY)).length === 1
 
 type Principal = { name: string; opts: Partial<RouteContext>; from: string }
 const PRINCIPALS: Record<string, Principal> = {
@@ -129,28 +150,29 @@ describe('POST /api/messages, audit mode: the answer of every cell is the one it
     for (const to of TARGETS) {
       it(`${key} -> ${to}: 200 and one message written, whatever the table says`, async () => {
         MODE = 'audit'
-        const before = count()
+        const before = await count()
         const out = await post(PRINCIPALS[key], to)
         expect(out.status).toBe(200)
-        expect(count()).toBe(before + 1)
+        expect(await count()).toBe(before + 1)
       })
     }
   }
   it('an unknown recipient is the 400 it was, before any routing verdict', async () => {
     MODE = 'enforce'
-    clearAudit()
-    const before = count()
+    await clearAudit()
+    const before = await count()
     const out = await post(PRINCIPALS.owner, 'nope-x')
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')
-    expect(count()).toBe(before)
-    expect(auditRows()).toHaveLength(0)
+    expect(await count()).toBe(before)
+    expect(await auditRows()).toHaveLength(0)
+    expect(await foreignAuditPresent()).toBe(true)
   })
   it('audit mode writes a sender_route_checked row per message with class, lane, reason and denied=false', async () => {
     MODE = 'audit'
-    clearAudit()
+    await clearAudit()
     await post(PRINCIPALS.owner, 'agent-d')
-    const rows = auditRows()
+    const rows = await auditRows()
     expect(rows).toHaveLength(1)
     expect(rows[0].d).toMatchObject({ stage: 'route', mode: 'audit', lane: 'routed', senderClass: 'owner', to: 'agent-d', ok: false, reason: 'target_not_owner_main_agent', denied: false })
   })
@@ -162,18 +184,18 @@ describe('POST /api/messages, enforce mode', () => {
       const allowed = ALLOWED[key].includes(to)
       it(`${key} -> ${to}: ${allowed ? 'allowed, unchanged' : '403, nothing written, audited as denied'}`, async () => {
         MODE = 'enforce'
-        clearAudit()
-        const before = count()
+        await clearAudit()
+        const before = await count()
         const out = await post(PRINCIPALS[key], to)
         if (allowed) {
           expect(out.status).toBe(200)
-          expect(count()).toBe(before + 1)
-          expect(auditRows()[0].d.denied).toBe(false)
+          expect(await count()).toBe(before + 1)
+          expect((await auditRows())[0].d.denied).toBe(false)
         } else {
           expect(out.status).toBe(403)
           expect(out.body).toEqual({ error: 'forbidden', code: 'sender_route_denied', hint: 'target not permitted for this sender' })
-          expect(count()).toBe(before)
-          const row = auditRows()[0]
+          expect(await count()).toBe(before)
+          const row = (await auditRows())[0]
           expect(row.d.denied).toBe(true)
           expect(typeof row.d.reason).toBe('string')
         }
@@ -188,22 +210,22 @@ describe('POST /api/messages, enforce mode', () => {
   })
   it('enforce mode with a context that cannot be read: 500, nothing written; audit mode lets the message through', async () => {
     const spy = vi.spyOn(dbObservability, 'listTenants').mockRejectedValue(new Error('db down'))
-    const before = count()
+    const before = await count()
     MODE = 'enforce'
     const denied = await post(PRINCIPALS.owner, 'main-a')
     expect(denied.status).toBe(500)
     expect(denied.body.error).toBe('internal_error')
-    expect(count()).toBe(before)
+    expect(await count()).toBe(before)
     MODE = 'audit'
     expect((await post(PRINCIPALS.owner, 'agent-d')).status).toBe(200)
-    expect(count()).toBe(before + 1)
+    expect(await count()).toBe(before + 1)
     spy.mockRestore()
   })
   it('the system lane passes in enforce mode and is audited as lane system', async () => {
     MODE = 'enforce'
-    clearAudit()
+    await clearAudit()
     expect((await post(PRINCIPALS.system, 'agent-d')).status).toBe(200)
-    expect(auditRows()[0].d).toMatchObject({ lane: 'system', senderClass: 'system', denied: false })
+    expect((await auditRows())[0].d).toMatchObject({ lane: 'system', senderClass: 'system', denied: false })
   })
     it('the class comes from the principal: a forged owner or agent name on a partner token does not raise it', async () => {
     MODE = 'enforce'
@@ -240,14 +262,14 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
 
   it('audit mode returns every message and refuses nothing, but audits what the route cannot have audited', async () => {
     MODE = 'audit'
-    clearAudit()
+    await clearAudit()
     const a = await row('test-owner', 'agent-d')
     const b = await row('peer/agent-x', 'main-t')
     const kept = await gateDeliveryBatch([a, b])
     expect(kept.map((m) => m.id)).toEqual([a.id, b.id])
     expect((await statusOf(a.id)).status).toBe('pending')
     expect((await statusOf(b.id)).status).toBe('pending')
-    const rows = auditRows()
+    const rows = await auditRows()
     expect(rows.map((r) => r.entity_id)).toEqual([String(a.id), String(b.id)])
     expect(rows.every((r) => r.d.stage === 'delivery' && r.d.denied === false)).toBe(true)
   })
@@ -266,13 +288,13 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
 
   it('the channel coordinator (a direct insert that never passes the route) and platform senders pass in enforce mode, lane system', async () => {
     MODE = 'enforce'
-    clearAudit()
+    await clearAudit()
     const c = await row(COORDINATOR_AGENT_ID, 'main-a')
     const s = await row('scheduler', 'agent-d')
     const e = await row('ext-sys', 'agent-t')
     const kept = await gateDeliveryBatch([c, s, e])
     expect(kept).toHaveLength(3)
-    expect(auditRows().every((r) => r.d.lane === 'system' && r.d.denied === false)).toBe(true)
+    expect((await auditRows()).every((r) => r.d.lane === 'system' && r.d.denied === false)).toBe(true)
   })
 
   it('a federated row: the owner main agent and an advertised agent pass; another tenant, a coordinator and an unadvertised agent are refused', async () => {
@@ -301,9 +323,12 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
   it('a claimed partner row keeps its tenant: the pull path classifies it like the router path (partner_sender, not unknown_sender_class)', async () => {
     MODE = 'enforce'
     try {
-      clearAudit()
+      await clearAudit()
       // a target of its own, so the claim below holds no row an earlier test left pending
-      getDb().prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)').run('tenant-x', 'agent-pull-ok', Math.floor(Date.now() / 1000))
+      await seedDbx(dbx).run(
+        'INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, ?)',
+        'tenant-x', 'agent-pull-ok', Math.floor(Date.now() / 1000),
+      )
       const ok = await row('partner-bot', 'agent-pull-ok', 'tenant-x')
       const deny = await row('partner-bot', 'agent-pull-a', 'tenant-x')
       const claimed = await dbAgents.claimPendingForAgent('agent-pull-ok', 10)
@@ -312,7 +337,8 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
       expect(classifyDeliverySender(claimed[0]!)).toMatchObject({ senderClass: 'partner_sender', tenantId: 'tenant-x' })
       expect(classifyDeliverySender(claimed[0]!)).toEqual(classifyDeliverySender(ok))
       expect((await gateDeliveryBatch(claimed)).map((m) => m.id)).toEqual([ok.id])
-      expect(auditRows().filter((r) => r.entity_id === String(ok.id))).toEqual([])
+      expect((await auditRows()).filter((r) => r.entity_id === String(ok.id))).toEqual([])
+      expect(await foreignAuditPresent()).toBe(true)
       // a claimed row of the same sender for another target is refused for the right reason, not as an unknown sender
       const claimedDeny = await dbAgents.claimPendingForAgent('agent-pull-a', 10)
       expect(claimedDeny.map((m) => m.id)).toEqual([deny.id])
@@ -321,7 +347,7 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
       expect(refused.status).toBe('failed')
       expect(refused.refused_reason).toBe('sender_route_target_not_in_tenant')
     } finally {
-      getDb().prepare('DELETE FROM tenant_agent_availability WHERE agent_id = ?').run('agent-pull-ok')
+      await seedDbx(dbx).run('DELETE FROM tenant_agent_availability WHERE agent_id = ?', 'agent-pull-ok')
     }
   })
 
@@ -343,16 +369,16 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
 
   it('a message that stays pending is audited once, not on every tick', async () => {
     MODE = 'audit'
-    clearAudit()
+    await clearAudit()
     const m = await row('test-owner', 'agent-d')
     await gateDeliveryBatch([m])
     await gateDeliveryBatch([m])
     await gateDeliveryBatch([m])
-    expect(auditRows().filter((r) => r.entity_id === String(m.id))).toHaveLength(1)
+    expect((await auditRows()).filter((r) => r.entity_id === String(m.id))).toHaveLength(1)
   })
 
   it('a switch audit -> enforce without a restart writes the enforcing verdict too (denied: true), once per mode', async () => {
-    clearAudit()
+    await clearAudit()
     const m = await row('test-owner', 'agent-d')
     MODE = 'audit'
     await gateDeliveryBatch([m])
@@ -360,7 +386,7 @@ describe('the delivery gate (router tick, reconnect backlog, inbox pull) on stor
     MODE = 'enforce'
     await gateDeliveryBatch([m])
     await gateDeliveryBatch([m])
-    const rows = auditRows().filter((r) => r.entity_id === String(m.id))
+    const rows = (await auditRows()).filter((r) => r.entity_id === String(m.id))
     expect(rows.map((r) => [r.d.mode, r.d.denied])).toEqual([['audit', false], ['enforce', true]])
     expect((await statusOf(m.id)).refused_reason).toBe('sender_route_target_not_owner_main_agent')
   })
@@ -415,8 +441,11 @@ describe('the routing context from the tenant tables', () => {
     expect(ctx.isNonDefaultTenantAgent('agent-t')).toBe(true)
     expect(ctx.isNonDefaultTenantAgent('agent-d')).toBe(false)
     expect(ctx.isNonDefaultTenantAgent('main-a')).toBe(false)
-    getDb().prepare('INSERT OR REPLACE INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, 1)').run('tenant-x', 'agent-d')
+    await seedDbx(dbx).run(
+      'INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at) VALUES (?, ?, 1, 1) ON CONFLICT (tenant_id, agent_id) DO UPDATE SET enabled = 1, updated_at = 1',
+      'tenant-x', 'agent-d',
+    )
     expect((await buildRoutingContext()).isNonDefaultTenantAgent('agent-d')).toBe(false)
-    getDb().prepare("DELETE FROM tenant_agent_availability WHERE tenant_id = 'tenant-x' AND agent_id = 'agent-d'").run()
+    await seedDbx(dbx).run("DELETE FROM tenant_agent_availability WHERE tenant_id = 'tenant-x' AND agent_id = 'agent-d'")
   })
 })
