@@ -4,7 +4,7 @@
 import { vecExtensionLoaded } from './connection.js'
 import { moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, dbxDialect, type SqlOps } from './facade.js'
-import { forUpdate, groupConcatDistinct, likeNoCase, orderBytes, orderNoCase } from './dialect.js'
+import { forUpdate, groupConcatDistinct, likeNoCase, likeText, orderBytes, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
 import { DashboardUser, DashboardUserPublic, lockAdminRows } from './sessions.js'
@@ -1241,7 +1241,7 @@ export async function getTokenDetails(
   }
   if (opts.q) {
     const like = likeContains(opts.q)
-    conditions.push(`(${likeNoCase('agent', '?')} OR ${likeNoCase('tool_name', '?')} OR ${likeNoCase('content_preview', '?')} OR ${likeNoCase('task_title', '?')})`)
+    conditions.push(`(${likeText('agent', '?')} OR ${likeText('tool_name', '?')} OR ${likeText('content_preview', '?')} OR ${likeText('task_title', '?')})`)
     params.push(like, like, like, like)
   }
   if (conditions.length) sql += ' WHERE ' + conditions.join(' AND ')

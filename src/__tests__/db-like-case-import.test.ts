@@ -1,9 +1,9 @@
 // searchImportMemories (db/import.ts) matches the query against the content, the keywords and the file name with one
-// LIKE group, in the item list and in the count. SQLite's LIKE folds ASCII case, PostgreSQL's does not: the group goes
-// through likeNoCase. Upper and lower case on purpose, each column on its own; runs on both engines (useTestDb).
+// LIKE group, in the item list and in the count. SQLite's LIKE folds ASCII case, PostgreSQL's does not: the group is a
+// free-text search and goes through likeText. Upper and lower case on purpose, each column on its own (useTestDb).
 import { describe, it, expect, beforeEach } from 'vitest'
 import { dbx, insertImportSource, searchImportMemories } from '../db.js'
-import { useTestDb } from './helpers/with-test-db.js'
+import { testDbMode, useTestDb } from './helpers/with-test-db.js'
 
 useTestDb()
 
@@ -58,13 +58,16 @@ describe('searchImportMemories: each column ignores ASCII case, in the list and 
     expect(await search('report-zznameonly.md')).toEqual({ total: 1, ids: ['f1'] })
   })
 
-  it('does not fold non-ASCII (the two engines agree) in any of the three columns', async () => {
+  // PostgreSQL only: SQLite's LIKE folds A-Z, not the accented letters.
+  it.runIf(testDbMode() === 'pg')('accented letters match in either case in all three columns, and the accent still counts', async () => {
     await row('n1', 'Őra jegyzet')
-    await row('n2', 'body', 'Ékezet,Kulcs')
+    await row('n2', 'body', 'ékezet,kulcs')
     await row('n3', 'body', null, 'Ünnep.md')
-    for (const [lower, upper, id] of [['őra', 'Őra', 'n1'], ['ékezet', 'Ékezet', 'n2'], ['ünnep', 'Ünnep', 'n3']]) {
-      expect(await search(lower), lower).toEqual({ total: 0, ids: [] })
-      expect(await search(upper), upper).toEqual({ total: 1, ids: [id] })
+    for (const [query, id] of [['őra', 'n1'], ['ŐRA', 'n1'], ['Ékezet', 'n2'], ['ÉKEZET', 'n2'], ['ünnep', 'n3'], ['ÜNNEP', 'n3']]) {
+      expect(await search(query), query).toEqual({ total: 1, ids: [id] })
+    }
+    for (const query of ['ora', 'ekezet', 'unnep']) {
+      expect(await search(query), query).toEqual({ total: 0, ids: [] })
     }
   })
 

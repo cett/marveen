@@ -9,7 +9,7 @@ import { resolveWriteTenant } from './write-tenant.js'
 import { updateIdeaWithStatusLog } from './misc.js'
 import { logger } from '../logger.js'
 import { dbx, dbxDialect, type Dbx, type SqlOps, type Tx } from './facade.js'
-import { eqNoCase, likeNoCase } from './dialect.js'
+import { eqNoCase, likeNoCase, likeText } from './dialect.js'
 import { likeContains, likePrefix } from './like.js'
 import { currentTraceColumns } from './context.js'
 
@@ -678,9 +678,9 @@ export async function searchKanbanCards(opts: {
     WHERE (
       CAST(${seqCol} AS TEXT) = ?
       OR ${likeNoCase('id', '?')}
-      OR ${likeNoCase('title', '?')}
-      OR ${likeNoCase('project', '?')}
-      OR ${likeNoCase('assignee', '?')}
+      OR ${likeText('title', '?')}
+      OR ${likeText('project', '?')}
+      OR ${likeText('assignee', '?')}
     )
   `
   const params: unknown[] = [seqText, idPrefix, like, like, like]

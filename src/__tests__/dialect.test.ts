@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkZoneName, eqNoCase, epochLocalDate, epochLocalMonth, likeNoCase, localTimeZone, orderBytes, orderNoCase } from '../db/dialect.js'
+import { checkZoneName, eqNoCase, epochLocalDate, epochLocalMonth, likeNoCase, likeText, localTimeZone, orderBytes, orderNoCase } from '../db/dialect.js'
 import { dbxDialect } from '../db/facade.js'
 
 // The shape of every fragment on both dialects, without a server. The differential cells (same inputs on SQLite and on
@@ -44,6 +44,26 @@ describe('PostgreSQL spellings', () => {
     expect(likeNoCase('c', '$1', 'pg')).toBe(`${fold('c')} LIKE ${fold('$1')} ESCAPE '\\'`)
     expect(likeNoCase('c', '$1', 'pg')).not.toMatch(/ilike|lower\(/i)
     for (const d of ['sqlite', 'pg'] as const) expect(likeNoCase('c', '?', d)).toMatch(/ESCAPE '\\'$/)
+  })
+})
+
+describe('likeText, the free-text match', () => {
+  it('SQLite: a plain LIKE with its ESCAPE', () => {
+    expect(likeText('c', '?', 'sqlite')).toBe("c LIKE ? ESCAPE '\\'")
+  })
+
+  it('PostgreSQL: the same translate() table on both sides, no ILIKE, no lower(), no collation', () => {
+    const sql = likeText('c', '$1', 'pg')
+    const m = /^translate\(c, '([^']+)', '([^']+)'\) LIKE translate\(\$1, '\1', '\2'\) ESCAPE '\\'$/.exec(sql)
+    expect(m, sql).not.toBeNull()
+    const [, from, to] = m!
+    // translate() pairs by position: a shorter second string would DELETE the unpaired letters
+    expect(to).toHaveLength(from.length)
+    expect([...from].map((c) => c.toLowerCase()).join('')).toBe(to)
+    for (const c of 'AZÁÉÍÓÖŐÚÜŰ') expect(from).toContain(c)
+    expect(from).not.toContain('İ')       // its lower case is two characters
+    expect(from).not.toMatch(/[%_\\?]/)   // nothing that is a wildcard, an escape or a placeholder
+    expect(sql).not.toMatch(/ilike|lower\(|collate/i)
   })
 })
 
