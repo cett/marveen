@@ -6,9 +6,10 @@
 // The heartbeat starts scripts/usage-collect.py through python3. That collector reads the Claude credential of the HOME it
 // runs in and calls the usage endpoint, and it writes store/ of the checkout. So the child gets a python3 stand-in first on
 // its PATH (it records the call and prints an empty JSON object), a HOME and a store of its own, no token variables, and the
-// test checks that exactly one stand-in call happened and that the checkout's store/ did not change.
+// test checks that exactly one stand-in call happened. The checkout's store/ is not compared: another test file creates and
+// removes it while this one runs.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,12 +22,6 @@ const { dbx } = useTestDb()
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const tsx = join(repo, 'node_modules', '.bin', 'tsx')
 const runner = join(repo, 'scripts', 'with-config.ts')
-
-/** The entries of the checkout's store/ folder, or null when there is none. */
-function storeState(): string | null {
-  const dir = join(repo, 'store')
-  return existsSync(dir) ? readdirSync(dir).sort().join('\n') : null
-}
 
 describe('claude-plan-rotate-check through the runner, rotation off: a quiet run writes nothing to stdout', () => {
   it('exits 0, stdout is empty, the boot log lines are on stderr, and the collector is only the stand-in', async () => {
@@ -62,7 +57,6 @@ describe('claude-plan-rotate-check through the runner, rotation off: a quiet run
     delete env['CLAUDE_CODE_OAUTH_TOKEN']
     delete env['ANTHROPIC_API_KEY']
 
-    const repoStoreBefore = storeState()
     try {
       // no LOG_TO_STDERR here: the runner sets it for this command, so the operator's command is the one under test
       const run = spawnSync(tsx, [runner, 'claude-plan-rotate-check'], { cwd: repo, encoding: 'utf8', timeout: 120000, env })
@@ -74,7 +68,6 @@ describe('claude-plan-rotate-check through the runner, rotation off: a quiet run
       const calls = existsSync(marker) ? readFileSync(marker, 'utf8').trim().split('\n') : []
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatch(/usage-collect\.py --json$/)
-      expect(storeState()).toBe(repoStoreBefore)
     } finally {
       rmSync(work, { recursive: true, force: true })
     }
