@@ -16,6 +16,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 - The SQLite branches of the database modules, the FTS5 query builders, the dialect switch of the SQL helpers and the memory index rebuild of the fleet import are removed. PostgreSQL behaviour is unchanged.
 - **[API]** `GET /api/kanban/heartbeat-summary` (`system.backend`) and `GET /api/admin/pg-runtime-status` (`backend`) always answer `pg`. The database size warning has one threshold, 3 GiB. No field was removed.
 
+### Agent messages: messages of the same second are delivered in the order they were sent
+
+- Pending messages were ordered by their creation second alone, so messages sent within one second could be typed into the recipient's session in any order. The send order now breaks the tie.
+
 ### SQLite entry removed from the product code
 
 - **[Ops]** No product process opens a SQLite database any more. Without a PostgreSQL URL (`MARVEEN_PG_URL`) or a PostgreSQL install marker, the server, the channel coordinator and the break-glass CLIs refuse to start with the PostgreSQL-only refusal, which names the `last-sqlite-build` tag for an old SQLite install. A stray `store/claudeclaw.db` is not read.
