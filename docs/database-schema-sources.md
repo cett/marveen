@@ -1,5 +1,8 @@
 # Where the database schema comes from
 
+The product runs on PostgreSQL only; its schema is in `src/migrations-pg/`. This page is about the SQLite
+migration chain the PostgreSQL baseline was made from. The test suite and the parity test still use that chain.
+
 The schema of `store/claudeclaw.db` is defined by the numbered files in `src/migrations/`, applied by
 `applyMigrations()` (`src/db-migrations.ts`). A schema built from those files alone is the baseline a
 PostgreSQL port starts from, so DDL that lives anywhere else is listed here with the reason it is still

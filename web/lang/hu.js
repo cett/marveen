@@ -491,7 +491,7 @@ window._i18n.hu = {
   'agents.settings.plan_no_channels':     ' ⚠️ Channels tiltva ezen a planen',
   'agents.settings.memory_isolation_label':  'Memória-izoláció',
   'agents.settings.memory_isolation_toggle': 'Saját, izolált fájl-memória ennek az ágensnek',
-  'agents.settings.memory_isolation_desc':   'Bekapcsolva az ágens a saját, kezdetben üres fájl-memóriájával indul, és nem látja a közös MEMORY.md-t. A megosztott SQLite-emlékek és a CLAUDE.md továbbra is elérnek hozzá. Több-felhasználós telepítésen ajánlott; egy-felhasználós telepítésen hagyd kikapcsolva. A következő újraindításkor lép életbe.',
+  'agents.settings.memory_isolation_desc':   'Bekapcsolva az ágens a saját, kezdetben üres fájl-memóriájával indul, és nem látja a közös MEMORY.md-t. A megosztott adatbázis-emlékek és a CLAUDE.md továbbra is elérnek hozzá. Több-felhasználós telepítésen ajánlott; egy-felhasználós telepítésen hagyd kikapcsolva. A következő újraindításkor lép életbe.',
   'agents.toast.memory_isolation_on':        'Memória-izoláció bekapcsolva. A következő újraindításkor lép életbe.',
   'agents.toast.memory_isolation_off':       'Memória-izoláció kikapcsolva.',
   'agents.settings.idle_flush_label': 'Tétlen-ürítés',

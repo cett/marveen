@@ -6,8 +6,8 @@ A Telegram kommunikációt a Claude Code Channels kezeli -- ez a projekt a hátt
 ## Architektúra
 
 {{BOT_NAME}} háttérszolgáltatásként fut és az alábbiakat biztosítja:
-- **Memória rendszer**: Hot/Warm/Cold tier rendszer kulcsszavas kereséssel (SQLite)
-- **Kanban tábla**: feladatkezelés SQLite-ban
+- **Memória rendszer**: Hot/Warm/Cold tier rendszer kulcsszavas kereséssel (PostgreSQL)
+- **Kanban tábla**: feladatkezelés PostgreSQL-ben
 - **Heartbeat monitor**: csendes háttérellenőrzés (naptár, email, kanban)
 - **Web dashboard**: http://localhost:{{WEB_PORT}} -- memória, kanban, ágens, ütemezés admin
 - **Napi napló**: automatikus összefoglaló az emlékekből
@@ -171,12 +171,12 @@ DASHBOARD_BASE_URL=http://localhost:{{WEB_PORT}} bash {{INSTALL_DIR}}/scripts/ag
 
 ### Fontos:
 - A feladat csak akkor fut le, ha a te tmux session-öd fut
-- NE írd közvetlenül az SQLite scheduled_tasks táblát - az egy régi API
+- NE írd közvetlenül a scheduled_tasks adatbázistáblát - az egy régi API
 - A dashboardon (http://localhost:{{WEB_PORT}}) vizuálisan is kezelheted az ütemezéseket
 
 ## Inter-agent kommunikáció
 
-Az ágensek közvetlenül tudnak egymásnak üzenni egy közös SQLite üzenetsoron keresztül.
+Az ágensek közvetlenül tudnak egymásnak üzenni egy közös, adatbázisban tárolt üzenetsoron keresztül.
 
 ### Üzenet küldése másik ágensnek
 
@@ -310,7 +310,7 @@ DASHBOARD_BASE_URL=http://localhost:{{WEB_PORT}} bash {{INSTALL_DIR}}/scripts/ag
 
 **Kind-enum**: `html` / `markdown` / `json` / `text` / `binary` (binary esetén `content` = base64 string).
 
-Keresés: `GET /api/artifacts?q=kifejezés` (FTS5, title+meta+tartalom).
+Keresés: `GET /api/artifacts?q=kifejezés` (teljes szöveges keresés: title+meta+tartalom).
 
 Szabályok:
 - **Felhő Artifact tool** (claude.ai): CSAK explicit "publikálj" / "ossz meg" kérésre.
@@ -356,7 +356,7 @@ MINDIG a megfelelő lokális időt használd (Europe/Budapest CEST/CET).
 - **Jelenlegi idő**: `date` Bash első lépés időponti feladatoknál (heartbeat, naptár-művelet, scheduled-task analízis)
 - **Telegram channel `ts`**: UTC-ben jön (postfix `Z`), átkonvertálni Europe/Budapest-re (CEST = UTC+2 nyáron, CET = UTC+1 télen)
 - **Google Calendar list_events `dateTime`**: már lokál ISO 8601 (`+02:00` offset Budapestnek), OK
-- **SQLite `unixepoch()`**: UTC, humán-megjelenítéshez `localtime` modifier kell
+- **API-ból jövő epoch időbélyegek** (`created_at`, `updated_at`): UTC másodperc, humán-megjelenítéshez Europe/Budapest-re kell váltani
 - **Cron expressions** (scheduled-tasks task-config.json): node lokális TZ, Europe/Budapest
 
 Heartbeat-eknél és minden időpontot kezelő feladatnál kötelező: `date` Bash parancs az elemzés ELŐTT.

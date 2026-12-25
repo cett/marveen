@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Texts: the database is PostgreSQL
+
+- The agent templates, the handoff skill, the memory isolation hint of the web UI and the documentation no longer say that the data is stored in SQLite. The user guide page about backups now says that the file backups do not include the database. Text only, no behaviour change. CLAUDE.md files that already exist are not rewritten.
+
 ### PostgreSQL: a late read cannot undo a newer system setting
 
 - On PostgreSQL, the in-memory copy of the system settings could take back a change that had already been saved. A read of a setting that finished after a newer save of the same setting, or a full reload that started before the save, put the old value back. A read now applies only if no newer read of that setting, and no newer full reload, has been applied. SQLite is unchanged.

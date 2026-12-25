@@ -1317,7 +1317,7 @@ window._i18n.en = {
   'agents.settings.plan_no_channels':     ' ⚠️ Channels disabled on this plan',
   'agents.settings.memory_isolation_label':  'Memory isolation',
   'agents.settings.memory_isolation_toggle': 'Give this agent its own isolated file memory',
-  'agents.settings.memory_isolation_desc':   'When enabled, the agent starts with its own, initially empty file memory and no longer sees the shared MEMORY.md. Shared SQLite memories and CLAUDE.md still reach it. Recommended on multi-user installs; leave it off on single-operator installs. Takes effect on the next restart.',
+  'agents.settings.memory_isolation_desc':   'When enabled, the agent starts with its own, initially empty file memory and no longer sees the shared MEMORY.md. Shared database memories and CLAUDE.md still reach it. Recommended on multi-user installs; leave it off on single-operator installs. Takes effect on the next restart.',
   'agents.toast.memory_isolation_on':        'Memory isolation enabled. Takes effect on the next restart.',
   'agents.toast.memory_isolation_off':       'Memory isolation disabled.',
   'agents.settings.idle_flush_label': 'Idle flush',

@@ -669,7 +669,7 @@ ${api} POST /api/schedules '{"name": "feladat-nev", "description": "Rövid leír
 Típusok: task (mindig szól az eredménnyel) vagy heartbeat (csak fontosnál szól).
 Az X-Agent-Id fejléc kötelező (a wrapper a --agent kapcsolóból küldi): a feladat annak a tenantnak lesz a része, amelynek a kérését éppen kiszolgálod. Ha több tenantot kiszolgáló (megosztott) ágens vagy és nincs aktív kérés-kontextusod, a szerver 400 tenant_required hibát ad: ilyenkor kérd a koordinátort, hogy hozza létre a feladatot.
 Cron formátum: perc óra nap hónap hétnapja (pl. 0 8 * * * = minden nap 8:00).
-NE írd közvetlenül az SQLite scheduled_tasks táblát - az egy régi API.
+NE írd közvetlenül a scheduled_tasks adatbázistáblát - az egy régi API.
 
 ## Öntanulás és Skill rendszer
 
@@ -715,7 +715,7 @@ MINDIG az install időzónáját használd: **${APP_TZ}** (a teljes telepítés 
 - **Jelenlegi idő**: \`date\` Bash első lépés időponti feladatoknál (heartbeat, naptár-művelet, scheduled-task analízis) — a rendszeróra is ${APP_TZ}
 - **Channel message \`ts\`**: UTC-ben jön (postfix \`Z\`), átkonvertálni ${APP_TZ}-re
 - **Google Calendar list_events \`dateTime\`**: már lokál ISO 8601 offszettel, OK
-- **SQLite \`unixepoch()\`**: UTC, humán-megjelenítéshez \`localtime\` modifier kell
+- **API-ból jövő epoch időbélyegek** (\`created_at\`, \`updated_at\`): UTC másodperc, humán-megjelenítéshez ${APP_TZ}-re kell váltani
 - **Cron expressions** (scheduled-tasks + fleet-timer): a scheduler ${APP_TZ} időben értelmezi (SCHEDULER_TZ); a fleet-timer \`once --at\` = ${APP_TZ} fali óra
 
 Heartbeat-eknél és minden időpontot kezelő feladatnál kötelező: \`date\` Bash parancs az elemzés ELŐTT.

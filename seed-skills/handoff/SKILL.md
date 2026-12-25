@@ -132,7 +132,7 @@ Report to the user/caller:
 
 | Mechanism | Scope | Handoff uses it as |
 |-----------|-------|--------------------|
-| checkpoint | Session summary (SQLite) | Source: pulls recent checkpoint data |
+| checkpoint | Session summary (database) | Source: pulls recent checkpoint data |
 | DREAM.md | Nightly consolidation | Not directly -- too high-level |
 | hot memory | Active task state | Source: includes active hot memories |
 | warm memory | Stable project context | Source: includes relevant warm context |

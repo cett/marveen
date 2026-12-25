@@ -2,7 +2,7 @@
 
 ## Áttekintés
 
-A Marveen két önálló folyamatból áll, amelyek egy közös SQLite adatbázison keresztül koordinálnak:
+A Marveen két önálló folyamatból áll, amelyek egy közös PostgreSQL adatbázison keresztül koordinálnak:
 
 | Folyamat | Indítás | Feladat |
 |----------|---------|---------|
@@ -57,14 +57,13 @@ marveen/
     channel-coordinator/  -- ágens orchestráció, spawn, auth
     db/                   -- adatbázis CRUD modulok
     web/                  -- API route-ok, web szerver
-    migrations/           -- SQL migrációk (0001..N.sql)
+    migrations-pg/        -- PostgreSQL SQL migrációk (0001..N.sql)
 
   dist/                   -- TypeScript build kimenet (gitignored)
 
   web/                    -- frontend statikus fájlok (SPA)
 
   store/                  -- futásidejű állapot (gitignored)
-    claudeclaw.db         -- SQLite adatbázis
     .dashboard-token      -- közös Bearer token (0600), a tartalék és az admin-only hívások, az érvényesítésig
     .operator-token       -- az üzemeltető saját admin tokenje (0600), `npm run agent-tokens -- issue-operator`
     .claude-oauth-token   -- Fleet OAuth token (0600)
@@ -108,7 +107,7 @@ A `~/.claude/` (felhasználói home) a Claude Code globális konfigurációit ta
 
 ## Adatbázis
 
-Az adatbázis SQLite fájl: `store/claudeclaw.db`. A séma az `src/migrations/` könyvtárban lévő sorszámozott SQL fájlokból épül fel; minden indításkor a dashboard automatikusan futtatja az elvégzetlen migrációkat.
+Az adatbázis PostgreSQL; a kiszolgáló kapcsolat a `MARVEEN_PG_URL`. A séma a `src/migrations-pg/` könyvtárban lévő sorszámozott SQL fájlokból épül fel. Az elvégzetlen migrációk induláskor a tulajdonosi kapcsolaton (`MARVEEN_PG_MIGRATE_URL`) futnak le; ha ez nincs beállítva, az indítás csak ellenőrzi a sémát, és elmaradt migrációnál leáll. A szerver és a szerepkörök beállítása: `docs/pg-provisioning.md`.
 
 ### Táblacsoportok
 
@@ -152,7 +151,7 @@ Az adatbázis SQLite fájl: `store/claudeclaw.db`. A séma az `src/migrations/` 
 | Tábla | Tartalom |
 |-------|---------|
 | `scheduled_tasks` | Ütemezett feladat definíciók |
-| `schedules` | Ütemezési bejegyzések. Minden sornak van `tenant_id`-ja (`default` vagy egy tenant azonosító; a 0066-os migráció óta a gyakorlatban sosem NULL, az oszlop nullable marad, mert az SQLite helyben nem tud `NOT NULL`-t hozzáadni) és jóváhagyási `status`-a (`draft`, `pending_review`, `live`). A `(tenant_id, agent)` párosnak érvényesnek kell lennie; lásd F07, "Ütemezett feladatok tenant-tulajdonlása" |
+| `schedules` | Ütemezési bejegyzések. Minden sornak van `tenant_id`-ja (`default` vagy egy tenant azonosító; az oszlop `NOT NULL`, alapértéke `default`) és jóváhagyási `status`-a (`draft`, `pending_review`, `live`). A `(tenant_id, agent)` párosnak érvényesnek kell lennie; lásd F07, "Ütemezett feladatok tenant-tulajdonlása" |
 | `task_runs` | Futás-napló |
 | `background_tasks` | Háttérfeladatok (async operációk) |
 | `pending_task_retries` | Retry-sorban váró feladatok |
@@ -234,7 +233,7 @@ Felhasználó üzenete (Telegram/Slack/Discord)
          v
   Főágens feldolgozza (CLAUDE.md instrukciók alapján)
          |
-         |-- SQLite (memória olvasás/írás, kanban, blackboard)
+         |-- PostgreSQL, a dashboard API-n át (memória olvasás/írás, kanban, blackboard)
          |
          |-- Inter-agent üzenet --> sub-ágens (agent-<name> tmux session)
          |
