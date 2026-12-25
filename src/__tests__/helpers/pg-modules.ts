@@ -159,6 +159,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/db-vault-secret-acl.test.ts',
   'src/__tests__/vault-delete-tenant-bindings.test.ts',
   'src/__tests__/vault-ssh-keys-routes.test.ts',
+  'src/__tests__/db-vault-bindings.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
