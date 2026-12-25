@@ -2,22 +2,22 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import * as dbMod from '../db.js'
+import * as facade from '../db/facade.js'
+import { useTestDb, testDbMode, testDdl } from './helpers/with-test-db.js'
 
-// Real SQLite (migration 0091 applied by initDatabase): the skill write trail, its hashing and the boot baseline.
-let dbMod: typeof import('../db.js')
-let facade: typeof import('../db/facade.js')
+// The skill write trail, its hashing and the boot baseline, against the test database: SQLite :memory: with migration 0091
+// (initDatabase), or a PostgreSQL clone in the PG module run. The modules are imported statically: the test database is
+// chosen by useTestDb, a module reset would not see that backend.
 let storeDir: string
 
 const SYSTEM = { kind: 'system', id: null } as const
 const HUMAN = { kind: 'human', id: 'user-a' } as const
 
-beforeEach(async () => {
+useTestDb()
+beforeEach(() => {
   storeDir = mkdtempSync(join(tmpdir(), 'db-skill-revisions-test-'))
   process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  dbMod = await import('../db.js')
-  facade = await import('../db/facade.js')
-  dbMod.initDatabase(':memory:')
 })
 
 afterEach(() => {
@@ -219,7 +219,9 @@ describe('writeSkillRevision', () => {
   })
 
   it('has no foreign key to skills (the table is built to outlive the skill)', async () => {
-    const fks = await facade.dbx.all("SELECT * FROM pragma_foreign_key_list('skill_revisions')")
+    const fks = testDbMode() === 'pg'
+      ? await facade.dbx.all("SELECT conname FROM pg_constraint WHERE conrelid = 'skill_revisions'::regclass AND contype = 'f'")
+      : await facade.dbx.all("SELECT * FROM pragma_foreign_key_list('skill_revisions')")
     expect(fks).toEqual([])
   })
 
@@ -350,16 +352,22 @@ describe('backfillSkillBaselines', () => {
     await seedSkill('global/a', 'a')
     await seedSkill('global/bad', 'b')
     await seedSkill('global/c', 'c')
-    await facade.dbx.exec(`
+    // a trigger that refuses the baseline row of one skill (the same refusal in both engines)
+    if (testDbMode() === 'pg') {
+      await testDdl(facade.dbx, "CREATE OR REPLACE FUNCTION fail_one_fn() RETURNS trigger AS $$ BEGIN IF NEW.skill_id = 'global/bad' THEN RAISE EXCEPTION 'simulated failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql")
+      await testDdl(facade.dbx, 'CREATE TRIGGER fail_one BEFORE INSERT ON skill_revisions FOR EACH ROW EXECUTE FUNCTION fail_one_fn()')
+    } else {
+      await testDdl(facade.dbx, `
       CREATE TRIGGER fail_one BEFORE INSERT ON skill_revisions WHEN NEW.skill_id = 'global/bad'
       BEGIN SELECT RAISE(ABORT, 'simulated failure'); END`)
+    }
     const res = await dbMod.backfillSkillBaselines()
     expect(res).toEqual({ written: 2, errors: 1 })
     expect(await revisions('global/a')).toHaveLength(1)
     expect(await revisions('global/c')).toHaveLength(1)
     expect(await revisions('global/bad')).toEqual([])
     // The failed skill is picked up on the next boot, once the cause is gone.
-    await facade.dbx.exec('DROP TRIGGER fail_one')
+    await testDdl(facade.dbx, testDbMode() === 'pg' ? 'DROP TRIGGER fail_one ON skill_revisions' : 'DROP TRIGGER fail_one')
     expect(await dbMod.backfillSkillBaselines()).toEqual({ written: 1, errors: 0 })
   })
 

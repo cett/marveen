@@ -4,33 +4,27 @@
 // tables: reads return only the caller's tenant rows, writes are stamped with
 // the caller's tenant_id, and cross-tenant access is structurally impossible.
 //
-// Runs against the real migrated schema (initDatabase(':memory:')), so the
-// facade's SQL is checked against the production columns and constraints.
+// Runs against the real migrated schema (the test database: SQLite :memory:, or a PostgreSQL
+// clone in the PG module run), so the facade's SQL is checked against the production columns and constraints.
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { initDatabase, getDb } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { scopeToTenant } from '../web/tenant-scope.js'
 
-type TestDb = ReturnType<typeof getDb>
-
-function openDb(): TestDb {
-  initDatabase(':memory:')
-  const db = getDb()
+useTestDb()
+beforeEach(async () => {
   for (const id of ['tenant-a', 'tenant-b', 'tenant-c', 'tenant-new']) {
-    db.prepare('INSERT OR IGNORE INTO tenants (id, display_name) VALUES (?, ?)').run(id, id)
+    await dbx.run('INSERT INTO tenants (id, display_name) VALUES (?, ?) ON CONFLICT DO NOTHING', id, id)
   }
-  return db
-}
+})
 
 // ── memories ──────────────────────────────────────────────────────────────────
 
 describe('scopeToTenant -- memories', () => {
-  let db: TestDb
-
-  beforeEach(() => {
-    db = openDb()
+  beforeEach(async () => {
     // Seed rows for two tenants
-    db.exec(`
+    await dbx.exec(`
       INSERT INTO memories (chat_id, sector, created_at, accessed_at, agent_id, category, content, keywords, tenant_id)
         VALUES ('', 'semantic', 0, 0, 'agent-a', 'warm', 'mem-a-content', 'kw-a', 'tenant-a');
       INSERT INTO memories (chat_id, sector, created_at, accessed_at, agent_id, category, content, keywords, tenant_id)
@@ -57,7 +51,7 @@ describe('scopeToTenant -- memories', () => {
   })
 
   it('category filter works within tenant', async () => {
-    db.exec(`INSERT INTO memories (chat_id, sector, created_at, accessed_at, agent_id, category, content, tenant_id)
+    await dbx.exec(`INSERT INTO memories (chat_id, sector, created_at, accessed_at, agent_id, category, content, tenant_id)
       VALUES ('', 'semantic', 0, 0, 'agent-a', 'cold', 'cold-content', 'tenant-a')`)
     const warm = await scopeToTenant('tenant-a').memories.list('agent-a', 'warm')
     expect(warm).toHaveLength(1)
@@ -67,21 +61,19 @@ describe('scopeToTenant -- memories', () => {
 
   it('get returns row only within correct tenant', async () => {
     const scope = scopeToTenant('tenant-a')
-    const row = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-a-content') as { id: number }
+    const row = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-a-content'))!
     expect(await scope.memories.get(row.id)).not.toBeNull()
   })
 
   it('get returns null for row in different tenant', async () => {
     const scope = scopeToTenant('tenant-a')
-    const row = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-b-content') as { id: number }
+    const row = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-b-content'))!
     expect(await scope.memories.get(row.id)).toBeNull()
   })
 
   it('insert stamps correct tenant_id', async () => {
     await scopeToTenant('tenant-a').memories.insert('agent-a', 'hot', 'new-insert-content', 'new-kw')
-    const row = db.prepare('SELECT tenant_id FROM memories WHERE content = ?').get('new-insert-content') as {
-      tenant_id: string
-    }
+    const row = (await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM memories WHERE content = ?', 'new-insert-content'))!
     expect(row.tenant_id).toBe('tenant-a')
   })
 
@@ -93,45 +85,42 @@ describe('scopeToTenant -- memories', () => {
 
   it('update patches only own-tenant row', async () => {
     const scope = scopeToTenant('tenant-a')
-    const row = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-a-content') as { id: number }
+    const row = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-a-content'))!
     const changed = await scope.memories.update(row.id, { category: 'cold' })
     expect(changed).toBe(true)
-    const updated = db.prepare('SELECT category FROM memories WHERE id = ?').get(row.id) as { category: string }
+    const updated = (await dbx.get<{ category: string }>('SELECT category FROM memories WHERE id = ?', row.id))!
     expect(updated.category).toBe('cold')
   })
 
   it('update cannot touch cross-tenant row', async () => {
     const scopeA = scopeToTenant('tenant-a')
-    const rowB = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-b-content') as { id: number }
+    const rowB = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-b-content'))!
     const changed = await scopeA.memories.update(rowB.id, { category: 'cold' })
     expect(changed).toBe(false)
-    const untouched = db.prepare('SELECT category FROM memories WHERE id = ?').get(rowB.id) as { category: string }
+    const untouched = (await dbx.get<{ category: string }>('SELECT category FROM memories WHERE id = ?', rowB.id))!
     expect(untouched.category).toBe('warm')
   })
 
   it('delete removes only own-tenant row', async () => {
     const scope = scopeToTenant('tenant-a')
-    const row = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-a-content') as { id: number }
+    const row = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-a-content'))!
     expect(await scope.memories.delete(row.id)).toBe(true)
-    expect(db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-a-content')).toBeUndefined()
+    expect(await dbx.get('SELECT id FROM memories WHERE content = ?', 'mem-a-content')).toBeUndefined()
   })
 
   it('delete cannot remove cross-tenant row', async () => {
     const scopeA = scopeToTenant('tenant-a')
-    const rowB = db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-b-content') as { id: number }
+    const rowB = (await dbx.get<{ id: number }>('SELECT id FROM memories WHERE content = ?', 'mem-b-content'))!
     expect(await scopeA.memories.delete(rowB.id)).toBe(false)
-    expect(db.prepare('SELECT id FROM memories WHERE content = ?').get('mem-b-content')).toBeDefined()
+    expect(await dbx.get('SELECT id FROM memories WHERE content = ?', 'mem-b-content')).toBeDefined()
   })
 })
 
 // ── kanban ────────────────────────────────────────────────────────────────────
 
 describe('scopeToTenant -- kanban', () => {
-  let db: TestDb
-
-  beforeEach(() => {
-    db = openDb()
-    db.exec(`
+  beforeEach(async () => {
+    await dbx.exec(`
       INSERT INTO kanban_cards (id, title, tenant_id, created_at, updated_at) VALUES ('card-a', 'Task A', 'tenant-a', 0, 0);
       INSERT INTO kanban_cards (id, title, tenant_id, created_at, updated_at) VALUES ('card-b', 'Task B', 'tenant-b', 0, 0);
     `)
@@ -148,7 +137,7 @@ describe('scopeToTenant -- kanban', () => {
   })
 
   it('status filter works within tenant', async () => {
-    db.exec(`UPDATE kanban_cards SET status = 'done' WHERE id = 'card-a'`)
+    await dbx.exec(`UPDATE kanban_cards SET status = 'done' WHERE id = 'card-a'`)
     const planned = await scopeToTenant('tenant-a').kanban.list('planned')
     expect(planned).toHaveLength(0)
     const done = await scopeToTenant('tenant-a').kanban.list('done')
@@ -156,13 +145,13 @@ describe('scopeToTenant -- kanban', () => {
   })
 
   it('list excludes archived cards by default', async () => {
-    db.exec(`UPDATE kanban_cards SET archived_at = 1700000000 WHERE id = 'card-a'`)
+    await dbx.exec(`UPDATE kanban_cards SET archived_at = 1700000000 WHERE id = 'card-a'`)
     expect(await scopeToTenant('tenant-a').kanban.list()).toHaveLength(0)
   })
 
   it('list has no implicit row cap', async () => {
     for (let i = 0; i < 250; i++) {
-      db.prepare(`INSERT INTO kanban_cards (id, title, tenant_id, created_at, updated_at) VALUES (?, ?, 'tenant-a', 0, 0)`).run(`bulk-${i}`, `Bulk ${i}`)
+      await dbx.run(`INSERT INTO kanban_cards (id, title, tenant_id, created_at, updated_at) VALUES (?, ?, 'tenant-a', 0, 0)`, `bulk-${i}`, `Bulk ${i}`)
     }
     expect(await scopeToTenant('tenant-a').kanban.list()).toHaveLength(251)
   })
@@ -174,35 +163,30 @@ describe('scopeToTenant -- kanban', () => {
 
   it('insert stamps correct tenant_id', async () => {
     await scopeToTenant('tenant-a').kanban.insert('card-new', 'New Task')
-    const row = db.prepare('SELECT tenant_id FROM kanban_cards WHERE id = ?').get('card-new') as {
-      tenant_id: string
-    }
+    const row = (await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM kanban_cards WHERE id = ?', 'card-new'))!
     expect(row.tenant_id).toBe('tenant-a')
   })
 
   it('update only affects own-tenant card', async () => {
     expect(await scopeToTenant('tenant-a').kanban.update('card-a', { status: 'done' })).toBe(true)
     expect(await scopeToTenant('tenant-a').kanban.update('card-b', { status: 'done' })).toBe(false)
-    const b = db.prepare('SELECT status FROM kanban_cards WHERE id = ?').get('card-b') as { status: string }
+    const b = (await dbx.get<{ status: string }>('SELECT status FROM kanban_cards WHERE id = ?', 'card-b'))!
     expect(b.status).toBe('planned')
   })
 
   it('delete only removes own-tenant card', async () => {
     expect(await scopeToTenant('tenant-a').kanban.delete('card-b')).toBe(false)
-    expect(db.prepare('SELECT id FROM kanban_cards WHERE id = ?').get('card-b')).toBeDefined()
+    expect(await dbx.get('SELECT id FROM kanban_cards WHERE id = ?', 'card-b')).toBeDefined()
     expect(await scopeToTenant('tenant-a').kanban.delete('card-a')).toBe(true)
-    expect(db.prepare('SELECT id FROM kanban_cards WHERE id = ?').get('card-a')).toBeUndefined()
+    expect(await dbx.get('SELECT id FROM kanban_cards WHERE id = ?', 'card-a')).toBeUndefined()
   })
 })
 
 // ── agentMessages ─────────────────────────────────────────────────────────────
 
 describe('scopeToTenant -- agentMessages', () => {
-  let db: TestDb
-
-  beforeEach(() => {
-    db = openDb()
-    db.exec(`
+  beforeEach(async () => {
+    await dbx.exec(`
       INSERT INTO agent_messages (from_agent, to_agent, content, tenant_id, created_at)
         VALUES ('agent-x', 'agent-y', 'msg-a', 'tenant-a', 0);
       INSERT INTO agent_messages (from_agent, to_agent, content, tenant_id, created_at)
@@ -222,14 +206,12 @@ describe('scopeToTenant -- agentMessages', () => {
 
   it('insert stamps correct tenant_id', async () => {
     await scopeToTenant('tenant-a').agentMessages.insert('agent-x', 'agent-z', 'hello')
-    const row = db
-      .prepare('SELECT tenant_id FROM agent_messages WHERE content = ?')
-      .get('hello') as { tenant_id: string }
+    const row = (await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM agent_messages WHERE content = ?', 'hello'))!
     expect(row.tenant_id).toBe('tenant-a')
   })
 
   it('status filter works within tenant', async () => {
-    db.exec(`UPDATE agent_messages SET status = 'done' WHERE content = 'msg-a'`)
+    await dbx.exec(`UPDATE agent_messages SET status = 'done' WHERE content = 'msg-a'`)
     const pending = await scopeToTenant('tenant-a').agentMessages.listFor('agent-y', 'pending')
     expect(pending).toHaveLength(0)
     const done = await scopeToTenant('tenant-a').agentMessages.listFor('agent-y', 'done')
@@ -240,17 +222,15 @@ describe('scopeToTenant -- agentMessages', () => {
 // ── importMemories ────────────────────────────────────────────────────────────
 
 describe('scopeToTenant -- importMemories', () => {
-  let db: TestDb
-
-  beforeEach(() => {
-    db = openDb()
+  beforeEach(async () => {
     // import_memories.source_id is a foreign key into import_sources.
     for (const id of ['src-1', 'src-2']) {
-      db.prepare(
+      await dbx.run(
         "INSERT INTO import_sources (id, type, path, created_at, updated_at) VALUES (?, 'local', '/p', 0, 0)",
-      ).run(id)
+        id,
+      )
     }
-    db.exec(`
+    await dbx.exec(`
       INSERT INTO import_memories (id, source_id, file_path, content, tenant_id, file_name, content_hash, last_seen_at, created_at, updated_at)
         VALUES ('im-a', 'src-1', '/a.md', 'body-a', 'tenant-a', 'f', 'h', 0, 0, 0);
       INSERT INTO import_memories (id, source_id, file_path, content, tenant_id, file_name, content_hash, last_seen_at, created_at, updated_at)
@@ -275,29 +255,24 @@ describe('scopeToTenant -- importMemories', () => {
 
   it('insert stamps correct tenant_id', async () => {
     await scopeToTenant('tenant-a').importMemories.insert('im-new', 'src-2', '/new.md', 'body')
-    const row = db
-      .prepare('SELECT tenant_id FROM import_memories WHERE id = ?')
-      .get('im-new') as { tenant_id: string }
+    const row = (await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM import_memories WHERE id = ?', 'im-new'))!
     expect(row.tenant_id).toBe('tenant-a')
   })
 
   it('delete removes only own-tenant record', async () => {
     expect(await scopeToTenant('tenant-a').importMemories.delete('im-b')).toBe(false)
-    expect(db.prepare('SELECT id FROM import_memories WHERE id = ?').get('im-b')).toBeDefined()
+    expect(await dbx.get('SELECT id FROM import_memories WHERE id = ?', 'im-b')).toBeDefined()
     expect(await scopeToTenant('tenant-a').importMemories.delete('im-a')).toBe(true)
-    expect(db.prepare('SELECT id FROM import_memories WHERE id = ?').get('im-a')).toBeUndefined()
+    expect(await dbx.get('SELECT id FROM import_memories WHERE id = ?', 'im-a')).toBeUndefined()
   })
 })
 
 // ── default tenant backward-compat ───────────────────────────────────────────
 
 describe('scopeToTenant -- default tenant backward-compat', () => {
-  let db: TestDb
-
-  beforeEach(() => {
-    db = openDb()
+  beforeEach(async () => {
     // Simulate rows that got tenant_id = 'default' from the migration backfill.
-    db.exec(`
+    await dbx.exec(`
       INSERT INTO memories (chat_id, sector, created_at, accessed_at, agent_id, category, content, keywords, tenant_id)
         VALUES ('', 'semantic', 0, 0, 'agent-a', 'warm', 'legacy-content', 'legacy-kw', 'default');
       INSERT INTO kanban_cards (id, title, tenant_id, created_at, updated_at)

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import { useTestDb } from './helpers/with-test-db.js'
 import {
-  initDatabase,
   createTenant,
   resolveAgentTenant,
   upsertBlackboard,
@@ -11,14 +11,15 @@ import {
   setTenantAgentAvailability,
 } from '../db.js'
 
-// resolveAgentTenant + upsertBlackboard tenant assignment against a real
-// in-memory SQLite database (tenant_agent_availability has no meaningful
+// resolveAgentTenant + upsertBlackboard tenant assignment against the test
+// database (SQLite :memory:, or a PostgreSQL clone in the PG module run;
+// tenant_agent_availability has no meaningful
 // mock-worthy logic -- these are integration-shaped, matching the pattern in
 // db-upsert-blackboard.test.ts).
 // fixtures (privacy: no real agent names)
 
+useTestDb()
 beforeEach(async () => {
-  initDatabase(':memory:')
   // tenant_agent_availability.tenant_id references tenants(id) -- create the
   // fixtures used across this file up front.
   await createTenant('tenant-a', 'Tenant A')

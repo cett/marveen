@@ -1,18 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  initDatabase,
-  getDb,
   createApproval,
   getApproval,
   resolveApproval,
   listApprovals,
   expireTimedOutApprovals,
 } from '../db.js'
-import { asAdmin } from './helpers/as-admin.js'
+import { asAdmin, seedRun } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 // ---------------------------------------------------------------------------
 // createApproval
@@ -227,7 +224,7 @@ describe('expireTimedOutApprovals', () => {
     })
     await asAdmin(() => resolveApproval('e-4', 'approved', 'telegram_callback'))
     // The deadline passes after the approval (resolveApproval itself refuses an already expired one)
-    getDb().prepare("UPDATE approvals SET timeout_at = ? WHERE id = 'e-4'").run(Math.floor(Date.now() / 1000) - 1)
+    await seedRun("UPDATE approvals SET timeout_at = ? WHERE id = 'e-4'", Math.floor(Date.now() / 1000) - 1)
     // Already approved -- expirer must not change it to timeout
     expect(await expireTimedOutApprovals()).toBe(0)
     expect((await getApproval('e-4'))?.status).toBe('approved')
