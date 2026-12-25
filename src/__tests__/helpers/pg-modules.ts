@@ -148,6 +148,12 @@ export const PORTED: readonly string[] = [
   'src/__tests__/admin-global-only.test.ts',
   'src/__tests__/fleet-live-route.test.ts',
   'src/__tests__/fleet-live-sources.test.ts',
+  'src/__tests__/blackboard-tenant.test.ts',
+  'src/__tests__/approvals.test.ts',
+  'src/__tests__/db-skill-revisions.test.ts',
+  'src/__tests__/tenant-scope.test.ts',
+  'src/__tests__/token-lifecycle.test.ts',
+  'src/__tests__/messages-close-cas.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */
