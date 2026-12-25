@@ -1,0 +1,110 @@
+// The revision detail the approval list reads (GET /api/skills/sql/revisions/<id>) on PostgreSQL: the proposal, the live
+// text, description and companion files. A proposal that leaves a live companion file out shows it as a live file the
+// activation deletes. An agent token gets 403 and no live state. Read only. Neutral fixtures (tenant-a, user-a).
+import { Readable } from 'node:stream'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dbx, useDbxBackend as setBackend } from '../../db/facade.js'
+import { runAsRequest } from '../../db/background-jobs.js'
+import { runAs } from '../../db/context.js'
+import { submitPendingRevision } from '../../db/skill-revisions.js'
+import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
+import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
+import type { RouteContext } from '../../web/routes/types.js'
+
+vi.mock('../../web/skill-regen.js', () => ({
+  regenSingleSkillFile: vi.fn().mockResolvedValue({ skipped: true, reason: null }),
+  removeGeneratedSkillFile: vi.fn().mockResolvedValue({ removed: true, reason: null }),
+  removeGeneratedCompanionFile: vi.fn().mockResolvedValue(undefined),
+}))
+
+import { tryHandleSkills } from '../../web/routes/skills.js'
+import { normalizePath } from '../../web/routes/versioning.js'
+
+const SKILL = 'skill-review-detail'
+const LIVE_SCRIPT = Buffer.from('echo hi\n')
+const SUBMITTER = { kind: 'human', id: 'user-a' } as const
+
+let db: PgTestDb
+let revisionId = 0
+beforeAll(async () => {
+  db = await createPgTestDb()
+  setBackend(db.appDbx(), 'pg') // the facade runs as the app role: row-level security binds every call
+})
+afterAll(async () => {
+  setBackend(null)
+  await db.close()
+})
+beforeEach(async () => {
+  await db.pool.query('DELETE FROM skill_revision_files WHERE revision_id IN (SELECT id FROM skill_revisions WHERE skill_id = $1)', [SKILL])
+  await db.pool.query('DELETE FROM skill_revisions WHERE skill_id = $1', [SKILL])
+  await db.pool.query('DELETE FROM skill_files WHERE skill_id = $1', [SKILL])
+  await db.pool.query('DELETE FROM skills WHERE id = $1', [SKILL])
+  await db.pool.query('INSERT INTO tenants (id, display_name, created_at) VALUES ($1, $2, 1) ON CONFLICT DO NOTHING', ['tenant-a', 'Tenant A'])
+  await db.pool.query(
+    "INSERT INTO skills (id, name, description, content, tenant_id, is_global, status) VALUES ($1, $1, 'live description', '# v0\n', 'tenant-a', 0, 'live')",
+    [SKILL],
+  )
+  await db.pool.query('INSERT INTO skill_files (skill_id, rel_path, content, mode) VALUES ($1, $2, $3, $4)', [SKILL, 'run.sh', LIVE_SCRIPT, 0o755])
+  // a proposal that keeps the text and drops the companion file: the complete proposed file set is empty
+  const { revision } = await runAs.admin('skill-review-detail-test', () => dbx.tx((tx) => submitPendingRevision(tx, {
+    skill: { id: SKILL, tenant_id: 'tenant-a' }, action: 'modify', content: '# v0\n', files: [],
+    actor: SUBMITTER, touchesPrivilege: false,
+  })))
+  revisionId = revision.id
+})
+
+interface Who { role: string; tenantId: string; kind: 'token' | 'session'; tokenAgentId?: string }
+const ADMIN_SESSION: Who = { role: 'admin', tenantId: 'tenant-a', kind: 'session' }
+const AGENT_TOKEN: Who = { role: 'fleet_agent', tenantId: 'tenant-a', kind: 'token', tokenAgentId: 'agent-a' }
+
+/** The route in the context the web server gives: the status and the JSON body. */
+async function getDetail(id: number, who: Who): Promise<{ status: number; body: Record<string, any> }> {
+  const req = Object.assign(Readable.from([]), { method: 'GET', headers: {} as Record<string, string> })
+  const out = { status: 200, body: {} as Record<string, any> }
+  const res = {
+    writeHead(s: number) { out.status = s },
+    end(b?: string) { try { out.body = JSON.parse(b?.toString() || '{}') } catch { out.body = { raw: String(b) } } },
+    setHeader() {}, headersSent: false,
+  } as never
+  const url = new URL(`http://localhost:3420/api/skills/sql/revisions/${id}`)
+  const { path } = normalizePath(url.pathname)
+  const ctx = {
+    req, res, path, method: 'GET', url, role: who.role, tenantId: who.tenantId, tokenAgentId: who.tokenAgentId, agentId: who.tokenAgentId,
+    auth: who.kind === 'token' ? { kind: 'token', tokenName: 'probe' } : { kind: 'session', user: 'user-a' },
+  } as unknown as RouteContext
+  try {
+    await runAsRequest({ authenticated: true, role: who.role, agentId: who.role === 'fleet_agent' ? who.tokenAgentId : undefined, tenantId: who.tenantId },
+      () => tryHandleSkills(ctx))
+  } catch (err) {
+    if (!answerRlsRefusal(err, res, 'GET', path)) throw err
+  }
+  return out
+}
+
+describe('the revision detail shows the live state a removal would delete', () => {
+  it('an admin session gets the proposal, the live description and the live companion file the proposal removes', async () => {
+    const r = await getDetail(revisionId, ADMIN_SESSION)
+    expect(r.status).toBe(200)
+    expect(r.body.revision.files).toEqual([])
+    expect(r.body.current_description).toBe('live description')
+    expect(r.body.current_files).toEqual([
+      { rel_path: 'run.sh', mode: 0o755, content_base64: LIVE_SCRIPT.toString('base64') },
+    ])
+  })
+
+  it('the live file arrives as a number mode and base64 bytes (the page compares them as they are)', async () => {
+    const r = await getDetail(revisionId, ADMIN_SESSION)
+    expect(typeof r.body.current_files[0].mode).toBe('number')
+    expect(Buffer.from(r.body.current_files[0].content_base64, 'base64').toString()).toBe('echo hi\n')
+  })
+})
+
+describe('the detail is for the admin dashboard session only', () => {
+  it('an agent token gets 403 and no live state', async () => {
+    const r = await getDetail(revisionId, AGENT_TOKEN)
+    expect(r.status).toBe(403)
+    expect(r.body.current_files).toBeUndefined()
+    expect(r.body.current_description).toBeUndefined()
+    expect(r.body.revision).toBeUndefined()
+  })
+})

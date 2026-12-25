@@ -627,6 +627,16 @@ export interface SkillRevisionDetail extends SkillRevisionRow {
  * listPendingRevisions/listSkillRevisions which both omit it on purpose) plus its proposed companion files. Any
  * status, not only 'pending': a decided revision stays reviewable. Null when the id does not exist.
  */
+/**
+ * The live companion files of a skill, for the reviewer's comparison with a proposal: path, mode and bytes (base64). Read
+ * only. A live file missing from a proposal is deleted when the proposal is activated (the proposal is the complete set).
+ */
+export async function listLiveSkillFiles(skillId: string): Promise<Array<{ rel_path: string; mode: number; content_base64: string }>> {
+  const rows = await dbx.all<{ rel_path: string; mode: number; content: Buffer }>(
+    'SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ? ORDER BY rel_path', skillId)
+  return rows.map((f) => ({ rel_path: f.rel_path, mode: Number(f.mode), content_base64: f.content.toString('base64') }))
+}
+
 export async function getRevisionDetail(id: number): Promise<SkillRevisionDetail | null> {
   const revision = await dbx.get<SkillRevisionRow>('SELECT * FROM skill_revisions WHERE id = ?', id)
   if (!revision) return null
