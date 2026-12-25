@@ -34,7 +34,9 @@ describe('migration 0090: vault_secret_acl', () => {
 
 describe('listSecretAcl / replaceSecretAcl / deleteSecretAcl', () => {
   it('lists an empty array for a secret nobody listed (open)', async () => {
+    await replaceSecretAcl('tenant-x', 'nope', ['agent:agent-z'])
     expect(await listSecretAcl('default', 'nope')).toEqual([])
+    expect(await listSecretAcl('tenant-x', 'nope')).toEqual(['agent:agent-z'])
   })
 
   it('replaces the whole set: the previous grantees are gone, the new ones are sorted', async () => {
@@ -82,7 +84,9 @@ describe('listSecretAcl / replaceSecretAcl / deleteSecretAcl', () => {
   })
 
   it('deleteSecretAcl on a secret without a list is a no-op, not an error', async () => {
+    await replaceSecretAcl('tenant-x', 'nope', ['agent:agent-z'])
     await expect(deleteSecretAcl('default', 'nope')).resolves.toBeUndefined()
+    expect(await listSecretAcl('tenant-x', 'nope')).toEqual(['agent:agent-z'])
   })
 
   // The transaction proof: an insert that fails half way (a NOT NULL violation on the
@@ -109,6 +113,7 @@ describe('listAllSecretAcls', () => {
   })
 
   it('is an empty object when nothing is listed', async () => {
+    await replaceSecretAcl('tenant-x', 's3', ['agent:agent-a'])
     expect(await listAllSecretAcls('default')).toEqual({})
   })
 })

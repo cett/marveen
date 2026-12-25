@@ -171,6 +171,9 @@ describe('add: the first login is the global admin, the next ones are viewers', 
       { username: 'user-a', role: 'admin', tenant_id: null },
       { username: 'user-b', role: 'viewer', tenant_id: null },
     ])
+    // the hash the add command wrote verifies against the password it was given
+    const storedA = (await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'user-a'")).rows[0]!.password_hash as string
+    expect(await verifyPassword(PASSWORD, storedA)).toBe(true)
 
     const again = capture(PASSWORD)
     expect(await ownerRun(['add', 'USER-A', '--password-stdin'], again.io)).toBe(1)
@@ -471,7 +474,10 @@ describe('audit rows and channel pings of the write verbs (a successful write on
     const db = await freshDb()
     await seedUser(db, 'user-a', 'admin')
 
-    expect(await ownerRun(['remove', 'nobody'], capture().io)).toBe(1)
+    const gone = capture()
+    expect(await ownerRun(['remove', 'nobody'], gone.io)).toBe(1)
+    expect(gone.stderr()).toContain('not found')
+    expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(1)
     expect(await audit(db, 'security.cli_user_remove')).toEqual([])
     expect(ping).not.toHaveBeenCalled()
   })
@@ -620,5 +626,63 @@ describe('the facade call the dashboard session check relies on', () => {
 
     await db.pool.query("DELETE FROM auth_sessions WHERE id_hash = 'hash-live'")
     expect(await touch('hash-live')).toBe(0)
+  })
+})
+
+describe('a write the database refuses reaches the exit code (an awaited write, not a lost one)', () => {
+  // the login table refuses the write verb under test: a trigger in the test database, made by the owner of the server
+  async function refuseWrite(db: PgTestDb, verb: 'INSERT' | 'UPDATE' | 'DELETE'): Promise<void> {
+    await db.pool.query("CREATE FUNCTION refuse_user_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused-by-test'; END $$")
+    await db.pool.query(`CREATE TRIGGER refuse_user_write BEFORE ${verb} ON dashboard_users FOR EACH ROW EXECUTE FUNCTION refuse_user_write()`)
+  }
+
+  it('add reports it and exits 1, and no login is written', async () => {
+    const db = await freshDb()
+    await refuseWrite(db, 'INSERT')
+    const out = capture(PASSWORD)
+    expect(await ownerRun(['add', 'person-a', '--password-stdin'], out.io)).toBe(1)
+    expect(out.stderr()).toContain('refused-by-test')
+    expect(out.stdout()).not.toContain('Created dashboard login')
+    expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(0)
+  })
+
+  it('reset-password reports it, exits 1 and keeps the old hash', async () => {
+    const db = await freshDb()
+    await seedUser(db, 'person-a', 'admin')
+    const hashOf = async (): Promise<string> =>
+      String((await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'person-a'")).rows[0].password_hash)
+    const before = await hashOf()
+    await refuseWrite(db, 'UPDATE')
+    const out = capture(NEW_PASSWORD)
+    expect(await ownerRun(['reset-password', 'person-a', '--password-stdin'], out.io)).toBe(1)
+    expect(out.stderr()).toContain('refused-by-test')
+    expect(out.stdout()).not.toContain('Password reset for')
+    expect(await hashOf()).toBe(before)
+  })
+
+  it('remove reports it, exits 1 and keeps the row', async () => {
+    const db = await freshDb()
+    await seedUser(db, 'person-a', 'admin')
+    await refuseWrite(db, 'DELETE')
+    const out = capture()
+    expect(await ownerRun(['remove', 'person-a'], out.io)).toBe(1)
+    expect(out.stderr()).toContain('refused-by-test')
+    expect(out.stdout()).not.toContain('Removed')
+    expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(1)
+  })
+})
+
+describe('reset-password of a login that is not there', () => {
+  it('exits 1 with "not found" on stderr, and no other login changes', async () => {
+    const db = await freshDb()
+    await seedUser(db, 'user-a', 'admin')
+    const hashOf = async (): Promise<string> =>
+      String((await db.pool.query("SELECT password_hash FROM dashboard_users WHERE username = 'user-a'")).rows[0].password_hash)
+    const before = await hashOf()
+    const out = capture(NEW_PASSWORD)
+    expect(await ownerRun(['reset-password', 'nobody', '--password-stdin'], out.io)).toBe(1)
+    expect(out.stderr()).toContain('not found')
+    expect(await hashOf()).toBe(before)
+    expect(await countOf(db, 'SELECT COUNT(*) AS n FROM dashboard_users')).toBe(1)
   })
 })

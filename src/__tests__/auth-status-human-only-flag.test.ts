@@ -15,16 +15,18 @@ vi.mock('../config.js', async (importOriginal) => ({
   get APPROVAL_HUMAN_ONLY_ENFORCE() { return flags.enforce },
 }))
 
-import { initDatabase, createDashboardUser } from '../db.js'
+import { createDashboardUser } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import { hashPassword } from '../web/password-hash.js'
+
+useTestDb()
 
 let realHash: string
 beforeAll(async () => { realHash = await hashPassword('correct-horse-battery-1') })
 
 beforeEach(async () => {
   flags.enforce = false
-  initDatabase(':memory:')
   await createDashboardUser('person-a', realHash)
 })
 

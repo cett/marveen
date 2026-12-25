@@ -5,13 +5,17 @@
 // file proves the real new registry entries (MAIN_AGENT_ID, CHANNEL_PROVIDER,
 // WEB_PORT, TELEGRAM_BOT_TOKEN, ALLOWED_CHAT_ID) behave correctly end to end.
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { describe, it, expect, afterAll, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
+import * as dbMod from '../db.js'
+import * as routesMod from '../web/routes/settings.js'
+import { useTestDb, testDdl } from './helpers/with-test-db.js'
+
+const { dbx } = useTestDb()
 
 // The .env file reader, so a test can change the file after the boot (the running-value test below).
 vi.mock('../env.js', async (importOriginal) => ({
@@ -19,33 +23,21 @@ vi.mock('../env.js', async (importOriginal) => ({
   readEnvFile: vi.fn(() => ({})),
 }))
 
-// Per-test STORE_DIR isolation (test-stability follow-up). STORE_DIR is
-// a module-level const in config.ts, resolved once (from MARVEEN_STORE_DIR)
-// at import time -- a statically imported db.js/routes/settings.js would
-// keep pointing at whatever STORE_DIR (and whatever `db` connection) they
-// resolved on the FIRST import, before any test ran. vi.resetModules() +
-// dynamic re-import of BOTH modules together (same reset generation) keeps
-// tryHandleSettings and getSystemConfig pointed at the SAME `db` connection
-// this test's initDatabase() call just (re)initialized.
-//
-// Before this, this file shared the real worktree store/ directory with
-// db-system-config.test.ts and settings-store.test.ts across concurrently-
-// running worker processes -- a demonstrated flaky race (reproduced on the
-// pre-this-change baseline too: 4 of 5 stress runs failed there from this
-// exact cross-file contention).
-let dbMod: typeof import('../db.js')
-let routesMod: typeof import('../web/routes/settings.js')
-let storeDir: string
-
-beforeEach(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), 'settings-route-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
-  vi.resetModules()
-  ;[dbMod, routesMod] = await Promise.all([import('../db.js'), import('../web/routes/settings.js')])
-  dbMod.initDatabase(':memory:')
+// Per-file STORE_DIR isolation (test-stability follow-up). STORE_DIR is a module-level const in paths.ts, resolved
+// once from MARVEEN_STORE_DIR at import time. The directory is set BEFORE the static imports above (vi.hoisted), so the
+// routes and the store see a private temp directory, never the real store/ shared with other test files. The static
+// imports matter on PostgreSQL: a vi.resetModules() re-import would give the routes a facade that no useTestDb backend
+// reaches.
+const storeDir = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs')
+  const { join: j } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(j(tmpdir(), 'settings-route-test-'))
+  process.env['MARVEEN_STORE_DIR'] = dir
+  return dir
 })
 
-afterEach(() => {
+afterAll(() => {
   delete process.env['MARVEEN_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
@@ -62,9 +54,9 @@ function makeCtx(opts: { method: string; path: string; body?: object; role?: str
   ctx: RouteContext; status: () => number; body: () => unknown
 } {
   const raw = opts.body ? JSON.stringify(opts.body) : ''
-  const em = new EventEmitter() as any
+  // already full when the route reads it: an EventEmitter emitting on setImmediate loses its events on PostgreSQL
+  const em = Readable.from(raw ? [Buffer.from(raw)] : []) as any
   em.headers = {}
-  setImmediate(() => { if (raw) em.emit('data', Buffer.from(raw)); em.emit('end') })
   let code = 200
   let resBody = ''
   const res = {
@@ -228,17 +220,20 @@ describe('POST /api/settings: env-only keys (OTLP headers)', () => {
 // write must surface as an error, not as a 200 for a value that never reached the database.
 describe('POST /api/settings: the answer follows the awaited write', () => {
   const rowValue = async (key: string): Promise<string | undefined> => {
-    const { db } = await import('../db/connection.js')
-    return (db.prepare('SELECT value FROM system_config WHERE key = ?').get(key) as { value: string } | undefined)?.value
+    return (await dbx.get<{ value: string }>('SELECT value FROM system_config WHERE key = ?', key))?.value
   }
 
   it('while the connection is busy the route waits: no 200 before the value is in the database', async () => {
-    const { dbx } = await import('../db/facade.js')
     let openGate: () => void = () => {}
     const gate = new Promise<void>((resolve) => { openGate = resolve })
     let inTx: () => void = () => {}
     const entered = new Promise<void>((resolve) => { inTx = resolve })
-    const holder = dbx.tx(async () => { inTx(); await gate })
+    // The open transaction writes the key the route is about to write. On PostgreSQL the route's upsert then waits for the
+    // commit (the row lock of the uncommitted insert), as on SQLite it waits for the connection the transaction holds.
+    const holder = dbx.tx(async (tx) => {
+      await tx.run("INSERT INTO system_config (key, value, source) VALUES ('KANBAN_WIP_PLANNED', 'held', 'db') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+      inTx(); await gate
+    })
     await entered
 
     const { ctx, status, body } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 81 } })
@@ -256,18 +251,15 @@ describe('POST /api/settings: the answer follows the awaited write', () => {
   })
 
   it('a database write that fails answers 500 and stores nothing (never a 200 for a lost value)', async () => {
-    const conn = await import('../db/connection.js')
-    const realPrepare = conn.db.prepare.bind(conn.db)
-    const spy = vi.spyOn(conn.db, 'prepare').mockImplementation(((sql: string) => {
-      if (/INSERT INTO system_config/.test(sql)) throw new Error('disk I/O error')
-      return realPrepare(sql)
-    }) as never)
+    // A trigger makes the database refuse the insert (the failing write the route must report as 500)
+    await testDdl(dbx, "CREATE OR REPLACE FUNCTION fail_system_config_fn() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'disk I/O error'; END $fn$")
+    await testDdl(dbx, 'CREATE TRIGGER fail_system_config BEFORE INSERT ON system_config FOR EACH ROW EXECUTE FUNCTION fail_system_config_fn()')
     try {
       const { ctx, status } = makeCtx({ method: 'POST', path: '/api/settings', body: { key: 'KANBAN_WIP_PLANNED', value: 82 } })
       expect(await routesMod.tryHandleSettings(ctx)).toBe(true)
       expect(status()).toBe(500)
     } finally {
-      spy.mockRestore()
+      await testDdl(dbx, 'DROP TRIGGER fail_system_config ON system_config')
     }
     expect(await rowValue('KANBAN_WIP_PLANNED')).toBeUndefined()
   })

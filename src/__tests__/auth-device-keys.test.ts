@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import type http from 'node:http'
 import { Readable } from 'node:stream'
-import { initDatabase, getDb, dbx } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { tryHandleAuth } from '../web/routes/auth.js'
 import {
@@ -87,14 +88,15 @@ async function call(
 
 const TOKEN_AUTH: RouteContext['auth'] = { kind: 'token' }
 
+useTestDb()
+
 beforeAll(() => {
   process.env.NODE_ENV = 'test'
-  initDatabase(':memory:')
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   _clearDeviceKeyCacheForTest()
-  getDb().prepare('DELETE FROM device_keys').run()
+  await dbx.run('DELETE FROM device_keys')
 })
 
 describe('fresh-install guarantee (zero rows)', () => {
@@ -112,7 +114,7 @@ describe('mint + storage discipline', () => {
   it('mints a prefixed key and stores ONLY its sha256', async () => {
     const minted = await createDeviceKey('phone')
     expect(minted.key.startsWith('mvdk_')).toBe(true)
-    const rows = getDb().prepare('SELECT key_hash, name FROM device_keys').all() as { key_hash: string; name: string }[]
+    const rows = (await dbx.all('SELECT key_hash, name FROM device_keys')) as { key_hash: string; name: string }[]
     expect(rows).toHaveLength(1)
     expect(rows[0]!.name).toBe('phone')
     expect(rows[0]!.key_hash).toMatch(/^[0-9a-f]{64}$/)
@@ -179,17 +181,21 @@ describe('restart survival', () => {
 describe('revocation + expiry', () => {
   it('revocation takes effect immediately, cache and DB together', async () => {
     const minted = await createDeviceKey('stolen-phone')
+    const other = await createDeviceKey('laptop')
     expect(await resolveDeviceKey(minted.key)).not.toBeNull()
     expect(await revokeDeviceKey(minted.id)).toBe(true)
     expect(await resolveDeviceKey(minted.key)).toBeNull()
-    expect(await listDeviceKeys()).toHaveLength(0)
+    expect(await listDeviceKeys()).toHaveLength(1)
+    expect(await resolveDeviceKey(other.key)).not.toBeNull()
   })
-  it('revoking an unknown id returns false', async () => {
+  it('revoking an unknown id returns false and leaves the other key working', async () => {
+    const other = await createDeviceKey('laptop')
     expect(await revokeDeviceKey(99999)).toBe(false)
+    expect(await resolveDeviceKey(other.key)).not.toBeNull()
   })
   it('an expired key is rejected and deleted on first use', async () => {
     const minted = await createDeviceKey('short-lived', { expiresInDays: 1 })
-    getDb().prepare('UPDATE device_keys SET expires_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - 10, minted.id)
+    await dbx.run('UPDATE device_keys SET expires_at = ? WHERE id = ?', Math.floor(Date.now() / 1000) - 10, minted.id)
     _clearDeviceKeyCacheForTest()
     expect(await resolveDeviceKey(minted.key)).toBeNull()
     expect(await listDeviceKeys()).toHaveLength(0)
@@ -197,7 +203,7 @@ describe('revocation + expiry', () => {
   it('a key WITHOUT expiry is never swept', async () => {
     await createDeviceKey('immortal')
     const mortal = await createDeviceKey('mortal', { expiresInDays: 1 })
-    getDb().prepare('UPDATE device_keys SET expires_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - 10, mortal.id)
+    await dbx.run('UPDATE device_keys SET expires_at = ? WHERE id = ?', Math.floor(Date.now() / 1000) - 10, mortal.id)
     expect(await sweepExpiredDeviceKeys()).toBe(1)
     expect((await listDeviceKeys()).map((k) => k.name)).toEqual(['immortal'])
   })
@@ -238,9 +244,12 @@ describe('management endpoints (mint/list/revoke)', () => {
   it('DELETE revokes by id; the key stops resolving', async () => {
     const minted = await call('POST', '/api/auth/device-keys', { auth: TOKEN_AUTH, body: { name: 'phone' } })
     const { id, key } = minted.json() as { id: number; key: string }
+    const kept = await call('POST', '/api/auth/device-keys', { auth: TOKEN_AUTH, body: { name: 'laptop' } })
+    const keptKey = (kept.json() as { key: string }).key
     const del = await call('DELETE', `/api/auth/device-keys/${id}`, { auth: TOKEN_AUTH })
     expect(del.res.statusCode).toBe(200)
     expect(await resolveDeviceKey(key)).toBeNull()
+    expect(await resolveDeviceKey(keptKey)).not.toBeNull()
     const again = await call('DELETE', `/api/auth/device-keys/${id}`, { auth: TOKEN_AUTH })
     expect(again.res.statusCode).toBe(404)
   })

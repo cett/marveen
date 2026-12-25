@@ -10,15 +10,18 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { vi } from 'vitest'
 import http from 'node:http'
 import net from 'node:net'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type { AddressInfo } from 'node:net'
 import { createHash } from 'node:crypto'
-import { initDatabase, insertApiToken } from '../db.js'
+import { insertApiToken } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth } from '../web/auth-gate.js'
 import { answerIdentityRefusal, observeTokenUsage, resetTokenShadowForTests } from '../web/token-shadow.js'
 import { readBody, RequestBodyTooLargeError, SCHEDULE_BODY_MAX_BYTES, OVERFLOW_DRAIN_GRACE_MS } from '../web/http-helpers.js'
 
 vi.mock('../config.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../config.js')>()), MAIN_AGENT_ID: 'main-agent' }))
+
+useTestDb()
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const SHARED = 'the-file-token'
@@ -28,7 +31,6 @@ let port: number
 let reached: Buffer[]
 
 beforeEach(async () => {
-  initDatabase(':memory:')
   resetTokenShadowForTests()
   await insertApiToken({
     tokenHash: sha('tok-alpha'), name: 'fleet_agent:alpha', role: 'fleet_agent', tenantId: 'default',
@@ -144,12 +146,12 @@ describe('the enforce gate over HTTP', () => {
 describe('the enforce gate and a body over the cap of its route', () => {
   /** A request that sends `bytes` of JSON naming the caller, and a response that records the answer. */
   async function overCap(path: string, bytes: number) {
-    const req = new EventEmitter() as unknown as http.IncomingMessage
+    const body = Buffer.from(JSON.stringify({ agent: 'alpha', pad: 'x'.repeat(bytes) }))
+    // already full when read: an EventEmitter that emits on setImmediate loses its events on PostgreSQL (a DB call comes first)
+    const req = Readable.from([body]) as unknown as http.IncomingMessage
     req.method = 'POST'
     req.headers = { authorization: 'Bearer tok-alpha' }
     ;(req as unknown as { destroy: () => void }).destroy = () => {}
-    const body = Buffer.from(JSON.stringify({ agent: 'alpha', pad: 'x'.repeat(bytes) }))
-    setImmediate(() => { req.emit('data', body); req.emit('end') })
     const url = new URL(`http://localhost:3420${path}`)
     await observeTokenUsage(req, await resolveAuth(req, url, url.pathname, 'POST', SHARED, true), 'POST', url.pathname, url)
     const sent: { status?: number; body?: string } = {}

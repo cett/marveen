@@ -112,9 +112,11 @@ describe('issueAgentToken', () => {
 
   it('revoking an agent kills its token at once (what deleting the agent does)', async () => {
     const raw = read((await issueAgentToken('beta')).path)
+    const alphaRaw = read((await issueAgentToken('alpha')).path)
     // the CLI runs it in a system job; the writer reads the ambient context
     expect(await runAs.system('probe-cli', () => revokeApiTokensForAgent('beta', Math.floor(Date.now() / 1000)))).toBe(1)
     expect(await resolveApiToken(raw)).toEqual({ found: false, registeredButInvalid: true })
+    expect(await resolveApiToken(alphaRaw)).toMatchObject({ found: true, agentId: 'alpha' })
   })
 
   it('leaves no temp file next to the token and knows its path without issuing', async () => {

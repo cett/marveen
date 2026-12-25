@@ -1,8 +1,9 @@
 // Browser enrollment end to end at the route level, against a real (in-memory) api_tokens table:
 // a code is traded for a named, revocable admin token that the auth gate then resolves.
 import { beforeEach, describe, expect, it } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, getDb, getApiTokenRowById, revokeApiToken } from '../db.js'
+import { Readable } from 'node:stream'
+import { getApiTokenRowById, revokeApiToken } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleBrowserEnroll } from '../web/routes/browser-enroll.js'
 import { tryHandleAdminTokens } from '../web/routes/tokens.js'
 import { resolveApiToken, requiresAuth } from '../web/auth-gate.js'
@@ -13,11 +14,12 @@ import type { RouteContext } from '../web/routes/types.js'
 interface Out { status: number; body: any; headers: Record<string, string> }
 
 function makeCtx(method: string, path: string, body: object | string | undefined, extra: Partial<RouteContext> = {}): { ctx: RouteContext; out: Out } {
-  const req = new EventEmitter() as any
+  const buf = typeof body === 'string' ? Buffer.from(body) : body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
+  // The body is already full when the route starts reading it: an EventEmitter that emits on setImmediate loses its
+  // events on PostgreSQL, where the route reads the body after its first DB call.
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  const buf = typeof body === 'string' ? Buffer.from(body) : body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out: Out = { status: 200, body: null, headers: {} }
   const res = {
     setHeader(k: string, v: string) { out.headers[k] = v },
@@ -37,8 +39,9 @@ async function run(method: string, path: string, body?: object, extra: Partial<R
 const enroll = (code: unknown) => run('POST', '/api/auth/enroll-browser', { code })
 const issue = (extra: Partial<RouteContext> = {}) => run('POST', '/api/admin/browser-enroll-codes', {}, extra)
 
+const { dbx } = useTestDb()
+
 beforeEach(() => {
-  initDatabase(':memory:')
   _resetEnrollCodesForTest()
 })
 
@@ -68,11 +71,11 @@ describe('POST /api/auth/enroll-browser', () => {
   it('works once: a replay of the same code is refused and mints nothing', async () => {
     const { code } = issueEnrollCode()
     expect((await enroll(code)).status).toBe(201)
-    const before = getDb().prepare('SELECT COUNT(*) AS n FROM api_tokens').get() as { n: number }
+    const before = (await dbx.get('SELECT COUNT(*) AS n FROM api_tokens')) as { n: number }
     const again = await enroll(code)
     expect(again.status).toBe(401)
     expect(again.body.token).toBeUndefined()
-    expect((getDb().prepare('SELECT COUNT(*) AS n FROM api_tokens').get() as { n: number }).n).toBe(before.n)
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM api_tokens')) as { n: number }).n).toBe(before.n)
   })
 
   it('refuses a wrong code, a missing code and a non-string code', async () => {
