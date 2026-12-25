@@ -1,17 +1,18 @@
 // The main agent's own token names its agent (api_tokens.agent_id is filled in), so the self-approval
 // guard of PATCH /api/approvals/:id holds for the main agent too: it cannot resolve the request it
 // opened itself under its own token, whatever the body claims. It still resolves other agents' requests.
-// Real in-memory database; the route is driven directly.
+// Real database; the route is driven directly.
 //
 // Mutation proof: delete the `effectiveResolvedBy === target.agent_id` guard in approvals.ts and the
 // first test fails (200 instead of 403, and the approval is resolved).
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
+import { describe, it, expect } from 'vitest'
+import { Readable } from 'node:stream'
 import type { RouteContext } from '../web/routes/types.js'
-import { initDatabase, createApproval, getApproval } from '../db.js'
+import { createApproval, getApproval } from '../db.js'
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import { inRequestContext } from './helpers/as-admin.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 const MAIN_TOKEN: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'> = {
   role: 'admin', auth: { kind: 'token', tokenName: 'main-agent:main-x' }, tokenAgentId: 'main-x',
@@ -19,10 +20,9 @@ const MAIN_TOKEN: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'> = {
 
 async function patch(as: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'>, id: string, body: object): Promise<{ status: number; body: any }> {
   const buf = Buffer.from(JSON.stringify(body))
-  const req = new EventEmitter() as any
+  const req = Readable.from([buf]) as any
   req.method = 'PATCH'
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -35,9 +35,7 @@ async function patch(as: Pick<RouteContext, 'role' | 'auth' | 'tokenAgentId'>, i
   return out
 }
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+useTestDb()
 
 describe('PATCH /api/approvals/:id by the main agent token', () => {
   it('refuses to resolve the main agent\'s own request, even when the body names someone else', async () => {

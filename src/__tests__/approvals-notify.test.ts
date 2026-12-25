@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { initDatabase, getPendingMessages } from '../db.js'
+import { describe, it, expect, vi } from 'vitest'
+import { getPendingMessages } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
 // Override MAIN_AGENT_ID before the route module loads so the notification
 // targets the configured value, not a hardcoded agent id.
@@ -10,7 +11,7 @@ vi.mock('../config.js', async (importOriginal) => {
 
 import { tryHandleApprovals } from '../web/routes/approvals.js'
 import type { RouteContext } from '../web/routes/types.js'
-import { asAdmin, inRequestContext } from './helpers/as-admin.js'
+import { asAdmin } from './helpers/as-admin.js'
 
 function fakePost(path: string, body: unknown): { ctx: RouteContext; out: { status: number; body: any } } {
   const out: { status: number; body: any } = { status: 0, body: null }
@@ -47,11 +48,9 @@ function fakePatch(id: string, body: unknown): { ctx: RouteContext; out: { statu
   return { ctx: { req, res, path, method: 'PATCH', url } as RouteContext, out }
 }
 
-describe('approvals notification target', () => {
-  beforeEach(() => {
-    initDatabase(':memory:')
-  })
+useTestDb()
 
+describe('approvals notification target', () => {
   it('sends the inter-agent notification to MAIN_AGENT_ID, not a hardcoded agent id', async () => {
     const { ctx, out } = fakePost('/api/approvals', {
       agent_id: 'agent-b',
@@ -59,7 +58,9 @@ describe('approvals notification target', () => {
       action_description: 'Send weekly digest',
     })
 
-    const handled = await inRequestContext(ctx, () => tryHandleApprovals(ctx))
+    // The fake contexts carry no credential, which the row-level policies read as a public request: each call runs as a global
+    // admin session would reach it. The route's own checks (who asks, self-approval) are what these cells test.
+    const handled = await asAdmin(() => tryHandleApprovals(ctx))
     expect(handled).toBe(true)
     expect(out.status).toBe(201)
 
@@ -77,10 +78,6 @@ describe('approvals notification target', () => {
 })
 
 describe('approvals self-approval guard', () => {
-  beforeEach(() => {
-    initDatabase(':memory:')
-  })
-
   it('returns 403 when resolved_by matches the requesting agent_id', async () => {
     // Create an approval for agent-b
     const { ctx: postCtx, out: postOut } = fakePost('/api/approvals', {
@@ -88,7 +85,7 @@ describe('approvals self-approval guard', () => {
       category: 'file_write',
       action_description: 'Send report',
     })
-    await inRequestContext(postCtx, () => tryHandleApprovals(postCtx))
+    await asAdmin(() => tryHandleApprovals(postCtx))
     expect(postOut.status).toBe(201)
     const id = postOut.body.id
 
@@ -97,7 +94,7 @@ describe('approvals self-approval guard', () => {
       status: 'approved',
       resolved_by: 'agent-b',
     })
-    const handled = await inRequestContext(patchCtx, () => tryHandleApprovals(patchCtx))
+    const handled = await asAdmin(() => tryHandleApprovals(patchCtx))
     expect(handled).toBe(true)
     expect(patchOut.status).toBe(403)
     expect(patchOut.body.error).toBe('forbidden')
@@ -110,7 +107,7 @@ describe('approvals self-approval guard', () => {
       category: 'file_write',
       action_description: 'Send report',
     })
-    await inRequestContext(postCtx, () => tryHandleApprovals(postCtx))
+    await asAdmin(() => tryHandleApprovals(postCtx))
     const id = postOut.body.id
 
     // A different caller (e.g. the owner via telegram_text) approves
@@ -118,7 +115,6 @@ describe('approvals self-approval guard', () => {
       status: 'approved',
       resolved_by: 'telegram_text',
     })
-    // The fake context carries no credential; the decision itself runs as a global admin session would reach it.
     const handled = await asAdmin(() => tryHandleApprovals(patchCtx))
     expect(handled).toBe(true)
     expect(patchOut.status).toBe(200)
