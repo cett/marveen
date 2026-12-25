@@ -11,10 +11,6 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
-### **[API]** Workspace docs search: the PostgreSQL snippet keeps short words at its edges
-
-- On PostgreSQL the snippet of a workspace document search hit (`GET /api/workspace?q=`) no longer drops short words (is, a, of) at the start and the end of the excerpt, so the excerpt reads as the text does. Before, the excerpt could stop before the short words that follow the hit: `quarterly [zebracrossing] review` instead of `quarterly [zebracrossing] review is due`. The SQLite excerpt already had this shape. The hits, the totals and the marked hit words do not change.
-
 ### CI: coverage counts the PostgreSQL module run
 
 - On a push, the coverage thresholds now apply to the default test suite and the PostgreSQL module run together. Both write a report, and a new job `coverage` merges the two and checks the thresholds, which are unchanged. The required check `test` fails if that job fails or a report is missing. Pull requests run as before. No test runs twice.
@@ -22,6 +18,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Skills page: approval list for pending changes
 
 - The Skills page lists the skill changes that wait for a decision (skill, submitter, time), for an admin dashboard session only. Opening one shows the current and the proposed text line by line, and Approve or Reject (with an optional reason) decides it. Other users do not see the list. A failed decision (403, 404, 409, 500) shows its own message in Hungarian or English, and a stale list is reloaded.
+
+### **[API]** Workspace docs search: the PostgreSQL snippet keeps short words at its edges
+
+- On PostgreSQL the snippet of a workspace document search hit (`GET /api/workspace?q=`) no longer drops short words (is, a, of) at the start and the end of the excerpt, so the excerpt reads as the text does. Before, the excerpt could stop before the short words that follow the hit: `quarterly [zebracrossing] review` instead of `quarterly [zebracrossing] review is due`. The SQLite excerpt already had this shape. The hits, the totals and the marked hit words do not change.
 
 ### Backups: retention Save after a failed load
 
