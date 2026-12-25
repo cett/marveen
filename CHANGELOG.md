@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### CI: coverage counts the PostgreSQL module run
+
+- On a push, the coverage thresholds now apply to the default test suite and the PostgreSQL module run together. Both write a report, and a new job `coverage` merges the two and checks the thresholds, which are unchanged. The required check `test` fails if that job fails or a report is missing. Pull requests run as before. No test runs twice.
+
 ### Backups: retention Save after a failed load
 
 - If the Backups page could not read the stored retention, it shows no value in force, and its Save asks for a choice ("Choose a value first.") and sends nothing. A count chosen by hand, 30 included, is sent. Before, the page showed 30 and a Save of 30 answered "no change" and sent nothing.

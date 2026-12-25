@@ -30,6 +30,7 @@ reports/
 test-results/
 .playwright-mcp/
 coverage/
+coverage-blobs/
 
 # macOS
 .DS_Store
