@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Approvals: the own list of an agent token
+
+- **[API]** `GET /api/approvals` with an agent token matches the token's agent identifier exactly, in the list and in its total; the `agent` search of the other callers is unchanged.
+
 ### Texts: the database is PostgreSQL
 
 - The agent templates, the handoff skill, the memory isolation hint of the web UI and the documentation no longer say that the data is stored in SQLite. The user guide page about backups now says that the file backups do not include the database. Text only, no behaviour change. CLAUDE.md files that already exist are not rewritten.

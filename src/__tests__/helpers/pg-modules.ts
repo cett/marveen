@@ -102,6 +102,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/vault-tenant-routes.test.ts',
   'src/__tests__/vault-ssh-routes.test.ts',
   'src/__tests__/approvals-list-window.test.ts',
+  'src/__tests__/approvals-own-list.test.ts',
   'src/__tests__/heartbeat-hot-memories-tenant.test.ts',
   'src/__tests__/kanban-id-routes-tenant.test.ts',
   'src/__tests__/schedules-tenant-put-guard.test.ts',
