@@ -160,6 +160,11 @@ export const PORTED: readonly string[] = [
   'src/__tests__/vault-delete-tenant-bindings.test.ts',
   'src/__tests__/vault-ssh-keys-routes.test.ts',
   'src/__tests__/db-vault-bindings.test.ts',
+  'src/__tests__/memories-get-agent-id-alias.test.ts',
+  'src/__tests__/agent-settings-rbac.test.ts',
+  'src/__tests__/channel-coordinator-handoff-tenant.test.ts',
+  'src/__tests__/conversation-ledger-route.test.ts',
+  'src/__tests__/workspace-docs-content-search.test.ts',
 ]
 
 /** Test files (same form) that do not, each with the reason. */

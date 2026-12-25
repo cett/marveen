@@ -3,23 +3,23 @@
 // that still says 'default' proves the module hard-codes the tenant instead of using the one definition.
 //
 // Privacy: neutral fixtures only.
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('../db/tenant-channel-bindings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../db/tenant-channel-bindings.js')>()),
   UNBOUND_SOURCE_TENANT: 'owner-tenant-x',
 }))
 
-import { closeDatabase, getDb, initProcessDatabase } from '../db/connection.js'
+import { dbx } from '../db.js'
 import { createHandoffMessage, HANDOFF_TENANT } from '../channel-coordinator/ingest.js'
+import { useTestDb } from './helpers/with-test-db.js'
 
-afterEach(() => closeDatabase())
+useTestDb()
 
 describe('the handoff tenant comes from the one definition', () => {
   it('follows UNBOUND_SOURCE_TENANT (a hard-coded literal would still say default)', async () => {
-    initProcessDatabase(':memory:')
     expect(HANDOFF_TENANT).toBe('owner-tenant-x')
     const id = await createHandoffMessage('body')
-    expect(getDb().prepare('SELECT tenant_id FROM agent_messages WHERE id = ?').get(id)).toEqual({ tenant_id: 'owner-tenant-x' })
+    expect(await dbx.get('SELECT tenant_id FROM agent_messages WHERE id = ?', id)).toEqual({ tenant_id: 'owner-tenant-x' })
   })
 })

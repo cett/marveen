@@ -1,4 +1,4 @@
-// Route + spool tests for the conversation ledger API. Real in-memory SQLite,
+// Route + spool tests for the conversation ledger API. Real in-memory database,
 // no mocks.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -12,14 +12,14 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
 import { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initDatabase, db } from '../db.js'
+import { dbx } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleConversationLedger } from '../web/routes/conversation-ledger.js'
 import { flushLedgerSpool, spoolFileNameFor } from '../conversation-ledger-spool.js'
 import type { RouteContext } from '../web/routes/types.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+// A fresh database per test (useTestDb).
+useTestDb()
 
 function makeCtx(method: string, path: string, body?: unknown): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body === undefined ? Buffer.alloc(0) : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
@@ -57,32 +57,35 @@ const inbound = (over: Record<string, unknown> = {}) => ({
   agent_id: 'agent-a', chat_id: '42', direction: 'in', message_id: '100', text: 'hello', ts: '2026-10-08T10:00:00Z', created_at: 1000, ...over,
 })
 
+const countLedger = async (where = '') =>
+  ((await dbx.get<{ n: number }>(`SELECT COUNT(*) AS n FROM conversation_log${where}`)) as { n: number }).n
+
 describe('POST /api/conversation-ledger', () => {
   it('stores an inbound turn and ignores the same one a second time', async () => {
     const first = await call('POST', '/api/conversation-ledger', inbound())
     expect(first.body).toEqual({ ok: true, received: 1, inserted: 1 })
     const again = await call('POST', '/api/conversation-ledger', inbound())
     expect(again.body).toEqual({ ok: true, received: 1, inserted: 0 })
-    expect((db.prepare('SELECT COUNT(*) AS n FROM conversation_log').get() as { n: number }).n).toBe(1)
+    expect(await countLedger()).toBe(1)
   })
 
   it('does not dedupe outbound rows without a message id', async () => {
     const out = { agent_id: 'agent-a', chat_id: '42', direction: 'out', text: 'reply', created_at: 2000 }
     await call('POST', '/api/conversation-ledger', out)
     await call('POST', '/api/conversation-ledger', out)
-    expect((db.prepare("SELECT COUNT(*) AS n FROM conversation_log WHERE direction = 'out'").get() as { n: number }).n).toBe(2)
+    expect(await countLedger(" WHERE direction = 'out'")).toBe(2)
   })
 
   it('fills in an ISO ts for an outbound turn that has none', async () => {
     await call('POST', '/api/conversation-ledger', { agent_id: 'agent-a', chat_id: '42', direction: 'out', text: 'r', created_at: 1_700_000_000 })
-    const row = db.prepare("SELECT ts FROM conversation_log WHERE direction = 'out'").get() as { ts: string }
-    expect(row.ts).toBe('2023-11-14T22:13:20Z')
+    const row = await dbx.get<{ ts: string }>("SELECT ts FROM conversation_log WHERE direction = 'out'")
+    expect(row?.ts).toBe('2023-11-14T22:13:20Z')
   })
 
   it('accepts a batch (the spool flush) and keeps the original created_at', async () => {
     const res = await call('POST', '/api/conversation-ledger', { entries: [inbound({ message_id: '1', created_at: 500 }), inbound({ message_id: '2', created_at: 600 })] })
     expect(res.body).toMatchObject({ received: 2, inserted: 2 })
-    const rows = db.prepare('SELECT created_at FROM conversation_log ORDER BY id').all() as { created_at: number }[]
+    const rows = await dbx.all<{ created_at: number }>('SELECT created_at FROM conversation_log ORDER BY id')
     expect(rows.map(r => r.created_at)).toEqual([500, 600])
   })
 
@@ -90,7 +93,7 @@ describe('POST /api/conversation-ledger', () => {
     const res = await call('POST', '/api/conversation-ledger', { entries: [inbound(), inbound({ direction: 'sideways', message_id: '9' })] })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('invalid_value')
-    expect((db.prepare('SELECT COUNT(*) AS n FROM conversation_log').get() as { n: number }).n).toBe(0)
+    expect(await countLedger()).toBe(0)
   })
 
   it('rejects an unparseable body and an empty batch', async () => {
@@ -150,7 +153,7 @@ describe('flushLedgerSpool', () => {
     ].join('\n'))
     expect(await flushLedgerSpool(dir)).toBe(2)
     expect(readdirSync(dir)).toEqual([])
-    expect((db.prepare('SELECT COUNT(*) AS n FROM conversation_log').get() as { n: number }).n).toBe(2)
+    expect(await countLedger()).toBe(2)
   })
 
   it('is a no-op for a missing directory and idempotent on replays', async () => {
@@ -171,7 +174,7 @@ describe('flushLedgerSpool', () => {
     ].join('\n'))
     expect(await flushLedgerSpool(dir)).toBe(1)
     expect(readdirSync(dir)).toEqual([])
-    const ids = (db.prepare('SELECT message_id FROM conversation_log ORDER BY id').all() as { message_id: string }[]).map((r) => r.message_id)
+    const ids = (await dbx.all<{ message_id: string }>('SELECT message_id FROM conversation_log ORDER BY id')).map((r) => r.message_id)
     expect(ids).toEqual(['own'])
   })
 
@@ -183,7 +186,7 @@ describe('flushLedgerSpool', () => {
     writeFileSync(join(dir, 'Agent-A.jsonl'), JSON.stringify(inbound({ agent_id: 'Agent-A', message_id: 'mixed-case' })))
     expect(await flushLedgerSpool(dir)).toBe(1)
     expect(readdirSync(dir)).toEqual([])
-    const row = db.prepare('SELECT agent_id, message_id FROM conversation_log').get() as { agent_id: string; message_id: string }
+    const row = await dbx.get<{ agent_id: string; message_id: string }>('SELECT agent_id, message_id FROM conversation_log')
     expect(row).toEqual({ agent_id: 'Agent-A', message_id: 'mixed-case' })
   })
 
@@ -199,7 +202,7 @@ describe('flushLedgerSpool', () => {
     ].join('\n'))
     expect(await flushLedgerSpool(dir)).toBe(1)
     expect(readdirSync(dir)).toEqual([])
-    const ids = (db.prepare('SELECT message_id FROM conversation_log ORDER BY id').all() as { message_id: string }[]).map((r) => r.message_id)
+    const ids = (await dbx.all<{ message_id: string }>('SELECT message_id FROM conversation_log ORDER BY id')).map((r) => r.message_id)
     expect(ids).toEqual(['own'])
     expect(spoolFileNameFor('Agent-A')).toBe('Agent-A.jsonl')
   })
