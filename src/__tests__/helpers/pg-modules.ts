@@ -26,6 +26,13 @@ export type ExcludeReason = 'fts' | 'vec' | 'p2-4-concurrency' | 'boot-twin' | '
 
 /** Test files (relative to the repository root, `/` separators) that also run in PG mode. */
 export const PORTED: readonly string[] = [
+  'src/__tests__/heartbeat-summary-roles.test.ts',
+  'src/__tests__/heartbeat-summary-tenant.test.ts',
+  'src/__tests__/homoglyph-gate.test.ts',
+  'src/__tests__/hook-audit-route.test.ts',
+  'src/__tests__/rbac-crosstenant.test.ts',
+  'src/__tests__/rbac-mode.test.ts',
+  'src/__tests__/rbac-mode-failing-sinks.test.ts',
   'src/__tests__/approval-consume.test.ts',
   'src/__tests__/approval-human-boundary-pins.test.ts',
   'src/__tests__/approval-owner-notice.test.ts',

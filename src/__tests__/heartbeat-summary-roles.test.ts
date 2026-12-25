@@ -1,11 +1,12 @@
 // GET /api/kanban/heartbeat-summary by caller role: the runs of the hour and the database (backend, size) are served to an
 // admin and to the heartbeat agent's own fleet token only. Every other caller gets the same response as before those fields
-// existed: the keys are absent (not 0, not null). Through the real route handler and the real auth resolution, SQLite.
+// existed: the keys are absent (not 0, not null). Through the real route handler and the real auth resolution.
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import type http from 'node:http'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { initDatabase, insertApiToken } from '../db.js'
+import { insertApiToken } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { resolveAuth, type AuthResult } from '../web/auth-gate.js'
 import { checkPermission, resolveRole, resolveTenantId } from '../web/authz.js'
 import { tryHandleKanban } from '../web/routes/kanban.js'
@@ -33,11 +34,9 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const NOW = () => Math.floor(Date.now() / 1000)
 
 async function callAs(auth: AuthResult, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
-  const req = new EventEmitter() as unknown as http.IncomingMessage
+  const req = Readable.from([]) as unknown as http.IncomingMessage
   req.method = 'GET'
   req.headers = {}
-  ;(req as unknown as { destroy: () => void }).destroy = () => {}
-  setImmediate(() => { req.emit('end') })
   const out: { status: number; body: Record<string, unknown> } = { status: 200, body: {} }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -67,9 +66,10 @@ const PATH = '/api/kanban/heartbeat-summary'
 const OLD_COUNT_KEYS = ['urgent', 'in_progress', 'waiting', 'planned', 'new_hot_memories_1h']
 const OLD_TOP_KEYS = ['counts', 'urgent', 'waiting', 'waiting_shown']
 
+useTestDb()
+
 beforeEach(async () => {
   vi.clearAllMocks()
-  initDatabase(':memory:')
   await insertApiToken({ tokenHash: sha('tok-admin'), name: 'admin', role: 'admin', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: null })
   await insertApiToken({ tokenHash: sha('tok-heartbeat'), name: 'fleet:heartbeat', role: 'fleet_agent', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: 'heartbeat' })
   await insertApiToken({ tokenHash: sha('tok-alpha'), name: 'fleet:alpha', role: 'fleet_agent', tenantId: 'default', createdAt: NOW(), expiresAt: null, agentId: 'alpha' })
@@ -82,7 +82,7 @@ describe('heartbeat-summary: who gets the privileged fields', () => {
     expect(Object.keys(r.body)[0]).toBe('counts')
     expect(Object.keys(r.body)).toContain('system')
     expect(r.body.counts).toHaveProperty('task_runs_1h')
-    expect(r.body.system).toMatchObject({ backend: 'sqlite' })
+    expect(r.body.system).toMatchObject({ backend: 'pg' })
   })
 
   it('the heartbeat agent\'s own fleet token gets both fields', async () => {

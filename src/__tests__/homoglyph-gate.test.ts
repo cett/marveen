@@ -1,11 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { readFileSync, mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { mkdirSync, rmSync } from 'node:fs'
 import {
-  detectHomoglyphs, formatHomoglyphWarning, triggerLikeClause, TRIGGER_CHARS,
+  detectHomoglyphs, formatHomoglyphWarning, TRIGGER_CHARS,
 } from '../homoglyph.js'
-import { initDatabase, getDb } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { agentDir } from '../web/agent-config.js'
 import { resolveRequiredPermission } from '../web/rbac.js'
@@ -20,10 +19,12 @@ import type { RouteContext } from '../web/routes/types.js'
 //     (four measured categories of legitimate Cyrillic/Greek content exist);
 //  2. warnings cite CODEPOINTS, not the raw character, so the warning text
 //     itself is not the next scan's hit;
-//  3. the sqlite trigger path (agents write kanban via sqlite3, bypassing the
-//     API) journals the same measured character set the detector knows.
+//  3. the database trigger path (a write that bypasses the API) journals the
+//     same measured character set the detector knows.
 // Strings below build the Cyrillic chars from codepoints on purpose -- a
 // literal would make this file a hit for the fleet's artifact sweep.
+
+const { dbx } = useTestDb()
 
 const CYR_E = String.fromCodePoint(0x0435) // looks like 'e'
 const CYR_ER = String.fromCodePoint(0x0440) // looks like 'p', reads 'r'
@@ -59,55 +60,59 @@ describe('formatHomoglyphWarning', () => {
 })
 
 describe('the shipped migration: kanban journal triggers on the real schema', () => {
-  beforeAll(() => { initDatabase(':memory:') })
-  const insertCard = (id: string, title: string) =>
-    getDb().prepare('INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)').run(id, title, 'planned', 'normal')
+  const insertCard = async (id: string, title: string) =>
+    dbx.run('INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', id, title, 'planned', 'normal')
 
-  it('journals a corrupted comment without touching the row itself', () => {
-    insertCard('C-HG1', 'clean title')
+  it('journals a corrupted comment without touching the row itself', async () => {
+    await insertCard('C-HG1', 'clean title')
     const dirty = `a kartya mer${CYR_E}se kesz`
-    getDb().prepare("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('C-HG1','t',?,1)").run(dirty)
-    const rows = getDb().prepare("SELECT * FROM homoglyph_findings WHERE src_table = 'kanban_comments'").all() as { sample: string; resolved_at: number | null }[]
+    await dbx.run("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('C-HG1','t',?,1)", dirty)
+    const rows = (await dbx.all("SELECT * FROM homoglyph_findings WHERE src_table = 'kanban_comments'")) as { sample: string; resolved_at: number | null }[]
     expect(rows).toHaveLength(1)
     expect(rows[0].sample).toContain('kartya')
     expect(rows[0].resolved_at).toBeNull()
     // never block, never rewrite: the stored comment is byte-identical
-    const stored = getDb().prepare("SELECT content FROM kanban_comments WHERE card_id = 'C-HG1'").get() as { content: string }
+    const stored = (await dbx.get("SELECT content FROM kanban_comments WHERE card_id = 'C-HG1'")) as { content: string }
     expect(stored.content).toBe(dirty)
   })
 
-  it('journals a corrupted card title too', () => {
-    insertCard('C-HG2', `cim ${CYR_E}s teszt`)
-    const rows = getDb().prepare("SELECT src_id FROM homoglyph_findings WHERE src_table = 'kanban_cards'").all() as { src_id: string }[]
+  it('journals a corrupted card title too', async () => {
+    await insertCard('C-HG2', `cim ${CYR_E}s teszt`)
+    const rows = (await dbx.all("SELECT src_id FROM homoglyph_findings WHERE src_table = 'kanban_cards'")) as { src_id: string }[]
     expect(rows.map((r) => r.src_id)).toContain('C-HG2')
   })
 
-  it('mutation control: a clean Hungarian insert journals nothing', () => {
-    const before = (getDb().prepare('SELECT COUNT(*) AS n FROM homoglyph_findings').get() as { n: number }).n
-    insertCard('C-HG3', 'tiszta magyar szoveg, mérése kész, árvíztűrő')
-    getDb().prepare("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('C-HG3','t',?,1)").run('tiszta, mérése kész')
-    expect((getDb().prepare('SELECT COUNT(*) AS n FROM homoglyph_findings').get() as { n: number }).n).toBe(before)
+  it('mutation control: a clean Hungarian insert journals nothing', async () => {
+    const before = ((await dbx.get('SELECT COUNT(*) AS n FROM homoglyph_findings')) as { n: number }).n
+    await insertCard('C-HG3', 'tiszta magyar szoveg, mérése kész, árvíztűrő')
+    await dbx.run("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('C-HG3','t',?,1)", 'tiszta, mérése kész')
+    expect(((await dbx.get('SELECT COUNT(*) AS n FROM homoglyph_findings')) as { n: number }).n).toBe(before)
   })
 
-  it('the migration and the detector agree on every journaled character', () => {
-    const sql = readFileSync(join(__dirname, '..', 'migrations', '0069_homoglyph_findings.sql'), 'utf-8')
-    // the WHEN clause in the migration is exactly the one the module generates
-    expect(sql).toContain(triggerLikeClause('NEW.content'))
-    expect(sql).toContain(triggerLikeClause('NEW.title'))
-    for (const ch of TRIGGER_CHARS) {
+  it('the migration and the detector agree on every journaled character', async () => {
+    // the character class of the INSTALLED trigger functions is exactly the module's set, no more and no less
+    const installed = async (fn: string) =>
+      ((await dbx.get('SELECT prosrc FROM pg_proc WHERE proname = ?', fn)) as { prosrc: string }).prosrc
+    const chars = TRIGGER_CHARS.join('')
+    expect(await installed('marveen_homoglyph_kanban_comments_ai')).toContain(`IF NEW.content ~ '[${chars}]' THEN`)
+    expect(await installed('marveen_homoglyph_kanban_cards_ai')).toContain(`IF NEW.title ~ '[${chars}]' THEN`)
+    for (const [i, ch] of TRIGGER_CHARS.entries()) {
       const findings = detectHomoglyphs(`x${ch}x`)
       expect(findings, `detector must flag U+${ch.codePointAt(0)?.toString(16)}`).toHaveLength(1)
       expect(findings[0].script).toBe('CYRILLIC')
+      // and each character really fires both triggers: one finding for the card title, one for the comment
+      await insertCard(`C-CH${i}`, `x${ch}x`)
+      await dbx.run("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES (?, 't', ?, 1)", `C-CH${i}`, `x${ch}x`)
+      expect(((await dbx.get('SELECT COUNT(*) AS n FROM homoglyph_findings')) as { n: number }).n, `U+${ch.codePointAt(0)?.toString(16)} journaled`).toBe((i + 1) * 2)
     }
   })
 })
 
 function makeCtx(method: string, path: string, body?: object): { ctx: RouteContext; out: { status: number; body: any } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as any
+  const req = Readable.from(buf.length ? [buf] : []) as any
   req.method = method
   req.headers = {}
-  setImmediate(() => { req.emit('data', buf); req.emit('end') })
   const out = { status: 200, body: null as any }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -118,8 +123,6 @@ function makeCtx(method: string, path: string, body?: object): { ctx: RouteConte
 }
 
 describe('the write paths warn, never block', () => {
-  beforeAll(() => { initDatabase(':memory:') })
-
   it('POST /api/memories: a lookalike is saved and comes back as homoglyph_warning', async () => {
     const { ctx, out } = makeCtx('POST', '/api/memories', { agent_id: 'agent-a', content: `Kafe ${CYR_E}xpress rendeles`, category: 'warm' })
     expect(await tryHandleMemories(ctx)).toBe(true)
@@ -163,7 +166,7 @@ describe('the write paths warn, never block', () => {
 
 describe('POST /api/messages: an unregistered local recipient is rejected at once (UNKNOWNTO924)', () => {
   const STOPPED = 'stopped-test-agent-homoglyph'
-  beforeAll(() => { initDatabase(':memory:'); mkdirSync(agentDir(STOPPED), { recursive: true }) })
+  beforeAll(() => { mkdirSync(agentDir(STOPPED), { recursive: true }) })
   afterAll(() => { rmSync(agentDir(STOPPED), { recursive: true, force: true }) })
 
   it('a placeholder recipient gets 400 and no message row', async () => {
@@ -172,7 +175,7 @@ describe('POST /api/messages: an unregistered local recipient is rejected at onc
     expect(out.status).toBe(400)
     expect(out.body.field).toBe('to')
     expect(String(out.body.hint)).toContain('unknown recipient')
-    expect((getDb().prepare("SELECT COUNT(*) AS n FROM agent_messages WHERE to_agent = 'PLACEHOLDER'").get() as { n: number }).n).toBe(0)
+    expect(((await dbx.get("SELECT COUNT(*) AS n FROM agent_messages WHERE to_agent = 'PLACEHOLDER'")) as { n: number }).n).toBe(0)
   })
 
   it('a registered but stopped agent keeps the retry path (accepted)', async () => {
@@ -189,15 +192,13 @@ describe('POST /api/messages: an unregistered local recipient is rejected at onc
 })
 
 describe('GET /api/homoglyphs (the read side of the journal)', () => {
-  beforeAll(() => { initDatabase(':memory:') })
-
   it('is admin-only: it carries a text sample of other tenants\' kanban rows', () => {
     expect(resolveRequiredPermission('GET', '/api/homoglyphs')).toBeNull() // unmapped -> admin:all fallback
     expect(resolveRequiredPermission('POST', '/api/homoglyphs/1/resolve')).toBeNull()
   })
 
   it('lists unresolved findings and resolve closes one', async () => {
-    getDb().prepare('INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)').run('C-HG9', `cim ${CYR_E}s`, 'planned', 'normal')
+    await dbx.run('INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', 'C-HG9', `cim ${CYR_E}s`, 'planned', 'normal')
     const list = makeCtx('GET', '/api/homoglyphs')
     expect(await tryHandleHomoglyphs(list.ctx)).toBe(true)
     expect(list.out.body.findings).toHaveLength(1)

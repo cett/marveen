@@ -1,17 +1,16 @@
 // Route-level tests for /api/hook-audit -- POST (hook scripts write a
 // verdict), GET (dashboard query), POST /prune. No mocking needed: the
-// handler's only dependencies are db.ts (real in-memory SQLite) and the
+// handler's only dependencies are db.ts (a real throwaway database) and the
 // generic http-helpers, so this exercises the real storage layer end to end.
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
-import { initDatabase, listHookAuditLog, getDb } from '../db.js'
+import { describe, it, expect } from 'vitest'
+import { Readable } from 'node:stream'
+import { listHookAuditLog } from '../db.js'
+import { useTestDb } from './helpers/with-test-db.js'
 import { tryHandleHookAudit } from '../web/routes/hook-audit.js'
 import type { RouteContext } from '../web/routes/types.js'
 
-beforeEach(() => {
-  initDatabase(':memory:')
-})
+const { dbx } = useTestDb()
 
 function makeCtx(
   method: string,
@@ -20,13 +19,9 @@ function makeCtx(
   query?: Record<string, string>,
 ): { ctx: RouteContext; out: { status: number; body: unknown } } {
   const buf = body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
-  const req = new EventEmitter() as unknown as NodeJS.EventEmitter & { method: string; headers: Record<string, string> }
+  const req = Readable.from(buf.length ? [buf] : []) as Readable & { method?: string; headers?: Record<string, string> }
   req.method = method
   req.headers = {}
-  setImmediate(() => {
-    ;(req as NodeJS.EventEmitter).emit('data', buf)
-    ;(req as NodeJS.EventEmitter).emit('end')
-  })
   const out = { status: 200, body: null as unknown }
   const res = {
     writeHead(s: number) { out.status = s },
@@ -137,6 +132,8 @@ describe('GET /api/hook-audit', () => {
 
   it('filters by verdict', async () => {
     await seed()
+    // a row the filter has to leave out
+    await tryHandleHookAudit(makeCtx('POST', '/api/hook-audit', { hook_type: 'PostToolUse', verdict: 'allow', agent_id: 'agent-a' }).ctx)
     const { ctx, out } = makeCtx('GET', '/api/hook-audit', undefined, { verdict: 'deny' })
     await tryHandleHookAudit(ctx)
     expect((out.body as { total: number }).total).toBe(2)
@@ -193,7 +190,7 @@ describe('POST /api/hook-audit/prune', () => {
       hook_type: 'PostToolUse', verdict: 'deny', reason: 'will-be-pruned',
     }).ctx)
     // The window is at least one day, so the row is aged by hand: two days old, one day window.
-    getDb().prepare('UPDATE hook_audit_log SET ts = ts - 172800').run()
+    await dbx.run('UPDATE hook_audit_log SET ts = ts - 172800')
 
     const { ctx, out } = makeCtx('POST', '/api/hook-audit/prune', { older_than_secs: 86400 })
     await tryHandleHookAudit(ctx)
