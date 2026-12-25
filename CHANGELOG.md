@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Overview: no activity feed for a fleet agent token
+
+- **[API]** `GET /api/overview` answers a fleet agent token with an empty `activity` list. The owner and dashboard users see the feed as before.
+
 ### Approvals: the own list of an agent token
 
 - **[API]** `GET /api/approvals` with an agent token matches the token's agent identifier exactly, in the list and in its total; the `agent` search of the other callers is unchanged.

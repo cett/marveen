@@ -13,6 +13,7 @@ import {
   agentDir, listAgentNames, readAgentDisplayName,
 } from '../agent-config.js'
 import { readAgentTeam } from '../agent-team.js'
+import { isFleetAgentCaller } from '../fleet-agent-identity.js'
 import { isAgentRunning } from '../agent-process.js'
 import { logger } from '../../logger.js'
 import { jsonMaybeGzip } from '../http-helpers.js'
@@ -155,46 +156,50 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
       } catch { /* ignore */ }
     }
 
-    // Activity feed: last 4h, include agent_id for frontend filtering
+    // Activity feed: last 4h, include agent_id for frontend filtering. A fleet agent token gets an empty one and the
+    // three sources are not read: the feed is a digest of what every agent of the tenant wrote, and an agent reads its
+    // own rows on their own routes.
     const activity: Array<{ icon: string; text: string; at: number; agent: string }> = []
-    try {
-      const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
-      for (const r of await listOverviewRecentMemories(fourHAgoSec, effectiveTenantId)) {
-        activity.push({
-          icon: 'memory',
-          text: `${r.content.slice(0, 80)}${r.content.length > 80 ? '…' : ''}`,
-          at: r.created_at * 1000,
-          agent: r.agent_id,
-        })
+    if (!isFleetAgentCaller(ctx)) {
+      try {
+        const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
+        for (const r of await listOverviewRecentMemories(fourHAgoSec, effectiveTenantId)) {
+          activity.push({
+            icon: 'memory',
+            text: `${r.content.slice(0, 80)}${r.content.length > 80 ? '…' : ''}`,
+            at: r.created_at * 1000,
+            agent: r.agent_id,
+          })
+        }
+      } catch { /* ignore */ }
+      try {
+        const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
+        for (const r of await listOverviewRecentMessages(fourHAgoSec, effectiveTenantId)) {
+          activity.push({
+            icon: 'delegate',
+            text: `→ ${r.to_agent}: ${r.content.slice(0, 60)}${r.content.length > 60 ? '…' : ''}`,
+            at: r.created_at * 1000,
+            agent: r.from_agent,
+          })
+        }
+      } catch { /* ignore */ }
+      try {
+        const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
+        for (const r of await listOverviewRecentApprovals(fourHAgoSec, effectiveTenantId)) {
+          activity.push({
+            icon: 'approval',
+            text: `[${r.status}] ${r.action_description.slice(0, 60)}${r.action_description.length > 60 ? '…' : ''}`,
+            at: r.created_at * 1000,
+            agent: r.agent_id,
+          })
+        }
+      } catch (err) {
+        // The feed degrades without the approvals, but the failure must not be invisible (a wrong column name
+        // once hid here).
+        logger.warn({ err }, 'overview approvals feed read failed')
       }
-    } catch { /* ignore */ }
-    try {
-      const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
-      for (const r of await listOverviewRecentMessages(fourHAgoSec, effectiveTenantId)) {
-        activity.push({
-          icon: 'delegate',
-          text: `→ ${r.to_agent}: ${r.content.slice(0, 60)}${r.content.length > 60 ? '…' : ''}`,
-          at: r.created_at * 1000,
-          agent: r.from_agent,
-        })
-      }
-    } catch { /* ignore */ }
-    try {
-      const fourHAgoSec = Math.floor(fourHoursAgo / 1000)
-      for (const r of await listOverviewRecentApprovals(fourHAgoSec, effectiveTenantId)) {
-        activity.push({
-          icon: 'approval',
-          text: `[${r.status}] ${r.action_description.slice(0, 60)}${r.action_description.length > 60 ? '…' : ''}`,
-          at: r.created_at * 1000,
-          agent: r.agent_id,
-        })
-      }
-    } catch (err) {
-      // The feed degrades without the approvals, but the failure must not be invisible (a wrong column name
-      // once hid here).
-      logger.warn({ err }, 'overview approvals feed read failed')
+      activity.sort((a, b) => b.at - a.at)
     }
-    activity.sort((a, b) => b.at - a.at)
 
     // Build agents list with last_active timestamp
     const agentsForGrid: Array<{

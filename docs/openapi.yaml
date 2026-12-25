@@ -7359,7 +7359,8 @@ paths:
       summary: Dashboard overview panel data
       description: >
         Non-admin callers receive only memories and inter-agent messages within
-        their own tenant scope. Admin callers see the global view; an optional
+        their own tenant scope; a fleet agent token receives the counts and an
+        empty `activity` list. Admin callers see the global view; an optional
         `?tenant=<id>` query parameter narrows the result to a single tenant.
         Fleet-internal counters (token usage, pending approvals, stuck tasks,
         error spans) are always fleet-wide and unaffected by tenant scoping.
@@ -7391,7 +7392,7 @@ paths:
                     description: Tenant-scoped unread inter-agent messages.
                   activity:
                     type: array
-                    description: Tenant-scoped recent activity feed (last 30 entries, 4h window).
+                    description: Tenant-scoped recent activity feed (last 30 entries, 4h window). Empty for a fleet agent token.
                     items:
                       type: object
                       properties:

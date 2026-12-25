@@ -149,6 +149,7 @@ export const PORTED: readonly string[] = [
   'src/__tests__/like-escape-remaining-searches.test.ts',
   'src/__tests__/audit-retention-prune-journals.test.ts',
   'src/__tests__/db-overview.test.ts',
+  'src/__tests__/overview-activity-token.test.ts',
   'src/__tests__/import-crawler-run-due.test.ts',
   'src/__tests__/import-crawler-tenant.test.ts',
   'src/__tests__/import-crawler-tenant-block.test.ts',
