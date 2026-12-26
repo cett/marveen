@@ -51,7 +51,7 @@ describe('insert and read', () => {
 
   it('a duplicate hash is rejected', async () => {
     await insertDeviceKey('dup', 'a', 1, null, null)
-    // by the shared check, not by the driver's text: SQLite says "UNIQUE constraint failed", PostgreSQL code 23505 with the key in its detail
+    // by the shared check, not by the driver's text: PostgreSQL code 23505 with the key in its detail
     const err = await insertDeviceKey('dup', 'b', 2, null, null).then(() => undefined, (e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
     expect(isUniqueViolationOn(err, 'device_keys.key_hash')).toBe(true)

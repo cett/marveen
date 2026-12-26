@@ -4,7 +4,7 @@
 //
 //   npm run budget-alert-check
 //
-// Boots the database this install runs on (PostgreSQL when MARVEEN_PG_URL is set, SQLite otherwise), runs one
+// Boots the database this install runs on (PostgreSQL, through MARVEEN_PG_URL), runs one
 // evaluation+notify pass inside the system job `budget-alert-check`, ends the pool and exits. The logic lives in
 // src/costops/budget-alert*.ts (unit-tested) and the boot, the job and the exit code in src/costops/budget-alert-job.ts.
 import './lib/log-to-stderr.js'

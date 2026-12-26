@@ -1,8 +1,6 @@
 // The launched entry of the channel coordinator (launchd runs dist/channel-coordinator.js with KeepAlive; the unit names this
 // path and is unchanged). It is the bootstrap: on a PostgreSQL install it loads the system_config snapshot BEFORE the body
-// (channel-coordinator-main.ts) is imported, because config.ts reads its overrides when it evaluates. An install on SQLite
-// skips the snapshot and starts as before.
-//
+// (channel-coordinator-main.ts) is imported, because config.ts reads its overrides when it evaluates.
 // This file imports nothing that imports config.ts (config-bootstrap.ts, logger.ts, the URL and snapshot modules only). A
 // static import of the body here would evaluate config.ts before the snapshot is set.
 //

@@ -821,7 +821,7 @@ export async function listOtherCardIdsWithProgressEvents(cardId: string, assigne
   return rows.map(r => r.id)
 }
 
-// Lookup a kanban card's `seq` (its sqlite rowid) by the 8-char hex id stored
+// Lookup a kanban card's `seq` (its identity column) by the 8-char hex id stored
 // in `kanban_cards.id`. Used by the kanban-ref normalizer to rewrite hex
 // references to the human-facing `#<seq>` form. Returns null when the prefix
 // matches zero rows OR more than one row (ambiguous → leave the message

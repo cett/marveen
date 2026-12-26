@@ -7,7 +7,7 @@
  * writes them back to their canonical file locations. Safe to run repeatedly
  * -- atomic writes, skips content-equal files, never touches files not in SQL.
  * This is the post-restore step: after the database is restored, the skill
- * files are rebuilt from it. Runs on SQLite and on PostgreSQL.
+ * files are rebuilt from it.
  *
  * Usage:
  *   npx tsx scripts/regen-skills.ts [--dry-run] [--force] [--check]

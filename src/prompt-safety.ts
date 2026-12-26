@@ -239,7 +239,7 @@ export function scrubFramingTags(raw: string): string {
 // ── PII scrub-before-persist ────────────────────────────────────────────────
 //
 // Calendar summaries, email excerpts, and Garmin/health metrics all move
-// between agents through agent_messages and land in SQLite verbatim today --
+// between agents through agent_messages and land in the database verbatim today --
 // there is no scrubbing layer at all. This is a lightweight, best-effort
 // regex redactor for the shapes of real user data most likely to leak this
 // way: email addresses, Hungarian phone numbers, TAJ (social security)

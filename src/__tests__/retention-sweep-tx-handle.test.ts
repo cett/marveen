@@ -2,15 +2,15 @@
 // the journal row in one transaction ("no deletion without its record, no record without the deletion"). On SQLite a
 // call on the facade inside the transaction body lands in the same transaction anyway (one connection), so the
 // behaviour alone cannot tell a statement on the transaction handle from one on the facade. On PostgreSQL the facade
-// call would be another connection and another transaction. This test therefore watches the facade itself: while a
-// transaction scope is open, NOTHING may reach it. Plus the atomicity that rests on it.
+// call would be another connection and another transaction. This test therefore watches the facade itself: inside a
+// transaction body NOTHING may reach it (a plain facade call there is refused by PostgreSQL's strict rule, and the watch
+// records the refusal). Plus the atomicity that rests on it.
 //
 // Privacy: neutral fixtures only (agent-a, key-a).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ambientInTx, testDbMode, useTestDb } from './helpers/with-test-db.js'
+import { ambientInTx, useTestDb, watchStrictFacadeCalls, type StrictFacadeWatch } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 import { dbx, pruneAuditLogs, pruneHookAuditLogJournaled, writeAgentAuditLog } from '../db.js'
-import { currentTxScope } from '../db/tx-lock.js'
 
 useTestDb()
 
@@ -19,21 +19,16 @@ const nowSec = () => Math.floor(Date.now() / 1000)
 // Older than every window (the audit window is 90 days, the span window 30).
 const VERY_OLD = () => nowSec() - 400 * DAY
 
-interface FacadeCall { op: string; inTx: boolean; sql: string }
-let facadeCalls: FacadeCall[] = []
+let strict: StrictFacadeWatch | undefined
 
-/** Record every call that reaches the facade (dbx.run / get / all / exec) and whether a transaction scope was open. */
-function watchFacade(): void {
-  facadeCalls = []
-  for (const op of ['run', 'get', 'all', 'exec'] as const) {
-    const real = dbx[op] as (...a: unknown[]) => Promise<unknown>
-    vi.spyOn(dbx, op).mockImplementation(((...a: unknown[]) => {
-      facadeCalls.push({ op, inTx: currentTxScope() !== undefined, sql: String(a[0]).slice(0, 70) })
-      return real.apply(dbx, a)
-    }) as never)
-  }
+/** Watch the facade from here on: every plain call made inside a transaction body is recorded. */
+function watchFacade(): StrictFacadeWatch {
+  strict?.restore()
+  strict = watchStrictFacadeCalls()
+  return strict
 }
-const insideTx = () => facadeCalls.filter((c) => c.inTx)
+/** The plain facade calls made inside a transaction body since the watch started (each one was refused). */
+const insideTx = () => strict?.calls() ?? []
 
 async function count(table: string): Promise<number> {
   return ((await dbx.get(`SELECT COUNT(*) AS n FROM ${table}`)) as { n: number }).n
@@ -55,14 +50,14 @@ describe('the harness', () => {
   it('sees a facade call made while a transaction is open (so zero below is not an empty claim)', async () => {
     watchFacade()
     await ambientInTx(() => dbx.tx(async () => { await dbx.run('SELECT 1') }))
-    // the spy reads SQLite's transaction scope, which PostgreSQL does not have: there the refusal above is the observation
-    if (testDbMode() !== 'pg') expect(insideTx().map((c) => c.op)).toEqual(['run'])
+    // the refusal of the strict rule is what the watch records; the outer dbx.tx that re-throws the same error is not counted twice
+    expect(insideTx()).toEqual([{ op: 'run', sql: 'SELECT 1' }])
   })
 
   it('sees a facade call made outside a transaction as outside', async () => {
     watchFacade()
-    await dbx.run('SELECT 1')
-    expect(facadeCalls).toHaveLength(1)
+    // a call outside a transaction is not refused: it reaches the database and the watch records nothing
+    expect(await dbx.get('SELECT 1 AS n')).toEqual({ n: 1 })
     expect(insideTx()).toHaveLength(0)
   })
 })
@@ -111,11 +106,10 @@ describe('pruneHookAuditLogJournaled: the same proof for the manual prune', () =
 
 describe('writeAgentAuditLog keeps its default for every other caller', () => {
   it('without a handle it writes on the facade, exactly as before', async () => {
-    watchFacade()
+    const run = vi.spyOn(dbx, 'run') // a call-through spy: the write reaches the facade, outside any transaction
     await writeAgentAuditLog({ agent_id: 'agent-a', entity: 'system', action: 'create', tenant_id: null })
-    const inserts = facadeCalls.filter((c) => c.op === 'run' && c.sql.startsWith('INSERT INTO agent_audit_log'))
+    const inserts = run.mock.calls.filter((c) => String(c[0]).startsWith('INSERT INTO agent_audit_log'))
     expect(inserts).toHaveLength(1)
-    expect(inserts[0]!.inTx).toBe(false)
     expect(await count('agent_audit_log')).toBe(1)
   })
 
@@ -123,7 +117,7 @@ describe('writeAgentAuditLog keeps its default for every other caller', () => {
     await dbx.tx(async (tx) => {
       watchFacade()
       await writeAgentAuditLog({ agent_id: 'agent-a', entity: 'system', action: 'create', tenant_id: null }, tx)
-      expect(facadeCalls).toHaveLength(0)
+      expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     })
     expect(await count('agent_audit_log')).toBe(1)
   })

@@ -1739,7 +1739,7 @@ export async function sweepInflightTasks(now: number): Promise<void> {
 
 // Tick interval for the schedule runner. 15 s gives 4x faster inter-agent
 // message delivery and scheduled-task triggering; each tick is a cheap
-// SQLite SELECT so the load is negligible.
+// SELECT so the load is negligible.
 export const SCHEDULE_TICK_MS = 15_000
 
 // Read the durable in-flight mirror back into the map, once, at runner start and BEFORE the first tick (the system

@@ -30,7 +30,7 @@ function blobToFloats(blob: Buffer): number[] {
   return out
 }
 
-/** The embedding size the vector column holds (migration 0007, vector(768)): the SQLite embedding size too. */
+/** The embedding size the vector column holds (migration 0007, vector(768)). */
 export const EMBEDDING_DIM = 768
 
 /**
@@ -192,7 +192,7 @@ function vectorRecencyDecay(createdAt: number, nowSec: number): number {
 /**
  * The memory candidates of a vector search on pgvector (phase 3, step 6b, c4). The scope (the agent or shared, and the
  * tenant) is applied in SQL BEFORE the distance order, so a hit never comes from another scope, and a large tenant does
- * not crowd a small one out of the top k. `<->` is the L2 distance, the vec0 default. Same recency blend as the ANN path.
+ * not crowd a small one out of the top k. `<->` is the L2 distance. Same recency blend as the ANN path.
  */
 async function pgVectorCandidates(agentId: string, queryEmbedding: number[], limit: number, tenantId: string | undefined, nowSec: number): Promise<Memory[]> {
   const literal = blobToVectorLiteral(floatsToBlob(queryEmbedding))
@@ -635,9 +635,9 @@ export async function searchArtifactsByVector(
 }
 
 /**
- * The artifact vector hits of a query embedding on PostgreSQL (phase 3, step 6b, c6). The optional tenant scope is applied
+ * The artifact vector hits of a query embedding on PostgreSQL. The optional tenant scope is applied
  * in SQL before the distance order, so a hit never crosses it. `<->` is the L2 distance; ties fall to the smaller id.
- * The score is the SQLite score. Exported so the cells need no embedder.
+ * Exported so the cells need no embedder.
  */
 export async function pgVectorArtifacts(
   queryEmbedding: number[],

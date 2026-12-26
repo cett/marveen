@@ -915,8 +915,8 @@ export function homeTenantOfServedSet(served: readonly string[]): string | null 
  * second run changes nothing.
  *
  * It does not move for an agent's own context, nor for the admin of a tenant other than 'default': a tenant's admin that
- * assigns an agent to itself must not pull that agent's skills in (row-level security hides them from it on PostgreSQL,
- * SQLite has none, so it is checked here). A global admin calling with a token runs in the 'default' tenant context and
+ * assigns an agent to itself must not pull that agent's skills in (row-level security hides them from it, so it is
+ * checked here too). A global admin calling with a token runs in the 'default' tenant context and
  * moves like a session does. The main agent is left out: its own token runs in 'default' and would lose its own rows.
  */
 export async function moveOwnSkillsToHomeTenant(h: SqlOps, agentId: string): Promise<void> {

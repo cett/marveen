@@ -1,8 +1,8 @@
 // Where the production PostgreSQL connection URL comes from (phase 3, step 6c-1).
 //
 // `MARVEEN_PG_URL` is the single switch of the backend: present = PostgreSQL. Absent = the install entry points REFUSE (this
-// build is PostgreSQL-only, see assertPgOnlyEntry below); the synchronous SQLite code that remains serves the tests, never
-// an install.
+// build is PostgreSQL-only, see assertPgOnlyEntry below). This build has no SQLite engine: the only SQLite left here is the
+// file name of an old install, which the refusal reports and never opens.
 // It is read BEFORE config.ts needs it and never from `system_config` (a database setting cannot name the database
 // that holds it). Precedence, the same shape as config.ts's cfg() without its database layer, FIRST NON-EMPTY wins:
 //   1. the secret mount (/run/secrets/MARVEEN_PG_URL), so the password stays out of .env,
@@ -11,8 +11,8 @@
 // An empty or whitespace-only value counts as absent and falls through to the next layer (as cfg() does): a half-edited
 // .env line must not switch the backend, and an unset URL and an empty one are the same answer.
 //
-// This file is a leaf on purpose (env.ts and secret-resolver.ts only): db/connection.ts imports it for the SQLite
-// entry guard below, and connection.ts must stay acyclic (it never imports a domain module).
+// This file is a leaf on purpose (env.ts and secret-resolver.ts only): the entry guards below run before config.ts is
+// evaluated (src/db/pg/cli-entry.ts, src/index.ts), so nothing here may import a domain module.
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PROJECT_ROOT, STORE_DIR } from '../../paths.js'
@@ -53,8 +53,7 @@ export function capturePgCredentials(): void {
     delete process.env[key]
   }
   // A child process cannot read the URL from its environment any more. The marker is not a secret: it says only that
-  // this install is configured for PostgreSQL, so a SQLite-only entry point in the child refuses instead of opening
-  // the stale SQLite file.
+  // this install is configured for PostgreSQL, so an entry point in the child refuses instead of touching the store.
   if (captured.has(PG_URL_KEY)) process.env[PG_CONFIGURED_KEY] = '1'
 }
 
@@ -129,7 +128,7 @@ export function resolvePgMigrateUrl(): string | undefined {
   return resolveKey(PG_MIGRATE_URL_KEY)
 }
 
-/** Thrown by a SQLite-only entry point when the install is configured for PostgreSQL. */
+/** Thrown by the entry guard (assertSqliteEntryAllowed) when the install is configured for PostgreSQL. */
 export class SqliteEntryRefusedError extends Error {
   /** EX_CONFIG: "refused on purpose", so a unit can tell it from a crash (see PG_ONLY_EXIT_CODE). */
   readonly exitCode = 78
@@ -144,23 +143,23 @@ export class SqliteEntryRefusedError extends Error {
         ? `${entry}: the store holds the PostgreSQL install marker (store/.pg-installed), so this install is PostgreSQL, ` +
           'and this entry point refuses to open the stale SQLite file. ' +
           'Put the URL where it lives (see docs/pg-provisioning.md, "Where the URLs live"). ' +
-          'To go back to SQLite on purpose: unset MARVEEN_PG_URL and delete store/.pg-installed by hand.'
+          'This build does not run a PostgreSQL install on SQLite, and removing the URL does not change that: the marker is ' +
+          'written only by the PostgreSQL boot (see docs/pg-provisioning.md).'
         : unreadable
         ? `${entry}: the install is configured for PostgreSQL (${PG_CONFIGURED_KEY}=1), but this process cannot read ${PG_URL_KEY}. ` +
           'It would open the stale SQLite file instead of the database the install is configured for. ' +
           'Put the URL in the secret mount or in the 0600 .env file of the install (see docs/pg-provisioning.md, "Where the URLs live").'
-        : `${entry}: ${PG_URL_KEY} is set, and this entry point is SQLite-only until the PostgreSQL cutover. ` +
-          'It would open the stale SQLite file instead of the database the install is configured for. ' +
-          `Unset ${PG_URL_KEY} to run it on SQLite.`,
+        : `${entry}: ${PG_URL_KEY} is set, so this install is PostgreSQL, and this entry point refuses to open the stale SQLite file. ` +
+          `The database ${PG_URL_KEY} names is the one this install runs on: start through the PostgreSQL boot.`,
     )
     this.name = 'SqliteEntryRefusedError'
   }
 }
 
 /**
- * The guard of the synchronous SQLite initialiser: with a PostgreSQL URL configured it throws, so a CLI or a script
- * cannot silently work on the old file. A caller that names its own database (a test's ':memory:', a throwaway file)
- * is not an install entry point and does not pass through here.
+ * The refusal of an entry point that finds no PostgreSQL URL: it throws when the install is configured for PostgreSQL
+ * anyway (the URL cannot be read, the configured flag is set, or the store marker is present), so the entry never starts
+ * on the stale SQLite file. Reached only through assertPgOnlyEntry, which has already seen that no URL resolves.
  */
 export function assertSqliteEntryAllowed(entry: string): void {
   if (resolvePgUrl() !== undefined) throw new SqliteEntryRefusedError(entry)
@@ -246,8 +245,8 @@ export function assertPgOnlyEntry(entry: string): void {
 /**
  * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, ...), with
  * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set to a directory that is NOT the install's store, by
- * device and inode) is a throw-away or isolated store, which is how the CLI test suites run a verb on SQLite. The install's own store
- * is never exempt, whether the variable is unset or points at it.
+ * device and inode) is a throw-away or isolated store. The exemption opens no database: with no URL the CLI then stops
+ * with its own no-database error. The install's own store is never exempt, whether the variable is unset or points at it.
  */
 export function assertPgOnlyCliEntry(entry: string): void {
   if (!namesOwnStore()) assertPgOnlyEntry(entry)

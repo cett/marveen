@@ -255,7 +255,7 @@ describe('POST /api/kanban: a taken id', () => {
     let inserts = 0
     spyCardInsert(() => {
       inserts++
-      throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
+      throw Object.assign(new Error('duplicate key value violates unique constraint "kanban_cards_pkey"'), { code: '23505', constraint: 'kanban_cards_pkey' })
     })
     const out = await callAs(await asAdmin(), 'POST', '/api/kanban', { title: 'New card' })
     vi.restoreAllMocks()
@@ -419,7 +419,7 @@ describe('POST /api/kanban -- the id redraw', () => {
     let inserts = 0
     const spy = spyCardInsert(() => {
       inserts++
-      if (inserts <= 2) throw Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
+      if (inserts <= 2) throw Object.assign(new Error('duplicate key value violates unique constraint "kanban_cards_pkey"'), { code: '23505', constraint: 'kanban_cards_pkey' })
     })
     try {
       const out = await callAs(await asAdmin(), 'POST', '/api/kanban', { title: 'After clashes' })
@@ -480,19 +480,16 @@ describe('claimKanbanCard: updated_at moves only when the assignee changes', () 
 })
 
 describe('isKanbanIdTaken', () => {
-  const sqlite = (message: string, code?: string) => Object.assign(new Error(message), code ? { code } : {})
   const pg = (extra: Record<string, unknown>) => Object.assign(new Error('duplicate key value violates unique constraint'), extra)
 
   it.each([
-    ['SQLite primary key, code and message', sqlite('UNIQUE constraint failed: kanban_cards.id', 'SQLITE_CONSTRAINT_PRIMARYKEY'), true],
-    ['SQLite message only', sqlite('UNIQUE constraint failed: kanban_cards.id'), true],
     ['PostgreSQL 23505 on kanban_cards_pkey', pg({ code: '23505', constraint: 'kanban_cards_pkey' }), true],
     ['PostgreSQL 23505 by table and column', pg({ code: '23505', table: 'kanban_cards', column: 'id' }), true],
     ['PostgreSQL 23505 on another constraint', pg({ code: '23505', constraint: 'kanban_comments_pkey' }), false],
     ['PostgreSQL 23505 with no constraint detail', pg({ code: '23505' }), false],
     ['PostgreSQL 23505 on another table, same column name', pg({ code: '23505', table: 'kanban_comments', column: 'id' }), false],
     ['another PostgreSQL code on the right constraint', pg({ code: '23503', constraint: 'kanban_cards_pkey' }), false],
-    ['SQLite unique on another table', sqlite('UNIQUE constraint failed: kanban_comments.id', 'SQLITE_CONSTRAINT_PRIMARYKEY'), false],
+    ['a SQLite-coded error with the SQLite message (no SQLite driver in this build)', Object.assign(new Error('UNIQUE constraint failed: kanban_cards.id'), { code: 'SQLITE_CONSTRAINT_PRIMARYKEY' }), false],
     ['a plain error', new Error('boom'), false],
     ['not an Error', { code: '23505', constraint: 'kanban_cards_pkey' }, false],
     ['a string', 'UNIQUE constraint failed: kanban_cards.id', false],

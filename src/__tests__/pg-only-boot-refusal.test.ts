@@ -185,7 +185,7 @@ describe('initDatabaseAsync: the four-row boot table', () => {
 describe('the operator CLIs and scripts: the same rule, one named exemption', () => {
   it('without a named store the rule applies; with MARVEEN_STORE_DIR named (a throw-away store) the CLI may run', async () => {
     const { url } = await load()
-    // named store: exempt (this is how the CLI test suites run a verb on SQLite)
+    // named store: exempt (a throw-away store of the caller's own; no database is opened)
     expect(() => url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
     // the variable unset: the install's own store, never exempt
     vi.stubEnv('MARVEEN_STORE_DIR', '')

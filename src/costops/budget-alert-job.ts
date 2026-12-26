@@ -4,7 +4,6 @@
 //   PostgreSQL  MARVEEN_PG_URL set: bootPgBackend({ migrateUrl: '' }), the way the channel coordinator boots
 //               (channel-coordinator/boot.ts). The serving pool on the application role; no migrate URL, so no DDL from this
 //               process and the owner credential is never read here.
-//   SQLite      otherwise: the unchanged initDatabase() chain.
 //
 // The trap this file closes: evaluateBudgets is fail-open. Without the system context, row-level security shows zero
 // budgets and zero token rows, so an unwrapped run exits 0, prints nothing, and every budget reads 0%. The info line below

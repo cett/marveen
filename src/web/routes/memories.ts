@@ -24,7 +24,7 @@ import type { RouteContext } from './types.js'
 import { syncVecMemoryDelete } from '../../db/vector.js'
 
 // Canonical memory categories. Kept in sync with the DB CHECK constraint in
-// src/db.ts so the API rejects bad values before they even reach SQLite.
+// src/db.ts so the API rejects bad values before they even reach the database.
 const MEMORY_CATEGORIES = new Set(['hot', 'warm', 'cold', 'shared'])
 
 // Prompt-injection guard: reject memory content that attempts to override the

@@ -135,7 +135,7 @@ describe('revocation', () => {
   })
 })
 
-// A table delete that rejects (SQLITE_BUSY) must not leave the revoked session resolving from the cache until its
+// A table delete that rejects (a database error) must not leave the revoked session resolving from the cache until its
 // TTL: the cache step of every revoke sits in a finally. The row stays (the delete failed), so the next request
 // re-reads the table instead of trusting the evicted entry.
 describe('revocation when the table delete rejects', () => {

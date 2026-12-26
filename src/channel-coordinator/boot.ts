@@ -4,7 +4,6 @@
 // does nothing else: no importers, no file retirements, no cache loads that are not its own (see the PostgreSQL branch below).
 //
 //   no URL      refuses (assertPgOnlyEntry): this build is PostgreSQL-only, the SQLite file is never opened or created here.
-//               initProcessDatabase() stays in db/connection.ts for the tests, not for an install.
 //   PostgreSQL  bootPgBackend({ migrateUrl: '' }): the serving pool on the application role, the role and extension preflights,
 //               and a CHECK that the schema is current. NEVER a migration: the dashboard owns the schema, and a coordinator
 //               that starts before it on a database that is behind refuses to boot with the step named, it does not create

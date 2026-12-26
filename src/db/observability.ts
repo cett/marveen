@@ -86,7 +86,7 @@ export async function runMemoryMaintenance(opts: {
   const versionCutoff = Math.floor(Date.now() / 1000) - (opts.versionTtlDays ?? 180) * 86400
   const now = Math.floor(Date.now() / 1000)
   // The cutoffs are computed here and bound as one parameter each. A `? - ?` in the SQL has no type on PostgreSQL
-  // (operator is not unique, SQLSTATE 42725); SQLite accepts it, so the failure showed only after the move to PostgreSQL.
+  // (operator is not unique, SQLSTATE 42725).
   const warmCutoff = now - warmToColdSecs
   const coldCutoff = now - coldToWarmSecs
 
@@ -225,8 +225,7 @@ export async function upsertOtelSpan(span: Omit<OtelSpan, 'end_ms' | 'status'> &
 }
 
 export async function closeOtelSpan(traceId: string, spanId: string, endMs: number, status: OtelSpan['status']): Promise<boolean> {
-  // `IS DISTINCT FROM` is the null-safe "changed?" test on both engines (SQLite 3.39+, PostgreSQL), and unlike SQLite's
-  // `IS NOT ?` PostgreSQL types the parameter from the column. A plain `<>` is NOT enough: the route passes `end_ms`
+  // `IS DISTINCT FROM` is the null-safe "changed?" test, and PostgreSQL types the parameter from the column. A plain `<>` is NOT enough: the route passes `end_ms`
   // straight from the request body, so a `null` end compared with `<>` is unknown and would keep a stale export mark.
   return (await dbx.run(`
     UPDATE otel_spans SET
@@ -371,7 +370,7 @@ export async function sumTokenUsageWindow(sinceSec: number, untilSec: number): P
 // One token_usage row is one model response, so the per-response token count of the input and output
 // side can be binned into the gen_ai.client.token.usage histogram. The bucket index is computed in SQL
 // (the first bound >= the value, bounds.length for the open-ended last bucket), so a long backlog after an
-// outage is aggregated by SQLite and not pulled into memory row by row. Zero values are not an observation.
+// outage is aggregated in the database and not pulled into memory row by row. Zero values are not an observation.
 export interface TokenHistogramRow {
   agent: string
   model: string | null
@@ -454,8 +453,8 @@ export async function updateTenant(id: string, patch: { display_name?: string; d
   // The read of the old row, the update and the context drop are ONE transaction: a crash or a failure between the
   // last two would leave a disabled tenant (or one with a new main agent) with the use-time context of its old
   // state, which the skill gate trusts, and the "main agent changed" decision must see the row it overwrites.
-  // The first read takes the row lock (PostgreSQL: one connection per transaction, READ COMMITTED, no global lock; SQLite:
-  // empty): without it two overlapping updates both decide on the same stale main_agent_id, and a change back to the
+  // The first read takes the row lock (PostgreSQL: one connection per transaction, READ COMMITTED, no global lock):
+  // without it two overlapping updates both decide on the same stale main_agent_id, and a change back to the
   // stale value skips the context drop although the main agent did change.
   return dbx.tx(async (tx): Promise<Tenant | null> => {
     const existing = await tx.get<Tenant>(`SELECT * FROM tenants WHERE id = ? ${forUpdate()}`, id)
@@ -507,7 +506,7 @@ export const TENANT_PURGE_SIMPLE_TABLES = [
 // agent (see the exclusive-agent rule in deleteTenant).
 export const TENANT_PURGE_AGENT_KEYED_TABLES = ['agent_settings', 'agent_state', 'fleet_blackboard'] as const
 
-// Tables deleteTenant handles with its own statements (children, vec0 sync, FK order, file I/O).
+// Tables deleteTenant handles with its own statements (children, vector sync, FK order, file I/O).
 export const TENANT_PURGE_HANDLED_TABLES = [
   'approval_events', 'approvals', 'agent_messages', 'agent_tenant_context', 'artifacts', 'dashboard_users', 'device_keys',
   'import_audit_log', 'import_memories', 'import_sources', 'kanban_cards', 'memories', 'partner_senders',
@@ -540,7 +539,7 @@ export interface TenantDeleteResult {
 //   4. Drop all approvals (including now-rejected ones per Jonas 2026-08-30).
 //   5. Drop agent_messages and import_memories.
 //   6. Drop kanban child tables before kanban_cards.
-//   7. Drop memories row-by-row with vec0 sync (safe path chosen 2026-08-30).
+//   7. Drop memories row-by-row with their vector entries (safe path chosen 2026-08-30).
 //   8. Drop artifacts (artifact_embeddings goes with its row, ON DELETE CASCADE).
 //   9. Drop schedules, with their pending retries.
 //  10. Drop skill_tenant_access before skills (FK; foreign_keys is on by default, so the order matters).
@@ -635,7 +634,7 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
     }
     await tx.run('DELETE FROM kanban_cards WHERE tenant_id = ?', tenantId)
 
-    // 7. Drop memories -- row-by-row to keep vec0 index in sync. syncVecMemoryDelete is awaited INSIDE the
+    // 7. Drop memories -- row-by-row to keep the vector index in sync. syncVecMemoryDelete is awaited INSIDE the
     //    body: it joins this transaction (same connection), so a rollback takes the vec entry delete with it.
     const memIds = (
       await tx.all<{ id: number }>('SELECT id FROM memories WHERE tenant_id = ?', tenantId)
@@ -719,8 +718,8 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
   // agent_settings is one of TENANT_PURGE_AGENT_KEYED_TABLES above, written in the transaction,
   // bypassing the synchronous write-through cache (agent-settings-cache.ts). Load it again now the
   // transaction has committed -- database first, then the cache, same rule as every other writer of
-  // that table. Through the facade and awaited: the synchronous reload read the raw SQLite handle, which
-  // on the PostgreSQL backend is the wrong database (or none), and left the cache of the purged tenant's agents.
+  // that table. Through the facade and awaited, so the reload reads the serving backend and the cache of the purged
+  // tenant's agents is not left stale.
   await loadAgentSettingsCacheAsync()
 
   // The one non-SQL step, after the commit (see the header): the vault.json entries of the tenant.

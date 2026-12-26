@@ -416,10 +416,7 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   // COMPOSE the filter every hour: on 2026-08-04 the 09:00 report listed five
   // items of which three were already `done`, even though its instructions had
   // said to exclude them since #680. A rule the model must re-apply each hour is
-  // not a mechanism; an endpoint that cannot return a closed card is. It also
-  // removes the sqlite3 CLI from that path, which does not exist on a stock
-  // Linux install (#870).
-  //
+  // not a mechanism; an endpoint that cannot return a closed card is.  //
   // HBKANBANDRIFT819 (2026-08-19): the 16:42 heartbeat reported waiting:12
   // against a real 280 -- the endpoint's counts were CORRECT, but the payload
   // was ~31KB (card titles on this board run to 15KB EACH) and `counts` was

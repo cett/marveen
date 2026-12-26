@@ -343,7 +343,7 @@ export interface AcquirePidfileLockOptions {
    * 'defer' throws DeferToPeerError instead; the caller should exit(0)
    * quietly. Used to resolve fresh-startup races where the winner is
    * already partway through init and SIGTERMing them could corrupt state
-   * (e.g. SQLite WAL) before they installed their signal handlers. */
+   * (e.g. a database write-ahead log) before they installed their signal handlers. */
   onLiveLegitimate?: 'sigterm' | 'defer'
 }
 
@@ -420,7 +420,7 @@ export async function acquirePidfileLock(
 
     if (onLiveLegitimate === 'defer') {
       // Fresh-startup race: the peer won the O_EXCL race and is mid-init.
-      // SIGTERMing them here could corrupt state (e.g. SQLite WAL, half-
+      // SIGTERMing them here could corrupt state (e.g. half-
       // applied migrations) because they have not yet installed their
       // signal handlers. Back off and let them proceed.
       ctx.log.info({ recorded }, 'Pidfile held by legitimate peer, deferring')

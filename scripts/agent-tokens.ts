@@ -8,7 +8,7 @@
 //   npm run agent-tokens -- list
 //   npm run agent-tokens -- revoke <agent>
 //
-// It talks to the database of this install directly (SQLite, or PostgreSQL when MARVEEN_PG_URL is set), so it works with the
+// It talks to the database of this install directly (PostgreSQL, through MARVEEN_PG_URL), so it works with the
 // dashboard stopped. Run inside an agent session, the mutating verbs (issue, issue-operator, rotate-shared, revoke) are refused:
 // exit 77, one stderr line, one audit row with the verb only; check and list are never refused. The signals and the named residuals
 // are the same as for the dashboard-user CLI (src/agent-session-guard.ts): MARVEEN_AGENT_SESSION and the agent-pane ancestry, and

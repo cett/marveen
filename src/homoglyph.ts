@@ -40,9 +40,8 @@ const GREEK = /[Ͱ-Ͽ]/
 
 /**
  * The Cyrillic letters actually measured in our corrupted Hungarian text
- * (2026-08-16 and 2026-09-04 sweeps). Drives the SQLite trigger journal for
- * writes that bypass the API (agents write kanban via sqlite3 directly), so
- * it is deliberately the measured set, not the whole block: a LIKE per
+ * (2026-08-16 and 2026-09-04 sweeps). Drives the trigger journal for
+ * writes that bypass the API, so it is deliberately the measured set, not the whole block: a LIKE per
  * character is cheap, a full-range scan in a trigger is not.
  */
 export const TRIGGER_CHARS = [

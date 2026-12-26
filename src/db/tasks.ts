@@ -148,7 +148,7 @@ export async function countTaskRunsBetween(fromTs: number, toTs?: number, tenant
 
 /**
  * Runs per status since `sinceMs` (epoch MILLISECONDS, like task_runs.ts), for the heartbeat summary's `counts.task_runs_1h`.
- * Scope: no tenant filter in the SQL. The rows are the ones the caller's context may see: every tenant on SQLite, and on
+ * Scope: no tenant filter in the SQL. The rows are the ones the caller's context may see: on
  * PostgreSQL the rows row-level security allows (task_runs is class B, so the heartbeat's own tenant only). The endpoint
  * serves it to privileged callers only.
  * A status with no runs in the window is absent from the object, so the caller reads "absent" as "none", never as a value.
@@ -651,7 +651,7 @@ export async function setSkillContent(
   return dbx.tx(async (tx) => {
     // The privilege decision below is made on `before`: the row lock comes FIRST, so a concurrent writer of the same skill
     // has committed (PostgreSQL: one connection per transaction, READ COMMITTED) before the row is read, and the gate does
-    // not judge a change against a state that is about to be replaced. SQLite: the transaction lock already does this.
+    // not judge a change against a state that is about to be replaced.
     await lockSkillForRevision(tx, skillId)
     const before = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId)
     if (!before) return { outcome: 'not_found' }
@@ -751,7 +751,7 @@ export async function updateSkill(
   return dbx.tx(async (tx) => {
     // The row lock comes FIRST: the status and privilege decisions below are made on `before`, so a concurrent writer of
     // the same skill has to have committed before the row is read (PostgreSQL: one connection per transaction, READ
-    // COMMITTED). SQLite: the transaction lock already does this, the statement is empty there.
+    // COMMITTED).
     await lockSkillForRevision(tx, id)
     // Decided first: a refused write must not leave a baseline row behind either.
     const before = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', id)
@@ -966,7 +966,7 @@ export class SkillDeleteWroteNothing extends Error {}
  */
 export async function deleteGlobalSkill(id: string, actor: SkillActor, expected: { tenant_id: string }, meta: SkillWriteMeta = {}): Promise<boolean> {
   return runAs.system(D2_JOBS.deleteGlobalSkill, () => dbx.tx(async (tx) => {
-    // The lock comes first (PostgreSQL: FOR UPDATE; SQLite: the transaction lock already does this), so the checks below are made on the committed row.
+    // The lock comes first (PostgreSQL: FOR UPDATE), so the checks below are made on the committed row.
     await lockSkillForRevision(tx, id)
     const skill = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ? AND is_global = 1 AND tenant_id = ?', id, expected.tenant_id)
     if (!skill) return false
@@ -1022,7 +1022,7 @@ export async function putSkillFile(
   return dbx.tx(async (tx) => {
     // The row lock comes FIRST: the privilege decision below compares the new file with the files and the SKILL.md it reads,
     // so a concurrent writer of the same skill has to have committed before they are read (PostgreSQL: one connection per
-    // transaction, READ COMMITTED). SQLite: the transaction lock already does this, the statement is empty there.
+    // transaction, READ COMMITTED).
     await lockSkillForRevision(tx, skillId)
     await ensureSkillBaseline(tx, skillId)
     const skill = await tx.get<SkillRow>('SELECT * FROM skills WHERE id = ?', skillId)

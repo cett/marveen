@@ -1,9 +1,9 @@
-// The PostgreSQL boot path (phase 3, step 6c-1): the asynchronous counterpart of the SQLite chain in db/index.ts.
+// The PostgreSQL boot path: the only boot of this build.
 //
-// Selected by `MARVEEN_PG_URL` (db/pg/url.ts). The rules, from the 6c decisions:
+// Selected by `MARVEEN_PG_URL` (db/pg/url.ts). The rules:
 //   - URL present  = the PostgreSQL backend. Any failing step REFUSES THE BOOT with an error that names the step.
-//                    There is no fallback to SQLite: an install configured for PostgreSQL that silently ran on the old
-//                    file would write data nobody reads.
+//                    There is no fallback database: an install configured for PostgreSQL that silently ran on another
+//                    database would write data nobody reads.
 //   - URL absent   = nothing here runs, no pool is opened and the `pg` driver is not even loaded.
 //
 // The steps, in this order, each one a named failure (PgBootStep):
@@ -22,12 +22,11 @@
 //              on purpose: a migration may create the extensions the preflight then insists on
 //   preflight  encoding and extensions (db/pg/preflight.ts), fail closed
 //   caches     the backend is switched on (useDbxBackend) and the three synchronous caches are loaded for it. A failure
-//              here puts the backend back to SQLite and ends the pool, so a refused boot leaves nothing half-wired
+//              here leaves no backend switched on and ends the pool, so a refused boot leaves nothing half-wired
 //
-// What this boot deliberately does NOT run (the importers and their helpers, db/index.ts initDatabase()): a PostgreSQL
-// database only ever receives data from a SQLite database that already ran them (the phase 5 import) or is a fresh
-// install. The ones that still matter on PostgreSQL (the claude-plans seed, the cost-budgets importer, the dashboard
-// token enrolment) are ported in 6c-2.
+// What this boot deliberately does NOT run (the importers and their helpers): a PostgreSQL database only ever receives
+// data from a database that already ran them, or is a fresh install. The two that still matter on PostgreSQL (the
+// claude-plans seed and the cost-budgets importer) run after this boot, from db/index.ts (initDatabaseAsync).
 import { logger } from '../logger.js'
 import { STORE_DIR } from '../paths.js'
 import { writePgInstalledMarker } from './pg/store-marker.js'
@@ -65,7 +64,7 @@ export function allowNewerFromEnv(env: NodeJS.ProcessEnv = process.env): boolean
   return env[PG_ALLOW_NEWER_KEY] === '1'
 }
 
-/** The schema state of the last boot, for the status surface: null on SQLite and before the first boot. */
+/** The schema state of the last boot, for the status surface: null before the first boot. */
 export interface PgRuntimeStatus {
   backend: 'pg'
   /** true when the boot ran on a NEWER database under the override */
@@ -78,7 +77,7 @@ export interface PgRuntimeStatus {
 
 let runtimeStatus: PgRuntimeStatus | null = null
 
-/** The state of the last successful PostgreSQL boot; null on SQLite and before the first boot. Set by bootPgBackend. */
+/** The state of the last successful PostgreSQL boot; null before the first boot. Set by bootPgBackend. */
 export function pgRuntimeStatus(): PgRuntimeStatus | null {
   return runtimeStatus ? { ...runtimeStatus } : null
 }
@@ -186,7 +185,7 @@ async function migrateOnItsOwnPool(
   }
 }
 
-/** Ends the pool of this boot (if any) and puts the facade back on SQLite. Safe to call twice. */
+/** Ends the pool of this boot (if any) and detaches the facade from it. Safe to call twice. */
 export async function closePgBackend(): Promise<void> {
   const pool = activePool
   activePool = null
@@ -210,7 +209,7 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
   if (url === undefined) throw new PgBootError('url', `${PG_URL_KEY} is not set`)
   checkUrl(url)
 
-  // loaded here, not at the top: an install on SQLite never pays for (or depends on) the driver. pool.js and dbx.js
+  // loaded here, not at the top: the driver is loaded only when a URL is set. pool.js and dbx.js
   // are loaded the same way because pool.js pulls the driver in (its type parsers), and db.js re-exports this module.
   const [{ default: pgDriver }, { pgPoolConfig }, { createPgDbx }] = await Promise.all([
     import('pg'),

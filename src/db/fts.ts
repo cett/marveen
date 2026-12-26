@@ -83,7 +83,7 @@ export function pgCandidateTsq(text: string): { sql: string; params: unknown[] }
 /**
  * The words of a text search (the list search, the verification and the phrase branch of the workspace search): ONE source
  * for which words count. A word is split on whitespace; a word with no token after the normalizer (fts_norm keeps letters
- * and digits only: `!!!`, `|`, `&`, `-`, `~`) is no word and drops out, as SQLite drops it. The test is the SQL normalizer
+ * and digits only: `!!!`, `|`, `&`, `-`, `~`) is no word and drops out. The test is the SQL normalizer
  * itself (`trim(fts_norm(word)) = ''`), never a TypeScript copy of it. `cond` is the condition of one word; the result is the AND
  * of the guarded conditions, TRUE for no word. A text of no token at all is decided by the candidate (empty), not here.
  */

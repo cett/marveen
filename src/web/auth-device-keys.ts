@@ -116,7 +116,7 @@ async function removeByHash(keyHash: string): Promise<void> {
 
 // Validate a presented raw key. Returns the device principal or null. Enforces
 // the opt-in expiry and debounces the last_used write to <= once per 60s. The
-// cache is hydrated lazily from SQLite so keys survive dashboard restarts.
+// cache is hydrated lazily from the database so keys survive dashboard restarts.
 export async function resolveDeviceKey(raw: string): Promise<DeviceKeyPrincipal | null> {
   if (!raw || !raw.startsWith(KEY_PREFIX)) return null
   const keyHash = sha256hex(raw)

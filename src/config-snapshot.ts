@@ -3,10 +3,10 @@
 // process, stored as a frozen copy.
 //
 // The constants config.ts computes from the overrides are evaluated at import time, so a setSystemConfig after the boot
-// does not reach them. That is not new: the SQLite cache has always been read once per process, and the restart flows
+// does not reach them. That is not new: the cache has always been read once per process, and the restart flows
 // re-run the bootstrap, which loads the snapshot again.
 
-/** A PostgreSQL install started without its snapshot: the process refuses (it must not read the SQLite file instead). */
+/** A PostgreSQL install started without its snapshot: the process refuses (it must not read another database instead). */
 export class ConfigSnapshotMissingError extends Error {
   constructor() {
     super('PostgreSQL install but no system_config snapshot: start through dist/index.js (the bootstrap loads it), '

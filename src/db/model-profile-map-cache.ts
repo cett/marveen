@@ -60,8 +60,7 @@ export function cachedModelProfileMapList(): ModelProfileMapRow[] | null {
 }
 
 /**
- * Load the cache through the facade (`dbx.all`: a plain SELECT, the same text on both engines). On the PG backend the
- * cache then belongs to that backend's epoch; on SQLite it belongs to the handle, as the synchronous load makes it.
+ * Load the cache through the facade (`dbx.all`: a plain SELECT). The cache then belongs to the backend's epoch.
  * If the backend was switched while the rows were read, they belong to nobody and are dropped.
  */
 export async function loadModelProfileMapCacheAsync(): Promise<void> {
@@ -75,9 +74,9 @@ export async function loadModelProfileMapCacheAsync(): Promise<void> {
 }
 
 /**
- * After a write, from an async writer: on the PG backend the row is read back with an awaited `dbx.get` and put in the
- * cache (only if the cache is live for this backend); on SQLite it is the synchronous read-back of cacheAfterModelProfileWrite.
- * Known limit on PG: two overlapping writers can leave the cache stale until the cross-process invalidation of P2-5;
+ * After a write, from an async writer: the row is read back with an awaited `dbx.get` and put in the cache (only if
+ * the cache is live for this backend).
+ * Known limit: two overlapping writers can leave the cache stale until the cross-process invalidation;
  * a test with one connection does not see it.
  * `ops` is the handle the read-back runs on: the transaction handle of a writer that has not committed yet (the outer
  * dbx is refused inside a transaction body on PG and would not see the uncommitted row). The cache then holds the

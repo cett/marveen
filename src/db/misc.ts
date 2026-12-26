@@ -19,8 +19,7 @@ export interface BackgroundTask {
   output: string | null
 }
 
-// The count check and the insert share one transaction. On SQLite the connection lock keeps a second caller's statements out
-// until COMMIT. On PostgreSQL a READ COMMITTED transaction alone does not stop two callers for one agent from both seeing
+// The count check and the insert share one transaction. A READ COMMITTED transaction alone does not stop two callers for one agent from both seeing
 // count < max, so the transaction takes the per-agent advisory lock (advisoryLockKeyed, prefix bgtask:) as its FIRST
 // statement: the second caller's count runs after the first one has committed its insert.
 export async function createBackgroundTaskAtomic(id: string, agentId: string, prompt: string, tmuxSession: string, maxConcurrent: number): Promise<BackgroundTask | null> {

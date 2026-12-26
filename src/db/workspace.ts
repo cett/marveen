@@ -15,7 +15,7 @@ import { advisoryKeyOf, advisoryLockKeyed, forUpdate, likeNoCase } from './diale
 import { likePrefix } from './like.js'
 import { blobToVectorLiteral, generateEmbedding, floatsToBlob } from './vector.js'
 import { logger } from '../logger.js'
-import { PG_FTS_CONFIG,PG_PHRASE_VERIFY_CHARS, pgRankSql, pgCandidateTsq, pgPhraseIn, pgWordsAnd } from './fts.js'
+import { PG_FTS_CONFIG, PG_PHRASE_VERIFY_CHARS, pgRankSql, pgCandidateTsq, pgPhraseIn, pgWordsAnd } from './fts.js'
 
 // -- PostgreSQL search (phase 3, c5; 6a W2) ----------------------------------------------------------------------------
 // The query is a tsquery over the generated index (migration 0006). The candidate is the position-free tsquery of the

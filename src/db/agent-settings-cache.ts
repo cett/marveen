@@ -19,8 +19,8 @@
 // `importAgentSettingsFromFile`, and fleet-transfer.ts's import loop). `deleteTenant` (db/observability.ts)
 // also deletes/retags rows directly on the raw connection as part of its own transaction -- it calls
 // `reloadAgentSettingsCache()` itself right after, so that bypass write is covered too.
-// `scripts/hooks/context-watchdog.py` reads the table directly via sqlite3 (a reader, not a writer, so
-// the cache rule is not broken by it, but the "database first" ordering still matters to it).
+// `scripts/hooks/context-watchdog.py` reads the table as a reader, not a writer, so the cache rule is not broken by it,
+// but the "database first" ordering still matters to it.
 //
 // Keyed by (agent_id, setting_key): unlike model_profile_map's single `profile_id` key, this table has a
 // composite key, so the cache is one `Map<string, AgentSettingRow>` keyed by a joined string; the
@@ -77,8 +77,7 @@ export function cachedAgentSettingsByKey(key: AgentSettingKey): Record<string, u
 }
 
 /**
- * Load the cache through the facade (`dbx.all`: a plain SELECT, the same text on both engines). On the PG backend the
- * cache then belongs to that backend's epoch; on SQLite it belongs to the handle, as the synchronous load makes it.
+ * Load the cache through the facade (`dbx.all`: a plain SELECT). The cache then belongs to the backend's epoch.
  * If the backend was switched while the rows were read, they belong to nobody and are dropped.
  */
 export async function loadAgentSettingsCacheAsync(): Promise<void> {
@@ -92,9 +91,9 @@ export async function loadAgentSettingsCacheAsync(): Promise<void> {
 }
 
 /**
- * After a write, from an async writer: on the PG backend the row is read back with an awaited `dbx.get` and put in the
- * cache (only if the cache is live for this backend); on SQLite it is the synchronous read-back of cacheAfterAgentSettingWrite.
- * Known limit on PG: two overlapping writers can leave the cache stale until the cross-process invalidation of P2-5;
+ * After a write, from an async writer: the row is read back with an awaited `dbx.get` and put in the cache (only if the
+ * cache is live for this backend).
+ * Known limit: two overlapping writers can leave the cache stale until the cross-process invalidation;
  * a test with one connection does not see it.
  * `ops` is the handle the read-back runs on: the transaction handle of a writer that has not committed yet (the outer
  * dbx is refused inside a transaction body on PG and would not see the uncommitted row). The cache then holds the

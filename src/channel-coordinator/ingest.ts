@@ -1,9 +1,7 @@
 // DB layer for the channel-coordinator.
 //
 // The coordinator is a SEPARATE process from the dashboard. Its database access goes through the async db facade (`dbx`), the
-// same seven functions on both backends: on SQLite the facade talks to this process's own connection
-// (opened by the coordinator boot, see boot.ts: WAL mode, so two processes can write the file as long as each sets
-// busy_timeout), on PostgreSQL it talks to the pool the boot made with the application role.
+// same seven functions: the facade talks to the pool the coordinator boot made with the application role.
 //
 // There is no tenant context in this process: the coordinator is the system. Every function therefore runs as ONE named system
 // job ('channel-coordinator-ingest', in BACKGROUND_JOBS): the two tables it owns are D2 (privileged only: no tenant, no agent and no

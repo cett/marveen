@@ -5,7 +5,7 @@
 // A leaf for config.ts: it imports nothing that imports config.ts (db/pg/url.ts, the snapshot modules and the loader only).
 // Keep it that way, or the snapshot would be set after config.ts has already evaluated.
 //
-// On an install on SQLite there is no PostgreSQL URL and the call does nothing. The load runs once per process; a failed load
+// With no PostgreSQL URL the call does nothing. The load runs once per process; a failed load
 // rejects with the same error on every call, so a caller cannot continue past it by calling again.
 import { capturePgCredentials, resolvePgUrl } from './db/pg/url.js'
 import { setConfigSnapshot } from './config-snapshot.js'

@@ -1,5 +1,5 @@
-// PostgreSQL error codes (src/db/pg/errors.ts) and the unique-violation matcher that now knows both drivers
-// (src/web/unique-violation.ts). The PostgreSQL errors here are the shape the pg driver produces, built by hand: no server.
+// PostgreSQL error codes (src/db/pg/errors.ts) and the unique-violation matcher (src/web/unique-violation.ts), PostgreSQL only.
+// The PostgreSQL errors here are the shape the pg driver produces, built by hand: no server.
 import { describe, expect, it } from 'vitest'
 import { isPgRetryable, isPgUniqueViolation, PG_ERROR, pgErrorCode } from '../db/pg/errors.js'
 import { parseInt8Safe } from '../db/pg/types.js'
@@ -16,7 +16,7 @@ describe('pgErrorCode', () => {
   })
 
   it('a Node system error code is not a SQLSTATE (EPIPE has five characters too)', () => {
-    for (const code of ['EPIPE', 'ECONNRESET', 'ETIMEDOUT', 'ENOENT', 'SQLITE_BUSY', '2305', '230505', '23505 ', '23-05', '23505'.toLowerCase().replace('3', 'x')]) {
+    for (const code of ['EPIPE', 'ECONNRESET', 'ETIMEDOUT', 'ENOENT', '2305', '230505', '23505 ', '23-05', '23505'.toLowerCase().replace('3', 'x')]) {
       expect(pgErrorCode(pgError(code))).toBeUndefined()
     }
   })
@@ -51,9 +51,8 @@ describe('parseInt8Safe', () => {
 })
 
 describe('isUniqueViolationOn', () => {
-  it('SQLite (unchanged): the column named in the message', () => {
-    expect(isUniqueViolationOn(sqliteError('UNIQUE constraint failed: dashboard_users.username'), 'dashboard_users.username')).toBe(true)
-    expect(isUniqueViolationOn(sqliteError('UNIQUE constraint failed: dashboard_users.email'), 'dashboard_users.username')).toBe(false)
+  it('a SQLite-coded error is no match on this build: the SQLite message is not read (no SQLite driver)', () => {
+    expect(isUniqueViolationOn(sqliteError('UNIQUE constraint failed: dashboard_users.username'), 'dashboard_users.username')).toBe(false)
     expect(isUniqueViolationOn(sqliteError('UNIQUE constraint failed: dashboard_users.username', 'SQLITE_CONSTRAINT_PRIMARYKEY'), 'dashboard_users.username')).toBe(false)
   })
 

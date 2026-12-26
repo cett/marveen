@@ -77,7 +77,6 @@ export async function logLedgerTurn(turn: LedgerTurnInput): Promise<boolean> {
  * The tenant narrowing of a NON-shared agent's ledger read, as an SQL fragment that starts with ` AND` and its parameters: rows with
  * no tenant (an unbound chat) or stamped with a tenant the agent serves. An agent that serves no tenant at all sees the unbound rows
  * only (an empty IN list is not valid SQL, and "no tenant served" must not read as "every tenant").
- * The same text on both engines: SQLite has no row-level security, so there it is the only narrowing there is.
  */
 function nonSharedTenantScope(served: readonly string[]): { sql: string; params: string[] } {
   if (served.length === 0) return { sql: ' AND tenant_id IS NULL', params: [] }

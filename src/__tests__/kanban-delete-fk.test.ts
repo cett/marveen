@@ -2,10 +2,9 @@
 //
 // Root cause: the pre-fix deleteKanbanCard issued two independent DML
 // statements (DELETE comments, DELETE card). When foreign-key enforcement
-// is enabled (`PRAGMA foreign_keys = ON`), deleting a parent card that
-// still has children with a non-null parent_id fails with
-// SQLITE_CONSTRAINT_FOREIGNKEY. Even with FK off (the default of the
-// earlier SQLite engine), orphaned children with a dangling parent_id are a data bug:
+// is enforced, deleting a parent card that still has children with a
+// non-null parent_id fails with a foreign-key violation (SQLSTATE 23503).
+// Even without the constraint, orphaned children with a dangling parent_id are a data bug:
 // they do not appear under any parent in hierarchy views and cannot be
 // reached via the parent relationship.
 //

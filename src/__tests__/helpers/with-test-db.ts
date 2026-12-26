@@ -6,8 +6,8 @@
 // It runs on PostgreSQL and needs a throwaway server: MARVEEN_PG_TEST_URL (an admin URL), or `npm run test:local`.
 // Without one every test of a file that calls useTestDb() FAILS (createPgTestDb throws); nothing is skipped.
 //
-// Before each test: every piece of state the db layer keeps outside the connection is reset (the transaction
-// lock and its scope, the db context carrier, the backend behind `dbx`), a database is cloned from the baseline
+// Before each test: every piece of state the db layer keeps outside the connection is reset (the db context carrier,
+// the backend behind `dbx`), a database is cloned from the baseline
 // template (pg-test-db.ts) and `dbx` is pointed at the PG adapter on a pool of that database (useDbxBackend). After
 // the test the pool is closed and the database dropped. One clone per test, not one per file with a TRUNCATE: the
 // measured cost of the two is the same (about 0.2 s a test on the development machine) and a clone cannot leak a row
@@ -18,14 +18,14 @@
 // model_profile_map, agent_settings) ARE filled, through the facade (load*Async), right after the switch and outside
 // any transaction; they belong to the backend epoch (cache-owner.ts), so the next test never reads this test's cache.
 
-import { beforeEach, afterEach, expect } from 'vitest'
+import { beforeEach, afterEach, expect, vi, type MockInstance } from 'vitest'
 import { dbx, type Dbx } from '../../db.js'
 import { useDbxBackend } from '../../db/facade.js'
 import { createPgDbx } from '../../db/pg/index.js'
+import { STRICT_OUTSIDE_CALL_MESSAGE } from '../../db/pg/dbx.js'
 import { loadSystemConfigCacheAsync } from '../../db/config-cache.js'
 import { loadModelProfileMapCacheAsync } from '../../db/model-profile-map-cache.js'
 import { loadAgentSettingsCacheAsync } from '../../db/agent-settings-cache.js'
-import { resetTxLockState } from '../../db/tx-lock.js'
 import { noteDbCall, resetDbContextForTest } from '../../db/context.js'
 import type { PgTestDb } from './pg-test-db.js'
 import { testPgRole, withDefaultSystemContext } from './pg-app-role.js'
@@ -49,13 +49,72 @@ export async function ambientInTx(run: () => Promise<unknown>): Promise<void> {
   await expect(run()).rejects.toThrow(STRICT_TX_ERROR)
 }
 
+/** One plain facade call (outer dbx, not a tx handle) that PostgreSQL refused because it was made inside a transaction body. */
+export interface StrictFacadeCall {
+  op: 'run' | 'get' | 'all' | 'exec' | 'tx'
+  /** The first 70 characters of the SQL text (empty for a `tx`, which has no SQL). */
+  sql: string
+}
+
+export interface StrictFacadeWatch {
+  /** The refused calls recorded since the watch started, in the order they were refused. */
+  calls(): StrictFacadeCall[]
+  /** The spy of one facade method (the call still goes through to the real method). */
+  spy(op: StrictFacadeCall['op']): MockInstance
+  /** Puts every facade method back. */
+  restore(): void
+}
+
+/**
+ * Watches the outer `dbx` methods (get, all, run, exec, tx) and records every call that the strict rule refuses: a plain
+ * facade call made inside a transaction body (db/pg/dbx.ts, STRICT_OUTSIDE_CALL_MESSAGE). The record is taken when the
+ * call's promise REJECTS, not when it is called, so a caller that swallows the error is still seen. The error is passed
+ * on unchanged, so the behaviour is the same as without the watch. A refused `tx` that carries an error already recorded
+ * from inside its body (the same Error object) is not recorded twice.
+ *
+ * `failWhen` (optional) makes a call whose SQL matches fail with 'lookup down' after the real call: a strict refusal
+ * still wins, so the watch records it and the caller sees the refusal, as without the failure injection.
+ *
+ * A zero list is only a claim when the watch can see a call: the harness test of each file asserts the call is recorded.
+ */
+export function watchStrictFacadeCalls(opts: { failWhen?: RegExp } = {}): StrictFacadeWatch {
+  const calls: StrictFacadeCall[] = []
+  const refused = new WeakSet<Error>()
+  const spies = new Map<StrictFacadeCall['op'], MockInstance>()
+  for (const op of ['run', 'get', 'all', 'exec', 'tx'] as const) {
+    const real = dbx[op] as unknown as (...a: unknown[]) => Promise<unknown>
+    const spy = vi.spyOn(dbx, op).mockImplementation(((...a: unknown[]) => {
+      const sql = typeof a[0] === 'string' ? a[0].slice(0, 70) : ''
+      const failing = opts.failWhen !== undefined && opts.failWhen.test(sql)
+      return real.apply(dbx, a).then(
+        (value) => {
+          if (failing) throw new Error('lookup down')
+          return value
+        },
+        (err: unknown) => {
+          if (err instanceof Error && err.message === STRICT_OUTSIDE_CALL_MESSAGE && !refused.has(err)) {
+            refused.add(err)
+            calls.push({ op, sql })
+          }
+          throw err
+        },
+      )
+    }) as never)
+    spies.set(op, spy as unknown as MockInstance)
+  }
+  return {
+    calls: () => calls,
+    spy: (op) => spies.get(op)!,
+    restore: () => { for (const s of spies.values()) s.mockRestore() },
+  }
+}
+
 /**
  * Reset the db layer state that lives outside the connection. This includes the backend behind `dbx`: a test that
  * pointed it at another implementation must not leave it there for the next test (a context leak between tests).
  */
 export function resetDbTestState(): void {
   useDbxBackend(null)
-  resetTxLockState()
   resetDbContextForTest()
 }
 

@@ -13,7 +13,6 @@
 //
 //   PostgreSQL  bootPgBackend({ migrateUrl: '' }): the serving pool on the application role, no migrate URL, so no DDL from
 //               this process and the owner credential is never read here (the same boot as the agent-tokens CLI).
-//   SQLite      otherwise: the unchanged initDatabase() chain.
 //
 // The whole run is inside the system job `regen-skills-cli`. `skills` is row-level-security class "tenant or privileged": a
 // run without that context sees the global skills only, none of the tenants' skills. The regen functions open their own
@@ -80,9 +79,8 @@ const GAP_LABELS: Record<SkillFileGapItem['kind'], string> = {
  * Lists what the database has and the disk has not, one line per item on stderr; returns how many, ALL of them.
  *
  * One rule on every backend: the ids of the global skills and of the default tenant are printed; the items of any other
- * tenant are only counted ("N item(s) of other tenants (not listed)"), with no id, no agent and no tenant name. On SQLite
- * the listing of global and default-tenant items is unchanged; the items of a non-default tenant, if there are any, were
- * named before and are counted now. On PostgreSQL the run reads across tenants as the system job, and a skill id of one
+ * tenant are only counted ("N item(s) of other tenants (not listed)"), with no id, no agent and no tenant name.
+ * On PostgreSQL the run reads across tenants as the system job, and a skill id of one
  * tenant is that tenant's data: the count tells the operator that the run is incomplete, the dashboard (per tenant) tells
  * which skills. The exit code and the total are unchanged. This bounds the GAP LISTS only: the write path's log
  * (`--force`, `--dry-run`) still names every skill, agent and path it writes or would write.

@@ -2,7 +2,7 @@
 
 The PostgreSQL preparation turned the db layer asynchronous one module at a time; every module under `src/db/` is on
 the facade now, except the exceptions listed under "What the facade does not cover" (the boot twins, the synchronous
-configuration caches, the `vec0` helpers, the OTel gauge reads). This page says how to write a database operation on it. The facade lives in `src/db/facade.ts`, its lock in
+configuration caches, the boot-only vector backfill, the OTel gauge reads). This page says how to write a database operation on it. The facade lives in `src/db/facade.ts`, its helpers in
 `src/db/tx-lock.ts`, the caller context in `src/db/context.ts`, the config cache in `src/db/config-cache.ts`.
 
 ## The rules
@@ -20,11 +20,12 @@ configuration caches, the `vec0` helpers, the OTel gauge reads). This page says 
    calls is only safe when something else guarantees a single caller (write down which, as the agent-state
    pilot does). That guarantee covers the context restart gate's own sweep only: `PUT /api/agent-state` can
    write the same key (`gate_run_state`) between the gate's read and its write.
-5. **A transaction body holds the connection lock.** Inside `dbx.tx(async (tx) => { ... })` use `tx.get/all/run/exec`
-   and nothing else that waits: no LLM call, HTTP request, file I/O or `sleep`. Every other statement on the
-   connection queues behind the open transaction. A transaction open longer than `DB_TX_WARN_MS` (default 2000,
-   0 turns it off) is logged with the line that opened it. A transaction inside a transaction is a `SAVEPOINT`;
-   `dbx.tx(fn, { mode: 'immediate' })` is `BEGIN IMMEDIATE`; the `mode` of a nested transaction is ignored,
+5. **A transaction body runs on a connection of its own.** Inside `dbx.tx(async (tx) => { ... })` use `tx.get/all/run/exec`
+   and nothing else that waits: no LLM call, HTTP request, file I/O or `sleep`. On PostgreSQL the body holds a pooled
+   client and the rows it writes until it ends. Other statements do not wait for the body as such; they wait only for a
+   row or an advisory lock the body holds. A transaction open longer than `DB_TX_WARN_MS` (default 2000, 0 turns it off)
+   is logged with the line that opened it. A transaction inside a transaction is a `SAVEPOINT`. `dbx.tx(fn, { mode: 'immediate' })`
+   has no effect on PostgreSQL (the mode is ignored, see `db/pg/dbx.ts`), and a nested transaction's `mode` is ignored
    because a savepoint joins the transaction that is already open.
 6. **Run inside a context.** `runAs.system('job-name', fn)`, `runAs.tenant(tenantId, fn)`,
    `runAs.agent(agentId, tenantId, fn)` or, for the request kinds without a tenant, `runAs.admin(name, fn)`,
@@ -106,8 +107,8 @@ migrator. The federation module is not entirely synchronous: its other functions
 `deleteFederationConfigRaw`) are asynchronous; only the boot import is a twin.
 
 The rule: **a twin is called from the boot chain (`src/db/index.ts`, or the bootstrap helper that `startWebServer` calls) and from nowhere else.** A caller anywhere else would run on
-the raw connection beside the facade's transaction lock, which is what the facade exists to prevent, and which
-has no equivalent on PostgreSQL. `src/__tests__/db-boot-sync-twins.test.ts` enforces it for every twin at once:
+the raw connection, outside the facade's transaction. On PostgreSQL that is a connection of its own, so the call would
+not see or join the transaction it runs beside. `src/__tests__/db-boot-sync-twins.test.ts` enforces it for every twin at once:
 `BOOT_SYNC_TWINS` maps a twin to the only files that may mention it (its own module and its boot caller), and the
 test fails when any other production file does, or when a listed file no longer does (a stale row would
 permit a future caller). A twin carries a `// @boot-sync-twin` line above its declaration and the test checks the table against those tags, so a deleted row fails too. A new twin is a tag and one more row in that table, not a new guard test. A later step makes
@@ -194,12 +195,12 @@ debounced `last_seen` write (`touchAuthSessionLastSeen` returns the changed-row 
 **One transaction across two modules (ambient, today; explicit `tx` handle, phase 2).** When a unit of work needs
 functions of two modules to commit or roll back together (the idea promotion, `promoteIdeaToKanban` in `db/kanban.ts`:
 the card rows go through the `tx` handle, `updateIdeaWithStatusLog` of `db/misc.ts` is called inside the same body), ONE
-`dbx.tx(async (tx) => { ... })` is opened and the other module's function is called inside it. On SQLite this works because the transaction scope travels with the call chain (an `AsyncLocalStorage`): a
+`dbx.tx(async (tx) => { ... })` is opened and the other module's function is called inside it. On the retired SQLite engine this worked because the transaction scope travelled with the call chain (an `AsyncLocalStorage`): a
 `dbx.get/all/run/exec` issued by those functions while the body runs goes straight through on the open connection (it
 does not queue behind the lock it is already inside), and a `dbx.tx` inside them is a SAVEPOINT of the open transaction,
 so an error in the inner part undoes only the inner part. The rule for the functions that take part: they use `dbx` as
 usual and neither know nor check whether they run inside a transaction, and they do no file, HTTP or model work (the
-transaction lock is held for as long as the body runs). The limit: this is ambient, not explicit. On PostgreSQL a
+transaction stays open for as long as the body runs). The limit: this is ambient, not explicit. On PostgreSQL a
 transaction is a pooled client, and a function that does not receive that client would run on another connection,
 outside the transaction. So the participating functions will have to take an explicit `tx` parameter in phase 2;
 every such place carries a `TODO(phase2): tx handle` comment (today the idea write in `promoteIdeaToKanban`), and a
@@ -212,8 +213,8 @@ must not be used: a call on it (`get`, `all`, `run`, `exec` or a nested `tx`) re
 inside a savepoint body, not the handle of the enclosing transaction` (`PARENT_HANDLE_MESSAGE` in `src/db/tx-lock.ts`) and
 sends nothing to the connection. Why: there is one connection and the server has no notion of which handle sent a
 statement, so such a statement landed IN the open savepoint and was undone by its `ROLLBACK`, and a nested `tx` on the
-parent handle waits for ever for the lock the running savepoint holds. It was allowed and pinned before; it is the same on
-SQLite and on PostgreSQL, and it fails closed on both (`pg-dbx-flow.test.ts`, `pg/dbx.pg.test.ts`).
+parent handle waits for ever for the lock the running savepoint holds. It was allowed and pinned before; it fails closed on
+PostgreSQL (`pg-dbx-flow.test.ts`, `pg/dbx.pg.test.ts`).
 The check is exact, by the scope the call runs in: a handle of a deeper savepoint, the savepoint's OWN handle, a sibling
 savepoint that queues on the parent handle from the parent's own body, the parent handle AFTER the savepoint ended and a
 late call that still carries a finished savepoint are not refused. Not covered, by design: a statement started on the
@@ -230,9 +231,9 @@ synchronous").
 
 **The vault approvals.** The body of `consumeApproval`, `claimApproval` and `createApprovalOnce` holds database
 calls on the `tx` handle and pure policy, nothing else (no `fetch`, no file, no `setTimeout`, no model call): the
-transaction lock is held for as long as the body runs. The guarded `UPDATE ... WHERE` is the line that decides; the
-lock only keeps other FACADE callers out of the body, so the WHERE is the only protection against another
-connection or process (`approval-vault-statements.test.ts` breaks one condition per row, and runs a second writer
+transaction stays open for as long as the body runs. The guarded `UPDATE ... WHERE` is the line that decides. Nothing on
+PostgreSQL keeps another transaction out of the body, so the WHERE is the only protection against another connection or
+process (`approval-vault-statements.test.ts` breaks one condition per row, and runs a second writer
 between the deciding read and the write). The transaction modes are those of the synchronous transactions that
 were replaced: `consumeApproval` and `claimApproval` run in the default (deferred) mode, `createApprovalOnce` in
 `immediate` mode (an earlier plan said "all immediate"; that was a mistake, and the modes are pinned). The refusal
@@ -269,7 +270,7 @@ Three kinds of guard exist, and a statement about an `await` must say which one 
 - **The lint** (`no-floating-promises`, `no-misused-promises`, `await-thenable`). It fails the build for
   production code, but only where the Promise is visibly dropped or used as a value.
 - **A source pin** (a test that reads the file and expects `await` on every call line). It is the last resort where
-  the synchronous SQLite facade cannot show the difference: the logout `revokeSession` and the password-change
+  the synchronous facade of the retired SQLite engine cannot show the difference: the logout `revokeSession` and the password-change
   `revokeAllForUser` route calls are held this way and by the lint, and a behavioural test belongs to the step that
   moves the facade onto a pooled backend.
 
@@ -287,12 +288,12 @@ without overlap (and 2 of other shapes). None of the 60 is on a line with an `aw
 have found a missing `await` the four async rules miss, and the defensive `??` and `?.` of the codebase would
 drown it. It is NOT enabled; the four async rules stay the lint guard.
 
-## Accepted divergences between the two engines
+## Accepted divergences from the retired SQLite engine
 
-A behavior that differs on purpose, decided, with a cell on each engine that pins today's behavior (a change of either side
-turns a cell red, so it is a decision and not a surprise). SQLite goes away: the fork is PostgreSQL-only (a decision, not an
-intent; no install entry point creates or opens a SQLite install any more, see `docs/pg-provisioning.md`, "Upgrading an install
-that is still on SQLite"), and the synchronous SQLite code stays only for the tests until it is removed.
+Behaviours that differed on purpose, decided, with a cell on each engine that pinned the behaviour (a change of either side
+turned a cell red, so it was a decision and not a surprise). The SQLite engine is retired: the fork is PostgreSQL-only, and
+no install entry point creates or opens a SQLite install any more (see `docs/pg-provisioning.md`, "Upgrading an install
+that is still on SQLite"). The entries stay as the record of those decisions. Where an entry names a weakness that PostgreSQL has too (the skill-usage dedup, the check-then-act entries), that weakness still applies: the entry records a decision, it does not fix the code.
 PostgreSQL is the target and the better behavior wins where they differ.
 
 - **The username unique rule folds non-ASCII letters on PostgreSQL only.** SQLite: `dashboard_users.username` is
@@ -324,10 +325,10 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
 - **A failed fleet import can leave empty parent directories.** The staging step tracks only the deepest directory it
   created (`trackedMkdir`), so after a failed import the missing parent directories above it may remain, empty. In
   practice this is harmless: `~/.claude` always exists, and an empty directory changes no behaviour.
-- **The unique-violation helper covers both backends.** Creating a dashboard user twice in parallel answers 409 for the
+- **The unique-violation helper.** Creating a dashboard user twice in parallel answers 409 for the
   second request (`isUniqueViolationOn(err, 'dashboard_users.username')` in `admin-b2b.ts` and `auth.ts`), and only
   the first user becomes the global admin (one statement). The helper (`src/web/unique-violation.ts`) recognises
-  `SQLITE_CONSTRAINT_UNIQUE` on SQLite and SQLSTATE 23505 on PostgreSQL, checking the column in both cases.
+  SQLSTATE 23505 on PostgreSQL, checking the column.
   Phase 2 item B8.
 - **`PUT /api/import/sources/:id`** (`import-memories.ts`; not the fleet import) answers 500 when a concurrent request
   deletes the row between the read after `denySourceAccess` (`(await getImportSource(id))!`) and the write (an old
@@ -352,11 +353,11 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
   of 4000). The second look removes that, and `token-shadow.test.ts` pins it with 40 same-tick records. What remains: two
   overlapping first records of a new UTC day each rebuild the state from the table, and the later one discards what the
   first added, so the count can lag by the rows in flight until the next rebuild (the cap then moves later, by the
-  number of such rows). Under SQLite the `await`s are microtasks and separate HTTP handlers run in separate macrotasks,
-  so this is not reachable through HTTP today; on PostgreSQL it is.
+  number of such rows). On the retired SQLite engine the `await`s were microtasks and separate HTTP handlers ran in separate macrotasks,
+  so this was not reachable through HTTP; on PostgreSQL it is.
 - **`startAgentProcess` checks `isAgentRunning` before an `await`.** The check in `agent-process-spawn.ts` comes before
   `await recoverActivePlanFromHandoff` and the `kill-session` plus spawn after it, so two overlapping starts of one agent
-  both pass the check and the second `kill-session` kills the first one's new session. Under SQLite the `await` is only a
+  both pass the check and the second `kill-session` kills the first one's new session. On the retired SQLite engine the `await` was only a
   microtask (not measured, read from the source); on PostgreSQL it is a real window. Not covered by a test.
 - **One facade `await` is held by the type checker alone.** `resolveTenantDeliveryChats`
   (`src/web/schedule-runner.ts`) awaits `listChannelBindings`; dropping that `await` fails `tsc` (a Promise has no
@@ -375,9 +376,9 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
   unhandled rejection, as a synchronous throw in the (already asynchronous) tick did before. The skip ledger row
   (`appendTaskRun(...).catch(log)`) and every statement whose result is not used are held by `no-floating-promises`,
   not by a test.
-- **The skill-usage dedup is one `INSERT ... WHERE NOT EXISTS`, which holds on SQLite only.** `logSkillUsage`
+- **The skill-usage dedup is one `INSERT ... WHERE NOT EXISTS`, which is not enough on PostgreSQL.** `logSkillUsage`
   (`src/db/audit.ts`) skips a repeat of the same (agent, skill, session, source) inside 60 s. As a SELECT followed by
-  an INSERT two concurrent calls both wrote a row; as one statement the SQLite connection runs it as a unit, so
+  an INSERT two concurrent calls both wrote a row; as one statement the single SQLite connection ran it as a unit, so
   exactly one wins (`audit-async-writers.test.ts`, five concurrent calls). The dedup is a time window, not a unique
   key: on PostgreSQL under READ COMMITTED two such statements can still both insert, so phase 2 needs an advisory lock
   keyed by (agent, skill, session) or a bucketed unique key.
@@ -401,9 +402,9 @@ These are behaviours of the code today, listed so that nobody mistakes them for 
   read of its own, so a message created while it runs can show in the count of one peer and not in the last-message
   field of that peer. The synchronous version could not be interleaved. It is a dashboard sidebar; a snapshot read
   (one transaction, or a single statement with a window function) waits for phase 2 (item C12).
-- **`BEGIN IMMEDIATE` in `upsertBlackboard` is not observable on one connection.** The mode takes the write lock
-  at the start so that a second connection (another process) cannot make the read stale; with the single dashboard
-  connection the transaction lock already orders the callers, so no test can tell the modes apart.
+- **`BEGIN IMMEDIATE` in `upsertBlackboard` has no effect on PostgreSQL.** The mode is ignored there (`db/pg/dbx.ts`).
+  The write is ordered by the unique index on `agent_id` and by the `FOR UPDATE` read of the row (`writeBlackboardRow`
+  in `src/db/agents.ts`), so a second connection or process cannot make the read stale.
 - **`logToolCall` is held by the types, the lint and a driver-level test.** It writes through `upsertOtelSpan`
   (`src/db/observability.ts`, on `dbx` since the observability steps of the third wave), so a slow or failing
   `dbx.run` reaches it: `observability-memory-otel-facade.test.ts` pins that the call resolves only after the span is
@@ -456,12 +457,12 @@ The migration runner (`db-migrations-pg.ts`) and `config.ts` use their own conne
 lock. The channel coordinator is a separate process. Neither is serialized by `dbx.tx`.
 
 A write on the RAW connection (`db.prepare(...).run()`, `db.transaction(...)()`) is not serialized by the lock
-either. On the one SQLite connection it does not wait: while a `dbx.tx` is open (between its awaits) such a write
+either. On the retired single SQLite connection it did not wait: while a `dbx.tx` is open (between its awaits) such a write
 runs INSIDE that transaction, a raw transaction becomes a savepoint of it, and both are rolled back with it.
 `src/__tests__/approval-vault-statements.test.ts` pins this. The tenant delete (`deleteTenant` in
 `db/observability.ts`) was the last writer of `approvals` on the raw connection and is one `dbx.tx` now. What is left
 on the raw connection is the boot twins (`BOOT_SYNC_TWINS` in `src/__tests__/db-boot-sync-twins.test.ts`, each limited
-to its own module and its boot caller), the config and model-profile caches, the vector helpers that need `vec0`, the
+to its own module and its boot caller), the config and model-profile caches, the boot-only vector backfill, the
 synchronous gauge reads of `db/otel-gauges.ts` (counts and ages for the metric export, through `getDb()`), and
 the files of the db-outside-sql baseline (`scripts/db-outside-sql-baseline.json`, each with the reason it stays).
 `db-boot-sync-twins.test.ts` also pins that the modules which moved completely (`RAW_FREE_MODULES`) hold no
@@ -551,10 +552,10 @@ must report. The SQLite migration chain it used to be compared with was removed.
 ## The PostgreSQL adapter
 
 `createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. The production boot reaches it on a PostgreSQL
-install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and leaves
-it on the SQLite facade otherwise. What is different, and why:
+install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and, without it, leaves
+`dbx` unbooted. The table compares the retired SQLite facade with the adapter:
 
-| | SQLite facade | PostgreSQL adapter |
+| | Retired SQLite facade | PostgreSQL adapter |
 |---|---|---|
 | Concurrency | one connection, one FIFO lock: a transaction holds it from `BEGIN` to `COMMIT` | the pool: two transactions run side by side on two connections (`READ COMMITTED`), a conflicting `UPDATE` waits for the row |
 | `mode: 'immediate'` | `BEGIN IMMEDIATE` | ignored, a plain `BEGIN` |
@@ -579,7 +580,7 @@ transaction, so a connection that goes back to the pool carries nothing. The ada
 destroyed instead). The context is never set in the same statement as the work (no CTE around a statement): PostgreSQL does
 not promise the order in which a row-level policy and such a CTE are evaluated.
 
-**The price.** A lone statement is four round trips on a connection where SQLite has none; one plain round trip took about
+**The price.** A lone statement is four round trips on a connection where the retired SQLite engine had none; one plain round trip took about
 0.26 ms on a CI runner, so the context and the transaction wrapper cost roughly four times the bare round trip. The context
 is a statement of its own, not folded into the work, on purpose (see above). A transaction pays the `BEGIN`, the context and the `COMMIT` once.
 A hot path that runs several statements opens `dbx.tx` once and uses the handle; the hot paths (kanban, audit, tasks,
@@ -590,7 +591,7 @@ returns normally, `COMMIT` does not fail, the server answers with the command ta
 adapter checks the tag and rejects the transaction instead of reporting a success that did not happen. A failure that is
 meant to be survived goes in a nested `tx`.
 
-**Statement text.** The same text the SQLite facade takes: positional `?`, or one object for `@name` (the same name twice
+**Statement text.** The same text the retired SQLite facade took: positional `?`, or one object for `@name` (the same name twice
 binds once). The translator to `$n` is a scanner: quoted text, quoted identifiers, `--` and nested `/* */` comments, `E''`
 strings and dollar-quoted bodies are data. It refuses `?` and `@name` in one statement, a native `$n`, a parameter count
 that does not match and a missing name. It does not translate the jsonb operators `?`, `?|`, `?&` (write
@@ -602,7 +603,7 @@ absolute-value prefix `@x` must be written `abs(x)`. SQLite's `?NNN`, `:name` an
 `idle_in_transaction_session_timeout` (60 s), the wait for a free connection (10 s) and the pool size (10), each with an
 environment variable (`DB_PG_STATEMENT_TIMEOUT_MS`, `DB_PG_LOCK_TIMEOUT_MS`, `DB_PG_IDLE_IN_TX_TIMEOUT_MS`,
 `DB_PG_CONNECT_TIMEOUT_MS`, `DB_PG_POOL_MAX`; 0 switches a timeout off, an invalid value is ignored with a warning). A
-transaction open longer than `DB_TX_WARN_MS` is logged with where it was opened, as on SQLite. `pgErrorCode(err)` returns
+transaction open longer than `DB_TX_WARN_MS` is logged with where it was opened, as the retired SQLite facade did. `pgErrorCode(err)` returns
 the SQLSTATE (`23505` unique, `40001` serialization, `40P01` deadlock, `25P02` aborted transaction); the unique-violation
 check of the routes (`isUniqueViolationOn`) recognises both drivers, and for PostgreSQL needs the English server message
 (an expression index or a localized message is not matched and the error propagates).
@@ -637,14 +638,14 @@ function. The row counts are pinned in `seed-parity.pg.test.ts`, and the block's
 
 ### The synchronous caches on PostgreSQL
 
-`system_config`, `model_profile_map` and `agent_settings` are read synchronously from an in-memory cache. On SQLite the
-cache is loaded from the handle and belongs to that handle. On PostgreSQL there is no handle, so:
+`system_config`, `model_profile_map` and `agent_settings` are read synchronously from an in-memory cache. On the retired SQLite
+engine the cache was loaded from the handle and belonged to that handle. On PostgreSQL there is no handle, so:
 
 - the cache is loaded through the facade (`loadSystemConfigCacheAsync`, `loadModelProfileMapCacheAsync`,
   `loadAgentSettingsCacheAsync`); `useTestDb` does it right after the switch, outside any transaction;
 - the owner of a fill is the BACKEND: `dbxBackendEpoch()` counts every `useDbxBackend` call, and a cache filled under
   one epoch is not served under another (`src/db/cache-owner.ts`). A cache that belongs to the previous test's database is
-  never read by the next test. On SQLite the owner stays the handle, byte for byte as before;
+  never read by the next test;
 - a reader with nothing loaded throws `cache not loaded in PG mode: call load...CacheAsync()` instead of a `TypeError`
   on the missing handle;
 - a write reads its row back through `dbx.get` and awaits it (`cacheAfter...WriteAsync`). A read-back that finishes after
@@ -652,9 +653,7 @@ cache is loaded from the handle and belongs to that handle. On PostgreSQL there 
   cache.
 
 Known limit: a load that races a write on the same epoch can leave the cache one write behind. It only happens at boot,
-the same class as overlapping writers; cross-process invalidation belongs to the boot-chain step. A few synchronous
-reload call sites outside the cache modules still use the SQLite handle; they move with the PostgreSQL port of those
-modules.
+the same class as overlapping writers; cross-process invalidation belongs to the boot-chain step.
 
 ### Which files run as the serving role
 
@@ -675,6 +674,6 @@ and a thrown-error assertion on a converted call (`expect(() => f()).toThrow()` 
 ### Dialect notes for module SQL
 
 SQLite-only spellings (`rowid`, `INSERT OR`, `GLOB`, `COLLATE NOCASE`, `AUTOINCREMENT`, `PRAGMA`) do not run on
-PostgreSQL. A raw `LIKE` folds ASCII case on SQLite and does not on PostgreSQL, so a query uses `likeNoCase()` or
+PostgreSQL. A raw `LIKE` is case-sensitive on PostgreSQL (the retired SQLite engine folded ASCII case), so a query uses `likeNoCase()` or
 `searchNoCase()` from `db/dialect.ts`; `GROUP_CONCAT(DISTINCT x)` is spelled by `groupConcatDistinct()`. No ratchet
 counts these spellings any more: the tests on PostgreSQL are what catches them.

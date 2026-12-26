@@ -4,7 +4,7 @@ import { likeContains } from './like.js'
 import { runAs } from './context.js'
 import { blobToVectorLiteral, floatsToBlob, generateEmbedding } from './vector.js'
 import { logger } from '../logger.js'
-import { PG_FTS_CONFIG,PG_PHRASE_VERIFY_CHARS, pgCandidateTsq, pgPhraseIn } from './fts.js'
+import { PG_FTS_CONFIG, PG_PHRASE_VERIFY_CHARS, pgCandidateTsq, pgPhraseIn } from './fts.js'
 
 export type ArtifactKind = 'html' | 'markdown' | 'json' | 'text' | 'binary'
 

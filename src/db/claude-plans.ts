@@ -48,9 +48,9 @@ export interface ActivePlanForAgent {
   lastHeartbeat: number
   /** True when plan_id no longer resolves in claude_plans_registry (the
    *  registry mirror and the binding fell out of sync). Unreachable through
-   *  this module's own write paths -- this connection enforces `PRAGMA
-   *  foreign_keys`, so activatePlanForAgent() itself rejects an unknown
-   *  plan_id -- kept as a defensive read-time fallback for a row created by
+   *  this module's own write paths -- the foreign key makes
+   *  activatePlanForAgent() itself reject an unknown plan_id -- kept as a
+   *  defensive read-time fallback for a row created by
    *  a direct DB edit bypassing this module. */
   planUnresolved: boolean
 }
@@ -90,23 +90,17 @@ export async function upsertClaudePlanRow(plan: ClaudePlanInput): Promise<void> 
 // Replace the whole registry mirror in one transaction -- mirrors the file
 // side's read-modify-write-full-array shape (writeClaudePlans), so the two
 // never partially diverge mid-write.
-// Explicit cascade, children-before-parent: the SQLite driver
-// enforces `PRAGMA foreign_keys` ON by default (verified empirically -- the
-// "foreign_keys is off for this connection, as elsewhere in this schema"
-// comment on other tables, e.g. 0041_confluence_source_type.sql, predates
-// whatever dependency bump changed that default, or those tables simply
-// never hit an order that would surface it). Deleting the registry row
-// before its agent_active_plans children would throw SQLITE_CONSTRAINT_
-// FOREIGNKEY here, so -- unlike the older tables' comments suggest -- this
-// table's cascade has to run in FK-safe order for real, not just for
-// documentation. Whatever a replace leaves out of claude_plans_registry,
-// agent_active_plans cannot keep pointing at either.
+// Explicit cascade, children-before-parent: agent_active_plans references
+// claude_plans_registry, and the foreign key is checked per statement, so
+// deleting the registry row before its children would fail. This table's
+// cascade therefore runs in FK-safe order. Whatever a replace leaves out of
+// claude_plans_registry, agent_active_plans cannot keep pointing at either.
 export async function replaceClaudePlanRows(plans: ClaudePlanInput[]): Promise<void> {
   await dbx.tx(async (tx) => {
     // Upsert-in-place for rows that persist (never a delete+reinsert of the
     // SAME id -- a persisting parent's transient absence within this
     // transaction would itself violate FK for a still-valid child, since
-    // SQLite checks foreign keys per-statement, not deferred to COMMIT).
+    // the foreign key is checked per statement, not deferred to COMMIT).
     // Only rows genuinely dropped from the incoming list get deleted.
     // Every statement runs on the transaction handle, none on dbx.
     const incomingIds = new Set(plans.map((p) => p.id))
@@ -138,7 +132,7 @@ export async function listClaudePlanRows(): Promise<ClaudePlanRegistryRow[]> {
 // handoff-recovery). Also refreshes activated_at + last_heartbeat, so an
 // agent re-activating the SAME plan it was already on still counts as a
 // fresh binding for staleness purposes. Throws if planId does not exist in
-// claude_plans_registry (this connection enforces `PRAGMA foreign_keys`) --
+// claude_plans_registry (the foreign key rejects it) --
 // every call site in this codebase wraps this best-effort (try/catch), since
 // a mirror-write failure must never break the real operation it rides along
 // with (rotation, blackboard write, handoff recovery).

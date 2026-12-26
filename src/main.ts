@@ -500,7 +500,7 @@ async function main(): Promise<void> {
   // during init. Required to close the fresh-startup race: a concurrent
   // startup will SIGTERM this process via acquirePortLock's binary-pattern
   // kill; without an early handler, default SIGTERM behavior terminates
-  // us mid-init with no chance to flush SQLite WAL or drop the pidfile.
+  // us mid-init with no chance to flush the database or drop the pidfile.
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
   process.on('uncaughtException', (err) => {
@@ -538,7 +538,7 @@ async function main(): Promise<void> {
     logger.info('Isolated mode (MARVEEN_STORE_DIR): skipping port takeover and lock acquisition')
   }
 
-  // Database (SQLite unless MARVEEN_PG_URL is set), tenant resolver, RBAC mode and file retirements: bootProcessDatabase
+  // Database (PostgreSQL, from MARVEEN_PG_URL), tenant resolver, RBAC mode and file retirements: bootProcessDatabase
   // (src/process-db-boot.ts). A failing PostgreSQL step throws here and main().catch ends the process.
   await bootProcessDatabase()
   startRbacModeRefresh()

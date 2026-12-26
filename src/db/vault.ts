@@ -468,13 +468,14 @@ export async function useUpApproval(id: string, p: ConsumeParams, now: number, r
 // changes the row. Nothing here creates, decides or re-opens an approval: it only stamps a row a person decided in
 // a dashboard session and the SAME agent's gate already reserved FOR THE OFFICIAL SENDER (a `gate-send-` ref: the
 // gate only writes that prefix when it read the call as gmail-send.py), a moment ago, and not sealed yet.
-// The SELECT that picks the candidate repeats these conditions, and inside one transaction on one connection (the
-// facade's transaction lock keeps every other facade caller out of the body) nothing can change between the two
-// statements, so a test through claimApproval() cannot tell the UPDATE's WHERE from the SELECT's. This WHERE is the
-// second line (a second connection or process would make it the only one), and adoptReservation() is exported so a
+// The SELECT that picks the candidate repeats these conditions. Nothing holds the rows between the two statements: on
+// PostgreSQL another transaction can change the row in between (READ COMMITTED), and then this WHERE is the only guard.
+// An UPDATE that waits for a row another transaction has changed re-checks its WHERE against the new version, so of two
+// racers exactly one matches. A test through claimApproval() cannot tell the UPDATE's WHERE from the SELECT's, and
+// adoptReservation() is exported so a
 // test can run it alone against rows that break one condition.
 // A function, not a constant: the LIKE is built per dialect (likeNoCase), and the backend can be switched after this
-// module loaded. The ref prefix match ignores ASCII case on both engines, as SQLite's LIKE always did.
+// module loaded. The ref prefix match ignores ASCII case.
 /**
  * The adoption write. Its WHERE repeats the reservation's conditions as a backstop: the reserved-row select before it is the
  * first filter, and this write holds for a direct call too (adoptReservation is exported). The two columns the backstop
