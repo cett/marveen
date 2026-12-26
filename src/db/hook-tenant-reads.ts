@@ -1,9 +1,8 @@
 // The reads (and the one write) of the tenant gates of the hooks, served from the serving backend.
 //
-// The tenant hooks (scripts/hooks/tenant-context.py, tenant-skill-gate.py) are stdlib Python without a database driver. On a
-// SQLite install they read the file themselves; on PostgreSQL they ask the dashboard through /api/v1/hooks/*, and this module
-// answers. It returns FACTS, never a verdict: the policy (what a message, a binding or a grant means for the gate) stays in
-// the hook (tenant_context_lib.py), so the rule exists once and the SQLite path is unchanged.
+// The tenant hooks (scripts/hooks/tenant-context.py, tenant-skill-gate.py) are stdlib Python without a database driver. They ask the dashboard through /api/v1/hooks/*, and this module answers. It returns FACTS, never a verdict:
+// the policy (what a message, a binding or a grant means for the gate) stays in the hook (tenant_context_lib.py), so the
+// rule exists once.
 //
 // ONE system job, `hook-tenant-reads`, for the three entry points. Why a system context: the tables are row-level secured by
 // tenant, and the facts are cross-tenant by nature (a message stamped with another tenant than the agent's current context,
@@ -202,11 +201,10 @@ export const recordHookContext = systemJob('hook-tenant-reads', async (agentId: 
 //
 // UNLIKE the tenant reads above the HANDOFF facts run in the REQUEST tenant context (no system job): they are not cross-tenant by
 // nature. The caller's own blackboard row, the latest blackboard rows, its open cards and its last outgoing message are read
-// through the row-level policies of the caller's tenant, so another tenant's rows never come back. (The SQLite hook read every
-// blackboard row of the fleet, a cross-tenant read that was never a feature.)
+// through the row-level policies of the caller's tenant, so another tenant's rows never come back.
 // The THRESHOLD is the exception: it is the agent's own operating setting, not tenant data, so it is read by the named system job
 // with a fixed filter (agent_id = the token's agent AND setting_key = context_restart_gate). A shared agent in a tenant context
-// then still sees its row stamped for another tenant (no silent fall back to the default), as the SQLite hook did.
+// then still sees its row stamped for another tenant (no silent fall back to the default).
 //
 // FACTS only, no text: the HANDOFF wording and every policy (threshold default, what counts as open work) stay in the hook.
 // Fixed SQL, bound parameters, hard LIMITs and string clips here too, so the answer is bounded whatever a row holds.
@@ -233,7 +231,7 @@ const clip = (v: unknown, max: number): string => String(v ?? '').slice(0, max)
 
 /** The facts the HANDOFF is built from, for ONE agent, in the caller's request tenant context. Pure reads. */
 export async function getWatchdogHandoffFacts(agentId: string): Promise<WatchdogHandoffFacts> {
-  // The number a card carries on the dashboard: the SQLite rowid, or the identity column `seq` in PostgreSQL (kanban.ts).
+  // The number a card carries on the dashboard: the identity column `seq` (kanban.ts).
   const numberCol = kanbanSeqColumn()
   const own = await dbx.get<{ task_ref: string | null; status: string; summary: string }>(
     'SELECT task_ref, status, summary FROM fleet_blackboard WHERE agent_id = ?', agentId,

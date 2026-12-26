@@ -9,7 +9,7 @@
 //   idle (sliding)  7 days  -- last_seen_at bumped on use, DB write debounced 60s
 //   absolute cap   30 days  -- from created_at, non-renewable => monthly re-login
 //
-// The cache is hydrated lazily from SQLite, so a session survives the frequent
+// The cache is hydrated lazily from the database, so a session survives the frequent
 // dashboard restarts / auto-updates (resolveSession re-reads the row on a cache
 // miss). Restart is treated as an in-memory reset only; the durable state is the
 // table.
@@ -88,7 +88,7 @@ function revoked(): void {
 
 // The table first, the cache after it (a revoke that deleted the cache entry first could see it put back by a
 // resolveSession whose table read still found the row). The cache step sits in a finally: a table delete that
-// rejects (SQLITE_BUSY) must not leave the entry resolving until its TTL while the caller gets the error. The
+// rejects must not leave the entry resolving until its TTL while the caller gets the error. The
 // evicted session re-reads the table on its next request, so a row that is still there is checked, not trusted.
 async function removeByHash(idHash: string): Promise<void> {
   try {

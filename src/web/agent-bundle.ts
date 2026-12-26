@@ -28,7 +28,7 @@ const TAR_EXEC_OPTIONS = { timeout: TAR_TIMEOUT_MS } as const
 // An "agent" on disk is the directory `agents/<name>/`. This module packs that
 // directory into a single self-describing `.tar.gz` so one (or a few) chosen
 // agents can be moved to another machine WITHOUT dragging the whole fleet or
-// the global SQLite DB (that is what scripts/backup.sh is for). The bundle is
+// the global database (that is what scripts/backup.sh is for). The bundle is
 // the unit a user downloads from the dashboard on machine A and uploads on
 // machine B.
 //

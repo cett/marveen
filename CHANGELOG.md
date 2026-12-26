@@ -11,6 +11,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### SQLite remnants are removed from the database layer and the texts
+
+- The unique-violation and id-taken checks recognize PostgreSQL errors only, and the unused lock and transaction-scope helpers of the old engine are gone. No behaviour change on PostgreSQL.
+- **[Ops]** The start refusal of an install without a usable PostgreSQL URL no longer suggests a way back to SQLite, which this build does not have. When it refuses, and with which exit code, is unchanged.
+- **[Docs]** The database guide, the operations guide and the code comments describe PostgreSQL as the only engine.
+
 ### The db codemod is removed
 
 - **[Tools]** `tools/codemod` is gone, with its CI self-test step and its row in the `tools/qa/t1.mjs` table. It moved test files off the retired SQLite handle, and no source or script calls the methods it rewrote (`db.prepare(`, `getDb(`) any more. The CI job names are unchanged. Tooling only, no runtime change.

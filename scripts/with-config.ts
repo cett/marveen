@@ -1,7 +1,7 @@
 // The one way to run the scripts that load config.ts (phase F1). Usage: tsx scripts/with-config.ts <name> [args...]
 //
 // config.ts evaluates its system_config overrides at import time, so on a PostgreSQL install the snapshot must be set before
-// a script is imported. This runner does that: it loads the snapshot (ensureConfigSnapshot, a no-op on SQLite), then imports
+// a script is imported. This runner does that: it loads the snapshot (ensureConfigSnapshot, a no-op without a PostgreSQL URL), then imports
 // the named script, which sees its own name and its arguments as if it had been run directly.
 //
 // The name must be one of the scripts below: the runner is not a general loader. The database access of each script is

@@ -772,8 +772,8 @@ export async function tryHandleSkills(ctx: RouteContext): Promise<boolean> {
   const sqlAccessItem = path.match(/^\/api(?:\/v1)?\/skills\/sql\/([^/]+)\/access\/([^/]+)$/)
 
   // An agent/<agent>/ row is written by an admin who may write that agent (callerMayWriteAgent): ONE check for every
-  // non-GET route below, before any of them reads or writes. The checks further down do not hold an admin to its tenant,
-  // and SQLite has no row-level security. A decision on a revision counts as a write of its skill. A refusal is the
+  // non-GET route below, before any of them reads or writes. The checks further down do not hold an admin to its tenant.
+  // A decision on a revision counts as a write of its skill. A refusal is the
   // not-there answer. A fleet agent token is not an admin: its own narrowing is further down, unchanged.
   if (isAdmin && method !== 'GET') {
     const segment = (sqlSkillIdMatch ?? sqlFilesBase ?? sqlFilesItem ?? sqlRevokeBase ?? sqlAccessBase ?? sqlAccessItem)?.[1]

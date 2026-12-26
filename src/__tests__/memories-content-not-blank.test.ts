@@ -46,7 +46,7 @@ describe('isBlankContent', () => {
   })
 })
 
-// ── the triggers of migration 0087 ───────────────────────────────────────────
+// ── the not-blank CHECK on memories.content (PostgreSQL baseline; a trigger pair on the retired SQLite engine) ──
 
 const here = dirname(fileURLToPath(import.meta.url))
 const PG_BASELINE = readFileSync(join(here, '..', 'migrations-pg', '0001_baseline.sql'), 'utf-8')

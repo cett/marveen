@@ -5,34 +5,30 @@
 // PostgreSQL the facade call would be another connection and another transaction: the shadow-id SELECT would not see
 // the detach, the DELETE could commit in part (a shadow `memories` row without its import row, or the reverse), and the
 // read-then-write of the upsert would lose its atomicity. This test therefore watches the facade itself: while a
-// transaction scope is open, NOTHING may reach it (a nested dbx.tx included). Plus the atomicity that rests on it.
+// transaction body NOTHING may reach it (a nested dbx.tx included): a plain facade call there is refused by PostgreSQL's
+// strict rule, and the watch records the refusal. Plus the atomicity that rests on it.
 //
 // Privacy: neutral fixtures only (src-a, a.md).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import { dbx, insertImportSource, upsertImportMemory, deleteImportSource, wipeImportMemories } from '../db.js'
-import { currentTxScope } from '../db/tx-lock.js'
-import { ambientInTx, useTestDb } from './helpers/with-test-db.js'
+import { ambientInTx, useTestDb, watchStrictFacadeCalls, type StrictFacadeWatch } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 
 useTestDb()
 
 const NOW = 1_800_000_000
 
-interface FacadeCall { op: string; sql: string }
-let insideTx: FacadeCall[] = []
+let strict: StrictFacadeWatch | undefined
 
-/** Record every call that reaches the facade while a transaction scope is open. */
-function watchFacade(): void {
-  insideTx = []
-  for (const op of ['run', 'get', 'all', 'exec', 'tx'] as const) {
-    const real = dbx[op] as (...a: unknown[]) => Promise<unknown>
-    vi.spyOn(dbx, op).mockImplementation(((...a: unknown[]) => {
-      if (currentTxScope() !== undefined) insideTx.push({ op, sql: String(a[0]).slice(0, 70) })
-      return real.apply(dbx, a)
-    }) as never)
-  }
+/** Watch the facade from here on: every plain call made inside a transaction body is recorded. */
+function watchFacade(): StrictFacadeWatch {
+  strict?.restore()
+  strict = watchStrictFacadeCalls()
+  return strict
 }
+/** The plain facade calls made inside a transaction body since the watch started (each one was refused). */
+const insideTx = () => strict?.calls() ?? []
 
 async function source(id = 'src-a'): Promise<void> {
   await insertImportSource({
@@ -52,6 +48,14 @@ const abortOn = (name: string, event: string, table: string): Promise<void> =>
 beforeEach(() => { vi.restoreAllMocks() })
 afterEach(() => { vi.restoreAllMocks() })
 
+describe('the harness', () => {
+  it('sees a facade call made inside a transaction body (so zero below is not an empty claim)', async () => {
+    watchFacade()
+    await ambientInTx(() => dbx.tx(async () => { await dbx.run('SELECT 1') }))
+    expect(insideTx()).toEqual([{ op: 'run', sql: 'SELECT 1' }])
+  })
+})
+
 describe('deleteImportSource: every statement runs on the transaction handle', () => {
   async function seeded(): Promise<void> {
     await source()
@@ -64,7 +68,7 @@ describe('deleteImportSource: every statement runs on the transaction handle', (
     const ids = await shadowIds()
     watchFacade()
     expect(await deleteImportSource('src-a')).toBe(true)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('import_sources')).toBe(0)
     expect(await count('import_memories')).toBe(0)
     expect(await count('memories', "agent_id = 'import'")).toBe(0)
@@ -74,7 +78,7 @@ describe('deleteImportSource: every statement runs on the transaction handle', (
     await source()
     watchFacade()
     expect(await deleteImportSource('src-a')).toBe(true)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('import_sources')).toBe(0)
   })
 
@@ -101,7 +105,7 @@ describe('wipeImportMemories: every statement runs on the transaction handle', (
     const kept = (await dbx.get<{ id: number }>("SELECT memory_shadow_id AS id FROM import_memories WHERE source_id = 'src-b'"))!.id
     watchFacade()
     expect(await wipeImportMemories('src-a')).toBe(1)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('import_memories')).toBe(1)
     expect(await shadowIds()).toEqual([kept])
   })
@@ -110,7 +114,7 @@ describe('wipeImportMemories: every statement runs on the transaction handle', (
     await seeded()
     watchFacade()
     expect(await wipeImportMemories()).toBe(2)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('import_memories')).toBe(0)
     expect(await count('memories', "agent_id = 'import'")).toBe(0)
   })
@@ -130,7 +134,7 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
   it("added: 0 facade calls inside; the import row, the shadow row and the link are written", async () => {
     watchFacade()
     expect(await upsert('a.md', 'text a')).toBe('added')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('import_memories', 'memory_shadow_id IS NOT NULL')).toBe(1)
     expect(await count('memories', "agent_id = 'import'")).toBe(1)
   })
@@ -140,7 +144,7 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     const [shadow] = await shadowIds()
     watchFacade()
     expect(await upsert('a.md', 'new text')).toBe('updated')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await dbx.get('SELECT content FROM memories WHERE id = ?', shadow)).toEqual({ content: 'new text' })
   })
 
@@ -148,14 +152,14 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     await upsert('a.md', 'same text', 'hash-1')
     watchFacade()
     expect(await upsert('a.md', 'same text', 'hash-2')).toBe('updated')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
   })
 
   it('hash_match: 0 facade calls inside', async () => {
     await upsert('a.md', 'same text', 'hash-1')
     watchFacade()
     expect(await upsert('a.md', 'same text', 'hash-1')).toBe('hash_match')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
   })
 
   it('updated with a missing shadow row (the defensive branch): 0 facade calls inside; the shadow row is created and linked', async () => {
@@ -165,7 +169,7 @@ describe('upsertImportMemory: every statement runs on the transaction handle', (
     expect(await shadowIds()).toEqual([])
     watchFacade()
     expect(await upsert('a.md', 'new text')).toBe('updated')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await count('memories', "agent_id = 'import'")).toBe(1)
     expect(await shadowIds()).toHaveLength(1)
   })

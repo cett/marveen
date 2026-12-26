@@ -1,13 +1,13 @@
 // The WRITES of the context watchdog hook (scripts/hooks/context-watchdog.py) in PostgreSQL mode, served from the serving backend.
 //
 // On every PostToolUse the hook records the call it just saw: one token_usage row, the agent.turn and model.call spans, and the
-// close of a finished turn's span. In PG mode it does not open the SQLite file (stale since the cutover); it sends ONE request
+// close of a finished turn's span. The hook does not open a database file; it sends ONE request
 // (`POST /api/v1/hooks/watchdog-record`) and this module does the writes. The same request answers the restart-gate threshold,
 // which the hook needs for the HANDOFF decision: the threshold is ALWAYS answered, whatever happened to the writes, because the
 // writes are best-effort telemetry and a bad span or a failed write must not cost the agent its HANDOFF.
 //
 // ONE system job, `hook-watchdog-record`. Why a system context: a shared agent's row is stamped by the SERVER, with the two resolvers
-// the SQLite hook mirrors (they differ on purpose): token_usage.tenant_id = resolveAgentTenant (0 tenants -> default, 1 -> that
+// (they differ on purpose): token_usage.tenant_id = resolveAgentTenant (0 tenants -> default, 1 -> that
 // tenant, many -> `_multi_`, the collector's stamp, so the collector's later pass over the same line is a no-op), otel_spans tenant =
 // resolveWriteTenant (the fresh tenant context, else the one tenant, else NULL). A request tenant context cannot write the stamp of
 // the other resolver (a `_multi_` row, a NULL tenant), so the writes run as the dashboard itself. The statements are FIXED text with
@@ -37,8 +37,7 @@ const FUTURE_SLACK_MS = 86_400_000
  * window would let an agent file a token_usage row (for its OWN agent id) into a month that is already rolled up, where the
  * monthly roll-up would count it again and the budget check and the cost views would read it. A session resumed after a long
  * pause still sends a recent line, so seven days back is generous; five minutes ahead covers clock skew. The usage VALUES stay
- * caller-asserted for the agent's own id (the same capability the agent had with the SQLite file); the collector, which reads
- * the transcripts, stays the authority.
+ * caller-asserted for the agent's own id; the collector, which reads the transcripts, stays the authority.
  */
 export const USAGE_PAST_WINDOW_MS = 7 * 86_400_000
 export const USAGE_FUTURE_SLACK_MS = 5 * 60_000
@@ -216,7 +215,7 @@ export const recordWatchdogTelemetry = systemJob('hook-watchdog-record', async (
     if (!span) { refuse(); continue }
     try {
       if (tenantOfSpans === undefined) tenantOfSpans = await spanTenant()
-      // Same upsert as upsertOtelSpan and the hook's SQLite statement (a closed span is never reopened: only end_ms, status and
+      // Same upsert as upsertOtelSpan (a closed span is never reopened: only end_ms, status and
       // attributes move), plus the guard neither has: the row is refreshed only when it is the caller's OWN, so an agent that
       // knows another agent's trace and span id cannot overwrite that span (0 changes -> refused, counted).
       const res = await dbx.run(`

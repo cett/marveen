@@ -1,9 +1,8 @@
 // The gate-audit write of the PreToolUse gates, served from the serving backend (POST /api/v1/hooks/gate-audit).
 //
 // The seven gates of scripts/hooks/gate_audit_lib.py (stdlib Python, no database driver) count every decision in
-// gate_decision_counts and file a 'deny' row in hook_audit_log. On a SQLite install the hook writes the file itself; in
-// PostgreSQL mode it sends ONE request and this module writes both, in ONE transaction: a deny row never exists without its
-// count, and a partial write is never acknowledged (the same semantic as the file writer).
+// gate_decision_counts and file a 'deny' row in hook_audit_log. The hook sends ONE request and this module writes both, in
+// ONE transaction: a deny row never exists without its count, and a partial write is never acknowledged.
 //
 // ONE named system job, `hook-gate-audit`. Why a system context: a gate process cannot resolve a tenant, so the SERVER stamps it
 // from the token's agent (resolveWriteTenant; NULL for a shared agent with no fresh context), and under row-level security a NULL tenant on hook_audit_log is writable by a

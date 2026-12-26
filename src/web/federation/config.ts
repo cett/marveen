@@ -220,8 +220,7 @@ export function abandonWindowMsForPeer(cfg: FederationConfig, system: string): n
 // the cache is reset in the continuation right after the awaited write: the
 // database commit, the system_config row cache and `cachedConfig` are all
 // updated before the write's promise resolves, so a request that starts after
-// the write resolved never serves a stale pre-write enabled/token state. On
-// SQLite the row cache changes synchronously with the commit. On PostgreSQL the
+// the write resolved never serves a stale pre-write enabled/token state. The
 // row is read back with an awaited query after the commit; that read is ordered
 // against the other reads of the same row (config-cache.ts), so an older read
 // that returns late cannot re-enable a document a later write disabled. The

@@ -74,8 +74,8 @@ export async function deleteVaultBinding(tenantId: string, vaultSecretId: string
 // Returns the bindings that were deleted (their targets are still needed by
 // the caller -- removeBindingsForSecret() -- to strip the env var from each
 // target MCP file before the row itself disappears). ONE statement: DELETE ... RETURNING hands back exactly the rows it
-// deleted. A SELECT followed by a DELETE in one transaction was enough on SQLite (the facade's transaction lock), but
-// on PostgreSQL (READ COMMITTED, no global lock) a binding written between the two was deleted without being returned,
+// deleted. A SELECT followed by a DELETE in one transaction is not enough on PostgreSQL (READ COMMITTED, no global
+// lock): a binding written between the two was deleted without being returned,
 // and its target MCP file kept the env var of a secret that no longer exists.
 export async function deleteVaultBindingsForSecret(tenantId: string, vaultSecretId: string): Promise<VaultBinding[]> {
   const rows = await dbx.all<VaultBindingRow>(

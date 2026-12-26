@@ -353,7 +353,7 @@ export async function updateMemory(
     // on the ordinary edit -- it cannot be used to decide whose cache went
     // stale. Only the row itself knows that.
     // FOR UPDATE on the first read: a concurrent edit of the same row waits here, so the reads below and the version record
-    // see the committed state the edit replaces (READ COMMITTED would let two edits read the same old content). SQLite: no-op.
+    // see the committed state the edit replaces (READ COMMITTED would let two edits read the same old content).
     const before = await tx.get<{ agent_id: string | null; category: string | null }>(`SELECT agent_id, category FROM memories WHERE id = ? ${forUpdate()}`, id)
 
     // Capture old state before the update so we can write a version record with
@@ -546,7 +546,7 @@ export interface MemoryNeighborRow {
 
 // Up to 5 strongest links in each direction (weight >= 0.75).
 export async function listMemoryNeighbors(id: number): Promise<MemoryNeighborRow[]> {
-  // SQLite forbids ORDER BY/LIMIT inside individual UNION ALL arms -- wrap each arm in a subquery
+  // ORDER BY/LIMIT inside an individual UNION ALL arm needs a subquery (a bare arm is a syntax error) -- wrap each arm in one
   return dbx.all<MemoryNeighborRow>(`
       SELECT * FROM (
         SELECT m.id, m.content, m.category, m.agent_id, ml.weight, 'outgoing' AS direction

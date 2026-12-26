@@ -3,37 +3,32 @@
 // transaction handle, and the audit row on the handle of its SAVEPOINT. On SQLite a call on the facade inside the body
 // lands in the same transaction anyway (one connection), so the behaviour alone cannot tell the handle from the
 // facade. On PostgreSQL the facade call would be another connection and another transaction: an orphan card, an idea
-// without its log row, an audit row for a card that rolled back. This test therefore watches the facade itself: while
-// a transaction scope is open, NOTHING may reach it (a nested dbx.tx included). Plus the atomicity that rests on it,
-// and the rule that an audit failure inside a body is thrown to its savepoint (rolled back and released), not
-// swallowed: a swallowed INSERT error would leave a PostgreSQL transaction aborted (25P02).
+// without its log row, an audit row for a card that rolled back. This test therefore watches the facade itself: inside
+// a transaction body NOTHING may reach it (a nested dbx.tx included; a plain facade call there is refused by PostgreSQL's
+// strict rule, and the watch records the refusal). Plus the atomicity that rests on it, and the rule that an audit
+// failure inside a body is thrown to its savepoint (rolled back and released), not swallowed: a swallowed INSERT error
+// would leave a PostgreSQL transaction aborted (25P02).
 //
 // Privacy: neutral fixtures only (agent-a, idea-1).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ambientInTx, testDbMode, useTestDb } from './helpers/with-test-db.js'
+import { ambientInTx, testDbMode, useTestDb, watchStrictFacadeCalls, type StrictFacadeWatch } from './helpers/with-test-db.js'
 import { refuseWrite } from './helpers/refuse-write.js'
 import { createKanbanCard, createKanbanSubtasks, deleteKanbanCard, promoteIdeaToKanban, createIdea, getKanbanCard } from '../db.js'
 import { dbx } from '../db.js'
-import { currentTxScope } from '../db/tx-lock.js'
 import { logger } from '../logger.js'
 
 useTestDb()
 
-interface FacadeCall { op: string; sql: string }
-let insideTx: FacadeCall[] = []
+let strict: StrictFacadeWatch | undefined
 
-/** Record every call that reaches the facade while a transaction scope is open; `failLookups` breaks the tenants lookup. */
-function watchFacade(failLookups = false): void {
-  insideTx = []
-  for (const op of ['run', 'get', 'all', 'exec', 'tx'] as const) {
-    const real = dbx[op] as (...a: unknown[]) => Promise<unknown>
-    vi.spyOn(dbx, op).mockImplementation(((...a: unknown[]) => {
-      if (currentTxScope() !== undefined) insideTx.push({ op, sql: String(a[0]).slice(0, 70) })
-      if (failLookups && /FROM (tenants|tenant_agent_availability|agent_tenant_context)/.test(String(a[0]))) return Promise.reject(new Error('lookup down'))
-      return real.apply(dbx, a)
-    }) as never)
-  }
+/** Watch the facade from here on. `failLookups` breaks the tenants lookup (a lookup failure must neither abort a write nor move the lookup into a body). */
+function watchFacade(failLookups = false): StrictFacadeWatch {
+  strict?.restore()
+  strict = watchStrictFacadeCalls(failLookups ? { failWhen: /FROM (tenants|tenant_agent_availability|agent_tenant_context)/ } : {})
+  return strict
 }
+/** The plain facade calls made inside a transaction body since the watch started (each one was refused). */
+const insideTx = () => strict?.calls() ?? []
 
 /**
  * The transaction control statements (BEGIN, COMMIT, SAVEPOINT, ROLLBACK TO, RELEASE) from now on, in one spelling.
@@ -106,6 +101,14 @@ function trackAuditHandleDepths(): number[] {
   return depths
 }
 
+describe('the harness', () => {
+  it('sees a facade call made inside a transaction body (so zero below is not an empty claim)', async () => {
+    watchFacade()
+    await ambientInTx(() => dbx.tx(async () => { await dbx.run('SELECT 1') }))
+    expect(insideTx()).toEqual([{ op: 'run', sql: 'SELECT 1' }])
+  })
+})
+
 describe('the audit rows are written on the handle of their own savepoint, not the transaction handle and not the facade', () => {
   it('the harness: an audit row written on the transaction handle is seen at depth 0', async () => {
     const depths = trackAuditHandleDepths()
@@ -140,7 +143,7 @@ describe('createKanbanSubtasks: the subtask rows, the comment and the audit rows
     await createKanbanCard({ id: 'p1', title: 'Parent' })
     watchFacade()
     const ids = await createKanbanSubtasks('p1', [{ title: 'A', assignee: 'agent-a' }, { title: 'B' }], 'bot')
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect((await audits('create')).filter((r) => ids.includes(r.entity_id)).map((r) => [r.agent_id, r.tenant_id])).toEqual([['agent-a', 'default'], ['system', 'default']])
   })
 
@@ -166,7 +169,7 @@ describe('promoteIdeaToKanban: the cards, the idea unit and the audit rows run o
     await addIdea()
     watchFacade()
     expect(await promote()).toBe(true)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect(await ideaRow()).toEqual({ status: 'kanban', kanban_id: 'k1' })
     expect(await statusLog()).toBe(1)
     expect((await audits('create')).map((r) => [r.entity_id, r.agent_id, r.tenant_id])).toEqual([['k1', 'agent-a', 'default'], ['k2', 'system', 'default']])
@@ -176,7 +179,7 @@ describe('promoteIdeaToKanban: the cards, the idea unit and the audit rows run o
     await addIdea()
     watchFacade(true)
     expect(await promote()).toBe(true)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect((await audits('create')).map((r) => r.tenant_id)).toEqual([null, null])
   })
 
@@ -217,7 +220,7 @@ describe('deleteKanbanCard: the delete and its audit row run on the handle', () 
     await createKanbanCard({ id: 'c1', title: 'One', assignee: 'agent-a' })
     watchFacade()
     expect(await deleteKanbanCard('c1')).toBe(true)
-    expect(insideTx, JSON.stringify(insideTx)).toHaveLength(0)
+    expect(insideTx(), JSON.stringify(insideTx())).toHaveLength(0)
     expect((await audits('delete')).map((r) => [r.entity_id, r.agent_id, r.tenant_id])).toEqual([['c1', 'agent-a', 'default']])
   })
 

@@ -32,7 +32,7 @@ export class TenantlessRoleError extends Error {
  * The ONE reading of "no tenant": null, undefined, or a string that is empty after JavaScript's trim() (spaces, tabs,
  * newlines, the no-break space and the other Unicode whitespace). Every judgment about a stored or given tenant uses it,
  * in JavaScript: the writers and the boot count read the value and decide here, never with a SQL TRIM, which strips
- * spaces only and differs between SQLite and PostgreSQL in what else it takes.
+ * spaces only.
  */
 export function isBlankTenant(tenantId: string | null | undefined): boolean {
   return tenantId == null || tenantId.trim() === ''

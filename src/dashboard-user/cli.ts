@@ -15,7 +15,6 @@
 //               The serving pool on the application role; no migrate URL, so no DDL from this process and the owner
 //               credential is never read here. The trust bound is the same as for every PostgreSQL CLI: whoever can read
 //               the install environment (the 0600 .env or the secret mount) is the machine owner.
-//   SQLite      otherwise: the unchanged initDatabase() chain.
 //
 // The whole command runs inside the system job `dashboard-user-cli`. This is the machine owner's command, and under
 // row-level security an empty context sees zero dashboard users: a blind run would print "token-only mode" from `list`,

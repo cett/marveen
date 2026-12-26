@@ -230,8 +230,8 @@ export async function logSkillUsage(
   // INSERT with an await between them, two concurrent calls for the same invocation both saw no row and both
   // wrote one (the sync driver made that sequence atomic before the facade).
   const tenantId = rowTenantId ?? await resolveWriteTenant(agentId)
-  // A missing session is matched with IS NULL and a given one with =, chosen when the SQL is built: the SQLite-only
-  // `session_id IS ?` is a syntax error on PostgreSQL.
+  // A missing session is matched with IS NULL and a given one with =, chosen when the SQL is built: `session_id IS ?`
+  // is a syntax error on PostgreSQL.
   const sessionCond = sessionId == null ? 'session_id IS NULL' : 'session_id = ?'
   // The (agent, skill) lock is the first statement of one transaction, then the same single INSERT ... WHERE NOT EXISTS: on
   // PostgreSQL two overlapping calls for one invocation would otherwise both see no row (READ COMMITTED) and both insert.

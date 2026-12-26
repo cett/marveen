@@ -8,8 +8,7 @@
 //   npm run dashboard-user -- sessions:clear [<username>]
 //   npm run dashboard-user -- security:reset
 //
-// THIS IS THE BREAK-GLASS PATH: it reaches the database of this install directly (SQLite, or PostgreSQL when MARVEEN_PG_URL
-// is set), with no HTTP and no auth gate, so it works even when the web login is misconfigured or unreachable. The operator
+// THIS IS THE BREAK-GLASS PATH: it reaches the database of this install directly (PostgreSQL, through MARVEEN_PG_URL), with no HTTP and no auth gate, so it works even when the web login is misconfigured or unreachable. The operator
 // can always run commands on the machine hosting the install, so "I can run this CLI" is the root credential -- when it is run
 // by the owner. Run inside an agent session, the mutating verbs (add, reset-password, remove, sessions:clear, security:reset) are
 // refused: exit 77, one stderr line, one audit row with the verb only. list is never refused; an owner terminal is unchanged.

@@ -26,7 +26,7 @@ import { logger } from '../logger.js'
 //
 // Trade-off the operator opts into: an isolated agent no longer sees the
 // shared fleet MEMORY.md; fleet-wide rules must reach it via CLAUDE.md or
-// shared SQLite memories instead.
+// shared memories instead.
 export function provisionMemoryBoundaryDir(dir: string): boolean {
   if (!existsSync(dir)) return false
   try {

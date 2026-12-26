@@ -164,7 +164,7 @@ export async function revokeApiToken(id: number, now: number, ops: SqlOps = dbx)
 
 /**
  * The per-name lock of the replacement paths, taken FIRST in their transaction, before the listing of the active rows.
- * SQLite keeps the one-active-row invariant with its write lock (BEGIN IMMEDIATE); PostgreSQL needs this key, or two calls
+ * The one-active-row invariant needs this key, or two calls
  * on a name with no active row both insert one. The key is the name, so two different names never wait for each other.
  */
 export async function lockApiTokenName(tx: Tx, name: string): Promise<void> {

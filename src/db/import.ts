@@ -99,7 +99,7 @@ async function deleteShadowMemories(ops: SqlOps, shadowIds: number[]): Promise<v
   await ops.run(`DELETE FROM memories WHERE id IN (${ph})`, ...shadowIds)
 }
 
-// The ANN index (vec0) is written through the raw handle of vector.ts, not through the facade, so it is kept
+// The vector index is written through the raw handle of vector.ts, not through the facade, so it is kept
 // OUT of the transaction bodies below: the callers drop the entries once the transaction has committed.
 async function dropVecEntries(shadowIds: number[]): Promise<void> {
   for (const id of shadowIds) await syncVecMemoryDelete(id)
@@ -249,12 +249,11 @@ export async function upsertImportMemory(
   if (isBlankContent(content)) return 'skipped_blank'
   // One transaction: the import row and its shadow `memories` row (and the link between them) are written
   // together; a failure half-way leaves no shadow row without its import row. The ANN entry of a shadow row
-  // whose text changed is dropped after the commit (vec0 is not on the facade, see dropVecEntries).
+  // whose text changed is dropped after the commit (the vector index is not on the facade, see dropVecEntries).
   let staleVecId: number | null = null
   // The row id is a function of the source and the path, so it is known before the transaction and keys its lock. Two first
   // writes of one file would both find no row and both insert; the second would hit the primary key. The lock is the first
-  // statement of the transaction, so the read below sees the first write once it has committed (PostgreSQL; SQLite has one
-  // connection and no lock).
+  // statement of the transaction, so the read below sees the first write once it has committed.
   const rowId = createHash('sha256').update(`${sourceId}:${filePath}`).digest('hex').slice(0, 16)
   const lock = advisoryLockKeyed('import:', rowId)
   const result = await dbx.tx(async (tx): Promise<'added' | 'updated' | 'hash_match'> => {

@@ -94,7 +94,7 @@ export async function replaceCostBudgets(tenantId: string, budgets: BudgetEntry[
 export async function migrateCostBudgetsFromFileAsync(filePath: string = costopsConfigPath()): Promise<number> {
   const entries = readBudgetFileEntries(filePath)
   if (entries === null) return 0
-  // the clock is passed in, as replaceCostBudgets does: unixepoch() is the SQLite spelling of it
+  // the clock is passed in, as replaceCostBudgets does, and is not read from the database
   const now = Math.floor(Date.now() / 1000)
   let migrated = 0
   for (const e of entries) {

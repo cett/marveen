@@ -189,7 +189,7 @@ one_file() {
 # Gates, hooks, settings and everything not classified: the Python tests run.
 for p in scripts/hooks/example-gate.py scripts/email-send-gate.mjs tools/qa/t1.mjs .github/workflows/ci.yml \
   package.json .claude/settings.json templates/settings.json.template seed-skills/example/SKILL.md \
-  seed-scheduled-tasks/example/task-config.json update.sh install.sh src/migrations/0001_example.sql \
+  seed-scheduled-tasks/example/task-config.json update.sh install.sh \
   src/__tests__/fixtures/example.json src/web/agent-scaffold-hooks.ts src/web/worker-hooks.ts \
   src/web/agent-scaffold.ts src/web/hook-registration-guard.ts src/security/secret-gate.ts src/prompt-safety.ts \
   src/web/example-settings.ts src/web/example-gate.ts src/web/useExampleHook.ts src/security/example.ts new-top-level/example.txt .env.example; do
@@ -198,14 +198,21 @@ done
 
 # The trees no Python test reads (the whole-tree checks over them run in ci-tree-guards.sh).
 for p in src/__tests__/example.test.ts src/__tests__/example-gate.test.ts src/web/routes/approvals.ts src/db/tasks.ts \
-  web/app.js web/lang/en.js docs/notes.md CHANGELOG.md README.md; do
+  web/app.js web/lang/en.js docs/notes.md CHANGELOG.md README.md src/migrations-pg/0001_example.sql src/db-migrations-pg.ts; do
   one_file false python "$p"
 done
 
 # A change to the harness settings or to what is installed from the repo also runs the shell tests and the slow gate cells.
 for p in .claude/settings.json templates/settings.json.template seed-skills/example/SKILL.md \
-  seed-scheduled-tasks/example/task-config.json update.sh src/migrations/0001_example.sql; do
+  seed-scheduled-tasks/example/task-config.json update.sh; do
   one_file true scripts "$p"
+done
+
+# The PostgreSQL migrations and their loader: no shell or Python test reads them, so the scripts group does not run for
+# them. The pg group does (every src/ file runs the PostgreSQL parity).
+for p in src/migrations-pg/0001_example.sql src/db-migrations-pg.ts; do
+  one_file false scripts "$p"
+  one_file true pg "$p"
 done
 
 # One gate file among many skipped ones is enough for the full run.

@@ -60,13 +60,12 @@ export async function setSystemConfig(key: string, value: string, source: string
  * `mutate` turns it into the next value, and the write is part of the same transaction. Two overlapping calls
  * therefore both land: the second sees what the first wrote. The cache follows the commit.
  *
- * SQLite: the connection's transaction lock is what serialises the calls (`mode: 'immediate'` is the lock taken up
- * front). PostgreSQL has no such lock (one connection per transaction, READ COMMITTED, `immediate` is ignored), and a
+ * PostgreSQL takes no lock across the calls (one connection per transaction, READ COMMITTED, `immediate` is ignored), and a
  * row lock cannot do it either, because the key may have no row yet: the first statement of the body is a
  * transaction-scoped advisory lock on the key, so a second call for the same key waits for the first to commit and
  * reads what it wrote. (Only the callers of this function are serialised: a plain `setSystemConfig` is a blind upsert.)
  *
- * `mutate` runs under the connection's transaction lock: pure code only, no I/O, no awaits. Returning `undefined`
+ * `mutate` runs inside that transaction, after the advisory lock on the key: pure code only, no I/O, no awaits. Returning `undefined`
  * leaves the row alone (no write, no `updated_at` bump). Resolves to whether a write happened.
  */
 export async function updateSystemConfig(

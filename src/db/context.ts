@@ -23,7 +23,7 @@
 //   - EXCEPT a background job (db/background-jobs.ts: systemJob, runAsAgentJob): it opens its context with
 //     `{ inheritTrace: false }`. A timer created inside a request keeps that request's context, trace included, so a tick
 //     that opened a plain nested `runAs` would write its rows under the trace of a request that is long over,
-//   - this store is independent of the transaction scope in tx-lock.ts and of the tenant request context.
+//   - this store is independent of the transaction scope (db/pg/dbx.ts) and of the tenant request context.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { logger } from '../logger.js'

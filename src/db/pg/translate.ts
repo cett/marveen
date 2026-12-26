@@ -10,7 +10,7 @@
 //                    by a letter or `_` (`@>`, `@ x`) is an operator. The PostgreSQL absolute-value prefix `@x` is
 //                    therefore not writable without a space; use abs(x),
 //   - `?` and `@name` in one statement, a native `$1` outside a literal, any count that does not match, a missing
-//     name: an error (the SQLite driver throws on the same mistakes, and a silently wrong statement is worse).
+//     name: an error (a silently wrong statement is worse).
 //
 // Not translated, on purpose: the jsonb operators `?` `?|` `?&` (use jsonb_exists / jsonb_exists_any / jsonb_exists_all;
 // they read as placeholders), `@?` (use jsonb_path_exists; it is refused with an error, because `@` followed by a

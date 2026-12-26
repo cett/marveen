@@ -190,6 +190,6 @@ describe('writers', () => {
     await row('agent/agent-a/twice', 'default')
     const err = await row('agent/agent-a/twice', 'default').then(() => null, (e: unknown) => e)
     expect(isSkillIdTakenError(err)).toBe(true)
-    expect(isSkillIdTakenError(new Error('UNIQUE constraint failed: skills.id'))).toBe(false)
+    expect(isSkillIdTakenError(Object.assign(new Error('duplicate key value violates unique constraint "skills_name_key"'), { code: '23505', constraint: 'skills_name_key', table: 'skills' }))).toBe(false)
   })
 })

@@ -16,7 +16,7 @@
 # re-derives the list from the Python and shell tests and fails on any path a test reads that this group does not cover):
 #   - the gate code and its tooling: scripts/**, tools/**, .github/**, and the package files
 #   - the harness settings and what is installed from the repo: .claude/**, templates/**, seed-skills/**,
-#     seed-scheduled-tasks/**, update.sh, src/migrations/**
+#     seed-scheduled-tasks/**, update.sh
 #   - the repo files that the tests read as text: CHANGELOG.md, README.md, docs/openapi.yaml, vitest.config.ts,
 #     web/**, src/__tests__/**, and the src/ files named by the ratchets and the static checks (listed below).
 #
@@ -65,11 +65,13 @@ files=$(git -c core.quotepath=false diff --no-renames --name-only "$base...$head
 in_scripts_group() {
   case "$1" in
     scripts/*|tools/*|.github/*|package.json|package-lock.json) return 0 ;;
-    .claude/*|templates/*|seed-skills/*|seed-scheduled-tasks/*|update.sh|src/migrations/*) return 0 ;;
+    .claude/*|templates/*|seed-skills/*|seed-scheduled-tasks/*|update.sh) return 0 ;;
     vitest.config.ts|CHANGELOG.md|README.md|docs/openapi.yaml) return 0 ;;
     web/*|src/__tests__/*) return 0 ;;
+    # src/migrations-pg/* and src/db-migrations-pg.ts are not listed: no shell or Python test reads them, and the pg group runs for
+    # every src/ file. The scripts group has no entry for the PostgreSQL migrations on purpose.
     src/agent-tokens.ts|src/api-error-catalog.ts|src/channel-coordinator-main.ts|src/config.ts) return 0 ;;
-    src/db-migrations.ts|src/db.ts|src/db/tasks.ts|src/generated/api.ts|src/otel-signals.ts) return 0 ;;
+    src/db.ts|src/db/tasks.ts|src/generated/api.ts|src/otel-signals.ts) return 0 ;;
     src/pane-state.ts|src/security/secret-gate.ts|src/skill-sync.ts|src/web/routes/static.ts) return 0 ;;
     src/web/update-checker.ts) return 0 ;;
   esac
@@ -79,7 +81,7 @@ in_scripts_group() {
 in_python_group() {
   case "$1" in
     # what Python tests read under src/, and the sources that define gates, hooks and settings
-    src/migrations/*|src/__tests__/fixtures/*) return 0 ;;
+    src/__tests__/fixtures/*) return 0 ;;
     src/__tests__/*) return 1 ;;
     src/*[Hh]ook*|src/*[Gg]ate*|src/*[Ss]ettings*|src/*scaffold*|src/security/*|src/prompt-safety.ts) return 0 ;;
     # not read by any Python test (the whole-tree checks over these run in scripts/ci-tree-guards.sh)

@@ -1508,8 +1508,7 @@ function dropBackups(tracker: WriteTracker): void {
  * config cache for the same reason.
  */
 async function reloadImportCaches(): Promise<void> {
-  // The async loaders read through the facade (the same SELECT on both engines); the synchronous reloaders read the
-  // SQLite handle, which does not exist on Postgres. Both only run after the transaction has ended.
+  // The loaders read through the facade. Both only run after the transaction has ended.
   await loadModelProfileMapCacheAsync()
   await loadAgentSettingsCacheAsync()
   await loadSystemConfigCacheAsync()
@@ -2061,7 +2060,7 @@ async function runImportFleet(
       // The row-level policy (required fields, enums, forced values) lives here; the SQL itself is in
       // db/fleet-transfer.ts.
       // labels first (FK dep for kanban_card_labels)
-      // M3: skip rows with missing required fields to avoid SQLite constraint errors -> 500
+      // skip rows with missing required fields to avoid constraint errors -> 500
       await importFleetRows('labels', (fleet.kanban?.labels ?? []).filter((label) => {
         const l = label as any
         if (!l.id || !l.name || breaksTableRules(l, ['color', 'created_at'])) { logger.warn({ id: l.id }, 'Fleet import: skipping label with missing required fields'); return false }

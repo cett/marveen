@@ -7,13 +7,12 @@
 //   npm run agent-tokens -- list
 //   npm run agent-tokens -- revoke <agent>
 //
-// It talks to the database of this install directly (SQLite, or PostgreSQL when MARVEEN_PG_URL is set), so it works with
+// It talks to the database of this install directly (PostgreSQL, through MARVEEN_PG_URL), so it works with
 // the dashboard stopped. The token files are written 0600 next to each agent's files; this command prints the agent, what
 // happened and the FILE, never a token (not on stdout, not on stderr, not in the log line, not in an error).
 //
 //   PostgreSQL  bootPgBackend({ migrateUrl: '' }): the serving pool on the application role, no migrate URL, so no DDL from
 //               this process and the owner credential is never read here (the same boot as the dashboard-user CLI).
-//   SQLite      otherwise: the unchanged initDatabase() chain.
 //
 // The whole command runs inside the system job `agent-tokens-cli`. api_tokens is row-level-security class A (the context
 // tenant, or a privileged role), so a run without that context sees ZERO rows, and for `issue` that is destructive, not

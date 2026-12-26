@@ -521,9 +521,8 @@ export async function decideSkillRevision(
       // BEFORE the real write (a read after the real write would read this proposal's own values). Two concurrent
       // activations of the same skill serialize on the row: the second one waits for the first to commit and then sees
       // its activation in the staleness read (stale_proposal) instead of reading the old state and overwriting the
-      // first. On serial SQLite the orders behave the same, so no test can tell them apart (a mutant that swaps them
-      // stays green); the ordering matters under Postgres READ COMMITTED (planned migration) and is on that migration's
-      // checklist. Every throw below rolls the writes back.
+      // first. On a serial connection the orders behave the same, so no test can tell them apart (a mutant that swaps them
+      // stays green); the ordering matters under PostgreSQL READ COMMITTED. Every throw below rolls the writes back.
       const content = revision.content ?? ''
       // The activation is the other writer of skills.content: a proposal over the ceiling (queued before it existed) is refused here, and
       // the throw rolls the whole decision back (the revision stays pending).
@@ -652,7 +651,7 @@ export interface BaselineResult {
 
 /**
  * Gives every skill that has no revision yet its first one: a 'baseline' row (seq 1, system actor 'baseline') with the
- * hash and the text it has now. The migration cannot do this (SQLite has no sha256), so it runs at boot. Idempotent:
+ * hash and the text it has now. The migration cannot do this, so it runs at boot. Idempotent:
  * a skill that already has a revision is left alone, so a second run writes nothing. A skill that fails is logged and
  * skipped; the others still get theirs and the boot goes on.
  */

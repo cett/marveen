@@ -53,7 +53,8 @@ describe('decision D3: the SQLite entry refuses on the install marker', () => {
     const message = (err as Error).message
     expect(message).toContain('store/.pg-installed')
     expect(message).toContain('Where the URLs live')
-    expect(message).toContain('unset MARVEEN_PG_URL and delete store/.pg-installed by hand')
+    expect(message).toContain('removing the URL does not change that')
+    expect(message).not.toMatch(/unset MARVEEN_PG_URL|go back to SQLite|run it on SQLite/)
     expect(message).not.toContain('postgres://')
   })
 

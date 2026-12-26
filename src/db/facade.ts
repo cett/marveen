@@ -2,7 +2,7 @@
 //
 // Every method returns a Promise. `dbx` is a thin delegate over a backend that the boot installs: the PostgreSQL adapter
 // (db/pg/dbx.ts), passed in by the caller, so this file never imports the driver. Until a backend is installed every call
-// is refused with DbxNotBootedError: this build has no SQLite fallback, so a call before the boot is a bug to see, not a
+// is refused with DbxNotBootedError: this build has no fallback database, so a call before the boot is a bug to see, not a
 // database to open.
 //
 // Rules of the surface:
@@ -10,8 +10,8 @@
 //  - a backend error propagates unchanged (same Error, same `code`) as a rejection,
 //  - the backend is resolved on EVERY call (`dbx` is a live binding): a module that imported `dbx` before a switch talks
 //    to the current backend, and a cached reference would keep talking to the previous one,
-//  - a transaction body holds the connection lock (the backend's business, see tx-lock.ts): only db calls in it, no
-//    LLM / HTTP / file I/O / sleep.
+//  - a transaction body runs on its own connection (on PostgreSQL, a pooled client) and holds the rows it writes until
+//    it ends: only db calls in it, no LLM / HTTP / file I/O / sleep.
 
 import { logger } from '../logger.js'
 

@@ -7,7 +7,7 @@ import { logger } from './logger.js'
 
 // The PostgreSQL migration runner: the numbered files of src/migrations-pg/ applied in order, each in ONE
 // transaction together with its schema_version row, under a session advisory lock. The production boot calls it on a
-// PostgreSQL install (src/db/pg-boot.ts); a SQLite install does not, and the PG tests build on it too.
+// PostgreSQL install (src/db/pg-boot.ts), and the PG tests build on it too.
 //
 // Rules, each one with a cell in the PG test:
 //   - a file is applied once: the second run changes nothing;
@@ -39,9 +39,8 @@ import { logger } from './logger.js'
 // and the schema_version row, which only a privileged context may write, run as the dashboard itself. The settings are
 // transaction-local, so they go with the COMMIT or ROLLBACK and never stay on a pooled connection.
 //
-// schema_version is the table the baseline (0001) creates, with the shape of the SQLite one (version, applied_at,
-// description, checksum): the schema parity test holds the two together, so the runner does not invent a second
-// shape. It is read before 0001 ran (no table yet means nothing applied) and the runner's own CREATE TABLE IF NOT
+// schema_version is the table the baseline (0001) creates (version, applied_at, description, checksum), so the runner
+// does not invent a second shape. It is read before 0001 ran (no table yet means nothing applied) and the runner's own CREATE TABLE IF NOT
 // EXISTS in each file's transaction only matters for a directory whose files do not create it (the runner tests).
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -257,7 +256,7 @@ async function currentTxid(client: pg.PoolClient): Promise<string> {
 }
 
 async function applyOne(client: pg.PoolClient, file: PgMigrationFile): Promise<void> {
-  // Loaded here and not at the top of the module: the facade module pulls in the pg driver, and a SQLite boot imports this
+  // Loaded here and not at the top of the module: the facade module pulls in the pg driver, and an import of this
   // file without ever using it (pg-boot-refusal pins that the driver stays unloaded). A runner call has a pool, so the
   // driver is there anyway. Before BEGIN, so a failed load is not a rolled-back file.
   const { PG_SET_CONTEXT_SQL, pgContextValues } = await import('./db/pg/dbx.js')

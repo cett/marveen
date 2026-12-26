@@ -104,6 +104,10 @@ describe('the SQLite entry guard (refusal helper)', () => {
     const { url } = await load()
     expect(() => url.assertSqliteEntryAllowed('initDatabase()')).toThrow(url.SqliteEntryRefusedError)
     expect(() => url.assertSqliteEntryAllowed('initDatabase()')).toThrow(/MARVEEN_PG_URL is set/)
+    // no advice to unset the URL and run on SQLite: this build has no SQLite engine to run on
+    let message = ''
+    try { url.assertSqliteEntryAllowed('initDatabase()') } catch (err) { message = (err as Error).message }
+    expect(message).not.toMatch(/[Uu]nset/)
   })
 
   it('the message never carries the URL or its password', async () => {

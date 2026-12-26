@@ -551,7 +551,7 @@ function installSignalHandlers(): void {
     logger.info({ sig }, 'channel-coordinator: shutting down')
     setTimeout(() => {
       releaseLock()
-      // the pool ends (PostgreSQL) or the file closes (SQLite) before the exit; a failing close must not keep the unit alive
+      // the pool ends before the exit; a failing close must not keep the unit alive
       void closeCoordinatorDb()
         .catch((err: unknown) => logger.warn({ err }, 'channel-coordinator: database close failed during shutdown'))
         .finally(() => process.exit(0))

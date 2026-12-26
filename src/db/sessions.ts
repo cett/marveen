@@ -188,7 +188,7 @@ export async function deleteDashboardUserKeepingLastAdmin(username: string): Pro
  *
  * A lock statement that leaves the target row out is killed by a TEXT pin in the test file, not by a behavioural cell:
  * it is behaviourally equivalent (killed by a text pin, behaviourally equivalent). The same holds for a lock statement
- * without ORDER BY on SQLite: the text pin is the only kill there, the PostgreSQL cells are the behavioural ones.
+ * without ORDER BY: the text pin is the only kill there, the PostgreSQL cells are the behavioural ones.
  */
 export async function lockAdminRows(tx: Tx, targetId: number): Promise<void> {
   await tx.all(`SELECT id FROM dashboard_users WHERE id = ? OR (role = 'admin' AND disabled = 0) ORDER BY id ${forUpdate()}`, targetId)

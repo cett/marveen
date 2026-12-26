@@ -5,9 +5,9 @@
 // text of nothing but U+200B passed `content.trim() === ''` and replaced a memory with something
 // nobody can see. The set below is the whitespace set plus those invisible characters.
 //
-// The same set is written out by hand in the memories.content triggers (migration 0087,
-// `trim(NEW.content, char(...))`), because SQLite cannot call this function. A test holds the two
-// lists equal, so changing one without the other fails.
+// The same set is written out by hand in the CHECK on memories.content of the PostgreSQL baseline
+// (src/migrations-pg/0001_baseline.sql, `btrim(content, ...)`). A test (blankSetDisagreement in
+// src/__tests__/helpers/pg-parity.ts) holds the two lists equal on the database, so changing one without the other fails.
 
 /** Invisible characters that `\s` does not match. */
 const INVISIBLE_CODE_POINTS: readonly number[] = [
