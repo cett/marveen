@@ -1,7 +1,7 @@
 // OTel H6a: the dashboard's HTTP server telemetry (src/otel-http.ts): the route template, the W3C trace id, what
 // is recorded (always the histogram, a span only for the slow and the failed), and the real server wiring.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import net from 'node:net'
 import http from 'node:http'
 import { getOtelTrace, upsertOtelSpan, closeOtelSpan } from '../db.js'
@@ -257,11 +257,13 @@ describe('instrumentHttpRequest on a real HTTP server', () => {
     const stranger = await serve((_req, res) => { res.writeHead(500); res.end('boom') }, false)
     try {
       await (await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { traceparent: `00-${tid}-00f067aa0ba902b7-01` } })).text()
-      await new Promise((r) => setTimeout(r, 30))
+      // The span is written to PostgreSQL after the response: wait for the row itself, not for a fixed time.
+      await vi.waitFor(async () => expect(await httpSpans()).toHaveLength(1))
       expect((await httpSpans()).map((s) => s.trace_id)).toEqual([`w3c-${tid}`])
       await seedDbx(dbx).run("DELETE FROM otel_spans WHERE operation = 'http.server'")
       await (await fetch(`http://127.0.0.1:${stranger.port}/api/overview`, { headers: { traceparent: `00-${tid}-00f067aa0ba902b7-01` } })).text()
-      await new Promise((r) => setTimeout(r, 30))
+      // The stranger's span must land too, or the negative check below would pass on an empty table.
+      await vi.waitFor(async () => expect(await httpSpans()).toHaveLength(1))
       expect((await httpSpans()).map((s) => s.trace_id).some((i: string) => i.includes(tid))).toBe(false)
     } finally {
       await new Promise((r) => server.close(r))

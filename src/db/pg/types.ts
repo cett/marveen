@@ -1,4 +1,4 @@
-// How rows come back from PostgreSQL, so the facade code (written for better-sqlite3 values) sees the same shapes:
+// How rows come back from PostgreSQL, so the facade code (written for the values of the earlier SQLite engine) sees the same shapes:
 //   - int8 (bigint columns, count(*), sum() of smallint or integer columns) as a JS number, CHECKED: a value beyond
 //     Number.MAX_SAFE_INTEGER throws instead of rounding (the driver default is a string). sum() of a bigint column and
 //     avg() of an integer or numeric column return numeric, which stays a string (see below; avg() of a double precision

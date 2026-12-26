@@ -52,9 +52,9 @@ elif [ "$OS" = "Linux" ]; then
     echo "systemd not available (WSL or container), using direct launch..."
     mkdir -p "$INSTALL_DIR/store"
     # The entry is src/index.ts (built to dist/index.js); the old src/web/serve.ts
-    # is gone. better-sqlite3 is unsupported under bun (oven-sh/bun#4290), and on
-    # some setups `node` on PATH actually resolves to bun -- so pick a real node
-    # (its --version starts with "v"; bun's does not) and run the built output.
+    # is gone. The dashboard is run on node, not bun, and on some setups `node` on
+    # PATH actually resolves to bun -- so pick a real node (its --version starts
+    # with "v"; bun's does not) and run the built output.
     NODE_BIN=""
     for cand in node nodejs; do
       cand_path="$(command -v "$cand" 2>/dev/null)" || continue
@@ -63,7 +63,7 @@ elif [ "$OS" = "Linux" ]; then
       esac
     done
     if [ -z "$NODE_BIN" ]; then
-      echo "ERROR: no real node found on PATH (bun cannot run better-sqlite3)." >&2
+      echo "ERROR: no real node found on PATH (a bun shim does not count)." >&2
       exit 1
     fi
     [ -f "$INSTALL_DIR/dist/index.js" ] || (cd "$INSTALL_DIR" && npm run build)

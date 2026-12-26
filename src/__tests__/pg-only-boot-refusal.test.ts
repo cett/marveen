@@ -18,7 +18,6 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, rmdirSync, symlinkSync } from 'node:fs'
-import Database from 'better-sqlite3'
 
 const ROOT = join(__dirname, '..', '..')
 const TSX = join(ROOT, 'node_modules', '.bin', 'tsx')
@@ -38,6 +37,19 @@ const dbFile = () => join(storeDir, 'claudeclaw.db')
 /** An unmarked SQLite install as the previous builds left it: a file in the store, nothing else. */
 function writeSqliteInstall(): void {
   writeFileSync(dbFile(), `SQLite format 3\0${CONTENT_SENTINEL}`)
+}
+
+/**
+ * A WAL-mode install as raw bytes: the header with the file format bytes 18 and 19 set to 2 (WAL), one page of 4096 bytes,
+ * and a row's text in the page. An open of such a file in WAL mode would create the -wal and -shm files beside it.
+ */
+function writeWalInstall(): void {
+  const header = Buffer.alloc(100)
+  Buffer.from('SQLite format 3\0', 'utf8').copy(header, 0)
+  header.writeUInt16BE(4096, 16)
+  header[18] = 2
+  header[19] = 2
+  writeFileSync(dbFile(), Buffer.concat([header, Buffer.from('\0row-a\0t\0', 'utf8')]))
 }
 
 async function load() {
@@ -95,22 +107,18 @@ describe('initDatabaseAsync: the four-row boot table', () => {
     expect(listing().filter((f) => f.endsWith('-wal') || f.endsWith('-shm'))).toEqual([])
   })
 
-  it('row 3 on a REAL WAL-mode database with data: refused, byte-identical, and neither -wal nor -shm appears (an open would create them)', async () => {
-    const real = new Database(dbFile())
-    real.pragma('journal_mode = WAL')
-    real.exec('CREATE TABLE t (v TEXT); INSERT INTO t VALUES (\'row-a\')')
-    real.close()
+  it('row 3 on a WAL-mode file with data: refused, byte-identical, and neither -wal nor -shm appears (an open would create them)', async () => {
+    writeWalInstall()
     const before = { sum: sha(dbFile()), files: listing() }
     expect(before.files.filter((f) => f.endsWith('-wal') || f.endsWith('-shm'))).toEqual([])
     const { db } = await load()
     await expect(db.initDatabaseAsync()).rejects.toMatchObject({ name: 'PgOnlyRefusedError', reason: 'sqlite-install' })
     expect(sha(dbFile())).toBe(before.sum)
     expect(listing()).toEqual(before.files)
-    // the data is still readable afterwards, and was not migrated (no schema_version table appeared)
-    const after = new Database(dbFile(), { readonly: true })
-    expect(after.prepare('SELECT v FROM t').all()).toEqual([{ v: 'row-a' }])
-    expect(after.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'schema_version'").get()).toEqual({ n: 0 })
-    after.close()
+    // the row bytes are still there, and nothing was migrated (no schema_version table name appeared in the file)
+    const bytes = readFileSync(dbFile())
+    expect(bytes.includes(Buffer.from('row-a', 'utf8'))).toBe(true)
+    expect(bytes.includes(Buffer.from('schema_version', 'utf8'))).toBe(false)
   })
 
   it('row 4: no URL and no file refuses with "not set" and creates nothing', async () => {

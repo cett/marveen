@@ -6,8 +6,7 @@ import { buildTmuxInvocation, sessionInList, SSH_OPTS } from '../web/ssh-tmux.js
 // config and routes its tmux calls through buildTmuxInvocation. These tests
 // lock the END-TO-END transport decision using the real functions (no db, no
 // tmux): a remote-configured agent must drive an `ssh` invocation, a local one
-// must stay on the bare tmux binary. (The loops themselves import db.js, whose
-// native better-sqlite3 binding is ABI-mismatched in this test runtime, so they
+// must stay on the bare tmux binary. (The loops themselves import db.js, so they
 // cannot be imported here -- but every primitive they call is covered.)
 
 const TMUX = '/usr/bin/tmux'

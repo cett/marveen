@@ -11,6 +11,17 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The db codemod is removed
+
+- **[Tools]** `tools/codemod` is gone, with its CI self-test step and its row in the `tools/qa/t1.mjs` table. It moved test files off the retired SQLite handle, and no source or script calls the methods it rewrote (`db.prepare(`, `getDb(`) any more. The CI job names are unchanged. Tooling only, no runtime change.
+
+### Install: no native database module step
+
+- **[Ops]** The installers and the start script no longer build or rebuild a native database module, and new Linux systemd units have no `ExecStartPre=` line.
+- **[Ops]** `scripts/ensure-native-modules.sh` stays as an empty script that succeeds. Units installed earlier still call it, and the update does not rewrite them. Do not delete it.
+- **[Ops]** `update.sh` no longer rebuilds the native database module, in the rollback paths either. An update that runs an older update script still reaches its rebuild line after the new dependencies are installed; with the package gone that line does nothing (`|| true`).
+- **[Ops]** `better-sqlite3`, `sqlite-vec` and `@types/better-sqlite3` leave `package.json` and the lockfile. No code in the product or the scripts loads them.
+
 ### The database layer keeps its PostgreSQL side only
 
 - The SQLite migration chain, its runner and the tests that compared the PostgreSQL schema with it are removed. The PostgreSQL schema is defined by `src/migrations-pg/` alone and is held by a catalog snapshot, pinned migration checksums and behaviour cells.

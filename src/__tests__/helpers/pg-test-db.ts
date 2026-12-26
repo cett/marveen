@@ -14,7 +14,7 @@
 // a real database takes, so a test database carries the schema_version rows of the files it was built from.
 //
 // int8 (bigint) comes back as a JS number, checked: a value beyond Number.MAX_SAFE_INTEGER throws instead of
-// rounding silently (the default driver returns a string, better-sqlite3 returns a number, and the facade code is
+// rounding silently (the default driver returns a string, the earlier SQLite driver returns a number, and the facade code is
 // written for numbers). Every other type keeps the driver's default parser.
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'

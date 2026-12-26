@@ -4,8 +4,8 @@
 // statements (DELETE comments, DELETE card). When foreign-key enforcement
 // is enabled (`PRAGMA foreign_keys = ON`), deleting a parent card that
 // still has children with a non-null parent_id fails with
-// SQLITE_CONSTRAINT_FOREIGNKEY. Even with FK off (the better-sqlite3
-// default), orphaned children with a dangling parent_id are a data bug:
+// SQLITE_CONSTRAINT_FOREIGNKEY. Even with FK off (the default of the
+// earlier SQLite engine), orphaned children with a dangling parent_id are a data bug:
 // they do not appear under any parent in hierarchy views and cannot be
 // reached via the parent relationship.
 //

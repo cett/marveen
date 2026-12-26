@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { writeAgentRemoteConfig, readAgentRemoteConfig, agentDir } from '../web/agent-config.js'
 
 // Exercises the persistence layer that backs `PUT /api/agents/:name/remote`.
-// The HTTP handler itself imports db.js (better-sqlite3, ABI-mismatched in this
-// runtime) so it cannot be loaded here, but writeAgentRemoteConfig is the whole
+// The HTTP handler itself imports db.js, which is not loaded here, but
+// writeAgentRemoteConfig is the whole
 // of its validate-and-persist logic.
 
 const TEST_AGENT = 'zz-remote-api-test-tmp'

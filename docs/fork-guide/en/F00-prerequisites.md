@@ -37,7 +37,7 @@ claude --version
 
 ### Node.js v20+
 
-The backend services require Node.js 20 or newer. The installer prefers `node@22` (stable ABI for `better-sqlite3`).
+The backend services require Node.js 20 or newer. The installer prefers `node@22` (`package.json` allows Node 20 to 23).
 
 **Verification:**
 

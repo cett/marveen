@@ -118,19 +118,17 @@ describe('ci.yml parity', () => {
   })
 })
 
-describe('preflight: the fresh-worktree eslint/codemod toolchain install', () => {
-  function worktree({ eslintInstalled = false, codemodInstalled = false } = {}) {
+describe('preflight: the fresh-worktree eslint toolchain install', () => {
+  function worktree({ eslintInstalled = false } = {}) {
     mkdirSync(path.join(tmp, 'tools', 'eslint', 'node_modules', '.bin'), { recursive: true })
-    mkdirSync(path.join(tmp, 'tools', 'codemod'), { recursive: true })
     if (eslintInstalled) writeFileSync(path.join(tmp, 'tools', 'eslint', 'node_modules', '.bin', 'eslint'), '#!/bin/sh\n')
-    if (codemodInstalled) mkdirSync(path.join(tmp, 'tools', 'codemod', 'node_modules'), { recursive: true })
     return tmp
   }
 
   it('runs npm ci for tools/eslint when its eslint binary is missing', () => {
     const root = worktree({ eslintInstalled: false })
     execFileSyncMock.mockImplementation(() => '')
-    const messages = preflight(root, false)
+    const messages = preflight(root)
     expect(execFileSyncMock).toHaveBeenCalledTimes(1)
     expect(execFileSyncMock).toHaveBeenCalledWith('npm', ['ci', '--prefix', path.join(root, 'tools/eslint'), '--ignore-scripts'], expect.objectContaining({ cwd: root }))
     expect(messages).toHaveLength(1)
@@ -139,25 +137,18 @@ describe('preflight: the fresh-worktree eslint/codemod toolchain install', () =>
   it('a second call is a no-op once the binary is there (idempotent)', () => {
     const root = worktree({ eslintInstalled: false })
     execFileSyncMock.mockImplementation(() => { writeFileSync(path.join(root, 'tools/eslint/node_modules/.bin/eslint'), '#!/bin/sh\n'); return '' })
-    preflight(root, false)
+    preflight(root)
     execFileSyncMock.mockClear()
-    const messages = preflight(root, false)
+    const messages = preflight(root)
     expect(execFileSyncMock).not.toHaveBeenCalled()
     expect(messages).toEqual([])
   })
 
-  it('does not touch tools/codemod without --ci', () => {
-    const root = worktree({ eslintInstalled: true, codemodInstalled: false })
-    preflight(root, false)
+  it('does not touch tools/eslint when its binary is already there', () => {
+    const root = worktree({ eslintInstalled: true })
+    const messages = preflight(root)
     expect(execFileSyncMock).not.toHaveBeenCalled()
-  })
-
-  it('--ci also installs tools/codemod when its node_modules is missing', () => {
-    const root = worktree({ eslintInstalled: true, codemodInstalled: false })
-    execFileSyncMock.mockImplementation(() => '')
-    const messages = preflight(root, true)
-    expect(execFileSyncMock).toHaveBeenCalledWith('npm', ['ci', '--prefix', path.join(root, 'tools/codemod'), '--ignore-scripts'], expect.anything())
-    expect(messages).toHaveLength(1)
+    expect(messages).toEqual([])
   })
 })
 

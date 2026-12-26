@@ -54,7 +54,7 @@ not stop the others.
   check, the 5 ratchets, the async lint of `src`, the async lint of the tests, its ratchet, and the full vitest suite.
 - `--ci` adds what the CI jobs run on top of that and needs no network: the CSS guard, the commit-subject check and
   the CHANGELOG check (both need `--base-sha`, they are skipped with a note without it), the two lint self-tests, the
-  codemod self-test, the shell tests and the python tests. `--build` also runs `npm run build`. `npm audit` and the
+  shell tests and the python tests. `--build` also runs `npm run build`. `npm audit` and the
   `security` job are not part of it.
 - Vitest: `full` (default) runs the whole suite through `scripts/vitest-guard.py` with a fresh `MARVEEN_STORE_DIR`
   and `HOME` (never the production store), one full suite at a time on the machine (a lock file under the OS temp
@@ -65,7 +65,7 @@ not stop the others.
   (the same rule as a PR in CI: the tests that reach the changed files, the whole suite only when the test
   configuration changed). `none` (also `--skip-vitest`) skips it. The choice is the QA agent's; t1 never picks it.
 - Preflight: a fresh worktree has no `tools/eslint/node_modules` (gitignored); t1 runs
-  `npm ci --prefix tools/eslint --ignore-scripts` once when it is missing (with `--ci` also `tools/codemod`) and says so.
+  `npm ci --prefix tools/eslint --ignore-scripts` once when it is missing and says so.
 - Parity: the first row, `ci-parity`, fails when a `run:` step of the `build-checks` or `test` job in `ci.yml` is
   neither covered by a t1 row nor on the commented exclusion list in `t1.mjs`, so a new CI step cannot quietly
   drift away from T1.
@@ -86,7 +86,7 @@ no commit).
 | `migrations` | the migration files the delta touches |
 | `touchesGateFiles` | any gate file touched (either path of a rename) |
 | `testsOnly`, `docsOnly` | every file is a test / every file is docs; false for an empty delta |
-| `depsChanged` | a `package.json` or `package-lock.json` (any directory, so `tools/eslint` and `tools/codemod` too) is in the delta, either path of a rename. Data only: the class stays `ci/tools`, and the lines of a lock file are not in `srcLinesChanged` (thousands of them would bury the number) |
+| `depsChanged` | a `package.json` or `package-lock.json` (any directory, so `tools/eslint` too) is in the delta, either path of a rename. Data only: the class stays `ci/tools`, and the lines of a lock file are not in `srcLinesChanged` (thousands of them would bury the number) |
 | `dirty` | a tracked file has an uncommitted change (the awaits are read from the working tree, the rest from the commits) |
 
 Classes, first matching rule wins: `migracio` (`src/migrations-pg/*.sql`), `kapu-fajl` (`scripts/hooks/` and

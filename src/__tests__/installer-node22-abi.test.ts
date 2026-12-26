@@ -5,30 +5,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // The 2026-08-03 bug: `install.sh` printed "Marveen sikeresen telepitve!" and the
-// dashboard never came up. `launchctl list` showed com.marveen.dashboard with no
-// pid and last exit status 1; store/dashboard.error.log was EMPTY and the real
-// cause sat in the stdout log:
+// dashboard never came up. Two steps of the same script disagreed about which
+// Node this install targets:
 //
-//   better_sqlite3.node was compiled against NODE_MODULE_VERSION 141.
-//   This version of Node.js requires NODE_MODULE_VERSION 127.
+//   * step "npm-install" ran `npm install` under WHATEVER `node` was on the
+//     operator's PATH -- v25/v26 on a current machine;
+//   * step "launchagent" then deliberately pinned the launchd units to brew
+//     node@22, because the generic `node` symlink auto-upgrades to new majors.
 //
-// Two steps of the same script disagreed about which Node this install targets:
-//
-//   * step "npm-install" (~line 528) runs `npm install` + `npm rebuild
-//     better-sqlite3 --build-from-source` under WHATEVER `node` is on the
-//     operator's PATH -- v25/v26 on a current machine, ABI 141.
-//   * step "launchagent" (~line 1106) then deliberately pins the launchd units
-//     to brew node@22 (ABI 127), for the documented reason that the generic
-//     `node` symlink auto-upgrades and breaks the prebuilt better-sqlite3.
-//
-// So the pin worked exactly as designed and the native module was built for the
-// wrong runtime anyway -- the services got a Node the module was never compiled
-// for. `channels` survived (no DB), the dashboard died on first require, and
-// because the token file is written on first successful boot, store/
-// .dashboard-token was never created either.
-//
-// The resolution of the service Node must therefore happen BEFORE the native
-// module is built, and the build must run under that Node.
+// So the pin worked exactly as designed and the dependencies were still prepared
+// for the wrong runtime. The resolution of the service Node must therefore happen
+// BEFORE the dependency step, and that step must run under that Node.
 
 const ROOT = join(__dirname, '..', '..')
 const MACOS = readFileSync(join(ROOT, 'install-macos.sh'), 'utf-8')
@@ -66,8 +53,9 @@ function stepBlock(src: string, step: string, nextStep: string): string {
 /**
  * Run the REAL npm-install step with `npm` stubbed by a script that records the
  * `node` it would resolve. Returns whichever node each npm invocation saw.
+ * `failOn` makes the stub exit 1 for that npm subcommand.
  */
-function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
+function runNpmInstallStep(failOn = ''): { code: number; out: string; nodes: string[] } {
   const dir = mkdtempSync(join(tmpdir(), 'marveen-nodeabi-'))
   const log = join(dir, 'resolved-node.log')
 
@@ -84,10 +72,9 @@ function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
     chmodSync(p, 0o755)
   }
 
-  // `npm` records which node it resolves through the PATH it was handed --
-  // that is precisely the runtime the native module gets compiled against.
+  // `npm` records which node it resolves through the PATH it was handed.
   const npm = join(generic, 'npm')
-  writeFileSync(npm, `#!/bin/bash\necho "$* -> $(node)" >> ${log}\nexit 0\n`)
+  writeFileSync(npm, `#!/bin/bash\necho "$* -> $(node)" >> ${log}\n[ "$1" = "${failOn}" ] && exit 1\nexit 0\n`)
   chmodSync(npm, 0o755)
 
   const script = [
@@ -136,16 +123,7 @@ function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
   return { code, out, nodes }
 }
 
-describe('install-macos.sh: the native module must be built for the SERVICE node', () => {
-  it('builds better-sqlite3 under node@22, not the generic node on PATH', () => {
-    const { nodes } = runNpmInstallStep()
-
-    const rebuild = nodes.find((l) => l.includes('rebuild') && l.includes('better-sqlite3'))
-
-    expect(rebuild, `npm rebuild never ran; saw: ${JSON.stringify(nodes)}`).toBeDefined()
-    expect(rebuild).toContain('node22')
-  })
-
+describe('install-macos.sh: the install must run under the SERVICE node', () => {
   it('installs dependencies under the same node the services will run', () => {
     const { nodes } = runNpmInstallStep()
 
@@ -153,6 +131,20 @@ describe('install-macos.sh: the native module must be built for the SERVICE node
 
     expect(install, `npm install never ran; saw: ${JSON.stringify(nodes)}`).toBeDefined()
     expect(install).toContain('node22')
+  })
+
+  it('runs no native rebuild, only the install and the build', () => {
+    const { nodes } = runNpmInstallStep()
+
+    expect(nodes.map((l) => l.split(' ')[0])).toEqual(['install', 'run'])
+  })
+
+  it('stops the install when npm install fails, before anything is built', () => {
+    const { code, out, nodes } = runNpmInstallStep('install')
+
+    expect(code).toBe(9)
+    expect(out).toContain('fail: npm install sikertelen')
+    expect(nodes.map((l) => l.split(' ')[0])).toEqual(['install'])
   })
 
   it('completes the step without tripping the ERR trap', () => {
@@ -163,15 +155,15 @@ describe('install-macos.sh: the native module must be built for the SERVICE node
     expect(code).toBe(0)
   })
 
-  it('resolves the service node BEFORE it compiles the native module', () => {
+  it('resolves the service node BEFORE it installs the dependencies', () => {
     // Source-level guard on the ordering itself: the launchagent step already
-    // pins the units to node@22, and that pin is worthless if the module was
-    // compiled earlier against something else.
+    // pins the units to node@22, and that pin is worthless if the dependencies
+    // were installed earlier under something else.
     const resolve = MACOS.indexOf('resolve_service_node() {')
-    const rebuild = MACOS.indexOf('npm rebuild better-sqlite3 --build-from-source')
+    const install = MACOS.indexOf('npm install --loglevel warn')
 
     expect(resolve, 'no resolve_service_node helper').toBeGreaterThan(-1)
-    expect(rebuild).toBeGreaterThan(-1)
-    expect(resolve).toBeLessThan(rebuild)
+    expect(install).toBeGreaterThan(-1)
+    expect(resolve).toBeLessThan(install)
   })
 })

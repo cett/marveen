@@ -92,10 +92,9 @@ for arg in "$@"; do
   esac
 done
 
-# Pin Node to the version the RUNNING dashboard service uses, so the native
-# better-sqlite3 rebuild yields a binding the service node can load. The old
+# Pin Node to the version the RUNNING dashboard service uses. The old
 # hardcoded nvm version disagreed with .nvmrc (22) and package.json engines
-# (<24); compiling for the wrong ABI crash-looped the service. Resolution:
+# (<24). Resolution:
 #   1) the node exe of the live dashboard process; 2) .nvmrc via nvm; 3) PATH node.
 resolve_service_node_dir() {
   local pid exe
@@ -118,7 +117,7 @@ resolve_service_node_dir() {
 NODE_PIN_DIR="$(resolve_service_node_dir || true)"
 if [ -n "$NODE_PIN_DIR" ] && [ -x "$NODE_PIN_DIR/node" ]; then
   export PATH="$NODE_PIN_DIR:$PATH"
-  echo -e "  ${DIM}Node pin: $(node -v) (matches the running dashboard, better-sqlite3 ABI)${NC}"
+  echo -e "  ${DIM}Node pin: $(node -v) (matches the running dashboard)${NC}"
 fi
 
 # Pidfile gate. The dashboard's /api/updates/apply creates
@@ -713,7 +712,6 @@ restore_old_version() {
     echo -e "${RED}HIBA:${NC} a visszaallitaskor az npm ci is sikertelen; a regi fuggosegek nincsenek visszarakva."
     ok=1
   fi
-  npm rebuild better-sqlite3 --build-from-source --silent 2>/dev/null || true
   if [ "$build_dist" = "1" ]; then
     npm run build --silent 2>/dev/null || ok=1
   fi
@@ -769,15 +767,12 @@ if git diff "$OLD_VERSION" "$NEW_VERSION" --name-only | grep -qE "^package(-lock
   fi
 fi
 
-# Native module rebuild for current Node ABI (critical when Node version changes;
-# better-sqlite3 NODE_MODULE_VERSION must match the running node binary).
-# Skipped on an already-up-to-date --reseed-fleet/--regen-claudemd run: the
+# Build. Skipped on an already-up-to-date --reseed-fleet/--regen-claudemd run: the
 # compiled tree did not change, only the seeded skills/tasks need refreshing.
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   RESULT_PHASE="build"
-  retry 2 3 npm rebuild better-sqlite3 --build-from-source --silent || true
 
-  # Rebuild. On failure, auto-rollback to the pre-update commit (safe ff-only
+  # Build. On failure, auto-rollback to the pre-update commit (safe ff-only
   # ancestor) and rebuild that, leaving the box on a WORKING old version rather
   # than git=NEW/dist=OLD.
   echo -e "  Forditas..."
@@ -1178,7 +1173,6 @@ if _health; then _finish success restart 0 ""; fi
 if [ -n "$OLD_FULL" ]; then
   git reset --hard "$OLD_FULL" >/dev/null 2>&1 || true
   npm ci --silent 2>/dev/null || true
-  npm rebuild better-sqlite3 --build-from-source --silent 2>/dev/null || true
   npm run build --silent 2>/dev/null || true
   [ -d "$INSTALL_DIR/dist" ] && echo "$OLD_FULL" > "$BUILT"
   _restart
