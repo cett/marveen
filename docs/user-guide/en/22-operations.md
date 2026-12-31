@@ -547,12 +547,12 @@ Each machine running the system is an independent installation: there is no dist
 The files are in the archive, the data is in the nightly PostgreSQL dump. With a PostgreSQL URL configured (the mount, the
 environment, the `.env` file, or the marker `FLEET_PG_CONFIGURED=1` that the app sets at start):
 
-- `backup.sh` writes the archive and, in the same run, the database dump `marveen-<stamp>.dump` with its
-  `marveen-<stamp>.dump.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The restore drill
+- `backup.sh` writes the archive and, in the same run, the database dump `fleet-<stamp>.dump` with its
+  `fleet-<stamp>.dump.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The restore drill
   (`scripts/pg-restore-drill.sh`) takes the newest dump from `~/pg-backups` or from the backups directory, whichever is
   newer; `PG_DRILL_DUMP_DIR` still overrides both. The dashboard backup list shows the dump beside each archive (name and size, or none).
   Deleting an archive there also deletes its dump and the dump's sidecar, and nothing else: only the exact
-  `marveen-<stamp>.dump` and `marveen-<stamp>.dump.sha256` names are removed, never anything outside `backups/`. If a
+  `fleet-<stamp>.dump` and `fleet-<stamp>.dump.sha256` names are removed, never anything outside `backups/`. If a
   removal fails part-way, the answer is HTTP 500 `internal_error` with the files still present in `remaining`.
 - Timeout: the `nightly-backup` task allows 20 minutes (`timeoutMs` 1200000). The dump's own limit is 900 s
   (`PG_DUMP_TIMEOUT_SECS`), so a slow dump fails with its own message before the task is killed. An install that already
@@ -583,7 +583,7 @@ After a PostgreSQL dump is restored and the files of the archive are back, the t
 
 ### The weekly restore drill on PostgreSQL
 
-`scripts/pg-restore-drill.sh` proves that the newest nightly dump (`~/pg-backups/marveen-<date>-<time>.dump`) restores. It
+`scripts/pg-restore-drill.sh` proves that the newest nightly dump (`~/pg-backups/fleet-<date>-<time>.dump`) restores. It
 fails when there is no dump, when the newest is older than 36 hours or does not match its `.sha256` sidecar, or when
 `pg_restore` cannot read it. Otherwise it creates the throwaway database `fleet_drill_<stamp>_<pid>` as the dedicated `fleet_drill` role (not the owner role),
 restores the dump into it, compares the row counts of nine key tables (`memories`, `kanban_cards`, `workspace_docs`,
@@ -592,7 +592,7 @@ and drops the throwaway database again, whatever happened. The last line is one 
 Nothing is restored over the live database, which is only read.
 
 Before it creates anything the script also checks that the backup role can reach the template database, which only works
-when the database field of `~/.pgpass-marveen-backup` is `*` (the throwaway name changes every run); it says so when not.
+when the database field of `~/.pgpass-fleet-backup` is `*` (the throwaway name changes every run); it says so when not.
 A run that is killed (SIGKILL on a timeout) skips the clean-up, so each run first drops throwaway databases of the drill
 role that are older than 24 hours (the summary line says how many); the details are in `docs/pg-provisioning.md`.
 
@@ -606,8 +606,8 @@ between live and restored, in either direction, above `max(2 rows, 10 percent of
 A table that differs but stays inside the tolerance is OK and is named in the summary line, live minus restored:
 `-- drift: workspace_docs -7, memories +2`.
 
-Credentials are read from `PGPASSFILE` files, never from a command line: `~/.pgpass-marveen-backup` (the nightly dump's) and
-`~/.pgpass-marveen-drill` (mode 0600, one line `127.0.0.1:5432:*:fleet_drill:<drill-password>`). The one-time database
+Credentials are read from `PGPASSFILE` files, never from a command line: `~/.pgpass-fleet-backup` (the nightly dump's) and
+`~/.pgpass-fleet-drill` (mode 0600, one line `127.0.0.1:5432:*:fleet_drill:<drill-password>`). The one-time database
 setup is in `docs/pg-provisioning.md` ("The weekly restore drill"); the script checks every item before it creates anything and
 names the missing one.
 
