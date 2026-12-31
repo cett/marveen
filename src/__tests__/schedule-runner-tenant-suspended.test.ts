@@ -65,8 +65,8 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   readAgentClaudeConfigDir: () => null,
 }))
 
-// The fixture cron runs on the hour, so it is due here whatever zone the host is in: two seconds before the occurrence,
-// so the first tick window holds it.
+// The fixture cron runs on the hour, so it is due here in every zone with a whole-hour offset (UTC on CI included): two
+// seconds before the occurrence, so the first tick window holds it.
 const BEFORE_DUE = new Date('2026-08-14T05:59:58.000Z')
 const QUIET = new Date('2026-08-14T10:30:00.000Z')
 
