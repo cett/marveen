@@ -46,11 +46,18 @@ pg_restore_point_write() {
   local dump="$dest/$name" err="$dest/.pg-dump-${stamp}.err"
   local part="$dest/.marveen-${stamp}.dump.partial" side_tmp="$dest/.marveen-${stamp}.dump.sha256.partial"
   unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
-  # A run killed without its shell cleanup (SIGKILL, a timeout of its caller) leaves the hidden partial files behind, and
-  # nothing else removes them. A partial not written for longer than the dump's own limit belongs to a dead run: a live
-  # dump keeps writing to its partial, so it is never older than that.
-  find "$dest" -maxdepth 1 -type f \( -name '.marveen-*.dump.partial' -o -name '.marveen-*.dump.sha256.partial' \
-    -o -name '.pg-dump-*.err' \) -mmin "+$(( limit / 60 + 1 ))" -exec rm -f {} + 2>/dev/null || true
+  # A run killed without its shell cleanup (SIGKILL, a timeout of its caller) leaves its hidden partial files behind, and
+  # nothing else removes them. At the start of a run, remove those of this script's own names that are older than a day.
+  # Anything fresh, and any file with another name, is left alone (a live run is always fresh).
+  local left base
+  for left in "$dest"/.marveen-*.dump.partial "$dest"/.marveen-*.dump.sha256.partial "$dest"/.pg-dump-*.err; do
+    [[ -f "${left}" ]] || continue
+    base="${left##*/}"
+    if [[ "${base}" =~ ^\.marveen-[0-9]{8}-[0-9]{6}\.dump(\.sha256)?\.partial$ || "${base}" =~ ^\.pg-dump-[0-9]{8}-[0-9]{6}\.err$ ]] \
+      && [[ -n "$(find "${left}" -mmin +1440 -print 2>/dev/null)" ]]; then
+      rm -f "${left}"
+    fi
+  done
   local mode psql pgd pgr server_num server_major client_major restore_major rc
 
   PG_DUMP_FILE="$dump"
