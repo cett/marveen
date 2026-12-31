@@ -15,9 +15,13 @@ not part of the dashboard and nothing runs it on its own.
    <https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac>
 3. Do **not** also grant the Graph application permissions `Mail.Read` or `Mail.Send` in Entra ID. A grant made
    there covers every mailbox of the tenant and is not narrowed by the Exchange scope.
-4. Check in Exchange Online that the application is refused for a mailbox outside the scope.
+4. Check the limit with a real read of a mailbox outside the scope: it has to fail.
+   `Test-ServicePrincipalAuthorization` is not enough, it looks at the Exchange side only and does not see a grant
+   made in Entra ID. With this tool: copy the credentials file, put the other mailbox into `MAILBOX`, point the
+   override variable of section 2 at the copy, run `npx tsx scripts/graph-mail.ts verify`, expect an error, and
+   delete the copy.
 
-The connector cannot check the limit itself: `verify` only shows that the configured mailbox is reachable.
+The connector cannot check the limit by itself: `verify` only shows that the mailbox in the file is reachable.
 
 ## 2. Credentials file
 

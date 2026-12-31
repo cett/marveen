@@ -40,7 +40,8 @@ domain-wide delegation, set up by a Workspace administrator.
 ## Access asked for
 
 The script asks for the `documents` and `drive` scopes. A credential with these scopes reaches more than the one
-document you name: treat the files above as secrets.
+document you name: treat the files above as secrets. A narrower access (`documents` only) may be enough, as the
+script calls the Docs API only; this has not been tried.
 
 ## Use
 
