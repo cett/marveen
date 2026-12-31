@@ -76,9 +76,26 @@ restore() { # DUMP
   pg_restore -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" --create --exit-on-error -d postgres "$1" >> "$WORK/errors.log"
 }
 
-snapshot_a() {
-  digest marveen "$WORK/digest.a"
-  sq postgres -c 'CREATE DATABASE rehearsal_a TEMPLATE marveen'
+snapshot_a() { digest marveen "$WORK/digest.a"; }
+
+# The A copy the way backs are compared with is a second restore of the same dump under another name, not a template
+# copy: a template copy loses the database's own grants and settings, and the compare would report that.
+copy_a() {
+  restore "$FROM_DUMP"
+  sq postgres -c 'ALTER DATABASE marveen RENAME TO rehearsal_a'
+}
+
+# The compare's lines that carry names only: a definition or a setting's value follows the '|' of a difference line
+compare_output() { # FILE
+  sed -n -e 's/^\(    only in [AB] (x[0-9]*): [^|]*\) |.*$/\1/p' \
+    -e '/^[a-z-]* *A= *[0-9]/p' -e '/^PROBLEM: /p' -e '/^RESULT: /p' -e '/^SEQUENCE POSITIONS NOT COMPARED /p' "$1"
+}
+compare() { # EXPECTED-EXIT DATABASE-A DATABASE-B [--ignore-sequence-positions]
+  local want="$1" status=0
+  shift
+  catalog_compare "$@" > "$WORK/compare.out" 2>> "$WORK/errors.log" || status=$?
+  compare_output "$WORK/compare.out"
+  [ "$status" = "$want" ]
 }
 
 window_dump() {
@@ -100,12 +117,16 @@ apply_convert() { # STATE-DIR
 proof_converted() {
   state_is fleet CONVERTED
   same "$WORK/digest.a" fleet public.schema_version
+  provision_reference >> "$WORK/errors.log"
+  compare 3 fleet fleet_ref --ignore-sequence-positions
+  sq postgres -c 'DROP DATABASE fleet_ref'
 }
 
 way_back_reverse() {
   rename_databases_back
   cut_over revert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" --csv "$CSV" --apply
   same "$WORK/digest.a" marveen
+  compare 3 marveen rehearsal_a
   state_is marveen OLD
   role_logins marveen marveen
 }
@@ -117,6 +138,7 @@ way_back_restore() {
   sq postgres -c 'ALTER DATABASE marveen RENAME TO marveen_failed'
   restore "$WORK/window.dump"
   same "$WORK/digest.a" marveen
+  compare 3 marveen rehearsal_a
   state_is marveen OLD
   role_logins marveen marveen
 }
@@ -130,6 +152,7 @@ echo "sha baseline=$(shasum -a 256 "$WORK/new/src/migrations-pg/0001_baseline.sq
 echo "size dump-bytes=$(wc -c < "$FROM_DUMP" | tr -d ' ') dump-sha256=$DUMP_SHA"
 echo "load$(uptime | sed 's/.*load average[s]*://')"
 
+step copy-a copy_a
 step restore restore "$FROM_DUMP"
 step snapshot snapshot_a
 echo "size database-bytes=$(sq postgres -c "SELECT pg_database_size('marveen')")"
@@ -149,4 +172,3 @@ rename_databases_forward
 step way-back-restore way_back_restore
 step source-dump-unchanged source_unchanged
 echo "rehearsal: from-dump steps passed"
-echo "rehearsal: NOT covered yet: the catalog compare against a fresh baseline and against the snapshot copy (plan 2.3)"

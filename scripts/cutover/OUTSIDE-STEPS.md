@@ -56,6 +56,22 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 4. New passfiles with the new role and database names. Keep the old files. The passwords do not change.
 5. `.env`: keep a copy, then change the database URLs and keys.
 6. One login per role, `psql -w` with the passfile: all of them must succeed.
+7. Proof (GO needs it). Make `fleet_ref` on the same cluster as `docs/pg-provisioning.md` says (database, extensions,
+   the baseline as `fleet_owner`, the backup grants), then compare. The two connection strings come from the
+   environment, without a password (the passfile holds it):
+
+   ```bash
+   CATALOG_COMPARE_A_URL=<fleet> CATALOG_COMPARE_B_URL=<fleet_ref> \
+   CATALOG_COMPARE_RENAMES=scripts/__tests__/pg-catalog-compare.empty-map.json \
+     npx tsx scripts/pg-catalog-compare.ts --catalog-only --ignore-sequence-positions
+   ```
+
+   Pass is exit 3. Any difference is a NO-GO. The positions that the switch leaves out are checked on their own: this
+   list is the same before and after the conversion. Then drop `fleet_ref`.
+
+   ```sql
+   SELECT schemaname, sequencename, last_value FROM pg_sequences ORDER BY 1, 2;
+   ```
 
 ## Way back: reverse rename (keeps the data)
 

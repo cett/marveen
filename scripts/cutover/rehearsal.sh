@@ -110,7 +110,7 @@ echo "rehearsal: work directory $WORK"
 mkdir -p "$WORK/old" "$WORK/new/scripts/pg-catalog-compare" "$WORK/new/src/migrations-pg"
 git -C "$ROOT" archive "$OLD_REF" src/migrations-pg | tar -x -C "$WORK/old"
 git -C "$ROOT" show "$NEW_REF:scripts/pg-catalog-compare/rename-map.json" > "$WORK/new/scripts/pg-catalog-compare/rename-map.json"
-git -C "$ROOT" show "$NEW_REF:src/migrations-pg/0001_baseline.sql" > "$WORK/new/src/migrations-pg/0001_baseline.sql"
+git -C "$ROOT" archive "$NEW_REF" src/migrations-pg | tar -x -C "$WORK/new"
 cp -R "$DIR" "$WORK/new/scripts/cutover"
 CUTOVER="$WORK/new/scripts/cutover/cutover.sh"
 
@@ -175,6 +175,37 @@ CREATE EXTENSION unaccent;
 ALTER DATABASE marveen_drill_tpl IS_TEMPLATE true;
 SQL
 
+# ---- the catalog compare (plan 2.3) --------------------------------------------------------------------------------
+db_url() { # DATABASE: for the compare, which takes its connection strings from the environment only
+  if [ -n "$FROM_DUMP" ]; then
+    echo "postgres://$ADMIN:$PW_ADMIN@localhost:$PORT/$1?host=$PGSERVER"
+  else
+    echo "postgres://$ADMIN:$PW_ADMIN@127.0.0.1:$PORT/$1"
+  fi
+}
+# Catalogs only and an empty rename map: every difference counts. Exit 3 is the pass ("same, but rows not compared").
+catalog_compare() { # DATABASE-A DATABASE-B [--ignore-sequence-positions]
+  CATALOG_COMPARE_A_URL="$(db_url "$1")" CATALOG_COMPARE_B_URL="$(db_url "$2")" \
+    CATALOG_COMPARE_RENAMES="$ROOT/scripts/__tests__/pg-catalog-compare.empty-map.json" \
+    "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/pg-catalog-compare.ts" --catalog-only ${3:+"$3"}
+}
+# A fresh installation of the cutover build beside the converted database, as docs/pg-provisioning.md makes one
+provision_reference() {
+  sq postgres -c 'CREATE DATABASE fleet_ref OWNER fleet_owner'
+  sq fleet_ref -c 'CREATE EXTENSION vector' -c 'CREATE EXTENSION unaccent'
+  "$ROOT/node_modules/.bin/tsx" "$DIR/rehearsal-chain.ts" "$WORK/new/src/migrations-pg" "$PGSERVER" "$PORT" fleet_ref fleet_owner
+  sq fleet_ref <<'SQL'
+GRANT USAGE ON SCHEMA public, app TO fleet_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO fleet_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO fleet_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON TABLES TO fleet_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO fleet_backup;
+SQL
+}
+sequence_positions() { # DATABASE
+  sq "$1" -c "SELECT schemaname || '.' || sequencename || '=' || coalesce(last_value::text, 'unused') FROM pg_sequences ORDER BY 1"
+}
+
 if [ -n "$FROM_DUMP" ]; then
   # shellcheck source=scripts/cutover/rehearsal-dump.sh
   . "$DIR/rehearsal-dump.sh"
@@ -189,7 +220,7 @@ CREATE DATABASE marveen OWNER marveen_owner;
 CREATE EXTENSION vector;
 CREATE EXTENSION unaccent;
 SQL
-"$ROOT/node_modules/.bin/tsx" "$DIR/rehearsal-chain.ts" "$WORK/old/src/migrations-pg" "$PORT"
+"$ROOT/node_modules/.bin/tsx" "$DIR/rehearsal-chain.ts" "$WORK/old/src/migrations-pg" "$PGSERVER" "$PORT" marveen marveen_owner
 sq marveen <<'SQL'
 GRANT USAGE ON SCHEMA public, app TO marveen_backup;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO marveen_backup;
@@ -237,6 +268,9 @@ preflight() { bash "$CUTOVER" preflight "${TARGET[@]}" --database "$1"; }
 convert() { bash "$CUTOVER" convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" "$@"; }
 revert() { bash "$CUTOVER" revert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" "$@"; }
 
+# the copy the way backs are compared with (plan "against the A copy")
+sq postgres -c 'CREATE DATABASE rehearsal_a TEMPLATE marveen OWNER marveen_owner'
+sequence_positions marveen > "$WORK/positions.old"
 snapshot > "$WORK/old.snapshot"
 
 # ---- the old state, and everything that must stop the conversion --------------------------------------------------
@@ -324,6 +358,22 @@ expect 0 "preflight on the converted database" preflight fleet
 has "state: CONVERTED"
 logins fleet fleet
 
+# ---- the proof: the converted database against a fresh baseline ---------------------------------------------------
+sequence_positions fleet > "$WORK/positions.new"
+cmp -s "$WORK/positions.old" "$WORK/positions.new" || die "FAIL: the conversion moved a sequence"
+[ -s "$WORK/positions.new" ] || die "FAIL: no sequence position was read"
+provision_reference
+expect 3 "catalog: the converted database equals a fresh baseline" catalog_compare fleet fleet_ref --ignore-sequence-positions
+has "SEQUENCE POSITIONS NOT COMPARED"
+has "RESULT: CATALOG OK"
+expect 1 "catalog: without the switch the positions differ" catalog_compare fleet fleet_ref
+# the compare can fail on what the assertions do not see: a wrong target name that passes them
+sq fleet -c 'ALTER FUNCTION public.fleet_artifacts_updated_at() RENAME TO fleet_artifacts_updated_at_wrong'
+expect 1 "catalog: a wrong target name is a difference" catalog_compare fleet fleet_ref --ignore-sequence-positions
+has "fleet_artifacts_updated_at_wrong"
+sq fleet -c 'ALTER FUNCTION public.fleet_artifacts_updated_at_wrong() RENAME TO fleet_artifacts_updated_at'
+sq postgres -c 'DROP DATABASE fleet_ref'
+
 # ---- R-A: the reverse rename --------------------------------------------------------------------------------------
 rename_databases_back
 expect 0 "preflight after the database is renamed back" preflight marveen
@@ -337,6 +387,7 @@ unchanged_since "$WORK/converted.snapshot" "the revert dry run changed nothing"
 expect 0 "revert --apply" revert --csv "$CSV" --apply
 has "COMMITTED"
 unchanged_since "$WORK/old.snapshot" "R-A: the database equals the old one, rows and verifiers included"
+expect 3 "R-A: the catalog equals the copy's" catalog_compare marveen rehearsal_a
 expect 0 "preflight after the revert" preflight marveen
 has "state: OLD"
 logins marveen marveen
@@ -354,6 +405,7 @@ expect 0 "preflight after the restore" preflight marveen
 has "state: OLD"
 logins marveen marveen
 unchanged_since "$WORK/old.snapshot" "R-B: the restored database equals the old one"
+expect 3 "R-B: the catalog equals the copy's" catalog_compare marveen rehearsal_a
 
 # ---- --from-dump (rehearsal 2's mode), on dumps of this run's invented data ----------------------------------------
 dump_run() { # FILE [MORE OPTIONS]
@@ -384,6 +436,19 @@ has "does not match"
 expect 0 "from-dump: the whole order on a dump" dump_run "$WORK/marveen.dump"
 has "from-dump steps passed"
 has "ok step=way-back-restore"
+has "RESULT: CATALOG OK"
+directory_gone
+
+# a difference from the fresh baseline (NO-GO): the object is named, the setting's value is not
+SETTING="INVENTED-SETTING-$(secret)"
+sq marveen -c "ALTER DATABASE marveen SET rehearsal.marker = '$SETTING'"
+pg_dump -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" -d marveen -Fc -f "$WORK/drift.dump"
+sidecar "$WORK/drift.dump"
+sq marveen -c 'ALTER DATABASE marveen RESET rehearsal.marker'
+expect 1 "from-dump: a difference from the fresh baseline" dump_run "$WORK/drift.dump"
+has "FAILED step=proof"
+has "only in A (x1): role-setting role=* database=this"
+case "$OUT" in *"$SETTING"*) die "FAIL: a setting's value reached the output" ;; esac
 directory_gone
 
 # a dump that preflight refuses: the output names the state and the blocker
@@ -414,7 +479,7 @@ expect 1 "control: a plain restore of the dump fails" \
 has "$MARK"
 has "COPY rehearsal_poison"
 expect 1 "from-dump: a COPY error in the restore" dump_run "$WORK/poisoned.dump"
-has "FAILED step=restore exit=1 sqlstate=P0001"
+has "FAILED step=copy-a exit=1 sqlstate=P0001"
 case "$OUT" in *"$MARK"*) die "FAIL: the row value reached the output" ;; esac
 case "$OUT" in *CONTEXT* | *DETAIL* | *"ERROR:"*) die "FAIL: error text reached the output" ;; esac
 directory_gone
@@ -423,4 +488,3 @@ echo "ok: the value and the error text stay out of the output, the copy is gone"
 
 DONE=1
 echo "rehearsal: $CELLS cells passed"
-echo "rehearsal: NOT covered yet: the catalog compare of the converted database against a fresh baseline (plan 2.3)"
