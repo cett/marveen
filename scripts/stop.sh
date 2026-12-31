@@ -12,15 +12,26 @@ SLUG="${SLUG:-marveen}"
 MARVEEN_LANG="$(cat "${INSTALL_DIR}/.lang" 2>/dev/null || echo hu)"
 # shellcheck source=../install-lang.sh
 source "${INSTALL_DIR}/install-lang.sh"
+# shellcheck source=service-unit.sh
+source "${INSTALL_DIR}/scripts/service-unit.sh"
 
 echo "${BOT_NAME:-${PRODUCT_NAME}} $(_t stop.stopping)"
 OS="$(uname -s)"
+UNITS_MISSING=""
 if [ "$OS" = "Darwin" ]; then
-  launchctl unload "$HOME/Library/LaunchAgents/com.${SLUG}.dashboard.plist" 2>/dev/null
-  launchctl unload "$HOME/Library/LaunchAgents/com.${SLUG}.channels.plist" 2>/dev/null
+  if UNIT_ID="$(service_unit_id "$INSTALL_DIR/.env")"; then
+    launchctl unload "$HOME/Library/LaunchAgents/com.${UNIT_ID}.dashboard.plist" 2>/dev/null
+    launchctl unload "$HOME/Library/LaunchAgents/com.${UNIT_ID}.channels.plist" 2>/dev/null
+  else
+    UNITS_MISSING=1
+  fi
 elif [ "$OS" = "Linux" ]; then
   if pidof systemd >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
-    systemctl --user stop "${SLUG}-dashboard" "${SLUG}-channels" 2>/dev/null || true
+    if UNIT_ID="$(service_unit_id "$INSTALL_DIR/.env")"; then
+      systemctl --user stop "${UNIT_ID}-dashboard" "${UNIT_ID}-channels" 2>/dev/null || true
+    else
+      UNITS_MISSING=1
+    fi
   else
     for svc in dashboard channels; do
       pidfile="$INSTALL_DIR/store/${svc}.pid"
@@ -38,5 +49,11 @@ fi
 # script doesn't bring them back up. Leaving them running keeps the
 # update seamless for the operator.
 tmux kill-session -t "${SLUG}-channels" 2>/dev/null || true
+
+# No unit to stop: the session above is gone, but the services were not stopped, so do not report success.
+if [ -n "$UNITS_MISSING" ]; then
+  service_units_missing "$INSTALL_DIR/.env"
+  exit 1
+fi
 
 echo "✓ ${BOT_NAME:-${PRODUCT_NAME}} $(_t stop.stopped)"

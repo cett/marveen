@@ -535,7 +535,8 @@ else
   if [ "$AUTH_MODE" = "1" ]; then
     echo ""
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
-    read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    read -rsp "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    echo ""
     # xtrace off from the test on (DEBUG=1 traces every command, the [ -n ] test included): the key must not reach the output
     _env_quiet_begin
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
@@ -557,7 +558,8 @@ else
     echo -e "  ${BOLD}3.${NC} A bongeszo megnyilik, jelentkezz be a Claude fiokoddal"
     echo -e "  ${BOLD}4.${NC} Masold vissza ide a kiirt tokent:"
     echo ""
-    read -p "  OAuth token: " OAUTH_TOKEN_INPUT
+    read -rsp "  OAuth token: " OAUTH_TOKEN_INPUT
+    echo ""
     _env_quiet_begin  # from the test on: the token must not reach the trace (DEBUG=1)
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
@@ -771,8 +773,11 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   echo -e "${DIM}  3. Adj nevet a botodnak${NC}"
   echo -e "${DIM}  4. Masold ide a kapott tokent:${NC}"
   echo ""
-  read -rp "$(_t prompt_telegram_token)" BOT_TOKEN
+  read -rsp "$(_t prompt_telegram_token)" BOT_TOKEN
+  echo ""
+  _env_quiet_begin  # the token is an argument here: no trace of it (DEBUG=1)
   probe_telegram_token "$BOT_TOKEN"
+  _env_quiet_end
 elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo ""
   echo -e "${DIM}  Az AI asszisztensed Discordon kommunikal veled.${NC}"
@@ -783,7 +788,8 @@ elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo -e "${DIM}  5. Masold ki a csatorna ID-jet (Developer Mode > jobb klikk > Copy Channel ID)${NC}"
   echo -e "${DIM}  6. Sajat (operator) user ID: jobb klikk a nevedre > Copy User ID${NC}"
   echo ""
-  read -rp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  read -rsp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  echo ""
   read -rp "$(_t prompt_discord_channel_id)" DISCORD_CHANNEL_ID
   echo ""
   echo -e "${DIM}  Az operator user ID-re a parositashoz kell: amikor egy uj felhasznalo${NC}"
@@ -802,8 +808,10 @@ else
   echo -e "${DIM}     app_mention, message.channels, message.groups, message.im${NC}"
   echo -e "${DIM}  5. Installald a workspace-be${NC}"
   echo ""
-  read -rp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
-  read -rp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  read -rsp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
+  echo ""
+  read -rsp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  echo ""
 fi
 
 _BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"
@@ -946,13 +954,9 @@ else
     # A 401 here is the VERDICT this gate exists to report, not an installer
     # error -- see the guard rationale above the operator-shell probe.
     if [ -n "$_svc_token" ]; then
-      _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-        CLAUDE_CODE_OAUTH_TOKEN="$_svc_token" \
-        claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+      _probe_out="$(claude_service_probe CLAUDE_CODE_OAUTH_TOKEN "$_svc_token" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
     else
-      _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-        ANTHROPIC_API_KEY="$_svc_apikey" \
-        claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+      _probe_out="$(claude_service_probe ANTHROPIC_API_KEY "$_svc_apikey" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
     fi
     _probe_out=${_probe_out:0:200}
     if [ "$_probe_rc" -eq 0 ] && [ -n "$_probe_out" ]; then
@@ -988,8 +992,10 @@ case "$INSTALL_AUTH_STATE" in
     ;;
 esac
 
-# CLAUDE.md generalasa template-bol
-if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
+# CLAUDE.md generalasa template-bol. A file that already has content is the operator's text: a re-run keeps it.
+if [ -s "$INSTALL_DIR/CLAUDE.md" ]; then
+  ok "$(_t claude_md_kept)"
+elif [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
     -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
     -e "s/{{CHAT_ID}}/$CHAT_ID/g" \
@@ -1084,26 +1090,14 @@ if [ -d "$BB_SEED_TI" ] && [ ! -d "$BB_TARGET_TI" ]; then
   ok "Bumblebee threat-intel katalogusok telepitve"
 fi
 
-# Seed config: copy default config files into store/ (idempotent: never overwrite)
-SEED_CONFIG_DIR="$INSTALL_DIR/seed-config"
-if [ -d "$SEED_CONFIG_DIR" ]; then
-  for cfg in "$SEED_CONFIG_DIR"/*.json; do
-    [ -f "$cfg" ] || continue
-    cfg_name=$(basename "$cfg")
-    target="$INSTALL_DIR/store/$cfg_name"
-    if [ ! -f "$target" ]; then
-      cp "$cfg" "$target"
-      ok "Seed config: $cfg_name"
-    fi
-  done
-fi
-
 # Channel state directory setup
 CHANNEL_DIR="$HOME/.claude/channels/$CHANNEL_PROVIDER"
 mkdir -p "$CHANNEL_DIR"
 
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then  # :+set keeps the value out of a trace
+  _env_quiet_begin
   (umask 077 && echo "TELEGRAM_BOT_TOKEN=$BOT_TOKEN" >"$CHANNEL_DIR/.env")
+  _env_quiet_end
   chmod 600 "$CHANNEL_DIR/.env"
   cat >"$CHANNEL_DIR/access.json" <<ACCESSEOF
 {
@@ -1114,7 +1108,7 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
 }
 ACCESSEOF
   ok "$(_t linux.tg_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "$SLACK_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "${SLACK_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat >"$CHANNEL_DIR/.env" <<SLACKENVEOF
 SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 SLACK_APP_TOKEN=$SLACK_APP_TOKEN
@@ -1130,7 +1124,7 @@ SLACKENVEOF
 }
 ACCESSEOF
   ok "$(_t linux.slack_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "$DISCORD_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "${DISCORD_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat >"$CHANNEL_DIR/.env" <<DISCORDENVEOF
 DISCORD_BOT_TOKEN=$DISCORD_BOT_TOKEN
 DISCORD_CHANNEL_ID=$DISCORD_CHANNEL_ID
@@ -1213,16 +1207,13 @@ if [ -d "$SEED_SKILLS_DIR" ]; then
       SEED_SKIP=$((SEED_SKIP + 1))
       continue
     fi
-    mkdir -p "$target"
-    for f in "$skill_dir"*; do
-      [ -f "$f" ] || continue
-      cp "$f" "$target/$(basename "$f")"
-    done
+    seed_tree_copy "$skill_dir" "$target"
     SEED_NEW=$((SEED_NEW + 1))
   done
   if [ "$SEED_NEW" -gt 0 ] || [ "$SEED_SKIP" -gt 0 ]; then
     ok "Seed skills: ${SEED_NEW} uj, ${SEED_SKIP} kihagyva (mar letezik)"
   fi
+  seed_skills_add_missing_subdirs "$SEED_SKILLS_DIR" "$SKILLS_DIR"
 fi
 
 INSTALL_STEP="ollama-whisper"
@@ -1680,7 +1671,7 @@ fi
 # ─────────────────────────────────────────────
 # Channel pairing (Telegram only; Slack uses OAuth / App install)
 # ─────────────────────────────────────────────
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then
   echo ""
   echo -e "${BOLD}Telegram parositas${NC}"
 

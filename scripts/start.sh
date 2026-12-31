@@ -11,14 +11,14 @@ INSTALL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # which would leak TELEGRAM_BOT_TOKEN into the environment and then into
 # every tmux session the dashboard launches (see channels.sh for details).
 if [ -f "$INSTALL_DIR/.env" ]; then
-  SLUG="$(grep -E '^MAIN_AGENT_ID=' "$INSTALL_DIR/.env" | head -1 | cut -d= -f2-)"
   BOT_NAME="$(grep -E '^BOT_NAME=' "$INSTALL_DIR/.env" | head -1 | cut -d= -f2-)"
 fi
-SLUG="${SLUG:-marveen}"
 
 MARVEEN_LANG="$(cat "${INSTALL_DIR}/.lang" 2>/dev/null || echo hu)"
 # shellcheck source=../install-lang.sh
 source "${INSTALL_DIR}/install-lang.sh"
+# shellcheck source=service-unit.sh
+source "${INSTALL_DIR}/scripts/service-unit.sh"
 
 # Root VPS / container: claude refuses --dangerously-skip-permissions as uid 0.
 # The dashboard (and the agent tmux sessions it spawns) hit the same wall as
@@ -39,15 +39,17 @@ if [ "$OS" = "Darwin" ]; then
   # units that never ran. Same helper as install-macos.sh: load, kickstart,
   # verify.
   . "${INSTALL_DIR}/scripts/launchd-unit.sh"
+  UNIT_ID="$(service_unit_id "$INSTALL_DIR/.env")" || { service_units_missing "$INSTALL_DIR/.env"; exit 1; }
   for _svc in dashboard channels; do
-    if [ -z "$(start_launchd_unit "com.${SLUG}.${_svc}")" ]; then
+    if [ -z "$(start_launchd_unit "com.${UNIT_ID}.${_svc}")" ]; then
       LAUNCHD_FAILED="${LAUNCHD_FAILED}${_svc} "
     fi
   done
   unset _svc
 elif [ "$OS" = "Linux" ]; then
   if pidof systemd >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
-    systemctl --user start "${SLUG}-dashboard" "${SLUG}-channels"
+    UNIT_ID="$(service_unit_id "$INSTALL_DIR/.env")" || { service_units_missing "$INSTALL_DIR/.env"; exit 1; }
+    systemctl --user start "${UNIT_ID}-dashboard" "${UNIT_ID}-channels"
   else
     echo "systemd not available (WSL or container), using direct launch..."
     mkdir -p "$INSTALL_DIR/store"
@@ -80,8 +82,8 @@ if [ -n "$LAUNCHD_FAILED" ]; then
   # the bot: this reports what the verification established, nothing beyond it.
   echo "✗ A szolgaltatas indulasa nem igazolt: ${LAUNCHD_FAILED}" >&2
   for _svc in $LAUNCHD_FAILED; do
-    echo "  Ujraprobalas: launchctl kickstart -p gui/$(id -u)/com.${SLUG}.${_svc}" >&2
-    echo "  Ellenorzes:   launchctl print gui/$(id -u)/com.${SLUG}.${_svc} | grep -E 'state|pid'" >&2
+    echo "  Ujraprobalas: launchctl kickstart -p gui/$(id -u)/com.${UNIT_ID}.${_svc}" >&2
+    echo "  Ellenorzes:   launchctl print gui/$(id -u)/com.${UNIT_ID}.${_svc} | grep -E 'state|pid'" >&2
   done
   unset _svc
   exit 1

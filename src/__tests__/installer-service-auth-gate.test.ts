@@ -116,8 +116,13 @@ describe.each([
   })
 
   it('probes with an ISOLATED config dir so ambient credentials cannot fake health', () => {
-    expect(SRC).toContain('CLAUDE_CONFIG_DIR="$_probe_cfg"')
-    expect(SRC).toMatch(/env -i /)
+    // both credential kinds go through the shared probe, each with the throw-away config dir
+    for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
+      expect(SRC).toContain(`claude_service_probe ${key} "$_svc_`)
+    }
+    expect(SRC.match(/claude_service_probe [A-Z_]+ "\$_svc_[a-z]+" "\$_probe_cfg"/g)).toHaveLength(2)
+    // and no other probe of the services' credential is left that puts it on a command line
+    expect(SRC).not.toMatch(/env -i [^\n]*(\\\n[^\n]*)?(TOKEN|API_KEY)="\$/)
   })
 
   it('repeats the verdict at the very end when auth is not OK', () => {

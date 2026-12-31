@@ -85,7 +85,6 @@ marveen/
     auth.sh
     vault-*.sh
 
-  seed-config/            -- telepítő alapkonfigurációk
   seed-skills/            -- alapértelmezett skill könyvtár
   seed-scheduled-tasks/   -- alapértelmezett ütemezett feladatok
   config-examples/        -- .env.example

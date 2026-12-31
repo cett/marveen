@@ -7,7 +7,7 @@
 //    that breaks one of those is refused before anything is written; a slash survives the sed replacement.
 import { describe, it, expect, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -41,8 +41,20 @@ function withEnvFile(content: string | null, fn: (envFile: string) => void): voi
   }
 }
 
+// HOME is the .env's throw-away directory: the helper looks for installed units there, never on this machine.
 function mainAgentIdFor(name: string, envFile: string): string {
-  return run(`${SOURCE}; main_agent_id_for "$NAME" "$ENVF"`, { NAME: name, ENVF: envFile }).trim()
+  return run(`${SOURCE}; main_agent_id_for "$NAME" "$ENVF"`, { NAME: name, ENVF: envFile, HOME: dirname(envFile) }).trim()
+}
+
+// An installed unit file of `id` under the stub HOME, running from `workDir`.
+function installUnit(home: string, kind: 'launchd' | 'systemd', id: string, workDir: string): void {
+  const dir = join(home, ...(kind === 'launchd' ? ['Library', 'LaunchAgents'] : ['.config', 'systemd', 'user']))
+  mkdirSync(dir, { recursive: true })
+  if (kind === 'launchd') {
+    writeFileSync(join(dir, `com.${id}.channels.plist`), `  <key>WorkingDirectory</key>\n  <string>${workDir}</string>\n`)
+  } else {
+    writeFileSync(join(dir, `${id}-dashboard.service`), `[Service]\nWorkingDirectory=${workDir}\n`)
+  }
 }
 
 describe('MAIN_AGENT_ID for a run', () => {
@@ -53,9 +65,32 @@ describe('MAIN_AGENT_ID for a run', () => {
     })
   })
 
-  it('a fresh install with no usable character falls back to "marveen"', () => {
+  it('a fresh install with no usable character takes the product name', () => {
     withEnvFile(null, (f) => {
+      expect(mainAgentIdFor('!!! ', f)).toBe('fleetward')
+    })
+  })
+
+  it.each(['launchd', 'systemd'] as const)('with a lost .env and %s "marveen" units elsewhere, an empty slug stays "marveen"', (kind) => {
+    withEnvFile(null, (f) => {
+      installUnit(dirname(f), kind, 'marveen', '/opt/elsewhere')
       expect(mainAgentIdFor('!!! ', f)).toBe('marveen')
+      expect(mainAgentIdFor('Fixture Bot', f)).toBe('fixture-bot')
+    })
+  })
+
+  it.each(['launchd', 'systemd'] as const)('%s "marveen" units running from THIS directory keep the id, whatever the name', (kind) => {
+    withEnvFile(null, (f) => {
+      installUnit(dirname(f), kind, 'marveen', dirname(f))
+      expect(mainAgentIdFor('Fixture Bot', f)).toBe('marveen')
+    })
+  })
+
+  it('units of another id do not count', () => {
+    withEnvFile(null, (f) => {
+      installUnit(dirname(f), 'launchd', 'agent-a', dirname(f))
+      expect(mainAgentIdFor('!!! ', f)).toBe('fleetward')
+      expect(mainAgentIdFor('Fixture Bot', f)).toBe('fixture-bot')
     })
   })
 

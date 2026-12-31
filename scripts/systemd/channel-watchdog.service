@@ -1,7 +1,7 @@
 # NOTE: replace /path/to/marveen (install dir), /home/USER (home), and USER=youruser with your values.
 [Unit]
 Description=Channels watchdog (coarse independent net for a wedged channels session)
-After=marveen-channels.service
+After=fleetward-channels.service
 
 [Service]
 Type=oneshot
