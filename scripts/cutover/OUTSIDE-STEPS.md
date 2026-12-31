@@ -117,23 +117,25 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
    `RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)` and the list that
    starts `SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions):`. Anything else is a NO-GO.
 
-   Then drop the reference database, delete the window passfile and clear the variable:
+   Then drop the reference database, delete the window passfile and clear the variable. This is the last step, and
+   `GONE` must be printed:
 
    ```bash
    psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE fleet_ref'
-   rm <window passfile> && unset PGPASSFILE
+   rm <window passfile> && unset PGPASSFILE && test ! -e <window passfile> && echo GONE
    ```
 
 ## Way back: reverse rename (keeps the data)
 
 Stop everything first. Then clean up what steps 6 and 7 left behind, also after a NO-GO: the reference database (a
 second attempt cannot create it while it exists), the window passfile with the superuser password, and the variable
-that still points at it. All three lines are safe when the step was never reached:
+that still points at it. All lines are safe when the step was never reached, and `GONE` must be printed:
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE IF EXISTS fleet_ref'
 rm -f <window passfile>
 unset PGPASSFILE
+test ! -e <window passfile> && echo GONE
 ```
 
 Then, in this order:
@@ -162,12 +164,13 @@ Loses everything written after the dump. `<dump>` is the window's own dump in th
 stop. Check it before anything is renamed: `shasum -a 256 <dump>` equals the recorded hash, and `pg_restore -l <dump>`
 lists it.
 
-Clean up what steps 6 and 7 left behind, in the shell that ran them:
+Clean up what steps 6 and 7 left behind, in the shell that ran them (`GONE` must be printed):
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE IF EXISTS fleet_ref'
 rm -f <window passfile>
 unset PGPASSFILE
+test ! -e <window passfile> && echo GONE
 ```
 
 The roles are renamed back first, because the dump names them. Connected to `postgres` as the superuser:
