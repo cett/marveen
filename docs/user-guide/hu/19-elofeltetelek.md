@@ -1,4 +1,4 @@
-# F00 Előfeltételek
+# 19 - Előfeltételek
 
 A rendszer natív módon fut: nincs Docker, nincs konténer. A telepítő elvégzi a legtöbb függőség beállítását, de néhány eszköznek előre elérhetőnek kell lennie.
 
@@ -139,4 +139,4 @@ Két lehetőség:
 
 ---
 
-*Következő fejezet: [F01 Telepítés](F01-telepites.md)*
+*Következő fejezet: [20 - Telepítés](20-telepites.md)*

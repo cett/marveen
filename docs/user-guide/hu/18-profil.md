@@ -68,7 +68,7 @@ A futó szerver legfeljebb 60 másodpercen belül érvényesíti a resetet; rest
 
 A dashboard-token birtokosa a `POST /api/auth/password` végponton `current_password` nélkül, `username` megadásával állíthat át jelszót. Csak `token` hitelesítéssel érhető el -- session, eszközkulcs vagy föderált principal 403-at kap.
 
-Ha a csak-ember jóváhagyások kényszerítve vannak (`APPROVAL_HUMAN_ONLY_ENFORCE=1`, lásd a fork-guide F02-t), és legalább egy dashboard-felhasználó engedélyezett, ez az útvonal minden tokennek is zárva van (`403`, `human_session_required`): más felhasználó jelszavának átállítása ilyenkor csak bejelentkezett globális adminnak szól. A visszaút a fenti CLI, a gépen futtatva.
+Ha a csak-ember jóváhagyások kényszerítve vannak (`APPROVAL_HUMAN_ONLY_ENFORCE=1`, lásd a [21 - Konfiguráció](21-konfiguracio.md) fejezetet), és legalább egy dashboard-felhasználó engedélyezett, ez az útvonal minden tokennek is zárva van (`403`, `human_session_required`): más felhasználó jelszavának átállítása ilyenkor csak bejelentkezett globális adminnak szól. A visszaút a fenti CLI, a gépen futtatva.
 
 ### Csak-ember jóváhagyások és a bejelentkezésed
 

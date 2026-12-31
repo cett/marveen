@@ -1,4 +1,4 @@
-# F05 Csatornák konfigurálása
+# 24 - Csatornák konfigurálása
 
 A rendszer három csatorna-típust támogat: **Telegram**, **Slack** és **Discord**. Egyszerre csak egy csatorna lehet aktív a `CHANNEL_PROVIDER` beállítástól függően (az értéke: `telegram`, `slack` vagy `discord`).
 
@@ -234,5 +234,5 @@ Ellenőrizd, hogy a bot elindult-e (`launchctl list | grep <agent-id>` / `system
 
 ---
 
-*Előző fejezet: [F04 Architektúra](F04-architektura.md)*
-*Következő fejezet: F06 MCP connectorok (hamarosan)*
+*Előző fejezet: [23 - Architektúra](23-architektura.md)*
+*Következő fejezet: [25 - MCP connectorok](25-mcp.md)*

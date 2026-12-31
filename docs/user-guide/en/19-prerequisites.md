@@ -1,4 +1,4 @@
-# F00 Prerequisites
+# 19 - Prerequisites
 
 The system runs natively: no Docker, no containers. The installer handles most dependencies automatically, but a few tools need to be present before you begin.
 
@@ -139,4 +139,4 @@ Two options:
 
 ---
 
-*Next: [F01 Installation](F01-installation.md)*
+*Next: [20 - Installation](20-installation.md)*

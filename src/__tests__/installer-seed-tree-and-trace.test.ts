@@ -193,7 +193,7 @@ describe('the seed folders the installers loop over', () => {
 })
 
 describe('the guide links', () => {
-  const pages = ['docs/fork-guide', 'docs/user-guide']
+  const pages = ['docs/user-guide']
     .flatMap((d) => tree(join(ROOT, d)).map((f) => join(d, f)))
     .filter((f) => f.endsWith('.md'))
 

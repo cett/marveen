@@ -1,4 +1,4 @@
-# F06 MCP connectorok
+# 25 - MCP connectorok
 
 Az MCP (Model Context Protocol) connectorok kiterjesztik az ágensek eszközkészletét: fájlrendszer-elérés, webes keresés, Google Workspace, GitHub, kommunikációs eszközök és más külső rendszerek. A rendszer beépített MCP katalógust tartalmaz, amelyet a dashboard Beállítások > MCP oldalán kezelhetsz.
 
@@ -122,7 +122,7 @@ Példa Brave Search beállításra:
 
 ## Vault integráció
 
-Az MCP konfigurációkban a titkos értékek (API kulcsok, tokenek) `vault:<id>` hivatkozásokkal tárolhatók. A rendszer három wrapper szkriptet biztosít a Vault-értékek injektálásához (részletesen lásd [F02 Konfiguráció](F02-konfiguracio.md)):
+Az MCP konfigurációkban a titkos értékek (API kulcsok, tokenek) `vault:<id>` hivatkozásokkal tárolhatók. A rendszer három wrapper szkriptet biztosít a Vault-értékek injektálásához (részletesen lásd [21 Konfiguráció](21-konfiguracio.md)):
 
 | Szkript | Mikor használd |
 |---------|---------------|
@@ -206,5 +206,5 @@ npx playwright install chromium
 
 ---
 
-*Előző fejezet: [F05 Csatornák konfigurálása](F05-csatornak.md)*
-*Következő fejezet: F07 Fleet és tenant-kezelés (hamarosan)*
+*Előző fejezet: [24 - Csatornák konfigurálása](24-csatornak.md)*
+*Következő fejezet: [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md)*
