@@ -139,8 +139,8 @@
   line-height: 1;
 }
 
-.marveen-card { border-left: 3px solid var(--accent); }
-.marveen-badge {
+.main-agent-card { border-left: 3px solid var(--accent); }
+.main-agent-badge {
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
@@ -154,7 +154,7 @@
 
 /* === Tenant-main-agent badge (an agent that is a tenant's designated
    main agent, e.g. a tenant's own coordinator) -- same geometry as
-   .marveen-badge, colored by tenant so it reads distinctly next to it in
+   .main-agent-badge, colored by tenant so it reads distinctly next to it in
    the admin view. Visible in every view, not just admin -- a tenant-user
    benefits from knowing who their own coordinator is. === */
 .tenant-main-badge {

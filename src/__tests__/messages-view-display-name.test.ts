@@ -53,16 +53,16 @@ function loadHelpers(win: Record<string, unknown>, mainId: string) {
 
 describe('Messages view maps the main agent id to BOT_NAME (regression #519/#520)', () => {
   it('shows the BOT_NAME from /api/marveen for the main agent, not the routing id', () => {
-    const { chatDisplayName } = loadHelpers({ _marveen: { name: 'Nova' } }, 'nova')
+    const { chatDisplayName } = loadHelpers({ _mainAgent: { name: 'Nova' } }, 'nova')
     expect(chatDisplayName('nova')).toBe('Nova')
   })
 
   it('passes every other agent id through unchanged (they already carry a human name)', () => {
-    const { chatDisplayName } = loadHelpers({ _marveen: { name: 'Nova' } }, 'nova')
+    const { chatDisplayName } = loadHelpers({ _mainAgent: { name: 'Nova' } }, 'nova')
     expect(chatDisplayName('ysahyarik')).toBe('ysahyarik')
   })
 
-  it('falls back to _brandTokens.bot when _marveen has not resolved yet', () => {
+  it('falls back to _brandTokens.bot when _mainAgent has not resolved yet', () => {
     const { chatDisplayName } = loadHelpers({ _brandTokens: { bot: 'Nova' } }, 'nova')
     expect(chatDisplayName('nova')).toBe('Nova')
   })
@@ -73,7 +73,7 @@ describe('Messages view maps the main agent id to BOT_NAME (regression #519/#520
   })
 
   it('leaves a stock (unrenamed) install reading "Marveen", never the "marveen" slug', () => {
-    const { chatDisplayName } = loadHelpers({ _marveen: { name: 'Marveen' } }, 'marveen')
+    const { chatDisplayName } = loadHelpers({ _mainAgent: { name: 'Marveen' } }, 'marveen')
     expect(chatDisplayName('marveen')).toBe('Marveen')
   })
 })

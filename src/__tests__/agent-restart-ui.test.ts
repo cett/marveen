@@ -40,7 +40,7 @@ afterEach(() => {
 
 describe('restartTargetOf', () => {
   it('sends the main agent to its channels route and flags it', () => {
-    expect(restartTargetOf(MAIN, MAIN)).toEqual({ url: '/api/marveen/restart', isMain: true })
+    expect(restartTargetOf(MAIN, MAIN)).toEqual({ url: '/api/v1/main-agent/restart', isMain: true })
   })
 
   it('sends a sub-agent to its own route, with the name URL-encoded', () => {
@@ -244,7 +244,7 @@ describe('runAgentRestart: channel confirm', () => {
     await h.done
     expect(h.confirmFn).toHaveBeenCalledTimes(1)
     expect(h.confirmFn).toHaveBeenCalledWith('agents.confirm.hard_restart|main-agent')
-    expect(h.postGated).toHaveBeenCalledWith('/api/marveen/restart')
+    expect(h.postGated).toHaveBeenCalledWith('/api/v1/main-agent/restart')
   })
 })
 
@@ -254,7 +254,7 @@ describe('runAgentRestart', () => {
   function harness(opts: { name: string; running: boolean; post: () => Promise<unknown>; confirm?: boolean }) {
     const els = fakeControls()
     const agent = { name: opts.name, running: opts.running }
-    // the main agent starts with Start and Stop hidden, as openMarveenDetail leaves them
+    // the main agent starts with Start and Stop hidden, as openMainAgentDetail leaves them
     if (opts.name === MAIN) { els.startBtn.hidden = true; els.stopBtn.hidden = true }
     const toasts: string[] = []
     const calls = { reload: 0, detail: [] as string[] }
@@ -280,7 +280,7 @@ describe('runAgentRestart', () => {
     expect(h.els.startBtn.hidden).toBe(true)
     expect(h.els.stopBtn.hidden).toBe(true)
     expect(h.els.uptime.textContent).toBe('tmux: main-session')
-    expect(h.toasts).toEqual(['agents.toast.marveen_restarted|main-agent'])
+    expect(h.toasts).toEqual(['agents.toast.main_agent_restarted|main-agent'])
     expect(h.calls.detail).toEqual([])
     expect(h.calls.reload).toBe(1)
   })

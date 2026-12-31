@@ -16,9 +16,9 @@ import {
 } from './agent-restart.js'
 import {
   AVATARS, _closeModal, _loadSkills, _openModal, _renderTeamEditor,
-  agentDetailOverlay, agentName, agents, applyMarveenReadonlyMode,
+  agentDetailOverlay, agentName, agents, applyMainAgentReadonlyMode,
   avatarBust, bumpAvatarEpoch, currentAgent, setCurrentAgent,
-  getAvatarGradient, loadAgents, openMarveenDetail,
+  getAvatarGradient, loadAgents, openMainAgentDetail,
   setupAutoRestartUI, setupIdleFlushUI,
 } from './agents.js'
 import { populatePlanSelect, populateProfileSelect } from './agents-wizard.js'
@@ -32,7 +32,7 @@ export function setCurrentChannelProvider(v) { currentChannelProvider = v }
 // === Agent Detail ===
 export async function openAgentDetail(agentName) {
   if (agentName === mainAgentId()) {
-    return openMarveenDetail()
+    return openMainAgentDetail()
   }
 
   try {
@@ -130,7 +130,7 @@ export async function openAgentDetail(agentName) {
   updateProcessControl(currentAgent)
 
   // Restore editable Settings (the main agent's detail flips this to read-only).
-  applyMarveenReadonlyMode(false)
+  applyMainAgentReadonlyMode(false)
 
   // Delete button (restore visibility for normal agents)
   document.getElementById('deleteAgentBtn').style.display = ''
@@ -227,8 +227,8 @@ document.getElementById('avatarChangeBtn').addEventListener('click', () => {
   const gallery = document.getElementById('detailAvatarGallery')
   gallery.hidden = !gallery.hidden
   if (!gallery.hidden) {
-    const isMarveen = currentAgent && currentAgent.role === 'main'
-    const avatarEndpoint = isMarveen ? '/api/marveen/avatar' : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar`
+    const isMainAgent = currentAgent && currentAgent.role === 'main'
+    const avatarEndpoint = isMainAgent ? '/api/v1/main-agent/avatar' : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar`
 
     const grid = document.getElementById('detailAvatarGrid')
     grid.innerHTML = ''
@@ -246,7 +246,7 @@ document.getElementById('avatarChangeBtn').addEventListener('click', () => {
           if (!res.ok) throw new Error()
           showToast(t('agents.toast.avatar_updated'))
           bumpAvatarEpoch()
-          const imgUrl = isMarveen ? `/api/marveen/avatar${avatarBust()}` : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar${avatarBust()}`
+          const imgUrl = isMainAgent ? `/api/v1/main-agent/avatar${avatarBust()}` : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar${avatarBust()}`
           document.getElementById('agentDetailAvatar').innerHTML = `<img src="${imgUrl}" alt="">`
           gallery.hidden = true
           loadAgents()
@@ -312,8 +312,8 @@ document.getElementById('avatarChangeBtn').addEventListener('click', () => {
 
   async function uploadAvatarFile(file) {
     if (!currentAgent) return
-    const isMarveen = currentAgent.role === 'main'
-    const endpoint = isMarveen ? '/api/marveen/avatar' : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar`
+    const isMainAgent = currentAgent.role === 'main'
+    const endpoint = isMainAgent ? '/api/v1/main-agent/avatar' : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar`
     const form = new FormData()
     form.append('avatar', file, file.name)
     try {
@@ -321,7 +321,7 @@ document.getElementById('avatarChangeBtn').addEventListener('click', () => {
       if (!res.ok) throw new Error()
       showToast(t('agents.toast.avatar_uploaded'))
       bumpAvatarEpoch()
-      const imgUrl = isMarveen ? `/api/marveen/avatar${avatarBust()}` : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar${avatarBust()}`
+      const imgUrl = isMainAgent ? `/api/v1/main-agent/avatar${avatarBust()}` : `/api/agents/${encodeURIComponent(currentAgent.name)}/avatar${avatarBust()}`
       document.getElementById('agentDetailAvatar').innerHTML = `<img src="${imgUrl}" alt="">`
       document.getElementById('detailAvatarGallery').hidden = true
       resetAvatarUpload()
@@ -445,7 +445,7 @@ export let currentChannelProvider = 'telegram'
 // a UI nem hardcode-olt 'telegram'-mal indul barmelyik oldalra is navigal a user.
 ;(async function initChannelProviderDefault() {
   try {
-    const res = await fetch('/api/marveen')
+    const res = await fetch('/api/v1/main-agent')
     if (!res.ok) return
     const data = await res.json()
     if (!data.channelProvider || data.channelProvider === currentChannelProvider) return
@@ -576,7 +576,7 @@ export async function loadAvailableModels() {
     }
     // Browse popup = the curation UI (tick/untick which manual models exist).
     // MAIN AGENT ONLY -- sub-agents just pick from the curated dropdown above.
-    // Keep the name checks for compatibility with legacy /api/marveen payloads
+    // Keep the name checks for compatibility with legacy /api/v1/main-agent payloads
     // that predate the explicit role field.
     const mid = (typeof mainAgentId === 'function') ? mainAgentId() : ''
     const isMainAgent = !!currentAgent && (
