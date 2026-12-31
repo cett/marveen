@@ -1444,7 +1444,7 @@ export function parkedInputRowCount(pane: string): number {
 }
 
 // The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
-function scrolledBoxHiddenRows(pane: string): number {
+export function scrolledBoxHiddenRows(pane: string): number {
   const bounds = liveInputBoxBounds(pane)
   if (bounds == null) return 0
   return Number(SCROLLED_BOX_TOP_RX.exec(pane.split('\n')[bounds.topSep])?.[1] ?? 0)

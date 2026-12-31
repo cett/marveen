@@ -4,7 +4,7 @@ import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { CHANNEL_PROVIDER } from '../config.js'
 import { logger } from '../logger.js'
 import { notifyChannel } from '../notify.js'
-import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint } from '../pane-state.js'
+import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows } from '../pane-state.js'
 import { makeLazyBinResolver, tmuxBin } from '../platform.js'
 import { agentDir, readAgentChannelProvider, readAgentRemoteHost } from './agent-config.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -873,6 +873,25 @@ export async function clearStaleParkedInput(session: string, host: string | null
       logger.debug({ session, ...redactParkedForLog(parked), fails }, 'message-router: main-agent parked input -- left untouched')
     }
     unwedgeAttempts.set(key, { last: nowMs, sig: parked, fails, escalated })
+    return false
+  }
+
+  // A box scrolled out of view ("↑ N more" on its top rule): the clear keys reach only the visible rows, so a clear would
+  // strip a fragment and leave the rest parked. Do not clear. Count it as a failed attempt and alert the operator once
+  // after the usual threshold, the same as a box that resists the clear. The caller then falls back to a bare Enter.
+  if (scrolledBoxHiddenRows(a) > 0) {
+    const fails = (prev && prev.sig === parked ? prev.fails : 0) + 1
+    let escalated = !!(prev && prev.sig === parked && prev.escalated)
+    if (!escalated && fails >= SUBAGENT_PARKED_ESCALATE_AFTER) {
+      const preview = parked.slice(0, 80).replace(/[<>&]/g, ' ')
+      notifyChannel(
+        `⚠️ Egy sub-agent (${session}) input-mezeje gorgetett, rejtett sorokkal, es az auto-tisztitas nem nyul hozza. ` +
+        `Lehet kezi beavatkozas kell. Reszlet: "${preview}"`,
+      ).catch(() => { /* notify is best-effort */ })
+      escalated = true
+    }
+    unwedgeAttempts.set(key, { last: nowMs, sig: parked, fails, escalated })
+    logger.warn({ session, ...redactParkedForLog(parked), fails }, 'message-router: parked input in a scrolled sub-agent box -- not cleared')
     return false
   }
 
