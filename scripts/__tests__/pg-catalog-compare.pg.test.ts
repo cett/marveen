@@ -25,7 +25,7 @@ import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-
 
 const ADMIN = pgTestUrl()
 // The chain against the chain has no differences to declare: the CLI cells read this empty map, not the shipped one.
-const EMPTY_MAP = fileURLToPath(new URL('../pg-catalog-compare.empty-map.json', import.meta.url))
+const EMPTY_MAP = fileURLToPath(new URL('./pg-catalog-compare.empty-map.json', import.meta.url))
 const REAL_PASSWORD = decodeURIComponent(new URL(ADMIN).password)
 const made: string[] = []
 // Roles made by the catalog-only cells (cluster-wide): dropped after the databases, so no grant of theirs is left behind.
@@ -135,14 +135,14 @@ describe('forward controls: something removed from B is red, and the report name
         JOIN pg_namespace n ON n.oid = c.relnamespace
         CROSS JOIN LATERAL aclexplode(c.relacl) AS a
        WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.privilege_type = 'SELECT'
-         AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'marveen_app')
+         AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'fleet_app')
        ORDER BY 1 LIMIT 1`)
-    await runOn(b, `REVOKE SELECT ON ${q(g!.t)} FROM marveen_app`)
+    await runOn(b, `REVOKE SELECT ON ${q(g!.t)} FROM fleet_app`)
     const c = await compareDatabases(at(A), at(b))
     expect(c.report.ok).toBe(false)
     const keys = onlyA(c.report, 'grants')
     expect(keys.length).toBe(1)
-    expect(keys[0]!.startsWith(`grant relation public.${g!.t} SELECT to marveen_app by`)).toBe(true)
+    expect(keys[0]!.startsWith(`grant relation public.${g!.t} SELECT to fleet_app by`)).toBe(true)
   })
 
   it('a column default dropped in B', async () => {
@@ -298,20 +298,21 @@ describe('partitions: a month boundary is no difference (rule P1)', () => {
 describe('function bodies (T1) and declared changes (T2)', () => {
   it('a function body changed in B is red, under the function name, on both sides', async () => {
     const b = await copyOfB('ctl-body')
-    await runOn(b, `CREATE OR REPLACE FUNCTION public.marveen_artifacts_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
+    await runOn(b, `CREATE OR REPLACE FUNCTION public.fleet_artifacts_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
     const c = await compareDatabases(at(A), at(b))
     expect(c.report.ok).toBe(false)
-    const name = 'function public.marveen_artifacts_updated_at()'
+    const name = 'function public.fleet_artifacts_updated_at()'
     expect(onlyA(c.report, 'functions').some((k) => k === name)).toBe(true)
     expect(onlyB(c.report, 'functions').some((k) => k === name)).toBe(true)
   })
 
-  it('a removed column default: red undeclared; green with the exact declaration (A value, B value)', async () => {
+  // The baseline has no default on memories.agent_id (option C), so the control ADDS one on B: A has none, B has one.
+  it('a column default that A does not have, added on B: red undeclared; green with the exact declaration (A value, B value)', async () => {
     const key = 'column public.memories.agent_id'
     const aRows = (await readDatabase(at(A))).reading.columns.filter((r) => r.key === key)
     expect(aRows.length).toBe(1)
     const b = await copyOfB('ctl-default-removed')
-    await runOn(b, 'ALTER TABLE public.memories ALTER COLUMN agent_id DROP DEFAULT')
+    await runOn(b, "ALTER TABLE public.memories ALTER COLUMN agent_id SET DEFAULT 'control-agent'")
     const bRows = (await readDatabase(at(b))).reading.columns.filter((r) => r.key === key)
     expect(bRows.length).toBe(1)
     expect(bRows[0]!.value).not.toBe(aRows[0]!.value)
@@ -355,11 +356,11 @@ describe('review round 1: sequence positions, time columns, renames, and the sec
 
   it('a renamed function on B is red without the declared rename, green with it (renames reach the function text)', async () => {
     const b = await copyOfB('ctl-rename')
-    await runOn(b, 'ALTER FUNCTION public.marveen_artifacts_updated_at() RENAME TO renamed_updated_fn')
+    await runOn(b, 'ALTER FUNCTION public.fleet_artifacts_updated_at() RENAME TO renamed_updated_fn')
     const undeclared = await compareDatabases(at(A), at(b))
     expect(undeclared.report.ok).toBe(false)
     const declared = await compareDatabases(at(A), at(b), {
-      renames: [{ section: '*', from: 'marveen_artifacts_updated_at', to: 'renamed_updated_fn', reason: 'control: function renamed on B' }],
+      renames: [{ section: '*', from: 'fleet_artifacts_updated_at', to: 'renamed_updated_fn', reason: 'control: function renamed on B' }],
     })
     expect(declared.report.problems).toEqual([])
     expect(declared.report.ok).toBe(true)
