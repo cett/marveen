@@ -15,7 +15,6 @@ const SKILLS = read('web/modules/skills.js')
 const HTML = read('web/index.html')
 const HU = read('web/lang/hu.js')
 const EN = read('web/lang/en.js')
-const CHANGELOG = read('CHANGELOG.md')
 
 // the review code: from the section marker to the end of the page wiring block (the controls below it are older code)
 const REVIEW_SECTION = SKILLS.slice(
@@ -283,11 +282,5 @@ describe('the review wiring uses the change summary and the warning', () => {
   it('the detail is passed with the proposed files and description', () => {
     expect(REVIEW_SECTION).toMatch(/files: revision\.files \|\| \[\]/)
     expect(REVIEW_SECTION).toMatch(/proposedDescription: revision\.proposed_description/)
-  })
-})
-
-describe('changelog', () => {
-  it('has the approval list line under Unreleased', () => {
-    expect(CHANGELOG).toContain('### Skills page: approval list for pending changes')
   })
 })

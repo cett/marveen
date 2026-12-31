@@ -117,7 +117,7 @@ A dashboard magyarul és angolul használható.
 - Nincs magas rendelkezésre állás, egy gépen fut.
 - MCP-szinten nincs tenant-szűrés, és a főágens tokenje admin jogú.
 - A modellhívások alapból az Anthropic API-n mennek; ágensenként OpenRouter, DeepSeek vagy helyi Ollama is beállítható. Helyi modell kivételével a feldolgozott tartalom elhagyja a gépet.
-- A Windows (WSL 2) telepítő még nem ebből a repóból tölti le a kódot, az átállásig ne használd.
+- A Windows (WSL 2) telepítés jelenleg nem működik, ne használd.
 - A kódban és a dokumentációban több helyen még a korábbi név szerepel; az átnevezés folyamatban van.
 
 ## Telepítés
