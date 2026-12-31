@@ -17,6 +17,7 @@ export const ERROR_TOKENS = [
   'not_live',
   'author_inactive', // not not_live: the task is live, but the user who last wrote it may no longer write schedules (an admin takes it over)
   'author_unverifiable', // as author_inactive, but the author could not be looked up right now (retry later)
+  'tenant_disabled', // not disabled: the schedule itself is on, the tenant that owns it is suspended (enable the tenant)
   'managed_settings_missing',
   'upstream_error',
   // Domain tokens (canonicalized; a distinct token is justified):
@@ -55,8 +56,9 @@ export const ALLOWED_STATUS_TOKENS: Record<number, ReadonlyArray<ErrorToken>> = 
   // stale_revision = optimistic-lock miss on an activation (content changed since it was loaded);
   // status_conflict = compare-and-set miss on a status (a message that is already closed, a kanban
   // card that is no longer in the status the caller expected);
-  // all five are state conflicts, not malformed requests.
-  409: ['conflict', 'disabled', 'not_live', 'author_inactive', 'author_unverifiable', 'stale_revision', 'status_conflict', 'managed_settings_missing'],
+  // tenant_disabled = a manual run of a schedule whose tenant is suspended;
+  // all of these are state conflicts, not malformed requests.
+  409: ['conflict', 'disabled', 'not_live', 'author_inactive', 'author_unverifiable', 'tenant_disabled', 'stale_revision', 'status_conflict', 'managed_settings_missing'],
   429: ['limit_exceeded'],
   500: ['internal_error'],
   502: ['upstream_error'],

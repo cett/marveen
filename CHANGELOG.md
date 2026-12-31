@@ -22,6 +22,12 @@ Earlier entries are in the git history of this file.
 - **[API]** On `GET /api/v1/memories` the `agent_id` query parameter is deprecated; use `agent`.
 - **[API]** On `POST /api/v1/memories` the `tier` body field is deprecated; use `category`.
 
+### Disabled tenants and users lose access
+
+- **[Security]** **[API]** Disabling a tenant now suspends its access: its API tokens, fleet agent tokens (the tenant's main agent included), browser sessions, logins and device keys assigned to it are refused (401), in RBAC shadow mode too. Nothing is revoked: the same credentials work again once the tenant is re-enabled. A credential that names a tenant without a row is refused as well.
+- **[Security]** **[API]** The scheduler runs nothing for a disabled tenant: no cron run, no queued retry and no manual run (409 `tenant_disabled`), command tasks included.
+- **[Security]** The browser session of a disabled, deleted or re-created dashboard user is refused. Disabling or deleting a user signs it out. Before this, such a session kept reading the `default` tenant, and after a user was re-created under the same name it acted as the new account.
+
 ### Alert on the weekly Claude quota
 
 - The budget check now also watches the weekly Claude subscription quota and sends one message at 80% and one at 100% per period, with the local time of the reset. With more than one registered subscription the active one counts and the message names it. No alert goes out on data that is missing, older than six hours or about a period that has ended.

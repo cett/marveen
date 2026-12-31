@@ -94,6 +94,7 @@ import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
+import { isTenantSuspended } from '../db/tenant-suspension.js'
 import { isClearedPrompt, isTypedFragment, isTypedTail, isUnprovenTail, setParkedClearedHandler } from './parked-cleared.js'
 import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 // How many bare-Enter attempts the post-send resubmit tries before escalating
@@ -1639,6 +1640,9 @@ export async function runScheduledTaskNow(
   // through. This is the fail-closed backstop for any other caller.
   if (!isTaskLive(task) && !opts.allowNotLive) return { ok: false, error: 'not_live', hint: 'Schedule is not live -- an admin must activate it first' }
 
+  // A disabled tenant runs nothing, command tasks and drafts included.
+  if (await isTenantSuspended(taskTenantId(task))) return { ok: false, error: 'tenant_disabled', hint: 'The tenant of this schedule is disabled' }
+
   // Author check: a live task whose author is no longer allowed to write schedules, or cannot be looked up, does not
   // run on demand either, a human admin included (the way out is to take the task over). A draft previewed by a
   // human admin (allowNotLive) is not live and is not checked, as before. Command tasks are checked like the rest.
@@ -2104,6 +2108,15 @@ export function startScheduleRunner(): NodeJS.Timeout {
         await deletePendingTaskRetry(row.task_name, row.agent_name)
         continue
       }
+      // A retry queued before its tenant was disabled is dropped, whatever the task type.
+      if (await isTenantSuspended(taskTenantId(taskDef))) {
+        try {
+          await writeAgentAuditLog({ agent_id: 'scheduler', entity: 'schedule', action: 'skip_tenant_mismatch',
+            entity_id: row.task_name, detail: { reason: 'retry_dropped', cause: 'tenant_disabled' } })
+        } catch { /* audit failure must not block the tick */ }
+        await deletePendingTaskRetry(row.task_name, row.agent_name)
+        continue
+      }
       // A retry of a task whose author has since been blocked is dropped too (it would otherwise inject the
       // moment the session frees up): the way back is the author check passing and the next occurrence.
       const retryAuthor = await authorCheck(taskDef)
@@ -2199,12 +2212,17 @@ export function startScheduleRunner(): NodeJS.Timeout {
     // A runnable task whose (tenant, agent) pair no longer holds is not fired: the
     // tenant-context hook would bind nothing for it and the agent would run it with
     // the tenant's skills locked out, unseen. A command task runs no agent, so the
-    // pair means nothing to it.
+    // pair means nothing to it; a disabled tenant holds it all the same.
     const pairOrphan = createPairOrphanChecker()
+    const suspendedTenants = new Map<string, boolean>()
     // (decided in a loop: a filter callback cannot be async, a Promise is truthy and would mark every task)
     const tenantMismatch = new Set<string>()
     for (const t of tasks) {
-      if (t.enabled && isTaskLive(t) && t.type !== 'command' && await pairOrphan(t.tenantId, t.agent)) tenantMismatch.add(t.name)
+      if (!t.enabled || !isTaskLive(t)) continue
+      const tenant = taskTenantId(t)
+      let suspended = suspendedTenants.get(tenant)
+      if (suspended === undefined) suspendedTenants.set(tenant, suspended = await isTenantSuspended(tenant))
+      if (suspended || (t.type !== 'command' && await pairOrphan(t.tenantId, t.agent))) tenantMismatch.add(t.name)
     }
 
     // The author verdict of every enabled, live task (any type, command included): the tasks the author check blocks

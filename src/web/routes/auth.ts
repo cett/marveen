@@ -62,6 +62,7 @@ import { notifySecurityEvent } from '../../notify.js'
 import { denyUnlessHumanSession, denyAgentCredentialIssue, denyAgentUserManagement, denyFirstUserOverHttp } from '../session-only-guard.js'
 import { isUniqueViolationOn } from '../unique-violation.js'
 import { answerRlsRefusal } from '../rls-refusal-response.js'
+import { isUserTenantSuspended } from '../../db/tenant-suspension.js'
 import type { RouteContext } from './types.js'
 
 const LOGIN_BODY_MAX_BYTES = 8 * 1024
@@ -185,10 +186,10 @@ export async function tryHandleAuth(ctx: RouteContext): Promise<boolean> {
 
     const user = username ? await getLoginUser(username) : undefined
     let ok = false
-    if (user && !user.disabled && password) {
+    if (user && !user.disabled && password && !await isUserTenantSuspended(user.id)) {
       ok = await verifyPassword(password, user.password_hash)
     } else {
-      // Unknown user / disabled / empty input: run the dummy verify so timing
+      // Unknown user / disabled / disabled tenant / empty input: run the dummy verify so timing
       // and lockout are identical to a real wrong-password attempt.
       await runDummyVerify(password)
     }

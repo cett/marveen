@@ -29,6 +29,7 @@ import { resolveSession } from './auth-sessions.js'
 import { resolveDeviceKey } from './auth-device-keys.js'
 import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '../db.js'
 import { resolveWriteTenant } from '../db/write-tenant.js'
+import { isDeviceKeyTenantSuspended, isMainAgentOfSuspendedTenantOnly, isTenantSuspended } from '../db/tenant-suspension.js'
 import { logger } from '../logger.js'
 import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
@@ -175,6 +176,24 @@ export function requiresAuth(path: string, method: string): boolean {
   return path.startsWith('/api/')
 }
 
+// Whether the resolved principal acts for a disabled tenant. It judges the RESULT, so it covers every lane of
+// resolveCredential, early returns included. Results that name no tenant (the dashboard token, a global admin session,
+// a federation peer, a token the gate refuses anyway) have nothing to suspend.
+async function actsForSuspendedTenant(auth: AuthResult): Promise<boolean> {
+  switch (auth.kind) {
+    case 'token':
+      if (auth.role === 'fleet_agent' && auth.agentId && auth.tenantId === 'default') return isMainAgentOfSuspendedTenantOnly(auth.agentId)
+      return auth.tenantId !== undefined && isTenantSuspended(auth.tenantId)
+    case 'session':
+      // A blank tenant is not a tenant to look up: as for a token (tenantInvalid), the refusals behind the gate answer it.
+      return typeof auth.tenantId === 'string' && auth.tenantId.trim() !== '' && isTenantSuspended(auth.tenantId)
+    case 'device':
+      return isDeviceKeyTenantSuspended(auth.deviceId)
+    default:
+      return false
+  }
+}
+
 export async function resolveAuth(
   req: http.IncomingMessage,
   url: URL,
@@ -183,6 +202,21 @@ export async function resolveAuth(
   dashboardToken: string,
   // true = consult api_tokens and dashboard_users (production). false = the
   // DB-less mode: bearer/device/federation lanes only, sessions carry no role.
+  dbLookups: boolean,
+): Promise<AuthResult> {
+  const auth = await resolveCredential(req, url, path, method, dashboardToken, dbLookups)
+  // Refused as 'none', before the RBAC gate, so shadow mode does not open it. Nothing is revoked: the same
+  // credential works again once the tenant is re-enabled.
+  if (dbLookups && await actsForSuspendedTenant(auth)) return { kind: 'none' }
+  return auth
+}
+
+async function resolveCredential(
+  req: http.IncomingMessage,
+  url: URL,
+  path: string,
+  method: string,
+  dashboardToken: string,
   dbLookups: boolean,
 ): Promise<AuthResult> {
   const bearerHeader = req.headers.authorization

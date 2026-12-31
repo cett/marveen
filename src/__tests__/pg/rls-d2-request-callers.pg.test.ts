@@ -24,6 +24,7 @@ import { activatePlanForAgent, deactivatePlanForAgent, getActivePlanForAgent, li
 import { listPendingChannelRequests } from '../../db/misc.js'
 import { getRecentConfigChanges, logConfigChange, writeAdminAuditLog } from '../../db/audit.js'
 import { getDashboardUser } from '../../db/sessions.js'
+import { isTenantSuspended } from '../../db/tenant-suspension.js'
 import { enrollBrowserApiToken, mintApiToken, revokeApiTokenInScope, revokeApiTokensForAgent, rotateApiTokenInScope } from '../../db/api-tokens.js'
 import { recordTokenShadow, resetTokenShadowForTests } from '../../web/token-shadow.js'
 import { tryHandleSchedules } from '../../web/routes/schedules.js'
@@ -454,5 +455,20 @@ describe('U11: the api_tokens writers open their named job INSIDE the db functio
     const names = [D2_JOBS.insertApiToken, D2_JOBS.rotateApiToken, D2_JOBS.revokeApiToken, D2_JOBS.revokeApiTokensForAgent, D2_JOBS.browserEnroll]
     expect(new Set(names).size).toBe(5)
     expect(names).toEqual(['api-token-insert', 'api-token-rotate', 'api-token-revoke', 'api-token-revoke-for-agent', 'browser-enroll'])
+  })
+})
+
+describe('U15: the disabled-tenant check of a caller that cannot see the row of the tenant it asks about', () => {
+  it('a tenant and a public context get the real answer, in the named job, counted as no escalation', async () => {
+    const db = await bootedDb()
+    await db.pool.query("UPDATE tenants SET disabled_at = 1 WHERE id = 'tenant-t2'")
+    resetDbContextStats()
+    // tenant-t1 does not see the row of tenant-t2: a bare read would answer "no row" for the enabled one too
+    expect(await runAs.tenant('tenant-t1', () => isTenantSuspended('tenant-t2'))).toBe(true)
+    expect(await runAs.tenant('tenant-t2', () => isTenantSuspended('tenant-t1'))).toBe(false)
+    expect(await runAs.public('http-public', () => isTenantSuspended('tenant-t1'))).toBe(false)
+    const stats = getDbContextStats()
+    expect(stats.byJob[D2_JOBS.tenantSuspensionRead]).toBeGreaterThan(0)
+    expect(stats.escalations).toBe(0)
   })
 })

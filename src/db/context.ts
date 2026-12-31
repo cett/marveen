@@ -154,6 +154,10 @@ export const D2_JOBS = {
   // (bridge enrolment, settings, device revoke, password reset). A tenant-context caller got a 500 there with the change in place and
   // no row. The job adds the journal row only; it reads nothing and changes no other table.
   configChangeWrite: 'config-change-write',
+  // tenants (plus the one tenant column of the caller's user or device key row), the "is this tenant disabled" check
+  // (src/db/tenant-suspension.ts). A tenant or public context does not see the row of another tenant, so the lookup
+  // would come back empty there. Read only, and each function answers one boolean.
+  tenantSuspensionRead: 'tenant-suspension-read',
 } as const
 
 /**

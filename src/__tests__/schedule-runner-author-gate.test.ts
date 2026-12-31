@@ -20,6 +20,8 @@ vi.mock('../config.js', async (orig) => Object.defineProperty(
 ))
 vi.mock('../logger.js', () =>({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }))
 vi.mock('../web/atomic-write.js', () => ({ atomicWriteFileSync: vi.fn() }))
+// The disabled-tenant hold is its own unit (schedule-runner-tenant-suspended.test.ts); this file runs without a database.
+vi.mock('../db/tenant-suspension.js', () => ({ isTenantSuspended: () => Promise.resolve(false) }))
 vi.mock('../db.js', () => ({
   appendTaskRun: vi.fn().mockResolvedValue(undefined),
   listPendingTaskRetries: () => mockPending(),

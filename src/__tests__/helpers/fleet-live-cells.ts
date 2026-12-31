@@ -467,7 +467,8 @@ function tenantUserCells(): void {
       resetDbContextStats()
       expect((await api.get('/api/fleet-live', headers)).status).toBe(200)
       const stats = getDbContextStats()
-      expect(Object.keys(stats.byJob).sort()).toEqual(['fleet-live-exclusive', 'http-gate'])
+      // the gate's own jobs: the request context and the disabled-tenant check
+      expect(Object.keys(stats.byJob).sort()).toEqual(['fleet-live-exclusive', 'http-gate', 'tenant-suspension-read'])
       expect(stats.byRole.tenant).toBeGreaterThan(0)
       expect([stats.escalations, stats.withoutContext]).toEqual([0, 0])
     })
@@ -491,12 +492,12 @@ function tenantUserCells(): void {
       expect(JSON.stringify(stream.frames)).not.toContain('canary-default')
     })
 
-    it('a disabled tenant gives an empty picture; a removed agent is no node', async () => {
+    it('a disabled tenant is refused; a removed agent is no node', async () => {
       const headers = await userOf('tenant-a')
       await system(() => setTenantAgentAvailability('tenant-a', 'agent-s', false))
       expect((await api.get('/api/fleet-live', headers)).body.nodes.map((n) => n.id)).toEqual(['agent-a'])
       await system(() => updateTenant('tenant-a', { disabled: true }))
-      expect((await api.get('/api/fleet-live', headers)).body).toMatchObject({ tenants: [], nodes: [], edges: [] })
+      expect((await api.get('/api/fleet-live', headers)).status).toBe(401)
     })
   })
 }
