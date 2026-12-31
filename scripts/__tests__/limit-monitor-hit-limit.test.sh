@@ -52,6 +52,7 @@ run_case signal "5-hour limit line raises a signal" "  ⎿  You've hit your 5-ho
 run_case signal "session limit line raises a signal" "  ⎿  You've hit your session limit · resets 5:50pm"
 run_case quiet  "a line that only names the monitor stays quiet" "limit-monitor: You've hit your 5-hour limit"
 run_case quiet  "a model-name limit line stays quiet (only the closed wording list alerts)" "  ⎿  You've hit your Fable limit · resets 10pm"
+run_case quiet  "a non-quota limit line (credit card limit) stays quiet" "  ⎿  You've hit your credit card limit"
 
 if [ "$FAILED" -eq 0 ]; then
   echo "ALL PASS"

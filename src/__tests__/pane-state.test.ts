@@ -8,6 +8,8 @@ import {
   isReadyForPrompt,
   shouldRetrySubmit,
   typedTailEchoed,
+  submitRetryHint,
+  TYPED_ECHO_TAIL_CHARS,
   shouldClearTruncatedPreamble,
   decideSubmitFollowup,
   decidePaneErrorAlert,
@@ -985,6 +987,25 @@ describe('scrolled input box: a long parked prompt gets its Enter', () => {
     expect(detectPaneState(SCROLLED_BOX_PANE)).toBe('typing')
     expect(detectPaneState(SCROLLED_BOX_PANE, { mergeTypingAsBusy: true })).toBe('busy')
     expect(isReadyForPrompt(SCROLLED_BOX_PANE)).toBe(false)
+  })
+
+  it('the retry hint of a scrolled box is the end of the prompt, and the retry finds it', () => {
+    // The wiring the session loop relies on: the head is not on a scrolled pane, so the hint must be the tail.
+    const hint = submitRetryHint(SCROLLED_BOX_PANE, LONG_PAYLOAD)
+    expect(hint).toBe(LONG_PAYLOAD.slice(-TYPED_ECHO_TAIL_CHARS))
+    expect(shouldRetrySubmit(SCROLLED_BOX_PANE, hint)).toBe(true)
+    expect(shouldRetrySubmit(SCROLLED_BOX_PANE, LONG_PAYLOAD.slice(0, 96))).toBe(false)
+  })
+
+  it('the retry hint of a prompt that is not echoed is its head, as before', () => {
+    expect(submitRetryHint(IDLE_BYPASS, LONG_PAYLOAD)).toBe(LONG_PAYLOAD.slice(0, 96))
+    expect(submitRetryHint(null, LONG_PAYLOAD)).toBe(LONG_PAYLOAD.slice(0, 96))
+  })
+
+  it('a short prompt hints with the whole text when the pane echoes it', () => {
+    const short = 'ack the cycle-043 close, nothing else'
+    const pane = ['', SEP, `❯ ${short}`, SEP, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')
+    expect(submitRetryHint(pane, short)).toBe(short)
   })
 
   it('a stray "↑ N more" rule in scrollback above an empty box does not make the box non-empty', () => {

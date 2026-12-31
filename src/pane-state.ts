@@ -1461,6 +1461,12 @@ export function typedTailEchoed(pane: string | null, text: string): boolean {
   return pane.replace(/\s+/g, '').includes(tail)
 }
 
+// The text the submit retry looks for in the pane: the end of the typed prompt when the pane shows it (a scrolled box
+// shows only that end), else its first 96 characters, as before.
+export function submitRetryHint(pane: string | null, oneLine: string): string {
+  return typedTailEchoed(pane, oneLine) ? oneLine.slice(-TYPED_ECHO_TAIL_CHARS) : oneLine.slice(0, Math.min(oneLine.length, 96))
+}
+
 // The non-empty rows of the live input box, each trimmed and without the leading prompt marker (a row keeps its
 // terminal-wrap boundaries: one entry per visible row). Empty when there is no box or nothing is in it. Pure.
 export function parkedInputRows(pane: string): string[] {
