@@ -2,7 +2,7 @@
 # Host / WSL-VM restart watchdog. Runs once at every user-manager start and, if
 # the kernel boot time (/proc/stat btime) changed since the last run, sends one
 # Telegram notice that the whole host/VM restarted (distinct from an app crash,
-# which is reported by marveen-notify@.service via OnFailure=). See
+# which is reported by fleetward-notify@.service via OnFailure=). See
 # scripts/host-restart-watchdog.sh and scripts/systemd/README-host-stability.md.
 [Unit]
 Description=Host/WSL-VM restart watchdog (btime-based)

@@ -60,12 +60,12 @@ describe('install, check and start scripts', () => {
     'scripts/doctor.sh',
     'scripts/start.sh',
     'scripts/stop.sh',
-    'scripts/systemd/marveen-channels.service',
+    'scripts/systemd/fleetward-channels.service',
   ])('%s has no native database step', expectNoNativeDatabaseSteps)
 })
 
 describe('new systemd units', () => {
-  it.each(['install-linux.sh', 'scripts/systemd/marveen-channels.service'])('%s writes no ExecStartPre= line', (file) => {
+  it.each(['install-linux.sh', 'scripts/systemd/fleetward-channels.service'])('%s writes no ExecStartPre= line', (file) => {
     const src = readFileSync(join(ROOT, file), 'utf-8')
 
     expect(src).toContain('ExecStart=')
