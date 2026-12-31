@@ -644,11 +644,12 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
     // A fleet_agent token stores no tenant: it takes it from the agent's availability rows and main-agent binding.
     // An agent that loses the last of those here would resolve to 'default' on its next request and read and write
     // the fleet's data, so its token is revoked. Must run before the availability and tenant rows are deleted.
+    // A switched-off row counts as tied to this tenant: it keeps the agent refused until this delete removes it.
     // Not revoked: an agent tied to any other tenant ('default' included) and the fleet's main agent.
     const orphanedAgents = (
       await tx.all<{ agent_id: string }>(
         `SELECT a.agent_id FROM (
-           SELECT agent_id FROM tenant_agent_availability WHERE tenant_id = ? AND enabled = 1
+           SELECT agent_id FROM tenant_agent_availability WHERE tenant_id = ?
            UNION
            SELECT main_agent_id FROM tenants WHERE id = ? AND main_agent_id IS NOT NULL
          ) a

@@ -120,6 +120,15 @@ describe("a deleted tenant's credentials do not fall back to 'default'", () => {
     expect(await probe(headers, agentId)).toEqual(REFUSED)
   })
 
+  // refused while the switched-off row exists; the delete removes that row, which must not widen the access
+  it('an agent that was switched off in the tenant before the delete stays refused', async () => {
+    await q("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('tenant-a','agent-off',0)")
+    const headers = await fleetToken('agent-off')
+    expect((await read(headers)).status).toBe(401)
+    await deleteTenantA()
+    expect(await probe(headers, 'agent-off')).toEqual(REFUSED)
+  })
+
   it('an assignment to another tenant that is switched off does not keep the token', async () => {
     await q("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('tenant-b','agent-a',0)")
     const headers = await fleetToken('agent-a')
@@ -168,8 +177,6 @@ describe('what the delete of a tenant does not take with it', () => {
     ['a main agent that is the main agent of another tenant too', 'agent-main-a',
       () => q("UPDATE tenants SET main_agent_id = 'agent-main-a' WHERE id = 'tenant-b'"), 'tenant-b'],
     ['a fleet-internal agent with no tenant', 'agent-internal', async () => {}, 'default'],
-    ['an agent whose assignment to the deleted tenant was switched off before', 'agent-off',
-      () => q("INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled) VALUES ('tenant-a','agent-off',0)"), 'default'],
     ["the fleet's main agent, set as the deleted tenant's main agent", MAIN_AGENT_ID,
       () => q("UPDATE tenants SET main_agent_id = $1 WHERE id = 'tenant-a'", [MAIN_AGENT_ID]), 'default'],
   ]

@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
+import { setTenantAgentAvailability } from '../../db.js'
 import { runAs } from '../../db/context.js'
 import { MAIN_AGENT_ID } from '../../config.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
@@ -179,6 +180,41 @@ describe('what a disabled tenant does not take with it', () => {
     const headers = await fleetToken('agent-internal')
     await setDisabled('tenant-a', true)
     expect((await read(headers)).status).toBe(200)
+  })
+})
+
+describe('an agent taken off its tenant does not fall back to \'default\'', () => {
+  const assign = (tenantId: string, agentId: string, enabled: boolean) =>
+    runAs.system('boot-sequence', () => setTenantAgentAvailability(tenantId, agentId, enabled))
+
+  it('it is refused, and gets back in once switched on again', async () => {
+    const headers = await fleetToken('agent-a')
+    await assign('tenant-a', 'agent-a', false)
+    expect((await read(headers)).status).toBe(401)
+    expect((await write(headers)).status).toBe(401)
+    expect(await stored()).toBe('')
+
+    await assign('tenant-a', 'agent-a', true)
+    expect((await write(headers)).status).toBe(200)
+    expect(await stored()).toBe('tenant-a:1')
+  })
+
+  it.each([
+    ["given back to 'default' by its row", 'agent-a', () => assign('default', 'agent-a', true)],
+    ['still the main agent of an enabled tenant', 'agent-a', () => q("UPDATE tenants SET main_agent_id = 'agent-a' WHERE id = 'tenant-b'")],
+    ["the fleet's main agent", MAIN_AGENT_ID, async () => {}],
+  ] as Array<[string, string, () => Promise<unknown>]>)('it works when it is %s', async (_label, agentId, keep) => {
+    const headers = await fleetToken(agentId)
+    await assign('tenant-a', agentId, false)
+    await keep()
+    expect((await write(headers, agentId)).status).toBe(200)
+  })
+
+  it('a fleet-internal agent that never had a tenant is untouched by it', async () => {
+    const headers = await fleetToken('agent-internal')
+    await assign('tenant-a', 'agent-a', false)
+    expect((await write(headers, 'agent-internal')).status).toBe(200)
+    expect(await stored()).toBe('default:1')
   })
 })
 
