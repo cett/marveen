@@ -1,6 +1,6 @@
 # NOTE: replace /path/to/marveen (install dir) and /home/USER (home) with your values.
 [Unit]
-Description=Marveen disk-space guard (reap scratch + alert before the root fs fills)
+Description=Disk-space guard (reap scratch + alert before the root fs fills)
 After=marveen-dashboard.service network-online.target
 Wants=network-online.target
 
