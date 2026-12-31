@@ -7,7 +7,7 @@
 # from a host/WSL-VM restart (host-restart-watchdog.sh). See
 # scripts/systemd/README-host-stability.md.
 [Unit]
-Description=Marveen app-crash notifier for %i
+Description=App-crash notifier for %i
 
 [Service]
 Type=oneshot

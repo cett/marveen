@@ -56,9 +56,11 @@ run_env_parse() {
   local install_dir="$1"
   # Extract the read_env function + the 5 lines that follow it (the calls).
   # The function starts with 'read_env()' and ends at the blank line before
-  # SERVICE_ID assignment; we grab them all up to BOT_NAME="${BOT_NAME:-Marveen}".
+  # SERVICE_ID assignment; we grab them all up to the BOT_NAME default line.
+  # The install dir needs a product.json, as in a real checkout.
+  cp "$REPO_ROOT/product.json" "$install_dir/product.json"
   local func_block
-  func_block="$(sed -n '/^read_env()/,/^BOT_NAME=.*Marveen/p' "$SCRIPT")"
+  func_block="$(sed -n '/^read_env()/,/^BOT_NAME=.*PRODUCT_NAME/p' "$SCRIPT")"
   bash -c "
     set -euo pipefail
     INSTALL_DIR='$install_dir'

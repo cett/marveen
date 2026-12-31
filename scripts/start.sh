@@ -30,7 +30,7 @@ source "${INSTALL_DIR}/install-lang.sh"
 # blocks every UserPromptSubmit, creating a silent fleet lockout (2026-07-14 incident).
 INSTALL_DIR="$INSTALL_DIR" python3 "${INSTALL_DIR}/scripts/boot-hook-prune.py" 2>&1 | grep -v '^$' | sed 's/^/[boot-hook-prune] /' || true
 
-echo "${BOT_NAME:-Marveen} $(_t start.starting)"
+echo "${BOT_NAME:-${PRODUCT_NAME}} $(_t start.starting)"
 OS="$(uname -s)"
 LAUNCHD_FAILED=""
 if [ "$OS" = "Darwin" ]; then

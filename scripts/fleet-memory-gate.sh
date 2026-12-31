@@ -3,7 +3,7 @@
 #
 # Commit 3 v1 -- SAFE-MODE / MEMORY GATE (decision logic, single source of truth).
 #
-# The Marveen fleet auto-respawns on every user-manager (re)init: the dashboard's
+# The fleet auto-respawns on every user-manager (re)init: the dashboard's
 # channel-monitor reconcile loop starts every desired-but-down agent ~15s apart.
 # On a 7.4 GiB WSL VM that startup storm drove app.slice to a 6.9G peak and an OOM
 # poweroff (2026-07-09). This gate decides, per agent, whether a NEW start is
@@ -160,11 +160,11 @@ band="ok"
 if (( used_pct >= HARD_PCT )); then
   band="hard"
   set_safe_mode
-  send_alert hard "Marveen memória-kapu: HARD PAUSE. Használt memória ${used_pct}% (elérhető ${avail_mb} MB), a ${HARD_PCT}% küszöb felett. Új agent-indítás LEÁLLÍTVA (futók érintetlenek). Nézd a párhuzamos agent-számot."
+  send_alert hard "Memória-kapu: HARD PAUSE. Használt memória ${used_pct}% (elérhető ${avail_mb} MB), a ${HARD_PCT}% küszöb felett. Új agent-indítás LEÁLLÍTVA (futók érintetlenek). Nézd a párhuzamos agent-számot."
 elif (( used_pct >= WARN_PCT )); then
   band="warn"
   set_safe_mode
-  send_alert warn "Marveen memória-kapu: SAFE-MODE. Használt memória ${used_pct}% (elérhető ${avail_mb} MB), a ${WARN_PCT}% küszöb felett. Csak core agentek indulhatnak, a többi indítás visszafogva."
+  send_alert warn "Memória-kapu: SAFE-MODE. Használt memória ${used_pct}% (elérhető ${avail_mb} MB), a ${WARN_PCT}% küszöb felett. Csak core agentek indulhatnak, a többi indítás visszafogva."
 else
   clear_safe_mode
 fi
@@ -203,7 +203,7 @@ case "$MODE" in
       echo "block non-core (${band}): $agent | $status_line"; exit 10
     fi
     if (( running >= AGENT_CAP )); then
-      send_alert cap "Marveen memória-kapu: agent-cap elérve (${running}/${AGENT_CAP}). Új nem-core agent-indítás visszafogva, amíg csökken a szám."
+      send_alert cap "Memória-kapu: agent-cap elérve (${running}/${AGENT_CAP}). Új nem-core agent-indítás visszafogva, amíg csökken a szám."
       echo "block non-core (cap ${running}/${AGENT_CAP}): $agent | $status_line"; exit 10
     fi
     echo "allow: $agent | $status_line"; exit 0
