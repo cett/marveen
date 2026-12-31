@@ -920,6 +920,22 @@ class RoundThree(Fixture):
         self.assertIn("Hook-parancs: ", out)
         self.assertIn("FIGYELEM: hiányzó fájl a hook-láncban", out)
 
+    def test_deviation_without_a_hash_during_the_prompt_stays_pending(self):
+        path = os.path.join(self.inst, gw.STATE_FILE)
+        # A real change makes the prompt appear; the callback then records a symlink deviation, which
+        # has no hash and is not a removal, so the snapshot must not approve it away.
+        write(self.repo, "scripts/hooks/a.py", "changed for the prompt\n")
+
+        def symlink_recorded_during_prompt(_prompt):
+            state = gw.load_state(self.cfg)
+            state["pending"] = state.get("pending", []) + [["repo:scripts/hooks/a.py", "symlink", None]]
+            gw.write_private(path, state)
+            return "igen"
+
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=symlink_recorded_during_prompt, out=lambda _l: None)
+        self.assertEqual(rc, 0)
+        self.assertIn(["repo:scripts/hooks/a.py", "symlink", None], gw.load_state(self.cfg)["pending"])
+
     def test_later_approval_always_shows_the_full_diff(self):
         write(self.repo, "scripts/hooks/a.py", "LATER-LINE-Q\n")
         rc, lines = self.approve(answer="nem")

@@ -973,11 +973,12 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         old_entries = baseline.get('entries', {})
 
         def approved_by_snapshot(x):
-            key, _, h = _pending_item(x)
+            key, kind, h = _pending_item(x)
             if h is None:
-                # A removal or a deviation: approved only when the old baseline had the entry and the snapshot
-                # neither has it nor reports a deviation for it.
-                return key in old_entries and key not in entries and key not in devs
+                # Only a removal is approved, and only when the old baseline had the entry and the snapshot
+                # neither has it nor reports a deviation for it. A deviation (symlink, unreadable) stays.
+                return (kind == 'eltűnt' and key in old_entries and key not in entries
+                        and key.split('#', 1)[0] not in devs)
             return key in entries and entries[key].get('sha256') == h
 
         shown |= set(_pending_item((key, kind, (entries.get(key) or {}).get('sha256'))) for key, kind in diffs)
