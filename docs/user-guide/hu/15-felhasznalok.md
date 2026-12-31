@@ -77,7 +77,7 @@ A dashboard linkje már nem tartalmazza a közös tokent. Egyszer használható 
 A **Tokenek** fülön további tokeneket hozhatsz létre. Minden tokennek van:
 
 - **neve** -- emberi olvashatóságú azonosító
-- **szerepköre** -- admin / agent / read_only / viewer
+- **szerepköre** -- admin / agent / read_only / viewer / fleet_agent
 - **tenant-hatóköre** -- melyik tenant adataihoz fér hozzá (globális admin esetén üres)
 - **lejárati ideje** -- opcionális; ha nincs beállítva, a token nem jár le
 - **visszavonási állapota** -- visszavont token azonnal érvénytelen, az adatok nem törlődnek
@@ -88,6 +88,21 @@ A **Tokenek** fülön további tokeneket hozhatsz létre. Minden tokennek van:
 
 **Token visszavonása:** a visszavonás azonnali hatályú. A visszavont tokennel érkező kérés 401-es hibát kap.
 
+### Token útvonalak és szabályok
+
+Az API tokenek a `/api/v1/admin/tokens` végponton kezelhetők (a régi `/api/admin/tokens` ugyanaz az útvonal). Mind a négy útvonalhoz `admin:all` kell. A nyers tokenértéket a létrehozás és a rotálás hívása adja vissza egyszer; a lista sosem tartalmazza.
+
+| Útvonal | Mit csinál |
+|---------|-----------|
+| `GET /api/v1/admin/tokens` | A tokenek listája (`id`, `name`, `role`, `tenant_id`, `agent_id`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `rotated_from`; hash és token nélkül) |
+| `POST /api/v1/admin/tokens` | Új token. Törzs: `name` (kötelező), `role` (kötelező: `admin`, `agent`, `read_only`, `viewer` vagy `fleet_agent`), `tenant_id` (alapértelmezett `default`), `expires_in_days` (mostantól számított napok száma; elhagyva a token nem jár le), `agent_id` (`fleet_agent`-nél kötelező, `admin` tokenen elhagyható címke, a többi szerepkörnél elutasított; ismert ágenst kell megneveznie). A `fleet_agent` token a `tenant_id` értékétől függetlenül mindig a `default` tenantba kerül. 201-et ad a `token` mezővel és a sorral |
+| `POST /api/v1/admin/tokens/<id>/rotate` | Új tokenérték, a régit ugyanabban a lépésben visszavonja. Törzs (elhagyható): `expires_in_days`; elhagyva az új token megtartja a régi lejáratát. `409 conflict`, ha a token már vissza van vonva |
+| `DELETE /api/v1/admin/tokens/<id>/revoke` | Visszavonás csere nélkül. `409 conflict`, ha már vissza van vonva. Tokenre `PATCH` nincs |
+
+Az `<id>` a listából vett numerikus `id`. A példák a [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md#token-kezelés) fejezetben vannak.
+
+Egy flotta-ágens saját tokenjét általában az `npm run agent-tokens -- issue` állítja ki (lásd [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md#ágens-api-tokenek-és-az-api-wrapper)), nem kézzel. Amíg az `APPROVAL_HUMAN_ONLY_ENFORCE` be van kapcsolva, a létrehozás és a rotálás `403 human_session_required`-et ad az ágens hívónak (`fleet_agent` token, bármely `agent_id`-t hordozó token, eszközkulcs vagy föderációs társ), hacsak nincs személy bejelentkezve a dashboardra; a visszavonást ez nem korlátozza. Ugyanez az őr áll a többi hitelesítő-kiadó útvonalon is: `POST /api/admin/browser-enroll-codes`, `POST /api/auth/device-keys` és a Bridge-párosítás. Az operátor token (`admin` szerepkör, ágens nélkül) nem ágens.
+
 ---
 
 ## Tenant-kezelés
@@ -96,7 +111,7 @@ Egy tenant egy önálló adatszigetet jelent. Minden adat (memóriák, kanban, �
 
 **Tenant felvétele:** a **Tenantok** fülön az **+ Tenant hozzáadása** gombbal. Az azonosító (slug) a mentés után nem módosítható.
 
-**Tenant letiltása:** a PATCH endpoint a tokent visszavonja és a tenant hozzáférést megszünteti -- az adatok megmaradnak.
+**Tenant letiltása:** a `PATCH /api/v1/admin/tenants/<id>` hívás `{"disabled": true}` törzzsel (csak globális admin; a `default` tenant nem tiltható le). A hívás nem vonja vissza a tenant API-tokenjeit: azokat külön kell visszavonni (lásd [Token útvonalak és szabályok](#token-útvonalak-és-szabályok)). A tenant ütemezett feladatai nem futnak tovább, az ágensek pedig elvesztik a tenant kontextusát; az adatok megmaradnak. A `{"disabled": false}` újra engedélyezi.
 
 ### Tenant-izoláció és az RBAC-mód
 

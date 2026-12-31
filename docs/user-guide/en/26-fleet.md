@@ -149,16 +149,7 @@ The tenant model (isolation, enforce mode, and what a non-admin sees) is describ
 
 ### Token management
 
-API tokens are managed at `/api/v1/admin/tokens` (the legacy `/api/admin/tokens` is the same route). All four routes need `admin:all`. The raw token value is returned once, by the create and the rotate call; the list never carries it.
-
-| Route | What it does |
-|-------|--------------|
-| `GET /api/v1/admin/tokens` | List the tokens (`id`, `name`, `role`, `tenant_id`, `agent_id`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `rotated_from`; no hash, no token) |
-| `POST /api/v1/admin/tokens` | Create a token. Body: `name` (required), `role` (required: `admin`, `agent`, `read_only`, `viewer` or `fleet_agent`), `tenant_id` (default `default`), `expires_in_days` (a number of days from now; left out, the token does not expire), `agent_id` (required for `fleet_agent`, an optional label on an `admin` token, refused for the other roles; must name a known agent). A `fleet_agent` token is always stored in the `default` tenant, whatever `tenant_id` says. Answers 201 with `token` and the row |
-| `POST /api/v1/admin/tokens/<id>/rotate` | New token value, the old one is revoked in the same step. Body (optional): `expires_in_days`; left out, the new token keeps the old expiry. `409 conflict` when the token is already revoked |
-| `DELETE /api/v1/admin/tokens/<id>/revoke` | Revoke without a replacement. `409 conflict` when it is already revoked. There is no `PATCH` on a token |
-
-`<id>` is the numeric `id` from the list. Examples:
+Issue, rotate and revoke tokens with the wrapper (the route table, the body fields, the status codes and the rules for agent callers are in [15 - Users](15-users.md#token-routes-and-rules)):
 
 ```bash
 # Create a tenant-user token that expires in 90 days
@@ -179,10 +170,6 @@ bash scripts/agent-api.sh --token operator POST /api/v1/admin/tokens/<id>/rotate
 # Revoke a token
 bash scripts/agent-api.sh --token operator DELETE /api/v1/admin/tokens/<id>/revoke
 ```
-
-(`POST /api/v1/admin/tokens/<id>/rotate` issues a replacement; there is no `PATCH` on a token.)
-
-A fleet agent's own token is normally issued with `npm run agent-tokens -- issue` (above), not by hand. While `APPROVAL_HUMAN_ONLY_ENFORCE` is on, create and rotate refuse a caller that is an agent (a `fleet_agent` token, any token that carries an `agent_id`, a device key or a federation peer) with `403 human_session_required`, unless a person is signed in to the dashboard; revoke is not limited that way. The same guard sits on the other credential-issuing routes: `POST /api/admin/browser-enroll-codes`, `POST /api/auth/device-keys` and the Bridge pairing. The operator token (role `admin`, no agent) is not an agent.
 
 ### Onboarding a B2B partner
 
