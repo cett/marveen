@@ -67,9 +67,9 @@ function formatMessage(status: BudgetStatus): string {
     const blockedNote = status.blocked
       ? '\nblock_on_hard aktív -- de a tényleges blokkolási akció még nincs implementálva (nyitott design-kérdés).'
       : ''
-    return `🚨 Budget plafon elérve: "${name}" ${pct}%-on van (${spentFmt} / ${amountFmt} token).\nHavi tokenfogyasztás meghaladta a beállított limitet.${blockedNote}`
+    return `🚨 Havi tokenkeret elérve: "${name}" ${pct}%-on van (${spentFmt} / ${amountFmt} token).\nA folyó havi tokenfogyasztás meghaladta a beállított limitet.${blockedNote}`
   }
-  return `⚠️ Budget riasztás: "${name}" elérte a ${pct}%-ot (${spentFmt} / ${amountFmt} token).`
+  return `⚠️ Havi tokenkeret riasztás: "${name}" elérte a ${pct}%-ot (${spentFmt} / ${amountFmt} token a folyó hónapban).`
 }
 
 /**
