@@ -1456,6 +1456,10 @@ async function attemptFireTask(
           setTimeout(() => { void resubmit(attempt, laneBusySkips + 1) }, 3000)
           return
         }
+        // 'done' only returns from the lock closure, so the chain has to end
+        // here: without this every fired task keeps polling its pane every 3s
+        // until restart, and a given-up one keeps re-queueing its retry.
+        if (res.value === 'done') return
         setTimeout(() => { void resubmit(attempt + 1) }, 3000)
       } catch (err) {
         logger.warn({ err, task: task.name }, 'Post-send resubmit failed')
