@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { OLD_CHAIN_V1_CHECKSUM } from '../../src/db-migrations-pg.js'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -60,6 +61,15 @@ function run(args: string[], env: Record<string, string> = {}) {
 const read = (name: string) => (existsSync(join(stubDir, name)) ? readFileSync(join(stubDir, name), 'utf-8') : '')
 const called = () => read('args') !== ''
 const without = (args: string[], option: string) => args.filter((_, i) => args[i] !== option && args[i - 1] !== option)
+
+describe('the names the SQL guards use', () => {
+  it('the old chain is the one the migration runner refuses', () => {
+    const names = JSON.parse(readFileSync(join(repo, 'scripts', 'cutover', 'cluster-names.json'), 'utf-8')) as {
+      old_chain_v1_checksum: string
+    }
+    expect(names.old_chain_v1_checksum).toBe(OLD_CHAIN_V1_CHECKSUM)
+  })
+})
 
 describe('cutover.sh refuses before it calls psql', () => {
   it.each(['--host', '--port', '--database', '--superuser'])('has no default for %s', (option) => {

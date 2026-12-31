@@ -30,7 +30,10 @@ nothing about the installation (`preflight` also prints a "wrong database" block
 | `OLD` | `marveen` | `convert`, or nothing: the old installation is whole |
 | `CONVERTED` | `marveen` | the database renames below (forward), or `revert` (way back) |
 | `CONVERTED` | `fleet` | the remaining outside steps (forward), or rename back, then `revert` |
-| `UNKNOWN` | any | stop. Do not run `convert` or `revert`; restore from the dump (below) if the database is damaged |
+| `UNKNOWN` | any | **stop and check the target.** Run no `convert`, no `revert` and no restore. Check host, port, data directory and the `database:` line, then run `preflight` again on the right target |
+
+Restore only when the target is confirmed (the live cluster, database `marveen` or `fleet`), `preflight` there still
+says `UNKNOWN`, and you have established that the database itself is damaged.
 
 A connection lost during `convert` or `revert` is resolved the same way: run `preflight`, then follow the table.
 
