@@ -4,7 +4,7 @@ import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { CHANNEL_PROVIDER } from '../config.js'
 import { logger } from '../logger.js'
 import { notifyChannel } from '../notify.js'
-import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows } from '../pane-state.js'
+import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows, paneBoxScrolled } from '../pane-state.js'
 import { makeLazyBinResolver, tmuxBin } from '../platform.js'
 import { agentDir, readAgentChannelProvider, readAgentRemoteHost } from './agent-config.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -528,6 +528,13 @@ export async function sendPromptToSession(
       break
     }
     if (action === 'clear-and-resend') {
+      // A scrolled box: Ctrl-C empties the whole box, including its hidden top, which may be a human's draft. Only the
+      // own prompt's Enter and a ledger-backed requeue may act there, so give up and leave the stub to the stuck-input
+      // recovery (its Enter does not submit a stub, so a retry-Enter would not help either).
+      if (pane != null && paneBoxScrolled(pane)) {
+        logger.warn({ session, attempt }, 'sendPromptToSession: paste placeholder in a scrolled box -- not cleared (Ctrl-C would empty the hidden top too), giving up')
+        break
+      }
       // Placeholder confirmed in the pane (box non-empty, not busy), so the
       // Ctrl-C in discardPlaceholderBuffer is safe. Clear it, then replay the
       // chunk stream. The loop re-samples on the next iteration and will keep
