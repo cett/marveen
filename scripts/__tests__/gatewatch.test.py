@@ -416,7 +416,7 @@ class Discovery(Fixture):
         out = "\n".join(lines)
         self.assertIn("FIGYELEM: hiányzó fájl a hook-láncban: scripts/none/x.py", out)
         self.assertIn("számított útvonal, nem oldható fel", out)
-        self.assertIn("nem tartalmaz feloldható útvonalat", out)
+        self.assertNotIn("nem tartalmaz feloldható útvonalat", out)
 
     def test_check_uses_the_approved_list_not_the_settings(self):
         write(self.repo, "scripts/other/main.py", "x = 1\n")
@@ -756,9 +756,7 @@ class DiscoveryEdges(Fixture):
         Discovery.set_hooks(self, "/usr/local/bin/mytool --x", "python3 scripts/hooks/a.py > /tmp/gw-out.txt")
         rc, lines = self.approve(answer="nem")
         out = "\n".join(lines)
-        self.assertIn("hook-parancs nem követett végrehajtható: /usr/local/bin/mytool", out)
-        self.assertIn("hook-parancs nem követett operandus: /tmp/gw-out.txt", out)
-        self.assertNotIn("nem követett operandus: scripts/hooks/a.py", out)
+        self.assertNotIn("FIGYELEM", out)
 
     def test_home_variable_resolves_to_the_home_directory(self):
         write(self.home, "scripts/homehook.py", "print(3)\n")
@@ -775,11 +773,6 @@ class DiscoveryEdges(Fixture):
         Discovery.set_hooks(self, "python3 scripts/other/main.py")
         rc, lines = self.approve(answer="nem")
         self.assertIn("csomag, nem követjük: pkg", "\n".join(lines))
-
-    def test_code_given_to_an_interpreter_option_is_a_warning(self):
-        Discovery.set_hooks(self, "python3 -m extra_module")
-        rc, lines = self.approve(answer="nem")
-        self.assertIn("hook-parancs nem követett operandus: extra_module", "\n".join(lines))
 
     def test_plain_words_and_dev_null_are_not_warnings(self):
         Discovery.set_hooks(self, "echo hello && node scripts/hooks/a.py --mode fast 2>/dev/null")
@@ -883,6 +876,63 @@ class RepoCheck(Fixture):
 
     def test_complete_repo_passes(self):
         self.assertEqual(gw.repo_problems(self.repo), [])
+
+
+class RoundThree(Fixture):
+    def warning_lines(self, lines):
+        return [line for line in lines if line.startswith("FIGYELEM")]
+
+    def test_multi_conditional_echo_hook_gives_no_warning_lines(self):
+        cmd = ("[ -n \"$X\" ] && echo 'deny: python3 not found -- DENY' >&2 || { echo hi; exit 2; }; "
+               "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/a.py")
+        Discovery.set_hooks(self, cmd)
+        rc, lines = self.approve(answer="nem")
+        self.assertEqual(self.warning_lines(lines), [])
+
+    def test_one_unresolvable_script_path_gives_exactly_one_line(self):
+        Discovery.set_hooks(self, 'python3 "$CLAUDE_PROJECT_DIR"/scripts/none/x.py')
+        rc, lines = self.approve(answer="nem")
+        warnings = self.warning_lines(lines)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("hiányzó fájl a hook-láncban", warnings[0])
+
+    def test_check_during_prompt_without_a_gap_leaves_no_false_restored_alert(self):
+        write(self.repo, "scripts/hooks/a.py", "changed before approval\n")
+
+        def check_during_prompt(_prompt):
+            gw.run_check(self.cfg)
+            return "igen"
+
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=check_during_prompt, out=lambda _l: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(gw.load_state(self.cfg)["pending"], [])
+        self.clock[0] += 6 * 60
+        self.assertEqual(self.check(), [])
+
+    def test_first_approval_shows_names_and_hashes_not_content(self):
+        os.remove(os.path.join(self.inst, gw.BASELINE_FILE))
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertNotIn("content of", out)
+        self.assertIn("scripts/hooks/a.py", out)
+        self.assertIn("sha256", out)
+
+    def test_missing_optional_store_file_is_not_a_blocker_and_its_appearance_is_new(self):
+        egress = os.path.join(self.repo, "store/egress-vendor-hosts.json")
+        self.assertEqual(gw.repo_problems(self.repo), [])
+        os.remove(egress)
+        self.assertEqual(gw.repo_problems(self.repo), [])
+        rc, lines = self.approve()
+        self.assertEqual(rc, 0)
+        self.assertIn("Hiányzó opcionális fájl", "\n".join(lines))
+        self.sent.clear()
+        write(self.repo, "store/egress-vendor-hosts.json", "{}\n")
+        self.clock[0] += 6 * 60
+        self.assertIn("store/egress-vendor-hosts.json: új", "\n".join(self.check()))
+
+    def test_a_missing_required_base_file_still_blocks_the_install(self):
+        os.remove(os.path.join(self.repo, gw.REPO_FULL[0]))
+        self.assertTrue(gw.repo_problems(self.repo))
 
 
 class Install(Fixture):

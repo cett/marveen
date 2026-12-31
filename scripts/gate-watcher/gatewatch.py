@@ -558,32 +558,9 @@ def discover(cfg, commands):
     warnings = []
     extras = set()
     queue = []
-    CODE_OPTS = ('-m', '-c', '-e', '-r', '--require', '--import', '--loader')
     for project, cmd in sorted(set(commands)):
         # Quotes are dropped first, so "$CLAUDE_PROJECT_DIR"/x.py is one path, not /x.py.
         toks = HOOK_PATH_RE.findall(cmd.replace('"', '').replace("'", ''))
-        if not toks:
-            warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
-        # Warns on the executable, on a path-like operand or redirection target, and on code given to an
-        # interpreter option (-c, -m, ...), when it is not a watched file. Plain words are not warned about.
-        parts = cmd.split()
-        if parts:
-            exe = parts[0].strip('"\'')
-            if ('/' in exe or exe[:1] in ('.', '~')) and not HOOK_PATH_RE.fullmatch(exe):
-                warnings.append('hook-parancs nem követett végrehajtható: %s' % clean(exe))
-        prev = None
-        for arg in parts[1:]:
-            code_operand = prev in CODE_OPTS
-            prev = arg
-            if arg.startswith('-') and not code_operand:
-                continue
-            for piece in re.split(r'[;|&()<>]+', arg):
-                piece = piece.strip('"\'')
-                if not piece or piece.isdigit() or piece == '/dev/null':
-                    continue
-                path_like = '/' in piece or piece[:1] in ('.', '~')
-                if (path_like or code_operand) and not HOOK_PATH_RE.fullmatch(piece):
-                    warnings.append('hook-parancs nem követett operandus: %s' % clean(piece))
         for tok in toks:
             found = _resolve_token(cfg, project, tok, warnings)
             if found is not None:
@@ -944,12 +921,14 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         out('Figyelt lista: bekerül: %s' % clean(display(prefix + ':' + rel)))
     for prefix, rel in sorted(old_watch - new_watch):
         out('Figyelt lista: kikerül: %s' % clean(display(prefix + ':' + rel)))
-    for warn in warnings + dist_warnings(diffs):
-        out('FIGYELEM: %s' % clean(warn))
-    if any(key.endswith('#hooks') for key, _ in diffs):
+    if baseline and any(key.endswith('#hooks') for key, _ in diffs):
         for project, cmd in sorted(set(commands)):
             out('Hook-parancs: %s' % clean(cmd))
     for key, kind in diffs:
+        if not baseline:
+            # The first approval shows names and hashes only, never content.
+            out('%s: %s, sha256 %s' % (clean(display(key)), kind, (entries.get(key) or {}).get('sha256')))
+            continue
         out('%s: %s' % (clean(display(key)), kind))
         for line in content_diff(key, kind, baseline.get('entries', {}).get(key), entries.get(key)):
             out(line)
@@ -964,6 +943,12 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     unsent = [] if pending and sha(canon(pending)) == saved.get('last_digest') else pending
     for item in unsent:
         out('Függő (még nem küldött): %s: %s' % (clean(display(item[0])), clean(item[1])))
+    # Warnings come last, right before the question.
+    absent = [rel for rel in OPTIONAL_REPO if ('repo:' + rel) not in entries]
+    for warn in warnings + dist_warnings(diffs):
+        out('FIGYELEM: %s' % clean(warn))
+    for rel in absent:
+        out('Hiányzó opcionális fájl, a baseline hiányzóként rögzíti: %s' % clean(rel))
     if not diffs and not rchg and not list_changed and not pending and baseline:
         out('Nincs eltérés a jóváhagyotthoz képest.')
         return 0
@@ -974,6 +959,7 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         write_private(cfg.path(BASELINE_FILE), {
             'version': VERSION,
             'approved_at': cfg.now(),
+            'absent': absent,
             'watch': [[prefix, rel] for prefix, rel in extras],
             'entries': entries,
             'runners': runners,
@@ -984,9 +970,19 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         # The approved snapshot is the new baseline. A pending item whose content is in it is approved, so
         # it goes, whether it was shown or a check added it during the prompt. An item whose content is not
         # in the snapshot changed after it, and stays for the next check.
-        approved = dict((k, e.get('sha256')) for k, e in entries.items())
+        old_entries = baseline.get('entries', {})
+
+        def approved_by_snapshot(x):
+            key, _, h = _pending_item(x)
+            if h is None:
+                # A removal or a deviation: approved only when the old baseline had the entry and the snapshot
+                # neither has it nor reports a deviation for it.
+                return key in old_entries and key not in entries and key not in devs
+            return key in entries and entries[key].get('sha256') == h
+
+        shown |= set(_pending_item((key, kind, (entries.get(key) or {}).get('sha256'))) for key, kind in diffs)
         state['pending'] = [x for x in state.get('pending', [])
-                            if _pending_item(x) not in shown and approved.get(x[0]) != _pending_item(x)[2]]
+                            if _pending_item(x) not in shown and not approved_by_snapshot(x)]
         _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
         write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')
@@ -1052,6 +1048,10 @@ def load_config(install_dir=INSTALL_DIR, log_path=LOG_PATH, now=time.time):
                   gid=int(conf['gid']), log_path=log_path, send=make_sender(install_dir), now=now)
 
 
+# Base files that may be missing on a machine: their absence is recorded, and their later appearance is new.
+OPTIONAL_REPO = ('store/egress-vendor-hosts.json',)
+
+
 def repo_problems(repo):
     """Refuses a typo or a relative path before anything is written: the repo must be an absolute
     directory that holds every base file."""
@@ -1059,7 +1059,7 @@ def repo_problems(repo):
         return ['a repó útvonalának abszolútnak kell lennie']
     if not os.path.isdir(repo):
         return ['nincs ilyen könyvtár: a repó útvonala']
-    missing = [rel for rel in REPO_FULL if not os.path.isfile(os.path.join(repo, rel))]
+    missing = [rel for rel in REPO_FULL if rel not in OPTIONAL_REPO and not os.path.isfile(os.path.join(repo, rel))]
     if missing:
         return ['a repóban hiányzó alapfájlok: %s' % ', '.join(missing[:5])]
     return []
