@@ -13,7 +13,7 @@ import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/agent-process.js', () => ({
   startAgentProcess: vi.fn(),

@@ -8,7 +8,7 @@ import type { RouteContext } from '../web/routes/types.js'
 import { applyRbacGate } from '../web/authz.js'
 import { ALL_ROLES, hasPermission, resolveRequiredPermission, type Role } from '../web/rbac.js'
 import { NON_ADMIN_MARVEEN_FIELDS, NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from '../web/non-admin-views.js'
-import * as marveen from '../web/routes/marveen.js'
+import * as marveen from '../web/routes/main-agent.js'
 import * as settings from '../web/routes/settings.js'
 import * as registry from '../config-registry.js'
 import { useTestDb } from './helpers/with-test-db.js'
@@ -25,7 +25,7 @@ async function get(handler: 'marveen' | 'settings', role: Role | undefined) {
     end: (b?: string) => { if (b) out.body = JSON.parse(b) },
   }
   const ctx = { req: { method: 'GET', headers: {} }, res, path, method: 'GET', url: new URL('http://localhost:3420' + path), role, tenantId: null } as unknown as RouteContext
-  const claimed = await (handler === 'marveen' ? marveen.tryHandleMarveen(ctx, '/nonexistent-web-dir') : settings.tryHandleSettings(ctx))
+  const claimed = await (handler === 'marveen' ? marveen.tryHandleMainAgent(ctx, '/nonexistent-web-dir') : settings.tryHandleSettings(ctx))
   return { claimed, ...out }
 }
 

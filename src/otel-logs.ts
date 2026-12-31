@@ -4,7 +4,7 @@
 // identifiers (decision, role, permission, setting key, entity, action). What never does:
 //   - content: config values (old_value / new_value), audit `detail`, approval `ref`, the raw request path;
 //     the DB layer does not even select those columns (src/db/otel-logs.ts);
-//   - a name: every actor (user, token, device, agent) is replaced by marveen.actor.hash, an HMAC with a
+//   - a name: every actor (user, token, device, agent) is replaced by fleet.actor.hash, an HMAC with a
 //     per-install salt, so the same actor is the same value across records but cannot be read back.
 // A free-text column that the writer fills with a machine token (reason, event, key ...) is passed through
 // token(), which keeps only a short run of identifier characters: anything else becomes '_other', so a value
@@ -23,7 +23,7 @@ const SEVERITY_WARN = 13
 
 const TOKEN_RE = /^[A-Za-z0-9_.:-]{1,64}$/
 const UNRESOLVED_TENANT = 'unresolved'
-export const LOG_SCOPE_NAME = 'marveen.audit'
+export const LOG_SCOPE_NAME = 'fleet.audit'
 
 interface LogAttribute {
   key: string
@@ -96,70 +96,70 @@ function record(
 }
 
 function tenantAttr(tenantId: string | null): LogAttribute[] {
-  return attr('marveen.tenant.id', token(tenantId) ?? UNRESOLVED_TENANT)
+  return attr('fleet.tenant.id', token(tenantId) ?? UNRESOLVED_TENANT)
 }
 
 function approvalRecord(r: ApprovalEventLogRow, salt: string, observed: string): OtelLogRecord {
   const event = token(r.event) ?? '_other'
   // A refusal is the signal an audit looks for; consume / decide events are routine.
   const refused = /refused|denied/.test(event)
-  return record(`marveen.approval.${event}`, refused ? SEVERITY_WARN : SEVERITY_INFO, r.created_at, observed, [
-    ...attr('marveen.approval.id', token(r.approval_id)),
-    ...attr('marveen.approval.event', event),
-    ...attr('marveen.approval.reason', token(r.reason)),
-    ...attr('marveen.actor.hash', actorHash(r.actor, salt)),
+  return record(`fleet.approval.${event}`, refused ? SEVERITY_WARN : SEVERITY_INFO, r.created_at, observed, [
+    ...attr('fleet.approval.id', token(r.approval_id)),
+    ...attr('fleet.approval.event', event),
+    ...attr('fleet.approval.reason', token(r.reason)),
+    ...attr('fleet.actor.hash', actorHash(r.actor, salt)),
     ...tenantAttr(r.tenant_id),
   ], r)
 }
 
 function rbacRecord(r: RbacDecisionLogRow, salt: string, observed: string): OtelLogRecord {
   const decision = token(r.decision) ?? '_other'
-  return record(`marveen.rbac.${decision}`, SEVERITY_WARN, r.ts, observed, [
-    ...attr('marveen.rbac.decision', decision),
+  return record(`fleet.rbac.${decision}`, SEVERITY_WARN, r.ts, observed, [
+    ...attr('fleet.rbac.decision', decision),
     ...attr('http.request.method', token(r.method)),
-    ...attr('marveen.rbac.permission', token(r.permission)),
-    ...attr('marveen.rbac.role', token(r.role)),
-    ...attr('marveen.rbac.reason', token(r.reason)),
-    ...attr('marveen.principal.kind', token(r.principal_kind)),
-    ...attr('marveen.actor.hash', actorHash(r.principal, salt)),
+    ...attr('fleet.rbac.permission', token(r.permission)),
+    ...attr('fleet.rbac.role', token(r.role)),
+    ...attr('fleet.rbac.reason', token(r.reason)),
+    ...attr('fleet.principal.kind', token(r.principal_kind)),
+    ...attr('fleet.actor.hash', actorHash(r.principal, salt)),
     ...tenantAttr(r.tenant_id),
   ], r)
 }
 
 function configRecord(r: ConfigChangeExportRow, salt: string, observed: string): OtelLogRecord {
-  return record('marveen.config.changed', SEVERITY_INFO, r.created_at, observed, [
-    ...attr('marveen.config.key', token(r.key)),
-    ...attr('marveen.actor.hash', actorHash(r.actor, salt)),
+  return record('fleet.config.changed', SEVERITY_INFO, r.created_at, observed, [
+    ...attr('fleet.config.key', token(r.key)),
+    ...attr('fleet.actor.hash', actorHash(r.actor, salt)),
   ], r)
 }
 
 function agentAuditRecord(r: AgentAuditExportRow, salt: string, observed: string): OtelLogRecord {
   const entity = token(r.entity) ?? '_other'
   const action = token(r.action) ?? '_other'
-  return record(`marveen.audit.${entity}.${action}`, SEVERITY_INFO, r.created_at, observed, [
-    ...attr('marveen.audit.entity', entity),
-    ...attr('marveen.audit.action', action),
+  return record(`fleet.audit.${entity}.${action}`, SEVERITY_INFO, r.created_at, observed, [
+    ...attr('fleet.audit.entity', entity),
+    ...attr('fleet.audit.action', action),
     // agent_audit_log.agent_id is an agent id OR the session user / token / device behind a request.
-    ...attr('marveen.actor.hash', actorHash(r.agent_id, salt)),
+    ...attr('fleet.actor.hash', actorHash(r.agent_id, salt)),
   ], r)
 }
 
 function hookAuditRecord(r: HookAuditExportRow, observed: string): OtelLogRecord {
   const verdict = token(r.verdict) ?? '_other'
-  return record(`marveen.hook.${verdict}`, SEVERITY_WARN, r.ts, observed, [
-    ...attr('marveen.hook.verdict', verdict),
-    ...attr('marveen.hook.type', token(r.hook_type)),
+  return record(`fleet.hook.${verdict}`, SEVERITY_WARN, r.ts, observed, [
+    ...attr('fleet.hook.verdict', verdict),
+    ...attr('fleet.hook.type', token(r.hook_type)),
     // trigger_source names the producer: a gate (destructive-gate ...) or, on older rows, nothing.
-    ...attr('marveen.gate', token(r.trigger_source)),
-    ...attr('marveen.hook.reason', token(r.reason)),
-    // The agent id of a hook row is an agent name, like marveen.agent.id on the spans; token() bounds it.
-    ...attr('marveen.agent.id', token(r.agent_id)),
+    ...attr('fleet.gate', token(r.trigger_source)),
+    ...attr('fleet.hook.reason', token(r.reason)),
+    // The agent id of a hook row is an agent name, like fleet.agent.id on the spans; token() bounds it.
+    ...attr('fleet.agent.id', token(r.agent_id)),
     ...tenantAttr(r.tenant_id),
   ], r)
 }
 
 // ── Application logs (src/otel-app-logs.ts) ─────────────────────────────────
-export const APP_LOG_SCOPE_NAME = 'marveen.app'
+export const APP_LOG_SCOPE_NAME = 'fleet.app'
 
 const APP_SEVERITY: [number, number, string][] = [[60, 21, 'FATAL'], [50, 17, 'ERROR'], [0, SEVERITY_WARN, 'WARN']]
 
@@ -174,10 +174,10 @@ export function appLogsToRecords(records: AppLogRecord[], nowMs: number = Date.n
       severityText: text,
       body: { stringValue: r.message || r.exceptionType || '' },
       attributes: [
-        { key: 'event.name', value: { stringValue: 'marveen.app.log' } },
+        { key: 'event.name', value: { stringValue: 'fleet.app.log' } },
         ...attr('exception.type', r.exceptionType),
-        ...attr('marveen.log.error_code', r.errorCode),
-        ...(r.count > 1 ? [{ key: 'marveen.log.count', value: { intValue: String(r.count) } }] : []),
+        ...attr('fleet.log.error_code', r.errorCode),
+        ...(r.count > 1 ? [{ key: 'fleet.log.count', value: { intValue: String(r.count) } }] : []),
       ],
     }
   })
@@ -185,20 +185,20 @@ export function appLogsToRecords(records: AppLogRecord[], nowMs: number = Date.n
 
 function blackboardRecord(r: BlackboardExportRow, observed: string): OtelLogRecord {
   const status = token(r.status) ?? '_other'
-  return record(`marveen.blackboard.${status}`, status === 'blocked' ? SEVERITY_WARN : SEVERITY_INFO, r.created_at, observed, [
-    ...attr('marveen.blackboard.status', status),
-    // An agent name, like marveen.agent.id on the spans; token() bounds it. The summary text is not read.
-    ...attr('marveen.agent.id', token(r.agent_id)),
+  return record(`fleet.blackboard.${status}`, status === 'blocked' ? SEVERITY_WARN : SEVERITY_INFO, r.created_at, observed, [
+    ...attr('fleet.blackboard.status', status),
+    // An agent name, like fleet.agent.id on the spans; token() bounds it. The summary text is not read.
+    ...attr('fleet.agent.id', token(r.agent_id)),
   ], r)
 }
 
 function kanbanRecord(r: KanbanEventExportRow, salt: string, observed: string): OtelLogRecord {
-  return record('marveen.kanban.card.moved', SEVERITY_INFO, r.created_at, observed, [
-    ...attr('marveen.kanban.from_status', token(r.from_status)),
-    ...attr('marveen.kanban.to_status', token(r.to_status)),
+  return record('fleet.kanban.card.moved', SEVERITY_INFO, r.created_at, observed, [
+    ...attr('fleet.kanban.from_status', token(r.from_status)),
+    ...attr('fleet.kanban.to_status', token(r.to_status)),
     // The card id is only ever a keyed hash: enough to follow one card through its columns, nothing to look up.
-    ...attr('marveen.kanban.card.hash', actorHash(r.card_id, salt)),
-    ...attr('marveen.actor.hash', actorHash(r.actor, salt)),
+    ...attr('fleet.kanban.card.hash', actorHash(r.card_id, salt)),
+    ...attr('fleet.actor.hash', actorHash(r.actor, salt)),
   ], r)
 }
 

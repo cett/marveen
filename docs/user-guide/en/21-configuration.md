@@ -86,7 +86,7 @@ The system looks for credentials in five places, in this order (first match wins
 # Platform override (if auto-detection is wrong)
 # Valid values: macos | linux-server | linux-gui
 # Set it in the service environment (launchd plist / systemd unit), not in .env: the process does not load .env.
-# MARVEEN_ENV=linux-server
+# FLEET_ENV=linux-server
 ```
 
 ### Model and AI

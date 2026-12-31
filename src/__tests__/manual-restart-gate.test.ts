@@ -214,7 +214,7 @@ describe('the gate is route-only', () => {
     expect(importers).toEqual([
       join('web', 'routes', 'agents-process.ts'),
       join('web', 'routes', 'federation.ts'),
-      join('web', 'routes', 'marveen.ts'),
+      join('web', 'routes', 'main-agent.ts'),
     ])
   })
 

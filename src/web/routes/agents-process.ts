@@ -14,7 +14,7 @@ import {
 import { agentSessionName } from '../agent-process-session.js'
 import { addDesiredAgent, removeDesiredAgent } from '../agent-desired-state.js'
 import { isMainChannelsAgent, MAIN_CHANNELS_SESSION } from '../main-agent.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../channel-monitor.js'
 import { gateManualRestart, restartRefusal, wantsForceRestart } from '../manual-restart-gate.js'
 import { checkConfigPutFields } from '../agent-put-fields.js'
 import { DEFAULT_AUTO_RESTART } from '../../auto-restart.js'
@@ -237,7 +237,7 @@ export async function tryHandleAgentsProcess(ctx: RouteContext): Promise<boolean
         const gate = await gateManualRestart(MAIN_CHANNELS_SESSION)
         if (!gate.allow) { json(res, restartRefusal(gate, path), 409); return true }
       }
-      const r = hardRestartMarveenChannels()
+      const r = hardRestartMainAgentChannels()
       if (r.ok) { json(res, { ok: true }); return true }
       json(res, { error: 'internal_error', hint: r.error || 'Restart failed' }, 500)
       return true

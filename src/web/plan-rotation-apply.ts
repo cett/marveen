@@ -15,7 +15,7 @@ import { readClaudePlans } from './claude-plans.js'
 import { readClaudePlansState, writeClaudePlansState, applyRotation } from './claude-plans-state.js'
 import { agentDir, writeAgentClaudePlan } from './agent-config.js'
 import { restartAgentProcess } from './agent-process.js'
-import { hardRestartMarveenChannels } from './channel-monitor.js'
+import { hardRestartMainAgentChannels } from './channel-monitor.js'
 import { activatePlanForAgent } from '../db.js'
 
 export type RotationApplyResult =
@@ -98,7 +98,7 @@ export async function performRotation(input: {
     writeClaudePlansState(applyRotation(readClaudePlansState(), MAIN_AGENT_ID, targetPlanId))
     await mirrorActivation(MAIN_AGENT_ID, targetPlanId)
 
-    const result = hardRestartMarveenChannels()
+    const result = hardRestartMainAgentChannels()
     if (!result.ok) {
       return { ok: false, status: 500, error: 'internal_error', hint: result.error || 'Main agent restart failed' }
     }

@@ -2,7 +2,7 @@
 // PR2c adds POST .../rotate, exercised through tryHandleClaudePlans() directly
 // (mirrors approvals-notify.test.ts's fake req/res harness). STORE_DIR points
 // at a real temp dir so the CRUD round-trips through the actual atomic-write
-// path. hardRestartMarveenChannels/restartAgentProcess are mocked -- this
+// path. hardRestartMainAgentChannels/restartAgentProcess are mocked -- this
 // test must NEVER touch a real tmux session or process.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs'
@@ -47,8 +47,8 @@ vi.mock('../web/atomic-write.js', async (importOriginal) => {
   }
 })
 
-const hardRestartMarveenChannels = vi.fn((): { ok: boolean; error?: string } => ({ ok: true }))
-vi.mock('../web/channel-monitor.js', () => ({ hardRestartMarveenChannels: () => hardRestartMarveenChannels() }))
+const hardRestartMainAgentChannels = vi.fn((): { ok: boolean; error?: string } => ({ ok: true }))
+vi.mock('../web/channel-monitor.js', () => ({ hardRestartMainAgentChannels: () => hardRestartMainAgentChannels() }))
 
 const restartAgentProcess = vi.fn(
   (_name: string): { ok: boolean; pid?: number; error?: string } => ({ ok: true, pid: 123 }),
@@ -200,7 +200,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
     if (existsSync(agentsDir)) rmSync(agentsDir, { recursive: true, force: true })
     rotationEnabled = '1'
     mainIsolated = '1'
-    hardRestartMarveenChannels.mockClear().mockReturnValue({ ok: true })
+    hardRestartMainAgentChannels.mockClear().mockReturnValue({ ok: true })
     restartAgentProcess.mockClear().mockReturnValue({ ok: true, pid: 123 })
   })
 
@@ -220,7 +220,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
     const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'nope' })
     await tryHandleClaudePlans(ctx)
     expect(out.status).toBe(400)
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('rejects with 400 when the target plan does not allow channels', async () => {
@@ -237,7 +237,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
     const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' })
     await tryHandleClaudePlans(ctx)
     expect(out.status).toBe(409)
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('rejects with 409 for the main agent when MAIN_AGENT_ISOLATED_CONFIG is off', async () => {
@@ -246,7 +246,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
     const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' })
     await tryHandleClaudePlans(ctx)
     expect(out.status).toBe(409)
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('rejects with 409 for the main agent with fewer than 2 registered plans', async () => {
@@ -259,12 +259,12 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
   it('happy path (main agent, default agentId): writes state THEN restarts, in that order', async () => {
     await seedTwoPlans()
     const order: string[] = []
-    hardRestartMarveenChannels.mockImplementation(() => { order.push('restart'); return { ok: true } })
+    hardRestartMainAgentChannels.mockImplementation(() => { order.push('restart'); return { ok: true } })
     const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' })
     await tryHandleClaudePlans(ctx)
     expect(out.status).toBe(200)
     expect(out.body).toEqual({ ok: true, agentId: 'agent-a', activePlanId: 'team' })
-    expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
 
     const state = fakeCtx('GET', '/api/claude-plans/state')
     await tryHandleClaudePlans(state.ctx)
@@ -283,7 +283,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
 
   it('returns 500 and does not report ok when the main-agent restart fails', async () => {
     await seedTwoPlans()
-    hardRestartMarveenChannels.mockReturnValue({ ok: false, error: 'launchctl boom' })
+    hardRestartMainAgentChannels.mockReturnValue({ ok: false, error: 'launchctl boom' })
     const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' })
     await tryHandleClaudePlans(ctx)
     expect(out.status).toBe(500)
@@ -307,7 +307,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
     expect(out.status).toBe(200)
     expect(out.body).toEqual({ ok: true, agentId: 'devy', activePlanId: 'team' })
     expect(restartAgentProcess).toHaveBeenCalledWith('devy')
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
 
     const state = fakeCtx('GET', '/api/claude-plans/state')
     await tryHandleClaudePlans(state.ctx)
@@ -369,7 +369,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
       rotationEnabled = '0'
       await tryHandleClaudePlans(fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' }).ctx) // 409
       rotationEnabled = '1'
-      hardRestartMarveenChannels.mockReturnValue({ ok: false, error: 'boom' })
+      hardRestartMainAgentChannels.mockReturnValue({ ok: false, error: 'boom' })
       const { ctx, out } = fakeCtx('POST', '/api/claude-plans/rotate', { targetPlanId: 'team' })
       await tryHandleClaudePlans(ctx) // 500
       expect(out.status).toBe(500)
@@ -383,7 +383,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
       await tryHandleClaudePlans(ctx)
       expect(out.status).toBe(200)
       expect(out.body).toEqual({ ok: true, agentId: 'agent-a', activePlanId: 'team' })
-      expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+      expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
       stateWritesBeforeFail = -1
       const state = fakeCtx('GET', '/api/claude-plans/state')
       await tryHandleClaudePlans(state.ctx)

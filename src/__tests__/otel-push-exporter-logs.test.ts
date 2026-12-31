@@ -213,8 +213,8 @@ describe('log export through tick', () => {
     const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('no', { status: 503 }))
     await tick()
     const first = bodyOf(logCalls(fetchSpy)[0])
-    expect(first).toContain('marveen.blackboard.blocked')
-    expect(first).toContain('marveen.kanban.card.moved')
+    expect(first).toContain('fleet.blackboard.blocked')
+    expect(first).toContain('fleet.kanban.card.moved')
     expect(first).not.toMatch(/CONTENT|user-a/)
     const l = getOtelExporterStatus().logs
     vi.spyOn(Date, 'now').mockReturnValue(l.nextAttemptMs + 1)

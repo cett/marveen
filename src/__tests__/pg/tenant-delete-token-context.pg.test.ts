@@ -20,7 +20,7 @@ import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 import type { RouteContext } from '../../web/routes/types.js'
 
 // channel-monitor looks up tmux/claude at module load (a CI runner has neither): the cells never touch a channel.
-vi.mock('../../web/channel-monitor.js', () => ({ hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }) }))
+vi.mock('../../web/channel-monitor.js', () => ({ hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }) }))
 vi.mock('../../web/keychain.js', () => ({
   isKeychainAvailable: () => false,
   keychainStore: () => { throw new Error('keychain stubbed in this test') },

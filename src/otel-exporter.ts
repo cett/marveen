@@ -12,7 +12,7 @@ import type { OtelSpan, TokenUsageMetricRow, TokenHistogramRow } from './db.js'
 import type { PendingDurations } from './otel-genai-duration.js'
 import { scrubText } from './otel-scrub.js'
 import {
-  GENAI_DURATION_BUCKET_BOUNDS, DURATION_SOURCE_KEY, DURATION_SOURCE_TRANSCRIPT,
+  GENAI_DURATION_BUCKET_BOUNDS, DURATION_SOURCE_KEY, DURATION_SOURCE_STORED_KEY, DURATION_SOURCE_TRANSCRIPT,
   SPAN_KIND_SERVER,
   GENAI_PROVIDER_NAME, GENAI_TOKEN_BUCKET_BOUNDS, SPAN_KIND_CLIENT, SPAN_KIND_INTERNAL, SPAN_KIND_PRODUCER,
   TEMPORALITY_DELTA,
@@ -64,8 +64,9 @@ export const EXPORT_ATTRIBUTE_ALLOWLIST: ReadonlySet<string> = new Set([
   'msg_id', 'from', 'to',
   'schedule', 'schedule_type',
   'model', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens',
-  // Set only on a model.call span whose duration was approximated from transcript timestamps.
-  'marveen.duration.source',
+  // Set only on a model.call span whose duration was approximated from transcript timestamps. Stored under the
+  // former name by the hook; ATTRIBUTE_RENAMES exports it under the new one.
+  DURATION_SOURCE_STORED_KEY,
   // http.server spans (src/otel-http.ts): the method, the route TEMPLATE (never the raw path) and the status.
   'http_method', 'http_route', 'http_status',
 ])
@@ -134,6 +135,7 @@ const ATTRIBUTE_RENAMES: Partial<Record<SpanFamily, Record<string, string[]>>> =
     output_tokens: ['gen_ai.usage.output_tokens'],
     cache_read_tokens: ['gen_ai.usage.cache_read.input_tokens'],
     cache_creation_tokens: ['gen_ai.usage.cache_creation.input_tokens'],
+    [DURATION_SOURCE_STORED_KEY]: [DURATION_SOURCE_KEY],
   },
   http_server: {
     http_method: ['http.request.method'],
@@ -142,8 +144,8 @@ const ATTRIBUTE_RENAMES: Partial<Record<SpanFamily, Record<string, string[]>>> =
   },
   execute_tool: {
     tool_name: ['gen_ai.tool.name'],
-    mcp_server: ['marveen.mcp.server'],
-    mcp_tool: ['marveen.mcp.tool'],
+    mcp_server: ['fleet.mcp.server'],
+    mcp_tool: ['fleet.mcp.tool'],
   },
 }
 
@@ -270,7 +272,7 @@ export function spansToOtelJson(
         status: errorType ? { code: statusCode(s.status), message: errorType } : { code: statusCode(s.status) },
         attributes: [
           { key: 'agent.id', value: { stringValue: s.agent_id } },
-          { key: 'marveen.tenant.id', value: { stringValue: tenant } },
+          { key: 'fleet.tenant.id', value: { stringValue: tenant } },
           { key: 'span.status', value: { stringValue: s.status } },
           ...conventionAttributes(s, family),
           ...blobAttributes(blob, family, includeInputSummary),
@@ -298,7 +300,7 @@ function resourceAttributes(agentId: string, serviceNamespace: string, instanceI
     { key: 'service.name', value: { stringValue: `fleet-agent-${agentId}` } },
     { key: 'service.namespace', value: { stringValue: serviceNamespace } },
     { key: 'service.instance.id', value: { stringValue: instanceId } },
-    ...(tenant ? [{ key: 'marveen.tenant.id', value: { stringValue: tenant } }] : []),
+    ...(tenant ? [{ key: 'fleet.tenant.id', value: { stringValue: tenant } }] : []),
   ]
 }
 
@@ -306,8 +308,8 @@ function resourceAttributes(agentId: string, serviceNamespace: string, instanceI
 // Spec: opentelemetry-proto/metrics/v1/metrics.proto (JSON encoding).
 // gen_ai.client.token.usage follows the GenAI semantic conventions: a histogram of the tokens one model
 // response used, input and output only (gen_ai.token.type). The conventions know no other token type, so
-// cache reads, cache creations and thinking tokens go out as their own marveen.* sum. marveen.agent.id and
-// marveen.tenant.id are our own dimensions (no convention exists for multi-tenant agent fleets).
+// cache reads, cache creations and thinking tokens go out as their own fleet.* sum. fleet.agent.id and
+// fleet.tenant.id are our own dimensions (no convention exists for multi-tenant agent fleets).
 //
 // Both are DELTA metrics: each export covers the window since the last one. (An earlier version sent the
 // window sums labelled temporality 2, which is CUMULATIVE in OTLP, so a backend read every window as a
@@ -361,7 +363,7 @@ export interface OtelMetricsExportPayload {
 }
 
 export const TOKEN_USAGE_METRIC = 'gen_ai.client.token.usage'
-export const TOKEN_USAGE_OTHER_METRIC = 'marveen.gen_ai.client.token.usage.other'
+export const TOKEN_USAGE_OTHER_METRIC = 'fleet.gen_ai.client.token.usage.other'
 
 // The token types the histogram cannot carry.
 const OTHER_TOKEN_FIELDS: { field: keyof TokenUsageMetricRow; type: string }[] = [
@@ -379,8 +381,8 @@ function genAiAttributes(model: string | null, tokenType: string | null, agentId
     toOtelAttribute('gen_ai.request.model', observed),
     toOtelAttribute('gen_ai.response.model', observed),
     ...(tokenType ? [toOtelAttribute('gen_ai.token.type', tokenType)] : []),
-    toOtelAttribute('marveen.agent.id', agentId),
-    toOtelAttribute('marveen.tenant.id', tenantId),
+    toOtelAttribute('fleet.agent.id', agentId),
+    toOtelAttribute('fleet.tenant.id', tenantId),
   ]
 }
 
@@ -467,7 +469,7 @@ export function tokenUsageToOtelMetricsJson(
         otherPoints.push({
           attributes: [
             ...genAiAttributes(row.model, null, agentId, row.tenant_id),
-            toOtelAttribute('marveen.token.type', type),
+            toOtelAttribute('fleet.token.type', type),
           ],
           startTimeUnixNano: startNano,
           timeUnixNano: endNano,
@@ -495,7 +497,7 @@ export function tokenUsageToOtelMetricsJson(
 
 // gen_ai.client.operation.duration (src/otel-genai-duration.ts): a DELTA histogram of how long model
 // responses took, in seconds, one data point per (agent, model, tenant). Every data point carries
-// marveen.duration.source=transcript: the figure is an approximation from transcript timestamps.
+// fleet.duration.source=transcript: the figure is an approximation from transcript timestamps.
 export const OPERATION_DURATION_METRIC = 'gen_ai.client.operation.duration'
 
 export function durationToOtelMetricsJson(

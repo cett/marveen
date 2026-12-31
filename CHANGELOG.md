@@ -15,6 +15,15 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Telemetry signal names
+
+- **[API]** The OpenTelemetry signal names move from the `marveen.` prefix to `fleet.`, in one switch, with no old names emitted alongside. The metric names, span attributes and log event names change; the resource identity from the earlier change is unchanged. Old -> new:
+  - metrics: `marveen.otel.export.failures` -> `fleet.otel.export.failures`, `marveen.otel.export.rejected` -> `fleet.otel.export.rejected`, `marveen.gate.decisions` -> `fleet.gate.decisions`, `marveen.schedule.runs` -> `fleet.schedule.runs`, `marveen.schedule.run.duration` -> `fleet.schedule.run.duration`, `marveen.log.dropped` -> `fleet.log.dropped`, `marveen.gen_ai.client.token.usage.other` -> `fleet.gen_ai.client.token.usage.other`, `marveen.agent_messages.*` -> `fleet.agent_messages.*`, `marveen.channel.*` -> `fleet.channel.*`, `marveen.kanban.card.moved` -> `fleet.kanban.card.moved`
+  - span and log attributes: `marveen.agent.id` -> `fleet.agent.id`, `marveen.tenant.id` -> `fleet.tenant.id`, `marveen.actor.hash` -> `fleet.actor.hash`, `marveen.gate`, `marveen.gate.decision`, `marveen.gate.reason` -> `fleet.gate*`, `marveen.mcp.server` -> `fleet.mcp.server`, `marveen.mcp.tool` -> `fleet.mcp.tool`, `marveen.token.type` -> `fleet.token.type`, `marveen.duration.source` -> `fleet.duration.source`
+  - log events and scopes: `marveen.audit` -> `fleet.audit`, `marveen.app` -> `fleet.app`, `marveen.app.log` -> `fleet.app.log`, `marveen.approval.<event>` -> `fleet.approval.<event>`, `marveen.rbac.<decision>` -> `fleet.rbac.<decision>`, `marveen.hook.<verdict>` -> `fleet.hook.<verdict>`, `marveen.blackboard.<status>` -> `fleet.blackboard.<status>`, `marveen.config.changed` -> `fleet.config.changed`, `marveen.audit.<entity>.<action>` -> `fleet.audit.<entity>.<action>`
+- Dashboards, alerts or a collector filter that match the old names must be moved to the new ones. A rename rule in the collector is the bridge if the change cannot be made at once.
+- Rows already stored with the former duration attribute (`marveen.duration.source`, written by the context watchdog hook) stay readable for the 30-day retention and are exported as `fleet.duration.source`. The hook moves to the new name at the cutover; until then the read alias stays.
+
 ### Guides
 
 - The installation and operations guide is merged into the user guide: its eight chapters are now `docs/user-guide/{en,hu}/19-26-*.md`, numbered on from chapter 18, and the dashboard help lists them in their own group. The old `#help/fork-guide/...` and `/api/docs/fork-guide/...` addresses are gone and the API answers them with `400` (invalid doc path).
@@ -61,6 +70,7 @@ Earlier entries are in the git history of this file.
 - The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again offers the configured `BOT_NAME` as the default, merges `.env` key by key and keeps a `BRAND_NAME` and `SERVICE_ID` that are already there. The macOS installer no longer stops at the configuration step.
 - Running an installer again keeps the install's `MAIN_AGENT_ID`, so a changed name does not create a second set of data. The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that it does not accept (letters, digits, dash and underscore, starting with a letter or digit).
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
+- Internal rename, no behaviour change: the main agent's channel recovery functions and state in `src/web` now carry the `MainAgent` prefix (for example `resumeMainAgentSession`, `hardRestartMainAgentChannels`). The field names of the federation API are unchanged.
 - The README, the banner and the documentation are renewed.
 
 ### Service names and installer leftovers

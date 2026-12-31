@@ -156,8 +156,8 @@ describe('durationToOtelMetricsJson', () => {
     const attrs = Object.fromEntries(p.attributes.map((a: any) => [a.key, a.value.stringValue]))
     expect(attrs).toMatchObject({
       'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'anthropic', 'gen_ai.request.model': 'model-a',
-      'gen_ai.response.model': 'model-a', 'marveen.agent.id': 'agent-dur-a', 'marveen.tenant.id': 'tenant-a',
-      'marveen.duration.source': 'transcript',
+      'gen_ai.response.model': 'model-a', 'fleet.agent.id': 'agent-dur-a', 'fleet.tenant.id': 'tenant-a',
+      'fleet.duration.source': 'transcript',
     })
   })
 })
@@ -166,9 +166,9 @@ describe('the span export', () => {
   it('passes the marker through as an attribute (it is on the allowlist) and does not invent one', () => {
     expect(EXPORT_ATTRIBUTE_ALLOWLIST.has('marveen.duration.source')).toBe(true)
     const json = JSON.stringify(spansToOtelJson([span()], 'ns-a', { serviceInstanceId: 'inst-a' }))
-    expect(json).toContain('marveen.duration.source')
+    expect(json).toContain('fleet.duration.source')
     const plain = JSON.stringify(spansToOtelJson([span({ blob: { 'marveen.duration.source': undefined } })], 'ns-a', { serviceInstanceId: 'inst-a' }))
-    expect(plain).not.toContain('marveen.duration.source')
+    expect(plain).not.toContain('fleet.duration.source')
   })
 })
 
@@ -233,5 +233,27 @@ describe('through tick', () => {
     await tick()
     expect(durationCalls(fetchSpy)).toHaveLength(1)
     expect(dur.takePendingDurations()).toBeNull()
+  })
+})
+
+describe('duration source key across the rename', () => {
+  it('reads the new key on a stored row, and a stored row with only the former key too', () => {
+    const newKey = span({ attributes: JSON.stringify({ model: 'model-a', 'fleet.duration.source': 'transcript' }) })
+    const oldKey = span({ attributes: JSON.stringify({ model: 'model-a', 'marveen.duration.source': 'transcript' }) })
+    expect(dur.durationSecondsOf(newKey)).toBe(2.5)
+    expect(dur.durationSecondsOf(oldKey)).toBe(2.5)
+  })
+
+  it('a stored row without a transcript marker is not a measured duration, under either key', () => {
+    const none = span({ attributes: JSON.stringify({ model: 'model-a' }) })
+    const guessNew = span({ attributes: JSON.stringify({ model: 'model-a', 'fleet.duration.source': 'guess' }) })
+    expect(dur.durationSecondsOf(none)).toBeNull()
+    expect(dur.durationSecondsOf(guessNew)).toBeNull()
+  })
+
+  it('exports the former stored key under the new name only, never the former name', () => {
+    const json = JSON.stringify(spansToOtelJson([span({ attributes: JSON.stringify({ model: 'model-a', 'marveen.duration.source': 'transcript' }) })], 'ns-a'))
+    expect(json).toContain('fleet.duration.source')
+    expect(json).not.toContain('marveen.duration.source')
   })
 })

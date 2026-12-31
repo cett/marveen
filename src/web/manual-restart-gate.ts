@@ -7,7 +7,7 @@
 // and left a bare shell, has no turn to cut, so restarting it stays allowed (that is the recovery).
 //
 // The gate lives in the HTTP routes ONLY. The internal restart paths (context-guard, channel watchdog, auto-restart,
-// model fallback, startup reconciliation) call hardRestartMarveenChannels / restartAgentProcess directly and must
+// model fallback, startup reconciliation) call hardRestartMainAgentChannels / restartAgentProcess directly and must
 // never be held up by it: a wedged agent shows a busy pane forever, and those paths exist to recover exactly that.
 //
 // The decision comes from the pane's observed state, not the clock: several samples must agree.

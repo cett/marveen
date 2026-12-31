@@ -162,7 +162,7 @@ describe('spansToOtelJson', () => {
     expect(scrubInputSummary('grep -rn "password policy" docs')).toContain('docs')
   })
 
-  it('stamps marveen.tenant.id on the span and the resource, and splits one agent by tenant', () => {
+  it('stamps fleet.tenant.id on the span and the resource, and splits one agent by tenant', () => {
     const out = spansToOtelJson([
       span({ span_id: 's1', tenant_id: 'tenant-x' }),
       span({ span_id: 's2', tenant_id: 'tenant-y' }),
@@ -170,8 +170,8 @@ describe('spansToOtelJson', () => {
     ])
     expect(out.resourceSpans).toHaveLength(3)
     const tenants = out.resourceSpans.map(r => ({
-      resource: r.resource.attributes.find(a => a.key === 'marveen.tenant.id')?.value.stringValue,
-      span: r.scopeSpans[0].spans[0].attributes.find(a => a.key === 'marveen.tenant.id')?.value.stringValue,
+      resource: r.resource.attributes.find(a => a.key === 'fleet.tenant.id')?.value.stringValue,
+      span: r.scopeSpans[0].spans[0].attributes.find(a => a.key === 'fleet.tenant.id')?.value.stringValue,
     }))
     expect(tenants).toEqual([
       { resource: 'tenant-x', span: 'tenant-x' },
@@ -343,8 +343,8 @@ describe('tokenUsageToOtelMetricsJson: gen_ai.client.token.usage histogram', () 
     expect(attr(point, 'gen_ai.token.type')).toBe('output')
     expect(attr(point, 'gen_ai.request.model')).toBe('claude-sonnet-5')
     expect(attr(point, 'gen_ai.response.model')).toBe('claude-sonnet-5')
-    expect(attr(point, 'marveen.agent.id')).toBe('agent-a')
-    expect(attr(point, 'marveen.tenant.id')).toBe('tenant-b')
+    expect(attr(point, 'fleet.agent.id')).toBe('agent-a')
+    expect(attr(point, 'fleet.tenant.id')).toBe('tenant-b')
   })
 
   it('falls back the model to "unknown" when null', () => {
@@ -375,15 +375,15 @@ describe('tokenUsageToOtelMetricsJson: gen_ai.client.token.usage histogram', () 
   })
 })
 
-describe('tokenUsageToOtelMetricsJson: marveen.gen_ai.client.token.usage.other', () => {
+describe('tokenUsageToOtelMetricsJson: fleet.gen_ai.client.token.usage.other', () => {
   it('carries cache_read, cache_creation and thinking as a DELTA monotonic sum, nonzero values only', () => {
     const out = tokenUsageToOtelMetricsJson(
       [], [tokenRow({ input_tokens: 10, cache_read_tokens: 500, cache_creation_tokens: 0, thinking_tokens: 9 })], 1000, 2000,
     )
-    const metric = metricOf(out, 'marveen.gen_ai.client.token.usage.other')!
+    const metric = metricOf(out, 'fleet.gen_ai.client.token.usage.other')!
     expect(metric.sum.aggregationTemporality).toBe(1)
     expect(metric.sum.isMonotonic).toBe(true)
-    const byType = Object.fromEntries(metric.sum.dataPoints.map((p: Json) => [attr(p, 'marveen.token.type'), p.asInt]))
+    const byType = Object.fromEntries(metric.sum.dataPoints.map((p: Json) => [attr(p, 'fleet.token.type'), p.asInt]))
     expect(byType).toEqual({ cache_read: '500', thinking: '9' })
   })
 
@@ -441,7 +441,7 @@ describe('spansToOtelJson: GenAI semantic conventions', () => {
     expect(s.name.length).toBeLessThanOrEqual('chat '.length + 64)
   })
 
-  it('maps tool.<name> to "execute_tool <name>", INTERNAL, with gen_ai.tool.name and the MCP keys under marveen.*', () => {
+  it('maps tool.<name> to "execute_tool <name>", INTERNAL, with gen_ai.tool.name and the MCP keys under fleet.*', () => {
     const s = exportOne(span({
       operation: 'tool.mcp__fleet__send',
       attributes: JSON.stringify({ tool_name: 'mcp__fleet__send', mcp_server: 'fleet', mcp_tool: 'send' }),
@@ -450,8 +450,8 @@ describe('spansToOtelJson: GenAI semantic conventions', () => {
     expect(s.kind).toBe(1)
     expect(val(s, 'gen_ai.operation.name')).toBe('execute_tool')
     expect(val(s, 'gen_ai.tool.name')).toBe('mcp__fleet__send')
-    expect(val(s, 'marveen.mcp.server')).toBe('fleet')
-    expect(val(s, 'marveen.mcp.tool')).toBe('send')
+    expect(val(s, 'fleet.mcp.server')).toBe('fleet')
+    expect(val(s, 'fleet.mcp.tool')).toBe('send')
     for (const old of ['tool_name', 'mcp_server', 'mcp_tool']) expect(keys(s)).not.toContain(old)
   })
 

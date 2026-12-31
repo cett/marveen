@@ -41,7 +41,7 @@ async function exported(): Promise<OtelLogRecord[]> {
 }
 // createKanbanCard also writes an agent_audit_log row (its own audit), so the kanban source is picked by its event name.
 const only = (records: OtelLogRecord[], source: string) =>
-  source === 'kanban_card_events' ? records.filter((r) => r.body.stringValue === 'marveen.kanban.card.moved') : records
+  source === 'kanban_card_events' ? records.filter((r) => r.body.stringValue === 'fleet.kanban.card.moved') : records
 
 /** Seeds the cursors at the current heads (the export starts after the existing rows), then runs the writes. */
 async function withFreshCursors(writes: () => Promise<void>): Promise<OtelLogRecord[]> {

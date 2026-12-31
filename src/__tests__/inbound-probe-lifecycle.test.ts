@@ -44,7 +44,7 @@ const getEffectiveSettingValueMock = vi.hoisted(() => vi.fn())
 vi.mock('../settings-store.js', () => ({ getEffectiveSettingValue: getEffectiveSettingValueMock }))
 
 const channelMonitorMock = vi.hoisted(() => ({
-  hardRestartMarveenChannels: vi.fn(),
+  hardRestartMainAgentChannels: vi.fn(),
   lastMainRespawnAt: vi.fn(),
 }))
 vi.mock('../web/channel-monitor.js', () => channelMonitorMock)
@@ -123,7 +123,7 @@ beforeEach(async () => {
   })
   getEffectiveSettingValueMock.mockReset().mockReturnValue('')
 
-  channelMonitorMock.hardRestartMarveenChannels.mockReset().mockReturnValue({ ok: true })
+  channelMonitorMock.hardRestartMainAgentChannels.mockReset().mockReturnValue({ ok: true })
   channelMonitorMock.lastMainRespawnAt.mockReset().mockReturnValue(0)
 
   const mod = await import('../web/inbound-probe.js')
@@ -244,7 +244,7 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     probeLastSent = null // readFileSync throws -> markerTs stays null
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
-    expect(channelMonitorMock.hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('timeout not yet elapsed: no respawn', async () => {
@@ -252,7 +252,7 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     startInboundProber()
     // one tick moves the fake clock to DEFAULT_INTERVAL_MS, well under DEFAULT_TIMEOUT_MS
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
-    expect(channelMonitorMock.hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('timeout elapsed but a fresh ingestion exists after the marker: no respawn', async () => {
@@ -266,7 +266,7 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
     // DEFAULT_TIMEOUT_MS - 1 + DEFAULT_INTERVAL_MS >= DEFAULT_TIMEOUT_MS -> elapsed
-    expect(channelMonitorMock.hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(channelMonitorMock.hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
   })
 
   it('cross-path grace: a recent main-path respawn suppresses the inbound trigger', async () => {
@@ -275,27 +275,27 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     channelMonitorMock.lastMainRespawnAt.mockReturnValue(DEFAULT_TIMEOUT_MS - 1000) // 1s ago, within 15min grace
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
-    expect(channelMonitorMock.hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).not.toHaveBeenCalled()
     expect(loggerMock.info.mock.calls.some(c => String(c[1]).includes('cross-path respawn grace'))).toBe(true)
   })
 
   it('self-cap grace: a second deaf tick soon after a successful respawn does not fire again', async () => {
     probeLastSent = new Date(0).toISOString()
     vi.setSystemTime(DEFAULT_TIMEOUT_MS)
-    channelMonitorMock.hardRestartMarveenChannels.mockReturnValue({ ok: true })
+    channelMonitorMock.hardRestartMainAgentChannels.mockReturnValue({ ok: true })
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS) // first deaf tick -> triggers
-    expect(channelMonitorMock.hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(channelMonitorMock.hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS) // marker is still ancient -> deaf again
-    expect(channelMonitorMock.hardRestartMarveenChannels).toHaveBeenCalledTimes(1) // self-cap held it back
+    expect(channelMonitorMock.hardRestartMainAgentChannels).toHaveBeenCalledTimes(1) // self-cap held it back
     expect(loggerMock.info.mock.calls.some(c => String(c[1]).includes('respawn grace'))).toBe(true)
   })
 
   it('a successful respawn logs success', async () => {
     probeLastSent = new Date(0).toISOString()
     vi.setSystemTime(DEFAULT_TIMEOUT_MS)
-    channelMonitorMock.hardRestartMarveenChannels.mockReturnValue({ ok: true })
+    channelMonitorMock.hardRestartMainAgentChannels.mockReturnValue({ ok: true })
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
     expect(loggerMock.warn.mock.calls.some(c => c[0] === 'Inbound deafness respawn triggered successfully')).toBe(true)
@@ -304,7 +304,7 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
   it('a failed respawn logs the error reason', async () => {
     probeLastSent = new Date(0).toISOString()
     vi.setSystemTime(DEFAULT_TIMEOUT_MS)
-    channelMonitorMock.hardRestartMarveenChannels.mockReturnValue({ ok: false, error: 'tmux missing' })
+    channelMonitorMock.hardRestartMainAgentChannels.mockReturnValue({ ok: false, error: 'tmux missing' })
     startInboundProber()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
     expect(loggerMock.error).toHaveBeenCalledWith({ error: 'tmux missing' }, 'Inbound deafness respawn failed')
@@ -328,9 +328,9 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     startInboundProber()
     // timeout = 60000 * 2 = 120000; after one 60000ms tick it has not elapsed yet
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(channelMonitorMock.hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(channelMonitorMock.hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(channelMonitorMock.hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
   })
 
   it('floors a below-minimum PROBE_INTERVAL_MS at 30 000 ms', async () => {
@@ -340,7 +340,7 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     // If the floor were not applied, a 1000ms tick would already exceed the
     // (1000*2=2000ms) timeout. With the 30_000 floor, timeout is 60_000ms.
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(channelMonitorMock.hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('a tick that throws synchronously is caught and logged, without killing the interval', async () => {
@@ -352,9 +352,9 @@ describe('checkInboundProbeDeafness via the interval tick', () => {
     expect(loggerMock.error.mock.calls.some(c => c[1] === 'Inbound probe check tick failed')).toBe(true)
 
     // the interval itself survives the throw and keeps ticking
-    channelMonitorMock.hardRestartMarveenChannels.mockClear()
+    channelMonitorMock.hardRestartMainAgentChannels.mockClear()
     await vi.advanceTimersByTimeAsync(DEFAULT_INTERVAL_MS)
-    expect(channelMonitorMock.hardRestartMarveenChannels).toHaveBeenCalled()
+    expect(channelMonitorMock.hardRestartMainAgentChannels).toHaveBeenCalled()
   })
 })
 

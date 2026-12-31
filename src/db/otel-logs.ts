@@ -138,7 +138,7 @@ export async function getOtelLogHashSalt(): Promise<string> {
   return ((await dbx.get('SELECT salt FROM otel_logs_hash_salt WHERE id = 1')) as { salt: string }).salt
 }
 
-// Gate verdict counts (migration 0083), for the marveen.gate.decisions counter: one row per gate, decision and
+// Gate verdict counts (migration 0083), for the fleet.gate.decisions counter: one row per gate, decision and
 // reason code, with the running count and the time of the first one.
 export interface GateDecisionCountRow {
   gate: string

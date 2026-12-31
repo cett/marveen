@@ -1,7 +1,7 @@
 // gen_ai.client.operation.duration, built from the model.call spans as the push exporter sends them.
 //
 // A model.call span has a duration only when the context watchdog hook could approximate one from the
-// transcript (it then marks the span marveen.duration.source=transcript). Each such span is exported once
+// transcript (it then marks the span fleet.duration.source=transcript). Each such span is exported once
 // (otel_spans.exported_at), so the metric is fed from the same batch: the observations are folded into an
 // in-memory DELTA histogram and sent with the next metrics export. That avoids a second watermark over rows
 // whose end_ms is the transcript time of the response, not the time they were written.
@@ -12,7 +12,8 @@
 
 import type { OtelSpan } from './db.js'
 import {
-  GENAI_DURATION_BUCKET_BOUNDS, DURATION_SOURCE_KEY, DURATION_SOURCE_TRANSCRIPT, DURATION_MAX_SECONDS,
+  GENAI_DURATION_BUCKET_BOUNDS, DURATION_SOURCE_KEY, DURATION_SOURCE_STORED_KEY, DURATION_SOURCE_TRANSCRIPT,
+  DURATION_MAX_SECONDS,
 } from './otel-genai.js'
 
 export interface DurationSeries {
@@ -44,7 +45,8 @@ export function durationSecondsOf(span: OtelSpan): number | null {
   if (!Number.isFinite(ms) || ms <= 0 || ms > DURATION_MAX_SECONDS * 1000) return null
   try {
     const blob = JSON.parse(span.attributes ?? '{}') as Record<string, unknown>
-    if (blob?.[DURATION_SOURCE_KEY] !== DURATION_SOURCE_TRANSCRIPT) return null
+    const source = blob?.[DURATION_SOURCE_KEY] ?? blob?.[DURATION_SOURCE_STORED_KEY]
+    if (source !== DURATION_SOURCE_TRANSCRIPT) return null
   } catch {
     return null
   }

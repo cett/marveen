@@ -8,7 +8,7 @@ import {
   mainInputBoxProvenEmpty,
   decideStuckInputRestart,
   carryOutageAcrossRecreate,
-  decideMarveenRecoveryReport,
+  decideMainAgentRecoveryReport,
   hardRestartStageAlertText,
   type StuckRestartLadder,
   type StuckRestartObservation,
@@ -422,51 +422,51 @@ describe('wiring of the lifecycle helpers (source pins)', () => {
 
   it('the ladder restart marks its own respawn right after the call', () => {
     const body = fnBody('maybeRestartWedgedMainChannel')
-    expect(body.indexOf('hardRestartMarveenChannels()')).toBeLessThan(body.indexOf('monitorMainRespawnAt = lastStuckRestartAt'))
+    expect(body.indexOf('hardRestartMainAgentChannels()')).toBeLessThan(body.indexOf('monitorMainRespawnAt = lastStuckRestartAt'))
   })
 
   it('every monitor-initiated respawn marks monitorMainRespawnAt (resume, stage 4, keep-alive, recreate)', () => {
     // 1 declaration + 5 marks: resume, ladder restart, stage 4, keep-alive, recreate.
     expect(count(code, 'monitorMainRespawnAt = ')).toBe(6)
-    expect(fnBody('resumeMarveenSession')).toContain('if (opts.byMonitor) monitorMainRespawnAt = Date.now()')
-    expect(fnBody('handleMarveenDown')).toContain('await resumeMarveenSession({ byMonitor: true })')
+    expect(fnBody('resumeMainAgentSession')).toContain('if (opts.byMonitor) monitorMainRespawnAt = Date.now()')
+    expect(fnBody('handleMainAgentDown')).toContain('await resumeMainAgentSession({ byMonitor: true })')
     expect(fnBody('checkMainKeepaliveStaleness')).toContain('monitorMainRespawnAt = Date.now()')
   })
 
   it('the resume marks BEFORE its respawn-pane (the shared stamp is written seconds later)', () => {
-    const body = fnBody('resumeMarveenSession')
+    const body = fnBody('resumeMainAgentSession')
     expect(body.indexOf('if (opts.byMonitor) monitorMainRespawnAt = Date.now()')).toBeLessThan(body.indexOf("'respawn-pane'"))
   })
 
   it('other callers of the resume do not mark (a restart from them is a replacement)', () => {
     const watcher = readFileSync(join(__dirname, '..', 'web', 'stuck-tool-call-watcher.ts'), 'utf-8')
-    expect(watcher).toContain('await resumeMarveenSession()')
+    expect(watcher).toContain('await resumeMainAgentSession()')
     expect(watcher).not.toContain('byMonitor')
   })
 
   it('stage 4 reports the result AFTER the hard restart returned', () => {
-    const body = fnBody('handleMarveenDown')
-    const call = body.indexOf('const r = hardRestartMarveenChannels()')
+    const body = fnBody('handleMainAgentDown')
+    const call = body.indexOf('const r = hardRestartMainAgentChannels()')
     expect(call).toBeGreaterThan(0)
     expect(body.indexOf('hardRestartStageAlertText(')).toBeGreaterThan(call)
     expect(body).not.toContain('Session resume nem segitett. Hard restart')
-    expect(count(body, 'hardRestartMarveenChannels()')).toBe(1)
+    expect(count(body, 'hardRestartMainAgentChannels()')).toBe(1)
   })
 
   it('the recreate carries the open outage over BEFORE it forgets the cascade state', () => {
     const start = code.indexOf('createMainChannelsSession() ===')
     expect(start).toBeGreaterThan(0)
     const tail = code.slice(start, start + 600)
-    expect(tail.indexOf('marveenRecreatedOutage = carryOutageAcrossRecreate(marveenDownState, marveenRecreatedOutage)')).toBeGreaterThan(0)
-    expect(tail.indexOf('carryOutageAcrossRecreate(')).toBeLessThan(tail.indexOf('marveenDownState = null'))
+    expect(tail.indexOf('mainAgentRecreatedOutage = carryOutageAcrossRecreate(mainAgentDownState, mainAgentRecreatedOutage)')).toBeGreaterThan(0)
+    expect(tail.indexOf('carryOutageAcrossRecreate(')).toBeLessThan(tail.indexOf('mainAgentDownState = null'))
   })
 
   it('the closing message comes from the report rule and clears both pieces of state', () => {
-    const body = fnBody('handleMarveenUp')
-    expect(body).toContain('decideMarveenRecoveryReport(marveenDownState, marveenRecreatedOutage, Date.now())')
+    const body = fnBody('handleMainAgentUp')
+    expect(body).toContain('decideMainAgentRecoveryReport(mainAgentDownState, mainAgentRecreatedOutage, Date.now())')
     expect(body).toContain('if (report.notify)')
-    expect(body).toContain('marveenDownState = null')
-    expect(body).toContain('marveenRecreatedOutage = null')
+    expect(body).toContain('mainAgentDownState = null')
+    expect(body).toContain('mainAgentRecreatedOutage = null')
   })
 })
 
@@ -490,43 +490,43 @@ describe('carryOutageAcrossRecreate', () => {
   })
 })
 
-describe('decideMarveenRecoveryReport', () => {
+describe('decideMainAgentRecoveryReport', () => {
   it('nothing open -> no report', () => {
-    expect(decideMarveenRecoveryReport(null, null, T0)).toBeNull()
+    expect(decideMainAgentRecoveryReport(null, null, T0)).toBeNull()
   })
 
   it('regression: an outage carried across a recreate is reported with its full duration', () => {
-    const r = decideMarveenRecoveryReport(null, { downSince: T0, stage: 'gave_up' }, T0 + 900_000)
+    const r = decideMainAgentRecoveryReport(null, { downSince: T0, stage: 'gave_up' }, T0 + 900_000)
     expect(r).toEqual({ downedForSec: 900, stage: 'recreated', notify: true })
   })
 
   it('a carried outage plus a fresh cascade state counts from the earliest start', () => {
-    const r = decideMarveenRecoveryReport({ downSince: T0 + 600_000, stage: 'soft' }, { downSince: T0, stage: 'resume' }, T0 + 660_000)
+    const r = decideMainAgentRecoveryReport({ downSince: T0 + 600_000, stage: 'soft' }, { downSince: T0, stage: 'resume' }, T0 + 660_000)
     expect(r?.downedForSec).toBe(660)
     expect(r?.stage).toBe('recreated')
     expect(r?.notify).toBe(true)
   })
 
   it('a disruptive fresh stage after the recreate is named as such', () => {
-    const r = decideMarveenRecoveryReport({ downSince: T0 + 600_000, stage: 'hard' }, { downSince: T0, stage: 'soft' }, T0 + 700_000)
+    const r = decideMainAgentRecoveryReport({ downSince: T0 + 600_000, stage: 'hard' }, { downSince: T0, stage: 'soft' }, T0 + 700_000)
     expect(r?.stage).toBe('hard')
   })
 
   it('without a recreate the existing rule holds: short soft blips stay quiet', () => {
-    expect(decideMarveenRecoveryReport({ downSince: T0, stage: 'soft' }, null, T0 + 60_000)?.notify).toBe(false)
-    expect(decideMarveenRecoveryReport({ downSince: T0, stage: 'save' }, null, T0 + 60_000)?.notify).toBe(false)
-    expect(decideMarveenRecoveryReport({ downSince: T0, stage: 'save' }, null, T0 + 180_000)?.notify).toBe(true)
+    expect(decideMainAgentRecoveryReport({ downSince: T0, stage: 'soft' }, null, T0 + 60_000)?.notify).toBe(false)
+    expect(decideMainAgentRecoveryReport({ downSince: T0, stage: 'save' }, null, T0 + 60_000)?.notify).toBe(false)
+    expect(decideMainAgentRecoveryReport({ downSince: T0, stage: 'save' }, null, T0 + 180_000)?.notify).toBe(true)
     // A long blip is reported under its own stage, not as a recreate.
-    expect(decideMarveenRecoveryReport({ downSince: T0, stage: 'soft' }, null, T0 + 600_000))
+    expect(decideMainAgentRecoveryReport({ downSince: T0, stage: 'soft' }, null, T0 + 600_000))
       .toEqual({ downedForSec: 600, stage: 'soft', notify: true })
-    expect(decideMarveenRecoveryReport({ downSince: T0, stage: 'resume' }, null, T0 + 10_000)?.notify).toBe(true)
+    expect(decideMainAgentRecoveryReport({ downSince: T0, stage: 'resume' }, null, T0 + 10_000)?.notify).toBe(true)
   })
 
   it('regression: a recreate-closed outage under 180s is still reported', () => {
     // A recreate needs only ~120s of confirmed suspicion, so this is reachable.
-    expect(decideMarveenRecoveryReport(null, { downSince: T0, stage: 'soft' }, T0 + 30_000))
+    expect(decideMainAgentRecoveryReport(null, { downSince: T0, stage: 'soft' }, T0 + 30_000))
       .toEqual({ downedForSec: 30, stage: 'recreated', notify: true })
-    expect(decideMarveenRecoveryReport({ downSince: T0 + 10_000, stage: 'soft' }, { downSince: T0, stage: 'soft' }, T0 + 40_000)?.notify).toBe(true)
+    expect(decideMainAgentRecoveryReport({ downSince: T0 + 10_000, stage: 'soft' }, { downSince: T0, stage: 'soft' }, T0 + 40_000)?.notify).toBe(true)
   })
 
 })

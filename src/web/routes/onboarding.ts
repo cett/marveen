@@ -11,7 +11,7 @@ import { channelStateDir, readChannelToken } from '../../channel-provider.js'
 import { sessionExistsOnHost } from '../agent-process.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
 import {
-  hardRestartMarveenChannels,
+  hardRestartMainAgentChannels,
   mainChannelsSessionExists,
   createMainChannelsSession,
 } from '../channel-monitor.js'
@@ -256,7 +256,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     const plan = identitySavePlan(servicesUp, freshSetup, nameChanged)
     const restartNeeded = plan.restartNeeded
     if (plan.restart) {
-      const r = hardRestartMarveenChannels()
+      const r = hardRestartMainAgentChannels()
       restarted = r.ok
       if (!r.ok) restartError = r.error || 'restart failed'
       if (r.ok) logger.info('onboarding: channels restarted so the new identity is picked up')
@@ -340,7 +340,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     let restarted = false
     let restartError: string | null = null
     if (!hadAuthBefore && agentsRunning()) {
-      const r = hardRestartMarveenChannels()
+      const r = hardRestartMainAgentChannels()
       restarted = r.ok
       if (!r.ok) restartError = r.error || 'restart failed'
       if (r.ok) logger.info('onboarding: channels restarted so the fresh auth is picked up')
@@ -356,7 +356,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     if (agentsRunning()) { json(res, { ok: true, alreadyRunning: true }); return true }
     if (!claudeAuthPresent()) { json(res, { error: 'conflict', hint: 'Eloszor allitsd be a Claude-autentikaciot.', reason: 'no-auth' }, 409); return true }
     // ONBTMUX1: on a fresh install the channels session does NOT exist yet, and
-    // `tmux respawn-pane` (what hardRestartMarveenChannels does on Linux) cannot
+    // `tmux respawn-pane` (what hardRestartMainAgentChannels does on Linux) cannot
     // bring back a session that was never there -- it fails with "respawn-pane
     // failed" and the wizard's step 2 dead-ends. When the session is ABSENT the
     // correct action is to CREATE it via channels.sh (createMainChannelsSession),
@@ -383,7 +383,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
       json(res, { ok: true, starting: true })
       return true
     }
-    const r = hardRestartMarveenChannels()
+    const r = hardRestartMainAgentChannels()
     if (!r.ok) { json(res, { error: 'internal_error', hint: r.error || 'Nem sikerult eletre kelteni az agenteket.', reason: 'launch-failed' }, 500); return true }
     logger.info('onboarding: fleet launched (channels session)')
     json(res, { ok: true, started: true })

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // The federation route imports channel-monitor, which looks up the `claude` and `tmux` binaries at module load and throws when they are
 // not on PATH (a CI runner has neither). The cells never restart a channel session, so the module is replaced, as the other federation tests do.
 vi.mock('../../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { runAsRequest } from '../../db/background-jobs.js'

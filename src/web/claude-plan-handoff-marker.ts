@@ -18,7 +18,7 @@
 //
 // v1 limitation, same as context-guard's own remote-agent skip: only the
 // non-main agent path is wired (agent-process-spawn.ts's startAgentProcess).
-// The main agent's restart goes through hardRestartMarveenChannels()
+// The main agent's restart goes through hardRestartMainAgentChannels()
 // (channel-monitor.ts), a separate boot path -- not covered here yet.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

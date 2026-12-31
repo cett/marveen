@@ -28,7 +28,7 @@ import { backfillQuarantineReaders } from './web/quarantine-backfill.js'
 import { ensureAgentHooks, ensureAgentStalenessHook, ensureEgressGate, ensureBashEgressParser, ensureDestructiveGate, ensureAuthAdminGate, ensureShellRescanGuard, ensureTenantHooks, ensureGovernanceGateCommands, ensureGateOnFailure, ensureHookPolicySection, ensureSkillUsageMatcher, ensureQuarantineReader, ensureContextWatchdogHook, ensureToolLogHooks, ensureDefaultScheduledTasks, agentSettingsPath, ensureAutonomySection, ensureWorkDocSection, ensureKanbanProgressSection } from './web/agent-scaffold.js'
 import { watchEgressAllowlistBaseline, queueAllowlistReport } from './web/egress-allowlist-baseline.js'
 import { shouldRegisterHooks, pruneStaleHooksFromSettingsFile } from './web/hook-registration-guard.js'
-import { refreshMarveenBotUsername } from './web/telegram.js'
+import { refreshMainAgentBotUsername } from './web/telegram.js'
 import { startMessageRouter } from './web/message-router.js'
 import { startUpdateChecker } from './web/update-checker.js'
 import { startBlackboardStaleSweeper } from './web/blackboard-stale-sweeper.js'
@@ -81,7 +81,7 @@ import { tryHandleAgentsSkills } from './web/routes/agents-skills.js'
 import { tryHandleSkills } from './web/routes/skills.js'
 import { tryHandleAgents } from './web/routes/agents.js'
 import { tryHandleClaudePlans } from './web/routes/claude-plans.js'
-import { tryHandleMarveen, normalizeRequestPath } from './web/routes/marveen.js'
+import { tryHandleMainAgent, normalizeRequestPath } from './web/routes/main-agent.js'
 import { tryHandleRecall } from './web/routes/recall.js'
 import { tryHandleBackgroundTasks, sweepOrphanedBackgroundTasks } from './web/routes/background-tasks.js'
 import { tryHandleOverview } from './web/routes/overview.js'
@@ -188,7 +188,7 @@ const dispatcher = new RouteDispatcher()
   .add(tryHandleHooksGateAudit)
   .add(ctx => tryHandleAgents(ctx, WEB_DIR))
   .add(tryHandleClaudePlans)
-  .add(ctx => tryHandleMarveen(ctx, WEB_DIR))
+  .add(ctx => tryHandleMainAgent(ctx, WEB_DIR))
   .add(tryHandleBackgroundTasks)
   .add(tryHandleRecall)
   .add(tryHandleOverview)
@@ -700,7 +700,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
 
   // Warm the main agent's bot username cache so /api/main-agent returns @username on
   // the first dashboard load. Re-fetched lazily otherwise.
-  refreshMarveenBotUsername().catch(() => {})
+  refreshMainAgentBotUsername().catch(() => {})
 
   // Reconcile the federation onboarding block in the main agent's CLAUDE.md
   // EARLY (before the channels session may read the file) and only on live

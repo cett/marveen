@@ -77,17 +77,17 @@ import {
   readAgentDiscordConfig,
   readAgentGooglechatConfig,
   readAgentTeamsConfig,
-  readMarveenTelegramConfig,
-  readMarveenDiscordConfig,
-  readMarveenGooglechatConfig,
-  readMarveenTeamsConfig,
-  readMarveenSlackConfig,
+  readMainAgentTelegramConfig,
+  readMainAgentDiscordConfig,
+  readMainAgentGooglechatConfig,
+  readMainAgentTeamsConfig,
+  readMainAgentSlackConfig,
   parseTelegramToken,
   validateTelegramToken,
   sendTelegramMessage,
-  sendMarveenAlert,
-  refreshMarveenBotUsername,
-  marveenBotUsernameCache,
+  sendMainAgentAlert,
+  refreshMainAgentBotUsername,
+  mainAgentBotUsernameCache,
 } from '../web/telegram.js'
 
 afterAll(() => {
@@ -151,34 +151,34 @@ describe('readAgentTeamsConfig', () => {
   })
 })
 
-describe('readMarveenTelegramConfig', () => {
+describe('readMainAgentTelegramConfig', () => {
   it('returns hasTelegram:true when home .env has token', () => {
-    const result = readMarveenTelegramConfig()
+    const result = readMainAgentTelegramConfig()
     expect(result.hasTelegram).toBe(true)
   })
 })
 
-describe('readMarveenDiscordConfig', () => {
+describe('readMainAgentDiscordConfig', () => {
   it('returns hasDiscord:true', () => {
-    expect(readMarveenDiscordConfig().hasDiscord).toBe(true)
+    expect(readMainAgentDiscordConfig().hasDiscord).toBe(true)
   })
 })
 
-describe('readMarveenGooglechatConfig', () => {
+describe('readMainAgentGooglechatConfig', () => {
   it('returns hasGooglechat:true', () => {
-    expect(readMarveenGooglechatConfig().hasGooglechat).toBe(true)
+    expect(readMainAgentGooglechatConfig().hasGooglechat).toBe(true)
   })
 })
 
-describe('readMarveenTeamsConfig', () => {
+describe('readMainAgentTeamsConfig', () => {
   it('returns hasTeams:true', () => {
-    expect(readMarveenTeamsConfig().hasTeams).toBe(true)
+    expect(readMainAgentTeamsConfig().hasTeams).toBe(true)
   })
 })
 
-describe('readMarveenSlackConfig', () => {
+describe('readMainAgentSlackConfig', () => {
   it('returns hasSlack:true', () => {
-    expect(readMarveenSlackConfig().hasSlack).toBe(true)
+    expect(readMainAgentSlackConfig().hasSlack).toBe(true)
   })
 })
 
@@ -238,26 +238,26 @@ describe('sendTelegramMessage', () => {
   })
 })
 
-describe('sendMarveenAlert', () => {
+describe('sendMainAgentAlert', () => {
   it('reads token from PROJECT_ROOT/.env and sends message', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true }) as any
     global.fetch = mockFetch
-    await sendMarveenAlert('test alert message')
+    await sendMainAgentAlert('test alert message')
     expect(mockFetch).toHaveBeenCalled()
   })
 })
 
-describe('refreshMarveenBotUsername', () => {
+describe('refreshMainAgentBotUsername', () => {
   it('fetches and caches bot username', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () => Promise.resolve({ ok: true, result: { username: 'MarveenBot' } }),
     }) as any
-    await refreshMarveenBotUsername()
-    expect(marveenBotUsernameCache.value).toBe('@MarveenBot')
+    await refreshMainAgentBotUsername()
+    expect(mainAgentBotUsernameCache.value).toBe('@MarveenBot')
   })
 
   it('handles network error silently (does not throw)', async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error('offline')) as any
-    await expect(refreshMarveenBotUsername()).resolves.toBeUndefined()
+    await expect(refreshMainAgentBotUsername()).resolves.toBeUndefined()
   })
 })

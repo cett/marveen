@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 const {
-  execFileSyncMock, capturePaneMock, resumeMarveenSessionMock, sendAlertMock, lastMainRespawnAtMock,
+  execFileSyncMock, capturePaneMock, resumeMainAgentSessionMock, sendAlertMock, lastMainRespawnAtMock,
   stuckToolCallSignatureMock, decideStuckToolCallRecoveryMock, detectPaneStateMock,
 } = vi.hoisted(() => ({
   execFileSyncMock: vi.fn(),
   capturePaneMock: vi.fn(),
-  resumeMarveenSessionMock: vi.fn(),
+  resumeMainAgentSessionMock: vi.fn(),
   sendAlertMock: vi.fn(),
   lastMainRespawnAtMock: vi.fn(),
   stuckToolCallSignatureMock: vi.fn(),
@@ -20,7 +20,7 @@ vi.mock('../logger.js', () => ({ logger: { warn: vi.fn(), info: vi.fn(), debug: 
 vi.mock('../web/agent-process.js', () => ({ capturePane: capturePaneMock }))
 vi.mock('../web/main-agent.js', () => ({ MAIN_CHANNELS_SESSION: 'main-channels' }))
 vi.mock('../web/channel-monitor.js', () => ({
-  resumeMarveenSession: resumeMarveenSessionMock,
+  resumeMainAgentSession: resumeMainAgentSessionMock,
   sendAlert: sendAlertMock,
   lastMainRespawnAt: lastMainRespawnAtMock,
   MARVEEN_POST_RESPAWN_GRACE_MS: 5 * 60_000,
@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   execFileSyncMock.mockReset().mockReturnValue('42')
   capturePaneMock.mockReset().mockReturnValue('some pane text')
-  resumeMarveenSessionMock.mockReset().mockResolvedValue(true)
+  resumeMainAgentSessionMock.mockReset().mockResolvedValue(true)
   sendAlertMock.mockReset()
   lastMainRespawnAtMock.mockReset().mockReturnValue(0)
   stuckToolCallSignatureMock.mockReset().mockReturnValue(null)
@@ -96,7 +96,7 @@ describe('startStuckToolCallWatcher -- sweep behavior', () => {
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
     expect(capturePaneMock).toHaveBeenCalledWith('main-channels')
-    expect(resumeMarveenSessionMock).not.toHaveBeenCalled()
+    expect(resumeMainAgentSessionMock).not.toHaveBeenCalled()
     clearInterval(handle)
   })
 
@@ -105,7 +105,7 @@ describe('startStuckToolCallWatcher -- sweep behavior', () => {
     detectPaneStateMock.mockReturnValue('idle')
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
-    expect(resumeMarveenSessionMock).not.toHaveBeenCalled()
+    expect(resumeMainAgentSessionMock).not.toHaveBeenCalled()
     clearInterval(handle)
   })
 
@@ -115,7 +115,7 @@ describe('startStuckToolCallWatcher -- sweep behavior', () => {
     lastMainRespawnAtMock.mockReturnValue(Date.now())
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
-    expect(resumeMarveenSessionMock).not.toHaveBeenCalled()
+    expect(resumeMainAgentSessionMock).not.toHaveBeenCalled()
     clearInterval(handle)
   })
 
@@ -127,18 +127,18 @@ describe('startStuckToolCallWatcher -- sweep behavior', () => {
     )
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
-    expect(resumeMarveenSessionMock).not.toHaveBeenCalled()
+    expect(resumeMainAgentSessionMock).not.toHaveBeenCalled()
     clearInterval(handle)
   })
 
-  it('recovers via resumeMarveenSession and sends a success alert on a confirmed wedge', async () => {
+  it('recovers via resumeMainAgentSession and sends a success alert on a confirmed wedge', async () => {
     decideStuckToolCallRecoveryMock.mockReturnValue({ recover: true, next: { ...NO_STATE_RESULT.next, tag: 'Worked', lastSeconds: 200 } })
     detectPaneStateMock.mockReturnValue('busy')
     execFileSyncMock.mockImplementation((bin: string) => (bin.includes('tmux') ? '4242\n' : '0.3'))
-    resumeMarveenSessionMock.mockResolvedValue(true)
+    resumeMainAgentSessionMock.mockResolvedValue(true)
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
-    expect(resumeMarveenSessionMock).toHaveBeenCalled()
+    expect(resumeMainAgentSessionMock).toHaveBeenCalled()
     expect(sendAlertMock).toHaveBeenCalledWith(expect.stringContaining('újraindítottam'))
     clearInterval(handle)
   })
@@ -147,7 +147,7 @@ describe('startStuckToolCallWatcher -- sweep behavior', () => {
     decideStuckToolCallRecoveryMock.mockReturnValue({ recover: true, next: { ...NO_STATE_RESULT.next, tag: 'Worked', lastSeconds: 200 } })
     detectPaneStateMock.mockReturnValue('busy')
     execFileSyncMock.mockImplementation((bin: string) => (bin.includes('tmux') ? '4242\n' : '0.3'))
-    resumeMarveenSessionMock.mockResolvedValue(false)
+    resumeMainAgentSessionMock.mockResolvedValue(false)
     const handle = startStuckToolCallWatcher()
     await vi.advanceTimersByTimeAsync(35_000)
     expect(sendAlertMock).toHaveBeenCalledWith(expect.stringContaining('NEM sikerült'))

@@ -46,14 +46,14 @@ export function readAgentTeamsConfig(name: string): { hasTeams: boolean } {
 // The main agent's Telegram channel lives under the global ~/.claude path, not
 // under agents/<id>, because the main agent reuses the system Claude
 // Code channel install. Read it the same way the plugin does.
-export function readMarveenTelegramConfig(): { hasTelegram: boolean; botUsername?: string } {
+export function readMainAgentTelegramConfig(): { hasTelegram: boolean; botUsername?: string } {
   const envPath = join(homedir(), '.claude', 'channels', 'telegram', '.env')
   if (!existsSync(envPath)) return { hasTelegram: false }
   const content = readFileOr(envPath, '')
   const tokenMatch = content.match(/TELEGRAM_BOT_TOKEN=(.+)/)
   const token = tokenMatch?.[1]?.trim()
   if (!token) return { hasTelegram: false }
-  return { hasTelegram: true, botUsername: marveenBotUsernameCache.value }
+  return { hasTelegram: true, botUsername: mainAgentBotUsernameCache.value }
 }
 
 // Discord / Slack mirror of the above: same global ~/.claude/channels path
@@ -61,28 +61,28 @@ export function readMarveenTelegramConfig(): { hasTelegram: boolean; botUsername
 // dashboard answer "is the main agent connected?" per provider without per-agent
 // state lookup. botUsername omitted -- the Discord/Slack flows don't
 // surface a @username the same way Telegram does.
-export function readMarveenDiscordConfig(): { hasDiscord: boolean } {
+export function readMainAgentDiscordConfig(): { hasDiscord: boolean } {
   const envPath = join(homedir(), '.claude', 'channels', 'discord', '.env')
   if (!existsSync(envPath)) return { hasDiscord: false }
   const tokenMatch = readFileOr(envPath, '').match(/DISCORD_BOT_TOKEN=(.+)/)
   return { hasDiscord: !!tokenMatch?.[1]?.trim() }
 }
 
-export function readMarveenGooglechatConfig(): { hasGooglechat: boolean } {
+export function readMainAgentGooglechatConfig(): { hasGooglechat: boolean } {
   const envPath = join(homedir(), '.claude', 'channels', 'googlechat', '.env')
   if (!existsSync(envPath)) return { hasGooglechat: false }
   const m = readFileOr(envPath, '').match(/GOOGLECHAT_PROJECT_ID=(.+)/)
   return { hasGooglechat: !!m?.[1]?.trim() }
 }
 
-export function readMarveenTeamsConfig(): { hasTeams: boolean } {
+export function readMainAgentTeamsConfig(): { hasTeams: boolean } {
   const envPath = join(homedir(), '.claude', 'channels', 'teams', '.env')
   if (!existsSync(envPath)) return { hasTeams: false }
   const m = readFileOr(envPath, '').match(/TEAMS_BOT_APP_ID=(.+)/)
   return { hasTeams: !!m?.[1]?.trim() }
 }
 
-export function readMarveenSlackConfig(): { hasSlack: boolean } {
+export function readMainAgentSlackConfig(): { hasSlack: boolean } {
   const envPath = join(homedir(), '.claude', 'channels', 'slack', '.env')
   if (!existsSync(envPath)) return { hasSlack: false }
   const tokenMatch = readFileOr(envPath, '').match(/SLACK_BOT_TOKEN=(.+)/)
@@ -90,9 +90,9 @@ export function readMarveenSlackConfig(): { hasSlack: boolean } {
 }
 
 // Bot username changes require a restart anyway, so a long cache is fine.
-export const marveenBotUsernameCache: { value?: string; fetchedAt: number } = { fetchedAt: 0 }
+export const mainAgentBotUsernameCache: { value?: string; fetchedAt: number } = { fetchedAt: 0 }
 
-export async function refreshMarveenBotUsername(): Promise<void> {
+export async function refreshMainAgentBotUsername(): Promise<void> {
   const envPath = join(homedir(), '.claude', 'channels', 'telegram', '.env')
   if (!existsSync(envPath)) return
   const tokenMatch = readFileOr(envPath, '').match(/TELEGRAM_BOT_TOKEN=(.+)/)
@@ -102,8 +102,8 @@ export async function refreshMarveenBotUsername(): Promise<void> {
     const r = await fetch(`https://api.telegram.org/bot${token}/getMe`, { signal: AbortSignal.timeout(TOOL_TIMEOUTS['telegram']) })
     const data = await r.json() as { ok?: boolean; result?: { username?: string } }
     if (data.ok && data.result?.username) {
-      marveenBotUsernameCache.value = `@${data.result.username}`
-      marveenBotUsernameCache.fetchedAt = Date.now()
+      mainAgentBotUsernameCache.value = `@${data.result.username}`
+      mainAgentBotUsernameCache.fetchedAt = Date.now()
     }
   } catch { /* offline; cache stays stale */ }
 }
@@ -163,7 +163,7 @@ export async function sendWelcomeMessage(agentName: string, token: string): Prom
   }
 }
 
-export async function sendMarveenAvatarChange(avatarPath: string): Promise<void> {
+export async function sendMainAgentAvatarChange(avatarPath: string): Promise<void> {
   // The main agent's token is in the global .env
   const envPath = join(PROJECT_ROOT, '.env')
   const envContent = readFileOr(envPath, '')
@@ -233,7 +233,7 @@ export function parseTelegramToken(name: string): string | null {
   return match ? match[1].trim() : null
 }
 
-export async function sendMarveenAlert(text: string): Promise<void> {
+export async function sendMainAgentAlert(text: string): Promise<void> {
   try {
     const envPath = join(PROJECT_ROOT, '.env')
     const envContent = readFileOr(envPath, '')

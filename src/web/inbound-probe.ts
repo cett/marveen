@@ -28,7 +28,7 @@ import { systemJob } from '../db/background-jobs.js'
 // Mirrors KEEPALIVE_RESPAWN_GRACE_MS from channel-monitor.ts (15 min).
 // Not imported directly to avoid a circular module dependency: channel-monitor.ts
 // lazy-imports inbound-probe.ts; inbound-probe.ts uses dynamic import() of
-// channel-monitor.ts to call hardRestartMarveenChannels at respawn time.
+// channel-monitor.ts to call hardRestartMainAgentChannels at respawn time.
 const RESPAWN_GRACE_MS = 15 * 60 * 1000
 
 const SESSION_FILE = join(STORE_DIR, '.watchdog-userbot.session')
@@ -116,7 +116,7 @@ let _warnedSessionMissing = false
 let _warnedChatIdAbsent = false
 
 // Module-level last-respawn tracker for the inbound-probe path.
-// Separate from marveenLastKeepaliveRespawn in channel-monitor.ts so the two
+// Separate from mainAgentLastKeepaliveRespawn in channel-monitor.ts so the two
 // paths do not interfere with each other's grace windows.
 let lastInboundRespawn = 0
 
@@ -372,7 +372,7 @@ function checkInboundProbeDeafness(probeTimeoutMs: number): void {
   // Lazy import to avoid circular dependency at module load time.
   // B2: also import lastMainRespawnAt to enforce cross-path grace (an inbound-probe
   // respawn must suppress the keepalive path and vice-versa).
-  import('./channel-monitor.js').then(({ hardRestartMarveenChannels, lastMainRespawnAt }) => {
+  import('./channel-monitor.js').then(({ hardRestartMainAgentChannels, lastMainRespawnAt }) => {
     const nowAfterImport = Date.now()
 
     // B2 fix: cross-path grace — skip if EITHER path has respawned recently.
@@ -382,7 +382,7 @@ function checkInboundProbeDeafness(probeTimeoutMs: number): void {
       return
     }
 
-    // Inbound-path self-rate-cap (covers the period before marveenLastHardRestart
+    // Inbound-path self-rate-cap (covers the period before mainAgentLastHardRestart
     // is set by the async call completing).
     if (lastInboundRespawn && nowAfterImport - lastInboundRespawn < RESPAWN_GRACE_MS) {
       logger.info({ msSinceLastRespawn: nowAfterImport - lastInboundRespawn }, 'Inbound deafness detected but within respawn grace -- skipping')
@@ -391,9 +391,9 @@ function checkInboundProbeDeafness(probeTimeoutMs: number): void {
 
     logger.warn({ markerTs, lastIngestionTs, nowMs }, 'Inbound deafness detected -- triggering respawn')
 
-    // hardRestartMarveenChannels sets marveenLastHardRestart on success, which
+    // hardRestartMainAgentChannels sets mainAgentLastHardRestart on success, which
     // automatically suppresses the keepalive path for KEEPALIVE_RESPAWN_GRACE_MS.
-    const result = hardRestartMarveenChannels()
+    const result = hardRestartMainAgentChannels()
     if (result.ok) {
       lastInboundRespawn = nowAfterImport
       logger.warn('Inbound deafness respawn triggered successfully')

@@ -20,7 +20,7 @@ import {
   listInvites,
   revokeInvite,
 } from '../channel-invites.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../channel-monitor.js'
 import { isMainChannelsAgent } from '../main-agent.js'
 import {
   getProvider,
@@ -33,7 +33,7 @@ import {
 } from '../../channel-provider.js'
 import {
   readAgentTelegramConfig,
-  readMarveenTelegramConfig,
+  readMainAgentTelegramConfig,
   sendWelcomeMessage,
   parseTelegramToken,
 } from '../telegram.js'
@@ -276,7 +276,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
       let gcRestarted = false
       let gcWasRunning = false
       if (isMain) {
-        const r = hardRestartMarveenChannels()
+        const r = hardRestartMainAgentChannels()
         gcRestarted = r.ok
         gcWasRunning = true
       } else {
@@ -301,7 +301,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
     // Discord-specific channelId guard: the dashboard ships the channel where
     // the bot will post by default; without it the plugin spins up but cannot
     // resolve a default channel, and on the main agent the missing
-    // value would still trigger hardRestartMarveenChannels and bounce the
+    // value would still trigger hardRestartMainAgentChannels and bounce the
     // live session for no useful reason. Reject before any state write.
     if (provider === 'discord') {
       const cidCheck = validateDiscordChannelId(channelId)
@@ -381,7 +381,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
     let restarted = false
     let wasRunning = false
     if (isMain) {
-      const r = hardRestartMarveenChannels()
+      const r = hardRestartMainAgentChannels()
       restarted = r.ok
       wasRunning = true
     } else {
@@ -531,7 +531,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
     let botName: string | undefined
     if (provider === 'telegram') {
       botName = name === MAIN_AGENT_ID
-        ? readMarveenTelegramConfig().botUsername
+        ? readMainAgentTelegramConfig().botUsername
         : readAgentTelegramConfig(name).botUsername
       if (!botName) {
         const stateDir = name === MAIN_AGENT_ID ? channelStateDir(provider) : channelStateDir(provider, agentDir(name))
@@ -564,7 +564,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
     let botName: string | undefined
     if (provider === 'telegram') {
       botName = name === MAIN_AGENT_ID
-        ? readMarveenTelegramConfig().botUsername
+        ? readMainAgentTelegramConfig().botUsername
         : readAgentTelegramConfig(name).botUsername
     }
     const cleanBotName = botName?.replace(/^@/, '')

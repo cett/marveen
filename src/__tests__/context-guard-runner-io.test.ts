@@ -53,7 +53,7 @@ const {
   mockCreateAgentMessage,
   mockGetWorkspaceDocUpdatedAtMs,
   mockAppendActivePlanMarkerToHandoff,
-  mockHardRestartMarveenChannels,
+  mockHardRestartMainAgentChannels,
   mockLastMainRespawnAt,
   mockShouldDeferForRecentRespawn,
   mockWriteFileSync,
@@ -115,7 +115,7 @@ const {
     mockCreateAgentMessage: vi.fn(),
     mockGetWorkspaceDocUpdatedAtMs: vi.fn((name: string) => Promise.resolve(handoffMtimeByAgent.get(name) ?? null)),
     mockAppendActivePlanMarkerToHandoff: vi.fn(),
-    mockHardRestartMarveenChannels: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
+    mockHardRestartMainAgentChannels: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
     mockLastMainRespawnAt: vi.fn(() => null as number | null),
     mockShouldDeferForRecentRespawn: vi.fn(() => false),
     mockWriteFileSync: vi.fn(),
@@ -138,7 +138,7 @@ vi.mock('../logger.js', () => ({
 }))
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: mockHardRestartMarveenChannels,
+  hardRestartMainAgentChannels: mockHardRestartMainAgentChannels,
   lastMainRespawnAt: mockLastMainRespawnAt,
   MARVEEN_POST_RESPAWN_GRACE_MS: 60_000,
 }))
@@ -311,7 +311,7 @@ beforeEach(async () => {
   mockCreateAgentMessage.mockReset()
   mockGetWorkspaceDocUpdatedAtMs.mockImplementation((name: string) => Promise.resolve(handoffMtimeByAgent.get(name) ?? null))
   mockAppendActivePlanMarkerToHandoff.mockReset()
-  mockHardRestartMarveenChannels.mockReset().mockReturnValue({ ok: true })
+  mockHardRestartMainAgentChannels.mockReset().mockReturnValue({ ok: true })
   mockLastMainRespawnAt.mockReset().mockReturnValue(null)
   mockShouldDeferForRecentRespawn.mockReset().mockReturnValue(false)
   mockWriteFileSync.mockReset()
@@ -350,7 +350,7 @@ describe('startContextGuardRunner: sweep scheduling', () => {
     expect(mockCapturePane).toHaveBeenCalledWith(mainSession())
     // Saturation is a 2-sweep confirm; one sweep alone must not have restarted yet.
     expect(getHardGuardPhase(MAIN_AGENT_ID)).toBe('idle')
-    expect(mockHardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(mockHardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('also checks every agent returned by listAgentNames() on the same sweep', async () => {
@@ -533,14 +533,14 @@ describe('checkAgent: saturation net restart (sub-agent)', () => {
 })
 
 describe('checkAgent: main-agent restart path', () => {
-  it('restarts main via hardRestartMarveenChannels, never restartAgentProcess', async () => {
+  it('restarts main via hardRestartMainAgentChannels, never restartAgentProcess', async () => {
     setCfg(MAIN_AGENT_ID, { saturationRestart: true })
     armSession(mainSession(), { saturated: true })
     const { startContextGuardRunner, getHardGuardPhase } = await loadRunner()
     handle = startContextGuardRunner()
     await runNextSweep()
     await runNextSweep()
-    expect(mockHardRestartMarveenChannels).toHaveBeenCalled()
+    expect(mockHardRestartMainAgentChannels).toHaveBeenCalled()
     expect(mockRestartAgentProcess).not.toHaveBeenCalled()
     expect(getHardGuardPhase(MAIN_AGENT_ID)).toBe('await-ready')
   })
@@ -552,14 +552,14 @@ describe('checkAgent: main-agent restart path', () => {
     handle = startContextGuardRunner()
     await runNextSweep()
     await runNextSweep()
-    expect(mockHardRestartMarveenChannels).toHaveBeenCalled()
+    expect(mockHardRestartMainAgentChannels).toHaveBeenCalled()
     expect(mockManualRestartGate).not.toHaveBeenCalled()
   })
 
   it('a failed hard restart (ok:false) is caught, logged, and never reaches the restart-notice message', async () => {
     setCfg(MAIN_AGENT_ID, { saturationRestart: true })
     armSession(mainSession(), { saturated: true })
-    mockHardRestartMarveenChannels.mockReturnValue({ ok: false, error: 'launchctl missing' })
+    mockHardRestartMainAgentChannels.mockReturnValue({ ok: false, error: 'launchctl missing' })
     const { startContextGuardRunner, getHardGuardPhase } = await loadRunner()
     handle = startContextGuardRunner()
     await runNextSweep()
@@ -584,7 +584,7 @@ describe('checkAgent: main-agent restart path', () => {
     handle = startContextGuardRunner()
     await runNextSweep()
     await runNextSweep() // would confirm+restart, but grace defers it
-    expect(mockHardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(mockHardRestartMainAgentChannels).not.toHaveBeenCalled()
     // Deferring keeps the PREVIOUS state (idle, streak carried forward from
     // sweep 1), not decideGuard's computed await-ready -- the next sweep must
     // re-decide rather than believe a restart already happened.
@@ -593,7 +593,7 @@ describe('checkAgent: main-agent restart path', () => {
     // Once the grace window passes, the deferred restart proceeds.
     mockShouldDeferForRecentRespawn.mockReturnValue(false)
     await runNextSweep()
-    expect(mockHardRestartMarveenChannels).toHaveBeenCalled()
+    expect(mockHardRestartMainAgentChannels).toHaveBeenCalled()
     expect(getHardGuardPhase(MAIN_AGENT_ID)).toBe('await-ready')
   })
 })

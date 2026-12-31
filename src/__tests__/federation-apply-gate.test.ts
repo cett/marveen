@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import type { RouteContext } from '../web/routes/types.js'
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/manual-restart-gate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/manual-restart-gate.js')>()),
@@ -16,7 +16,7 @@ vi.mock('../web/manual-restart-gate.js', async (importOriginal) => ({
 
 import { tryHandleFederation } from '../web/routes/federation.js'
 import { gateManualRestart } from '../web/manual-restart-gate.js'
-import { hardRestartMarveenChannels } from '../web/channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
 import { MAIN_CHANNELS_SESSION } from '../web/main-agent.js'
 import { logger } from '../logger.js'
 
@@ -45,7 +45,7 @@ async function apply(body?: string): Promise<{ status: number; json: any }> {
 describe('POST /api/federation/apply busy gate', () => {
   beforeEach(() => {
     vi.mocked(gateManualRestart).mockClear()
-    vi.mocked(hardRestartMarveenChannels).mockClear()
+    vi.mocked(hardRestartMainAgentChannels).mockClear()
   })
 
   it('an idle pane restarts the main session, gated on the main channels session', async () => {
@@ -53,7 +53,7 @@ describe('POST /api/federation/apply busy gate', () => {
     expect(r.status).toBe(200)
     expect(r.json).toEqual({ ok: true })
     expect(gateManualRestart).toHaveBeenCalledWith(MAIN_CHANNELS_SESSION)
-    expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
   })
 
   it('a busy pane answers 409 conflict/busy and restarts nothing', async () => {
@@ -62,7 +62,7 @@ describe('POST /api/federation/apply busy gate', () => {
     expect(r.status).toBe(409)
     expect(r.json).toMatchObject({ error: 'conflict', reason: 'busy' })
     expect(r.json.hint).toContain('POST /api/federation/apply')
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('an unreadable pane answers 409 conflict/no_pane and restarts nothing', async () => {
@@ -70,7 +70,7 @@ describe('POST /api/federation/apply busy gate', () => {
     const r = await apply()
     expect(r.status).toBe(409)
     expect(r.json).toMatchObject({ error: 'conflict', reason: 'no_pane' })
-    expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+    expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
   })
 
   it('{"force": true} skips the gate, restarts, and is logged', async () => {
@@ -78,13 +78,13 @@ describe('POST /api/federation/apply busy gate', () => {
     const r = await apply('{"force":true}')
     expect(r.status).toBe(200)
     expect(gateManualRestart).not.toHaveBeenCalled()
-    expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+    expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ route: '/api/federation/apply' }), expect.stringContaining('forced'))
     warn.mockRestore()
   })
 
   it('a failed restart after an allowed gate is still a 500', async () => {
-    vi.mocked(hardRestartMarveenChannels).mockReturnValueOnce({ ok: false, error: 'tmux failed' })
+    vi.mocked(hardRestartMainAgentChannels).mockReturnValueOnce({ ok: false, error: 'tmux failed' })
     const r = await apply('{}')
     expect(r.status).toBe(500)
     expect(r.json.error).toBe('internal_error')

@@ -75,7 +75,7 @@ vi.mock('../web/federation/onboarding.js', () => ({
 }))
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockResolvedValue(undefined),
+  hardRestartMainAgentChannels: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../settings-store.js', () => ({

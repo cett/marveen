@@ -94,12 +94,12 @@ describe('isLaunchdJobRegistered', () => {
   })
 })
 
-// hardRestartMarveenChannels is I/O heavy (tmux, launchd, the filesystem), so its wiring is pinned at source level,
+// hardRestartMainAgentChannels is I/O heavy (tmux, launchd, the filesystem), so its wiring is pinned at source level,
 // the idiom of main-restart-platform.test.ts: one launchd helper, no unload/load, a loud alert for an unregistered
 // job, and no respawn-pane race on a timeout with the job still registered.
-describe('hardRestartMarveenChannels wiring', () => {
+describe('hardRestartMainAgentChannels wiring', () => {
   const src = readFileSync(join(__dirname, '..', 'web', 'channel-monitor.ts'), 'utf-8')
-  const start = src.indexOf('export function hardRestartMarveenChannels')
+  const start = src.indexOf('export function hardRestartMainAgentChannels')
   const body = src.slice(start, src.indexOf('\n}\n', start))
 
   it('restarts through restartLaunchdJob and no longer unloads or loads the plist', () => {
@@ -117,7 +117,7 @@ describe('hardRestartMarveenChannels wiring', () => {
   it('a timeout with the job still registered returns without a respawn-pane race', () => {
     const timeoutBranch = body.slice(body.indexOf('} else if (r.timedOut) {'), body.indexOf('} else {', body.indexOf('} else if (r.timedOut) {')))
     expect(timeoutBranch).toContain('return { ok: false')
-    expect(timeoutBranch).not.toContain('respawnMarveenSessionFresh')
+    expect(timeoutBranch).not.toContain('respawnMainAgentSessionFresh')
   })
 
   it('uses the same kickstart target form as the auto-restart runner (gui/<uid>/<label>)', () => {

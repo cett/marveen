@@ -140,16 +140,16 @@ describe('mapLogBatch', () => {
     const { records, cursors } = mapLogBatch(await getOtelLogBatch(100), SALT, 1_800_000_000_000)
     expect(records).toHaveLength(1)
     const r = records[0]
-    expect(r.body.stringValue).toBe('marveen.approval.consume_refused')
+    expect(r.body.stringValue).toBe('fleet.approval.consume_refused')
     expect(r.severityNumber).toBe(13)
     expect(r.severityText).toBe('WARN')
     expect(r.timeUnixNano).toBe('1700000000000000000')
     expect(r.observedTimeUnixNano).toBe('1800000000000000000')
     const a = attrs(r)
-    expect(a['event.name']).toBe('marveen.approval.consume_refused')
-    expect(a['marveen.approval.reason']).toBe('hash_mismatch')
-    expect(a['marveen.tenant.id']).toBe('tenant-a')
-    expect(a['marveen.actor.hash']).toBe(actorHash('user-a', SALT))
+    expect(a['event.name']).toBe('fleet.approval.consume_refused')
+    expect(a['fleet.approval.reason']).toBe('hash_mismatch')
+    expect(a['fleet.tenant.id']).toBe('tenant-a')
+    expect(a['fleet.actor.hash']).toBe(actorHash('user-a', SALT))
     expect(JSON.stringify(r)).not.toContain('user-a')
     expect(cursors.approval_events).toBeGreaterThan(0)
   })
@@ -159,7 +159,7 @@ describe('mapLogBatch', () => {
     await seedApproval('consumed', null, 'user-a')
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
     expect(r.severityNumber).toBe(9)
-    expect(attrs(r)['marveen.approval.reason']).toBeUndefined()
+    expect(attrs(r)['fleet.approval.reason']).toBeUndefined()
   })
 
   it('maps an rbac decision with the permission and never the route or the principal name', async () => {
@@ -167,11 +167,11 @@ describe('mapLogBatch', () => {
     await seedRbac('denied', '/api/kanban/card-1?token=ROUTE-SECRET', 'principal-name-a')
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
     const a = attrs(r)
-    expect(a['marveen.rbac.decision']).toBe('denied')
-    expect(a['marveen.rbac.permission']).toBe('kanban:write')
+    expect(a['fleet.rbac.decision']).toBe('denied')
+    expect(a['fleet.rbac.permission']).toBe('kanban:write')
     expect(a['http.request.method']).toBe('POST')
-    expect(a['marveen.principal.kind']).toBe('session')
-    expect(a['marveen.actor.hash']).toBe(actorHash('principal-name-a', SALT))
+    expect(a['fleet.principal.kind']).toBe('session')
+    expect(a['fleet.actor.hash']).toBe(actorHash('principal-name-a', SALT))
     const json = JSON.stringify(r)
     expect(json).not.toContain('ROUTE-SECRET')
     expect(json).not.toContain('/api/')
@@ -182,7 +182,7 @@ describe('mapLogBatch', () => {
     await getOtelLogCursor('config_change_log')
     await dbx.run("INSERT INTO config_change_log (key, old_value, new_value, actor, created_at) VALUES ('SOME_SETTING', 'OLD-CONTENT', 'NEW-CONTENT', 'user-a', 5)")
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
-    expect(attrs(r)['marveen.config.key']).toBe('SOME_SETTING')
+    expect(attrs(r)['fleet.config.key']).toBe('SOME_SETTING')
     const json = JSON.stringify(r)
     expect(json).not.toContain('CONTENT')
     expect(json).not.toContain('user-a')
@@ -192,9 +192,9 @@ describe('mapLogBatch', () => {
     await getOtelLogCursor('agent_audit_log')
     await dbx.run("INSERT INTO agent_audit_log (agent_id, entity, action, entity_id, detail, created_at) VALUES ('claimed:user-a', 'kanban', 'update', 'x', '{}', 7)")
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
-    expect(r.body.stringValue).toBe('marveen.audit.kanban.update')
+    expect(r.body.stringValue).toBe('fleet.audit.kanban.update')
     expect(JSON.stringify(r)).not.toContain('user-a')
-    expect(attrs(r)['marveen.actor.hash']).toBe(actorHash('claimed:user-a', SALT))
+    expect(attrs(r)['fleet.actor.hash']).toBe(actorHash('claimed:user-a', SALT))
   })
 
   it('turns a writer value that is not an identifier into _other instead of exporting it', async () => {
@@ -204,8 +204,8 @@ describe('mapLogBatch', () => {
     const json = JSON.stringify(r)
     expect(json).not.toContain('/home/path')
     expect(json).not.toContain('with spaces')
-    expect(r.body.stringValue).toBe('marveen.approval._other')
-    expect(attrs(r)['marveen.approval.reason']).toBe('_other')
+    expect(r.body.stringValue).toBe('fleet.approval._other')
+    expect(attrs(r)['fleet.approval.reason']).toBe('_other')
   })
 
   it('labels a record without a resolvable tenant as unresolved, not default', async () => {
@@ -213,8 +213,8 @@ describe('mapLogBatch', () => {
     await dbx.run(`INSERT INTO rbac_shadow_log (ts, tenant_id, principal_kind, principal, role, method, route, permission, decision, reason)
        VALUES (1, NULL, 'token', '', 'admin', 'GET', '/x', 'admin:all', 'denied', 'r')`)
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
-    expect(attrs(r)['marveen.tenant.id']).toBe('unresolved')
-    expect(attrs(r)['marveen.actor.hash']).toBeUndefined() // an empty principal has nothing to pseudonymise
+    expect(attrs(r)['fleet.tenant.id']).toBe('unresolved')
+    expect(attrs(r)['fleet.actor.hash']).toBeUndefined() // an empty principal has nothing to pseudonymise
   })
 
   it('reports the highest id per source and nothing for an empty source', async () => {
@@ -247,12 +247,12 @@ describe('hook_audit_log (the gate refusals)', () => {
     const batch = await getOtelLogBatch(100)
     expect(JSON.stringify(batch)).not.toMatch(/CONTENT/)
     const [r] = mapLogBatch(batch, SALT).records
-    expect(r.body.stringValue).toBe('marveen.hook.deny')
+    expect(r.body.stringValue).toBe('fleet.hook.deny')
     expect(r.severityNumber).toBe(13)
     const a = attrs(r)
     expect(a).toMatchObject({
-      'marveen.hook.verdict': 'deny', 'marveen.hook.type': 'PreToolUse', 'marveen.gate': 'secret-read-gate',
-      'marveen.hook.reason': 'denied', 'marveen.agent.id': 'agent-a', 'marveen.tenant.id': 'tenant-a',
+      'fleet.hook.verdict': 'deny', 'fleet.hook.type': 'PreToolUse', 'fleet.gate': 'secret-read-gate',
+      'fleet.hook.reason': 'denied', 'fleet.agent.id': 'agent-a', 'fleet.tenant.id': 'tenant-a',
     })
     expect(JSON.stringify(r)).not.toMatch(/CONTENT/)
   })
@@ -262,10 +262,10 @@ describe('hook_audit_log (the gate refusals)', () => {
     await seedHook('deny', { reason: 'ctx=45% of /some/path', source: null, agent: null })
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
     const a = attrs(r)
-    expect(a['marveen.hook.reason']).toBe('_other')
-    expect(a['marveen.gate']).toBeUndefined()
-    expect(a['marveen.agent.id']).toBeUndefined()
-    expect(a['marveen.tenant.id']).toBe('unresolved')
+    expect(a['fleet.hook.reason']).toBe('_other')
+    expect(a['fleet.gate']).toBeUndefined()
+    expect(a['fleet.agent.id']).toBeUndefined()
+    expect(a['fleet.tenant.id']).toBe('unresolved')
     expect(JSON.stringify(r)).not.toContain('/some/path')
   })
 
@@ -293,8 +293,8 @@ describe('blackboard and kanban events', () => {
     const batch = await getOtelLogBatch(100)
     expect(JSON.stringify(batch)).not.toMatch(/CONTENT|secret plan/)
     const recs = mapLogBatch(batch, SALT).records
-    expect(recs.map((r) => [r.body.stringValue, r.severityText])).toEqual([['marveen.blackboard.blocked', 'WARN'], ['marveen.blackboard.done', 'INFO']])
-    expect(attrs(recs[0])).toEqual({ 'event.name': 'marveen.blackboard.blocked', 'marveen.blackboard.status': 'blocked', 'marveen.agent.id': 'agent-a' })
+    expect(recs.map((r) => [r.body.stringValue, r.severityText])).toEqual([['fleet.blackboard.blocked', 'WARN'], ['fleet.blackboard.done', 'INFO']])
+    expect(attrs(recs[0])).toEqual({ 'event.name': 'fleet.blackboard.blocked', 'fleet.blackboard.status': 'blocked', 'fleet.agent.id': 'agent-a' })
     expect(JSON.stringify(recs)).not.toMatch(/CONTENT|secret plan/)
   })
 
@@ -304,24 +304,24 @@ describe('blackboard and kanban events', () => {
     await seedMove(null, 'planned', null, 'card-id-1')
     const recs = mapLogBatch(await getOtelLogBatch(100), SALT).records
     const a = attrs(recs[0])
-    expect(a['marveen.kanban.from_status']).toBe('planned')
-    expect(a['marveen.kanban.to_status']).toBe('in_progress')
-    expect(a['marveen.kanban.card.hash']).toBe(actorHash('card-id-1', SALT))
-    expect(a['marveen.actor.hash']).toBe(actorHash('user-a', SALT))
+    expect(a['fleet.kanban.from_status']).toBe('planned')
+    expect(a['fleet.kanban.to_status']).toBe('in_progress')
+    expect(a['fleet.kanban.card.hash']).toBe(actorHash('card-id-1', SALT))
+    expect(a['fleet.actor.hash']).toBe(actorHash('user-a', SALT))
     expect(JSON.stringify(recs)).not.toMatch(/card-id-1|user-a/)
     // the same card hashes the same in the next event, so a card can be followed; a created card has no from_status or actor
     const b = attrs(recs[1])
-    expect(b['marveen.kanban.card.hash']).toBe(a['marveen.kanban.card.hash'])
-    expect(b['marveen.kanban.from_status']).toBeUndefined()
-    expect(b['marveen.actor.hash']).toBeUndefined()
+    expect(b['fleet.kanban.card.hash']).toBe(a['fleet.kanban.card.hash'])
+    expect(b['fleet.kanban.from_status']).toBeUndefined()
+    expect(b['fleet.actor.hash']).toBeUndefined()
   })
 
   it('bounds a status that is not an identifier', async () => {
     await getOtelLogCursor('kanban_card_events')
     await seedMove('free text status', 'another /path/like status')
     const [r] = mapLogBatch(await getOtelLogBatch(100), SALT).records
-    expect(attrs(r)['marveen.kanban.from_status']).toBe('_other')
-    expect(attrs(r)['marveen.kanban.to_status']).toBe('_other')
+    expect(attrs(r)['fleet.kanban.from_status']).toBe('_other')
+    expect(attrs(r)['fleet.kanban.to_status']).toBe('_other')
   })
 
   it('starts both sources at the end of the table', async () => {
@@ -342,6 +342,6 @@ describe('logsToOtelJson', () => {
     const res = json.resourceLogs[0]
     const r = Object.fromEntries(res.resource.attributes.map((a) => [a.key, a.value.stringValue]))
     expect(r).toEqual({ 'service.name': 'fleet-dashboard', 'service.namespace': 'ns-a', 'service.instance.id': 'inst-a' })
-    expect(res.scopeLogs[0].scope.name).toBe('marveen.audit')
+    expect(res.scopeLogs[0].scope.name).toBe('fleet.audit')
   })
 })

@@ -67,7 +67,7 @@ vi.mock('../web/model-fallback-store.js', () => ({
 }))
 vi.mock('../pane-state.js', () => ({ paneLooksIdle: vi.fn(() => ctx.idle) }))
 vi.mock('../web/main-agent.js', () => ({ MAIN_CHANNELS_SESSION: 'main-channels' }))
-vi.mock('../web/channel-monitor.js', () => ({ hardRestartMarveenChannels: m.hardRestart }))
+vi.mock('../web/channel-monitor.js', () => ({ hardRestartMainAgentChannels: m.hardRestart }))
 
 const OPUS55 = 'claude-opus-5-5'
 const SONNET = 'claude-sonnet-5'

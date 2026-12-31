@@ -49,7 +49,7 @@ vi.mock('../web/channel-invites.js', () => ({
   revokeInvite: vi.fn().mockReturnValue(true),
 }))
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/main-agent.js', () => ({
   isMainChannelsAgent: vi.fn().mockReturnValue(false),
@@ -57,7 +57,7 @@ vi.mock('../web/main-agent.js', () => ({
 }))
 vi.mock('../web/telegram.js', () => ({
   readAgentTelegramConfig: vi.fn().mockReturnValue(null),
-  readMarveenTelegramConfig: vi.fn().mockReturnValue(null),
+  readMainAgentTelegramConfig: vi.fn().mockReturnValue(null),
   sendWelcomeMessage: vi.fn().mockResolvedValue(undefined),
   parseTelegramToken: vi.fn().mockReturnValue(null),
 }))

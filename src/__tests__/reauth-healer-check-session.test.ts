@@ -35,7 +35,7 @@ vi.mock('../web/session-send-lock.js', () => ({
   }),
 }))
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn(() => ({ ok: true })),
+  hardRestartMainAgentChannels: vi.fn(() => ({ ok: true })),
   lastMainRespawnAt: vi.fn(() => 0),
   sendAlert: vi.fn(),
 }))
@@ -43,13 +43,13 @@ vi.mock('../web/channel-monitor.js', () => ({
 import { capturePane, startAgentProcess } from '../web/agent-process.js'
 import { quarantineFleetTokenIfDead } from '../web/claude-credentials-guard.js'
 import { detectReauthNeeded } from '../web/reauth-detect.js'
-import { hardRestartMarveenChannels } from '../web/channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
 import { checkSession, hostCanInteractiveLogin } from '../web/reauth-healer.js'
 
 const mCapturePane = vi.mocked(capturePane)
 const mDetectReauthNeeded = vi.mocked(detectReauthNeeded)
 const mQuarantine = vi.mocked(quarantineFleetTokenIfDead)
-const mHardRestart = vi.mocked(hardRestartMarveenChannels)
+const mHardRestart = vi.mocked(hardRestartMainAgentChannels)
 const mStartAgentProcess = vi.mocked(startAgentProcess)
 
 describe('hostCanInteractiveLogin', () => {
