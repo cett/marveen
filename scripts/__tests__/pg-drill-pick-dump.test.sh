@@ -56,6 +56,19 @@ got="$(bash "${PICK}" "${OLD_DIR}")"
 [[ "${got}" == "${OLD}" ]] && pass "look-alike names and a directory of the dump name are not picked" \
   || fail "look-alikes" "got '${got}'"
 
+# A hand-placed file with a date-like name is not a dump of a run: alone it is not picked, and beside a strict dump it loses.
+MANUAL_DIR="${ROOT}/manual"
+mkdir -p "${MANUAL_DIR}"
+printf 'hand\n' > "${MANUAL_DIR}/marveen-20200101-000000-manual.dump"
+got="$(bash "${PICK}" "${MANUAL_DIR}")"
+[[ -z "${got}" ]] && pass "a hand-placed dump with a date-like name alone is not picked" \
+  || fail "date-like manual name" "got '${got}'"
+printf 'run\n' > "${MANUAL_DIR}/marveen-20200101-000001.dump"
+touch -t 202601030000 "${MANUAL_DIR}/marveen-20200101-000001.dump"
+got="$(bash "${PICK}" "${MANUAL_DIR}")"
+[[ "${got}" == "${MANUAL_DIR}/marveen-20200101-000001.dump" ]] && pass "beside a strict dump, the hand-placed name is ignored even when newer" \
+  || fail "manual beside strict" "got '${got}'"
+
 bash "${PICK}" > /dev/null 2>&1
 [[ $? -eq 2 ]] && pass "called without a directory: usage error, exit 2" \
   || fail "no directory" "exit was $?"
