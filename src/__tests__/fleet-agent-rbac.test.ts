@@ -103,6 +103,7 @@ describe('web.ts wiring', () => {
   it('hands the token agent to the routes and lets it override the self-reported header for a fleet_agent', () => {
     expect(WEB_SRC).toMatch(/tokenAgentId = auth\.kind === 'token' \? auth\.agentId : undefined/)
     expect(WEB_SRC).toMatch(/role === 'fleet_agent' && tokenAgentId \? tokenAgentId : resolveAgentIdHeader\(req\)/)
-    expect(WEB_SRC).toMatch(/agentId, tokenAgentId \}/)
+    // and the route context carries the "may this open stream go on" question (auth-gate.ts, streamStillAllowed)
+    expect(WEB_SRC).toMatch(/agentId, tokenAgentId, stillAuthorized: \(\) => streamStillAllowed\(req, auth\) \}/)
   })
 })
