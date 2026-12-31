@@ -156,7 +156,7 @@ BEFORE="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
 OUT="$(run_backup)"; RC=$?
 mv "$PASSFILE.off" "$PASSFILE"
 AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
-[[ $RC -eq 4 ]] && grep -q 'NO DATABASE DUMP' <<<"$OUT" && grep -q 'FIX -- provision the backup role' <<<"$OUT" && grep -q 'F03-operations.md' <<<"$OUT" \
+[[ $RC -eq 4 ]] && grep -q 'NO DATABASE DUMP' <<<"$OUT" && grep -q 'FIX -- provision the backup role' <<<"$OUT" && grep -q '22-operations.md' <<<"$OUT" \
   && pass "failed dump: exit 4, NO DATABASE DUMP, and the FIX line with the docs reference" || fail "failed dump exit" "exit $RC: $(tail -c 300 <<<"$OUT")"
 [[ "$BEFORE" == "$AFTER" ]] && pass "failed dump: nothing pruned" \
   || fail "failed dump prune" "$BEFORE before, $AFTER after; files: $(ls -1 "$REPO/backups" | tr '\n' ' '); run: $(tail -c 400 <<<"$OUT")"
