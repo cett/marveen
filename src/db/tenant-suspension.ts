@@ -7,9 +7,9 @@
 
 import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
-import { getServedTenantIds } from './agents.js'
 import { D2_JOBS, runAs } from './context.js'
 import { dbx } from './facade.js'
+import { getAuthSessionByHash, getDashboardUserAuthRow } from './sessions.js'
 
 const DEFAULT_TENANT = 'default'
 
@@ -43,6 +43,20 @@ export async function isUserTenantSuspended(userId: number): Promise<boolean> {
   })
 }
 
+/**
+ * Whether the browser session a long-lived connection was opened with is gone: the session row was removed (logout, a
+ * new password), its user disabled or deleted, or moved to another tenant than the one the connection was opened for.
+ * Reads only: a touch here would keep an idle session alive for as long as a connection is open.
+ */
+export async function isStreamSessionGone(idHash: string, username: string, tenantId: string | null | undefined): Promise<boolean> {
+  return refuseOnFailure('stream-session', async () => {
+    const session = await getAuthSessionByHash(idHash)
+    if (!session) return true
+    const user = await getDashboardUserAuthRow(username, session.user_id)
+    return !user || user.tenant_id !== (tenantId ?? null)
+  })
+}
+
 /** The tenant a device key is assigned to. A key without a row was revoked. */
 export async function isDeviceKeyTenantSuspended(deviceId: number): Promise<boolean> {
   return refuseOnFailure('device-key', async () => {
@@ -52,15 +66,18 @@ export async function isDeviceKeyTenantSuspended(deviceId: number): Promise<bool
 }
 
 /**
- * The main agent of a disabled tenant that serves nothing else. The served set leaves a disabled tenant's main-agent
- * binding out, so such an agent looks like a fleet-internal one and would act in 'default': disabling its tenant would
- * widen what it may do. An agent that also serves 'default' on its own right keeps it, and the fleet's main agent is
- * never suspended (that would lock the owner out).
+ * An agent whose every tenant is disabled, asked when its token resolved to 'default'. That happens to the main agent of
+ * a disabled tenant (the served set leaves the binding out, so it looks fleet-internal) and to an agent with a 'default'
+ * context row: it belongs to the disabled tenant all the same. An agent with no tenant at all, or with one that is
+ * enabled ('default' included), is not suspended, and the fleet's main agent never is (that would lock the owner out).
  */
-export async function isMainAgentOfSuspendedTenantOnly(agentId: string): Promise<boolean> {
+export async function isAgentOfSuspendedTenantsOnly(agentId: string): Promise<boolean> {
   if (agentId === MAIN_AGENT_ID) return false
-  return refuseOnFailure('main-agent', async () => {
-    const held = await dbx.get('SELECT 1 AS held FROM tenants WHERE main_agent_id = ? AND disabled_at IS NOT NULL', agentId)
-    return !!held && !(await getServedTenantIds(agentId)).includes(DEFAULT_TENANT)
+  return refuseOnFailure('agent', async () => {
+    const tenants = await dbx.all<{ id: string }>(
+      'SELECT id FROM tenants WHERE main_agent_id = ? UNION SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1',
+      agentId, agentId)
+    for (const { id } of tenants) if (!await readSuspended(id)) return false
+    return tenants.length > 0
   })
 }

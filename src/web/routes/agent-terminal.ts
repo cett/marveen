@@ -131,9 +131,9 @@ export async function tryHandleAgentTerminal(ctx: RouteContext): Promise<boolean
 
     let closed = false
     let inFlight = false
-    const tick = (): void => {
-      if (closed || inFlight) return // skip if a slow capture is still running
-      inFlight = true
+    let interval: ReturnType<typeof setInterval> | undefined
+    const stop = (): void => { closed = true; clearInterval(interval) }
+    const capture = (): void => {
       // ASYNC execFile (arg array) -- NOT execSync: a setInterval execSync would
       // block the WHOLE dashboard event loop for up to the tmux timeout on every
       // tick, freezing all other HTTP requests. The arg array also avoids shell
@@ -157,9 +157,20 @@ export async function tryHandleAgentTerminal(ctx: RouteContext): Promise<boolean
       })
     }
 
+    const tick = (): void => {
+      if (closed || inFlight) return // skip if a slow capture is still running
+      inFlight = true
+      if (!ctx.stillAuthorized) { capture(); return }
+      // The connection outlives the request's authorization: ask again before every frame, and end it on a no.
+      const end = (): void => { stop(); res.end() }
+      void ctx.stillAuthorized().then(
+        (allowed) => { if (!closed) { if (allowed) capture(); else end() } },
+        (err: unknown) => { logger.warn({ err, name }, 'agent-terminal: stream authorization check failed'); end() },
+      )
+    }
+
+    interval = setInterval(tick, 700)
     tick()
-    const interval = setInterval(tick, 700)
-    const stop = (): void => { closed = true; clearInterval(interval) }
     ctx.req.on('close', stop)
     ctx.req.on('error', stop)
     return true

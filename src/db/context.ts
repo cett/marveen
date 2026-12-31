@@ -156,7 +156,8 @@ export const D2_JOBS = {
   configChangeWrite: 'config-change-write',
   // tenants (plus the one tenant column of the caller's user or device key row), the "is this tenant disabled" check
   // (src/db/tenant-suspension.ts). A tenant or public context does not see the row of another tenant, so the lookup
-  // would come back empty there. Read only, and each function answers one boolean.
+  // would come back empty there. The same job reads the session and user row behind an open stream. Read only, and each
+  // function answers one boolean.
   tenantSuspensionRead: 'tenant-suspension-read',
 } as const
 

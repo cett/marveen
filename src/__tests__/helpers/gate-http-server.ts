@@ -5,7 +5,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { runAs } from '../../db/context.js'
 import { runAsRequest, requestAgentId } from '../../db/background-jobs.js'
-import { resolveAuth, requiresAuth, answerInvalidTenantToken, answerScopedAdminRefusal } from '../../web/auth-gate.js'
+import { resolveAuth, requiresAuth, answerInvalidTenantToken, answerScopedAdminRefusal, streamStillAllowed } from '../../web/auth-gate.js'
 import { resolveRole, resolveTenantId, type RbacMode } from '../../web/authz.js'
 import { runRbacGate } from '../../web/rbac-shadow-log.js'
 import { dispatchBehindAdminScopeGuard } from '../../web/admin-scope-guard.js'
@@ -17,7 +17,11 @@ export const GATE_FILE_TOKEN = 'f'.repeat(64)
 export type GateRoute = (ctx: RouteContext) => Promise<boolean>
 export interface GateReply { status: number; body: string }
 
+/** A connection that stays open: what arrived so far, and whether the server ended it. */
+export interface GateStream { status: number; received(): string; ended(): boolean; close(): void }
+
 export interface GateServer {
+  open(path: string, headers: Record<string, string>): Promise<GateStream>
   call(method: string, path: string, headers: Record<string, string>, body?: unknown): Promise<GateReply>
   setMode(mode: RbacMode): void
   close(): Promise<void>
@@ -42,7 +46,7 @@ export async function startGateServer(routes: GateRoute[]): Promise<GateServer> 
       : auth.kind === 'device' ? { kind: 'device' as const, device: auth.device }
       : auth.kind === 'session' ? { kind: 'session' as const, user: auth.user } : undefined
     const tokenAgentId = auth.kind === 'token' ? auth.agentId : undefined
-    const ctx = { req, res, path, method, url, fedPeer: null, auth: ctxAuth, role, tenantId, agentId: tokenAgentId, tokenAgentId, identityEnforced: false, apiVersion: 'v1' } as unknown as RouteContext
+    const ctx = { req, res, path, method, url, fedPeer: null, auth: ctxAuth, role, tenantId, agentId: tokenAgentId, tokenAgentId, identityEnforced: false, apiVersion: 'v1', stillAuthorized: () => streamStillAllowed(req, auth) } as unknown as RouteContext
     const done = await runAsRequest(
       { authenticated: auth.kind !== 'none', role, agentId: requestAgentId(role, tokenAgentId), tenantId: tenantId ?? null, userId: auth.kind === 'session' && auth.userId !== undefined ? String(auth.userId) : undefined },
       () => dispatchBehindAdminScopeGuard(ctx, async () => {
@@ -63,6 +67,17 @@ export async function startGateServer(routes: GateRoute[]): Promise<GateServer> 
 
   return {
     setMode(next) { mode = next },
+    open: (path, headers) => new Promise<GateStream>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+        let out = ''
+        let ended = false
+        res.on('data', (c) => { out += c })
+        res.on('end', () => { ended = true })
+        resolve({ status: res.statusCode ?? 0, received: () => out, ended: () => ended, close: () => { req.destroy() } })
+      })
+      req.on('error', reject)
+      req.end()
+    }),
     call: (method, path, headers, body) => new Promise<GateReply>((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
         let out = ''

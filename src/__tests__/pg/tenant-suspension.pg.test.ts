@@ -158,6 +158,23 @@ describe('what a disabled tenant does not take with it', () => {
     expect((await read(headers)).status).toBe(200)
   })
 
+  it("an agent of a disabled tenant with a 'default' context row is refused like the rest of its tenant", async () => {
+    const headers = await fleetToken('agent-a')
+    await setDisabled('tenant-a', true)
+    await q("INSERT INTO agent_tenant_context (agent_id, tenant_id, status) VALUES ('agent-a', 'default', 'default')")
+    expect((await write(headers)).status).toBe(401)
+    expect(await stored()).toBe('')
+  })
+
+  it("the same row leaves an agent in 'default' that also serves an enabled tenant", async () => {
+    await serve('tenant-b', 'agent-a')
+    const headers = await fleetToken('agent-a')
+    await setDisabled('tenant-a', true)
+    await q("INSERT INTO agent_tenant_context (agent_id, tenant_id, status) VALUES ('agent-a', 'default', 'default')")
+    expect((await write(headers)).status).toBe(200)
+    expect(await stored()).toBe('default:1')
+  })
+
   it('a fleet-internal agent with no tenant is untouched', async () => {
     const headers = await fleetToken('agent-internal')
     await setDisabled('tenant-a', true)

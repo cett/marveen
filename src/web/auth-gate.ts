@@ -29,7 +29,7 @@ import { resolveSession } from './auth-sessions.js'
 import { resolveDeviceKey } from './auth-device-keys.js'
 import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '../db.js'
 import { resolveWriteTenant } from '../db/write-tenant.js'
-import { isDeviceKeyTenantSuspended, isMainAgentOfSuspendedTenantOnly, isTenantSuspended } from '../db/tenant-suspension.js'
+import { isAgentOfSuspendedTenantsOnly, isDeviceKeyTenantSuspended,isStreamSessionGone, isTenantSuspended } from '../db/tenant-suspension.js'
 import { logger } from '../logger.js'
 import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
@@ -182,7 +182,7 @@ export function requiresAuth(path: string, method: string): boolean {
 async function actsForSuspendedTenant(auth: AuthResult): Promise<boolean> {
   switch (auth.kind) {
     case 'token':
-      if (auth.role === 'fleet_agent' && auth.agentId && auth.tenantId === 'default') return isMainAgentOfSuspendedTenantOnly(auth.agentId)
+      if (auth.role === 'fleet_agent' && auth.agentId && auth.tenantId === 'default') return isAgentOfSuspendedTenantsOnly(auth.agentId)
       return auth.tenantId !== undefined && isTenantSuspended(auth.tenantId)
     case 'session':
       // A blank tenant is not a tenant to look up: as for a token (tenantInvalid), the refusals behind the gate answer it.
@@ -209,6 +209,18 @@ export async function resolveAuth(
   // credential works again once the tenant is re-enabled.
   if (dbLookups && await actsForSuspendedTenant(auth)) return { kind: 'none' }
   return auth
+}
+
+/**
+ * Asked again and again by a connection that outlives its request (the pane stream, the fleet live view): false ends
+ * it. It covers a disabled tenant and, for a browser session, the loss of the session or its account. A revoked API
+ * token or device key is not looked at here.
+ */
+export async function streamStillAllowed(req: http.IncomingMessage, auth: AuthResult): Promise<boolean> {
+  if (await actsForSuspendedTenant(auth)) return false
+  if (auth.kind !== 'session') return true
+  const cookieValue = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME] ?? ''
+  return !await isStreamSessionGone(createHash('sha256').update(cookieValue).digest('hex'), auth.user, auth.tenantId)
 }
 
 async function resolveCredential(

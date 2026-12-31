@@ -57,7 +57,7 @@ export async function tryHandleFleetLive(
   }
   const scope = member === null ? adminScope(ctx) : memberScope(member)
   if (path === '/api/fleet-live/stream') {
-    if (!await hubs.subscribe(scope, res)) {
+    if (!await hubs.subscribe(scope, res, ctx.stillAuthorized)) {
       res.setHeader('Retry-After', '30')
       json(res, { error: 'limit_exceeded', hint: 'The live view has too many open streams' }, 429)
     }
