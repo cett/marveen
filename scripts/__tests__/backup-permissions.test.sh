@@ -32,14 +32,16 @@ mkrepo() {
   mkdir -p "$r/scripts" "$r/store" "$r/home"
   # BACKUP_SH: another copy of the script (how a mutant is run against these checks)
   cp "${BACKUP_SH:-$INSTALL_DIR/scripts/backup.sh}" "$r/scripts/backup.sh"
-  cp "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
+  cp "$INSTALL_DIR/scripts/pg-configured.sh" "$INSTALL_DIR/scripts/pg-restore-point.sh" "$r/scripts/"
+  mkdir -p "$r/scripts/lib" && cp "$INSTALL_DIR/scripts/lib/portable.sh" "$r/scripts/lib/"
   : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
+  . "$INSTALL_DIR/scripts/__tests__/pg-client-stubs.sh"; install_pg_stubs "$r" "$r/home"
   echo '{}' > "$r/store/vault.json"
   echo 'key-fixture-0451' > "$r/store/.vault-key"
   echo "$r"
 }
 # backup_in <repo> <umask>: the script under the given umask, with the stubbed keychain.
-backup_in() { ( umask "$2"; cd "$1" && HOME="$1/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" bash scripts/backup.sh 2>&1 ); }
+backup_in() { ( umask "$2"; cd "$1" && HOME="$1/home" PG_DRILL_BIN_DIR="$1/pgbin" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" bash scripts/backup.sh 2>&1 ); }
 
 echo "(a) a fresh backups directory under a loose umask (022)"
 R="$(mkrepo a)"

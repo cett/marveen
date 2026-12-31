@@ -2318,6 +2318,7 @@ window._i18n.en = {
   'backups.settings.choose_value':     'Choose a value first.',
   'backups.modal.delete.title':        'Delete archive',
   'backups.modal.delete.confirm':      'Delete',
+  'backups.modal.delete.dump':         'The database dump of the same run is deleted too:',
 
   'bb.signal.a.label':   'Forgot to update',
   'bb.signal.a.tooltip': 'Agent sent a message recently, but the blackboard row has not been updated.',
