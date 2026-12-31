@@ -256,4 +256,9 @@ describe('duration source key across the rename', () => {
     expect(json).toContain('fleet.duration.source')
     expect(json).not.toContain('marveen.duration.source')
   })
+
+  it('exports a row stored under the new name', () => {
+    const json = JSON.stringify(spansToOtelJson([span({ attributes: JSON.stringify({ model: 'model-a', 'fleet.duration.source': 'transcript' }) })], 'ns-a'))
+    expect(json).toContain('"key":"fleet.duration.source"')
+  })
 })
