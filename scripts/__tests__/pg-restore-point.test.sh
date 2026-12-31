@@ -117,6 +117,24 @@ NEW="$(ls -1t "$REPO/backups"/marveen-*.dump 2>/dev/null | head -1)"
 ARC="$(ls -1t "$REPO/backups"/claudeclaw-*.tar.gz 2>/dev/null | head -1)"
 tar -tzf "$ARC" 2>/dev/null | grep -q 'marveen-' && fail "archive stays database-free" "a dump is in the archive" || pass "the archive does not contain the dump"
 
+# few archives, many dumps, a lowered count and no applied record: the dumps are held (notice, nothing deleted)
+printf 'stub\n' > "$ROOT/notify.sh"; chmod +x "$ROOT/notify.sh"
+rm -f "$REPO/backups/.applied-keep" "$REPO/backups/.pending-keep"
+for old in marveen-20260201-000000 marveen-20260202-000000 marveen-20260203-000000; do
+  printf 'old\n' > "$REPO/backups/$old.dump"; printf 'x\n' > "$REPO/backups/$old.sha256"
+  touch -t 202602010000 "$REPO/backups/$old.dump"
+done
+sleep 1
+BEFORE="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
+OUT="$(cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" MARVEEN_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_NOTIFY_CMD="$ROOT/notify.sh" \
+  BACKUP_SECURITY_BIN=/usr/bin/false SECRET_MOUNT_DIR="$ROOT/nomount" PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen \
+  PG_DRILL_BACKUP_ROLE=marveen_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" bash scripts/backup.sh 2>&1)"; RC=$?
+AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
+[[ "$AFTER" -eq $((BEFORE + 1)) ]] && grep -q 'would be pruned' <<<"$OUT" \
+  && pass "lowered count, many dumps: held and announced, nothing deleted" \
+  || fail "lowered count held" "dumps $BEFORE -> $AFTER, exit $RC: $(tail -c 250 <<<"$OUT")"
+rm -f "$REPO/backups"/marveen-202602*
+
 # failed run: no passfile -> exit 4, the archive is written, and nothing is pruned (the old dump stays beyond the count)
 printf 'old\n' > "$REPO/backups/marveen-20260103-000000.dump"; printf 'x\n' > "$REPO/backups/marveen-20260103-000000.sha256"
 touch -t 202601030000 "$REPO/backups/marveen-20260103-000000.dump"

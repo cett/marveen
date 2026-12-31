@@ -394,6 +394,9 @@ if [[ "${DUMP_STATUS}" == "failed" ]]; then
 fi
 if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
   TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  # The hold decision counts the dumps as well: a lowered count that would prune dumps is held and announced like archives.
+  DUMPS_TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/marveen-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  TO_PRUNE=$(( ${TO_PRUNE:-0} > ${DUMPS_TO_PRUNE:-0} ? ${TO_PRUNE:-0} : ${DUMPS_TO_PRUNE:-0} ))
   # A record is valid only when the whole file is one count (pending: a count and a Unix time). Anything else is no record.
   APPLIED=""
   APPLIED_RAW="$(cat "${APPLIED_FILE}" 2>/dev/null || true)"
