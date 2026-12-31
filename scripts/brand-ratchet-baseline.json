@@ -518,6 +518,7 @@
     "src/__tests__/schedule-runner-autostart.test.ts": 2,
     "src/__tests__/schedule-runner-kanban-tenant.test.ts": 1,
     "src/__tests__/schedule-runner-parked-janitor.test.ts": 1,
+    "src/__tests__/schedule-runner-resubmit-chain.test.ts": 1,
     "src/__tests__/schedule-runner-send-result.test.ts": 1,
     "src/__tests__/schedule-runner-skip-baseline.test.ts": 1,
     "src/__tests__/schedule-runner-tenant-block.test.ts": 1,
