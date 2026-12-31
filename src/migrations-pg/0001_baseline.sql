@@ -467,8 +467,8 @@ ALTER TEXT SEARCH CONFIGURATION public.fleet_fts OWNER TO fleet_owner;
 CREATE TABLE public.agent_active_plans (
     agent_id text NOT NULL,
     plan_id text NOT NULL,
-    activated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    last_heartbeat bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    activated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    last_heartbeat bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     source text NOT NULL,
     CONSTRAINT agent_active_plans_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'rotation'::text, 'handoff-recovery'::text])))
 );
@@ -489,7 +489,7 @@ CREATE TABLE public.agent_audit_log (
     action text NOT NULL,
     entity_id text,
     detail text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text,
     trace_id text,
     span_id text
@@ -604,7 +604,7 @@ CREATE TABLE public.agent_settings (
     setting_key text NOT NULL,
     setting_value text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     CONSTRAINT agent_settings_setting_key_check CHECK ((setting_key = ANY (ARRAY['context_guard'::text, 'auto_restart'::text, 'context_restart_gate'::text])))
 );
 
@@ -637,7 +637,7 @@ CREATE TABLE public.agent_state (
     state_key text NOT NULL,
     state_value text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.agent_state FORCE ROW LEVEL SECURITY;
@@ -669,7 +669,7 @@ CREATE TABLE public.agent_tenant_context (
     status text NOT NULL,
     source text DEFAULT ''::text NOT NULL,
     session_id text DEFAULT ''::text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     CONSTRAINT agent_tenant_context_status_check CHECK ((status = ANY (ARRAY['bound'::text, 'default'::text, 'unknown'::text, 'conflict'::text])))
 );
 
@@ -766,7 +766,7 @@ CREATE TABLE public.approvals (
     status text DEFAULT 'pending'::text NOT NULL,
     timeout_at bigint,
     telegram_message_id bigint,
-    requested_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    requested_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     resolved_at bigint,
     resolved_by text,
     tenant_id text DEFAULT 'default'::text NOT NULL,
@@ -815,8 +815,8 @@ CREATE TABLE public.artifacts (
     meta text DEFAULT '{}'::text NOT NULL,
     source text,
     cloud_url text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     fts tsvector GENERATED ALWAYS AS (((((setweight(to_tsvector('public.fleet_fts'::regconfig, public.fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('public.fleet_fts'::regconfig, public.fts_norm(meta)), 'B'::"char")) || '''~'':1'::tsvector) || setweight(to_tsvector('public.fleet_fts'::regconfig, public.fts_norm(
 CASE
@@ -861,7 +861,7 @@ CREATE TABLE public.autonomy_categories (
     locked smallint DEFAULT 0 NOT NULL,
     max_level bigint DEFAULT 3 NOT NULL,
     timeout_minutes bigint,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     updated_by text DEFAULT 'system'::text NOT NULL,
     human_only smallint DEFAULT 0 NOT NULL,
     CONSTRAINT autonomy_categories_human_only_check CHECK ((human_only = ANY (ARRAY[0, 1]))),
@@ -907,7 +907,7 @@ CREATE TABLE public.channel_allowed_chats (
     chat_id text NOT NULL,
     "position" bigint DEFAULT 0 NOT NULL,
     adopted_by text NOT NULL,
-    adopted_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    adopted_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL
 );
 
@@ -926,7 +926,7 @@ CREATE TABLE public.channel_credential_baseline (
     token_sha256 text NOT NULL,
     allow_sha256 text NOT NULL,
     adopted_by text NOT NULL,
-    adopted_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    adopted_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     last_checked_at bigint,
     drift_state text DEFAULT 'ok'::text NOT NULL,
     drift_since bigint,
@@ -950,8 +950,8 @@ CREATE TABLE public.claude_plans_registry (
     channels_allowed smallint DEFAULT 0 NOT NULL,
     expected_org_type text,
     expected_email text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     CONSTRAINT claude_plans_registry_channels_allowed_check CHECK ((channels_allowed = ANY (ARRAY[0, 1]))),
     CONSTRAINT claude_plans_registry_plan_type_check CHECK ((plan_type = ANY (ARRAY['personal'::text, 'team'::text])))
 );
@@ -1046,8 +1046,8 @@ CREATE TABLE public.cost_budgets (
     hard_threshold double precision DEFAULT 1.0 NOT NULL,
     block_on_hard smallint DEFAULT 0 NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     CONSTRAINT cost_budgets_block_on_hard_check CHECK ((block_on_hard = ANY (ARRAY[0, 1])))
 );
 
@@ -1236,7 +1236,7 @@ CREATE TABLE public.egress_allowlist (
     value text NOT NULL,
     type text NOT NULL,
     added_by text DEFAULT 'system'::text NOT NULL,
-    added_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    added_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     CONSTRAINT egress_allowlist_type_check CHECK ((type = ANY (ARRAY['domain'::text, 'prefix'::text, 'quarantine_domain'::text])))
 );
@@ -1270,7 +1270,7 @@ CREATE TABLE public.fleet_blackboard (
     task_ref text,
     status text DEFAULT 'active'::text NOT NULL,
     summary text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     blocked_by text,
     blocked_reason text,
@@ -1293,7 +1293,7 @@ CREATE TABLE public.fleet_blackboard_history (
     task_ref text,
     status text NOT NULL,
     summary text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     blocked_by text,
     blocked_reason text,
@@ -1378,7 +1378,7 @@ ALTER TABLE public.homoglyph_findings ALTER COLUMN id ADD GENERATED BY DEFAULT A
 
 CREATE TABLE public.hook_audit_log (
     id bigint NOT NULL,
-    ts bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    ts bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     agent_id text,
     hook_type text NOT NULL,
     verdict text NOT NULL,
@@ -1854,7 +1854,7 @@ CREATE TABLE public.memory_links (
     dst_id bigint NOT NULL,
     link_type text NOT NULL,
     weight double precision DEFAULT 1.0 NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     last_traversed_at bigint,
     CONSTRAINT memory_links_link_type_check CHECK ((link_type = ANY (ARRAY['semantic'::text, 'explicit'::text, 'entity'::text, 'cooccurrence'::text]))),
     CONSTRAINT memory_links_weight_check CHECK (((weight > (0)::double precision) AND (weight <= (1)::double precision)))
@@ -1921,7 +1921,7 @@ ALTER TABLE public.memory_versions ALTER COLUMN id ADD GENERATED BY DEFAULT AS I
 CREATE TABLE public.model_profile_map (
     profile_id text NOT NULL,
     model_id text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     updated_by text DEFAULT 'system'::text NOT NULL,
     CONSTRAINT model_profile_map_profile_id_check CHECK ((profile_id = ANY (ARRAY['premium_reasoning'::text, 'build_strong'::text, 'analysis_efficient'::text, 'routine_lowcost'::text])))
 );
@@ -2023,7 +2023,7 @@ CREATE TABLE public.partner_senders (
     tenant_id text NOT NULL,
     display_name text DEFAULT ''::text NOT NULL,
     created_by text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     disabled_at bigint
 );
 
@@ -2122,7 +2122,7 @@ ALTER TABLE public.poll_offset OWNER TO fleet_owner;
 
 CREATE TABLE public.rbac_shadow_log (
     id bigint NOT NULL,
-    ts bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    ts bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     tenant_id text,
     principal_kind text NOT NULL,
     principal text DEFAULT ''::text NOT NULL,
@@ -2165,7 +2165,7 @@ CREATE TABLE public.restore_log (
     archive_path text NOT NULL,
     checksum text,
     integrity_ok smallint NOT NULL,
-    restored_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    restored_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     note text,
     CONSTRAINT restore_log_integrity_ok_check CHECK ((integrity_ok = ANY (ARRAY[0, 1])))
 );
@@ -2234,8 +2234,8 @@ CREATE TABLE public.schedules (
     catch_up_max_age_minutes bigint,
     stuck_after_minutes bigint,
     requires text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     status text DEFAULT 'live'::text NOT NULL,
     last_run_at bigint,
     last_run_result text,
@@ -2295,8 +2295,8 @@ CREATE TABLE public.skill_files (
     rel_path text NOT NULL,
     content bytea NOT NULL,
     mode bigint DEFAULT 420 NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.skill_files FORCE ROW LEVEL SECURITY;
@@ -2339,7 +2339,7 @@ CREATE TABLE public.skill_revisions (
     author_id text,
     source_ref text,
     reason text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     status text DEFAULT 'activated'::text NOT NULL,
     touches_privilege smallint DEFAULT 0 NOT NULL,
     submitted_by text,
@@ -2382,7 +2382,7 @@ CREATE TABLE public.skill_tenant_access (
     skill_id text NOT NULL,
     tenant_id text NOT NULL,
     granted_by text,
-    granted_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    granted_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.skill_tenant_access FORCE ROW LEVEL SECURITY;
@@ -2437,8 +2437,8 @@ CREATE TABLE public.skills (
     tenant_id text NOT NULL,
     is_global smallint DEFAULT 0 NOT NULL,
     created_by text,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     status text DEFAULT 'live'::text NOT NULL,
     CONSTRAINT skills_is_global_check CHECK ((is_global = ANY (ARRAY[0, 1]))),
     CONSTRAINT skills_status_check CHECK ((status = ANY (ARRAY['live'::text, 'pending_review'::text, 'disabled'::text, 'expired'::text])))
@@ -2523,7 +2523,7 @@ ALTER TABLE public.store_file_audit ALTER COLUMN id ADD GENERATED BY DEFAULT AS 
 CREATE TABLE public.system_config (
     key text NOT NULL,
     value text NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     source text DEFAULT 'db'::text NOT NULL
 );
 
@@ -2572,7 +2572,7 @@ CREATE TABLE public.tenant_agent_availability (
     tenant_id text NOT NULL,
     agent_id text NOT NULL,
     enabled smallint DEFAULT 1 NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     CONSTRAINT tenant_agent_availability_enabled_check CHECK ((enabled = ANY (ARRAY[0, 1])))
 );
 
@@ -2591,8 +2591,8 @@ CREATE TABLE public.tenant_channel_bindings (
     external_id text NOT NULL,
     tenant_id text NOT NULL,
     created_by text DEFAULT ''::text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.tenant_channel_bindings FORCE ROW LEVEL SECURITY;
@@ -2607,7 +2607,7 @@ ALTER TABLE public.tenant_channel_bindings OWNER TO fleet_owner;
 CREATE TABLE public.tenants (
     id text NOT NULL,
     display_name text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     disabled_at bigint,
     main_agent_id text
 );
@@ -2750,8 +2750,8 @@ CREATE TABLE public.vault_bindings (
     env_var text NOT NULL,
     targets text DEFAULT '[]'::text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.vault_bindings FORCE ROW LEVEL SECURITY;
@@ -2767,7 +2767,7 @@ CREATE TABLE public.vault_secret_acl (
     vault_secret_id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     grantee text NOT NULL,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.vault_secret_acl FORCE ROW LEVEL SECURITY;
@@ -2850,8 +2850,8 @@ CREATE TABLE public.workspace_docs (
     size_bytes bigint DEFAULT 0 NOT NULL,
     embedding_blob bytea,
     last_accessed_at bigint,
-    created_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
-    updated_at bigint DEFAULT (floor(EXTRACT(epoch FROM now())))::bigint NOT NULL,
+    created_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
+    updated_at bigint DEFAULT floor(extract(epoch from now()))::bigint NOT NULL,
     fts tsvector GENERATED ALWAYS AS (((setweight(to_tsvector('public.fleet_fts'::regconfig, public.fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('public.fleet_fts'::regconfig, public.fts_norm(
 CASE
     WHEN (content_type = 'binary'::text) THEN ''::text

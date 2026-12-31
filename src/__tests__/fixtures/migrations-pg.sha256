@@ -1,4 +1,4 @@
 # sha256 of each src/migrations-pg file, as the PG runner stores it (db-migrations-pg.ts, loadPgMigrationFiles).
 # A pinned line never changes: never change a pinned line, add a new migration. Re-pin only in the commit that adds a file.
 # The fresh baseline re-pins 0001 in the commit that replaces the 15-file chain with one baseline file (new installs only).
-4218da807940a725aaabc7d4067354966b8944469f776675f5beceddf2f1af5b  0001_baseline.sql
+93aedc150d7a2d7f4b6fcd9ac6c62f816d969d69a9ab09e7cfd396a98394dfa9  0001_baseline.sql

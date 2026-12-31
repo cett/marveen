@@ -23,12 +23,25 @@ afterAll(async () => {
 /** Replaces the applied rows with the old chain's (version and checksum from the fixture); the schema is the baseline's. */
 async function becomeOldChain(): Promise<void> {
   const { applied } = JSON.parse(readFileSync(OLD_ROWS, 'utf-8')) as { applied: { version: number; checksum: string }[] }
-  await db.ownerPool.query('DELETE FROM schema_version')
-  for (const r of applied) {
-    await db.ownerPool.query(
-      'INSERT INTO schema_version (version, applied_at, description, checksum) VALUES ($1, $2, $3, $4)',
-      [r.version, 0, 'old chain (fixture)', r.checksum],
-    )
+  // schema_version is written in the system context, as the runner writes it (the owner is bound by row-level security)
+  const { PG_SET_CONTEXT_SQL, pgContextValues } = await import('../../db/pg/dbx.js')
+  const client = await db.ownerPool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query({ text: PG_SET_CONTEXT_SQL, values: pgContextValues({ role: 'system', name: 'old-chain-fixture' }) })
+    await client.query('DELETE FROM schema_version')
+    for (const r of applied) {
+      await client.query(
+        'INSERT INTO schema_version (version, applied_at, description, checksum) VALUES ($1, $2, $3, $4)',
+        [r.version, 0, 'old chain (fixture)', r.checksum],
+      )
+    }
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw err
+  } finally {
+    client.release()
   }
 }
 

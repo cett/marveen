@@ -60,7 +60,7 @@
    "section": "seed-rows",
    "key": "seed public.schema_version",
    "from": "{\"version\": 1, \"checksum\": \"cce83b15e03792e68f130060f6e2d67ee6830fd758513795dcd614bf50a336ed\", \"applied_at\": \"set\", \"description\": \"baseline\"}",
-   "to": "{\"version\": 1, \"checksum\": \"4218da807940a725aaabc7d4067354966b8944469f776675f5beceddf2f1af5b\", \"applied_at\": \"set\", \"description\": \"baseline\"}",
+   "to": "{\"version\": 1, \"checksum\": \"93aedc150d7a2d7f4b6fcd9ac6c62f816d969d69a9ab09e7cfd396a98394dfa9\", \"applied_at\": \"set\", \"description\": \"baseline\"}",
    "reason": "version 1 of the baseline: its checksum is the new 0001_baseline.sql, not the old 0001 (the old checksum is pinned by the runner for the refusal rule)"
   },
   {

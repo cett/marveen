@@ -69,16 +69,16 @@ export function listBaselineFiles(dir: string = DEFAULT_MIGRATIONS_DIR): string[
 }
 
 // bump when the way the template is built changes in a way the SQL text does not show
-const TEMPLATE_BUILD_SALT = 'runner-v2-roles'
+const TEMPLATE_BUILD_SALT = 'runner-v3-fleet-baseline'
 
 // The cluster roles the template is built with, the way production will build it: the OWNER holds the objects and runs
 // the migrations, the APP role is what the dashboard serves with (no DDL, no ownership, no BYPASSRLS), the BACKUP role
 // is the one that may read past row-level security. The passwords are throwaway values that exist only in this harness
 // and only for the test server (a CREATE ROLE here is cluster-level and survives a dropped database); they are not
 // credentials of anything.
-export const PG_TEST_OWNER_ROLE = 'marveen_owner'
+export const PG_TEST_OWNER_ROLE = 'fleet_owner'
 export { PG_TEST_APP_ROLE }
-export const PG_TEST_BACKUP_ROLE = 'marveen_backup'
+export const PG_TEST_BACKUP_ROLE = 'fleet_backup'
 const TEST_ROLE_PASSWORD: Record<string, string> = {
   [PG_TEST_OWNER_ROLE]: 'harness-only-owner',
   [PG_TEST_APP_ROLE]: 'harness-only-app',
