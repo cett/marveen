@@ -35,6 +35,13 @@ Earlier entries are in the git history of this file.
 - Temporary files and folders now start with `fleet-` instead of the former product prefix: the SSH key staging folders, the agent export, import and bundle folders, the MCP list working folder, and the SSH control-socket folder (`$XDG_RUNTIME_DIR/fleet-ssh`, or `/tmp/fleet-ssh-<uid>`). A control master started before the upgrade keeps its old socket until it expires; it is not reused.
 - **[Ops]** The OpenTelemetry resource identity changed: `service.name` is `fleet-dashboard` for the dashboard process and `fleet-agent-<agent id>` for each agent, the instrumentation scope name is `fleet`, and `service.namespace` defaults to `fleet` when `OTEL_SERVICE_NAME` is empty. A dashboard or alert that filters on the old values needs the new ones. The signal names (the metrics, attributes and log events under the former product prefix) are unchanged in this release.
 
+### Fleet environment names: FLEET_ is primary, MARVEEN_ is still accepted
+
+- **[Change]** Four settings now take the `FLEET_` name first: `FLEET_SCRIPTS_DIR`, `FLEET_ENV`, `FLEET_AGENT_TIMEOUT_MS` and `FLEET_SANDBOX_FULL_BOOT`. The old `MARVEEN_` names keep working with the same values. When both forms are set and differ, the process refuses to start and names the two variables, never their values (exit 78). An empty value counts as set.
+- The application reads the new names. The scripts and the gate hooks in `scripts/` still read the `MARVEEN_` names, so the names that scripts read (`MARVEEN_STORE_DIR` and the others) are unchanged in this release. `MARVEEN_STORE_DIR` has no `FLEET_` form yet. `MARVEEN_PG_ALLOW_NEWER_DATABASE` keeps its legacy name only, until the scripts read a `FLEET_` name too.
+- `MARVEEN_AGENT_BACKEND` is unchanged for now: it moves after the agent-process slice merges.
+- The other `MARVEEN_` names are unchanged, and so are the PostgreSQL URLs and the other secrets, which stay `MARVEEN_` only (including `MARVEEN_PG_ALLOW_NEWER_DATABASE`).
+
 ### The installer re-run keeps the .env it already has
 
 - **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.
@@ -68,6 +75,12 @@ Earlier entries are in the git history of this file.
 
 - **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
 - **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
+
+### A tool that compares the catalogs of two PostgreSQL databases
+
+- `scripts/pg-catalog-compare.ts` reads two databases in read-only transactions and fails on every difference that is not in the declared rename map. With `--catalog-only` it reads no table row, for use on a live database.
+- A database made by the old migration chain is refused with a message that names the situation, when the build ships a new first migration. This build still ships the old chain, so nothing changes for a running install.
+- A memory saved by the conversation capture or the daily digest carries the configured main agent id instead of the column default.
 
 ### The application takes its visible name from `product.json`
 

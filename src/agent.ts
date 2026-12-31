@@ -6,8 +6,9 @@ import { PROJECT_ROOT } from './config.js'
 
 const TYPING_REFRESH_MS = 4000
 import { logger } from './logger.js'
+import { resolveFleetEnv } from './fleet-env.js'
 
-const AGENT_TIMEOUT_MS = Number(process.env.MARVEEN_AGENT_TIMEOUT_MS) || 20 * 60 * 1000
+const AGENT_TIMEOUT_MS = Number(resolveFleetEnv('AGENT_TIMEOUT_MS')) || 20 * 60 * 1000
 
 // When runAgent is called for pure text generation (CLAUDE.md / SOUL.md /
 // skill-md / prompt expansion / memory categorization), the model must not

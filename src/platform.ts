@@ -3,11 +3,12 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import { readEnvFile } from './env.js'
+import { resolveFleetEnv } from './fleet-env.js'
 
 export type PlatformType = 'macos' | 'linux-server' | 'linux-gui'
 
 function detect(): PlatformType {
-  const override = process.env['MARVEEN_ENV']
+  const override = resolveFleetEnv('ENV')
   if (override === 'macos' || override === 'linux-server' || override === 'linux-gui') return override
   if (process.platform === 'darwin') return 'macos'
   if (process.platform === 'linux') {
