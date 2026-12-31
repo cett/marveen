@@ -211,7 +211,7 @@ describe('tick', () => {
     expect(hist.histogram.aggregationTemporality).toBe(1)
     expect(hist.histogram.dataPoints.map((p: any) => [p.attributes.find((a: any) => a.key === 'gen_ai.token.type').value.stringValue, p.count, p.sum]).sort())
       .toEqual([['input', '1', 50], ['output', '1', 10]])
-    const other = metrics.find((m: any) => m.name === 'marveen.gen_ai.client.token.usage.other')
+    const other = metrics.find((m: any) => m.name === 'fleet.gen_ai.client.token.usage.other')
     expect(other.sum.aggregationTemporality).toBe(1)
     expect(other.sum.dataPoints.map((p: any) => p.asInt)).toEqual(['700'])
   })
@@ -388,17 +388,17 @@ describe('transport behaviour', () => {
 
     // (token-usage rows of earlier tests may also ride on /v1/metrics: pick the registry post)
     const registryCalls = () => callsTo(fetchSpy, '/v1/metrics')
-      .filter((c: unknown[]) => String((c[1] as RequestInit).body).includes('marveen.otel.export.failures'))
+      .filter((c: unknown[]) => String((c[1] as RequestInit).body).includes('fleet.otel.export.failures'))
     expect(registryCalls().length).toBeGreaterThanOrEqual(1)
     const body = JSON.parse(String((registryCalls()[0][1] as RequestInit).body))
     const resource = body.resourceMetrics[0].resource.attributes
     expect(resource.find((a: any) => a.key === 'service.name').value.stringValue).toBe('fleet-dashboard')
     const metrics = body.resourceMetrics[0].scopeMetrics[0].metrics
-    const failures = metrics.find((m: any) => m.name === 'marveen.otel.export.failures').sum
+    const failures = metrics.find((m: any) => m.name === 'fleet.otel.export.failures').sum
     expect(failures.aggregationTemporality).toBe(2) // cumulative
     expect(failures.isMonotonic).toBe(true)
     // the attribute key is part of the contract (dashboards filter on it)
-    expect(failures.dataPoints.every((d: any) => d.attributes.length === 1 && d.attributes[0].key === 'marveen.otel.signal')).toBe(true)
+    expect(failures.dataPoints.every((d: any) => d.attributes.length === 1 && d.attributes[0].key === 'fleet.otel.signal')).toBe(true)
     const traces = failures.dataPoints.find((d: any) => d.attributes[0].value.stringValue === 'traces')
     expect(traces.asInt).toBe('1')
 

@@ -13,7 +13,11 @@ export const GENAI_DURATION_BUCKET_BOUNDS: readonly number[] = [
 ]
 // A model.call span gets a duration only from the context watchdog hook, which approximates it from transcript
 // timestamps and says so with this attribute. A span without it has start == end (no duration was measured).
-export const DURATION_SOURCE_KEY = 'marveen.duration.source'
+export const DURATION_SOURCE_KEY = 'fleet.duration.source'
+// The name the context watchdog hook still stores this attribute under (its rows stay readable for the 30-day
+// retention, and the hook moves at the cutover). Read-only: the exporter takes it from stored rows and exports it
+// as DURATION_SOURCE_KEY. Nothing writes it as an emitted name.
+export const DURATION_SOURCE_STORED_KEY = 'marveen.duration.source'
 export const DURATION_SOURCE_TRANSCRIPT = 'transcript'
 // The hook drops anything longer (a pause, not a response); the exporter does not trust a longer figure either.
 export const DURATION_MAX_SECONDS = 30 * 60

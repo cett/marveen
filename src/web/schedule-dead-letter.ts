@@ -5,7 +5,7 @@
 //   kind 'pending' the pending_task_retries rows that exist NOW (giveup, lane-busy, lost-injection, busy-skip, ...)
 //
 // Read-only. It writes nothing and adds no task_runs status: a `giveup` / `lane-busy` outcome keeps living only in
-// pending_task_retries (a new status would change the run-history UI, the OTel `marveen.schedule.runs` label
+// pending_task_retries (a new status would change the run-history UI, the OTel `fleet.schedule.runs` label
 // cardinality and the history view). One consequence, by design: a giveup that was RESOLVED (the retry later
 // succeeded, the row was deleted) is not shown. The view is the open set plus the 30-day run history.
 // Likewise `missing-retrying` is a transition marker, not a dead letter: the live state is the pending row (reason

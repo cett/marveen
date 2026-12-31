@@ -211,8 +211,8 @@ describe('appLogsToRecords', () => {
     expect(recs[1].body.stringValue).toBe('e')
     expect(recs[2].body.stringValue).toBe('Error')
     const attrs = (r: any) => Object.fromEntries(r.attributes.map((a: any) => [a.key, a.value.stringValue ?? a.value.intValue]))
-    expect(attrs(recs[0])).toEqual({ 'event.name': 'marveen.app.log' })
-    expect(attrs(recs[1])).toEqual({ 'event.name': 'marveen.app.log', 'exception.type': 'TypeError', 'marveen.log.error_code': 'ECONNREFUSED', 'marveen.log.count': '4' })
+    expect(attrs(recs[0])).toEqual({ 'event.name': 'fleet.app.log' })
+    expect(attrs(recs[1])).toEqual({ 'event.name': 'fleet.app.log', 'exception.type': 'TypeError', 'fleet.log.error_code': 'ECONNREFUSED', 'fleet.log.count': '4' })
   })
 })
 
@@ -236,7 +236,7 @@ describe('through tick', () => {
     await tickAsJob()
     expect(callsTo(spy)).toHaveLength(1)
     const payload = JSON.parse(bodyOf(callsTo(spy)[0]))
-    expect(payload.resourceLogs[0].scopeLogs[0].scope.name).toBe('marveen.app')
+    expect(payload.resourceLogs[0].scopeLogs[0].scope.name).toBe('fleet.app')
     expect(bodyOf(callsTo(spy)[0])).toContain('something to report')
     await tickAsJob()
     expect(callsTo(spy)).toHaveLength(1) // sent once
@@ -268,9 +268,9 @@ describe('through tick', () => {
     expect(getOtelExporterStatus().logs.rejected).toBe(1)
   })
 
-  it('reports the lines it had to drop as marveen.log.dropped', async () => {
+  it('reports the lines it had to drop as fleet.log.dropped', async () => {
     for (let i = 0; i < app.MAX_BUFFER + 3; i++) app.captureLogCall(WARN, [`distinct ${i} y`])
-    const m = (await collectRegistryMetrics()).find((x) => x.name === 'marveen.log.dropped')!
+    const m = (await collectRegistryMetrics()).find((x) => x.name === 'fleet.log.dropped')!
     expect((m.sum!.dataPoints as any[])[0].asInt).toBe('3')
   })
 })
