@@ -25,6 +25,7 @@ const SCRIPTS = [
   'claude-plan-rotate-check',
   'regen-skills',
   'tenant-count',
+  'memory-maintenance',
 ] as const
 
 const name = process.argv[2]
@@ -43,6 +44,9 @@ process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
 if (name === 'orphan-children-count' || name === 'backup-keep' || name === 'pg-embeddings-backfill' || name === 'claude-plan-rotate-check') {
   process.env['LOG_TO_STDERR'] ??= '1'
 }
+// The memory maintenance runs over every tenant and may print totals only, so no log line at all. Set, not defaulted: a
+// LOG_LEVEL=debug in the environment must not bring the error objects back.
+if (name === 'memory-maintenance') process.env['LOG_LEVEL'] = 'silent'
 
 // A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack
 // trace of an uncaught top-level rejection. Only this step is caught; an error thrown by the script itself keeps its stack.
