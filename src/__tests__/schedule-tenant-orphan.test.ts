@@ -176,8 +176,10 @@ describe('schedule-runner: the fire loop refuses an orphan task', () => {
   const SRC = readFileSync(join(__dirname, '../web/schedule-runner.ts'), 'utf-8')
   const loopStart = SRC.indexOf('for (const task of tasks) {\n      if (!task.enabled || !isTaskLive(task))')
 
-  it('the orphan set covers runnable, non-command tasks only', () => {
-    expect(SRC).toMatch(/t\.enabled && isTaskLive\(t\) && t\.type !== 'command' && await pairOrphan\(t\.tenantId, t\.agent\)/)
+  it('the orphan set covers runnable tasks only, and the pair rule non-command ones', () => {
+    expect(SRC).toMatch(/if \(!t\.enabled \|\| !isTaskLive\(t\)\) continue/)
+    // a disabled tenant holds every type; the pair rule means nothing to a command task
+    expect(SRC).toMatch(/if \(suspended \|\| \(t\.type !== 'command' && await pairOrphan\(t\.tenantId, t\.agent\)\)\) tenantMismatch\.add\(t\.name\)/)
   })
 
   it('the ledger is told which tasks are orphans', () => {

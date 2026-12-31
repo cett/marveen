@@ -57,6 +57,9 @@ export interface RouteContext {
   /** TOKEN_IDENTITY_MODE=enforce is on (set by web.ts, so a route reads the switch from its context and
    *  not from the config module). Absent = shadow, the default: no route behaves differently. */
   identityEnforced?: boolean
+  /** For a route that keeps the connection open: false = the caller is no longer let in, end it (auth-gate.ts,
+   *  streamStillAllowed). Set by web.ts. */
+  stillAuthorized?: () => Promise<boolean>
 }
 
 export type RouteHandler = (ctx: RouteContext) => Promise<boolean>

@@ -273,7 +273,8 @@ describe('DB-backed lookups (dbLookups = true)', () => {
     expect(r).toEqual({ kind: 'session', user: 'lookup-user', userId: u.id, role: 'agent', tenantId: null })
   })
 
-  it('a disabled user keeps the session identity but gets no role', async () => {
+  // A result with an identity but no role and no tenant acts as a 'viewer' of 'default', so the session is refused.
+  it('a disabled user is refused', async () => {
     // first-user bootstrap: the first user of an empty table becomes the global admin. Each test starts with an empty database,
     // so other-admin takes that automatic admin role; disabled-user is then a viewer, not an admin. The final-admin guard is not in play.
     await createDashboardUser('other-admin', '$scrypt$ln=16,r=8,p=1$c2FsdA==$a2V5')
@@ -282,7 +283,7 @@ describe('DB-backed lookups (dbLookups = true)', () => {
     const cookie = await createSession({ userId: u.id, username: u.username })
     await adminPatchDashboardUser(u.id, { disabled: true })
     const r = await resolveAuth(mkReq({ cookie: `${SESSION_COOKIE_NAME}=${cookie}` }), mkUrl('/api/memories'), '/api/memories', 'GET', TOKEN, true)
-    expect(r).toEqual({ kind: 'session', user: 'disabled-user', userId: u.id })
+    expect(r).toEqual({ kind: 'none' })
   })
 
   it('a registered API token resolves with its own role and tenant', async () => {

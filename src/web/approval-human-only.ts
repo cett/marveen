@@ -105,7 +105,7 @@ export async function humanSessionOf(req: http.IncomingMessage): Promise<{ user:
     if (!cookie) return null
     const session = await resolveSession(cookie)
     if (!session) return null
-    const row = await getDashboardUserAuthRow(session.username)
+    const row = await getDashboardUserAuthRow(session.username, session.userId)
     if (!row || row.role !== 'admin' || row.tenant_id !== null) return null
     return { user: session.username }
   } catch (err) {

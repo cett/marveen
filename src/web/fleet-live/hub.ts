@@ -112,6 +112,8 @@ interface Subscriber {
   scope: FleetScope
   sink: StreamSink
   lifetime: ReturnType<typeof setTimeout>
+  /** Asked before every tick: false ends this stream. Absent: only the lifetime ends it. */
+  stillAllowed?: () => Promise<boolean>
 }
 
 interface Running {
@@ -178,7 +180,7 @@ export class FleetLiveHub {
    * Answers the request with the stream. False when the cap is reached: nothing was written. Throws when the first
    * read fails, also with nothing written. A client that has already left is answered with nothing, and true.
    */
-  async subscribe(scope: FleetScope, sink: StreamSink): Promise<boolean> {
+  async subscribe(scope: FleetScope, sink: StreamSink, stillAllowed?: () => Promise<boolean>): Promise<boolean> {
     // No await between this check and the listener below: a client that leaves later is seen by one of the two.
     if (isGone(sink)) return true
     if (this.load >= MAX_SUBSCRIBERS) return false
@@ -209,7 +211,7 @@ export class FleetLiveHub {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     })
-    const added: Subscriber = { scope, sink, lifetime: setTimeout(() => this.end(added), STREAM_LIFETIME_MS) }
+    const added: Subscriber = { scope, sink, stillAllowed, lifetime: setTimeout(() => this.end(added), STREAM_LIFETIME_MS) }
     subscriber = added
     this.subscribers.add(added)
     this.send(added, ['snapshot', this.compose(running.state, scope, Date.now())])
@@ -263,6 +265,10 @@ export class FleetLiveHub {
   private async tick(generation: number): Promise<void> {
     // Before the reads: those that left without a 'close' go here, and the last of them stops the hub.
     for (const s of [...this.subscribers]) if (isGone(s.sink)) this.cut(s)
+    // And those that are no longer let in: before the reads, so nothing read from now on is sent to them.
+    for (const s of [...this.subscribers]) {
+      if (s.stillAllowed && !await s.stillAllowed().catch(() => false)) this.end(s)
+    }
     const running = this.running
     if (!running || generation !== this.generation) return
     try {
@@ -420,10 +426,10 @@ export class FleetLiveHubs {
   }
 
   /** As FleetLiveHub.subscribe. Nothing is awaited between the cap checks and the hub taking the place. */
-  subscribe(scope: FleetScope, sink: StreamSink): Promise<boolean> {
+  subscribe(scope: FleetScope, sink: StreamSink, stillAllowed?: () => Promise<boolean>): Promise<boolean> {
     const tenantLoad = [...this.tenants.values()].reduce((n, hub) => n + hub.load, 0)
     if (this.global.load + tenantLoad >= MAX_SUBSCRIBERS) return Promise.resolve(false)
-    if (scope.member !== true) return this.global.subscribe(scope, sink)
+    if (scope.member !== true) return this.global.subscribe(scope, sink, stillAllowed)
     const tenantId = scope.confine
     if (!tenantId) return Promise.reject(new Error('fleet live: a tenant user scope without a tenant'))
     if (tenantLoad >= MAX_ALL_TENANT_SUBSCRIBERS) return Promise.resolve(false)
@@ -433,7 +439,7 @@ export class FleetLiveHubs {
       this.tenants.set(tenantId, hub)
     }
     if (hub.load >= MAX_TENANT_SUBSCRIBERS) return Promise.resolve(false)
-    return hub.subscribe(scope, sink)
+    return hub.subscribe(scope, sink, stillAllowed)
   }
 
   /** Server shutdown. */
