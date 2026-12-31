@@ -14,6 +14,8 @@
     "scripts/memory-maintenance.ts",
     "scripts/orphan-children-count.ts",
     "scripts/pg-embeddings-backfill.ts",
+    "scripts/pg-catalog-compare.ts",
+    "scripts/__tests__/pg-catalog-compare.test.ts",
     "scripts/regen-skills.ts",
     "scripts/tenant-count.ts"
   ],
