@@ -48,6 +48,14 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 - **[Fix]** A re-run keeps `BRAND_NAME`, `SERVICE_ID` and `WEB_PORT` that the `.env` already has. `WEB_PORT` precedence: `--port` or the env var, then the `.env` value, then 3420. A value that is not a port number is refused with a message.
 - **[Fix]** Under `DEBUG=1` the Linux installer no longer traces the Claude auth values.
 
+### Remote-access and mail identifiers: new names written, old names still read
+
+- Each device key added through Bridge pairing is written to `authorized_keys` with the comment `fleet-remote:<uuid>`. Keys enrolled earlier with `marveen-remote:<uuid>` still work: they can be revoked, and re-pairing the same device replaces them instead of adding a second line.
+- Pairing bundles are still issued with the `marveen-remote/1` format tag, because the external Bridge app has not been confirmed to accept the new tag. The reader accepts both `marveen-remote/1` and `fleet-remote/1` and refuses any other tag.
+- The federation block in `CLAUDE.md` is written between `FLEET-FEDERATION:` markers. An existing `MARVEEN-FEDERATION:` block is replaced in place, and an existing owner-policy anchor is not seeded a second time.
+- The mail credentials file is read from `fleet-mail-ugyfelkod` when that file exists, otherwise from `marveen-mail-ugyfelkod`. `MARVEEN_MAIL_CREDS` still overrides both. Only the existence of the file is checked to pick the path; its content is not read for that. The new file name is in `.gitignore` next to the old one.
+- Revoking a key reads `authorized_keys` back after the write. If the line is still there, the revoke fails with an error and does not report success.
+
 ### Provider API keys stay out of the process list
 
 - **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.
