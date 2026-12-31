@@ -315,7 +315,7 @@ describe('POST /api/claude-plans/rotate (PR2c)', () => {
   })
 
   it('sub-agent path is NOT gated on MAIN_AGENT_ISOLATED_CONFIG or the 2-plan minimum', async () => {
-    // Only design 6.2's main-agent precondition mentions isolation; a
+    // Only the main-agent precondition mentions isolation; a
     // sub-agent's claudePlan field is a normal per-agent setting already,
     // unrelated to the main agent's auth mode.
     await tryHandleClaudePlans(fakeCtx('POST', '/api/claude-plans', plan({ id: 'pro' })).ctx)

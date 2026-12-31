@@ -8,8 +8,7 @@
 // agents can share one login and the operator can re-point an agent from the
 // dashboard with a single field.
 //
-// This module was the READ + VALIDATE half in PR1. PR2b (see
-// docs/superpowers/specs/2026-09-11-claude-key-rotation-design.md section 7)
+// This module was the READ + VALIDATE half in PR1. PR2b
 // adds the WRITE half: writeClaudePlans() + the exported validatePlan(), used
 // by the dashboard CRUD route so a malformed entry can never reach disk
 // through a different gate than the one resolveClaudePlans() reads back

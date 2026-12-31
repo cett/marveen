@@ -14,7 +14,7 @@ const cfg: Record<string, string> = {
   OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.local:4318',
   OTEL_EXPORTER_OTLP_HEADERS: '',
   OTEL_EXPORT_INPUT_SUMMARY: '0',
-  OTEL_SERVICE_NAME: 'marveen',
+  OTEL_SERVICE_NAME: 'fleet',
 }
 vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: vi.fn((key: string) => cfg[key]),

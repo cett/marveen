@@ -341,7 +341,7 @@ describe('logsToOtelJson', () => {
     }
     const res = json.resourceLogs[0]
     const r = Object.fromEntries(res.resource.attributes.map((a) => [a.key, a.value.stringValue]))
-    expect(r).toEqual({ 'service.name': 'marveen-dashboard', 'service.namespace': 'ns-a', 'service.instance.id': 'inst-a' })
+    expect(r).toEqual({ 'service.name': 'fleet-dashboard', 'service.namespace': 'ns-a', 'service.instance.id': 'inst-a' })
     expect(res.scopeLogs[0].scope.name).toBe('marveen.audit')
   })
 })

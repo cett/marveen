@@ -319,12 +319,12 @@ export function resolveMainAgentConfigDir(): string | null {
 //
 // Unlike the isolated credential-less dir above, a plan's configDir carries
 // its OWN real login -- the operator ran `claude setup-token` into it
-// directly (design 6.5/4, same as the per-agent resolveAgentConfigDir path).
+// directly (same as the per-agent resolveAgentConfigDir path).
 // So this behaves like an EXPLICIT dir, not an isolated one: the caller
 // (main-agent-isolated-config.mjs) must NOT inject the fleet token here,
 // exactly as it would not for resolveMainAgentConfigDir()'s result.
 //
-// Gated the same way rotation itself is gated (design 6.2): only applies
+// Gated the same way rotation itself is gated: only applies
 // when MAIN_AGENT_ISOLATED_CONFIG=1 AND 2+ plans are registered. Below
 // either threshold this returns null even if a stale activePlanByAgent entry
 // exists on disk, so turning rotation off (or dropping back to one plan)

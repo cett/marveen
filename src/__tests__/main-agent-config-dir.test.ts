@@ -68,7 +68,7 @@ describe('launcher wiring', () => {
   const WATCHDOG = readFileSync(join(__dirname, '../../scripts/channel-watchdog.sh'), 'utf-8')
 
   it('the helper prefers explicit over rotated over isolated', () => {
-    // explicit (an operator's own separate login) always wins: design 6.2
+    // explicit (an operator's own separate login) always wins
     // says it is never part of the rotation pool. rotated (PR2c, a
     // registered plan the state side-car points the main agent at) wins over
     // the generic isolated flotta fallback because it is the more specific
@@ -114,7 +114,7 @@ describe('launcher wiring', () => {
 
   it('channels.sh never injects the fleet token for an explicit OR rotated dir', () => {
     // Both carry their OWN .credentials.json (an operator-logged-in dir for
-    // explicit, a registered plan's dir for rotated -- design 6.5/4) --
+    // explicit, a registered plan's dir for rotated) --
     // exporting the fleet token for either would silently authenticate the
     // bot as the fleet identity instead.
     // The prefix is built by main_cfg_env; the explicit / rotated branch exports the dir and may only UNSET the

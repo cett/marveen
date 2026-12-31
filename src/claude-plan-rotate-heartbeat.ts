@@ -1,4 +1,4 @@
-// Pure core for the plan-rotation heartbeat (PR2c, design 6.3 + 6.6). No fs,
+// Pure core for the plan-rotation heartbeat (PR2c). No fs,
 // no child_process, no settings-store -- scripts/claude-plan-rotate-check.ts
 // is the thin IO wrapper that collects these inputs and calls decideAndRecord.
 // Split into its own src/ module (rather than living directly in the scripts/
@@ -25,10 +25,10 @@ export interface RotateCheckResult {
 const roundMin = (ms: number) => Math.round(ms / 60_000)
 
 /**
- * Everything design 6.3/6.6 decides, given the already-collected inputs:
+ * Everything the heartbeat decides, given the already-collected inputs:
  * the registered plans, the current state side-car, and the raw
- * usage-collect.py --json output. Preconditions (design 6.2) and the
- * proactive gate (design 6.3) are both applied here; the caller is only
+ * usage-collect.py --json output. Preconditions and the
+ * proactive gate are both applied here; the caller is only
  * responsible for IO (spawning usage-collect.py, reading/writing the state
  * file, printing the result).
  */
@@ -41,13 +41,13 @@ export function decideAndRecord(input: {
 }): RotateCheckResult {
   const { agentId, plans, state, usageCollectRaw, nowMs } = input
 
-  // Design 6.2 precondition: rotation only means anything with 2+ registered
+  // Precondition: rotation only means anything with 2+ registered
   // plans. Below that, strict no-op -- existing single-plan installs must see
   // zero behavior change.
   if (plans.length < 2) return { printLine: null, nextState: null }
 
   const activePlanId = state.activePlanByAgent[agentId]
-  // Bootstrap gap (design 6.5/4 open question, resolved in the PR
+  // Bootstrap gap (an open question, resolved in the PR
   // description): the very first assignment for an agent is not something
   // this heartbeat can guess -- it has no way to know which registered
   // plan's configDir the agent is CURRENTLY running from. That first
