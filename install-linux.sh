@@ -1646,7 +1646,8 @@ else
   # which would kill the agent tmux sessions the dashboard spawns. Opt into the
   # sandbox escape hatch so first boot works (start.sh/channels.sh do the same).
   [ "$(id -u)" = "0" ] && export IS_SANDBOX=1
-  nohup "$NODE_PATH" "$INSTALL_DIR/dist/index.js" >"$INSTALL_DIR/store/dashboard.log" 2>&1 &
+  # >> (O_APPEND): the log is emptied in place by scripts/log-rotate.ts, which would leave a hole behind `>`.
+  nohup "$NODE_PATH" "$INSTALL_DIR/dist/index.js" >>"$INSTALL_DIR/store/dashboard.log" 2>&1 &
   echo $! >"$INSTALL_DIR/store/dashboard.pid"
   nohup bash "$INSTALL_DIR/scripts/channels.sh" >"$INSTALL_DIR/store/channels.log" 2>&1 &
   echo $! >"$INSTALL_DIR/store/channels.pid"
