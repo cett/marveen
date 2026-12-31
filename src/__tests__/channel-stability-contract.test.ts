@@ -46,7 +46,7 @@ describe('P1#1 — channels.sh puts the OAuth token into the tmux SERVER global 
   })
 })
 
-describe('P1#2 — fleetward-channels.service Restart=always + StartLimit in [Unit]', () => {
+describe('P1#2: fleetward-channels.service Restart=always + StartLimit in [Unit]', () => {
   const unit = read('scripts/systemd/fleetward-channels.service')
 
   it('Restart=always (not on-failure)', () => {
