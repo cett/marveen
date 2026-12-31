@@ -264,7 +264,6 @@ SYNTHETIC = {
     ("generate-changelog", "CHANGELOG.md"),
     ("generate-error-schema", "docs/openapi.yaml"),
     ("generate-error-schema", "src/api-error-catalog.ts"),
-    ("readme-fork-diff-check", "README.md"),
     ("seed-coverage", "README.md"),
     ("skill-lint", "README.md"),
 }

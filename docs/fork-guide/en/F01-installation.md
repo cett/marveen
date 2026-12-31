@@ -9,7 +9,7 @@ Installation starts with a single command. The setup wizard walks you through al
 ## 1. Clone the repository
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ```
 
@@ -29,13 +29,7 @@ The script detects your operating system and launches the appropriate installer:
 
 ### Windows
 
-In PowerShell (admin not required, but WSL installation does need it):
-
-```powershell
-.\install-windows.ps1
-```
-
-The script checks for WSL 2, installs Ubuntu if missing, then continues with the Linux installer inside the Ubuntu shell.
+Installing on Windows (WSL 2) does not work at the moment; do not use it.
 
 ### Custom port
 
@@ -127,7 +121,7 @@ Requires a bot token, a channel ID, and your own Discord user ID. The user ID is
 ### Agent name
 
 ```
-Bot name [Marveen]:
+Bot name [Fleetward]:
 ```
 
 This becomes the tmux session name, the launchd/systemd service name, and the agent identifier (converted to lowercase ASCII with dashes). For example "My Assistant" → `my-assistant`.
@@ -197,7 +191,11 @@ On first run, the agent waits for pairing. Send a message to your bot in Telegra
 
 ## Re-running / updating
 
-The installer is idempotent: it does not overwrite existing files and preserves tokens. For updates, use `update.sh`:
+Running the installer again is not an update. It offers the current `BOT_NAME` as the default and keeps `MAIN_AGENT_ID`. It merges `.env` key by key: lines it does not write stay, `BRAND_NAME` and `SERVICE_ID` keep their value, and a skipped token or pairing does not clear the saved one. `WEB_PORT` keeps its `.env` value too, unless you pass `--port` or set the environment variable; without any of them it is 3420. The service units are named after the `SERVICE_ID` in `.env`, or after `MAIN_AGENT_ID` when there is none. `CLAUDE.md` is generated again from the template with no copy made first, so copy it aside before a re-run. `SOUL.md`, existing scheduled tasks and existing skills are kept.
+
+The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that is not letters, digits, dash and underscore starting with a letter or digit.
+
+For updates use `update.sh`:
 
 ```bash
 ./update.sh

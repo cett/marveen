@@ -16,7 +16,7 @@ Write-Host ""
 $RepoUrl = "https://github.com/cett/marveen"
 $RawInstallerUrl = "https://raw.githubusercontent.com/cett/marveen/HEAD/install-linux.sh"
 # Product display name. Same reason as above; must match displayName in product.json (checked by the same test).
-$ProductName = "Marveen"
+$ProductName = "Fleetward"
 
 Write-Host "  ▐▛███▜▌   $ProductName" -ForegroundColor Cyan
 Write-Host " ▝▜█████▛▘  AI csapatod, ami fut amíg te alszol." -ForegroundColor Cyan

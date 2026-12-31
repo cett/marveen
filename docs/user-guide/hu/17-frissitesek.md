@@ -36,7 +36,7 @@ A sáv bezárható; a bezárás a böngészőben tárolódik (agonként külön)
 
 ## Claude Code frissítés
 
-A verzióállapot alatt egy **Claude Code** kártya mutatja, hogyan tartja magát naprakészen maga a `claude` bináris. Ez különbözik a fenti Marveen-frissítéstől. A kártya csak adminoknak látható.
+A verzióállapot alatt egy **Claude Code** kártya mutatja, hogyan tartja magát naprakészen maga a `claude` bináris. Ez különbözik a fenti rendszerfrissítéstől. A kártya csak adminoknak látható.
 
 - **Telepített / legfrissebb kiadott** -- a gépen futó verzió és a legújabb kiadott.
 - **Utolsó ellenőrzés** -- mikor futott utoljára a heti frissítő feladat, és hogyan végződött: frissítve, már a legfrissebb, visszatartva (rögzített verzió) vagy sikertelen.

@@ -1,7 +1,7 @@
-# Marveen - Felhasználói kézikönyv / User Guide
+# Felhasználói kézikönyv / User Guide
 
-Ez a kézikönyv a Marveen dashboard minden nézetét dokumentálja, magyar és angol nyelven.
-This guide documents every view of the Marveen dashboard, in Hungarian and English.
+Ez a kézikönyv a dashboard minden nézetét dokumentálja, magyar és angol nyelven.
+This guide documents every view of the dashboard, in Hungarian and English.
 
 ---
 

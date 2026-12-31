@@ -9,7 +9,7 @@ A telepítés egyetlen paranccsal indul. A varázsló végigvezet az összes be�
 ## 1. A repo klónozása
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ```
 
@@ -29,13 +29,7 @@ A szkript automatikusan felismeri az operációs rendszert, és a megfelelő tel
 
 ### Windows
 
-PowerShell-ben (rendszergazda nem szükséges, de a WSL telepítéshez igen):
-
-```powershell
-.\install-windows.ps1
-```
-
-A szkript ellenőrzi a WSL 2 jelenlétét, telepíti az Ubuntu-t, ha hiányzik, majd az Ubuntu shellben folytatja a Linux-os telepítővel.
+A Windows (WSL 2) telepítés jelenleg nem működik, ne használd.
 
 ### Egyéni port
 
@@ -127,7 +121,7 @@ Bot token, csatorna ID és a saját Discord user ID szükséges. Az utóbbit a p
 ### Az ágens neve
 
 ```
-Bot neve [Marveen]:
+Bot neve [Fleetward]:
 ```
 
 Ez lesz a tmux munkamenet neve, a launchd/systemd service neve és az ágens azonosítója (ASCII, kisbetűs, kötőjeles formátumra alakítva). Például "My Assistant" -> `my-assistant`.
@@ -197,7 +191,11 @@ Az első futtatáskor az ágens vár a párosításra. Küldj egy üzenetet a bo
 
 ## Újrafuttatás / frissítés
 
-A telepítő idempotens: meglévő fájlokat nem írja felül, a tokeneket megtartja. Frissítéshez az `update.sh` ajánlott:
+A telepítő újrafuttatása nem frissítés. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `.env`-et kulcsonként fésüli össze: az általa nem írt sorok megmaradnak, a `BRAND_NAME` és a `SERVICE_ID` megtartja az értékét, a kihagyott token vagy párosítás pedig nem törli a mentettet. A `WEB_PORT` is megtartja a `.env`-ben lévő értékét, hacsak nem adsz meg `--port` kapcsolót vagy környezeti változót; ha egyik sincs, 3420 lesz. A szolgáltatás-egységek nevét a `.env` `SERVICE_ID` értéke adja, ennek hiányában a `MAIN_AGENT_ID`. A `CLAUDE.md` a sablonból újra elkészül, és előtte nem készül róla másolat, ezért újrafuttatás előtt mentsd el. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
+
+A telepítő üzenettel leáll, ha a bot neve idézőjelet, aposztrófot, kisebb- vagy nagyobb jelet, és-jelet, dollárjelet, visszacsatoló aposztrófot, backslasht vagy sortörést tartalmaz, illetve ha a `.env`-ben lévő `MAIN_AGENT_ID` nem csak betűből, számból, kötőjelből és aláhúzásból áll, betűvel vagy számmal kezdve.
+
+Frissítéshez az `update.sh` való:
 
 ```bash
 ./update.sh
