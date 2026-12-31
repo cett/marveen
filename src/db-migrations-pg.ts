@@ -160,6 +160,21 @@ export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, 
   const shippedMax = Math.max(0, ...files.map((f) => f.version))
   const appliedMax = Math.max(0, ...applied.keys())
   const base = { orphans, missing, shippedMax, appliedMax }
+  // The signature of an OLD chain under a NEW baseline: this build ships a file 1 whose checksum differs from the applied
+  // row 1, and the database has applied versions this build does not ship. Without this check the answer would be "a
+  // migration is immutable", which tells the operator nothing about what to do. This refusal names the situation; no
+  // override applies, and nothing is written.
+  const first = byVersion.get(1)
+  const firstApplied = applied.get(1)
+  if (first && firstApplied && firstApplied.checksum !== first.checksum && orphans.length > 0) {
+    return {
+      ...base,
+      state: 'DIVERGED',
+      problem: `this database holds the old migration chain (${applied.size} applied migrations, up to ${appliedMax}): this build ships ` +
+        `a new baseline at migration ${first.version} (${first.path}). Do not start this build on this database; the move to a fresh ` +
+        'database is the owner\'s cutover step. No override applies.',
+    }
+  }
   for (const row of applied.values()) {
     const file = byVersion.get(row.version)
     if (file && row.checksum !== file.checksum) {
