@@ -11,9 +11,9 @@ The system runs natively — no Docker, no containers. The installer handles mos
 | Ubuntu 22.04 / 24.04 | Full support |
 | Debian 12+ | Full support |
 | Fedora 40+ / Nobara / RHEL 9+ | Full support |
-| Windows 11 | Requires WSL 2 + Ubuntu (see below) |
+| Windows 11 | Does not work at the moment (see below) |
 
-> **Windows:** the system runs inside Ubuntu under WSL 2. The `install-windows.ps1` script installs WSL and Ubuntu, then continues with the Linux installer inside Ubuntu. Every subsequent step happens in the Ubuntu shell.
+> **Windows:** installing on Windows (WSL 2) does not work at the moment; do not use it.
 
 ## Required prerequisites
 

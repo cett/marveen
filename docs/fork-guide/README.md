@@ -27,7 +27,8 @@ Telepítési és üzemeltetési útmutató a rendszer saját példányának futt
 git clone https://github.com/Szotasz/marveen.git
 cd marveen
 ./install.sh          # macOS / Linux
-# .\install-windows.ps1  # Windows (PowerShell)
 ```
+
+A Windows (WSL 2) telepítés jelenleg nem működik, ne használd. / Installing on Windows (WSL 2) does not work at the moment; do not use it.
 
 Dashboard: `http://localhost:3420`

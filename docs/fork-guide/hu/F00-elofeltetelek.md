@@ -11,9 +11,9 @@ A rendszer natív módon fut: nincs Docker, nincs konténer. A telepítő elvég
 | Ubuntu 22.04 / 24.04 | Teljes körű támogatás |
 | Debian 12+ | Teljes körű támogatás |
 | Fedora 40+ / Nobara / RHEL 9+ | Teljes körű támogatás |
-| Windows 11 | WSL 2 + Ubuntu szükséges (lásd lent) |
+| Windows 11 | Jelenleg nem működik (lásd lent) |
 
-> **Windows:** a rendszer WSL 2 alatt fut Ubuntu-ban. A `install-windows.ps1` szkript telepíti a WSL-t és az Ubuntu-t, majd az Ubuntu-ban folytatja a Linux-os telepítővel. A telepítés minden lépése az Ubuntu shellben zajlik.
+> **Windows:** a Windows (WSL 2) telepítés jelenleg nem működik, ne használd.
 
 ## Kötelező előfeltételek
 

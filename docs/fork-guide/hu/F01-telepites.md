@@ -29,13 +29,7 @@ A szkript automatikusan felismeri az operációs rendszert, és a megfelelő tel
 
 ### Windows
 
-PowerShell-ben (rendszergazda nem szükséges, de a WSL telepítéshez igen):
-
-```powershell
-.\install-windows.ps1
-```
-
-A szkript ellenőrzi a WSL 2 jelenlétét, telepíti az Ubuntu-t, ha hiányzik, majd az Ubuntu shellben folytatja a Linux-os telepítővel.
+A Windows (WSL 2) telepítés jelenleg nem működik, ne használd.
 
 ### Egyéni port
 

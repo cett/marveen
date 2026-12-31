@@ -29,13 +29,7 @@ The script detects your operating system and launches the appropriate installer:
 
 ### Windows
 
-In PowerShell (admin not required, but WSL installation does need it):
-
-```powershell
-.\install-windows.ps1
-```
-
-The script checks for WSL 2, installs Ubuntu if missing, then continues with the Linux installer inside the Ubuntu shell.
+Installing on Windows (WSL 2) does not work at the moment; do not use it.
 
 ### Custom port
 
