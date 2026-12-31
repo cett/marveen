@@ -450,13 +450,6 @@ if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
       [[ -z "${f}" ]] && continue
       rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
       echo "backup: pruned $(basename "${f}")"
-      # The database dump of the same run goes with its archive. The archives and the dumps are counted apart (a run whose
-      # dump failed has an archive and no dump), so pruning each set by its own count could keep a dump whose archive is gone.
-      stamp="$(basename "${f}")"; stamp="${stamp#claudeclaw-}"; stamp="${stamp%.tar.gz}"
-      if [[ "${stamp}" =~ ^[0-9]{8}-[0-9]{6}$ ]] && [[ -f "${BACKUP_DIR}/marveen-${stamp}.dump" ]]; then
-        rm -f "${BACKUP_DIR}/marveen-${stamp}.dump" "${BACKUP_DIR}/marveen-${stamp}.dump.sha256"
-        echo "backup: pruned marveen-${stamp}.dump"
-      fi
     done
     # Database dumps follow the same count and the same rule: pruned only in a run that prunes the archives.
     list_own_dumps | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
