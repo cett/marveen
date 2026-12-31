@@ -13,9 +13,9 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 const put = (name: string, sql = 'SELECT 1;'): void => { writeFileSync(join(dir, name), sql) }
 
 describe('loadPgMigrationFiles', () => {
-  it('reads the real directory: the baseline first, then the twins, in version order', () => {
+  it('reads the real directory: the one-file chain, the baseline as version 1 and nothing else', () => {
     const files = loadPgMigrationFiles()
-    expect(files.map((f) => f.version).slice(0, 2)).toEqual([1, 2])
+    expect(files.map((f) => f.version)).toEqual([1])
     expect(files[0]!.path).toContain('0001_baseline.sql')
     expect(DEFAULT_PG_MIGRATIONS_DIR).toContain('migrations-pg')
   })
