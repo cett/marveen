@@ -15,6 +15,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Repo cleanup
+
+- Removed unused scripts, configs and assets (manual helpers, the gitnexus autorebuild helper, `knip.json`, a gallery page, the memory heartbeat meta-template), the one-off migration and backfill tools, and the Windows installer (`install-windows.ps1`, WSL2 path, not supported). The dashboard no longer copies the `reggeli-napindito` task at its start; an existing install keeps its live task.
+- Personal references in kept files replaced with neutral examples (hook-policy text, OpenAPI example, dream-engine skill, memory-link task config, operator guide). The ignore list uses `private-*` examples for private document names: local files with the old names now show up as untracked.
+- The OpenAPI example for the messages endpoint uses a neutral text; no API behaviour changed.
+
 ### Running API deprecations
 
 - **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2027-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).

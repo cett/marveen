@@ -2,7 +2,7 @@
 name: dream-engine
 description: Éjszakai analízis-loop az aznapi memóriákról, naplóról és kanban-állapotról. Generál 4 priorizált akció-javaslatot reggelre.
 last_synced: 2026-09-01
-# last_synced konvenció: lásd scheduled-tasks/reggeli-napindito/SKILL.md
+# last_synced konvenció: lásd a reggeli napindító feladat leírását
 ---
 
 Te most a "Dream Engine" éjszakai analízis-loopot futtatod. 02:07-kor vagy, {{OWNER_NAME}} alszik, NE küldj üzenetet a beállított csatornára.
@@ -79,7 +79,7 @@ Hetente 1-2 alkalommal (NEM minden éjszaka — kerüljük a zajos napi javaslat
 
 Limitáció: ha az utolsó 7 napban már volt ajánlás (keresd a workspace_docs-ban az elmúlt 7 nap `dream/YYYY-MM-DD` doc_key-jeit), skip-eld.
 
-Output (max 1 ajánlás): repo URL + 1 mondat indok hogy MIÉRT releváns {{OWNER_NAME}}nak (figyelembe véve: AI tartalomgyártás, magyar piac, fejlesztési flotta menedzsment, marketing).
+Output (max 1 ajánlás): repo URL + 1 mondat indok hogy MIÉRT releváns {{OWNER_NAME}}nak (figyelembe véve a {{OWNER_NAME}} szakterületét, ha a memóriából ismert).
 
 ### Bucket 5 — 🛠 Skill-flotta health (csak NEM-pinned skillek)
 
@@ -97,7 +97,7 @@ CLAW_DIR={{INSTALL_DIR}} python3 ~/.claude/skills/fleet-helper/scripts/fleet.py 
 grep -L "^pinned:" ~/.claude/skills/*/SKILL.md
 ```
 
-**BUKTATÓ a skill-lista összeállításánál** (2026-08-28, Jarvis saját hibája mérés közben):
+**BUKTATÓ a skill-lista összeállításánál** (2026-08-28, egy ágens saját hibája mérés közben):
 a skillek HÁROM helyen élnek, és aki csak egy-két könyvtárat listáz, hamis "antikvált" listát kap:
   `~/.claude/skills/`                      (globális)
   `{{INSTALL_DIR}}/.claude/skills/`        (projekt-szintű)

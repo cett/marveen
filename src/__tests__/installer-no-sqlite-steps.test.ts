@@ -55,7 +55,6 @@ describe('install, check and start scripts', () => {
     'install-lang.sh',
     'install-linux.sh',
     'install-macos.sh',
-    'install-windows.ps1',
     'update.sh',
     'scripts/doctor.sh',
     'scripts/start.sh',
