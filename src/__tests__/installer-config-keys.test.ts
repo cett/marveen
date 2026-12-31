@@ -151,6 +151,8 @@ describe('DEBUG=1 (xtrace): the Claude auth values are not traced', () => {
 // Runtime cells for the secret-bearing blocks of install-linux.sh. Each block is cut out of the installer by its markers and
 // run in bash with a stub ok/warn and a stub claude on PATH; the whole installer is never run. The fake key and token are
 // test fixtures: they only ever go to the disposable install dir.
+// NOT RUN here: the token store step (store/.claude-oauth-token). Its shape check needs an sk-ant-oat01 fixture, which the
+// secret gate blocks, and the gate list is not changed for it. Its quiet pair is checked only by the structural cell above.
 const LINUX = join(ROOT, 'install-linux.sh')
 const FAKE_KEY = 'FAKEAPIKEY-0123456789abcdef'
 const FAKE_TOKEN = 'FAKEOAUTHTOKEN-0123456789abcdef'
