@@ -38,7 +38,9 @@ const mocks = vi.hoisted(() => ({
   homedir: vi.fn().mockReturnValue('/tmp/onboarding-full-test-no-such-home'),
 }))
 
-vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: SANDBOX }))
+// Not the shipped name, so the status probe's fallback is seen to come from product.json.
+vi.mock('../product.js', () => ({ PRODUCT: { displayName: 'Acme Suite', repoUrl: 'https://github.com/owner-a/repo-a' } }))
+vi.mock('../paths.js',async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: SANDBOX }))
 vi.mock('../config.js', () => ({
   PROJECT_ROOT: SANDBOX,
   STORE_DIR: SANDBOX,
@@ -127,7 +129,7 @@ describe('GET /api/onboarding/status', () => {
     expect(out.status).toBe(200)
     expect(out.body).toMatchObject({
       identityConfirmed: false,
-      currentAgentName: 'Marveen',
+      currentAgentName: 'Acme Suite',
       currentOwnerName: '',
       claudeAuthPresent: false,
       agentsRunning: false,

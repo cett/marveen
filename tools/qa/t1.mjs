@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // tools/qa/t1.mjs -- the T1 gate run in one command.
 //
-// Today a QA agent runs this by hand for every PR: tsc, the readme fork-diff check, 5 ratchets, the async
+// Today a QA agent runs this by hand for every PR: tsc, the readme fork-diff check, 6 ratchets, the async
 // lint of src, the async lint ratchet of the tests, and the full vitest suite (plus a second, override-free
 // run of whatever test file failed, because two tests are only green outside an isolated store). This script
 // is that table, one command, one JSON report. Nothing here replaces a person's judgment: it runs the
@@ -247,6 +247,7 @@ function vitestStep(ctx) {
 const DEFAULT_PROFILE = [
   { id: 'typecheck', label: 'tsc --noEmit', covers: [{ job: 'build-checks', name: 'Type check' }], run: (ctx) => run('npm', ['run', 'typecheck'], { root: ctx.root }) },
   { id: 'readme-fork-diff', label: 'README fork-diff status', covers: [{ job: 'build-checks', name: 'Check README fork-diff status is fresh' }], run: pyStep('scripts/readme-fork-diff-check.py') },
+  { id: 'brand-ratchet', label: 'Brand name ratchet', covers: [{ job: 'build-checks', name: 'Brand name ratchet' }], run: pyStep('scripts/brand-ratchet.py') },
   { id: 'db-outside-sql-ratchet', label: 'Raw SQL outside the db layer ratchet', covers: [{ job: 'gates', name: 'Raw SQL outside the db layer ratchet' }], run: pyStep('scripts/db-outside-sql-ratchet.py') },
   { id: 'log-message-literal-ratchet', label: 'Log message literal ratchet', covers: [{ job: 'gates', name: 'Log message literal ratchet' }], run: pyStep('scripts/log-message-literal-ratchet.py') },
   { id: 'gmail-send-route-ratchet', label: 'Gmail send route ratchet', covers: [{ job: 'gates', name: 'Gmail send route ratchet' }], run: pyStep('scripts/gmail-send-route-ratchet.py') },

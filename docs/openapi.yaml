@@ -1,10 +1,10 @@
 openapi: 3.1.0
 
 info:
-  title: Marveen Dashboard API
+  title: Fleet Dashboard API
   version: 1.0.0
   description: |
-    Internal REST API for the Marveen fleet dashboard and inter-agent communication.
+    Internal REST API for the fleet dashboard and inter-agent communication.
     All endpoints require a Bearer token (`store/.dashboard-token`).
 
     **Tiers**

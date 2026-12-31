@@ -1,7 +1,7 @@
 /**
  * "Fleet-only agents" tenant-isolation policy.
  *
- * The Marveen HTTP API enforces `WHERE tenant_id = ...` on its own data (see
+ * The dashboard HTTP API enforces `WHERE tenant_id = ...` on its own data (see
  * the tenant-scoping work across src/web/routes/*.ts), but an EXTERNAL MCP
  * server (GitHub, GitLab, Hetzner, a filesystem server, GA4...) has no
  * tenant_id concept at all -- there is no query to filter. Handing an agent

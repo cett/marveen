@@ -242,7 +242,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
   if (setupMatch && method === 'POST') {
     const [name, provider] = setupMatch
     const isMain = name === MAIN_AGENT_ID
-    // Marveen lives at PROJECT_ROOT, not under agents/marveen/ -- skip the
+    // The main agent lives at PROJECT_ROOT, not under agents/<id>/ -- skip the
     // dir check for the main agent and route writes to ~/.claude/channels/.
     if (!isMain && !existsSync(agentDir(name))) { json(res, { error: 'not_found', hint: 'Agent not found' }, 404); return true }
 
@@ -300,7 +300,7 @@ export async function tryHandleAgentsChannels(ctx: RouteContext): Promise<boolea
 
     // Discord-specific channelId guard: the dashboard ships the channel where
     // the bot will post by default; without it the plugin spins up but cannot
-    // resolve a default channel, and on the main Marveen agent the missing
+    // resolve a default channel, and on the main agent the missing
     // value would still trigger hardRestartMarveenChannels and bounce the
     // live session for no useful reason. Reject before any state write.
     if (provider === 'discord') {
