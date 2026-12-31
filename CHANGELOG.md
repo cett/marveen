@@ -21,6 +21,12 @@ Earlier entries are in the git history of this file.
 - Personal references in kept files replaced with neutral examples (hook-policy text, OpenAPI example, dream-engine skill, memory-link task config, operator guide). The ignore list uses `private-*` examples for private document names: local files with the old names now show up as untracked.
 - The OpenAPI example for the messages endpoint uses a neutral text; no API behaviour changed.
 
+### Optional mail and document connectors
+
+- Removed `scripts/support-mail/` (IMAP/SMTP tooling for one install's support mailbox). An install that used it must copy the folder out of the checkout **before** updating: the update deletes the tracked files. The send gates match on the program name, so a copy kept elsewhere stays gated.
+- Microsoft 365 mail and Google Docs are optional connectors: each is off until its credential file exists, says so in one line, and has a setup guide (`docs/m365-mail.md`, `docs/google-docs.md`).
+- `gdocs.py auth-exchange` no longer prints the token response when the exchange fails, and it creates the token file owner-only.
+
 ### Running API deprecations
 
 - **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2027-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
