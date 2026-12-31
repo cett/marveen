@@ -443,6 +443,15 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
         mock_subprocess.run.return_value.stdout = "agent-zack\n"
         self.assertFalse(hook._is_coordinator_push_allowed())
 
+    @patch.dict(os.environ, {"MARVEEN_COORDINATOR_PUSH_ALLOWED": "1"}, clear=False)
+    @patch.object(hook, "subprocess")
+    @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
+    def test_old_env_name_does_not_grant(self, _main_id, mock_subprocess):
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
+        mock_subprocess.run.return_value.returncode = 0
+        mock_subprocess.run.return_value.stdout = "agent-a\n"
+        self.assertFalse(hook._is_coordinator_push_allowed())
+
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from timing_budget import CUTOFF_SEC, LINEAR_CEILING_SEC, best_of, describe  # noqa: E402

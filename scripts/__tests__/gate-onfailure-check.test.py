@@ -123,7 +123,7 @@ class CheckTest(unittest.TestCase):
     def test_the_main_agent_id_comes_from_the_environment_then_dotenv_then_the_default(self):
         saved = os.environ.pop("MAIN_AGENT_ID", None)
         try:
-            self.assertEqual(MOD.main_agent_id(self.root), "marveen")
+            self.assertEqual(MOD.main_agent_id(self.root), "fleetward")
             self.write(os.path.join(self.root, ".env"), "A=1\nMAIN_AGENT_ID=\"jarvis\"\n")
             self.assertEqual(MOD.main_agent_id(self.root), "jarvis")
             os.environ["MAIN_AGENT_ID"] = "other"
@@ -309,6 +309,19 @@ class WorkerTest(unittest.TestCase):
         # another main id: its own folders, not the first one's
         res = self.run_env(main="main-b")
         self.assertNotIn("worker .main-b-worker", [r["subject"] for r in self.workers(res)])
+
+    def test_the_old_worker_dir_variables_add_no_worker_home(self):
+        # the pre-rename names are dead, from the environment and from .env; the FLEET_ names are read above
+        self.project(settings(gate()))
+        slow = os.path.join(self.tmp.name, "old-name-slow")
+        fast = os.path.join(self.tmp.name, "old-name-fast")
+        for d in (slow, fast):
+            os.makedirs(os.path.join(d, ".claude-config"))
+        res = self.run_env({"MARVEEN_WORKER_DIR": slow, "MARVEEN_WORKER_DIR_FAST": fast})
+        self.assertEqual(self.workers(res), [])
+        self.write(os.path.join(self.root, ".env"),
+                   "MARVEEN_WORKER_DIR=\"%s\"\nMARVEEN_WORKER_DIR_FAST=\"%s\"\n" % (slow, fast))
+        self.assertEqual(self.workers(self.run_env({})), [])
 
     def test_the_derived_homes_of_the_main_id_are_checked_even_without_a_config_dir(self):
         # workerHomeFor(main, slow|fast): a home that exists but has no .claude-config yet is a worker that was never

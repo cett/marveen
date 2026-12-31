@@ -358,6 +358,18 @@ describe('the hook end to end, and where it is wired', () => {
     expect(paths).toContain(join(dirname(real), 'store', '.egress-allowlist-cache.json'))
     expect(set.entries.every((e: { real: string }) => e.real.startsWith(dirname(real) + '/'))).toBe(true)
   })
+  it('only FLEET_STORE_DIR adds a second store to the set, MARVEEN_STORE_DIR has no effect', () => {
+    const other = join(wt, 'other-store')
+    const added = (name: string) => {
+      vi.stubEnv('FLEET_STORE_DIR', '')
+      vi.stubEnv(name, other)
+      try {
+        return protectedSet({}).entries.some((e: { real: string }) => e.real.endsWith(join('other-store', 'egress-vendor-hosts.json')))
+      } finally { vi.unstubAllEnvs() }
+    }
+    expect(added('MARVEEN_STORE_DIR')).toBe(false)
+    expect(added('FLEET_STORE_DIR')).toBe(true)
+  })
   it('the decision function takes no tool but Bash and the four file tools into account', () => {
     expect(bashProtectedDecision('ls', { ...opts(root) })).toEqual({ deny: false })
     expect(gateDecision('Read', { file_path: join(root, 'scripts', 'self-pace-gate.mjs') }, opts(root))).toEqual({ deny: false })

@@ -302,7 +302,7 @@ fi
 
 # 5p. the probe runs under the C locale: a translated refusal would read as "not tested"
 run_url "postgresql://app-user:placeholder-secret@db.invalid:5432/marveen"
-if grep -q -- 'LC_ALL=C PGPASSFILE=/nonexistent/marveen-doctor-no-pgpass -X -w -h db.invalid -p 5432' "$STUB_LOG" && ! grep -q 'dev/null' "$STUB_LOG"; then
+if grep -q -- 'LC_ALL=C PGPASSFILE=/nonexistent/fleetward-doctor-no-pgpass -X -w -h db.invalid -p 5432' "$STUB_LOG" && ! grep -q 'dev/null' "$STUB_LOG"; then
   pass "the probe runs with LC_ALL=C and a PGPASSFILE that does not exist"
 else
   fail "the probe runs with LC_ALL=C and a missing PGPASSFILE" "an 'LC_ALL=C PGPASSFILE=/nonexistent/... -X -w -h db.invalid -p 5432' stub line, no /dev/null" "$(cat "$STUB_LOG" 2>/dev/null)"
@@ -430,6 +430,32 @@ if printf '%s' "$PG_LINES" | grep -q 'must be 0600' && printf '%s' "$PG_LINES" |
   pass "a symlinked .env whose target is 0644 fails"
 else
   fail "a symlinked .env whose target is 0644 fails" "a 'must be 0600' line naming mode 644" "$PG_LINES"
+fi
+
+# 8. the pre-rename names are dead (the FLEET_ cells above show the new ones are read)
+rm -f "$ROOT/.env"
+# 8a. old URL keys in .env: the PostgreSQL env check does not see them
+run_doctor "$(printf 'MARVEEN_PG_URL=%s\nMARVEEN_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 644
+if [ -z "$PG_LINES" ]; then
+  pass "the old URL keys in .env are not read"
+else
+  fail "the old URL keys in .env are not read" "no PostgreSQL line" "$PG_LINES"
+fi
+
+# 8b. old URL name in the environment: the pg_hba check reads .env as before; 8c. the old role names are not probed
+: > "$STUB_LOG"
+export MARVEEN_PG_URL="$SECRET"
+run_hba clean refused f
+unset MARVEEN_PG_URL
+if ! printf '%s' "$HBA_LINES" | grep -q 'is set in the environment' && grep -q 'fleet_owner' "$STUB_LOG"; then
+  pass "the old URL name in the environment does not stop the pg_hba check"
+else
+  fail "the old URL name in the environment does not stop the pg_hba check" "the probes ran from .env" "$HBA_LINES"
+fi
+if grep -q 'fleet_backup' "$STUB_LOG" && ! grep -qE 'marveen_(owner|backup|drill)' "$STUB_LOG"; then
+  pass "only the fleet_ roles are probed"
+else
+  fail "only the fleet_ roles are probed" "fleet_ roles, no old role" "$(grep -oE '(fleet|marveen)_(owner|backup|drill)' "$STUB_LOG" | sort -u | tr '\n' ' ')"
 fi
 
 echo "PASS=$PASS FAIL=$FAIL"
