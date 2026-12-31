@@ -19,8 +19,7 @@ hook's `hookSpecificOutput.additionalContext` -- the same injection channel
 scripts/hooks/ledger-replay.py and taskstate-replay.py already use, just for
 PostToolUse instead of SessionStart. The READS that feed the threshold and the
 HANDOFF come only from POST /api/v1/hooks/watchdog-facts (see the PostgreSQL
-paragraph below); this hook opens no database. (An earlier version read the local
-SQLite file on a SQLite install; that branch is gone, PostgreSQL is the only data
+paragraph below); this hook opens no database. (PostgreSQL is the only data
 path, and an install that is not on PostgreSQL gets a silent no-op.) A HANDOFF only actually fires (and only then logs a row) when
 should_emit_handoff()'s dedup gate says so -- first crossing, a pct-band
 change, a same-band pct drop (compact/reset), or a real content change once
@@ -39,7 +38,7 @@ actually landing and no double-compact slipping through, before that
 decision was on the table. Phase 4 has since happened -- both
 context-compact-monitor.sh and this interlock stamp are retired (the stamp
 had no reader left once the heartbeat was gone; re-introducing a file-based
-dedup for the watchdog itself would run against the store/*.json -> SQLite
+dedup for the watchdog itself would run against the store/*.json -> database
 migration direction, so it was dropped rather than repurposed), and with it
 the now-purposeless validation counter and its `GET /api/hook-audit/watchdog-cycles`
 route. The hook_audit_log 'handoff' rows themselves stay -- they are the
@@ -108,7 +107,7 @@ as tool-log-capture.py): fail/timeout/crash -> SILENT PASS, exit 0 always.
 This is observability + best-effort continuity, not a gate -- it must never
 block a tool call.
 
-PostgreSQL is the ONLY data path (H1 + H2a, and the removal of the SQLite branch): this hook NEVER opens a database file
+PostgreSQL is the ONLY data path (H1 + H2a): this hook NEVER opens a database file
 (and resolves no tenant itself): every read and every write goes to the dashboard. When the install is not on PostgreSQL
 (hook_pg_mode.pg_mode() false) main() is a silent no-op: exit 0, no write anywhere (no file, no spool, no stderr line),
 because telemetry and context injection must never block or noise a tool call. ONE record call per PostToolUse (POST /api/v1/hooks/watchdog-record) carries the token_usage row,
@@ -116,7 +115,7 @@ the agent.turn / model.call spans and the stale-turn close, and answers the cont
 when a write failed: the writes are best-effort telemetry and must not cost the agent its HANDOFF). Only once the context
 is past CONTEXT_PCT_THRESHOLD, and the call is not a spawned sub-agent's: the dedup read (`want: prior_handoff` on
 /api/v1/hooks/watchdog-facts), the decision, the HANDOFF facts (`want: handoff`, the agent's own tenant context), the
-injection, and the audit row (POST /api/v1/hook-audit). There is no fallback to SQLite after a route error: a wrong
+injection, and the audit row (POST /api/v1/hook-audit). There is no fallback after a route error: a wrong
 state injected at the moment the context is nearly full is worse than no injection. A failed record call has no
 threshold, so the HANDOFF path is skipped for this call; a failed dedup read injects NOTHING (it must not fail open to
 "emit on every call": the "no prior row means emit" rule below is for an ANSWER of null only); a failed facts call
@@ -124,8 +123,7 @@ injects nothing and writes NO audit row (a row means "actually emitted"); an aud
 injected leaves the row missing and the next call may emit again, accepted and logged as one line on stderr. This hook
 runs on EVERY tool call, so the route calls share a SHORT budget (WATCHDOG_ROUTE_DEADLINE_S in total, ONE attempt, no
 retry; a refused connection returns at once), unlike the tenant gates' 7.5 s. The hook imports no database driver and
-reads no credential: the route is the point (a DB password must not enter every agent's shell). Nothing of the
-old SQLite file is carried over (continuity in PG starts at the deploy). Exit 0 always.
+reads no credential: the route is the point (a DB password must not enter every agent's shell). Exit 0 always.
 """
 from __future__ import annotations  # `X | None` annotations: python3 can be the macOS system 3.9
 import sys
@@ -854,7 +852,7 @@ def main():
 
     # PostgreSQL is the only data path: every read and write is the dashboard's (see main_pg and the module docstring).
     # Not on PostgreSQL: a no-op. Telemetry and context injection never block a tool call, so this is silent: no write
-    # anywhere (no SQLite file, no spool, no stderr line), exit 0.
+    # anywhere (no file, no spool, no stderr line), exit 0.
     if hook_pg_mode.pg_mode():
         main_pg(agent_id, session_id, transcript_path, tool_name, cc_subagent_uuid, ev, tokens)
     sys.exit(0)

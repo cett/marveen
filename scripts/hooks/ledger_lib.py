@@ -83,6 +83,25 @@ def owner_name():
     return "A felhasználó"
 
 
+def owner_chat_id():
+    """The owner's Telegram chat id: the ONE private-chat id on the DM allowlist of this session's channel
+    (access.json, where the plugin reads it). None when the file cannot name exactly one such id: then no
+    inbound row is the owner's (ledger-capture.py and ledger-replay.py)."""
+    state = os.environ.get("TELEGRAM_STATE_DIR")
+    if not state:  # an empty value must not mean "access.json of whatever directory the hook runs in"
+        state = os.path.join(os.path.expanduser("~"), ".claude", "channels", "telegram")
+    try:
+        with open(os.path.join(state, "access.json"), encoding="utf-8") as f:
+            entries = json.load(f)["allowFrom"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], str):
+        only = entries[0]
+        if only.isascii() and only.isdigit() and only.strip("0"):  # a group id is negative
+            return only
+    return None
+
+
 def agent_id_from_cwd(cwd):
     """Which channel agent is this session? Derived from cwd so the hooks are
     generic across all three agents and never cross-contaminate:

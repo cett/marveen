@@ -11,10 +11,9 @@ even that fails it exits 2 so the prompt is refused instead of being served with
 
 One backend, the same policy (tenant_context_lib) and the same failure ladder:
   Not PostgreSQL  the hook has nothing to record the context in: it refuses the prompt (exit 2) and names the cause.
-                  The SQLite file is never opened.
   PostgreSQL      (hook_pg_mode.pg_mode(): the install is configured for it) the hook has no database driver. It asks the dashboard for the FACTS of the prompt's sources
                (POST /api/v1/hooks/tenant-facts, one call), decides with the same policy code, and records the
-               context through PUT /api/v1/hooks/tenant-context. There is no fallback to SQLite after a route error.
+               context through PUT /api/v1/hooks/tenant-context. There is no fallback after a route error.
                One shared deadline (hook_route.Deadline, 7.5 s) covers the whole run inside the 10 s harness timeout.
                A prompt with NO source marker at all is the local operator's: it resolves to the default tenant without
                any lookup, so a dashboard outage does not block the operator's plain prompt (the record still goes through the
@@ -82,8 +81,7 @@ def main():
     if hook_pg_mode.pg_mode():
         run_pg(agent_id, prompt, session_id)
     # Not PostgreSQL mode: PostgreSQL is the only data path, so there is nothing to record the tenant context in and
-    # nothing to invalidate. Fail closed in the only way a prompt hook can: refuse the prompt, naming the cause. The
-    # SQLite file is not opened.
+    # nothing to invalidate. Fail closed in the only way a prompt hook can: refuse the prompt, naming the cause.
     sys.stderr.write(NOT_PG_MESSAGE)
     sys.exit(2)
 
