@@ -1,6 +1,6 @@
 #!/bin/bash
-# Marveen - Rendszer költöztetés
-# Korábbi AI asszisztens rendszer átmigrálása Marveen-be
+# Rendszer költöztetés
+# Korábbi AI asszisztens rendszer átmigrálása ebbe a rendszerbe
 
 set -e
 

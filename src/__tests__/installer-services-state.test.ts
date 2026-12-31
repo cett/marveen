@@ -14,6 +14,8 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(__dirname, '..', '..')
 const MACOS = readFileSync(join(ROOT, 'install-macos.sh'), 'utf-8')
+// The banners carry the product name, which product.json owns: a rename must not turn these cells red or green by accident.
+const PRODUCT_NAME = (JSON.parse(readFileSync(join(ROOT, 'product.json'), 'utf-8')) as { displayName: string }).displayName
 
 function slice(from: string, to: string | null): string {
   const start = MACOS.indexOf(from)
@@ -104,7 +106,7 @@ describe('the closing section (real text from "# Done!" to the end, real strings
   it('ok: the success banner, no services block, exit 0', () => {
     const r = tail('ok', {}, 'DASHBOARD_PID=1; CHANNELS_PID=2')
     expect(r.code).toBe(0)
-    expect(r.out).toContain('Marveen successfully installed!')
+    expect(r.out).toContain(`${PRODUCT_NAME} successfully installed!`)
     expect(r.out).not.toContain('NOT running')
     expect(r.out).not.toContain('A SZOLGÁLTATÁSOK NEM FUTNAK')
   })
@@ -112,8 +114,8 @@ describe('the closing section (real text from "# Done!" to the end, real strings
   it('down: no success banner; the state and the remedy are repeated last; exit 3', () => {
     const r = tail('down', {}, 'DASHBOARD_PID=; CHANNELS_PID=2')
     expect(r.code).toBe(3)
-    expect(r.out).not.toContain('Marveen successfully installed!')
-    expect(r.out).toContain('Marveen is installed, but its services are NOT running yet')
+    expect(r.out).not.toContain(`${PRODUCT_NAME} successfully installed!`)
+    expect(r.out).toContain(`${PRODUCT_NAME} is installed, but its services are NOT running yet`)
     const last = r.out.slice(r.out.lastIndexOf('A SZOLGÁLTATÁSOK NEM FUTNAK'))
     expect(last).toContain('com.test.dashboard: nem fut')
     expect(last).not.toContain('com.test.channels: nem fut')
@@ -132,7 +134,7 @@ describe('the closing section (real text from "# Done!" to the end, real strings
   it('an unknown state (the block never ran) is not reported as a failure', () => {
     const r = tail('unknown')
     expect(r.code).toBe(0)
-    expect(r.out).toContain('Marveen successfully installed!')
+    expect(r.out).toContain(`${PRODUCT_NAME} successfully installed!`)
   })
 })
 

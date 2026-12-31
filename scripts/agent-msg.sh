@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-msg.sh -- reliable inter-agent message send for the Marveen fleet.
+# agent-msg.sh -- reliable inter-agent message send for the fleet.
 #
 # WHY: the common `curl -s ... >/dev/null && echo sent` pattern is DANGEROUS -- curl exits 0 even when
 # the server REJECTED the request (401/400/5xx), producing a SILENT send failure: the recipient never

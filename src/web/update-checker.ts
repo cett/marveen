@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { PROJECT_ROOT } from '../config.js'
 import { TOOL_TIMEOUTS } from '../tool-timeouts.js'
+import { PRODUCT } from '../product.js'
+
+// owner/repo of the product repo (product.json). Used when origin is not a GitHub remote.
+const PRODUCT_REPO = PRODUCT.repoUrl.replace('https://github.com/', '')
 
 export interface UpdateCommit {
   sha: string
@@ -46,7 +50,7 @@ let updateStatusCache: UpdateStatus = {
   latest: '',
   behind: 0,
   commits: [],
-  remote: 'Szotasz/marveen',
+  remote: PRODUCT_REPO,
   lastChecked: 0,
 }
 
@@ -68,15 +72,19 @@ export function currentGitHead(): string {
 // the update check must compare against the same ref -- hardcoding `main` made
 // every non-release checkout (e.g. `develop`) report a phantom "new version"
 // that the update button could never deliver, while staying silent about the
-// commits that WERE coming. Falls back to `main` on a detached HEAD, which is
-// also the branch update.sh tells the operator to check out in that state.
+// commits that WERE coming. On a detached HEAD it follows the remote's default
+// branch (origin/HEAD), and only when the remote has none, `main`.
 export function trackedBranch(): string {
   try {
     const b = execFileSync('/usr/bin/git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: PROJECT_ROOT, timeout: 3000, encoding: 'utf-8' }).trim()
-    return b && b !== 'HEAD' ? b : 'main'
-  } catch {
-    return 'main'
-  }
+    if (b && b !== 'HEAD') return b
+  } catch { /* not a checkout: fall through to the remote default */ }
+  try {
+    const ref = execFileSync('/usr/bin/git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: PROJECT_ROOT, timeout: 3000, encoding: 'utf-8' }).trim()
+    const name = ref.replace(/^origin\//, '')
+    if (name && name !== ref) return name
+  } catch { /* no origin/HEAD: fall through */ }
+  return 'main'
 }
 
 export function parseGitHubRemote(): string {
@@ -86,7 +94,7 @@ export function parseGitHubRemote(): string {
     const m = url.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/i)
     if (m) return m[1]
   } catch { /* fall through */ }
-  return 'Szotasz/marveen'
+  return PRODUCT_REPO
 }
 
 type GhCompare = {

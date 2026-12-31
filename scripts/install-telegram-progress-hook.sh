@@ -39,7 +39,7 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)/hooks"
 # The watchdog unit/label name keys off SERVICE_ID, matching install-linux.sh's
 # ${SERVICE_ID}-dashboard/-channels units and the macOS com.${SERVICE_ID}.*
 # launchd labels. Derive it from the install .env so a renamed install
-# (BOT_NAME != Marveen) does NOT get an orphaned marveen-* unit left behind.
+# (BOT_NAME is not the product name) does NOT get an orphaned marveen-* unit left behind.
 INSTALL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # Read a single key from a .env file without sourcing it.
 # Sourcing executes the file: an unquoted value with spaces (e.g. OWNER_NAME=Foo Bar)
@@ -60,7 +60,8 @@ SERVICE_ID="$(read_env SERVICE_ID)"
 MAIN_AGENT_ID_ENV="$(read_env MAIN_AGENT_ID)"
 BOT_NAME="$(read_env BOT_NAME)"
 SERVICE_ID="${SERVICE_ID:-${MAIN_AGENT_ID_ENV:-marveen}}"
-BOT_NAME="${BOT_NAME:-Marveen}"
+PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$INSTALL_DIR/product.json" | head -1)"
+BOT_NAME="${BOT_NAME:-$PRODUCT_NAME}"
 
 # The daemon runs the repo copy directly -- no drift-prone ~/.claude/hooks copy.
 WATCHDOG="$SRC_DIR/telegram_progress_watchdog.py"

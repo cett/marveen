@@ -25,10 +25,11 @@ describe('macOS installer offers Discord with Linux parity', () => {
     expect(MAC).toContain('prompt_discord_user_id')
   })
 
-  it('persists them into the install .env', () => {
-    expect(MAC).toContain('env_keep_or_set DISCORD_BOT_TOKEN')
-    expect(MAC).toContain('env_keep_or_set DISCORD_CHANNEL_ID')
-    expect(MAC).toContain('env_keep_or_set OPERATOR_DISCORD_USER_ID')
+  it('persists them into the install .env (the merge is the shared installer_write_env in install-lang.sh)', () => {
+    expect(MAC).toMatch(/^installer_write_env$/m)
+    expect(LANG).toContain('env_keep_or_set DISCORD_BOT_TOKEN')
+    expect(LANG).toContain('env_keep_or_set DISCORD_CHANNEL_ID')
+    expect(LANG).toContain('env_keep_or_set OPERATOR_DISCORD_USER_ID')
   })
 
   it('writes the channel dir env and a pairing access.json', () => {

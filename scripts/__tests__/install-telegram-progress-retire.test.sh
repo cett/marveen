@@ -39,6 +39,8 @@ new_install() {
   mkdir -p "$1/scripts/hooks"
   cp "$REPO_ROOT/scripts/install-telegram-progress-hook.sh" "$REPO_ROOT/scripts/launchd-label.sh" "$1/scripts/"
   for f in $HOOK_FILES; do cp "$REPO_ROOT/scripts/hooks/$f" "$1/scripts/hooks/$f"; done
+  # The installer reads the product name from product.json, as in a real checkout.
+  cp "$REPO_ROOT/product.json" "$1/product.json"
   printf 'SERVICE_ID=%s\n' "$2" > "$1/.env"
 }
 
