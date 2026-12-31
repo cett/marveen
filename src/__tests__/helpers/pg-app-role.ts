@@ -24,7 +24,7 @@ export const APP_ROLE_DEFAULT_JOB = 'test-default-context'
 export const TEST_PG_ROLE_ENV = 'MARVEEN_TEST_PG_ROLE'
 
 /** The role the dashboard serves with; pg-test-db.ts creates it under this name. */
-export const PG_TEST_APP_ROLE = 'marveen_app'
+export const PG_TEST_APP_ROLE = 'fleet_app'
 
 /** `app` when MARVEEN_TEST_PG_ROLE=app, `admin` when it is unset or `admin`; any other value is an error (a typo must not run the superuser quietly). */
 export function testPgRole(env: NodeJS.ProcessEnv = process.env): 'admin' | 'app' {

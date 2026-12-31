@@ -64,9 +64,9 @@ describe('the PostgreSQL migration files are pinned', () => {
 
   it('the mutant: one appended byte in a pinned file is reported as changed, with the rule to follow', () => {
     const dir = scratchCopy()
-    appendFileSync(join(dir, '0015_kanban_phase_progress.sql'), '\n')
+    appendFileSync(join(dir, '0001_baseline.sql'), '\n')
     const v = pinViolations(pins, dir)
-    expect(v).toEqual([expect.stringMatching(/^0015_kanban_phase_progress\.sql changed: .*never change a pinned line, add a new migration/i)])
+    expect(v).toEqual([expect.stringMatching(/^0001_baseline\.sql changed: .*never change a pinned line, add a new migration/i)])
   })
 
   it('the mutant: a new file without a pin is reported as not pinned', () => {
@@ -77,7 +77,7 @@ describe('the PostgreSQL migration files are pinned', () => {
 
   it('the mutant: a pinned file that is removed is reported as missing', () => {
     const dir = scratchCopy()
-    unlinkSync(join(dir, '0014_agent_skills_home_tenant.sql'))
-    expect(pinViolations(pins, dir)).toEqual(['0014_agent_skills_home_tenant.sql is pinned but missing'])
+    unlinkSync(join(dir, '0001_baseline.sql'))
+    expect(pinViolations(pins, dir)).toEqual(['0001_baseline.sql is pinned but missing'])
   })
 })

@@ -45,13 +45,21 @@ afterEach(async () => {
 })
 
 describe('the real files', () => {
+  // the provisioning creates the two extensions before the first migration (docs/pg-provisioning.md, step 3); the baseline
+  // names unaccent in its text search configuration, so an empty database without them is refused at the preflight, not here
+  const provision = async () => {
+    await pool.query('CREATE EXTENSION unaccent')
+    await pool.query('CREATE EXTENSION vector')
+  }
   // the schema of this database is the snapshot (schema-snapshot.pg.test.ts): this cell only says the runner applies every file
   it('an empty database through the runner applies every shipped file, in version order (the runner is the path, not the harness)', async () => {
+    await provision()
     const result = await applyPgMigrations(pool)
     expect(result.applied).toEqual(loadPgMigrationFiles().map((f) => f.version))
   })
 
   it('records one schema_version row per file with its checksum, and the second run changes nothing', async () => {
+    await provision()
     const first = await applyPgMigrations(pool)
     const files = loadPgMigrationFiles()
     expect(await versions()).toEqual(files.map((f) => f.version))

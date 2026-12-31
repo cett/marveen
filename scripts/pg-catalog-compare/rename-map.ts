@@ -1,15 +1,20 @@
 // The declared map: a JSON file of
-//   { "renames": [ { section, from, to, reason } ], "replacements": [ { section, key, from, to, reason } ] }
+//   { "renames": [ { section, from, to, reason } ],
+//     "replacements": [ { section, key, from, to, reason } ],
+//     "removed": [ { section: "seed-rows", key, sha16, reason } ] }
 // `renames` maps a name of A to B's name (whole identifiers). `replacements` declares one row's value change, exact on
-// both sides (for a change a rename cannot express, such as a removed column default). Entries are the only differences
-// the run allows. The file is validated here, before any database is read.
-import { SECTIONS, type DeclaredReplacement, type RenameEntry } from './compare.js'
+// both sides (for a change a rename cannot express, such as a removed column default). `removed` declares one seed row of
+// A that B does not carry (a row that must not reach the baseline): it is found by its key and the sha16 of its text, so
+// the content is never written in the map. Entries are the only differences the run allows. The file is validated here,
+// before any database is read.
+import { SECTIONS, type DeclaredReplacement, type DeclaredRemoval, type RenameEntry } from './compare.js'
 
 const SECTION_SET: ReadonlySet<string> = new Set<string>(SECTIONS)
 
 export interface DeclaredMap {
   renames: RenameEntry[]
   replacements: DeclaredReplacement[]
+  removed: DeclaredRemoval[]
 }
 
 function requireText(e: Record<string, unknown>, at: string, fields: string[]): void {
@@ -60,5 +65,15 @@ export function parseRenameMap(doc: unknown): DeclaredMap {
     }
   })
 
-  return { renames, replacements }
+  const removed: DeclaredRemoval[] = (((d as { removed?: unknown }).removed ?? []) as unknown[]).map((raw, i) => {
+    const at = `removed entry ${i}`
+    if (typeof raw !== 'object' || raw === null) throw new Error(`${at}: must be an object`)
+    const e = raw as Record<string, unknown>
+    if (e.section !== 'seed-rows') throw new Error(`${at}: a removal names section "seed-rows" (got ${JSON.stringify(e.section)})`)
+    requireText(e, at, ['key', 'sha16', 'reason'])
+    if (!/^[0-9a-f]{16}$/.test(e.sha16 as string)) throw new Error(`${at}: "sha16" must be 16 lowercase hex characters`)
+    return { section: 'seed-rows', key: e.key as string, sha16: e.sha16 as string, reason: e.reason as string }
+  })
+
+  return { renames, replacements, removed }
 }

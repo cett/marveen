@@ -2,16 +2,14 @@
 // backend booted as the APP role (`npm run test:pg`). The cells run the real route handlers inside `runAsRequest` (the
 // context the web server gives the caller), the real skill regen and real files under a temp project, and read the result
 // through the admin pool, the oracle. Fixtures are neutral.
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
 import { Readable } from 'node:stream'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDbxBackend as setBackend } from '../../db/facade.js'
 import { runAsRequest } from '../../db/background-jobs.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
-import { applyPgMigrations } from '../../db-migrations-pg.js'
 import { answerRlsRefusal } from '../../web/rls-refusal-response.js'
 import type { RouteContext } from '../../web/routes/types.js'
 import { tryHandleSkills } from '../../web/routes/skills.js'
@@ -292,70 +290,5 @@ describe('the wall between tenants', () => {
     const out = await call('PUT', sqlPath('agent/agent-s/x'), agent('agent-s', 'co-a'), { content: md('x', 'x') })
     expect(out).toEqual({ status: 409, body: { error: 'conflict', hint: SHARED_AGENT_SKILL_HINT } })
     expect(await rowOf('agent/agent-s/x')).toBeUndefined()
-  })
-})
-
-describe('migration 0014: the existing agent skills move to the home tenant', () => {
-  const source = fileURLToPath(new URL('../../migrations-pg', import.meta.url))
-  let before: PgTestDb
-  let dir: string
-  beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'pg-before-0014-'))
-    for (const f of readdirSync(source)) if (f.endsWith('.sql') && f < '0014') cpSync(join(source, f), join(dir, f))
-    before = await createPgTestDb({ migrationsDir: dir })
-  })
-  afterAll(async () => { setBackend(db.appDbx()); await before.close(); rmSync(dir, { recursive: true, force: true }) })
-
-  it('moves rows and revisions, keeps shared and global ones fleet, leaves the content alone, the sequence goes on, and the reverse of the header undoes it', async () => {
-    await seedTenants(before)
-    const skill = (id: string, isGlobal = 0) => before.pool.query("INSERT INTO skills (id, name, content, tenant_id, is_global, updated_at) VALUES ($1, 'n', $2, 'fleet', $3, 7)", [id, `text of ${id}`, isGlobal])
-    const rev = (id: string, seq: number) => before.pool.query("INSERT INTO skill_revisions (skill_id, tenant_id, seq, action, content, author_kind) VALUES ($1, 'fleet', $2, 'create', 'old', 'system')", [id, seq])
-    for (const id of ['agent/agent-a/one', 'agent/agent-main/two', 'agent/agent-s/three', 'agent/Agent-A/four']) { await skill(id); await rev(id, 1) }
-    await skill('global/five', 1); await rev('global/five', 1)
-    await rev('agent/agent-b/deleted', 1); await rev('agent/agent-b/deleted', 2)
-
-    writeFileSync(join(dir, '0014_agent_skills_home_tenant.sql'), readFileSync(join(source, '0014_agent_skills_home_tenant.sql'), 'utf-8'))
-    await applyPgMigrations(before.ownerPool, { dir })
-
-    const tenants = async (sql: string) => Object.fromEntries((await before.pool.query(sql)).rows.map((r) => [r.id as string, r.tenant_id as string]))
-    const expected = { 'agent/agent-a/one': 'co-a', 'agent/agent-main/two': 'default', 'agent/agent-s/three': 'fleet', 'agent/Agent-A/four': 'fleet', 'global/five': 'fleet' }
-    expect(await tenants('SELECT id, tenant_id FROM skills')).toEqual(expected)
-    expect(await tenants('SELECT DISTINCT skill_id AS id, tenant_id FROM skill_revisions')).toEqual({ ...expected, 'agent/agent-b/deleted': 'co-b' })
-    expect((await before.pool.query("SELECT content, updated_at::int AS u FROM skills WHERE id = 'agent/agent-a/one'")).rows).toEqual([{ content: 'text of agent/agent-a/one', u: 7 }])
-
-    // the agent can now save the migrated skill, and a new skill on the deleted id continues its revision sequence
-    setBackend(before.appDbx())
-    // (no frontmatter: a new description would be queued for review, which is not what this cell is about)
-    expect((await call('PUT', sqlPath('agent/agent-a/one'), A, { content: 'after' })).status).toBe(200)
-    expect((await call('PUT', sqlPath('agent/agent-b/deleted'), B, { content: md('deleted', 'back') })).status).toBe(201)
-    const seq = (await before.pool.query("SELECT max(seq)::int AS m FROM skill_revisions WHERE skill_id = 'agent/agent-b/deleted'")).rows[0].m
-    expect(seq).toBe(3)
-
-    // the reverse block exactly as the header gives it, pasted by the OWNER (no superuser, row-level security forced on it)
-    const header = readFileSync(join(source, '0014_agent_skills_home_tenant.sql'), 'utf-8').split('\n')
-    const [first, last] = [header.indexOf('--   BEGIN;'), header.indexOf('--   COMMIT;')]
-    expect(first).toBeGreaterThan(-1)
-    expect(last).toBeGreaterThan(first)
-    const count = async (from: string) => (await before.pool.query(`SELECT count(*)::int AS n FROM ${from}`)).rows[0].n as number
-    const skillRows = await count("skills WHERE is_global = 0 AND id LIKE 'agent/%/%'")
-    const revisionRows = await count("skill_revisions WHERE skill_id LIKE 'agent/%/%'")
-    expect(Math.min(skillRows, revisionRows)).toBeGreaterThan(0)
-    // one query of several statements answers one result per statement
-    const results = await before.ownerPool.query(header.slice(first, last + 1).map((line) => line.replace(/^--/, '')).join('\n')) as unknown as { command: string; rowCount: number; rows: { count?: unknown }[] }[]
-    expect(results.filter((r) => r.command === 'UPDATE').map((r) => r.rowCount)).toEqual([skillRows, revisionRows])
-    // the two counts the header shows to the operator are the numbers to compare with
-    expect(results.filter((r) => r.command === 'SELECT' && r.rows[0]!.count !== undefined).map((r) => Number(r.rows[0]!.count))).toEqual([skillRows, revisionRows])
-    expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skills')).rows).toEqual([{ tenant_id: 'fleet' }])
-    expect((await before.pool.query('SELECT DISTINCT tenant_id FROM skill_revisions')).rows).toEqual([{ tenant_id: 'fleet' }])
-
-    // the version row of 14 is gone, as the header says it must be
-    expect(results.filter((r) => r.command === 'DELETE').map((r) => r.rowCount)).toEqual([1])
-
-    // the next deploy of the new build: 0014 runs again and the rows are in their home tenant again. The skill that the
-    // save above brought back on the deleted id is a live row of agent-b by now.
-    expect((await applyPgMigrations(before.ownerPool, { dir })).applied).toEqual([14])
-    const again = { ...expected, 'agent/agent-b/deleted': 'co-b' }
-    expect(await tenants('SELECT id, tenant_id FROM skills')).toEqual(again)
-    expect(await tenants('SELECT DISTINCT skill_id AS id, tenant_id FROM skill_revisions')).toEqual(again)
   })
 })

@@ -19,7 +19,7 @@ const BASELINE_FILE = path.join(PG_MIGRATIONS, '0001_baseline.sql')
 const BEGIN_MARK = '-- BEGIN GENERATED SEED'
 const END_MARK = '-- END GENERATED SEED'
 /** Row counts of the seed on a fresh database (the six seeded tables). A change to the seed block must change these on purpose. */
-const SEED_COUNTS = { autonomy_categories: 15, egress_allowlist: 206, model_profile_map: 4, otel_metrics_export_state: 1, system_config: 1, tenants: 1 }
+const SEED_COUNTS = { autonomy_categories: 15, egress_allowlist: 204, model_profile_map: 4, otel_metrics_export_state: 1, system_config: 1, tenants: 1 }
 
 /** What the unixepoch() function has to be, as a list of broken promises (empty = fine). The caller provides the transaction. */
 async function unixepochProblems(c: pg.ClientBase): Promise<string[]> {
@@ -165,7 +165,7 @@ describe('mutants (baseline file): a baseline text that loses or alters a seed r
 
   async function buildFrom(mutated: string): Promise<pg.Client> {
     dir = mkdtempSync(path.join(tmpdir(), 'marveen-seed-mutant-'))
-    for (const f of ['0001_baseline.sql', '0002_schedules_author.sql']) copyFileSync(path.join(PG_MIGRATIONS, f), path.join(dir, f))
+    for (const f of ['0001_baseline.sql']) copyFileSync(path.join(PG_MIGRATIONS, f), path.join(dir, f))
     writeFileSync(path.join(dir, '0001_baseline.sql'), mutated)
     built = await createPgTestDb({ migrationsDir: dir })
     builtProbe = new pg.Client({ connectionString: built.url })
@@ -186,9 +186,14 @@ describe('mutants (baseline file): a baseline text that loses or alters a seed r
   afterAll(tearDown)
 
   it('the unixepoch() function removed from the baseline text is reported', async () => {
-    const c = await buildFrom(baselineText.replace(/CREATE FUNCTION unixepoch\(\)[\s\S]*?\$\$;\n/, ''))
+    // the function and its owner statement (pg_dump writes the owner as a separate ALTER; the chain did not)
+    const withoutFn = baselineText
+      .replace(/CREATE FUNCTION (?:public\.)?unixepoch\(\)[\s\S]*?\$\$;\n/, '')
+      .replace(/ALTER FUNCTION (?:public\.)?unixepoch\(\) OWNER TO [^;]+;\n/, '')
+    const c = await buildFrom(withoutFn)
     try {
-      expect(baselineText).toMatch(/CREATE FUNCTION unixepoch\(\)/)
+      // pg_dump writes the function with its schema (public.unixepoch); the chain wrote it bare. Both are the same function.
+      expect(baselineText).toMatch(/CREATE FUNCTION (?:public\.)?unixepoch\(\)/)
       expect(await rolledBack(c, () => unixepochProblems(c))).toEqual(['expected exactly one unixepoch() in the schema, found 0'])
     } finally {
       await tearDown()
@@ -211,9 +216,10 @@ describe('mutants (baseline file): a baseline text that loses or alters a seed r
   })
 
   it('mutant: a column default back on the rounding cast is reported by the behaviour cell and the text cell', async () => {
+    // the tenants table of the baseline (pg_dump layout): `created_at bigint DEFAULT <expr> NOT NULL,` then `disabled_at bigint,`
     const mutated = baselineText.replace(
-      `created_at    bigint NOT NULL DEFAULT (${FLOORED_NOW}),\n  disabled_at`,
-      'created_at    bigint NOT NULL DEFAULT (extract(epoch from now())::bigint),\n  disabled_at',
+      `created_at bigint DEFAULT ${FLOORED_NOW} NOT NULL,\n    disabled_at bigint,`,
+      'created_at bigint DEFAULT extract(epoch from now())::bigint NOT NULL,\n    disabled_at bigint,',
     )
     expect(mutated).not.toBe(baselineText)
     expect(unflooredEpochLines(mutated)).toHaveLength(1)
@@ -272,7 +278,7 @@ describe('unixepoch()', () => {
     expect(unflooredEpochLines(baselineText)).toEqual([])
     // not vacuous: the text really has the floored spelling in many places (defaults, triggers, the function)
     expect(baselineText.split(FLOORED_NOW).length - 1).toBeGreaterThan(40)
-    expect(baselineText).toMatch(/CREATE FUNCTION unixepoch\(\)[^$]*\$\$\s*SELECT floor\(extract\(epoch from now\(\)\)\)::bigint\s*\$\$;/)
+    expect(baselineText).toMatch(/CREATE FUNCTION (?:public\.)?unixepoch\(\)[^$]*\$\$\s*SELECT floor\(extract\(epoch from now\(\)\)\)::bigint\s*\$\$;/)
   })
 
   it('the text check reports every unfloored shape: a default, a trigger assignment, a rounding cast, an integer cast, another clock', () => {

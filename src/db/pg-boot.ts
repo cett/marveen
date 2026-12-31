@@ -245,6 +245,16 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
     return refuse('role', err)
   }
 
+  // The extensions come BEFORE the schema step. The provisioning creates unaccent and vector (docs/pg-provisioning.md, step 3);
+  // no migration does. A database without them is refused here with the readable preflight message, not with the raw error
+  // of the first statement that needs one (the baseline's text search configuration names unaccent).
+  let warnings: string[]
+  try {
+    warnings = (await pgPreflight(pool)).warnings
+  } catch (err) {
+    return refuse('preflight', err)
+  }
+
   let migrations: PgMigrationResult
   const dirOptsForStatus = opts.migrationsDir === undefined ? undefined : opts.migrationsDir
   try {
@@ -269,13 +279,6 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
     await pgRolePreflight(pool)
   } catch (err) {
     return refuse('role', err)
-  }
-
-  let warnings: string[]
-  try {
-    warnings = (await pgPreflight(pool)).warnings
-  } catch (err) {
-    return refuse('preflight', err)
   }
 
   try {

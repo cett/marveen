@@ -142,6 +142,9 @@ describe('the coordinator boot never migrates', () => {
   it('with the OWNER url configured as the migrate URL, an empty database is refused at the schema step and no table is created', async () => {
     const db = await createPgTestDb({ migrationsDir: await emptyMigrationsDir() })
     made.push(db)
+    // the provisioning creates the extensions: with them in place the preflight passes, and the refusal is the schema step's
+    await db.pool.query('CREATE EXTENSION unaccent')
+    await db.pool.query('CREATE EXTENSION vector')
     vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
     vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
     const err = await failure(bootCoordinatorDb())

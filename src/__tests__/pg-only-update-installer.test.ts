@@ -500,7 +500,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
       expect(probe).toContain("to_regclass('public.schema_version')")
       expect(probe).toMatch(/'OK schema'/)
       expect(probe).toMatch(/'OK no-schema'/)
-      expect(readFileSync(join(ROOT, 'src/migrations-pg/0001_baseline.sql'), 'utf-8')).toMatch(/CREATE TABLE (IF NOT EXISTS )?schema_version/)
+      expect(readFileSync(join(ROOT, 'src/migrations-pg/0001_baseline.sql'), 'utf-8')).toMatch(/CREATE TABLE (IF NOT EXISTS )?(public\.)?schema_version/)
     })
   })
 

@@ -141,7 +141,7 @@ describe('compareSnapshots: declared renames', () => {
 
 describe('parseRenameMap', () => {
   it('accepts an empty map and a valid entry', () => {
-    expect(parseRenameMap({ renames: [] })).toEqual({ renames: [], replacements: [] })
+    expect(parseRenameMap({ renames: [] })).toEqual({ renames: [], replacements: [], removed: [] })
     expect(parseRenameMap({ renames: [{ section: 'grants', from: 'a', to: 'b', reason: 'why' }] }).renames).toEqual([
       { section: 'grants', from: 'a', to: 'b', reason: 'why' },
     ])

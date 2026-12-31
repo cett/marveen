@@ -213,7 +213,7 @@ describe('WT4 a row inside the threshold whose tokens are denser than one per tw
 
 describe('WT5 (PG only) token density: positions * 2 <= characters + 1 for every short mix (the arithmetic behind 32000)', () => {
   pgOnly('strings of 3..5 characters from the dense-prone classes never carry more positions than (length + 1) / 2', async () => {
-    const maxPos = (x: string) => `(SELECT coalesce(max(p), 0) FROM unnest(to_tsvector('public.marveen_fts', public.fts_norm(${x}))) AS u(lexeme, positions, weights), unnest(u.positions) AS p)`
+    const maxPos = (x: string) => `(SELECT coalesce(max(p), 0) FROM unnest(to_tsvector('public.fleet_fts', public.fts_norm(${x}))) AS u(lexeme, positions, weights), unnest(u.positions) AS p)`
     const reps = ['a', 'Z', '5', 'é', 'Ж', '٣', '１', 'ａ', '²', 'ǅ', '日', ' ']
     const arr = `ARRAY[${reps.map((r) => `'${r}'`).join(',')}]`
     const rows = (await dbx.all(`
@@ -231,7 +231,7 @@ describe('WT5 (PG only) token density: positions * 2 <= characters + 1 for every
   // libc-dependent (on CI's glibc the ٣ is a word character and the count is 1), so the cell pins the inequality, not the number:
   // the dense packing does not arise on CI, and the local run sees it.
   pgOnly('the literals behind the bound: a٣a x100 and a٣a  x100 stay within one position per two characters', async () => {
-    const maxPos = (x: string) => `(SELECT coalesce(max(p), 0) FROM unnest(to_tsvector('public.marveen_fts', public.fts_norm(${x}))) AS u(lexeme, positions, weights), unnest(u.positions) AS p)`
+    const maxPos = (x: string) => `(SELECT coalesce(max(p), 0) FROM unnest(to_tsvector('public.fleet_fts', public.fts_norm(${x}))) AS u(lexeme, positions, weights), unnest(u.positions) AS p)`
     const rows = (await dbx.all(`SELECT ${maxPos("repeat('a٣a', 100)")} AS a, ${maxPos("repeat('a٣a ', 100)")} AS b`)) as Array<{ a: number; b: number }>
     const { a, b } = rows[0]!
     expect(a * 2 <= 300 + 1).toBe(true)

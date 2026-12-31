@@ -128,7 +128,7 @@ export interface PerfStatement {
   ctxs?: ReadonlyArray<keyof typeof PERF_CONTEXTS>
 }
 
-const FTS = "'public.marveen_fts'"
+const FTS = "'public.fleet_fts'"
 
 export const PERF_STATEMENTS: PerfStatement[] = [
   { id: 'kanban-pk', cls: 'A', op: 'select', sql: 'SELECT * FROM kanban_cards WHERE id = ?', params: () => ['card-100'] },

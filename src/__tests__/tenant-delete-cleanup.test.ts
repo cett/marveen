@@ -48,7 +48,7 @@ const SEEDERS: Record<string, (t: string) => Promise<unknown>> = {
   channel_credential_baseline: (t) => admin().run("INSERT INTO channel_credential_baseline (agent_id, provider, token_sha256, allow_sha256, adopted_by, tenant_id) VALUES ('a', 'telegram', 'h1', 'h2', 'owner', ?)", t),
   cost_budgets: (t) => admin().run('INSERT INTO cost_budgets (id, name, amount, tenant_id) VALUES (?, ?, 100, ?)', 'b1', 'b', t),
   egress_allowlist: (t) => admin().run("INSERT INTO egress_allowlist (value, type, tenant_id) VALUES ('example.org', 'domain', ?)", t),
-  idea_box: (t) => admin().run("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES (?, 'idea', 0, 0, ?)", `idea-${t}`, t),
+  idea_box: (t) => admin().run("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES (?, 'idea', 'test', 0, 0, ?)", `idea-${t}`, t),
   vault_bindings: (t) => admin().run("INSERT INTO vault_bindings (vault_secret_id, env_var, tenant_id) VALUES ('s1', 'E', ?)", t),
   vault_secret_acl: (t) => admin().run("INSERT INTO vault_secret_acl (vault_secret_id, tenant_id, grantee) VALUES ('s1', ?, 'agent:agent-a')", t),
   token_usage: (t) => admin().run("INSERT INTO token_usage (agent, session_id, timestamp, content_preview, tenant_id) VALUES ('a', 's', ?, 'secret text', ?)", OTHERS.concat(TARGET).indexOf(t) + 1, t),
