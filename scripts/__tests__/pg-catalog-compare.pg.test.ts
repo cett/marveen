@@ -312,6 +312,106 @@ describe('function bodies (T1) and declared changes (T2)', () => {
   })
 })
 
+// Review round 1 (report/pg-catalog-compare-review): the controls the earlier cells did not have. Each one changes one
+// thing on a copy of B and must be red, under the object's own key; the rename and the time column cells show the two
+// rules that were changed (renames reach function text; a time column is normalized, not removed).
+describe('review round 1: sequence positions, time columns, renames, and the security items', () => {
+  it('a sequence position moved on B is red (sequences carry the position)', async () => {
+    const [seq] = await adminQuery<{ s: string }>(ADMIN, A, `
+      SELECT sequencename AS s FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL ORDER BY 1 LIMIT 1`)
+    expect(seq, 'a sequence that has been called on A').toBeDefined()
+    const b = await copyOfB('ctl-seq-position')
+    await runOn(b, `SELECT setval('public.${seq!.s}', 1, false)`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'sequences')).toContain(`sequence public.${seq!.s}`)
+  })
+
+  it('a time column set on B is red: tenants.disabled_at is normalized, not removed', async () => {
+    const b = await copyOfB('ctl-time-column')
+    // disabled_at is a bigint epoch in the chain (an integer named as a time), so the value set is a number
+    const changed = await runOn(b, 'UPDATE public.tenants SET disabled_at = 1')
+    expect(changed, 'the default tenant row exists').toBeGreaterThan(0)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'seed-rows')).toContain('seed public.tenants')
+  })
+
+  it('a renamed function on B is red without the declared rename, green with it (renames reach the function text)', async () => {
+    const b = await copyOfB('ctl-rename')
+    await runOn(b, 'ALTER FUNCTION public.marveen_artifacts_updated_at() RENAME TO renamed_updated_fn')
+    const undeclared = await compareDatabases(at(A), at(b))
+    expect(undeclared.report.ok).toBe(false)
+    const declared = await compareDatabases(at(A), at(b), {
+      renames: [{ section: '*', from: 'marveen_artifacts_updated_at', to: 'renamed_updated_fn', reason: 'control: function renamed on B' }],
+    })
+    expect(declared.report.problems).toEqual([])
+    expect(declared.report.ok).toBe(true)
+  })
+
+  it('NO FORCE row level security on B is red (tables carry force=)', async () => {
+    const [t] = await adminQuery<{ t: string }>(ADMIN, A, `
+      SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity ORDER BY 1 LIMIT 1`)
+    expect(t, 'a table with FORCE row level security on A').toBeDefined()
+    const b = await copyOfB('ctl-no-force-rls')
+    await runOn(b, `ALTER TABLE ${q(t!.t)} NO FORCE ROW LEVEL SECURITY`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'tables')).toContain(`table public.${t!.t}`)
+  })
+
+  it('SECURITY DEFINER set on B is red (functions carry secdef=)', async () => {
+    const [f] = await adminQuery<{ n: string; a: string }>(ADMIN, A, `
+      SELECT p.proname AS n, pg_get_function_identity_arguments(p.oid) AS a FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND p.prokind = 'f' AND NOT p.prosecdef
+         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+       ORDER BY 1, 2 LIMIT 1`)
+    expect(f, 'a plain function on A').toBeDefined()
+    const b = await copyOfB('ctl-secdef')
+    await runOn(b, `ALTER FUNCTION public.${q(f!.n)}(${f!.a}) SECURITY DEFINER`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'functions')).toContain(`function public.${f!.n}(${f!.a})`)
+  })
+
+  it('a search_path set on B is red (functions carry config=)', async () => {
+    const [f] = await adminQuery<{ n: string; a: string }>(ADMIN, A, `
+      SELECT p.proname AS n, pg_get_function_identity_arguments(p.oid) AS a FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND p.prokind = 'f' AND p.proconfig IS NULL
+         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+       ORDER BY 1, 2 LIMIT 1`)
+    expect(f, 'a function without a config on A').toBeDefined()
+    const b = await copyOfB('ctl-search-path')
+    await runOn(b, `ALTER FUNCTION public.${q(f!.n)}(${f!.a}) SET search_path = public`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'functions')).toContain(`function public.${f!.n}(${f!.a})`)
+  })
+
+  it('EXECUTE granted to PUBLIC on a function only B has is red (grants name the function and PUBLIC)', async () => {
+    const b = await copyOfB('ctl-public-execute')
+    await runOn(b, `CREATE FUNCTION public.catcmp_public_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'`)
+    await runOn(b, 'GRANT EXECUTE ON FUNCTION public.catcmp_public_fn() TO PUBLIC')
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyB(c.report, 'grants').some((k) => k.startsWith('grant function public.catcmp_public_fn() EXECUTE to PUBLIC by'))).toBe(true)
+  })
+
+  it('a disabled user trigger on B is red (triggers carry enabled=)', async () => {
+    const [tr] = await adminQuery<{ t: string; g: string }>(ADMIN, A, `
+      SELECT c.relname AS t, tg.tgname AS g FROM pg_trigger tg
+        JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE NOT tg.tgisinternal AND n.nspname = 'public' ORDER BY 1, 2 LIMIT 1`)
+    expect(tr, 'a user trigger on A').toBeDefined()
+    const b = await copyOfB('ctl-disabled-trigger')
+    await runOn(b, `ALTER TABLE ${q(tr!.t)} DISABLE TRIGGER ${q(tr!.g)}`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'triggers')).toContain(`trigger public.${tr!.t}.${tr!.g}`)
+  })
+})
+
 describe('reading and the command line', () => {
   it('a wrong password is reported without the password or the URL', async () => {
     const bad = new URL(at(B))
