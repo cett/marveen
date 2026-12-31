@@ -21,7 +21,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### A scrolled human draft is not mistaken for a machine notice
 
-- A draft too long for the input box scrolls, and its first visible row is not the start of the text. While the top of the box is out of view, no automatic recovery clears or re-sends from it: a draft whose visible row reads like a scheduler, team or channel notice is not taken for one, the stuck-input recovery holds instead of clearing or re-injecting, and the scheduled-task retry and the janitor do not clear a scrolled sub-agent box. The one exception is the requeue of a head-lost inter-agent message, whose text comes back from the database. Boxes that are not scrolled are unchanged.
+- A draft too long for the input box scrolls, and its first visible row is not the start of the text. While the top of the box is out of view, no automatic recovery clears or re-sends from it: no notice marker in its visible part is read as a machine notice, the pre-send clear of a stale preamble is skipped, the stuck-input recovery holds instead of clearing or re-injecting, and the scheduled-task retry and the janitor do not clear a scrolled sub-agent box. The one exception is the requeue of a head-lost inter-agent message, whose text comes back from the database. Boxes that are not scrolled are unchanged.
 
 ### A long prompt in a scrolled input box gets its Enter
 

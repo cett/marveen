@@ -33,10 +33,16 @@ const DRAFTS: Array<{ name: string; lines: string[] }> = [
   { name: 'TEAM MEMBER NOTICE', lines: ['TEAM MEMBER NOTICE -- the next <trusted-peer source="..."> ' + NOTICE_TEXT, 'and a second human line follows it'] },
   { name: '[Uzenet @ wrapper', lines: ['[Uzenet @agent-a -- trusted team member]: ' + NOTICE_TEXT, 'and a second human line follows it'] },
   {
+    name: 'quoted scheduler tail (unanchored marker)',
+    lines: ['a quote of </scheduled-task> and "is one of YOUR OWN scheduled tasks" ' + NOTICE_TEXT, 'and a second human line follows it'],
+  },
+  {
     name: 'complete channel block',
     lines: ['<channel source="plugin:telegram" chat_id="123">' + NOTICE_TEXT + '</channel>', 'and a second human line follows it'],
   },
 ]
+
+const draftNamed = (name: string) => DRAFTS.find((d) => d.name === name)!
 
 // The facts channel-monitor builds for a sub-agent and for the main session, with the escalation already reached.
 function facts(pane: string, allowPlainReinject: boolean, headLost: 'unique' | 'none' = 'none'): StuckInputActionFacts {
@@ -66,6 +72,15 @@ describe('scrolled box: only the ledger-backed requeue may act', () => {
   it('a head-lost scheduled tick in a scrolled box is held, not cleared (sub-agent and main)', () => {
     for (const allow of [true, false]) {
       expect(decideStuckInputAction(facts(HEAD_LOST_TICK, allow))).toBe('hold')
+    }
+  })
+
+  it('a draft quoting the scheduler tail in a scrolled box decides hold, sub-agent and main (F3)', () => {
+    const pane = scrolled(['a human quotes </scheduled-task> and "is one of YOUR OWN scheduled tasks" here', 'and a second line'])
+    expect(parkedScheduledTaskInput(pane)).toBe(false)
+    expect(parkedMachineOriginInput(pane)).toBe(false)
+    for (const allow of [true, false]) {
+      expect(decideStuckInputAction(facts(pane, allow))).toBe('hold')
     }
   })
 
@@ -112,22 +127,22 @@ describe('a scrolled human draft is never machine-origin', () => {
 
 describe('control: the same texts in a box that is not scrolled keep their decisions', () => {
   it('a plain box starting with a machine marker is still machine-origin', () => {
-    const pane = plainBox(DRAFTS[3].lines)
+    const pane = plainBox(draftNamed("[Uzenet @ wrapper").lines)
     expect(parkedMachineOriginInput(pane)).toBe(true)
   })
 
   it('a plain box holding a complete channel block is still a complete block', () => {
-    const pane = plainBox(DRAFTS[4].lines)
+    const pane = plainBox(draftNamed("complete channel block").lines)
     expect(parkedChannelInput(pane)?.complete).toBe(true)
   })
 
   it('a plain box starting with TEAM MEMBER NOTICE is still a stale preamble', () => {
-    const pane = plainBox(DRAFTS[2].lines)
+    const pane = plainBox(draftNamed("TEAM MEMBER NOTICE").lines)
     expect(shouldClearTruncatedPreamble(pane)).toBe(true)
   })
 
-  it('a scrolled box holding a head-dropped scheduler tail keeps the unanchored marker', () => {
-    const pane = scrolled(['and the rest of it: </scheduled-task> block is one of YOUR OWN scheduled tasks.'])
+  it('an unscrolled box holding the same scheduler tail keeps the unanchored marker (control)', () => {
+    const pane = plainBox(['and the rest of it: </scheduled-task> block is one of YOUR OWN scheduled tasks.'])
     expect(parkedMachineOriginInput(pane)).toBe(true)
   })
 

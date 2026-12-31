@@ -1376,8 +1376,10 @@ const MACHINE_ORIGIN_TRUNCATED_MARKERS = [
 export function parkedMachineOriginInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
-  const anchored = scrolledBoxHiddenRows(pane) === 0 && MACHINE_ORIGIN_PREFIXES.some((rx) => rx.test(flat))
-  return anchored || MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
+  // A scrolled box: a marker in its visible part may be quoted inside a human draft whose start is out of view. Not origin.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
+  return MACHINE_ORIGIN_PREFIXES.some((rx) => rx.test(flat))
+    || MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
 }
 
 // True when the parked text is a scheduled-task injection (the scheduler's
@@ -1390,9 +1392,10 @@ export function parkedMachineOriginInput(pane: string): boolean {
 export function parkedScheduledTaskInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
-  // Anchored to the start: not checked in a scrolled box, whose first visible row is not the start.
-  if (scrolledBoxHiddenRows(pane) === 0 && (/^SCHEDULED TASK NOTICE/.test(flat) || /^<scheduled-task[\s>]/.test(flat))) return true
-  // Head dropped by the TUI -- see MACHINE_ORIGIN_TRUNCATED_MARKERS. Clear-only
+  // A scrolled box: its start is out of view, so a tick marker in its visible part may be quoted in a human draft. Not a tick.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
+  if (/^SCHEDULED TASK NOTICE/.test(flat) || /^<scheduled-task[\s>]/.test(flat)) return true
+  // Head dropped by the TUI, with no scroll rule above it -- see MACHINE_ORIGIN_TRUNCATED_MARKERS. Clear-only
   // is exactly as safe here as for an intact tick: the instruction is already
   // corrupted by the truncation, and the next schedule fire re-delivers it.
   return MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
@@ -1452,13 +1455,13 @@ export function parkedInputRowCount(pane: string): number {
   return parkedInputRows(pane).length + scrolledBoxHiddenRows(pane)
 }
 
-// The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
 // True when the box's top is out of view ("↑ N more"): its start cannot be verified, so no automation may clear or re-send
 // from it (see decideStuckInputAction). Only the head-lost requeue is exempt: its text comes back from the ledger.
 export function paneBoxScrolled(pane: string): boolean {
   return scrolledBoxHiddenRows(pane) > 0
 }
 
+// The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
 export function scrolledBoxHiddenRows(pane: string): number {
   const bounds = liveInputBoxBounds(pane)
   if (bounds == null) return 0
