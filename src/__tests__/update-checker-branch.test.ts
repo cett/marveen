@@ -17,12 +17,25 @@ function gitBranch(): string {
   }).trim()
 }
 
+// The remote's default branch (origin/HEAD), or main when the clone has none. The same order trackedBranch() uses
+// for a detached HEAD, so the test does not pin a branch name the repo does not have.
+function remoteDefaultBranch(): string {
+  try {
+    const ref = execFileSync('/usr/bin/git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
+      cwd: PROJECT_ROOT, timeout: 3000, encoding: 'utf-8',
+    }).trim()
+    const name = ref.replace(/^origin\//, '')
+    if (name && name !== ref) return name
+  } catch { /* no origin/HEAD */ }
+  return 'main'
+}
+
 describe('update checker branch selection', () => {
   it('follows the branch the checkout is actually on', () => {
     const actual = gitBranch()
-    // Detached HEAD reports the literal "HEAD"; the helper substitutes main
-    // there, matching what update.sh tells the operator to check out.
-    const expected = actual && actual !== 'HEAD' ? actual : 'main'
+    // Detached HEAD reports the literal "HEAD"; the helper then falls back to the
+    // remote's default branch, the one update.sh tells the operator to check out.
+    const expected = actual && actual !== 'HEAD' ? actual : remoteDefaultBranch()
     expect(trackedBranch()).toBe(expected)
   })
 

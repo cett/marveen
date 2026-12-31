@@ -37,10 +37,10 @@ import urllib.parse
 import urllib.request
 
 VERSION = 2
-INSTALL_DIR = '/Library/Application Support/Marveen/gatewatch'
-PLIST_PATH = '/Library/LaunchDaemons/com.marveen.gatewatch.plist'
-PLIST_LABEL = 'com.marveen.gatewatch'
-LOG_PATH = '/var/log/marveen-gatewatch.log'
+INSTALL_DIR = '/Library/Application Support/Fleet/gatewatch'
+PLIST_PATH = '/Library/LaunchDaemons/com.fleet.gatewatch.plist'
+PLIST_LABEL = 'com.fleet.gatewatch'
+LOG_PATH = '/var/log/fleet-gatewatch.log'
 CA_FILE = '/etc/ssl/cert.pem'
 CONFIG_FILE = 'config.json'
 SECRET_FILE = 'secret.json'

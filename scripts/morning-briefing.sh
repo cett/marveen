@@ -1,5 +1,5 @@
 #!/bin/bash
-# Marveen - Reggeli napindító
+# Reggeli napindító
 # LaunchAgent hívja minden nap 7:27-kor
 
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"

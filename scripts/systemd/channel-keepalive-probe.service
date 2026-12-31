@@ -1,6 +1,6 @@
 # NOTE: replace /path/to/marveen (install dir), /home/USER (home), and USER=youruser with your values.
 [Unit]
-Description=Marveen token-free idle-path channel keepalive probe (prevents false watchdog respawns of an idle-but-healthy channels session)
+Description=Token-free idle-path channel keepalive probe (prevents false watchdog respawns of an idle-but-healthy channels session)
 After=marveen-channels.service
 
 [Service]

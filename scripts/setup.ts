@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { homedir, platform } from 'node:os'
 import { tryResolveFromPath } from '../src/platform.js'
+import { PRODUCT } from '../src/product.js'
 import { SERVICE_ID, BRAND_NAME, appServiceLabel, LEGACY_SERVICE_ID, LEGACY_APP_SERVICE_LABEL } from '../src/config.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -45,7 +46,7 @@ const BANNER = `
 
 async function main() {
   console.log(BANNER)
-  header('Udvozol a Marveen telepito!')
+  header(`Udvozol a ${PRODUCT.displayName} telepito!`)
   console.log('Ez a varazslo vegigvezet a beallitasokon.\n')
 
   // --- Kovetelmeny ellenorzes ---
@@ -169,7 +170,7 @@ async function main() {
 
   // .env iras
   header('4. .env fajl irasa')
-  let envContent = '# Marveen konfiguracio\n'
+  let envContent = `# ${PRODUCT.displayName} konfiguracio\n`
   for (const [key, value] of Object.entries(config)) {
     envContent += `${key}=${value}\n`
   }
@@ -325,7 +326,7 @@ WantedBy=default.target`
 
   // Kész
   header('Kesz!')
-  ok('Marveen sikeresen telepitve!')
+  ok(`${PRODUCT.displayName} sikeresen telepitve!`)
   console.log('')
   console.log('Kovetkezo lepesek:')
   console.log(`  1. Ha nem adtad meg a chat ID-t: kuldj /chatid-t a botnak`)

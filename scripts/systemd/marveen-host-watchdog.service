@@ -5,7 +5,7 @@
 # which is reported by marveen-notify@.service via OnFailure=). See
 # scripts/host-restart-watchdog.sh and scripts/systemd/README-host-stability.md.
 [Unit]
-Description=Marveen host/WSL-VM restart watchdog (btime-based)
+Description=Host/WSL-VM restart watchdog (btime-based)
 After=network-online.target
 Wants=network-online.target
 

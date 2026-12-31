@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { PRODUCT } from '../src/product.js'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { platform } from 'node:os'
@@ -23,7 +24,7 @@ const warn = (label: string, detail?: string) =>
 const fail = (label: string, detail?: string) =>
   console.log(`  ${RED}✗${RESET} ${label}${detail ? ` — ${detail}` : ''}`)
 
-console.log(`\n${BOLD}Marveen Allapot${RESET}\n`)
+console.log(`\n${BOLD}${PRODUCT.displayName} Allapot${RESET}\n`)
 
 // Node.js
 const nodeVersion = process.version

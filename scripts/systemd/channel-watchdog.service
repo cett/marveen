@@ -1,6 +1,6 @@
 # NOTE: replace /path/to/marveen (install dir), /home/USER (home), and USER=youruser with your values.
 [Unit]
-Description=Marveen channels watchdog (coarse independent net for a wedged channels session)
+Description=Channels watchdog (coarse independent net for a wedged channels session)
 After=marveen-channels.service
 
 [Service]
