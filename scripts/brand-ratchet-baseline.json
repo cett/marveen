@@ -368,7 +368,7 @@
     "src/__tests__/hookstripfleet-channel-hooks.test.ts": 1,
     "src/__tests__/inbound-probe-lifecycle.test.ts": 16,
     "src/__tests__/installer-early-probe-scope.test.ts": 1,
-    "src/__tests__/installer-main-agent-id-and-name-safety.test.ts": 12,
+    "src/__tests__/installer-main-agent-id-and-name-safety.test.ts": 13,
     "src/__tests__/installer-managed-settings-notice.test.ts": 2,
     "src/__tests__/installer-no-sqlite-steps.test.ts": 3,
     "src/__tests__/installer-node22-abi.test.ts": 2,
