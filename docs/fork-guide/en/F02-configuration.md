@@ -37,7 +37,7 @@ ALLOWED_CHAT_ID=0
 
 ```ini
 # Agent display name
-BOT_NAME=Marveen
+BOT_NAME=Fleetward
 
 # Product/system name shown in the dashboard (default: BOT_NAME)
 # BRAND_NAME=AcmeAI

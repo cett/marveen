@@ -37,7 +37,7 @@ ALLOWED_CHAT_ID=0
 
 ```ini
 # Az ágens megjelenítési neve
-BOT_NAME=Marveen
+BOT_NAME=Fleetward
 
 # A rendszer neve a dashboardon (alapértelmezés: BOT_NAME)
 # BRAND_NAME=AcmeAI

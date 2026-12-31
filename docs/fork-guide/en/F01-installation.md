@@ -127,7 +127,7 @@ Requires a bot token, a channel ID, and your own Discord user ID. The user ID is
 ### Agent name
 
 ```
-Bot name [Marveen]:
+Bot name [Fleetward]:
 ```
 
 This becomes the tmux session name, the launchd/systemd service name, and the agent identifier (converted to lowercase ASCII with dashes). For example "My Assistant" → `my-assistant`.

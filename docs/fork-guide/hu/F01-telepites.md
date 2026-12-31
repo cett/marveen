@@ -127,7 +127,7 @@ Bot token, csatorna ID és a saját Discord user ID szükséges. Az utóbbit a p
 ### Az ágens neve
 
 ```
-Bot neve [Marveen]:
+Bot neve [Fleetward]:
 ```
 
 Ez lesz a tmux munkamenet neve, a launchd/systemd service neve és az ágens azonosítója (ASCII, kisbetűs, kötőjeles formátumra alakítva). Például "My Assistant" -> `my-assistant`.
