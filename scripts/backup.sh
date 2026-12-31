@@ -2,11 +2,11 @@
 # Backup of the installation.
 #
 # The archive has two top-level groups so a restore is unambiguous about
-# where each file belongs (see docs/fork-guide/en/F03-operations.md, "Backup and restore"):
+# where each file belongs (see docs/user-guide/en/22-operations.md, "Backup and restore"):
 #
 #   THE DATABASE IS NOT IN THE ARCHIVE. The data lives in PostgreSQL; its restore point is marveen-<stamp>.dump, written
 #   by this script beside the archive on a PostgreSQL install (scripts/pg-restore-point.sh). A run without it exits 4
-#   (docs/fork-guide/en/F03-operations.md). An install that still holds a SQLite database and is not configured for
+#   (docs/user-guide/en/22-operations.md). An install that still holds a SQLite database and is not configured for
 #   PostgreSQL is refused (exit 2): back it up from the last-sqlite-build tag.
 #
 #   repo/   -> extract under the project root (this repo)
@@ -59,7 +59,7 @@
 #   into the Keychain WITHOUT putting the key on a command line (argv is visible to other
 #   processes via ps): run `security add-generic-password -U -s com.marveen.vault -a master-key -w`
 #   with -w as the last option and no value, then paste the key when it prompts.
-# Full runbook: docs/fork-guide/en/F03-operations.md ("Backup and restore", "After a restore: API tokens").
+# Full runbook: docs/user-guide/en/22-operations.md ("Backup and restore", "After a restore: API tokens").
 
 set -euo pipefail
 
@@ -272,7 +272,7 @@ database_step() {
     else
       DUMP_STATUS="failed"
       echo "backup: ERROR -- NO DATABASE DUMP in this run: ${PG_DUMP_REASON}. The archive was written; this run does not back up the database. Nothing is pruned in this run." >&2
-      echo "backup: FIX -- provision the backup role and its passfile (~/.pgpass-marveen-backup, mode 0600), then run backup.sh again. See docs/fork-guide/en/F03-operations.md, 'Backup and restore on a PostgreSQL install'." >&2
+      echo "backup: FIX -- provision the backup role and its passfile (~/.pgpass-marveen-backup, mode 0600), then run backup.sh again. See docs/user-guide/en/22-operations.md, 'Backup and restore on a PostgreSQL install'." >&2
     fi
     umask "${OLD_UMASK}"
   fi
@@ -305,7 +305,7 @@ fi
   echo "host: $(hostname 2>/dev/null || echo '?')   user: ${USER:-?}   home: ${HOME}"
   echo "repo root: ${REPO_ROOT}"
   echo "Restore: tar -xpzf <archive> -C <tmp>; copy repo/* -> project root, home/* -> \$HOME."
-  echo "See docs/fork-guide/en/F03-operations.md (Backup and restore) for the runbook. Run the token steps (agent-tokens issue, issue-operator, check) BEFORE the dashboard and the agents start."
+  echo "See docs/user-guide/en/22-operations.md (Backup and restore) for the runbook. Run the token steps (agent-tokens issue, issue-operator, check) BEFORE the dashboard and the agents start."
   if [[ -n "${VAULT_KEY_SOURCE}" ]]; then
     echo "vault key: separate file $(basename "${VAULT_KEY_OUT}") (NOT in this archive; source: ${VAULT_KEY_SOURCE})"
   elif [[ -f store/vault.json ]]; then

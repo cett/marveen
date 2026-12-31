@@ -1,4 +1,4 @@
-# F04 Architecture
+# 23 - Architecture
 
 ## Overview
 
@@ -149,7 +149,7 @@ The database is PostgreSQL; the serving connection is `MARVEEN_PG_URL`. The sche
 | Table | Contents |
 |-------|---------|
 | `scheduled_tasks` | Scheduled task definitions |
-| `schedules` | Schedule entries. Each row has a `tenant_id` (`default` or a tenant id; the column is `NOT NULL`, its default value is `default`) and a review `status` (`draft`, `pending_review`, `live`). The `(tenant_id, agent)` pair must be valid; see F07, "Tenant ownership of scheduled tasks" |
+| `schedules` | Schedule entries. Each row has a `tenant_id` (`default` or a tenant id; the column is `NOT NULL`, its default value is `default`) and a review `status` (`draft`, `pending_review`, `live`). The `(tenant_id, agent)` pair must be valid; see 26, "Tenant ownership of scheduled tasks" |
 | `task_runs` | Run log |
 | `background_tasks` | Background tasks (async operations) |
 | `pending_task_retries` | Tasks waiting for retry |
@@ -218,7 +218,7 @@ Configuration follows a three-level precedence (first match wins):
 2. `/run/secrets/<KEY>` files (Docker/Kubernetes secret mounts)
 3. `.env` file
 
-See [F02 Configuration](F02-configuration.md) for full details.
+See [21 Configuration](21-configuration.md) for full details.
 
 ## Data flow (simplified)
 
@@ -243,5 +243,5 @@ The dashboard is a separate process: it serves the REST API and web UI, handles 
 
 ---
 
-*Previous: [F03 Operations](F03-operations.md)*
-*Next: F05 Channel configuration (coming soon)*
+*Previous: [22 - Operations](22-operations.md)*
+*Next: [24 - Channel configuration](24-channels.md)*

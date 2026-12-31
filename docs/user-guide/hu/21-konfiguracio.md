@@ -1,4 +1,4 @@
-# F02 Konfiguráció
+# 21 - Konfiguráció
 
 ## Áttekintés
 
@@ -20,7 +20,7 @@ Az `.env` fájl az install könyvtárban él, és `0600` jogosultsággal rendelk
 # A csatorna típusa: telegram | slack | discord
 CHANNEL_PROVIDER=telegram
 
-# Bot-azonosítás (csatornánként eltérő -- lásd F04 Csatornák)
+# Bot-azonosítás (csatornánként eltérő -- lásd 24 Csatornák)
 TELEGRAM_BOT_TOKEN=...
 # SLACK_BOT_TOKEN=...
 # SLACK_APP_TOKEN=...
@@ -327,5 +327,5 @@ A dashboard Beállítások oldalán végzett módosítások a `system_config` ad
 
 ---
 
-*Előző fejezet: [F01 Telepítés](F01-telepites.md)*
-*Következő fejezet: F03 Üzemeltetés (hamarosan)*
+*Előző fejezet: [20 - Telepítés](20-telepites.md)*
+*Következő fejezet: [22 - Üzemeltetés](22-uzemeltetes.md)*

@@ -61,7 +61,7 @@ The "Role-permission matrix" view on the Users tab mirrors live source data -- t
 
 ### The base bearer token
 
-The `store/.dashboard-token` file generated at install time holds an admin-role, globally-scoped token. Until the per-agent tokens are enforced it keeps working for every agent; each agent now calls the API with its own token (`agents/<id>/.agent-token`) and falls back to this one only when its own file is missing (see the fork guide, F07).
+The `store/.dashboard-token` file generated at install time holds an admin-role, globally-scoped token. Until the per-agent tokens are enforced it keeps working for every agent; each agent now calls the API with its own token (`agents/<id>/.agent-token`) and falls back to this one only when its own file is missing (see [26 - Fleet, tenant management, and scheduling](26-fleet.md)).
 
 ### Opening the dashboard in a new browser
 
@@ -105,7 +105,7 @@ The RBAC gate **runs in enforce mode** (`RBAC_MODE=enforce`, which is also the d
 **What a non-admin caller sees:**
 - The agent list and the org chart are narrowed to the agents enabled for the caller's own tenant. There is no main-agent node, no other tenant's id or name, and no link that points at a hidden agent.
 - The blackboard narrows to the caller's own tenant; the whole-fleet picture is the admin's.
-- The brand and the language are readable by every signed-in role (`GET /api/marveen`, `GET /api/settings`), but a non-admin receives only an allowlist: the name, the brand name, the agent id, the role, the channel provider and the kanban display settings, and from the settings only the value of `DASHBOARD_LANG`. Instruction files, MCP configuration, the owner's name, the model and the session are not shown. Writing (`PUT /api/marveen`, `POST /api/settings`) stays admin-only.
+- The brand and the language are readable by every signed-in role (`GET /api/v1/main-agent`, `GET /api/settings`), but a non-admin receives only an allowlist: the name, the brand name, the agent id, the role, the channel provider and the kanban display settings, and from the settings only the value of `DASHBOARD_LANG`. Instruction files, MCP configuration, the owner's name, the model and the session are not shown. Writing (`PUT /api/v1/main-agent`, `POST /api/settings`) stays admin-only.
 - The agent export (`/api/agents/export-all`, `/api/agents/<name>/export`) is admin-only.
 - The dashboard hides the pages a role cannot use: Messages, Skills, Ideas, Artifacts, Token monitor, Updates, Settings, Backups, MCP connectors and Import (all `admin:all`) are not shown to a non-admin, and Federation (`federation:read`) is not shown to `read_only` and `viewer`. A typed hash or a bookmark to such a page lands on the overview. This is a UI layer only: the server's 403 stays the last word.
 
@@ -189,7 +189,7 @@ Alongside the table:
 - A tenant user sees the starter-pack task of their own tenant in the Tasks list, with a draft badge until it is activated. They cannot activate it (activation needs a signed-in admin). Resuming after activation is open to the `agent` role, as pausing and resuming any other task is.
 - When a tenant user edits the starter-pack task, the usual rule applies to them too: for a live task the change asks for re-review (see [06 - Tasks](06-tasks.md)).
 - A non-admin account without a tenant is refused by every schedules endpoint, so it does not see the starter-pack task either.
-- The recipients of the channel message are not set by the user: Telegram channel bindings can only be created by an admin (see [F03 - Operations](../../fork-guide/en/F03-operations.md#tenant-skill-gate)). Someone who is not among the tenant's bindings does not receive the summary on a channel, even if they can see the task.
+- The recipients of the channel message are not set by the user: Telegram channel bindings can only be created by an admin (see [22 - Operations](22-operations.md#tenant-skill-gate)). Someone who is not among the tenant's bindings does not receive the summary on a channel, even if they can see the task.
 - The starter-pack task and its daily-summary entry use and write only the tenant's own data; the tenant's memory is read with the tenant scope.
 
 ### External MCP servers and tenant isolation

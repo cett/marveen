@@ -1,4 +1,4 @@
-# F01 Installation
+# 20 - Installation
 
 ## Overview
 
@@ -237,4 +237,4 @@ systemctl --user status marveen-dashboard
 
 ---
 
-*Next: [F02 Configuration](F02-configuration.md)*
+*Next: [21 - Configuration](21-configuration.md)*
