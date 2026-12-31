@@ -72,7 +72,7 @@ function chatAvatarHtml(agentName, size = 32) {
   const hasAvatar = chatAgentHasAvatar.get(lower)
   if (!hasAvatar) return chatMonogramEl(agentName, size)
   const src = lower === mainAgentId().toLowerCase()
-    ? `/api/marveen/avatar${avatarBust()}`
+    ? `/api/v1/main-agent/avatar${avatarBust()}`
     : `/api/agents/${encodeURIComponent(lower)}/avatar${avatarBust()}`
   return `<img class="chat-avatar" src="${src}" width="${size}" height="${size}" alt="${escapeHtml(agentName)}" data-agent-name="${escapeHtml(agentName)}" onerror="chatImgError(this)">`
 }
@@ -84,21 +84,21 @@ export async function loadMessagesPage() {
 
 const CHAT_SYSTEM_AGENTS = new Set(['heartbeat','telegram-coordinator','channel-coordinator'])
 // The owner's own message thread is pinned to the top and labelled "<name> (te)".
-// The owner display name comes from the backend (OWNER_NAME via /api/marveen ->
-// window._marveen.ownerName), not a hardcoded literal, so a renamed install
-// recognizes its real owner. Empty until _marveen resolves (no false match).
-function chatOwnerName() { return window._marveen?.ownerName || '' }
+// The owner display name comes from the backend (OWNER_NAME via /api/v1/main-agent ->
+// window._mainAgent.ownerName), not a hardcoded literal, so a renamed install
+// recognizes its real owner. Empty until _mainAgent resolves (no false match).
+function chatOwnerName() { return window._mainAgent?.ownerName || '' }
 
 // The main agent's display name (BOT_NAME). mainAgentId() is the routing id
 // (e.g. "marveen") used for matching, avatar lookups and API calls; this is
-// what the user should SEE. Sourced from the backend (/api/marveen -> name,
+// what the user should SEE. Sourced from the backend (/api/v1/main-agent -> name,
 // mirrored into _brandTokens.bot by initSidebarBrand), so a renamed install
-// shows its real bot name. Falls back to the id before _marveen resolves.
+// shows its real bot name. Falls back to the id before _mainAgent resolves.
 // Regression #519/#520: keep the four Messages-view display points routing the
 // main agent id through chatDisplayName -- a later refactor once stripped this
 // and leaked the raw routing id again. Guarded by messages-view-display-name.test.ts.
 function mainAgentDisplayName() {
-  return window._marveen?.name || window._brandTokens?.bot || mainAgentId()
+  return window._mainAgent?.name || window._brandTokens?.bot || mainAgentId()
 }
 // Map a routing agent id to its user-facing label: the main agent's id becomes
 // its BOT_NAME display name; every other agent already carries a human name as

@@ -102,7 +102,7 @@ describe('shipped templates carry no hardcoded identity', () => {
 
   // web/app.js is the dashboard bundle, shipped verbatim to every install. It
   // must carry no deployment-specific operator identity: the owner display name
-  // flows from the backend (OWNER_NAME -> /api/marveen -> window._marveen.ownerName,
+  // flows from the backend (OWNER_NAME -> /api/marveen -> window._mainAgent.ownerName,
   // read via chatOwnerName()), never a hardcoded "Szabolcs"/"Szabi" literal, so a
   // renamed install labels its real owner. This is the exact regression #369
   // fixed -- the chat sidebar used to pin/label the owner thread off a
@@ -121,7 +121,7 @@ describe('shipped templates carry no hardcoded identity', () => {
           violations.push(`web/app.js:${i + 1} personal email: ${line.trim().slice(0, 100)}`)
         }
         if (FOREIGN_DEFAULT_OWNER_RX.test(line)) {
-          violations.push(`web/app.js:${i + 1} default owner name literal (read it from window._marveen.ownerName via chatOwnerName()): ${line.trim().slice(0, 100)}`)
+          violations.push(`web/app.js:${i + 1} default owner name literal (read it from window._mainAgent.ownerName via chatOwnerName()): ${line.trim().slice(0, 100)}`)
         }
       })
     }

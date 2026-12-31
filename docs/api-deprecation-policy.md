@@ -30,6 +30,7 @@ place to update when extending the window.
 | Legacy alias        | Sunset date        | Status       |
 |---------------------|--------------------|--------------|
 | `/api/*` (no ver.)  | 2027-12-31         | Deprecated   |
+| `/api/marveen*`     | 2027-12-31         | Deprecated, use `/api/v1/main-agent` |
 
 **Minimum deprecation window: 6 months** from the date the successor version
 is published and the `Deprecation` header first appears in responses.

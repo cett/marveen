@@ -1,4 +1,4 @@
-// GET /api/marveen and GET /api/settings are read by EVERY dashboard session at boot. Every role may
+// GET /api/main-agent and GET /api/settings are read by EVERY dashboard session at boot. Every role may
 // read them (memories:read); the admin gets the full response, anyone else only the allowlisted
 // fields; writes stay admin-only. Real route handlers and the real permission table.
 //
@@ -13,11 +13,11 @@ import * as settings from '../web/routes/settings.js'
 import * as registry from '../config-registry.js'
 import { useTestDb } from './helpers/with-test-db.js'
 
-// GET /api/marveen reads the agent settings, so the routes run on a real database.
+// GET /api/main-agent reads the agent settings, so the routes run on a real database.
 useTestDb()
 
 async function get(handler: 'marveen' | 'settings', role: Role | undefined) {
-  const path = handler === 'marveen' ? '/api/marveen' : '/api/settings'
+  const path = handler === 'marveen' ? '/api/main-agent' : '/api/settings'
   const out = { status: 0, body: {} as Record<string, any> }
   const res = {
     writeHead: (s: number) => { out.status = s },
@@ -31,20 +31,20 @@ async function get(handler: 'marveen' | 'settings', role: Role | undefined) {
 
 describe('permission table', () => {
   it('every role may GET both; the writes and the neighbours stay admin:all', () => {
-    for (const p of ['/api/marveen', '/api/settings']) {
+    for (const p of ['/api/main-agent', '/api/settings']) {
       expect(resolveRequiredPermission('GET', p)).toBe('memories:read')
       for (const role of ALL_ROLES) expect(hasPermission(role, 'memories:read'), `${role} ${p}`).toBe(true)
     }
-    expect(resolveRequiredPermission('PUT', '/api/marveen')).toBeNull()
+    expect(resolveRequiredPermission('PUT', '/api/main-agent')).toBeNull()
     expect(resolveRequiredPermission('POST', '/api/settings')).toBeNull()
-    expect(resolveRequiredPermission('GET', '/api/marveen/avatar')).not.toBe('memories:read')
+    expect(resolveRequiredPermission('GET', '/api/main-agent/avatar')).not.toBe('memories:read')
     expect(resolveRequiredPermission('GET', '/api/settings/other')).not.toBe('memories:read')
   })
 })
 
 describe('writes stay admin-only through the real gate (enforce)', () => {
   const res = () => ({ writeHead: vi.fn(), setHeader: vi.fn(), end: vi.fn() }) as never
-  it.each([['PUT', '/api/marveen'], ['POST', '/api/settings']])('%s %s: a viewer is refused with 403, an admin passes', (method, path) => {
+  it.each([['PUT', '/api/main-agent'], ['POST', '/api/settings']])('%s %s: a viewer is refused with 403, an admin passes', (method, path) => {
     const viewer = { kind: 'session', user: 'user-a', role: 'viewer', tenantId: 'tenant-a' } as never
     const admin = { kind: 'session', user: 'user-b', role: 'admin', tenantId: null } as never
     const r = res()
@@ -54,11 +54,11 @@ describe('writes stay admin-only through the real gate (enforce)', () => {
   })
   it('the reads pass the gate for a viewer in enforce mode', () => {
     const viewer = { kind: 'session', user: 'user-a', role: 'viewer', tenantId: 'tenant-a' } as never
-    for (const p of ['/api/marveen', '/api/settings']) expect(applyRbacGate(viewer, 'GET', p, res(), 'enforce')).toBe(true)
+    for (const p of ['/api/main-agent', '/api/settings']) expect(applyRbacGate(viewer, 'GET', p, res(), 'enforce')).toBe(true)
   })
 })
 
-describe('GET /api/marveen', () => {
+describe('GET /api/main-agent', () => {
   it('admin gets the full response, instruction files and owner details included', async () => {
     const r = await get('marveen', 'admin')
     expect(r.status).toBe(200)

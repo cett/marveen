@@ -19,7 +19,7 @@ const START = APP.indexOf('(() => {\n  const TOKEN_KEY')
 const END = APP.indexOf('\n})()', START) + '\n})()'.length
 const BOOTSTRAP = APP.slice(START, END)
 
-const KEY = 'marveen-dashboard-token'
+const KEY = 'fleet-dashboard-token'
 const SESSION = { authenticated: true, method: 'session', user: 'person-a', login_available: true }
 const TOKEN_ONLY = { authenticated: true, method: 'token', user: null, login_available: true }
 

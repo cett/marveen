@@ -417,8 +417,8 @@ window._i18n.hu = {
   'agents.toast.avatar_error':   'Hiba az avatar mentése során',
   'agents.status.online':          'Online',
   'agents.status.offline':         'Offline',
-  'agents.marveen_process_tip':    'Fut: a fő asszisztens mindig a --channels session-ben fut. Ez a kártya fixen Fut állapotot mutat, nincs per-ágens tmux-ellenőrzés.',
-  'agents.marveen_channel_tip':    'Online: a fő asszisztens csatornáját a --channels session kezeli, ezért fixen online (nincs külön token-ellenőrzés).',
+  'agents.main_agent_process_tip':    'Fut: a fő asszisztens mindig a --channels session-ben fut. Ez a kártya fixen Fut állapotot mutat, nincs per-ágens tmux-ellenőrzés.',
+  'agents.main_agent_channel_tip':    'Online: a fő asszisztens csatornáját a --channels session kezeli, ezért fixen online (nincs külön token-ellenőrzés).',
   'agents.running_tip':            'Fut: él az ágens tmux session-je (a Claude Code folyamat fut). Forrás: tmux list-sessions.',
   'agents.stopped_tip':            'Leállva: nincs élő tmux session az ágensnek. Forrás: tmux list-sessions.',
   'agents.online_tip':             'Online: van bekonfigurált csatorna-token (saját bot). Figyelem: ez nem élő kapcsolat, csak a token meglétét jelzi.',
@@ -539,7 +539,7 @@ window._i18n.hu = {
   'agents.confirm.hard_restart':   'Hard restart a {agentId}-channels session-ön. A folyamatban lévő {bot} beszélgetés elveszik (memória megmarad). Folytatod?',
   'agents.confirm.stop':           'Biztosan leállítod az ügynököt?',
   'agents.confirm.delete':         'Biztosan törlöd: {name}?',
-  'agents.toast.marveen_restarted': '{bot} channels újraindítva',
+  'agents.toast.main_agent_restarted': '{bot} channels újraindítva',
   'agents.toast.restart_failed':   '{agent}: restart sikertelen. {msg}',
   'agents.confirm.restart_channel_context': '{agent}: a folyamatban lévő beszélgetés elvész, a memória megmarad. Újraindítod?',
   'agents.confirm.restart_force_busy':   '{agent} épp dolgozik, az újraindítás megszakítaná a futó feladatot. Újraindítod mégis?',
@@ -1703,7 +1703,7 @@ window._i18n.hu = {
   'agents.channel.connected':    'Csatlakozva',
   'agents.channel.disconnected': 'Nincs bekötve',
   'agents.strict_mode':          ' (szigorú)',
-  'agents.marveen_boss':         '{bot} Főnök',
+  'agents.main_agent_boss':         '{bot} Főnök',
   'agents.btn.login':            'Bejelentkezés',
 
   // --- Agent model switch card ---

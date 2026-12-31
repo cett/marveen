@@ -1,3 +1,4 @@
+import { storageGet, storageSet } from './storage.js'
 import { escapeHtml } from './util.js'
 import { t } from './i18n.js'
 import { showToast } from './toast.js'
@@ -34,11 +35,11 @@ function renderUpdatesBadge(status) {
 // to yet another branch re-warns) and a permanent notice on the Updates page.
 // Dev machines follow develop on purpose; one dismissal silences the banner
 // for them while the Updates-page notice stays as the quiet ground truth.
-const BRANCH_DRIFT_DISMISS_PREFIX = 'marveen.branch-drift-dismissed.'
+const BRANCH_DRIFT_DISMISS_PREFIX = 'fleet.branch-drift-dismissed.'
 const BRANCH_HEAL_COMMAND = 'git checkout main && bash update.sh'
 
 function branchDriftDismissed(branch) {
-  try { return localStorage.getItem(BRANCH_DRIFT_DISMISS_PREFIX + branch) === '1' } catch { return false }
+  try { return storageGet(BRANCH_DRIFT_DISMISS_PREFIX + branch) === '1' } catch { return false }
 }
 
 function updateBranchDriftUI(status) {
@@ -65,7 +66,7 @@ export function wireBranchDriftBanner() {
   dismiss.addEventListener('click', () => {
     const banner = document.getElementById('branchDriftBanner')
     const branch = (window._updatesStatus && window._updatesStatus.branch) || ''
-    try { if (branch) localStorage.setItem(BRANCH_DRIFT_DISMISS_PREFIX + branch, '1') } catch { /* storage blocked */ }
+    try { if (branch) storageSet(BRANCH_DRIFT_DISMISS_PREFIX + branch, '1') } catch { /* storage blocked */ }
     if (banner) banner.hidden = true
   })
 }

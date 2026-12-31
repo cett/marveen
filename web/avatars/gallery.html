@@ -42,8 +42,8 @@
 </div>
 <script>
   // Reflect the configured brand in the standalone gallery heading. The static
-  // text above names no product and stays when /api/marveen is unreachable.
-  fetch('/api/marveen').then(function (r) { return r.ok ? r.json() : null }).then(function (m) {
+  // text above names no product and stays when /api/v1/main-agent is unreachable.
+  fetch('/api/v1/main-agent').then(function (r) { return r.ok ? r.json() : null }).then(function (m) {
     if (!m) return
     var b = m.brandName || m.name
     if (!b) return

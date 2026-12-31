@@ -78,10 +78,10 @@ describe('wantsForceRestart', () => {
 
 describe('restartRefusal', () => {
   it('uses the existing conflict token with a machine-readable reason and tells how to force', () => {
-    const busy = restartRefusal({ allow: false, reason: 'busy' }, '/api/marveen/restart')
+    const busy = restartRefusal({ allow: false, reason: 'busy' }, '/api/main-agent/restart')
     expect(busy.error).toBe('conflict')
     expect(busy.reason).toBe('busy')
-    expect(busy.hint).toContain('POST /api/marveen/restart')
+    expect(busy.hint).toContain('POST /api/main-agent/restart')
     expect(busy.hint).toContain('{"force": true}')
     const noPane = restartRefusal({ allow: false, reason: 'no_pane' }, '/api/agents/x/restart')
     expect(noPane.reason).toBe('no_pane')

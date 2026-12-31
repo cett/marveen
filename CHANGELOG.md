@@ -11,6 +11,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The main agent routes and browser storage drop the former product name
+
+- **[API]** The main agent routes are now `/api/v1/main-agent` (and `/api/main-agent`). `/api/marveen` and everything under it stays as a deprecated alias with the `Deprecation` and `Sunset` headers, in both its versioned and unversioned form. The alias is rewritten before every gate, so both names share one authentication and permission verdict. Nothing is removed. Security level: unchanged.
+- The dashboard stores its settings under `fleet.*` and the access token under `fleet-dashboard-token`. A value saved under the former key is still read; the first write moves it and removes the old key, and signing out removes both, so an old token cannot come back.
+- An uploaded main agent avatar is written under the new file name; a file saved under the former name is still found.
+
 ### The legacy `/api/*` alias stays until the end of 2027
 
 - **[API]** The Sunset date of the legacy `/api/<resource>` alias moves from 31 December 2026 to `Fri, 31 Dec 2027 23:59:59 GMT`: fleet scripts and skills still call it. Nothing is removed, and `/api/v1/<resource>` stays the canonical form.

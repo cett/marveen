@@ -15,7 +15,7 @@
 //   loadAgents()               -- fetch + render agent grid
 //   startAgentsBusyPoll()      -- terminal-busy tint poller (page enter)
 //   stopAgentsBusyPoll()       -- stop poller (page leave)
-//   openMarveenDetail()        -- open main-agent detail modal
+//   openMainAgentDetail()        -- open main-agent detail modal
 //   setAgentsView(view)        -- switch grid/tree, triggers DOM update (re-exported from agents-org-chart.js)
 //   getAgentsActiveView()      -- current view name (for registerPage enter)
 //   setAgentsActiveView(v)     -- set view without DOM (for alias callback)
@@ -184,9 +184,9 @@ export async function loadAgents() {
     // The federation status fetch is deliberately failure-proof (.catch ->
     // null): it must NEVER take down the Agents page -- including on an
     // older backend where the route 404s.
-    const [agentsRes, marveenRes, fedStatus, isAdminView] = await Promise.all([
+    const [agentsRes, mainAgentRes, fedStatus, isAdminView] = await Promise.all([
       fetch('/api/agents'),
-      fetch('/api/marveen'),
+      fetch('/api/v1/main-agent'),
       // federation:read only: a role without it (read_only, viewer) must not fire a request the server refuses.
       can('federation:read')
         .then((ok) => (ok ? fetch('/api/federation/status') : null))
@@ -197,12 +197,12 @@ export async function loadAgents() {
     _isAdminView = isAdminView
     agents = await agentsRes.json()
     if (fedStatus && Array.isArray(fedStatus.peers)) federatedPeerStatus = fedStatus.peers
-    if (marveenRes.ok) {
-      window._marveen = await marveenRes.json()
+    if (mainAgentRes.ok) {
+      window._mainAgent = await mainAgentRes.json()
       // A backend CHANNEL_PROVIDER-éhez igazitsuk a kliens-default-ot,
       // hogy ne 'telegram' jelenjen meg amikor a backend discord-on van.
-      if (window._marveen?.channelProvider) {
-        setCurrentChannelProvider(window._marveen.channelProvider)
+      if (window._mainAgent?.channelProvider) {
+        setCurrentChannelProvider(window._mainAgent.channelProvider)
         const sel = document.getElementById('chProviderSelect')
         if (sel) sel.value = currentChannelProvider
         if (typeof updateProviderUI === 'function') updateProviderUI()
@@ -311,8 +311,8 @@ async function showIdleFlushScheduleWarning(agent) {
   } catch { /* the hint is best-effort; never break the pane over it */ }
 }
 
-export async function openMarveenDetail() {
-  const m = window._marveen
+export async function openMainAgentDetail() {
+  const m = window._mainAgent
   if (!m) return
 
   // Reuse the agent detail modal for the main agent
@@ -324,7 +324,7 @@ export async function openMarveenDetail() {
   document.getElementById('agentDetailTitle').textContent = displayName
   const avatar = document.getElementById('agentDetailAvatar')
   avatar.className = 'detail-avatar gradient-1'
-  avatar.innerHTML = `<img src="/api/marveen/avatar${avatarBust()}" alt="${escapeHtml(displayName)}">`
+  avatar.innerHTML = `<img src="/api/v1/main-agent/avatar${avatarBust()}" alt="${escapeHtml(displayName)}">`
   document.getElementById('agentDetailName').textContent = displayName
   document.getElementById('agentDetailDesc').textContent = m.description || ''
   document.getElementById('agentDetailModel').textContent = m.model || '-'
@@ -343,8 +343,8 @@ export async function openMarveenDetail() {
   document.getElementById('agentStopBtn').hidden = true
   // Sync the settings tab model select with the main agent's actual model so it
   // doesn't carry over the previously opened sub-agent's selection.
-  const marveenModelSelect = document.getElementById('editAgentModel')
-  if (marveenModelSelect) {
+  const mainModelSelect = document.getElementById('editAgentModel')
+  if (mainModelSelect) {
     // The main agent's real model (e.g. 'claude-opus-4-8') may not match any
     // static option verbatim (the option is 'claude-opus-4-8[1m]'), so a plain
     // .value assignment finds no match and the select silently displays the
@@ -352,15 +352,15 @@ export async function openMarveenDetail() {
     // Inject the real id as an option so the (read-only) select shows the truth
     // -- same trick as the sub-agent panel's dynamic-model-opt.
     const mv = m.activeModel || m.model || ''
-    Array.from(marveenModelSelect.querySelectorAll('option.dynamic-model-opt')).forEach(o => o.remove())
-    if (mv && !Array.from(marveenModelSelect.options).some(o => o.value === mv)) {
+    Array.from(mainModelSelect.querySelectorAll('option.dynamic-model-opt')).forEach(o => o.remove())
+    if (mv && !Array.from(mainModelSelect.options).some(o => o.value === mv)) {
       const opt = document.createElement('option')
       opt.value = mv
       opt.className = 'dynamic-model-opt'
       opt.textContent = mv
-      marveenModelSelect.appendChild(opt)
+      mainModelSelect.appendChild(opt)
     }
-    marveenModelSelect.value = mv
+    mainModelSelect.value = mv
   }
   // Populate the model dropdown groups (auto/manual) AND surface the OpenRouter
   // curation button -- this is the main agent, the only place curation lives.
@@ -375,7 +375,7 @@ export async function openMarveenDetail() {
   // the main agent on Telegram instead.
   let mFull = m
   try {
-    const claudeRes = await fetch('/api/marveen')
+    const claudeRes = await fetch('/api/v1/main-agent')
     if (claudeRes.ok) {
       mFull = await claudeRes.json()
       document.getElementById('editClaudeMd').value = mFull.claudeMd || ''
@@ -383,7 +383,7 @@ export async function openMarveenDetail() {
       document.getElementById('editMcpJson').value = mFull.mcpJson || ''
     }
   } catch {}
-  applyMarveenReadonlyMode(true)
+  applyMainAgentReadonlyMode(true)
 
   // Telegram tab -- without this the tab stays in the default "not connected"
   // view even though the bot is running and receiving messages.
@@ -404,9 +404,9 @@ export async function openMarveenDetail() {
   _openModal?.(agentDetailOverlay)
 }
 
-export function applyMarveenReadonlyMode(readOnly) {
+export function applyMainAgentReadonlyMode(readOnly) {
   // `readOnly` is really "this modal is showing the MAIN agent" -- it is called
-  // with true from openMarveenDetail and false from openAgentDetail, which makes
+  // with true from openMainAgentDetail and false from openAgentDetail, which makes
   // it the one hook both open-paths share. Anything that must differ for the main
   // agent belongs here; putting it in openAgentDetail alone silently no-ops for
   // the main agent, whose panel never runs that function.
@@ -449,7 +449,7 @@ export function applyMarveenReadonlyMode(readOnly) {
   if (authModeGroup) authModeGroup.hidden = readOnly
   const memoryIsolationGroup = document.getElementById('memoryIsolationGroup')
   if (memoryIsolationGroup) memoryIsolationGroup.hidden = readOnly
-  const note = document.getElementById('marveenReadonlyNote')
+  const note = document.getElementById('mainAgentReadonlyNote')
   if (note) note.hidden = !readOnly
 }
 
@@ -513,29 +513,29 @@ function renderAgents() {
   agentsGrid.querySelectorAll('.agent-card:not(.add-card)').forEach((el) => el.remove())
 
   // Main agent card (always first)
-  if (window._marveen) {
-    const m = window._marveen
+  if (window._mainAgent) {
+    const m = window._mainAgent
     const displayName = m.name || window._brandTokens?.bot || mainAgentId()
-    // The model is no longer hardcoded: /api/marveen reports the configured
+    // The model is no longer hardcoded: /api/v1/main-agent reports the configured
     // model (readActiveModelFromProjectDir). Mirror the sub-agent card, which
     // uses the model value as both the badge label and class. Fall back to
-    // 'opus' only before /api/marveen has resolved (or on a legacy backend).
+    // 'opus' only before /api/v1/main-agent has resolved (or on a legacy backend).
     const mainModelLabel = m.model || 'opus'
     const mainModelClass = m.model || 'opus'
     const mCard = document.createElement('div')
-    mCard.className = 'agent-card marveen-card'
+    mCard.className = 'agent-card main-agent-card'
     mCard.innerHTML = `
       <div class="agent-card-top">
-        <div class="agent-avatar gradient-1"><img src="/api/marveen/avatar${avatarBust()}" alt="${escapeHtml(displayName)}"></div>
+        <div class="agent-avatar gradient-1"><img src="/api/v1/main-agent/avatar${avatarBust()}" alt="${escapeHtml(displayName)}"></div>
         <div class="agent-card-info">
-          <div class="agent-name">${escapeHtml(displayName)} <span class="marveen-badge">${t('agents.main_badge')}</span></div>
+          <div class="agent-name">${escapeHtml(displayName)} <span class="main-agent-badge">${t('agents.main_badge')}</span></div>
           <div class="agent-desc">${escapeHtml(m.description || '')}</div>
         </div>
       </div>
       <div class="agent-card-footer">
         <span class="agent-model-badge ${escapeHtml(mainModelClass)}">${escapeHtml(mainModelLabel)}</span>
-        <span class="process-indicator" title="${t('agents.marveen_process_tip')}"><span class="process-dot running"></span>${t('agents.status.running')}</span>
-        <span class="tg-status" title="${t('agents.marveen_channel_tip')}"><span class="tg-dot connected"></span>${t('agents.status.online')}</span>
+        <span class="process-indicator" title="${t('agents.main_agent_process_tip')}"><span class="process-dot running"></span>${t('agents.status.running')}</span>
+        <span class="tg-status" title="${t('agents.main_agent_channel_tip')}"><span class="tg-dot connected"></span>${t('agents.status.online')}</span>
       </div>
       ${_isAdminView ? `      <div class="agent-card-actions">
         <button class="btn agent-conversation-btn" data-variant="secondary" data-size="compact" title="${t('agents.btn.conversation')}">
@@ -552,16 +552,16 @@ function renderAgents() {
       e.stopPropagation(); _openTerminalModal?.(mainAgentId())
     })
     mCard.querySelector('.agent-conversation-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation(); _openConversationModal?.(mainAgentId(), t('agents.marveen_boss'))
+      e.stopPropagation(); _openConversationModal?.(mainAgentId(), t('agents.main_agent_boss'))
     })
     // The main agent's pane, conversation and settings are admin-only on the server
     // (it is in no tenant's agent list), so a tenant role gets a brand card only.
-    if (_isAdminView) mCard.addEventListener('click', () => openMarveenDetail())
+    if (_isAdminView) mCard.addEventListener('click', () => openMainAgentDetail())
     agentsGrid.insertBefore(mCard, addBtn)
   }
 
   for (const agent of agents) {
-    // The main agent already renders above as the dedicated marveen-card;
+    // The main agent already renders above as the dedicated main-agent-card;
     // /api/agents also lists it (it has its own agents/<id> dir), so skip it
     // here to avoid a duplicate card.
     if (agent.name === mainAgentId()) continue
@@ -703,7 +703,7 @@ async function refreshAgentTerminalBusy() {
   agentsGrid.querySelectorAll('.agent-card:not(.add-card)').forEach((card) => {
     const btn = card.querySelector('.agent-terminal-btn')
     if (!btn) return
-    const id = card.classList.contains('marveen-card') ? mainId : card.dataset.name
+    const id = card.classList.contains('main-agent-card') ? mainId : card.dataset.name
     const working = !!id && stateByName.get(id) === 'working'
     btn.classList.toggle('agent-terminal-btn--busy', working)
   })

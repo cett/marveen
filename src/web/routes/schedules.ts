@@ -188,7 +188,7 @@ export async function tryHandleSchedules(ctx: RouteContext): Promise<boolean> {
     const scope = effectiveTenant(ctx)
     const allowed = new Set(await scheduleAgentNamesForTenant(scope))
     const agents = [
-      { name: MAIN_AGENT_ID, label: currentBotName(), avatar: '/api/marveen/avatar' },
+      { name: MAIN_AGENT_ID, label: currentBotName(), avatar: '/api/main-agent/avatar' },
       ...listAgentNames().map(n => ({ name: n, label: n, avatar: `/api/agents/${encodeURIComponent(n)}/avatar` }))
     ].filter(a => allowed.has(a.name))
     json(res, agents)
