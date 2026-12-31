@@ -72,6 +72,9 @@
 set -uo pipefail
 
 DUMP_DIR="${PG_DRILL_DUMP_DIR:-${HOME}/pg-backups}"
+# Without the override the drill takes the newest of the nightly dumps (DUMP_DIR) and the dumps backup.sh writes beside its
+# archives (PG_DRILL_BACKUP_DIR, default the repo backups/ directory). With the override only that directory is used.
+BACKUP_DUMP_DIR="${PG_DRILL_BACKUP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/backups}"
 MAX_AGE_MIN="${PG_DRILL_MAX_AGE_MIN:-2160}"
 BIN_DIR="${PG_DRILL_BIN_DIR-/opt/homebrew/opt/postgresql@16/bin}"
 HOST="${PG_DRILL_HOST:-127.0.0.1}"
@@ -174,8 +177,16 @@ done
 
 # --- 1. the dump -------------------------------------------------------------------------------------------------------
 # marveen-<date>-<time>.dump only: a probe dump (marveen-probe-*.dump) or any other file must never be drilled.
-NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
-[[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR}"
+if [[ -n "${PG_DRILL_DUMP_DIR:-}" ]]; then
+  NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
+else
+  NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump "${BACKUP_DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
+fi
+if [[ -z "${PG_DRILL_DUMP_DIR:-}" ]]; then
+  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR} or ${BACKUP_DUMP_DIR}"
+else
+  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR}"
+fi
 DUMP_NAME="$(basename "${NEWEST}")"
 if [[ -n "$(find "${NEWEST}" -mmin "+${MAX_AGE_MIN}" 2>/dev/null)" ]]; then
   fail "the newest dump (${DUMP_NAME}) is older than $((MAX_AGE_MIN / 60)) hours: the nightly dump has stopped"

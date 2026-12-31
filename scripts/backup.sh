@@ -437,7 +437,7 @@ if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
     # Database dumps follow the same count and the same rule: pruned only in a run that prunes the archives.
     ls -1t "${BACKUP_DIR}"/marveen-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
       [[ -z "${f}" ]] && continue
-      rm -f "${f}" "${f%.dump}.sha256"
+      rm -f "${f}" "${f}.sha256"
       echo "backup: pruned $(basename "${f}")"
     done
     rm -f "${PENDING_FILE}"

@@ -46,8 +46,8 @@ export PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" HOME="$HOME_T"
 echo "pg-restore-point: disposable cluster on port $PORT"
 STAMP=20270101-030000
 if (umask 077; pg_restore_point_write "$BK" "$STAMP"); then pass "dump written"; else fail "dump written" "$PG_DUMP_REASON"; fi
-[[ -f "$BK/marveen-$STAMP.dump" && -f "$BK/marveen-$STAMP.sha256" ]] && pass "final dump and sidecar present" || fail "final names" "$(ls -a "$BK" | tr '\n' ' ')"
-SIDE_HASH="$(awk '{print $1}' "$BK/marveen-$STAMP.sha256" 2>/dev/null)"
+[[ -f "$BK/marveen-$STAMP.dump" && -f "$BK/marveen-$STAMP.dump.sha256" ]] && pass "final dump and sidecar present" || fail "final names" "$(ls -a "$BK" | tr '\n' ' ')"
+SIDE_HASH="$(awk '{print $1}' "$BK/marveen-$STAMP.dump.sha256" 2>/dev/null)"
 [[ -n "$SIDE_HASH" && "$SIDE_HASH" == "$(portable_sha256 "$BK/marveen-$STAMP.dump")" ]] && pass "sidecar hash matches the dump" || fail "sidecar hash" "mismatch"
 MODE="$(stat -f '%Lp' "$BK/marveen-$STAMP.dump" 2>/dev/null || stat -c '%a' "$BK/marveen-$STAMP.dump")"
 [[ "$MODE" == "600" ]] && pass "dump mode 0600" || fail "dump mode" "$MODE"
@@ -59,7 +59,7 @@ pg_restore -l "$BK/marveen-$STAMP.dump" >/dev/null 2>&1 && pass "pg_restore -l l
 BEFORE_HASH="$(portable_sha256 "$BK/marveen-$STAMP.dump")"
 if pg_restore_point_write "$BK" "$STAMP"; then fail "same stamp refused" "it wrote again"; else
   [[ "$PG_DUMP_REASON" == *"already exists"* && -f "$BK/marveen-$STAMP.dump" && "$(portable_sha256 "$BK/marveen-$STAMP.dump")" == "$BEFORE_HASH" \
-     && -f "$BK/marveen-$STAMP.sha256" ]] && pass "same stamp: refused, the earlier dump and sidecar untouched" \
+     && -f "$BK/marveen-$STAMP.dump.sha256" ]] && pass "same stamp: refused, the earlier dump and sidecar untouched" \
     || fail "same stamp" "$PG_DUMP_REASON"
 fi
 
@@ -67,7 +67,7 @@ fi
 S2=20270101-040000
 chmod 644 "$PASSFILE"
 if pg_restore_point_write "$BK" "$S2"; then fail "loose passfile refused" "it wrote a dump"; else
-  [[ "$PG_DUMP_REASON" == *"not mode 0600"* && ! -e "$BK/marveen-$S2.dump" && ! -e "$BK/marveen-$S2.sha256" ]] \
+  [[ "$PG_DUMP_REASON" == *"not mode 0600"* && ! -e "$BK/marveen-$S2.dump" && ! -e "$BK/marveen-$S2.dump.sha256" ]] \
     && pass "loose passfile: refused, nothing written under the new stamp" || fail "loose passfile" "$PG_DUMP_REASON"
 fi
 chmod 600 "$PASSFILE"
@@ -102,14 +102,14 @@ run_backup() {
 mkdir -p "$REPO/backups"; chmod 700 "$REPO/backups"
 printf '2\n' > "$REPO/backups/.applied-keep"
 for old in marveen-20260101-000000 marveen-20260102-000000; do
-  printf 'old\n' > "$REPO/backups/$old.dump"; printf 'x  %s.dump\n' "$old" > "$REPO/backups/$old.sha256"
+  printf 'old\n' > "$REPO/backups/$old.dump"; printf 'x  %s.dump\n' "$old" > "$REPO/backups/$old.dump.sha256"
 done
 touch -t 202601010000 "$REPO/backups/marveen-20260101-000000.dump"
 touch -t 202601020000 "$REPO/backups/marveen-20260102-000000.dump"
 
 OUT="$(run_backup)"; RC=$?
 NEW="$(ls -1t "$REPO/backups"/marveen-*.dump 2>/dev/null | head -1)"
-[[ $RC -eq 0 && -n "$NEW" && "$(basename "$NEW")" != marveen-20260101-000000.dump && "$(basename "$NEW")" != marveen-20260102-000000.dump && -f "${NEW%.dump}.sha256" ]] \
+[[ $RC -eq 0 && -n "$NEW" && "$(basename "$NEW")" != marveen-20260101-000000.dump && "$(basename "$NEW")" != marveen-20260102-000000.dump && -f "${NEW}.sha256" ]] \
   && pass "backup.sh: exit 0, a new dump and its sidecar beside the archive" \
   || fail "backup.sh success" "exit $RC: $(tail -c 300 <<<"$OUT")"
 [[ ! -e "$REPO/backups/marveen-20260101-000000.dump" && -f "$REPO/backups/marveen-20260102-000000.dump" ]] \
@@ -121,7 +121,7 @@ tar -tzf "$ARC" 2>/dev/null | grep -q 'marveen-' && fail "archive stays database
 printf 'stub\n' > "$ROOT/notify.sh"; chmod +x "$ROOT/notify.sh"
 rm -f "$REPO/backups/.applied-keep" "$REPO/backups/.pending-keep"
 for old in marveen-20260201-000000 marveen-20260202-000000 marveen-20260203-000000; do
-  printf 'old\n' > "$REPO/backups/$old.dump"; printf 'x\n' > "$REPO/backups/$old.sha256"
+  printf 'old\n' > "$REPO/backups/$old.dump"; printf 'x\n' > "$REPO/backups/$old.dump.sha256"
   touch -t 202602010000 "$REPO/backups/$old.dump"
 done
 sleep 1
@@ -136,7 +136,7 @@ AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
 rm -f "$REPO/backups"/marveen-202602*
 
 # failed run: no passfile -> exit 4, the archive is written, and nothing is pruned (the old dump stays beyond the count)
-printf 'old\n' > "$REPO/backups/marveen-20260103-000000.dump"; printf 'x\n' > "$REPO/backups/marveen-20260103-000000.sha256"
+printf 'old\n' > "$REPO/backups/marveen-20260103-000000.dump"; printf 'x\n' > "$REPO/backups/marveen-20260103-000000.dump.sha256"
 touch -t 202601030000 "$REPO/backups/marveen-20260103-000000.dump"
 mv "$PASSFILE" "$PASSFILE.off"
 sleep 1   # backup.sh stamps at one-second resolution: a new stamp for this run

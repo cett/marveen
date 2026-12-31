@@ -67,7 +67,7 @@ function render(file: string, installDir: string): string {
 
 describe('seed task shape', () => {
   const TASKS = [
-    { name: 'nightly-backup', schedule: '0 3 * * *', timeoutMs: 120000 },
+    { name: 'nightly-backup', schedule: '0 3 * * *', timeoutMs: 1200000 },
     { name: 'memory-maintenance', schedule: '15 3 * * *', timeoutMs: 480000 },
   ]
 
@@ -137,7 +137,7 @@ describe('seeding into the schedules DB', () => {
     const backup = await getScheduleFromDb('nightly-backup')
     expect(backup).toMatchObject({
       type: 'command', prompt: '', enabled: 1, agent: 'main-agent',
-      schedule: '0 3 * * *', timeout_ms: 120000, fail_threshold: 1, status: 'live', tenant_id: 'default',
+      schedule: '0 3 * * *', timeout_ms: 1200000, fail_threshold: 1, status: 'live', tenant_id: 'default',
       command: "bash '/opt/marveen/scripts/backup.sh'",
     })
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# PostgreSQL restore point for backup.sh: marveen-<stamp>.dump plus marveen-<stamp>.sha256 in the backup directory.
+# PostgreSQL restore point for backup.sh: marveen-<stamp>.dump plus marveen-<stamp>.dump.sha256 in the backup directory.
 #
 # Sourced by backup.sh; it does nothing when run directly. The same checks as the nightly dump and pre-modify-backup.sh
 # --pg-dump, and the same failure rule: the dump is written under a hidden temporary name, verified with pg_restore -l,
 # and renamed into place last. The sidecar takes its final name before the dump does, so a marveen-<stamp>.dump never
-# exists without its sidecar. A failure removes this run's temporary and final names only (never another file).
+# exists without its sidecar. The sidecar is named <dump>.sha256, the name scripts/pg-restore-drill.sh expects.
+# A failure removes only what this call created; a dump of the same stamp is never touched.
 #
 # Passfile: ${PG_DRILL_BACKUP_PASSFILE:-~/.pgpass-marveen-backup}, mode 0600. It is checked, never read or printed, and
 # never put in an argument. The serving URL and any password variable are unset before any client tool runs.
@@ -15,15 +16,13 @@ PG_DUMP_REASON=""
 PG_DUMP_FILE=""
 PG_DUMP_HASH=""
 PG_DUMP_SIZE=""
-
-# Removes only what this call created: the temporary names, and a final name this call placed. A final name it did not
-# place (a dump of the same stamp from an earlier run) is never touched.
 PG_PLACED_DUMP=0
 PG_PLACED_SIDE=0
+
 pg_restore_point_die() {
   PG_DUMP_REASON="$1"
-  rm -f "$2/.marveen-$3.dump.partial" "$2/.marveen-$3.sha256.partial" "$2/.pg-dump-$3.err"
-  [ "$PG_PLACED_SIDE" -eq 1 ] && rm -f "$2/marveen-$3.sha256"
+  rm -f "$2/.marveen-$3.dump.partial" "$2/.marveen-$3.dump.sha256.partial" "$2/.pg-dump-$3.err"
+  [ "$PG_PLACED_SIDE" -eq 1 ] && rm -f "$2/marveen-$3.dump.sha256"
   [ "$PG_PLACED_DUMP" -eq 1 ] && rm -f "$2/marveen-$3.dump"
   PG_PLACED_SIDE=0
   PG_PLACED_DUMP=0
@@ -43,9 +42,9 @@ pg_restore_point_write() {
   local role="${PG_DRILL_BACKUP_ROLE:-marveen_backup}"
   local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
   local limit="${PG_DUMP_TIMEOUT_SECS:-900}"
-  local name="marveen-${stamp}.dump" side="marveen-${stamp}.sha256"
+  local name="marveen-${stamp}.dump" side="marveen-${stamp}.dump.sha256"
   local dump="$dest/$name" err="$dest/.pg-dump-${stamp}.err"
-  local part="$dest/.marveen-${stamp}.dump.partial" side_tmp="$dest/.marveen-${stamp}.sha256.partial"
+  local part="$dest/.marveen-${stamp}.dump.partial" side_tmp="$dest/.marveen-${stamp}.dump.sha256.partial"
   unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
   local mode psql pgd pgr server_num server_major client_major restore_major rc
 

@@ -568,7 +568,14 @@ The files are in the archive, the data is in the nightly PostgreSQL dump. With a
 environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1` that the app sets at start):
 
 - `backup.sh` writes the archive and, in the same run, the database dump `marveen-<stamp>.dump` with its
-  `marveen-<stamp>.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The `MANIFEST.txt` still says
+  `marveen-<stamp>.dump.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The restore drill
+  (`scripts/pg-restore-drill.sh`) takes the newest dump from `~/pg-backups` or from the backups directory, whichever is
+  newer; `PG_DRILL_DUMP_DIR` still overrides both. The dashboard backup list shows archives only, so dumps do not appear
+  there; their removal is manual for now.
+- Timeout: the `nightly-backup` task allows 20 minutes (`timeoutMs` 1200000). The dump's own limit is 900 s
+  (`PG_DUMP_TIMEOUT_SECS`), so a slow dump fails with its own message before the task is killed. An install that already
+  has the task keeps its old 120 s limit until it is updated: `PUT /api/schedules/nightly-backup` with
+  `timeout_ms` 1200000 (a deploy step, the schedule is not changed by the code). The `MANIFEST.txt` still says
   `database: not included`, because the database is not in the archive; the dump is its own file. The dump is verified
   with `pg_restore -l` before it gets its final name (scripts/pg-restore-point.sh). If the dump cannot be made (no
   backup role passfile, a version mismatch, the server unreachable), the archive is still written, the run exits 4 with
