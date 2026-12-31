@@ -7,12 +7,12 @@ import { logger } from './logger.js'
 import { runAs } from './db/context.js'
 // --- System file denylist ---
 // Only files NOT on this list (and not matching SYSTEM_RE) are logged.
-// Everything else = Marveen-managed state that would produce noise.
+// Everything else = application-managed state that would produce noise.
 // "Agent-created" files are those that remain after filtering.
 const SYSTEM_FILES = new Set([
   // SQLite database
   'claudeclaw.db', 'claudeclaw.db-wal', 'claudeclaw.db-shm',
-  // Marveen runtime / scheduler state
+  // Application runtime / scheduler state
   'schedule-last-run.json', 'external-ops-last-run',
   'kanban-audit-state.json',
   // Settings and config overrides written by dashboard routes
@@ -32,7 +32,7 @@ const SYSTEM_FILES = new Set([
   // as the hook's fail-safe fallback and its own disk-cache, neither of
   // which are agent-created state worth an audit row.
   'egress-allowlist.json', '.egress-allowlist-cache.json',
-  // Known Marveen-written log files
+  // Known application-written log files
   'channels.log', 'channels.error.log',
   'dashboard.log', 'dashboard.error.log',
   'update.log',
@@ -111,7 +111,7 @@ export function startStoreWatcher(): void {
       // Only rename events can indicate a new file. change = modification.
       if (eventType !== 'rename') return
 
-      // Skip system and temp files -- Marveen's own runtime writes.
+      // Skip system and temp files -- the application's own runtime writes.
       if (isSystemFile(rel)) return
 
       // If the file no longer exists it was deleted or renamed away -- not a creation.

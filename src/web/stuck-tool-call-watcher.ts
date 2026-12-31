@@ -1,13 +1,13 @@
 // Stuck tool-call watchdog for the main channels session (2026-06-02 incident).
 //
 // Symptom & root cause (from cold-memory entry `marveen,deafness,Worked for`):
-//   Marveen's TUI gets stuck at "Worked for 31s" indefinitely. The Telegram
+//   The main agent's TUI gets stuck at "Worked for 31s" indefinitely. The Telegram
 //   reply tool-call hung server-side (no client-side timeout), and the
 //   claude TUI render loop blocks on its stdio pipe. CPU drops to 0.3%,
 //   IO-wait. The bun channel-plugin poller is still alive, so #240's
 //   bun-alive short-circuit hides the freeze from the main recovery cascade --
 //   stage 1-4 never fires. Inbound traffic is read by bun and delivered into
-//   the prompt buffer, but the TUI can never act on it: Szabi sees "Marveen
+//   the prompt buffer, but the TUI can never act on it: the owner sees "the agent
 //   válaszol, de a válasz nem jön meg Telegramra".
 //
 // Detection: parse the TUI's "<verb> for Ns" progress line; if the same
@@ -21,7 +21,7 @@
 // the launchctl/channels.sh path never cleaned). A CPU-profile guard skips the
 // recovery unless the process matches the idle stdio-wedge profile.
 //
-// Critical guard (Marveen 2026-06-02 review): a legitimate long-running
+// Critical guard (2026-06-02 review): a legitimate long-running
 // tool-call (slow Anthropic inference, multi-stage research agent) MUST
 // NOT trigger this. Two layers of false-positive protection:
 //   1. seconds >= freezeSeconds (180s default) -- below that, just record.
@@ -32,7 +32,7 @@
 // A real wedge satisfies BOTH. A real slow-but-progressing tool-call fails
 // the second (counter keeps incrementing) so we never act.
 //
-// Scope: MAIN channels session only. Sub-agents are managed by Marveen
+// Scope: MAIN channels session only. Sub-agents are managed by the main agent
 // inter-agent; their tool-call freezes are not user-facing in the same way
 // and the respawn path (stopAgentProcess + startAgentProcess) is different.
 // Extend if a sub-agent case ever materialises.
@@ -289,7 +289,7 @@ async function checkSession(label: string, session: string): Promise<void> {
         'stuck-tool-call-watcher: tool child still active but the counter has been frozen past the hard cap -- proceeding with recovery',
       )
     }
-    // Audit log requested by Marveen 2026-06-02: every respawn this watcher
+    // Audit log requested on 2026-06-02: every respawn this watcher
     // decides on must record the input that led to it, so a regression
     // (spurious respawn during legitimate long work) is easy to spot.
     logger.warn(
@@ -324,7 +324,7 @@ async function checkSession(label: string, session: string): Promise<void> {
     sendAlert(
       ok
         ? `🔧 A fő session beragadt (${Math.round(next.lastSeconds ?? 0)}s óta nem haladt), automatikusan újraindítottam a beszélgetés megtartásával. Ha volt megválaszolatlan üzeneted, mindjárt válaszolok rá.`
-        : `🚨 A fő session beragadt, és az automatikus újraindítás NEM sikerült. Kézi beavatkozás kellhet: tmux attach -t ${session}, vagy scripts/stop.sh && scripts/start.sh a marveen mappából.`,
+        : `🚨 A fő session beragadt, és az automatikus újraindítás NEM sikerült. Kézi beavatkozás kellhet: tmux attach -t ${session}, vagy scripts/stop.sh && scripts/start.sh a telepítési mappából.`,
     )
   }
 }

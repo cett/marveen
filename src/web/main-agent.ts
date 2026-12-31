@@ -23,7 +23,7 @@ export function channelsPlistPath(serviceId: string): string {
   return join(homedir(), 'Library', 'LaunchAgents', `${channelsLaunchdLabel(serviceId)}.plist`)
 }
 
-// The main agent (Marveen) runs in a long-lived `${id}-channels` tmux
+// The main agent runs in a long-lived `${id}-channels` tmux
 // session managed by launchd, not the `agent-${name}` template that
 // sub-agents use. Anything that needs to address it has to use this name
 // rather than agentSessionName().

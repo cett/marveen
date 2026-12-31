@@ -279,7 +279,7 @@ document.getElementById('saveMcpScopeBtn').addEventListener('click', async () =>
 
 // === Channel tab ===
 // Provider-aware "connected" check: a sub-agent record carries hasTelegram /
-// hasDiscord / hasSlack flags from the backend, Marveen carries the same
+// hasDiscord / hasSlack flags from the backend, the main agent carries the same
 // shape from /api/marveen. Falls back to hasTelegram for legacy callers.
 export function agentIsConnected(agent) {
   if (!agent) return false

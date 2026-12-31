@@ -85,7 +85,7 @@ export function scrubInputSummary(value: string): string {
 }
 
 // Stable per-installation id: the host name and install path are hashed, so the collector can tell two
-// Marveen instances apart without learning either.
+// installs apart without learning either.
 export function serviceInstanceId(): string {
   return createHash('sha256').update(`${hostname()}\n${PROJECT_ROOT}`).digest('hex').slice(0, 12)
 }
@@ -234,7 +234,7 @@ function msToNano(ms: number): string {
 const UNRESOLVED_TENANT = 'unresolved'
 
 // Group spans by (agent_id, tenant), then emit one resourceSpans block per group so Grafana Tempo /
-// Jaeger can filter by service.name and tenant. `serviceNamespace` distinguishes multiple Marveen
+// Jaeger can filter by service.name and tenant. `serviceNamespace` distinguishes multiple
 // deployments pushing to the same collector (OTEL_SERVICE_NAME setting); per-agent service.name is
 // unaffected. Only allowlisted span attributes are exported (EXPORT_ATTRIBUTE_ALLOWLIST).
 export function spansToOtelJson(

@@ -5,6 +5,7 @@ import { readEnvFile } from './env.js'
 import { PROJECT_ROOT, STORE_DIR } from './paths.js'
 import { getProviderType, getChannelToken, getChannelChatId, type ChannelProviderType } from './channel-provider.js'
 import { validateEnvConfig } from './config-schema.js'
+import { PRODUCT } from './product.js'
 import { resolveSecret } from './secret-resolver.js'
 import { resolvePgUrl } from './db/pg/url.js'
 import { getConfigSnapshot, ConfigSnapshotMissingError } from './config-snapshot.js'
@@ -173,15 +174,16 @@ export const OWNER_EMAIL = env['OWNER_EMAIL'] ?? ''
 // install's generated agent CLAUDE.md); set OWNER_DRIVE_FOLDER in .env to wire
 // the default shared drive for this install.
 export const OWNER_DRIVE_FOLDER = env['OWNER_DRIVE_FOLDER'] ?? ''
-export const BOT_NAME = env['BOT_NAME'] ?? 'Marveen'
+// The stock name comes from product.json. An empty BOT_NAME= line counts as unset.
+export const BOT_NAME = env['BOT_NAME'] || PRODUCT.displayName
 
 // Product / system brand shown in the dashboard chrome (browser tab title,
 // mobile topbar, sidebar, updates page). Kept SEPARATE from BOT_NAME so an
 // operator can name the product one thing (BRAND_NAME) and the main agent
 // another (BOT_NAME, the agent's display name). Defaults to BOT_NAME -- which
-// itself defaults to 'Marveen' -- so an install that sets neither, or only
-// BOT_NAME, behaves exactly as before.
-export const BRAND_NAME = env['BRAND_NAME'] ?? BOT_NAME
+// itself defaults to product.json's displayName -- so an install that sets
+// neither, or only BOT_NAME, gets one name everywhere.
+export const BRAND_NAME = resolveBrandName(env['BRAND_NAME'], BOT_NAME)
 
 // External, non-fleet systems allowed to appear as `from` on POST
 // /api/messages. The from-auth guard there accepts registered fleet agents
@@ -221,9 +223,7 @@ export function parseSystemSenderIds(raw: string | undefined, normalize: (s: str
 
 // Pure resolution rule for BRAND_NAME, so the default (brandEnv unset =>
 // botName) is provable without a live .env. brandEnv is the raw env value
-// (undefined / empty when unset). Mirrors the `env['BRAND_NAME'] ?? BOT_NAME`
-// above plus an empty-string guard (an empty .env line should not blank the
-// brand).
+// (undefined / empty when unset). An empty .env line does not blank the brand.
 export function resolveBrandName(brandEnv: string | undefined, botName: string): string {
   const b = (brandEnv ?? '').trim()
   return b || botName

@@ -184,7 +184,7 @@ const SENTINEL = '=== TASK-FOLYTATAS (NEM uj feladat) ==='
 /**
  * Build the additionalContext string. The structured do-not-resend lists are
  * the concrete defense against re-execution / re-delegation -- not the soft
- * framing alone (review hardening, Marveen 2026-06-03).
+ * framing alone (review hardening, 2026-06-03).
  */
 export function buildTaskStateInjection(r: AgentTaskState, nowMs: number = Date.now()): string {
   const writer = r.writer === undefined ? 'ismeretlen (regi rekord)' : sanitizeWriter(r.writer)
