@@ -40,7 +40,7 @@ A peer-ek táblázatban jelennek meg. Minden sor tartalmazza:
 - Az aktuális kapcsolati állapotot (ok / hibás / ismeretlen)
 - Az utolsó sikeres ping idejét
 
-**Peer hozzáadása:** kattints a **+ Peer hozzáadása** gombra, add meg a nevet és az URL-t. A rendszer automatikusan próbál csatlakozni.
+**Peer hozzáadása:** kattints a **+ Társ hozzáadása** gombra, add meg a nevet és az URL-t. A rendszer automatikusan próbál csatlakozni.
 
 **Peer szerkesztése / törlése:** a sor végén lévő gombokkal.
 
@@ -80,9 +80,9 @@ bash scripts/agent-api.sh --token admin POST /api/v1/federation/peers '{"id": "<
 bash scripts/agent-api.sh --token admin PATCH /api/v1/federation/peers/<peer-azonosito> '{"outboundToken": "<partner-inbound-token>"}'
 ```
 
-3. Mindkét oldalnak el kell végeznie mindkét lépést. Kimenő token nélküli peer `párosítatlan` állapotot kap, az neki szóló üzenetek pedig azonnal hibásak lesznek.
+3. Mindkét oldalnak el kell végeznie mindkét lépést. Kimenő token nélküli peer **párosítás folyamatban** állapotot kap, az neki szóló üzenetek pedig azonnal hibásak lesznek.
 
-Ugyanez elvégezhető a Föderáció oldalon is: a **+ Peer hozzáadása** ablakban adható meg a kimenő token, a bejövő tokent pedig a peer sorából lehet megjeleníteni vagy újragenerálni.
+Ugyanez elvégezhető a Föderáció oldalon is: a **+ Társ hozzáadása** ablakban adható meg a kimenő token, a bejövő tokent pedig a peer sorából lehet megjeleníteni vagy újragenerálni.
 
 Szabályok:
 

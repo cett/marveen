@@ -157,9 +157,9 @@ Deleting a tenant (`DELETE /api/v1/admin/tenants/<tenant_id>`, admin only; the `
 
 Scheduled tasks are owned by a tenant (details in [06 - Tasks](06-tasks.md)):
 
-- Every task belongs to exactly one tenant (`schedules.tenant_id`, never empty). The system's own tasks (backup, maintenance, monitors) and every task created without naming a tenant belong to `default`.
+- Every task belongs to exactly one tenant (`schedules.tenant_id`, never empty). The system's own tasks (backup, maintenance, monitors) and a task a signed-in admin creates without naming a tenant belong to `default`. An agent that cannot be tied to a tenant is refused (`400 tenant_required`).
 - A tenant user only gets the tasks, the agents to choose from and the pending retries of its own tenant. The agents come from `GET /api/v1/schedules/agents`, which lists only the agents that serve the tenant. Another tenant's task answers `404 not_found`, the same as a missing name.
-- Access is governed by two permissions: `schedules:read` (list the tasks, their runs and the pending retries) and `schedules:write` (create, edit, pause or resume, run and delete). The `admin`, `agent` and `fleet_agent` roles hold both (a fleet agent's token sits on the `default` tenant, where its writes are refused by the route rules below), so every tenant user can manage the tasks of their own tenant in the dashboard: the **+ Task** button, the edit dialog and the Run now, Pause and Delete actions are theirs. `read_only` and `viewer` only have `schedules:read`: they see the tasks, the **+ Task** button is hidden and the row actions are disabled. There is no per-tenant switch; the role grants the permission.
+- Access is governed by two permissions: `schedules:read` (list the tasks, their runs and the pending retries) and `schedules:write` (create, edit, pause or resume, run and delete). The `admin`, `agent` and `fleet_agent` roles hold both (a fleet agent's token sits on the `default` tenant, where its writes are refused by the route rules below), so every tenant user can manage the tasks of their own tenant in the dashboard: the **New task** button, the edit dialog and the Run now, Pause and Delete actions are theirs. `read_only` and `viewer` only have `schedules:read`: they see the tasks, the **New task** button is hidden and the row actions are disabled. There is no per-tenant switch; the role grants the permission.
 - Activation and the scheduler heartbeat indicator stay admin-only (`admin:all`), and activation additionally needs a signed-in admin. Moving a task to another tenant is also an admin action. A task a tenant user (or an agent on their behalf, through the chat) creates is a draft in that user's tenant, and an admin activates it after seeing which tenant it belongs to. A tenant can have at most 20 tasks waiting for review at a time.
 - When a tenant user changes what an approved task executes (prompt, command, schedule and so on), the task goes back to review: it stops running until an admin activates it again. Details, with the exact fields: [06 - Tasks](06-tasks.md).
 - The default tenant holds the system's own tasks. Nothing on it can be changed by a non-admin, and a non-admin account that has no tenant is refused on every schedules endpoint.
@@ -228,7 +228,7 @@ Alongside the table:
 - When a tenant user edits the starter-pack task, the usual rule applies to them too: for a live task the change asks for re-review (see [06 - Tasks](06-tasks.md)).
 - A non-admin account without a tenant is refused by every schedules endpoint, so it does not see the starter-pack task either.
 - The recipients of the channel message are not set by the user: Telegram channel bindings can only be created by an admin (see [22 - Operations](22-operations.md#tenant-skill-gate)). Someone who is not among the tenant's bindings does not receive the summary on a channel, even if they can see the task.
-- The starter-pack task reads only the tenant's own memory, with the tenant scope. Its summary goes into the agent's daily log, which has no tenant column of its own (it is keyed by agent): the daily-log route checks access through the agent's tenant, as it does for every tenant route (see [26 - Fleet](26-fleet.md#tenant-starter-pack)).
+- The starter-pack task reads only the tenant's own memory, with the tenant scope. Its summary goes into the agent's daily log, which has no tenant column of its own (it is keyed by agent): the daily-log route checks access through the agent's tenant (see [26 - Fleet](26-fleet.md#tenant-starter-pack)).
 
 ### External MCP servers and tenant isolation
 
@@ -249,7 +249,7 @@ The partner gets an `agent`-role token scoped to its own `tenant_id`, and it can
 3. **Generate an agent token** for the partner (Tokens tab) with a 90-day expiry. Through the API this is `expires_in_days` (e.g. `90`); the route rules are in [Token routes and rules](#token-routes-and-rules).
 4. **Deliver the token over a secure channel**, not in plaintext email.
 5. **Isolation test** -- query `default` tenant memories with the new token: expect an empty list.
-6. **Agree on a rotation process** with the partner (at least 2 weeks before expiry). Rotating (`POST /api/v1/admin/tokens/<id>/rotate`) revokes the old value at once, so deliver the new one right after the call.
+6. **Agree on a rotation process** with the partner: the partner should request a new token at least 2 weeks before expiry. Rotating (`POST /api/v1/admin/tokens/<id>/rotate`) revokes the old value at once, so deliver the new one right after the call.
 
 ---
 

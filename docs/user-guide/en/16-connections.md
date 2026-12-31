@@ -80,7 +80,7 @@ bash scripts/agent-api.sh --token admin POST /api/v1/federation/peers '{"id": "<
 bash scripts/agent-api.sh --token admin PATCH /api/v1/federation/peers/<peer-id> '{"outboundToken": "<partner-inbound-token>"}'
 ```
 
-3. Each side must complete both steps. A peer without an outbound token is shown as `unpaired`, and messages to it fail at once.
+3. Each side must complete both steps. A peer without an outbound token is shown as **pairing in progress**, and messages to it fail at once.
 
 The same steps are available on the Federation page: **+ Add peer** takes the outbound token, and the inbound token can be revealed or rotated from the peer's row.
 
