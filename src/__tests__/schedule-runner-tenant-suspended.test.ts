@@ -9,9 +9,6 @@ import { useTestDb } from './helpers/with-test-db.js'
 import { freshScheduleRunner, RUNNER_FAKE_TIMERS } from './helpers/fresh-schedule-runner.js'
 import { trackDbCalls, type DbSettler } from './helpers/settle-db.js'
 
-// config.ts reads the zone once, at import
-vi.hoisted(() => { process.env['SCHEDULER_TZ'] = 'Europe/Budapest' })
-
 const mockSent = vi.fn(() => 'sent')
 const mockCommand = vi.fn(() => Promise.resolve())
 const mockListScheduledTasks = vi.fn<() => Promise<ScheduledTask[]>>()
@@ -68,13 +65,14 @@ vi.mock('../web/agent-config.js', async (importOriginal) => ({
   readAgentClaudeConfigDir: () => null,
 }))
 
-// The fixture cron ('0 8 * * *', Budapest): one second before its occurrence, so the first tick window holds it.
+// The fixture cron runs on the hour, so it is due here whatever zone the host is in: two seconds before the occurrence,
+// so the first tick window holds it.
 const BEFORE_DUE = new Date('2026-08-14T05:59:58.000Z')
 const QUIET = new Date('2026-08-14T10:30:00.000Z')
 
 function task(type: 'task' | 'heartbeat' | 'command', tenantId = 'tenant-a'): ScheduledTask {
   return {
-    name: `${type}-fixture`, description: '', prompt: 'p', schedule: '0 8 * * *', agent: 'agent-a', enabled: true,
+    name: `${type}-fixture`, description: '', prompt: 'p', schedule: '0 * * * *', agent: 'agent-a', enabled: true,
     createdAt: 0, type, skipIfBusy: false, forceSend: false, status: 'live', targetSession: 'fixture-session',
     tenantId, ...(type === 'command' ? { command: 'true' } : {}),
   } as ScheduledTask

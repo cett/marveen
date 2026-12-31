@@ -113,7 +113,7 @@ Egy tenant egy önálló adatszigetet jelent. Minden adat (memóriák, kanban, �
 
 **Tenant felvétele:** a **Tenantok** fülön az **+ Tenant** gombbal. Az azonosító (slug) a mentés után nem módosítható.
 
-**Tenant letiltása:** a `PATCH /api/v1/admin/tenants/<id>` hívás `{"disabled": true}` törzzsel (csak globális admin; a `default` tenant nem tiltható le). A hívás nem vonja vissza a tenant API-tokenjeit: azokat külön kell visszavonni (lásd [Token útvonalak és szabályok](#token-útvonalak-és-szabályok)). A tenant ütemezett feladatai nem futnak tovább, az ágensek pedig elvesztik a tenant kontextusát; az adatok megmaradnak. A `{"disabled": false}` újra engedélyezi.
+**Tenant letiltása:** a `PATCH /api/v1/admin/tenants/<id>` hívás `{"disabled": true}` törzzsel (csak globális admin; a `default` tenant nem tiltható le). A tenant API-tokenjeit, flottaágens-tokenjeit, böngésző-munkameneteit, belépéseit és eszközkulcsait a rendszer a következő kéréstől elutasítja (401), a nyitott élő nézetei pedig bezárulnak. Semmit nem von vissza, ezért ugyanazok a hozzáférések újra működnek, ha a tenantot ismét engedélyezed; ha egy tokent végleg meg akarsz szüntetni, vond vissza (lásd [Token útvonalak és szabályok](#token-útvonalak-és-szabályok)). A már futó ágens vagy bot nem áll le, és a közös dashboard-tokent használó folyamat hozzáférése megmarad. A tenant ütemezett feladatai nem futnak tovább, az ágensek pedig elvesztik a tenant kontextusát; az adatok megmaradnak. A `{"disabled": false}` újra engedélyezi.
 
 ### Tenant-izoláció és az RBAC-mód
 
