@@ -38,6 +38,9 @@ class RepoCase(unittest.TestCase):
             del os.environ[key]
         os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
         os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+        for who in ("AUTHOR", "COMMITTER"):
+            os.environ["GIT_%s_NAME" % who] = "agent-a"
+            os.environ["GIT_%s_EMAIL" % who] = "agent-a@example.invalid"
 
         self.root = tempfile.mkdtemp(prefix="brand-ratchet-")
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -60,6 +63,10 @@ class RepoCase(unittest.TestCase):
 
     def add(self):
         subprocess.run(["git", "-C", self.root, "add", "-A"], check=True)
+
+    def commit(self):
+        self.add()
+        subprocess.run(["git", "-C", self.root, "commit", "-q", "-m", "state"], check=True)
 
     def remove(self, rel):
         os.remove(os.path.join(self.root, rel))
@@ -156,6 +163,7 @@ class UpdateTest(RepoCase):
 
     def test_update_refuses_to_raise_and_leaves_the_baseline_alone(self):
         self.write("new.txt", W1)
+        self.add()
         before = self.read_baseline()
         code, out = self.run_main("--update")
         self.assertEqual(code, 1, out)
@@ -164,13 +172,33 @@ class UpdateTest(RepoCase):
 
     def test_update_refuses_a_new_file_name(self):
         self.write("%s.md" % W2, "")
+        self.add()
         self.assertEqual(self.run_main("--update")[0], 1)
 
-    def test_allow_increase_raises(self):
+    def test_allow_increase_raises_and_prints_what_grew(self):
         self.write("new.txt", W1)
+        self.write("a.txt", "%s %s %s" % (W1, W1, W2))
+        self.add()
         code, out = self.run_main("--update", "--allow-increase")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.read_baseline()["counts"], {"a.txt": 2, "new.txt": 1})
+        self.assertIn("MORE a.txt: baseline 2 -> now 3", out)
+        self.assertIn("MORE new.txt: baseline 0 -> now 1", out)
+        self.assertEqual(self.read_baseline()["counts"], {"a.txt": 3, "new.txt": 1})
+        self.assertEqual(self.run_main()[0], 0)
+
+
+    def test_an_untracked_file_stays_out_of_the_baseline_and_is_named(self):
+        self.write("scratch.txt", W1)
+        self.write("%s-notes.md" % W2, "")
+        before = self.read_baseline()
+        code, out = self.run_main("--update", "--allow-increase")
+        self.assertEqual(code, 0, out)
+        self.assertIn("left out, not tracked", out)
+        self.assertIn("scratch.txt", out)
+        self.assertEqual(self.read_baseline(), before)
+        self.assert_fails("MORE scratch.txt", "NEW FILE NAME %s-notes.md" % W2, "added with git add")
+        self.add()
+        self.assertEqual(self.run_main("--update", "--allow-increase")[0], 0)
         self.assertEqual(self.run_main()[0], 0)
 
 
@@ -191,6 +219,27 @@ class BrokenInputTest(RepoCase):
         code, out = self.run_main("--update", "--allow-increase")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.run_main()[0], 0)
+
+    def test_regenerating_a_broken_baseline_prints_what_grew_since_the_last_commit(self):
+        self.commit()
+        self.write("new.txt", W1)
+        self.add()
+        with open(self.baseline, "w", encoding="utf-8") as f:
+            f.write("<<<<<<< ours\n")
+        code, out = self.run_main("--update", "--allow-increase")
+        self.assertEqual(code, 0, out)
+        self.assertIn("MORE new.txt: baseline 0 -> now 1", out)
+        self.assertNotIn("MORE a.txt", out)
+
+    def test_deleting_the_baseline_does_not_let_a_plain_update_raise_it(self):
+        self.commit()
+        self.write("new.txt", W1)
+        self.add()
+        os.remove(self.baseline)
+        code, out = self.run_main("--update")
+        self.assertEqual(code, 1, out)
+        self.assertIn("MORE new.txt", out)
+        self.assertFalse(os.path.exists(self.baseline))
 
     def test_a_baseline_of_the_wrong_shape_is_not_a_pass(self):
         for text in ("[]", "{}", '{"counts": {"a.txt": "2"}, "names": []}', '{"counts": {}, "names": {}}'):
