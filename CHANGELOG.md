@@ -35,7 +35,7 @@ Earlier entries are in the git history of this file.
 - The reference units in `scripts/systemd/` are renamed: `marveen-channels.service`, `marveen-host-watchdog.service` and `marveen-notify@.service` are now `fleetward-*`. Installed units are not touched. If you linked or copied one of these files by its old name, use the new one.
 - **[Fix]** `start.sh`, `stop.sh` and `auth.sh` address the units that are installed (`SERVICE_ID`, else `MAIN_AGENT_ID`) instead of always `MAIN_AGENT_ID`, and fail with a message when there is none. `auth.sh` no longer reports a restart that did not happen. The backup also collects the `SERVICE_ID` launchd jobs.
 - **[Security]** The installers' auth probe no longer puts the Claude token or API key on a command line. A traced run (`bash -x`, `DEBUG=1`) no longer prints the typed token on macOS or the PostgreSQL URLs.
-- **[Security]** A token typed into the installers or `scripts/auth.sh` (Claude token or API key, Telegram, Discord and Slack bot tokens) is no longer echoed while it is typed or pasted.
+- **[Security]** A token typed into `install-linux.sh`, `install-macos.sh` or `scripts/auth.sh` (Claude token or API key, Telegram, Discord and Slack bot tokens) is no longer echoed while it is typed or pasted.
 - **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.
 - The update checker's `User-Agent` is `fleetward-update-check`.
 
