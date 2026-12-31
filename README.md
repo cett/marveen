@@ -14,7 +14,7 @@ Röviden: egyetlen PostgreSQL adatbázis, több bérlő egy telepítésen, OpenT
 
 A feladatok, üzenetek, memória és embeddingek, jóváhagyások, skillek, munkadokumentumok és audit naplók ugyanabban az adatbázisban vannak (a szolgáltatások futási naplói fájlok).
 
-- **Mentés:** az éjszakai mentés a fájlok (vault, `.env`, ágensfájlok) archívuma mellé az adatbázis `pg_dump`-mentését is elkészíti, azonos időbélyeggel; a visszaállítás kipróbálásához szkript van. Az adatbázis mentéséhez a mentő szerepkört és a jelszófájlt (passfile) egyelőre kézzel kell beállítani, és ha az adatbázis nem a helyi gépen, az alapértelmezett porton és `marveen` néven fut, a címét és a nevét is. A `pg_dump` ne legyen régebbi az adatbázis-szervernél. A mentések a telepítés `backups/` mappájába kerülnek, másik gépre másolni az üzemeltető feladata.
+- **Mentés:** az éjszakai mentés a fájlok (vault, `.env`, ágensfájlok) archívuma mellé az adatbázis `pg_dump`-mentését is elkészíti, azonos időbélyeggel; a visszaállítás kipróbálásához szkript van. Az adatbázis mentéséhez a mentő szerepkört és a jelszófájlt (passfile) egyelőre kézzel kell beállítani, és ha az adatbázis nem a helyi gépen, az alapértelmezett porton és néven fut, a címét és a nevét is. A `pg_dump` ne legyen régebbi az adatbázis-szervernél. A mentések a telepítés `backups/` mappájába kerülnek, másik gépre másolni az üzemeltető feladata.
 - **Keresés:** teljes szöveges és vektoros (pgvector) keresés ugyanazon az adaton, külön keresőmotor nélkül.
 - **Elkülönítés:** a sor-szintű védelmet (RLS) maga az adatbázis érvényesíti. A dashboard nem indul el olyan adatbázis-szerepkörrel, amely ezt megkerülhetné.
 
