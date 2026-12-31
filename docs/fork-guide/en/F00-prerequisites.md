@@ -1,6 +1,6 @@
 # F00 Prerequisites
 
-The system runs natively — no Docker, no containers. The installer handles most dependencies automatically, but a few tools need to be present before you begin.
+The system runs natively: no Docker, no containers. The installer handles most dependencies automatically, but a few tools need to be present before you begin.
 
 ## Supported operating systems
 
