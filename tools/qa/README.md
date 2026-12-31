@@ -51,7 +51,7 @@ trouble) plus a one-line-per-step summary on stderr. Exit 0 only when every step
 not stop the others.
 
 - Default profile (the rows of the manual T1 table): `ci.yml` parity, `npm run typecheck`, the README fork-diff
-  check, the 5 ratchets, the async lint of `src`, the async lint of the tests, its ratchet, and the full vitest suite.
+  check, the 6 ratchets, the async lint of `src`, the async lint of the tests, its ratchet, and the full vitest suite.
 - `--ci` adds what the CI jobs run on top of that and needs no network: the CSS guard, the commit-subject check and
   the CHANGELOG check (both need `--base-sha`, they are skipped with a note without it), the two lint self-tests, the
   shell tests and the python tests. `--build` also runs `npm run build`. `npm audit` and the
