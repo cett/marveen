@@ -359,6 +359,7 @@ else
   echo -e "  ${BOLD}1.${NC} Futtasd egy terminalban: ${BLUE}claude setup-token${NC}"
   echo -e "  ${BOLD}2.${NC} Masold ide a kiirt tokent (Enter = kihagyas):"
   read -rp "  OAuth token: " MACOS_OAUTH_TOKEN_INPUT
+  _env_quiet_begin  # from the test on: the token must not reach the trace (bash -x)
   if [ -n "$MACOS_OAUTH_TOKEN_INPUT" ]; then
     if printf '%s' "$MACOS_OAUTH_TOKEN_INPUT" | grep -Eq '^sk-ant-oat01-[A-Za-z0-9_-]{40,}$'; then
       ok "Token formailag rendben, elmentjuk a szolgaltatasoknak"
@@ -368,6 +369,7 @@ else
   else
     warn "Token nem lett megadva -- az ugynokok igy nem fognak elindulni."
   fi
+  _env_quiet_end
 fi
 
 # Pre-flight headless probe (Issue #179, scope corrected).
@@ -822,6 +824,7 @@ mkdir -p "$INSTALL_DIR/agents"
 # Persist the service-side credential captured in the auth step. Both sinks are
 # needed: .env is what channels.sh exports for the MAIN agent, and the fleet
 # token file is what per-agent config-dir isolation reads for SUB-agents.
+_env_quiet_begin  # the token passes through printf and grep: no trace of it (bash -x)
 if [ -n "${MACOS_OAUTH_TOKEN_INPUT:-}" ]; then
   env_merge_key CLAUDE_CODE_OAUTH_TOKEN "$MACOS_OAUTH_TOKEN_INPUT"
   chmod 600 "$INSTALL_DIR/.env"
@@ -830,10 +833,12 @@ if [ -n "${MACOS_OAUTH_TOKEN_INPUT:-}" ]; then
     ok "Fleet setup-token eltarolva (store/.claude-oauth-token) -- per-agent izolacio aktiv"
   fi
 fi
+_env_quiet_end
 
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Three states; the failure branches must never print the success text.
 INSTALL_AUTH_STATE="BROKEN"
+_env_quiet_begin  # the probe handles the token and the key: no trace of them (bash -x), until the unset below
 _svc_token=""
 if [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
   _svc_token="$(cat "$INSTALL_DIR/store/.claude-oauth-token" 2>/dev/null || true)"
@@ -859,11 +864,9 @@ else
   # for. `&& ... || ...` keeps the failure out of the trap and preserves rc.
   _probe_rc=0
   if [ -n "$_svc_token" ]; then
-    _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-      CLAUDE_CODE_OAUTH_TOKEN="$_svc_token" claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+    _probe_out="$(claude_service_probe CLAUDE_CODE_OAUTH_TOKEN "$_svc_token" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
   else
-    _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-      ANTHROPIC_API_KEY="$_svc_apikey" claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+    _probe_out="$(claude_service_probe ANTHROPIC_API_KEY "$_svc_apikey" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
   fi
   _probe_out=${_probe_out:0:200}
   if [ "$_probe_rc" -eq 0 ] && [ -n "$_probe_out" ]; then
@@ -874,6 +877,7 @@ else
   rm -rf "$_probe_cfg" 2>/dev/null || true
 fi
 unset _svc_token _svc_apikey
+_env_quiet_end
 
 case "$INSTALL_AUTH_STATE" in
   OK)

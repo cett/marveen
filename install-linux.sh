@@ -946,13 +946,9 @@ else
     # A 401 here is the VERDICT this gate exists to report, not an installer
     # error -- see the guard rationale above the operator-shell probe.
     if [ -n "$_svc_token" ]; then
-      _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-        CLAUDE_CODE_OAUTH_TOKEN="$_svc_token" \
-        claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+      _probe_out="$(claude_service_probe CLAUDE_CODE_OAUTH_TOKEN "$_svc_token" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
     else
-      _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-        ANTHROPIC_API_KEY="$_svc_apikey" \
-        claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+      _probe_out="$(claude_service_probe ANTHROPIC_API_KEY "$_svc_apikey" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
     fi
     _probe_out=${_probe_out:0:200}
     if [ "$_probe_rc" -eq 0 ] && [ -n "$_probe_out" ]; then

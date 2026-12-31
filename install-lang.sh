@@ -98,6 +98,17 @@ env_merge_assignment() {
   _env_quiet_end
 }
 
+# claude_service_probe VAR VALUE CONFIG_DIR: `claude --print "ping"` the way a service runs it: an empty environment with
+# only PATH, HOME, the isolated config dir and the one credential (VAR). The value crosses a pipe from the printf BUILTIN
+# and is exported inside the child shell, so it is never on a command line (visible in the process list) and never on
+# disk. The output is claude's stdout and stderr, the status is claude's. Call it with xtrace off (_env_quiet_begin):
+# a trace of the calling line would show the value.
+claude_service_probe() {
+  local var="$1" value="$2" config_dir="$3"
+  printf '%s\n' "$value" | env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$config_dir" \
+    bash -c 'IFS= read -r v; export "$1=$v"; unset v; exec claude --print "ping" </dev/null' probe "$var" 2>&1
+}
+
 # installer_write_env: the configuration step, shared by both installers. Reads the installer's variables:
 #   CHANNEL_PROVIDER OWNER_NAME BOT_NAME BRAND_NAME MAIN_AGENT_ID SERVICE_ID WEB_PORT (always)
 #   BOT_TOKEN CHAT_ID (telegram); DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID OPERATOR_DISCORD_USER_ID (discord);
