@@ -94,7 +94,7 @@ import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
-import { isClearedPrompt, isTypedFragment, isTypedTail, setParkedClearedHandler } from './parked-cleared.js'
+import { holdsWholePrompt, isClearedPrompt, isTypedFragment, isTypedTail, setParkedClearedHandler } from './parked-cleared.js'
 import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 // How many bare-Enter attempts the post-send resubmit tries before escalating
 // to a clear + re-inject, and the hard cap after which it gives up.
@@ -177,6 +177,12 @@ export interface TaskInflightEntry {
   // input box unsent can be traced back to this run (requeueClearedScheduledPrompt).
   typedPrompt?: string
   promptMarker?: string
+  // In memory only: the order the runner typed into panes (set by trackInflight). `injectedAt` cannot tell, two tasks
+  // of one tick share it.
+  seq?: number
+  // In memory only: set when this injection re-delivers a run whose prompt had been cleared unsent. The time of the
+  // FIRST fire: the age limit counts from there however often the prompt is parked again.
+  parkedSince?: number
 }
 
 // How late a run whose prompt was cleared unsent may still start. Later than this it is recorded lost instead: a one-off
@@ -216,8 +222,19 @@ const taskInflightMap = new Map<string, TaskInflightEntry>()
 // Register an injection in the watchdog: memory first (primary), then the durable mirror so a dashboard restart does
 // not lose the entry (best effort, never throws). An existing entry on the same key is replaced, in both.
 export async function trackInflight(entry: TaskInflightEntry): Promise<void> {
+  entry.seq = ++injectionSeq
   taskInflightMap.set(inflightKey(entry.taskName, entry.agentName), entry)
   await persistInflightUpsert(entry)
+}
+let injectionSeq = 0
+
+// True when the runner has typed nothing into this pane since `seq`. Only then may a bare END of a prompt be taken for
+// this run's: every by-reference task closes with the same words, so an older run would claim a newer one's parked box.
+function isNewestInjection(session: string, host: string | null, seq: number): boolean {
+  for (const e of taskInflightMap.values()) {
+    if (e.session === session && e.host === host && (e.seq ?? 0) > seq) return false
+  }
+  return true
 }
 
 export type TaskTimeoutDecision = 'clear' | 'alert' | 'hold' | 'lost'
@@ -1160,6 +1177,7 @@ async function attemptFireTask(
   now: number,
   preCheckPrefix?: string,
   lateCatchUpMs?: number,
+  parkedSince?: number,
 ): Promise<'fired' | 'busy' | 'missing' | 'starting' | 'error' | 'mcp-missing' | 'first-run' | 'refused'> {
   const { session, host } = resolveTaskTarget(task, agentName)
 
@@ -1396,6 +1414,7 @@ async function attemptFireTask(
     const inflightEntry: TaskInflightEntry = {
       typedPrompt: fullPrompt,
       promptMarker: marker,
+      parkedSince,
       taskName: task.name,
       agentName,
       session,
@@ -1410,6 +1429,12 @@ async function attemptFireTask(
       tenantId: taskTenantId(task),
     }
     await trackInflight(inflightEntry)
+
+    // For the give-up exits of the chain below: the retry row of a re-delivered cleared run gets its mark and its
+    // first-fire time back (the row the exit has just inserted carries neither).
+    const keepParkedMark = async (): Promise<void> => {
+      if (parkedSince !== undefined) await queueParkedClearedRetry(task.name, agentName, parkedSince)
+    }
 
     // Post-send verify: if the agent started a new turn during our chunk
     // stream, the Enter from sendPromptToSession might have landed while
@@ -1433,7 +1458,8 @@ async function attemptFireTask(
           // Host-aware so a remote agent's post-send stuck-check + recovery
           // Enter hit the laptop session, not a (nonexistent) local one.
           const pane = capturePane(session, host)
-          const stuck = isScheduledPromptStuck(pane, marker, fullPrompt)
+          const own = isNewestInjection(session, host, inflightEntry.seq ?? 0) ? fullPrompt : undefined
+          const stuck = isScheduledPromptStuck(pane, marker, own)
           const action = decideScheduledResubmitAction(attempt, stuck)
           if (action === 'none') return paneGivesNoVerdict(pane) ? 'wait' : 'done'
           if (action === 'giveup') {
@@ -1449,6 +1475,7 @@ async function attemptFireTask(
             // names a long-stuck one. Without this a swallowed-Enter giveup
             // is a run-log row that says 'fired' for a task that never ran.
             await insertPendingTaskRetryIfNew(task.name, agentName, now, 'giveup')
+            await keepParkedMark()
             return 'done'
           }
           if (action === 'reinject') {
@@ -1483,6 +1510,7 @@ async function attemptFireTask(
             // the 'giveup' action above, so it gets the same compensation --
             // otherwise the skip budget is a second silent-lost-task exit.
             await insertPendingTaskRetryIfNew(task.name, agentName, now, 'lane-busy')
+            await keepParkedMark()
             return
           }
           logger.info({ task: task.name, session, attempt, laneBusySkips }, 'Post-send resubmit skipped: a delivery is in flight into this pane (fail-closed)')
@@ -1699,15 +1727,19 @@ async function sendTaskTimeoutAlert(entry: TaskInflightEntry, elapsedMs: number)
 // stamp (only if no newer run has stamped since). Returns how many injections were re-queued.
 export async function requeueClearedScheduledPrompt(session: string, host: string | null, clearedText: string): Promise<number> {
   let requeued = 0
-  for (const [key, entry] of taskInflightMap) {
-    if (entry.session !== session || entry.host !== host) continue
-    // An entry restored after a restart has neither: we cannot tell what was typed, so nothing is re-queued for it.
-    if (!entry.typedPrompt || !entry.promptMarker) continue
-    if (!isClearedPrompt(clearedText, entry.typedPrompt, entry.promptMarker)) continue
+  // An entry restored after a restart has no typed text: we cannot tell what was in the box, nothing is re-queued for it.
+  const matches = [...taskInflightMap].filter(([, e]) => e.session === session && e.host === host &&
+    e.typedPrompt !== undefined && e.promptMarker !== undefined &&
+    isClearedPrompt(clearedText, e.typedPrompt, e.promptMarker))
+  // Every run whose whole prompt sat in the box. A mere part can be the end of several prompts (the by-reference tasks
+  // close with the same words), and re-queueing an earlier one would run it twice: only the newest can be the parked one.
+  const whole = matches.filter(([, e]) => holdsWholePrompt(clearedText, e.typedPrompt!))
+  const targets = whole.length > 0 ? whole : matches.sort(([, a], [, b]) => (b.seq ?? 0) - (a.seq ?? 0)).slice(0, 1)
+  for (const [key, entry] of targets) {
     // Claim first: the watchdog sweep must not judge this entry while the writes below are in flight.
     taskInflightMap.delete(key)
     try {
-      await queueParkedClearedRetry(entry.taskName, entry.agentName, entry.injectedAt)
+      await queueParkedClearedRetry(entry.taskName, entry.agentName, entry.parkedSince ?? entry.injectedAt)
     } catch (err) {
       taskInflightMap.set(key, entry)
       throw err
@@ -1824,6 +1856,8 @@ export async function sweepInflightTasks(now: number): Promise<void> {
       await inTaskTenant(lostTenantId, () => appendTaskRun(entry.taskName, entry.agentName, 'lost', lostTenantId))
       await inTaskTenant(lostTenantId, () => clearScheduleLastRunIfMatches(entry.taskName, entry.injectedAt))
       await insertPendingTaskRetryIfNew(entry.taskName, entry.agentName, now, 'lost-injection')
+      // A re-delivered cleared run that is lost again keeps its mark and its first-fire time.
+      if (entry.parkedSince !== undefined) await queueParkedClearedRetry(entry.taskName, entry.agentName, entry.parkedSince)
       taskInflightMap.delete(key)
       await persistInflightRemove(key)
     }
@@ -2048,7 +2082,8 @@ export function startScheduleRunner(): NodeJS.Timeout {
       }
 
       const view = toPendingRetryView(row, now)
-      const result = await attemptFireTask(taskDef, row.agent_name, now, retryPc.prefix)
+      const parkedSince = isParkedClearedReason(row.last_reason) ? row.first_attempt : undefined
+      const result = await attemptFireTask(taskDef, row.agent_name, now, retryPc.prefix, undefined, parkedSince)
       if (result === 'fired') {
         await deletePendingTaskRetry(row.task_name, row.agent_name)
         continue

@@ -33,11 +33,16 @@ export function isTypedFragment(boxText: string, typed: string, marker: string):
   return box.includes(squash(marker)) || isTypedTail(boxText, typed)
 }
 
+/** Pure: is the whole typed prompt in the box (possibly among other text)? */
+export function holdsWholePrompt(boxText: string, typed: string): boolean {
+  const prompt = squash(typed)
+  return prompt !== '' && squash(boxText).includes(prompt)
+}
+
 /** Pure: was the cleared box content the prompt we typed, whole or an identifying part of it? */
 export function isClearedPrompt(cleared: string, typed: string, marker: string): boolean {
-  const prompt = squash(typed)
-  if (prompt === '') return false
-  return squash(cleared).includes(prompt) || isTypedFragment(cleared, typed, marker)
+  if (squash(typed) === '') return false
+  return holdsWholePrompt(cleared, typed) || isTypedFragment(cleared, typed, marker)
 }
 
 export type ParkedClearedHandler = (session: string, host: string | null, clearedText: string) => Promise<unknown>

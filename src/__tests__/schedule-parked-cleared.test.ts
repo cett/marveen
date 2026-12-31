@@ -214,6 +214,30 @@ describe('requeueClearedScheduledPrompt', () => {
     expect(listInflightEntries()).toHaveLength(1)
   })
 
+  // Every by-reference prompt closes with the same words, so a visible end belongs to several tracked runs. Both runs
+  // carry the same injectedAt here, as two tasks of one tick do.
+  const CLOSING = Array.from({ length: 30 }, (_, i) => `closing${i}`).join(' ')
+  const sharedTail = (task: string) => `[Utemezett feladat: ${task}] body of ${task}. ${CLOSING}`
+  const trackShared = (task: string) => track({ taskName: task, typedPrompt: sharedTail(task), promptMarker: `[Utemezett feladat: ${task}]` })
+
+  it('re-queues only the newest run when the box shows an end that several share', async () => {
+    await trackShared(TASK)
+    await trackShared('task-b')
+
+    expect(await requeueClearedScheduledPrompt(SESSION, null, CLOSING)).toBe(1)
+
+    expect(await getPendingTaskRetry('task-b', AGENT)).toBeDefined()
+    expect(await getPendingTaskRetry(TASK, AGENT)).toBeUndefined()
+    expect(listInflightEntries().map((e) => e.taskName)).toEqual([TASK])
+  })
+
+  it('re-queues every run whose whole prompt sat in the box', async () => {
+    await trackShared(TASK)
+    await trackShared('task-b')
+
+    expect(await requeueClearedScheduledPrompt(SESSION, null, `${sharedTail(TASK)} ${sharedTail('task-b')}`)).toBe(2)
+  })
+
   it('writes nothing for an entry restored without the typed prompt', async () => {
     await track({ typedPrompt: undefined, promptMarker: undefined, restored: true })
 

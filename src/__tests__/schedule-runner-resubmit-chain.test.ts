@@ -69,6 +69,7 @@ const mockListPendingRetries = vi.fn(() => [] as unknown[])
 const mockDeleteRetry = vi.fn(() => true)
 const mockAppendTaskRun = vi.fn((..._a: unknown[]) => Promise.resolve())
 const mockAudit = vi.fn((..._a: unknown[]) => Promise.resolve())
+const mockQueueParked = vi.fn((..._a: unknown[]) => Promise.resolve())
 
 vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
@@ -81,6 +82,7 @@ vi.mock('../web/atomic-write.js', () => ({
 vi.mock('../db.js', () => ({
   appendTaskRun: (...a: unknown[]) => mockAppendTaskRun(...a),
   writeAgentAuditLog: (...a: unknown[]) => mockAudit(...a),
+  queueParkedClearedRetry: (...a: unknown[]) => mockQueueParked(...a),
   listPendingTaskRetries: () => mockListPendingRetries(),
   deletePendingTaskRetry: (...a: unknown[]) => mockDeleteRetry(...(a as [])),
   updatePendingTaskRetry: vi.fn(() => true),
@@ -140,7 +142,7 @@ const TASK: ScheduledTask = {
  * Fire the task once through the retry queue, then stop the tick interval, so the
  * only timer left is the one of the resubmit chain (first look 2s after the send).
  */
-async function fireOnce() {
+async function fireOnce(row: { first_attempt?: number; last_reason?: string } = {}) {
   mockListPendingRetries.mockReturnValueOnce([{
     task_name: TASK_NAME,
     agent_name: 'agent-a',
@@ -149,6 +151,7 @@ async function fireOnce() {
     attempt_count: 1,
     last_reason: 'busy',
     alerted_at: null,
+    ...row,
   }])
   const { startScheduleRunner } = await import('../web/schedule-runner.js')
   const { withSessionSendLock } = await import('../web/session-send-lock.js')
@@ -290,6 +293,57 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
     expect(mockSendEnter).toHaveBeenCalled()
     expect(mockInsertRetry).toHaveBeenCalledTimes(1)
     expect(mockInsertRetry).toHaveBeenCalledWith(TASK_NAME, 'agent-a', expect.any(Number), 'giveup')
+  })
+
+  it('leaves a scrolled box alone once something newer was typed into the pane', async () => {
+    const { typed } = await fireOnce()
+    const { trackInflight } = await import('../web/schedule-runner.js')
+    await trackInflight({
+      taskName: 'later-task', agentName: 'agent-a', session: SESSION, host: null, injectedAt: Date.now(), alerted: false,
+      sawTurn: false, workingDir: '/nonexistent', configDir: undefined, timeoutMs: 300_000, blackboardSnapshot: undefined,
+    })
+    mockCapturePane.mockReturnValue(scrolledTailPane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+  })
+
+  // A run cleared unsent and re-delivered keeps the time of its FIRST fire through every further park.
+  it('a re-delivered run that is cleared again is queued with its first fire time, and lost past the limit', async () => {
+    const firstFire = Date.now() - 50 * 60_000
+    const { typed } = await fireOnce({ first_attempt: firstFire, last_reason: 'parked-cleared:busy' })
+    const { requeueClearedScheduledPrompt, startScheduleRunner } = await import('../web/schedule-runner.js')
+
+    expect(await requeueClearedScheduledPrompt(SESSION, null, typed)).toBe(1)
+
+    expect(mockQueueParked).toHaveBeenCalledWith(TASK_NAME, 'agent-a', firstFire)
+    mockDeleteRetry.mockClear()
+    mockAppendTaskRun.mockClear()
+    mockSendPrompt.mockClear()
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    mockListPendingRetries.mockReturnValueOnce([{
+      task_name: TASK_NAME, agent_name: 'agent-a', first_attempt: firstFire, last_attempt: firstFire,
+      attempt_count: 1, last_reason: 'parked-cleared', alert_sent_at: Date.now(),
+    }])
+    const tick = startScheduleRunner()
+    await vi.advanceTimersByTimeAsync(20_000)
+    clearInterval(tick)
+    expect(mockSendPrompt).not.toHaveBeenCalled()
+    expect(mockAppendTaskRun.mock.calls.map((c) => c[2])).toContain('lost')
+  })
+
+  it('a re-delivered run that parks again gives up into a marked retry with its first fire time', async () => {
+    const firstFire = Date.now() - 5 * 60_000
+    await fireOnce({ first_attempt: firstFire, last_reason: 'parked-cleared' })
+    mockCapturePane.mockReturnValue(PARKED_PANE)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    // The give-up row is inserted first, then marked: the mark has to be the later write.
+    expect(mockQueueParked).toHaveBeenCalledWith(TASK_NAME, 'agent-a', firstFire)
+    expect(mockQueueParked.mock.invocationCallOrder[0]).toBeGreaterThan(mockInsertRetry.mock.invocationCallOrder[0])
   })
 
   it('goes on to the next round after acting, and stops when the box clears', async () => {
