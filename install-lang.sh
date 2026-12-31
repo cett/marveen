@@ -2,6 +2,12 @@
 # Install script i18n helper — sourced by install-macos.sh and install-linux.sh
 # MARVEEN_LANG=hu (default) or MARVEEN_LANG=en
 
+# Product name and repo URL, read from product.json at the repo root (one source).
+# Sourced before the Node check, so sed is used instead of node -p. The path is
+# relative to this file (BASH_SOURCE), which sits next to product.json.
+PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
+PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
+
 _t() {
   local key="$1"
   local lang="${MARVEEN_LANG:-hu}"
@@ -56,8 +62,8 @@ _t() {
     hu:prompt_discord_channel_id) echo "  Discord channel ID: " ;;
     en:prompt_discord_user_id) echo "  Your Discord user ID (operator): " ;;
     hu:prompt_discord_user_id) echo "  A Te Discord user ID-d (operator): " ;;
-    en:prompt_bot_name) echo "  What should your bot be named? [Marveen]: " ;;
-    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [Marveen]: " ;;
+    en:prompt_bot_name) echo "  What should your bot be named? [${PRODUCT_NAME}]: " ;;
+    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [${PRODUCT_NAME}]: " ;;
     en:prompt_pair_code) echo "  Pairing code (or leave empty, do it later): " ;;
     hu:prompt_pair_code) echo "  Párosító kód (vagy hagyd üresen, ha később csinálod): " ;;
     en:prompt_migrate) echo "  Would you like to run the migration now? (y/n) [n]: " ;;
@@ -73,10 +79,10 @@ _t() {
     # ── Key messages ─────────────────────────────────────────────────
     en:warn_pair_missing) echo "  WARNING: Telegram pairing was not completed!" ;;
     hu:warn_pair_missing) echo "  FIGYELEM: Telegram párosítás nem történt meg!" ;;
-    en:success_installed) echo "  ✓ Marveen successfully installed!" ;;
-    hu:success_installed) echo "  ✓ Marveen sikeresen telepítve!" ;;
-    en:success_installed_services_down) echo "  ! Marveen is installed, but its services are NOT running yet (see below)." ;;
-    hu:success_installed_services_down) echo "  ! Marveen telepítve, de a szolgáltatások MÉG NEM FUTNAK (lásd lent)." ;;
+    en:success_installed) echo "  ✓ ${PRODUCT_NAME} successfully installed!" ;;
+    hu:success_installed) echo "  ✓ ${PRODUCT_NAME} sikeresen telepítve!" ;;
+    en:success_installed_services_down) echo "  ! ${PRODUCT_NAME} is installed, but its services are NOT running yet (see below)." ;;
+    hu:success_installed_services_down) echo "  ! ${PRODUCT_NAME} telepítve, de a szolgáltatások MÉG NEM FUTNAK (lásd lent)." ;;
     # ── Tagline / wizard ─────────────────────────────────────────────
     en:tagline) echo "Your AI team, running while you sleep." ;;
     hu:tagline) echo "AI csapatod, ami fut amíg te alszol." ;;
@@ -315,8 +321,8 @@ _t() {
     en:stop.stopped) echo "stopped" ;;
     hu:stop.stopped) echo "leallitva" ;;
     # ── scripts/migrate.sh ────────────────────────────────────────────
-    en:migrate.title) echo "Marveen - System Migration" ;;
-    hu:migrate.title) echo "Marveen - Rendszer költöztetés" ;;
+    en:migrate.title) echo "${PRODUCT_NAME} - System Migration" ;;
+    hu:migrate.title) echo "${PRODUCT_NAME} - Rendszer költöztetés" ;;
     en:migrate.subtitle) echo "Migrating previous AI assistant" ;;
     hu:migrate.subtitle) echo "Korábbi AI asszisztens átmigrálása" ;;
     en:migrate.section_1) echo "[1/4] Source selection" ;;

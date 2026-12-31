@@ -1,4 +1,4 @@
-﻿# Marveen - Windows telepítő (WSL alapú)
+﻿# Windows telepítő (WSL alapú)
 # Futtatás: PowerShell-ben: .\install-windows.ps1
 
 # NOTE: wsl.exe emits its output as UTF-16LE, so PowerShell captures each char
@@ -15,8 +15,10 @@ Write-Host ""
 # literals stay here. They must match repoUrl in product.json; src/__tests__/installer-repo-url.test.ts checks it.
 $RepoUrl = "https://github.com/cett/marveen"
 $RawInstallerUrl = "https://raw.githubusercontent.com/cett/marveen/HEAD/install-linux.sh"
+# Product display name. Same reason as above; must match displayName in product.json (checked by the same test).
+$ProductName = "Marveen"
 
-Write-Host "  ▐▛███▜▌   Marveen" -ForegroundColor Cyan
+Write-Host "  ▐▛███▜▌   $ProductName" -ForegroundColor Cyan
 Write-Host " ▝▜█████▛▘  AI csapatod, ami fut amíg te alszol." -ForegroundColor Cyan
 Write-Host "   ▘▘ ▝▝" -ForegroundColor DarkCyan
 Write-Host ""
@@ -51,7 +53,7 @@ try {
 if (-not $wslInstalled) {
     Write-Host "  ✗ WSL nem található" -ForegroundColor Red
     Write-Host ""
-    Write-Host "  A Marveen WSL-ben fut (Windows Subsystem for Linux)." -ForegroundColor Yellow
+    Write-Host "  A $ProductName WSL-ben fut (Windows Subsystem for Linux)." -ForegroundColor Yellow
     Write-Host "  Telepítéshez futtasd rendszergazdaként:" -ForegroundColor Yellow
     Write-Host ""
     Write-Host "    wsl --install" -ForegroundColor Cyan
@@ -97,7 +99,7 @@ if ($distros -match "Ubuntu") {
         wsl -d Ubuntu -- bash -c "curl -fsSL $RawInstallerUrl -o /tmp/marveen-install.sh && bash /tmp/marveen-install.sh"
         if ($LASTEXITCODE -eq 0) {
             Write-Host ""
-            Write-Host "  ✓ Marveen telepítve az Ubuntu-ban (install-linux.sh)." -ForegroundColor Green
+            Write-Host "  ✓ $ProductName telepítve az Ubuntu-ban (install-linux.sh)." -ForegroundColor Green
             exit 0
         }
         Write-Host "  Az automatikus folytatás nem sikerült (lehet hogy újraindítás kell az Ubuntu-hoz)." -ForegroundColor Yellow
@@ -169,9 +171,9 @@ echo '  ✓ Bun'
 
 Write-Host "  ✓ Függőségek telepítve" -ForegroundColor Green
 
-# Step 4: Clone and setup Marveen
+# Step 4: Clone and setup
 Write-Host ""
-Write-Host "[4/5] Marveen telepítése WSL-ben..." -ForegroundColor White
+Write-Host "[4/5] $ProductName telepítése WSL-ben..." -ForegroundColor White
 
 $installPath = Read-Host "  Telepítési útvonal WSL-ben [~/marveen]"
 if ([string]::IsNullOrEmpty($installPath)) { $installPath = "~/marveen" }
@@ -186,7 +188,7 @@ if [ ! -d "\$INSTALL_DIR" ]; then
     git clone $RepoUrl "\$INSTALL_DIR"
     echo '  ✓ Repó klónozva'
 else
-    echo '  ✓ Marveen mappa már létezik'
+    echo '  ✓ $ProductName mappa már létezik'
 fi
 
 cd "\$INSTALL_DIR"
@@ -221,7 +223,7 @@ if command -v ollama &>/dev/null; then
 fi
 "@
 
-Write-Host "  ✓ Marveen telepítve" -ForegroundColor Green
+Write-Host "  ✓ $ProductName telepítve" -ForegroundColor Green
 
 # Step 5: Configuration
 Write-Host ""
@@ -336,7 +338,7 @@ try {
 Write-Host ""
 Write-Host "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" -ForegroundColor Green
 Write-Host ""
-Write-Host "  ✓ Marveen sikeresen telepítve!" -ForegroundColor Green -BackgroundColor Black
+Write-Host "  ✓ $ProductName sikeresen telepítve!" -ForegroundColor Green -BackgroundColor Black
 Write-Host ""
 Write-Host "  Indítás:" -ForegroundColor White
 Write-Host "    wsl bash -c 'cd $installPath && node dist/index.js &'" -ForegroundColor Cyan
