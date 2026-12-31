@@ -506,6 +506,20 @@ class Pending(Fixture):
 
 
 class Limits(Fixture):
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a chmod 000 directory")
+    def test_unreadable_subdirectory_is_a_deviation_and_the_run_continues(self):
+        locked = os.path.join(self.repo, "scripts/lib/locked")
+        write(self.repo, "scripts/lib/locked/inner.py", "x\n")
+        self.approve()
+        self.sent.clear()
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.clock[0] += 6 * 60
+        text = "\n".join(self.check())
+        self.assertIn("scripts/lib/locked: nem olvasható", text)
+        self.assertIn("scripts/hooks/a.py: megváltozott", text)
+
     def test_file_cap_is_enforced_while_enumerating_and_base_files_are_still_checked(self):
         for i in range(gw.MAX_FILES + 5):
             write(self.repo, "scripts/lib/f%03d.py" % i, "x\n")
@@ -609,6 +623,14 @@ class ContentDiff(Fixture):
         }))
         rc, lines = self.approve(answer="nem")
         self.assertTrue(any(line.startswith("+ ") and "HOOKMARK-2c" in line for line in lines), lines)
+
+    def test_long_hook_command_is_printed_in_full(self):
+        long_cmd = "python3 scripts/hooks/a.py " + ("--pad " * 120) + "TAILMARK-44"
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": long_cmd}]}]},
+        }))
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("TAILMARK-44", "\n".join(lines))
 
     def test_dist_change_shows_only_its_name(self):
         write(self.repo, "dist/security/secret-gate.js", "DISTMARK-5e\n")
