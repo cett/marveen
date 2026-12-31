@@ -26,6 +26,16 @@ describe('gateDecision', () => {
     expect(bash('swaks --to a@b.c --server smtp').deny).toBe(true)
   })
 
+  // A mailbox sender an operator keeps outside the repository stays gated: the gate reads the
+  // program name, not a repo path.
+  it('blocks a send.py kept outside the repository, however it is reached', () => {
+    const bash = (command: string) => gateDecision('Bash', { command })
+    expect(bash('python3 /srv/local-tools/support-mail/send.py --to x@y.hu --subject T --body B').deny).toBe(true)
+    expect(bash('python3 ~/local-tools/support-mail/send.py --to x@y.hu').deny).toBe(true)
+    expect(bash('cd ~/local-tools/support-mail && python3 send.py --to x@y.hu').deny).toBe(true)
+    expect(bash('cat /srv/local-tools/support-mail/send.py').deny).toBe(false)
+  })
+
   it('blocks the graph-mail.ts CLI send path (PR #668) and direct sendMail() calls', () => {
     const bash = (command: string) => gateDecision('Bash', { command })
     expect(bash('tsx scripts/graph-mail.ts send --to a@b.hu --subject x --body y').deny).toBe(true)

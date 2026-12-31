@@ -114,6 +114,22 @@ describe('graph-mail: credentials file cache', () => {
   })
 })
 
+describe('graph-mail: connector switched off (no credentials file)', () => {
+  beforeEach(() => {
+    mockStatSync.mockImplementation(() => { throw new Error('ENOENT') })
+  })
+
+  it.each([
+    ['listMessages', (m: typeof import('../graph-mail.js')) => m.listMessages()],
+    ['sendMail', (m: typeof import('../graph-mail.js')) => m.sendMail({ to: 'a@example.com', subject: 's', body: 'b' })],
+    ['verifyAccess', (m: typeof import('../graph-mail.js')) => m.verifyAccess()],
+  ])('%s says the connector is not set up, names the guide and makes no network call', async (_name, call) => {
+    const mod = await loadGraphMail()
+    await expect(call(mod)).rejects.toThrow(/connector is not set up .*docs\/m365-mail\.md/s)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('graph-mail: credentials path (rename compatibility)', () => {
   const savedEnv = process.env.MARVEEN_MAIL_CREDS
 
