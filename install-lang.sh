@@ -8,6 +8,17 @@
 PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
 PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
 
+# Default for the bot-name prompt. A re-run keeps the name the install already has (BOT_NAME of its .env);
+# only a fresh install falls back to the product name. Taking the product name on a re-run would give a second
+# MAIN_AGENT_ID (and a second set of units) after a rename.
+default_bot_name() {
+  local env_file="$1" existing=""
+  if [ -f "$env_file" ]; then
+    existing="$(sed -n 's/^BOT_NAME=//p' "$env_file" | head -1)" || true
+  fi
+  printf '%s' "${existing:-$PRODUCT_NAME}"
+}
+
 _t() {
   local key="$1"
   local lang="${MARVEEN_LANG:-hu}"
@@ -62,8 +73,8 @@ _t() {
     hu:prompt_discord_channel_id) echo "  Discord channel ID: " ;;
     en:prompt_discord_user_id) echo "  Your Discord user ID (operator): " ;;
     hu:prompt_discord_user_id) echo "  A Te Discord user ID-d (operator): " ;;
-    en:prompt_bot_name) echo "  What should your bot be named? [${PRODUCT_NAME}]: " ;;
-    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [${PRODUCT_NAME}]: " ;;
+    en:prompt_bot_name) echo "  What should your bot be named? [${_BOT_NAME_DEFAULT:-${PRODUCT_NAME}}]: " ;;
+    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [${_BOT_NAME_DEFAULT:-${PRODUCT_NAME}}]: " ;;
     en:prompt_pair_code) echo "  Pairing code (or leave empty, do it later): " ;;
     hu:prompt_pair_code) echo "  Párosító kód (vagy hagyd üresen, ha később csinálod): " ;;
     en:prompt_migrate) echo "  Would you like to run the migration now? (y/n) [n]: " ;;

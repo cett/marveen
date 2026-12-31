@@ -14,8 +14,8 @@ const linux = read('install-linux.sh')
 const windows = read('install-windows.ps1')
 
 describe('installer repo URL', () => {
-  it('product.json points at the cett/marveen repo', () => {
-    expect(repoUrl).toBe('https://github.com/cett/marveen')
+  it('product.json points at a GitHub repo (owner/name)', () => {
+    expect(repoUrl).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/)
   })
 
   it('install-linux.sh clones REPO_URL, which equals product.json repoUrl', () => {
@@ -27,7 +27,8 @@ describe('installer repo URL', () => {
   it('install-windows.ps1 clones $RepoUrl, which equals product.json repoUrl', () => {
     const match = /^\$RepoUrl = "([^"]+)"\r?$/m.exec(windows)
     expect(match?.[1]).toBe(repoUrl)
-    expect(windows).toMatch(/git clone \$RepoUrl "\\\$INSTALL_DIR"/)
+    // Inside the PowerShell here-string the dollar is escaped with a backtick (a backslash is not an escape there).
+    expect(windows).toMatch(/git clone \$RepoUrl "`\$INSTALL_DIR"/)
   })
 
   it('install-windows.ps1 names the product as product.json displayName', () => {

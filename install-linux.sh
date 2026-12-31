@@ -52,7 +52,7 @@ offer_claude_fallback() {
   fi
   echo ""
   echo -e "${ORANGE}Claude Code elerheto a gepen.${NC}"
-  local prompt="${PRODUCT_NAME} installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: ${REPO_URL}. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this Marveen installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
+  local prompt="${PRODUCT_NAME} installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: ${REPO_URL}. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this ${PRODUCT_NAME} installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
   if [ -t 0 ]; then
     read -rp "$(_t prompt_open_claude)" OPEN_CLAUDE
     OPEN_CLAUDE=${OPEN_CLAUDE:-n}
@@ -797,8 +797,9 @@ else
   read -rp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
 fi
 
+_BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"
 read -rp "$(_t prompt_bot_name)" BOT_NAME
-BOT_NAME=${BOT_NAME:-"${PRODUCT_NAME}"}
+BOT_NAME=${BOT_NAME:-"$_BOT_NAME_DEFAULT"}
 
 # Derive the ASCII slug the backend uses everywhere (tmux sessions, systemd
 # unit labels, DB agent_id, API routing). NFKD + ASCII + lowercase dashes,

@@ -125,7 +125,7 @@ if ! command -v node &>/dev/null; then
     curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
     sudo apt-get install -y nodejs
 fi
-echo "  ✓ Node.js \$(node -v)"
+echo "  ✓ Node.js `$(node -v)"
 
 # tmux
 if ! command -v tmux &>/dev/null; then
@@ -164,7 +164,7 @@ echo '  ✓ Claude Code CLI'
 if ! command -v bun &>/dev/null; then
     echo '  Bun telepítése...'
     curl -fsSL https://bun.sh/install | bash
-    export PATH="\$HOME/.bun/bin:\$PATH"
+    export PATH="`$HOME/.bun/bin:`$PATH"
 fi
 echo '  ✓ Bun'
 "@
@@ -184,14 +184,14 @@ set -e
 INSTALL_DIR="$installPath"
 
 # Clone repo
-if [ ! -d "\$INSTALL_DIR" ]; then
-    git clone $RepoUrl "\$INSTALL_DIR"
+if [ ! -d "`$INSTALL_DIR" ]; then
+    git clone $RepoUrl "`$INSTALL_DIR"
     echo '  ✓ Repó klónozva'
 else
     echo '  ✓ $ProductName mappa már létezik'
 fi
 
-cd "\$INSTALL_DIR"
+cd "`$INSTALL_DIR"
 
 # Install npm dependencies
 npm install --silent
@@ -208,7 +208,7 @@ if command -v ollama &>/dev/null; then
         nohup ollama serve &>/dev/null &
         # Fix sleep 3 nem garancia hidegindulasnal -- wait-probe (lasd install-macos.sh),
         # egy soron tartva hogy a fajl CRLF sorvegei ne torjek a do/done kulcsszavakat
-        for i in \$(seq 1 30); do curl -s http://localhost:11434/api/version &>/dev/null && break; sleep 1; done
+        for i in `$(seq 1 30); do curl -s http://localhost:11434/api/version &>/dev/null && break; sleep 1; done
         if ! curl -s http://localhost:11434/api/version &>/dev/null; then
             echo '  ⚠ Ollama nem valaszolt 30 mp utan -- folytatjuk, kesobb kezzel: ollama serve && ollama pull nomic-embed-text'
         fi
@@ -281,16 +281,16 @@ mkdir -p store agents
 
 # Setup channel state
 CHANNEL_DIR=~/.claude/channels/$channelProvider
-mkdir -p "\$CHANNEL_DIR"
+mkdir -p "`$CHANNEL_DIR"
 if [ '$channelProvider' = 'telegram' ] && [ -n '$botToken' ]; then
-    (umask 077 && echo 'TELEGRAM_BOT_TOKEN=$botToken' > "\$CHANNEL_DIR/.env")
-    chmod 600 "\$CHANNEL_DIR/.env"
-    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "\$CHANNEL_DIR/access.json"
+    (umask 077 && echo 'TELEGRAM_BOT_TOKEN=$botToken' > "`$CHANNEL_DIR/.env")
+    chmod 600 "`$CHANNEL_DIR/.env"
+    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "`$CHANNEL_DIR/access.json"
     echo '  ✓ Telegram csatorna konfigurálva'
 elif [ '$channelProvider' = 'slack' ] && [ -n '$slackBotToken' ]; then
-    (umask 077 && printf 'SLACK_BOT_TOKEN=$slackBotToken\nSLACK_APP_TOKEN=$slackAppToken\n' > "\$CHANNEL_DIR/.env")
-    chmod 600 "\$CHANNEL_DIR/.env"
-    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "\$CHANNEL_DIR/access.json"
+    (umask 077 && printf 'SLACK_BOT_TOKEN=$slackBotToken\nSLACK_APP_TOKEN=$slackAppToken\n' > "`$CHANNEL_DIR/.env")
+    chmod 600 "`$CHANNEL_DIR/.env"
+    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "`$CHANNEL_DIR/access.json"
     echo '  ✓ Slack csatorna konfigurálva'
 fi
 

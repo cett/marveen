@@ -209,6 +209,9 @@ echo ""
 # pre-check also exists server-side in /api/updates/apply as a 409;
 # this is defense-in-depth for manual invocations.
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+# The remote's default branch (origin/HEAD), named in the hints below. Repos without origin/HEAD fall back to main.
+DEFAULT_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
+DEFAULT_BRANCH=${DEFAULT_BRANCH:-main}
 if [ "$CURRENT_BRANCH" = "HEAD" ] || [ -z "$CURRENT_BRANCH" ]; then
   if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
     echo -e "${RED}ERROR:${NC} The repo is in detached-HEAD state."
@@ -216,7 +219,7 @@ if [ "$CURRENT_BRANCH" = "HEAD" ] || [ -z "$CURRENT_BRANCH" ]; then
     echo -e "${RED}HIBA:${NC} A repo detached-HEAD állapotban van."
   fi
   echo "       Allj at egy release branchre, majd indithatod ujra a frissitest, pl.:"
-  echo "         git checkout main"
+  echo "         git checkout ${DEFAULT_BRANCH}"
   exit 2
 fi
 # The branch must exist on origin, otherwise 'git pull' below cannot find a
@@ -230,7 +233,7 @@ if ! git ls-remote --exit-code --heads origin "$CURRENT_BRANCH" >/dev/null 2>&1;
   fi
   echo "       Csak az origin-on is meglevo (kovetett) branchrol lehet frissiteni."
   echo "       Allj at egy release branchre, pl.:"
-  echo "         git checkout main"
+  echo "         git checkout ${DEFAULT_BRANCH}"
   exit 2
 fi
 
