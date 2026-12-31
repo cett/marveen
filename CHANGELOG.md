@@ -41,6 +41,7 @@ Earlier entries are in the git history of this file.
 - **[Security]** The browser session of a disabled, deleted or re-created dashboard user is refused. Disabling or deleting a user signs it out. Before this, such a session kept reading the `default` tenant, and after a user was re-created under the same name it acted as the new account.
 - **[Security]** A password set by an admin (`PATCH /api/v1/admin/users/:id`) signs the user out of every browser session. An admin who changes their own password keeps the session they act from.
 - **[Security]** The open pane stream and fleet live stream end as soon as the caller would no longer be let in: a disabled tenant, a revoked browser session or a disabled or deleted user, a revoked or expired API token or device key. An open stream does not keep its session alive.
+- **[Security]** **[API]** Deleting a tenant now revokes the fleet agent tokens of the agents it leaves without any tenant (its own agents and its main agent). Before this, such a token fell back to the `default` tenant and could read and write its data. An agent that also serves another tenant, a fleet agent that never had one and the fleet's main agent keep their tokens. `npm run agent-tokens -- issue` still creates a new token for such an agent, which then works in `default` (or in the tenant it was assigned to since): run it only if that is what you want.
 
 ### Alert on the weekly Claude quota
 
