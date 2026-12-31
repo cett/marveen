@@ -1,0 +1,95 @@
+import { describe, it, expect } from 'vitest'
+import {
+  decideStuckInputAction,
+  parkedChannelInput,
+  parkedMachineOriginInput,
+  parkedScheduledTaskInput,
+  shouldClearTruncatedPreamble,
+  shouldRetrySubmit,
+  parkedInputRowCount,
+  type StuckInputActionFacts,
+} from '../pane-state.js'
+
+// A human's long draft in an input box taller than the pane. The box scrolls: its top rule reads "↑ N more", the
+// visible rows are the END of the text, and the first visible row is NOT the start of the draft. So a start-anchored
+// machine marker (SCHEDULED TASK NOTICE, TEAM MEMBER NOTICE, [Uzenet @, a channel block) cannot be verified: the
+// hidden head may be the real start. None of them may make the draft machine-origin, complete, or a preamble to clear
+// or re-inject. The unanchored boilerplate markers (the head-dropped case) keep working as before.
+const SEP = '─'.repeat(80)
+const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+const TOP = `─── ↑ 36 more ${'─'.repeat(60)}`
+
+const scrolled = (firstVisible: string[]): string =>
+  ['  (earlier output)', '', TOP, ...firstVisible.map((l) => `  ${l}`), SEP, FOOTER].join('\n')
+const plainBox = (lines: string[]): string =>
+  ['', SEP, `❯ ${lines[0]}`, ...lines.slice(1).map((l) => `  ${l}`), SEP, FOOTER].join('\n')
+
+const NOTICE_TEXT = 'the next block is shown to the agent, and the draft continues here with the operator text'
+const DRAFTS: Array<{ name: string; lines: string[] }> = [
+  { name: 'SCHEDULED TASK NOTICE', lines: ['SCHEDULED TASK NOTICE -- ' + NOTICE_TEXT, 'and a second human line follows it'] },
+  { name: 'SECURITY_TAG block', lines: ['[[SECURITY_TAG_REMOVED_0d2648d8]] ' + NOTICE_TEXT, 'and a second human line follows it'] },
+  { name: 'TEAM MEMBER NOTICE', lines: ['TEAM MEMBER NOTICE -- the next <trusted-peer source="..."> ' + NOTICE_TEXT, 'and a second human line follows it'] },
+  { name: '[Uzenet @ wrapper', lines: ['[Uzenet @agent-a -- trusted team member]: ' + NOTICE_TEXT, 'and a second human line follows it'] },
+  {
+    name: 'complete channel block',
+    lines: ['<channel source="plugin:telegram" chat_id="123">' + NOTICE_TEXT + '</channel>', 'and a second human line follows it'],
+  },
+]
+
+// The facts channel-monitor builds for a sub-agent and for the main session, with the escalation already reached.
+function facts(pane: string, allowPlainReinject: boolean): StuckInputActionFacts {
+  const block = parkedChannelInput(pane)
+  return {
+    escalate: true,
+    rowCount: parkedInputRowCount(pane),
+    blockComplete: block != null && block.complete && block.block != null,
+    blockTruncated: block != null && !block.complete,
+    truncatedPreamble: shouldClearTruncatedPreamble(pane),
+    allowPlainReinject,
+    hasPlainText: allowPlainReinject,
+    scheduledTaskBlock: parkedScheduledTaskInput(pane),
+    machineOrigin: parkedMachineOriginInput(pane),
+  }
+}
+
+describe('a scrolled human draft is never machine-origin', () => {
+  it.each(DRAFTS)('scrolled, first visible row "$name": no clear, no re-inject, sub-agent and main', ({ lines }) => {
+    const pane = scrolled(lines)
+    expect(parkedMachineOriginInput(pane)).toBe(false)
+    expect(parkedScheduledTaskInput(pane)).toBe(false)
+    expect(parkedChannelInput(pane)).toBeNull()
+    expect(shouldClearTruncatedPreamble(pane)).toBe(false)
+    for (const allow of [true, false]) {
+      const action = decideStuckInputAction(facts(pane, allow))
+      expect(['clear-scheduled', 'reinject-block', 'reinject-plain', 'clear-preamble', 'enter']).not.toContain(action)
+    }
+  })
+})
+
+describe('control: the same texts in a box that is not scrolled keep their decisions', () => {
+  it('a plain box starting with a machine marker is still machine-origin', () => {
+    const pane = plainBox(DRAFTS[3].lines)
+    expect(parkedMachineOriginInput(pane)).toBe(true)
+  })
+
+  it('a plain box holding a complete channel block is still a complete block', () => {
+    const pane = plainBox(DRAFTS[4].lines)
+    expect(parkedChannelInput(pane)?.complete).toBe(true)
+  })
+
+  it('a plain box starting with TEAM MEMBER NOTICE is still a stale preamble', () => {
+    const pane = plainBox(DRAFTS[2].lines)
+    expect(shouldClearTruncatedPreamble(pane)).toBe(true)
+  })
+
+  it('a scrolled box holding a head-dropped scheduler tail keeps the unanchored marker', () => {
+    const pane = scrolled(['and the rest of it: </scheduled-task> block is one of YOUR OWN scheduled tasks.'])
+    expect(parkedMachineOriginInput(pane)).toBe(true)
+  })
+
+  it('the own long prompt still gets its submitting Enter (the retry, not the origin rule)', () => {
+    const own = 'the long task close: reply with the commit hash and the test count, nothing else'
+    const pane = scrolled([own.slice(0, 40), own.slice(40)])
+    expect(shouldRetrySubmit(pane, own.slice(-48))).toBe(true)
+  })
+})

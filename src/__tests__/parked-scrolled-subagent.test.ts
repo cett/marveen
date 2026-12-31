@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 const h = vi.hoisted(() => {
   const SEP = '─'.repeat(80)
   const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
-  const TAIL = 'the cycle-043 close: reply with the commit hash and the test count, nothing else'
+  const TAIL = 'the long task close: reply with the commit hash and the test count, nothing else'
   const PLAIN = ['', SEP, '❯ parked line', SEP, FOOTER].join('\n')
   const SCROLLED = [
     '  (earlier output)',

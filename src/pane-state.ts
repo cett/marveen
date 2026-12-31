@@ -1045,6 +1045,8 @@ export function shouldClearTruncatedPreamble(pane: string): boolean {
   if (!pane) return false
   const inputBox = liveInputBox(pane)
   if (inputBox == null) return false
+  // A scrolled box (its head is out of view) may hold a human's draft that quotes a preamble: never a clear.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
 
   const hasPreamble =
     TRUSTED_PREAMBLE_MARKER.test(inputBox) ||
@@ -1297,6 +1299,9 @@ export function parkedChannelInput(pane: string): ParkedChannelInput | null {
   if (box == null) return null
   const flat = box.replace(/\s+/g, ' ').trim()
   if (!/<channel\s+source="plugin:/.test(flat)) return null // human draft -> not ours
+  // A scrolled box shows the END of its text: a channel block visible in it may be a quote inside a human draft
+  // whose real start is out of view. Not ours to re-inject (see MACHINE_ORIGIN_PREFIXES).
+  if (scrolledBoxHiddenRows(pane) > 0) return null
   const m = flat.match(/<channel\s+source="plugin:[^"]*"[^>]*>.*?<\/channel>/)
   if (!m) return { complete: false, block: null, chatId: null } // opening tag only -> truncated
   const block = m[0]
@@ -1332,6 +1337,9 @@ export function parkedInputText(pane: string): string | null {
 // hard-restart a wedged pane) without risking a human's work-in-progress.
 // Anchored to the box START on purpose: a human draft that merely QUOTES a
 // wrapper deeper in the text stays protected.
+// These prefixes are checked against the START of the parked text only. In a scrolled box (see scrolledBoxHiddenRows)
+// the first visible row is not the start, so they are not checked there at all: a human draft whose visible first row
+// reads like a notice is not a notice. The unanchored markers below still apply to a scrolled box.
 const MACHINE_ORIGIN_PREFIXES = [
   /^SCHEDULED TASK NOTICE/,
   /^<scheduled-task[\s>]/,
@@ -1368,8 +1376,8 @@ const MACHINE_ORIGIN_TRUNCATED_MARKERS = [
 export function parkedMachineOriginInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
-  return MACHINE_ORIGIN_PREFIXES.some((rx) => rx.test(flat))
-    || MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
+  const anchored = scrolledBoxHiddenRows(pane) === 0 && MACHINE_ORIGIN_PREFIXES.some((rx) => rx.test(flat))
+  return anchored || MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
 }
 
 // True when the parked text is a scheduled-task injection (the scheduler's
@@ -1382,7 +1390,8 @@ export function parkedMachineOriginInput(pane: string): boolean {
 export function parkedScheduledTaskInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
-  if (/^SCHEDULED TASK NOTICE/.test(flat) || /^<scheduled-task[\s>]/.test(flat)) return true
+  // Anchored to the start: not checked in a scrolled box, whose first visible row is not the start.
+  if (scrolledBoxHiddenRows(pane) === 0 && (/^SCHEDULED TASK NOTICE/.test(flat) || /^<scheduled-task[\s>]/.test(flat))) return true
   // Head dropped by the TUI -- see MACHINE_ORIGIN_TRUNCATED_MARKERS. Clear-only
   // is exactly as safe here as for an intact tick: the instruction is already
   // corrupted by the truncation, and the next schedule fire re-delivers it.
