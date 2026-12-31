@@ -92,7 +92,7 @@ A **Tokenek** fülön további tokeneket hozhatsz létre. Minden tokennek van:
 
 ## Tenant-kezelés
 
-Egy tenant egy önálló adatszigetet jelent. Minden adat (memóriák, kanban, üzenetek, import-tartalmak) egy konkrét tenanthoz tartozik. Más tenant tokenjével ezek az adatok nem láthatók és nem módosíthatók.
+Egy tenant egy önálló adatszigetet jelent. Minden adat (memóriák, kanban, üzenetek, import-tartalmak) egy konkrét tenanthoz tartozik. Más tenant tokenjével ezek az adatok nem láthatók és nem módosíthatók. A rendszer többfelhasználós működésre is alkalmas. Az ágensekre ugyanez a szabály vonatkozik a nem adminnak: csak a saját tenantjára engedélyezett ágenseket látja (lásd lent).
 
 **Tenant felvétele:** a **Tenantok** fülön az **+ Tenant hozzáadása** gombbal. Az azonosító (slug) a mentés után nem módosítható.
 

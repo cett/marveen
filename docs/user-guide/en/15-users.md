@@ -92,7 +92,7 @@ The **Tokens** tab lets you create additional tokens. Each token has:
 
 ## Tenant management
 
-A tenant is an isolated data island. All data (memories, kanban, messages, imported content) belongs to a specific tenant. That data is not visible or modifiable with another tenant's token.
+A tenant is an isolated data island. All data (memories, kanban, messages, imported content) belongs to a specific tenant. That data is not visible or modifiable with another tenant's token. The system supports multi-user operation. Agents follow the same rule for a non-admin: it sees only the agents enabled for its own tenant (see below).
 
 **Add a tenant:** use the **+ Add tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
 

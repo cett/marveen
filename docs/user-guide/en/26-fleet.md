@@ -135,9 +135,7 @@ Tenant rule for this endpoint: a non-admin caller can only update messages of it
 
 ## Tenant management (RBAC)
 
-The system supports multi-user operation: each tenant's data (memories, kanban, agents) is stored in isolation from other tenants.
-
-> **Note:** tenant enforcement is **live** (`RBAC_MODE=enforce`): the gate refuses what a role does not allow, enforce is also the default when nothing is set, and shadow mode is only a rollback state chosen by name. Observation, rollback and the rules for touching the gate: "RBAC mode, shadow log and rollback" below.
+The tenant model (isolation, enforce mode, and what a non-admin sees) is described in [15 - Users](15-users.md#tenant-management). The shadow log, the rollback and the rules for touching the gate are in [RBAC mode, shadow log and rollback](#rbac-mode-shadow-log-and-rollback) below.
 
 ### Roles
 

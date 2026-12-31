@@ -135,9 +135,7 @@ Tenant-szabály erre a végpontra: nem-admin hívó csak a saját tenantjának �
 
 ## Tenant-kezelés (RBAC)
 
-A rendszer többfelhasználós működésre is alkalmas: az egyes tenantok adatai (memóriák, kanban, ágensek) egymástól elkülönítve tárolódnak.
-
-> **Megjegyzés:** a tenant-enforcement **él** (`RBAC_MODE=enforce`): a kapu elutasítja, amit a szerepkör nem engedélyez, az `enforce` beállítás nélkül is az alapértelmezés, a shadow mód csak név szerint választott visszaállítási állapot. A megfigyelés, a visszaállítás és a kapuhoz nyúlás szabályai: "RBAC-mód, shadow-napló és visszaállítás" lent.
+A tenant-modell (izoláció, enforce mód, és hogy mit lát a nem admin) a [15 - Felhasználók](15-felhasznalok.md#tenant-kezelés) fejezetben van leírva. A shadow-napló, a visszaállítás és a kapuhoz nyúlás szabályai a [RBAC-mód, shadow-napló és visszaállítás](#rbac-mód-shadow-napló-és-visszaállítás) alfejezetben vannak, lent.
 
 ### Szerepkörök
 
