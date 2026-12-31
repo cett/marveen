@@ -107,7 +107,7 @@ expect 'the shell environment' 1 'FOUND MARVEEN_PG_URL in the shell environment'
 fresh; echo "$PLANTED" >"$STUB/launchctl.MARVEEN_PG_MIGRATE_URL"; run
 expect 'the launchd environment' 1 'FOUND MARVEEN_PG_MIGRATE_URL in the launchd environment'
 
-fresh; echo "TOKEN=xxMARVEEN_NOTAKEY" >>"$R/.env"; run
+fresh; echo "TOKEN=xxMARVEEN_AGENT_ID" >>"$R/.env"; run
 expect 'the prefix inside a longer word is not a key' 0 'GO'
 
 fresh; : >"$STUB/psql.fail"; run

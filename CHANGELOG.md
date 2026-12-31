@@ -15,6 +15,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Environment variables: `FLEET_` names only
+
+- **Breaking.** The application, the scripts and the installers read the `FLEET_` names only. The former `MARVEEN_` names are ignored, without a warning or a refusal at start. Rename every such key before updating: in `.env`, secret mount file names, launchd plists, systemd units, the env blocks of settings and MCP files, shell start files and command schedules.
+- Until the gate files are renamed in a following change, the gates still read the former names. The two changes are deployed together.
+- New: `scripts/cutover/env-leftover-check.sh` lists the places that still hold a former key, by key name only, and reports a place it cannot read as a failure.
+
 ### Upgrade-only code removed
 
 - The helper installers (keepalive probe, channel coordinator, channel watchdog) no longer remove a job under the old fixed label `com.marveen.<helper>`. If your install has another `SERVICE_ID` and still runs such a job, remove it by hand **before** updating, or the helper can run twice: `launchctl bootout gui/$(id -u)/<old-label>`, then delete `~/Library/LaunchAgents/<old-label>.plist`.
