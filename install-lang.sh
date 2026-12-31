@@ -151,8 +151,25 @@ default_bot_name() {
 #    default must not mint a second set of units and data.
 #  - An install whose .env has no MAIN_AGENT_ID line keeps the id the code uses by default, "marveen", for the
 #    same reason.
-#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and
-#    "marveen" when nothing is left.
+#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and the
+#    product name's slug when nothing is left.
+#  - A .env that got LOST is not a fresh install: while "marveen" units are installed for this directory the id stays
+#    "marveen", whatever the name is, and an empty slug stays "marveen" while any such unit is installed. A second set
+#    of units would mean two channel pollers on one bot token.
+
+# _marveen_unit_installed [DIR]: a dashboard or channels unit of the id "marveen" is installed; with DIR, only one that
+# runs from that directory.
+_marveen_unit_installed() {
+  local dir="${1:-}" unit
+  for unit in "$HOME/Library/LaunchAgents"/com.marveen.{dashboard,channels}.plist \
+              "$HOME/.config/systemd/user"/marveen-{dashboard,channels}.service; do
+    [ -f "$unit" ] || continue
+    if [ -z "$dir" ]; then return 0; fi
+    if grep -qF -- "<string>${dir}</string>" "$unit" || grep -qxF -- "WorkingDirectory=${dir}" "$unit"; then return 0; fi
+  done
+  return 1
+}
+
 main_agent_id_for() {
   local bot_name="$1" env_file="$2" existing
   if [ -f "$env_file" ]; then
@@ -164,12 +181,15 @@ main_agent_id_for() {
     printf '%s' "$existing"
     return 0
   fi
-  python3 - "$bot_name" <<'PYEOF'
+  if _marveen_unit_installed "$(dirname "$env_file")"; then printf '%s' marveen; return 0; fi
+  local fallback="$PRODUCT_NAME"
+  if _marveen_unit_installed; then fallback=marveen; fi
+  python3 - "$bot_name" "$fallback" <<'PYEOF'
 import sys, unicodedata, re
-s = sys.argv[1].strip()
-s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
-s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(s or 'marveen')
+def slug(value):
+    s = unicodedata.normalize('NFKD', value.strip()).encode('ASCII', 'ignore').decode()
+    return re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
+print(slug(sys.argv[1]) or slug(sys.argv[2]) or 'marveen')
 PYEOF
 }
 
