@@ -24,7 +24,7 @@ Telepítési és üzemeltetési útmutató a rendszer saját példányának futt
 ## Gyors kezdés / Quick start
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ./install.sh          # macOS / Linux
 ```

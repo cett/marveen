@@ -46,7 +46,7 @@ tmux ls
 ```
 marveen/
   install.sh              -- installer (macOS + Linux)
-  install-windows.ps1     -- Windows installer (WSL2)
+  install-windows.ps1     -- Windows installer (WSL2), not supported
   update.sh               -- updater
   .env                    -- main configuration (0600)
   package.json

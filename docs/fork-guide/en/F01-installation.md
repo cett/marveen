@@ -9,7 +9,7 @@ Installation starts with a single command. The setup wizard walks you through al
 ## 1. Clone the repository
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ```
 

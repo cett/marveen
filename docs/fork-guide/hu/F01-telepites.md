@@ -9,7 +9,7 @@ A telepítés egyetlen paranccsal indul. A varázsló végigvezet az összes be�
 ## 1. A repo klónozása
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ```
 

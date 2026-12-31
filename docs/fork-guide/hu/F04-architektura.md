@@ -46,7 +46,7 @@ tmux ls
 ```
 marveen/
   install.sh              -- telepítő (macOS + Linux)
-  install-windows.ps1     -- Windows telepítő (WSL2)
+  install-windows.ps1     -- Windows telepítő (WSL2), nem támogatott
   update.sh               -- frissítő
   .env                    -- fő konfiguráció (0600)
   package.json
