@@ -13,6 +13,7 @@ import { createSession, _clearSessionCacheForTest } from '../../web/auth-session
 import { createDeviceKey } from '../../web/auth-device-keys.js'
 import { tryHandleAdminB2b } from '../../web/routes/admin-b2b.js'
 import { tryHandleMemories } from '../../web/routes/memories.js'
+import { setTenantAgentAvailability, updateTenant } from '../../db.js'
 
 vi.mock('../../web/keychain.js', () => ({
   isKeychainAvailable: () => false,
@@ -207,5 +208,84 @@ describe('what the delete of a tenant does not take with it', () => {
     await q("UPDATE api_tokens SET revoked_at = 5 WHERE agent_id = 'agent-a'")
     await deleteTenantA()
     expect((await q("SELECT revoked_at::int AS at FROM api_tokens WHERE agent_id = 'agent-a'")).rows).toEqual([{ at: 5 }])
+  })
+})
+
+const BARRIER = 7351
+
+/** Resolves once `n` backends of this database are waiting on a lock. */
+async function waiting(n: number): Promise<void> {
+  for (let i = 0; i < 250; i++) {
+    const r = await q("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+    if (r.rows[0].n >= n) return
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  throw new Error(`fewer than ${n} backends are waiting on a lock`)
+}
+
+/**
+ * Two writes that are open at the same time. A trigger makes every `event` statement on `table` wait for a lock this
+ * function holds, so `first` is inside its transaction, uncommitted, when `second` starts. The lock is released only
+ * once both are waiting: without it the two could run one after the other and the cell would prove nothing.
+ */
+async function overlap<A, B>(table: string, event: 'DELETE' | 'INSERT', first: () => Promise<A>, second: () => Promise<B>): Promise<[A, B]> {
+  await q(`CREATE FUNCTION test_barrier() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(${BARRIER}); RETURN NULL; END $$`)
+  await q(`CREATE TRIGGER test_barrier AFTER ${event} ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION test_barrier()`)
+  const holder = await db.pool.connect()
+  try {
+    await holder.query('SELECT pg_advisory_lock($1)', [BARRIER])
+    const one = first()
+    await waiting(1)
+    const two = second()
+    await waiting(2)
+    await holder.query('SELECT pg_advisory_unlock($1)', [BARRIER])
+    return await Promise.all([one, two])
+  } finally {
+    await holder.query('SELECT pg_advisory_unlock_all()')
+    holder.release()
+    await q(`DROP TRIGGER test_barrier ON ${table}`)
+    await q('DROP FUNCTION test_barrier()')
+  }
+}
+
+describe('a tenant delete that overlaps another write of the same bindings', () => {
+  const del = async (tenantId: string): Promise<() => Promise<number>> => {
+    const admin = await sessionFor(`user-admin-${++tokenSeq}`, 'admin', null)
+    return async () => (await gate.call('DELETE', `/api/v1/admin/tenants/${tenantId}`, admin)).status
+  }
+  const bind = (tenantId: string, agentId: string, enabled: boolean) =>
+    () => runAs.system('boot-sequence', () => setTenantAgentAvailability(tenantId, agentId, enabled))
+
+  it('two deletes at once: the agent the two tenants shared is left refused', async () => {
+    await serve('tenant-b', 'agent-a')
+    const headers = await fleetToken('agent-a')
+    const statuses = await overlap('tenant_agent_availability', 'DELETE', await del('tenant-a'), await del('tenant-b'))
+    expect(statuses).toEqual([200, 200])
+    expect(await probe(headers, 'agent-a')).toEqual(REFUSED)
+  })
+
+  it('a delete while the agent is being switched off in its other tenant', async () => {
+    await serve('tenant-b', 'agent-a')
+    const headers = await fleetToken('agent-a')
+    const [, status] = await overlap('agent_tenant_context', 'DELETE', bind('tenant-b', 'agent-a', false), await del('tenant-a'))
+    expect(status).toBe(200)
+    expect(await probe(headers, 'agent-a')).toEqual(REFUSED)
+  })
+
+  it('a delete while another tenant is handing the agent\'s main agent role to someone else', async () => {
+    await q("UPDATE tenants SET main_agent_id = 'agent-b' WHERE id = 'tenant-b'")
+    await serve('tenant-a', 'agent-b')
+    const headers = await fleetToken('agent-b')
+    const hand = () => runAs.system('boot-sequence', () => updateTenant('tenant-b', { main_agent_id: 'agent-other' }))
+    const [, status] = await overlap('agent_tenant_context', 'DELETE', hand, await del('tenant-a'))
+    expect(status).toBe(200)
+    expect(await probe(headers, 'agent-b')).toEqual(REFUSED)
+  })
+
+  it('a delete while a fleet-internal agent is being assigned to that tenant', async () => {
+    const headers = await fleetToken('agent-new')
+    const [, status] = await overlap('tenant_agent_availability', 'INSERT', bind('tenant-a', 'agent-new', true), await del('tenant-a'))
+    expect(status).toBe(200)
+    expect(await probe(headers, 'agent-new')).toEqual(REFUSED)
   })
 })

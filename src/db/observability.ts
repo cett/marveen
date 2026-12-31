@@ -1,7 +1,7 @@
 // Split from the former monolithic src/db.ts (see db/index.ts for the
 // re-export surface and boot orchestration).
 
-import { moveOwnSkillsToHomeTenant } from './agents.js'
+import { lockAgentBindings, moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, type SqlOps } from './facade.js'
 import { forNoKeyUpdate, forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
@@ -483,6 +483,8 @@ export async function updateTenant(id: string, patch: { display_name?: string; d
   // without it two overlapping updates both decide on the same stale main_agent_id, and a change back to the
   // stale value skips the context drop although the main agent did change.
   return dbx.tx(async (tx): Promise<Tenant | null> => {
+    // The main agent is a tenant-agent binding too: before the row lock (see lockAgentBindings).
+    if (patch.main_agent_id !== undefined) await lockAgentBindings(tx)
     const existing = await tx.get<Tenant>(`SELECT * FROM tenants WHERE id = ? ${forUpdate()}`, id)
     if (!existing) return null
     if (fields.length === 0) return existing
@@ -614,6 +616,9 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
 
   const sqlResult = await dbx.tx(async (tx): Promise<Omit<TenantDeleteResult, 'secretsDeleted'>> => {
     await assertDeletePrivileged(tx)
+    // Before anything is read: the agents this delete leaves without a tenant are decided from rows that another
+    // delete or a binding write may be taking away at this moment.
+    await lockAgentBindings(tx)
     // 0. Agents exclusive to this tenant: exactly one enabled availability row, and it is this tenant's
     //    (the same reading as resolveAgentTenant). Must run before step 13 deletes the availability rows.
     const exclusiveAgents = (
