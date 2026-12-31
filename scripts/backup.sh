@@ -261,6 +261,7 @@ database_step() {
     else
       DUMP_STATUS="failed"
       echo "backup: ERROR -- NO DATABASE DUMP in this run: ${PG_DUMP_REASON}. The archive was written; this run does not back up the database. Nothing is pruned in this run." >&2
+      echo "backup: FIX -- provision the backup role and its passfile (~/.pgpass-marveen-backup, mode 0600), then run backup.sh again. See docs/fork-guide/en/F03-operations.md, 'Backup and restore on a PostgreSQL install'." >&2
     fi
     umask "${OLD_UMASK}"
   fi
