@@ -9,6 +9,16 @@ import {
   type CatalogRow,
   type SectionName,
 } from '../pg-catalog-compare/compare.js'
+import { USAGE } from '../pg-catalog-compare.js'
+
+describe('the help text names the privileges the role needs', () => {
+  it('catalog-only: SELECT on the sequences, NO SELECT on any table; a missing privilege is an error, not a skip', () => {
+    expect(USAGE).toContain('SELECT on the SEQUENCES of public')
+    expect(USAGE).toContain('NO SELECT on any table')
+    expect(USAGE).toContain('a missing privilege stops the run with an error (exit 2)')
+    expect(USAGE).toContain('3 catalog-only run')
+  })
+})
 
 /** A reading where every section has one row, so no section is empty (the guard passes by itself). */
 function full(overrides: Partial<Record<SectionName, CatalogRow[]>> = {}): CatalogReading {

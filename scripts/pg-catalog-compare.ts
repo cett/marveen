@@ -54,14 +54,32 @@ function notesText(label: string, n: ReadingNotes): string {
     `tables read for seed-rows: ${n.seedTables}, rows: ${n.seedRows}`
 }
 
+export const USAGE = [
+  'usage: CATALOG_COMPARE_A_URL=... CATALOG_COMPARE_B_URL=... npx tsx scripts/pg-catalog-compare.ts [--catalog-only] [--help]',
+  '  connection strings come from the environment only (never printed, never on the command line)',
+  '  --catalog-only  read the catalogs only: no row of any table is read; seed-rows is SKIPPED and the run is never a full match',
+  '  privileges of the role that runs it:',
+  '    full run:      CONNECT on each database, USAGE on schema public, SELECT on its tables (rows are compared)',
+  '    --catalog-only: CONNECT, USAGE on schema public, SELECT on the SEQUENCES of public (their positions are read);',
+  '                    NO SELECT on any table',
+  '    a missing privilege stops the run with an error (exit 2): a section is never skipped silently',
+  '  exit codes: 0 same, 1 a difference or a problem, 2 usage, rename map, connection or privilege error,',
+  '              3 catalog-only run with the catalogs the same: rows NOT compared, not a full match',
+].join('\n')
+
 async function main(): Promise<number> {
+  const args = process.argv.slice(2)
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(USAGE)
+    return 0
+  }
   const urlA = process.env.CATALOG_COMPARE_A_URL
   const urlB = process.env.CATALOG_COMPARE_B_URL
   if (!urlA || !urlB) {
-    console.error('usage: set CATALOG_COMPARE_A_URL and CATALOG_COMPARE_B_URL (connection strings, never printed)')
+    console.error(USAGE)
     return 2
   }
-  const catalogOnly = process.argv.slice(2).includes('--catalog-only')
+  const catalogOnly = args.includes('--catalog-only')
   const mapPath = process.env.CATALOG_COMPARE_RENAMES || DEFAULT_RENAME_MAP
   let declared
   try {
@@ -79,7 +97,11 @@ async function main(): Promise<number> {
     if (!c.report.ok) return 1
     return c.report.skipped.length > 0 ? 3 : 0
   } catch (err) {
-    console.error((err as Error).message)
+    const message = (err as Error).message
+    console.error(message)
+    if (/permission denied for sequence/.test(message)) {
+      console.error('hint: the role needs SELECT on the sequences of public (sequence positions are read); see --help')
+    }
     return 2
   }
 }
