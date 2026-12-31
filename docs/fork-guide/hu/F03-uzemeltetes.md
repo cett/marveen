@@ -53,9 +53,9 @@ systemctl --user restart marveen-channels
 systemctl --user status marveen-dashboard
 systemctl --user status marveen-channels
 
-# Naplók
-journalctl --user -u marveen-dashboard -f
-journalctl --user -u marveen-channels -f
+# Naplók (a unitok a store/ alá írnak; a journalban csak a szolgáltatáskezelő üzenetei vannak)
+tail -f store/dashboard.log store/dashboard.error.log
+tail -f store/channels.log store/channels.error.log
 ```
 
 ### Dashboard újraindítás az API-n keresztül
@@ -474,26 +474,28 @@ sha256sum -c backups/claudeclaw-20260101-120000.sha256
 
 ## Naplók
 
-### macOS
+A telepítők által létrehozott launchd-ágensek (macOS) és systemd user unitok (Linux) ugyanabba a négy fájlba
+írnak a telepítési könyvtáron belül (régebbi macOS-telepítéseken a dashboard naplója helyette a
+`~/Library/Logs/com.<agent-id>.dashboard.{out,err}.log` fájlokban lehet):
+
+| fájl | tartalom |
+|---|---|
+| `store/dashboard.log`, `store/dashboard.error.log` | a dashboard stdout és stderr kimenete |
+| `store/channels.log`, `store/channels.error.log` | a channels szolgáltatás stdout és stderr kimenete |
+
+A telepítési könyvtárban futtasd:
 
 ```bash
-# Dashboard
-log stream --predicate 'subsystem contains "com.<agent-id>"' --level info
+tail -n 100 store/dashboard.log store/dashboard.error.log
+tail -n 100 store/channels.log store/channels.error.log
 
-# Vagy a launchd stdout/stderr fájlokból
-cat ~/Library/Logs/Marveen/dashboard.log
-cat ~/Library/Logs/Marveen/channels.log
+# Élő követés
+tail -f store/dashboard.log
 ```
 
-### Linux
-
-```bash
-journalctl --user -u marveen-dashboard --since "1 hour ago"
-journalctl --user -u marveen-channels --since "1 hour ago"
-
-# Folyamatos figyelés
-journalctl --user -u marveen-dashboard -f
-```
+Linuxon a `journalctl --user -u marveen-dashboard` (vagy `marveen-channels`) csak a szolgáltatáskezelő saját
+üzeneteit mutatja (indulás, leállás, újraindítás), a folyamat kimenetét nem. Méretkorlát és archívumok:
+`docs/log-rotation.md`.
 
 ### Titkok a folyamat-naplóban
 

@@ -53,9 +53,9 @@ systemctl --user restart marveen-channels
 systemctl --user status marveen-dashboard
 systemctl --user status marveen-channels
 
-# Logs
-journalctl --user -u marveen-dashboard -f
-journalctl --user -u marveen-channels -f
+# Logs (the units write into store/; the journal only has the service manager's messages)
+tail -f store/dashboard.log store/dashboard.error.log
+tail -f store/channels.log store/channels.error.log
 ```
 
 ### Restart via the API
@@ -473,26 +473,27 @@ sha256sum -c backups/claudeclaw-20260101-120000.sha256
 
 ## Logs
 
-### macOS
+The launchd agents (macOS) and the systemd user units (Linux) that the installers create write the same four files
+under the install directory (older macOS installs may log the dashboard to
+`~/Library/Logs/com.<agent-id>.dashboard.{out,err}.log` instead):
+
+| file | content |
+|---|---|
+| `store/dashboard.log`, `store/dashboard.error.log` | the dashboard's stdout and stderr |
+| `store/channels.log`, `store/channels.error.log` | the channels service's stdout and stderr |
+
+Run these in the install directory:
 
 ```bash
-# Dashboard
-log stream --predicate 'subsystem contains "com.<agent-id>"' --level info
-
-# Or from the launchd stdout/stderr files
-cat ~/Library/Logs/Marveen/dashboard.log
-cat ~/Library/Logs/Marveen/channels.log
-```
-
-### Linux
-
-```bash
-journalctl --user -u marveen-dashboard --since "1 hour ago"
-journalctl --user -u marveen-channels --since "1 hour ago"
+tail -n 100 store/dashboard.log store/dashboard.error.log
+tail -n 100 store/channels.log store/channels.error.log
 
 # Follow live
-journalctl --user -u marveen-dashboard -f
+tail -f store/dashboard.log
 ```
+
+On Linux `journalctl --user -u marveen-dashboard` (or `marveen-channels`) shows only the service manager's own
+messages (start, stop, restart), not what the process printed. Size limits and archives: `docs/log-rotation.md`.
 
 ### Secrets in the process log
 

@@ -213,7 +213,7 @@ A flotta-ágensek csatorna-beállítása a dashboard Ágensek oldalán kezelhet�
 
 ### A bot nem reagál indítás után
 
-1. Ellenőrizd a channels service naplóját: `journalctl --user -u marveen-channels -f` (Linux) vagy `cat ~/Library/Logs/Marveen/channels.log` (macOS)
+1. Ellenőrizd a channels service naplóját: `tail -n 100 store/channels.log store/channels.error.log` a telepítési könyvtárban (macOS és Linux)
 2. Ellenőrizd, hogy a bot token érvényes-e (Telegram: `curl https://api.telegram.org/bot<token>/getMe`)
 3. Slack esetén győződj meg a managed-settings fájl meglétéről és a `channelsEnabled: true` értékről
 4. Futtasd a `bash scripts/doctor.sh` egészség-ellenőrzőt
