@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The application takes its visible name from `product.json`
+
+`product.json` at the repository root now holds the display name and the repository URL; the values are unchanged. The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
+
+- **[API]** The suggested download file names are now `fleet-agent-<name>.tar.gz` (one agent) and `fleet-export.tar.gz` (the fleet). Bundles exported earlier import as before: the file name plays no part in the import.
+- **[API]** The OpenAPI title is `Fleet Dashboard API`. No path, schema or token name changes.
+
 ### A gate-file watcher reports changes to the gate files and their settings
 
 An optional, operator-installed watcher (`scripts/gate-watcher/gatewatch.py`, see `docs/gate-watcher.md`) checks the gate scripts, the hook and env keys in the settings files, the shell rc files and the runner binaries every 30 seconds. A change is reported once per state to the operator, with the path and the kind of change, never the content. It never blocks anything. Nothing is installed by the update; the operator installs it once with root and approves each intended gate change in a terminal.

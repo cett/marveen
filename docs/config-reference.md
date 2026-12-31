@@ -202,7 +202,7 @@ Not in the settings registry, so the Settings page cannot set them; the Source c
 | `SKILL_SQL_REGEN` | switch | Kill-switch for writing skill files back from the database. | unset: on | 0, false, off or no (trimmed, any case) turn it off; any other value leaves it on | process environment, then .env file | src/config.ts |
 | `SLACK_APP_TOKEN` | secret | Slack app token. Written to the Slack channel plugin configuration by the setup script; the runtime itself does not read it. | not shown | any string; the value is never shown | .env file only | src/config.ts |
 | `SLACK_BOT_TOKEN` | secret | Slack bot token, used as the channel token when the channel provider is slack. The production boot refuses to start with the provider set to slack and this value empty. | not shown | any string; the value is never shown | .env file only | src/config.ts |
-| `SLACK_CHANNEL_ID` | operator | Slack channel or direct message id that Marveen posts to, used when the channel provider is slack. | empty string | any string; an identifier, not a credential | .env file only | src/config.ts |
+| `SLACK_CHANNEL_ID` | operator | Slack channel or direct message id that the system posts to, used when the channel provider is slack. | empty string | any string; an identifier, not a credential | .env file only | src/config.ts |
 | `SUBAGENT_INBOX_TEE` | switch | Opt-in: when on, the Telegram MCP server of non-main sub-agents writes inbound messages to disk. Off by default, so no message content is written unless enabled. | unset: off | 1, true, yes or on (trimmed, any case) turn it on; anything else is off | system_config row, then the secret mount file, then the .env file | src/config.ts |
 | `SUBAGENT_TELEGRAM_WAKE_ENABLED` | switch | Opt-in: when on, the router nudges idle sub-agents that have stuck inbound messages. Has no effect without SUBAGENT_INBOX_TEE. | unset: off | 1, true, yes or on (trimmed, any case) turn it on; anything else is off | system_config row, then the secret mount file, then the .env file | src/config.ts |
 | `SYSTEM_SENDER_IDS` | switch | Comma-separated sender ids treated as platform senders that bypass the sender routing table. | empty: no system senders | comma-separated ids; trimmed, normalised and de-duplicated; empty entries are dropped | .env file only | src/config.ts |
@@ -212,7 +212,7 @@ Not in the settings registry, so the Settings page cannot set them; the Source c
 | `TENANT_SKILL_FILES` | switch | Mode for writing tenant skill copies to disk. off turns the copies off; all is treated as single with a warning. | unset: single | off, 0, false, no or none (any case) give off; all gives single with a warning; any other value gives single | process environment, then .env file | src/config.ts |
 | `TOKEN_IDENTITY_MODE` | switch | enforce makes the token identity check refuse requests that fail it. Any other value keeps shadow mode, which only counts the outcome. | shadow | enforce (trimmed, any case) or any other value for shadow | process environment, then .env file | src/config.ts |
 | `WEB_HOST` | url | Address the dashboard listens on, also used in dashboard URLs. An empty or blank value is treated as the default, 127.0.0.1, so the server never binds all interfaces by accident. 0.0.0.0 set on purpose still binds all interfaces. | 127.0.0.1 | any string; an empty or blank value means 127.0.0.1 | .env file only | src/config.ts |
-| `WEB_ONLY` | switch | When exactly true, the dashboard starts without background services and workers. Marveen also sets it in isolated mode. | unset: off | true only | process environment only | src/main.ts, src/web.ts, src/web/agent-worker.ts, src/web/federation/onboarding.ts |
+| `WEB_ONLY` | switch | When exactly true, the dashboard starts without background services and workers. The system also sets it in isolated mode. | unset: off | true only | process environment only | src/main.ts, src/web.ts, src/web/agent-worker.ts, src/web/federation/onboarding.ts |
 
 ## System, test and internal variables
 
@@ -239,7 +239,7 @@ Set by the operating system, the test runner or the system itself. Not operator 
 | `ProgramData` | system | Windows system folder for the managed settings path. Not used on macOS or Linux. | src/web/routes/agents-channels.ts |
 | `SKIP_SYSTEM_DEPS` | internal | Set to 1 for the voice install script, by the voice route. | src/web/routes/voice.ts |
 | `SLACK_SMOKE_TEST_ALLOWED` | internal | Gate set for the Slack smoke-test run by the agents-channels route. | src/web/routes/agents-channels.ts |
-| `TELEGRAM_STATE_DIR` | internal | Telegram plugin state directory. Marveen sets it for the sub-agent servers; the sender gate reads it. | src/channel-coordinator/sender-gate.ts |
+| `TELEGRAM_STATE_DIR` | internal | Telegram plugin state directory. The system sets it for the sub-agent servers; the sender gate reads it. | src/channel-coordinator/sender-gate.ts |
 | `TMUX` | system | Set by tmux in every pane. The full-boot sandbox refuses to start when it is set, and the process-ownership check compares its value. | src/main.ts |
 | `TMUX_BIN` | internal | Path of the tmux binary, set by the installer. Otherwise it is found on PATH and cached. | src/platform.ts |
 | `TMUX_TMPDIR` | system | Read only by the full-boot sandbox, which refuses to start unless this is an absolute path other than /tmp, /private/tmp or /. | src/main.ts |

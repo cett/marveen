@@ -1,4 +1,4 @@
-// AUTO-GENERATED SDK generator for the Marveen Dashboard API.
+// AUTO-GENERATED SDK generator for the dashboard API.
 // Source spec: docs/openapi.yaml
 // Output:      src/generated/api.ts
 //
