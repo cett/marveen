@@ -632,7 +632,7 @@ const LAST_RUN_RESULT_VARIANT = {
 function makeScheduleRow(task) {
     const row = document.createElement('div')
     row.className = 'schedule-row'
-    const agent = scheduleAgents.find(a => a.name === task.agent) || { name: task.agent || mainAgentId(), avatar: '/api/marveen/avatar', label: task.agent || mainAgentId() }
+    const agent = scheduleAgents.find(a => a.name === task.agent) || { name: task.agent || mainAgentId(), avatar: '/api/v1/main-agent/avatar', label: task.agent || mainAgentId() }
     const isLive = taskIsLive(task)
     const authorBadgeInfo = authorBadge(task.authorState)
     const authorLineInfo = authorLine(task, _canActivateSchedules)
@@ -867,7 +867,7 @@ function renderTimeline(tasks) {
   }
 
   for (const [agentName, agTasks] of Object.entries(agentTasks)) {
-    const agent = scheduleAgents.find(a => a.name === agentName) || { name: agentName, avatar: '/api/marveen/avatar', label: agentName }
+    const agent = scheduleAgents.find(a => a.name === agentName) || { name: agentName, avatar: '/api/v1/main-agent/avatar', label: agentName }
 
     const row = document.createElement('div')
     row.className = 'timeline-row'
@@ -1012,7 +1012,7 @@ function renderWeekView(data) {
       const count = tasks.length
 
       tasks.forEach((task, idx) => {
-        const agent = scheduleAgents.find(a => a.name === task.agent) || { name: task.agent || mainAgentId(), avatar: '/api/marveen/avatar' }
+        const agent = scheduleAgents.find(a => a.name === task.agent) || { name: task.agent || mainAgentId(), avatar: '/api/v1/main-agent/avatar' }
 
         const card = document.createElement('div')
         card.className = 'week-task-card'

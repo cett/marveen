@@ -1,4 +1,4 @@
-// Busy gate for the MANUAL restart routes (POST /api/marveen/restart, POST /api/agents/:name/restart,
+// Busy gate for the MANUAL restart routes (POST /api/main-agent/restart, POST /api/agents/:name/restart,
 // POST /api/federation/apply).
 //
 // The scheduled restart already refuses a busy pane (auto-restart-runner), but the manual routes used to restart

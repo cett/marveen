@@ -1,3 +1,4 @@
+import { storageGet, storageSet } from './storage.js'
 import { escapeHtml, mainAgentId } from './util.js'
 import { showToast } from './toast.js'
 import { t } from './i18n.js'
@@ -563,13 +564,13 @@ function renderTokenModePanel(body) {
 
 // Dismissible setup banner: shown only when the operator is authed via the token
 // and has not yet created a browser login. Dismissal persists per browser.
-const AUTH_BANNER_DISMISS_KEY = 'marveen.auth-banner-dismissed'
+const AUTH_BANNER_DISMISS_KEY = 'fleet.auth-banner-dismissed'
 
 async function initAuthBanner() {
   const banner = document.getElementById('authSetupBanner')
   if (!banner) return
   let dismissed = false
-  try { dismissed = localStorage.getItem(AUTH_BANNER_DISMISS_KEY) === '1' } catch { /* storage blocked */ }
+  try { dismissed = storageGet(AUTH_BANNER_DISMISS_KEY) === '1' } catch { /* storage blocked */ }
   const status = await fetchAuthStatus()
   const show = !!status && status.authenticated && status.method === 'token' && status.setup_required && !dismissed
   banner.hidden = !show
@@ -583,7 +584,7 @@ function wireAuthBanner() {
   const dismiss = document.getElementById('authBannerDismiss')
   const go = document.getElementById('authBannerGoBtn')
   if (dismiss) dismiss.addEventListener('click', () => {
-    try { localStorage.setItem(AUTH_BANNER_DISMISS_KEY, '1') } catch { /* storage blocked */ }
+    try { storageSet(AUTH_BANNER_DISMISS_KEY, '1') } catch { /* storage blocked */ }
     banner.hidden = true
   })
   if (go) go.addEventListener('click', () => {

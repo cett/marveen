@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { PROJECT_ROOT, STORE_DIR, MAIN_AGENT_ID, currentBotName } from '../../config.js'
+import { PROJECT_ROOT, MAIN_AGENT_ID, currentBotName } from '../../config.js'
 import {
   countTaskRunsBetween, listSkillsForTenant, resolveAgentTenant,
   countOverviewMemories, countOverviewMemoryCategories, countOverviewArtifacts,
@@ -17,6 +17,7 @@ import { isFleetAgentCaller } from '../fleet-agent-identity.js'
 import { isAgentRunning } from '../agent-process.js'
 import { logger } from '../../logger.js'
 import { jsonMaybeGzip } from '../http-helpers.js'
+import { findMainAgentAvatar } from '../main-agent-avatar.js'
 import { readQuotaSnapshot, DEFAULT_MAX_AGE_SEC } from '../quota.js'
 import { countUserTurns } from '../user-turn-counter.js'
 import type { RouteContext } from './types.js'
@@ -206,17 +207,14 @@ export async function tryHandleOverview(ctx: RouteContext): Promise<boolean> {
       id: string; label: string; role: string; running: boolean;
       hasAvatar: boolean; avatarUrl: string; lastActive: number | null
     }> = []
-    const mainHasAvatar = [
-      join(STORE_DIR, 'marveen-avatar.png'),
-      join(STORE_DIR, 'marveen-avatar.jpg'),
-    ].some(existsSync)
+    const mainHasAvatar = findMainAgentAvatar() !== null
     agentsForGrid.push({
       id: MAIN_AGENT_ID,
       label: currentBotName(),
       role: 'main',
       running: true,
       hasAvatar: mainHasAvatar,
-      avatarUrl: `/api/marveen/avatar`,
+      avatarUrl: `/api/v1/main-agent/avatar`,
       lastActive: lastActiveMap.get(MAIN_AGENT_ID) ?? null,
     })
     for (const a of subAgents) {

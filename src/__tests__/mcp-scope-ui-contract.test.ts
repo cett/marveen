@@ -18,7 +18,7 @@ const root = join(__dirname, '../..')
 // MCP scope tab + Channel tab were split out of agents.js into
 // agents-channels.js (#773/#776); the tab-switch guard and the
 // openAgentDetail call-site that invokes loadMcpScope live in
-// agents-detail.js. applyMarveenReadonlyMode (hideButtonIds list, checked
+// agents-detail.js. applyMainAgentReadonlyMode (hideButtonIds list, checked
 // below) stayed in agents.js.
 const AGENTS_JS  = readFileSync(join(root, 'web/modules/agents.js'), 'utf-8')
 const AGENTS_DETAIL_JS   = readFileSync(join(root, 'web/modules/agents-detail.js'), 'utf-8')

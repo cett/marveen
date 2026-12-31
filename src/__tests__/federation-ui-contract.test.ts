@@ -101,7 +101,7 @@ describe('federation UI wiring', () => {
     const fn = FEDERATION_MOD.slice(FEDERATION_MOD.indexOf('function fedApplyToMainAgent'), FEDERATION_MOD.indexOf('async function fedRefreshAndReload'))
     expect(fn).toContain("confirm(t('federation.confirm.apply'))")
     // Server-side apply endpoint -- NOT the client-agent-id-dependent restart
-    // (which 404'd when window._marveen was not loaded on the federation page).
+    // (which 404'd when window._mainAgent was not loaded on the federation page).
     // The post goes through the shared busy-gate helper (asks a second time on a busy / unreadable-pane refusal).
     expect(fn).toMatch(/postGatedRestart\('\/api\/federation\/apply'/)
     expect(fn).not.toMatch(/fetch\(`\/api\/agents\//)

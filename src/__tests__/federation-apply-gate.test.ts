@@ -1,5 +1,5 @@
 // POST /api/federation/apply restarts the main agent so it reloads CLAUDE.md. It is the third manual main-restart
-// path and takes the same busy gate as POST /api/marveen/restart: a busy or unreadable pane answers 409 conflict, an
+// path and takes the same busy gate as POST /api/main-agent/restart: a busy or unreadable pane answers 409 conflict, an
 // explicit {"force": true} skips the gate and is logged, and the Federation page's plain '{}' body stays gated.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'

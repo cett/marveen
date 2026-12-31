@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi } from 'vitest'
 import { normalizePath, applyDeprecationHeaders, SUNSET_DATE, API_V1_PREFIX, API_PREFIX } from '../web/routes/versioning.js'
 
@@ -97,7 +98,16 @@ describe('constants', () => {
     expect(API_V1_PREFIX.startsWith(API_PREFIX)).toBe(true)
   })
 
-  it('SUNSET_DATE is a non-empty string', () => {
-    expect(SUNSET_DATE.length).toBeGreaterThan(0)
+  it('SUNSET_DATE is the end of 2027 as a valid HTTP date', () => {
+    // toUTCString() writes the IMF-fixdate form, so a wrong weekday fails here.
+    expect(new Date(SUNSET_DATE).toUTCString()).toBe(SUNSET_DATE)
+    expect(new Date(SUNSET_DATE).toISOString()).toBe('2027-12-31T23:59:59.000Z')
+  })
+
+  it('the deprecation policy states the same Sunset date as the code', () => {
+    const policy = readFileSync(new URL('../../docs/api-deprecation-policy.md', import.meta.url), 'utf8')
+    const day = new Date(SUNSET_DATE).toISOString().slice(0, 10)
+    expect(policy).toContain(`Sunset: ${SUNSET_DATE}`)
+    expect(policy).toMatch(new RegExp(`^\\| \`/api/\\*\`[^|]*\\| ${day} `, 'm'))
   })
 })

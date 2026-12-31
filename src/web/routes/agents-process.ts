@@ -135,7 +135,7 @@ export async function tryHandleAgentsProcess(ctx: RouteContext): Promise<boolean
   if (startMatch && method === 'POST') {
     const name = decodeURIComponent(startMatch[1])
     if (isMainChannelsAgent(name)) {
-      json(res, { error: 'not_supported', hint: 'Main agent lifecycle is service-managed; use /api/marveen/restart for recovery' }, 400)
+      json(res, { error: 'not_supported', hint: 'Main agent lifecycle is service-managed; use /api/main-agent/restart for recovery' }, 400)
       return true
     }
     if (!assertAgentExists(name, res)) return true
@@ -157,7 +157,7 @@ export async function tryHandleAgentsProcess(ctx: RouteContext): Promise<boolean
   if (stopMatch && method === 'POST') {
     const name = decodeURIComponent(stopMatch[1])
     if (isMainChannelsAgent(name)) {
-      json(res, { error: 'not_supported', hint: 'Main agent lifecycle is service-managed; use /api/marveen/restart for recovery' }, 400)
+      json(res, { error: 'not_supported', hint: 'Main agent lifecycle is service-managed; use /api/main-agent/restart for recovery' }, 400)
       return true
     }
     const result = await stopAgentProcess(name)

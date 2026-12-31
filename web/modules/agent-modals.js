@@ -1,3 +1,4 @@
+import { storageGet } from './storage.js'
 import { escapeHtml } from './util.js'
 import { t } from './i18n.js'
 import { showToast } from './toast.js'
@@ -119,7 +120,7 @@ export function openTerminalModal(agentName) {
   }
   // EventSource cannot set an Authorization header. In token mode we pass via
   // ?token=; in password-login (session-cookie) mode open a plain URL.
-  const token = localStorage.getItem('marveen-dashboard-token') || ''
+  const token = storageGet('fleet-dashboard-token') || ''
   const streamBase = `/api/agents/${encodeURIComponent(agentName)}/pane/stream`
   const sse = new EventSource(token ? `${streamBase}?token=${encodeURIComponent(token)}` : streamBase)
   sse.onmessage = (e) => {
@@ -191,7 +192,7 @@ export async function openConversationModal(agentName, displayName) {
 
 async function loadConversation() {
   const container = document.getElementById('conversationContainer')
-  const token = localStorage.getItem('marveen-dashboard-token') || ''
+  const token = storageGet('fleet-dashboard-token') || ''
   try {
     const r = await fetch(`/api/agents/${encodeURIComponent(conversationAgentName)}/conversation?limit=${CONVERSATION_PAGE_SIZE}&offset=0`, {
       headers: { 'Authorization': 'Bearer ' + token },
@@ -210,7 +211,7 @@ async function loadOlderConversation() {
   conversationLoadingOlder = true
   const btn = document.getElementById('conversationLoadOlder')
   if (btn) { btn.disabled = true; btn.textContent = t('conversation.loading') }
-  const token = localStorage.getItem('marveen-dashboard-token') || ''
+  const token = storageGet('fleet-dashboard-token') || ''
   try {
     const offset = conversationEntries.length
     const r = await fetch(`/api/agents/${encodeURIComponent(conversationAgentName)}/conversation?limit=${CONVERSATION_PAGE_SIZE}&offset=${offset}`, {

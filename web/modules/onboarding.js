@@ -138,7 +138,7 @@ function wireOnboarding(step) {
         const d = await res.json().catch(() => ({}))
         if (!res.ok) { idBtn.disabled = false; onbMsg(d.error || t('onboarding.error'), true); return }
         // The name is live in the .env now -- repaint the chrome from
-        // /api/marveen so the sidebar/title reflect it immediately, and
+        // /api/v1/main-agent so the sidebar/title reflect it immediately, and
         // surface the automatic channels restart (same pattern as the
         // claude-auth step) instead of silently advancing.
         if (typeof initSidebarBrand === 'function') initSidebarBrand()
@@ -230,17 +230,17 @@ function wireOnboarding(step) {
       }
       try {
         // Guard against the boot race: the wizard can reach this branch before
-        // /api/marveen resolves window._marveen. Until it does, mainAgentId()
+        // /api/v1/main-agent resolves window._mainAgent. Until it does, mainAgentId()
         // returns the literal 'marveen' FALLBACK, which IS a real agent id on
         // a default install but is NOT one wherever the main agent was renamed
         // -- composing to it creates a phantom "marveen" thread that answers
         // 404 here (no such agent dir), which the wizard rendered as "no
         // pending pairing" while the Channel view, which uses the real agent,
         // listed the very same request.
-        if (!window._marveen?.agentId) {
+        if (!window._mainAgent?.agentId) {
           try {
-            const r = await fetch('/api/marveen')
-            if (r.ok) window._marveen = { ...(window._marveen || {}), ...(await r.json()) }
+            const r = await fetch('/api/v1/main-agent')
+            if (r.ok) window._mainAgent = { ...(window._mainAgent || {}), ...(await r.json()) }
           } catch { /* sidebar falls back to the literal id -- best effort */ }
         }
         const res = await fetch(`/api/agents/${encodeURIComponent(mainAgentId())}/channels/telegram/pending`)

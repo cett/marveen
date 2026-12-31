@@ -1,0 +1,1 @@
+-- Stand-in for the new baseline (stage 2c, 6/2): the old-chain refusal test only classifies this file; it is never applied.
