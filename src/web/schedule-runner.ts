@@ -85,7 +85,7 @@ import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { runCommandTask } from './command-task.js'
 import { decideQuotaAction, type QuotaWorkClass } from '../quota-gate.js'
 import { readQuotaSnapshot } from '../quota-snapshot.js'
-import { paneShowsContextSaturation, detectsFirstRunGate, detectPaneState, type PaneState } from '../pane-state.js'
+import { paneShowsContextSaturation, detectsFirstRunGate, detectPaneState, liveInputBoxText, paneBoxScrolled, type PaneState } from '../pane-state.js'
 import { recordDelivery } from './delivery-intent.js'
 import { withSessionSendLock } from './session-send-lock.js'
 import { withBlackboardLock } from './blackboard-lock.js'
@@ -94,7 +94,7 @@ import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
-import { isClearedPrompt, setParkedClearedHandler } from './parked-cleared.js'
+import { isClearedPrompt, isTypedFragment, isTypedTail, setParkedClearedHandler } from './parked-cleared.js'
 import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 // How many bare-Enter attempts the post-send resubmit tries before escalating
 // to a clear + re-inject, and the hard cap after which it gives up.
@@ -365,9 +365,17 @@ function paneGivesNoVerdict(pane: string | null): boolean {
 //   2. MARKER IN THE INPUT REGION ONLY: the marker must sit at/after the LAST
 //      prompt box (❯), i.e. be the parked text itself -- a marker in the
 //      scrollback above is the running/finished case.
-export function isScheduledPromptStuck(pane: string | null, marker: string): boolean {
+// With the typed prompt at hand, two shapes the marker search cannot see are covered, both only for text that is
+// verbatim ours:
+//   - the box wraps a long prompt and splits the marker across rows;
+//   - the box is SCROLLED (start out of view). The marker proves nothing there (a human draft may quote it), so only a
+//     long literal END of the typed prompt counts.
+export function isScheduledPromptStuck(pane: string | null, marker: string, typedPrompt?: string): boolean {
   if (!pane || !pane.trim()) return false
   if (detectPaneState(pane) === 'busy') return false
+  const box = liveInputBoxText(pane)
+  if (paneBoxScrolled(pane)) return box != null && typedPrompt != null && isTypedTail(box, typedPrompt)
+  if (box != null && typedPrompt != null && isTypedFragment(box, typedPrompt, marker)) return true
   const idx = pane.lastIndexOf('❯')
   if (idx < 0) return false
   const inputRegion = pane.slice(idx)
@@ -1425,7 +1433,7 @@ async function attemptFireTask(
           // Host-aware so a remote agent's post-send stuck-check + recovery
           // Enter hit the laptop session, not a (nonexistent) local one.
           const pane = capturePane(session, host)
-          const stuck = isScheduledPromptStuck(pane, marker)
+          const stuck = isScheduledPromptStuck(pane, marker, fullPrompt)
           const action = decideScheduledResubmitAction(attempt, stuck)
           if (action === 'none') return paneGivesNoVerdict(pane) ? 'wait' : 'done'
           if (action === 'giveup') {

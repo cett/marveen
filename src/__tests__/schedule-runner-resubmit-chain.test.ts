@@ -161,10 +161,18 @@ async function fireOnce() {
   clearInterval(tick)
   expect(mockSendPrompt).toHaveBeenCalledTimes(1)
   expect(vi.getTimerCount()).toBe(1)
+  const typed = String((mockSendPrompt.mock.calls[0] as unknown[])[1])
   // Captures made by the fire path itself are not the chain's.
   mockCapturePane.mockClear()
   mockSendPrompt.mockClear()
-  return { withSessionSendLock }
+  return { withSessionSendLock, typed }
+}
+
+/** The end of a long prompt in a box scrolled out of view: no prompt sign, no marker. */
+function scrolledTailPane(typed: string): string {
+  const tail = typed.replace(/\n/g, ' ').slice(-240)
+  const rows = [tail.slice(0, 80), tail.slice(80, 160), tail.slice(160)]
+  return ['', `─── ↑ 9 more ${'─'.repeat(60)}`, ...rows.map((r) => `  ${r}`), '─'.repeat(80), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')
 }
 
 /** One tick over one queued retry row of the given age and reason. */
@@ -271,6 +279,17 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
     // The re-inject rungs type the prompt again themselves: their clear must not also queue a retry.
     expect(mockClearParked).toHaveBeenCalledWith(SESSION, null, { callerRetypes: true })
     expect(mockClearParked.mock.calls.every((c) => (c as unknown[])[2] !== undefined)).toBe(true)
+  })
+
+  it('sees its own prompt in a box scrolled out of view: acts on it, then one pending retry', async () => {
+    const { typed } = await fireOnce()
+    mockCapturePane.mockReturnValue(scrolledTailPane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockSendEnter).toHaveBeenCalled()
+    expect(mockInsertRetry).toHaveBeenCalledTimes(1)
+    expect(mockInsertRetry).toHaveBeenCalledWith(TASK_NAME, 'agent-a', expect.any(Number), 'giveup')
   })
 
   it('goes on to the next round after acting, and stops when the box clears', async () => {

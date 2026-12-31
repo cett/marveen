@@ -15,17 +15,29 @@ function squash(text: string): string {
 }
 
 /**
- * Pure: was the cleared box content the prompt we typed? True when the whole prompt was in the box, or when the box held
- * nothing but a fragment of it that carries the task marker or is a long enough END of it. A draft that merely quotes the
- * marker has text of its own around it, so it is not a fragment of the typed prompt.
+ * Pure: is the box content a long enough literal END of the typed prompt? This is all a scrolled box (start out of view)
+ * can prove. One character of anybody else's breaks the match.
  */
+export function isTypedTail(boxText: string, typed: string): boolean {
+  const box = squash(boxText)
+  return box.length >= PARKED_SUFFIX_MIN_CHARS && squash(typed).endsWith(box)
+}
+
+/**
+ * Pure: does the box hold nothing but a part of the typed prompt that identifies it (the task marker, or a long end)? A
+ * draft that merely quotes the marker has text of its own around it, so it is not a part of the typed prompt.
+ */
+export function isTypedFragment(boxText: string, typed: string, marker: string): boolean {
+  const box = squash(boxText)
+  if (box === '' || !squash(typed).includes(box)) return false
+  return box.includes(squash(marker)) || isTypedTail(boxText, typed)
+}
+
+/** Pure: was the cleared box content the prompt we typed, whole or an identifying part of it? */
 export function isClearedPrompt(cleared: string, typed: string, marker: string): boolean {
-  const box = squash(cleared)
   const prompt = squash(typed)
-  if (box === '' || prompt === '') return false
-  if (box.includes(prompt)) return true
-  if (!prompt.includes(box)) return false
-  return box.includes(squash(marker)) || (box.length >= PARKED_SUFFIX_MIN_CHARS && prompt.endsWith(box))
+  if (prompt === '') return false
+  return squash(cleared).includes(prompt) || isTypedFragment(cleared, typed, marker)
 }
 
 export type ParkedClearedHandler = (session: string, host: string | null, clearedText: string) => Promise<unknown>
