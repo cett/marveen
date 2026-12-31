@@ -203,7 +203,7 @@
     "scripts/pre-modify-backup.sh": 18,
     "scripts/rbac-shadow-summary.py": 2,
     "scripts/recipe-wrapper-dry-run.ts": 2,
-    "scripts/remote-access-enroll.ts": 2,
+    "scripts/remote-access-enroll.ts": 1,
     "scripts/rls-refusals-check.py": 1,
     "scripts/self-pace-gate.mjs": 4,
     "scripts/send-digest-email.py": 4,
