@@ -898,8 +898,10 @@ case "$INSTALL_AUTH_STATE" in
 esac
 echo -e "  ${GREEN}✓${NC} $(_t macos.dirs_created)"
 
-# Generate CLAUDE.md from template
-if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
+# Generate CLAUDE.md from template. A file that already has content is the operator's text: a re-run keeps it.
+if [ -s "$INSTALL_DIR/CLAUDE.md" ]; then
+  echo -e "  ${GREEN}✓${NC} $(_t claude_md_kept)"
+elif [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
       -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
       -e "s/{{CHAT_ID}}/$CHAT_ID/g" \

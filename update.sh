@@ -951,7 +951,8 @@ if [ "$RESEED_FLEET" = "1" ] || [ "$REGEN_CLAUDEMD" = "1" ]; then
     # Back up first -- the operator may have hand-edited CLAUDE.md.
     [ -f "$CLAUDE_MD" ] && cp "$CLAUDE_MD" "$CLAUDE_MD.backup-$(date +%Y%m%d-%H%M%S)"
     REGEN_CHAT_ID=""
-    [ -f "$INSTALL_DIR/.env" ] && REGEN_CHAT_ID=$(grep '^CHAT_ID=' "$INSTALL_DIR/.env" | cut -d= -f2-)
+    # The installers write ALLOWED_CHAT_ID; an older hand-written .env may only have CHAT_ID. ALLOWED_CHAT_ID wins.
+    [ -f "$INSTALL_DIR/.env" ] && REGEN_CHAT_ID=$({ sed -n 's/^CHAT_ID=//p' "$INSTALL_DIR/.env"; sed -n 's/^ALLOWED_CHAT_ID=//p' "$INSTALL_DIR/.env"; } | tail -1 | tr -d "\"'\r")
     sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
         -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
         -e "s/{{CHAT_ID}}/$REGEN_CHAT_ID/g" \

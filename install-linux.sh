@@ -984,8 +984,10 @@ case "$INSTALL_AUTH_STATE" in
     ;;
 esac
 
-# CLAUDE.md generalasa template-bol
-if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
+# CLAUDE.md generalasa template-bol. A file that already has content is the operator's text: a re-run keeps it.
+if [ -s "$INSTALL_DIR/CLAUDE.md" ]; then
+  ok "$(_t claude_md_kept)"
+elif [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
     -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
     -e "s/{{CHAT_ID}}/$CHAT_ID/g" \

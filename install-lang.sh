@@ -426,6 +426,8 @@ _t() {
     hu:macos.dirs_created) echo "  Könyvtárak létrehozva" ;;
     en:macos.claude_md_generated) echo "  CLAUDE.md generated" ;;
     hu:macos.claude_md_generated) echo "  CLAUDE.md generalva" ;;
+    en:claude_md_kept) echo "CLAUDE.md already has content, kept as it is. To render it again from the template: ./update.sh --regen-claudemd (it saves a copy first)." ;;
+    hu:claude_md_kept) echo "A CLAUDE.md már nem üres, változatlan maradt. Sablonból újra: ./update.sh --regen-claudemd (előtte másolatot ment)." ;;
     en:macos.soul_md_generated) echo "  SOUL.md generated" ;;
     hu:macos.soul_md_generated) echo "  SOUL.md generalva" ;;
     # ── Channel config ────────────────────────────────────────────────
