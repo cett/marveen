@@ -297,7 +297,8 @@ describe('the service units', () => {
       expect(collect, `${f} collect`).toBeGreaterThan(-1)
       expect(envWrite, `${f} write_env`).toBeGreaterThan(collect)
       // the .env is created after the probe: a failed probe leaves no half-written config
-      const create = src.search(/cat >\s*"\$INSTALL_DIR\/\.env"/)
+      // the .env is written (merged) by the shared step installer_write_env (install-lang.sh)
+      const create = src.search(/installer_write_env\b/)
       expect(create, `${f} .env creation`).toBeGreaterThan(collect)
       expect(src, f).not.toMatch(/npx --no-install tsx scripts\/install-seed-tenant\.ts/)
     }

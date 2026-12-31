@@ -803,36 +803,8 @@ INSTALL_STEP="configuration"
 echo ""
 echo -e "${BOLD}$(_t section_6_macos)${NC}"
 
-# Create .env
-(umask 077 && cat > "$INSTALL_DIR/.env" << ENVEOF
-# Main agent konfiguracio
-CHANNEL_PROVIDER=${CHANNEL_PROVIDER}
-OWNER_NAME=${OWNER_NAME}
-BOT_NAME=${BOT_NAME}
-BRAND_NAME=${BRAND_NAME}
-MAIN_AGENT_ID=${MAIN_AGENT_ID}
-SERVICE_ID=${SERVICE_ID}
-WEB_PORT=${WEB_PORT:-3420}
-ENVEOF
-)
-# Append provider-specific tokens
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
-  env_keep_or_set TELEGRAM_BOT_TOKEN "${BOT_TOKEN}"
-  # Never demote a paired install: CHAT_ID=0 means pairing was skipped THIS
-  # run -- it must not overwrite a real chat id from a previous run.
-  _existing_chat="$(grep '^ALLOWED_CHAT_ID=' "$INSTALL_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
-  if [ "${CHAT_ID}" != "0" ] || [ -z "$_existing_chat" ]; then
-    env_merge_key ALLOWED_CHAT_ID "${CHAT_ID}"
-  fi
-elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
-  env_keep_or_set DISCORD_BOT_TOKEN "${DISCORD_BOT_TOKEN}"
-  env_keep_or_set DISCORD_CHANNEL_ID "${DISCORD_CHANNEL_ID}"
-  env_keep_or_set OPERATOR_DISCORD_USER_ID "${OPERATOR_DISCORD_USER_ID}"
-else
-  echo "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}" >> "$INSTALL_DIR/.env"
-fi
-chmod 600 "$INSTALL_DIR/.env"
+# Create or MERGE .env (install-lang.sh: installer_write_env). A re-run keeps every key this installer does not own.
+installer_write_env
 pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be sikertelen."
 echo -e "  ${GREEN}✓${NC} $(_t macos.env_created)"
 
