@@ -1457,17 +1457,17 @@ export function parkedInputRowCount(pane: string): number {
   return parkedInputRows(pane).length + scrolledBoxHiddenRows(pane)
 }
 
-// True when the box's top is out of view ("↑ N more"): its start cannot be verified, so no automation may clear or re-send
-// from it (see decideStuckInputAction). Only the head-lost requeue is exempt: its text comes back from the ledger.
-export function paneBoxScrolled(pane: string): boolean {
-  return scrolledBoxHiddenRows(pane) > 0
-}
-
 // The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
 export function scrolledBoxHiddenRows(pane: string): number {
   const bounds = liveInputBoxBounds(pane)
   if (bounds == null) return 0
   return Number(SCROLLED_BOX_TOP_RX.exec(pane.split('\n')[bounds.topSep])?.[1] ?? 0)
+}
+
+// True when the box's top is out of view ("↑ N more"): its start cannot be verified, so no automation may clear or re-send
+// from it (see decideStuckInputAction). Only the head-lost requeue is exempt: its text comes back from the ledger.
+export function paneBoxScrolled(pane: string): boolean {
+  return scrolledBoxHiddenRows(pane) > 0
 }
 
 // How many characters of the end of a typed prompt the submit retry looks for: a scrolled box shows only that end.
@@ -1687,6 +1687,13 @@ export interface StuckInputActionFacts {
   scrolled?: boolean
 }
 
+// The head-lost requeue: a box that is a verbatim suffix of exactly one fresh router delivery, multi-row, with budget left.
+// Its text is read back from the ledger, so it is the one move allowed on a scrolled box.
+function isClearRequeue(f: StuckInputActionFacts): boolean {
+  return f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
+    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
+}
+
 /**
  * Pure decision: given the parked-input facts, what recovery move to make.
  * Dependency-free so it is unit-testable without tmux.
@@ -1702,13 +1709,6 @@ export interface StuckInputActionFacts {
  *     single-row keeps the harmless legacy Enter.
  *   - Otherwise a bare Enter is the swallowed-Enter remedy, but only single-row.
  */
-// The head-lost requeue: a box that is a verbatim suffix of exactly one fresh router delivery, multi-row, with budget left.
-// Its text is read back from the ledger, so it is the one move allowed on a scrolled box.
-function isClearRequeue(f: StuckInputActionFacts): boolean {
-  return f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
-    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
-}
-
 export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputAction {
   const multiRow = f.rowCount > 1
   // Scrolled box (top out of view): the start of the text is hidden, so no automation clears or re-sends from it. A

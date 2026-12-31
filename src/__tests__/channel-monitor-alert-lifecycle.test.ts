@@ -409,7 +409,7 @@ describe('wiring of the lifecycle helpers (source pins)', () => {
     expect(body.indexOf('stuckLadder.observe(')).toBeLessThan(body.indexOf('decideStuckInputRestart('))
     // The closing message follows the step, and the early return for a cleared box comes after both.
     expect(body.indexOf('step.sendResolved')).toBeGreaterThan(body.indexOf('stuckLadder.observe('))
-    expect(body.indexOf('if (!parked) return')).toBeGreaterThan(body.indexOf('step.sendResolved'))
+    expect(body.indexOf('if (!parked) {')).toBeGreaterThan(body.indexOf('step.sendResolved'))
     expect(body).toContain('stuckLadder.count()')
     expect(count(body, 'stuckLadder.noteCapAlert()')).toBe(1)
     expect(count(body, 'stuckLadder.noteRestart()')).toBe(1)

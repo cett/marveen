@@ -253,6 +253,26 @@ export function decideStuckInputRestart(
   return 'restart'
 }
 
+// The main session's input box is scrolled (its top out of view) and the soft recovery has used its whole budget: nothing
+// acts on it, and nothing would tell the operator. One alert per parked text, without the text itself. alertedSig is the
+// parked signature already alerted on; an emptied box clears it, so the next parking alerts again.
+export function decideScrolledParkAlert(f: {
+  parked: boolean
+  scrolled: boolean
+  attempts: number
+  maxAttempts: number
+  parkedSig: string | null
+  alertedSig: string | null
+}): { alert: boolean; alertedSig: string | null } {
+  if (!f.parked || f.parkedSig == null) return { alert: false, alertedSig: null }
+  if (!f.scrolled || f.attempts < f.maxAttempts) return { alert: false, alertedSig: f.alertedSig }
+  if (f.alertedSig === f.parkedSig) return { alert: false, alertedSig: f.alertedSig }
+  return { alert: true, alertedSig: f.parkedSig }
+}
+
+// The parked signature the scrolled-park alert went out for (see decideScrolledParkAlert).
+let scrolledParkAlertedSig: string | null = null
+
 // Bookkeeping of the stuck-input restart ladder between ticks.
 //   count     -> restarts spent in the current spell
 //   alertOpen -> the cap alert went out and no closing message followed yet
@@ -1428,7 +1448,11 @@ function maybeRestartWedgedMainChannel(state: StuckInputState): void {
     logger.info({ session: MAIN_CHANNELS_SESSION }, 'Stuck main channel input cleared -- closing the cap alert')
     sendAlert(`✅ A ${MAIN_CHANNELS_SESSION} bemenete felszabadult: a panel tetlen es a beviteli mezo ures. A beragadt-bemenet riasztas lezarva.`)
   }
-  if (!parked) return
+  // The box emptied: the next parking is a new one, so it may alert again.
+  if (!parked) {
+    scrolledParkAlertedSig = null
+    return
+  }
   // Busy-guard: never hard-restart while the main pane is actively generating --
   // a parked <channel> block then is a busy session, not a wedge. See
   // applyStuckRestartBusyGuard. detectPaneState reads 'unknown' for an
@@ -1454,7 +1478,24 @@ function maybeRestartWedgedMainChannel(state: StuckInputState): void {
         : 'Stuck-input restart deferred -- parked input still recoverable or possibly a human draft',
     )
   }
-  if (action === 'skip') return
+  if (action === 'skip') {
+    // A scrolled box the soft recovery cannot touch (its top is hidden): hold, and say so once per parked text. The alert
+    // carries no text: the operator clears or sends the box by hand.
+    const scrolledAlert = decideScrolledParkAlert({
+      parked,
+      scrolled: paneContent != null && paneBoxScrolled(paneContent),
+      attempts: state.attempts,
+      maxAttempts: MAIN_STUCK_THRESHOLDS.maxAttempts,
+      parkedSig: state.parkedSig,
+      alertedSig: scrolledParkAlertedSig,
+    })
+    scrolledParkAlertedSig = scrolledAlert.alertedSig
+    if (scrolledAlert.alert) {
+      logger.warn({ session: MAIN_CHANNELS_SESSION, attempts: state.attempts }, 'Main channel input is scrolled and the soft recovery is exhausted -- held, operator alerted once')
+      sendAlert(`⚠️ A ${MAIN_CHANNELS_SESSION} beviteli mezeje gorgetett: hosszu szoveg ragadt benne, es az automatika nem nyul hozza. Kezi beavatkozas kell: tmux attach -t ${MAIN_CHANNELS_SESSION}, majd kuldd el vagy torold a sort. A szoveg tartalma nincs benne ebben az uzenetben.`)
+    }
+    return
+  }
   if (action === 'alert') {
     logger.error({ session: MAIN_CHANNELS_SESSION }, 'Stuck main channel input survived max restart escalations -- manual intervention needed')
     sendAlert(`⛔ A ${MAIN_CHANNELS_SESSION} bemenete beragadt es ${STUCK_RESTART_MAX_CONSECUTIVE} automatikus respawn-pane sem szabaditotta ki. Kezi beavatkozas kell: inditsd ujra a ${SERVICE_ID}-channels szolgaltatast.`)
