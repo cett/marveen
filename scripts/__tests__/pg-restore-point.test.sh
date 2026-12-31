@@ -60,7 +60,8 @@ if (umask 077; pg_restore_point_write "$BK" "$STAMP"); then pass "dump written";
 [[ -f "$BK/marveen-$STAMP.dump" && -f "$BK/marveen-$STAMP.dump.sha256" ]] && pass "final dump and sidecar present" || fail "final names" "$(ls -a "$BK" | tr '\n' ' ')"
 SIDE_HASH="$(awk '{print $1}' "$BK/marveen-$STAMP.dump.sha256" 2>/dev/null)"
 [[ -n "$SIDE_HASH" && "$SIDE_HASH" == "$(portable_sha256 "$BK/marveen-$STAMP.dump")" ]] && pass "sidecar hash matches the dump" || fail "sidecar hash" "mismatch"
-MODE="$(stat -f '%Lp' "$BK/marveen-$STAMP.dump" 2>/dev/null || stat -c '%a' "$BK/marveen-$STAMP.dump")"
+# GNU stat first: on Linux `stat -f` is another command (file system status) and prints to stdout before it fails.
+MODE="$(stat -c '%a' "$BK/marveen-$STAMP.dump" 2>/dev/null || stat -f '%Lp' "$BK/marveen-$STAMP.dump")"
 [[ "$MODE" == "600" ]] && pass "dump mode 0600" || fail "dump mode" "$MODE"
 LEFT="$(ls -a "$BK" | grep -c 'partial\|\.err$' || true)"
 [[ "$LEFT" == "0" ]] && pass "no temporary files left" || fail "temporary files" "$LEFT left"
