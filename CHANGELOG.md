@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### A long prompt in a scrolled input box gets its Enter
+
+- A prompt too long for the input box leaves the box scrolled, with a top rule that reads "↑ N more". The submit retry now finds that box, so a prompt parked in it is submitted again, where it used to stay parked. The retry also matches a wrapped, indented prompt, and it counts the rows the scrolled box hides, so a bare Enter is not the first try.
+
 ### Usage-limit lines: the weekly and N-hour wordings
 
 - "You've hit your weekly limit" and "You've hit your 5-hour limit" now count as an exhausted plan quota in the model fallback, as the session wording already did. The limit monitor also matches any "hit your <word> limit" line. Before, these lines raised no fallback and no alert.

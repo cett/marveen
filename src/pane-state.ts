@@ -243,7 +243,10 @@ export function detectsPastePlaceholder(pane: string): boolean {
 
 // Input-box separator lines are made of U+2500 BOX DRAWINGS LIGHT
 // HORIZONTAL. At least 10 in a run to ignore stray `-` glyphs.
-const BOX_SEP_RX = /^─{10,}/
+// An input box taller than the pane scrolls, and its top rule then reads `─── ↑ 36 more ───`.
+// The rows under that rule are the end of the parked text, so the rule is a box separator too.
+const SCROLLED_BOX_TOP_RX = /^─+ ↑ (\d+) more ─/
+const BOX_SEP_RX = /^─{10,}|^─+ ↑ \d+ more ─/
 
 // Prompt line inside the input box. `❯` followed by at least one
 // horizontal whitespace and then a non-whitespace character means the
@@ -787,7 +790,9 @@ export function detectPaneState(
       // path this guards. 'busy' is the honest answer: input IS waiting, it
       // just isn't ours to submit. See QUEUED_MESSAGES_HINT_RX.
       if (inputLines.some(l => QUEUED_MESSAGES_HINT_RX.test(l))) return 'busy'
-      if (inputLines.some(l => PARKED_INPUT_RX.test(l))) {
+      // A scrolled box holds text that is out of view ("↑ N more"), so it is never an empty box, even when no visible
+      // row carries the prompt marker. An idle reading here would let a new prompt land in parked text.
+      if (SCROLLED_BOX_TOP_RX.test(lines[topSep]) || inputLines.some(l => PARKED_INPUT_RX.test(l))) {
         return opts.mergeTypingAsBusy ? 'busy' : 'typing'
       }
     }
@@ -852,7 +857,7 @@ export function idleConsideringDimGhost(plain: string, dimStripped: string | nul
 // Anchor on the LAST TWO box separators (/^\u2500{10,}/) and treat the span
 // between them as the input box ONLY when its first non-empty row starts with
 // the \u276F prompt -- otherwise a pair of scrollback rules would be mis-read.
-function liveInputBoxFooterless(lines: string[]): string | null {
+function liveInputBoxFooterless(lines: string[]): { topSep: number; bottomSep: number } | null {
   const seps: number[] = []
   for (let i = 0; i < lines.length; i++) {
     if (BOX_SEP_RX.test(lines[i])) seps.push(i)
@@ -860,13 +865,13 @@ function liveInputBoxFooterless(lines: string[]): string | null {
   if (seps.length < 2) return null
   const topSep = seps[seps.length - 2]
   const bottomSep = seps[seps.length - 1]
-  const inner = lines.slice(topSep + 1, bottomSep)
-  const firstNonEmpty = inner.find(l => l.trim().length > 0)
+  const firstNonEmpty = lines.slice(topSep + 1, bottomSep).find(l => l.trim().length > 0)
   if (firstNonEmpty == null || !/^\s*\u276F/.test(firstNonEmpty)) return null
-  return inner.join('\n')
+  return { topSep, bottomSep }
 }
 
-function liveInputBox(pane: string): string | null {
+// The line numbers of the live input box: its top and bottom separators. Null when there is no box.
+function liveInputBoxBounds(pane: string): { topSep: number; bottomSep: number } | null {
   const lines = pane.split('\n')
   const footerIdx = lines.findIndex(l => IDLE_FOOTER_RX.test(l))
   if (footerIdx < 0) return liveInputBoxFooterless(lines)
@@ -880,7 +885,13 @@ function liveInputBox(pane: string): string | null {
     if (BOX_SEP_RX.test(lines[i])) { topSep = i; break }
   }
   if (topSep < 0) return null
-  return lines.slice(topSep + 1, bottomSep).join('\n')
+  return { topSep, bottomSep }
+}
+
+function liveInputBox(pane: string): string | null {
+  const bounds = liveInputBoxBounds(pane)
+  if (bounds == null) return null
+  return pane.split('\n').slice(bounds.topSep + 1, bounds.bottomSep).join('\n')
 }
 
 // Marker strings from prompt-safety.ts preambles. We do NOT import them
@@ -997,8 +1008,10 @@ export function shouldRetrySubmit(
   const rawMin = opts.minHintChars
   const safeMin = typeof rawMin === 'number' && Number.isFinite(rawMin) ? rawMin : 16
   const minHint = Math.max(safeMin, 1)
-  if (payloadHint.length < minHint) return false
-  return inputBox.includes(payloadHint)
+  // Whitespace removed on both sides: the box wraps the text at the pane width and indents every wrapped row.
+  const hintFlat = payloadHint.replace(/\s+/g, '')
+  if (hintFlat.length < minHint) return false
+  return inputBox.replace(/\s+/g, '').includes(hintFlat)
 }
 
 /**
@@ -1427,7 +1440,25 @@ export function parkedClearSequence(rowCount: number): string[] {
 // prompt marker; an empty box (`❯ ` only) or no box at all -> 0. Pure: no
 // tmux, only the captured text.
 export function parkedInputRowCount(pane: string): number {
-  return parkedInputRows(pane).length
+  return parkedInputRows(pane).length + scrolledBoxHiddenRows(pane)
+}
+
+// The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
+function scrolledBoxHiddenRows(pane: string): number {
+  const bounds = liveInputBoxBounds(pane)
+  if (bounds == null) return 0
+  return Number(SCROLLED_BOX_TOP_RX.exec(pane.split('\n')[bounds.topSep])?.[1] ?? 0)
+}
+
+// How many characters of the end of a typed prompt the submit retry looks for: a scrolled box shows only that end.
+export const TYPED_ECHO_TAIL_CHARS = 48
+
+// True when the end of the typed text is on the pane (whitespace-insensitive). Used to pick the tail as the
+// retry's hint, because the head of a long prompt is not on the pane once its box has scrolled.
+export function typedTailEchoed(pane: string | null, text: string): boolean {
+  const tail = text.slice(-TYPED_ECHO_TAIL_CHARS).replace(/\s+/g, '')
+  if (tail.length === 0 || !pane) return false
+  return pane.replace(/\s+/g, '').includes(tail)
 }
 
 // The non-empty rows of the live input box, each trimmed and without the leading prompt marker (a row keeps its

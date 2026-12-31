@@ -4,7 +4,7 @@ import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { CHANNEL_PROVIDER } from '../config.js'
 import { logger } from '../logger.js'
 import { notifyChannel } from '../notify.js'
-import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion } from '../pane-state.js'
+import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, typedTailEchoed, TYPED_ECHO_TAIL_CHARS } from '../pane-state.js'
 import { makeLazyBinResolver, tmuxBin } from '../platform.js'
 import { agentDir, readAgentChannelProvider, readAgentRemoteHost } from './agent-config.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -516,10 +516,13 @@ export async function sendPromptToSession(
   //     ('clear-and-resend'). The same Ctrl-C path also clears an expanded
   //     multi-row verbatim buffer that a plain Enter cannot submit, so a
   //     resend that itself parks is re-cleared and retried until it lands.
-  const payloadHint = oneLine.slice(0, Math.min(oneLine.length, 96))
+  const payloadHead = oneLine.slice(0, Math.min(oneLine.length, 96))
+  const payloadTail = oneLine.slice(-TYPED_ECHO_TAIL_CHARS)
   for (let attempt = 0; ; attempt++) {
     await delay(SUBMIT_RETRY_POLL_MS)
     const pane = capturePane(session, host)
+    // A scrolled input box shows only the end of a long prompt, so the head is not on the pane then.
+    const payloadHint = typedTailEchoed(pane, oneLine) ? payloadTail : payloadHead
     const action = decideSubmitFollowup(pane, payloadHint, attempt, SUBMIT_RETRY_MAX_ATTEMPTS)
     if (action === 'done') break
     if (action === 'give-up') {
