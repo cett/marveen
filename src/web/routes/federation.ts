@@ -51,7 +51,7 @@ import {
 import { resetPeerBackoff } from '../federation/bridge.js'
 import { getFederationStatus, refreshFederationStatus, resetFederationPollerCache } from '../federation/poller.js'
 import { ensureFederationClaudeMdSection } from '../federation/onboarding.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../channel-monitor.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
 import { gateManualRestart, restartRefusal, wantsForceRestart } from '../manual-restart-gate.js'
 import type { RouteContext } from './types.js'
@@ -515,7 +515,7 @@ export async function tryHandleFederation(ctx: RouteContext): Promise<boolean> {
       const gate = await gateManualRestart(MAIN_CHANNELS_SESSION)
       if (!gate.allow) { json(res, restartRefusal(gate, path), 409); return true }
     }
-    const r = hardRestartMarveenChannels()
+    const r = hardRestartMainAgentChannels()
     if (r.ok) { json(res, { ok: true }); return true }
     json(res, { error: 'internal_error', hint: r.error || 'Restart failed' }, 500)
     return true

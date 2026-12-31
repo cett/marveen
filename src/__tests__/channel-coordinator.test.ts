@@ -502,9 +502,9 @@ describe('channel-monitor.ts -- restart-parity contract', () => {
     expect(execSync).toBe(0)
   })
 
-  it('hardRestartMarveenChannels is exported (callers must use the guarded wrapper)', () => {
+  it('hardRestartMainAgentChannels is exported (callers must use the guarded wrapper)', () => {
     const src = readMonitorSrc()
-    expect(src).toMatch(/export\s+function\s+hardRestartMarveenChannels/)
+    expect(src).toMatch(/export\s+function\s+hardRestartMainAgentChannels/)
   })
 
   it('does not import from bridge-enroll.ts (deleted in fork)', () => {
@@ -525,9 +525,9 @@ describe('channel-monitor.ts -- restart-parity contract', () => {
 
   it('falls through to respawn-pane on a failed launchctl restart instead of returning ok:false', () => {
     const code = stripComments(readMonitorSrc())
-    // Isolate hardRestartMarveenChannels's body up to its final return so a
+    // Isolate hardRestartMainAgentChannels's body up to its final return so a
     // match against another function can never make this pass by accident.
-    const start = code.indexOf('export function hardRestartMarveenChannels')
+    const start = code.indexOf('export function hardRestartMainAgentChannels')
     expect(start).toBeGreaterThan(-1)
     const body = code.slice(start, code.indexOf('\nfunction maybeRestartWedgedMainChannel', start))
     // The launchd failure branches (job unregistered, or a plain failure with the job registered) must not
@@ -538,7 +538,7 @@ describe('channel-monitor.ts -- restart-parity contract', () => {
     const returns = failure.match(/return\s*\{\s*ok:\s*false/g) || []
     expect(returns).toHaveLength(1)
     expect(failure.slice(failure.indexOf('} else if (r.timedOut) {'), failure.indexOf('} else {', failure.indexOf('} else if (r.timedOut) {')))).toMatch(/return\s*\{\s*ok:\s*false/)
-    expect(body).toMatch(/respawnMarveenSessionFresh\(\)/)
+    expect(body).toMatch(/respawnMainAgentSessionFresh\(\)/)
   })
 
   it('launchctl calls are gated on process.platform !== linux (not unconditional)', () => {

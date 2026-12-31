@@ -54,7 +54,7 @@ vi.mock('../web/channel-invites.js', () => ({
   revokeInvite: vi.fn().mockReturnValue(true),
 }))
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/main-agent.js', () => ({
   isMainChannelsAgent: vi.fn().mockReturnValue(false),
@@ -62,7 +62,7 @@ vi.mock('../web/main-agent.js', () => ({
 }))
 vi.mock('../web/telegram.js', () => ({
   readAgentTelegramConfig: vi.fn().mockReturnValue({ botUsername: 'test_bot' }),
-  readMarveenTelegramConfig: vi.fn().mockReturnValue({ botUsername: 'marveen_bot' }),
+  readMainAgentTelegramConfig: vi.fn().mockReturnValue({ botUsername: 'marveen_bot' }),
   sendWelcomeMessage: vi.fn().mockResolvedValue(undefined),
   parseTelegramToken: vi.fn().mockReturnValue(null),
 }))
@@ -267,7 +267,7 @@ describe('tryHandleAgentsChannels (gaps)', () => {
 
   // Main agent restart paths (lines 374-377)
   describe('Main agent (marveen) channel setup', () => {
-    it('POST channel setup (telegram) for main agent uses hardRestartMarveenChannels', async () => {
+    it('POST channel setup (telegram) for main agent uses hardRestartMainAgentChannels', async () => {
       const cp = await import('../channel-provider.js')
       const mockValidate = vi.fn().mockResolvedValueOnce({ ok: true, botName: 'MainBot' })
       vi.mocked(cp.getProvider).mockReturnValueOnce({ validateToken: mockValidate } as any)

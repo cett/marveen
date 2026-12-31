@@ -7,8 +7,8 @@ import {
 } from '../../config.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
 import { getKanbanLabelColors } from '../../kanban-label-colors.js'
-import { readMarveenTelegramConfig, readMarveenDiscordConfig, readMarveenSlackConfig, readMarveenGooglechatConfig, readMarveenTeamsConfig, sendMarveenAvatarChange } from '../telegram.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { readMainAgentTelegramConfig, readMainAgentDiscordConfig, readMainAgentSlackConfig, readMainAgentGooglechatConfig, readMainAgentTeamsConfig, sendMainAgentAvatarChange } from '../telegram.js'
+import { hardRestartMainAgentChannels } from '../channel-monitor.js'
 import { gateManualRestart, restartRefusal, wantsForceRestart } from '../manual-restart-gate.js'
 import { readFileOr } from '../agent-config.js'
 import { parseMultipart } from '../multipart.js'
@@ -37,7 +37,7 @@ export function normalizeRequestPath(rawPath: string): NormalizedPath {
   return { ...normalized, path: MAIN_AGENT_API + path.slice(LEGACY_MAIN_AGENT_API.length), deprecated: true }
 }
 
-function getActiveMarveenModel(): string {
+function getActiveMainAgentModel(): string {
   return readActiveModelFromProjectDir(PROJECT_ROOT) ?? 'unknown'
 }
 
@@ -45,18 +45,18 @@ function getActiveMarveenModel(): string {
 // dashboard chrome + agent routing depend on. Extracted so the mapping (display
 // name -> name, product brand -> brandName, canonical id -> agentId) is provable
 // for any non-default identity, independent of the route's file I/O.
-export interface MarveenIdentityCore {
+export interface MainAgentIdentityCore {
   name: string
   brandName: string
   agentId: string
   autoRestartId: string
   role: 'main'
 }
-export function buildMarveenIdentityCore(
+export function buildMainAgentIdentityCore(
   botName: string,
   brandName: string,
   mainAgentId: string,
-): MarveenIdentityCore {
+): MainAgentIdentityCore {
   return {
     name: botName,
     brandName,
@@ -79,17 +79,17 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     const firstLine = claudeMd.match(/^Te .+$/m)?.[0]?.trim() || ''
     const descFromPersonality = soulSection.split('\n').filter(l => l.trim()).slice(0, 2).join(' ').slice(0, 200)
     const description = firstLine || descFromPersonality || `${currentOwnerName()} AI asszisztense`
-    const tg = readMarveenTelegramConfig()
-    const dc = readMarveenDiscordConfig()
-    const sl = readMarveenSlackConfig()
-    const gc = readMarveenGooglechatConfig()
-    const tc = readMarveenTeamsConfig()
+    const tg = readMainAgentTelegramConfig()
+    const dc = readMainAgentDiscordConfig()
+    const sl = readMainAgentSlackConfig()
+    const gc = readMainAgentGooglechatConfig()
+    const tc = readMainAgentTeamsConfig()
     // Brand-relevant identity core. `name` = main agent display name (BOT_NAME),
     // `brandName` = product brand for the dashboard chrome (defaults to BOT_NAME;
     // the client keeps the name the server baked into the HTML if absent on a
     // legacy backend), `agentId` = canonical MAIN_AGENT_ID so the dashboard can
     // hit /api/agents/<id>/skills for the main agent.
-    const idCore = buildMarveenIdentityCore(currentBotName(), currentBrandName(), MAIN_AGENT_ID)
+    const idCore = buildMainAgentIdentityCore(currentBotName(), currentBrandName(), MAIN_AGENT_ID)
     const full = {
       ...idCore,
       // Configured owner display name (OWNER_NAME). The dashboard chat view uses
@@ -97,7 +97,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       // literal, so a renamed install recognizes its real owner.
       ownerName: currentOwnerName(),
       description,
-      model: getActiveMarveenModel(),
+      model: getActiveMainAgentModel(),
       tmuxSession: MAIN_CHANNELS_SESSION,
       running: true,
       // Auto-restart applies to the main channels session too; key it by the
@@ -179,7 +179,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       const gate = await gateManualRestart(MAIN_CHANNELS_SESSION)
       if (!gate.allow) { json(res, restartRefusal(gate, path), 409); return true }
     }
-    const result = hardRestartMarveenChannels()
+    const result = hardRestartMainAgentChannels()
     if (!result.ok) {
       logger.error({ err: result.error }, 'Main agent restart failed')
       json(res, { error: 'internal_error', hint: 'Restart failed' }, 500)
@@ -219,13 +219,13 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       if (!existsSync(srcPath)) { json(res, { error: 'not_found', hint: 'Avatar not found' }, 404); return true }
       const destPath = mainAgentAvatarTarget(extname(galleryAvatar))
       copyFileSync(srcPath, destPath)
-      sendMarveenAvatarChange(destPath).catch(() => {})
+      sendMainAgentAvatarChange(destPath).catch(() => {})
     } else {
       const { file } = parseMultipart(body, contentType)
       if (!file) { json(res, { error: 'required', field: 'file', hint: 'No file uploaded' }, 400); return true }
       const destPath = mainAgentAvatarTarget(extname(file.name))
       writeFileSync(destPath, file.data)
-      sendMarveenAvatarChange(destPath).catch(() => {})
+      sendMainAgentAvatarChange(destPath).catch(() => {})
     }
     json(res, { ok: true })
     return true

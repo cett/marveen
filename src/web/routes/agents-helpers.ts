@@ -75,7 +75,7 @@ export function agentRunStateCached(name: string, isRemote: boolean): AgentRunSt
 // long in practice (current Discord scheme is 64-bit, with the leading bit
 // always 0). Rejects empty, whitespace-only, non-numeric, or wrong-length
 // values before any state write so a typo in the dashboard cannot bounce the
-// live main session through hardRestartMarveenChannels().
+// live main session through hardRestartMainAgentChannels().
 export function validateDiscordChannelId(cid: string | undefined): { ok: boolean; error?: string; field?: string; hint?: string } {
   const trimmed = cid?.trim()
   if (!trimmed || !/^[0-9]{17,20}$/.test(trimmed)) {

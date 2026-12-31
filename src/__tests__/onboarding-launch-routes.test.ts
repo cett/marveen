@@ -51,7 +51,7 @@ vi.mock('../web/claude-credentials-guard.js', () => ({
 }))
 vi.mock('../web/agent-process.js', () => ({ sessionExistsOnHost: mocks.sessionExistsOnHost }))
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: mocks.hardRestart,
+  hardRestartMainAgentChannels: mocks.hardRestart,
   mainChannelsSessionExists: mocks.mainChannelsSessionExists,
   createMainChannelsSession: mocks.createMainChannelsSession,
 }))

@@ -54,7 +54,7 @@ vi.mock('../web/main-agent.js', () => ({
 }))
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn(() => ({ ok: true })),
+  hardRestartMainAgentChannels: vi.fn(() => ({ ok: true })),
 }))
 
 vi.mock('../web/atomic-write.js', () => ({

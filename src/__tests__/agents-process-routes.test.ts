@@ -21,7 +21,7 @@ vi.mock('../config.js', async (importOriginal) => {
   return { ...actual, MAIN_AGENT_ID: 'marveen' }
 })
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/agent-process.js', () => ({
   startAgentProcess: vi.fn().mockResolvedValue({ ok: true }),

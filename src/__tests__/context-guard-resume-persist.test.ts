@@ -85,7 +85,7 @@ vi.mock('../web/agent-process.js', async () => {
 })
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: () => ({ ok: true }),
+  hardRestartMainAgentChannels: () => ({ ok: true }),
   lastMainRespawnAt: () => 0,
   MARVEEN_POST_RESPAWN_GRACE_MS: 0,
 }))

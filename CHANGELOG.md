@@ -58,6 +58,7 @@ Earlier entries are in the git history of this file.
 - The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again offers the configured `BOT_NAME` as the default, merges `.env` key by key and keeps a `BRAND_NAME` and `SERVICE_ID` that are already there. The macOS installer no longer stops at the configuration step.
 - Running an installer again keeps the install's `MAIN_AGENT_ID`, so a changed name does not create a second set of data. The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that it does not accept (letters, digits, dash and underscore, starting with a letter or digit).
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
+- Internal rename, no behaviour change: the main agent's channel recovery functions and state in `src/web` now carry the `MainAgent` prefix (for example `resumeMainAgentSession`, `hardRestartMainAgentChannels`). The field names of the federation API are unchanged.
 - The README, the banner and the documentation are renewed.
 
 ### Service names and installer leftovers

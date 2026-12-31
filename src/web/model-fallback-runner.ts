@@ -1,6 +1,6 @@
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID } from '../config.js'
-import { hardRestartMarveenChannels } from './channel-monitor.js'
+import { hardRestartMainAgentChannels } from './channel-monitor.js'
 import {
   listAgentNames,
   readAgentRemoteHost,
@@ -92,10 +92,10 @@ async function restartFor(name: string): Promise<void> {
     //
     // Was a hardcoded `/bin/launchctl kickstart` (macOS-only), so on Linux the
     // usage-limit fallback could never actually swap main's model: it threw
-    // ENOENT into the caller's catch. hardRestartMarveenChannels() keeps the
+    // ENOENT into the caller's catch. hardRestartMainAgentChannels() keeps the
     // launchd path for macOS installs and its Linux respawn-pane path re-resolves
     // the model the same way.
-    const res = hardRestartMarveenChannels()
+    const res = hardRestartMainAgentChannels()
     if (!res.ok) throw new Error(res.error ?? 'main channels hard restart failed')
   } else {
     // 'continue' (fresh: false) re-spawns with --continue so the conversation

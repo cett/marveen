@@ -23,15 +23,15 @@ vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: vi.fn().mockReturnValue(null),
 }))
 vi.mock('../web/telegram.js', () => ({
-  readMarveenTelegramConfig: vi.fn().mockReturnValue({ hasTelegram: false, botUsername: null }),
-  readMarveenDiscordConfig: vi.fn().mockReturnValue({ hasDiscord: false }),
-  readMarveenSlackConfig: vi.fn().mockReturnValue({ hasSlack: false }),
-  readMarveenGooglechatConfig: vi.fn().mockReturnValue({ hasGooglechat: false }),
-  readMarveenTeamsConfig: vi.fn().mockReturnValue({ hasTeams: false }),
-  sendMarveenAvatarChange: vi.fn().mockResolvedValue(undefined),
+  readMainAgentTelegramConfig: vi.fn().mockReturnValue({ hasTelegram: false, botUsername: null }),
+  readMainAgentDiscordConfig: vi.fn().mockReturnValue({ hasDiscord: false }),
+  readMainAgentSlackConfig: vi.fn().mockReturnValue({ hasSlack: false }),
+  readMainAgentGooglechatConfig: vi.fn().mockReturnValue({ hasGooglechat: false }),
+  readMainAgentTeamsConfig: vi.fn().mockReturnValue({ hasTeams: false }),
+  sendMainAgentAvatarChange: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/manual-restart-gate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../web/manual-restart-gate.js')>()),
@@ -60,7 +60,7 @@ vi.mock('../web/auto-restart-store.js', () => ({
 import { tryHandleMarveen } from '../web/routes/marveen.js'
 import { parseMultipart } from '../web/multipart.js'
 import { gateManualRestart } from '../web/manual-restart-gate.js'
-import { hardRestartMarveenChannels } from '../web/channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
 import { logger } from '../logger.js'
 
 function makeCtx(method: string, path: string, body?: object, headers?: Record<string, string>): {
@@ -109,7 +109,7 @@ describe('tryHandleMarveen', () => {
   describe('POST /api/main-agent/restart busy gate', () => {
     beforeEach(() => {
       vi.mocked(gateManualRestart).mockClear()
-      vi.mocked(hardRestartMarveenChannels).mockClear()
+      vi.mocked(hardRestartMainAgentChannels).mockClear()
     })
 
     it('a busy pane answers 409 conflict/busy and nothing is restarted', async () => {
@@ -121,7 +121,7 @@ describe('tryHandleMarveen', () => {
       expect(out.body.reason).toBe('busy')
       expect(out.body.hint).toContain('{"force": true}')
       expect(gateManualRestart).toHaveBeenCalledWith('marveen-channels')
-      expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+      expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
     })
 
     it('an unreadable pane answers 409 conflict/no_pane and nothing is restarted', async () => {
@@ -130,7 +130,7 @@ describe('tryHandleMarveen', () => {
       expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
       expect(out.status).toBe(409)
       expect(out.body.reason).toBe('no_pane')
-      expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+      expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
     })
 
     it('the dashboard button sends no body and is still gated', async () => {
@@ -138,7 +138,7 @@ describe('tryHandleMarveen', () => {
       expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
       expect(gateManualRestart).toHaveBeenCalledTimes(1)
       expect(out.status).toBe(200)
-      expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+      expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
     })
 
     it('{"force": true} skips the gate, restarts, and is logged', async () => {
@@ -146,7 +146,7 @@ describe('tryHandleMarveen', () => {
       const { ctx, out } = makeCtx('POST', '/api/main-agent/restart', { force: true })
       expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
       expect(gateManualRestart).not.toHaveBeenCalled()
-      expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+      expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
       expect(out.status).toBe(200)
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ route: '/api/main-agent/restart' }), expect.stringContaining('forced'))
       warn.mockRestore()
@@ -169,7 +169,7 @@ describe('tryHandleMarveen', () => {
 
   it('POST /api/main-agent/restart returns 500 when restart fails', async () => {
     const monitor = await import('../web/channel-monitor.js')
-    vi.mocked(monitor.hardRestartMarveenChannels).mockReturnValueOnce({ ok: false, error: 'tmux failed' })
+    vi.mocked(monitor.hardRestartMainAgentChannels).mockReturnValueOnce({ ok: false, error: 'tmux failed' })
     const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
     expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(500)

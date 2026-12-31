@@ -36,7 +36,7 @@ vi.mock('../config.js', () => ({ PROJECT_ROOT: '/nonexistent-project-root', STOR
 vi.mock('../web/agent-process.js', () => ({ capturePane: () => h.pane }))
 vi.mock('../web/main-agent.js', () => ({ MAIN_CHANNELS_SESSION: 'main-test' }))
 vi.mock('../web/channel-monitor.js', () => ({
-  resumeMarveenSession: h.resume,
+  resumeMainAgentSession: h.resume,
   sendAlert: vi.fn(),
   lastMainRespawnAt: () => h.lastRespawn,
   MARVEEN_POST_RESPAWN_GRACE_MS: 120_000,
@@ -364,7 +364,7 @@ describe('wiring: the tool child guard', () => {
     const cpuIdx = code.indexOf('confirmsWedgeProfile(')
     const guardIdx = code.indexOf('if (toolChildRecentlyActive(toolChildState.get(session), Date.now())) {')
     const capIdx = code.indexOf('if (!childDeferExpired(next.stagnantSince, Date.now())) {')
-    const killIdx = code.indexOf('resumeMarveenSession()')
+    const killIdx = code.indexOf('resumeMainAgentSession()')
     expect(cpuIdx).toBeGreaterThanOrEqual(0)
     expect(guardIdx).toBeGreaterThan(cpuIdx)
     expect(capIdx).toBeGreaterThan(guardIdx)

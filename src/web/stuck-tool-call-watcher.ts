@@ -13,7 +13,7 @@
 // Detection: parse the TUI's "<verb> for Ns" progress line; if the same
 // tag+seconds is observed across multiple polls AND the seconds value has
 // reached freezeSeconds, the tool-call is wedged. Recovery (#248 fix) is the
-// respawn-pane path resumeMarveenSession() -- NOT the launchctl hard-restart.
+// respawn-pane path resumeMainAgentSession() -- NOT the launchctl hard-restart.
 // `tmux respawn-pane -k` replaces only the pane's claude process: it does NOT
 // `tmux kill-session`, so an attached client is never kicked ([exited], the
 // #248 user-visible crash), and it runs the pane-attribution detached-claude
@@ -42,7 +42,7 @@ import { logger } from '../logger.js'
 import { resolveFromPath } from '../platform.js'
 import { capturePane } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
-import { resumeMarveenSession, sendAlert, lastMainRespawnAt, MARVEEN_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
+import { resumeMainAgentSession, sendAlert, lastMainRespawnAt, MARVEEN_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
 import {
   childDeferExpired,
   MAX_CHILD_DEFER_MS,
@@ -305,14 +305,14 @@ async function checkSession(label: string, session: string): Promise<void> {
       },
       'stuck-tool-call-watcher: TUI counter stagnant past freeze threshold + idle wedge profile -- recovering main channels session (respawn-pane, no client-kick)',
     )
-    // Recover via the respawn-pane path (resumeMarveenSession), NOT the launchctl
+    // Recover via the respawn-pane path (resumeMainAgentSession), NOT the launchctl
     // hard-restart. respawn-pane -k replaces only the pane's claude process: no
     // `tmux kill-session`, so an attached client is never kicked ([exited], the
-    // #248 user-visible crash). resumeMarveenSession also runs the
+    // #248 user-visible crash). resumeMainAgentSession also runs the
     // pane-attribution detached-claude reap FIRST, breaking the
     // orphan->409->freeze doom-loop that the launchctl/channels.sh env-grep reap
     // never cleaned (the loop's launchctl path never reaped the main orphans).
-    const ok = await resumeMarveenSession()
+    const ok = await resumeMainAgentSession()
     if (!ok) {
       logger.error({ label, session }, 'stuck-tool-call-watcher: respawn-pane recovery failed')
     }

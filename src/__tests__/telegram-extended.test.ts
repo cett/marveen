@@ -79,9 +79,9 @@ afterAll(() => {
 import {
   sendTelegramPhoto,
   sendWelcomeMessage,
-  sendMarveenAvatarChange,
+  sendMainAgentAvatarChange,
   sendAvatarChangeMessage,
-  sendMarveenAlert,
+  sendMainAgentAlert,
 } from '../web/telegram.js'
 
 describe('sendTelegramPhoto', () => {
@@ -133,17 +133,17 @@ describe('sendWelcomeMessage', () => {
   })
 })
 
-describe('sendMarveenAvatarChange', () => {
+describe('sendMainAgentAvatarChange', () => {
   it('sends text and photo when token is present', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true }) as any
     global.fetch = mockFetch
-    await sendMarveenAvatarChange(FAKE_PHOTO_PATH)
+    await sendMainAgentAvatarChange(FAKE_PHOTO_PATH)
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 
   it('handles send error gracefully (does not throw)', async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error('offline')) as any
-    await expect(sendMarveenAvatarChange(FAKE_PHOTO_PATH)).resolves.toBeUndefined()
+    await expect(sendMainAgentAvatarChange(FAKE_PHOTO_PATH)).resolves.toBeUndefined()
   })
 
   it('returns early when no token in .env', async () => {
@@ -151,7 +151,7 @@ describe('sendMarveenAvatarChange', () => {
     vi.mocked(readFileOr).mockReturnValueOnce('')
     const mockFetch = vi.fn() as any
     global.fetch = mockFetch
-    await sendMarveenAvatarChange(FAKE_PHOTO_PATH)
+    await sendMainAgentAvatarChange(FAKE_PHOTO_PATH)
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
@@ -177,13 +177,13 @@ describe('sendAvatarChangeMessage', () => {
   })
 })
 
-describe('sendMarveenAlert catch path', () => {
+describe('sendMainAgentAlert catch path', () => {
   it('handles sendTelegramMessage error silently', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 400,
       text: () => Promise.resolve('Bad request'),
     }) as any
-    await expect(sendMarveenAlert('test alert')).resolves.toBeUndefined()
+    await expect(sendMainAgentAlert('test alert')).resolves.toBeUndefined()
   })
 })

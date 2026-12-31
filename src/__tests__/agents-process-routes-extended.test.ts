@@ -4,7 +4,7 @@ import type http from 'node:http'
 import type { RouteContext } from '../web/routes/types.js'
 
 vi.mock('../web/channel-monitor.js', () => ({
-  hardRestartMarveenChannels: vi.fn().mockReturnValue({ ok: true }),
+  hardRestartMainAgentChannels: vi.fn().mockReturnValue({ ok: true }),
 }))
 vi.mock('../web/agent-process.js', () => ({
   startAgentProcess: vi.fn().mockResolvedValue({ ok: true }),
@@ -80,7 +80,7 @@ import { classifyAgentMessage, wrapAgentMessageForDelivery } from '../web/agent-
 import { addDesiredAgent } from '../web/agent-desired-state.js'
 import { startAgentProcess, stopAgentProcess, restartAgentProcess } from '../web/agent-process.js'
 import { gateManualRestart } from '../web/manual-restart-gate.js'
-import { hardRestartMarveenChannels } from '../web/channel-monitor.js'
+import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
 import { logger } from '../logger.js'
 
 function makeCtx(opts: { method: string; path: string; body?: string; headers?: Record<string, string> }): {
@@ -383,7 +383,7 @@ describe('agents-process routes -- extended coverage', () => {
     beforeEach(() => {
       vi.mocked(gateManualRestart).mockClear()
       vi.mocked(restartAgentProcess).mockClear()
-      vi.mocked(hardRestartMarveenChannels).mockClear()
+      vi.mocked(hardRestartMainAgentChannels).mockClear()
     })
 
     it('main agent: a busy pane answers 409 conflict/busy, nothing restarted', async () => {
@@ -393,7 +393,7 @@ describe('agents-process routes -- extended coverage', () => {
       expect(statusCode()).toBe(409)
       expect(responseBody()).toMatchObject({ error: 'conflict', reason: 'busy' })
       expect((responseBody() as any).hint).toContain('POST /api/agents/marveen/restart')
-      expect(hardRestartMarveenChannels).not.toHaveBeenCalled()
+      expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
     })
 
     it('main agent: {"force": true} skips the gate and is logged', async () => {
@@ -402,7 +402,7 @@ describe('agents-process routes -- extended coverage', () => {
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(200)
       expect(gateManualRestart).not.toHaveBeenCalled()
-      expect(hardRestartMarveenChannels).toHaveBeenCalledTimes(1)
+      expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ agent: 'marveen' }), expect.stringContaining('forced'))
       warn.mockRestore()
     })
