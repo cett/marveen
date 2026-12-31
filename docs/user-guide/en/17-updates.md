@@ -47,9 +47,13 @@ Below the version status, a **Claude Code** card shows how the `claude` binary i
   - **restart pending** -- sessions that started before the update still run the old build;
   - sessions that could not be restarted automatically (restart them by hand).
 
-How it works: the built-in auto-update is off in every session. Once a week (Monday 06:00) the `claude-update` task updates Claude Code a single time. Afterwards the dashboard restarts the running sessions that predate the update -- only idle ones, one at a time, with the main agent last. Sub-agents resume their conversation; the main agent comes back with a fresh one (its memory persists).
+How it works: the built-in auto-update is off in every session. Each launch site sets `DISABLE_AUTOUPDATER=1`, and so does the tmux global environment. Without that, sessions started in the same second would all run the updater against the one shared install (npm-global installs failed with `ENOTEMPTY` on the package-directory rename), and the binary would change under a running session at a moment nobody chose.
 
-To update right away, open the **Tasks** page and run `claude-update` now. To hold a version or switch the automatic restart off, see the operations guide ("Claude Code updates").
+The `claude-update` schedule is seeded once per install and runs on Monday at 06:00 in the server's time zone (the node process runs in Europe/Budapest). It runs `scripts/claude-update.sh`, which takes a lock, compares the installed version with the latest published one, updates once (`claude update` for a native install, a single `npm install -g` for an npm-global install), checks that the binary still runs, and records the result in `store/claude-update.json`.
+
+After a real version change the dashboard restarts the running sessions that predate the update: only idle ones, one at a time, at least 45 seconds apart, with the main agent last. Sub-agents resume their conversation with `--continue`; the main agent comes back with a fresh one (its memory persists). Remote agents run their own install and are neither updated nor restarted by this.
+
+To update right away, open the **Tasks** page and run `claude-update` now. To hold a version or switch the automatic restart off, see the [operations guide](22-operations.md#claude-code-updates).
 
 ---
 

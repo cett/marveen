@@ -107,15 +107,7 @@ When enabled, the seeded `auto-update` scheduled task runs `update.sh` every Wed
 
 ## Claude Code updates
 
-This is separate from the system update above: it updates the `claude` binary itself.
-
-Claude Code's built-in auto-updater is **switched off in every session** (`DISABLE_AUTOUPDATER=1` at every launch site and in the tmux global environment). With a fleet of sessions respawned together, each session used to start the updater in the same second against the one shared install (npm-global installs failed with `ENOTEMPTY` on the package-directory rename), and the binary changed under a running session at a moment nobody chose.
-
-Instead, one command task updates the binary once:
-
-- The `claude-update` schedule (seeded once per install, Monday 06:00 in the server's time zone) runs `scripts/claude-update.sh`. It takes a lock, compares the installed version with the latest published one, updates once (`claude update` for a native install, a single `npm install -g` for an npm-global install), checks that the binary still runs and records the result in `store/claude-update.json`. A failure alerts on Telegram after the first occurrence and restarts nothing.
-- After a real version change the dashboard restarts the sessions that started before the change: **only idle sessions, one at a time, at least 45 seconds apart, the main agent last**. Sub-agents resume with `--continue`; the main agent comes back with a fresh conversation (memory persists). Remote agents run their own install and are not touched.
-- The **Updates** view shows the installed and latest version, the last check, whether a restart is pending and a warning when the last check is older than 10 days (the weekly task is not running).
+The `claude` binary is updated by a weekly command task, not by Claude Code's own updater, which is switched off in every session. How the task works, which sessions restart after an update and what the Updates view shows are described in [17 - Updates](17-updates.md#claude-code-update).
 
 Controls:
 

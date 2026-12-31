@@ -47,9 +47,13 @@ A verzióállapot alatt egy **Claude Code** kártya mutatja, hogyan tartja magá
   - **újraindítás függőben** -- a frissítés előtt indult sessionök még a régi buildet futtatják;
   - sessionök, amiket nem sikerült automatikusan újraindítani (indítsd újra kézzel).
 
-Működés: a beépített automatikus frissítés minden sessionben ki van kapcsolva. Hetente egyszer (hétfő 06:00) a `claude-update` feladat egyetlen alkalommal frissíti a Claude Code-ot. Utána a dashboard újraindítja a frissítés előtt indult, futó sessionöket -- csak az idle-ket, egyenként, a fő-agenst utoljára. A sub-agentek folytatják a beszélgetésüket; a fő-agens friss beszélgetéssel jön vissza (a memóriája megmarad).
+Működés: a beépített automatikus frissítés minden sessionben ki van kapcsolva: minden indítási helyen be van állítva a `DISABLE_AUTOUPDATER=1`, és a tmux globális környezetében is. Enélkül az egy időben indult sessionök ugyanabban a másodpercben indítanák el a frissítőt a közös telepítésen (az npm-global telepítések `ENOTEMPTY` hibával buktak a csomagkönyvtár átnevezésén), a binárist pedig egy futó session alatt cserélnék ki olyan pillanatban, amit senki sem választott.
 
-Azonnali frissítéshez nyisd meg a **Feladatok** oldalt, és futtasd most a `claude-update`-et. Verzió tartásához vagy az automatikus újraindítás kikapcsolásához lásd az üzemeltetési útmutatót ("Claude Code frissítés").
+A `claude-update` ütemezés telepítésenként egyszer kerül be, hétfőn 06:00-kor a szerver időzónájában (a node-folyamat Europe/Budapest időzónában fut). A `scripts/claude-update.sh` zárat vesz, összeveti a telepített verziót a legfrissebb kiadottal, egyszer frissít (natív telepítésnél `claude update`, npm-global telepítésnél egyetlen `npm install -g`), ellenőrzi, hogy a bináris még fut, és az eredményt a `store/claude-update.json`-ba írja.
+
+Valódi verzióváltás után a dashboard újraindítja a váltás előtt indult, futó sessionöket: csak az idle-ket, egyenként, legalább 45 másodperc eltéréssel, a fő-agenst utoljára. A sub-agentek a `--continue` kapcsolóval folytatják a beszélgetésüket; a fő-agens friss beszélgetéssel jön vissza (a memóriája megmarad). A távoli agentek a saját telepítésüket használják, őket sem a frissítés, sem az újraindítás nem érinti.
+
+Azonnali frissítéshez nyisd meg a **Feladatok** oldalt, és futtasd most a `claude-update`-et. Verzió tartásához vagy az automatikus újraindítás kikapcsolásához lásd az [üzemeltetési útmutatót](22-uzemeltetes.md#claude-code-frissítés).
 
 ---
 

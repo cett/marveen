@@ -107,15 +107,7 @@ Engedélyezve, a seedelt `auto-update` ütemezett feladat minden szerdán 04:00-
 
 ## Claude Code frissítés
 
-Ez különbözik a fenti rendszerfrissítéstől: magát a `claude` binárist frissíti.
-
-A Claude Code beépített automatikus frissítője **minden sessionben ki van kapcsolva** (`DISABLE_AUTOUPDATER=1` minden indítási helyen és a tmux globális környezetében). Ha egyszerre indul újra sok session, korábban mindegyik ugyanabban a másodpercben indította a frissítőt az egyetlen közös telepítésre (az npm-global telepítések `ENOTEMPTY` hibával buktak a csomagkönyvtár átnevezésén), a binárist pedig egy futó session alatt cserélte ki valaki olyan pillanatban, amit senki sem választott.
-
-Helyette egyetlen command task frissít egyszer:
-
-- A `claude-update` ütemezés (telepítésenként egyszer seedelve, hétfő 06:00 a szerver időzónájában) a `scripts/claude-update.sh`-t futtatja. Zárat vesz, összeveti a telepített verziót a legfrissebb kiadottal, egyszer frissít (natív telepítésnél `claude update`, npm-global telepítésnél egyetlen `npm install -g`), ellenőrzi, hogy a bináris még fut, és az eredményt a `store/claude-update.json`-ba írja. Hibánál az első előfordulásra Telegram-riasztás megy, és semmi sem indul újra.
-- Valódi verzióváltás után a dashboard újraindítja a váltás előtt indult sessionöket: **csak idle sessionöket, egyenként, legalább 45 másodperc eltéréssel, a fő-agenst utoljára**. A sub-agentek `--continue`-val folytatják, a fő-agens friss beszélgetéssel jön vissza (a memória megmarad). A távoli agentek a saját telepítésüket használják, őket nem érinti.
-- A **Frissítések** nézet mutatja a telepített és a legfrissebb verziót, az utolsó ellenőrzést, hogy van-e függő újraindítás, és figyelmeztet, ha az utolsó ellenőrzés 10 napnál régebbi (a heti feladat nem fut).
+A `claude` binárist a heti command task frissíti, nem a Claude Code saját frissítője, amely minden sessionben ki van kapcsolva. A feladat működése, a frissítés utáni újraindítások és a Frissítések nézet leírása: lásd a [17 - Frissítések](17-frissitesek.md#claude-code-frissítés) fejezetet.
 
 Vezérlés:
 
