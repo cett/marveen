@@ -33,16 +33,16 @@ describe('spansToOtelJson', () => {
     const result = spansToOtelJson(spans)
     expect(result.resourceSpans).toHaveLength(2)
     const agentABlock = result.resourceSpans.find(r =>
-      r.resource.attributes.some(a => a.value.stringValue === 'marveen-agent-agent-a')
+      r.resource.attributes.some(a => a.value.stringValue === 'fleet-agent-agent-a')
     )
     expect(agentABlock?.scopeSpans[0].spans).toHaveLength(2)
   })
 
-  it('sets service.name to marveen-agent-<agent_id>', () => {
+  it('sets service.name to fleet-agent-<agent_id>', () => {
     const result = spansToOtelJson([span({ agent_id: 'agent-a' })])
     const attrs = result.resourceSpans[0].resource.attributes
     const serviceName = attrs.find(a => a.key === 'service.name')
-    expect(serviceName?.value.stringValue).toBe('marveen-agent-agent-a')
+    expect(serviceName?.value.stringValue).toBe('fleet-agent-agent-a')
   })
 
   it('converts start_ms and end_ms to nanoseconds strings', () => {
@@ -129,7 +129,7 @@ describe('spansToOtelJson', () => {
     const blob = JSON.stringify({
       input_summary: 'curl https://user:pw@host/x ' + ['', 'Users', 'someone', 'proj', 'file.txt '].join('/') + 'y'.repeat(300),
     })
-    const out = spansToOtelJson([span({ attributes: blob })], 'marveen', { includeInputSummary: true })
+    const out = spansToOtelJson([span({ attributes: blob })], 'fleet', { includeInputSummary: true })
     const attr = out.resourceSpans[0].scopeSpans[0].spans[0].attributes.find(a => a.key === 'input_summary')
     const value = attr?.value.stringValue ?? ''
     expect(value.length).toBeLessThanOrEqual(120)
@@ -151,7 +151,7 @@ describe('spansToOtelJson', () => {
     ['run token=hunter2', 'hunter2'],
   ])('input_summary scrub removes the credential in: %s', (input, secret) => {
     const blob = JSON.stringify({ input_summary: input })
-    const out = spansToOtelJson([span({ attributes: blob })], 'marveen', { includeInputSummary: true })
+    const out = spansToOtelJson([span({ attributes: blob })], 'fleet', { includeInputSummary: true })
     const value = out.resourceSpans[0].scopeSpans[0].spans[0].attributes.find(a => a.key === 'input_summary')?.value.stringValue ?? ''
     expect(value).not.toContain(secret)
     expect(value.length).toBeGreaterThan(0)
@@ -185,7 +185,7 @@ describe('spansToOtelJson', () => {
     const b = spansToOtelJson([span()]).resourceSpans[0].resource.attributes.find(x => x.key === 'service.instance.id')
     expect(a?.value.stringValue).toMatch(/^[0-9a-f]{12}$/)
     expect(a?.value.stringValue).toBe(b?.value.stringValue)
-    const given = spansToOtelJson([span()], 'marveen', { serviceInstanceId: 'inst-1' })
+    const given = spansToOtelJson([span()], 'fleet', { serviceInstanceId: 'inst-1' })
     expect(given.resourceSpans[0].resource.attributes.find(x => x.key === 'service.instance.id')?.value.stringValue).toBe('inst-1')
   })
 
@@ -224,22 +224,22 @@ describe('spansToOtelJson', () => {
     expect(result.resourceSpans).toHaveLength(0)
   })
 
-  it('sets scope name to marveen', () => {
+  it('sets scope name to fleet', () => {
     const result = spansToOtelJson([span()])
-    expect(result.resourceSpans[0].scopeSpans[0].scope.name).toBe('marveen')
+    expect(result.resourceSpans[0].scopeSpans[0].scope.name).toBe('fleet')
   })
 
-  it('defaults service.namespace to marveen', () => {
+  it('defaults service.namespace to fleet', () => {
     const result = spansToOtelJson([span()])
     const attrs = result.resourceSpans[0].resource.attributes
-    expect(attrs.find(a => a.key === 'service.namespace')?.value.stringValue).toBe('marveen')
+    expect(attrs.find(a => a.key === 'service.namespace')?.value.stringValue).toBe('fleet')
   })
 
   it('uses the given serviceNamespace override, leaving per-agent service.name unaffected', () => {
-    const result = spansToOtelJson([span({ agent_id: 'agent-a' })], 'marveen-eu')
+    const result = spansToOtelJson([span({ agent_id: 'agent-a' })], 'fleet-eu')
     const attrs = result.resourceSpans[0].resource.attributes
-    expect(attrs.find(a => a.key === 'service.namespace')?.value.stringValue).toBe('marveen-eu')
-    expect(attrs.find(a => a.key === 'service.name')?.value.stringValue).toBe('marveen-agent-agent-a')
+    expect(attrs.find(a => a.key === 'service.namespace')?.value.stringValue).toBe('fleet-eu')
+    expect(attrs.find(a => a.key === 'service.name')?.value.stringValue).toBe('fleet-agent-agent-a')
   })
 })
 
@@ -279,7 +279,7 @@ const metricOf = (out: Json, name: string, block = 0): Json | undefined =>
 
 describe('tokenUsageToOtelMetricsJson resource', () => {
   it('carries service.instance.id', () => {
-    const out = tokenUsageToOtelMetricsJson([histRow()], [tokenRow({ input_tokens: 40 })], 0, 60, 'marveen', { serviceInstanceId: 'inst-1' })
+    const out = tokenUsageToOtelMetricsJson([histRow()], [tokenRow({ input_tokens: 40 })], 0, 60, 'fleet', { serviceInstanceId: 'inst-1' })
     expect(out.resourceMetrics[0].resource.attributes.find(a => a.key === 'service.instance.id')?.value.stringValue).toBe('inst-1')
   })
 })
@@ -398,7 +398,7 @@ describe('tokenUsageToOtelMetricsJson: marveen.gen_ai.client.token.usage.other',
 })
 
 describe('spansToOtelJson: GenAI semantic conventions', () => {
-  const exportOne = (s: OtelSpan, opts = {}) => spansToOtelJson([s], 'marveen', { serviceInstanceId: 'inst-1', ...opts }).resourceSpans[0].scopeSpans[0].spans[0] as Json
+  const exportOne = (s: OtelSpan, opts = {}) => spansToOtelJson([s], 'fleet', { serviceInstanceId: 'inst-1', ...opts }).resourceSpans[0].scopeSpans[0].spans[0] as Json
   const keys = (s: Json) => s.attributes.map((a: Json) => a.key)
   const val = (s: Json, key: string) => {
     const v = s.attributes.find((a: Json) => a.key === key)?.value

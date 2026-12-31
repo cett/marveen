@@ -165,7 +165,7 @@ export function exportAgentBundle(
   opts: { includeSecrets?: boolean; exportedBy?: string; exportedAt?: string } = {},
 ): BundleManifest {
   const includeSecrets = opts.includeSecrets === true
-  const stage = makeTempDir('marveen-agent-export-')
+  const stage = makeTempDir('fleet-agent-export-')
   try {
     const stageAgentDir = join(stage, 'agent')
     stageAgentForExport(name, stageAgentDir, includeSecrets)
@@ -254,7 +254,7 @@ export function importAgentBundle(
   opts: { overrideName?: string; overwrite?: boolean; resolveDest?: (name: string) => string } = {},
 ): ImportResult {
   const resolveDest = opts.resolveDest ?? agentDir
-  const work = makeTempDir('marveen-agent-import-')
+  const work = makeTempDir('fleet-agent-import-')
   try {
     const bundlePath = join(work, 'bundle.tar.gz')
     writeFileSync(bundlePath, bundle)
@@ -334,7 +334,7 @@ export function exportAllAgentsBundle(
   opts: { includeSecrets?: boolean; exportedBy?: string; exportedAt?: string } = {},
 ): FleetBundleManifest {
   const includeSecrets = opts.includeSecrets === true
-  const stage = makeTempDir('marveen-fleet-export-')
+  const stage = makeTempDir('fleet-export-')
   try {
     const agentsRoot = join(stage, 'agents')
     mkdirSync(agentsRoot, { recursive: true })
@@ -402,7 +402,7 @@ export function readFleetManifest(extractedRoot: string): FleetBundleManifest {
 // endpoint accept either format. Throws on a non-extractable / manifest-less
 // archive (same operator-facing wording as the full importers).
 export function peekBundleKind(bundle: Buffer): 'agent' | 'fleet' {
-  const work = makeTempDir('marveen-bundle-peek-')
+  const work = makeTempDir('fleet-bundle-peek-')
   try {
     const bundlePath = join(work, 'bundle.tar.gz')
     writeFileSync(bundlePath, bundle)
@@ -443,7 +443,7 @@ export function importAllAgentsBundle(
   opts: { overwrite?: boolean; resolveDest?: (name: string) => string } = {},
 ): FleetImportResult {
   const resolveDest = opts.resolveDest ?? agentDir
-  const work = makeTempDir('marveen-fleet-import-')
+  const work = makeTempDir('fleet-import-')
   try {
     const bundlePath = join(work, 'bundle.tar.gz')
     writeFileSync(bundlePath, bundle)

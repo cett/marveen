@@ -1349,7 +1349,7 @@ async function attemptFireTask(
       // Target the RUNNING agent's own bound channel, NOT the global
       // ALLOWED_CHAT_ID. The latter is the main/admin chat; injecting it here
       // pointed every sub-agent's task result at the boss's chat instead of its
-      // own owner (e.g. attilamarveenja -> Papp Attila). The old "chat_id: 0"
+      // own owner. The old "chat_id: 0"
       // sentinel encoded the same intent, but the official Telegram plugin
       // rejects it (assertAllowedChat: "0" is never allowlisted), so the
       // binding is resolved to a CONCRETE id here at prompt-build time. No

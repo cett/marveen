@@ -54,12 +54,12 @@ const { ensureMainAgentIsolatedConfigDir, resolveMainAgentConfigDir, resolveMain
 //   explicit -- MAIN_AGENT_CONFIG_DIR, a dir the operator logged into by hand.
 //   rotated  -- (PR2c) store/claude-plans-state.json points the main agent at
 //               a registered plan. Also carries ITS OWN .credentials.json
-//               (design 6.5/4: every plan is a real, already-logged-in dir),
+//               (every plan is a real, already-logged-in dir),
 //               so it needs the exact same "do not inject the fleet token"
 //               handling as `explicit` -- see resolveMainAgentRotatedConfigDir.
 //   isolated -- the credential-less flotta dir, needs the fleet setup-token.
 // Precedence: explicit wins outright (it is a deliberate, permanent identity
-// choice, never part of the rotation pool -- design 6.2). Rotated wins over
+// choice, never part of the rotation pool). Rotated wins over
 // plain isolated because a recorded rotation is a stronger, more specific
 // signal than the generic flotta fallback.
 const explicit = resolveMainAgentConfigDir()
