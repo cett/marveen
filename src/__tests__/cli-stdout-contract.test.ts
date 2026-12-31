@@ -52,8 +52,8 @@ describe('agent-tokens stdout is only its result', () => {
   // No PostgreSQL URL in the child: the tool is PostgreSQL-only, so it refuses before it reads anything. The rows
   // themselves (the tab-separated check lines, the list) are pinned on PostgreSQL in pg/agent-tokens-cli.pg.test.ts.
   function cli(args: string[]) {
-    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir }
-    delete env.MARVEEN_PG_URL
+    const env: NodeJS.ProcessEnv = { ...process.env, FLEET_STORE_DIR: storeDir }
+    delete env.FLEET_PG_URL
     return spawnSync(TSX, ['scripts/agent-tokens.ts', ...args], { cwd: ROOT, encoding: 'utf-8', env })
   }
 
@@ -61,13 +61,13 @@ describe('agent-tokens stdout is only its result', () => {
     const r = cli(['check'])
     expect(r.status, r.stderr).toBe(1)
     expect(r.stdout).toBe('')
-    expect(r.stderr).toContain('MARVEEN_PG_URL')
+    expect(r.stderr).toContain('FLEET_PG_URL')
   })
 
   it('list without a PostgreSQL URL refuses: nothing on stdout, the reason on stderr', () => {
     const r = cli(['list'])
     expect(r.status, r.stderr).toBe(1)
     expect(r.stdout).toBe('')
-    expect(r.stderr).toContain('MARVEEN_PG_URL')
+    expect(r.stderr).toContain('FLEET_PG_URL')
   })
 })
