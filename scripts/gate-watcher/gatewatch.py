@@ -921,7 +921,7 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         out('Figyelt lista: bekerül: %s' % clean(display(prefix + ':' + rel)))
     for prefix, rel in sorted(old_watch - new_watch):
         out('Figyelt lista: kikerül: %s' % clean(display(prefix + ':' + rel)))
-    if baseline and any(key.endswith('#hooks') for key, _ in diffs):
+    if any(key.endswith('#hooks') for key, _ in diffs):
         for project, cmd in sorted(set(commands)):
             out('Hook-parancs: %s' % clean(cmd))
     for key, kind in diffs:
@@ -1049,7 +1049,7 @@ def load_config(install_dir=INSTALL_DIR, log_path=LOG_PATH, now=time.time):
 
 
 # Base files that may be missing on a machine: their absence is recorded, and their later appearance is new.
-OPTIONAL_REPO = ('store/egress-vendor-hosts.json',)
+OPTIONAL_REPO = ('store/egress-vendor-hosts.json', 'store/outgoing-copy-gate-rules.json')
 
 
 def repo_problems(repo):

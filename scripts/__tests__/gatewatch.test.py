@@ -909,13 +909,30 @@ class RoundThree(Fixture):
         self.clock[0] += 6 * 60
         self.assertEqual(self.check(), [])
 
-    def test_first_approval_shows_names_and_hashes_not_content(self):
+    def test_first_approval_shows_names_and_hashes_not_content_but_keeps_hooks_and_warnings(self):
         os.remove(os.path.join(self.inst, gw.BASELINE_FILE))
+        Discovery.set_hooks(self, 'python3 "$CLAUDE_PROJECT_DIR"/scripts/none/x.py')
         rc, lines = self.approve(answer="nem")
         out = "\n".join(lines)
         self.assertNotIn("content of", out)
         self.assertIn("scripts/hooks/a.py", out)
         self.assertIn("sha256", out)
+        self.assertIn("Hook-parancs: ", out)
+        self.assertIn("FIGYELEM: hiányzó fájl a hook-láncban", out)
+
+    def test_later_approval_always_shows_the_full_diff(self):
+        write(self.repo, "scripts/hooks/a.py", "LATER-LINE-Q\n")
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("+LATER-LINE-Q", lines)
+        self.assertIn("-print(1)", lines)
+
+    def test_outgoing_rules_file_is_optional_too(self):
+        os.remove(os.path.join(self.repo, "store/outgoing-copy-gate-rules.json"))
+        self.assertEqual(gw.repo_problems(self.repo), [])
+        rc, lines = self.approve()
+        self.assertEqual(rc, 0)
+        self.assertIn("store/outgoing-copy-gate-rules.json", "\n".join(lines))
+        self.assertIn("store/outgoing-copy-gate-rules.json", json.dumps(json.loads(self.baseline_text())["absent"]))
 
     def test_missing_optional_store_file_is_not_a_blocker_and_its_appearance_is_new(self):
         egress = os.path.join(self.repo, "store/egress-vendor-hosts.json")
