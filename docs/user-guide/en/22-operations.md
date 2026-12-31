@@ -74,6 +74,8 @@ The updater runs: `git pull` (fast-forward only), `npm install`, TypeScript comp
 
 **Automatic rollback:** if the dashboard does not respond within 20 seconds after restart, the updater automatically reverts to the previous commit and restarts again.
 
+The Updates view (version status, changelog grouping, branch drift warning) is described in [17 - Updates](17-updates.md).
+
 ### Update options
 
 ```bash

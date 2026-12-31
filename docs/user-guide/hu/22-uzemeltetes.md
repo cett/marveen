@@ -74,6 +74,8 @@ A frissítő elvégzi: `git pull` (fast-forward only), `npm install`, TypeScript
 
 **Automatikus visszaállás (rollback):** ha a fordítás vagy az újraindítás után a dashboard nem válaszol 20 másodpercen belül, a frissítő automatikusan visszaállítja a korábbi commit-ot és újraindít.
 
+A Frissítések nézet (verzió-állapot, changelog-csoportosítás, ág-eltérés figyelmeztetés) leírása a [17 - Frissítések](17-frissitesek.md) fejezetben található.
+
 ### Frissítési opciók
 
 ```bash
