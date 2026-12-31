@@ -38,7 +38,7 @@ read -r -d '' DIRECTIVE <<'EOF' || true
 [memoria-heartbeat] Ideje a periodikus memoria-heartbeatednek. Vegezd el a sajat agent_id-ddel:
 1) Nezd at az elmult idoszak munkadat. Ha volt fontos dontes, preferencia, tanulsag vagy szakmai minta, mentsd el a /api/memories-be (category: hot/warm/cold/shared). Elotte keress ra, ne duplikalj.
 2) Skill-reflexio: ha volt 5+ tool-hivasos komplex feladat, hiba->recovery, vagy gazdai korrekcio, generalj vagy patch-elj skillt (a sajat mappadban), majd index-regen.
-3) Ha nincs erdemi uj info, maradj csendben -- ez hatter-karbantartas, NE irj Jonasnak, csak ha tenyleg surgos.
+3) Ha nincs erdemi uj info, maradj csendben -- ez hatter-karbantartas, NE irj a gazdadnak, csak ha tenyleg surgos.
 EOF
 
 # Fan-out quota guard. The per-task quota gate sees ONE gate decision, but this sweep
