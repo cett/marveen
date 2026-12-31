@@ -776,10 +776,18 @@ class DiscoveryEdges(Fixture):
         rc, lines = self.approve(answer="nem")
         self.assertIn("csomag, nem követjük: pkg", "\n".join(lines))
 
-    def test_unfollowed_operand_is_a_warning(self):
-        Discovery.set_hooks(self, "python3 scripts/hooks/a.py extra-operand")
+    def test_code_given_to_an_interpreter_option_is_a_warning(self):
+        Discovery.set_hooks(self, "python3 -m extra_module")
         rc, lines = self.approve(answer="nem")
-        self.assertIn("hook-parancs nem követett operandus: extra-operand", "\n".join(lines))
+        self.assertIn("hook-parancs nem követett operandus: extra_module", "\n".join(lines))
+
+    def test_plain_words_and_dev_null_are_not_warnings(self):
+        Discovery.set_hooks(self, "echo hello && node scripts/hooks/a.py --mode fast 2>/dev/null")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertNotIn("nem követett operandus: hello", out)
+        self.assertNotIn("nem követett operandus: node", out)
+        self.assertNotIn("nem követett operandus: /dev/null", out)
 
 
 class PendingDisplayed(Fixture):
@@ -816,6 +824,34 @@ class PendingDisplayed(Fixture):
         rc = gw.approve(self.cfg, True, ["zsh"], input_fn=change_hash_during_prompt, out=lambda _l: None)
         self.assertEqual(rc, 0)
         self.assertEqual(gw.load_state(self.cfg)["pending"], [["repo:scripts/hooks/a.py", "megváltozott", "h9"]])
+
+    def test_check_during_the_prompt_does_not_leave_a_false_restored_alert(self):
+        write(self.repo, "scripts/hooks/a.py", "during the prompt\n")
+        path = os.path.join(self.inst, gw.STATE_FILE)
+
+        def check_during_prompt(_prompt):
+            # The gap holds, so the check keeps the change pending instead of sending it.
+            state = gw.load_state(self.cfg)
+            state["last_send_ts"] = self.clock[0]
+            gw.write_private(path, state)
+            gw.run_check(self.cfg)
+            return "igen"
+
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=check_during_prompt, out=lambda _l: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(gw.load_state(self.cfg)["pending"], [])
+        self.clock[0] += 6 * 60
+        self.assertEqual(self.check(), [])
+
+    def test_sent_items_are_not_listed_as_unsent(self):
+        path = os.path.join(self.inst, gw.STATE_FILE)
+        state = gw.load_state(self.cfg)
+        state["pending"] = [["repo:scripts/hooks/a.py", "megváltozott", "h1"]]
+        state["last_digest"] = gw.sha(gw.canon(state["pending"]))
+        gw.write_private(path, state)
+        lines = []
+        gw.approve(self.cfg, True, ["zsh"], input_fn=lambda _p: "nem", out=lines.append)
+        self.assertFalse(any("Függő (még nem küldött)" in line for line in lines), lines)
 
     def test_approve_removes_only_the_items_it_showed(self):
         path = os.path.join(self.inst, gw.STATE_FILE)

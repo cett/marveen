@@ -558,25 +558,31 @@ def discover(cfg, commands):
     warnings = []
     extras = set()
     queue = []
+    CODE_OPTS = ('-m', '-c', '-e', '-r', '--require', '--import', '--loader')
     for project, cmd in sorted(set(commands)):
         # Quotes are dropped first, so "$CLAUDE_PROJECT_DIR"/x.py is one path, not /x.py.
         toks = HOOK_PATH_RE.findall(cmd.replace('"', '').replace("'", ''))
         if not toks:
             warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
-        # The executable, every operand and every redirection target that is not a watched file warns.
+        # Warns on the executable, on a path-like operand or redirection target, and on code given to an
+        # interpreter option (-c, -m, ...), when it is not a watched file. Plain words are not warned about.
         parts = cmd.split()
         if parts:
             exe = parts[0].strip('"\'')
             if ('/' in exe or exe[:1] in ('.', '~')) and not HOOK_PATH_RE.fullmatch(exe):
                 warnings.append('hook-parancs nem követett végrehajtható: %s' % clean(exe))
+        prev = None
         for arg in parts[1:]:
-            if arg.startswith('-'):
+            code_operand = prev in CODE_OPTS
+            prev = arg
+            if arg.startswith('-') and not code_operand:
                 continue
             for piece in re.split(r'[;|&()<>]+', arg):
                 piece = piece.strip('"\'')
-                if not piece or piece.isdigit():
+                if not piece or piece.isdigit() or piece == '/dev/null':
                     continue
-                if not HOOK_PATH_RE.fullmatch(piece):
+                path_like = '/' in piece or piece[:1] in ('.', '~')
+                if (path_like or code_operand) and not HOOK_PATH_RE.fullmatch(piece):
                     warnings.append('hook-parancs nem követett operandus: %s' % clean(piece))
         for tok in toks:
             found = _resolve_token(cfg, project, tok, warnings)
@@ -952,7 +958,11 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     list_changed = bool(new_watch ^ old_watch)
     pending = load_state(cfg).get('pending', [])
     shown = set(_pending_item(item) for item in pending)
-    for item in pending:
+    # Pending items are re-added on every run while the deviation lasts. They count as unsent only when
+    # the digest of the list differs from the digest of the last alert that went out.
+    saved = load_state(cfg)
+    unsent = [] if pending and sha(canon(pending)) == saved.get('last_digest') else pending
+    for item in unsent:
         out('Függő (még nem küldött): %s: %s' % (clean(display(item[0])), clean(item[1])))
     if not diffs and not rchg and not list_changed and not pending and baseline:
         out('Nincs eltérés a jóváhagyotthoz képest.')
@@ -971,9 +981,12 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
         state = load_state(cfg)
         state['last_digest'] = None
         state['last_alert_ts'] = 0
-        # Only the items shown above are approved; anything a concurrent check added meanwhile stays.
-        # An item whose hash changed during the prompt is a different item and stays pending.
-        state['pending'] = [x for x in state.get('pending', []) if _pending_item(x) not in shown]
+        # The approved snapshot is the new baseline. A pending item whose content is in it is approved, so
+        # it goes, whether it was shown or a check added it during the prompt. An item whose content is not
+        # in the snapshot changed after it, and stays for the next check.
+        approved = dict((k, e.get('sha256')) for k, e in entries.items())
+        state['pending'] = [x for x in state.get('pending', [])
+                            if _pending_item(x) not in shown and approved.get(x[0]) != _pending_item(x)[2]]
         _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
         write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')
