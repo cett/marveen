@@ -118,6 +118,7 @@ const CALLEES: Record<string, { calls: number; lastArg: (a: string) => boolean }
   mergeEgressAllowlistEntries: { calls: 1, lastArg: (a) => a === 'tx' },
   seedSkillIfAbsent: { calls: 1, lastArg: (a) => a === 'tx' },
   enabledLocalTenantIds: { calls: 1, lastArg: (a) => a === 'tx' },
+  fleetRowIdExists: { calls: 1, lastArg: (a) => a === 'tx' },
 }
 
 describe('the body of the fleet import transaction', () => {

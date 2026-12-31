@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet import: a kanban card listed before its parent
+
+- A fleet file may list a kanban card before its parent. The restore now writes the parent first, whatever the order of the file, where before the child's foreign key rolled the whole restore back. A card whose parent is neither in the file nor on this host, or that stands on a cycle of parents, goes in without a parent, and the import logs those card ids.
+
 ### The context guard reads a just-compacted session at its compacted size
 
 - After a compaction and before the next turn's usage line, the context-token reading is the compaction's post-size, or unmeasurable when the compaction records none. Before, it was the usage from before the compaction, which read near 100% and could make the guard restart or hand off a session that had just been compacted. Readings with a usage line after the compaction are unchanged.
