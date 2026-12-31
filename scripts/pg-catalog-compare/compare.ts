@@ -98,6 +98,8 @@ export interface CompareReport {
   problems: string[]
   /** sections that were not read: a run with any of them is not a full match, even when `ok` */
   skipped: SectionName[]
+  /** seed rows of A that the declared removals took out (shown as a count and the hash, never as content) */
+  removed: DeclaredRemoval[]
 }
 
 /**
@@ -113,12 +115,46 @@ export interface DeclaredReplacement {
   reason: string
 }
 
+/**
+ * A declared removal of one seed row of A (a row B must not carry, e.g. a private value). The row is found by its key
+ * and the sha16 of its text in A; exactly one such row is removed. The content is never in the map, only its hash.
+ */
+export interface DeclaredRemoval {
+  section: 'seed-rows'
+  key: string
+  sha16: string
+  reason: string
+}
+
 export interface CompareOptions {
   renames?: RenameEntry[]
   replacements?: DeclaredReplacement[]
+  removed?: DeclaredRemoval[]
   expectedEmpty?: Partial<Record<SectionName, string>>
   /** sections that were not read (catalog-only): skipped, not compared, not an empty-section problem */
   skipped?: SectionName[]
+}
+
+/** Removes the declared seed rows from A's reading. A removal that matches no single row of A is a problem (stale). */
+export function applyRemovals(
+  reading: CatalogReading,
+  removals: DeclaredRemoval[],
+): { reading: CatalogReading; problems: string[]; applied: DeclaredRemoval[] } {
+  const problems: string[] = []
+  const applied: DeclaredRemoval[] = []
+  let current: CatalogReading = reading
+  for (const r of removals) {
+    const rows = current[r.section] ?? []
+    const hits = rows.filter((row) => row.key === r.key && sha16(row.value) === r.sha16)
+    if (hits.length !== 1) {
+      problems.push(`declared removal ${r.section} ${r.key} (sha16 ${r.sha16}): ${hits.length} row(s) in A (need exactly 1): stale or wrong declaration`)
+      continue
+    }
+    const first = rows.indexOf(hits[0]!)
+    current = { ...current, [r.section]: rows.filter((_, i) => i !== first) }
+    applied.push(r)
+  }
+  return { reading: current, problems, applied }
 }
 
 /** Applies the declared replacements to A's reading. A replacement that matches no single row of A is a problem. */
@@ -207,10 +243,12 @@ function emptyReading(): CatalogReading {
 export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: CompareOptions = {}): CompareReport {
   const expectedEmpty = opts.expectedEmpty ?? EXPECTED_EMPTY
   const skipped = opts.skipped ?? []
-  const renamed0 = applyRenames(a, opts.renames ?? [], skipped)
+  // removals first, on A's own text: their hash is the hash of the row as A holds it
+  const removal = applyRemovals(a, opts.removed ?? [])
+  const renamed0 = applyRenames(removal.reading, opts.renames ?? [], skipped)
   const replaced = applyReplacements(renamed0.reading, opts.replacements ?? [])
   const renamed = { reading: replaced.reading, uses: renamed0.uses, problems: [...renamed0.problems, ...replaced.problems] }
-  const problems: string[] = [...renamed.problems]
+  const problems: string[] = [...removal.problems, ...renamed.problems]
   const sections: SectionReport[] = []
   const bReading = b ?? emptyReading()
 
@@ -261,6 +299,7 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
     renameUses: renamed.uses,
     problems,
     skipped: [...skipped],
+    removed: removal.applied,
   }
 }
 
@@ -301,6 +340,7 @@ export function formatReport(report: CompareReport): string {
     const note = u.unchecked ? ' (not checked: its section was skipped)' : ''
     lines.push(`rename ${u.entry.from} -> ${u.entry.to} (${u.entry.section}): ${u.occurrences} match(es) in A${note}; reason: ${u.entry.reason}`)
   }
+  for (const r of report.removed) lines.push(`removed ${r.key} (sha16 ${r.sha16}): declared, not carried over; reason: ${r.reason}`)
   for (const p of report.problems) lines.push(`PROBLEM: ${p}`)
   if (!report.ok) lines.push('RESULT: FAILED')
   else if (report.skipped.length > 0) lines.push('RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)')

@@ -97,7 +97,7 @@ async function main(): Promise<number> {
     return 2
   }
   try {
-    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements, catalogOnly })
+    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements, removed: declared.removed, catalogOnly })
     console.log(formatReport(c.report))
     console.log(notesText('A', c.notesA))
     console.log(notesText('B', c.notesB))
