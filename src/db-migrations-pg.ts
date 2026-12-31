@@ -152,6 +152,14 @@ export interface PgSchemaClassification {
   appliedMax: number
 }
 
+/**
+ * sha256 of the OLD version 1 file (the 15-file chain's 0001, as it is on develop before the baseline). A constant on
+ * purpose: the refusal of the old chain must name that chain, whatever this build ships as version 1. Pinned by the cell
+ * "the old constant is the checksum of the chain's 0001" (db-migrations-old-chain.test.ts); that cell is transitional and
+ * goes with the old chain in the switch-window commit.
+ */
+export const OLD_CHAIN_V1_CHECKSUM = 'cce83b15e03792e68f130060f6e2d67ee6830fd758513795dcd614bf50a336ed'
+
 /** Classifies the applied rows against the shipped files. Pure: no database, no throw. */
 export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, AppliedRow>): PgSchemaClassification {
   const byVersion = new Map(files.map((f) => [f.version, f]))
@@ -160,13 +168,19 @@ export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, 
   const shippedMax = Math.max(0, ...files.map((f) => f.version))
   const appliedMax = Math.max(0, ...applied.keys())
   const base = { orphans, missing, shippedMax, appliedMax }
-  // The signature of an OLD chain under a NEW baseline: this build ships a file 1 whose checksum differs from the applied
-  // row 1, and the database has applied versions this build does not ship. Without this check the answer would be "a
-  // migration is immutable", which tells the operator nothing about what to do. This refusal names the situation; no
-  // override applies, and nothing is written.
+  // The signature of an OLD chain under a NEW baseline. The refusal fires only when BOTH hold: the database's applied
+  // version 1 is the old 0001 (the constant below), and the file this build ships as version 1 is something else. A
+  // database whose version 1 equals the shipped one starts normally, whatever else the build ships (so the live database
+  // keeps starting while the old chain is shipped). Without this check the answer would be "a migration is immutable",
+  // which tells the operator nothing about what to do. This refusal names the situation; no override applies, and nothing
+  // is written.
   const first = byVersion.get(1)
   const firstApplied = applied.get(1)
-  if (first && firstApplied && firstApplied.checksum !== first.checksum && orphans.length > 0) {
+  if (
+    first && firstApplied &&
+    firstApplied.checksum === OLD_CHAIN_V1_CHECKSUM &&
+    first.checksum !== OLD_CHAIN_V1_CHECKSUM
+  ) {
     return {
       ...base,
       state: 'DIVERGED',

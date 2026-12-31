@@ -3,7 +3,7 @@
 // relations and the functions of the database are the same before and after the refusal.
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { applyPgMigrations } from '../../db-migrations-pg.js'
+import { applyPgMigrations, DEFAULT_PG_MIGRATIONS_DIR } from '../../db-migrations-pg.js'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 
 const CANDIDATE_DIR = fileURLToPath(new URL('../fixtures/pg-baseline-candidate', import.meta.url))
@@ -29,6 +29,14 @@ async function fingerprint(): Promise<string> {
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('public', 'app')`)
   return JSON.stringify({ versions: versions.rows, relations: relations.rows, functions: functions.rows })
 }
+
+describe('C1: the rule is version 1 against version 1', () => {
+  it('the old chain under the shipped old chain STARTS (the live situation): no refusal, nothing written', async () => {
+    const before = await fingerprint()
+    await applyPgMigrations(db.ownerPool, { dir: DEFAULT_PG_MIGRATIONS_DIR })
+    expect(await fingerprint()).toBe(before)
+  })
+})
 
 describe('the old chain under a new baseline', () => {
   it('is refused by name, and nothing is written', async () => {

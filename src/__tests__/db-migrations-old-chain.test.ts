@@ -7,6 +7,7 @@ import {
   classifyPgSchema,
   DEFAULT_PG_MIGRATIONS_DIR,
   loadPgMigrationFiles,
+  OLD_CHAIN_V1_CHECKSUM,
   type AppliedRow,
 } from '../db-migrations-pg.js'
 
@@ -31,6 +32,23 @@ describe('classifyPgSchema: the old chain under a new baseline', () => {
     expect(c.problem).toContain('No override applies')
     expect(c.problem).not.toContain('immutable')
     expect(c.orphans).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+  })
+
+  it('C1, case 1: old v1 applied and old v1 shipped (the live situation): the database starts, no refusal', () => {
+    const c = classifyPgSchema(loadPgMigrationFiles(DEFAULT_PG_MIGRATIONS_DIR), chainApplied())
+    expect(c.state).toBe('CURRENT')
+    expect(c.problem).toBeUndefined()
+  })
+
+  it('C1, case 2: old v1 applied and a NEW v1 shipped, with no other applied row: refused by name (the rule is v1 vs v1)', () => {
+    const applied = new Map<number, AppliedRow>([[1, { version: 1, checksum: OLD_CHAIN_V1_CHECKSUM }]])
+    const c = classifyPgSchema(loadPgMigrationFiles(CANDIDATE_DIR), applied)
+    expect(c.state).toBe('DIVERGED')
+    expect(c.problem).toContain('this database holds the old migration chain')
+  })
+
+  it('the old constant is the checksum of the chain\'s 0001 (a stale constant fails here; transitional, with the old chain)', () => {
+    expect(loadPgMigrationFiles(DEFAULT_PG_MIGRATIONS_DIR)[0]!.checksum).toBe(OLD_CHAIN_V1_CHECKSUM)
   })
 
   it('an edited first file with NO applied orphans keeps the immutability message (it is not the old chain)', () => {
