@@ -37,7 +37,7 @@ beforeAll(async () => {
   await db.pool.query("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('c-parent', 'agent-a', 'note', $1)", [NOW])
   await db.pool.query("INSERT INTO labels (id, name, color, created_at, tenant_id) VALUES ('lbl-c', 'c', '#000000', $1, 'tenant-x') ON CONFLICT DO NOTHING", [NOW])
   await db.pool.query("INSERT INTO kanban_card_labels (card_id, label_id, created_at) VALUES ('c-parent', 'lbl-c', $1)", [NOW])
-  await db.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('i-parent', 'i', $1, $1, 'tenant-x')", [NOW])
+  await db.pool.query("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ('i-parent', 'i', 'test', $1, $1, 'tenant-x')", [NOW])
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('i-parent', 'agent-a', 'note', $1)", [NOW])
   await db.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('i-parent', 'open', 'agent-a', $1)", [NOW])
   await db.pool.query(
@@ -126,7 +126,7 @@ describe('the migration guard: a database at schema 0009 with one orphan row ref
     // Each table gets a LIVE parent and one valid child (neither may be counted) before its one orphan. An empty table would let
     // a guard that counts every row, or none, pass; with the live child in the table the count must be exactly the orphan.
     await db.pool.query("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('live-card', 'live', 'planned', 'normal', 1, 1, 'default') ON CONFLICT DO NOTHING")
-    await db.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 1, 1, 'default') ON CONFLICT DO NOTHING")
+    await db.pool.query("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 'test', 1, 1, 'default') ON CONFLICT DO NOTHING")
     await db.pool.query("INSERT INTO skill_revisions (id, skill_id, tenant_id, seq, action, author_kind) VALUES (903, 'skill-live', 'default', 1, 'create', 'agent') ON CONFLICT DO NOTHING")
     const live: Record<string, string | number> = {
       kanban_card_events: 'live-card', kanban_card_labels: 'live-card', kanban_comments: 'live-card',
@@ -167,7 +167,7 @@ describe('the real migration runner, as the owner under forced row-level securit
     try {
       await backTo0009(fresh)
       await fresh.pool.query("INSERT INTO kanban_cards (id, title, status, priority, created_at, updated_at, tenant_id) VALUES ('live-card', 'live', 'planned', 'normal', $1, $1, 'default')", [NOW])
-      await fresh.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', $1, $1, 'default')", [NOW])
+      await fresh.pool.query("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 'test', $1, $1, 'default')", [NOW])
       await fresh.pool.query("INSERT INTO skill_revisions (id, skill_id, tenant_id, seq, action, author_kind) VALUES (903, 'skill-live', 'default', 1, 'create', 'agent')")
       const parents: Record<string, string | number> = {
         kanban_card_events: 'live-card', kanban_card_labels: 'live-card', kanban_comments: 'live-card',
@@ -194,7 +194,7 @@ describe('the real migration runner, as the owner under forced row-level securit
     try {
       await backTo0009(fresh)
       // a live parent and a valid child in the same table: only the orphan may be counted
-      await fresh.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 1, 1, 'default') ON CONFLICT DO NOTHING")
+      await fresh.pool.query("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ('live-idea', 'live', 'test', 1, 1, 'default') ON CONFLICT DO NOTHING")
       await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('live-idea', 'open', 'agent-a', $1)", [NOW])
       await fresh.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('ghost-idea', 'open', 'agent-a', $1)", [NOW])
       await expect(applyPgMigrations(fresh.ownerPool, { dir: upTo0010Dir })).rejects.toThrow(/migration 0010 refused: 1 orphan row\(s\) in idea_status_log,/)

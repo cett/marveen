@@ -30,7 +30,7 @@ const uid = (prefix: string): string => `${prefix}-${process.pid}-${++seq}-${Mat
 
 async function newMemory(): Promise<number> {
   const r = await db.pool.query(
-    "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at) VALUES ('chat-a', $1, 'semantic', 1, 1) RETURNING id",
+    "INSERT INTO memories (chat_id, content, sector, agent_id, created_at, accessed_at) VALUES ('chat-a', $1, 'semantic', 'agent-a', 1, 1) RETURNING id",
     [`memory ${uid('m')}`],
   )
   return Number(r.rows[0]?.id)

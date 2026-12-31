@@ -166,7 +166,7 @@ async function leftovers(): Promise<string[]> {
 async function insertMemories(n: number, tag: string): Promise<void> {
   for (let i = 0; i < n; i++) {
     await live.pool.query(
-      "INSERT INTO memories (chat_id, content, sector, created_at, accessed_at) VALUES ('chat-a', $1, 'semantic', 1700000000, 1700000000)",
+      "INSERT INTO memories (chat_id, content, sector, agent_id, created_at, accessed_at) VALUES ('chat-a', $1, 'semantic', 'agent-a', 1700000000, 1700000000)",
       [`${tag}-${i}`])
   }
 }

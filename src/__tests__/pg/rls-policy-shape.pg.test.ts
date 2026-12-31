@@ -75,8 +75,8 @@ beforeEach(async () => {
   await q(`INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES
     ('shape-a', 'shape-c-a', 'x', 1), ('shape-b', 'shape-c-b', 'x', 1), ('shape-m', 'shape-c-m', 'x', 1), ('shape-e', 'shape-c-e', 'x', 1)`)
   const m = async (t: string, n: string): Promise<number> =>
-    (await q(`INSERT INTO memories (chat_id, content, sector, created_at, accessed_at, tenant_id)
-      VALUES ('chat-x', 'shape-${n}', 'semantic', 1, 1, '${t}') RETURNING id`) as unknown as { rows: Array<{ id: number }> }).rows[0].id
+    (await q(`INSERT INTO memories (chat_id, content, sector, agent_id, created_at, accessed_at, tenant_id)
+      VALUES ('chat-x', 'shape-${n}', 'semantic', 'agent-a', 1, 1, '${t}') RETURNING id`) as unknown as { rows: Array<{ id: number }> }).rows[0].id
   mem = { a1: await m('tenant-a', 'a1'), a2: await m('tenant-a', 'a2'), b1: await m('tenant-b', 'b1') }
   await q(`INSERT INTO memory_links (src_id, dst_id, link_type) VALUES
     (${mem.a1}, ${mem.a2}, 'explicit'), (${mem.a1}, ${mem.b1}, 'explicit'), (${mem.b1}, ${mem.b1}, 'explicit')`)

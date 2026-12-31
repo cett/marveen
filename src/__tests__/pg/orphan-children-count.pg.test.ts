@@ -21,7 +21,7 @@ beforeAll(async () => {
   await db.pool.query("INSERT INTO kanban_card_events (card_id, to_status, actor, created_at) VALUES ('g0c-live', 'planned', 'agent-a', $1)", [NOW])
   await db.pool.query("INSERT INTO kanban_card_events (card_id, to_status, actor, created_at) VALUES ('g0c-gone', 'planned', 'agent-a', $1)", [NOW])
   await db.pool.query("INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES ('g0c-gone', 'agent-a', 'orphan', $1)", [NOW])
-  await db.pool.query("INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ('g0c-idea', 'live', $1, $1, 'tenant-x')", [NOW])
+  await db.pool.query("INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ('g0c-idea', 'live', 'test', $1, $1, 'tenant-x')", [NOW])
   await db.pool.query("INSERT INTO idea_status_log (idea_id, to_status, actor, created_at) VALUES ('g0c-idea-gone', 'new', 'agent-a', $1)", [NOW])
   await bootPgBackend({ url: db.appUrl })
 })
