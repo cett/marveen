@@ -1,4 +1,4 @@
-// The marveen_fts configuration, the normalizer and the bytea wrapper (phase 3, c1). PostgreSQL only. The hit sets of the
+// The fleet_fts configuration, the normalizer and the bytea wrapper (phase 3, c1). PostgreSQL only. The hit sets of the
 // differential cells are literals: the sets FTS5 (unicode61) returned for the same docs and probes, recorded when the two
 // engines were still compared live. A change of the PostgreSQL side that moves a hit set fails here, and the literal says
 // what the old engine answered. The preflight is tested on throwaway databases (a missing extension, a non-UTF8 encoding).
@@ -7,7 +7,7 @@ import pg from 'pg'
 import { createPgTestDb, pgTestUrl, type PgTestDb } from '../helpers/pg-test-db.js'
 import { pgPreflight, PgPreflightError } from '../../db/pg/preflight.js'
 
-const CFG = "'public.marveen_fts'"
+const CFG = "'public.fleet_fts'"
 let db: PgTestDb
 const extra: PgTestDb[] = []
 

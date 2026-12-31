@@ -25,7 +25,7 @@ export function ftsTokens(query: string): string[] {
 // -- The queries on the generated tsvector of migration 0004 ------------------------------------------------------------
 
 /** The regconfig of the full-text search (migration 0003), as SQL text: a constant, never user input. */
-export const PG_FTS_CONFIG = "'public.marveen_fts'"
+export const PG_FTS_CONFIG = "'public.fleet_fts'"
 
 /**
  * Multiplier of the PostgreSQL rank: ts_rank is about 0..0.6, so an uncalibrated recency blend
