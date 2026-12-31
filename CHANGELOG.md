@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Provider API keys stay out of the process list
+
+- **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.
+
 ### The application takes its visible name from `product.json`
 
 `product.json` at the repository root now holds the display name and the repository URL; the values are unchanged. The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
