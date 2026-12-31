@@ -80,18 +80,21 @@ export async function isDeviceKeyRefused(deviceId: number): Promise<boolean> {
 }
 
 /**
- * An agent whose every tenant is disabled, asked when its token resolved to 'default'. That happens to the main agent of
- * a disabled tenant (the served set leaves the binding out, so it looks fleet-internal) and to an agent with a 'default'
- * context row: it belongs to the disabled tenant all the same. An agent with no tenant at all, or with one that is
- * enabled ('default' included), is not suspended, and the fleet's main agent never is (that would lock the owner out).
+ * An agent that was bound to a tenant and can act for none of them, asked when its token resolved to 'default'. That
+ * happens to the main agent of a disabled tenant (the served set leaves the binding out, so it looks fleet-internal), to
+ * an agent with a 'default' context row, and to an agent that was switched off for its tenants: taking access away must
+ * not widen it. A binding is active when it is a main-agent binding or a switched-on availability row of a tenant that is
+ * not disabled ('default' never is). Nothing is revoked: switching the row on again, or adding one for 'default', lets the
+ * agent back in. An agent that never had a binding is not suspended, and the fleet's main agent never is (that would lock
+ * the owner out).
  */
 export async function isAgentOfSuspendedTenantsOnly(agentId: string): Promise<boolean> {
   if (agentId === MAIN_AGENT_ID) return false
   return refuseOnFailure('agent', async () => {
-    const tenants = await dbx.all<{ id: string }>(
-      'SELECT id FROM tenants WHERE main_agent_id = ? UNION SELECT tenant_id FROM tenant_agent_availability WHERE agent_id = ? AND enabled = 1',
+    const bindings = await dbx.all<{ id: string; active: number }>(
+      'SELECT id, 1 AS active FROM tenants WHERE main_agent_id = ? UNION ALL SELECT tenant_id, enabled FROM tenant_agent_availability WHERE agent_id = ?',
       agentId, agentId)
-    for (const { id } of tenants) if (!await readSuspended(id)) return false
-    return tenants.length > 0
+    for (const { id, active } of bindings) if (Number(active) === 1 && !await readSuspended(id)) return false
+    return bindings.length > 0
   })
 }

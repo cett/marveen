@@ -31,6 +31,7 @@ import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '.
 import { resolveWriteTenant } from '../db/write-tenant.js'
 import { isAgentOfSuspendedTenantsOnly, isDeviceKeyRefused, isStreamSessionGone, isStreamTokenGone, isTenantSuspended } from '../db/tenant-suspension.js'
 import { logger } from '../logger.js'
+import { MAIN_AGENT_ID } from '../config.js'
 import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
 
@@ -182,6 +183,8 @@ export function requiresAuth(path: string, method: string): boolean {
 async function actsForSuspendedTenant(auth: AuthResult): Promise<boolean> {
   switch (auth.kind) {
     case 'token':
+      // The fleet's main agent is never locked out, also when its token resolves to a tenant it was enabled for.
+      if (auth.role === 'fleet_agent' && auth.agentId === MAIN_AGENT_ID) return false
       if (auth.role === 'fleet_agent' && auth.agentId && auth.tenantId === 'default') return isAgentOfSuspendedTenantsOnly(auth.agentId)
       return auth.tenantId !== undefined && isTenantSuspended(auth.tenantId)
     case 'session':
