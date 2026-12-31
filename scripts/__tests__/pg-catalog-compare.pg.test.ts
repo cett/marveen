@@ -326,7 +326,9 @@ describe('reading and the command line', () => {
     expect(message.length).toBeGreaterThan(0)
     expect(message).not.toContain('wrong-pw-catcmp-7')
     expect(message).not.toContain(badUrl)
-    expect(message).not.toContain(REAL_PASSWORD)
+    // The password in its URL form, not the bare word: a server error may name a user that is spelled like the
+    // password (CI: the user and the password are both "postgres"), and that is not a leak.
+    expect(message).not.toContain(`:${REAL_PASSWORD}@`)
   })
 
   it('the command line: no connection strings is exit 2', () => {
@@ -350,7 +352,7 @@ describe('reading and the command line', () => {
     const out = `${r.stdout}\n${r.stderr}`
     expect(r.status, out).toBe(0)
     expect(r.stdout).toContain('RESULT: OK')
-    expect(out).not.toContain(REAL_PASSWORD)
+    expect(out).not.toContain(`:${REAL_PASSWORD}@`)
     expect(out).not.toContain(ADMIN)
   }, 120_000)
 })
