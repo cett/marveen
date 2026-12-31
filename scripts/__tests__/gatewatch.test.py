@@ -283,6 +283,40 @@ class Secrets(Fixture):
         self.assertIn("küldés hiba", read(self.log))
 
 
+class SendPath(unittest.TestCase):
+    TOKEN = "TOKENMARK-123:ABC"
+
+    def test_invalid_url_error_text_with_the_token_never_escapes(self):
+        from http.client import InvalidURL
+
+        def opener(req):
+            # urllib reports a bad URL with the URL in the text, and the URL holds the token.
+            raise InvalidURL("URL can't contain control characters: " + req.full_url)
+
+        with self.assertRaises(gw.SendError) as ctx:
+            gw.telegram_send(self.TOKEN, "chat-x", "hello", opener=opener)
+        self.assertNotIn(self.TOKEN, str(ctx.exception))
+        self.assertEqual(str(ctx.exception), "hiba: InvalidURL")
+        self.assertIsNone(ctx.exception.__cause__)
+
+    def test_any_other_exception_from_the_send_path_is_a_generic_send_error(self):
+        def opener(req):
+            raise ValueError("leaked " + req.full_url)
+
+        with self.assertRaises(gw.SendError) as ctx:
+            gw.telegram_send(self.TOKEN, "chat-x", "hello", opener=opener)
+        self.assertNotIn(self.TOKEN, str(ctx.exception))
+
+    def test_request_construction_failure_is_a_generic_send_error(self):
+        import urllib.request as ur
+        from unittest import mock
+
+        with mock.patch.object(ur, "Request", side_effect=ValueError("bad " + self.TOKEN)):
+            with self.assertRaises(gw.SendError) as ctx:
+                gw.telegram_send(self.TOKEN, "chat-x", "hello", opener=lambda r: None)
+        self.assertNotIn(self.TOKEN, str(ctx.exception))
+
+
 class Approve(Fixture):
     def test_refuses_outside_a_terminal(self):
         before = self.baseline_text()
@@ -562,6 +596,12 @@ class ContentDiff(Fixture):
         self.assertIn("store/.claim-signing-key: megváltozott", out)
         self.assertNotIn("KEYMARK-9f3", out)
         self.assertNotIn("ENVMARK-77", out)
+        self.assertIn("(tartalom nincs megjelenítve)", out)
+
+    def test_a_file_name_with_a_marker_does_not_suppress_its_diff(self):
+        write(self.repo, "scripts/hooks/evil#env.py", "EVIL-LINE\n")
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("+EVIL-LINE", lines)
 
     def test_hooks_diff_is_indented_json_with_the_changed_command(self):
         write(self.repo, ".claude/settings.json", json.dumps({
@@ -644,6 +684,14 @@ class RootBranch(unittest.TestCase):
 
 
 class DiscoveryEdges(Fixture):
+    def test_unfollowed_executable_and_redirect_target_are_warnings(self):
+        Discovery.set_hooks(self, "/usr/local/bin/mytool --x", "python3 scripts/hooks/a.py > /tmp/gw-out.txt")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("hook-parancs nem követett végrehajtható: /usr/local/bin/mytool", out)
+        self.assertIn("hook-parancs nem követett operandus: /tmp/gw-out.txt", out)
+        self.assertNotIn("nem követett operandus: scripts/hooks/a.py", out)
+
     def test_home_variable_resolves_to_the_home_directory(self):
         write(self.home, "scripts/homehook.py", "print(3)\n")
         Discovery.set_hooks(self, "python3 $HOME/scripts/homehook.py")
@@ -673,6 +721,22 @@ class PendingDisplayed(Fixture):
         self.clock[0] += 6 * 60
         write(self.repo, "scripts/hooks/a.py", "second\n")
         self.assertEqual(len(self.check()), 1)
+
+    def test_item_whose_hash_changed_during_the_prompt_stays_pending(self):
+        path = os.path.join(self.inst, gw.STATE_FILE)
+        state = gw.load_state(self.cfg)
+        state["pending"] = [["repo:scripts/hooks/a.py", "megváltozott", "h1"]]
+        gw.write_private(path, state)
+
+        def change_hash_during_prompt(_prompt):
+            now = gw.load_state(self.cfg)
+            now["pending"] = [["repo:scripts/hooks/a.py", "megváltozott", "h9"]]
+            gw.write_private(path, now)
+            return "igen"
+
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=change_hash_during_prompt, out=lambda _l: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(gw.load_state(self.cfg)["pending"], [["repo:scripts/hooks/a.py", "megváltozott", "h9"]])
 
     def test_approve_removes_only_the_items_it_showed(self):
         path = os.path.join(self.inst, gw.STATE_FILE)

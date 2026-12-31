@@ -553,13 +553,21 @@ def discover(cfg, commands):
         toks = HOOK_PATH_RE.findall(cmd)
         if not toks:
             warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
-        # Every operand after the executable that is not a watched file is a warning, not a silent skip.
-        for arg in cmd.split()[1:]:
-            bare = arg.strip('"\'')
-            if not bare or bare.startswith('-') or set(bare) <= set(';|&()<>') or '<' in bare or '>' in bare:
+        # The executable, every operand and every redirection target that is not a watched file warns.
+        parts = cmd.split()
+        if parts:
+            exe = parts[0].strip('"\'')
+            if ('/' in exe or exe[:1] in ('.', '~')) and not HOOK_PATH_RE.fullmatch(exe):
+                warnings.append('hook-parancs nem követett végrehajtható: %s' % clean(exe))
+        for arg in parts[1:]:
+            if arg.startswith('-'):
                 continue
-            if not HOOK_PATH_RE.fullmatch(bare):
-                warnings.append('hook-parancs nem követett operandus: %s' % clean(bare))
+            for piece in re.split(r'[;|&()<>]+', arg):
+                piece = piece.strip('"\'')
+                if not piece or piece.isdigit():
+                    continue
+                if not HOOK_PATH_RE.fullmatch(piece):
+                    warnings.append('hook-parancs nem követett operandus: %s' % clean(piece))
         for tok in toks:
             found = _resolve_token(cfg, project, tok, warnings)
             if found is not None:
@@ -712,16 +720,17 @@ def telegram_send(token, chat_id, text, opener=None):
     """Raises SendError with a generic reason only: the token sits in the URL and never leaves this function."""
     url = 'https://api.telegram.org/bot%s/sendMessage' % token
     data = urllib.parse.urlencode({'chat_id': chat_id, 'text': text[:4000]}).encode('utf-8')
-    req = urllib.request.Request(url, data=data, method='POST')
     try:
+        req = urllib.request.Request(url, data=data, method='POST')
         with (opener or _open)(req) as resp:
             body = resp.read()
     except urllib.error.HTTPError as e:
-        raise SendError('HTTP %d' % e.code)
+        raise SendError('HTTP %d' % e.code) from None
     except urllib.error.URLError as e:
-        raise SendError('hálózati hiba: %s' % type(e.reason).__name__)
-    except OSError as e:
-        raise SendError('hiba: %s' % type(e).__name__)
+        raise SendError('hálózati hiba: %s' % type(e.reason).__name__) from None
+    except Exception as e:
+        # Any other failure, such as an InvalidURL whose text holds the URL and so the token: class name only.
+        raise SendError('hiba: %s' % type(e).__name__) from None
     try:
         ok = json.loads(body.decode('utf-8')).get('ok') is True
     except (ValueError, AttributeError):
@@ -756,6 +765,10 @@ def write_status(cfg, now, state, files, deviations, approved):
         'last_send_ok': state.get('last_send_ok'),
         'send_failing_since': state.get('send_failing_since'),
     }, mode=0o644)
+
+
+def _pending_item(item):
+    return tuple((list(item) + [None, None, None])[:3])
 
 
 def _merge_pending(pending, fresh):
@@ -834,8 +847,7 @@ def _is_tmux(ancestors):
     return 'unknown' in ancestors or any('tmux' in name for name in ancestors)
 
 
-def _is_hash_only(key):
-    return key.split('#', 1)[0] in ['repo:' + rel for rel in REPO_HASH_ONLY]
+CONTENT_KINDS = ('megváltozott', 'új', 'eltűnt')
 
 
 def _text_lines(key, data):
@@ -848,15 +860,18 @@ def _text_lines(key, data):
     return text.split('\n')
 
 
-def content_diff(key, before, after):
-    """Unified diff of the approved content against the snapshot, every line cleaned. Hash-only items,
-    env values and dist build output never show content."""
-    if _is_hash_only(key) or '#env' in key or key.startswith('repo:dist/'):
+def content_diff(key, kind, before, after):
+    """Unified diff of the approved content against the snapshot, every line cleaned. The decision is made
+    by the stored data, never by the name: an entry without content (hash-only secret, env value) and dist
+    build output show a note instead of content."""
+    if kind not in CONTENT_KINDS:
         return []
+    if key.startswith('repo:dist/'):
+        return ['  (build-kimenet, csak a név)']
     old = base64.b64decode(before['b64']) if isinstance(before, dict) and 'b64' in before else None
     new = base64.b64decode(after['b64']) if isinstance(after, dict) and 'b64' in after else None
     if old is None and new is None:
-        return []
+        return ['  (tartalom nincs megjelenítve)']
     label = display(key)
     lines = difflib.unified_diff(
         _text_lines(key, old) if old is not None else [],
@@ -899,13 +914,13 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
             out('Hook-parancs: %s' % clean(cmd))
     for key, kind in diffs:
         out('%s: %s' % (clean(display(key)), kind))
-        for line in content_diff(key, baseline.get('entries', {}).get(key), entries.get(key)):
+        for line in content_diff(key, kind, baseline.get('entries', {}).get(key), entries.get(key)):
             out(line)
     for name in rchg:
         out('Futtató (csak jelzés): %s' % clean(name))
     list_changed = bool(new_watch ^ old_watch)
     pending = load_state(cfg).get('pending', [])
-    shown = set((item[0], item[1]) for item in pending)
+    shown = set(_pending_item(item) for item in pending)
     for item in pending:
         out('Függő (még nem küldött): %s: %s' % (clean(display(item[0])), clean(item[1])))
     if not diffs and not rchg and not list_changed and not pending and baseline:
@@ -925,7 +940,8 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     state['last_digest'] = None
     state['last_alert_ts'] = 0
     # Only the items shown above are approved; anything a concurrent check added meanwhile stays.
-    state['pending'] = [x for x in state.get('pending', []) if (x[0], x[1]) not in shown]
+    # An item whose hash changed during the prompt is a different item and stays pending.
+    state['pending'] = [x for x in state.get('pending', []) if _pending_item(x) not in shown]
     _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
     write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')
