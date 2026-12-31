@@ -10,6 +10,7 @@
 //     cannot pass by accident; a declared-empty section that has rows also fails.
 //
 // The run is OK only when there are no problems and no differences.
+import { createHash } from 'node:crypto'
 
 /** Every section the comparison reads, in report order. */
 export const SECTIONS = [
@@ -251,6 +252,16 @@ function clip(s: string): string {
   return one.length > MAX_VALUE ? `${one.slice(0, MAX_VALUE)}...` : one
 }
 
+/** A short hash of a text: the seed rows are compared as text and shown as this hash, so their content is never printed. */
+export function sha16(text: string): string {
+  return createHash('sha256').update(text, 'utf-8').digest('hex').slice(0, 16)
+}
+
+/** What the report shows of a value: a seed row is its hash only (the content is not printed); anything else is clipped. */
+function shown(section: SectionName, value: string): string {
+  return section === 'seed-rows' ? `row sha256:${sha16(value)}` : clip(value)
+}
+
 /** The report as plain text lines: one line per section, then each difference and each problem. */
 export function formatReport(report: CompareReport): string {
   const lines: string[] = []
@@ -258,8 +269,8 @@ export function formatReport(report: CompareReport): string {
     const diffs = s.onlyA.length + s.onlyB.length
     const status = diffs === 0 && s.countA > 0 ? 'same' : diffs === 0 ? 'same (empty, declared)' : `${diffs} difference(s)`
     lines.push(`${s.section.padEnd(20)} A=${String(s.countA).padStart(5)} B=${String(s.countB).padStart(5)}  ${status}`)
-    for (const d of s.onlyA) lines.push(`    only in A (x${d.count}): ${d.key} | ${clip(d.value)}`)
-    for (const d of s.onlyB) lines.push(`    only in B (x${d.count}): ${d.key} | ${clip(d.value)}`)
+    for (const d of s.onlyA) lines.push(`    only in A (x${d.count}): ${d.key} | ${shown(s.section, d.value)}`)
+    for (const d of s.onlyB) lines.push(`    only in B (x${d.count}): ${d.key} | ${shown(s.section, d.value)}`)
   }
   for (const u of report.renameUses) {
     lines.push(`rename ${u.entry.from} -> ${u.entry.to} (${u.entry.section}): ${u.occurrences} match(es) in A; reason: ${u.entry.reason}`)

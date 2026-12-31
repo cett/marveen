@@ -37,7 +37,7 @@ export async function compareDatabases(urlA: string, urlB: string, opts: Compare
 }
 
 function notesText(label: string, n: ReadingNotes): string {
-  return `${label}: rule T1, time columns not hashed in seed-rows: ${n.timeColumnsExcluded.length}; ` +
+  return `${label}: rule T1, time columns normalized (NULL, 0 or set) in seed-rows: ${n.timeColumnsNormalized.length}; ` +
     `partition children (compared by rule P1 in partitions only): ${n.partitionChildren}; ` +
     `tables read for seed-rows: ${n.seedTables}, rows: ${n.seedRows}`
 }

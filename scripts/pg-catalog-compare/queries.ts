@@ -7,7 +7,6 @@
 // Scope: every user schema (not pg_catalog, information_schema, pg_toast, pg_temp). Objects that belong to an extension
 // are left out of the sections, the extension itself is listed in `extensions`. Partition children are left out of
 // every section except `partitions`: their structure is the parent's (see the notes below).
-import { createHash } from 'node:crypto'
 import pg from 'pg'
 import type { CatalogReading, CatalogRow, SectionName } from './compare.js'
 
@@ -66,7 +65,8 @@ const SQL: Record<SqlSection, string> = {
     SELECT 'sequence ' || n.nspname || '.' || c.relname AS key,
            'type=' || format_type(s.seqtypid, NULL) || ' start=' || s.seqstart::text || ' inc=' || s.seqincrement::text
            || ' min=' || s.seqmin::text || ' max=' || s.seqmax::text || ' cache=' || s.seqcache::text
-           || ' cycle=' || s.seqcycle::text AS value
+           || ' cycle=' || s.seqcycle::text
+           || ' position=' || COALESCE(pg_sequence_last_value(c.oid::regclass)::text, 'not called') AS value
       FROM pg_sequence s
       JOIN pg_class c ON c.oid = s.seqrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -275,8 +275,8 @@ const SQL_TABLES_FOR_SEEDS = `
      WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${NS} AND ${notExt('pg_class', 'c.oid')}
      ORDER BY 1, 2`
 
-// Rule T1: a timestamp column, or an integer column named as a time (_at, _ms, _time, _epoch, or `at`), is not hashed:
-// the chain stores its times as epoch numbers, and they are set at insert time.
+// Rule T1: a timestamp column, or an integer column named as a time (_at, _ms, _time, _epoch, or `at`), is normalized in
+// the seed-row text (see timeColumnValueSql): the value of the time is dropped, its NULL / 0 / set state is kept.
 const SQL_TIME_COLUMNS = `
     SELECT a.attname AS col FROM pg_attribute a
      WHERE a.attrelid = $1::oid AND a.attnum > 0 AND NOT a.attisdropped
@@ -289,9 +289,19 @@ const SQL_CHILD_COUNT = `
     SELECT count(*)::text AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE c.relispartition AND c.relkind IN ('r', 'p', 'f') AND ${NS}`
 
+/**
+ * Rule T1, normalized (not removed): the JSON value of one time column of the row `x`. NULL stays null, 0 stays 0, anything
+ * else becomes "set". A removed column hid real values (a tenant shipped disabled, a 0 that means "never exported"); this
+ * keeps the state that matters and drops only the value of the time itself.
+ */
+export function timeColumnValueSql(col: string): string {
+  const ref = `x.${q(col)}`
+  return `CASE WHEN ${ref} IS NULL THEN 'null'::jsonb WHEN ${ref}::text = '0' THEN '0'::jsonb ELSE '"set"'::jsonb END`
+}
+
 export interface ReadingNotes {
-  /** rule T1: time columns left out of the seed-row hashes (qualified names) */
-  timeColumnsExcluded: string[]
+  /** rule T1: time columns normalized in seed-rows (NULL, 0 or set; qualified names) */
+  timeColumnsNormalized: string[]
   /** partition children, which are compared through `partitions` only */
   partitionChildren: number
   /** tables whose rows were read for `seed-rows` */
@@ -309,9 +319,6 @@ export interface DatabaseReading {
 
 const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
 
-export function sha16(text: string): string {
-  return createHash('sha256').update(text, 'utf-8').digest('hex').slice(0, 16)
-}
 
 /**
  * Rule P1: a partition child is compared by its parent, its bound and its name with the date part normalized, so a
@@ -374,18 +381,22 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
     const partitions = await client.query<{ key: string; value: string }>(SQL_PARTITIONS)
     reading.partitions = partitions.rows.map((r) => normalizePartitionRow({ key: r.key, value: r.value }))
 
-    // rule T1 and the seed rows: every table's rows, read whole, hashed row by row (the row content is not printed)
-    const excluded: string[] = []
+    // Rule T1 and the seed rows: every table's rows, read whole, as their JSON text. A time column is normalized, not
+    // removed: NULL stays NULL, 0 stays 0, anything else becomes the word set (see timeColumnValueSql). The text keeps the
+    // renames reachable (a role name or a *_fts name in a value is renamed like any other text), and the report shows
+    // only a hash of each row (formatReport), so the row content is not printed.
+    const normalized: string[] = []
     const seedRows: CatalogRow[] = []
     const tables = await client.query<{ s: string; t: string; oid: string; k: string }>(SQL_TABLES_FOR_SEEDS)
     for (const tbl of tables.rows) {
       const ts = await client.query<{ col: string }>(SQL_TIME_COLUMNS, [tbl.oid])
       const cols = ts.rows.map((r) => r.col)
-      for (const col of cols) excluded.push(`${tbl.s}.${tbl.t}.${col}`)
+      for (const col of cols) normalized.push(`${tbl.s}.${tbl.t}.${col}`)
       // a partitioned parent is read with its children's rows (plain FROM), a plain table without its inheritance children (ONLY)
       const from = tbl.k === 'p' ? `${q(tbl.s)}.${q(tbl.t)}` : `ONLY ${q(tbl.s)}.${q(tbl.t)}`
-      const rows = await client.query<{ r: string }>(`SELECT (to_jsonb(x) - $1::text[])::text AS r FROM ${from} AS x`, [cols])
-      for (const r of rows.rows) seedRows.push({ key: `seed ${tbl.s}.${tbl.t}`, value: sha16(r.r) })
+      const rowJson = cols.length === 0 ? 'to_jsonb(x)' : `(to_jsonb(x) || jsonb_build_object(${cols.map((c) => `'${c.replace(/'/g, "''")}', ${timeColumnValueSql(c)}`).join(', ')}))`
+      const rows = await client.query<{ r: string }>(`SELECT ${rowJson}::text AS r FROM ${from} AS x`)
+      for (const r of rows.rows) seedRows.push({ key: `seed ${tbl.s}.${tbl.t}`, value: r.r })
     }
     reading['seed-rows'] = seedRows
 
@@ -395,7 +406,7 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
       reading: reading as CatalogReading,
       transactionReadOnly: ro,
       notes: {
-        timeColumnsExcluded: excluded.sort(),
+        timeColumnsNormalized: normalized.sort(),
         partitionChildren: Number(children.rows[0]?.n ?? 0),
         seedTables: tables.rows.length,
         seedRows: seedRows.length,
