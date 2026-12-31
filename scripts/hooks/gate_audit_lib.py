@@ -8,7 +8,7 @@ gate chose:
     marveen.gate.decisions OTLP counter, so an allow rate exists at all.
   * hook_audit_log: one 'deny' row, only for a gate that does not post its own (deny_row=True).
   Both are written by the dashboard (POST /api/v1/hooks/gate-audit, see POSTGRESQL below). This module opens NO database:
-  on an install that is not on PostgreSQL it records nothing, silently, and never touches the SQLite file.
+  on an install that is not on PostgreSQL it records nothing, silently.
 
 THE GATE'S VERDICT IS NEVER AT STAKE HERE (the rules of the H5b review):
   1. The decision is made first. This code only runs once main() has raised SystemExit (or returned), and
@@ -41,8 +41,8 @@ a tool call cannot change the environment of a hook process. Neither names an ag
 (unattributed), never a guess. The tenant is not resolved either (tenant_id stays NULL = unresolved, as for
 any row whose tenant cannot be told).
 
-POSTGRESQL (hook_pg_mode.pg_mode(); the only data path: without it nothing is recorded and nothing is written anywhere, the
-SQLite file is never opened). The gate asks the dashboard: POST /api/v1/hooks/gate-audit, ONE call under ROUTE_DEADLINE_S (one attempt, no retry, a refused
+POSTGRESQL (hook_pg_mode.pg_mode(); the only data path: without it nothing is recorded and nothing is written
+anywhere). The gate asks the dashboard: POST /api/v1/hooks/gate-audit, ONE call under ROUTE_DEADLINE_S (one attempt, no retry, a refused
 connection returns at once), inside the same WRITE_BUDGET_S alarm. The route writes the counts and the deny rows in one
 transaction and takes the agent from the TOKEN (this module presents the token of _trusted_agent_id(), never one picked from
 the event's cwd). A process with no trusted agent has no token to present: NOTHING is filed (see Q-H2b-b in the PR).

@@ -213,7 +213,7 @@ class RouteFacts:
 
     It holds only what the dashboard returned for THIS agent: a lookup that was not prefetched, a lookup for another
     agent, or an answer that does not fit the request RAISES FactsUnavailable (the resolver then fails closed). There
-    is no fallback to another source here: a missing fact is never answered from SQLite or from a guess."""
+    is no fallback to another source here: a missing fact is never answered from a guess."""
 
     def __init__(self, agent_id, requested, answer):
         self.agent_id = agent_id
