@@ -261,3 +261,44 @@ describe('install-linux.sh: no secret value reaches the output (DEBUG=1 traces e
     expect(r.stderr).toContain(FAKE_TOKEN)
   })
 })
+
+describe('OWNER_NAME on a re-run: an empty answer keeps the name (installer_write_env, shared by both installers)', () => {
+  // installer_write_env is the one .env writer of both installers (install-macos.sh and install-linux.sh call it)
+  const writeEnv = (owner: string) => [
+    'CHANNEL_PROVIDER=telegram', 'BOT_NAME=Bot', 'BRAND_NAME=Brand', 'MAIN_AGENT_ID=main', 'SERVICE_ID=svc', 'WEB_PORT=3420', 'CHAT_ID=0',
+    `OWNER_NAME='${owner}'`, 'installer_write_env',
+  ].join('\n')
+
+  it('an empty answer keeps the OWNER_NAME the .env already has', () => {
+    writeFileSync(envPath(), 'OWNER_NAME=Kept Name\nLAST=1\n')
+    const r = runShell(writeEnv(''))
+    expect(r.status, r.stderr).toBe(0)
+    const text = readFileSync(envPath(), 'utf-8')
+    expect(text).toMatch(/^OWNER_NAME=Kept Name$/m)
+    expect(text.match(/OWNER_NAME/g)?.length).toBe(1)
+  })
+
+  it('a non-empty answer replaces it, in place', () => {
+    writeFileSync(envPath(), 'OWNER_NAME=Old Name\nLAST=1\n')
+    const r = runShell(writeEnv('New Name'))
+    expect(r.status, r.stderr).toBe(0)
+    const text = readFileSync(envPath(), 'utf-8')
+    expect(text).toMatch(/^OWNER_NAME=New Name$/m)
+    expect(text.match(/OWNER_NAME/g)?.length).toBe(1)
+    expect(text).toContain('LAST=1')
+  })
+
+  it('a first run with an empty answer writes an empty OWNER_NAME line and nothing else is lost', () => {
+    const r = runShell(writeEnv(''))
+    expect(r.status, r.stderr).toBe(0)
+    expect(readFileSync(envPath(), 'utf-8')).toMatch(/^OWNER_NAME=$/m)
+  })
+
+  it('both installers read the answer into OWNER_NAME and then call installer_write_env', () => {
+    for (const f of INSTALLERS) {
+      const src = readFileSync(join(ROOT, f), 'utf-8')
+      expect(src, f).toContain('read -rp "$(_t prompt_your_name)" OWNER_NAME')
+      expect(src, f).toMatch(/^installer_write_env$/m)
+    }
+  })
+})

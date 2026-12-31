@@ -111,7 +111,7 @@ installer_write_env() {
   chmod 600 "$file"
   if [ ! -s "$file" ]; then (umask 077 && printf '# Main agent konfiguracio\n' > "$file"); fi
   env_merge_key CHANNEL_PROVIDER "${CHANNEL_PROVIDER}"
-  env_merge_key OWNER_NAME "${OWNER_NAME}"
+  env_keep_or_set OWNER_NAME "${OWNER_NAME:-}"
   env_merge_key BOT_NAME "${BOT_NAME}"
   env_keep_existing BRAND_NAME "${BRAND_NAME}"
   env_merge_key MAIN_AGENT_ID "${MAIN_AGENT_ID}"
