@@ -49,6 +49,27 @@ describe('installer bot-name default on a re-run', () => {
     })
   })
 
+  it('a hand-edited BOT_NAME line: quotes, trailing blanks and a CR are not part of the name', () => {
+    const cases: Array<[string, string]> = [
+      ['BOT_NAME="fixture old bot"\n', 'fixture old bot'],
+      ["BOT_NAME='fixture-old-bot'\n", OLD_BOT],
+      ['BOT_NAME=fixture-old-bot   \n', OLD_BOT],
+      ['BOT_NAME=fixture-old-bot\r\n', OLD_BOT],
+      ['BOT_NAME="fixture old bot"  \r\n', 'fixture old bot'],
+    ]
+    for (const [line, want] of cases) {
+      withEnv(`CHANNEL_PROVIDER=telegram\n${line}`, (dir) => {
+        expect(bash(helper(dir)).trim(), JSON.stringify(line)).toBe(want)
+      })
+    }
+  })
+
+  it('a BOT_NAME that is only blanks falls back to the product name', () => {
+    withEnv('BOT_NAME="   "\r\n', (dir) => {
+      expect(bash(helper(dir)).trim()).toBe(PRODUCT_NAME)
+    })
+  })
+
   it('the prompt shows the same default the empty answer will take', () => {
     withEnv(`BOT_NAME=${OLD_BOT}\n`, (dir) => {
       const prompt = bash(`source "${join(ROOT, 'install-lang.sh')}" >/dev/null 2>&1; _BOT_NAME_DEFAULT="$(default_bot_name "${join(dir, '.env')}")"; _t prompt_bot_name`)

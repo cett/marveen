@@ -14,7 +14,10 @@ PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BA
 default_bot_name() {
   local env_file="$1" existing=""
   if [ -f "$env_file" ]; then
-    existing="$(sed -n 's/^BOT_NAME=//p' "$env_file" | head -1)" || true
+    # A hand-edited line may quote the name (a name with spaces needs it) and may end in spaces or a CR.
+    # Take the bare value: CR and trailing blanks off, one pair of matching quotes off, trailing blanks off again.
+    existing="$(sed -n 's/^BOT_NAME=//p' "$env_file" | head -1 | tr -d '\r' \
+      | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//')" || true
   fi
   printf '%s' "${existing:-$PRODUCT_NAME}"
 }
