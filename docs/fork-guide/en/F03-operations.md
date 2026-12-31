@@ -270,7 +270,7 @@ A blocked occurrence is recorded in `task_runs` as `skipped_author_inactive` or 
 1. Before the first restart on this build, put `SCHEDULE_AUTHOR_GATE=shadow` in the dashboard's `.env`. Do this first: the migration and the check arrive with the same restart.
 2. Deploy and restart.
 3. Check: `GET /api/v1/schedules` shows `authorState: ok` on every task (the current fleet: 28 tasks, 27 enabled and 1 paused, all `ok`, `authorLabel` the name of the user with id 1), and the audit log has no `author_gate_shadow` row.
-4. Watch one full morning-chain cycle (`dream-engine`, `peter-reggeli-report`, `reggeli-napindito`) and 24 hours: `author_gate_shadow` stays at 0.
+4. Watch one full morning-chain cycle (the morning-briefing tasks) and 24 hours: `author_gate_shadow` stays at 0.
 5. Delete the line from `.env` and restart (this is `enforce`).
 6. After the first morning chain in `enforce`, check `task_runs`: no `skipped_author_%` row.
 

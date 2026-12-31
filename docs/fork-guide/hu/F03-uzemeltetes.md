@@ -270,7 +270,7 @@ A blokkolt előfordulás `skipped_author_inactive` vagy `skipped_author_unverifi
 1. A build első újraindítása ELŐTT írd be a dashboard `.env` fájljába: `SCHEDULE_AUTHOR_GATE=shadow`. Ez az első lépés: a migráció és az ellenőrzés ugyanazzal az újraindítással érkezik.
 2. Deploy és újraindítás.
 3. Ellenőrzés: a `GET /api/v1/schedules` minden feladaton `authorState: ok`-t mutat (a mai flotta: 28 feladat, ebből 27 engedélyezett és 1 szüneteltetett, mind `ok`, az `authorLabel` az 1-es azonosítójú felhasználó neve), az audit naplóban pedig nincs `author_gate_shadow` sor.
-4. Figyeld egy teljes reggeli lánc ciklusán (`dream-engine`, `peter-reggeli-report`, `reggeli-napindito`) és 24 órán át: az `author_gate_shadow` marad 0.
+4. Figyeld egy teljes reggeli lánc ciklusán (a reggeli összefoglaló feladatain) és 24 órán át: az `author_gate_shadow` marad 0.
 5. Told ki a sort a `.env`-ből, és indítsd újra (ez az `enforce`).
 6. Az első `enforce` módú reggeli lánc után nézd meg a `task_runs` táblát: nincs `skipped_author_%` sor.
 

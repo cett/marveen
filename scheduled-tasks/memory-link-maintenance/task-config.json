@@ -1,6 +1,6 @@
 {
   "schedule": "0 4 * * *",
-  "agent": "jarvis",
+  "agent": "{{MAIN_AGENT_ID}}",
   "enabled": true,
   "type": "heartbeat",
   "skipIfBusy": true,
