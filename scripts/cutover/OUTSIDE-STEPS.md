@@ -22,6 +22,9 @@ bash scripts/cutover/cutover.sh preflight <target> --database marveen
 identifier, the data directory, the database names and the newest `applied_at`. Compare the last four with what you
 know of the live cluster before you copy the system identifier into a later command.
 
+**First check the `database:` line: it must name `marveen` or `fleet`.** A state read on any other database says
+nothing about the installation (`preflight` also prints a "wrong database" blocker there).
+
 | State | Database name | Next |
 |---|---|---|
 | `OLD` | `marveen` | `convert`, or nothing: the old installation is whole |
@@ -55,7 +58,16 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
    `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL;` must return nothing.
 4. New passfiles with the new role and database names. Keep the old files. The passwords do not change.
 5. `.env`: keep a copy, then change the database URLs and keys.
-6. One login per role, `psql -w` with the passfile: all of them must succeed.
+6. One login per role with the passfile; all of them must succeed (skip the last one when there is no drill role):
+
+   ```bash
+   psql -w -h <host> -p <port> -U fleet_owner  -d fleet    -c 'SELECT current_user'
+   psql -w -h <host> -p <port> -U fleet_app    -d fleet    -c 'SELECT current_user'
+   psql -w -h <host> -p <port> -U fleet_backup -d fleet    -c 'SELECT current_user'
+   psql -w -h <host> -p <port> -U fleet_drill  -d postgres -c 'SELECT current_user'
+   ```
+
+   The drill role reads its own passfile (`PGPASSFILE=<file>` in front of its line).
 7. Proof (GO needs it). Make `fleet_ref` on the same cluster as `docs/pg-provisioning.md` says (database, extensions,
    the baseline as `fleet_owner`, the backup grants), then compare. The two connection strings come from the
    environment, without a password (the passfile holds it):
@@ -77,7 +89,8 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 
 Stop everything first. Then, in this order:
 
-1. Database names, connected to `postgres`:
+1. Database names, connected to `postgres`. Skip the first line when the database was not renamed yet (`preflight`
+   answers on `marveen`), and the second when there is no drill template or it was not renamed:
 
    ```sql
    ALTER DATABASE fleet RENAME TO marveen;
@@ -96,8 +109,11 @@ Stop everything first. Then, in this order:
 
 ## Way back: restore (only if the database is damaged)
 
-Loses everything written after the dump. The roles are renamed back first, because the dump names them. Connected to
-`postgres` as the superuser:
+Loses everything written after the dump. `<dump>` is the window's own dump in the backup folder, taken right after the
+stop. Check it before anything is renamed: `shasum -a 256 <dump>` equals the recorded hash, and `pg_restore -l <dump>`
+lists it.
+
+The roles are renamed back first, because the dump names them. Connected to `postgres` as the superuser:
 
 ```sql
 ALTER ROLE fleet_owner RENAME TO marveen_owner;

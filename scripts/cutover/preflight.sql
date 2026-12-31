@@ -60,6 +60,11 @@ SELECT CASE
   FROM present \gset
 SELECT 'state: ' || :'state';
 SELECT 'BLOCKER: the state is UNKNOWN: neither the old chain nor a finished conversion' WHERE :'state' = 'UNKNOWN';
+-- UNKNOWN on some other database says nothing about the installation: name that before anybody acts on it
+SELECT 'BLOCKER: wrong database: run preflight on ' || (current_setting('cutover.names')::jsonb -> 'database' ->> 'from')
+       || ' or ' || (current_setting('cutover.names')::jsonb -> 'database' ->> 'to')
+ WHERE current_database() NOT IN (current_setting('cutover.names')::jsonb -> 'database' ->> 'from',
+                                  current_setting('cutover.names')::jsonb -> 'database' ->> 'to');
 
 -- password verifiers, by kind only
 WITH roles AS (

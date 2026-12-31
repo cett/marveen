@@ -278,6 +278,8 @@ expect 0 "preflight on the old database" preflight marveen
 has "state: OLD"
 logins marveen marveen
 
+expect 1 "preflight on some other database" preflight postgres
+has "BLOCKER: wrong database"
 expect 1 "convert with another system id" bash "$CUTOVER" convert "${TARGET[@]}" --database marveen --system-id 1
 has "wrong cluster"
 expect 1 "convert on another database" bash "$CUTOVER" convert "${TARGET[@]}" --database postgres --system-id "$SYSTEM_ID"
@@ -436,6 +438,8 @@ has "does not match"
 expect 0 "from-dump: the whole order on a dump" dump_run "$WORK/marveen.dump"
 has "from-dump steps passed"
 has "ok step=way-back-restore"
+has "ok step=verify-way-back-restore"
+has "other-copy-directories="
 has "RESULT: CATALOG OK"
 directory_gone
 

@@ -104,10 +104,10 @@ window_dump() {
   WINDOW_SHA="$(shasum -a 256 "$WORK/window.dump" | awk '{print $1}')"
 }
 
-dry_run() {
-  cut_over convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID"
-  same "$WORK/digest.a" marveen
-}
+# A timed step holds only what the window itself does; the rehearsal's own checks are steps of their own, so their
+# seconds do not inflate the outage estimate.
+dry_run() { cut_over convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID"; }
+verify_dry_run() { same "$WORK/digest.a" marveen; }
 
 apply_convert() { # STATE-DIR
   cut_over convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" --apply --state-dir "$1"
@@ -116,19 +116,18 @@ apply_convert() { # STATE-DIR
 
 proof_converted() {
   state_is fleet CONVERTED
-  same "$WORK/digest.a" fleet public.schema_version
   provision_reference >> "$WORK/errors.log"
   compare 3 fleet fleet_ref --ignore-sequence-positions
   sq postgres -c 'DROP DATABASE fleet_ref'
+}
+verify_converted() {
+  same "$WORK/digest.a" fleet public.schema_version
+  role_logins fleet fleet
 }
 
 way_back_reverse() {
   rename_databases_back
   cut_over revert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" --csv "$CSV" --apply
-  same "$WORK/digest.a" marveen
-  compare 3 marveen rehearsal_a
-  state_is marveen OLD
-  role_logins marveen marveen
 }
 
 way_back_restore() {
@@ -137,6 +136,10 @@ way_back_restore() {
   for role in owner app backup drill; do sq postgres -c "ALTER ROLE fleet_$role RENAME TO marveen_$role"; done
   sq postgres -c 'ALTER DATABASE marveen RENAME TO marveen_failed'
   restore "$WORK/window.dump"
+}
+
+# after either way back: rows, catalog, state and logins are the old ones
+verify_old() {
   same "$WORK/digest.a" marveen
   compare 3 marveen rehearsal_a
   state_is marveen OLD
@@ -151,6 +154,8 @@ echo "sha scripts=$(git -C "$ROOT" rev-parse HEAD) uncommitted=$(git -C "$ROOT" 
 echo "sha baseline=$(shasum -a 256 "$WORK/new/src/migrations-pg/0001_baseline.sql" | awk '{print $1}')"
 echo "size dump-bytes=$(wc -c < "$FROM_DUMP" | tr -d ' ') dump-sha256=$DUMP_SHA"
 echo "load$(uptime | sed 's/.*load average[s]*://')"
+# a killed run leaves its copy behind: named here by count, for the report; nothing of another run is ever deleted
+echo "other-copy-directories=$(find /private/tmp -maxdepth 1 -name 'cutover-rehearsal-*' ! -path "$WORK" 2>/dev/null | wc -l | tr -d ' ')"
 
 step copy-a copy_a
 step restore restore "$FROM_DUMP"
@@ -162,13 +167,16 @@ step window-dump window_dump
 echo "size window-dump-bytes=$(wc -c < "$WORK/window.dump" | tr -d ' ') sha256=$WINDOW_SHA"
 step preflight state_is marveen OLD
 step convert-dry-run dry_run
+step verify-dry-run verify_dry_run
 step convert-apply apply_convert "$STATE"
 step database-rename rename_databases_forward
 step proof proof_converted
-step login role_logins fleet fleet
+step verify-converted verify_converted
 step way-back-reverse way_back_reverse
+step verify-way-back-reverse verify_old
 step convert-again apply_convert "$STATE-again"
 rename_databases_forward
 step way-back-restore way_back_restore
+step verify-way-back-restore verify_old
 step source-dump-unchanged source_unchanged
 echo "rehearsal: from-dump steps passed"

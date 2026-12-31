@@ -16,7 +16,7 @@ printf '%s\\n' "$@" >> "$STUB_DIR/args"
 echo "--call--" >> "$STUB_DIR/args"
 env | grep '^PG' >> "$STUB_DIR/env" || true
 for a in "$@"; do
-  case "$a" in csv=*) if [ -n "\${STUB_WRITE_CSV:-}" ]; then echo row > "\${a#csv=}"; fi ;; esac
+  case "$a" in csv=*) if [ -n "\${STUB_WRITE_CSV:-}" ]; then seq "$STUB_WRITE_CSV" > "\${a#csv=}"; fi ;; esac
 done
 printf '%s' "\${STUB_OUTPUT:-}"
 exit "\${STUB_EXIT:-0}"
@@ -144,7 +144,7 @@ describe('cutover.sh, what reaches psql', () => {
   })
 
   it('a dry run sends apply=0 and writes nothing into the state directory', () => {
-    const res = run(['convert', ...TARGET, ...ID, '--state-dir', join(root, 'state')], { STUB_WRITE_CSV: '1' })
+    const res = run(['convert', ...TARGET, ...ID, '--state-dir', join(root, 'state')], { STUB_WRITE_CSV: '15' })
     expect(res.status).toBe(0)
     expect(read('args').split('\n')).toContain('apply=0')
     expect(read('args').split('\n')).toContain('csv=/dev/null')
@@ -153,14 +153,20 @@ describe('cutover.sh, what reaches psql', () => {
 
   it('every applied run writes into a new directory', () => {
     const args = ['convert', ...TARGET, ...ID, '--apply', '--state-dir', join(root, 'state')]
-    const first = run(args, { STUB_WRITE_CSV: '1' })
-    const second = run(args, { STUB_WRITE_CSV: '1' })
+    const first = run(args, { STUB_WRITE_CSV: '15' })
+    const second = run(args, { STUB_WRITE_CSV: '15' })
     expect(read('args').split('\n')).toContain('apply=1')
     const csvOf = (out: string) => /^CSV: (.+)$/m.exec(out)?.[1]
     expect(csvOf(first.out)).toBeDefined()
     expect(csvOf(second.out)).toBeDefined()
     expect(csvOf(second.out)).not.toBe(csvOf(first.out))
     expect(readdirSync(join(root, 'state'))).toHaveLength(2)
+  })
+
+  it('a saved file that is short is reported at once', () => {
+    const res = run(['convert', ...TARGET, ...ID, '--apply', '--state-dir', join(root, 'state')], { STUB_WRITE_CSV: '14' })
+    expect(res.status).toBe(1)
+    expect(res.out).toContain('does not hold 15 lines')
   })
 
   it('a run that saved nothing leaves no directory behind', () => {
@@ -171,7 +177,7 @@ describe('cutover.sh, what reaches psql', () => {
 
   it('keeps the saved file and names it when the run fails after the save', () => {
     const res = run(['convert', ...TARGET, ...ID, '--apply', '--state-dir', join(root, 'state')], {
-      STUB_WRITE_CSV: '1', STUB_EXIT: '2',
+      STUB_WRITE_CSV: '15', STUB_EXIT: '2',
     })
     expect(res.status).toBe(2)
     expect(res.out).toMatch(/^CSV: /m)

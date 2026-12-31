@@ -158,6 +158,10 @@ if [ "$COMMAND" = convert ]; then
     echo "cutover: convert did not finish; run preflight to see the state (OLD, CONVERTED or UNKNOWN)" >&2
     exit "$(exit_code_of "$status")"
   fi
+  # revert needs all 15 saved rows: a short file is found now, not on the way back
+  if [ "$APPLY" = 1 ] && [ "$(wc -l < "$csv" | tr -d ' ')" != 15 ]; then
+    refuse "COMMITTED, but the CSV does not hold 15 lines: without it only the restore leads back"
+  fi
   exit 0
 fi
 
