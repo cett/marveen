@@ -415,6 +415,42 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
     expect(statSync(join(d, '.env')).mode & 0o777).toBe(0o600)
   })
 
+  describe('a traced run (bash -x) never prints a URL', () => {
+    const URL_SERVING = 'postgresql://user-a:serving-secret-71ab@host-with-schema:5432/db-a'
+    const URL_OWNER = 'postgresql://owner-a:owner-secret-c402@host-with-schema:5432/db-a'
+
+    // A stand-in probe and a copy of the step. With `typed` the terminal check is off, so the piped lines answer the prompts.
+    function tracedInstall(typed: boolean): string {
+      const d = join(tmp, 'inst-trace')
+      mkdirSync(join(d, 'scripts'), { recursive: true })
+      writeFileSync(join(d, 'scripts/pg-probe.mjs'), "console.log('OK schema')\n")
+      const src = readFileSync(join(ROOT, 'scripts/pg-installer-step.sh'), 'utf-8')
+      writeFileSync(join(d, 'scripts/step.sh'), typed ? src.replaceAll('[ ! -t 0 ]', 'false') : src)
+      return d
+    }
+    const traced = (d: string, env: NodeJS.ProcessEnv, input = '') =>
+      spawnSync('bash', ['-c', `. "${d}/scripts/step.sh"\nset -x\nif pg_installer_collect "${d}" && pg_installer_write_env "${d}"; then echo done-ok; fi\ncase $- in *x*) echo trace-still-on ;; esac`], {
+        cwd: d, encoding: 'utf-8', timeout: 90_000, input, env: cleanEnv({ MARVEEN_LANG: 'en', ...env }),
+      })
+
+    it.each(['environment', 'earlier .env', 'typed at the prompt'])('URLs from the %s', (source) => {
+      const d = tracedInstall(source === 'typed at the prompt')
+      if (source === 'earlier .env') writeFileSync(join(d, '.env'), `MARVEEN_PG_URL=${URL_SERVING}\nMARVEEN_PG_MIGRATE_URL=${URL_OWNER}\n`)
+      const r = source === 'environment'
+        ? traced(d, { MARVEEN_PG_URL: URL_SERVING, MARVEEN_PG_MIGRATE_URL: URL_OWNER })
+        : traced(d, {}, source === 'typed at the prompt' ? `${URL_SERVING}\n${URL_OWNER}\n` : '')
+
+      expect(r.stdout, r.stderr).toContain('done-ok')
+      expect(r.stdout).toContain('trace-still-on')
+      expect(r.stderr).toContain('+ echo done-ok') // the trace really was running around the two steps
+      expect(readFileSync(join(d, '.env'), 'utf-8')).toContain(`MARVEEN_PG_MIGRATE_URL=${URL_OWNER}`)
+      for (const stream of [r.stdout, r.stderr]) {
+        expect(stream).not.toContain('serving-secret-71ab')
+        expect(stream).not.toContain('owner-secret-c402')
+      }
+    })
+  })
+
   describe('an empty database needs the owner URL (the first boot has no schema to check without it)', () => {
     // A stand-in probe, so the cells decide the shell logic without a server: the URL text says what the "server" answers.
     function fakeProbeInstall(): string {

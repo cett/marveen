@@ -84,7 +84,6 @@ marveen/
     auth.sh
     vault-*.sh
 
-  seed-config/            -- default configs written at install time
   seed-skills/            -- default skill library
   seed-scheduled-tasks/   -- default scheduled tasks
   config-examples/        -- .env.example

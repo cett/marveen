@@ -358,7 +358,9 @@ else
   echo -e "  ${DIM}a hatterszolgaltatasok ahhoz nem ferenek hozza.${NC}"
   echo -e "  ${BOLD}1.${NC} Futtasd egy terminalban: ${BLUE}claude setup-token${NC}"
   echo -e "  ${BOLD}2.${NC} Masold ide a kiirt tokent (Enter = kihagyas):"
-  read -rp "  OAuth token: " MACOS_OAUTH_TOKEN_INPUT
+  read -rsp "  OAuth token: " MACOS_OAUTH_TOKEN_INPUT
+  echo ""
+  _env_quiet_begin  # from the test on: the token must not reach the trace (bash -x)
   if [ -n "$MACOS_OAUTH_TOKEN_INPUT" ]; then
     if printf '%s' "$MACOS_OAUTH_TOKEN_INPUT" | grep -Eq '^sk-ant-oat01-[A-Za-z0-9_-]{40,}$'; then
       ok "Token formailag rendben, elmentjuk a szolgaltatasoknak"
@@ -368,6 +370,7 @@ else
   else
     warn "Token nem lett megadva -- az ugynokok igy nem fognak elindulni."
   fi
+  _env_quiet_end
 fi
 
 # Pre-flight headless probe (Issue #179, scope corrected).
@@ -484,8 +487,11 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   echo -e "${DIM}  3. Adj nevet a botodnak${NC}"
   echo -e "${DIM}  4. Masold ide a kapott tokent:${NC}"
   echo ""
-  read -rp "$(_t prompt_telegram_token)" BOT_TOKEN
+  read -rsp "$(_t prompt_telegram_token)" BOT_TOKEN
+  echo ""
+  _env_quiet_begin  # the token is an argument here: no trace of it (bash -x)
   probe_telegram_token "$BOT_TOKEN"
+  _env_quiet_end
 elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo ""
   echo -e "${DIM}  Az AI asszisztensed Discordon kommunikal veled.${NC}"
@@ -496,7 +502,8 @@ elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo -e "${DIM}  5. Masold ki a csatorna ID-jet (Developer Mode > jobb klikk > Copy Channel ID)${NC}"
   echo -e "${DIM}  6. Sajat (operator) user ID: jobb klikk a nevedre > Copy User ID${NC}"
   echo ""
-  read -rp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  read -rsp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  echo ""
   read -rp "$(_t prompt_discord_channel_id)" DISCORD_CHANNEL_ID
   echo ""
   echo -e "${DIM}  Az operator user ID-re a parositashoz kell: amikor egy uj felhasznalo${NC}"
@@ -573,8 +580,10 @@ else
   echo -e "${DIM}     app_mention, message.channels, message.groups, message.im${NC}"
   echo -e "${DIM}  5. Installald a workspace-be${NC}"
   echo ""
-  read -rp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
-  read -rp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  read -rsp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
+  echo ""
+  read -rsp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  echo ""
 
   # Managed settings: Claude Code requires allowedChannelPlugins at system level
   MANAGED_DIR="/Library/Application Support/ClaudeCode"
@@ -822,6 +831,7 @@ mkdir -p "$INSTALL_DIR/agents"
 # Persist the service-side credential captured in the auth step. Both sinks are
 # needed: .env is what channels.sh exports for the MAIN agent, and the fleet
 # token file is what per-agent config-dir isolation reads for SUB-agents.
+_env_quiet_begin  # the token passes through printf and grep: no trace of it (bash -x)
 if [ -n "${MACOS_OAUTH_TOKEN_INPUT:-}" ]; then
   env_merge_key CLAUDE_CODE_OAUTH_TOKEN "$MACOS_OAUTH_TOKEN_INPUT"
   chmod 600 "$INSTALL_DIR/.env"
@@ -830,10 +840,12 @@ if [ -n "${MACOS_OAUTH_TOKEN_INPUT:-}" ]; then
     ok "Fleet setup-token eltarolva (store/.claude-oauth-token) -- per-agent izolacio aktiv"
   fi
 fi
+_env_quiet_end
 
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Three states; the failure branches must never print the success text.
 INSTALL_AUTH_STATE="BROKEN"
+_env_quiet_begin  # the probe handles the token and the key: no trace of them (bash -x), until the unset below
 _svc_token=""
 if [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
   _svc_token="$(cat "$INSTALL_DIR/store/.claude-oauth-token" 2>/dev/null || true)"
@@ -859,11 +871,9 @@ else
   # for. `&& ... || ...` keeps the failure out of the trap and preserves rc.
   _probe_rc=0
   if [ -n "$_svc_token" ]; then
-    _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-      CLAUDE_CODE_OAUTH_TOKEN="$_svc_token" claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+    _probe_out="$(claude_service_probe CLAUDE_CODE_OAUTH_TOKEN "$_svc_token" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
   else
-    _probe_out="$(env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$_probe_cfg" \
-      ANTHROPIC_API_KEY="$_svc_apikey" claude --print "ping" 2>&1)" && _probe_rc=0 || _probe_rc=$?
+    _probe_out="$(claude_service_probe ANTHROPIC_API_KEY "$_svc_apikey" "$_probe_cfg")" && _probe_rc=0 || _probe_rc=$?
   fi
   _probe_out=${_probe_out:0:200}
   if [ "$_probe_rc" -eq 0 ] && [ -n "$_probe_out" ]; then
@@ -874,6 +884,7 @@ else
   rm -rf "$_probe_cfg" 2>/dev/null || true
 fi
 unset _svc_token _svc_apikey
+_env_quiet_end
 
 case "$INSTALL_AUTH_STATE" in
   OK)
@@ -894,8 +905,10 @@ case "$INSTALL_AUTH_STATE" in
 esac
 echo -e "  ${GREEN}✓${NC} $(_t macos.dirs_created)"
 
-# Generate CLAUDE.md from template
-if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
+# Generate CLAUDE.md from template. A file that already has content is the operator's text: a re-run keeps it.
+if [ -s "$INSTALL_DIR/CLAUDE.md" ]; then
+  echo -e "  ${GREEN}✓${NC} $(_t claude_md_kept)"
+elif [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
       -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
       -e "s/{{CHAT_ID}}/$CHAT_ID/g" \
@@ -953,8 +966,10 @@ fi
 CHANNEL_DIR="$HOME/.claude/channels/$CHANNEL_PROVIDER"
 mkdir -p "$CHANNEL_DIR"
 
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then  # :+set keeps the value out of a trace
+  _env_quiet_begin
   (umask 077 && echo "TELEGRAM_BOT_TOKEN=$BOT_TOKEN" > "$CHANNEL_DIR/.env")
+  _env_quiet_end
   chmod 600 "$CHANNEL_DIR/.env"
   cat > "$CHANNEL_DIR/access.json" << ACCESSEOF
 {
@@ -965,7 +980,7 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
 }
 ACCESSEOF
   echo -e "  ${GREEN}✓${NC} $(_t macos.tg_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "$SLACK_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "${SLACK_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat > "$CHANNEL_DIR/.env" << SLACKENVEOF
 SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 SLACK_APP_TOKEN=$SLACK_APP_TOKEN
@@ -981,7 +996,7 @@ SLACKENVEOF
 }
 ACCESSEOF
   echo -e "  ${GREEN}✓${NC} $(_t macos.slack_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "$DISCORD_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "${DISCORD_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat > "$CHANNEL_DIR/.env" << DISCORDENVEOF
 DISCORD_BOT_TOKEN=$DISCORD_BOT_TOKEN
 DISCORD_CHANNEL_ID=$DISCORD_CHANNEL_ID
@@ -1063,16 +1078,13 @@ if [ -d "$SEED_SKILLS_DIR" ]; then
       SEED_SKIP=$((SEED_SKIP + 1))
       continue
     fi
-    mkdir -p "$target"
-    for f in "$skill_dir"*; do
-      [ -f "$f" ] || continue
-      cp "$f" "$target/$(basename "$f")"
-    done
+    seed_tree_copy "$skill_dir" "$target"
     SEED_NEW=$((SEED_NEW + 1))
   done
   if [ "$SEED_NEW" -gt 0 ] || [ "$SEED_SKIP" -gt 0 ]; then
     echo -e "  ${GREEN}✓${NC} Seed skills: ${SEED_NEW} new, ${SEED_SKIP} skipped"
   fi
+  seed_skills_add_missing_subdirs "$SEED_SKILLS_DIR" "$SKILLS_DIR"
 fi
 
 # Seed scheduled tasks: from seed-scheduled-tasks/ into ~/.claude/scheduled-tasks/
@@ -1115,20 +1127,6 @@ if [ -d "$SEED_SCHED_DIR" ]; then
     cp "$BB_SEED_TI"/*.json "$BB_TARGET_TI/" 2>/dev/null
     echo -e "  ${GREEN}✓${NC} $(_t macos.bumblebee_installed)"
   fi
-fi
-
-# Seed config: copy default config files into store/ (idempotent: never overwrite)
-SEED_CONFIG_DIR="$INSTALL_DIR/seed-config"
-if [ -d "$SEED_CONFIG_DIR" ]; then
-  for cfg in "$SEED_CONFIG_DIR"/*.json; do
-    [ -f "$cfg" ] || continue
-    cfg_name=$(basename "$cfg")
-    target="$INSTALL_DIR/store/$cfg_name"
-    if [ ! -f "$target" ]; then
-      cp "$cfg" "$target"
-      echo -e "  ${GREEN}✓${NC} Seed config: $cfg_name"
-    fi
-  done
 fi
 
 # Ollama + nomic-embed-text (szemantikus kereséshez)
@@ -1481,7 +1479,7 @@ else
 fi
 
 # Channel pairing flow (Telegram only; Slack uses OAuth / App install)
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then
   echo ""
   echo -e "${BOLD}$(_t macos.tg_pairing_title)${NC}"
   echo -e "${DIM}$(_t macos.tg_pairing_hint)${NC}"

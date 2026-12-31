@@ -35,11 +35,13 @@ read -rp "  Valasztas [1]: " MODE
 MODE="${MODE:-1}"
 if [ "$MODE" = "2" ]; then
   AUTH_KEY="ANTHROPIC_API_KEY"; OTHER_KEY="CLAUDE_CODE_OAUTH_TOKEN"
-  read -rp "  ANTHROPIC_API_KEY (sk-ant-...): " AUTH_VAL
+  read -rsp "  ANTHROPIC_API_KEY (sk-ant-...): " AUTH_VAL
+  echo ""
 else
   AUTH_KEY="CLAUDE_CODE_OAUTH_TOKEN"; OTHER_KEY="ANTHROPIC_API_KEY"
   echo -e "  ${DIM}Egy bongeszos gepen: claude setup-token -> masold ide a tokent.${NC}"
-  read -rp "  OAuth token (sk-ant-oat01-...): " AUTH_VAL
+  read -rsp "  OAuth token (sk-ant-oat01-...): " AUTH_VAL
+  echo ""
 fi
 AUTH_VAL="$(printf '%s' "$AUTH_VAL" | tr -d '[:space:]')"
 if [ -z "$AUTH_VAL" ]; then err "Ures ertek -- kilepes, .env valtozatlan."; exit 1; fi
@@ -68,22 +70,36 @@ if [ "$AUTH_KEY" = "CLAUDE_CODE_OAUTH_TOKEN" ] && [ -d "$INSTALL_DIR/store" ]; t
 fi
 
 # --- 3. Restart services (owner/access config UNTOUCHED) ---
-SLUG="$(grep -E '^MAIN_AGENT_ID=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"
-SLUG="${SLUG:-marveen}"
+# The id of the installed units (see service-unit.sh). Empty when none is found or a helper file is missing.
+UNIT_ID=""
+if [ -f "$INSTALL_DIR/install-lang.sh" ] && [ -f "$INSTALL_DIR/scripts/service-unit.sh" ]; then
+  . "$INSTALL_DIR/install-lang.sh"
+  . "$INSTALL_DIR/scripts/service-unit.sh"
+  UNIT_ID="$(service_unit_id "$ENV_FILE")" || UNIT_ID=""
+fi
+UNIT_NAMES="${UNIT_ID:+ (${UNIT_ID}-dashboard / ${UNIT_ID}-channels)}"
 echo ""
 echo -e "  Szolgaltatasok ujrainditasa..."
+RESTARTED=1
 if [ -x "$INSTALL_DIR/scripts/stop.sh" ] && [ -x "$INSTALL_DIR/scripts/start.sh" ]; then
   "$INSTALL_DIR/scripts/stop.sh" >/dev/null 2>&1 || true
-  "$INSTALL_DIR/scripts/start.sh" >/dev/null 2>&1 || true
-else
+  # stderr stays visible: start.sh says there why it failed.
+  "$INSTALL_DIR/scripts/start.sh" >/dev/null || RESTARTED=0
+elif [ -n "$UNIT_ID" ]; then
   case "$(uname -s)" in
-    Darwin) launchctl kickstart -k "gui/$(id -u)/com.${SLUG}.dashboard" 2>/dev/null || true
-            launchctl kickstart -k "gui/$(id -u)/com.${SLUG}.channels" 2>/dev/null || true ;;
-    Linux)  systemctl --user restart "${SLUG}-dashboard" "${SLUG}-channels" 2>/dev/null || true ;;
-    *)      warn "Ismeretlen OS -- indits ujra kezzel: $INSTALL_DIR/scripts/start.sh" ;;
+    Darwin) launchctl kickstart -k "gui/$(id -u)/com.${UNIT_ID}.dashboard" 2>/dev/null || RESTARTED=0
+            launchctl kickstart -k "gui/$(id -u)/com.${UNIT_ID}.channels" 2>/dev/null || RESTARTED=0 ;;
+    Linux)  systemctl --user restart "${UNIT_ID}-dashboard" "${UNIT_ID}-channels" 2>/dev/null || RESTARTED=0 ;;
+    *)      RESTARTED=0 ;;
   esac
+else
+  RESTARTED=0
 fi
-ok "Szolgaltatasok ujrainditva (${SLUG}-dashboard / ${SLUG}-channels)"
+if [ "$RESTARTED" = 1 ]; then
+  ok "Szolgaltatasok ujrainditva${UNIT_NAMES}"
+else
+  warn "A szolgaltatasok ujrainditasa nem sikerult -- inditsd kezzel: bash $INSTALL_DIR/scripts/start.sh"
+fi
 
 # --- 4. Verify (auth status = no API-spend; doctor for the rest) ---
 echo ""
@@ -98,4 +114,9 @@ if [ -x "$INSTALL_DIR/scripts/doctor.sh" ]; then
   bash "$INSTALL_DIR/scripts/doctor.sh" || true
 fi
 echo ""
+# The login itself is saved, but the running services still use the old one: that is a failure for the caller.
+if [ "$RESTARTED" != 1 ]; then
+  warn "A bejelentkezes elmentve, de a szolgaltatasok nem indultak ujra."
+  exit 1
+fi
 ok "Kesz. Ha a bejovo channel-uzenetek meg sem jonnek, futtasd: bash $INSTALL_DIR/scripts/doctor.sh"
