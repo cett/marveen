@@ -5,14 +5,16 @@
 //    An install whose .env has no id keeps the code default "marveen". Only a fresh install derives the id from the name.
 // 2. The bot name is written into .env and the generated files, and into sed replacements. A name with a character
 //    that breaks one of those is refused before anything is written; a slash survives the sed replacement.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+
+import { readEnvFile } from '../env.js'
 
 const ROOT = resolve(__dirname, '..', '..')
-const LANG = join(ROOT, 'install-lang.sh')
+const LANG= join(ROOT, 'install-lang.sh')
 const INSTALLERS = ['install-macos.sh', 'install-linux.sh']
 
 function bash(script: string, extraEnv: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string } {
@@ -54,6 +56,19 @@ describe('MAIN_AGENT_ID for a run', () => {
   it('a fresh install with no usable character falls back to "marveen"', () => {
     withEnvFile(null, (f) => {
       expect(mainAgentIdFor('!!! ', f)).toBe('marveen')
+    })
+  })
+
+  it('reads the id the way the app does: blanks around "=", and the last of repeated lines', () => {
+    const content = 'MAIN_AGENT_ID=first\n  MAIN_AGENT_ID = second \n'
+    withEnvFile(content, (f) => {
+      vi.stubEnv('CLAUDECLAW_ENV_DIR', dirname(f))
+      try {
+        expect(readEnvFile(['MAIN_AGENT_ID']).MAIN_AGENT_ID).toBe('second')
+      } finally {
+        vi.unstubAllEnvs()
+      }
+      expect(mainAgentIdFor('Other Name', f)).toBe('second')
     })
   })
 

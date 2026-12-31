@@ -10,11 +10,12 @@ PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BA
 
 # Bare value of KEY in a .env file ("" when the file or the line is missing). A hand-edited line may quote the value
 # (a name with spaces needs it) and may end in spaces or a CR, so take the bare value: CR and trailing blanks off,
-# one pair of matching quotes off, trailing blanks off again.
+# one pair of matching quotes off, trailing blanks off again. As in src/env.ts, blanks around the key and the "=" are
+# allowed and the last definition of a repeated key wins, so the installer and the app read the same value.
 env_bare_value() {
   local key="$1" env_file="$2" existing=""
   if [ -f "$env_file" ]; then
-    existing="$(sed -n "s/^${key}=//p" "$env_file" | head -1 | tr -d '\r' \
+    existing="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$env_file" | tail -1 | tr -d '\r' \
       | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//')" || true
   fi
   printf '%s' "$existing"
