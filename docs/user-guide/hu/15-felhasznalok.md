@@ -206,7 +206,7 @@ Az alapcsomag egy kész ütemezett feladat (napi összefoglaló) egy tenantnak. 
 - a feladat nevét, ágensét, státuszát (piszkozat vagy aktív) és hogy engedélyezett-e;
 - melyik ágenst választaná a rendszer automatikusan (a tenant fő ágense, ennek hiányában az egyetlen engedélyezett ágens).
 
-Az ágens-választó csak akkor jelenik meg, ha a rendszer nem tud egyedül választani (nincs vagy több jelölt van). Olyan ágens nem választható, amely más tenantot is kiszolgál. A gomb neve **Alapcsomag létrehozása**, ha a feladat még nincs meg, egyébként **Ellenőrzés / újracélozás**. A panel az ágens-hozzáférés módosítása után frissül.
+Az ágens-választó csak akkor jelenik meg, ha a rendszer nem tud egyedül választani (nincs vagy több jelölt van). Olyan ágens nem választható, amely más tenantot is kiszolgál. A gomb neve **Alapcsomag létrehozása**, ha a feladat még nincs meg, egyébként **Ellenőrzés / újracélzás**. A panel az ágens-hozzáférés módosítása után frissül.
 
 **Ismételt megnyomás.** A gomb idempotens: létező feladatot sosem ír felül, és ha semmi nem változott, nem csinál semmit ("Nincs változás"). Ha az ágens megváltozott, újracélozza a feladatot, és visszateszi piszkozat és szüneteltetett állapotba. Ha a feladatot időközben törölték, újra létrehozza.
 
