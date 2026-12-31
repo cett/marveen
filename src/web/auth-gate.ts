@@ -29,7 +29,7 @@ import { resolveSession } from './auth-sessions.js'
 import { resolveDeviceKey } from './auth-device-keys.js'
 import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '../db.js'
 import { resolveWriteTenant } from '../db/write-tenant.js'
-import { isAgentOfSuspendedTenantsOnly, isDeviceKeyTenantSuspended,isStreamSessionGone, isTenantSuspended } from '../db/tenant-suspension.js'
+import { isAgentOfSuspendedTenantsOnly, isDeviceKeyRefused, isStreamSessionGone, isStreamTokenGone, isTenantSuspended } from '../db/tenant-suspension.js'
 import { logger } from '../logger.js'
 import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
@@ -188,7 +188,7 @@ async function actsForSuspendedTenant(auth: AuthResult): Promise<boolean> {
       // A blank tenant is not a tenant to look up: as for a token (tenantInvalid), the refusals behind the gate answer it.
       return typeof auth.tenantId === 'string' && auth.tenantId.trim() !== '' && isTenantSuspended(auth.tenantId)
     case 'device':
-      return isDeviceKeyTenantSuspended(auth.deviceId)
+      return isDeviceKeyRefused(auth.deviceId)
     default:
       return false
   }
@@ -211,16 +211,26 @@ export async function resolveAuth(
   return auth
 }
 
+const sha256hex = (value: string): string => createHash('sha256').update(value).digest('hex')
+
 /**
  * Asked again and again by a connection that outlives its request (the pane stream, the fleet live view): false ends
- * it. It covers a disabled tenant and, for a browser session, the loss of the session or its account. A revoked API
- * token or device key is not looked at here.
+ * it. It covers a disabled tenant and the loss of the credential the connection was opened with: a removed session or
+ * account, a revoked or expired API token or device key (the latter is part of actsForSuspendedTenant).
  */
 export async function streamStillAllowed(req: http.IncomingMessage, auth: AuthResult): Promise<boolean> {
   if (await actsForSuspendedTenant(auth)) return false
-  if (auth.kind !== 'session') return true
-  const cookieValue = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME] ?? ''
-  return !await isStreamSessionGone(createHash('sha256').update(cookieValue).digest('hex'), auth.user, auth.tenantId)
+  if (auth.kind === 'session') {
+    const cookieValue = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME] ?? ''
+    return !await isStreamSessionGone(sha256hex(cookieValue), auth.user, auth.tenantId)
+  }
+  if (auth.kind !== 'token') return true
+  // A token of the token table came in the Authorization header. The dashboard token may also have come as ?token=.
+  const bearer = /^Bearer\s+(.+)$/.exec(req.headers.authorization ?? '')?.[1]?.trim()
+  const registered = auth.tokenName !== undefined
+  const query = registered ? undefined : new URL(req.url ?? '/', 'http://localhost').searchParams.get('token')?.trim()
+  for (const raw of [bearer, query]) if (raw && await isStreamTokenGone(sha256hex(raw), registered)) return false
+  return true
 }
 
 async function resolveCredential(

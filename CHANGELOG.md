@@ -28,7 +28,7 @@ Earlier entries are in the git history of this file.
 - **[Security]** **[API]** The scheduler runs nothing for a disabled tenant: no cron run, no queued retry and no manual run (409 `tenant_disabled`), command tasks included.
 - **[Security]** The browser session of a disabled, deleted or re-created dashboard user is refused. Disabling or deleting a user signs it out. Before this, such a session kept reading the `default` tenant, and after a user was re-created under the same name it acted as the new account.
 - **[Security]** A password set by an admin (`PATCH /api/v1/admin/users/:id`) signs the user out of every browser session. An admin who changes their own password keeps the session they act from.
-- **[Security]** The open pane stream and fleet live stream end as soon as the caller's tenant is disabled, or their browser session is revoked or its user disabled or deleted. An open stream does not keep its session alive. A revoked API token or device key does not end a stream that is already open (the fleet live stream still ends after five minutes).
+- **[Security]** The open pane stream and fleet live stream end as soon as the caller would no longer be let in: a disabled tenant, a revoked browser session or a disabled or deleted user, a revoked or expired API token or device key. An open stream does not keep its session alive.
 
 ### Alert on the weekly Claude quota
 

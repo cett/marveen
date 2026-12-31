@@ -7,6 +7,7 @@
 
 import { MAIN_AGENT_ID } from '../config.js'
 import { logger } from '../logger.js'
+import { apiTokenHashExists, getValidApiToken } from './api-tokens.js'
 import { D2_JOBS, runAs } from './context.js'
 import { dbx } from './facade.js'
 import { getAuthSessionByHash, getDashboardUserAuthRow } from './sessions.js'
@@ -57,11 +58,24 @@ export async function isStreamSessionGone(idHash: string, username: string, tena
   })
 }
 
-/** The tenant a device key is assigned to. A key without a row was revoked. */
-export async function isDeviceKeyTenantSuspended(deviceId: number): Promise<boolean> {
+/**
+ * Whether the bearer an open connection was opened with has been revoked or has expired. `registered` says it is a
+ * token of the token table, which then has to be valid still (a row that is gone counts as revoked); the dashboard
+ * token is not registered until it was rotated, so it only counts as gone once a row of it says so.
+ */
+export async function isStreamTokenGone(tokenHash: string, registered: boolean): Promise<boolean> {
+  return refuseOnFailure('stream-token', async () => {
+    if (await getValidApiToken(tokenHash, Math.floor(Date.now() / 1000))) return false
+    return registered || await apiTokenHashExists(tokenHash)
+  })
+}
+
+/** A device key that is gone (revoked), expired, or assigned to a disabled tenant. */
+export async function isDeviceKeyRefused(deviceId: number): Promise<boolean> {
   return refuseOnFailure('device-key', async () => {
-    const row = await dbx.get<{ tenant_id: string }>('SELECT tenant_id FROM device_keys WHERE id = ?', deviceId)
-    return !row || await readSuspended(row.tenant_id)
+    const row = await dbx.get<{ tenant_id: string; expires_at: number | null }>('SELECT tenant_id, expires_at FROM device_keys WHERE id = ?', deviceId)
+    if (!row || (row.expires_at !== null && Math.floor(Date.now() / 1000) > Number(row.expires_at))) return true
+    return readSuspended(row.tenant_id)
   })
 }
 

@@ -104,14 +104,43 @@ describe('an open pane stream of a tenant', () => {
     await hasEnded(stream)
   })
 
-  it('stays open for a global admin and the dashboard token while a tenant is disabled', async () => {
+  it.each([
+    ['the api token is revoked', apiToken, 'UPDATE api_tokens SET revoked_at = 2'],
+    ['the api token expires', apiToken, 'UPDATE api_tokens SET expires_at = 2'],
+    ['the api token row is gone', apiToken, 'DELETE FROM api_tokens'],
+    ['the device key is revoked', deviceKey, 'DELETE FROM device_keys'],
+    ['the device key expires', deviceKey, 'UPDATE device_keys SET expires_at = 2'],
+  ] as const)('ends once %s', async (_label, make, sql) => {
+    const stream = await openStream(await make())
+    await q(sql)
+    await hasEnded(stream)
+  })
+
+  // A rotated dashboard token is recorded as a revoked row of the token table.
+  const revokeDashboardToken = () => q('INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at, revoked_at) VALUES ($1,$2,$3,$4,1,2)',
+    [createHash('sha256').update(GATE_FILE_TOKEN).digest('hex'), 'dashboard', 'admin', 'default'])
+
+  it.each([['in the header', PANE, { authorization: `Bearer ${GATE_FILE_TOKEN}` }], ['as ?token=', `${PANE}?token=${GATE_FILE_TOKEN}`, {}]] as const)(
+    'opened with the dashboard token %s: ends once that token is revoked', async (_label, path, headers) => {
+      const stream = await gate.open(path, { ...headers })
+      expect(stream.status).toBe(200)
+      await vi.waitFor(() => expect(stream.received()).toContain('data: '), { timeout: 5000 })
+      await revokeDashboardToken()
+      await hasEnded(stream)
+    })
+
+  it('stays open for a global admin, the dashboard token and another token while a tenant is disabled', async () => {
+    await q('INSERT INTO api_tokens (token_hash, name, role, tenant_id, created_at) VALUES ($1,$2,$3,$4,1)',
+      [createHash('sha256').update('admin-token').digest('hex'), 'name-g', 'admin', 'default'])
     const admin = await openStream(await sessionFor('user-g', 'admin', null))
     const file = await openStream({ authorization: `Bearer ${GATE_FILE_TOKEN}` })
+    const registered = await openStream({ authorization: 'Bearer admin-token' })
     await disableTenant()
     await wait(TWO_FRAMES_MS)
-    expect([admin.ended(), file.ended()]).toEqual([false, false])
+    expect([admin.ended(), file.ended(), registered.ended()]).toEqual([false, false, false])
     admin.close()
     file.close()
+    registered.close()
   })
 
   it('does not keep the session it was opened with alive', async () => {
