@@ -61,7 +61,7 @@ export async function spawnBackgroundTask(agentId: string, prompt: string): Prom
     `export DISABLE_AUTOUPDATER=1`,
     // X2/B (review): the agent-session marker of the break-glass CLIs. A headless claude -p child is not an agent pane by name, so
     // the marker is its only signal (src/agent-session-guard.ts). The session name is generated here, never from a request.
-    `export MARVEEN_AGENT_SESSION='${session.replace(/'/g, '')}'`,
+    `export FLEET_AGENT_SESSION='${session.replace(/'/g, '')}'`,
     `${CLAUDE} -p "$BG_PROMPT" --output-format text 2>&1`,
   ].join(' && ')
 

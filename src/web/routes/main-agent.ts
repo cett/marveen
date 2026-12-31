@@ -1,5 +1,5 @@
 import { existsSync, copyFileSync, writeFileSync } from 'node:fs'
-import { NON_ADMIN_MARVEEN_FIELDS, pickFields } from '../non-admin-views.js'
+import { NON_ADMIN_FLEET_FIELDS, pickFields } from '../non-admin-views.js'
 import { join, extname } from 'node:path'
 import {
   PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER,
@@ -157,7 +157,7 @@ export async function tryHandleMainAgent(ctx: RouteContext, webDir: string): Pro
     }
     // Every session reads this at boot (brand and agent name). Only the admin gets the instruction files,
     // MCP config, owner name and channel details: anyone else gets the allowlisted display fields.
-    json(res, ctx.role === 'admin' ? full : pickFields(full, NON_ADMIN_MARVEEN_FIELDS))
+    json(res, ctx.role === 'admin' ? full : pickFields(full, NON_ADMIN_FLEET_FIELDS))
     return true
   }
 

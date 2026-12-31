@@ -9,19 +9,18 @@
 // Isolated mode still skips the port lock and takeover; the sandbox does not turn those back on.
 
 import { isAbsolute, resolve } from 'node:path'
-import { resolveFleetEnv } from './fleet-env.js'
 
-export const FULL_BOOT_SANDBOX_ENV = 'MARVEEN_SANDBOX_FULL_BOOT'
+export const FULL_BOOT_SANDBOX_ENV = 'FLEET_SANDBOX_FULL_BOOT'
 // The live dashboard port (the production default of WEB_PORT). The sandbox must never bind it: a second process on it
 // would be the live dashboard's port, and the port lock that protects it is off in isolated mode.
 export const LIVE_DASHBOARD_PORT = 3420
 
 export function fullBootSandboxRequested(env: NodeJS.ProcessEnv = process.env): boolean {
-  return resolveFleetEnv('SANDBOX_FULL_BOOT', env) === 'true'
+  return env[FULL_BOOT_SANDBOX_ENV] === 'true'
 }
 
 export interface FullBootSandboxFacts {
-  // IS_ISOLATED_MODE: MARVEEN_STORE_DIR is set.
+  // IS_ISOLATED_MODE: FLEET_STORE_DIR is set.
   isolated: boolean
   // WEB_PORT.
   webPort: number
@@ -41,7 +40,7 @@ export interface FullBootSandboxFacts {
 export function fullBootSandboxRefusals(facts: FullBootSandboxFacts): string[] {
   const reasons: string[] = []
   if (!facts.isolated) {
-    reasons.push('MARVEEN_STORE_DIR is not set: the sandbox runs only on an isolated store')
+    reasons.push('FLEET_STORE_DIR is not set: the sandbox runs only on an isolated store')
   }
   if (facts.webPort === LIVE_DASHBOARD_PORT) {
     reasons.push(`WEB_PORT is ${LIVE_DASHBOARD_PORT}, the live dashboard port`)

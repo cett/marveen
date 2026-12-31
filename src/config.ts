@@ -2,7 +2,6 @@ import { DISTRIBUTION_DEFAULT_AGENT_MODEL } from './config-registry.js'
 import { CronExpressionParser } from 'cron-parser'
 import { hostname } from 'node:os'
 import { readEnvFile } from './env.js'
-import { resolveFleetEnv } from './fleet-env.js'
 import { PROJECT_ROOT, STORE_DIR } from './paths.js'
 import { getProviderType, getChannelToken, getChannelChatId, type ChannelProviderType } from './channel-provider.js'
 import { validateEnvConfig } from './config-schema.js'
@@ -15,14 +14,14 @@ import { getConfigSnapshot, ConfigSnapshotMissingError } from './config-snapshot
 export { PROJECT_ROOT, STORE_DIR }
 // When vitest runs from a git worktree under /tmp, PROJECT_ROOT resolves to
 // /tmp/wt-*/ which isUnsafeHookCommand() (agent-scaffold-hooks.ts) blocks as a
-// volatile tmpfs path. FLEET_SCRIPTS_DIR (or the legacy MARVEEN_SCRIPTS_DIR) lets the test environment point
+// volatile tmpfs path. FLEET_SCRIPTS_DIR lets the test environment point
 // hook-script lookups at the real repo root without moving PROJECT_ROOT
 // (which is also the agents/ and templates/ base).
-export const SCRIPTS_DIR = resolveFleetEnv('SCRIPTS_DIR') ?? PROJECT_ROOT
-// Isolated mode: MARVEEN_STORE_DIR is set to a non-default path.
+export const SCRIPTS_DIR = process.env['FLEET_SCRIPTS_DIR'] ?? PROJECT_ROOT
+// Isolated mode: FLEET_STORE_DIR is set to a non-default path.
 // In this mode the instance skips takeover/reaper/reconciliation so it
 // can run alongside the production dashboard without interfering.
-export const IS_ISOLATED_MODE = Boolean(process.env['MARVEEN_STORE_DIR'])
+export const IS_ISOLATED_MODE = Boolean(process.env['FLEET_STORE_DIR'])
 export const DB_FILENAME = 'claudeclaw.db'
 export const PID_FILENAME = 'claudeclaw.pid'
 

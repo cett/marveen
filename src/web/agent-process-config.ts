@@ -919,8 +919,8 @@ export function stampFableOverageConsentSharedRoots(): void {
   const candidates = [
     mainDir ? join(mainDir, '.claude.json') : null,
     join(homedir(), '.claude.json'),
-    join(process.env.MARVEEN_WORKER_DIR || join(homedir(), '.marveen-worker'), '.claude-config', '.claude.json'),
-    join(process.env.MARVEEN_WORKER_DIR_FAST || join(homedir(), '.marveen-worker-fast'), '.claude-config', '.claude.json'),
+    join(process.env.FLEET_WORKER_DIR || join(homedir(), '.marveen-worker'), '.claude-config', '.claude.json'),
+    join(process.env.FLEET_WORKER_DIR_FAST || join(homedir(), '.marveen-worker-fast'), '.claude-config', '.claude.json'),
   ]
   for (const p of candidates) {
     if (p && existsSync(p)) stampFableOverageConsent(p)

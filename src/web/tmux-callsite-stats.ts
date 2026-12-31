@@ -5,7 +5,7 @@
 // unknown origin is part of it. This module names the origin: per `(tmux subcommand, first stack frame outside the
 // wrapper module)` it counts calls and, once per window, logs the top entries.
 //
-// Opt-in. agent-process-session.ts creates a collector only when MARVEEN_TMUX_CALLSITE_STATS=1 was set at module
+// Opt-in. agent-process-session.ts creates a collector only when FLEET_TMUX_CALLSITE_STATS=1 was set at module
 // load; unset, no collector exists, no timer runs and no stack is captured (the hot path is one `if`).
 //
 // Coverage limit: only the two wrappers in agent-process-session.ts (runTmux, captureTmux) feed it. A call site
@@ -16,7 +16,7 @@
 
 import { logger } from '../logger.js'
 
-export const TMUX_CALLSITE_STATS_ENV = 'MARVEEN_TMUX_CALLSITE_STATS'
+export const TMUX_CALLSITE_STATS_ENV = 'FLEET_TMUX_CALLSITE_STATS'
 const WINDOW_MS = 60_000
 const TOP_N = 8
 // A wrapper chain (captureTmux <- capturePane <- caller) is a few frames deep; the default limit of 10 is enough,

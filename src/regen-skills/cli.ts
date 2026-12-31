@@ -157,7 +157,7 @@ export async function runRegenSkillsCli(argv: string[], io: CliIo = processIo): 
       if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('regen-skills')
-        throw new Error('regen-skills: no PostgreSQL database is configured (MARVEEN_PG_URL)')
+        throw new Error('regen-skills: no PostgreSQL database is configured (FLEET_PG_URL)')
       }
       await systemJob('regen-skills-cli', () => command(flags, io))()
       return 0

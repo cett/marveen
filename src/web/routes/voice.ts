@@ -37,7 +37,7 @@ const VTOOLS_PY = join(PROJECT_ROOT, 'scripts', 'voice', '_vtools.py')
 const VENV_PY = join(VOICE_DIR, 'venv', 'bin', 'python')
 // Where _vtools.py finds the bot token. The server sets it per spawn; the toolkit never looks in a
 // channel directory when it is set.
-const TOKEN_ENV = 'MARVEEN_CHANNEL_BOT_TOKEN'
+const TOKEN_ENV = 'FLEET_CHANNEL_BOT_TOKEN'
 // _vtools.py's positional state_dir slot, unused on the server path (the token comes from TOKEN_ENV).
 const NO_STATE_DIR = '-'
 

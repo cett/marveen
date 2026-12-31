@@ -16,7 +16,7 @@ const SECURITY_TIMEOUT_MS = 5000
 // did not answer -- callers must treat that as unavailable, never as "no key".
 const EXIT_ITEM_NOT_FOUND = 44
 
-// An isolated instance (MARVEEN_STORE_DIR set) keeps every FILE store of its own, but the Keychain item
+// An isolated instance (FLEET_STORE_DIR set) keeps every FILE store of its own, but the Keychain item
 // above is one per user and does not depend on the store directory. Left on, an isolated instance would
 // read the REAL master key and, in the migration branch of getMasterKey, overwrite it with the key of the
 // isolated vault: the live vault.json would no longer decrypt. So in isolated mode the Keychain is off
@@ -27,7 +27,7 @@ const EXIT_ITEM_NOT_FOUND = 44
 // so importing it from here would be a cycle. A test pins that the two agree. It is read at each call,
 // not once at load, so the answer cannot go stale.
 function isIsolatedStore(): boolean {
-  return Boolean(process.env['MARVEEN_STORE_DIR'])
+  return Boolean(process.env['FLEET_STORE_DIR'])
 }
 
 export function isKeychainAvailable(): boolean {
@@ -70,7 +70,7 @@ export function keychainRetrieve(): string | null {
 // forgets would overwrite or delete the real master key. The message names no value.
 export class KeychainIsolatedError extends Error {
   constructor(action: 'store' | 'delete') {
-    super(`Keychain ${action} refused: this is an isolated instance (MARVEEN_STORE_DIR is set) and must not touch the real master key`)
+    super(`Keychain ${action} refused: this is an isolated instance (FLEET_STORE_DIR is set) and must not touch the real master key`)
     this.name = 'KeychainIsolatedError'
   }
 }

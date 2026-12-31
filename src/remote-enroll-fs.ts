@@ -211,20 +211,20 @@ export async function enrollAuthorizedKey(opts: EnrollOptions): Promise<EnrollRe
   }
 }
 
-/** MARVEEN_SSH_DIR is a test seam for isolated e2e instances (a scratch
+/** FLEET_SSH_DIR is a test seam for isolated e2e instances (a scratch
  * server must never write the real ~/.ssh). It lives in a production code
  * path, so if it ever leaks into a real environment (inherited env, copied
  * .env, launchd plist) enrollment would silently write elsewhere and pairing
  * would "succeed but not work". Every use is therefore loudly logged and
  * flagged into the audit row (see sshDirOverride() callers). */
 export function sshDirOverride(): string | null {
-  return process.env.MARVEEN_SSH_DIR || null
+  return process.env.FLEET_SSH_DIR || null
 }
 
 export function resolveSshDir(): string {
   const override = sshDirOverride()
   if (override) {
-    logger.warn({ sshDir: override }, 'MARVEEN_SSH_DIR override active -- authorized_keys writes are redirected (test seam; must be unset in production)')
+    logger.warn({ sshDir: override }, 'FLEET_SSH_DIR override active -- authorized_keys writes are redirected (test seam; must be unset in production)')
     return override
   }
   return join(homedir(), '.ssh')

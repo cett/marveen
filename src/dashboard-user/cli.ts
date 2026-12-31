@@ -11,7 +11,7 @@
 // web login is misconfigured, throttled or unreachable. The operator can always run commands on the machine hosting the
 // install, so "I can run this CLI" is the root credential.
 //
-//   PostgreSQL  MARVEEN_PG_URL set: bootPgBackend({ migrateUrl: '' }), as the budget check and the channel coordinator boot.
+//   PostgreSQL  FLEET_PG_URL set: bootPgBackend({ migrateUrl: '' }), as the budget check and the channel coordinator boot.
 //               The serving pool on the application role; no migrate URL, so no DDL from this process and the owner
 //               credential is never read here. The trust bound is the same as for every PostgreSQL CLI: whoever can read
 //               the install environment (the 0600 .env or the secret mount) is the machine owner.
@@ -293,7 +293,7 @@ export async function runDashboardUserCli(argv: string[], io: CliIo = processIo,
       if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('dashboard-user')
-        throw new Error('dashboard-user: no PostgreSQL database is configured (MARVEEN_PG_URL)')
+        throw new Error('dashboard-user: no PostgreSQL database is configured (FLEET_PG_URL)')
       }
       await systemJob('dashboard-user-cli', () => command(argv, io, refusal))()
       return 0

@@ -778,7 +778,7 @@ interface MainAgentDownState {
 }
 
 const SAVE_WINDOW_MS = 60_000
-const MARVEEN_DOWN_CONFIRM_MS = 120_000
+const FLEET_DOWN_CONFIRM_MS = 120_000
 let mainAgentSuspectFirstSeen: number | null = null
 let mainAgentDownState: MainAgentDownState | null = null
 // An outage that was open when the vanished main session was recreated. The
@@ -943,7 +943,7 @@ export function buildMainSessionRespawnCmd(opts: {
   return [
     // respawn-pane starts a new process, which does not inherit the environment, so the
     // agent-session marker is exported by the builder itself (every caller of this builder gets it)
-    `export MARVEEN_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&`,
+    `export FLEET_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&`,
     // whose main session this is, for the process reapers (process-ownership.ts): the main claude has no state dir
     `export ${INSTALL_ROOT_ENV}=${shSingleQuote(realpathSync(PROJECT_ROOT))} &&`,
     'export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"',
@@ -1182,7 +1182,7 @@ let mainAgentLastHardRestart = 0
 // keepalive-staleness net, so a session that is genuinely dead after a respawn
 // is still caught by another path. Exported so the stuck-tool-call-watcher
 // shares the same post-respawn grace (single source of truth).
-export const MARVEEN_POST_RESPAWN_GRACE_MS = 360_000
+export const FLEET_POST_RESPAWN_GRACE_MS = 360_000
 
 /**
  * B2 fix: shared cross-path grace accessor.
@@ -1710,9 +1710,9 @@ async function handleMainAgentDown(): Promise<void> {
   // boot window. lastMainRespawnAt() folds all three timestamps together, so a
   // keepalive respawn that did NOT touch mainAgentLastHardRestart still suppresses
   // escalation. This is what stops the restart-on-restart stacking that caused
-  // the 2026-06-01 480s outage (see MARVEEN_POST_RESPAWN_GRACE_MS).
+  // the 2026-06-01 480s outage (see FLEET_POST_RESPAWN_GRACE_MS).
   const lastRespawn = lastMainRespawnAt()
-  if (lastRespawn && now - lastRespawn < MARVEEN_POST_RESPAWN_GRACE_MS) {
+  if (lastRespawn && now - lastRespawn < FLEET_POST_RESPAWN_GRACE_MS) {
     return
   }
   if (!mainAgentDownState) {
@@ -1838,7 +1838,7 @@ function shouldEscalateMainAgentDown(): boolean {
     mainAgentSuspectFirstSeen = now
     return false
   }
-  return now - mainAgentSuspectFirstSeen >= MARVEEN_DOWN_CONFIRM_MS
+  return now - mainAgentSuspectFirstSeen >= FLEET_DOWN_CONFIRM_MS
 }
 
 export function startChannelPluginMonitor(): NodeJS.Timeout | null {
@@ -2283,7 +2283,7 @@ function delay(ms: number): Promise<void> { return new Promise((r) => setTimeout
 // (safe-mode band / hard pause / cap); it NEVER kills or restarts anything.
 // FAIL-OPEN: any error/timeout allows the start, so a broken gate can never
 // freeze the fleet (worst case = pre-Commit-3 behaviour). The kill-switch
-// MARVEEN_MEM_GATE_DISABLE=1 is honoured inside the script.
+// FLEET_MEM_GATE_DISABLE=1 is honoured inside the script.
 const MEM_GATE_SCRIPT = join(PROJECT_ROOT, 'scripts', 'fleet-memory-gate.sh')
 function memGateAllowsStart(agentName: string): boolean {
   try {

@@ -25,11 +25,11 @@ const CREDS_FILE_NAME = 'fleet-mail-ugyfelkod'
 const LEGACY_CREDS_FILE_NAME = 'marveen-mail-ugyfelkod'
 
 /** Credentials file path, resolved on every call (not at import time) so a
- * test can point it at a scratch directory. Order: MARVEEN_MAIL_CREDS env
+ * test can point it at a scratch directory. Order: FLEET_MAIL_CREDS env
  * override, then the renamed file if it exists, else the legacy file name. The
  * file CONTENT is never read here; only its existence is checked. */
 export function credsPath(): string {
-  if (process.env.MARVEEN_MAIL_CREDS) return process.env.MARVEEN_MAIL_CREDS
+  if (process.env.FLEET_MAIL_CREDS) return process.env.FLEET_MAIL_CREDS
   const renamed = join(PROJECT_ROOT, CREDS_FILE_NAME)
   if (existsSync(renamed)) return renamed
   return join(PROJECT_ROOT, LEGACY_CREDS_FILE_NAME)
@@ -124,7 +124,7 @@ function loadCredentials(): MailCredentials {
   } catch {
     throw new Error(
       `graph-mail: the M365 mail connector is not set up (credentials file not found at ${credsPath()}). ` +
-        `Set MARVEEN_MAIL_CREDS or create the file with TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX. ` +
+        `Set FLEET_MAIL_CREDS or create the file with TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX. ` +
         `See docs/m365-mail.md.`,
     )
   }

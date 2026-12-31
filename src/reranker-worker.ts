@@ -41,7 +41,7 @@ export function _resetWorkerForTests(): void {
 }
 
 /** Env var the parent sets on the child it forks; the entry point below only wires itself when it is present. */
-export const RERANK_CHILD_ENV = 'MARVEEN_RERANK_CHILD'
+export const RERANK_CHILD_ENV = 'FLEET_RERANK_CHILD'
 
 /** The slice of `process` the child entry uses; the tests pass a fake. */
 export interface ChildProcessLike {

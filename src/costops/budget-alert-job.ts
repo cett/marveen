@@ -2,7 +2,7 @@
 // budgets inside the named system job `budget-alert-check`, logs one line that says what it saw, and ends the pool. The same
 // run checks the weekly Claude quota (quota-alert.ts), which needs no database and does not depend on the budgets.
 //
-//   PostgreSQL  MARVEEN_PG_URL set: bootPgBackend({ migrateUrl: '' }), the way the channel coordinator boots
+//   PostgreSQL  FLEET_PG_URL set: bootPgBackend({ migrateUrl: '' }), the way the channel coordinator boots
 //               (channel-coordinator/boot.ts). The serving pool on the application role; no migrate URL, so no DDL from this
 //               process and the owner credential is never read here.
 //
@@ -35,7 +35,7 @@ export async function runBudgetAlertJob(nowMs: number = Date.now()): Promise<Bud
   try {
     if (resolvePgUrl() === undefined) {
       assertPgOnlyCliEntry('budget-alert-job')
-      throw new Error('budget-alert-job: no PostgreSQL database is configured (MARVEEN_PG_URL)')
+      throw new Error('budget-alert-job: no PostgreSQL database is configured (FLEET_PG_URL)')
     }
     // The boot is attempted first (the settings that name the active subscription come from the database), but the weekly
     // quota check reads files only, so it runs even when the boot failed; the settings then come from .env.

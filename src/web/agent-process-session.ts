@@ -66,7 +66,7 @@ export function shSingleQuote(value: string): string {
 // byte-identical to the prior direct local tmux call. Remote calls get a larger
 // default timeout because an ssh round-trip (handshake + remote exec) is slower
 // than a local fork; ServerAlive/ConnectTimeout in SSH_OPTS bound a dead host.
-// Opt-in call-site counter (MARVEEN_TMUX_CALLSITE_STATS=1, read ONCE here). Unset: `callSiteStats` is null, the two
+// Opt-in call-site counter (FLEET_TMUX_CALLSITE_STATS=1, read ONCE here). Unset: `callSiteStats` is null, the two
 // wrappers pay one null test, and no timer or stack capture exists. Covers only runTmux and captureTmux.
 const callSiteStats = callSiteStatsEnabled(process.env[TMUX_CALLSITE_STATS_ENV]) ? createCallSiteStats() : null
 const OWN_FILE = 'agent-process-session'

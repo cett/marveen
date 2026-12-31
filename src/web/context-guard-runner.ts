@@ -2,7 +2,7 @@ import { statSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, PROJECT_ROOT, STORE_DIR } from '../config.js'
-import { hardRestartMainAgentChannels, lastMainRespawnAt, MARVEEN_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
+import { hardRestartMainAgentChannels, lastMainRespawnAt, FLEET_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
 import { shouldDeferForRecentRespawn } from './stuck-tool-call-watcher.js'
 import { listAgentNames, listAllAgentNames, agentDir, readAgentModel, readAgentClaudeConfigDir, readAgentRemoteHost } from './agent-config.js'
 import {
@@ -505,7 +505,7 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
   // may have just restarted main for its own reasons.
   //
   // Same mechanism every other respawner already shares -- lastMainRespawnAt()
-  // plus MARVEEN_POST_RESPAWN_GRACE_MS -- so there is no new tunable and no new
+  // plus FLEET_POST_RESPAWN_GRACE_MS -- so there is no new tunable and no new
   // number; see the identical gate in stuck-tool-call-watcher.ts. Main only: the
   // stamp describes the main channels session, and a sub-agent restart is
   // cheap and independently coordinated.
@@ -521,7 +521,7 @@ async function checkAgent(name: string, nowMs: number): Promise<void> {
     const lastRespawn = lastMainRespawnAt()
     if (shouldDeferForRecentRespawn(lastRespawn, nowMs)) {
       logger.info(
-        { name, sinceRespawnMs: lastRespawn ? nowMs - lastRespawn : null, graceMs: MARVEEN_POST_RESPAWN_GRACE_MS },
+        { name, sinceRespawnMs: lastRespawn ? nowMs - lastRespawn : null, graceMs: FLEET_POST_RESPAWN_GRACE_MS },
         'context-guard: recent main respawn within grace, deferring restart (avoid restart loop / boot churn)',
       )
       guardStates.set(name, state)

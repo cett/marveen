@@ -1,6 +1,6 @@
 // The PostgreSQL boot path: the only boot of this build.
 //
-// Selected by `MARVEEN_PG_URL` (db/pg/url.ts). The rules:
+// Selected by `FLEET_PG_URL` (db/pg/url.ts). The rules:
 //   - URL present  = the PostgreSQL backend. Any failing step REFUSES THE BOOT with an error that names the step.
 //                    There is no fallback database: an install configured for PostgreSQL that silently ran on another
 //                    database would write data nobody reads.
@@ -16,7 +16,7 @@
 //              serving role itself makes it the owner). The migration pool (the owner) is not judged by it: it is a
 //              different pool, ended before anything is served
 //   schema     the schema is brought to, or checked against, src/migrations-pg/ (db-migrations-pg.ts). WITH a migration URL
-//              (MARVEEN_PG_MIGRATE_URL, the owner of the objects) a pool of ONE connection on it applies the files and is
+//              (FLEET_PG_MIGRATE_URL, the owner of the objects) a pool of ONE connection on it applies the files and is
 //              ENDED before anything is served: the serving pool never holds DDL rights. WITHOUT one the boot only reads
 //              schema_version through the serving pool and refuses when a shipped file is not applied. Before the preflight
 //              on purpose: a migration may create the extensions the preflight then insists on
@@ -58,7 +58,7 @@ export class PgBootError extends Error {
  * is migrated, and the state is logged and reported on every boot. Read from the process environment only, so it is
  * never a hidden persistent switch in a mount or an .env file. Only the value `1` turns it on.
  */
-export const PG_ALLOW_NEWER_KEY = 'MARVEEN_PG_ALLOW_NEWER_DATABASE'
+export const PG_ALLOW_NEWER_KEY = 'FLEET_PG_ALLOW_NEWER_DATABASE'
 
 export function allowNewerFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[PG_ALLOW_NEWER_KEY] === '1'
@@ -83,16 +83,16 @@ export function pgRuntimeStatus(): PgRuntimeStatus | null {
 }
 
 export interface PgBootOptions {
-  /** The URL to boot on (default: the configured MARVEEN_PG_URL). Tests pass a throwaway database. */
+  /** The URL to boot on (default: the configured FLEET_PG_URL). Tests pass a throwaway database. */
   url?: string
   /**
-   * The URL the schema step migrates with (default: the configured MARVEEN_PG_MIGRATE_URL). An empty string means none,
+   * The URL the schema step migrates with (default: the configured FLEET_PG_MIGRATE_URL). An empty string means none,
    * whatever the environment says: the boot then only checks that the schema is current.
    */
   migrateUrl?: string
   /** A migrations directory other than the shipped one (tests: a failing file, an extension-less set). */
   migrationsDir?: string
-  /** Start on a NEWER database without migrating (default: the MARVEEN_PG_ALLOW_NEWER_DATABASE value `1`). */
+  /** Start on a NEWER database without migrating (default: the FLEET_PG_ALLOW_NEWER_DATABASE value `1`). */
   allowNewer?: boolean
   /** Pool limits (default: the DB_PG_* environment variables, then the adapter defaults). */
   pool?: PgPoolSettings

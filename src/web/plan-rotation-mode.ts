@@ -78,7 +78,7 @@ export function _resetRotationModeWarningForTest(): void {
 }
 
 /**
- * An isolated instance (MARVEEN_STORE_DIR: a verify copy of the live data) can inherit a trusted-looking `act`
+ * An isolated instance (FLEET_STORE_DIR: a verify copy of the live data) can inherit a trusted-looking `act`
  * from the copied system_config (source db and a matching journal row), while the tmux session name of the
  * main agent is the same on the whole machine: an isolated instance in act would restart the REAL main
  * session. So there the applied mode is observe whatever is stored. The constant comes from config.ts,

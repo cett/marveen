@@ -48,11 +48,11 @@ import { notifyChannel } from '../notify.js'
 
 const TMUX = resolveFromPath('tmux')
 
-// MARVEEN_WORKER_MODEL stays a process-level escape hatch (systemd
+// FLEET_WORKER_MODEL stays a process-level escape hatch (systemd
 // `Environment=`), but the .env-backed DEFAULT_AGENT_MODEL is what an operator
 // can actually set: readEnvFile() returns a plain object and never populates
-// process.env, so a MARVEEN_WORKER_MODEL line in .env was silently ignored.
-const WORKER_MODEL = process.env.MARVEEN_WORKER_MODEL || DEFAULT_AGENT_MODEL
+// process.env, so a FLEET_WORKER_MODEL line in .env was silently ignored.
+const WORKER_MODEL = process.env.FLEET_WORKER_MODEL || DEFAULT_AGENT_MODEL
 
 // How long to wait for a freshly launched worker to reach an idle prompt.
 const WORKER_BOOT_TIMEOUT_MS = 90_000
@@ -127,14 +127,14 @@ export function makeWorkerCtx(session: string, homeDir: string): WorkerCtx {
 // id gets its own isolated home; default installs stay "marveen-worker" /
 // ~/.marveen-worker (byte-identical to the historical fixed path).
 const ctxSlow = makeWorkerCtx(
-  process.env.MARVEEN_WORKER_SESSION || `${MAIN_AGENT_ID}-worker`,
-  process.env.MARVEEN_WORKER_DIR || workerHomeFor(MAIN_AGENT_ID, 'slow'),
+  process.env.FLEET_WORKER_SESSION || `${MAIN_AGENT_ID}-worker`,
+  process.env.FLEET_WORKER_DIR || workerHomeFor(MAIN_AGENT_ID, 'slow'),
 )
 // Fast session: short, conversational tasks (< 300 chars, no analysis keywords).
 // Separate home + config dir eliminates any shared state with the slow session.
 const ctxFast = makeWorkerCtx(
-  process.env.MARVEEN_WORKER_SESSION_FAST || `${MAIN_AGENT_ID}-worker-fast`,
-  process.env.MARVEEN_WORKER_DIR_FAST || workerHomeFor(MAIN_AGENT_ID, 'fast'),
+  process.env.FLEET_WORKER_SESSION_FAST || `${MAIN_AGENT_ID}-worker-fast`,
+  process.env.FLEET_WORKER_DIR_FAST || workerHomeFor(MAIN_AGENT_ID, 'fast'),
 )
 
 // --- Message priority routing -------------------------------------------------
@@ -472,7 +472,7 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 /**
- * The agent id a worker session is launched with (MARVEEN_AGENT_ID): the id its own home or session name is derived from
+ * The agent id a worker session is launched with (FLEET_AGENT_ID): the id its own home or session name is derived from
  * (workerHomeFor: <home>/.<id>-worker[-fast], session <id>-worker[-fast]), so the slow and the fast worker of the main agent
  * carry the main agent's id and a worker of another instance carries that instance's id. Derived, never typed by hand: the
  * home name first, then the session name, else MAIN_AGENT_ID. A value that is not a plain id (a slash, a leading dot, an
@@ -502,7 +502,7 @@ export function buildWorkerLaunchCommand(ctx: WorkerCtx, providerKeyFile: string
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     // The identity of the session for the hook tooling: the working directory of a worker names nobody, so
     // agent_token.agent_id_from_env reads this when a call is resolved by cwd alone.
-    `export MARVEEN_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
+    `export FLEET_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
     // X2/B e2 marker: the break-glass CLIs (src/agent-session-guard.ts) refuse a process that carries it. A worker session is
     // already caught by its `*-worker` tmux name (the ancestry signal); the marker is the second, independent signal, the same
     // one the other agent sessions get from agent-process-spawn.ts. The value is the session name, as there.
