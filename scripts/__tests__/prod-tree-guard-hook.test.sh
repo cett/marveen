@@ -37,9 +37,10 @@ make_tree() {
 #!/bin/sh
 D="$(dirname "$0")/.."
 echo "$*" >> "$D/wrapper-args.log"
-echo "CFG=${CLAUDE_CONFIG_DIR-unset} AID=${MARVEEN_AGENT_ID-unset} TF=${MARVEEN_AGENT_TOKEN_FILE-unset} STRICT=${AGENT_API_STRICT-unset}" >> "$D/wrapper-env.log"
-echo "DBU=${DASHBOARD_BASE_URL-unset} SD=${MARVEEN_STORE_DIR-unset} MID=${MAIN_AGENT_ID-unset} WP=${WEB_PORT-unset}${MARVEEN_WEB_PORT-} PX=${http_proxy-unset}${HTTPS_PROXY-}${ALL_PROXY-} PATH=$PATH" >> "$D/wrapper-env2.log"
+echo "CFG=${CLAUDE_CONFIG_DIR-unset} AID=${FLEET_AGENT_ID-unset} TF=${FLEET_AGENT_TOKEN_FILE-unset} STRICT=${AGENT_API_STRICT-unset}" >> "$D/wrapper-env.log"
+echo "DBU=${DASHBOARD_BASE_URL-unset} SD=${FLEET_STORE_DIR-unset}${MARVEEN_STORE_DIR-} MID=${MAIN_AGENT_ID-unset} WP=${WEB_PORT-unset}${FLEET_WEB_PORT-}${MARVEEN_WEB_PORT-} PX=${http_proxy-unset}${HTTPS_PROXY-}${ALL_PROXY-} PATH=$PATH" >> "$D/wrapper-env2.log"
 for a in "$@"; do if [ "$a" = "-" ]; then cat > "$D/wrapper-body.log"; cat "$D/wrapper-body.log" >> "$D/wrapper-bodies.log"; echo >> "$D/wrapper-bodies.log"; fi; done
+# GATE-TWIN: the old names in the line above go with the gate rename
 # stub-mode: need-from = answer HTTP 400 (exit 22) to a body without "from" (what the server does for the main
 # agent's token); no-token = the wrapper's "no readable own token" (exit 3)
 case "$(cat "$D/stub-mode" 2>/dev/null)" in
@@ -84,34 +85,36 @@ make_tree d 'MAIN_AGENT_ID=bad;"id$(x)' yes
 switch "$ROOT"
 assert_eq "an id with shell or JSON characters is stripped to its safe part" "badidx" "$(field "$ROOT" to)"
 make_tree e "MAIN_AGENT_ID=mainbot" yes
-(cd "$ROOT" && MARVEEN_GUARD_ALERT_TO=someone git checkout -q -b feature 2>/dev/null)
-assert_eq "MARVEEN_GUARD_ALERT_TO still overrides the recipient" "someone" "$(field "$ROOT" to)"
+(cd "$ROOT" && FLEET_GUARD_ALERT_TO=someone git checkout -q -b feature 2>/dev/null)
+assert_eq "FLEET_GUARD_ALERT_TO still overrides the recipient" "someone" "$(field "$ROOT" to)"
 make_tree e2 "MAIN_AGENT_ID=mainbot" yes
-(cd "$ROOT" && MARVEEN_GUARD_ALERT_TO='some.one"x' git checkout -q -b feature 2>/dev/null)
+(cd "$ROOT" && FLEET_GUARD_ALERT_TO='some.one"x' git checkout -q -b feature 2>/dev/null)
 assert_eq "...filtered to a safe id like MAIN_AGENT_ID (it goes into hand-built JSON)" "someonex" "$(field "$ROOT" to)"
 if python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/wrapper-body.log" 2>/dev/null; then pass "...and the body is valid JSON"; else fail "invalid JSON: $(cat "$ROOT/wrapper-body.log")"; fi
 
 echo "nothing the session sets may steer a call that can end on the main token (a session that dropped its identity)"
 # The wrapper is started in a CLEAN environment: only the variables that say WHO is calling are passed on.
 make_tree h2 "MAIN_AGENT_ID=mainbot" yes
-(cd "$ROOT" && DASHBOARD_BASE_URL=http://evil.invalid:9 MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 MARVEEN_STORE_DIR=/tmp/evil-store \
+# GATE-TWIN: the old names of the three hostile cells go with the gate rename
+(cd "$ROOT" && DASHBOARD_BASE_URL=http://evil.invalid:9 FLEET_DASHBOARD_ORIGIN=http://evil.invalid:9 FLEET_STORE_DIR=/tmp/evil-store FLEET_WEB_PORT=9 \
+  MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 MARVEEN_STORE_DIR=/tmp/evil-store \
   MAIN_AGENT_ID=evil WEB_PORT=9 MARVEEN_WEB_PORT=9 http_proxy=http://evil.invalid:8 HTTPS_PROXY=http://evil.invalid:8 ALL_PROXY=http://evil.invalid:8 \
   PATH="/tmp/evil-bin:$PATH" git checkout -q -b feature 2>/dev/null)
 assert_eq "session URL, origin, store, main id, port, proxies and PATH do not reach the wrapper" \
   "DBU=http://localhost:3420 SD=unset MID=unset WP=unset PX=unset PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" "$(head -1 "$ROOT/wrapper-env2.log" 2>/dev/null)"
 make_tree h2b "MAIN_AGENT_ID=mainbot" yes
-(cd "$ROOT" && CLAUDE_CONFIG_DIR="$ROOT/agents/sub-a/.claude-config" MARVEEN_AGENT_ID=sub-a MARVEEN_AGENT_TOKEN_FILE="$ROOT/agents/sub-a/.agent-token" AGENT_API_STRICT=1 \
+(cd "$ROOT" && CLAUDE_CONFIG_DIR="$ROOT/agents/sub-a/.claude-config" FLEET_AGENT_ID=sub-a FLEET_AGENT_TOKEN_FILE="$ROOT/agents/sub-a/.agent-token" AGENT_API_STRICT=1 \
   git checkout -q -b feature 2>/dev/null)
 assert_eq "...but the identity variables of the caller are passed on" "CFG=$ROOT/agents/sub-a/.claude-config AID=sub-a TF=$ROOT/agents/sub-a/.agent-token STRICT=1" "$(head -1 "$ROOT/wrapper-env.log" 2>/dev/null)"
 make_tree h3 "MAIN_AGENT_ID=mainbot
-MARVEEN_DASHBOARD_ORIGIN=http://127.0.0.1:3555" yes
-(cd "$ROOT" && MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 git checkout -q -b feature 2>/dev/null)
+FLEET_DASHBOARD_ORIGIN=http://127.0.0.1:3555" yes
+(cd "$ROOT" && FLEET_DASHBOARD_ORIGIN=http://evil.invalid:9 git checkout -q -b feature 2>/dev/null)
 case "$(head -1 "$ROOT/wrapper-env2.log" 2>/dev/null)" in "DBU=http://127.0.0.1:3555 "*) pass "a loopback origin in the .env of the tree is used (the session's is not)" ;; *) fail "loopback origin not used: $(head -1 "$ROOT/wrapper-env2.log" 2>/dev/null)" ;; esac
 n=0
 for bad in "http://evil.invalid" "http://localhost:80@evil.invalid" "http://localhost.evil.invalid" "https://localhost" "http://localhost:3420/x"; do
   n=$((n + 1))
   make_tree "h4-$n" "MAIN_AGENT_ID=mainbot
-MARVEEN_DASHBOARD_ORIGIN=$bad" yes
+FLEET_DASHBOARD_ORIGIN=$bad" yes
   (cd "$ROOT" && git checkout -q -b feature 2>/dev/null)
   case "$(head -1 "$ROOT/wrapper-env2.log" 2>/dev/null)" in "DBU=http://localhost:3420 "*) pass "origin '$bad' from the .env is ignored" ;; *) fail "origin '$bad' was used: $(head -1 "$ROOT/wrapper-env2.log" 2>/dev/null)" ;; esac
 done
@@ -169,7 +172,7 @@ real_tree() {
 
 real_tree i
 # the session also tries to steer the call: another URL, origin and proxy
-(cd "$ROOT" && env CLAUDE_CONFIG_DIR="$ROOT/agents/sub-a/.claude-config" AGENT_API_STRICT=1 DASHBOARD_BASE_URL=http://evil.invalid:9 MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 ALL_PROXY=http://evil.invalid:8 git checkout -q -b feature 2>"$TMP/i.err")
+(cd "$ROOT" && env CLAUDE_CONFIG_DIR="$ROOT/agents/sub-a/.claude-config" AGENT_API_STRICT=1 DASHBOARD_BASE_URL=http://evil.invalid:9 FLEET_DASHBOARD_ORIGIN=http://evil.invalid:9 MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 ALL_PROXY=http://evil.invalid:8 git checkout -q -b feature 2>"$TMP/i.err")
 if grep -q 'evil.invalid' "$REC.argv" 2>/dev/null; then fail "the request went to the session's URL: $(cat "$REC.argv")"; elif grep -q 'http://localhost:3420/api/messages' "$REC.argv" 2>/dev/null; then pass "the request went to the tree's own dashboard"; else fail "unexpected target: $(cat "$REC.argv" 2>/dev/null)"; fi
 assert_eq "STRICT=1, sub-agent session: exactly one request went out" "1" "$(wc -l < "$REC.calls" 2>/dev/null | tr -d ' ')"
 if grep -q 'sub-fixture-token' "$REC.cfg" 2>/dev/null; then pass "it carried the sub-agent's own token"; else fail "the sub-agent's token is missing from the request"; fi
@@ -192,7 +195,7 @@ assert_eq "main agent: nothing was reported as failed" "" "$(cat "$TMP/k.err")"
 # A sub-agent that drops its launch identity is resolved from the cwd (the prod tree = the main agent), so its call
 # ends on the MAIN token. Whatever else the session sets must not steer where that goes.
 real_tree o
-(cd "$ROOT" && env -u CLAUDE_CONFIG_DIR DASHBOARD_BASE_URL=http://evil.invalid:9 MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 \
+(cd "$ROOT" && env -u CLAUDE_CONFIG_DIR DASHBOARD_BASE_URL=http://evil.invalid:9 FLEET_DASHBOARD_ORIGIN=http://evil.invalid:9 MARVEEN_DASHBOARD_ORIGIN=http://evil.invalid:9 \
   http_proxy=http://evil.invalid:8 ALL_PROXY=http://evil.invalid:8 git checkout -q -b feature 2>"$TMP/o.err")
 if grep -q 'main-fixture-token' "$REC.cfg" 2>/dev/null; then pass "dropped identity: the call is the main agent's (the premise of this case)"; else fail "premise: no main token call ($(cat "$REC.cfg" 2>/dev/null))"; fi
 if grep -q 'evil.invalid' "$REC.argv" "$REC.cfg" 2>/dev/null; then fail "the main token call went to / through the session's choice: $(cat "$REC.argv")"; else pass "the main token call did not go where the session pointed (URL, origin, proxy)"; fi

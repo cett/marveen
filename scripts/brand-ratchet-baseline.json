@@ -85,7 +85,7 @@
     "scripts/__tests__/pg-marker-hooks.test.py": 8,
     "scripts/__tests__/pg-restore-drill.pg.test.ts": 21,
     "scripts/__tests__/pg-restore-point.test.sh": 64,
-    "scripts/__tests__/prod-tree-guard-hook.test.sh": 25,
+    "scripts/__tests__/prod-tree-guard-hook.test.sh": 15,
     "scripts/__tests__/rbac-shadow-summary.test.py": 1,
     "scripts/__tests__/rls-refusals-check.test.py": 1,
     "scripts/__tests__/secret-read-gate-pg.test.py": 11,
