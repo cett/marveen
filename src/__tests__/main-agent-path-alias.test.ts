@@ -11,7 +11,7 @@ import type { AuthResult } from '../web/auth-gate.js'
 import { requiresAuth } from '../web/auth-gate.js'
 import { applyRbacGate } from '../web/authz.js'
 import { ALL_ROLES, type Role } from '../web/rbac.js'
-import { normalizeRequestPath } from '../web/routes/marveen.js'
+import { normalizeRequestPath } from '../web/routes/main-agent.js'
 import { SUNSET_DATE, applyDeprecationHeaders } from '../web/routes/versioning.js'
 
 const ROLES: readonly Role[] = [...ALL_ROLES, 'fleet_agent']

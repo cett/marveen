@@ -57,7 +57,7 @@ vi.mock('../web/auto-restart-store.js', () => ({
   readAutoRestartConfig: vi.fn().mockReturnValue({ enabled: false, sessionName: 'marveen-channels' }),
 }))
 
-import { tryHandleMainAgent } from '../web/routes/marveen.js'
+import { tryHandleMainAgent } from '../web/routes/main-agent.js'
 import { parseMultipart } from '../web/multipart.js'
 import { gateManualRestart } from '../web/manual-restart-gate.js'
 import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'

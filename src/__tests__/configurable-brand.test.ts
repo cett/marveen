@@ -9,7 +9,7 @@ import {
   channelsLaunchdLabel,
   channelsPlistPath,
 } from '../web/main-agent.js'
-import { buildMainAgentIdentityCore } from '../web/routes/marveen.js'
+import { buildMainAgentIdentityCore } from '../web/routes/main-agent.js'
 
 // This suite proves the configurable-brand feature works under a NON-"marveen"
 // identity: it sets BRAND_NAME / BOT_NAME / MAIN_AGENT_ID / OWNER_NAME to
