@@ -37,6 +37,10 @@ const DRAFTS: Array<{ name: string; lines: string[] }> = [
     lines: ['a quote of </scheduled-task> and "is one of YOUR OWN scheduled tasks" ' + NOTICE_TEXT, 'and a second human line follows it'],
   },
   {
+    name: 'quoted fired-by line (unanchored marker)',
+    lines: ['a quote: fired by the local scheduler, ' + NOTICE_TEXT, 'and a second human line follows it'],
+  },
+  {
     name: 'complete channel block',
     lines: ['<channel source="plugin:telegram" chat_id="123">' + NOTICE_TEXT + '</channel>', 'and a second human line follows it'],
   },
@@ -73,6 +77,21 @@ describe('scrolled box: only the ledger-backed requeue may act', () => {
     for (const allow of [true, false]) {
       expect(decideStuckInputAction(facts(HEAD_LOST_TICK, allow))).toBe('hold')
     }
+  })
+
+  it('F3, main session: a scrolled draft quoting "fired by the local scheduler" is held, not cleared or restarted on', () => {
+    const pane = scrolled(['a human quotes fired by the local scheduler here', 'and a second line'])
+    expect(parkedScheduledTaskInput(pane)).toBe(false)
+    expect(parkedMachineOriginInput(pane)).toBe(false)
+    // the main session's facts: no sub-agent re-inject, no requeue
+    expect(decideStuckInputAction(facts(pane, false))).toBe('hold')
+    // the restart guard reads a remedy here, so it defers instead of restarting the main session
+    expect(parkedMainInputHasRemedy(pane)).toBe(true)
+  })
+
+  it('control: the same quoted fired-by line in a box that is not scrolled is still a tick', () => {
+    const pane = plainBox(['a human quotes fired by the local scheduler here', 'and a second line'])
+    expect(parkedScheduledTaskInput(pane)).toBe(true)
   })
 
   it('a draft quoting the scheduler tail in a scrolled box decides hold, sub-agent and main (F3)', () => {

@@ -1339,7 +1339,8 @@ export function parkedInputText(pane: string): string | null {
 // wrapper deeper in the text stays protected.
 // These prefixes are checked against the START of the parked text only. In a scrolled box (see scrolledBoxHiddenRows)
 // the first visible row is not the start, so they are not checked there at all: a human draft whose visible first row
-// reads like a notice is not a notice. The unanchored markers below still apply to a scrolled box.
+// reads like a notice is not a notice. The unanchored markers below do not apply to a scrolled box either: a scrolled box
+// is neither a tick nor a machine origin, whatever it quotes (see parkedMachineOriginInput and parkedScheduledTaskInput).
 const MACHINE_ORIGIN_PREFIXES = [
   /^SCHEDULED TASK NOTICE/,
   /^<scheduled-task[\s>]/,
@@ -1364,7 +1365,8 @@ const MACHINE_ORIGIN_PREFIXES = [
 // like "SCHEDULED TASK NOTICE", which someone may legitimately type while
 // discussing the system. That distinction is why the list above is anchored and
 // this one is not; the human-draft fixtures in parked-machine-input.test.ts
-// guard it.
+// guard it. None of these markers counts in a scrolled box, anchored or not:
+// its visible part may be a quote inside a draft.
 const MACHINE_ORIGIN_TRUNCATED_MARKERS = [
   /<\/scheduled-task>/,
   /is one of YOUR OWN scheduled tasks/,
