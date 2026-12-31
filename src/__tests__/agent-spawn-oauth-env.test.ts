@@ -83,6 +83,11 @@ vi.mock('../web/ssh-tmux.js', () => ({
 }))
 vi.mock('../web/telegram.js', () => ({ parseTelegramToken: () => null }))
 vi.mock('../web/vault.js', () => ({ getSecret: (id: string) => (id === 'agent-agent-a-api-key' && h.apiKey ? h.apiKey : null) }))
+// A fixed launch token, so the expected key-file path is known; the rest of the module is the real one.
+vi.mock('../web/runtime-secret-file.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  newLaunchToken: () => 'a1b2c3d4e5f60708',
+}))
 vi.mock('../web/agent-process-identity.js', () => ({ scheduleIdentitySetup: vi.fn() }))
 vi.mock('../web/agent-process-config.js', () => ({
   FLEET_OAUTH_TOKEN_PATH: '/fixture/store/.claude-oauth-token',
@@ -115,8 +120,9 @@ vi.mock('../web/agent-process-session.js', () => ({
   tmuxBin: () => '/fixture/bin/tmux',
 }))
 
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { startAgentProcess, stopAgentProcess } from '../web/agent-process-spawn.js'
+import { readAndRemoveSecretExport } from '../web/runtime-secret-file.js'
 
 const TOKEN_EXPORT = `export CLAUDE_CODE_OAUTH_TOKEN="$(cat '/fixture/store/.claude-oauth-token')" && `
 const PREFIX = 'export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && unset TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN'
@@ -148,8 +154,8 @@ afterEach(() => {
 })
 
 // The api key is no longer on the command line: the launch shell reads it from this file and deletes it.
-const KEY_FILE = () => join(h.storeDir, 'runtime-secrets', 'agent', 'agent-a.api-key')
-const KEY_EXPORT = () => `export ANTHROPIC_API_KEY="$(cat '${KEY_FILE()}')" && rm -f '${KEY_FILE()}' && `
+const KEY_FILE = () => join(h.storeDir, 'runtime-secrets', 'agent', 'agent-a.api-key.a1b2c3d4e5f60708')
+const KEY_EXPORT = () => readAndRemoveSecretExport('ANTHROPIC_API_KEY', KEY_FILE())
 
 describe('launch command of the agent types that are not touched', () => {
   it('a Claude agent on the shared login with a fleet token: isolated dir, fleet token, no unset of it', async () => {
@@ -276,6 +282,18 @@ describe('the api key stays out of the launch command (runtime secret file)', ()
     const res = await startAgentProcess('agent-a')
     expect(res.ok).toBe(false)
     expect(existsSync(KEY_FILE())).toBe(false)
+  })
+
+  it('a failed start removes its own file and leaves another launch file of the same agent alone', async () => {
+    const other = join(h.storeDir, 'runtime-secrets', 'agent', 'agent-a.api-key.0f0e0d0c0b0a0908')
+    mkdirSync(join(h.storeDir, 'runtime-secrets', 'agent'), { recursive: true })
+    writeFileSync(other, FIXTURE_KEY)
+    h.authMode = 'api'
+    h.apiKey = FIXTURE_KEY
+    h.failTmux = true
+    expect((await startAgentProcess('agent-a')).ok).toBe(false)
+    expect(existsSync(KEY_FILE())).toBe(false)
+    expect(existsSync(other)).toBe(true)
   })
 
   it('stopping the agent removes a key file a failed launch might have left', async () => {

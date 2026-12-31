@@ -12,6 +12,7 @@ vi.mock('../config.js', async (importOriginal) => {
 })
 
 import { buildProviderEnv, providerKeyVaultId } from '../web/provider-dispatch.js'
+import { readAndRemoveSecretExport } from '../web/runtime-secret-file.js'
 import { getSecret } from '../web/vault.js'
 
 const mockGetSecret = vi.mocked(getSecret)
@@ -69,7 +70,7 @@ describe('buildProviderEnv', () => {
   describe('Deepseek models', () => {
     it('reads the Deepseek key from the runtime secret file and removes it, never inlining the value', () => {
       const env = buildProviderEnv('deepseek-v3', '/store/runtime-secrets/agent/a.provider')
-      expect(env).toContain(`export ANTHROPIC_AUTH_TOKEN="$(cat '/store/runtime-secrets/agent/a.provider')" && rm -f '/store/runtime-secrets/agent/a.provider' && `)
+      expect(env).toContain(readAndRemoveSecretExport('ANTHROPIC_AUTH_TOKEN', '/store/runtime-secrets/agent/a.provider'))
       expect(env).toContain('export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic')
       expect(env).toContain("export ANTHROPIC_MODEL='deepseek-v3'")
       expect(env.endsWith(' && ')).toBe(true)
@@ -88,7 +89,7 @@ describe('buildProviderEnv', () => {
   describe('OpenRouter models', () => {
     it('reads the OpenRouter key from the runtime secret file and removes it', () => {
       const env = buildProviderEnv('anthropic/claude-opus-5', '/store/runtime-secrets/agent/a.provider')
-      expect(env).toContain(`export ANTHROPIC_AUTH_TOKEN="$(cat '/store/runtime-secrets/agent/a.provider')" && rm -f '/store/runtime-secrets/agent/a.provider' && `)
+      expect(env).toContain(readAndRemoveSecretExport('ANTHROPIC_AUTH_TOKEN', '/store/runtime-secrets/agent/a.provider'))
       expect(env).toContain('export ANTHROPIC_BASE_URL=https://openrouter.ai/api')
       expect(env).toContain("export ANTHROPIC_MODEL='anthropic/claude-opus-5'")
       expect(env.endsWith(' && ')).toBe(true)

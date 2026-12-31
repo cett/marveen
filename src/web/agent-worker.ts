@@ -19,7 +19,7 @@ import { applyWorkerGateHooks } from './worker-hooks.js'
 import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
 import { buildProviderEnv, providerKeyVaultId } from './provider-dispatch.js'
-import { removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
+import { newLaunchToken, removeRuntimeSecretFile, removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
 import { getSecret } from './vault.js'
 import { detectPaneState, detectsExternalImportsDialog } from '../pane-state.js'
 import { notifyChannel } from '../notify.js'
@@ -548,13 +548,15 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   const workerKeyValue = workerKeyId ? (getSecret(workerKeyId) ?? '') : ''
   // Scoped to this session, so the slow and the fast worker never share or overwrite each other's file.
   const workerScope = { worker: ctx.session }
-  const workerKeyFile = workerKeyValue ? runtimeSecretPath(workerScope, 'provider') : null
+  // A per-launch token in the file name: this launch removes only the file it wrote.
+  const workerLaunchToken = newLaunchToken()
+  const workerKeyFile = workerKeyValue ? runtimeSecretPath(workerScope, 'provider', workerLaunchToken) : null
   const launch = buildWorkerLaunchCommand(ctx, workerKeyFile)
   try {
-    if (workerKeyFile) writeRuntimeSecret(workerScope, 'provider', workerKeyValue)
+    if (workerKeyFile) writeRuntimeSecret(workerScope, 'provider', workerLaunchToken, workerKeyValue)
     execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
   } catch (err) {
-    removeRuntimeSecrets(workerScope)
+    if (workerKeyFile) removeRuntimeSecretFile(workerKeyFile)
     throw err
   }
   logger.info({ session: ctx.session, cwd: ctx.home }, 'agent-worker: launched interactive worker session')
@@ -711,6 +713,9 @@ function restartWorkerSession(ctx: WorkerCtx): void {
     return
   }
   try { execFileSync(TMUX, ['kill-session', '-t', ctx.session], { timeout: 5000 }) } catch { /* not running */ }
+  // The killed session may never have read its key file (it dies before its launch chain reaches the read):
+  // remove it here, the restart writes a fresh one.
+  try { removeRuntimeSecrets({ worker: ctx.session }) } catch (err) { logger.warn({ err, session: ctx.session }, 'agent-worker: runtime secret file could not be removed at worker restart (non-fatal)') }
   try { startWorkerSessionFor(ctx) } catch (err) { logger.warn({ err, session: ctx.session }, 'agent-worker: restart failed') }
 }
 

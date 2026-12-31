@@ -18,7 +18,7 @@ import { generateTenantSkillFilesForAgent, removeGeneratedTenantSkillFilesForAge
 import { resolveOpenRouterModel } from './openrouter-models.js'
 import { loadProfileTemplate } from './profiles.js'
 import { buildProviderEnv, providerKeyVaultId } from './provider-dispatch.js'
-import { type RuntimeSecretSlot, readAndRemoveSecretExport, removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
+import { type RuntimeSecretSlot, newLaunchToken, readAndRemoveSecretExport, removeRuntimeSecretFile, removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
 import { buildContinueProbeCommand, buildRemoteLaunchCommand, buildSshExec, cleanStaleSshSockets, ensureControlDir } from './ssh-tmux.js'
 import { resolveAgentChannelPresence } from './agent-channel-presence.js'
 import { getSecret } from './vault.js'
@@ -205,13 +205,16 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     // for Claude -- auth handled below via OAuth / apiKeyEnv. See provider-dispatch.ts.
     // Keys never go into the command line: each one is written to a 0600 runtime secret file just before
     // tmux starts, and the launch shell reads and deletes it (runtime-secret-file.ts).
-    const pendingSecretFiles: Array<{ slot: RuntimeSecretSlot; value: string }> = []
+    // Each launch has its own token in the file names, so a second start of this agent never reads or deletes the
+    // files of this one. The files this launch wrote are kept in pendingSecretFiles, and only those are removed on failure.
+    const launchToken = newLaunchToken()
+    const pendingSecretFiles: Array<{ slot: RuntimeSecretSlot; path: string; value: string }> = []
     const providerKeyId = providerKeyVaultId(model)
     const providerKeyValue = providerKeyId ? (getSecret(providerKeyId) ?? '') : ''
     let providerKeyFile: string | null = null
     if (providerKeyValue) {
-      providerKeyFile = runtimeSecretPath({ agent: name }, 'provider')
-      pendingSecretFiles.push({ slot: 'provider', value: providerKeyValue })
+      providerKeyFile = runtimeSecretPath({ agent: name }, 'provider', launchToken)
+      pendingSecretFiles.push({ slot: 'provider', path: providerKeyFile, value: providerKeyValue })
     }
     const providerEnv = buildProviderEnv(model, providerKeyFile)
     // When authMode is 'api', the agent uses its own ANTHROPIC_API_KEY from
@@ -225,8 +228,8 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     if (ownApiKeyAuth) {
       const agentApiKey = getSecret(`agent-${name}-api-key`) ?? ''
       if (agentApiKey) {
-        const apiKeyFile = runtimeSecretPath({ agent: name }, 'api-key')
-        pendingSecretFiles.push({ slot: 'api-key', value: agentApiKey })
+        const apiKeyFile = runtimeSecretPath({ agent: name }, 'api-key', launchToken)
+        pendingSecretFiles.push({ slot: 'api-key', path: apiKeyFile, value: agentApiKey })
         apiKeyEnv = readAndRemoveSecretExport('ANTHROPIC_API_KEY', apiKeyFile)
       } else {
         // Fail closed on purpose: no fleet-token fallback for an own-key agent, so it starts without a credential.
@@ -513,13 +516,13 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     // agent's too (src/main.ts calls this), carries it; a session that is already running has none until it is respawned.
     const agentSessionEnv = `export ${AGENT_SESSION_ENV}=${shSingleQuote(name)} && `
     const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${agentSessionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
-    // The secret files must exist before tmux starts the shell that reads them. If tmux itself fails, nothing
-    // reads them, so they are removed here and no key file is left behind.
+    // The secret files must exist before tmux starts the shell that reads them. If the write or tmux fails, nothing
+    // reads them, so this launch removes its own files (and no other file) and no key file is left behind.
     try {
-      for (const secret of pendingSecretFiles) writeRuntimeSecret({ agent: name }, secret.slot, secret.value)
+      for (const secret of pendingSecretFiles) writeRuntimeSecret({ agent: name }, secret.slot, launchToken, secret.value)
       runTmux(null, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
     } catch (err) {
-      removeRuntimeSecrets({ agent: name })
+      for (const secret of pendingSecretFiles) removeRuntimeSecretFile(secret.path)
       throw err
     }
 
