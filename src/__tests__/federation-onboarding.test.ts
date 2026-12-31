@@ -8,6 +8,7 @@ import {
   FEDERATION_BLOCK_BEGIN,
   FEDERATION_BLOCK_END,
   FEDERATION_POLICY_ANCHOR,
+  hasPolicyAnchor,
   type OnboardingIdentity,
 } from '../web/federation/onboarding.js'
 import type { FederationConfig } from '../web/federation/config.js'
@@ -227,5 +228,64 @@ describe('renderPolicySeed', () => {
     expect(renderPolicySeed('hu')).toMatch(/FELTÉVE, hogy a válasz nem tár fel titkot/)
     expect(renderPolicySeed('hu')).toContain('KIMENŐ')
     expect(renderPolicySeed('hu')).toContain('kéretlen')
+  })
+})
+
+describe('pre-rename markers (MARVEEN-FEDERATION) are still recognised', () => {
+  const LEGACY_BEGIN = '<!-- MARVEEN-FEDERATION:BEGIN -- kezelt blokk / managed block, do not edit inside -->'
+  const LEGACY_END = '<!-- MARVEEN-FEDERATION:END -->'
+  const LEGACY_ANCHOR = '<!-- MARVEEN-FEDERATION:POLICY -->'
+  const CURRENT_BLOCK = renderFederationBlock(cfg([{ id: 'teodor' }]), ID)
+  const LEGACY_DOC = [
+    '# Arthur',
+    '',
+    'Persona text above.',
+    '',
+    LEGACY_BEGIN,
+    'old delegation text, peer teodor only',
+    LEGACY_END,
+    '',
+    '## Öntanulás és Skill rendszer',
+    'Persona text below.',
+  ].join('\n')
+
+  it('the newly written block uses the FLEET-FEDERATION markers only', () => {
+    expect(CURRENT_BLOCK.startsWith(FEDERATION_BLOCK_BEGIN)).toBe(true)
+    expect(CURRENT_BLOCK.endsWith(FEDERATION_BLOCK_END)).toBe(true)
+    expect(CURRENT_BLOCK).toContain('FLEET-FEDERATION:BEGIN')
+    expect(CURRENT_BLOCK).not.toContain('MARVEEN-FEDERATION')
+  })
+
+  it('a legacy block is replaced IN PLACE by the new block; text around it is preserved', () => {
+    const next = applyFederationBlock(LEGACY_DOC, CURRENT_BLOCK)!
+    expect(next).not.toContain(LEGACY_BEGIN)
+    expect(next).not.toContain('old delegation text')
+    expect(next.split(FEDERATION_BLOCK_BEGIN).length - 1).toBe(1)
+    expect(next).toContain('Persona text above.')
+    expect(next).toContain('## Öntanulás és Skill rendszer')
+    expect(next).toContain('Persona text below.')
+  })
+
+  it('a legacy block is removed on disable, markers inclusive, persona intact', () => {
+    const removed = applyFederationBlock(LEGACY_DOC, null)!
+    expect(removed).not.toContain('MARVEEN-FEDERATION')
+    expect(removed).not.toContain('old delegation text')
+    expect(removed).toContain('Persona text above.')
+    expect(removed).toContain('Persona text below.')
+  })
+
+  it('a second apply over the migrated file changes nothing (idempotent after the rename)', () => {
+    const once = applyFederationBlock(LEGACY_DOC, CURRENT_BLOCK)!
+    expect(applyFederationBlock(once, CURRENT_BLOCK)).toBeNull()
+  })
+
+  it('a legacy policy anchor counts as present, so the policy is not seeded a second time', () => {
+    expect(hasPolicyAnchor(`x\n${LEGACY_ANCHOR}\nowner text`)).toBe(true)
+    expect(hasPolicyAnchor(`x\n${FEDERATION_POLICY_ANCHOR}\nowner text`)).toBe(true)
+    expect(hasPolicyAnchor('x\nno anchor here')).toBe(false)
+  })
+
+  it('a legacy block with a corrupted tail still throws (BEGIN without END), never deletes to EOF', () => {
+    expect(() => applyFederationBlock(`x\n${LEGACY_BEGIN}\nno end`, null)).toThrow(/corrupted/)
   })
 })
