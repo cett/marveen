@@ -17,7 +17,8 @@ import { provisionMemoryBoundaryDir } from './memory-boundary.js'
 import { generateTenantSkillFilesForAgent, removeGeneratedTenantSkillFilesForAgent } from './skill-regen.js'
 import { resolveOpenRouterModel } from './openrouter-models.js'
 import { loadProfileTemplate } from './profiles.js'
-import { buildProviderEnv } from './provider-dispatch.js'
+import { buildProviderEnv, providerKeyVaultId } from './provider-dispatch.js'
+import { type RuntimeSecretSlot, readAndRemoveSecretExport, removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
 import { buildContinueProbeCommand, buildRemoteLaunchCommand, buildSshExec, cleanStaleSshSockets, ensureControlDir } from './ssh-tmux.js'
 import { resolveAgentChannelPresence } from './agent-channel-presence.js'
 import { getSecret } from './vault.js'
@@ -202,7 +203,17 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     const isClaude = model.startsWith('claude-')
     // Provider-specific env vars (Ollama, Deepseek, OpenRouter). Empty string
     // for Claude -- auth handled below via OAuth / apiKeyEnv. See provider-dispatch.ts.
-    const providerEnv = buildProviderEnv(model)
+    // Keys never go into the command line: each one is written to a 0600 runtime secret file just before
+    // tmux starts, and the launch shell reads and deletes it (runtime-secret-file.ts).
+    const pendingSecretFiles: Array<{ slot: RuntimeSecretSlot; value: string }> = []
+    const providerKeyId = providerKeyVaultId(model)
+    const providerKeyValue = providerKeyId ? (getSecret(providerKeyId) ?? '') : ''
+    let providerKeyFile: string | null = null
+    if (providerKeyValue) {
+      providerKeyFile = runtimeSecretPath({ agent: name }, 'provider')
+      pendingSecretFiles.push({ slot: 'provider', value: providerKeyValue })
+    }
+    const providerEnv = buildProviderEnv(model, providerKeyFile)
     // When authMode is 'api', the agent uses its own ANTHROPIC_API_KEY from
     // the vault instead of the host's OAuth. The vault entry ID follows the
     // convention `agent-{name}-api-key`. We inject it as an env var so Claude
@@ -214,7 +225,9 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     if (ownApiKeyAuth) {
       const agentApiKey = getSecret(`agent-${name}-api-key`) ?? ''
       if (agentApiKey) {
-        apiKeyEnv = `export ANTHROPIC_API_KEY="${agentApiKey}" && `
+        const apiKeyFile = runtimeSecretPath({ agent: name }, 'api-key')
+        pendingSecretFiles.push({ slot: 'api-key', value: agentApiKey })
+        apiKeyEnv = readAndRemoveSecretExport('ANTHROPIC_API_KEY', apiKeyFile)
       } else {
         // Fail closed on purpose: no fleet-token fallback for an own-key agent, so it starts without a credential.
         logger.warn({ name }, 'authMode api agent has no API key in the vault and gets no fleet token: it starts without a credential (logged out)')
@@ -500,7 +513,15 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
     // agent's too (src/main.ts calls this), carries it; a session that is already running has none until it is respawned.
     const agentSessionEnv = `export ${AGENT_SESSION_ENV}=${shSingleQuote(name)} && `
     const cmd = `export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${promptSuggestionEnv}${surveyEnv}${autoUpdateEnv}${agentSessionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${oauthTokenEnv}${providerEnv}cd "${dir}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)} ${channelFlag}`.trimEnd()
-    runTmux(null, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
+    // The secret files must exist before tmux starts the shell that reads them. If tmux itself fails, nothing
+    // reads them, so they are removed here and no key file is left behind.
+    try {
+      for (const secret of pendingSecretFiles) writeRuntimeSecret({ agent: name }, secret.slot, secret.value)
+      runTmux(null, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
+    } catch (err) {
+      removeRuntimeSecrets({ agent: name })
+      throw err
+    }
 
     logger.info({ name, session, channelDir: agentChannelDir }, 'Agent tmux session started')
 
@@ -546,6 +567,8 @@ export async function startAgentProcess(name: string, opts: { fresh?: boolean } 
 
 export async function stopAgentProcess(name: string): Promise<{ ok: boolean; error?: string; hint?: string }> {
   const session = agentSessionName(name)
+  // A key file a failed launch left behind goes too, even when nothing is running.
+  try { removeRuntimeSecrets({ agent: name }) } catch (err) { logger.warn({ err, name }, 'runtime secret files could not be removed at agent stop (non-fatal)') }
   if (!isAgentRunning(name)) return { ok: false, error: 'conflict', hint: 'agent is not running, nothing to stop' }
 
   const host = readAgentRemoteHost(name)

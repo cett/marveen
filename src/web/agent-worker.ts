@@ -18,7 +18,9 @@ import { withSessionSendLock } from './session-send-lock.js'
 import { applyWorkerGateHooks } from './worker-hooks.js'
 import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
-import { buildProviderEnv } from './provider-dispatch.js'
+import { buildProviderEnv, providerKeyVaultId } from './provider-dispatch.js'
+import { removeRuntimeSecrets, runtimeSecretPath, writeRuntimeSecret } from './runtime-secret-file.js'
+import { getSecret } from './vault.js'
 import { detectPaneState, detectsExternalImportsDialog } from '../pane-state.js'
 import { notifyChannel } from '../notify.js'
 
@@ -489,7 +491,7 @@ export function workerAgentIdFor(ctx: Pick<WorkerCtx, 'session' | 'home'>): stri
  * The shell command line tmux runs for a worker session (login shell, claude by resolved absolute path). Pure apart from
  * the env reads of the helpers it calls, so a test can read the exports out of it.
  */
-export function buildWorkerLaunchCommand(ctx: WorkerCtx): string {
+export function buildWorkerLaunchCommand(ctx: WorkerCtx, providerKeyFile: string | null = null): string {
   // Launch claude by RESOLVED absolute path, not by bare name: `bash -lc` gets
   // the login-shell PATH, which on stock Debian/Ubuntu roots does NOT include
   // ~/.local/bin (the native installer's default target). tryResolveFromPath probes the known install
@@ -507,7 +509,7 @@ export function buildWorkerLaunchCommand(ctx: WorkerCtx): string {
     `export ${AGENT_SESSION_ENV}=${shArg(ctx.session)}; ` +
     // Central claude-update task owns updates; no per-session auto-update race.
     'export DISABLE_AUTOUPDATER=1; ' +
-    buildProviderEnv(WORKER_MODEL) +
+    buildProviderEnv(WORKER_MODEL, providerKeyFile) +
     `cd ${shArg(ctx.home)} && ` +
     `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(WORKER_MODEL)}`
   )
@@ -540,8 +542,21 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   // measured on vps47 during the WORKERHOME1 cold-start probe: session created,
   // gone before the first 5s poll). tryResolveFromPath probes the known install
   // dirs; fall back to the bare name so an exotic layout keeps the old behavior.
-  const launch = buildWorkerLaunchCommand(ctx)
-  execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
+  // A provider key (non-Claude WORKER_MODEL only) goes through a runtime secret file, never the command line
+  // (runtime-secret-file.ts). tmux starts only after the file exists; if tmux fails, nothing reads it, so it is removed.
+  const workerKeyId = providerKeyVaultId(WORKER_MODEL)
+  const workerKeyValue = workerKeyId ? (getSecret(workerKeyId) ?? '') : ''
+  // Scoped to this session, so the slow and the fast worker never share or overwrite each other's file.
+  const workerScope = { worker: ctx.session }
+  const workerKeyFile = workerKeyValue ? runtimeSecretPath(workerScope, 'provider') : null
+  const launch = buildWorkerLaunchCommand(ctx, workerKeyFile)
+  try {
+    if (workerKeyFile) writeRuntimeSecret(workerScope, 'provider', workerKeyValue)
+    execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
+  } catch (err) {
+    removeRuntimeSecrets(workerScope)
+    throw err
+  }
   logger.info({ session: ctx.session, cwd: ctx.home }, 'agent-worker: launched interactive worker session')
   logWorkerClaudeVersion(ctx)
 }

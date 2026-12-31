@@ -21,11 +21,18 @@ const h = vi.hoisted(() => ({
   hasChannel: false,
   apiKey: '' as string,
   commands: [] as string[],
+  storeDir: '',
+  failTmux: false,
 }))
 
 const logWarn = vi.hoisted(() => vi.fn())
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), warn: logWarn, debug: vi.fn(), error: vi.fn() } }))
-vi.mock('../config.js', () => ({ MAIN_AGENT_ID: 'main-x', SUBAGENT_INBOX_TEE: false }))
+// STORE_DIR is a getter: the runtime secret files go to a per-test temp store, never to a real one.
+vi.mock('../config.js', () => ({
+  MAIN_AGENT_ID: 'main-x',
+  SUBAGENT_INBOX_TEE: false,
+  get STORE_DIR() { return h.storeDir },
+}))
 vi.mock('../pane-state.js', () => ({ detectPaneState: vi.fn() }))
 vi.mock('../db.js', () => ({ deactivatePlanForAgent: vi.fn() }))
 vi.mock('node:child_process', () => ({ execSync: vi.fn(), execFileSync: vi.fn() }))
@@ -66,7 +73,7 @@ vi.mock('../web/memory-boundary.js', () => ({ provisionMemoryBoundaryDir: vi.fn(
 vi.mock('../web/skill-regen.js', () => ({ generateTenantSkillFilesForAgent: vi.fn(), removeGeneratedTenantSkillFilesForAgent: vi.fn() }))
 vi.mock('../web/openrouter-models.js', () => ({ resolveOpenRouterModel: (m: string) => m }))
 vi.mock('../web/profiles.js', () => ({ loadProfileTemplate: () => ({ permissionMode: 'default' }) }))
-vi.mock('../web/provider-dispatch.js', () => ({ buildProviderEnv: () => '' }))
+vi.mock('../web/provider-dispatch.js', () => ({ buildProviderEnv: () => '', providerKeyVaultId: () => null }))
 vi.mock('../web/ssh-tmux.js', () => ({
   buildContinueProbeCommand: vi.fn(),
   buildRemoteLaunchCommand: vi.fn(),
@@ -98,14 +105,18 @@ vi.mock('../web/agent-process-session.js', () => ({
   claudeBin: () => '/fixture/bin/claude',
   isAgentRunning: () => false,
   isSessionReadyForPrompt: vi.fn(),
-  runTmux: (_host: unknown, args: string[]) => { if (args[0] === 'new-session') h.commands.push(args[args.length - 1]) },
+  runTmux: (_host: unknown, args: string[]) => {
+    if (args[0] !== 'new-session') return
+    if (h.failTmux) throw new Error('fixture tmux failure')
+    h.commands.push(args[args.length - 1])
+  },
   sendPromptToSession: vi.fn(),
   shSingleQuote: (v: string) => `'${v.replace(/'/g, `'\\''`)}'`,
   tmuxBin: () => '/fixture/bin/tmux',
 }))
 
-import { mkdirSync } from 'node:fs'
-import { startAgentProcess } from '../web/agent-process-spawn.js'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { startAgentProcess, stopAgentProcess } from '../web/agent-process-spawn.js'
 
 const TOKEN_EXPORT = `export CLAUDE_CODE_OAUTH_TOKEN="$(cat '/fixture/store/.claude-oauth-token')" && `
 const PREFIX = 'export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && unset TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN'
@@ -121,6 +132,7 @@ async function launch(): Promise<string> {
 
 beforeEach(() => {
   h.agentRoot = mkdtempSync(join(tmpdir(), 'spawn-oauth-env-'))
+  h.storeDir = mkdtempSync(join(tmpdir(), 'spawn-oauth-store-'))
   mkdirSync(join(h.agentRoot, 'agent-a'), { recursive: true })
   h.model = 'claude-sonnet-5-5'
   h.authMode = 'shared'
@@ -128,10 +140,16 @@ beforeEach(() => {
   h.fleetToken = true
   h.hasChannel = false
   h.apiKey = ''
+  h.failTmux = false
 })
 afterEach(() => {
   rmSync(h.agentRoot, { recursive: true, force: true })
+  rmSync(h.storeDir, { recursive: true, force: true })
 })
+
+// The api key is no longer on the command line: the launch shell reads it from this file and deletes it.
+const KEY_FILE = () => join(h.storeDir, 'runtime-secrets', 'agent', 'agent-a.api-key')
+const KEY_EXPORT = () => `export ANTHROPIC_API_KEY="$(cat '${KEY_FILE()}')" && rm -f '${KEY_FILE()}' && `
 
 describe('launch command of the agent types that are not touched', () => {
   it('a Claude agent on the shared login with a fleet token: isolated dir, fleet token, no unset of it', async () => {
@@ -165,7 +183,7 @@ describe('an authMode api agent never gets the fleet OAuth token', () => {
     h.authMode = 'api'
     h.apiKey = 'fixture-api-key'
     const cmd = await launch()
-    expect(cmd).toBe(`${PREFIX} CLAUDE_CODE_OAUTH_TOKEN && ${COMMON}export ANTHROPIC_API_KEY="fixture-api-key" && cd "${dirOf()}" && /fixture/bin/claude --dangerously-skip-permissions --model 'claude-sonnet-5-5'`)
+    expect(cmd).toBe(`${PREFIX} CLAUDE_CODE_OAUTH_TOKEN && ${COMMON}${KEY_EXPORT()}cd "${dirOf()}" && /fixture/bin/claude --dangerously-skip-permissions --model 'claude-sonnet-5-5'`)
     expect(cmd).not.toContain('export CLAUDE_CODE_OAUTH_TOKEN')
   })
 
@@ -175,7 +193,7 @@ describe('an authMode api agent never gets the fleet OAuth token', () => {
     h.hasChannel = true
     const cmd = await launch()
     expect(cmd).toContain(`export CLAUDE_CONFIG_DIR="/fixture/isolated/agent-a" && `)
-    expect(cmd).toContain('export ANTHROPIC_API_KEY="fixture-api-key" && ')
+    expect(cmd).toContain(KEY_EXPORT())
     expect(cmd).not.toContain('export CLAUDE_CODE_OAUTH_TOKEN')
     expect(cmd).toContain('DISCORD_BOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN &&')
   })
@@ -193,7 +211,7 @@ describe('an authMode api agent never gets the fleet OAuth token', () => {
     h.configDir = '/fixture/plan-a'
     const cmd = await launch()
     expect(cmd).toContain('export CLAUDE_CONFIG_DIR="/fixture/plan-a" && ')
-    expect(cmd).toContain('export ANTHROPIC_API_KEY="fixture-api-key" && ')
+    expect(cmd).toContain(KEY_EXPORT())
     expect(cmd).toContain('DISCORD_BOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN &&')
     expect(cmd).not.toContain('export CLAUDE_CODE_OAUTH_TOKEN')
   })
@@ -229,4 +247,51 @@ describe('an authMode api agent never gets the fleet OAuth token', () => {
     expect(cmd).toContain(TOKEN_EXPORT)
     expect(cmd).not.toContain('DISCORD_BOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN')
   })
+})
+
+describe('the api key stays out of the launch command (runtime secret file)', () => {
+  const FIXTURE_KEY = 'fixture-api-key-value'
+
+  it('the command carries the file path only, never the value', async () => {
+    h.authMode = 'api'
+    h.apiKey = FIXTURE_KEY
+    const cmd = await launch()
+    expect(cmd).not.toContain(FIXTURE_KEY)
+    expect(cmd).toContain(KEY_EXPORT())
+  })
+
+  it('writes the value to a 0600 file in a 0700 directory before tmux starts', async () => {
+    h.authMode = 'api'
+    h.apiKey = FIXTURE_KEY
+    await launch()
+    expect(readFileSync(KEY_FILE(), 'utf-8')).toBe(FIXTURE_KEY)
+    expect(statSync(KEY_FILE()).mode & 0o777).toBe(0o600)
+    expect(statSync(join(KEY_FILE(), '..')).mode & 0o777).toBe(0o700)
+  })
+
+  it('a failed tmux start leaves no key file behind', async () => {
+    h.authMode = 'api'
+    h.apiKey = FIXTURE_KEY
+    h.failTmux = true
+    const res = await startAgentProcess('agent-a')
+    expect(res.ok).toBe(false)
+    expect(existsSync(KEY_FILE())).toBe(false)
+  })
+
+  it('stopping the agent removes a key file a failed launch might have left', async () => {
+    h.authMode = 'api'
+    h.apiKey = FIXTURE_KEY
+    await launch()
+    expect(existsSync(KEY_FILE())).toBe(true)
+    await stopAgentProcess('agent-a')
+    expect(existsSync(KEY_FILE())).toBe(false)
+  })
+
+  it('an agent without a vault key writes no file', async () => {
+    h.authMode = 'api'
+    h.apiKey = ''
+    await launch()
+    expect(existsSync(KEY_FILE())).toBe(false)
+  })
+
 })
