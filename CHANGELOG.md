@@ -24,7 +24,7 @@ Earlier entries are in the git history of this file.
 ### The product is now called Fleetward
 
 - The display name in `product.json` is `Fleetward`. `BOT_NAME` and `BRAND_NAME` in `.env` still go before it, so a configured name stays; an install without them shows the new name after the update.
-- The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again offers the configured `BOT_NAME` as the default. It still rewrites `.env`, with `BRAND_NAME` set to the bot name and `SERVICE_ID` to the agent id.
+- The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again offers the configured `BOT_NAME` as the default, merges `.env` key by key and keeps a `BRAND_NAME` and `SERVICE_ID` that are already there. The macOS installer no longer stops at the configuration step.
 - Running an installer again keeps the install's `MAIN_AGENT_ID`, so a changed name does not create a second set of data. The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that it does not accept (letters, digits, dash and underscore, starting with a letter or digit).
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.

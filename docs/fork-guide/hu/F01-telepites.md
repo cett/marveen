@@ -191,7 +191,7 @@ Az első futtatáskor az ágens vár a párosításra. Küldj egy üzenetet a bo
 
 ## Újrafuttatás / frissítés
 
-A telepítő újrafuttatása nem frissítés: a `.env` és a `CLAUDE.md` fájlt a válaszaidból és a sablonból újraírja, és előtte nem készít róluk másolatot, ezért újrafuttatás előtt mentsd el mindkettőt. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `BRAND_NAME` a bot nevét, a `SERVICE_ID` a `MAIN_AGENT_ID` értékét kapja, a `.env`-be kézzel felvett egyéb sorok elvesznek. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
+A telepítő újrafuttatása nem frissítés. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `.env`-et kulcsonként fésüli össze: az általa nem írt sorok megmaradnak, a `BRAND_NAME` és a `SERVICE_ID` megtartja az értékét, a kihagyott token vagy párosítás pedig nem törli a mentettet. A `WEB_PORT` az aktuális futásból jön, ezért ha nem a 3420-as portot használod, add meg újra a `--port` kapcsolót. A szolgáltatás-egységek neve továbbra is a `MAIN_AGENT_ID`-ből készül, akkor is, ha a `.env` más `SERVICE_ID`-t tartalmaz. A `CLAUDE.md` a sablonból újra elkészül, és előtte nem készül róla másolat, ezért újrafuttatás előtt mentsd el. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
 
 A telepítő üzenettel leáll, ha a bot neve idézőjelet, aposztrófot, kisebb- vagy nagyobb jelet, és-jelet, dollárjelet, visszacsatoló aposztrófot, backslasht vagy sortörést tartalmaz, illetve ha a `.env`-ben lévő `MAIN_AGENT_ID` nem csak betűből, számból, kötőjelből és aláhúzásból áll, betűvel vagy számmal kezdve.
 
