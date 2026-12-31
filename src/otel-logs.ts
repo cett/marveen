@@ -236,7 +236,7 @@ export function logsToOtelJson(
     resourceLogs: [{
       resource: {
         attributes: [
-          { key: 'service.name', value: { stringValue: 'marveen-dashboard' } },
+          { key: 'service.name', value: { stringValue: 'fleet-dashboard' } },
           { key: 'service.namespace', value: { stringValue: serviceNamespace } },
           { key: 'service.instance.id', value: { stringValue: instanceId } },
         ],

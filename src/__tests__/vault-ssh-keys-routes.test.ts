@@ -41,13 +41,13 @@ vi.mock('node:fs', async (importOriginal) => {
     mkdtempSync: vi.fn((prefix: string) => prefix + 'XXXXXX'),
     readFileSync: vi.fn((p: unknown, ...rest: unknown[]) => {
       const key = String(p)
-      if (key.includes('marveen-ssh-')) return key.endsWith('.pub') ? ED25519_PUB + '\n' : PRIVATE_KEY_FIXTURE
+      if (key.includes('fleet-ssh-')) return key.endsWith('.pub') ? ED25519_PUB + '\n' : PRIVATE_KEY_FIXTURE
       return (actual.readFileSync as any)(p, ...rest)
     }),
     writeFileSync: vi.fn(),
     chmodSync: vi.fn(),
     rmSync: vi.fn((p: unknown, ...rest: unknown[]) => {
-      if (String(p).includes('marveen-ssh-')) return undefined
+      if (String(p).includes('fleet-ssh-')) return undefined
       return (actual.rmSync as any)(p, ...rest)
     }),
   }

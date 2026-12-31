@@ -239,7 +239,7 @@ const UNRESOLVED_TENANT = 'unresolved'
 // unaffected. Only allowlisted span attributes are exported (EXPORT_ATTRIBUTE_ALLOWLIST).
 export function spansToOtelJson(
   spans: OtelSpan[],
-  serviceNamespace = 'marveen',
+  serviceNamespace = 'fleet',
   opts: OtelExportOptions = {},
 ): OtelExportPayload {
   const includeInputSummary = opts.includeInputSummary === true
@@ -284,7 +284,7 @@ export function spansToOtelJson(
     resourceSpans.push({
       resource: { attributes: resourceAttributes(agentId, serviceNamespace, instanceId, tenant) },
       scopeSpans: [{
-        scope: { name: 'marveen', version: '1' },
+        scope: { name: 'fleet', version: '1' },
         spans: exportedSpans,
       }],
     })
@@ -295,7 +295,7 @@ export function spansToOtelJson(
 
 function resourceAttributes(agentId: string, serviceNamespace: string, instanceId: string, tenant?: string): OtelAttribute[] {
   return [
-    { key: 'service.name', value: { stringValue: `marveen-agent-${agentId}` } },
+    { key: 'service.name', value: { stringValue: `fleet-agent-${agentId}` } },
     { key: 'service.namespace', value: { stringValue: serviceNamespace } },
     { key: 'service.instance.id', value: { stringValue: instanceId } },
     ...(tenant ? [{ key: 'marveen.tenant.id', value: { stringValue: tenant } }] : []),
@@ -430,7 +430,7 @@ export function tokenUsageToOtelMetricsJson(
   sumRows: TokenUsageMetricRow[],
   windowStartSec: number,
   windowEndSec: number,
-  serviceNamespace = 'marveen',
+  serviceNamespace = 'fleet',
   opts: OtelExportOptions = {},
 ): OtelMetricsExportPayload {
   const instanceId = opts.serviceInstanceId ?? serviceInstanceId()
@@ -486,7 +486,7 @@ export function tokenUsageToOtelMetricsJson(
 
     resourceMetrics.push({
       resource: { attributes: resourceAttributes(agentId, serviceNamespace, instanceId) },
-      scopeMetrics: [{ scope: { name: 'marveen', version: '1' }, metrics }],
+      scopeMetrics: [{ scope: { name: 'fleet', version: '1' }, metrics }],
     })
   }
 
@@ -501,7 +501,7 @@ export const OPERATION_DURATION_METRIC = 'gen_ai.client.operation.duration'
 export function durationToOtelMetricsJson(
   batch: PendingDurations,
   untilMs: number,
-  serviceNamespace = 'marveen',
+  serviceNamespace = 'fleet',
   opts: OtelExportOptions = {},
 ): OtelMetricsExportPayload {
   const instanceId = opts.serviceInstanceId ?? serviceInstanceId()
@@ -532,7 +532,7 @@ export function durationToOtelMetricsJson(
     resourceMetrics.push({
       resource: { attributes: resourceAttributes(agentId, serviceNamespace, instanceId) },
       scopeMetrics: [{
-        scope: { name: 'marveen', version: '1' },
+        scope: { name: 'fleet', version: '1' },
         metrics: [{
           name: OPERATION_DURATION_METRIC,
           unit: 's',
@@ -550,7 +550,7 @@ export function durationToOtelMetricsJson(
 
 export function registryMetricsToOtelJson(
   metrics: unknown[],
-  serviceNamespace = 'marveen',
+  serviceNamespace = 'fleet',
   opts: OtelExportOptions = {},
 ): { resourceMetrics: unknown[] } {
   const instanceId = opts.serviceInstanceId ?? serviceInstanceId()
@@ -558,12 +558,12 @@ export function registryMetricsToOtelJson(
     resourceMetrics: [{
       resource: {
         attributes: [
-          { key: 'service.name', value: { stringValue: 'marveen-dashboard' } },
+          { key: 'service.name', value: { stringValue: 'fleet-dashboard' } },
           { key: 'service.namespace', value: { stringValue: serviceNamespace } },
           { key: 'service.instance.id', value: { stringValue: instanceId } },
         ],
       },
-      scopeMetrics: [{ scope: { name: 'marveen', version: '1' }, metrics }],
+      scopeMetrics: [{ scope: { name: 'fleet', version: '1' }, metrics }],
     }],
   }
 }

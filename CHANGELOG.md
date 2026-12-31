@@ -11,6 +11,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Plain renames: temporary folder prefixes and OpenTelemetry identity
+
+- Temporary files and folders now start with `fleet-` instead of the former product prefix: the SSH key staging folders, the agent export, import and bundle folders, the MCP list working folder, and the SSH control-socket folder (`$XDG_RUNTIME_DIR/fleet-ssh`, or `/tmp/fleet-ssh-<uid>`). A control master started before the upgrade keeps its old socket until it expires; it is not reused.
+- **[Ops]** The OpenTelemetry resource identity changed: `service.name` is `fleet-dashboard` for the dashboard process and `fleet-agent-<agent id>` for each agent, the instrumentation scope name is `fleet`, and `service.namespace` defaults to `fleet` when `OTEL_SERVICE_NAME` is empty. A dashboard or alert that filters on the old values needs the new ones. The signal names (the metrics, attributes and log events under the former product prefix) are unchanged in this release.
+
 ### The installer re-run keeps the .env it already has
 
 - **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.

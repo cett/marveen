@@ -19,7 +19,7 @@ const settings: Record<string, string> = {
   OTEL_EXPORTER_OTLP_ENDPOINT: '',
   OTEL_EXPORTER_OTLP_HEADERS: '',
   OTEL_EXPORT_INPUT_SUMMARY: '0',
-  OTEL_SERVICE_NAME: 'marveen',
+  OTEL_SERVICE_NAME: 'fleet',
 }
 vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: vi.fn((key: string) => settings[key]),
@@ -49,7 +49,7 @@ beforeEach(async () => {
   settings.OTEL_EXPORT_ENABLED = '0'
   settings.OTEL_EXPORTER_OTLP_ENDPOINT = ''
   settings.OTEL_EXPORTER_OTLP_HEADERS = ''
-  settings.OTEL_SERVICE_NAME = 'marveen'
+  settings.OTEL_SERVICE_NAME = 'fleet'
   for (const k of Object.keys(envFile)) delete envFile[k]
   resetOtelExporterStatus()
   resetMetricValues()
@@ -175,7 +175,7 @@ describe('tick', () => {
       .map(c => JSON.parse(String((c[1] as RequestInit).body)))
     const block = bodies
       .flatMap(b => b.resourceMetrics)
-      .find((r: any) => r.resource.attributes.some((a: any) => a.value.stringValue === 'marveen-agent-agent-tick-test-hist'))
+      .find((r: any) => r.resource.attributes.some((a: any) => a.value.stringValue === 'fleet-agent-agent-tick-test-hist'))
     expect(block).toBeDefined()
     const metrics = block.scopeMetrics[0].metrics
     const hist = metrics.find((m: any) => m.name === 'gen_ai.client.token.usage')
@@ -363,7 +363,7 @@ describe('transport behaviour', () => {
     expect(registryCalls().length).toBeGreaterThanOrEqual(1)
     const body = JSON.parse(String((registryCalls()[0][1] as RequestInit).body))
     const resource = body.resourceMetrics[0].resource.attributes
-    expect(resource.find((a: any) => a.key === 'service.name').value.stringValue).toBe('marveen-dashboard')
+    expect(resource.find((a: any) => a.key === 'service.name').value.stringValue).toBe('fleet-dashboard')
     const metrics = body.resourceMetrics[0].scopeMetrics[0].metrics
     const failures = metrics.find((m: any) => m.name === 'marveen.otel.export.failures').sum
     expect(failures.aggregationTemporality).toBe(2) // cumulative
