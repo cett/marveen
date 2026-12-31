@@ -17,7 +17,7 @@ import { MAIN_AGENT_ID } from '../../config.js'
 import { getDbContextStats, resetDbContextStats, runAs } from '../../db/context.js'
 import { runAsRequest, requestAgentId } from '../../db/background-jobs.js'
 import {
-  resolveAuth, requiresAuth, answerInvalidTenantToken, answerScopedAdminRefusal, SESSION_COOKIE_NAME,
+  resolveAuth, requiresAuth, answerInvalidTenantToken, answerScopedAdminRefusal, streamStillAllowed, SESSION_COOKIE_NAME,
 } from '../../web/auth-gate.js'
 import { resolveRole, resolveTenantId, type RbacMode } from '../../web/authz.js'
 import { runRbacGate } from '../../web/rbac-shadow-log.js'
@@ -191,7 +191,7 @@ export function fleetLiveServer(sources: FleetStreamSources = fakeHostSources): 
           : auth.kind === 'device' ? { kind: 'device' as const, device: auth.device }
           : auth.kind === 'session' ? { kind: 'session' as const, user: auth.user }
           : undefined
-        const ctx = { req, res, path, method, url, apiVersion, auth: ctxAuth, role, tenantId, tokenAgentId, fedPeer: null, identityEnforced: false } as RouteContext
+        const ctx = { req, res, path, method, url, apiVersion, auth: ctxAuth, role, tenantId, tokenAgentId, fedPeer: null, identityEnforced: false, stillAuthorized: () => streamStillAllowed(req, auth) } as RouteContext
         const handled = await runAsRequest(
           { authenticated: auth.kind !== 'none', role, agentId: requestAgentId(role, tokenAgentId), tenantId: tenantId ?? null },
           () => tryHandleFleetLive(ctx, sources, hub),
@@ -467,7 +467,8 @@ function tenantUserCells(): void {
       resetDbContextStats()
       expect((await api.get('/api/fleet-live', headers)).status).toBe(200)
       const stats = getDbContextStats()
-      expect(Object.keys(stats.byJob).sort()).toEqual(['fleet-live-exclusive', 'http-gate'])
+      // the gate's own jobs: the request context and the disabled-tenant check
+      expect(Object.keys(stats.byJob).sort()).toEqual(['fleet-live-exclusive', 'http-gate', 'tenant-suspension-read'])
       expect(stats.byRole.tenant).toBeGreaterThan(0)
       expect([stats.escalations, stats.withoutContext]).toEqual([0, 0])
     })
@@ -491,12 +492,29 @@ function tenantUserCells(): void {
       expect(JSON.stringify(stream.frames)).not.toContain('canary-default')
     })
 
-    it('a disabled tenant gives an empty picture; a removed agent is no node', async () => {
+    it('a disabled tenant is refused; a removed agent is no node', async () => {
       const headers = await userOf('tenant-a')
       await system(() => setTenantAgentAvailability('tenant-a', 'agent-s', false))
       expect((await api.get('/api/fleet-live', headers)).body.nodes.map((n) => n.id)).toEqual(['agent-a'])
       await system(() => updateTenant('tenant-a', { disabled: true }))
-      expect((await api.get('/api/fleet-live', headers)).body).toMatchObject({ tenants: [], nodes: [], edges: [] })
+      expect((await api.get('/api/fleet-live', headers)).status).toBe(401)
+    })
+
+    const lockedOut: Array<[string, (userName: string) => Promise<unknown>]> = [
+      ['its tenant is disabled', () => system(() => updateTenant('tenant-a', { disabled: true }))],
+      ['its user is disabled', (name) => system(() => dbx.run('UPDATE dashboard_users SET disabled = 1 WHERE username = ?', name))],
+      ['its session is revoked', (name) => system(() => dbx.run('DELETE FROM auth_sessions WHERE username = ?', name))],
+    ]
+    it.each(lockedOut)('an open stream ends once %s', async (_label, lockOut) => {
+      const name = `user-stream-${Math.random()}`
+      const stream = await api.stream('/api/fleet-live/stream', await sessionHeaders(name, 'agent', 'tenant-a'))
+      const admin = await api.stream('/api/fleet-live/stream', bearer(FILE_TOKEN))
+      await stream.until((f) => f.length > 0)
+      expect(api.subscribers()).toBe(2)
+      await lockOut(name)
+      await vi.waitFor(() => expect(api.subscribers()).toBe(1), { timeout: 5000 })
+      stream.close()
+      admin.close()
     })
   })
 }

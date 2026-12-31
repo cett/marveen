@@ -29,6 +29,7 @@ import { resolveSession } from './auth-sessions.js'
 import { resolveDeviceKey } from './auth-device-keys.js'
 import { getValidApiToken, apiTokenHashExists, getDashboardUserAuthRow } from '../db.js'
 import { resolveWriteTenant } from '../db/write-tenant.js'
+import { isAgentOfSuspendedTenantsOnly, isDeviceKeyRefused, isStreamSessionGone, isStreamTokenGone, isTenantSuspended } from '../db/tenant-suspension.js'
 import { logger } from '../logger.js'
 import { resolveRole, resolveTenantId, isGlobalTenant } from './authz.js'
 import type { Role } from './rbac.js'
@@ -175,6 +176,24 @@ export function requiresAuth(path: string, method: string): boolean {
   return path.startsWith('/api/')
 }
 
+// Whether the resolved principal acts for a disabled tenant. It judges the RESULT, so it covers every lane of
+// resolveCredential, early returns included. Results that name no tenant (the dashboard token, a global admin session,
+// a federation peer, a token the gate refuses anyway) have nothing to suspend.
+async function actsForSuspendedTenant(auth: AuthResult): Promise<boolean> {
+  switch (auth.kind) {
+    case 'token':
+      if (auth.role === 'fleet_agent' && auth.agentId && auth.tenantId === 'default') return isAgentOfSuspendedTenantsOnly(auth.agentId)
+      return auth.tenantId !== undefined && isTenantSuspended(auth.tenantId)
+    case 'session':
+      // A blank tenant is not a tenant to look up: as for a token (tenantInvalid), the refusals behind the gate answer it.
+      return typeof auth.tenantId === 'string' && auth.tenantId.trim() !== '' && isTenantSuspended(auth.tenantId)
+    case 'device':
+      return isDeviceKeyRefused(auth.deviceId)
+    default:
+      return false
+  }
+}
+
 export async function resolveAuth(
   req: http.IncomingMessage,
   url: URL,
@@ -183,6 +202,43 @@ export async function resolveAuth(
   dashboardToken: string,
   // true = consult api_tokens and dashboard_users (production). false = the
   // DB-less mode: bearer/device/federation lanes only, sessions carry no role.
+  dbLookups: boolean,
+): Promise<AuthResult> {
+  const auth = await resolveCredential(req, url, path, method, dashboardToken, dbLookups)
+  // Refused as 'none', before the RBAC gate, so shadow mode does not open it. Nothing is revoked: the same
+  // credential works again once the tenant is re-enabled.
+  if (dbLookups && await actsForSuspendedTenant(auth)) return { kind: 'none' }
+  return auth
+}
+
+const sha256hex = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+/**
+ * Asked again and again by a connection that outlives its request (the pane stream, the fleet live view): false ends
+ * it. It covers a disabled tenant and the loss of the credential the connection was opened with: a removed session or
+ * account, a revoked or expired API token or device key (the latter is part of actsForSuspendedTenant).
+ */
+export async function streamStillAllowed(req: http.IncomingMessage, auth: AuthResult): Promise<boolean> {
+  if (await actsForSuspendedTenant(auth)) return false
+  if (auth.kind === 'session') {
+    const cookieValue = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME] ?? ''
+    return !await isStreamSessionGone(sha256hex(cookieValue), auth.user, auth.tenantId)
+  }
+  if (auth.kind !== 'token') return true
+  // A token of the token table came in the Authorization header. The dashboard token may also have come as ?token=.
+  const bearer = /^Bearer\s+(.+)$/.exec(req.headers.authorization ?? '')?.[1]?.trim()
+  const registered = auth.tokenName !== undefined
+  const query = registered ? undefined : new URL(req.url ?? '/', 'http://localhost').searchParams.get('token')?.trim()
+  for (const raw of [bearer, query]) if (raw && await isStreamTokenGone(sha256hex(raw), registered)) return false
+  return true
+}
+
+async function resolveCredential(
+  req: http.IncomingMessage,
+  url: URL,
+  path: string,
+  method: string,
+  dashboardToken: string,
   dbLookups: boolean,
 ): Promise<AuthResult> {
   const bearerHeader = req.headers.authorization
@@ -225,10 +281,11 @@ export async function resolveAuth(
     const session = await resolveSession(cookieValue)
     if (session) {
       if (dbLookups) {
-        const userRow = await getDashboardUserAuthRow(session.username)
-        if (userRow) {
-          return { kind: 'session', user: session.username, userId: session.userId, role: userRow.role as Role, tenantId: userRow.tenant_id }
-        }
+        const userRow = await getDashboardUserAuthRow(session.username, session.userId)
+        // No row: the account is disabled, deleted, or another account now holds the name. Refused outright, with
+        // no fallback to the file token. A result without role and tenant would act as a 'viewer' of 'default'.
+        if (!userRow) return { kind: 'none' }
+        return { kind: 'session', user: session.username, userId: session.userId, role: userRow.role as Role, tenantId: userRow.tenant_id }
       }
       return { kind: 'session', user: session.username, userId: session.userId }
     }

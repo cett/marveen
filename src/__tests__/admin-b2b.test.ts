@@ -9,6 +9,7 @@ vi.mock('../web/password-hash.js', () => ({
 }))
 
 vi.mock('../web/vault.js', () => ({ secretsExistForTenant: vi.fn().mockReturnValue(false) }))
+vi.mock('../web/auth-sessions.js', () => ({ revokeAllForUser: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../db.js', () => ({
   getDashboardUser: vi.fn().mockResolvedValue(undefined),
   countDashboardUsers: vi.fn().mockResolvedValue(1), // not first run: the create route refuses on an empty table

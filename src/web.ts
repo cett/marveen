@@ -8,7 +8,7 @@ import { PROJECT_ROOT, WEB_HOST, DASHBOARD_PUBLIC_URL, DASHBOARD_ALLOWED_ORIGINS
 import { loadOrCreateDashboardToken } from './web/dashboard-auth.js'
 import { loadOrCreateClaimSigningKey } from './web/claim-signature.js'
 import { getRbacMode } from './web/rbac-mode.js'
-import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, answerScopedAdminRefusal, type AuthResult } from './web/auth-gate.js'
+import { resolveAuth, requiresAuth, isFederationWireEndpoint, resolveAgentIdHeader, answerInvalidTenantToken, answerScopedAdminRefusal, streamStillAllowed, type AuthResult } from './web/auth-gate.js'
 import { isTenantContextBootstrapRoute } from './web/tenant-context-bootstrap.js'
 import { sweepExpiredSessions } from './web/auth-sessions.js'
 import { sweepExpiredDeviceKeys } from './web/auth-device-keys.js'
@@ -388,7 +388,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
       const tokenAgentId = auth.kind === 'token' ? auth.agentId : undefined
       // A fleet_agent's identity is its token, whatever the header claims.
       const agentId = role === 'fleet_agent' && tokenAgentId ? tokenAgentId : resolveAgentIdHeader(req)
-      const routeCtx: RouteContext = { req, res, path, method, url, fedPeer: fedPeerForCtx, auth: ctxAuth, apiVersion, role, tenantId, identityEnforced: TOKEN_IDENTITY_MODE === 'enforce', agentId, tokenAgentId }
+      const routeCtx: RouteContext = { req, res, path, method, url, fedPeer: fedPeerForCtx, auth: ctxAuth, apiVersion, role, tenantId, identityEnforced: TOKEN_IDENTITY_MODE === 'enforce', agentId, tokenAgentId, stillAuthorized: () => streamStillAllowed(req, auth) }
 
       // Phase T2 shadow counter: measures the shared token and per-agent token use. Counts only; it
       // never throws, never reads the body here and never changes the outcome of the request.

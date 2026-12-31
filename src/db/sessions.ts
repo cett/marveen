@@ -374,10 +374,15 @@ export async function deleteExpiredAuthSessions(idleCutoff: number, absoluteCuto
   return (await dbx.run('DELETE FROM auth_sessions WHERE last_seen_at < ? OR created_at < ?', idleCutoff, absoluteCutoff)).changes
 }
 
-/** Role and tenant scope of an ENABLED dashboard user (case-insensitive name), for the auth gate. */
-export async function getDashboardUserAuthRow(username: string): Promise<{ role: string; tenant_id: string | null } | undefined> {
+/**
+ * Role and tenant scope of the ENABLED dashboard user a session was opened for, for the auth gate. The row has to
+ * match the id AND the name (case-insensitive): the id alone would keep a renamed account's stale name in the
+ * request, the name alone would hand the cookie of a deleted user to a new account created under the same name.
+ */
+export async function getDashboardUserAuthRow(username: string, userId: number): Promise<{ role: string; tenant_id: string | null } | undefined> {
   return dbx.get<{ role: string; tenant_id: string | null }>(
-    `SELECT role, tenant_id FROM dashboard_users WHERE ${eqNoCase('username', '?')} AND disabled = 0`,
+    `SELECT role, tenant_id FROM dashboard_users WHERE id = ? AND ${eqNoCase('username', '?')} AND disabled = 0`,
+    userId,
     username,
   )
 }

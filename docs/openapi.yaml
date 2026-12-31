@@ -310,6 +310,7 @@ components:
             - not_live
             - author_inactive
             - author_unverifiable
+            - tenant_disabled
             - managed_settings_missing
             - upstream_error
             - sender_not_in_allowlist
@@ -5057,7 +5058,8 @@ paths:
         still run it to preview it). A live task whose author may no longer write
         schedules answers 409 `author_inactive` (409 `author_unverifiable` when
         the author cannot be checked right now), for an admin too; adopt the task
-        to release it. Needs `schedules:write`.
+        to release it. A task of a disabled tenant answers 409 `tenant_disabled`,
+        whatever its type. Needs `schedules:write`.
 
 
         For prompt-type tasks (`task`, `heartbeat`) the prompt is delivered to
@@ -5114,8 +5116,9 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >-
-            Schedule is disabled (`disabled`), not live (`not_live`), or its author
-            is not accepted (`author_inactive`, `author_unverifiable`)
+            Schedule is disabled (`disabled`), not live (`not_live`), its author
+            is not accepted (`author_inactive`, `author_unverifiable`), or its
+            tenant is disabled (`tenant_disabled`)
           content:
             application/json:
               schema:
