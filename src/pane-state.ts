@@ -1453,6 +1453,12 @@ export function parkedInputRowCount(pane: string): number {
 }
 
 // The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
+// True when the box's top is out of view ("↑ N more"): its start cannot be verified, so no automation may clear or re-send
+// from it (see decideStuckInputAction). Only the head-lost requeue is exempt: its text comes back from the ledger.
+export function paneBoxScrolled(pane: string): boolean {
+  return scrolledBoxHiddenRows(pane) > 0
+}
+
 export function scrolledBoxHiddenRows(pane: string): number {
   const bounds = liveInputBoxBounds(pane)
   if (bounds == null) return 0
@@ -1672,6 +1678,8 @@ export interface StuckInputActionFacts {
   headLostMatch?: 'unique' | 'ambiguous' | 'none'
   /** The requeue budget of the matched message is not spent (one requeue per message id). Omit = spent. */
   requeueBudgetLeft?: boolean
+  /** paneBoxScrolled(pane): the box's top is out of view. Nothing clears or re-sends from it, except clear-requeue. */
+  scrolled?: boolean
 }
 
 /**
@@ -1689,8 +1697,18 @@ export interface StuckInputActionFacts {
  *     single-row keeps the harmless legacy Enter.
  *   - Otherwise a bare Enter is the swallowed-Enter remedy, but only single-row.
  */
+// The head-lost requeue: a box that is a verbatim suffix of exactly one fresh router delivery, multi-row, with budget left.
+// Its text is read back from the ledger, so it is the one move allowed on a scrolled box.
+function isClearRequeue(f: StuckInputActionFacts): boolean {
+  return f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
+    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
+}
+
 export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputAction {
   const multiRow = f.rowCount > 1
+  // Scrolled box (top out of view): the start of the text is hidden, so no automation clears or re-sends from it. A
+  // scrolled box may hold a human's draft that quotes a machine marker. Only the ledger-backed requeue may act here.
+  if (f.scrolled) return isClearRequeue(f) ? 'clear-requeue' : 'hold'
   // Complete channel block: chat_id-safe verbatim re-inject. Multi-row is itself
   // a reason to escalate now (a plain Enter would corrupt it).
   if (f.blockComplete) {
@@ -1727,12 +1745,7 @@ export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputActi
   // and the message still lives in the ledger: clear, then requeue it, and the router re-wraps it from the DB.
   // Sub-agent sessions only (allowPlainReinject): the main session can hold a human draft and never reaches this.
   // Multi-row only (the existing hold case); a spent budget holds (the caller alerts once).
-  if (
-    f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
-    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
-  ) {
-    return 'clear-requeue'
-  }
+  if (isClearRequeue(f)) return 'clear-requeue'
   // Truncated safety preamble: clear only (never re-inject a stale preamble).
   if (f.truncatedPreamble && f.escalate) return 'clear-preamble'
   // Truncated <channel> block: hold a multi-row (Enter would corrupt; re-inject
@@ -1751,6 +1764,9 @@ export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputActi
 // incident: parked multi-row scheduled-task -> hold + 'typing' deferred both
 // the stuck-input hard restart AND the keepalive-staleness respawn).
 export function parkedMainInputHasRemedy(pane: string): boolean {
+  // A scrolled box has no soft move (see decideStuckInputAction), but the hard restart must not run on it either: its
+  // start may be a human draft. Report a remedy so the restart guard defers instead of destroying that text.
+  if (paneBoxScrolled(pane)) return true
   const block = parkedChannelInput(pane)
   const facts: StuckInputActionFacts = {
     escalate: true,

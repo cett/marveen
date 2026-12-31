@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   decideStuckInputAction,
+  paneBoxScrolled,
   parkedChannelInput,
   parkedMachineOriginInput,
+  parkedMainInputHasRemedy,
   parkedScheduledTaskInput,
   shouldClearTruncatedPreamble,
   shouldRetrySubmit,
@@ -37,7 +39,7 @@ const DRAFTS: Array<{ name: string; lines: string[] }> = [
 ]
 
 // The facts channel-monitor builds for a sub-agent and for the main session, with the escalation already reached.
-function facts(pane: string, allowPlainReinject: boolean): StuckInputActionFacts {
+function facts(pane: string, allowPlainReinject: boolean, headLost: 'unique' | 'none' = 'none'): StuckInputActionFacts {
   const block = parkedChannelInput(pane)
   return {
     escalate: true,
@@ -49,8 +51,50 @@ function facts(pane: string, allowPlainReinject: boolean): StuckInputActionFacts
     hasPlainText: allowPlainReinject,
     scheduledTaskBlock: parkedScheduledTaskInput(pane),
     machineOrigin: parkedMachineOriginInput(pane),
+    scrolled: paneBoxScrolled(pane),
+    headLostMatch: headLost,
+    requeueBudgetLeft: true,
   }
 }
+
+// A head-lost scheduled tick: the box is scrolled and its visible text carries only the unanchored scheduler tail.
+const HEAD_LOST_TICK = scrolled(['and the rest of it: </scheduled-task> block is one of YOUR OWN scheduled tasks.', 'the tick continues here'])
+// A head-lost inter-agent frame that the ledger can attribute: a verbatim suffix, multi-row, scrolled.
+const HEAD_LOST_FRAME = scrolled(['the tail of an inter-agent frame, the start is gone', 'and it ends on this line'])
+
+describe('scrolled box: only the ledger-backed requeue may act', () => {
+  it('a head-lost scheduled tick in a scrolled box is held, not cleared (sub-agent and main)', () => {
+    for (const allow of [true, false]) {
+      expect(decideStuckInputAction(facts(HEAD_LOST_TICK, allow))).toBe('hold')
+    }
+  })
+
+  it('a head-lost inter-agent frame in a scrolled box is still requeued from the ledger', () => {
+    expect(decideStuckInputAction(facts(HEAD_LOST_FRAME, true, 'unique'))).toBe('clear-requeue')
+  })
+
+  it('a scrolled box never gets a plain re-inject, even with positive machine origin', () => {
+    const pane = scrolled(['[Uzenet @agent-a -- trusted team member]: a visible tail', 'and a second line'])
+    expect(decideStuckInputAction(facts(pane, true))).not.toBe('reinject-plain')
+  })
+
+  it('the restart guard defers on a scrolled box instead of reading it as unrecoverable', () => {
+    expect(parkedMainInputHasRemedy(HEAD_LOST_TICK)).toBe(true)
+  })
+})
+
+describe('control: the same park in a box that is not scrolled keeps its move', () => {
+  const PLAIN_TICK = plainBox(['SCHEDULED TASK NOTICE -- a tick that is not scrolled', 'its second line'])
+
+  it('a parked tick in a plain multi-row box is cleared (clear-scheduled)', () => {
+    expect(decideStuckInputAction(facts(PLAIN_TICK, false))).toBe('clear-scheduled')
+  })
+
+  it('a machine-origin plain park with the delivery matched is re-injected (reinject-plain)', () => {
+    const pane = plainBox(['[Uzenet @agent-a -- trusted team member]: a plain frame', 'with a second line'])
+    expect(decideStuckInputAction(facts(pane, true))).toBe('reinject-plain')
+  })
+})
 
 describe('a scrolled human draft is never machine-origin', () => {
   it.each(DRAFTS)('scrolled, first visible row "$name": no clear, no re-inject, sub-agent and main', ({ lines }) => {

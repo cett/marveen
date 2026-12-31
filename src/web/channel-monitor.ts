@@ -42,7 +42,7 @@ import {
   stuckInputSignature, decideStuckInputRecovery, parkedChannelInput,
   parkedInputText, shouldClearTruncatedPreamble,
   parkedInputRowCount, submitLanded, decideStuckInputAction,
-  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy,
+  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy, paneBoxScrolled,
   type StuckInputState, type StuckInputThresholds, type StuckInputAction,
   type StuckInputActionFacts,
 } from '../pane-state.js'
@@ -484,6 +484,8 @@ export async function recoverStuckInputForSession(
         ? matchDelivery(session, plainText)
         : undefined,
       machineOrigin: parkedMachineOriginInput(pane),
+      // Top of the box hidden: no clear or re-send from it (only the ledger-backed requeue), see decideStuckInputAction.
+      scrolled: paneBoxScrolled(pane),
       headLostMatch: tail == null ? 'none' : tail.kind === 'match' ? 'unique' : tail.kind,
       requeueBudgetLeft: tail?.kind === 'match' ? !requeuedMsgIds.has(tail.ledger.msgId) : false,
     }
