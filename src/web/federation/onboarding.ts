@@ -34,9 +34,26 @@ import { agentDir } from '../agent-config.js'
 import { catalogAgentNames } from './local-catalog.js'
 import { getFederationConfig, DEFAULT_ROUTING_MODE, type FederationConfig, type FederationRoutingMode } from './config.js'
 
-export const FEDERATION_BLOCK_BEGIN = '<!-- MARVEEN-FEDERATION:BEGIN -- kezelt blokk / managed block, do not edit inside -->'
-export const FEDERATION_BLOCK_END = '<!-- MARVEEN-FEDERATION:END -->'
-export const FEDERATION_POLICY_ANCHOR = '<!-- MARVEEN-FEDERATION:POLICY -->'
+export const FEDERATION_BLOCK_BEGIN = '<!-- FLEET-FEDERATION:BEGIN -- kezelt blokk / managed block, do not edit inside -->'
+export const FEDERATION_BLOCK_END = '<!-- FLEET-FEDERATION:END -->'
+export const FEDERATION_POLICY_ANCHOR = '<!-- FLEET-FEDERATION:POLICY -->'
+
+/** Pre-rename markers. Still RECOGNISED everywhere: an existing legacy block is
+ * replaced in place by the new one, and a legacy policy anchor counts as present
+ * so the owner policy is not seeded a second time. Never written. */
+const LEGACY_BLOCK_BEGIN = '<!-- MARVEEN-FEDERATION:BEGIN -- kezelt blokk / managed block, do not edit inside -->'
+const LEGACY_BLOCK_END = '<!-- MARVEEN-FEDERATION:END -->'
+const LEGACY_POLICY_ANCHOR = '<!-- MARVEEN-FEDERATION:POLICY -->'
+
+function findMarkerLine(lines: string[], candidates: readonly string[]): number {
+  return lines.findIndex((l) => candidates.includes(l))
+}
+
+/** True when the owner-policy anchor is present in either the current or the
+ * pre-rename form, so a legacy file is not seeded with a second policy. */
+export function hasPolicyAnchor(text: string): boolean {
+  return text.includes(FEDERATION_POLICY_ANCHOR) || text.includes(LEGACY_POLICY_ANCHOR)
+}
 // Insert after this template section when present (EOF-fallback otherwise --
 // hand-edited or migrated installs may lack the heading).
 const INTERAGENT_HEADING = '## Inter-agent kommunikáció'
@@ -285,8 +302,8 @@ törlöd, az alapszöveg újra bekerül.)`
  *  nothing changed. Throws on corruption (BEGIN without END). */
 export function applyFederationBlock(content: string, block: string | null): string | null {
   const lines = content.split('\n')
-  const beginIdx = lines.indexOf(FEDERATION_BLOCK_BEGIN)
-  const endIdx = lines.indexOf(FEDERATION_BLOCK_END)
+  const beginIdx = findMarkerLine(lines, [FEDERATION_BLOCK_BEGIN, LEGACY_BLOCK_BEGIN])
+  const endIdx = findMarkerLine(lines, [FEDERATION_BLOCK_END, LEGACY_BLOCK_END])
   if (beginIdx !== -1 && (endIdx === -1 || endIdx < beginIdx)) {
     throw new Error('federation CLAUDE.md block corrupted: BEGIN without matching END')
   }
@@ -342,7 +359,7 @@ function ensureBlockInFile(path: string, block: string | null, lang: 'hu' | 'en'
     let next = applyFederationBlock(content, block)
     let changed = next !== null
     let working = next ?? content
-    if (seedPolicy && block !== null && !working.includes(FEDERATION_POLICY_ANCHOR)) {
+    if (seedPolicy && block !== null && !hasPolicyAnchor(working)) {
       working = `${working.replace(/\n*$/, '')}\n\n${renderPolicySeed(lang)}\n`
       changed = true
     }

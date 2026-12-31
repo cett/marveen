@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { logger } from './logger.js'
@@ -18,7 +18,20 @@ const PROJECT_ROOT = join(__dirname, '..')
 
 // Gitignored KEY=value credentials file at the repo root. Path is overridable
 // so an operator can relocate it (e.g. outside the repo) without code changes.
-const CREDS_PATH = process.env.MARVEEN_MAIL_CREDS || join(PROJECT_ROOT, 'marveen-mail-ugyfelkod')
+const CREDS_FILE_NAME = 'fleet-mail-ugyfelkod'
+// Pre-rename file name. Still read when the renamed file does not exist yet.
+const LEGACY_CREDS_FILE_NAME = 'marveen-mail-ugyfelkod'
+
+/** Credentials file path, resolved on every call (not at import time) so a
+ * test can point it at a scratch directory. Order: MARVEEN_MAIL_CREDS env
+ * override, then the renamed file if it exists, else the legacy file name. The
+ * file CONTENT is never read here; only its existence is checked. */
+export function credsPath(): string {
+  if (process.env.MARVEEN_MAIL_CREDS) return process.env.MARVEEN_MAIL_CREDS
+  const renamed = join(PROJECT_ROOT, CREDS_FILE_NAME)
+  if (existsSync(renamed)) return renamed
+  return join(PROJECT_ROOT, LEGACY_CREDS_FILE_NAME)
+}
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0'
 const REQUEST_TIMEOUT_MS = 20_000
@@ -96,7 +109,7 @@ export function parseCredentials(content: string): MailCredentials {
   if (missing.length > 0) {
     throw new Error(
       `graph-mail: incomplete credentials, missing ${missing.join(', ')} ` +
-        `(expected TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX in ${CREDS_PATH})`,
+        `(expected TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX in ${credsPath()})`,
     )
   }
   return creds
@@ -105,15 +118,15 @@ export function parseCredentials(content: string): MailCredentials {
 function loadCredentials(): MailCredentials {
   let currentMtime = 0
   try {
-    currentMtime = statSync(CREDS_PATH).mtimeMs
+    currentMtime = statSync(credsPath()).mtimeMs
   } catch {
     throw new Error(
-      `graph-mail: credentials file not found at ${CREDS_PATH}. ` +
+      `graph-mail: credentials file not found at ${credsPath()}. ` +
         `Set MARVEEN_MAIL_CREDS or create the file with TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX.`,
     )
   }
   if (!cachedCreds || cachedCreds.mtimeMs !== currentMtime) {
-    cachedCreds = { value: parseCredentials(readFileSync(CREDS_PATH, 'utf-8')), mtimeMs: currentMtime }
+    cachedCreds = { value: parseCredentials(readFileSync(credsPath(), 'utf-8')), mtimeMs: currentMtime }
   }
   return cachedCreds.value
 }

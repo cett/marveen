@@ -84,6 +84,7 @@ scripts/support-mail/no-support-reply.html
 
 # M365 / Graph mail credentials (client secret, tenant/client IDs). Plaintext
 # secret -- never commit. Operator keeps this locally per install.
+fleet-mail-ugyfelkod
 marveen-mail-ugyfelkod
 *.secret
 .mail-credentials*

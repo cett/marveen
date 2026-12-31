@@ -83,7 +83,8 @@ describe('bridgeEnroll', () => {
 
     expect(outcome.action).toBe('added')
     expect(outcome.installId).toBe(installId)
-    expect(authKeysContent()).toContain(`${RESTRICT_OPTIONS} ${line}`)
+    // The pasted line carries the legacy prefix; the file gets the written one.
+    expect(authKeysContent()).toContain(`${RESTRICT_OPTIONS} ${line.replace('marveen-remote:', 'fleet-remote:')}`)
 
     const keys = await listDeviceKeys()
     expect(keys).toHaveLength(1)
@@ -91,6 +92,8 @@ describe('bridgeEnroll', () => {
 
     const bundle = decodeBundle(outcome.bundle)
     expect(bundle.installId).toBe(installId)
+    // The issued bundle keeps the pre-rename format tag (the Bridge app is external).
+    expect(bundle.format).toBe('marveen-remote/1')
     expect(bundle.hostKey).toBe(HOST_KEY_B64)
     // The bundle carries the DEVICE key, not the shared dashboard token...
     expect(bundle.dashboardToken).toMatch(/^mvdk_/)
