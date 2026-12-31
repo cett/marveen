@@ -40,6 +40,7 @@ import {
   type PartnerSender,
 } from '../../db.js'
 import { listDeviceKeys, assignDeviceKeyTenant } from '../auth-device-keys.js'
+import { revokeAllForUser } from '../auth-sessions.js'
 import { readBody, json } from '../http-helpers.js'
 import { hashPassword } from '../password-hash.js'
 import { secretsExistForTenant } from '../vault.js'
@@ -408,7 +409,9 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
     if (outcome.status === 'tenantless_role') { json(res, { error: 'forbidden', field: 'tenant_id', hint: 'Non-admin requests must specify a tenant' }, 403); return true }
     if (outcome.status === 'not_found') { json(res, { error: 'not_found', field: 'userId', hint: 'User not found' }, 404); return true }
     const updated = outcome.user
-    await auditAdmin(ctx, 'admin.user.update', userId, { username: existing.username, ...patch, password_hash: patch.password_hash ? '[redacted]' : undefined })
+    // The gate already refuses a disabled account; dropping the rows keeps the old cookies dead after a re-enable.
+    if (patch.disabled === true) await revokeAllForUser(userId)
+    await auditAdmin(ctx, 'admin.user.update', userId,{ username: existing.username, ...patch, password_hash: patch.password_hash ? '[redacted]' : undefined })
     json(res, userToPublic(updated))
     return true
   }
@@ -432,7 +435,8 @@ export async function tryHandleAdminB2b(ctx: RouteContext): Promise<boolean> {
     const outcome = await deleteDashboardUserKeepingLastAdmin(existing.username)
     if (outcome === 'last_admin') { json(res, { error: 'forbidden', hint: 'Cannot remove the last administrator' }, 403); return true }
     if (outcome === 'not_found') { json(res, { error: 'not_found', hint: 'User not found' }, 404); return true }
-    await auditAdmin(ctx, 'admin.user.delete', userId, { username: existing.username, role: existing.role })
+    await revokeAllForUser(userId)
+    await auditAdmin(ctx, 'admin.user.delete', userId,{ username: existing.username, role: existing.role })
     json(res, { ok: true })
     return true
   }

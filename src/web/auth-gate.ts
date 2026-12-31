@@ -225,10 +225,11 @@ export async function resolveAuth(
     const session = await resolveSession(cookieValue)
     if (session) {
       if (dbLookups) {
-        const userRow = await getDashboardUserAuthRow(session.username)
-        if (userRow) {
-          return { kind: 'session', user: session.username, userId: session.userId, role: userRow.role as Role, tenantId: userRow.tenant_id }
-        }
+        const userRow = await getDashboardUserAuthRow(session.username, session.userId)
+        // No row: the account is disabled, deleted, or another account now holds the name. Refused outright, with
+        // no fallback to the file token. A result without role and tenant would act as a 'viewer' of 'default'.
+        if (!userRow) return { kind: 'none' }
+        return { kind: 'session', user: session.username, userId: session.userId, role: userRow.role as Role, tenantId: userRow.tenant_id }
       }
       return { kind: 'session', user: session.username, userId: session.userId }
     }

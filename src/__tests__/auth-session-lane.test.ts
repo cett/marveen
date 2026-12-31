@@ -348,16 +348,18 @@ describe('sweepExpiredSessions cache prune', () => {
 
 describe('getDashboardUserAuthRow', () => {
   it('returns role and tenant of an enabled user, whatever the case of the name', async () => {
-    await makeUser('Alice', 'viewer', 'tenant-b')
-    expect(await getDashboardUserAuthRow('alice')).toEqual({ role: 'viewer', tenant_id: 'tenant-b' })
-    expect(await getDashboardUserAuthRow('ALICE')).toEqual({ role: 'viewer', tenant_id: 'tenant-b' })
+    const u = await makeUser('Alice', 'viewer', 'tenant-b')
+    expect(await getDashboardUserAuthRow('alice', u.id)).toEqual({ role: 'viewer', tenant_id: 'tenant-b' })
+    expect(await getDashboardUserAuthRow('ALICE', u.id)).toEqual({ role: 'viewer', tenant_id: 'tenant-b' })
+    // the right name with the id of another account is no row
+    expect(await getDashboardUserAuthRow('alice', u.id + 1)).toBeUndefined()
   })
 
   it('returns nothing for a disabled user and for an unknown name', async () => {
-    await makeUser('alice', 'admin')
+    const u = await makeUser('alice', 'admin')
     await dbx.run("UPDATE dashboard_users SET disabled = 1 WHERE username = 'alice'")
-    expect(await getDashboardUserAuthRow('alice')).toBeUndefined()
-    expect(await getDashboardUserAuthRow('nobody')).toBeUndefined()
+    expect(await getDashboardUserAuthRow('alice', u.id)).toBeUndefined()
+    expect(await getDashboardUserAuthRow('nobody', u.id)).toBeUndefined()
   })
 })
 
