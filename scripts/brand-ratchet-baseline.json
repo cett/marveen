@@ -50,6 +50,7 @@
     "install.sh": 7,
     "package-lock.json": 2,
     "package.json": 1,
+    "product.json": 2,
     "scheduled-tasks/dream-engine/task-config.json": 1,
     "scheduled-tasks/memoria-heartbeat/task-config.json": 1,
     "scheduled-tasks/reggeli-napindito/task-config.json": 1,
