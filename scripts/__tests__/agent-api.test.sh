@@ -30,7 +30,7 @@ STUB
 chmod +x "$T/bin/curl"
 
 export STUB_DIR="$T"; export PATH="$T/bin:$PATH"
-export MAIN_AGENT_ID=m; unset MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE MARVEEN_WEB_PORT WEB_PORT CLAUDE_CONFIG_DIR
+export MAIN_AGENT_ID=m; unset FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE FLEET_WEB_PORT WEB_PORT CLAUDE_CONFIG_DIR
 reset() { rm -f "$T/calls" "$T/argv" "$T/stdin" "$T/body"; rm -f "$INSTALL/store/".*-token "$INSTALL/store/.dashboard-token" "$INSTALL/agents/a/.agent-token" "$INSTALL/.agent-token"; }
 
 echo "agent-api tests"
@@ -134,8 +134,8 @@ check "the session config dir beats the working directory: the sub-agent stays i
 
 # 9 explicit token file
 reset; echo explicit > "$T/tok"; echo shared > "$INSTALL/store/.dashboard-token"
-MARVEEN_AGENT_TOKEN_FILE="$T/tok" bash "$W" --agent a GET /api/agents >/dev/null 2>&1
-check "MARVEEN_AGENT_TOKEN_FILE: used" grep -q 'Bearer explicit' "$T/stdin"
+FLEET_AGENT_TOKEN_FILE="$T/tok" bash "$W" --agent a GET /api/agents >/dev/null 2>&1
+check "FLEET_AGENT_TOKEN_FILE: used" grep -q 'Bearer explicit' "$T/stdin"
 
 # 10 bodies
 reset; echo own-a > "$INSTALL/agents/a/.agent-token"
@@ -153,7 +153,7 @@ bash "$W" --agent a GET /x >/dev/null 2>&1; check "bad path: exit 2" test $? -eq
 bash "$W" --token nope GET /api/x >/dev/null 2>&1; check "bad --token: exit 2" test $? -eq 2
 
 # 11b max-time (these need a token to get as far as curl)
-reset; echo own-a > "$INSTALL/agents/a/.agent-token"; export MARVEEN_AGENT_ID=a
+reset; echo own-a > "$INSTALL/agents/a/.agent-token"; export FLEET_AGENT_ID=a
 bash "$W" --max-time 5 GET /api/x >/dev/null 2>&1
 check "--max-time passed to curl" grep -qx -- '--max-time' "$T/argv"
 bash "$W" --max-time abc GET /api/x >/dev/null 2>&1; check "bad --max-time: exit 2" test $? -eq 2
@@ -171,14 +171,14 @@ reset; echo own-a > "$INSTALL/agents/a/.agent-token"; WEB_PORT=4999 bash "$W" GE
 check "WEB_PORT honoured" grep -qx 'http://localhost:4999/api/x' "$T/argv"
 
 # 13 X-Caller-Config: the agent the session was launched as, from CLAUDE_CONFIG_DIR, sent whatever the wrapper
-# resolves as the acting agent (a measurement signal only). Resolution: --agent / MARVEEN_AGENT_ID > the config
+# resolves as the acting agent (a measurement signal only). Resolution: --agent / FLEET_AGENT_ID > the config
 # dir > the cwd. A stderr warning when the cwd names somebody else than the session does, or (AGENT_API_STRICT=0)
 # when a sub-agent session asks for the main agent through --token main.
 mkdir -p "$T/scratch" "$INSTALL/agents/a/.claude-config" "$INSTALL/.channels-config"
 matrix() { # matrix NAME CWD CONFIG KIND EXPECT_TOKEN EXPECT_HEADER(a|m|none) EXPECT_WARN(yes|no)
   local name="$1" cwd="$2" cfg="$3" kind="$4" tok="$5" hdr="$6" warn="$7"
   reset; echo own-a > "$INSTALL/agents/a/.agent-token"; echo own-m > "$INSTALL/.agent-token"
-  local err rc; unset MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE
+  local err rc; unset FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE
   if [ -n "$cfg" ]; then export CLAUDE_CONFIG_DIR="$cfg"; else unset CLAUDE_CONFIG_DIR; fi
   err="$(cd "$cwd" && bash "$W" --token "$kind" GET /api/x 2>&1 >/dev/null)"; rc=$?
   unset CLAUDE_CONFIG_DIR
@@ -230,7 +230,7 @@ err="$(cd "$INSTALL" && MAIN_AGENT_ID="$(printf 'm\033[31m')" CLAUDE_CONFIG_DIR=
 check "a main agent id with an escape sequence: no request, no raw control character on stderr" bash -c "[ \"\$1\" -eq 3 ] && [ ! -e '$T/calls' ] && ! printf '%s' \"\$2\" | grep -q \$'\\033'" _ "$rc" "$err"
 
 # 15 the acting agent (the X-Agent-Id header and the token path) takes the same allowlist, whichever way it was named:
-# --agent, MARVEEN_AGENT_ID, the working directory, the config directory, --token main. A value that fails it ends
+# --agent, FLEET_AGENT_ID, the working directory, the config directory, --token main. A value that fails it ends
 # in the "no token for an unknown agent" exit (3), no request made, nothing raw on stderr.
 hostile_agent() { # hostile_agent NAME VALUE HOW(flag|env|cwd|main)
   local name="$1" val="$2" how="$3" err rc
@@ -239,7 +239,7 @@ hostile_agent() { # hostile_agent NAME VALUE HOW(flag|env|cwd|main)
   mkdir -p "$INSTALL/agents/$val" && echo own-x > "$INSTALL/agents/$val/.agent-token"
   case "$how" in
     flag) err="$(cd "$T/scratch" && bash "$W" --agent "$val" GET /api/x 2>&1 >/dev/null)"; rc=$? ;;
-    env)  err="$(cd "$T/scratch" && MARVEEN_AGENT_ID="$val" bash "$W" GET /api/x 2>&1 >/dev/null)"; rc=$? ;;
+    env)  err="$(cd "$T/scratch" && FLEET_AGENT_ID="$val" bash "$W" GET /api/x 2>&1 >/dev/null)"; rc=$? ;;
     cwd)  mkdir -p "$INSTALL/agents/$val"; err="$(cd "$INSTALL/agents/$val" && bash "$W" GET /api/x 2>&1 >/dev/null)"; rc=$? ;;
     main) err="$(cd "$T/scratch" && MAIN_AGENT_ID="$val" bash "$W" --token main GET /api/x 2>&1 >/dev/null)"; rc=$? ;;
   esac
@@ -273,7 +273,7 @@ CFG_B="$INSTALL/agents/b/.claude-config"
 strict() { # strict NAME STRICT CWD CONFIG ARGS... -> sets RC, ERR; the caller checks
   local name="$1" st="$2" cwd="$3" cfg="$4"; shift 4
   reset; echo own-a > "$INSTALL/agents/a/.agent-token"; echo own-b > "$INSTALL/agents/b/.agent-token"; echo own-m > "$INSTALL/.agent-token"; echo op > "$INSTALL/store/.operator-token"
-  unset MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE
+  unset FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE
   if [ -n "$cfg" ]; then export CLAUDE_CONFIG_DIR="$cfg"; else unset CLAUDE_CONFIG_DIR; fi
   if [ -n "$st" ]; then export AGENT_API_STRICT="$st"; else unset AGENT_API_STRICT; fi
   ERR="$(cd "$cwd" && bash "$W" "$@" GET /api/x 2>&1 >/dev/null)"; RC=$?
@@ -307,13 +307,13 @@ strict "BASE, sub-agent a, --agent m" 1 "$INSTALL" "$CFG_A" --agent m; refused "
 strict "BASE, sub-agent a, --agent m --token admin" 1 "$INSTALL" "$CFG_A" --agent m --token admin; refused "BASE, sub-agent a, --agent m --token admin" E1
 strict "agent cwd b, sub-agent a, nothing" 1 "$INSTALL/agents/b" "$CFG_A"; allowed "agent cwd b, sub-agent a, nothing" a
 strict "scratch, sub-agent a, nothing" 1 "$T/scratch" "$CFG_A"; allowed "scratch, sub-agent a, nothing" a
-# MARVEEN_AGENT_ID naming somebody else is E3 as well
+# FLEET_AGENT_ID naming somebody else is E3 as well
 reset; echo own-b > "$INSTALL/agents/b/.agent-token"
-ERR="$(cd "$T/scratch" && AGENT_API_STRICT=1 MARVEEN_AGENT_ID=b CLAUDE_CONFIG_DIR="$CFG_A" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
-refused "MARVEEN_AGENT_ID=b in a's session" E3
+ERR="$(cd "$T/scratch" && AGENT_API_STRICT=1 FLEET_AGENT_ID=b CLAUDE_CONFIG_DIR="$CFG_A" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
+refused "FLEET_AGENT_ID=b in a's session" E3
 reset; echo own-a > "$INSTALL/agents/a/.agent-token"
-ERR="$(cd "$T/scratch" && AGENT_API_STRICT=1 MARVEEN_AGENT_ID=a CLAUDE_CONFIG_DIR="$CFG_A" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
-allowed "MARVEEN_AGENT_ID=a in a's session" a
+ERR="$(cd "$T/scratch" && AGENT_API_STRICT=1 FLEET_AGENT_ID=a CLAUDE_CONFIG_DIR="$CFG_A" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
+allowed "FLEET_AGENT_ID=a in a's session" a
 # the main agent's session: everything stays
 strict "BASE, main session, nothing" 1 "$INSTALL" "$CFG_M"; allowed "BASE, main session, nothing" m; none "BASE, main session, nothing"
 strict "BASE, main session, --agent a" 1 "$INSTALL" "$CFG_M" --agent a; allowed "BASE, main session, --agent a (a main-agent task)" a
@@ -342,7 +342,7 @@ done
 # as alpha (it used to be the directory's agent), at STRICT 0 and unset as well.
 for st in 0 "" 1; do
   reset; echo own-m > "$INSTALL/.agent-token"; echo own-b > "$INSTALL/agents/b/.agent-token"
-  unset MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE
+  unset FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE
   if [ -n "$st" ]; then export AGENT_API_STRICT="$st"; else unset AGENT_API_STRICT; fi
   ERR="$(cd "$INSTALL" && CLAUDE_CONFIG_DIR="$CFG_A" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
   unset AGENT_API_STRICT
@@ -375,13 +375,13 @@ for loc in C en_US.UTF-8 hu_HU.UTF-8; do
 done
 
 # 14 a privileged token (--token main / operator / admin) goes only to a loopback origin; exit 3, no request, both modes.
-# The agent's own token is not limited. MARVEEN_AGENT_ID is dropped here: an admin call needs the main agent.
+# The agent's own token is not limited. FLEET_AGENT_ID is dropped here: an admin call needs the main agent.
 priv_reset() { reset; echo main-tok > "$INSTALL/.agent-token"; echo op-tok > "$INSTALL/store/.operator-token"; echo own-a > "$INSTALL/agents/a/.agent-token"; }
 refused_ok() { [ "$RC" -eq 3 ] && [ ! -e "$T/calls" ] && case "$ERR" in *"loopback dashboard"*) true ;; *) false ;; esac; }
 shown_without_credentials() { case "$ERR" in *secretpw*|*user:*) false ;; *evil.invalid:9*) true ;; *) false ;; esac; }
 priv_call() { # priv_call KIND ORIGIN [STRICT] -> RC, ERR (stderr), stub files in $T
   local kind="$1" origin="$2" strict="${3:-0}"
-  ERR="$(env -u MARVEEN_AGENT_ID -u CLAUDE_CONFIG_DIR DASHBOARD_BASE_URL="$origin" AGENT_API_STRICT="$strict" bash "$W" --agent m --token "$kind" GET /api/x 2>&1 >/dev/null)"; RC=$?
+  ERR="$(env -u FLEET_AGENT_ID -u CLAUDE_CONFIG_DIR DASHBOARD_BASE_URL="$origin" AGENT_API_STRICT="$strict" bash "$W" --agent m --token "$kind" GET /api/x 2>&1 >/dev/null)"; RC=$?
 }
 for kind in main admin operator; do
   for bad in "http://example.invalid:9" "http://localhost.evil.invalid" "http://localhost:80@evil.invalid" "http://127.0.0.1.evil.invalid" \
@@ -399,32 +399,32 @@ for kind in main admin operator; do
 done
 priv_reset; priv_call main "http://user:secretpw@evil.invalid:9"
 check "a refused origin is shown without its credentials" shown_without_credentials
-priv_reset; ERR="$(env -u MARVEEN_AGENT_ID -u CLAUDE_CONFIG_DIR WEB_PORT=4999 bash "$W" --agent m --token operator GET /api/x 2>&1 >/dev/null)"; RC=$?
+priv_reset; ERR="$(env -u FLEET_AGENT_ID -u CLAUDE_CONFIG_DIR WEB_PORT=4999 bash "$W" --agent m --token operator GET /api/x 2>&1 >/dev/null)"; RC=$?
 check "the default origin (localhost + WEB_PORT) is loopback: --token operator goes out" bash -c "test $RC -eq 0 && grep -qx 'http://localhost:4999/api/x' '$T/argv'"
 # 14b the main agent's token is privileged however the call got there (kind=agent that resolved to the main agent).
 # implicit_call NAME ORIGIN [ENV...]: run from the install root with the given env, the launch identity dropped
 implicit_call() {
   local origin="$1"; shift
-  ERR="$(cd "$INSTALL" && env -u MARVEEN_AGENT_ID -u CLAUDE_CONFIG_DIR -u MARVEEN_AGENT_TOKEN_FILE "$@" DASHBOARD_BASE_URL="$origin" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
+  ERR="$(cd "$INSTALL" && env -u FLEET_AGENT_ID -u CLAUDE_CONFIG_DIR -u FLEET_AGENT_TOKEN_FILE "$@" DASHBOARD_BASE_URL="$origin" bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
 }
 for bad in "http://example.invalid:9" "http://localhost:80@evil.invalid" "https://evil.invalid"; do
   for strict in 0 1; do
     priv_reset; implicit_call "$bad" AGENT_API_STRICT=$strict
     check "dropped launch identity, install root (cwd = main agent), '$bad' (STRICT=$strict): exit 3, no request" refused_ok
   done
-  priv_reset; implicit_call "$bad" MARVEEN_AGENT_ID=m
-  check "MARVEEN_AGENT_ID naming the main agent, '$bad': exit 3, no request" refused_ok
+  priv_reset; implicit_call "$bad" FLEET_AGENT_ID=m
+  check "FLEET_AGENT_ID naming the main agent, '$bad': exit 3, no request" refused_ok
   priv_reset; ERR="$(env -u CLAUDE_CONFIG_DIR DASHBOARD_BASE_URL="$bad" bash "$W" --agent m GET /api/x 2>&1 >/dev/null)"; RC=$?
   check "--agent naming the main agent, '$bad': exit 3, no request" refused_ok
-  priv_reset; ERR="$(env -u CLAUDE_CONFIG_DIR -u MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE="$INSTALL/.agent-token" DASHBOARD_BASE_URL="$bad" bash "$W" --agent a GET /api/x 2>&1 >/dev/null)"; RC=$?
+  priv_reset; ERR="$(env -u CLAUDE_CONFIG_DIR -u FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE="$INSTALL/.agent-token" DASHBOARD_BASE_URL="$bad" bash "$W" --agent a GET /api/x 2>&1 >/dev/null)"; RC=$?
   check "the main agent's token FILE given explicitly for another agent, '$bad': exit 3, no request" refused_ok
 done
 priv_reset; echo other-tok > "$T/other-token"
-ERR="$(env -u CLAUDE_CONFIG_DIR -u MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE="$T/other-token" DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" --agent m GET /api/x 2>&1 >/dev/null)"; RC=$?
+ERR="$(env -u CLAUDE_CONFIG_DIR -u FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE="$T/other-token" DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" --agent m GET /api/x 2>&1 >/dev/null)"; RC=$?
 check "acting as the main agent with a token file of its own choosing is limited too (the identity decides, not the file)" refused_ok
 priv_reset; implicit_call "http://localhost:3420"
 check "dropped launch identity to a loopback origin: the request goes out (with --noproxy)" bash -c "test $RC -eq 0 && test \"\$(cat '$T/calls')\" = 1 && grep -qx -- '--noproxy' '$T/argv'"
-priv_reset; ERR="$(cd "$INSTALL" && env -u MARVEEN_AGENT_ID CLAUDE_CONFIG_DIR="$INSTALL/agents/a/.claude-config" DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
+priv_reset; ERR="$(cd "$INSTALL" && env -u FLEET_AGENT_ID CLAUDE_CONFIG_DIR="$INSTALL/agents/a/.claude-config" DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" GET /api/x 2>&1 >/dev/null)"; RC=$?
 check "a session launched as a sub-agent that stands in the install root acts as itself: its own token, not limited" bash -c "test $RC -eq 0 && grep -q 'Bearer own-a' '$T/stdin'"
 priv_reset; DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" --agent a GET /api/x >/dev/null 2>&1
 check "the agent's own token is NOT limited to loopback" bash -c "test \"\$(cat '$T/calls')\" = 1 && grep -q 'Bearer own-a' '$T/stdin'"

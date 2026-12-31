@@ -69,7 +69,7 @@ function run(e: Entry, payload: Record<string, unknown>) {
       DASHBOARD_BASE_URL: 'http://127.0.0.1:9',
       OUTGOING_COPY_GATE_RULES: join(root, 'copy-rules.json'),
       MAIN_AGENT_ID: 'agent-main',
-      MARVEEN_AGENT_ID: 'agent-main',
+      FLEET_AGENT_ID: 'agent-main',
       CLAUDE_CONFIG_DIR: join(home, '.claude-config'),
     },
   })
@@ -314,7 +314,7 @@ describe('the audit row of a worker deny (documented state: the destructive and 
           DASHBOARD_BASE_URL: `http://127.0.0.1:${port}`,
           MAIN_AGENT_ID: 'agent-main',
           CLAUDE_CONFIG_DIR: configDir,
-          ...(agentIdEnv ? { MARVEEN_AGENT_ID: agentIdEnv } : {}),
+          ...(agentIdEnv ? { FLEET_AGENT_ID: agentIdEnv } : {}),
         },
       })
       let stderr = ''
@@ -351,7 +351,7 @@ describe('the audit row of a worker deny (documented state: the destructive and 
     expect(posts[0].body).toMatchObject({ agent_id: 'agent-a', verdict: 'deny' })
   })
 
-  it('worker, destructive: refused and NO audit row, even with MARVEEN_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
+  it('worker, destructive: refused and NO audit row, even with FLEET_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
     posts.length = 0
     const r = await runAsync(destructive(), destructiveProbe, home, join(home, '.claude-config'), 'agent-main')
     expect(r.status).toBe(2)
@@ -359,7 +359,7 @@ describe('the audit row of a worker deny (documented state: the destructive and 
     expect(posts).toHaveLength(0)
   })
 
-  it('worker, auth-admin: refused and NO audit row, even with MARVEEN_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
+  it('worker, auth-admin: refused and NO audit row, even with FLEET_AGENT_ID exported (documented state: this cell turns red ON PURPOSE when a worker gets an identity, and then becomes the row cell)', async () => {
     posts.length = 0
     const r = await runAsync(authAdmin(), authAdminProbe, home, join(home, '.claude-config'), 'agent-main')
     expect(r.status).toBe(2)

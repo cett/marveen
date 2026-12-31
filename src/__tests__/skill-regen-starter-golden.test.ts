@@ -18,7 +18,7 @@ const { state } = vi.hoisted(() => {
   const home = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'skill-golden-'))
   const previous = process.env['HOME']
   process.env['HOME'] = home
-  process.env['MARVEEN_STORE_DIR'] = path.join(home, 'store')
+  process.env['FLEET_STORE_DIR'] = path.join(home, 'store')
   return { state: { home, project: path.join(home, 'project'), previous } }
 })
 
@@ -55,7 +55,7 @@ beforeEach(() => {
 
 afterAll(() => {
   if (state.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = state.previous
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(state.home, { recursive: true, force: true })
 })
 

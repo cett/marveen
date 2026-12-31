@@ -782,10 +782,10 @@ describe('the hook process', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
-  it('keeps its block log and vendor list under MARVEEN_STORE_DIR in an isolated instance', () => {
+  it('keeps its block log and vendor list under FLEET_STORE_DIR in an isolated instance', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bash-egress-store-'))
     try {
-      const env = { ...process.env, MARVEEN_STORE_DIR: dir }
+      const env = { ...process.env, FLEET_STORE_DIR: dir }
       delete (env as Record<string, string | undefined>).BASH_EGRESS_BLOCK_LOG
       delete (env as Record<string, string | undefined>).BASH_EGRESS_VENDOR_HOSTS
       writeFileSync(join(dir, 'egress-vendor-hosts.json'), JSON.stringify({ hosts: ['api.vendor.example'] }))

@@ -258,7 +258,7 @@ const HTTP_WRITE_RX = /(-X\s*(POST|PUT|PATCH|DELETE)|--request\s+(POST|PUT|PATCH
 // runs this gate (it is wired for sub-agents only), so neither is affected.
 //
 // WHAT IS PROTECTED is a set of REAL PATHS derived from this script's own location (scripts/ ->
-// repo root -> store/), the way the allowlist path always was; MARVEEN_STORE_DIR adds the store
+// repo root -> store/), the way the allowlist path always was; FLEET_STORE_DIR adds the store
 // of an isolated instance. It is NOT a name pattern: developers work in git worktrees such as
 // <home>/worktrees/<x>/scripts/hooks/foo.mjs, and a worktree copy is a different real path, so
 // editing it, staging it, running it stay allowed. (The one exception, kept from the first version:
@@ -359,7 +359,7 @@ export function protectedSet(opts = {}) {
   const scriptsDir = realOrSelf(opts.scriptsDir ?? DEFAULT_SCRIPTS_DIR)
   const storeDirs = opts.storeDir
     ? [realOrSelf(opts.storeDir)]
-    : [...new Set([join(scriptsDir, '..', 'store'), ...(process.env.MARVEEN_STORE_DIR ? [process.env.MARVEEN_STORE_DIR] : [])].map(realOrSelf))]
+    : [...new Set([join(scriptsDir, '..', 'store'), ...(process.env.FLEET_STORE_DIR ? [process.env.FLEET_STORE_DIR] : [])].map(realOrSelf))]
   const entries = []
   // `lex` is the path as the fixed name spells it (installation root joined with the name), `real` its resolved
   // form: the integrity check must name files the way git does (by name), so a symlink put in place of a gate

@@ -104,8 +104,8 @@ import { dirname, join } from 'node:path'
 import { maskInertLiterals } from '../self-pace-gate.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-// FORK: an isolated instance keeps its state under MARVEEN_STORE_DIR (src/config.ts STORE_DIR).
-const STORE = process.env.MARVEEN_STORE_DIR || join(ROOT, 'store')
+// FORK: an isolated instance keeps its state under FLEET_STORE_DIR (src/config.ts STORE_DIR).
+const STORE = process.env.FLEET_STORE_DIR || join(ROOT, 'store')
 export const BLOCK_LOG = process.env.BASH_EGRESS_BLOCK_LOG || join(STORE, 'bash-egress-blocks.jsonl')
 // EGRESSVENDOR925: vendor-API hosts a Bash call may reach (owner decision, per install).
 // store/egress-vendor-hosts.json = { "hosts": ["api.elevenlabs.io"] }. EXACT host match only:

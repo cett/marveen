@@ -26,7 +26,6 @@ class RlsRefusalsCheck(unittest.TestCase):
 
     def run_check(self, cmd=None):
         env = dict(os.environ, FLEET_STORE_DIR=self.store)
-        env["MARVEEN_STORE_DIR"] = self.store  # GATE-TWIN
         env["RLS_CHECK_API_CMD"] = cmd if cmd is not None else f"cat {self.answer}"
         proc = subprocess.run([sys.executable, SCRIPT], env=env, capture_output=True, text=True, timeout=60)
         return proc.returncode, proc.stdout.strip()

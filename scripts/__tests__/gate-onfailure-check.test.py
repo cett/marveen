@@ -299,11 +299,11 @@ class WorkerTest(unittest.TestCase):
         self.worker(".main-a-worker", worker_settings())
         self.worker(".main-a-worker-fast", worker_settings())
         self.worker(".qa-example-worker", worker_settings())
-        res = self.run_env({"MARVEEN_WORKER_DIR": elsewhere})
+        res = self.run_env({"FLEET_WORKER_DIR": elsewhere})
         self.assertEqual(sorted(r["subject"] for r in self.workers(res)),
                          sorted(["worker .main-a-worker", "worker .main-a-worker-fast", "worker .qa-example-worker", "worker elsewhere-slow"]))
         self.assertEqual(self.by(res, "worker elsewhere-slow")[0][0], "FAIL")          # no settings file there
-        self.write(os.path.join(self.root, ".env"), "MARVEEN_WORKER_DIR_FAST=\"%s\"\n" % elsewhere_fast)
+        self.write(os.path.join(self.root, ".env"), "FLEET_WORKER_DIR_FAST=\"%s\"\n" % elsewhere_fast)
         res = self.run_env({})
         self.assertIn("worker elsewhere-fast", [r["subject"] for r in self.workers(res)])
         # another main id: its own folders, not the first one's
@@ -326,7 +326,7 @@ class WorkerTest(unittest.TestCase):
     def test_each_worker_home_is_reported_once(self):
         self.project(settings(gate()))
         self.worker(".main-a-worker", worker_settings())
-        res = self.run_env({"MARVEEN_WORKER_DIR": os.path.join(self.home, ".main-a-worker")})
+        res = self.run_env({"FLEET_WORKER_DIR": os.path.join(self.home, ".main-a-worker")})
         self.assertEqual([r["subject"] for r in self.workers(res)], ["worker .main-a-worker"])
 
     def test_the_folder_scan_needs_the_leading_dot(self):

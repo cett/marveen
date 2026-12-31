@@ -115,7 +115,7 @@ class TestFetchDigestContent(unittest.TestCase):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".token") as tok:
             tok.write(token_text)
             tok.flush()
-            with patch.dict(os.environ, {"FLEET_AGENT_TOKEN_FILE": tok.name, "MARVEEN_AGENT_TOKEN_FILE": tok.name}), patch.object(  # GATE-TWIN
+            with patch.dict(os.environ, {"FLEET_AGENT_TOKEN_FILE": tok.name}), patch.object(
                 mod.urllib.request, "urlopen", return_value=_fake_response(payload)
             ) as opened:
                 return mod.fetch_digest_content("2026-01-01"), opened
@@ -131,8 +131,7 @@ class TestFetchDigestContent(unittest.TestCase):
 
     def test_a_missing_own_token_raises_the_named_fix_and_makes_no_request(self):
         with tempfile.TemporaryDirectory() as empty, patch.dict(
-            os.environ, {"FLEET_AGENT_TOKEN_FILE": os.path.join(empty, "absent"), "MARVEEN_AGENT_TOKEN_FILE": os.path.join(empty, "absent")}  # GATE-TWIN
-
+            os.environ, {"FLEET_AGENT_TOKEN_FILE": os.path.join(empty, "absent")}
         ), patch.object(mod.urllib.request, "urlopen") as opened:
             with self.assertRaises(OSError):
                 mod.fetch_digest_content("2026-01-01")

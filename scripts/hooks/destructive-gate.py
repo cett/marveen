@@ -1961,7 +1961,7 @@ def _is_coordinator_push_allowed():
     invariant to `cd`, including into a worktree.
 
     Two independent checks, either one grants:
-      1. MARVEEN_COORDINATOR_PUSH_ALLOWED=1 -- exported only by channels.sh
+      1. FLEET_COORDINATOR_PUSH_ALLOWED=1 -- exported only by channels.sh
          at coordinator-session startup, never by the sub-agent spawn path
          (agent-process-spawn.ts). An env var survives `cd` and a tmux
          rename, so this is the stronger of the two signals.
@@ -1985,7 +1985,7 @@ def _is_coordinator_push_allowed():
     cooperating agents, not a determined attempt to bypass. Fails closed
     (False) on any error -- no positive proof, no exemption.
     """
-    if os.environ.get('MARVEEN_COORDINATOR_PUSH_ALLOWED') == '1':
+    if os.environ.get('FLEET_COORDINATOR_PUSH_ALLOWED') == '1':
         return True
     try:
         main_id = ledger_lib.main_agent_id()

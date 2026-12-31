@@ -896,7 +896,6 @@ class AuthHeadersTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="bbh-auth-")
         self._env = os.environ.get("FLEET_AGENT_TOKEN_FILE")
         os.environ.pop("FLEET_AGENT_TOKEN_FILE", None)
-        self._twin = os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)  # GATE-TWIN
         p = patch.object(mod, "STORE_DIR", self.tmp)
         p.start()
         self.addCleanup(p.stop)
@@ -909,9 +908,6 @@ class AuthHeadersTest(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
         if self._env is not None:
             os.environ["FLEET_AGENT_TOKEN_FILE"] = self._env
-        os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)  # GATE-TWIN
-        if self._twin is not None:
-            os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self._twin  # GATE-TWIN
 
     def write(self, name, text):
         p = os.path.join(self.tmp, name)
@@ -921,7 +917,6 @@ class AuthHeadersTest(unittest.TestCase):
 
     def test_own_token_wins(self):
         os.environ["FLEET_AGENT_TOKEN_FILE"] = self.write("own", "own-c\n")
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = os.environ["FLEET_AGENT_TOKEN_FILE"]  # GATE-TWIN
         self.write(".dashboard-token", "shared\n")
         h = mod._auth_headers()
         self.assertEqual(h["Authorization"], "Bearer own-c")

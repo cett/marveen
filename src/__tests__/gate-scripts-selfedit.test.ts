@@ -342,10 +342,10 @@ describe('the hook end to end, and where it is wired', () => {
     expect(r.stdout).toBe('')
   })
   it('protectedSet derives from the script location: real paths under scripts/ and store/', () => {
-    // protectedSet adds the store directory named by MARVEEN_STORE_DIR when the environment sets it (a second store the
+    // protectedSet adds the store directory named by FLEET_STORE_DIR when the environment sets it (a second store the
     // gate has to protect). This test is about the location-derived set, so it decides from its own fixture and not from
     // whatever environment it runs in: a run under an isolated store override (as QA runs it) must not change the answer.
-    vi.stubEnv('MARVEEN_STORE_DIR', '')
+    vi.stubEnv('FLEET_STORE_DIR', '')
     let set: { entries: Array<{ real: string }> }
     try { set = protectedSet({}) } finally { vi.unstubAllEnvs() }
     const real = realpathSync(installScripts)

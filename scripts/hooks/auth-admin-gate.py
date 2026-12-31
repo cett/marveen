@@ -49,11 +49,11 @@ WHAT IS BLOCKED (exit 2):
      inspected, so it is not let through).
 READS ARE ALLOWED: SELECT, `.dump`, `.schema`, `.tables`, `npm run dashboard-user -- list`,
 `npm run agent-tokens -- check|archive-shared-age` (`list` is not: it prints every tenant's token ids and names).
-The throw-away-store exemption: a MARVEEN_STORE_DIR that points away from the live store exempts the login CLI, and
+The throw-away-store exemption: a FLEET_STORE_DIR that points away from the live store exempts the login CLI, and
 the token CLI for `issue-operator`, `rotate-shared` and `revoke`, only while no PostgreSQL configuration is seen. It does
 NOT exempt `issue`: that verb writes each agent's token file into the agent's own directory, outside the store dir. A
 PostgreSQL URL in any layer (command, environment, .env, secret mount, mode marker) voids the exemption for both CLIs.
-Neither CLI keeps a database in the store dir: both take it from MARVEEN_PG_URL and refuse to start without one, so what
+Neither CLI keeps a database in the store dir: both take it from FLEET_PG_URL and refuse to start without one, so what
 the exemption lets through finds no database to write.
 
 BOUNDED AND FAIL-CLOSED (same rules as outgoing-copy-gate.py, #650): one linear lexer
@@ -89,7 +89,7 @@ HONEST LIMITS (good-faith protection against the same OS user, like the docs say
     bare name too), the config runner form, shells and shell script files.
   - The credential minters with NO allowed verb (`dashboard-url`, `remote-access-enroll` and its npm alias `remote-enroll`,
     DENY_CLI_NAMES) are denied, with an argument and with none, in the shapes the test derives from the login CLI's rows and
-    from its own matrix, whatever the arguments and whatever MARVEEN_STORE_DIR says (`remote-access-enroll` writes the
+    from its own matrix, whatever the arguments and whatever FLEET_STORE_DIR says (`remote-access-enroll` writes the
     caller's authorized_keys, outside the store dir, so a throw-away store exempts nothing). A command embedded in another
     language is read without what closes it in the forms the test lists (awk, sed's `e` flag after `/`, `screen -X stuff`,
     an editor's `!command`), for all five CLI names. That is not every form: see OPEN COMMAND FORMS below, and SECOND LAYER
@@ -200,8 +200,8 @@ TOKEN_CLI_NAME = 'agent-tokens'
 # The verbs an agent may run: none of them writes an auth row (`check` reads, `archive-shared-age` compares
 # an extracted archive with the live row). Every other verb, an unknown verb and a missing verb is denied (default-deny).
 TOKEN_CLI_READ_VERBS = ('check', 'archive-shared-age')
-# The write verbs a throw-away MARVEEN_STORE_DIR exempts: their files are UNDER the store dir (store/.operator-token,
-# store/.dashboard-token). The database is not: it comes from MARVEEN_PG_URL, and a configuration that names one voids
+# The write verbs a throw-away FLEET_STORE_DIR exempts: their files are UNDER the store dir (store/.operator-token,
+# store/.dashboard-token). The database is not: it comes from FLEET_PG_URL, and a configuration that names one voids
 # the exemption (without one the CLI refuses to start). `issue` is
 # NOT here: it writes the token file of each agent into the agent's own directory (agents/<name>/.agent-token, the
 # project root for the main agent), which is outside the store dir, so a throw-away store would still replace the file
@@ -1164,7 +1164,7 @@ def _after_cli(args):
 def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
     """Apply the rule of every kind the CLI word names. Login CLI: `list` alone is the one read-only form. Token CLI:
     the first argument must be one of TOKEN_CLI_READ_VERBS (a flag first, an unknown verb or no verb is denied). A
-    throw-away store (MARVEEN_STORE_DIR away from the live one, no PostgreSQL URL anywhere) exempts the login CLI
+    throw-away store (FLEET_STORE_DIR away from the live one, no PostgreSQL URL anywhere) exempts the login CLI
     entirely, but the token CLI only for the verbs that write under the store dir (TOKEN_CLI_STORE_ONLY_VERBS), never
     for `issue`, which writes into the agents' own directories."""
     sub = rest[0] if rest else '(nincs alparancs)'
@@ -1178,7 +1178,7 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
             if rest and rest[0] in TOKEN_CLI_READ_VERBS:
                 continue
             if state.isolated_cli and rest and rest[0] in TOKEN_CLI_STORE_ONLY_VERBS:
-                continue      # MARVEEN_STORE_DIR points at a throw-away store, no PostgreSQL configuration seen
+                continue      # FLEET_STORE_DIR points at a throw-away store, no PostgreSQL configuration seen
             raise Deny('agent-tokens hivas (alparancs: %s). A parancs a futo telepites bearer-tokenjeit hozza letre, '
                        'forgatja es vonja vissza kozvetlenul az adatbazisban, HTTP es hitelesites nelkul, ezert '
                        'agensnek nem engedett. Csak a `check` es `archive-shared-age` engedett (a `list` nem: minden tenant token-azonositojat es nevet kiirja), minden mas '
@@ -1187,7 +1187,7 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
                        'sajat konyvtarukba (nem a store-ba) irjak a token-fajlt.' % sub[:40])
         if len(rest) == 1 and rest[0] == 'list':
             continue
-        if state.isolated_cli:      # MARVEEN_STORE_DIR points at a throw-away store: not the live logins
+        if state.isolated_cli:      # FLEET_STORE_DIR points at a throw-away store: not the live logins
             continue
         raise Deny('dashboard-user / security-reset hivas (alparancs: %s). Ez a gep break-glass belepoje: '
                    'kozvetlenul az adatbazisba ir, HTTP es hitelesites nelkul, ezert agensnek nem engedett. '
@@ -1567,7 +1567,7 @@ def _store_dirs(state):
     for root in (_install_root(), os.environ.get('CLAUDE_PROJECT_DIR'), os.path.dirname(os.path.dirname(_hooks_dir()))):
         if root:
             dirs[os.path.realpath(os.path.join(root, 'store'))] = None
-    sd = os.environ.get('MARVEEN_STORE_DIR')
+    sd = os.environ.get('FLEET_STORE_DIR')
     if sd:
         dirs[os.path.realpath(sd)] = None
     cur = os.path.realpath(state.cwd)
@@ -2626,8 +2626,8 @@ def _handle_ssh(args, seg, state, depth):
             check_command(t, state, depth + 1)
 
 
-# The PostgreSQL URL variable names. A command that sets or names one is not a throw-away run, whatever MARVEEN_STORE_DIR says.
-_PG_URL_NAME = re.compile(r'MARVEEN_PG_(?:MIGRATE_)?URL')
+# The PostgreSQL URL variable names. A command that sets or names one is not a throw-away run, whatever FLEET_STORE_DIR says.
+_PG_URL_NAME = re.compile(r'FLEET_PG_(?:MIGRATE_)?URL')
 
 
 def _pg_voids_isolation(seg, words, state):
@@ -2652,22 +2652,22 @@ def _pg_voids_isolation(seg, words, state):
 
 
 def _isolated_store(seg, words, cmdword, state):
-    """True when THIS command runs with MARVEEN_STORE_DIR set (inline `VAR=x cmd`, `env VAR=x cmd`, or
+    """True when THIS command runs with FLEET_STORE_DIR set (inline `VAR=x cmd`, `env VAR=x cmd`, or
     an earlier `export`/assignment in the same command line) to a directory that is not the live
-    store. No database is read from that directory (the CLIs take it from MARVEEN_PG_URL); it only holds store files
+    store. No database is read from that directory (the CLIs take it from FLEET_PG_URL); it only holds store files
     such as the token files. A value the gate cannot resolve (an unset variable, a substitution) is NOT isolated."""
     val = None
     if seg is not None:
         for name, v in seg.assigns:
-            if name == 'MARVEEN_STORE_DIR':
+            if name == 'FLEET_STORE_DIR':
                 val = v
     for w in words:
         if w is cmdword:
             break
-        if w.text.startswith('MARVEEN_STORE_DIR='):
+        if w.text.startswith('FLEET_STORE_DIR='):
             val = w.text.split('=', 1)[1]
     if val is None:
-        val = state.vars.get('MARVEEN_STORE_DIR')
+        val = state.vars.get('FLEET_STORE_DIR')
     if not val or '$' in val or '`' in val:
         return False
     if state.link_global:

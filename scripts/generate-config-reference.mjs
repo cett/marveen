@@ -5,7 +5,7 @@
 //   - the English descriptions: web/lang/en.js, the 'settings.desc.<KEY>' entries;
 //   - the environment reads of src/: process.env.NAME, process.env['NAME'], destructuring of process.env, and the
 //     reads that cannot be named (process.env[expr], a bare process.env, which is also what an alias of it looks like).
-// Scope: non-test files under src/ are parsed for environment reads. scripts/ is searched textually for MARVEEN_ names
+// Scope: non-test files under src/ are parsed for environment reads. scripts/ is searched textually for FLEET_ names
 // (see scanScripts). web/ and the test files are not scanned.
 // A variable read by the code must be a registry key, or a named entry of scripts/config-reference-exceptions.json.
 // An operator-facing entry (class operator, secret, url or switch) has effect, default, allowed and source; a system,
@@ -291,11 +291,7 @@ function readExceptions(root) {
 // The FLEET_ names written anywhere in scripts/ (shell, Python, JavaScript, TypeScript, plists). A textual search on
 // purpose: the scripts are not parsed. Each name must be a registry key, a documented variable, or a named entry of the
 // "scripts" list of the exceptions file, and a named entry that no longer occurs is stale.
-// The gate files still read the old prefix, so it is searched too; an old name is explained by the entry of its new name.
-// The gate rename drops the old prefix from this pattern.
-const SCRIPT_NAME_RE = /(?:FLEET|MARVEEN)_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
-const newName = (name) => name.replace(/^MARVEEN_/, 'FLEET_')
-const oldName = (name) => name.replace(/^FLEET_/, 'MARVEEN_')
+const SCRIPT_NAME_RE = /FLEET_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
 export function scanScripts(root, extraNames = []) {
   const names = new Map() // name -> [{ file }]
   const walk = (dir) => {
@@ -419,13 +415,12 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
   // are found by the search, so every one of them must be documented.
   const scriptNames = scanScripts(root, [...scriptsExc.keys()].filter((n) => !n.startsWith('FLEET_')))
   for (const [name, sites] of [...scriptNames].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (!/^(?:FLEET|MARVEEN)_/.test(name)) continue
-    const known = newName(name)
-    if (registryKeys.has(known) || varExc.has(known) || scriptsExc.has(known)) continue
+    if (!name.startsWith('FLEET_')) continue
+    if (registryKeys.has(name) || varExc.has(name) || scriptsExc.has(name)) continue
     problems.push(`unexplained script variable ${name} (${sites.map((s) => s.file).join(', ')}): add it to the scripts list of ${EXCEPTIONS_FILE}`)
   }
   for (const name of scriptsExc.keys()) {
-    if (!scriptNames.has(name) && !scriptNames.has(oldName(name))) problems.push(`stale script exception ${name}: no script mentions it`)
+    if (!scriptNames.has(name)) problems.push(`stale script exception ${name}: no script mentions it`)
   }
 
   return {

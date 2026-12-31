@@ -138,7 +138,7 @@ def env_value(root, key, env=None):
 
 def worker_homes(root, home, main_agent, env=None):
     """The background worker homes to check, derived the way src/web/agent-worker.ts derives them:
-    workerHomeFor(main, slow|fast) = <home>/.<main>-worker[-fast], MARVEEN_WORKER_DIR and MARVEEN_WORKER_DIR_FAST
+    workerHomeFor(main, slow|fast) = <home>/.<main>-worker[-fast], FLEET_WORKER_DIR and FLEET_WORKER_DIR_FAST
     (environment or root/.env), plus every existing <home>/.*-worker* folder that has a .claude-config directory
     (the QA-style workers and any other ensureWorkerCwd worker). Only folders that exist: a worker that was
     never created has no line. -> sorted unique list of directories."""
@@ -146,7 +146,7 @@ def worker_homes(root, home, main_agent, env=None):
         os.path.join(home, ".%s-worker" % main_agent),
         os.path.join(home, ".%s-worker-fast" % main_agent),
     ]
-    for key in ("MARVEEN_WORKER_DIR", "MARVEEN_WORKER_DIR_FAST"):
+    for key in ("FLEET_WORKER_DIR", "FLEET_WORKER_DIR_FAST"):
         v = env_value(root, key, env)
         if v:
             cands.append(os.path.expanduser(v))

@@ -8,7 +8,7 @@
 # generic error. A legitimately long task (no hung reply) must NOT be touched
 # before the backstop.
 #
-# Fully hermetic: HOME and MARVEEN_ROOT are pinned to a temp tree so the
+# Fully hermetic: HOME and FLEET_ROOT are pinned to a temp tree so the
 # watchdog only ever scans test dirs (never the real ~/.claude), and all Bot API
 # traffic is routed to a local stub via TELEGRAM_API_BASE.
 
@@ -97,7 +97,7 @@ run_wd() { # force_up wedged_up_sec
     : > "$REQLOG"
     # PORTABLE_SYSCTL_BIN points at nothing: no wake information, so the host's real kern.waketime (a wake a few
     # minutes ago would make the watchdog skip the run) cannot flip these cases. The wake gate has its own test.
-    HOME="$TMP" MARVEEN_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" \
+    HOME="$TMP" FLEET_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" \
       PORTABLE_SYSCTL_BIN="$TMP/no-such-sysctl" \
       TELEGRAM_WATCHDOG_FORCE_AGENT_UP="$1" TELEGRAM_WATCHDOG_WEDGED_UP_SEC="$2" \
       python3 "$WATCHDOG"

@@ -121,7 +121,7 @@ describe('gate_audit_lib.py against the real gate-audit route (PostgreSQL mode, 
     const store = join(work, 'store')
     mkdirSync(store, { recursive: true })
     const code = await runDriver(env({
-      MARVEEN_PG_CONFIGURED: '1', DASHBOARD_BASE_URL: base, MARVEEN_AGENT_TOKEN_FILE: tokenFile, LEDGER_DB_PATH: join(store, 'claudeclaw.db'),
+      FLEET_PG_CONFIGURED: '1', DASHBOARD_BASE_URL: base, FLEET_AGENT_TOKEN_FILE: tokenFile, LEDGER_DB_PATH: join(store, 'claudeclaw.db'),
     }))
     expect(code).toBe(0)
     const counts = await dbx.all<{ gate: string; decision: string; reason: string; count: number }>('SELECT gate, decision, reason, count FROM gate_decision_counts')
@@ -137,7 +137,7 @@ describe('gate_audit_lib.py against the real gate-audit route (PostgreSQL mode, 
     const before = requests
     const store = join(work, 'store-off')
     mkdirSync(store, { recursive: true })
-    const code = await runDriver(env({ DASHBOARD_BASE_URL: base, MARVEEN_AGENT_TOKEN_FILE: tokenFile, LEDGER_DB_PATH: join(store, 'claudeclaw.db') }))
+    const code = await runDriver(env({ DASHBOARD_BASE_URL: base, FLEET_AGENT_TOKEN_FILE: tokenFile, LEDGER_DB_PATH: join(store, 'claudeclaw.db') }))
     expect(code).toBe(0)
     expect(requests).toBe(before)
     expect(existsSync(join(store, 'claudeclaw.db'))).toBe(false)

@@ -49,7 +49,7 @@ import os, glob, json, time, subprocess, urllib.request
 #
 # TGWDOGVAK913: this daemon is launched by launchd/systemd, and launchd does NOT
 # pass the operator's shell environment to a job -- the plist EnvironmentVariables
-# holds only what the installer writes. So MARVEEN_ROOT is NOT set in the
+# holds only what the installer writes. So FLEET_ROOT is NOT set in the
 # daemon's environment unless the installer put it there, and the old
 # `~/marveen` default pointed at a directory that does not exist on the real
 # install (root: /Users/<user>/ClaudeClaw). The watchdog then scanned two
@@ -58,10 +58,10 @@ import os, glob, json, time, subprocess, urllib.request
 # The durable fix is self-location: when the daemon runs the repo copy at
 # <root>/scripts/hooks/telegram_progress_watchdog.py (where the installer points
 # the plist), the root is two directories up, needing no environment at all.
-# MARVEEN_ROOT still wins as an explicit override; ~/marveen stays as the
+# FLEET_ROOT still wins as an explicit override; ~/marveen stays as the
 # last-resort legacy fallback.
 def _derive_fleet_root():
-    env = os.environ.get("MARVEEN_ROOT")
+    env = os.environ.get("FLEET_ROOT")
     if env:
         return env
     here = os.path.dirname(os.path.abspath(__file__))

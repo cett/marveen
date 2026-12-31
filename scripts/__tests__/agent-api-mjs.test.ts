@@ -37,7 +37,7 @@ describe('identity from the launch (a cwd that names nobody)', () => {
   it('a scratch cwd alone is anonymous: no token, an error naming the fix, never the shared token', () => {
     const r = res({ cwd: scratch })
     expect([r.token, r.source, r.agentId]).toEqual(['', 'none', null])
-    expect(r.error).toContain('MARVEEN_AGENT_ID')
+    expect(r.error).toContain('FLEET_AGENT_ID')
     expect(r.headers()['X-Agent-Id']).toBeUndefined()
     expect(r.headers().Authorization).toBeUndefined()
   })
@@ -56,14 +56,14 @@ describe('identity from the launch (a cwd that names nobody)', () => {
       expect(res({ cwd: scratch, env: env({ CLAUDE_CONFIG_DIR: dir }) }).agentId).toBeNull()
     }
   })
-  it('MARVEEN_AGENT_ID wins over the config dir; the working directory and an explicit id win over both', () => {
-    const e = env({ MARVEEN_AGENT_ID: 'm', CLAUDE_CONFIG_DIR: join(install, 'agents', 'a', '.claude-config') })
+  it('FLEET_AGENT_ID wins over the config dir; the working directory and an explicit id win over both', () => {
+    const e = env({ FLEET_AGENT_ID: 'm', CLAUDE_CONFIG_DIR: join(install, 'agents', 'a', '.claude-config') })
     expect(res({ cwd: scratch, env: e }).agentId).toBe('m')
     expect(res({ cwd: join(install, 'agents', 'a'), env: e }).agentId).toBe('a')
     expect(res({ agentId: 'a', cwd: scratch, env: e }).agentId).toBe('a')
   })
-  it('ignores a path-like MARVEEN_AGENT_ID', () => {
-    expect(res({ cwd: scratch, env: env({ MARVEEN_AGENT_ID: '../x' }) }).agentId).toBeNull()
+  it('ignores a path-like FLEET_AGENT_ID', () => {
+    expect(res({ cwd: scratch, env: env({ FLEET_AGENT_ID: '../x' }) }).agentId).toBeNull()
   })
 })
 
@@ -99,11 +99,11 @@ describe('resolveToken', () => {
     expect([r.token, r.source]).toEqual(['', 'none'])
     expect(r.headers().Authorization).toBeUndefined()
   })
-  it('lets MARVEEN_AGENT_TOKEN_FILE override the agent file, and a missing one is none, not the agent file or the shared token', () => {
+  it('lets FLEET_AGENT_TOKEN_FILE override the agent file, and a missing one is none, not the agent file or the shared token', () => {
     put('agents/a/.agent-token', 'own-a'); put('store/.dashboard-token', 'shared')
     const p = put('elsewhere/tok', 'explicit')
-    expect(api.resolveToken({ installDir: install, agentId: 'a', env: env({ MARVEEN_AGENT_TOKEN_FILE: p }) }).token).toBe('explicit')
-    expect(api.resolveToken({ installDir: install, agentId: 'a', env: env({ MARVEEN_AGENT_TOKEN_FILE: join(install, 'nope') }) }).source).toBe('none')
+    expect(api.resolveToken({ installDir: install, agentId: 'a', env: env({ FLEET_AGENT_TOKEN_FILE: p }) }).token).toBe('explicit')
+    expect(api.resolveToken({ installDir: install, agentId: 'a', env: env({ FLEET_AGENT_TOKEN_FILE: join(install, 'nope') }) }).source).toBe('none')
   })
   it('there is no shared kind any more, and kind operator has no fallback', () => {
     put('agents/a/.agent-token', 'own-a'); put('store/.dashboard-token', 'shared')

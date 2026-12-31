@@ -60,7 +60,7 @@ class Gate:
         self.reads_commands, self.extra_env, self.setup = reads_commands, extra_env or {}, setup
 
     def verdict(self, command, tmp, cwd):
-        env = dict(os.environ, WEB_PORT="9", MARVEEN_STORE_DIR=os.path.join(tmp, "store"),
+        env = dict(os.environ, WEB_PORT="9", FLEET_STORE_DIR=os.path.join(tmp, "store"),
                    BASH_EGRESS_BLOCK_LOG=os.path.join(tmp, "blocks.jsonl"),
                    BASH_EGRESS_VENDOR_HOSTS=os.path.join(tmp, "vendor.json"), **self.extra_env(tmp) if callable(self.extra_env) else self.extra_env)
         ev = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
@@ -84,8 +84,8 @@ def _tenant_stub():
         token_file = tempfile.mkstemp(prefix="cmdsubst-tenant-token-")[1]
         with open(token_file, "w") as f:
             f.write(TOKEN)
-        env = dict(os.environ, MARVEEN_PG_URL="postgres://placeholder.invalid/db", DASHBOARD_BASE_URL=stub.url,
-                   MARVEEN_AGENT_TOKEN_FILE=token_file, SECRET_MOUNT_DIR=tempfile.mkdtemp(prefix="cmdsubst-no-secrets-"),
+        env = dict(os.environ, FLEET_PG_URL="postgres://placeholder.invalid/db", DASHBOARD_BASE_URL=stub.url,
+                   FLEET_AGENT_TOKEN_FILE=token_file, SECRET_MOUNT_DIR=tempfile.mkdtemp(prefix="cmdsubst-no-secrets-"),
                    CLAUDECLAW_ENV_DIR=tempfile.mkdtemp(prefix="cmdsubst-no-env-"))
         subprocess.run([sys.executable, os.path.join(HOOKS, "tenant-context.py")],
                        input=json.dumps({"cwd": tsg.CWD, "prompt": tsg.CHAN % "111", "session_id": "s"}),
@@ -96,7 +96,7 @@ def _tenant_stub():
 
 def _tenant_env(tmp):
     env = _tenant_stub()
-    return {k: env[k] for k in ("MARVEEN_PG_URL", "DASHBOARD_BASE_URL", "MARVEEN_AGENT_TOKEN_FILE",
+    return {k: env[k] for k in ("FLEET_PG_URL", "DASHBOARD_BASE_URL", "FLEET_AGENT_TOKEN_FILE",
                                  "SECRET_MOUNT_DIR", "CLAUDECLAW_ENV_DIR")}
 
 

@@ -138,7 +138,7 @@ class TestMainExitCodes(unittest.TestCase):
 
         push_env mirrors the same ambient-environment concern for the second
         (env-var) exemption path: once channels.sh exports
-        MARVEEN_COORDINATOR_PUSH_ALLOWED=1, these tests may themselves be
+        FLEET_COORDINATOR_PUSH_ALLOWED=1, these tests may themselves be
         running inside a process that inherited it, which would silently
         make every "should block" case pass for the wrong reason. Default
         (None) explicitly clears it so each test exercises exactly the path
@@ -156,9 +156,9 @@ class TestMainExitCodes(unittest.TestCase):
             env["PATH"] = d + os.pathsep + env.get("PATH", "")
             env["MAIN_AGENT_ID"] = main_agent_id
             if push_env is None:
-                env.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+                env.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
             else:
-                env["MARVEEN_COORDINATOR_PUSH_ALLOWED"] = push_env
+                env["FLEET_COORDINATOR_PUSH_ALLOWED"] = push_env
             r = subprocess.run(
                 [sys.executable, _HOOK_PATH],
                 input=stdin_data,
@@ -265,7 +265,7 @@ class TestMainExitCodes(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_git_push_allows_via_env_var_from_a_subagent_shaped_session(self):
-        # Documented accepted limit: MARVEEN_COORDINATOR_PUSH_ALLOWED=1 grants
+        # Documented accepted limit: FLEET_COORDINATOR_PUSH_ALLOWED=1 grants
         # regardless of session name. In practice only channels.sh exports
         # it, so a sub-agent would have to forge the env var into its own
         # process to reach this -- same threat model as spoofing the tmux
@@ -361,13 +361,13 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     every test that doesn't explicitly set it, for the same ambient-
     environment reason _run_hook_with_fake_tmux above clears it: the process
     running these tests may itself be a coordinator session that inherited
-    MARVEEN_COORDINATOR_PUSH_ALLOWED=1 once channels.sh exports it."""
+    FLEET_COORDINATOR_PUSH_ALLOWED=1 once channels.sh exports it."""
 
     @patch.dict(os.environ, {}, clear=False)
     @patch.object(hook, "subprocess")
     @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
     def test_matches_own_channels_session(self, _main_id, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 0
         mock_subprocess.run.return_value.stdout = "coord-channels\n"
         self.assertTrue(hook._is_coordinator_push_allowed())
@@ -376,7 +376,7 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     @patch.object(hook, "subprocess")
     @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
     def test_matches_worker_session(self, _main_id, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 0
         mock_subprocess.run.return_value.stdout = "coord-worker\n"
         self.assertTrue(hook._is_coordinator_push_allowed())
@@ -385,7 +385,7 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     @patch.object(hook, "subprocess")
     @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
     def test_matches_worker_fast_session(self, _main_id, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 0
         mock_subprocess.run.return_value.stdout = "coord-worker-fast\n"
         self.assertTrue(hook._is_coordinator_push_allowed())
@@ -394,7 +394,7 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     @patch.object(hook, "subprocess")
     @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
     def test_rejects_subagent_session(self, _main_id, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 0
         mock_subprocess.run.return_value.stdout = "agent-zack\n"
         self.assertFalse(hook._is_coordinator_push_allowed())
@@ -409,7 +409,7 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
         # literally the main agent's own id -- the set is an exact-match
         # allowlist, not a prefix/suffix check, so "agent-<anything-else>"
         # is a completely different string and stays blocked (see below).
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 0
         mock_subprocess.run.return_value.stdout = "agent-coord\n"
         self.assertTrue(hook._is_coordinator_push_allowed())
@@ -417,7 +417,7 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     @patch.dict(os.environ, {}, clear=False)
     @patch.object(hook, "subprocess")
     def test_fails_closed_on_nonzero_returncode(self, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.return_value.returncode = 1
         mock_subprocess.run.return_value.stdout = ""
         self.assertFalse(hook._is_coordinator_push_allowed())
@@ -425,17 +425,17 @@ class TestCoordinatorPushAllowedUnit(unittest.TestCase):
     @patch.dict(os.environ, {}, clear=False)
     @patch.object(hook, "subprocess")
     def test_fails_closed_on_exception(self, mock_subprocess):
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         mock_subprocess.run.side_effect = FileNotFoundError("no tmux binary")
         self.assertFalse(hook._is_coordinator_push_allowed())
 
-    @patch.dict(os.environ, {"MARVEEN_COORDINATOR_PUSH_ALLOWED": "1"}, clear=False)
+    @patch.dict(os.environ, {"FLEET_COORDINATOR_PUSH_ALLOWED": "1"}, clear=False)
     @patch.object(hook, "subprocess")
     def test_env_var_grants_without_even_checking_tmux(self, mock_subprocess):
         self.assertTrue(hook._is_coordinator_push_allowed())
         mock_subprocess.run.assert_not_called()
 
-    @patch.dict(os.environ, {"MARVEEN_COORDINATOR_PUSH_ALLOWED": "yes"}, clear=False)
+    @patch.dict(os.environ, {"FLEET_COORDINATOR_PUSH_ALLOWED": "yes"}, clear=False)
     @patch.object(hook, "subprocess")
     @patch.object(hook.ledger_lib, "main_agent_id", return_value="coord")
     def test_env_var_wrong_value_falls_through_to_session_check(self, _main_id, mock_subprocess):
@@ -463,7 +463,7 @@ class TestCommandSubstitution(unittest.TestCase):
         env = patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop("MARVEEN_COORDINATOR_PUSH_ALLOWED", None)
+        os.environ.pop("FLEET_COORDINATOR_PUSH_ALLOWED", None)
         tmux = patch.object(hook, "subprocess")
         self.mock_subprocess = tmux.start()
         self.addCleanup(tmux.stop)
@@ -479,14 +479,14 @@ class TestCommandSubstitution(unittest.TestCase):
         return 0
 
     def test_a_git_push_in_a_substitution_is_blocked_without_the_grant(self):
-        self.assertNotIn("MARVEEN_COORDINATOR_PUSH_ALLOWED", os.environ)
+        self.assertNotIn("FLEET_COORDINATOR_PUSH_ALLOWED", os.environ)
         self.assertEqual(self._verdict('echo "$(git push origin main)"'), 2)
         self.assertEqual(self._verdict("git push origin main"), 2)
 
     def test_the_tests_own_grant_lets_the_same_push_through(self):
         # The other direction: the isolation above is what makes the block meaningful, and the grant is the only
         # thing that changes the verdict (the exemption is the coordinator's, so it applies inside a substitution too).
-        os.environ["MARVEEN_COORDINATOR_PUSH_ALLOWED"] = "1"
+        os.environ["FLEET_COORDINATOR_PUSH_ALLOWED"] = "1"
         self.assertEqual(self._verdict("git push origin main"), 0)
         self.assertEqual(self._verdict('echo "$(git push origin main)"'), 0)
         # A grant does not exempt anything else in the same command.
