@@ -74,6 +74,15 @@ jobs:
           # find a common ancestor). fetch-depth: 0 makes that diff reliable.
           fetch-depth: 0
 
+      - name: Gate watcher hash
+        # Runs right after checkout, before any project or dependency code, and hashes the committed
+        # blob, not the working tree. The SHA256 in docs/gate-watcher.md comes from this summary of the
+        # develop push, not from an agent message.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          echo "commit: $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          git show "$GITHUB_SHA:scripts/gate-watcher/gatewatch.py" | sha256sum | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
@@ -85,11 +94,6 @@ jobs:
 
       - name: CSS design system guard
         run: bash scripts/css-guard.sh
-
-      - name: Gate watcher hash
-        # The SHA256 the operator checks before installing the gate watcher
-        # (docs/gate-watcher.md) is read from this summary, not from an agent message.
-        run: sha256sum scripts/gate-watcher/gatewatch.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Cache TypeScript incremental build info
         # dist/ must be cached together with .tsbuildinfo: a fresh runner has no

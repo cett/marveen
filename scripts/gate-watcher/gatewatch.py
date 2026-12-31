@@ -2,6 +2,9 @@
 """Gate-file watcher (card 1365). It reports a change to the gate files and to the settings and rc
 files that register or feed them. It never blocks anything and never sends file content.
 
+The watched list is the fixed base set plus the files the hook commands in the settings reach through
+their imports. The list is built at install and at approve, and the check reads only the approved list.
+
 Commands: check (run by launchd), status, approve (interactive, outside tmux), show, install and
 uninstall (root, run once by the operator). Stdlib only, Python 3.9 compatible.
 
@@ -31,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = 1
+VERSION = 2
 INSTALL_DIR = '/Library/Application Support/Marveen/gatewatch'
 PLIST_PATH = '/Library/LaunchDaemons/com.marveen.gatewatch.plist'
 PLIST_LABEL = 'com.marveen.gatewatch'
@@ -44,6 +47,8 @@ STATE_FILE = 'state.json'
 STATUS_FILE = 'status.json'
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 500
+MAX_TREE_BYTES = 64 * 1024 * 1024
+MAX_DISCOVERED = 200
 MIN_GAP_S = 5 * 60
 REPEAT_S = 6 * 3600
 DAILY_HOUR = 8
@@ -53,6 +58,11 @@ MAX_ALERT_LINES = 20
 SKIP_NAMES = ('__pycache__', '.DS_Store')
 SETTINGS_KEYS = ('hooks', 'disableAllHooks', 'env')
 HOOK_PATH_RE = re.compile(r'[^\s"\'`;|&()<>]*\.(?:py|mjs|cjs|js|sh)\b')
+# Import syntax, scanned line by line with plain regexes (no parser, no code is run).
+PY_IMPORT_RE = re.compile(r'^\s*(?:from\s+([A-Za-z_]\w*)\s+import\b|import\s+([A-Za-z_][\w, ]*))', re.M)
+JS_REL_RE = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)['"](\.{1,2}/[^'"]+)['"]""")
+SH_SOURCE_RE = re.compile(r'^\s*(?:source|\.)\s+(\S+)', re.M)
+JS_SUFFIXES = ('', '.mjs', '.js', '.cjs', '.ts', '/index.js')
 
 # Repo files watched in full (content plus ctime and inode), repo-relative.
 REPO_FULL = (
@@ -67,6 +77,11 @@ REPO_FULL = (
     'src/web/hook-registration-guard.ts',
     'src/web/atomic-write.ts',
     'store/egress-vendor-hosts.json',
+    'store/outgoing-copy-gate-rules.json',
+)
+# A secret: only its sha256 is stored, never the content, so it has no diff and no show.
+REPO_HASH_ONLY = (
+    'store/.claim-signing-key',
 )
 # Whole trees: every file below them is watched in full.
 REPO_TREES = ('scripts/hooks', 'scripts/lib')
@@ -123,14 +138,17 @@ class Config(object):
     def path(self, name):
         return os.path.join(self.install_dir, name)
 
+    def root(self, prefix):
+        return self.repo if prefix == 'repo' else self.home
+
 
 # ---------------------------------------------------------------- small helpers
 
 def clean(text):
-    """Escape control and format characters, so terminal output cannot hide or rewrite a line."""
+    """Escape control, format and surrogate characters, so output cannot hide or rewrite a line."""
     out = []
     for ch in str(text):
-        if unicodedata.category(ch) in ('Cc', 'Cf'):
+        if unicodedata.category(ch) in ('Cc', 'Cf', 'Cs'):
             o = ord(ch)
             out.append('\\x%02x' % o if o < 256 else '\\u%04x' % o)
         else:
@@ -143,7 +161,8 @@ def sha(data):
 
 
 def canon(obj):
-    return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    # ensure_ascii keeps the result ASCII, so a lone surrogate in a key cannot break the encoding.
+    return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
 
 
 def b64(data):
@@ -170,7 +189,7 @@ def write_private(path, obj, mode=0o600):
     tmp = path + '.tmp'
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, 'wb') as f:
-        f.write(json.dumps(obj, sort_keys=True, indent=1, ensure_ascii=False).encode('utf-8'))
+        f.write(json.dumps(obj, sort_keys=True, indent=1, ensure_ascii=True).encode('ascii'))
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
@@ -253,7 +272,7 @@ def read_file(root, rel, between=None):
     return ('ok', data, fst)
 
 
-def _add_full(root, prefix, rel, entries, devs, ctime, between=None):
+def _add_full(root, prefix, rel, entries, devs, ctime, between=None, with_content=True):
     key = prefix + ':' + rel
     status, payload, st = read_file(root, rel, between)
     if status == 'missing':
@@ -261,26 +280,16 @@ def _add_full(root, prefix, rel, entries, devs, ctime, between=None):
     if status == 'dev':
         devs[key] = payload
         return
-    entry = {'sha256': sha(payload), 'b64': b64(payload)}
+    entry = {'sha256': sha(payload)}
+    if with_content:
+        entry['b64'] = b64(payload)
     if ctime:
         entry['ctime'] = str(st.st_ctime_ns)
         entry['ino'] = st.st_ino
     entries[key] = entry
 
 
-def _collect_hook_paths(obj, out):
-    stack = [obj]
-    while stack:
-        v = stack.pop()
-        if isinstance(v, dict):
-            stack.extend(v.values())
-        elif isinstance(v, list):
-            stack.extend(v)
-        elif isinstance(v, str):
-            out.update(HOOK_PATH_RE.findall(v))
-
-
-def _add_settings(root, prefix, rel, entries, devs, hook_paths):
+def _add_hash(root, prefix, rel, entries, devs):
     key = prefix + ':' + rel
     status, payload, _ = read_file(root, rel)
     if status == 'missing':
@@ -288,11 +297,39 @@ def _add_settings(root, prefix, rel, entries, devs, hook_paths):
     if status == 'dev':
         devs[key] = payload
         return
+    entries[key] = {'sha256': sha(payload)}
+
+
+def _collect_commands(obj, project, out):
+    """Every hook 'command' string under the hooks value, with the project dir it runs in."""
+    stack = [obj]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            for k, child in v.items():
+                if k == 'command' and isinstance(child, str):
+                    out.append((project, child))
+                else:
+                    stack.append(child)
+        elif isinstance(v, list):
+            stack.extend(v)
+
+
+def _add_settings(root, prefix, rel, entries, devs, commands, with_content=True):
+    key = prefix + ':' + rel
+    status, payload, _ = read_file(root, rel)
+    if status == 'missing':
+        return
+    if status == 'dev':
+        devs[key] = payload
+        return
+    # The project dir of a settings file is the parent of the directory that holds it.
+    project = os.path.dirname(os.path.dirname(os.path.join(root, rel)))
     try:
         obj = json.loads(payload.decode('utf-8'))
         if not isinstance(obj, dict):
             raise ValueError('settings is not an object')
-        _collect_hook_paths(obj.get('hooks'), hook_paths)
+        _collect_commands(obj.get('hooks'), project, commands)
         for k in SETTINGS_KEYS:
             if k not in obj:
                 continue
@@ -304,13 +341,17 @@ def _add_settings(root, prefix, rel, entries, devs, hook_paths):
                 entries[key + '#env'] = {'sha256': sha(canon(v))}
             else:
                 text = canon(v)
-                entries['%s#%s' % (key, k)] = {'sha256': sha(text), 'b64': b64(text)}
+                entry = {'sha256': sha(text)}
+                if with_content:
+                    entry['b64'] = b64(text)
+                entries['%s#%s' % (key, k)] = entry
     except (ValueError, RecursionError):
         devs[key] = DEV_LABELS['bad_json']
 
 
 def _walk_tree(repo, tree, devs):
-    """Repo-relative file paths under one tree. A symlink, or a symlinked tree root, is a deviation."""
+    """Repo-relative file paths under one tree, capped at MAX_FILES and MAX_TREE_BYTES as they are
+    enumerated. A symlink, or a symlinked tree root, is a deviation. The cap is a deviation too."""
     chain = _chain(repo, tree)
     if chain == 'missing':
         return []
@@ -318,6 +359,7 @@ def _walk_tree(repo, tree, devs):
         devs['repo:' + tree] = DEV_LABELS[chain]
         return []
     found = []
+    total = 0
     stack = [tree]
     while stack:
         rel_dir = stack.pop()
@@ -335,6 +377,13 @@ def _walk_tree(repo, tree, devs):
             elif e.is_dir(follow_symlinks=False):
                 stack.append(rel)
             else:
+                if len(found) >= MAX_FILES:
+                    devs['limit:files'] = DEV_LABELS['too_many']
+                    return sorted(found)
+                total += e.stat(follow_symlinks=False).st_size
+                if total > MAX_TREE_BYTES:
+                    devs['limit:bytes'] = DEV_LABELS['too_big']
+                    return sorted(found)
                 found.append(rel)
     return sorted(found)
 
@@ -347,29 +396,46 @@ def _guard(key, devs, fn, *args):
         devs[key] = DEV_LABELS['unreadable']
 
 
-def build_snapshot(cfg, between=None):
-    """(entries, deviations, hook_paths). entries is what the baseline stores; deviations are reported
-    on every run until a person approves a state without them."""
-    entries, devs, hook_paths = {}, {}, set()
+def build_snapshot(cfg, with_content=True, between=None):
+    """(entries, deviations, commands) for the base set. The check uses with_content=False: it compares
+    hashes and ctime/inode only. entries is what the baseline stores; deviations are reported on every
+    run until a person approves a state without them."""
+    entries, devs, commands = {}, {}, []
     with as_user(cfg):
         for rel in REPO_FULL:
-            _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, True, between)
+            _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, True, between,
+                   with_content)
         for rel in REPO_CONTENT_ONLY:
-            _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, False, between)
+            _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, False, between,
+                   with_content)
+        for rel in REPO_HASH_ONLY:
+            _guard('repo:' + rel, devs, _add_hash, cfg.repo, 'repo', rel, entries, devs)
         for tree in REPO_TREES:
             for rel in _walk_tree(cfg.repo, tree, devs):
-                _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, True, between)
+                _guard('repo:' + rel, devs, _add_full, cfg.repo, 'repo', rel, entries, devs, True, between,
+                       with_content)
         for pattern in REPO_SETTINGS:
             for path in sorted(glob.glob(os.path.join(cfg.repo, pattern))):
                 rel = os.path.relpath(path, cfg.repo)
-                _guard('repo:' + rel, devs, _add_settings, cfg.repo, 'repo', rel, entries, devs, hook_paths)
+                _guard('repo:' + rel, devs, _add_settings, cfg.repo, 'repo', rel, entries, devs, commands,
+                       with_content)
         for rel in HOME_FULL:
-            _guard('home:' + rel, devs, _add_full, cfg.home, 'home', rel, entries, devs, True, between)
+            _guard('home:' + rel, devs, _add_full, cfg.home, 'home', rel, entries, devs, True, between,
+                   with_content)
         for rel in HOME_SETTINGS:
-            _guard('home:' + rel, devs, _add_settings, cfg.home, 'home', rel, entries, devs, hook_paths)
-    if len(entries) > MAX_FILES:
-        devs['limit:files'] = DEV_LABELS['too_many']
-    return entries, devs, hook_paths
+            _guard('home:' + rel, devs, _add_settings, cfg.home, 'home', rel, entries, devs, commands,
+                   with_content)
+    return entries, devs, commands
+
+
+def snapshot_extras(cfg, extras, with_content=True):
+    """The discovered files (approved list) read like base files."""
+    entries, devs = {}, {}
+    with as_user(cfg):
+        for prefix, rel in extras:
+            _guard(prefix + ':' + rel, devs, _add_full, cfg.root(prefix), prefix, rel, entries, devs, True,
+                   None, with_content)
+    return entries, devs
 
 
 def runner_snapshot(cfg):
@@ -393,6 +459,127 @@ def runner_snapshot(cfg):
 def runner_changes(base, now_snap):
     base = base or {}
     return [name for name in sorted(set(base) | set(now_snap)) if base.get(name) != now_snap.get(name)]
+
+
+# ---------------------------------------------------------------- discovery (install and approve only)
+
+def _is_base(prefix, rel):
+    if prefix == 'home':
+        return rel in HOME_FULL
+    return (rel in REPO_FULL or rel in REPO_CONTENT_ONLY or rel in REPO_HASH_ONLY
+            or any(rel.startswith(t + '/') for t in REPO_TREES))
+
+
+def _key_for_abs(cfg, path):
+    ap = os.path.normpath(path)
+    for prefix in ('repo', 'home'):
+        r = os.path.normpath(cfg.root(prefix))
+        if ap == r or ap.startswith(r + os.sep):
+            return (prefix, os.path.relpath(ap, r))
+    return None
+
+
+def _resolve_token(cfg, project, token, warnings):
+    path = token.replace('${CLAUDE_PROJECT_DIR}', project).replace('$CLAUDE_PROJECT_DIR', project)
+    if path.startswith('~/'):
+        path = os.path.join(cfg.home, path[2:])
+    if '$' in path or '`' in path:
+        warnings.append('számított útvonal, nem oldható fel: %s' % clean(token))
+        return None
+    if not os.path.isabs(path):
+        path = os.path.join(project, path)
+    found = _key_for_abs(cfg, path)
+    if found is None:
+        warnings.append('a repón és a home-on kívüli útvonal: %s' % clean(token))
+    return found
+
+
+def _import_targets(cfg, prefix, rel, text):
+    """(absolute path or None, note) pairs. Only sibling and relative references are followed."""
+    base_dir = os.path.dirname(os.path.join(cfg.root(prefix), rel))
+    ext = os.path.splitext(rel)[1]
+    out = []
+    if ext == '.py':
+        for m in PY_IMPORT_RE.finditer(text):
+            if m.group(1):
+                names = [m.group(1)]
+            else:
+                names = [p.strip().split(' ')[0] for p in m.group(2).split(',') if p.strip()]
+            for name in names:
+                cand = os.path.join(base_dir, name + '.py')
+                if os.path.isfile(cand):
+                    out.append((cand, None))
+    elif ext in ('.mjs', '.cjs', '.js', '.ts'):
+        for spec in JS_REL_RE.findall(text):
+            hit = None
+            for suffix in JS_SUFFIXES:
+                cand = os.path.normpath(os.path.join(base_dir, spec + suffix))
+                if os.path.isfile(cand):
+                    hit = cand
+                    break
+            out.append((hit, None if hit else 'nem oldható fel: import %s' % clean(spec)))
+    elif ext == '.sh':
+        for tok in SH_SOURCE_RE.findall(text):
+            if '$' in tok or '`' in tok:
+                out.append((None, 'számított útvonal a source-ban'))
+                continue
+            cand = os.path.normpath(os.path.join(base_dir, tok))
+            if os.path.isfile(cand):
+                out.append((cand, None))
+            else:
+                out.append((None, 'nem oldható fel: source %s' % clean(tok)))
+    return out
+
+
+def discover(cfg, commands):
+    """(extras, warnings): the files the hook commands reach, and what could not be resolved."""
+    warnings = []
+    extras = set()
+    queue = []
+    for project, cmd in sorted(set(commands)):
+        toks = HOOK_PATH_RE.findall(cmd)
+        if not toks:
+            warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd)[:200])
+            continue
+        for tok in toks:
+            found = _resolve_token(cfg, project, tok, warnings)
+            if found is not None:
+                queue.append(found)
+    seen = set()
+    with as_user(cfg):
+        while queue:
+            key = queue.pop(0)
+            if key in seen:
+                continue
+            seen.add(key)
+            if len(seen) > MAX_DISCOVERED:
+                warnings.append('túl sok felfedezett fájl, a többi nem kerül a listára')
+                break
+            prefix, rel = key
+            label = clean(display(prefix + ':' + rel))
+            if not os.path.isfile(os.path.join(cfg.root(prefix), rel)):
+                warnings.append('hiányzó fájl a hook-láncban: %s' % label)
+                continue
+            if not _is_base(prefix, rel):
+                extras.add(key)
+            status, payload, _ = read_file(cfg.root(prefix), rel)
+            if status != 'ok':
+                warnings.append('%s: %s' % (label, clean(payload)))
+                continue
+            for cand, note in _import_targets(cfg, prefix, rel, payload.decode('utf-8', 'replace')):
+                if note is not None:
+                    warnings.append('%s: %s' % (label, note))
+                    continue
+                found = _key_for_abs(cfg, cand)
+                if found is None:
+                    warnings.append('%s: import a repón és a home-on kívül' % label)
+                    continue
+                queue.append(found)
+    return sorted(extras), warnings
+
+
+def watch_from(baseline):
+    return [(p, r) for p, r in baseline.get('watch', [])]
 
 
 # ---------------------------------------------------------------- comparison
@@ -423,11 +610,7 @@ def digest_of(diffs, entries):
     return sha(canon(items))
 
 
-def _is_watched(rel):
-    return rel in REPO_FULL or any(rel.startswith(t + '/') for t in REPO_TREES)
-
-
-def coverage_warnings(diffs, hook_paths):
+def dist_warnings(diffs):
     warnings = []
     changed = set(key for key, _ in diffs)
     for key in sorted(changed):
@@ -435,24 +618,18 @@ def coverage_warnings(diffs, hook_paths):
             src = 'repo:src/' + key[len('repo:dist/'):-len('.js')] + '.ts'
             if src not in changed:
                 warnings.append('build-kimenet változott, a forrása nem: %s' % display(key))
-    for path in sorted(hook_paths):
-        idx = path.find('scripts/')
-        if idx < 0:
-            continue
-        rel = path[idx:]
-        if not _is_watched(rel):
-            warnings.append('hook-parancs nincs a figyelt halmazban: %s' % rel)
     return warnings
 
 
 # ---------------------------------------------------------------- messages and sending
 
-def alert_text(diffs):
-    lines = ['Kapu-figyelő: változás, %d tétel:' % len(diffs)]
-    for key, kind in diffs[:MAX_ALERT_LINES]:
+def alert_text(items, restored=False):
+    head = 'Kapu-figyelő: változás volt, azóta visszaállt, %d tétel:' if restored else 'Kapu-figyelő: változás, %d tétel:'
+    lines = [head % len(items)]
+    for key, kind in items[:MAX_ALERT_LINES]:
         lines.append('%s: %s' % (clean(display(key)), kind))
-    if len(diffs) > MAX_ALERT_LINES:
-        lines.append('+%d' % (len(diffs) - MAX_ALERT_LINES))
+    if len(items) > MAX_ALERT_LINES:
+        lines.append('+%d' % (len(items) - MAX_ALERT_LINES))
     return '\n'.join(lines)
 
 
@@ -471,6 +648,7 @@ def default_state():
         'last_daily_day': None,
         'send_failing_since': None,
         'last_send_ok': True,
+        'pending': [],
     }
 
 
@@ -561,20 +739,35 @@ def write_status(cfg, now, state, files, deviations, approved):
     }, mode=0o644)
 
 
+def _merge_pending(pending, diffs):
+    merged = set(tuple(x) for x in pending) | set(tuple(x) for x in diffs)
+    return [list(x) for x in sorted(merged)]
+
+
 def run_check(cfg):
+    """Compares the base set and the approved list with the baseline. It never discovers anything."""
     now = cfg.now()
     baseline = load_json(cfg.path(BASELINE_FILE), None)
     state = load_state(cfg)
     if not isinstance(baseline, dict):
         write_status(cfg, now, state, files=0, deviations=0, approved=False)
         return 0
-    entries, devs, _ = build_snapshot(cfg)
+    entries, devs, _ = build_snapshot(cfg, with_content=False)
+    x_entries, x_devs = snapshot_extras(cfg, watch_from(baseline), with_content=False)
+    entries.update(x_entries)
+    devs.update(x_devs)
     diffs = compare(baseline.get('entries', {}), entries, devs)
     rchg = runner_changes(baseline.get('runners', {}), runner_snapshot(cfg))
     if diffs:
-        digest = digest_of(diffs, entries)
+        state['pending'] = _merge_pending(state.get('pending', []), diffs)
+    pending = state.get('pending', [])
+    if pending:
+        digest = digest_of(diffs, entries) if diffs else 'restored:' + sha(canon(pending))
+        if digest != state['last_digest']:
+            log(cfg, 'új állapot, %d tétel' % len(pending))
         due = digest != state['last_digest'] or now - state['last_alert_ts'] >= REPEAT_S
-        if due and _gap_ok(state, now) and _send(cfg, alert_text(diffs), state, now):
+        if due and _gap_ok(state, now) and _send(cfg, alert_text(pending, restored=not diffs), state, now):
+            state['pending'] = []
             state['last_digest'] = digest
             state['last_alert_ts'] = now
     else:
@@ -621,7 +814,11 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     if _is_tmux(ancestors):
         out('tmux alatt nem hagyható jóvá, terminálból futtasd.')
         return 1
-    entries, devs, hook_paths = build_snapshot(cfg)
+    entries, devs, commands = build_snapshot(cfg, with_content=True)
+    extras, warnings = discover(cfg, commands)
+    x_entries, x_devs = snapshot_extras(cfg, extras, with_content=True)
+    entries.update(x_entries)
+    devs.update(x_devs)
     runners = runner_snapshot(cfg)
     if after_snapshot is not None:
         after_snapshot()
@@ -629,13 +826,23 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     baseline = baseline if isinstance(baseline, dict) else {}
     diffs = compare(baseline.get('entries', {}), entries, devs)
     rchg = runner_changes(baseline.get('runners', {}), runners)
+    old_watch = set(tuple(x) for x in baseline.get('watch', []))
+    new_watch = set(extras)
+    for prefix, rel in sorted(new_watch - old_watch):
+        out('Figyelt lista: bekerül: %s' % clean(display(prefix + ':' + rel)))
+    for prefix, rel in sorted(old_watch - new_watch):
+        out('Figyelt lista: kikerül: %s' % clean(display(prefix + ':' + rel)))
+    for warn in warnings + dist_warnings(diffs):
+        out('FIGYELEM: %s' % clean(warn))
+    if any(key.endswith('#hooks') for key, _ in diffs):
+        for project, cmd in sorted(set(commands))[:MAX_ALERT_LINES]:
+            out('Hook-parancs: %s' % clean(cmd)[:200])
     for key, kind in diffs:
         out('%s: %s' % (clean(display(key)), kind))
     for name in rchg:
         out('Futtató (csak jelzés): %s' % clean(name))
-    for warn in coverage_warnings(diffs, hook_paths):
-        out('FIGYELEM: %s' % clean(warn))
-    if not diffs and not rchg and baseline:
+    list_changed = bool(new_watch ^ old_watch)
+    if not diffs and not rchg and not list_changed and baseline:
         out('Nincs eltérés a jóváhagyotthoz képest.')
         return 0
     if input_fn('Jóváhagyás? Írd be: igen > ').strip() != 'igen':
@@ -644,12 +851,14 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     write_private(cfg.path(BASELINE_FILE), {
         'version': VERSION,
         'approved_at': cfg.now(),
+        'watch': [[prefix, rel] for prefix, rel in extras],
         'entries': entries,
         'runners': runners,
     })
     state = load_state(cfg)
     state['last_digest'] = None
     state['last_alert_ts'] = 0
+    state['pending'] = []
     _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
     write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')
@@ -661,11 +870,15 @@ def show_command(cfg, arg, out):
     entries = baseline.get('entries', {}) if isinstance(baseline, dict) else {}
     for key in (arg, 'repo:' + arg, 'home:' + arg):
         entry = entries.get(key)
-        if entry and 'b64' in entry:
-            text = base64.b64decode(entry['b64']).decode('utf-8', 'backslashreplace')
-            for line in text.split('\n'):
-                out(clean(line))
-            return 0
+        if entry is None:
+            continue
+        if 'b64' not in entry:
+            out('Nincs megjelenítve: ez csak hash (titok vagy beállítás-kulcs).')
+            return 1
+        text = base64.b64decode(entry['b64']).decode('utf-8', 'backslashreplace')
+        for line in text.split('\n'):
+            out(clean(line))
+        return 0
     out('Nincs ilyen jóváhagyott fájl.')
     return 1
 

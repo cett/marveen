@@ -55,7 +55,7 @@ class Fixture(unittest.TestCase):
         self.clock = [START]
         self.sent = []
         self.fail_send = [False]
-        for rel in gw.REPO_FULL + gw.REPO_CONTENT_ONLY:
+        for rel in gw.REPO_FULL + gw.REPO_CONTENT_ONLY + gw.REPO_HASH_ONLY:
             write(self.repo, rel, "content of " + rel + "\n")
         write(self.repo, "scripts/hooks/a.py", "print(1)\n")
         write(self.repo, "scripts/lib/b.py", "print(2)\n")
@@ -344,16 +344,128 @@ class Approve(Fixture):
         lines = []
         self.assertEqual(gw.show_command(self.cfg, "scripts/none.py", lines.append), 1)
 
-    def test_coverage_warnings_for_hooks_outside_the_set_and_dist_without_source(self):
-        write(self.repo, ".claude/settings.json", json.dumps({
-            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/other/x.py"}]}]},
-            "env": {"NAME": ENV_VALUE},
-        }))
+    def test_dist_change_without_its_source_is_a_warning(self):
         write(self.repo, "dist/web/atomic-write.js", "changed build\n")
         rc, lines = self.approve(answer="nem")
+        self.assertIn("FIGYELEM: build-kimenet változott, a forrása nem: dist/web/atomic-write.js", "\n".join(lines))
+
+
+class Discovery(Fixture):
+    def set_hooks(self, *commands):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": c} for c in commands]}]},
+            "env": {"NAME": ENV_VALUE},
+        }))
+
+    def test_python_sibling_import_is_discovered(self):
+        write(self.repo, "scripts/other/main.py", "import helper2\n")
+        write(self.repo, "scripts/other/helper2.py", "x = 1\n")
+        self.set_hooks("python3 scripts/other/main.py")
+        rc, lines = self.approve(answer="nem")
         out = "\n".join(lines)
-        self.assertIn("FIGYELEM: hook-parancs nincs a figyelt halmazban: scripts/other/x.py", out)
-        self.assertIn("FIGYELEM: build-kimenet változott, a forrása nem: dist/web/atomic-write.js", out)
+        self.assertIn("bekerül: scripts/other/main.py", out)
+        self.assertIn("bekerül: scripts/other/helper2.py", out)
+
+    def test_js_relative_import_is_discovered_and_an_unresolved_one_warns(self):
+        write(self.repo, "scripts/other/gate.mjs", "import h from './helper.mjs';\nimport z from './missing.mjs';\n")
+        write(self.repo, "scripts/other/helper.mjs", "export default 1;\n")
+        self.set_hooks("node scripts/other/gate.mjs")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("bekerül: scripts/other/helper.mjs", out)
+        self.assertIn("FIGYELEM", out)
+        self.assertIn("missing.mjs", out)
+
+    def test_missing_file_variable_path_and_pathless_command_are_warnings(self):
+        self.set_hooks("python3 scripts/none/x.py", "python3 $SOMEVAR/scripts/y.py", "echo hello")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("FIGYELEM: hiányzó fájl a hook-láncban: scripts/none/x.py", out)
+        self.assertIn("számított útvonal, nem oldható fel", out)
+        self.assertIn("nem tartalmaz feloldható útvonalat", out)
+
+    def test_check_uses_the_approved_list_not_the_settings(self):
+        write(self.repo, "scripts/other/main.py", "x = 1\n")
+        self.set_hooks("python3 scripts/other/main.py")
+        rc, _ = self.approve()
+        self.assertEqual(rc, 0)
+        self.sent.clear()
+        write(self.repo, "scripts/third/y.py", "y = 1\n")
+        self.set_hooks("python3 scripts/other/main.py", "python3 scripts/third/y.py")
+        self.clock[0] += 6 * 60
+        self.check()
+        write(self.repo, "scripts/third/y.py", "changed\n")
+        self.clock[0] += 6 * 60
+        self.check()
+        self.assertFalse(any("scripts/third/y.py" in text for text in self.sent))
+
+    def test_approved_discovered_file_alerts_when_it_changes(self):
+        write(self.repo, "scripts/other/main.py", "x = 1\n")
+        self.set_hooks("python3 scripts/other/main.py")
+        self.assertEqual(self.approve()[0], 0)
+        self.sent.clear()
+        write(self.repo, "scripts/other/main.py", "changed\n")
+        self.clock[0] += 6 * 60
+        self.assertIn("scripts/other/main.py: megváltozott", self.check()[0])
+
+    def test_removed_hook_file_is_listed_as_leaving_the_list(self):
+        write(self.repo, "scripts/other/main.py", "x = 1\n")
+        self.set_hooks("python3 scripts/other/main.py")
+        self.assertEqual(self.approve()[0], 0)
+        self.set_hooks()
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("kikerül: scripts/other/main.py", "\n".join(lines))
+
+
+class Pending(Fixture):
+    def test_change_inside_the_gap_is_kept_until_sent_even_if_restored(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.assertEqual(len(self.check()), 1)
+        original_b = read(os.path.join(self.repo, "scripts/lib/b.py"))
+        self.clock[0] += 60
+        write(self.repo, "scripts/lib/b.py", "changed too\n")
+        self.assertEqual(self.check(), [])
+        self.clock[0] += 60
+        write(self.repo, "scripts/lib/b.py", original_b)
+        self.assertEqual(self.check(), [])
+        self.clock[0] += 6 * 60
+        sent = self.check()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("scripts/lib/b.py: megváltozott", sent[0])
+
+
+class Limits(Fixture):
+    def test_file_cap_is_enforced_while_enumerating_and_base_files_are_still_checked(self):
+        for i in range(gw.MAX_FILES + 5):
+            write(self.repo, "scripts/lib/f%03d.py" % i, "x\n")
+        write(self.repo, "scripts/doctor.sh", "changed\n")
+        self.clock[0] += 6 * 60
+        text = "\n".join(self.check())
+        self.assertIn("túl sok fájl", text)
+        self.assertIn("scripts/doctor.sh: megváltozott", text)
+
+
+class Surrogate(Fixture):
+    def test_lone_surrogate_env_name_does_not_break_the_run(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "env": {"\ud800": "x"},
+        }))
+        text = "\n".join(self.check())
+        self.assertIn("\\ud800", text)
+
+
+class HashOnly(Fixture):
+    def test_secret_key_is_watched_by_hash_and_its_content_is_never_stored(self):
+        write(self.repo, "store/.claim-signing-key", "NEW-KEY-VALUE\n")
+        self.clock[0] += 6 * 60
+        text = "\n".join(self.check())
+        self.assertIn("store/.claim-signing-key: megváltozott", text)
+        self.assertNotIn("NEW-KEY-VALUE", text)
+        self.assertNotIn("content of store/.claim-signing-key", self.baseline_text())
+        lines = []
+        self.assertEqual(gw.show_command(self.cfg, "store/.claim-signing-key", lines.append), 1)
+        self.assertIn("csak hash", "\n".join(lines))
 
 
 class Status(Fixture):
