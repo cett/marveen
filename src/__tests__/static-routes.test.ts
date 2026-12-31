@@ -44,10 +44,11 @@ afterAll(() => {
 })
 
 vi.mock('../paths.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../paths.js')>()), STORE_DIR: '/fake/project/store' }))
+const brandHolder = vi.hoisted(() => ({ name: 'TestBrand' }))
 vi.mock('../config.js', () => ({
   PROJECT_ROOT: '/fake/project',
   STORE_DIR: '/fake/project/store',
-  BRAND_NAME: 'TestBrand',
+  get BRAND_NAME() { return brandHolder.name },
 }))
 
 vi.mock('../web/http-helpers.js', async (importOriginal) => {
@@ -119,6 +120,22 @@ describe('rewriteIndexHtml', () => {
     const result = rewriteIndexHtml(html, 'v1', 'v2', 'NewBrand')
     expect(result).toContain('NewBrand')
   })
+
+  const chrome = '<title>Dashboard</title><span id="mobileTopbarTitle">Dashboard</span>'
+    + '<div id="sidebarBrandMark">D</div><div id="sidebarBrandName">Dashboard</div><svg><title>chart</title></svg>'
+
+  it('escapes the brand, keeps a "$" as it is and touches only the page title', () => {
+    const result = rewriteIndexHtml(chrome, 'v1', 'v2', 'Acme $1 <b>&Co')
+    expect(result).toContain('<title>Acme $1 &lt;b&gt;&amp;Co</title>')
+    expect(result).toContain('id="mobileTopbarTitle">Acme $1 &lt;b&gt;&amp;Co</span>')
+    expect(result).toContain('id="sidebarBrandName">Acme $1 &lt;b&gt;&amp;Co</div>')
+    expect(result).toContain('<svg><title>chart</title></svg>')
+  })
+
+  it('takes the whole first character of the brand for the mark, in upper case', () => {
+    expect(rewriteIndexHtml(chrome, 'v1', 'v2', 'éclair')).toContain('id="sidebarBrandMark">É</div>')
+    expect(rewriteIndexHtml(chrome, 'v1', 'v2', '🚀 Fleet')).toContain('id="sidebarBrandMark">🚀</div>')
+  })
 })
 
 describe('MODULE_FILENAME_PATTERN', () => {
@@ -181,6 +198,23 @@ describe('tryHandleStatic', () => {
       const handled = await tryHandleStatic(ctx2, FAKE_WEB_DIR)
       expect(handled).toBe(true)
       expect(res2.code).toBe(304)
+    }
+  })
+
+  it('gives a new ETag when the brand changes, so a cached page does not keep the old name', async () => {
+    const first = makeCtx('GET', '/')
+    await tryHandleStatic(first.ctx, FAKE_WEB_DIR)
+    const etag = first.res.headers['ETag'] as string
+    try {
+      brandHolder.name = 'Árvíz 🚀'
+      const second = makeCtx('GET', '/', { 'if-none-match': etag })
+      await tryHandleStatic(second.ctx, FAKE_WEB_DIR)
+      expect(second.res.code).toBe(200)
+      expect(second.res.headers['ETag']).not.toBe(etag)
+      // A header value must stay printable ASCII, whatever the brand holds.
+      expect(second.res.headers['ETag']).toMatch(/^[\x20-\x7e]+$/)
+    } finally {
+      brandHolder.name = 'TestBrand'
     }
   })
 

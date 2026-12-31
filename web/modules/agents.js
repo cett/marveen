@@ -315,12 +315,12 @@ export async function openMarveenDetail() {
   const m = window._marveen
   if (!m) return
 
-  // Reuse the agent detail modal for Marveen
+  // Reuse the agent detail modal for the main agent
   currentAgent = { ...m, name: mainAgentId(), claudeMd: '', soulMd: '', mcpJson: '', skills: [] }
   setupAutoRestartUI(currentAgent)
   setupIdleFlushUI(currentAgent)
 
-  const displayName = m.name || 'Marveen'
+  const displayName = m.name || window._brandTokens?.bot || mainAgentId()
   document.getElementById('agentDetailTitle').textContent = displayName
   const avatar = document.getElementById('agentDetailAvatar')
   avatar.className = 'detail-avatar gradient-1'
@@ -335,13 +335,13 @@ export async function openMarveenDetail() {
   // called, so the main agent's Skills tab always looked empty.
   _loadSkills?.(agentApiName())
 
-  // Process control for Marveen - always running, no start/stop
+  // Process control for the main agent - always running, no start/stop
   document.getElementById('processDot').className = 'process-dot running'
   document.getElementById('processLabel').textContent = t('agents.status.running')
   document.getElementById('processUptime').textContent = `tmux: ${m.tmuxSession || '-'}`
   document.getElementById('agentStartBtn').hidden = true
   document.getElementById('agentStopBtn').hidden = true
-  // Sync the settings tab model select with Marveen's actual model so it
+  // Sync the settings tab model select with the main agent's actual model so it
   // doesn't carry over the previously opened sub-agent's selection.
   const marveenModelSelect = document.getElementById('editAgentModel')
   if (marveenModelSelect) {
@@ -372,7 +372,7 @@ export async function openMarveenDetail() {
   // Editing the main agent's identity files via the dashboard is intentionally
   // not allowed: a leaked dashboard token would otherwise let a remote user
   // rewrite the live agent's instructions. Edit via filesystem or by asking
-  // Marveen on Telegram instead.
+  // the main agent on Telegram instead.
   let mFull = m
   try {
     const claudeRes = await fetch('/api/marveen')
@@ -396,7 +396,7 @@ export async function openMarveenDetail() {
     running: true,
   })
 
-  // Delete button - hide for Marveen
+  // Delete button - hide for the main agent
   document.getElementById('deleteAgentBtn').style.display = 'none'
 
   document.getElementById('detailAvatarGallery').hidden = true
@@ -423,7 +423,7 @@ export function applyMarveenReadonlyMode(readOnly) {
   const teamTabBtn = document.querySelector('#agentTabNav .tab-btn[data-tab="team"]')
   if (teamTabBtn) teamTabBtn.hidden = readOnly
   const textareaIds = ['editClaudeMd', 'editSoulMd', 'editMcpJson']
-  // saveModelBtn stays VISIBLE but disabled for Marveen, so the settings tab
+  // saveModelBtn stays VISIBLE but disabled for the main agent, so the settings tab
   // doesn't look like the row is missing -- the other save buttons (tied to
   // readonly textareas) are hidden because the textareas are also hidden by
   // the readonly note flow.
@@ -512,10 +512,10 @@ function attachTmuxCopyButtons(card, agent) {
 function renderAgents() {
   agentsGrid.querySelectorAll('.agent-card:not(.add-card)').forEach((el) => el.remove())
 
-  // Marveen card (always first)
+  // Main agent card (always first)
   if (window._marveen) {
     const m = window._marveen
-    const displayName = m.name || 'Marveen'
+    const displayName = m.name || window._brandTokens?.bot || mainAgentId()
     // The model is no longer hardcoded: /api/marveen reports the configured
     // model (readActiveModelFromProjectDir). Mirror the sub-agent card, which
     // uses the model value as both the badge label and class. Fall back to
@@ -666,7 +666,7 @@ function renderAgents() {
 // state derived from the tmux pane) to turn an agent card's Terminal button
 // green while that agent is actively working, and clear it when it goes idle
 // or stops. No new backend -- just a second consumer of the same endpoint. The
-// main (Marveen) card matches on mainAgentId(); sub-agent cards match on their
+// main agent's card matches on mainAgentId(); sub-agent cards match on their
 // data-name.
 //
 // Every request is a pass over the fleet's tmux sessions on the server, so a tab nobody is looking at must not ask:

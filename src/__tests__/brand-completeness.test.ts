@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { describe, it, expect, vi } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildManifest } from '../web/routes/static.js'
+import { buildManifest, rewriteIndexHtml } from '../web/routes/static.js'
 // @ts-expect-error -- plain .mjs hook script, no types
 import { buildGateMsg, readBrandEnv } from '../../scripts/email-send-gate.mjs'
 
@@ -30,24 +30,73 @@ async function loadLang(lang: 'en' | 'hu'): Promise<Record<string, string>> {
   return (globalThis as unknown as { window: { _i18n: Record<string, Record<string, string>> } }).window._i18n[lang]
 }
 
-describe('buildManifest brands the PWA manifest, default unchanged', () => {
-  const raw = readFileSync(join(REPO_ROOT, 'web', 'manifest.json'), 'utf-8')
+describe('the shipped web files name no product', () => {
+  // The name is filled in by the server and the {brand}/{bot} tokens; a literal here would survive a rename.
+  const LITERAL = /(?<![A-Za-z_])Marveen(?![A-Z_])/
+  const files = readdirSync(join(REPO_ROOT, 'web'), { recursive: true, encoding: 'utf-8' })
+    .filter((f) => /\.(js|html|json|css)$/.test(f))
 
-  it('keeps the stock name/short_name with the default brand', () => {
-    const m = JSON.parse(buildManifest(raw, 'Marveen'))
-    expect(m.name).toBe('Marveen Dashboard')
-    expect(m.short_name).toBe('Marveen')
+  it('has no literal product name in any of them', () => {
+    expect(files.length).toBeGreaterThan(20)
+    expect(files.filter((f) => LITERAL.test(readFileSync(join(REPO_ROOT, 'web', f), 'utf-8')))).toEqual([])
   })
 
-  it('serves byte-for-byte the shipped file when brand is the default', () => {
-    // The stock default brand must not alter a single byte of the served
-    // manifest (guards the trailing-newline / whitespace-reflow regression that
-    // a JSON.parse+stringify round-trip would introduce).
-    expect(buildManifest(raw, 'Marveen')).toBe(raw)
+  it('gets the name into every chrome place of the real index.html', () => {
+    const html = rewriteIndexHtml(readFileSync(join(REPO_ROOT, 'web', 'index.html'), 'utf-8'), 'a', 'c', 'Acme Suite')
+    expect(html).toContain('<title>Acme Suite</title>')
+    expect(html).toContain('<meta name="apple-mobile-web-app-title" content="Acme Suite">')
+    expect(html).toContain('id="mobileTopbarTitle">Acme Suite</span>')
+    expect(html).toContain('id="sidebarBrandName">Acme Suite</div>')
+    expect(html).toContain('id="sidebarBrandMark">A</div>')
+  })
+
+  it('names the product in the wizard title and the real unit in the restart hints', async () => {
+    for (const lang of ['en', 'hu'] as const) {
+      const table = await loadLang(lang)
+      expect(substitute(table['onboarding.title'], BRANDED_TOKENS)).toContain('Acme')
+      for (const key of ['onboarding.identity.saved_restart_failed', 'onboarding.step1.saved_restart_failed']) {
+        expect(substitute(table[key], BRANDED_TOKENS)).toContain('restart nova-channels')
+      }
+    }
+  })
+})
+
+describe('the brand before /api/marveen has answered', () => {
+  it('is the one the server baked into the page', async () => {
+    const g = globalThis as unknown as Record<string, unknown>
+    const fakeWindow: Record<string, unknown> = {}
+    vi.stubGlobal('window', fakeWindow)
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    vi.stubGlobal('fetch', async () => ({ ok: false }))
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) =>
+        selector === 'meta[name="apple-mobile-web-app-title"]' ? { getAttribute: () => 'Acme Suite' } : null,
+    })
+    try {
+      vi.resetModules()
+      // @ts-expect-error -- plain browser module, no types
+      await import('../../web/modules/i18n.js')
+      expect(fakeWindow._brandTokens).toEqual({ brand: 'Acme Suite', bot: 'Acme Suite', agentId: 'marveen' })
+      expect(g.window).toBe(fakeWindow)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('buildManifest brands the PWA manifest', () => {
+  const raw = readFileSync(join(REPO_ROOT, 'web', 'manifest.json'), 'utf-8')
+
+  it('keeps the formatting of the shipped file byte for byte around the two names', () => {
+    // Guards the trailing-newline / whitespace-reflow regression that a JSON.parse+stringify round-trip
+    // would introduce: putting the two placeholders back must give the shipped file again.
+    const branded = buildManifest(raw, 'Acme')
+    expect(branded.replace('"Acme Dashboard"', '"Dashboard"').replace('"short_name": "Acme"', '"short_name": "Dashboard"')).toBe(raw)
+    expect(branded).not.toBe(raw)
   })
 
   it('preserves every non-brand field', () => {
-    const m = JSON.parse(buildManifest(raw, 'Marveen'))
+    const m = JSON.parse(buildManifest(raw, 'Acme'))
     expect(m.description).toBe('AI fleet management dashboard')
     expect(m.start_url).toBe('/')
     expect(m.icons).toHaveLength(2)

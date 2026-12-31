@@ -98,8 +98,10 @@ function _fire() {
 // ── Initialisation ───────────────────────────────────────────────────────────
 
 // Ensure window._brandTokens exists so t() can merge it safely before
-// initSidebarBrand() fills in the real values from /api/marveen.
-window._brandTokens = window._brandTokens || { brand: 'Marveen', bot: 'Marveen', agentId: 'marveen' }
+// initSidebarBrand() fills in the real values from /api/marveen. Until then the
+// name is the one the server baked into the page's iOS title meta.
+const bakedBrand = globalThis.document?.querySelector?.('meta[name="apple-mobile-web-app-title"]')?.getAttribute?.('content') || 'Dashboard'
+window._brandTokens = window._brandTokens || { brand: bakedBrand, bot: bakedBrand, agentId: 'marveen' }
 
 // Seed language from localStorage immediately (synchronous).
 _applyLang(localStorage.getItem(LS_KEY) || 'hu')
