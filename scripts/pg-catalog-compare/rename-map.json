@@ -1,3 +1,179 @@
 {
-  "renames": []
+ "renames": [
+  {
+   "section": "*",
+   "from": "marveen_owner",
+   "to": "fleet_owner",
+   "reason": "role: the owner of the schema objects (provisioning step 1)"
+  },
+  {
+   "section": "*",
+   "from": "marveen_app",
+   "to": "fleet_app",
+   "reason": "role: the serving role (provisioning step 1)"
+  },
+  {
+   "section": "*",
+   "from": "marveen_backup",
+   "to": "fleet_backup",
+   "reason": "role: the read-only backup role (provisioning step 1)"
+  },
+  {
+   "section": "*",
+   "from": "marveen_fts",
+   "to": "fleet_fts",
+   "reason": "text search configuration (baseline; the fts columns and migrations 0003-0006)"
+  },
+  {
+   "section": "*",
+   "from": "marveen_agent_messages_delivered_needs_ts",
+   "to": "fleet_agent_messages_delivered_needs_ts",
+   "reason": "trigger function name, renamed with the fleet_ prefix"
+  },
+  {
+   "section": "*",
+   "from": "marveen_artifacts_updated_at",
+   "to": "fleet_artifacts_updated_at",
+   "reason": "trigger function name, renamed with the fleet_ prefix"
+  },
+  {
+   "section": "*",
+   "from": "marveen_kanban_cards_status_bumps_updated_at",
+   "to": "fleet_kanban_cards_status_bumps_updated_at",
+   "reason": "trigger function name, renamed with the fleet_ prefix"
+  },
+  {
+   "section": "*",
+   "from": "marveen_homoglyph_kanban_cards_ai",
+   "to": "fleet_homoglyph_kanban_cards_ai",
+   "reason": "trigger function name, renamed with the fleet_ prefix"
+  },
+  {
+   "section": "*",
+   "from": "marveen_homoglyph_kanban_comments_ai",
+   "to": "fleet_homoglyph_kanban_comments_ai",
+   "reason": "trigger function name, renamed with the fleet_ prefix"
+  }
+ ],
+ "replacements": [
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "from": "{\"version\": 1, \"checksum\": \"cce83b15e03792e68f130060f6e2d67ee6830fd758513795dcd614bf50a336ed\", \"applied_at\": \"set\", \"description\": \"baseline\"}",
+   "to": "{\"version\": 1, \"checksum\": \"4218da807940a725aaabc7d4067354966b8944469f776675f5beceddf2f1af5b\", \"applied_at\": \"set\", \"description\": \"baseline\"}",
+   "reason": "version 1 of the baseline: its checksum is the new 0001_baseline.sql, not the old 0001 (the old checksum is pinned by the runner for the refusal rule)"
+  },
+  {
+   "section": "columns",
+   "key": "column public.idea_box.source",
+   "from": "pos=6 type=text notnull=true identity= generated= default='marveen'::text collation=-",
+   "to": "pos=6 type=text notnull=true identity= generated= default=- collation=-",
+   "reason": "DEFAULT 'marveen' removed (option C, plan section 0): the writer names the agent explicitly (saveMemory)"
+  },
+  {
+   "section": "columns",
+   "key": "column public.memories.agent_id",
+   "from": "pos=9 type=text notnull=true identity= generated= default='marveen'::text collation=-",
+   "to": "pos=9 type=text notnull=true identity= generated= default=- collation=-",
+   "reason": "DEFAULT 'marveen' removed (option C, plan section 0): the writer names the agent explicitly (saveMemory)"
+  }
+ ],
+ "removed": [
+  {
+   "section": "seed-rows",
+   "key": "seed public.egress_allowlist",
+   "sha16": "bc307d0bfbe2dde8",
+   "reason": "a private row of the former seed (two host names of one private site): not carried over into the new repository; see plan/pg-baseline, section 0 and the addendum"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.egress_allowlist",
+   "sha16": "dbb1e0411678a257",
+   "reason": "a private row of the former seed (two host names of one private site): not carried over into the new repository; see plan/pg-baseline, section 0 and the addendum"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "b9af29e1bdb3c70a",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "5ecc75ec1a80aa1b",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "aa2510b046d5a397",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "403e8de270f44c39",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "e7cc803818faaaff",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "f3f5e3a4ed1cc9d0",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "fef93cc290b20620",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "a84ebb8b1c81b65e",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "6ee2bdddfe154a0e",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "e2e94de35b1157c1",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "6439be34174862c6",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "369f17ed974b0c43",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "e11e30661a7a0bcf",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  },
+  {
+   "section": "seed-rows",
+   "key": "seed public.schema_version",
+   "sha16": "dfb774242132f786",
+   "reason": "migration history of the former chain (versions 2 to 15): the baseline records version 1 only; the version 1 row is declared as a replacement"
+  }
+ ]
 }
