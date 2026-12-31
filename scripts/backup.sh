@@ -267,6 +267,17 @@ database_step() {
   fi
 }
 
+# Launch key files (store/runtime-secrets, see src/web/runtime-secret-file.ts) are transient and hold a live provider
+# key: they are never archived. Dropped from both lists here, so no later addition can pull them in.
+exclude_runtime_secrets() {
+  local list="$1" tmp
+  tmp="$(mktemp -t claudeclaw-filter.XXXXXX)"
+  grep -v -E '(^|/)runtime-secrets(/|$)' "${list}" > "${tmp}" || true
+  mv "${tmp}" "${list}"
+}
+exclude_runtime_secrets "${REPOLIST}"
+exclude_runtime_secrets "${HOMELIST}"
+
 if [[ ! -s "${REPOLIST}" && ! -s "${HOMELIST}" ]]; then
   echo "backup: nothing to archive" >&2
   database_step
