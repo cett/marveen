@@ -9,19 +9,21 @@ file cannot get into the baseline (CI would not see it).
 
 It fails when, against scripts/brand-ratchet-baseline.json:
   - a file that is not listed has a mention, or a listed file has MORE of them;
-  - a file that is not listed has one of the words in its path;
-  - a listed file has FEWER mentions (or is gone) and the baseline was not updated, so that the room it freed
-    cannot be filled again later.
+  - a file that is not listed has one of the words in its path.
+
+FEWER mentions (or a listed file that is gone) pass with a note. Changes that remove the name can then run in
+parallel without all editing the baseline; it is tightened afterwards with --update. Until then a file may grow
+back to its listed count.
 
 The baseline holds the paths of the files that carry the name, so it is the one file that is not counted.
 
 Usage:
-    python3 scripts/brand-ratchet.py            # check (exit 1 on any difference)
+    python3 scripts/brand-ratchet.py            # check (exit 1 on an increase)
     python3 scripts/brand-ratchet.py --report   # list the counts
     python3 scripts/brand-ratchet.py --update   # rewrite the baseline (refuses to raise it)
     python3 scripts/brand-ratchet.py --update --allow-increase   (prints what grew)
 
-Exit codes: 0 ok, 1 the tree differs from the baseline, 2 usage / IO / git error.
+Exit codes: 0 ok, 1 an increase, 2 usage / IO / git error.
 """
 import json
 import os
@@ -205,20 +207,19 @@ def main(argv, root=None, baseline_path=None):
         print("brand ratchet: no baseline. Create it with:\n    %s" % UPDATE_CMD)
         return 2
     raised, lowered = diff(baseline, current)
-    if not raised and not lowered:
+    if not raised:
+        if lowered:
+            print("\n".join(lowered))
+            print("note: fewer mentions than the baseline allows. This passes; lock it in with:\n    %s" % UPDATE_CMD)
         print("OK brand ratchet (%s)" % total)
         return 0
     print("\n".join(raised + lowered))
     if untracked & (set(counts) | set(names)):
         print("Not tracked, so --update leaves them out until they are added with git add: %s"
               % ", ".join(sorted(untracked & (set(counts) | set(names)))))
-    if raised:
-        print("FAIL: a new mention of the old product name. Write the text without it (\"the system\", \"the dashboard\").\n"
-              "If it has to stay (a real identifier, or it came in with a merge of develop), update the baseline with one\n"
-              "command and say why in the PR:\n    %s" % RAISE_CMD)
-    else:
-        print("FAIL: there are fewer mentions than the baseline allows. Lock that in with one command and commit the\n"
-              "result:\n    %s" % UPDATE_CMD)
+    print("FAIL: a new mention of the old product name. Write the text without it (\"the system\", \"the dashboard\").\n"
+          "If it has to stay (a real identifier, or it came in with a merge of develop), update the baseline with one\n"
+          "command and say why in the PR:\n    %s" % RAISE_CMD)
     return 1
 
 

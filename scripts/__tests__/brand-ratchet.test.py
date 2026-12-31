@@ -88,6 +88,14 @@ class RepoCase(unittest.TestCase):
             self.assertIn(text, out)
         return out
 
+    def assert_passes_with_note(self, *expected):
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        for text in ("note: fewer mentions", mod.UPDATE_CMD, "OK brand ratchet") + expected:
+            self.assertIn(text, out)
+        self.assertNotIn("--allow-increase", out)
+        return out
+
 
 class CheckTest(RepoCase):
     def test_the_unchanged_tree_passes_and_the_baseline_does_not_count_itself(self):
@@ -120,14 +128,15 @@ class CheckTest(RepoCase):
         self.write("clean.txt", "%s_ROOT x%sx %s\n" % (W1.upper(), W1.capitalize(), W2.upper()))
         self.assert_fails("MORE clean.txt: baseline 0 -> now 3")
 
-    def test_a_lower_count_with_an_unchanged_baseline_fails(self):
+    def test_a_lower_count_passes_with_a_note_and_leaves_the_baseline_alone(self):
+        before = self.read_baseline()
         self.write("a.txt", "%s\n" % W1)
-        out = self.assert_fails("FEWER a.txt: baseline 2 -> now 1", mod.UPDATE_CMD)
-        self.assertNotIn("--allow-increase", out)
+        self.assert_passes_with_note("FEWER a.txt: baseline 2 -> now 1")
+        self.assertEqual(self.read_baseline(), before)
 
-    def test_a_deleted_listed_file_fails(self):
+    def test_a_deleted_listed_file_passes_with_a_note(self):
         self.remove("a.txt")
-        self.assert_fails("FEWER a.txt: baseline 2 -> now 0")
+        self.assert_passes_with_note("FEWER a.txt: baseline 2 -> now 0")
 
     def test_moving_mentions_to_another_file_fails_although_the_total_is_equal(self):
         self.write("a.txt", "")
@@ -139,9 +148,9 @@ class CheckTest(RepoCase):
         self.add()
         self.assert_fails("NEW FILE NAME other/%s-unit.service" % W2.upper())
 
-    def test_a_removed_file_name_fails_until_the_baseline_is_updated(self):
+    def test_a_removed_file_name_passes_with_a_note(self):
         self.remove("dir/%s.txt" % W1)
-        self.assert_fails("GONE FILE NAME dir/%s.txt" % W1, mod.UPDATE_CMD)
+        self.assert_passes_with_note("GONE FILE NAME dir/%s.txt" % W1)
 
     def test_a_symlink_is_read_as_its_target_path(self):
         os.symlink("%s/target" % W1, os.path.join(self.root, "link"))
@@ -159,7 +168,11 @@ class UpdateTest(RepoCase):
         code, out = self.run_main("--update")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read_baseline()["counts"], {"a.txt": 1})
-        self.assertEqual(self.run_main()[0], 0)
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("note:", out)
+        self.write("a.txt", "%s %s\n" % (W1, W2))
+        self.assert_fails("MORE a.txt: baseline 1 -> now 2")
 
     def test_update_refuses_to_raise_and_leaves_the_baseline_alone(self):
         self.write("new.txt", W1)

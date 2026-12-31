@@ -84,7 +84,7 @@ jobs:
           git show "$GITHUB_SHA:scripts/gate-watcher/gatewatch.py" | sha256sum | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Brand name ratchet
-        # Mentions of the old product name may only go down: scripts/brand-ratchet-baseline.json.
+        # A new mention of the old product name fails: scripts/brand-ratchet-baseline.json. Fewer mentions pass.
         # Runs before the install and build steps, so it reads the checkout as committed.
         run: python3 scripts/brand-ratchet.py
 
