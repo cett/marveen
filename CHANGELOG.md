@@ -36,6 +36,13 @@ Earlier entries are in the git history of this file.
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.
 
+### Fleet environment names: FLEET_ is primary, MARVEEN_ is still accepted
+
+- **[Change]** Four settings now take the `FLEET_` name first: `FLEET_SCRIPTS_DIR`, `FLEET_ENV`, `FLEET_AGENT_TIMEOUT_MS` and `FLEET_SANDBOX_FULL_BOOT`. The old `MARVEEN_` names keep working with the same values. When both forms are set and differ, the process refuses to start and names the two variables, never their values (exit 78). An empty value counts as set.
+- The application reads the new names. The scripts and the gate hooks in `scripts/` still read the `MARVEEN_` names, so the names that scripts read (`MARVEEN_STORE_DIR` and the others) are unchanged in this release. `MARVEEN_STORE_DIR` has no `FLEET_` form yet. `MARVEEN_PG_ALLOW_NEWER_DATABASE` keeps its legacy name only, until the scripts read a `FLEET_` name too.
+- `MARVEEN_AGENT_BACKEND` is unchanged for now: it moves after the agent-process slice merges.
+- The other `MARVEEN_` names are unchanged, and so are the PostgreSQL URLs and the other secrets, which stay `MARVEEN_` only (including `MARVEEN_PG_ALLOW_NEWER_DATABASE`).
+
 ### The installer re-run keeps the .env it already has
 
 - **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.
