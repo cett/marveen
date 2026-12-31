@@ -113,7 +113,8 @@ ensure_in_rc() {
     [ -f "$rc" ] || continue
     grep -qF "$marker" "$rc" 2>/dev/null && continue
     printf '%s\n' "$line" >>"$rc"
-    warn "RC frissitve ($(basename "$rc")): $line"
+    # only the marker is shown: the line carries the key or the token
+    warn "RC frissitve ($(basename "$rc")): $marker"
   done
 }
 
@@ -535,15 +536,16 @@ else
     echo ""
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
     read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    # xtrace off from the test on (DEBUG=1 traces every command, the [ -n ] test included): the key must not reach the output
+    _env_quiet_begin
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
-      # xtrace off while the key passes (DEBUG=1 traces every command): the value must not reach the output
-      _env_quiet_begin
       export ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY_INPUT"
       ensure_in_rc 'ANTHROPIC_API_KEY' "export ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY_INPUT\""
       CLAUDE_AUTH_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY_INPUT}"
       _env_quiet_end
       ok "ANTHROPIC_API_KEY beallitva"
     else
+      _env_quiet_end
       warn "API key nem lett megadva, kihagyas."
     fi
 
@@ -556,8 +558,8 @@ else
     echo -e "  ${BOLD}4.${NC} Masold vissza ide a kiirt tokent:"
     echo ""
     read -p "  OAuth token: " OAUTH_TOKEN_INPUT
+    _env_quiet_begin  # from the test on: the token must not reach the trace (DEBUG=1)
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
-      _env_quiet_begin
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
       ensure_in_rc 'CLAUDE_CODE_OAUTH_TOKEN' "export CLAUDE_CODE_OAUTH_TOKEN=\"$OAUTH_TOKEN_INPUT\""
       CLAUDE_AUTH_ENV_LINE="CLAUDE_CODE_OAUTH_TOKEN=${OAUTH_TOKEN_INPUT}"
@@ -569,6 +571,7 @@ else
         warn "Token beallitva, de az ellenorzes sikertelen -- ellenorizd a tokent."
       fi
     else
+      _env_quiet_end
       warn "Token nem lett megadva, kihagyas."
     fi
 
@@ -920,6 +923,7 @@ ok ".env letrehozva (chmod 600)"
 #   BROKEN   -- no credential, or a credential that does not work
 #   UNKNOWN  -- the probe could not run (no claude binary, no network)
 INSTALL_AUTH_STATE="BROKEN"
+_env_quiet_begin  # the probe handles the token and the key: no trace of them (DEBUG=1), until the unset below
 _svc_token=""
 if [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
   _svc_token="$(cat "$INSTALL_DIR/store/.claude-oauth-token" 2>/dev/null || true)"
@@ -962,6 +966,7 @@ else
   rm -rf "$_probe_cfg" 2>/dev/null || true
 fi
 unset _svc_token _svc_apikey
+_env_quiet_end
 
 case "$INSTALL_AUTH_STATE" in
   OK)

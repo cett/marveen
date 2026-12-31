@@ -147,3 +147,117 @@ describe('DEBUG=1 (xtrace): the Claude auth values are not traced', () => {
     expect(r.stderr).toContain('printf')
   })
 })
+
+// Runtime cells for the secret-bearing blocks of install-linux.sh. Each block is cut out of the installer by its markers and
+// run in bash with a stub ok/warn and a stub claude on PATH; the whole installer is never run. The fake key and token are
+// test fixtures: they only ever go to the disposable install dir.
+const LINUX = join(ROOT, 'install-linux.sh')
+const FAKE_KEY = 'FAKEAPIKEY-0123456789abcdef'
+const FAKE_TOKEN = 'FAKEOAUTHTOKEN-0123456789abcdef'
+
+function functionBody(src: string, name: string): string {
+  const a = src.indexOf(`${name}() {`)
+  expect(a, name).toBeGreaterThan(-1)
+  const b = src.indexOf('\n}\n', a)
+  expect(b, name).toBeGreaterThan(a)
+  return src.slice(a, b + 3)
+}
+function block(src: string, from: string, to: string): string {
+  const a = src.indexOf(from)
+  expect(a, from).toBeGreaterThan(-1)
+  const b = src.indexOf(to, a)
+  expect(b, to).toBeGreaterThan(a)
+  return src.slice(a, b + to.length)
+}
+
+function runInstallerBlock(name: string, body: string, opts: { xtrace: boolean; input?: string; vars?: string[] }) {
+  mkdirSync(join(dir, 'bin'), { recursive: true })
+  writeFileSync(join(dir, 'bin', 'claude'), '#!/bin/sh\necho pong\n', { mode: 0o755 })
+  writeFileSync(join(dir, '.bashrc'), '')
+  const file = join(dir, `${name}.sh`)
+  writeFileSync(file, [
+    'set -e',
+    `source '${LANG}'`,
+    'DIM= NC= ORANGE= BLUE= BOLD= GREEN=',
+    'ok() { echo "  ok $*"; }',
+    'warn() { echo "  warn $*"; }',
+    ...(opts.vars ?? []),
+    opts.xtrace ? 'set -x' : '',
+    body,
+    "printf 'END\\n'",
+  ].join('\n'))
+  return spawnSync('bash', [file], {
+    encoding: 'utf-8',
+    input: opts.input ?? '',
+    env: { PATH: `${dir}/bin:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: dir, INSTALL_DIR: installDir },
+  })
+}
+
+describe('install-linux.sh: no secret value reaches the output (DEBUG=1 traces every command)', () => {
+  const src = readFileSync(LINUX, 'utf-8')
+  const keyBlock = () => block(src, 'read -p "  ANTHROPIC_API_KEY', 'warn "API key nem lett megadva, kihagyas."\n    fi\n')
+  const tokenBlock = () => block(src, 'read -p "  OAuth token: "', 'warn "Token nem lett megadva, kihagyas."\n    fi\n')
+  const probeBlock = () => block(src, 'INSTALL_AUTH_STATE="BROKEN"\n_env_quiet_begin', 'unset _svc_token _svc_apikey\n_env_quiet_end')
+  // the control: the same block with the quiet pair removed must leak, or the cell below proves nothing
+  const unquiet = (s: string) => s.replace(/^.*_env_quiet_(begin|end).*$/gm, ':')
+
+  it('ensure_in_rc writes the line into the rc file but warns only the marker', () => {
+    const r = runInstallerBlock('rc-line', `${functionBody(src, 'ensure_in_rc')}\nensure_in_rc 'ANTHROPIC_API_KEY' 'export ANTHROPIC_API_KEY="${FAKE_KEY}"'`, { xtrace: false })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('RC frissitve (.bashrc): ANTHROPIC_API_KEY')
+    expect(r.stdout + r.stderr).not.toContain(FAKE_KEY)
+    expect(readFileSync(join(dir, '.bashrc'), 'utf-8')).toContain(FAKE_KEY)
+  })
+
+  it('DEBUG=1: the API key prompt, its rc line and the .env assignment print no key value', () => {
+    const r = runInstallerBlock('key-prompt', `${functionBody(src, 'ensure_in_rc')}\n${keyBlock()}`,
+      { xtrace: true, input: `${FAKE_KEY}\n` })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stderr).toContain('+ _env_quiet_begin')
+    expect(r.stdout).toContain('ANTHROPIC_API_KEY beallitva')
+    expect(r.stdout + r.stderr).not.toContain(FAKE_KEY)
+    expect(readFileSync(join(dir, '.bashrc'), 'utf-8')).toContain(FAKE_KEY)
+  })
+
+  it('control: the API key prompt without the quiet pair does leak the key under DEBUG=1', () => {
+    const r = runInstallerBlock('key-prompt-control', `${functionBody(src, 'ensure_in_rc')}\n${unquiet(keyBlock())}`,
+      { xtrace: true, input: `${FAKE_KEY}\n` })
+    expect(r.stderr).toContain(FAKE_KEY)
+  })
+
+  it('DEBUG=1: the OAuth token prompt, its rc line and the claude auth check print no token value', () => {
+    const r = runInstallerBlock('token-prompt', `${functionBody(src, 'ensure_in_rc')}\n${tokenBlock()}`,
+      { xtrace: true, input: `${FAKE_TOKEN}\n` })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('OAuth token elfogadva')
+    expect(r.stdout + r.stderr).not.toContain(FAKE_TOKEN)
+    expect(readFileSync(join(dir, '.bashrc'), 'utf-8')).toContain(FAKE_TOKEN)
+  })
+
+  it('control: the OAuth token prompt without the quiet pair does leak the token under DEBUG=1', () => {
+    const r = runInstallerBlock('token-prompt-control', `${functionBody(src, 'ensure_in_rc')}\n${unquiet(tokenBlock())}`,
+      { xtrace: true, input: `${FAKE_TOKEN}\n` })
+    expect(r.stderr).toContain(FAKE_TOKEN)
+  })
+
+  it('DEBUG=1: the auth probe reads the stored credentials and prints no value; it still reports OK', () => {
+    mkdirSync(join(installDir, 'store'), { recursive: true })
+    writeFileSync(join(installDir, 'store', '.claude-oauth-token'), FAKE_TOKEN)
+    writeFileSync(join(installDir, '.env'), `ANTHROPIC_API_KEY=${FAKE_KEY}\n`)
+    const r = runInstallerBlock('probe', `${functionBody(src, 'service_auth_present')}\n${probeBlock()}\nprintf 'STATE=%s\\n' "$INSTALL_AUTH_STATE"`,
+      { xtrace: true, vars: [`INSTALL_DIR='${installDir}'`] })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('STATE=OK')
+    expect(r.stdout + r.stderr).not.toContain(FAKE_TOKEN)
+    expect(r.stdout + r.stderr).not.toContain(FAKE_KEY)
+  })
+
+  it('control: the auth probe without the quiet pair does leak the token under DEBUG=1', () => {
+    mkdirSync(join(installDir, 'store'), { recursive: true })
+    writeFileSync(join(installDir, 'store', '.claude-oauth-token'), FAKE_TOKEN)
+    writeFileSync(join(installDir, '.env'), `ANTHROPIC_API_KEY=${FAKE_KEY}\n`)
+    const r = runInstallerBlock('probe-control', `${functionBody(src, 'service_auth_present')}\n${unquiet(probeBlock())}`,
+      { xtrace: true, vars: [`INSTALL_DIR='${installDir}'`] })
+    expect(r.stderr).toContain(FAKE_TOKEN)
+  })
+})
