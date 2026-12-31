@@ -189,6 +189,18 @@ catalog_compare() { # DATABASE-A DATABASE-B [--ignore-sequence-positions]
     CATALOG_COMPARE_RENAMES="$ROOT/scripts/__tests__/pg-catalog-compare.empty-map.json" \
     "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/pg-catalog-compare.ts" --catalog-only ${3:+"$3"}
 }
+# The one accepted outcome: exit 3 AND the report naming exactly what was left out (rows; with the switch, the sequence
+# positions too). Every other exit code, and exit 3 with another text, is a failure.
+compare_passed() { # EXIT-STATUS REPORT-FILE [--ignore-sequence-positions]
+  [ "$1" = 3 ] || return 1
+  if [ -n "${3:-}" ]; then
+    grep -qxF 'RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)' "$2" &&
+      grep -q '^SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions): ' "$2"
+  else
+    grep -qxF 'RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)' "$2" &&
+      ! grep -q '^SEQUENCE POSITIONS NOT COMPARED' "$2"
+  fi
+}
 # A fresh installation of the cutover build beside the converted database, as docs/pg-provisioning.md makes one
 provision_reference() {
   sq postgres -c 'CREATE DATABASE fleet_ref OWNER fleet_owner'
@@ -365,9 +377,18 @@ sequence_positions fleet > "$WORK/positions.new"
 cmp -s "$WORK/positions.old" "$WORK/positions.new" || die "FAIL: the conversion moved a sequence"
 [ -s "$WORK/positions.new" ] || die "FAIL: no sequence position was read"
 provision_reference
-expect 3 "catalog: the converted database equals a fresh baseline" catalog_compare fleet fleet_ref --ignore-sequence-positions
-has "SEQUENCE POSITIONS NOT COMPARED"
-has "RESULT: CATALOG OK"
+# the report is shown (and kept in OUT), the exit code of this function is the verdict of compare_passed
+accepted_compare() { # DATABASE-A DATABASE-B [--ignore-sequence-positions]
+  local status=0
+  catalog_compare "$@" > "$WORK/compare.out" 2>&1 || status=$?
+  cat "$WORK/compare.out"
+  compare_passed "$status" "$WORK/compare.out" "${3:-}"
+}
+expect 0 "catalog: the converted database equals a fresh baseline" accepted_compare fleet fleet_ref --ignore-sequence-positions
+# the pass needs both: the exit code and the texts
+printf '%s\n' 'RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)' > "$WORK/half.out"
+expect 1 "catalog: exit 3 without the sequence texts is no pass" compare_passed 3 "$WORK/half.out" --ignore-sequence-positions
+expect 1 "catalog: another exit code is no pass" compare_passed 0 "$WORK/compare.out" --ignore-sequence-positions
 expect 1 "catalog: without the switch the positions differ" catalog_compare fleet fleet_ref
 # the compare can fail on what the assertions do not see: a wrong target name that passes them
 sq fleet -c 'ALTER FUNCTION public.fleet_artifacts_updated_at() RENAME TO fleet_artifacts_updated_at_wrong'
@@ -389,7 +410,7 @@ unchanged_since "$WORK/converted.snapshot" "the revert dry run changed nothing"
 expect 0 "revert --apply" revert --csv "$CSV" --apply
 has "COMMITTED"
 unchanged_since "$WORK/old.snapshot" "R-A: the database equals the old one, rows and verifiers included"
-expect 3 "R-A: the catalog equals the copy's" catalog_compare marveen rehearsal_a
+expect 0 "R-A: the catalog equals the copy's" accepted_compare marveen rehearsal_a
 expect 0 "preflight after the revert" preflight marveen
 has "state: OLD"
 logins marveen marveen
@@ -407,7 +428,7 @@ expect 0 "preflight after the restore" preflight marveen
 has "state: OLD"
 logins marveen marveen
 unchanged_since "$WORK/old.snapshot" "R-B: the restored database equals the old one"
-expect 3 "R-B: the catalog equals the copy's" catalog_compare marveen rehearsal_a
+expect 0 "R-B: the catalog equals the copy's" accepted_compare marveen rehearsal_a
 
 # ---- --from-dump (rehearsal 2's mode), on dumps of this run's invented data ----------------------------------------
 dump_run() { # FILE [MORE OPTIONS]

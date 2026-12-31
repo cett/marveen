@@ -78,7 +78,9 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
      npx tsx scripts/pg-catalog-compare.ts --catalog-only --ignore-sequence-positions
    ```
 
-   Pass is exit 3. Any difference is a NO-GO. The positions that the switch leaves out are checked on their own: this
+   Pass is exit 3 **and** both of these in the report: the line
+   `RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)` and the list that
+   starts `SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions):`. Anything else is a NO-GO. The positions that the switch leaves out are checked on their own: this
    list is the same before and after the conversion. Then drop `fleet_ref`.
 
    ```sql

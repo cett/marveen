@@ -90,12 +90,11 @@ compare_output() { # FILE
   sed -n -e 's/^\(    only in [AB] (x[0-9]*): [^|]*\) |.*$/\1/p' \
     -e '/^[a-z-]* *A= *[0-9]/p' -e '/^PROBLEM: /p' -e '/^RESULT: /p' -e '/^SEQUENCE POSITIONS NOT COMPARED /p' "$1"
 }
-compare() { # EXPECTED-EXIT DATABASE-A DATABASE-B [--ignore-sequence-positions]
-  local want="$1" status=0
-  shift
+compare() { # DATABASE-A DATABASE-B [--ignore-sequence-positions]
+  local status=0
   catalog_compare "$@" > "$WORK/compare.out" 2>> "$WORK/errors.log" || status=$?
   compare_output "$WORK/compare.out"
-  [ "$status" = "$want" ]
+  compare_passed "$status" "$WORK/compare.out" "${3:-}"
 }
 
 window_dump() {
@@ -117,7 +116,7 @@ apply_convert() { # STATE-DIR
 proof_converted() {
   state_is fleet CONVERTED
   provision_reference >> "$WORK/errors.log"
-  compare 3 fleet fleet_ref --ignore-sequence-positions
+  compare fleet fleet_ref --ignore-sequence-positions
   sq postgres -c 'DROP DATABASE fleet_ref'
 }
 verify_converted() {
@@ -141,7 +140,7 @@ way_back_restore() {
 # after either way back: rows, catalog, state and logins are the old ones
 verify_old() {
   same "$WORK/digest.a" marveen
-  compare 3 marveen rehearsal_a
+  compare marveen rehearsal_a
   state_is marveen OLD
   role_logins marveen marveen
 }
