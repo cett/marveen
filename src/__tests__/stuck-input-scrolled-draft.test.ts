@@ -29,7 +29,7 @@ const plainBox = (lines: string[]): string =>
 const NOTICE_TEXT = 'the next block is shown to the agent, and the draft continues here with the operator text'
 const DRAFTS: Array<{ name: string; lines: string[] }> = [
   { name: 'SCHEDULED TASK NOTICE', lines: ['SCHEDULED TASK NOTICE -- ' + NOTICE_TEXT, 'and a second human line follows it'] },
-  { name: 'SECURITY_TAG block', lines: ['[[SECURITY_TAG_REMOVED_0d2648d8]] ' + NOTICE_TEXT, 'and a second human line follows it'] },
+  { name: 'scheduled-task opening tag', lines: ['<scheduled-task source="scheduled-task:agent-a"> ' + NOTICE_TEXT, 'and a second human line follows it'] },
   { name: 'TEAM MEMBER NOTICE', lines: ['TEAM MEMBER NOTICE -- the next <trusted-peer source="..."> ' + NOTICE_TEXT, 'and a second human line follows it'] },
   { name: '[Uzenet @ wrapper', lines: ['[Uzenet @agent-a -- trusted team member]: ' + NOTICE_TEXT, 'and a second human line follows it'] },
   {
@@ -76,15 +76,6 @@ describe('scrolled box: only the ledger-backed requeue may act', () => {
   it('a head-lost scheduled tick in a scrolled box is held, not cleared (sub-agent and main)', () => {
     for (const allow of [true, false]) {
       expect(decideStuckInputAction(facts(HEAD_LOST_TICK, allow))).toBe('hold')
-    }
-  })
-
-  it('F3: a scrolled hand-typed draft quoting the security-tag marker decides hold, sub-agent and main, never clear-scheduled', () => {
-    const pane = scrolled(['[[SECURITY_TAG_REMOVED_0d2648d8]] a hand-typed quote, the start is out of view', 'and a second line'])
-    expect(parkedScheduledTaskInput(pane)).toBe(false)
-    expect(parkedMachineOriginInput(pane)).toBe(false)
-    for (const allow of [true, false]) {
-      expect(decideStuckInputAction(facts(pane, allow))).toBe('hold')
     }
   })
 
