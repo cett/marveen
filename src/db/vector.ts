@@ -485,9 +485,21 @@ export async function getLinksForMemories(ids: number[]): Promise<MemoryLink[]> 
      ORDER BY weight DESC`, ...ids, ...ids)
 }
 
-export async function pruneMemoryLinks(weightThreshold = 0.1): Promise<number> {
-  const result = (await dbx.run(`DELETE FROM memory_links WHERE weight < ?`, weightThreshold)) as { changes: number }
+const DEFAULT_LINK_WEIGHT_THRESHOLD = 0.1
+const DECAYED_LINK_WHERE = 'weight < ?'
+
+export async function pruneMemoryLinks(weightThreshold = DEFAULT_LINK_WEIGHT_THRESHOLD): Promise<number> {
+  const result = (await dbx.run(`DELETE FROM memory_links WHERE ${DECAYED_LINK_WHERE}`, weightThreshold)) as { changes: number }
   return result.changes
+}
+
+/** How many links of the calling context the prune would delete, counted in a READ ONLY transaction. */
+export async function countPrunableMemoryLinks(weightThreshold = DEFAULT_LINK_WEIGHT_THRESHOLD): Promise<number> {
+  return dbx.tx(async (tx) => {
+    await tx.run('SET TRANSACTION READ ONLY')
+    const row = await tx.get<{ c: number }>(`SELECT COUNT(*) AS c FROM memory_links WHERE ${DECAYED_LINK_WHERE}`, weightThreshold)
+    return Number(row!.c)
+  })
 }
 
 /**
@@ -569,7 +581,7 @@ export async function runLinkMaintenance(opts: {
   weightThreshold?: number
   maxAge?: number   // seconds: only re-link memories updated within this window
 } = {}): Promise<LinkMaintenanceResult> {
-  const { weightThreshold = 0.1, maxAge = 7 * 86400 } = opts
+  const { weightThreshold = DEFAULT_LINK_WEIGHT_THRESHOLD, maxAge = 7 * 86400 } = opts
   const cutoff = Math.floor(Date.now() / 1000) - maxAge
 
   // saveMemory does not write updated_at, so a memory nobody edited has it NULL: `NULL >= cutoff` is never true, and
@@ -602,7 +614,9 @@ export async function runLinkMaintenance(opts: {
       linksCreated += await linkToNeighbors(id)
     } catch (err) {
       linksFailed++
-      logger.warn({ err, memoryId: id }, 'Link maintenance: linking a memory failed, continuing')
+      // The code and the class only: the message and detail of a database error can quote the row that was refused.
+      const { code, name } = err as { code?: string; name?: string }
+      logger.warn({ code, errorName: name, memoryId: id }, 'Link maintenance: linking a memory failed, continuing')
     }
   }
 

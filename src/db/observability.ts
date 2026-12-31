@@ -62,6 +62,68 @@ export async function getMemoryVersions(memoryId: number): Promise<MemoryVersion
   return dbx.all<MemoryVersion>('SELECT * FROM memory_versions WHERE memory_id = ? ORDER BY changed_at DESC, id DESC', memoryId)
 }
 
+// What the maintenance moves and deletes. The run and its preview (previewMemoryMaintenance) read the same three
+// conditions, so the preview cannot count something else than the run touches.
+const WARM_TO_COLD_WHERE = `category = 'warm'
+        AND created_at < ?
+        AND NOT EXISTS (
+          SELECT 1 FROM span_reads
+          WHERE span_reads.memory_id = memories.id
+            AND span_reads.read_at > ?
+        )`
+const COLD_TO_WARM_WHERE = `category = 'cold'
+        AND id IN (
+          SELECT memory_id FROM span_reads
+          WHERE read_at > ?
+          GROUP BY memory_id
+          HAVING COUNT(DISTINCT agent_id) >= ?
+        )`
+const EXPIRED_VERSION_WHERE = 'changed_at < ?'
+
+export interface MemoryMaintenanceOptions {
+  warmToColdDays?: number
+  coldToWarmDays?: number
+  minAgents?: number
+  versionTtlDays?: number
+}
+
+export interface MemoryMaintenanceResult {
+  warmToCold: number
+  coldToWarm: number
+  prunedVersions: number
+}
+
+// The cutoffs are computed here and bound as one parameter each. A `? - ?` in the SQL has no type on PostgreSQL
+// (operator is not unique, SQLSTATE 42725).
+function maintenanceCutoffs(opts: MemoryMaintenanceOptions) {
+  const now = Math.floor(Date.now() / 1000)
+  return {
+    now,
+    warmCutoff: now - (opts.warmToColdDays ?? 30) * 86400,
+    coldCutoff: now - (opts.coldToWarmDays ?? 30) * 86400,
+    minAgents: opts.minAgents ?? 2,
+    versionCutoff: now - (opts.versionTtlDays ?? 180) * 86400,
+  }
+}
+
+/**
+ * What `runMemoryMaintenance` would do with the rows the calling context sees, counted in a READ ONLY transaction: the
+ * database refuses a write here, and no row is locked.
+ */
+export async function previewMemoryMaintenance(opts: MemoryMaintenanceOptions = {}): Promise<MemoryMaintenanceResult> {
+  const { warmCutoff, coldCutoff, minAgents, versionCutoff } = maintenanceCutoffs(opts)
+  return dbx.tx(async (tx) => {
+    await tx.run('SET TRANSACTION READ ONLY')
+    const count = async (from: string, ...params: unknown[]): Promise<number> =>
+      Number((await tx.get<{ c: number }>(`SELECT COUNT(*) AS c FROM ${from}`, ...params))!.c)
+    return {
+      warmToCold: await count(`memories WHERE ${WARM_TO_COLD_WHERE}`, warmCutoff, warmCutoff),
+      coldToWarm: await count(`memories WHERE ${COLD_TO_WARM_WHERE}`, coldCutoff, minAgents),
+      prunedVersions: await count(`memory_versions WHERE ${EXPIRED_VERSION_WHERE}`, versionCutoff),
+    }
+  })
+}
+
 // Auto tier-resorting based on span_reads activity. All three steps run in
 // a single transaction so a crash leaves the DB in a consistent state.
 //
@@ -74,21 +136,8 @@ export async function getMemoryVersions(memoryId: number): Promise<MemoryVersion
 // version prune: delete memory_versions older than 180 days.
 //
 // Returns affected row counts for observability.
-export async function runMemoryMaintenance(opts: {
-  warmToColdDays?: number
-  coldToWarmDays?: number
-  minAgents?: number
-  versionTtlDays?: number
-} = {}): Promise<{ warmToCold: number; coldToWarm: number; prunedVersions: number }> {
-  const warmToColdSecs = (opts.warmToColdDays ?? 30) * 86400
-  const coldToWarmSecs = (opts.coldToWarmDays ?? 30) * 86400
-  const minAgents = opts.minAgents ?? 2
-  const versionCutoff = Math.floor(Date.now() / 1000) - (opts.versionTtlDays ?? 180) * 86400
-  const now = Math.floor(Date.now() / 1000)
-  // The cutoffs are computed here and bound as one parameter each. A `? - ?` in the SQL has no type on PostgreSQL
-  // (operator is not unique, SQLSTATE 42725).
-  const warmCutoff = now - warmToColdSecs
-  const coldCutoff = now - coldToWarmSecs
+export async function runMemoryMaintenance(opts: MemoryMaintenanceOptions = {}): Promise<MemoryMaintenanceResult> {
+  const { now, warmCutoff, coldCutoff, minAgents, versionCutoff } = maintenanceCutoffs(opts)
 
   return dbx.tx(async (tx) => {
     // Only warm -> cold: hot is manually managed; shared belongs to all agents.
@@ -102,13 +151,7 @@ export async function runMemoryMaintenance(opts: {
     type CandRow = { id: number; content: string; keywords: string | null }
     const warmToColdCandidates = await tx.all<CandRow>(`
       SELECT id, content, keywords FROM memories
-      WHERE category = 'warm'
-        AND created_at < ?
-        AND NOT EXISTS (
-          SELECT 1 FROM span_reads
-          WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ?
-        )
+      WHERE ${WARM_TO_COLD_WHERE}
       ${forNoKeyUpdate()}
     `, warmCutoff, warmCutoff)
 
@@ -124,25 +167,13 @@ export async function runMemoryMaintenance(opts: {
     const warmToCold = (await tx.run(`
       UPDATE memories
       SET category = 'cold', updated_at = ?
-      WHERE category = 'warm'
-        AND created_at < ?
-        AND NOT EXISTS (
-          SELECT 1 FROM span_reads
-          WHERE span_reads.memory_id = memories.id
-            AND span_reads.read_at > ?
-        )
+      WHERE ${WARM_TO_COLD_WHERE}
     `, now, warmCutoff, warmCutoff)).changes
 
     // Log cold->warm transitions before UPDATE.
     const coldToWarmCandidates = await tx.all<CandRow>(`
       SELECT id, content, keywords FROM memories
-      WHERE category = 'cold'
-        AND id IN (
-          SELECT memory_id FROM span_reads
-          WHERE read_at > ?
-          GROUP BY memory_id
-          HAVING COUNT(DISTINCT agent_id) >= ?
-        )
+      WHERE ${COLD_TO_WARM_WHERE}
       ${forNoKeyUpdate()}
     `, coldCutoff, minAgents)
 
@@ -158,16 +189,10 @@ export async function runMemoryMaintenance(opts: {
     const coldToWarm = (await tx.run(`
       UPDATE memories
       SET category = 'warm', updated_at = ?
-      WHERE category = 'cold'
-        AND id IN (
-          SELECT memory_id FROM span_reads
-          WHERE read_at > ?
-          GROUP BY memory_id
-          HAVING COUNT(DISTINCT agent_id) >= ?
-        )
+      WHERE ${COLD_TO_WARM_WHERE}
     `, now, coldCutoff, minAgents)).changes
 
-    const prunedVersions = (await tx.run('DELETE FROM memory_versions WHERE changed_at < ?', versionCutoff)).changes
+    const prunedVersions = (await tx.run(`DELETE FROM memory_versions WHERE ${EXPIRED_VERSION_WHERE}`, versionCutoff)).changes
 
     return { warmToCold, coldToWarm, prunedVersions }
   })

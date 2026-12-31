@@ -31,6 +31,7 @@ const RUNNER_SCRIPTS = [
   'scripts/tenant-count.ts',
   'scripts/pg-embeddings-backfill.ts',
   'scripts/regen-skills.ts',
+  'scripts/memory-maintenance.ts',
 ]
 
 // libraries under scripts/ and the ones that are not entries: they reach config.ts through a runner script or a caller

@@ -115,6 +115,8 @@ describe('runCommandTask: schedule.run span and duration metric', () => {
 
   it('records the findings exit code as an ok span, an ok duration and one "finding" alert (not an error)', async () => {
     const { runCommandTask, COMMAND_EXIT_FINDINGS } = await freshModule()
+    // the number itself is the contract: scripts outside this code (seed guard, memory maintenance) exit with it
+    expect(COMMAND_EXIT_FINDINGS).toBe(42)
     nextSpawn({ code: COMMAND_EXIT_FINDINGS, runMs: 1000 })
     await runCommandTask(task(), START_MS)
     expect(upsertOtelSpanMock.mock.calls[0][0]).toMatchObject({ status: 'ok', start_ms: START_MS, end_ms: START_MS + 1000 })

@@ -131,14 +131,14 @@ class MainWithFixtures(unittest.TestCase):
 
     def test_an_unregistered_seed_exits_42_and_names_it_on_stderr(self):
         code, _, err = self.run_main([_live("seed-a")])
-        self.assertEqual(code, mod.EXIT_FINDING)
+        self.assertEqual(code, 42)
         self.assertIn("seed-b", err)
         self.assertEqual(err.splitlines()[0], "seed coverage: not registered and not exempt: seed-b")
 
     def test_the_alert_line_is_on_stderr_and_stdout_is_not_its_carrier(self):
         # the mutant that prints the alert to stdout only leaves stderr empty
         code, out, err = self.run_main([_live("seed-a")])
-        self.assertEqual(code, mod.EXIT_FINDING)
+        self.assertEqual(code, 42)
         self.assertEqual(len(err.splitlines()), 1)
         self.assertLessEqual(len(err.splitlines()[0]), mod.ALERT_MAX_CHARS)
         self.assertIn("seed-b", out)  # stdout keeps the full list for a manual run
@@ -166,13 +166,13 @@ class MainWithFixtures(unittest.TestCase):
     def test_a_stale_exemption_exits_42_and_names_it_on_stderr(self):
         self.write_manifest({"seed-b": "reason", "gone": "reason"})
         code, _, err = self.run_main([_live("seed-a"), _live("seed-b")])
-        self.assertEqual(code, mod.EXIT_FINDING)
+        self.assertEqual(code, 42)
         self.assertIn("stale exemption: gone", err.splitlines()[0])
 
     def test_a_redundant_exemption_exits_42_and_names_it_on_stderr(self):
         self.write_manifest({"seed-b": "reason"})
         code, _, err = self.run_main([_live("seed-a"), _live("seed-b")])
-        self.assertEqual(code, mod.EXIT_FINDING)
+        self.assertEqual(code, 42)
         self.assertIn("redundant exemption: seed-b", err.splitlines()[0])
 
     def test_a_draft_schedule_satisfies_its_seed(self):
