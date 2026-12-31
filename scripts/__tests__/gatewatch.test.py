@@ -660,7 +660,7 @@ class RootBranch(unittest.TestCase):
         def setgroups(groups):
             calls.append(('setgroups', list(groups)))
             if fail_restore and list(groups) == saved:
-                raise OSError(22, 'EINVAL')
+                raise (fail_restore if isinstance(fail_restore, BaseException) else OSError(22, 'EINVAL'))
 
         def setegid(gid):
             calls.append(('setegid', gid))
@@ -697,6 +697,13 @@ class RootBranch(unittest.TestCase):
         self.assertEqual(ran, [True])
         self.assertIn(('seteuid', 0), calls)
 
+    def test_too_many_groups_on_restore_does_not_fail_the_run(self):
+        # Python raises ValueError, not OSError, when a group list is longer than NGROUPS_MAX.
+        calls, ran, error = self.run_root(fail_restore=ValueError("too many groups"))
+        self.assertIsNone(error)
+        self.assertEqual(ran, [True])
+        self.assertIn(('seteuid', 0), calls)
+
     def test_body_error_still_restores_identity_and_propagates(self):
         calls, ran, error = self.run_root(body_error=ValueError("boom"))
         self.assertIsInstance(error, ValueError)
@@ -712,6 +719,39 @@ class RootBranch(unittest.TestCase):
 
 
 class DiscoveryEdges(Fixture):
+    def test_quoted_project_dir_path_is_one_watched_file(self):
+        write(self.repo, "scripts/other/q.py", "print(4)\n")
+        Discovery.set_hooks(self, 'python3 "$CLAUDE_PROJECT_DIR"/scripts/other/q.py')
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("Figyelt lista: bekerül: scripts/other/q.py", out)
+        self.assertNotIn("repón és a home-on kívül", out)
+
+    def test_base_file_of_a_removed_hook_stays_watched(self):
+        Discovery.set_hooks(self)
+        rc, _ = self.approve()
+        self.assertEqual(rc, 0)
+        self.sent.clear()
+        write(self.repo, "scripts/hooks/a.py", "changed after removal\n")
+        self.clock[0] += 6 * 60
+        self.assertIn("scripts/hooks/a.py: megváltozott", "\n".join(self.check()))
+
+    def test_daily_message_counts_files_not_settings_keys(self):
+        state = gw.load_state(self.cfg)
+        state["last_daily_day"] = None
+        gw.write_private(os.path.join(self.inst, gw.STATE_FILE), state)
+        files = len(set(k.split("#", 1)[0] for k in json.loads(self.baseline_text())["entries"]))
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "permissions": {"allow": ["Bash"]},
+            "env": {"NAME": "other"},
+        }))
+        self.clock[0] += 2 * 3600  # START is 07:00 local, so this run is after the daily hour
+        self.check()  # the change alert goes first and holds the gap; the daily message follows
+        self.clock[0] += 6 * 60
+        daily = [m for m in self.check() if m.startswith("Kapu-figyelő: él,")]
+        self.assertEqual(len(daily), 1)
+        self.assertIn("%d fájl egyezik, 1 eltér" % (files - 1), daily[0])
     def test_unfollowed_executable_and_redirect_target_are_warnings(self):
         Discovery.set_hooks(self, "/usr/local/bin/mytool --x", "python3 scripts/hooks/a.py > /tmp/gw-out.txt")
         rc, lines = self.approve(answer="nem")
@@ -750,6 +790,17 @@ class PendingDisplayed(Fixture):
         write(self.repo, "scripts/hooks/a.py", "second\n")
         self.assertEqual(len(self.check()), 1)
 
+    def test_check_waits_while_an_approval_holds_the_state_lock(self):
+        import threading
+        done = []
+        with gw.state_lock(self.cfg):
+            worker = threading.Thread(target=lambda: done.append(gw.run_check(self.cfg)))
+            worker.start()
+            worker.join(0.3)
+            self.assertTrue(worker.is_alive(), "the check must wait for the lock")
+        worker.join(10)
+        self.assertEqual(done, [0])
+
     def test_item_whose_hash_changed_during_the_prompt_stays_pending(self):
         path = os.path.join(self.inst, gw.STATE_FILE)
         state = gw.load_state(self.cfg)
@@ -785,6 +836,17 @@ class PendingDisplayed(Fixture):
         self.assertIn("Függő (még nem küldött): scripts/hooks/a.py: megváltozott", lines)
         remaining = [x[0] for x in gw.load_state(self.cfg)["pending"]]
         self.assertEqual(remaining, ["repo:scripts/lib/b.py"])
+
+
+class RepoCheck(Fixture):
+    def test_relative_missing_and_incomplete_repos_are_refused(self):
+        self.assertTrue(gw.repo_problems("relative/repo"))
+        self.assertTrue(gw.repo_problems(os.path.join(self.root, "typo-repo")))
+        os.remove(os.path.join(self.repo, gw.REPO_FULL[0]))
+        self.assertTrue(gw.repo_problems(self.repo))
+
+    def test_complete_repo_passes(self):
+        self.assertEqual(gw.repo_problems(self.repo), [])
 
 
 class Install(Fixture):

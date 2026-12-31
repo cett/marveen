@@ -16,6 +16,7 @@ import base64
 import contextlib
 import difflib
 import errno
+import fcntl
 import getpass
 import glob
 import hashlib
@@ -46,6 +47,7 @@ SECRET_FILE = 'secret.json'
 BASELINE_FILE = 'baseline.json'
 STATE_FILE = 'state.json'
 STATUS_FILE = 'status.json'
+LOCK_FILE = 'state.lock'
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 500
 MAX_TREE_BYTES = 64 * 1024 * 1024
@@ -221,7 +223,7 @@ def as_user(cfg):
         os.setegid(saved_egid)
         try:
             os.setgroups(saved_groups)
-        except OSError:
+        except (OSError, ValueError):
             # Root's file access does not depend on its supplementary groups, so a failed restore is not fatal.
             pass
 
@@ -557,7 +559,8 @@ def discover(cfg, commands):
     extras = set()
     queue = []
     for project, cmd in sorted(set(commands)):
-        toks = HOOK_PATH_RE.findall(cmd)
+        # Quotes are dropped first, so "$CLAUDE_PROJECT_DIR"/x.py is one path, not /x.py.
+        toks = HOOK_PATH_RE.findall(cmd.replace('"', '').replace("'", ''))
         if not toks:
             warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
         # The executable, every operand and every redirection target that is not a watched file warns.
@@ -791,7 +794,24 @@ def _merge_pending(pending, fresh):
     return [by_key[k] for k in sorted(by_key)]
 
 
+@contextlib.contextmanager
+def state_lock(cfg):
+    """Serializes the check and the approval on the state and the baseline: a check that runs while an
+    approval writes never sees the new baseline with the old pending list."""
+    fd = os.open(cfg.path(LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def run_check(cfg):
+    with state_lock(cfg):
+        return _run_check(cfg)
+
+
+def _run_check(cfg):
     """Compares the base set and the approved list with the baseline. It never discovers anything."""
     now = cfg.now()
     baseline = load_json(cfg.path(BASELINE_FILE), None)
@@ -821,13 +841,17 @@ def run_check(cfg):
             state['last_alert_ts'] = now
     else:
         state['last_digest'] = None
+    # Counts are files, not settings keys: a settings file with two changed keys is one deviation.
+    entry_files = set(k.split('#', 1)[0] for k in entries)
+    dev_files = set(k.split('#', 1)[0] for k, _ in diffs)
+    matched, deviating = len(entry_files - dev_files), len(dev_files)
     local = time.localtime(now)
     day = time.strftime('%Y-%m-%d', local)
     if state['last_daily_day'] != day and local.tm_hour >= DAILY_HOUR and _gap_ok(state, now):
-        if _send(cfg, daily_text(len(entries), len(diffs), rchg), state, now):
+        if _send(cfg, daily_text(matched, deviating, rchg), state, now):
             state['last_daily_day'] = day
     write_private(cfg.path(STATE_FILE), state)
-    write_status(cfg, now, state, files=len(entries), deviations=len(diffs), approved=True)
+    write_status(cfg, now, state, files=matched, deviations=deviating, approved=True)
     return 0
 
 
@@ -936,21 +960,22 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     if input_fn('Jóváhagyás? Írd be: igen > ').strip() != 'igen':
         out('Nem jóváhagyva.')
         return 1
-    write_private(cfg.path(BASELINE_FILE), {
-        'version': VERSION,
-        'approved_at': cfg.now(),
-        'watch': [[prefix, rel] for prefix, rel in extras],
-        'entries': entries,
-        'runners': runners,
-    })
-    state = load_state(cfg)
-    state['last_digest'] = None
-    state['last_alert_ts'] = 0
-    # Only the items shown above are approved; anything a concurrent check added meanwhile stays.
-    # An item whose hash changed during the prompt is a different item and stays pending.
-    state['pending'] = [x for x in state.get('pending', []) if _pending_item(x) not in shown]
-    _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
-    write_private(cfg.path(STATE_FILE), state)
+    with state_lock(cfg):
+        write_private(cfg.path(BASELINE_FILE), {
+            'version': VERSION,
+            'approved_at': cfg.now(),
+            'watch': [[prefix, rel] for prefix, rel in extras],
+            'entries': entries,
+            'runners': runners,
+        })
+        state = load_state(cfg)
+        state['last_digest'] = None
+        state['last_alert_ts'] = 0
+        # Only the items shown above are approved; anything a concurrent check added meanwhile stays.
+        # An item whose hash changed during the prompt is a different item and stays pending.
+        state['pending'] = [x for x in state.get('pending', []) if _pending_item(x) not in shown]
+        _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
+        write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')
     return 0
 
@@ -1014,12 +1039,30 @@ def load_config(install_dir=INSTALL_DIR, log_path=LOG_PATH, now=time.time):
                   gid=int(conf['gid']), log_path=log_path, send=make_sender(install_dir), now=now)
 
 
+def repo_problems(repo):
+    """Refuses a typo or a relative path before anything is written: the repo must be an absolute
+    directory that holds every base file."""
+    if not os.path.isabs(repo):
+        return ['a repó útvonalának abszolútnak kell lennie']
+    if not os.path.isdir(repo):
+        return ['nincs ilyen könyvtár: a repó útvonala']
+    missing = [rel for rel in REPO_FULL if not os.path.isfile(os.path.join(repo, rel))]
+    if missing:
+        return ['a repóban hiányzó alapfájlok: %s' % ', '.join(missing[:5])]
+    return []
+
+
 def install(repo, uid, input_fn, getpass_fn, out, isatty, ancestors):
     if os.geteuid() != 0:
         out('Csak rootként telepíthető (sudo).')
         return 1
     if uid == 0 or not isatty or _is_tmux(ancestors):
         out('Telepítés csak a sudo-t kiadó felhasználó terminálján, tmux nélkül.')
+        return 1
+    problems = repo_problems(repo)
+    if problems:
+        for problem in problems:
+            out('Hiba: %s' % clean(problem))
         return 1
     pw = pwd.getpwuid(uid)
     _check_parents(INSTALL_DIR)

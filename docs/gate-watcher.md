@@ -12,7 +12,10 @@ every 30 seconds.
 
 - Repo, in full (content, ctime and inode): the gate scripts under `scripts/`, the `scripts/hooks/`
   and `scripts/lib/` trees, `src/security/secret-gate.ts`, `src/web/hook-registration-guard.ts`,
-  `src/web/atomic-write.ts`, `store/egress-vendor-hosts.json`.
+  `src/web/atomic-write.ts`, `scripts/shell-subst.mjs`, `store/egress-vendor-hosts.json`,
+  `store/outgoing-copy-gate-rules.json`.
+- Hash only, never content: `store/.claim-signing-key`. Only its sha256 is stored. Its content is
+  never stored, diffed or shown.
 - Build output, content only: `dist/` copies of the gate modules (the build rewrites them).
 - Settings files, only the keys `hooks`, `disableAllHooks` and `env`. Env values are never stored,
   only their hashes.
@@ -63,10 +66,11 @@ Terminal output is escaped, so control characters cannot hide lines. Type `igen`
 snapshot taken at that moment becomes the baseline. A file rewritten after the snapshot is reported
 by the next check.
 
-To see what was approved for one file:
+`show` reads the root-only baseline, so it needs sudo. Without it the command reports that the
+configuration is missing. To see what was approved for one file:
 
 ```
-/usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" show scripts/hooks/<name>.py
+/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" show scripts/hooks/<name>.py
 ```
 
 ## Status and uninstall
