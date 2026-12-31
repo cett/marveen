@@ -78,7 +78,7 @@ describe('a parent delete as the application role removes its children (forced r
     }
   })
 
-  it('the kanban card, the idea and the skill revision deleted as marveen_app take their children with them', async () => {
+  it('the kanban card, the idea and the skill revision deleted as fleet_app take their children with them', async () => {
     await runAs.tenant('tenant-x', () => dbx.run("DELETE FROM kanban_cards WHERE id = 'c-parent'"))
     await runAs.tenant('tenant-x', () => dbx.run("DELETE FROM idea_box WHERE id = 'i-parent'"))
     await runAs.tenant('tenant-x', () => dbx.run('DELETE FROM skill_revisions WHERE id = 901'))

@@ -285,6 +285,17 @@ BACKUP_BYPASS="$(psql_as "${BACKUP_PASSFILE}" "${BACKUP_ROLE}" "${LIVE_DB}" \
 # fix in the message instead of as "cannot be counted" on every table.
 psql_as "${BACKUP_PASSFILE}" "${BACKUP_ROLE}" "${TEMPLATE_DB}" "SELECT 1" >/dev/null 2>"${WORK}/tpl.err" \
   || fail "cannot connect as ${BACKUP_ROLE} to ${TEMPLATE_DB}: the database field of ${BACKUP_PASSFILE} must be * (the throwaway database has a new name every run), not the live database name: $(head -c 200 "${WORK}/tpl.err" | tr '\n' ' ')"
+# The template must hold BOTH extensions, checked before anything is created: the restore skips the dump's EXTENSION entries
+# (the clone is what has them), so a template without one would restore with the copy missing it. Every missing one is named.
+TPL_EXT="$(psql_as "${BACKUP_PASSFILE}" "${BACKUP_ROLE}" "${TEMPLATE_DB}" \
+  "SELECT coalesce(string_agg(extname, ',' ORDER BY extname), '') FROM pg_extension WHERE extname IN ('unaccent', 'vector')" \
+  2>"${WORK}/tplext.err" | tr -d '[:space:]')" \
+  || fail "cannot read the extensions of ${TEMPLATE_DB}: $(head -c 200 "${WORK}/tplext.err" | tr '\n' ' ')"
+MISSING_EXT=""
+for ext in unaccent vector; do
+  case ",${TPL_EXT}," in *",${ext},"*) ;; *) MISSING_EXT="${MISSING_EXT:+${MISSING_EXT}, }${ext}" ;; esac
+done
+[[ -z "${MISSING_EXT}" ]] || fail "template ${TEMPLATE_DB} lacks the extension(s) ${MISSING_EXT}: the restore skips the dump's EXTENSION entries, so the copy would not have them (one-time setup, as a superuser: CREATE EXTENSION <name> in ${TEMPLATE_DB}, then IS_TEMPLATE true; docs/pg-provisioning.md, step 3)"
 
 # --- 3. orphans, the throwaway database and the restore -----------------------------------------------------------------
 # Orphans of a killed run (see ORPHANS in the header): owned by the drill role, UTC stamp older than 24 hours. The stamp is

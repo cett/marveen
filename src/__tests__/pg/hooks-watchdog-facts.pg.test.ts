@@ -1,4 +1,4 @@
-// POST /api/hooks/watchdog-facts on PostgreSQL, as the APP role (marveen_app: DML rights only, row-level security FORCEd), through
+// POST /api/hooks/watchdog-facts on PostgreSQL, as the APP role (fleet_app: DML rights only, row-level security FORCEd), through
 // the real request opener (runAsRequest). What the SQLite cells (src/__tests__/hooks-watchdog-facts-route.test.ts) cannot show:
 //   - TENANT ISOLATION: the facts are read in the REQUEST tenant context, so another tenant's blackboard rows, cards, messages and
 //     settings never come back, even when they carry the caller's own agent id (a shared agent). A route that ran as a system job

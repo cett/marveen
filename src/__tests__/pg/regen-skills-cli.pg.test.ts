@@ -297,7 +297,7 @@ describe('regen-skills on PostgreSQL with the application role', () => {
   }, 120_000)
 
   it('a database that cannot be reached is exit 1 with one Error line, never a throw', async () => {
-    vi.stubEnv('FLEET_PG_URL', 'postgres://marveen_app@127.0.0.1:1/marveen') // nothing listens on port 1
+    vi.stubEnv('FLEET_PG_URL', 'postgres://fleet_app@127.0.0.1:1/marveen') // nothing listens on port 1
     const r = await run('--check')
     expect(r.code).toBe(1)
     expect(r.stderr).toMatch(/^Error: /)

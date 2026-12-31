@@ -45,7 +45,7 @@ CREATE EXTENSION vector;
 CREATE EXTENSION unaccent;
 ```
 
-The `vector` extension needs its files installed on the server first; `docs/local-pgvector.md` has the build steps. Create it as a superuser: pgvector is not a trusted extension (checked in the 0.8.0 control file, which has no `trusted` flag; check the version you install), so the owner cannot be relied on to create it. `unaccent` is trusted from PostgreSQL 13, so the owner could create it too; creating it here keeps both in one place. The migrations run `CREATE EXTENSION IF NOT EXISTS` for both, which does nothing when they are already there.
+The `vector` extension needs its files installed on the server first; `docs/local-pgvector.md` has the build steps. Create it as a superuser: pgvector is not a trusted extension (checked in the 0.8.0 control file, which has no `trusted` flag; check the version you install), so the owner cannot be relied on to create it. `unaccent` is trusted from PostgreSQL 13, so the owner could create it too; creating it here keeps both in one place. The baseline migration does NOT create either extension: a fresh database without them is refused at the preflight, before any schema is created, and the message names the missing one.
 
 ## Where the URLs live
 

@@ -93,7 +93,7 @@ async function seededDb(): Promise<PgTestDb> {
 
 /** A database URL nothing listens on. */
 function stubUnreachableDatabase(): void {
-  vi.stubEnv('FLEET_PG_URL', 'postgres://marveen_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
+  vi.stubEnv('FLEET_PG_URL', 'postgres://fleet_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
 }
 
 interface BudgetFixture { id: string; scope: 'global' | 'agent' | 'tenant'; scope_ref?: string; amount: number }

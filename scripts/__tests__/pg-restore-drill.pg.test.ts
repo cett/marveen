@@ -4,7 +4,7 @@
 // is a harness database (the real baseline schema, row-level security forced), the dump is a real `pg_dump -Fc` taken the
 // way the nightly job takes it (the backup role, which bypasses row-level security, with the provisioning grants of
 // docs/pg-provisioning.md step 5), and the restoring role is a test role of its own with CREATEDB: no superuser, no BYPASSRLS,
-// no membership in marveen_owner, no grant on the live database (the dump is restored with --no-owner --no-acl). No credential is
+// no membership in fleet_owner, no grant on the live database (the dump is restored with --no-owner --no-acl). No credential is
 // real: the passwords are the harness-only throwaway values, written into 0600 password files, never into argv.
 //
 // Cells: OK (equal; live ahead OR shrunk inside the tolerance, with the drift named in the summary; the fixed default list);
@@ -30,7 +30,7 @@ import { createPgTestDb, pgTestUrl, PG_TEST_BACKUP_ROLE, PG_TEST_OWNER_ROLE, typ
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const script = join(repo, 'scripts', 'pg-restore-drill.sh')
-const BACKUP_PASSWORD = 'harness-only-backup' // the harness value of marveen_backup (src/__tests__/helpers/pg-test-db.ts)
+const BACKUP_PASSWORD = 'harness-only-backup' // the harness value of fleet_backup (src/__tests__/helpers/pg-test-db.ts)
 const DRILL_PASSWORD = 'harness-only-drill-owner'
 const quote = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
 
@@ -39,6 +39,7 @@ const DRILL = `drilltest_drill_${suffix}`
 const NOCREATEDB = `drilltest_nocreatedb_${suffix}`
 const TEMPLATE = `drilltest_tpl_${suffix}`
 const BARE_TEMPLATE = `drilltest_bare_tpl_${suffix}`
+const PARTIAL_TEMPLATE = `drilltest_partial_tpl_${suffix}` // holds unaccent only: vector is the one missing
 const DEFAULT_TABLES = ['memories', 'kanban_cards', 'workspace_docs', 'schedules', 'dashboard_users', 'agent_messages', 'tenants', 'system_config', 'conversation_log']
 
 let admin: pg.Client
@@ -193,17 +194,18 @@ beforeAll(async () => {
   live = await createPgTestDb() // also makes sure the harness roles exist
   preexisting = new Set(await throwawayDatabases())
 
-  // roles: the drill role is its own role (CREATEDB, no superuser, no BYPASSRLS, NO membership in marveen_owner, no grant on
+  // roles: the drill role is its own role (CREATEDB, no superuser, no BYPASSRLS, NO membership in fleet_owner, no grant on
   // the live database); a second one has no CREATEDB for the precondition cell
   await adminSql(`CREATE ROLE ${quote(DRILL)} LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '${DRILL_PASSWORD}'`)
   await adminSql(`CREATE ROLE ${quote(NOCREATEDB)} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${DRILL_PASSWORD}'`)
-  // templates: one with both extensions (what the provisioning step creates), one bare (a restore into it must fail)
-  for (const [name, withExt] of [[TEMPLATE, true], [BARE_TEMPLATE, false]] as const) {
+  // templates: one with both extensions (what the provisioning step creates), one bare, one with unaccent only: the drill
+  // refuses the last two before it creates anything
+  for (const [name, exts] of [[TEMPLATE, ['vector', 'unaccent']], [BARE_TEMPLATE, []], [PARTIAL_TEMPLATE, ['unaccent']]] as const) {
     await adminSql(`CREATE DATABASE ${quote(name)}`)
-    if (withExt) {
+    if (exts.length > 0) {
       const c = new pg.Client({ connectionString: pgTestUrl().replace(/\/[^/]*$/, `/${name}`) })
       await c.connect()
-      try { await c.query('CREATE EXTENSION vector'); await c.query('CREATE EXTENSION unaccent') } finally { await c.end() }
+      try { for (const ext of exts) await c.query(`CREATE EXTENSION ${ext}`) } finally { await c.end() }
     }
     await adminSql(`ALTER DATABASE ${quote(name)} IS_TEMPLATE true`)
   }
@@ -236,7 +238,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
-    for (const name of [TEMPLATE, BARE_TEMPLATE]) {
+    for (const name of [TEMPLATE, BARE_TEMPLATE, PARTIAL_TEMPLATE]) {
       await admin.query(`ALTER DATABASE ${quote(name)} IS_TEMPLATE false`).catch(() => undefined)
       await admin.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`).catch(() => undefined)
     }
@@ -470,12 +472,26 @@ describe('pg-restore-drill.sh', () => {
     expect(await leftovers()).toEqual([])
   }, 90000)
 
-  it('FAIL: a restore that fails half way (a template without the extensions) is a FAIL and the throwaway database is dropped', async () => {
+  it('FAIL: a template without the extensions is refused in the preflight, both named, and nothing is created', async () => {
     const r = runDrill(dumpSeeded, { PG_DRILL_TEMPLATE: BARE_TEMPLATE })
     expect(r.status).toBe(1)
-    expect(lastLine(r.stderr)).toMatch(/^pg-restore-drill: FAIL -- pg_restore of marveen-20261127-033014\.dump failed: /)
+    expect(lastLine(r.stderr)).toContain(`template ${BARE_TEMPLATE} lacks the extension(s) unaccent, vector`)
+    expect(lastLine(r.stderr)).not.toMatch(/pg_restore of/)
+    expect(await throwawayDatabases()).toEqual([])
     expect(await leftovers()).toEqual([])
   }, 90000)
+
+  it('FAIL: a template with unaccent but no vector names vector alone, and nothing is created', async () => {
+    const r = runDrill(dumpSeeded, { PG_DRILL_TEMPLATE: PARTIAL_TEMPLATE })
+    expect(r.status).toBe(1)
+    expect(lastLine(r.stderr)).toContain(`template ${PARTIAL_TEMPLATE} lacks the extension(s) vector`)
+    expect(await throwawayDatabases()).toEqual([])
+  }, 90000)
+
+  it('OK: the template with both extensions passes the check (the restore that follows is the positive control)', async () => {
+    const r = runDrill(dumpSeeded)
+    expect(r.status).toBe(0)
+  }, 120000)
 
   it('OK: a grant to a role that does not exist in the cluster any more is not replayed (--no-acl), forced row-level security does not hide rows', async () => {
     const ghost = `drilltest_ghost_${suffix}`

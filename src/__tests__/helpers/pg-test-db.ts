@@ -150,11 +150,11 @@ export interface PgTestDb {
    */
   pool: pg.Pool
   /**
-   * A pool connected as the app role (marveen_app): what an isolation cell claims against. It holds only DML rights,
+   * A pool connected as the app role (fleet_app): what an isolation cell claims against. It holds only DML rights,
    * owns nothing and does not bypass row-level security, the way the dashboard will serve.
    */
   appPool: pg.Pool
-  /** A pool connected as the owner role (marveen_owner): only for the DDL a cell needs (a test-local table and policy). */
+  /** A pool connected as the owner role (fleet_owner): only for the DDL a cell needs (a test-local table and policy). */
   ownerPool: pg.Pool
   /** The facade over the app pool: `createPgDbx(appPool)`, a new facade per call over the one pool. */
   appDbx(): PgDbx
@@ -229,9 +229,9 @@ async function buildTemplate(adminUrl: string, template: string, files: string[]
   } finally {
     await admin.end()
   }
-  // The extensions are created by the admin (R1: provisioning does it; the migrations keep their IF NOT EXISTS, which
-  // is then a no-op for the owner). Only for a template that has a baseline: an EMPTY template stays empty, no table and
-  // no extension, because a test that boots on it relies on the migrations creating what the boot preflight demands.
+  // The extensions are created by the admin, as provisioning does (R1). The baseline does not create them, so the helper
+  // does it here. Only for a template that has a baseline: an EMPTY template stays empty, no table and no extension, so
+  // a test that boots on it sees the preflight refuse a database without the extensions.
   if (files.length > 0) {
     const ext = new pg.Client({ connectionString: withDatabase(adminUrl, building) })
     await ext.connect()

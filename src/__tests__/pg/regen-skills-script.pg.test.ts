@@ -102,7 +102,7 @@ describe('scripts/regen-skills.ts on PostgreSQL (the real script, a child proces
 
   it('a failed config snapshot load is one Error line on stderr and exit 1, with no stack trace', async () => {
     // nothing listens on port 1: the snapshot load fails before the body is imported
-    const r = await cli(DIRECT, ['--check'], {}, 'postgres://marveen_app@127.0.0.1:1/marveen')
+    const r = await cli(DIRECT, ['--check'], {}, 'postgres://fleet_app@127.0.0.1:1/marveen')
     expect(r.status).toBe(1)
     expect(r.stderr).toMatch(/^Error: /m)
     expect(r.stderr).not.toMatch(/^\s+at /m)

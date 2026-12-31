@@ -1,4 +1,4 @@
-// POST /api/blackboard of a fleet agent about its OWN row, on PostgreSQL as the APP role (marveen_app: DML rights only, row-level
+// POST /api/blackboard of a fleet agent about its OWN row, on PostgreSQL as the APP role (fleet_app: DML rights only, row-level
 // security FORCEd), through the real request opener (runAsRequest). The SQLite cells cannot show it: a shared agent (enabled in
 // two tenants) has a `_multi_` row that its own tenant context cannot see, and the availability read of resolveAgentTenant is
 // narrowed to the context tenant too, so before the named system job `blackboard-own-row` the post was an HTTP 500 ("the row was

@@ -1,5 +1,5 @@
 // The start of the web server runs a handful of one-time seeds and migrations with no request around them, as the app role
-// (marveen_app, FORCE row-level security). An empty context sees ZERO rows of a tenant table and may write none, so a step
+// (fleet_app, FORCE row-level security). An empty context sees ZERO rows of a tenant table and may write none, so a step
 // that does not open its own system job (db/context.ts runAs.system 'boot-sequence') fails in the quiet way: the caller
 // of each is a try/catch that logs "skipped", or a read that returns an empty list. Each cell seeds through the admin pool
 // (the oracle that the row exists), boots the backend through the app URL and calls the step BARE: a runAs in the test
