@@ -4,7 +4,8 @@
 # Usage: bash scripts/pg-restore-drill.sh
 #
 # What it does, in order:
-#   1. takes the newest ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups}/marveen-<date>-<time>.dump and fails when there is none,
+#   1. takes the newest marveen-<date>-<time>.dump in ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups} and in the backups directory
+#      (scripts/pg-drill-pick-dump.sh; PG_DRILL_DUMP_DIR set means that directory only) and fails when there is none,
 #      when it is older than 36 hours (the nightly dump has stopped), when its .sha256 sidecar is missing or does not
 #      match, or when pg_restore cannot list it;
 #   2. checks what the restore needs and says exactly what is missing (see "One-time setup" below);
@@ -178,10 +179,12 @@ done
 # --- 1. the dump -------------------------------------------------------------------------------------------------------
 # marveen-<date>-<time>.dump only: a probe dump (marveen-probe-*.dump) or any other file must never be drilled.
 if [[ -n "${PG_DRILL_DUMP_DIR:-}" ]]; then
-  NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
+  PICK_DIRS=("${DUMP_DIR}")
 else
-  NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump "${BACKUP_DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
+  PICK_DIRS=("${DUMP_DIR}" "${BACKUP_DUMP_DIR}")
 fi
+PICK_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg-drill-pick-dump.sh"
+NEWEST="$(bash "${PICK_SCRIPT}" "${PICK_DIRS[@]}" || true)"
 if [[ -z "${PG_DRILL_DUMP_DIR:-}" ]]; then
   [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR} or ${BACKUP_DUMP_DIR}"
 else
