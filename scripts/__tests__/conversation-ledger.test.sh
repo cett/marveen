@@ -26,6 +26,11 @@ assert_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected '$2', 
 INSTALL_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 HOOKS_DIR="$INSTALL_DIR/scripts/hooks"
 
+# The owner is the one DM id of the channel allowlist: a fixture one, never the machine's own file.
+export TELEGRAM_STATE_DIR="$TMPDIR_BASE/telegram-state"
+mkdir -p "$TELEGRAM_STATE_DIR"
+printf '{"allowFrom":["10000000001"]}' > "$TELEGRAM_STATE_DIR/access.json"
+
 # The hooks talk to the dashboard API, so the tests run them against a stub
 # server (ledger-stub-server.py) backed by a SQLite file per scenario; the
 # assertions below read those files. The stub serves every database under

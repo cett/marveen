@@ -16,6 +16,12 @@ Extract a version for release: `npm run release-notes -- <version>`
 - **[Docs]** Comments and module texts of the guard hooks describe PostgreSQL as the only data path. One refusal message of the login-CLI gate now says the CLI writes the database directly. No rule, exit code or test changes: without docstrings, the syntax trees of the touched hooks are identical apart from that message.
 - The database file name patterns and the `sqlite3` handling of the gates are kept: they guard the store directory, legacy files and a client that is still installed.
 
+### A replayed conversation quotes only the owner as the owner
+
+- The session-start replay quotes an inbound message as the owner's words only when it comes from the owner's chat (the one private-chat id on the channel's DM allowlist). Any other inbound message is shown as untrusted data in a block with a per-run id, with no instruction to answer it. When the allowlist does not name exactly one such id, every inbound message is shown that way.
+- The ledger records an inbound message only when the prompt is nothing but channel envelopes, as the channel delivers it. An envelope quoted inside an agent message, a scheduled task or pasted text is no longer recorded, and an envelope typed into somebody else's message stays part of that message.
+- Rows stored before this change carry no proof of where they came from; the replay judges them by their chat id only.
+
 ### SQLite remnants are removed from the database layer and the texts
 
 - The unique-violation and id-taken checks recognize PostgreSQL errors only, and the unused lock and transaction-scope helpers of the old engine are gone. No behaviour change on PostgreSQL.
