@@ -4,7 +4,8 @@ import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { CHANNEL_PROVIDER } from '../config.js'
 import { logger } from '../logger.js'
 import { notifyChannel } from '../notify.js'
-import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows, paneBoxScrolled } from '../pane-state.js'
+import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows, paneBoxScrolled, paneBoxVerifiedEmpty } from '../pane-state.js'
+import { notifyParkedCleared } from './parked-cleared.js'
 import { makeLazyBinResolver, tmuxBin } from '../platform.js'
 import { agentDir, readAgentChannelProvider, readAgentRemoteHost } from './agent-config.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -811,7 +812,12 @@ const unwedgeAttempts = new Map<string, { last: number; sig: string; fails: numb
 // parked text -- never 'busy'/processing) AND the text is unchanged across a
 // short settle, so input a human or agent is actively typing is never clobbered.
 // Returns true if it cleared something (caller should retry delivery next tick).
-export async function clearStaleParkedInput(session: string, host: string | null = null): Promise<boolean> {
+export async function clearStaleParkedInput(
+  session: string,
+  host: string | null = null,
+  // callerRetypes: the caller types the same prompt again right away, so the cleared text must not be re-queued.
+  opts: { callerRetypes?: boolean } = {},
+): Promise<boolean> {
   const a = capturePane(session, host)
   if (a == null || detectPaneState(a) !== 'typing') return false
   // DIM-GUARD (2026-06-30, Szabi insight): extract the parked TEXT from the
@@ -946,5 +952,10 @@ export async function clearStaleParkedInput(session: string, host: string | null
   }
   unwedgeAttempts.set(key, { last: nowMs, sig: parked, fails: 0, escalated: false })
   logger.warn({ session, ...redactParkedForLog(parked) }, 'message-router: cleared stale parked input (channel un-wedge)')
+  // A cleared scheduled prompt never ran: hand it back to the schedule runner, but only when the box is verifiably
+  // empty (the success test above also passes when the text merely changed, e.g. a partial clear).
+  if (!opts.callerRetypes && (paneBoxVerifiedEmpty(final) || paneBoxVerifiedEmpty(captureParkedInputView(session, host)))) {
+    await notifyParkedCleared(session, host, parked)
+  }
   return true
 }
