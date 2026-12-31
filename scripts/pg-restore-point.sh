@@ -39,7 +39,7 @@ pg_restore_point_find_bin() {  # the drill's lookup: BIN_DIR first, then PATH
 pg_restore_point_write() {
   local dest="$1" stamp="$2"
   local host="${PG_DRILL_HOST:-127.0.0.1}" port="${PG_DRILL_PORT:-5432}" db="${PG_DRILL_DB:-marveen}"
-  local role="${PG_DRILL_BACKUP_ROLE:-marveen_backup}"
+  local role="${PG_DRILL_BACKUP_ROLE:-fleet_backup}"
   local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
   local limit="${PG_DUMP_TIMEOUT_SECS:-900}"
   local name="marveen-${stamp}.dump" side="marveen-${stamp}.dump.sha256"

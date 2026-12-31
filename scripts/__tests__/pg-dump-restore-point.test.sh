@@ -16,12 +16,12 @@
 #       DATABASE INCLUDED with the size and the sha256 prefix
 #   D7  the passfile content (a unique canary) is never in stdout, stderr or any file of the snapshot
 #   D8  each client line carries the backup role's facts on its own: the psql calls and the pg_dump dump (-Fc) have
-#       PGPASSFILE=<passfile>, -w, -U marveen_backup and PGCONNECT_TIMEOUT=10
+#       PGPASSFILE=<passfile>, -w, -U fleet_backup and PGCONNECT_TIMEOUT=10
 #   D9  client and server majors differ (pg_dump 15, server 16): exit 1, the message names the versions, no dump
 #   D10 --pg-dump on a SQLite install: exit 1, the refusal names the reason, no pg_dump run, no snapshot directory
 #   D11 time limit: a pg_dump that runs past PG_DUMP_TIMEOUT_SECS is stopped: exit 1, no partial dump
 #   D21 SIGTERM while pg_dump runs: the run fails, no marveen-pg.dump and no sidecar are left (hidden files may remain)
-#   D22 no connection override: psql and pg_dump use 127.0.0.1, 5432, database marveen, role marveen_backup
+#   D22 no connection override: psql and pg_dump use 127.0.0.1, 5432, database marveen, role fleet_backup
 #   D23 the default time limit is not 1 s: a dump that takes 3 s finishes with no override
 #
 # Run: bash scripts/__tests__/pg-dump-restore-point.test.sh
@@ -79,7 +79,7 @@ mk_install() {
 }
 
 # passfile <path> <mode>: a backup-role passfile with the canary as its content
-passfile() { printf 'localhost:5432:*:marveen_backup:%s\n' "$CANARY" > "$1"; chmod "$2" "$1"; }
+passfile() { printf 'localhost:5432:*:fleet_backup:%s\n' "$CANARY" > "$1"; chmod "$2" "$1"; }
 
 # run_pg <install> <label> [flag]: sets OUT (stdout and stderr), RC. EXTRA holds extra VAR=value assignments.
 run_pg() {
@@ -155,12 +155,12 @@ if ! grep -rqF "$CANARY" "$R/store/backups" && ! grep -qF "$CANARY" <<<"$OUT" &&
 # pg_dump dump (-Fc) are checked line by line, so a line without its own passfile, -w, role or timeout fails the cell.
 PSQL_N="$(grep -c '^psql ' "$PG_LOG")"
 DUMP_N="$(grep -c -- '^pg_dump .*-Fc' "$PG_LOG")"
-MISS_PSQL="$(lines_missing 'psql ' ' -w ' ' -U marveen_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
-MISS_DUMP="$(lines_missing 'pg_dump .*-Fc' ' -w ' ' -U marveen_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
+MISS_PSQL="$(lines_missing 'psql ' ' -w ' ' -U fleet_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
+MISS_DUMP="$(lines_missing 'pg_dump .*-Fc' ' -w ' ' -U fleet_backup' "PGPASSFILE=$PASSFILE" 'PGCONNECT_TIMEOUT=10')"
 if [[ "$PSQL_N" -ge 1 && -z "$MISS_PSQL" && "$DUMP_N" -ge 1 && -z "$MISS_DUMP" ]]; then
-  pass "D8: every psql and pg_dump -Fc line has PGPASSFILE of the passfile, -w, -U marveen_backup and PGCONNECT_TIMEOUT=10"
+  pass "D8: every psql and pg_dump -Fc line has PGPASSFILE of the passfile, -w, -U fleet_backup and PGCONNECT_TIMEOUT=10"
 else
-  fail "D8 arguments" "each psql and -Fc line: PGPASSFILE=<passfile>, -w, -U marveen_backup, PGCONNECT_TIMEOUT=10" "psql lines $PSQL_N, -Fc lines $DUMP_N; missing: $MISS_PSQL $MISS_DUMP"
+  fail "D8 arguments" "each psql and -Fc line: PGPASSFILE=<passfile>, -w, -U fleet_backup, PGCONNECT_TIMEOUT=10" "psql lines $PSQL_N, -Fc lines $DUMP_N; missing: $MISS_PSQL $MISS_DUMP"
 fi
 
 R="$(mk_install d9)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
@@ -231,7 +231,7 @@ MIG_CANARY="postgres://canary-owner:MIGCANARY-$RANDOM@canary-host.invalid:5432/c
 PW_CANARY="PWCANARY-$RANDOM"
 EXTRA=("${PG[@]}" "FLEET_PG_URL=$URL_CANARY" "FLEET_PG_MIGRATE_URL=$MIG_CANARY" "PGPASSWORD=$PW_CANARY"); run_pg "$R" d19 --pg-dump
 if [[ $RC -eq 0 ]] && ! grep -rqF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" "$R/store/backups" && ! grep -qF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" <<<"$OUT" \
-  && ! grep -qF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG" \
+  && ! grep -qF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U fleet_backup' "$PG_LOG" \
   && grep -q 'FLEET_PG_URL=unset FLEET_PG_MIGRATE_URL=unset PGPASSWORD=unset' "$PG_LOG"; then
   pass "D19: the serving, owner and password canaries reach no tool, output or snapshot; the dump uses the backup role"; else fail "D19 serving URL" "no canary anywhere, all three unset in the tools, dump via the backup role" "exit $RC"; fi
 
@@ -256,13 +256,13 @@ KILLED_DUMP="$(find "$R/store/backups" -name 'marveen-pg.dump' -o -name 'marveen
 if [[ "$ALIVE" == 1 && "$KRC" -ne 0 && "$KILLED_DUMP" == 0 ]]; then
   pass "D21: SIGTERM during pg_dump: exit $KRC, no marveen-pg.dump and no sidecar left"; else fail "D21 SIGTERM" "alive mid-dump, non-zero exit, no marveen-pg.dump or sidecar" "alive $ALIVE, exit $KRC, final-name files $KILLED_DUMP"; fi
 
-# D22: no connection override: the defaults are 127.0.0.1, 5432, database marveen and role marveen_backup, on both the
+# D22: no connection override: the defaults are 127.0.0.1, 5432, database marveen and role fleet_backup, on both the
 # psql line and the pg_dump line
 R="$(mk_install d22)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}"); run_pg "$R" d22 --pg-dump
-DEF_N="$(grep -c -F -- "-h 127.0.0.1 -p 5432 -U marveen_backup -d marveen " "$PG_LOG")"
+DEF_N="$(grep -c -F -- "-h 127.0.0.1 -p 5432 -U fleet_backup -d marveen " "$PG_LOG")"
 if [[ $RC -eq 0 && "$DEF_N" -ge 2 ]]; then
-  pass "D22: the defaults are 127.0.0.1, 5432, marveen_backup and marveen, on the psql and the pg_dump line"; else fail "D22 defaults" "the default host, port, role and database on both lines" "exit $RC, matching lines $DEF_N"; fi
+  pass "D22: the defaults are 127.0.0.1, 5432, fleet_backup and marveen, on the psql and the pg_dump line"; else fail "D22 defaults" "the default host, port, role and database on both lines" "exit $RC, matching lines $DEF_N"; fi
 
 # D23: the default time limit is not 1 s: a dump that takes 3 s finishes with no override of the limit
 R="$(mk_install d23)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"

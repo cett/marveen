@@ -585,7 +585,7 @@ After a PostgreSQL dump is restored and the files of the archive are back, the t
 
 `scripts/pg-restore-drill.sh` proves that the newest nightly dump (`~/pg-backups/marveen-<date>-<time>.dump`) restores. It
 fails when there is no dump, when the newest is older than 36 hours or does not match its `.sha256` sidecar, or when
-`pg_restore` cannot read it. Otherwise it creates the throwaway database `marveen_drill_<stamp>_<pid>` as the dedicated `marveen_drill` role (not the owner role),
+`pg_restore` cannot read it. Otherwise it creates the throwaway database `fleet_drill_<stamp>_<pid>` as the dedicated `fleet_drill` role (not the owner role),
 restores the dump into it, compares the row counts of nine key tables (`memories`, `kanban_cards`, `workspace_docs`,
 `schedules`, `dashboard_users`, `agent_messages`, `tenants`, `system_config`, `conversation_log`) with the live database
 and drops the throwaway database again, whatever happened. The last line is one summary line, the exit code is 0 or 1.
@@ -607,7 +607,7 @@ A table that differs but stays inside the tolerance is OK and is named in the su
 `-- drift: workspace_docs -7, memories +2`.
 
 Credentials are read from `PGPASSFILE` files, never from a command line: `~/.pgpass-marveen-backup` (the nightly dump's) and
-`~/.pgpass-marveen-drill` (mode 0600, one line `127.0.0.1:5432:*:marveen_drill:<drill-password>`). The one-time database
+`~/.pgpass-marveen-drill` (mode 0600, one line `127.0.0.1:5432:*:fleet_drill:<drill-password>`). The one-time database
 setup is in `docs/pg-provisioning.md` ("The weekly restore drill"); the script checks every item before it creates anything and
 names the missing one.
 

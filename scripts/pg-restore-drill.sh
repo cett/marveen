@@ -10,7 +10,7 @@
 #      match, or when pg_restore cannot list it;
 #   2. checks what the restore needs and says exactly what is missing (see "One-time setup" below);
 #   3. first drops throwaway databases an earlier, killed run left behind (see "ORPHANS"), then creates a throwaway
-#      database marveen_drill_<stamp>_<pid> as the DRILL role, restores the dump into it with pg_restore, compares the
+#      database fleet_drill_<stamp>_<pid> as the DRILL role, restores the dump into it with pg_restore, compares the
 #      row counts of a fixed list of key tables with the LIVE database, and ALWAYS drops the throwaway database again
 #      (an EXIT trap: success, failure, signal, set -e abort);
 #   4. prints ONE summary line as the very last line and exits 0 (OK) or 1 (FAIL). Nothing is restored over the live
@@ -37,30 +37,30 @@
 # files outside the repository, the same way the nightly dump does (command task nightly-pg-dump):
 #   backup role: ${PG_DRILL_BACKUP_PASSFILE:-$HOME/.pgpass-marveen-backup}   (exists, the nightly dump uses it)
 #   drill role:  ${PG_DRILL_PASSFILE:-$HOME/.pgpass-marveen-drill}     (new, mode 0600, one line:
-#                127.0.0.1:5432:*:marveen_drill:<drill-password>   the database field is * because the throwaway
+#                127.0.0.1:5432:*:fleet_drill:<drill-password>   the database field is * because the throwaway
 #                database name changes every run)
 # The BACKUP role's file must have * in its database field too, for the same reason: the script connects as the backup
-# role to the throwaway database (libpq knows only a complete * there, no partial marveen_drill_*), and the nightly dump
+# role to the throwaway database (libpq knows only a complete * there, no partial fleet_drill_*), and the nightly dump
 # works with * as well. The script checks this against the template database BEFORE it creates anything.
 #
-# THE DRILL ROLE is its own role, NOT marveen_owner: LOGIN, CREATEDB, NOSUPERUSER, NOBYPASSRLS, no grant on and no
+# THE DRILL ROLE is its own role, NOT fleet_owner: LOGIN, CREATEDB, NOSUPERUSER, NOBYPASSRLS, no grant on and no
 # membership in anything that reaches the live database. The script refuses to run when it can read a live table.
 #
 # ORPHANS: a run that is killed (SIGKILL, the command task's timeout) skips the EXIT trap and leaves its throwaway database.
-# At the start of every run the script drops each database that (a) is named marveen_drill_<14 digit UTC stamp>_<pid>,
+# At the start of every run the script drops each database that (a) is named fleet_drill_<14 digit UTC stamp>_<pid>,
 # (b) is OWNED by the drill role (pg_database.datdba: only this script's role can have created it) and (c) carries a stamp
 # older than 24 hours. A younger one (maybe a run in progress) and one of another owner are never touched.
 #
 # ONE-TIME SETUP, as a PostgreSQL superuser (docs/pg-provisioning.md, "The weekly restore drill"). The script checks each
 # item before it creates anything and names the missing one:
-#   CREATE ROLE marveen_drill LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '<drill-password>';
-#   CREATE DATABASE marveen_drill_tpl;            -- an empty database that only holds the two extensions
-#   \c marveen_drill_tpl
+#   CREATE ROLE fleet_drill LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '<drill-password>';
+#   CREATE DATABASE fleet_drill_tpl;            -- an empty database that only holds the two extensions
+#   \c fleet_drill_tpl
 #   CREATE EXTENSION vector; CREATE EXTENSION unaccent;   -- pgvector is not a trusted extension: the drill role cannot create it
-#   ALTER DATABASE marveen_drill_tpl IS_TEMPLATE true;
+#   ALTER DATABASE fleet_drill_tpl IS_TEMPLATE true;
 # The throwaway database is cloned from that template, so the restore skips the EXTENSION entries of the dump, and it
 # restores with --no-owner --no-acl (no owner, grant or default privilege of the dump is replayed: the dump's default
-# privileges name marveen_owner, and replaying them would need the drill role to be a member of it, which it must not be).
+# privileges name fleet_owner, and replaying them would need the drill role to be a member of it, which it must not be).
 #
 # Environment overrides (tests, other layouts): PG_DRILL_DUMP_DIR, PG_DRILL_MAX_AGE_MIN (default 2160), PG_DRILL_BIN_DIR
 # (default /opt/homebrew/opt/postgresql@16/bin, then PATH), PG_DRILL_HOST, PG_DRILL_PORT, PG_DRILL_DB (live database),
@@ -82,9 +82,9 @@ HOST="${PG_DRILL_HOST:-127.0.0.1}"
 PORT="${PG_DRILL_PORT:-5432}"
 LIVE_DB="${PG_DRILL_DB:-marveen}"
 MAINT_DB="${PG_DRILL_MAINT_DB:-postgres}"
-DRILL_ROLE="${PG_DRILL_ROLE:-marveen_drill}"
-BACKUP_ROLE="${PG_DRILL_BACKUP_ROLE:-marveen_backup}"
-TEMPLATE_DB="${PG_DRILL_TEMPLATE:-marveen_drill_tpl}"
+DRILL_ROLE="${PG_DRILL_ROLE:-fleet_drill}"
+BACKUP_ROLE="${PG_DRILL_BACKUP_ROLE:-fleet_backup}"
+TEMPLATE_DB="${PG_DRILL_TEMPLATE:-fleet_drill_tpl}"
 DRILL_PASSFILE="${PG_DRILL_PASSFILE:-${HOME}/.pgpass-marveen-drill}"
 BACKUP_PASSFILE="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
 TOL_ABS="${PG_DRILL_TOL_ABS:-2}"
@@ -302,9 +302,9 @@ done
 # fixed-width digits, so a string comparison against the cutoff in the same shape is a time comparison, with no time zone in it.
 SWEPT=0; SWEEP_FAILED=0
 ORPHANS="$(psql_as "${DRILL_PASSFILE}" "${DRILL_ROLE}" "${MAINT_DB}" \
-  "SELECT datname FROM pg_database WHERE datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user) AND NOT datistemplate AND datname ~ '^marveen_drill_[0-9]{14}_[0-9]+\$' AND substr(datname, 15, 14) < to_char((now() AT TIME ZONE 'UTC') - interval '24 hours', 'YYYYMMDDHH24MISS') ORDER BY 1" 2>/dev/null || true)"
+  "SELECT datname FROM pg_database WHERE datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user) AND NOT datistemplate AND datname ~ '^fleet_drill_[0-9]{14}_[0-9]+\$' AND substr(datname, 13, 14) < to_char((now() AT TIME ZONE 'UTC') - interval '24 hours', 'YYYYMMDDHH24MISS') ORDER BY 1" 2>/dev/null || true)"
 for o in ${ORPHANS}; do
-  [[ "${o}" =~ ^marveen_drill_[0-9]{14}_[0-9]+$ ]] || continue   # the query already says so; this is the guard before the DROP
+  [[ "${o}" =~ ^fleet_drill_[0-9]{14}_[0-9]+$ ]] || continue   # the query already says so; this is the guard before the DROP
   if drop_db "${o}"; then
     SWEPT=$((SWEPT + 1))
   else
@@ -315,7 +315,7 @@ SWEEP_NOTE=""
 [[ ${SWEPT} -eq 0 ]] || SWEEP_NOTE="${SWEEP_NOTE} -- dropped ${SWEPT} orphaned throwaway database(s) of earlier runs"
 [[ ${SWEEP_FAILED} -eq 0 ]] || SWEEP_NOTE="${SWEEP_NOTE} -- could NOT drop ${SWEEP_FAILED} orphaned throwaway database(s) of earlier runs"
 
-DRILL_DB="marveen_drill_$(date -u +%Y%m%d%H%M%S)_$$"
+DRILL_DB="fleet_drill_$(date -u +%Y%m%d%H%M%S)_$$"
 if ! psql_as "${DRILL_PASSFILE}" "${DRILL_ROLE}" "${MAINT_DB}" "CREATE DATABASE \"${DRILL_DB}\" TEMPLATE \"${TEMPLATE_DB}\"" >/dev/null 2>"${WORK}/create.err"; then
   fail "CREATE DATABASE ${DRILL_DB} failed: $(head -c 200 "${WORK}/create.err" | tr '\n' ' ')"
 fi

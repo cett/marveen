@@ -8,9 +8,9 @@ Each role has one job. Create them as a superuser, in the order of the provision
 
 | Role | Purpose | Attributes |
 |------|---------|------------|
-| `marveen_owner` | Owns the objects and runs the migrations. Used only for a migration run. | `LOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, owns the database |
-| `marveen_app` | The serving role of the dashboard and the agents. Its data rights come from the migrations. | `LOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, owns nothing |
-| `marveen_backup` | Read-only, for the dump. | `LOGIN`, `NOSUPERUSER`, `BYPASSRLS`, `SELECT` only |
+| `fleet_owner` | Owns the objects and runs the migrations. Used only for a migration run. | `LOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, owns the database |
+| `fleet_app` | The serving role of the dashboard and the agents. Its data rights come from the migrations. | `LOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, owns nothing |
+| `fleet_backup` | Read-only, for the dump. | `LOGIN`, `NOSUPERUSER`, `BYPASSRLS`, `SELECT` only |
 
 The serving role must be one that row-level security binds. The boot refuses a serving role that is a superuser, has `BYPASSRLS`, or owns a table in the database, and it refuses this unconditionally. See the `role` step below.
 
@@ -21,17 +21,17 @@ Replace the placeholder names and passwords before running anything. Steps 1 to 
 ### 1. Roles
 
 ```sql
-CREATE ROLE marveen_owner LOGIN PASSWORD '<owner-password>' NOSUPERUSER NOBYPASSRLS;
-CREATE ROLE marveen_app LOGIN PASSWORD '<app-password>' NOSUPERUSER NOBYPASSRLS;
-CREATE ROLE marveen_backup LOGIN PASSWORD '<backup-password>' NOSUPERUSER BYPASSRLS;
+CREATE ROLE fleet_owner LOGIN PASSWORD '<owner-password>' NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE fleet_app LOGIN PASSWORD '<app-password>' NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE fleet_backup LOGIN PASSWORD '<backup-password>' NOSUPERUSER BYPASSRLS;
 ```
 
-The row-level-security migration refuses to run while `marveen_app` does not exist, so the roles come first.
+The row-level-security migration refuses to run while `fleet_app` does not exist, so the roles come first.
 
 ### 2. Database
 
 ```sql
-CREATE DATABASE <database-name> OWNER marveen_owner;
+CREATE DATABASE <database-name> OWNER fleet_owner;
 ```
 
 The owner holds the database, so the owner creates every schema object, including the `app` schema. On PostgreSQL 15 and later the `public` schema belongs to the database owner too. The serving role owns nothing.
@@ -51,7 +51,7 @@ The `vector` extension needs its files installed on the server first; `docs/loca
 
 Two keys matter:
 
-- `FLEET_PG_URL`: the serving connection (`marveen_app`). It is required: this build runs on PostgreSQL only, and a process that finds no URL refuses to start (see "Upgrading an install").
+- `FLEET_PG_URL`: the serving connection (`fleet_app`). It is required: this build runs on PostgreSQL only, and a process that finds no URL refuses to start (see "Upgrading an install").
 - `FLEET_PG_MIGRATE_URL`: the owner connection, used only for the schema step. Absent means the boot checks the schema and never changes it.
 
 Each key is resolved through three layers, the first non-empty value wins:
@@ -83,8 +83,8 @@ Three passwords, each with one home:
 | Password | Role or roles | Where it lives |
 |----------|---------------|----------------|
 | superuser | the cluster's superuser | the password manager only |
-| owner | `marveen_owner` (schema changes only) | the password manager only |
-| shared | `marveen_app`, `marveen_backup`, `marveen_drill` | `FLEET_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
+| owner | `fleet_owner` (schema changes only) | the password manager only |
+| shared | `fleet_app`, `fleet_backup`, `fleet_drill` | `FLEET_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
 
 The three roles keep their own rights; only the password is shared. A rotation of the shared password touches three roles and three files, and a partial change makes the nightly dump or the restore drill fail without a visible error, so the change is done in one step (see Rotation). The serving role has no line in `~/.pgpass`: a fourth place to change would be one more chance to miss one.
 
@@ -110,7 +110,7 @@ host    replication  all   ::1/128        scram-sha-256
 ### Order of steps
 
 1. Note the data directory (`SHOW data_directory;`) and copy `pg_hba.conf` to `pg_hba.conf.pre-wall`. The copy is the rollback. The superuser session of step 2 stays open until the reload of step 4 is done.
-2. Connect as the superuser over the local socket while the file still says `trust`. Set the superuser's own password, then `marveen_owner`, then `marveen_app`, `marveen_backup` and `marveen_drill` with the same shared password. Each `\password` prompts; nothing is typed on the command line.
+2. Connect as the superuser over the local socket while the file still says `trust`. Set the superuser's own password, then `fleet_owner`, then `fleet_app`, `fleet_backup` and `fleet_drill` with the same shared password. Each `\password` prompts; nothing is typed on the command line.
 3. Update the consumers: the `FLEET_PG_URL` line in `.env` (the serving role's password in the URL), the backup and drill password files. The owner URL is not written to `.env`; `FLEET_PG_MIGRATE_URL` exists only for a migration run and is removed after it.
 4. Change all six rules in `pg_hba.conf` to `scram-sha-256`, then reload at OS level: `pg_ctl -D <data directory> reload`, run as the install's OS user. Do not use `SELECT pg_reload_conf();` here: a new SQL connection asks for the superuser password once the wall is up. A reload changes only new connections.
 5. Restart the dashboard and the coordinator. Their pools hold connections made under `trust`, and a restart is the only way to see a wrong password now, not at the next reconnect.
@@ -120,7 +120,7 @@ host    replication  all   ::1/128        scram-sha-256
 
 Rotation happens on suspicion or after an incident; there is no calendar. For the shared password, in one window:
 
-1. `\password` for `marveen_app`, `marveen_backup` and `marveen_drill`, with the new password.
+1. `\password` for `fleet_app`, `fleet_backup` and `fleet_drill`, with the new password.
 2. Change the three places: `FLEET_PG_URL` in `.env`, `~/.pgpass-marveen-backup`, `~/.pgpass-marveen-drill`.
 3. Restart the dashboard and the coordinator.
 4. Before closing the window, run one manual dump and one restore drill.
@@ -145,7 +145,7 @@ Run in the agreed window, in this order, and stop at the first failure:
 2. One agent write: an agent saves a memory or a kanban card, and reads it back.
 3. A manual dump with the backup role, from its password file.
 4. The restore drill: `scripts/pg-restore-drill.sh` against that dump.
-5. Passwordless access refused: `psql -h 127.0.0.1 -U marveen_app -d marveen -w` exits with an error, because `-w` never prompts and the role now needs a password.
+5. Passwordless access refused: `psql -h 127.0.0.1 -U fleet_app -d marveen -w` exits with an error, because `-w` never prompts and the role now needs a password.
 
 ## The migration run
 
@@ -155,7 +155,7 @@ The schema step is the only one that changes the database. It runs with the owne
 2. Start the process and check the boot.
 3. Remove `FLEET_PG_MIGRATE_URL` again and restart, so the serving process runs without the owner credentials.
 
-The migrations grant the serving role its data rights; this page does not repeat them. The row-level-security migration (0009) creates the `app` schema and its helper functions, grants `marveen_app` DML on every table and sequence (with default privileges for the tables and sequences a later migration adds), and revokes the write rights on `schema_version`, which the serving role only reads. Do not grant table or sequence rights to `marveen_app` by hand: a hand grant on `schema_version` undoes that revoke.
+The migrations grant the serving role its data rights; this page does not repeat them. The row-level-security migration (0009) creates the `app` schema and its helper functions, grants `fleet_app` DML on every table and sequence (with default privileges for the tables and sequences a later migration adds), and revokes the write rights on `schema_version`, which the serving role only reads. Do not grant table or sequence rights to `fleet_app` by hand: a hand grant on `schema_version` undoes that revoke.
 
 Migration 0011 (a policy change on `api_tokens`, no data change) makes an admin token row writable by a privileged context only. The one FOR ALL policy becomes one PERMISSIVE policy per command (`api_tokens_select`, `api_tokens_insert`, `api_tokens_update`, `api_tokens_delete`): SELECT is as before (the auth lookup and the listing still see admin rows of the own tenant), INSERT and the UPDATE `WITH CHECK` refuse (42501) a write that leaves an admin row, and the UPDATE and DELETE `USING` is `(tenant AND role <> 'admin') OR privileged`. A request context (tenant or agent) therefore can no longer mint or promote an admin token (42501), and an existing admin row is invisible to its UPDATE and DELETE: a revoke, a demotion to `viewer` or a delete of an admin token from a request affects 0 rows and raises nothing, the row stays as it was. The routes that need to write an admin row enter a named privileged job after their own authorization check. To revert it (the policy text of 0009 comes back; nothing else depends on the file), run as the owner role: `DROP POLICY api_tokens_select ON api_tokens;`, `DROP POLICY api_tokens_insert ON api_tokens;`, `DROP POLICY api_tokens_update ON api_tokens;`, `DROP POLICY api_tokens_delete ON api_tokens;`, then `CREATE POLICY tenant_isolation ON api_tokens FOR ALL USING (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged())) WITH CHECK (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged()));`. The same text is in the header of the migration file. After a deploy of 0011, watch the `rlsRefusals` counter and the dashboard error log for a day: a refused write of an admin token that the named job does not cover shows up there first (a revoke or delete of an admin row that a route made from a request context no longer errors, it finds no row: the route's own not-found answer is the sign).
 
@@ -164,7 +164,7 @@ Migration 0012 (the policy of `approvals` split per command, plus a trigger, no 
 Migration 0013 (policy only, no data change) makes the database refuse every write of an agent request on eight authority tables: `egress_allowlist`, `cost_budgets`, `vault_secret_acl`, `vault_bindings`, `device_keys`, `tenant_channel_bindings`, `channel_allowed_chats` and `partner_senders`. An agent request (a `fleet_agent` token, which carries an agent id: `app.role() = 'agent'`; an admin token bound to an agent, the main agent's own, is a tenant caller and writes as before) still reads its tenant's rows; its INSERT is refused (42501) and its UPDATE or DELETE finds no target row. A tenant context writes exactly what it wrote before, and the privileged contexts (system, admin) are untouched. **Deploy check before 0013:** count `api_tokens` by role and `agent_id IS NOT NULL` (active tokens only): exactly one `admin` token may carry an agent id, the main agent's own, and it is a tenant caller (only role `fleet_agent` runs as an agent, `requestAgentId`), so it keeps writing. Any other `admin` token with an agent id: stop and look before deploying. To revert it (the policy text of 0009 comes back; nothing else depends on the file), for each of the eight tables T, as the owner role: `DROP POLICY T_select`, `T_insert`, `T_update` and `T_delete` (each `ON T`), then `CREATE POLICY tenant_isolation ON T FOR ALL USING (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged())) WITH CHECK (tenant_id = (SELECT app.tenant()) OR (SELECT app.privileged()));`. The same text is in the header of the migration file. After a deploy of 0013, watch the `rlsRefusals` counter and the dashboard error log for a day: a refused write of one of these tables that a route should make shows up there first.
 
 **What these policies protect against, and what they do not.** `app.role()`, `app.tenant()` and the other `app.*` functions read values that the application sets with `set_config` on its own connection, as the application role. The policies (0009, 0011, 0012, 0013) therefore protect against logic errors in the application and against SQL the application builds and bounds (the route and job code), not against arbitrary SQL run as the application role: a session that can run any statement as that role can set the values itself. The database credential of the application role is the boundary for that case, and it stays on the server.
-Which migrations are in the build decides what the serving role can do. Until the row-level-security migration is in the build you run, `marveen_app` has no table rights, and its first query fails with a permission error.
+Which migrations are in the build decides what the serving role can do. Until the row-level-security migration is in the build you run, `fleet_app` has no table rights, and its first query fails with a permission error.
 
 The boot runs in these steps, in this order. A failure names the step:
 
@@ -217,11 +217,11 @@ To stay on SQLite for now, stay on the build tagged `last-sqlite-build`; this bu
 Run this as the owner (or a superuser) once the tables exist. The migrations grant the backup role nothing. `pg_dump` reads the sequence values as well as the tables, so both get `SELECT`:
 
 ```sql
-GRANT USAGE ON SCHEMA public, app TO marveen_backup;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO marveen_backup;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO marveen_backup;
-ALTER DEFAULT PRIVILEGES FOR ROLE marveen_owner IN SCHEMA public GRANT SELECT ON TABLES TO marveen_backup;
-ALTER DEFAULT PRIVILEGES FOR ROLE marveen_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO marveen_backup;
+GRANT USAGE ON SCHEMA public, app TO fleet_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO fleet_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO fleet_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON TABLES TO fleet_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO fleet_backup;
 ```
 
 ## The weekly restore drill
@@ -231,30 +231,30 @@ throwaway database next to the live one. It needs a role and a template the prov
 one before it creates anything and says which is missing. Run as a superuser:
 
 ```sql
--- 1. the drill's own role: it creates and drops the throwaway database and nothing else. It is NOT marveen_owner, owns
+-- 1. the drill's own role: it creates and drops the throwaway database and nothing else. It is NOT fleet_owner, owns
 --    nothing of the live database and holds no grant and no membership that reaches it
-CREATE ROLE marveen_drill LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '<drill-password>';
+CREATE ROLE fleet_drill LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '<drill-password>';
 
 -- 2. a template that only holds the two extensions: pgvector is not a trusted extension, so the drill role cannot create it
 --    in the throwaway database; the restore skips the dump's EXTENSION entries and the clone already has them
-CREATE DATABASE marveen_drill_tpl;
-\c marveen_drill_tpl
+CREATE DATABASE fleet_drill_tpl;
+\c fleet_drill_tpl
 CREATE EXTENSION vector;
 CREATE EXTENSION unaccent;
 \c postgres
-ALTER DATABASE marveen_drill_tpl IS_TEMPLATE true;
+ALTER DATABASE fleet_drill_tpl IS_TEMPLATE true;
 ```
 
 3. The drill role's password file, outside the repository, owner-only: `~/.pgpass-marveen-drill`, mode `0600`, one line
-   `127.0.0.1:5432:*:marveen_drill:<drill-password>` (the database field is `*` because the throwaway name changes every run).
+   `127.0.0.1:5432:*:fleet_drill:<drill-password>` (the database field is `*` because the throwaway name changes every run).
    The backup role's file (`~/.pgpass-marveen-backup`) is the one the nightly dump already uses, with ONE requirement: its
    database field (3rd field) must be `*`, not `marveen`. The script connects as the backup role to the throwaway database,
-   whose name changes every run, and libpq knows only a complete `*` there (no `marveen_drill_*`); the nightly dump works
+   whose name changes every run, and libpq knows only a complete `*` there (no `fleet_drill_*`); the nightly dump works
    with `*` as well. The script tries the template database with the backup role before it creates anything and names this
    fix when it fails. Check the field without reading the password: `awk -F: '{print $3}' ~/.pgpass-marveen-backup`.
 The dump is restored with `--no-owner --no-acl` (no owner, grant or default privilege is replayed, so no other role has to
-exist, and the drill role needs no membership in `marveen_owner`: the dump's `ALTER DEFAULT PRIVILEGES FOR ROLE
-marveen_owner` entries are not replayed). Row-level security and policies are restored with the schema. Both sides are counted
+exist, and the drill role needs no membership in `fleet_owner`: the dump's `ALTER DEFAULT PRIVILEGES FOR ROLE
+fleet_owner` entries are not replayed). Row-level security and policies are restored with the schema. Both sides are counted
 through the read-only backup role (BYPASSRLS): the drill role owns the restored tables, which are under forced row-level
 security, and would count 0. Because `--no-acl` leaves the backup role without a grant on the copy, the script runs one
 `GRANT USAGE ON SCHEMA public` / `GRANT SELECT ON ALL TABLES IN SCHEMA public` to the backup role, as the drill role, right
@@ -271,13 +271,13 @@ dropped at the end of the run (and by the orphan sweep after a killed one). The 
 (BYPASSRLS): the script refuses to run otherwise, because both sides would count 0 rows.
 
 Orphans: the EXIT trap drops the throwaway database on every ending but SIGKILL (the command task's `timeoutMs` may send
-it). So each run starts by dropping databases named `marveen_drill_<14 digit UTC stamp>_<pid>` that the drill role OWNS and
+it). So each run starts by dropping databases named `fleet_drill_<14 digit UTC stamp>_<pid>` that the drill role OWNS and
 whose stamp is older than 24 hours; the summary line says how many. A younger one, and one of another owner, is never
-touched. By hand, as a superuser: `SELECT datname FROM pg_database WHERE datname LIKE 'marveen\_drill\_2%'`.
+touched. By hand, as a superuser: `SELECT datname FROM pg_database WHERE datname LIKE 'fleet\_drill\_2%'`.
 The drop is a plain `DROP DATABASE` first (PostgreSQL cancels an autovacuum worker the restore woke up), `WITH (FORCE)`
 only as the second try: the drill role is not a superuser and may not terminate an autovacuum worker.
 
-Security note: no existing role is widened. `marveen_owner` keeps its attributes; the new role has one extra attribute
+Security note: no existing role is widened. `fleet_owner` keeps its attributes; the new role has one extra attribute
 (CREATEDB) and, on the live database, only what PUBLIC gives every role (CONNECT), which reads nothing.
 
 ## The channel coordinator

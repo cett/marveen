@@ -155,7 +155,7 @@ let preexisting = new Set<string>()
 
 async function throwawayDatabases(): Promise<string[]> {
   const r = await live.pool.query<{ datname: string }>(
-    "SELECT datname FROM pg_database WHERE datname LIKE 'marveen\\_drill\\_2%' AND NOT datistemplate ORDER BY 1")
+    "SELECT datname FROM pg_database WHERE datname LIKE 'fleet\\_drill\\_2%' AND NOT datistemplate ORDER BY 1")
   return r.rows.map((x) => x.datname)
 }
 
@@ -632,7 +632,7 @@ describe('pg-restore-drill.sh', () => {
       '#!/usr/bin/env bash',
       `'${real}' "$@"`,
       'rc=$?',
-      `for a in "$@"; do case "$a" in 'CREATE DATABASE "marveen_drill_'*) kill -TERM "$PPID" ;; esac; done`,
+      `for a in "$@"; do case "$a" in 'CREATE DATABASE "fleet_drill_'*) kill -TERM "$PPID" ;; esac; done`,
       'exit "$rc"',
       '',
     ].join('\n'))
@@ -746,10 +746,10 @@ describe('pg-restore-drill.sh', () => {
 
   it('orphans: a 30 hour old throwaway database of the drill role is dropped at the start; a 1 hour old one, another owner\'s and a differently named one stay', async () => {
     const stamp = (hoursAgo: number): string => new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString().replace(/[-:T]/g, '').slice(0, 14)
-    const old = `marveen_drill_${stamp(30)}_90001`
-    const young = `marveen_drill_${stamp(1)}_90002`
-    const foreignOwner = `marveen_drill_${stamp(30)}_90003`
-    const otherName = `marveen_drill_notastamp_${suffix}`
+    const old = `fleet_drill_${stamp(30)}_90001`
+    const young = `fleet_drill_${stamp(1)}_90002`
+    const foreignOwner = `fleet_drill_${stamp(30)}_90003`
+    const otherName = `fleet_drill_notastamp_${suffix}`
     const created = [old, young, foreignOwner, otherName]
     try {
       for (const [name, owner] of [[old, DRILL], [young, DRILL], [foreignOwner, NOCREATEDB], [otherName, DRILL]] as const) {
@@ -765,6 +765,38 @@ describe('pg-restore-drill.sh', () => {
       expect(left).toEqual([young, foreignOwner, otherName].sort())
     } finally {
       for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`).catch(() => undefined)
+    }
+    expect(await leftovers()).toEqual([])
+  }, 120000)
+
+  it('orphans, the 24 hour boundary: a 23 hour old fleet_drill_ database stays and a 25 hour old one is dropped (the stamp is read from character 13, the fleet_drill_ prefix is 12 characters)', async () => {
+    const stamp = (hoursAgo: number): string => new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString().replace(/[-:T]/g, '').slice(0, 14)
+    const kept = `fleet_drill_${stamp(23)}_90011`
+    const dropped = `fleet_drill_${stamp(25)}_90012`
+    const created = [kept, dropped]
+    try {
+      for (const name of created) await adminSql(`CREATE DATABASE ${quote(name)} TEMPLATE template0 OWNER ${quote(DRILL)}`)
+      const r = runDrill(dumpSeeded)
+      expect(r.status, r.stderr).toBe(0)
+      const left = (await live.pool.query<{ datname: string }>('SELECT datname FROM pg_database WHERE datname = ANY($1)', [created])).rows.map((x) => x.datname)
+      expect(left).toEqual([kept])
+    } finally {
+      for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${quote(name)} WITH (FORCE)`).catch(() => undefined)
+    }
+    expect(await leftovers()).toEqual([])
+  }, 120000)
+
+  it('orphans: a database with the OLD marveen_drill_ prefix is never touched by the sweep, however old it is', async () => {
+    const stamp = (hoursAgo: number): string => new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString().replace(/[-:T]/g, '').slice(0, 14)
+    const oldPrefix = `marveen_drill_${stamp(48)}_90021`
+    try {
+      await adminSql(`CREATE DATABASE ${quote(oldPrefix)} TEMPLATE template0 OWNER ${quote(DRILL)}`)
+      const r = runDrill(dumpSeeded)
+      expect(r.status, r.stderr).toBe(0)
+      const left = (await live.pool.query<{ datname: string }>('SELECT datname FROM pg_database WHERE datname = $1', [oldPrefix])).rows.map((x) => x.datname)
+      expect(left).toEqual([oldPrefix])
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${quote(oldPrefix)} WITH (FORCE)`).catch(() => undefined)
     }
     expect(await leftovers()).toEqual([])
   }, 120000)

@@ -41,13 +41,13 @@ done
 [[ "$started" -eq 1 ]] || { echo "cluster did not start (see $ROOT/pg.log)"; exit 1; }
 PSQL=(psql -X -q -h 127.0.0.1 -p "$PORT" -U postgres)
 "${PSQL[@]}" -c 'CREATE DATABASE marveen' >/dev/null
-"${PSQL[@]}" -d marveen -c 'CREATE ROLE marveen_backup LOGIN BYPASSRLS' >/dev/null
-"${PSQL[@]}" -d marveen -c 'CREATE TABLE t (a int); INSERT INTO t VALUES (1),(2),(3); GRANT SELECT ON t TO marveen_backup' >/dev/null
+"${PSQL[@]}" -d marveen -c 'CREATE ROLE fleet_backup LOGIN BYPASSRLS' >/dev/null
+"${PSQL[@]}" -d marveen -c 'CREATE TABLE t (a int); INSERT INTO t VALUES (1),(2),(3); GRANT SELECT ON t TO fleet_backup' >/dev/null
 PASSFILE="$HOME_T/.pgpass-marveen-backup"
-printf '127.0.0.1:%s:marveen:marveen_backup:unused\n' "$PORT" > "$PASSFILE"
+printf '127.0.0.1:%s:marveen:fleet_backup:unused\n' "$PORT" > "$PASSFILE"
 chmod 600 "$PASSFILE"
 
-export PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen PG_DRILL_BACKUP_ROLE=marveen_backup
+export PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen PG_DRILL_BACKUP_ROLE=fleet_backup
 export PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" HOME="$HOME_T"
 # shellcheck source=/dev/null
 . "$HERE/lib/portable.sh"
@@ -97,7 +97,7 @@ if pg_restore_point_write "$BK" "$S2"; then fail "unknown role refused" "it wrot
   [[ ! -e "$BK/marveen-$S2.dump" && -z "$(ls -a "$BK" | grep "$S2" || true)" ]] && pass "unknown role: refused, no file under the new stamp" \
     || fail "unknown role" "files: $(ls -a "$BK" | tr '\n' ' ')"
 fi
-export PG_DRILL_BACKUP_ROLE=marveen_backup
+export PG_DRILL_BACKUP_ROLE=fleet_backup
 
 # backup.sh end to end in a temp copy of the repo: a dump beside the archive, dump retention, and a failed run that prunes nothing.
 REPO="$ROOT/repo"
@@ -108,7 +108,7 @@ printf '[]\n' > "$REPO/scheduled-tasks.json"   # something to archive, so the no
 run_backup() {
   (cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" FLEET_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_SECURITY_BIN=/usr/bin/false \
     SECRET_MOUNT_DIR="$ROOT/nomount" PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen \
-    PG_DRILL_BACKUP_ROLE=marveen_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" \
+    PG_DRILL_BACKUP_ROLE=fleet_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" \
     bash scripts/backup.sh 2>&1)
 }
 mkdir -p "$REPO/backups"; chmod 700 "$REPO/backups"
@@ -140,7 +140,7 @@ sleep 1
 BEFORE="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
 OUT="$(cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" FLEET_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_NOTIFY_CMD="$ROOT/notify.sh" \
   BACKUP_SECURITY_BIN=/usr/bin/false SECRET_MOUNT_DIR="$ROOT/nomount" PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen \
-  PG_DRILL_BACKUP_ROLE=marveen_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" bash scripts/backup.sh 2>&1)"; RC=$?
+  PG_DRILL_BACKUP_ROLE=fleet_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" bash scripts/backup.sh 2>&1)"; RC=$?
 AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
 [[ "$AFTER" -eq $((BEFORE + 1)) ]] && grep -q 'would be pruned' <<<"$OUT" \
   && pass "lowered count, many dumps: held and announced, nothing deleted" \
