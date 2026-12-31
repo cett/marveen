@@ -135,9 +135,6 @@
   "src/__tests__/reauth-healer-check-session.test.ts": {
     "require-await": 1
   },
-  "src/__tests__/recipe-migrate.test.ts": {
-    "require-await": 2
-  },
   "src/__tests__/remote-enroll-device-key.test.ts": {
     "require-await": 1
   },

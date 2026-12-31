@@ -53,9 +53,9 @@ mcp-catalog.local.json
 # Old rebuild prompts (keep V3 which is the current one)
 REBUILD_PROMPT.md
 REBUILD_PROMPT_V2.md
-SKOOL_*.md
-alkuszokatas_dashboard.md
-napindito-prompt.md
+private-*.md
+private-dashboard.md
+private-prompt.md
 scheduled-tasks.json
 claudeclaw.log
 

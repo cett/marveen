@@ -2,7 +2,7 @@
 // machine that a login is a global admin (role admin, tenant global) without opening the dashboard.
 // The formatter is tested here; the list command itself runs on PostgreSQL in src/__tests__/pg/dashboard-user-cli.pg.test.ts.
 import { describe, expect, it } from 'vitest'
-import { formatUserLine, formatTenant } from '../lib/dashboard-user-format.js'
+import { formatUserLine, formatTenant } from '../../src/dashboard-user/format.js'
 
 const CREATED = Date.UTC(2026, 9, 12, 8, 0, 0) / 1000
 

@@ -5,9 +5,7 @@
 // running tmux agents from /api/agents can be messaged", which would make a
 // well-behaved agent REFUSE a 'system/agent' address.
 //
-// Block mechanics (the repo's only managed-block precedent is
-// scripts/gitnexus/install-autorebuild.sh -- line-exact markers, replace
-// in place, append when absent):
+// Block mechanics (line-exact markers, replace in place, append when absent):
 //   - BEGIN/END are CONSTANT strings matched as whole lines. No variable
 //     substitution in markers, ever -- idempotency checks must stay exact.
 //   - A BEGIN without END is treated as corruption: log + abort, NEVER

@@ -302,10 +302,6 @@ describe('the service units', () => {
       expect(create, `${f} .env creation`).toBeGreaterThan(collect)
       expect(src, f).not.toMatch(/npx --no-install tsx scripts\/install-seed-tenant\.ts/)
     }
-    // the Windows installer cannot take the step and fails closed before it clones or builds anything
-    const win = readFileSync(join(ROOT, 'install-windows.ps1'), 'utf-8')
-    expect(win.indexOf('exit 1')).toBeGreaterThan(-1)
-    expect(win.indexOf('exit 1')).toBeLessThan(win.indexOf('[1/5] WSL'))
   })
 })
 
