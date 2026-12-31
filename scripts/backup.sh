@@ -4,7 +4,7 @@
 # The archive has two top-level groups so a restore is unambiguous about
 # where each file belongs (see docs/user-guide/en/22-operations.md, "Backup and restore"):
 #
-#   THE DATABASE IS NOT IN THE ARCHIVE. The data lives in PostgreSQL; its restore point is marveen-<stamp>.dump, written
+#   THE DATABASE IS NOT IN THE ARCHIVE. The data lives in PostgreSQL; its restore point is fleet-<stamp>.dump, written
 #   by this script beside the archive on a PostgreSQL install (scripts/pg-restore-point.sh). A run without it exits 4
 #   (docs/user-guide/en/22-operations.md). An install that still holds a SQLite database and is not configured for
 #   PostgreSQL is refused (exit 2): back it up from the last-sqlite-build tag.
@@ -272,7 +272,7 @@ database_step() {
     else
       DUMP_STATUS="failed"
       echo "backup: ERROR -- NO DATABASE DUMP in this run: ${PG_DUMP_REASON}. The archive was written; this run does not back up the database. Nothing is pruned in this run." >&2
-      echo "backup: FIX -- provision the backup role and its passfile (~/.pgpass-marveen-backup, mode 0600), then run backup.sh again. See docs/user-guide/en/22-operations.md, 'Backup and restore on a PostgreSQL install'." >&2
+      echo "backup: FIX -- provision the backup role and its passfile (~/.pgpass-fleet-backup, mode 0600), then run backup.sh again. See docs/user-guide/en/22-operations.md, 'Backup and restore on a PostgreSQL install'." >&2
     fi
     umask "${OLD_UMASK}"
   fi
@@ -376,7 +376,7 @@ echo "backup: wrote ${ARCHIVE} (${ARCHIVE_BYTES} bytes)"
 echo "backup: sha256 ${CHECKSUM}"
 if [[ "${PG_CONFIGURED}" -eq 1 ]]; then
   # The archive still does not hold the database (its MANIFEST says so); the dump is the separate file beside it.
-  echo "backup: NOTICE -- this install is configured for PostgreSQL. The database is NOT in this archive; its dump is the separate file marveen-<stamp>.dump beside it. Copy both off the machine (operator's duty)." >&2
+  echo "backup: NOTICE -- this install is configured for PostgreSQL. The database is NOT in this archive; its dump is the separate file fleet-<stamp>.dump beside it. Copy both off the machine (operator's duty)." >&2
 fi
 database_step
 
@@ -403,15 +403,15 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 # So a new or lower count is announced once, then prunes on the next run at least 6 h later, and from then on it is the applied
 # count: later runs prune daily without a notice. A lower count that deletes nothing (T = 0) is not recorded, so its first real
 # deletion is held. The daily rotation (K = A, one new archive, one old one out) is the second row.
-# The database dumps this script wrote: exactly marveen-<YYYYMMDD>-<HHMMSS>.dump, newest first (the fixed-width stamp sorts
-# by name). A dump placed by hand (marveen-before-migration.dump) never matches: it is neither counted nor pruned. Always
+# The database dumps this script wrote: exactly fleet-<YYYYMMDD>-<HHMMSS>.dump, newest first (the fixed-width stamp sorts
+# by name). A dump placed by hand (fleet-before-migration.dump) never matches: it is neither counted nor pruned. Always
 # succeeds, also when there is no dump at all (set -o pipefail must not abort a run that has none).
 list_own_dumps() {
   local f base
-  for f in "${BACKUP_DIR}"/marveen-*.dump; do
+  for f in "${BACKUP_DIR}"/fleet-*.dump; do
     [[ -f "${f}" ]] || continue
     base="${f##*/}"
-    if [[ "${base}" =~ ^marveen-[0-9]{8}-[0-9]{6}\.dump$ ]]; then
+    if [[ "${base}" =~ ^fleet-[0-9]{8}-[0-9]{6}\.dump$ ]]; then
       printf '%s\n' "${f}"
     fi
   done | sort -r

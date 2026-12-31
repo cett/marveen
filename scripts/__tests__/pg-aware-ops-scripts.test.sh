@@ -89,12 +89,12 @@ done
 
 # P1b: the newest nightly dump is named with its age; a probe dump and a foreign file never are
 DUMPS="$ROOT/dumps"; mkdir -p "$DUMPS"
-touch -t 202611260330 "$DUMPS/marveen-20261126-033014.dump"
-touch -t 202611270330 "$DUMPS/marveen-20261127-033014.dump"
-touch "$DUMPS/marveen-probe-20261128.dump" "$DUMPS/notes.txt"
+touch -t 202611260330 "$DUMPS/fleet-20261126-033014.dump"
+touch -t 202611270330 "$DUMPS/fleet-20261127-033014.dump"
+touch "$DUMPS/fleet-probe-20261128.dump" "$DUMPS/notes.txt"
 R="$(mk_install p1b)"
 EXTRA_ENV="PG_DRILL_DUMP_DIR=$DUMPS" run_in "$R" env pre-modify-backup.sh p1b
-if grep -qE 'newest dump: marveen-20261127-033014\.dump \([0-9]+ h old\)' <<<"$OUT"; then pass "P1b: the newest nightly dump is named with its age"; else fail "P1b newest dump" "marveen-20261127-033014.dump (N h old)" "$(grep 'dump' <<<"$OUT" | head -2 | tr '\n' '|')"; fi
+if grep -qE 'newest dump: fleet-20261127-033014\.dump \([0-9]+ h old\)' <<<"$OUT"; then pass "P1b: the newest nightly dump is named with its age"; else fail "P1b newest dump" "fleet-20261127-033014.dump (N h old)" "$(grep 'dump' <<<"$OUT" | head -2 | tr '\n' '|')"; fi
 if ! grep -q 'probe' <<<"$OUT"; then pass "P1b: a probe dump is never named"; else fail "P1b probe" "no probe name" "named"; fi
 # P1c: no dump at all
 R="$(mk_install p1c)"

@@ -66,7 +66,7 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 
 3. `pg_hba.conf`, only if `preflight` named a line: keep a copy, edit, `SELECT pg_reload_conf();`, then
    `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL;` must return nothing.
-4. New passfiles with the new role and database names. Keep the old files. The passwords do not change.
+4. New passfiles with the new role and database names. Keep the old files. The passwords do not change. The two passfile names are `~/.pgpass-fleet-backup` (the backup role, read by `backup.sh`, `pre-modify-backup.sh` and the restore point) and `~/.pgpass-fleet-drill` (the drill role, read by `pg-restore-drill.sh`); the default database is `fleet`. The scripts check these files and never open them; create them by hand, mode `0600`. The old `~/.pgpass-marveen-*` files stay until the window is closed.
 5. `.env`: keep a copy, then change the database URLs and keys.
 6. One login per role with a passfile; all of them must succeed (skip the last one when there is no drill role).
 

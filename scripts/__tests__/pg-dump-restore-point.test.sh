@@ -20,8 +20,8 @@
 #   D9  client and server majors differ (pg_dump 15, server 16): exit 1, the message names the versions, no dump
 #   D10 --pg-dump on a SQLite install: exit 1, the refusal names the reason, no pg_dump run, no snapshot directory
 #   D11 time limit: a pg_dump that runs past PG_DUMP_TIMEOUT_SECS is stopped: exit 1, no partial dump
-#   D21 SIGTERM while pg_dump runs: the run fails, no marveen-pg.dump and no sidecar are left (hidden files may remain)
-#   D22 no connection override: psql and pg_dump use 127.0.0.1, 5432, database marveen, role fleet_backup
+#   D21 SIGTERM while pg_dump runs: the run fails, no fleet-pg.dump and no sidecar are left (hidden files may remain)
+#   D22 no connection override: psql and pg_dump use 127.0.0.1, 5432, database fleet, role fleet_backup
 #   D23 the default time limit is not 1 s: a dump that takes 3 s finishes with no override
 #
 # Run: bash scripts/__tests__/pg-dump-restore-point.test.sh
@@ -95,7 +95,7 @@ pg_calls() { grep -c "^pg_dump" "$PG_LOG" 2>/dev/null || true; }
 # the dump itself (-Fc), not the version probes (pg_dump --version) that come before it
 dump_runs() { grep -c -- "-Fc" "$PG_LOG" 2>/dev/null || true; }
 # every file a failed run can leave: the dump, its sidecar, the temporary names (hidden) and the stderr file (hidden)
-dump_files() { find "$1" \( -name 'marveen-pg.dump*' -o -name '.marveen-pg.dump*' -o -name '.pg-dump.err' \) 2>/dev/null | wc -l | tr -d ' '; }
+dump_files() { find "$1" \( -name 'fleet-pg.dump*' -o -name '.fleet-pg.dump*' -o -name '.pg-dump.err' \) 2>/dev/null | wc -l | tr -d ' '; }
 # lines_missing <regex> <fixed>...: the log lines that match the regex and lack one of the fixed strings
 lines_missing() {
   local re="$1"; shift
@@ -136,12 +136,12 @@ if [[ $RC -ne 0 ]] && grep -q 'pg_restore cannot list' <<<"$OUT" && [[ "$(dump_f
 
 R="$(mk_install d6)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}"); run_pg "$R" d6 --pg-dump
-DUMP="$(ls -1 "$R"/store/backups/*-d6/marveen-pg.dump 2>/dev/null | head -1)"
+DUMP="$(ls -1 "$R"/store/backups/*-d6/fleet-pg.dump 2>/dev/null | head -1)"
 if [[ $RC -eq 0 && -f "$DUMP" ]]; then pass "D6: success: exit 0, the dump is there"; else fail "D6 success" "exit 0 and a dump" "exit $RC"; fi
 MODE="$(stat -c '%a' "$DUMP" 2>/dev/null || stat -f '%Lp' "$DUMP" 2>/dev/null || true)"  # GNU first: on Linux, stat -f is filesystem status
 if [[ -n "$DUMP" && "$MODE" == 600 ]]; then pass "D6: the dump is mode 0600"; else fail "D6 mode" "600" "$MODE"; fi
 # the path in the sidecar is the script's own (physical, pwd -P) path: /var and /private/var name the same directory on macOS
-PHYS_DUMP="$(cd "$(dirname "$DUMP")" && pwd -P)/marveen-pg.dump"
+PHYS_DUMP="$(cd "$(dirname "$DUMP")" && pwd -P)/fleet-pg.dump"
 if [[ -f "$DUMP.sha256" ]] && [[ "$(awk '{print $1}' "$DUMP.sha256")" == "$(shasum -a 256 "$DUMP" | awk '{print $1}')" ]] && [[ "$(awk '{print $2}' "$DUMP.sha256")" == "$PHYS_DUMP" ]]; then
   pass "D6: the sidecar is '<sha256>  <path>' and matches"; else fail "D6 sidecar" "matching sha256 and the full path" "$(cat "$DUMP.sha256" 2>/dev/null)"; fi
 if [[ "$(tail -n 1 <<<"$OUT")" == *'-- DATABASE INCLUDED (pg_dump, '*', sha256 '????????????')' ]]; then
@@ -180,10 +180,10 @@ if [[ $RC -ne 0 ]] && grep -q 'backup FAILED' <<<"$OUT" && [[ "$(dump_files "$R/
 
 # D12: no override: the default passfile is the backup role's, under HOME
 R="$(mk_install d12)"; : > "$PG_LOG"
-cp "$ROOT/pgpass-ok" "$ROOT/home/.pgpass-marveen-backup"; chmod 600 "$ROOT/home/.pgpass-marveen-backup"
+cp "$ROOT/pgpass-ok" "$ROOT/home/.pgpass-fleet-backup"; chmod 600 "$ROOT/home/.pgpass-fleet-backup"
 OUT="$(cd "$R" && env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECRET_MOUNT_DIR="$ROOT/nomount" PG_LOG="$PG_LOG" \
   PG_DRILL_BIN_DIR="$ROOT/pgbin" FLEET_PG_CONFIGURED=1 bash scripts/pre-modify-backup.sh --pg-dump d12 2>&1 < /dev/null)"; RC=$?
-if [[ $RC -eq 0 ]] && grep -qF "PGPASSFILE=$ROOT/home/.pgpass-marveen-backup" "$PG_LOG"; then
+if [[ $RC -eq 0 ]] && grep -qF "PGPASSFILE=$ROOT/home/.pgpass-fleet-backup" "$PG_LOG"; then
   pass "D12: no override: the default passfile is the backup role's under HOME"; else fail "D12 default passfile" "exit 0 and PGPASSFILE under HOME" "exit $RC: $(head -c 160 <<<"$OUT")"; fi
 
 # D13 (F1): a failed run does not rotate: ten older snapshots and the failed one, eleven, all remain
@@ -241,7 +241,7 @@ EXTRA=("${PG[@]}" PGDUMP_VERSION=15.8 PGRESTORE_VERSION=16.4); run_pg "$R" d20 -
 if [[ $RC -ne 0 ]] && grep -q 'the client is PostgreSQL 15' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 && "$(dump_runs)" == 0 ]]; then
   pass "D20: pg_dump 15, pg_restore 16, server 16: exit $RC, the pg_dump client refused on its own, no dump"; else fail "D20 pg_dump major alone" "non-zero, client 15 named, no dump" "exit $RC: $(tail -n 2 <<<"$OUT" | tr '\n' '|')"; fi
 
-# D21 (SIGTERM): the run is killed while pg_dump writes. No marveen-pg.dump and no sidecar may be left: the dump takes its
+# D21 (SIGTERM): the run is killed while pg_dump writes. No fleet-pg.dump and no sidecar may be left: the dump takes its
 # final name only after it is verified, and the sidecar is in place first. Hidden temporary files may remain.
 R="$(mk_install d21)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 ( cd "$R" && exec env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECRET_MOUNT_DIR="$ROOT/nomount" \
@@ -249,20 +249,20 @@ R="$(mk_install d21)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
     FLEET_PG_CONFIGURED=1 PGDUMP_SLEEP=4 bash scripts/pre-modify-backup.sh --pg-dump d21 ) > "$ROOT/d21.out" 2>&1 < /dev/null &
 KPID=$!
 # wait until the dump is being written (its temporary file, or a dump under the final name, which a wrong order would give)
-for _ in $(seq 1 100); do find "$R/store/backups" \( -name '.marveen-pg.dump.partial' -o -name 'marveen-pg.dump' \) 2>/dev/null | grep -q . && break; sleep 0.1; done
+for _ in $(seq 1 100); do find "$R/store/backups" \( -name '.fleet-pg.dump.partial' -o -name 'fleet-pg.dump' \) 2>/dev/null | grep -q . && break; sleep 0.1; done
 ALIVE=0; kill -0 "$KPID" 2>/dev/null && ALIVE=1   # the script is still inside pg_dump: the kill is a real mid-dump kill
 kill -TERM "$KPID" 2>/dev/null; wait "$KPID"; KRC=$?
-KILLED_DUMP="$(find "$R/store/backups" -name 'marveen-pg.dump' -o -name 'marveen-pg.dump.sha256' 2>/dev/null | wc -l | tr -d ' ')"
+KILLED_DUMP="$(find "$R/store/backups" -name 'fleet-pg.dump' -o -name 'fleet-pg.dump.sha256' 2>/dev/null | wc -l | tr -d ' ')"
 if [[ "$ALIVE" == 1 && "$KRC" -ne 0 && "$KILLED_DUMP" == 0 ]]; then
-  pass "D21: SIGTERM during pg_dump: exit $KRC, no marveen-pg.dump and no sidecar left"; else fail "D21 SIGTERM" "alive mid-dump, non-zero exit, no marveen-pg.dump or sidecar" "alive $ALIVE, exit $KRC, final-name files $KILLED_DUMP"; fi
+  pass "D21: SIGTERM during pg_dump: exit $KRC, no fleet-pg.dump and no sidecar left"; else fail "D21 SIGTERM" "alive mid-dump, non-zero exit, no fleet-pg.dump or sidecar" "alive $ALIVE, exit $KRC, final-name files $KILLED_DUMP"; fi
 
 # D22: no connection override: the defaults are 127.0.0.1, 5432, database marveen and role fleet_backup, on both the
 # psql line and the pg_dump line
 R="$(mk_install d22)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 EXTRA=("${PG[@]}"); run_pg "$R" d22 --pg-dump
-DEF_N="$(grep -c -F -- "-h 127.0.0.1 -p 5432 -U fleet_backup -d marveen " "$PG_LOG")"
+DEF_N="$(grep -c -F -- "-h 127.0.0.1 -p 5432 -U fleet_backup -d fleet " "$PG_LOG")"
 if [[ $RC -eq 0 && "$DEF_N" -ge 2 ]]; then
-  pass "D22: the defaults are 127.0.0.1, 5432, fleet_backup and marveen, on the psql and the pg_dump line"; else fail "D22 defaults" "the default host, port, role and database on both lines" "exit $RC, matching lines $DEF_N"; fi
+  pass "D22: the defaults are 127.0.0.1, 5432, fleet_backup and fleet, on the psql and the pg_dump line"; else fail "D22 defaults" "the default host, port, role and database on both lines" "exit $RC, matching lines $DEF_N"; fi
 
 # D23: the default time limit is not 1 s: a dump that takes 3 s finishes with no override of the limit
 R="$(mk_install d23)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"

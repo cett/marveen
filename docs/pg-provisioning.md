@@ -84,7 +84,7 @@ Three passwords, each with one home:
 |----------|---------------|----------------|
 | superuser | the cluster's superuser | the password manager only |
 | owner | `fleet_owner` (schema changes only) | the password manager only |
-| shared | `fleet_app`, `fleet_backup`, `fleet_drill` | `FLEET_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
+| shared | `fleet_app`, `fleet_backup`, `fleet_drill` | `FLEET_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-fleet-backup` and `~/.pgpass-fleet-drill` (both mode `0600`) |
 
 The three roles keep their own rights; only the password is shared. A rotation of the shared password touches three roles and three files, and a partial change makes the nightly dump or the restore drill fail without a visible error, so the change is done in one step (see Rotation). The serving role has no line in `~/.pgpass`: a fourth place to change would be one more chance to miss one.
 
@@ -121,7 +121,7 @@ host    replication  all   ::1/128        scram-sha-256
 Rotation happens on suspicion or after an incident; there is no calendar. For the shared password, in one window:
 
 1. `\password` for `fleet_app`, `fleet_backup` and `fleet_drill`, with the new password.
-2. Change the three places: `FLEET_PG_URL` in `.env`, `~/.pgpass-marveen-backup`, `~/.pgpass-marveen-drill`.
+2. Change the three places: `FLEET_PG_URL` in `.env`, `~/.pgpass-fleet-backup`, `~/.pgpass-fleet-drill`.
 3. Restart the dashboard and the coordinator.
 4. Before closing the window, run one manual dump and one restore drill.
 
@@ -145,7 +145,7 @@ Run in the agreed window, in this order, and stop at the first failure:
 2. One agent write: an agent saves a memory or a kanban card, and reads it back.
 3. A manual dump with the backup role, from its password file.
 4. The restore drill: `scripts/pg-restore-drill.sh` against that dump.
-5. Passwordless access refused: `psql -h 127.0.0.1 -U fleet_app -d marveen -w` exits with an error, because `-w` never prompts and the role now needs a password.
+5. Passwordless access refused: `psql -h 127.0.0.1 -U fleet_app -d fleet -w` exits with an error, because `-w` never prompts and the role now needs a password.
 
 ## The migration run
 
@@ -245,13 +245,13 @@ CREATE EXTENSION unaccent;
 ALTER DATABASE fleet_drill_tpl IS_TEMPLATE true;
 ```
 
-3. The drill role's password file, outside the repository, owner-only: `~/.pgpass-marveen-drill`, mode `0600`, one line
+3. The drill role's password file, outside the repository, owner-only: `~/.pgpass-fleet-drill`, mode `0600`, one line
    `127.0.0.1:5432:*:fleet_drill:<drill-password>` (the database field is `*` because the throwaway name changes every run).
-   The backup role's file (`~/.pgpass-marveen-backup`) is the one the nightly dump already uses, with ONE requirement: its
+   The backup role's file (`~/.pgpass-fleet-backup`) is the one the nightly dump already uses, with ONE requirement: its
    database field (3rd field) must be `*`, not `marveen`. The script connects as the backup role to the throwaway database,
    whose name changes every run, and libpq knows only a complete `*` there (no `fleet_drill_*`); the nightly dump works
    with `*` as well. The script tries the template database with the backup role before it creates anything and names this
-   fix when it fails. Check the field without reading the password: `awk -F: '{print $3}' ~/.pgpass-marveen-backup`.
+   fix when it fails. Check the field without reading the password: `awk -F: '{print $3}' ~/.pgpass-fleet-backup`.
 The dump is restored with `--no-owner --no-acl` (no owner, grant or default privilege is replayed, so no other role has to
 exist, and the drill role needs no membership in `fleet_owner`: the dump's `ALTER DEFAULT PRIVILEGES FOR ROLE
 fleet_owner` entries are not replayed). Row-level security and policies are restored with the schema. Both sides are counted
@@ -304,14 +304,14 @@ The override `FLEET_PG_ALLOW_NEWER_DATABASE=1` lets the process start on a datab
 `store/backups/<timestamp>-<label>/` before a change. The flag is opt-in: without it the script does what it did before, and
 the nightly dump and the weekly drill are unchanged.
 
-It needs nothing new. It uses the backup role's passfile (`~/.pgpass-marveen-backup`, mode 0600, the one the nightly dump and
+It needs nothing new. It uses the backup role's passfile (`~/.pgpass-fleet-backup`, mode 0600, the one the nightly dump and
 the drill already use) and the drill's connection settings (`PG_DRILL_HOST`, `PG_DRILL_PORT`, `PG_DRILL_DB`,
 `PG_DRILL_BIN_DIR`). A passfile that is not mode 0600 is refused. The passfile is never read or printed.
 
 The dump is verified with `pg_restore -l` and carries a sha256 sidecar. If the dump cannot be made and verified, the script
 exits non-zero with `backup FAILED: no restore point (<reason>)` and removes the partial dump. A run that is killed by a signal
-(a timeout of the caller, Ctrl-C) leaves at most a hidden temporary file (`.marveen-pg.dump.partial`, `.pg-dump.err`): a
-`marveen-pg.dump` never exists without its sidecar, because the dump takes its final name only after it is verified and its
+(a timeout of the caller, Ctrl-C) leaves at most a hidden temporary file (`.fleet-pg.dump.partial`, `.pg-dump.err`): a
+`fleet-pg.dump` never exists without its sidecar, because the dump takes its final name only after it is verified and its
 sidecar is in place. Remove such a hidden file by hand; the next run uses a new snapshot directory. A successful run ends with
 `DATABASE INCLUDED (pg_dump, <size>, sha256 <prefix>)`.
 

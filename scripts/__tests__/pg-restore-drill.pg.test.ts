@@ -103,7 +103,7 @@ function passfile(name: string, role: string, password: string, mode = 0o600, da
 function makeDump(opts: { ageHours?: number; name?: string; sidecar?: 'ok' | 'wrong' | 'none' } = {}): string {
   const dir = mkdtempSync(join(work, 'dumps-'))
   dumpDirs.push(dir)
-  const file = join(dir, opts.name ?? 'marveen-20261127-033014.dump')
+  const file = join(dir, opts.name ?? 'fleet-20261127-033014.dump')
   const r = spawnSync('pg_dump', ['-Fc', '-h', host, '-p', port, '-U', PG_TEST_BACKUP_ROLE, '-d', live.name, '-f', file], {
     env: { PATH: toolPath, PGPASSFILE: backupPass },
     encoding: 'utf8',
@@ -257,7 +257,7 @@ describe('pg-restore-drill.sh', () => {
     expect(r.status).toBe(0)
     expect(lastLine(r.stdout)).not.toContain('(restored 0 rows')
     expect(r.stdout.trim().split('\n')).toHaveLength(1)
-    expect(lastLine(r.stdout)).toMatch(/^pg-restore-drill: OK marveen-20261127-033014\.dump -- 3 of 3 tables match \(restored \d+ rows, live \d+ rows\)$/)
+    expect(lastLine(r.stdout)).toMatch(/^pg-restore-drill: OK fleet-20261127-033014\.dump -- 3 of 3 tables match \(restored \d+ rows, live \d+ rows\)$/)
     expect(await leftovers()).toEqual([])
   }, 90000)
 
@@ -290,7 +290,7 @@ describe('pg-restore-drill.sh', () => {
       const r = runDrill(dumpSeeded)
       expect(r.status).toBe(0)
       expect(r.stderr).toBe('')
-      expect(lastLine(r.stdout)).toMatch(/^pg-restore-drill: OK marveen-20261127-033014\.dump -- 3 of 3 tables match \(restored \d+ rows, live \d+ rows\) -- drift: memories -2$/)
+      expect(lastLine(r.stdout)).toMatch(/^pg-restore-drill: OK fleet-20261127-033014\.dump -- 3 of 3 tables match \(restored \d+ rows, live \d+ rows\) -- drift: memories -2$/)
       expect(await leftovers()).toEqual([])
     } finally {
       await resetMemories()
@@ -403,7 +403,7 @@ describe('pg-restore-drill.sh', () => {
       const r = runDrill(dumpSeeded)
       expect(r.status).toBe(1)
       expect(r.stdout).toBe('')
-      expect(lastLine(r.stderr)).toMatch(/^pg-restore-drill: FAIL -- marveen-20261127-033014\.dump: 2 of 3 tables match -- memories: live shrank: restored 5 > live 2 by more than 2$/)
+      expect(lastLine(r.stderr)).toMatch(/^pg-restore-drill: FAIL -- fleet-20261127-033014\.dump: 2 of 3 tables match -- memories: live shrank: restored 5 > live 2 by more than 2$/)
       expect(await leftovers()).toEqual([])
     } finally {
       await resetMemories()
@@ -438,7 +438,7 @@ describe('pg-restore-drill.sh', () => {
       const r = runDrill(dumpSeeded, { PG_DRILL_TOL_ABS: '0', PG_DRILL_TOL_PCT: '0' })
       expect(r.status).toBe(1)
       expect(r.stdout).toBe('')
-      expect(lastLine(r.stderr)).toMatch(/^pg-restore-drill: FAIL -- marveen-20261127-033014\.dump: 2 of 3 tables match -- memories: live 6 is ahead of restored 5 by more than 0$/)
+      expect(lastLine(r.stderr)).toMatch(/^pg-restore-drill: FAIL -- fleet-20261127-033014\.dump: 2 of 3 tables match -- memories: live 6 is ahead of restored 5 by more than 0$/)
       expect(await leftovers()).toEqual([])
     } finally {
       await live.pool.query("DELETE FROM memories WHERE content LIKE 'ahead-%'")
@@ -508,10 +508,20 @@ describe('pg-restore-drill.sh', () => {
     expect(lastLine(r.stdout)).not.toContain('(restored 0 rows')
   }, 90000)
 
+  it('FAIL: a folder whose only dump has the OLD prefix fails and names it: make a fresh dump, do not rename the old one', () => {
+    const dir = makeDump({ name: 'marveen-20261127-033014.dump' })
+    const r = runDrill(dir)
+    expect(r.status).toBe(1)
+    expect(r.stdout).toBe('')
+    expect(lastLine(r.stderr)).toContain('found the old-prefix dump marveen-20261127-033014.dump, which is not drilled')
+    expect(lastLine(r.stderr)).toContain('make a fresh dump with backup.sh, do not rename it')
+    expect(lastLine(r.stderr)).not.toMatch(/ OK /)
+  })
+
   it('FAIL: a dump older than 36 hours; a 30 hour old one passes', async () => {
     const stale = runDrill(makeDump({ ageHours: 40 }))
     expect(stale.status).toBe(1)
-    expect(lastLine(stale.stderr)).toBe('pg-restore-drill: FAIL -- the newest dump (marveen-20261127-033014.dump) is older than 36 hours: the nightly dump has stopped')
+    expect(lastLine(stale.stderr)).toBe('pg-restore-drill: FAIL -- the newest dump (fleet-20261127-033014.dump) is older than 36 hours: the nightly dump has stopped')
     const fresh = runDrill(makeDump({ ageHours: 30 }))
     expect(fresh.status).toBe(0)
   }, 120000)
@@ -519,20 +529,20 @@ describe('pg-restore-drill.sh', () => {
   it('FAIL: a sidecar that does not match, and a dump with no sidecar', () => {
     const wrong = runDrill(makeDump({ sidecar: 'wrong' }))
     expect(wrong.status).toBe(1)
-    expect(lastLine(wrong.stderr)).toContain('sha256 of marveen-20261127-033014.dump does not match its sidecar')
+    expect(lastLine(wrong.stderr)).toContain('sha256 of fleet-20261127-033014.dump does not match its sidecar')
     const none = runDrill(makeDump({ sidecar: 'none' }))
     expect(none.status).toBe(1)
     expect(lastLine(none.stderr)).toContain('has no .sha256 sidecar')
   }, 120000)
 
-  it('FAIL: no dump at all, and a probe dump (marveen-probe-*.dump) is never drilled', () => {
+  it('FAIL: no dump at all, and a probe dump (fleet-probe-*.dump) is never drilled', () => {
     const empty = mkdtempSync(join(work, 'empty-'))
     const none = runDrill(empty)
     expect(none.status).toBe(1)
-    expect(lastLine(none.stderr)).toMatch(/^pg-restore-drill: FAIL -- no dump marveen-<date>-<time>\.dump in /)
-    const probe = runDrill(makeDump({ name: 'marveen-probe-20261126.dump' }))
+    expect(lastLine(none.stderr)).toMatch(/^pg-restore-drill: FAIL -- no dump fleet-<date>-<time>\.dump in /)
+    const probe = runDrill(makeDump({ name: 'fleet-probe-20261126.dump' }))
     expect(probe.status).toBe(1)
-    expect(lastLine(probe.stderr)).toContain('no dump marveen-<date>-<time>.dump')
+    expect(lastLine(probe.stderr)).toContain('no dump fleet-<date>-<time>.dump')
   }, 120000)
 
   it('FAIL: each missing precondition is named and nothing is created', async () => {

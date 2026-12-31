@@ -4,7 +4,7 @@
 # Usage: bash scripts/pg-restore-drill.sh
 #
 # What it does, in order:
-#   1. takes the newest marveen-<date>-<time>.dump in ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups} and in the backups directory
+#   1. takes the newest fleet-<date>-<time>.dump in ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups} and in the backups directory
 #      (scripts/pg-drill-pick-dump.sh; PG_DRILL_DUMP_DIR set means that directory only) and fails when there is none,
 #      when it is older than 36 hours (the nightly dump has stopped), when its .sha256 sidecar is missing or does not
 #      match, or when pg_restore cannot list it;
@@ -35,8 +35,8 @@
 #
 # Credentials never appear on a command line (ps shows argv) and are never printed: libpq reads them from PGPASSFILE
 # files outside the repository, the same way the nightly dump does (command task nightly-pg-dump):
-#   backup role: ${PG_DRILL_BACKUP_PASSFILE:-$HOME/.pgpass-marveen-backup}   (exists, the nightly dump uses it)
-#   drill role:  ${PG_DRILL_PASSFILE:-$HOME/.pgpass-marveen-drill}     (new, mode 0600, one line:
+#   backup role: ${PG_DRILL_BACKUP_PASSFILE:-$HOME/.pgpass-fleet-backup}   (exists, the nightly dump uses it)
+#   drill role:  ${PG_DRILL_PASSFILE:-$HOME/.pgpass-fleet-drill}     (new, mode 0600, one line:
 #                127.0.0.1:5432:*:fleet_drill:<drill-password>   the database field is * because the throwaway
 #                database name changes every run)
 # The BACKUP role's file must have * in its database field too, for the same reason: the script connects as the backup
@@ -80,13 +80,13 @@ MAX_AGE_MIN="${PG_DRILL_MAX_AGE_MIN:-2160}"
 BIN_DIR="${PG_DRILL_BIN_DIR-/opt/homebrew/opt/postgresql@16/bin}"
 HOST="${PG_DRILL_HOST:-127.0.0.1}"
 PORT="${PG_DRILL_PORT:-5432}"
-LIVE_DB="${PG_DRILL_DB:-marveen}"
+LIVE_DB="${PG_DRILL_DB:-fleet}"
 MAINT_DB="${PG_DRILL_MAINT_DB:-postgres}"
 DRILL_ROLE="${PG_DRILL_ROLE:-fleet_drill}"
 BACKUP_ROLE="${PG_DRILL_BACKUP_ROLE:-fleet_backup}"
 TEMPLATE_DB="${PG_DRILL_TEMPLATE:-fleet_drill_tpl}"
-DRILL_PASSFILE="${PG_DRILL_PASSFILE:-${HOME}/.pgpass-marveen-drill}"
-BACKUP_PASSFILE="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
+DRILL_PASSFILE="${PG_DRILL_PASSFILE:-${HOME}/.pgpass-fleet-drill}"
+BACKUP_PASSFILE="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-fleet-backup}"
 TOL_ABS="${PG_DRILL_TOL_ABS:-2}"
 TOL_PCT="${PG_DRILL_TOL_PCT:-10}"
 # The fixed list of key tables: the ones whose loss would hurt first, each populated on a live install.
@@ -177,7 +177,7 @@ for v in "${TOL_ABS}" "${TOL_PCT}" "${MAX_AGE_MIN}"; do
 done
 
 # --- 1. the dump -------------------------------------------------------------------------------------------------------
-# marveen-<date>-<time>.dump only: a probe dump (marveen-probe-*.dump) or any other file must never be drilled.
+# fleet-<date>-<time>.dump only: a probe dump (fleet-probe-*.dump) or any other file must never be drilled.
 if [[ -n "${PG_DRILL_DUMP_DIR:-}" ]]; then
   PICK_DIRS=("${DUMP_DIR}")
 else
@@ -185,10 +185,23 @@ else
 fi
 PICK_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg-drill-pick-dump.sh"
 NEWEST="$(bash "${PICK_SCRIPT}" "${PICK_DIRS[@]}" || true)"
+# No dump is found: say so, and name an old-prefix dump when one sits there. A marveen-*.dump is never drilled (its roles are the
+# old ones); the message tells the operator to make a fresh dump, not to rename the old file, so it cannot pass as a fleet dump.
+no_dump_message() {
+  local d old=""
+  for d in "$@"; do
+    for f in "${d}"/marveen-*.dump; do [[ -e "${f}" ]] && { old="${f}"; break 2; }; done
+  done
+  if [[ -n "${old}" ]]; then
+    echo "no dump fleet-<date>-<time>.dump in $*; found the old-prefix dump $(basename "${old}"), which is not drilled (it names the old roles): make a fresh dump with backup.sh, do not rename it"
+  else
+    echo "no dump fleet-<date>-<time>.dump in $*"
+  fi
+}
 if [[ -z "${PG_DRILL_DUMP_DIR:-}" ]]; then
-  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR} or ${BACKUP_DUMP_DIR}"
+  [[ -n "${NEWEST}" ]] || fail "$(no_dump_message "${DUMP_DIR}" "${BACKUP_DUMP_DIR}")"
 else
-  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR}"
+  [[ -n "${NEWEST}" ]] || fail "$(no_dump_message "${DUMP_DIR}")"
 fi
 DUMP_NAME="$(basename "${NEWEST}")"
 if [[ -n "$(find "${NEWEST}" -mmin "+${MAX_AGE_MIN}" 2>/dev/null)" ]]; then
