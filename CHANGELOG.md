@@ -21,9 +21,16 @@ Earlier entries are in the git history of this file.
 - **[API]** On `GET /api/v1/memories` the `agent_id` query parameter is deprecated; use `agent`.
 - **[API]** On `POST /api/v1/memories` the `tier` body field is deprecated; use `category`.
 
+### The product is now called Fleetward
+
+- The display name in `product.json` is `Fleetward`. `BOT_NAME` and `BRAND_NAME` in `.env` still go before it, so a configured name stays; an install without them shows the new name after the update.
+- The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again keeps the configured name.
+- Installing on Windows (WSL 2) does not work at the moment and is not supported.
+- The README, the banner and the documentation are renewed.
+
 ### The application takes its visible name from `product.json`
 
-`product.json` at the repository root now holds the display name and the repository URL; the values are unchanged. The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
+`product.json` at the repository root now holds the display name and the repository URL (the new name is described above). The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
 
 - **[API]** The suggested download file names are now `fleet-agent-<name>.tar.gz` (one agent) and `fleet-export.tar.gz` (the fleet). Bundles exported earlier import as before: the file name plays no part in the import.
 - **[API]** The OpenAPI title is `Fleet Dashboard API`. No path, schema or token name changes.
