@@ -33,6 +33,12 @@ describe('detectsUsageLimit', () => {
     expect(detectsUsageLimit('You hit the session limit')).toBe(true)
   })
 
+  it('matches the weekly and the N-hour wordings as the pane draws them', () => {
+    expect(detectsUsageLimit("  ⎿  You've hit your weekly limit · resets 6am (Europe/Budapest)")).toBe(true)
+    expect(detectsUsageLimit("  ⎿  You've hit your 5-hour limit · resets 10:30am (UTC)")).toBe(true)
+    expect(detectsUsageLimit("You've hit your 5-hour limit")).toBe(true)
+  })
+
   it('does NOT match a transient API 429 / generic rate limit', () => {
     expect(detectsUsageLimit('  ⎿  API Error: 429 rate_limit_error: too many requests')).toBe(false)
     expect(detectsUsageLimit('  ⎿  API Error: 429 overloaded_error: server busy, retrying')).toBe(false)

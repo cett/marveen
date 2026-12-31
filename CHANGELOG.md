@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Usage-limit lines: the weekly and N-hour wordings
+
+- "You've hit your weekly limit" and "You've hit your 5-hour limit" now count as an exhausted plan quota in the model fallback, as the session wording already did. The limit monitor also matches any "hit your <word> limit" line. Before, these lines raised no fallback and no alert.
+
 ### SQLite remnants are removed from the database layer and the texts
 
 - The unique-violation and id-taken checks recognize PostgreSQL errors only, and the unused lock and transaction-scope helpers of the old engine are gone. No behaviour change on PostgreSQL.
