@@ -7,7 +7,7 @@ missing gate, not an attention problem. This script is the machine
 replacement, run once per PR against every commit in the PR's range.
 
 Why this is NOT a simple "GET the fork API, 404 = fail" check: this repo is
-a FORK (cett/marveen) of Szotasz/marveen. A bare `#NNN` in a commit subject
+a FORK (FORK_REPO) of the upstream (UPSTREAM_REPO). A bare `#NNN` in a commit subject
 is ambiguous by construction -- it could be a real fork issue, a real
 upstream issue/PR (upstream has 1000+, so nearly any 2-4 digit number
 resolves to SOMETHING there -- existence alone proves nothing), or an
