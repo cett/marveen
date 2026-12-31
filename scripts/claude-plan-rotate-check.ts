@@ -1,24 +1,24 @@
 #!/usr/bin/env -S npx tsx
-// Heartbeat entry point for Claude plan rotation (PR2c, design 6.6).
+// Heartbeat entry point for Claude plan rotation (PR2c).
 //
 // Intended caller: a `heartbeat`-type scheduled task (see the project
 // CLAUDE.md "Ütemezett feladatok" section), e.g. every 10 minutes:
 //
 //   npx tsx scripts/claude-plan-rotate-check.ts
 //
-// Design 6.6 lists four heartbeat steps: (1) run usage-collect.py --json,
+// There are four heartbeat steps: (1) run usage-collect.py --json,
 // (2) feed it to the decision logic, (3) update the state side-car, (4) if
 // the decision is "rotate", call POST /api/claude-plans/rotate AND send the
 // Telegram signal. This script does (1)-(3) (via decideAndRecord in
 // src/claude-plan-rotate-heartbeat.ts, unit-tested there) and prints a
 // single structured line for (4) instead of doing it itself, for the same
-// reason design 6.4 requires: the Telegram signal MUST go through the c3po
+// reason: the Telegram signal MUST go through the
 // `reply` tool, which only an agent turn has access to -- a plain node
 // script cannot call it. So the scheduled task's prompt (authored by the
 // operator, same as every other heartbeat in this fleet) is expected to:
 //   1. run this script;
 //   2. if it printed a ROTATE line: send the Telegram signal via `reply`
-//      FIRST (design 6.4/1's ordering requirement), THEN
+//      FIRST (the order matters), THEN
 //      POST /api/claude-plans/rotate with { targetPlanId };
 //   3. if it printed a NO_ALTERNATIVE line: send the Telegram signal (design
 //      6.4/2) and do nothing else;

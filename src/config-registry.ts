@@ -819,8 +819,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   // --- Claude plans module (PR2b/PR2c) ---
   // Gates BOTH POST /api/claude-plans/rotate (returns 409 while off) and the
   // heartbeat script's decision to call it (scripts/claude-plan-rotate-check.ts)
-  // -- see docs/superpowers/specs/2026-09-11-claude-key-rotation-design.md
-  // sections 6-7. Default OFF: staging verification (live session-restart,
+  // Default OFF: staging verification (live session-restart,
   // the riskiest part of this feature) happens before an operator ever flips
   // this to '1'.
   {

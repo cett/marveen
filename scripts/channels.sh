@@ -429,7 +429,7 @@ if [ -n "$_node_bin" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
   _cfg_dir="${_cfg_line#*	}"
   if [ -n "$_cfg_line" ] && [ -d "$_cfg_dir" ]; then
     # explicit / rotated carry their OWN .credentials.json (an operator-logged-in dir for `explicit`, a
-    # registered plan's dir for `rotated` -- design 6.5/4): no fleet token, and the one exported above is
+    # registered plan's dir for `rotated`): no fleet token, and the one exported above is
     # unset. isolated seeds the token from the SAME 0600 file the isolated dir is gated on, so the config
     # dir and the active token always match; $(cat) is evaluated in the launched shell so the secret never
     # lands in the argv/`ps` command string. See main_cfg_env.

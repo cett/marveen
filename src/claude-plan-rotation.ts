@@ -1,7 +1,6 @@
 // Pure decision logic for Claude plan rotation (PR2a).
 //
-// See docs/superpowers/specs/2026-09-11-claude-key-rotation-design.md for the
-// full design. This module answers two narrow questions, kept pure (no fs/
+// This module answers two narrow questions, kept pure (no fs/
 // network) so the thresholds are unit-tested with fixtures, mirroring
 // quota-gate.ts:
 //
@@ -121,12 +120,12 @@ export type RotationDecision =
   | { action: 'rotate'; targetPlanId: string; reason: string }
 
 /**
- * The proactive, heartbeat-cycle decision (design 6.3). The caller is
+ * The proactive, heartbeat-cycle decision. The caller is
  * responsible for the upstream fail-open checks (untrusted/stale snapshot,
  * missing window) before calling this -- by the time this runs, the active
  * plan's 5-hour window is known-good.
  *
- * The reactive path (design 6.3 "reaktív út", a live 429 during a session)
+ * The reactive path (a live 429 during a session)
  * is a separate trigger that calls performRotation(target) directly and does
  * not go through this proactive gate at all.
  */
@@ -281,7 +280,7 @@ export function decidePlanRotation(input: {
   }
 }
 
-// Reactive path (design 6.3 addendum, Kobza Attila 2026-09-11): a live 429 /
+// Reactive path: a live 429 /
 // "quota exceeded" response during a session should trigger rotation
 // immediately, without waiting for the next proactive heartbeat tick. The
 // design left the exact detection SITE open ("hol figyeljük a 429-et...

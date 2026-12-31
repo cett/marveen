@@ -1,8 +1,8 @@
-// resolveMainAgentRotatedConfigDir (PR2c, design 6.5/4): the main agent's
+// resolveMainAgentRotatedConfigDir (PR2c): the main agent's
 // CLAUDE_CONFIG_DIR when the rotation side-car has recorded an active plan
 // for it. Sibling of resolveMainAgentConfigDir's tests in
 // main-agent-config-dir.test.ts, gated the same way rotation itself is
-// (design 6.2): MAIN_AGENT_ISOLATED_CONFIG=1 AND 2+ registered plans.
+// MAIN_AGENT_ISOLATED_CONFIG=1 AND 2+ registered plans.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { MAIN_AGENT_ID } from '../config.js'
 

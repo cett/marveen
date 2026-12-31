@@ -76,7 +76,7 @@ export async function performRotation(input: {
   }
 
   if (agentId === MAIN_AGENT_ID) {
-    // Design 6.2: rotation is only meaningful on the isolated-config path, and
+    // Rotation is only meaningful on the isolated-config path, and
     // only once 2+ plans exist -- otherwise there is nothing to resolve a
     // "rotated" configDir against (agent-process.js:
     // resolveMainAgentRotatedConfigDir has the same gate, so a stale state
