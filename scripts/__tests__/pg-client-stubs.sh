@@ -21,5 +21,5 @@ esac
 PGSTUB
   chmod 755 "$r/pgbin/pgstub"
   for t in psql pg_dump pg_restore; do ln -sf pgstub "$r/pgbin/$t"; done
-  printf '*:*:*:*:stub\n' > "$h/.pgpass-marveen-backup"; chmod 600 "$h/.pgpass-marveen-backup"
+  printf '*:*:*:*:stub\n' > "$h/.pgpass-fleet-backup"; chmod 600 "$h/.pgpass-fleet-backup"
 }
