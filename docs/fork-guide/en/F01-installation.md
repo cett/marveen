@@ -191,7 +191,7 @@ On first run, the agent waits for pairing. Send a message to your bot in Telegra
 
 ## Re-running / updating
 
-Running the installer again is not an update. It offers the current `BOT_NAME` as the default and keeps `MAIN_AGENT_ID`. It merges `.env` key by key: lines it does not write stay, `BRAND_NAME` and `SERVICE_ID` keep their value, and a skipped token or pairing does not clear the saved one. `WEB_PORT` comes from this run, so pass `--port` again if you use a port other than 3420. The service units are still named after `MAIN_AGENT_ID`, also when `.env` holds another `SERVICE_ID`. `CLAUDE.md` is generated again from the template with no copy made first, so copy it aside before a re-run. `SOUL.md`, existing scheduled tasks and existing skills are kept.
+Running the installer again is not an update. It offers the current `BOT_NAME` as the default and keeps `MAIN_AGENT_ID`. It merges `.env` key by key: lines it does not write stay, `BRAND_NAME` and `SERVICE_ID` keep their value, and a skipped token or pairing does not clear the saved one. `WEB_PORT` keeps its `.env` value too, unless you pass `--port` or set the environment variable; without any of them it is 3420. The service units are named after the `SERVICE_ID` in `.env`, or after `MAIN_AGENT_ID` when there is none. `CLAUDE.md` is generated again from the template with no copy made first, so copy it aside before a re-run. `SOUL.md`, existing scheduled tasks and existing skills are kept.
 
 The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that is not letters, digits, dash and underscore starting with a letter or digit.
 
