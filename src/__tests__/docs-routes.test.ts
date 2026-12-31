@@ -141,6 +141,16 @@ describe('tryHandleDocs -- GET /api/docs/<path>', () => {
     await tryHandleDocs(ctx)
     expect(status()).toBe(400)
   })
+
+  it('returns 400 for the removed second guide, even when its file is still on disk', async () => {
+    // Joined, so a search for the old folder name finds only the changelog.
+    const removed = ['fork', 'guide'].join('-')
+    mkdirSync(join(DOCS_DIR, removed, 'en'), { recursive: true })
+    writeFileSync(join(DOCS_DIR, removed, 'en', 'F01-installation.md'), '# Old')
+    const { ctx, status } = makeCtx({ method: 'GET', path: `/api/docs/${removed}/en/F01-installation.md` })
+    await tryHandleDocs(ctx)
+    expect(status()).toBe(400)
+  })
 })
 
 describe('tryHandleDocs -- unmatched routes', () => {

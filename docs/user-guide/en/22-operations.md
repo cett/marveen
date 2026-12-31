@@ -556,7 +556,7 @@ Vault secrets are stored encrypted in the database — actual values are never w
 
 ## Multi-node
 
-Each machine running the system is an independent installation: there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see 25 Fleet), which provides reliable message exchange between two instances without sharing a database.
+Each machine running the system is an independent installation: there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see 26 Fleet), which provides reliable message exchange between two instances without sharing a database.
 
 ---
 

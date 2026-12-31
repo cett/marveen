@@ -576,7 +576,7 @@ A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem
 
 ## Több gépen / multi-node
 
-Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd 25 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
+Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd 26 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
 
 ---
 
