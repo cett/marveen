@@ -40,7 +40,7 @@ const storeDir = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { tmpdir } = require('node:os')
   const dir: string = mkdtempSync(join(tmpdir(), 'vault-bindings-file-mode-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return dir
 })
 

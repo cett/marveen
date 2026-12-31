@@ -12,7 +12,7 @@ const storeDir = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { join } = require('node:path')
   const dir: string = mkdtempSync(join(tmpdir(), 'db-tenant-bindings-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return dir
 })
 
@@ -28,7 +28,7 @@ beforeEach(async () => {
 })
 
 afterAll(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 

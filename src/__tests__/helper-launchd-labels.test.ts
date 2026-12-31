@@ -58,7 +58,7 @@ describe('--print-label: com.<SERVICE_ID>.<name>, from the install .env (all thr
           if (env !== null) writeFileSync(envFile, env)
           const r = bash([join(ROOT, 'scripts', `${installer}.sh`), '--print-label'], {
             HOME: d,
-            MARVEEN_ENV_FILE: env === null ? join(d, 'absent.env') : envFile,
+            FLEET_ENV_FILE: env === null ? join(d, 'absent.env') : envFile,
           })
           expect(r.code).toBe(0)
           expect(r.out.trim()).toBe(want(name))

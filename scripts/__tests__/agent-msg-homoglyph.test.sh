@@ -214,7 +214,7 @@ import sys
 sys.stdin.read()
 sys.exit(0)
 EC
-ENVX="MARVEEN_HOMOGLYPH_BIN=$SANDBOX/empty-checker.py" send "ezt a szoveget kell elkuldeni"
+ENVX="FLEET_HOMOGLYPH_BIN=$SANDBOX/empty-checker.py" send "ezt a szoveget kell elkuldeni"
 ok "a checker with empty stdout does NOT empty the message" \
    "$([ "$RC" = "0" ] && [ "$CALLED" = "yes" ] && echo 0 || echo 1)" "rc=$RC"
 ok "  ...the ORIGINAL text reaches the payload" \
@@ -237,7 +237,7 @@ cat > "$SANDBOX/crash-checker.py" <<'CC'
 import sys
 raise SystemExit(9)
 CC
-ENVX="MARVEEN_HOMOGLYPH_BIN=$SANDBOX/crash-checker.py" send "tiszta szoveg torott checkerrel"
+ENVX="FLEET_HOMOGLYPH_BIN=$SANDBOX/crash-checker.py" send "tiszta szoveg torott checkerrel"
 ok "a CRASHING checker is not reported as a refusal" \
    "$([ "$RC" = "4" ] && [ "$CALLED" = "no" ] && echo 0 || echo 1)" "rc=$RC (expected 4) curl-called=$CALLED"
 ok "  ...and it says the checker crashed, not that the text was refused" \
@@ -248,14 +248,14 @@ ok "  ...and it says the checker crashed, not that the text was refused" \
 # that is absent, not one that is present and broken.
 mkdir -p "$SANDBOX/broken-lib"
 cp "$ROOT/scripts/lib/homoglyph.py" "$SANDBOX/broken-lib/homoglyph.py"
-ENVX="MARVEEN_HOMOGLYPH_BIN=$SANDBOX/broken-lib/homoglyph.py" send "tiszta szoveg, de a szabaly nem toltheto be"
+ENVX="FLEET_HOMOGLYPH_BIN=$SANDBOX/broken-lib/homoglyph.py" send "tiszta szoveg, de a szabaly nem toltheto be"
 ok "a checker that cannot load the shared rule fails CLOSED" \
    "$([ "$RC" = "4" ] && [ "$CALLED" = "no" ] && echo 0 || echo 1)" "rc=$RC (expected 4) curl-called=$CALLED"
 
 # A missing checker must FAIL OPEN -- this helper is the fleet's mandated route,
 # and blocking every message on an install without the lib file would be a new,
 # worse failure. But it must not be silent: that silence is today's bug.
-ENVX="MARVEEN_HOMOGLYPH_BIN=$SANDBOX/nincs-ilyen.py" send "tiszta szoveg checker nelkul"
+ENVX="FLEET_HOMOGLYPH_BIN=$SANDBOX/nincs-ilyen.py" send "tiszta szoveg checker nelkul"
 ok "a missing checker still sends (fail-open)" "$([ "$RC" = "0" ] && [ "$CALLED" = "yes" ] && echo 0 || echo 1)" "rc=$RC"
 ok "  ...but says so out loud" "$(printf '%s' "$ERR" | grep -q 'UNCHECKED' && echo 0 || echo 1)" "stderr: $ERR"
 

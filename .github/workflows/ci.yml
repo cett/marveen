@@ -203,7 +203,7 @@ jobs:
         shard: [1, 2]
 
     env:
-      MARVEEN_PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      FLEET_PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
     services:
       postgres:
@@ -274,7 +274,7 @@ jobs:
         # thresholds on the two merged (src/__tests__/helpers/coverage-part.ts).
         if: github.event_name == 'push'
         env:
-          MARVEEN_COVERAGE_PART: default-${{ matrix.shard }}
+          FLEET_COVERAGE_PART: default-${{ matrix.shard }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npm run coverage -- "--shard=$SHARD"
 
@@ -394,7 +394,7 @@ jobs:
           exit $status
 
       - name: Configuration reference is current (settings registry and environment reads)
-        # Fails on an unexplained environment read in src/, an unexplained MARVEEN_ name in scripts/, a stale exception, or a
+        # Fails on an unexplained environment read in src/, an unexplained FLEET_ name in scripts/, a stale exception, or a
         # docs/config-reference.md that the generator would change. Run `npm run generate:config-reference` and commit the result.
         # The generator reads the sources with the TypeScript of tools/eslint, so it runs after the steps that install it.
         run: node scripts/generate-config-reference.mjs --check
@@ -805,7 +805,7 @@ jobs:
     permissions:
       contents: read
     env:
-      MARVEEN_PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      FLEET_PG_TEST_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
     services:
       postgres:
@@ -886,7 +886,7 @@ jobs:
 
       - name: PostgreSQL suite (matrix leg)
         # baseline: the baseline parity and harness (npm run test:pg). app: every useTestDb file of the default suite once
-        # more as the app role (MARVEEN_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser
+        # more as the app role (FLEET_TEST_PG_ROLE=app, row-level security applies): a module that works for the superuser
         # and fails on a right, a DML grant or an ownership assumption as the dashboard's role is red there. A call with no db
         # context gets the SYSTEM context in the app run, so the silent-empty class is NOT caught there: that is the job of
         # the bare cells in src/__tests__/pg/. The superuser run of the same files is the job `vitest`.

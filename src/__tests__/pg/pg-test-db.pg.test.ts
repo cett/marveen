@@ -1,4 +1,4 @@
-// The PG test harness (src/__tests__/helpers/pg-test-db.ts) against a real throwaway server: MARVEEN_PG_TEST_URL.
+// The PG test harness (src/__tests__/helpers/pg-test-db.ts) against a real throwaway server: FLEET_PG_TEST_URL.
 import { describe, it, expect, afterAll, afterEach, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

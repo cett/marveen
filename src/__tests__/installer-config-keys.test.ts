@@ -24,7 +24,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 function runShell(body: string, vars: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync('bash', ['-c', `set -e\nsource '${LANG}'\n${body}`], {
     encoding: 'utf-8',
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, INSTALL_DIR: installDir, MARVEEN_LANG: 'en', ...vars },
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, INSTALL_DIR: installDir, FLEET_LANG: 'en', ...vars },
   })
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }

@@ -17,21 +17,21 @@ let root: string
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'carl-config-constants-'))
   mkdirSync(join(root, 'store'))
-  process.env.MARVEEN_STORE_DIR = join(root, 'store')
-  delete process.env.MARVEEN_PG_URL
+  process.env.FLEET_STORE_DIR = join(root, 'store')
+  delete process.env.FLEET_PG_URL
   vi.resetModules()
 })
 
 afterEach(() => {
-  delete process.env.MARVEEN_STORE_DIR
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_STORE_DIR
+  delete process.env.FLEET_PG_URL
   rmSync(root, { recursive: true, force: true })
 })
 
 const PG_URL = 'postgres://user:placeholder@db.invalid:5432/marveen'
 
 async function pickFromSnapshot(key: string, value: string): Promise<Record<string, unknown>> {
-  process.env.MARVEEN_PG_URL = PG_URL
+  process.env.FLEET_PG_URL = PG_URL
   vi.resetModules()
   const snap = await import('../config-snapshot.js')
   snap.setConfigSnapshot({ [key]: value })

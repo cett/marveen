@@ -39,7 +39,7 @@ vi.mock('../web/channel-monitor.js', () => ({
   resumeMainAgentSession: h.resume,
   sendAlert: vi.fn(),
   lastMainRespawnAt: () => h.lastRespawn,
-  MARVEEN_POST_RESPAWN_GRACE_MS: 120_000,
+  FLEET_POST_RESPAWN_GRACE_MS: 120_000,
 }))
 
 import { readFileSync } from 'node:fs'

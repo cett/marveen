@@ -1,6 +1,6 @@
 // The PG migration runner and row-level security: the owner is bound by FORCE policies, so the runner has to run each
 // file's transaction as the `system` context or its own schema_version row (and any data step of a later file) is refused
-// or silently touches nothing. Real server (MARVEEN_PG_TEST_URL, `npm run test:pg`); the files are synthetic, 0009 is not
+// or silently touches nothing. Real server (FLEET_PG_TEST_URL, `npm run test:pg`); the files are synthetic, 0009 is not
 // involved. The mutants are listed in the PR description.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

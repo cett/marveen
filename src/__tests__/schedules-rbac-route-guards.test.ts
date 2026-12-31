@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RouteContext } from '../web/routes/types.js'
 
-// HOME and MARVEEN_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
+// HOME and FLEET_STORE_DIR are read when the modules load (the store dir, the scheduled-tasks dir), so they point
 // into a temp directory before any import of the code under test runs.
 const { tmp, prevHome, prevStore } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -18,9 +18,9 @@ const { tmp, prevHome, prevStore } = vi.hoisted(() => {
   const { join } = require('node:path')
   const tmp: string = mkdtempSync(join(tmpdir(), 'sched-guards-'))
   const prevHome = process.env['HOME']
-  const prevStore = process.env['MARVEEN_STORE_DIR']
+  const prevStore = process.env['FLEET_STORE_DIR']
   process.env['HOME'] = tmp
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  process.env['FLEET_STORE_DIR'] = join(tmp, 'store')
   return { tmp, prevHome, prevStore }
 })
 
@@ -75,7 +75,7 @@ beforeEach(async () => {
 
 afterAll(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  if (prevStore === undefined) delete process.env['MARVEEN_STORE_DIR']; else process.env['MARVEEN_STORE_DIR'] = prevStore
+  if (prevStore === undefined) delete process.env['FLEET_STORE_DIR']; else process.env['FLEET_STORE_DIR'] = prevStore
   rmSync(tmp, { recursive: true, force: true })
 })
 

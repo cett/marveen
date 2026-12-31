@@ -23,7 +23,7 @@ vi.mock('../web/channel-monitor.js', () => ({
   resumeMainAgentSession: resumeMainAgentSessionMock,
   sendAlert: sendAlertMock,
   lastMainRespawnAt: lastMainRespawnAtMock,
-  MARVEEN_POST_RESPAWN_GRACE_MS: 5 * 60_000,
+  FLEET_POST_RESPAWN_GRACE_MS: 5 * 60_000,
 }))
 vi.mock('../pane-state.js', () => ({
   stuckToolCallSignature: stuckToolCallSignatureMock,

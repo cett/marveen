@@ -29,8 +29,8 @@ function runEntry(entry: string): { status: number | null; output: string } {
       timeout: 90_000,
       env: {
         ...process.env,
-        MARVEEN_PG_URL: UNREACHABLE,
-        MARVEEN_STORE_DIR: join(scratch, 'store'),
+        FLEET_PG_URL: UNREACHABLE,
+        FLEET_STORE_DIR: join(scratch, 'store'),
         CLAUDECLAW_ENV_DIR: join(scratch, 'envdir'),
       },
     })

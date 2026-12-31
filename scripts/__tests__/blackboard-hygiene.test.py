@@ -32,7 +32,7 @@ SPINNER_PANE = "output\nFlibbertigibbeting… (32m 37s · esc)\n"
 
 
 class DashboardPortTest(unittest.TestCase):
-    """The dashboard address is not a literal: MARVEEN_DASHBOARD_BASE, else the install's port."""
+    """The dashboard address is not a literal: FLEET_DASHBOARD_BASE, else the install's port."""
 
     def setUp(self):
         import tempfile
@@ -43,7 +43,7 @@ class DashboardPortTest(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
 
     def env(self, **kw):
-        base = {k: v for k, v in os.environ.items() if k not in ("MARVEEN_WEB_PORT", "WEB_PORT", "MARVEEN_DASHBOARD_BASE")}
+        base = {k: v for k, v in os.environ.items() if k not in ("FLEET_WEB_PORT", "WEB_PORT", "FLEET_DASHBOARD_BASE")}
         base.update(kw)
         return patch.dict(os.environ, base, clear=True)
 
@@ -64,7 +64,7 @@ class DashboardPortTest(unittest.TestCase):
         self.write_env("WEB_PORT=3521\n")
         with self.env(WEB_PORT="3622"):
             self.assertEqual(mod._web_port(), "3622")
-        with self.env(WEB_PORT="3622", MARVEEN_WEB_PORT="3723"):
+        with self.env(WEB_PORT="3622", FLEET_WEB_PORT="3723"):
             self.assertEqual(mod._web_port(), "3723")
 
     def test_a_commented_or_empty_web_port_line_is_not_a_port(self):
@@ -85,7 +85,7 @@ class DashboardPortTest(unittest.TestCase):
         # explicit override through a fresh load.
         with self.env(WEB_PORT="3521"):
             self.assertEqual(load_fresh().DASHBOARD_BASE, "http://localhost:3521")
-        with self.env(WEB_PORT="3521", MARVEEN_DASHBOARD_BASE="http://example.test:9"):
+        with self.env(WEB_PORT="3521", FLEET_DASHBOARD_BASE="http://example.test:9"):
             self.assertEqual(load_fresh().DASHBOARD_BASE, "http://example.test:9")
 
 
@@ -894,8 +894,9 @@ class AuthHeadersTest(unittest.TestCase):
     def setUp(self):
         import tempfile
         self.tmp = tempfile.mkdtemp(prefix="bbh-auth-")
-        self._env = os.environ.get("MARVEEN_AGENT_TOKEN_FILE")
-        os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)
+        self._env = os.environ.get("FLEET_AGENT_TOKEN_FILE")
+        os.environ.pop("FLEET_AGENT_TOKEN_FILE", None)
+        self._twin = os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)  # GATE-TWIN
         p = patch.object(mod, "STORE_DIR", self.tmp)
         p.start()
         self.addCleanup(p.stop)
@@ -907,7 +908,10 @@ class AuthHeadersTest(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
         if self._env is not None:
-            os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self._env
+            os.environ["FLEET_AGENT_TOKEN_FILE"] = self._env
+        os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)  # GATE-TWIN
+        if self._twin is not None:
+            os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self._twin  # GATE-TWIN
 
     def write(self, name, text):
         p = os.path.join(self.tmp, name)
@@ -916,7 +920,8 @@ class AuthHeadersTest(unittest.TestCase):
         return p
 
     def test_own_token_wins(self):
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.write("own", "own-c\n")
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = self.write("own", "own-c\n")
+        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = os.environ["FLEET_AGENT_TOKEN_FILE"]  # GATE-TWIN
         self.write(".dashboard-token", "shared\n")
         h = mod._auth_headers()
         self.assertEqual(h["Authorization"], "Bearer own-c")

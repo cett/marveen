@@ -58,7 +58,7 @@ describe('npm run tenant-count on PostgreSQL (the real runner and script, a chil
     return new Promise((resolve) => {
       const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? '', HOME: storeDir, CLAUDECLAW_ENV_DIR: storeDir, SECRET_MOUNT_DIR: storeDir,
-        MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl,
+        FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl,
       }
       const p = spawn(TSX, ['scripts/with-config.ts', 'tenant-count'], { cwd: ROOT, env })
       let stdout = ''

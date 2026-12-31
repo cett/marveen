@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the token source of scripts/voice/_vtools.py.
 
-The dashboard server hands the bot token over in MARVEEN_CHANNEL_BOT_TOKEN and passes "-" in the
+The dashboard server hands the bot token over in FLEET_CHANNEL_BOT_TOKEN and passes "-" in the
 state_dir slot, so the server path never reads a channel directory an agent can write. A hand run of
 stt.sh / tts.sh (no env) still reads <state_dir>/.env.
 
@@ -21,7 +21,7 @@ _spec = importlib.util.spec_from_file_location("_vtools", _PATH)
 vt = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(vt)  # type: ignore[union-attr]
 
-ENV_NAME = "MARVEEN_CHANNEL_BOT_TOKEN"
+ENV_NAME = "FLEET_CHANNEL_BOT_TOKEN"
 FILE_TOKEN = "111111111:FILE-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SERVER_TOKEN = "222222222:SERVER-token-bbbbbbbbbbbbbbbbbbbbbbbbb"
 

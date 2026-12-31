@@ -18,7 +18,7 @@ vi.mock('../logger.js', () => ({
 // config.ts reads the store directory when it is imported, so the temporary one is set before the imports run
 const STORE = vi.hoisted(() => {
   const dir = (require('node:fs') as typeof import('node:fs')).mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'inflight-store-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return { dir }
 })
 
@@ -26,7 +26,7 @@ const { dbx } = useTestDb()
 
 afterEach(() => { vi.restoreAllMocks() })
 afterAll(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(STORE.dir, { recursive: true, force: true })
 })
 

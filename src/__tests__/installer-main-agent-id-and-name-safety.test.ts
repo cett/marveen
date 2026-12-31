@@ -153,7 +153,7 @@ describe('MAIN_AGENT_ID for a run', () => {
       const text = readFileSync(join(ROOT, file), 'utf-8')
       expect(text, file).toContain('|| fail "$(_t main_agent_id_invalid)"')
     }
-    expect(run(`${SOURCE}; MARVEEN_LANG=en _t main_agent_id_invalid`)).toContain('not rewritten')
+    expect(run(`${SOURCE}; FLEET_LANG=en _t main_agent_id_invalid`)).toContain('not rewritten')
   })
 
   it('the unit key (SERVICE_ID) follows the kept id, as both installers set it', () => {
@@ -182,8 +182,8 @@ describe('bot name a shell installer can write safely', () => {
   })
 
   it('the refusal has a clear message in both languages', () => {
-    const en = run(`${SOURCE}; MARVEEN_LANG=en _t bot_name_invalid`)
-    const hu = run(`${SOURCE}; MARVEEN_LANG=hu _t bot_name_invalid`)
+    const en = run(`${SOURCE}; FLEET_LANG=en _t bot_name_invalid`)
+    const hu = run(`${SOURCE}; FLEET_LANG=hu _t bot_name_invalid`)
     expect(en).toContain('bot name')
     expect(en).toContain('Pick another name')
     expect(hu).toContain('A bot neve')

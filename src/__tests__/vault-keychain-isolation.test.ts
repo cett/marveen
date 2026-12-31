@@ -1,4 +1,4 @@
-// An isolated instance (MARVEEN_STORE_DIR set) must never touch the REAL Keychain master key.
+// An isolated instance (FLEET_STORE_DIR set) must never touch the REAL Keychain master key.
 //
 // The Keychain item (service and account fixed in keychain.ts) is one per user and does not depend on the
 // store directory. Before this change an isolated instance on darwin read the real key and, in the migration
@@ -55,7 +55,7 @@ const storeDir = join(h.tmpRoot, 'store')
 const keyPath = join(storeDir, '.vault-key')
 const migratedPath = join(storeDir, '.vault-key.migrated')
 const vaultPath = join(storeDir, 'vault.json')
-const ENV = 'MARVEEN_STORE_DIR'
+const ENV = 'FLEET_STORE_DIR'
 const savedEnv = process.env[ENV]
 
 function isolated(on: boolean) {
@@ -115,7 +115,7 @@ describe('isKeychainAvailable', () => {
     expect(h.calls).toEqual([]) // the gate itself never runs `security`
   })
 
-  it('an empty MARVEEN_STORE_DIR is not isolated, the same as IS_ISOLATED_MODE (Boolean of the variable)', async () => {
+  it('an empty FLEET_STORE_DIR is not isolated, the same as IS_ISOLATED_MODE (Boolean of the variable)', async () => {
     vi.resetModules()
     const { isKeychainAvailable } = await import('../web/keychain.js')
     process.env[ENV] = ''
@@ -248,7 +248,7 @@ describe('the isolation test of the vault does not depend on a mocked gate', () 
   it('keychain.ts reads the same variable as IS_ISOLATED_MODE in config.ts (the two definitions agree)', () => {
     const cfg = readFileSync(join(__dirname, '..', 'config.ts'), 'utf-8')
     const kc = readFileSync(join(__dirname, '..', 'web', 'keychain.ts'), 'utf-8')
-    const def = "Boolean(process.env['MARVEEN_STORE_DIR'])"
+    const def = "Boolean(process.env['FLEET_STORE_DIR'])"
     expect(cfg).toContain(`export const IS_ISOLATED_MODE = ${def}`)
     expect(kc).toContain(`return ${def}`)
   })

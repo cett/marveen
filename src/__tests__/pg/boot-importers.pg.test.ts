@@ -3,7 +3,7 @@
 // fixtures in a temp store, and reads the rows back. Mutant: the two awaits removed from initDatabaseAsync (db/index.ts): the
 // budget and the plan are missing.
 //
-// Runs through `npm run test:pg` / the pg-parity CI job against a throwaway server (MARVEEN_PG_TEST_URL). Privacy: neutral
+// Runs through `npm run test:pg` / the pg-parity CI job against a throwaway server (FLEET_PG_TEST_URL). Privacy: neutral
 // fixtures only (boot-budget, boot-plan, config-boot).
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -38,12 +38,12 @@ beforeAll(async () => {
     { id: 'boot-plan', label: 'Boot plan', configDir: 'config-boot', planType: 'personal', channelsAllowed: false },
   ]))
   db = await createPgTestDb()
-  process.env.MARVEEN_PG_URL = db.appUrl
+  process.env.FLEET_PG_URL = db.appUrl
 }, 60000)
 
 afterAll(async () => {
   await closePgBackend()
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_PG_URL
   await db?.close()
   rmSync(STORE, { recursive: true, force: true })
 })

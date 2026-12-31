@@ -27,7 +27,7 @@ import { PG_MARKER_FILE } from '../../db/pg/store-marker.js'
 
 const made: PgTestDb[] = []
 const markerPath = join(STORE, PG_MARKER_FILE)
-const savedEnv = { url: process.env['MARVEEN_PG_URL'], migrate: process.env['MARVEEN_PG_MIGRATE_URL'] }
+const savedEnv = { url: process.env['FLEET_PG_URL'], migrate: process.env['FLEET_PG_MIGRATE_URL'] }
 
 beforeEach(() => {
   rmSync(markerPath, { force: true })
@@ -35,10 +35,10 @@ beforeEach(() => {
 afterEach(async () => {
   await closePgBackend()
   resetPgCredentialCaptureForTests()
-  if (savedEnv.url === undefined) delete process.env['MARVEEN_PG_URL']
-  else process.env['MARVEEN_PG_URL'] = savedEnv.url
-  if (savedEnv.migrate === undefined) delete process.env['MARVEEN_PG_MIGRATE_URL']
-  else process.env['MARVEEN_PG_MIGRATE_URL'] = savedEnv.migrate
+  if (savedEnv.url === undefined) delete process.env['FLEET_PG_URL']
+  else process.env['FLEET_PG_URL'] = savedEnv.url
+  if (savedEnv.migrate === undefined) delete process.env['FLEET_PG_MIGRATE_URL']
+  else process.env['FLEET_PG_MIGRATE_URL'] = savedEnv.migrate
 })
 afterAll(async () => {
   for (const d of made) await d.close()
@@ -54,8 +54,8 @@ async function db(): Promise<PgTestDb> {
 describe('the real process boot writes the install marker', () => {
   it('initDatabaseAsync on a PostgreSQL configuration writes the marker into the store dir', async () => {
     const d = await db()
-    process.env['MARVEEN_PG_URL'] = d.appUrl
-    process.env['MARVEEN_PG_MIGRATE_URL'] = ''
+    process.env['FLEET_PG_URL'] = d.appUrl
+    process.env['FLEET_PG_MIGRATE_URL'] = ''
     expect(await initDatabaseAsync()).toBe('pg')
     expect(readFileSync(markerPath, 'utf-8')).toMatch(/^pg-installed \d{4}-\d{2}-\d{2}T/)
   })

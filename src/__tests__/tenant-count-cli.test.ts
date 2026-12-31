@@ -41,8 +41,8 @@ describe('the count script against an unreachable database', () => {
   it('exits 1 with one line and no stack trace when the database cannot be opened', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tenant-count-'))
     const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH ?? '', HOME: dir, CLAUDECLAW_ENV_DIR: dir, SECRET_MOUNT_DIR: dir, MARVEEN_STORE_DIR: dir,
-      MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
+      PATH: process.env.PATH ?? '', HOME: dir, CLAUDECLAW_ENV_DIR: dir, SECRET_MOUNT_DIR: dir, FLEET_STORE_DIR: dir,
+      FLEET_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
     }
     const r = spawnSync(join(process.cwd(), 'node_modules', '.bin', 'tsx'), [join(process.cwd(), 'scripts', 'tenant-count.ts')], {
       encoding: 'utf-8', env, timeout: 120_000,

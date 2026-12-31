@@ -1,4 +1,4 @@
-// The PostgreSQL driver is loaded by the production boot (db/pg-boot.ts) when MARVEEN_PG_URL is set, so it must be
+// The PostgreSQL driver is loaded by the production boot (db/pg-boot.ts) when FLEET_PG_URL is set, so it must be
 // installed by a production install (`npm ci --omit=dev`), not only for the test suite. A `devDependencies` entry
 // would pass every test and then fail the first real PostgreSQL boot with "Cannot find package 'pg'".
 import { describe, it, expect } from 'vitest'

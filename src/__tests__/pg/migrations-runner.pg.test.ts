@@ -1,4 +1,4 @@
-// The PostgreSQL migration runner against a real server (MARVEEN_PG_TEST_URL, `npm run test:pg`). Every database here
+// The PostgreSQL migration runner against a real server (FLEET_PG_TEST_URL, `npm run test:pg`). Every database here
 // is a fresh empty one: the runner, not the harness, builds the schema. The mutants are listed in the PR description.
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

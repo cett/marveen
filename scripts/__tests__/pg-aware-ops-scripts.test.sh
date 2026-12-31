@@ -58,9 +58,9 @@ run_in() {
   local envs=(PATH="$ROOT/bin:$PATH" HOME="$ROOT/home" SHIM_LOG="$SHIM_LOG" SECRET_MOUNT_DIR="$ROOT/nomount")
   printf 'OTHER_KEY=1\n' > "$r/.env"
   case "$layer" in
-    env) envs+=(MARVEEN_PG_URL="$URL") ;;
-    file) printf 'MARVEEN_PG_URL=%s\n' "$URL" >> "$r/.env" ;;
-    marker) envs+=(MARVEEN_PG_CONFIGURED=1) ;;
+    env) envs+=(FLEET_PG_URL="$URL") ;;
+    file) printf 'FLEET_PG_URL=%s\n' "$URL" >> "$r/.env" ;;
+    marker) envs+=(FLEET_PG_CONFIGURED=1) ;;
     none) ;;
   esac
   [[ -n "${EXTRA_ENV:-}" ]] && envs+=("$EXTRA_ENV")

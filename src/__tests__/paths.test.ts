@@ -1,24 +1,24 @@
 // The path roots (src/paths.ts): the leaf module that holds PROJECT_ROOT and STORE_DIR. config.ts re-exports them, so both
-// names must be the same values; the store directory follows MARVEEN_STORE_DIR (isolated instances keep their own vault).
+// names must be the same values; the store directory follows FLEET_STORE_DIR (isolated instances keep their own vault).
 // A source pin (weak, named as such) keeps the vault off config.ts; the closure cell of the entry test is the strong check.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = new URL('../../', import.meta.url)
-// the cells unset MARVEEN_STORE_DIR (an empty value is a value for ?? , so the variable is deleted, not blanked)
+// the cells unset FLEET_STORE_DIR (an empty value is a value for ?? , so the variable is deleted, not blanked)
 let savedStoreDir: string | undefined
 
 beforeEach(() => {
   vi.resetModules()
-  savedStoreDir = process.env['MARVEEN_STORE_DIR']
-  delete process.env['MARVEEN_STORE_DIR']
+  savedStoreDir = process.env['FLEET_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
 })
 
 afterEach(() => {
   vi.unstubAllEnvs()
-  if (savedStoreDir === undefined) delete process.env['MARVEEN_STORE_DIR']
-  else process.env['MARVEEN_STORE_DIR'] = savedStoreDir
+  if (savedStoreDir === undefined) delete process.env['FLEET_STORE_DIR']
+  else process.env['FLEET_STORE_DIR'] = savedStoreDir
 })
 
 describe('paths.ts (the path roots)', () => {
@@ -32,8 +32,8 @@ describe('paths.ts (the path roots)', () => {
     expect(paths.STORE_DIR).toBe(join(paths.PROJECT_ROOT, 'store'))
   })
 
-  it('STORE_DIR follows MARVEEN_STORE_DIR (an isolated instance keeps its own vault under its own directory)', async () => {
-    vi.stubEnv('MARVEEN_STORE_DIR', '/tmp/carl-isolated-store-placeholder')
+  it('STORE_DIR follows FLEET_STORE_DIR (an isolated instance keeps its own vault under its own directory)', async () => {
+    vi.stubEnv('FLEET_STORE_DIR', '/tmp/carl-isolated-store-placeholder')
     const paths = await import('../paths.js')
     expect(paths.STORE_DIR).toBe('/tmp/carl-isolated-store-placeholder')
   })

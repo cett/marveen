@@ -24,11 +24,11 @@ function run(pgUrl: string, args: string[]): { status: number | null; output: st
   try {
     const env: Record<string, string | undefined> = {
       ...process.env,
-      MARVEEN_STORE_DIR: join(scratch, 'store'),
+      FLEET_STORE_DIR: join(scratch, 'store'),
       CLAUDECLAW_ENV_DIR: join(scratch, 'envdir'),
     }
-    if (pgUrl === '') delete env['MARVEEN_PG_URL']
-    else env['MARVEEN_PG_URL'] = pgUrl
+    if (pgUrl === '') delete env['FLEET_PG_URL']
+    else env['FLEET_PG_URL'] = pgUrl
     const r = spawnSync(TSX, [RUNNER, ...args], {
       cwd: ROOT,
       encoding: 'utf8',

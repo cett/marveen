@@ -39,20 +39,20 @@ function exitOf(script: string, env: Record<string, string>, cwd: string = ROOT)
   return spawnSync('bash', ['-c', script], { cwd, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env }, encoding: 'utf-8' }).status
 }
 
-describe('the part switch MARVEEN_COVERAGE_PART', () => {
+describe('the part switch FLEET_COVERAGE_PART', () => {
   it('unset and empty are no part', () => {
     expect(isCoveragePart('default-1', {})).toBe(false)
-    expect(isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: '' })).toBe(false)
+    expect(isCoveragePart('default-1', { FLEET_COVERAGE_PART: '' })).toBe(false)
   })
 
   it('a run is its own part only, the two shards are two parts', () => {
-    expect(isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: 'default-1' })).toBe(true)
-    expect(isCoveragePart('default-2', { MARVEEN_COVERAGE_PART: 'default-1' })).toBe(false)
+    expect(isCoveragePart('default-1', { FLEET_COVERAGE_PART: 'default-1' })).toBe(true)
+    expect(isCoveragePart('default-2', { FLEET_COVERAGE_PART: 'default-1' })).toBe(false)
   })
 
   it('an unknown name is an error, not a run that silently writes no blob (the unsharded name is unknown now)', () => {
     for (const name of ['default', 'pg-modules-1']) {
-      expect(() => isCoveragePart('default-1', { MARVEEN_COVERAGE_PART: name }), name).toThrow(/must be one of default-1, default-2/)
+      expect(() => isCoveragePart('default-1', { FLEET_COVERAGE_PART: name }), name).toThrow(/must be one of default-1, default-2/)
     }
   })
 })
@@ -69,7 +69,7 @@ interface Cfg { test: { reporters?: unknown[]; coverage?: CoverageCfg } }
 
 /** Loads a vitest config of the repository as it evaluates with the given part name in the environment. */
 async function loadConfig(file: string, part: string): Promise<Cfg> {
-  vi.stubEnv('MARVEEN_COVERAGE_PART', part)
+  vi.stubEnv('FLEET_COVERAGE_PART', part)
   vi.resetModules()
   return ((await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, file)).href)) as { default: Cfg }).default
 }
@@ -124,8 +124,8 @@ describe('the vitest job in ci.yml', () => {
   it('has a PostgreSQL server of the same image as pg-suite, and names it for the tests', () => {
     const suite = doc.jobs['pg-suite'] as unknown as VitestJob
     expect(job.services?.postgres?.image).toBe(suite.services?.postgres?.image)
-    expect(job.env?.MARVEEN_PG_TEST_URL).toBe(suite.env?.MARVEEN_PG_TEST_URL)
-    expect(job.env?.MARVEEN_PG_TEST_URL).toMatch(/^postgres:\/\//)
+    expect(job.env?.FLEET_PG_TEST_URL).toBe(suite.env?.FLEET_PG_TEST_URL)
+    expect(job.env?.FLEET_PG_TEST_URL).toMatch(/^postgres:\/\//)
   })
 
   it('both the pull request step and the push step pass their shard, and only the event decides which one runs', () => {
@@ -140,7 +140,7 @@ describe('the vitest job in ci.yml', () => {
   })
 
   it('each shard is the coverage part of its number, and the parts are exactly the shards', () => {
-    expect(stepNamed('vitest', 'Coverage').env?.MARVEEN_COVERAGE_PART).toBe('default-${{ matrix.shard }}')
+    expect(stepNamed('vitest', 'Coverage').env?.FLEET_COVERAGE_PART).toBe('default-${{ matrix.shard }}')
     expect(shards.map((n) => `default-${n}`)).toEqual([...COVERAGE_PARTS])
   })
 

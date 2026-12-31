@@ -1,4 +1,4 @@
-// config.ts reads its system_config overrides from a PostgreSQL snapshot when MARVEEN_PG_URL is set (phase 3, step 6c-3).
+// config.ts reads its system_config overrides from a PostgreSQL snapshot when FLEET_PG_URL is set (phase 3, step 6c-3).
 // The snapshot is set once per process before config.ts evaluates (config-snapshot.ts), and a PostgreSQL install never reads
 // the SQLite file: without a snapshot it refuses (ConfigSnapshotMissingError). The SQLite path is unchanged.
 //
@@ -16,8 +16,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'carl-config-snapshot-'))
   mkdirSync(join(root, 'store'))
   storeFile = join(root, 'store', 'claudeclaw.db')
-  process.env.MARVEEN_STORE_DIR = join(root, 'store')
-  delete process.env.MARVEEN_PG_URL
+  process.env.FLEET_STORE_DIR = join(root, 'store')
+  delete process.env.FLEET_PG_URL
   delete process.env.SCHEDULER_TZ
   delete process.env.CLAUDECLAW_ENV_DIR
   vi.resetModules()
@@ -25,8 +25,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('node:fs')
-  delete process.env.MARVEEN_STORE_DIR
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_STORE_DIR
+  delete process.env.FLEET_PG_URL
   delete process.env.SCHEDULER_TZ
   delete process.env.CLAUDECLAW_ENV_DIR
   rmSync(root, { recursive: true, force: true })
@@ -78,7 +78,7 @@ describe('config.ts without a PostgreSQL URL: the SQLite file is no source', () 
 describe('config.ts with a PostgreSQL URL', () => {
   it('without a snapshot it refuses: ConfigSnapshotMissingError, and the stale SQLite value is not used', async () => {
     writeStaleSqlite('SCHEDULER_TZ', 'Europe/Berlin')
-    process.env.MARVEEN_PG_URL = PG_URL
+    process.env.FLEET_PG_URL = PG_URL
     const { ConfigSnapshotMissingError } = await import('../config-snapshot.js')
     await expect(import('../config.js')).rejects.toThrow(ConfigSnapshotMissingError)
   })
@@ -87,7 +87,7 @@ describe('config.ts with a PostgreSQL URL', () => {
   // this cell records every fs open, read, stat and listing that names the store folder, and there must be none at all.
   it('without a snapshot the SQLite file is never touched: zero fs calls under the store folder', async () => {
     writeStaleSqlite('SCHEDULER_TZ', 'Europe/Berlin')
-    process.env.MARVEEN_PG_URL = PG_URL
+    process.env.FLEET_PG_URL = PG_URL
     const storeDir = join(root, 'store')
     const touched: string[] = []
     vi.doMock('node:fs', recordStoreCalls((p) => { if (p.startsWith(storeDir)) touched.push(p) }))
@@ -99,7 +99,7 @@ describe('config.ts with a PostgreSQL URL', () => {
 
   it('with a snapshot the snapshot value wins over a stale SQLite file with a different value', async () => {
     writeStaleSqlite('SCHEDULER_TZ', 'Europe/Berlin')
-    process.env.MARVEEN_PG_URL = PG_URL
+    process.env.FLEET_PG_URL = PG_URL
     const snapshot = await import('../config-snapshot.js')
     snapshot.setConfigSnapshot({ SCHEDULER_TZ: 'Asia/Tokyo' })
     const config = await import('../config.js')
@@ -107,7 +107,7 @@ describe('config.ts with a PostgreSQL URL', () => {
   })
 
   it('a snapshot is enough: no SQLite file exists and the boot still reads the snapshot value', async () => {
-    process.env.MARVEEN_PG_URL = PG_URL
+    process.env.FLEET_PG_URL = PG_URL
     const snapshot = await import('../config-snapshot.js')
     snapshot.setConfigSnapshot({ SCHEDULER_TZ: 'Asia/Tokyo' })
     const config = await import('../config.js')
@@ -117,7 +117,7 @@ describe('config.ts with a PostgreSQL URL', () => {
   // The environment layer of cfg() is the .env file (readEnvFile, in CLAUDECLAW_ENV_DIR), not process.env: the file is written
   // here, and the snapshot value must still win over it.
   it('the precedence is unchanged: a snapshot value beats the .env file of the same key', async () => {
-    process.env.MARVEEN_PG_URL = PG_URL
+    process.env.FLEET_PG_URL = PG_URL
     const envDir = join(root, 'envdir')
     mkdirSync(envDir)
     writeFileSync(join(envDir, '.env'), 'SCHEDULER_TZ=Europe/Paris\n')

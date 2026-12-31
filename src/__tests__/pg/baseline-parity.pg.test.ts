@@ -1,7 +1,7 @@
 // The behaviour the PostgreSQL baseline's CHECKs and triggers were ported for, on a database built from the baseline. The schema
 // shape is the snapshot (schema-snapshot.pg.test.ts); the memories not-blank CHECK sweep is in memories-blank-check.pg.test.ts.
 // The SQLite comparison and its mutants were removed with the SQLite migration chain. Runs through `npm run test:pg` against a
-// throwaway server (MARVEEN_PG_TEST_URL). Every case is a change run inside a transaction that is rolled back.
+// throwaway server (FLEET_PG_TEST_URL). Every case is a change run inside a transaction that is rolled back.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import pg from 'pg'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'

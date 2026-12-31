@@ -1,8 +1,8 @@
 import { defineConfig, configDefaults } from 'vitest/config'
 import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE, COVERAGE_PARTS, coveragePartReporters, isCoveragePart } from './src/__tests__/helpers/coverage-part.js'
-import { mainRepoRoot, testStoreDir } from './src/__tests__/helpers/vitest-env.js'
+import { mainRepoRoot, testStoreEnv } from './src/__tests__/helpers/vitest-env.js'
 
-// The `useTestDb` files run on PostgreSQL (MARVEEN_PG_TEST_URL, or `npm run test:local`). Without a server the global
+// The `useTestDb` files run on PostgreSQL (FLEET_PG_TEST_URL, or `npm run test:local`). Without a server the global
 // setup only warns: those files fail, the tests that need no database run.
 //
 // A push measures coverage in two shards and enforces the thresholds on their union (helpers/coverage-part.ts).
@@ -19,16 +19,16 @@ const coveragePart = COVERAGE_PARTS.find((part) => isCoveragePart(part))
 export default defineConfig({
   test: {
     env: {
-      MARVEEN_SCRIPTS_DIR: mainRepoRoot(),
+      FLEET_SCRIPTS_DIR: mainRepoRoot(),
       // a test run never writes into a checkout's store/ (helpers/vitest-env.ts)
-      MARVEEN_STORE_DIR: testStoreDir(),
+      ...testStoreEnv(),
     },
     globalSetup: ['./src/__tests__/helpers/pg-global-setup-optional.ts'],
     // 'agents/**' and '.channels-config/**' are excluded because a shared working
     // tree (multiple fleet agents checking out worktrees/config under this repo
     // root) otherwise gets picked up by vitest's default glob, causing spurious
     // failures from other agents' Playwright/config files (#807).
-    // 'src/**/*.pg.test.ts' are the PostgreSQL tests: they need a server (MARVEEN_PG_TEST_URL) and run through
+    // 'src/**/*.pg.test.ts' are the PostgreSQL tests: they need a server (FLEET_PG_TEST_URL) and run through
     // `npm run test:pg` (vitest.pg.config.ts) and the pg-parity CI job, so the default suite carries no test that
     // skips when no server is there.
     // 'tools/qa/fixture/**' holds the scanner fixture (tools/qa/check-scanners.mjs reads it as source text, on

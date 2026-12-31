@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { rmSync } from 'node:fs'
 
-// config.ts reads MARVEEN_STORE_DIR once, so it is set before the imports.
+// config.ts reads FLEET_STORE_DIR once, so it is set before the imports.
 const store = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { mkdtempSync } = require('node:fs')
@@ -10,8 +10,8 @@ const store = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { join } = require('node:path')
   const dir: string = mkdtempSync(join(tmpdir(), 'db-skill-files-test-'))
-  const previous = process.env['MARVEEN_STORE_DIR']
-  process.env['MARVEEN_STORE_DIR'] = dir
+  const previous = process.env['FLEET_STORE_DIR']
+  process.env['FLEET_STORE_DIR'] = dir
   return { dir, previous }
 })
 
@@ -27,8 +27,8 @@ beforeEach(async () => {
 })
 
 afterAll(() => {
-  if (store.previous === undefined) delete process.env['MARVEEN_STORE_DIR']
-  else process.env['MARVEEN_STORE_DIR'] = store.previous
+  if (store.previous === undefined) delete process.env['FLEET_STORE_DIR']
+  else process.env['FLEET_STORE_DIR'] = store.previous
   rmSync(store.dir, { recursive: true, force: true })
 })
 

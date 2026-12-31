@@ -131,8 +131,8 @@ describe('agent-tokens CLI: the refusal of the mutating verbs (the real script, 
 
   it('a positive signal and a database that cannot be opened: no mutation, no token file', () => {
     const env: NodeJS.ProcessEnv = {
-      ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '',
-      [AGENT_SESSION_ENV]: 'agent-a', MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
+      ...process.env, FLEET_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '',
+      [AGENT_SESSION_ENV]: 'agent-a', FLEET_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
     }
     const r = spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), ['scripts/agent-tokens.ts', 'issue-operator'],
       { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })
@@ -148,9 +148,9 @@ describe('dashboard-user CLI: the refusal of the mutating verbs (the real script
 
   function cli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
     const env: NodeJS.ProcessEnv = {
-      ...process.env, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '', ...extraEnv,
+      ...process.env, FLEET_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '', ...extraEnv,
     }
-    delete env['MARVEEN_PG_URL']
+    delete env['FLEET_PG_URL']
     return spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), ['scripts/dashboard-user.ts', ...args],
       { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })
   }
@@ -209,30 +209,30 @@ describe('dashboard-user: the refusal decision (injected process facts, the owne
 describe('launch sites carry the marker (a source check: the launch strings are built inside non-exported functions)', () => {
   const src = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf-8')
   const root = (rel: string) => readFileSync(join(__dirname, '..', '..', rel), 'utf-8')
-  it('the channel session launches (channels.sh, both new-session sites) export MARVEEN_AGENT_SESSION', () => {
+  it('the channel session launches (channels.sh, both new-session sites) export FLEET_AGENT_SESSION', () => {
     const s = root('scripts/channels.sh')
-    expect(s.split('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"').length - 1).toBe(2)
+    expect(s.split('export FLEET_AGENT_SESSION=\\"$SESSION\\"').length - 1).toBe(2)
   })
   it('the watchdog respawn (watchdog.sh) and the channel respawn (channel-watchdog.sh) export it', () => {
-    expect(root('scripts/watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION_NAME\\"')
-    expect(root('scripts/channel-watchdog.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"')
+    expect(root('scripts/watchdog.sh')).toContain('export FLEET_AGENT_SESSION=\\"$SESSION_NAME\\"')
+    expect(root('scripts/channel-watchdog.sh')).toContain('export FLEET_AGENT_SESSION=\\"$SESSION\\"')
   })
   it('the stuck-modal respawn-pane (stuck-modal-guard.sh) exports it: respawn-pane starts a new process', () => {
-    expect(root('scripts/stuck-modal-guard.sh')).toContain('export MARVEEN_AGENT_SESSION=\\"$SESSION\\"; export PATH=')
+    expect(root('scripts/stuck-modal-guard.sh')).toContain('export FLEET_AGENT_SESSION=\\"$SESSION\\"; export PATH=')
   })
   it('the main channels respawn builder (resume, fresh restart, respawn-fresh) exports it first, for the main channels session', () => {
     const cmd = buildMainSessionRespawnCmd({ claudePath: 'claude', pluginId: 'p', model: '', continueSession: false })
-    expect(cmd.startsWith(`export MARVEEN_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
+    expect(cmd.startsWith(`export FLEET_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
     const resumed = buildMainSessionRespawnCmd({ claudePath: 'claude', pluginId: 'p', model: '', continueSession: true })
-    expect(resumed.startsWith(`export MARVEEN_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
+    expect(resumed.startsWith(`export FLEET_AGENT_SESSION='${MAIN_CHANNELS_SESSION}' &&`)).toBe(true)
   })
   it('the channel-monitor source gives each builder caller the marker, not only the resume path', () => {
-    expect(src('web/channel-monitor.ts')).toContain('export MARVEEN_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&')
+    expect(src('web/channel-monitor.ts')).toContain('export FLEET_AGENT_SESSION=${shSingleQuote(MAIN_CHANNELS_SESSION)} &&')
   })
   it('the background headless claude -p (background-tasks) exports it', () => {
-    expect(src('web/routes/background-tasks.ts')).toContain('export MARVEEN_AGENT_SESSION=')
+    expect(src('web/routes/background-tasks.ts')).toContain('export FLEET_AGENT_SESSION=')
   })
-  it('the agent session command (startAgentProcess) exports MARVEEN_AGENT_SESSION', () => {
+  it('the agent session command (startAgentProcess) exports FLEET_AGENT_SESSION', () => {
     expect(src('web/agent-process-spawn.ts')).toContain('${AGENT_SESSION_ENV}=${shSingleQuote(name)}')
   })
 })

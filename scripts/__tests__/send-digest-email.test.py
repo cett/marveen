@@ -115,7 +115,7 @@ class TestFetchDigestContent(unittest.TestCase):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".token") as tok:
             tok.write(token_text)
             tok.flush()
-            with patch.dict(os.environ, {"MARVEEN_AGENT_TOKEN_FILE": tok.name}), patch.object(
+            with patch.dict(os.environ, {"FLEET_AGENT_TOKEN_FILE": tok.name, "MARVEEN_AGENT_TOKEN_FILE": tok.name}), patch.object(  # GATE-TWIN
                 mod.urllib.request, "urlopen", return_value=_fake_response(payload)
             ) as opened:
                 return mod.fetch_digest_content("2026-01-01"), opened
@@ -131,7 +131,8 @@ class TestFetchDigestContent(unittest.TestCase):
 
     def test_a_missing_own_token_raises_the_named_fix_and_makes_no_request(self):
         with tempfile.TemporaryDirectory() as empty, patch.dict(
-            os.environ, {"MARVEEN_AGENT_TOKEN_FILE": os.path.join(empty, "absent")}
+            os.environ, {"FLEET_AGENT_TOKEN_FILE": os.path.join(empty, "absent"), "MARVEEN_AGENT_TOKEN_FILE": os.path.join(empty, "absent")}  # GATE-TWIN
+
         ), patch.object(mod.urllib.request, "urlopen") as opened:
             with self.assertRaises(OSError):
                 mod.fetch_digest_content("2026-01-01")
@@ -341,7 +342,7 @@ class TestExceptionStillWorks(unittest.TestCase):
 
     def test_main_takes_no_recipient_from_argv_or_the_environment(self):
         argv = ["--to", OTHER, "--bcc", OTHER, "--cc=" + OTHER, "--recipient", OTHER, OTHER]
-        env = {k: OTHER for k in ("TO", "RECIPIENT", "DIGEST_TO", "DIGEST_RECIPIENT", "MAIL_TO", "GMAIL_TO", "EMAIL_TO", "MARVEEN_DIGEST_TO")}
+        env = {k: OTHER for k in ("TO", "RECIPIENT", "DIGEST_TO", "DIGEST_RECIPIENT", "MAIL_TO", "GMAIL_TO", "EMAIL_TO", "FLEET_DIGEST_TO")}
         code, out, google = self._run(argv, env)
         self.assertEqual((code, out), (0, "SENT id=msg-fixture-id"))
         raw = base64.urlsafe_b64decode(google.sent[0]["raw"].encode("ascii"))
@@ -471,7 +472,7 @@ class TestDoneNotificationEntryPoint(unittest.TestCase):
         import inspect
         self.assertEqual(list(inspect.signature(mod.send_done_notification).parameters),
                          ["access_token", "recipient", "task_name", "status", "done_at"])
-        keys = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_TO", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "MARVEEN_NOTIFY_TO")
+        keys = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_TO", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "FLEET_NOTIFY_TO")
         before = mod._DONE_NOTIFY_RECIPIENT_SHA256
         google = _FakeGoogle()
         with patch.dict(os.environ, {k: OTHER for k in keys}, clear=False), patch.object(mod.urllib.request, "urlopen", google), \
@@ -1057,7 +1058,7 @@ class TestDoneNotificationDefenceInDepth(unittest.TestCase):
 
     def test_a_freshly_loaded_module_takes_its_pin_from_the_code_not_from_the_environment(self):
         import hashlib
-        names = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_RECIPIENT_SHA256", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "MARVEEN_NOTIFY_TO")
+        names = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_RECIPIENT_SHA256", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "FLEET_NOTIFY_TO")
         forged = hashlib.sha256(OTHER.encode()).hexdigest()
         with patch.dict(os.environ, {k: v for k in names for v in (forged,)}, clear=False):
             spec = importlib.util.spec_from_file_location("digest_loaded_with_env", _SCRIPT_PATH)

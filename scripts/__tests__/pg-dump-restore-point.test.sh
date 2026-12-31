@@ -44,13 +44,13 @@ mkdir -p "$ROOT/pgbin" "$ROOT/home" "$ROOT/nomount"
 # the fake client tools: log every call, and behave as their control variables say
 cat > "$ROOT/pgbin/psql" <<'EOF'
 #!/bin/bash
-printf 'psql %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
+printf 'psql %s PGPASSFILE=%s FLEET_PG_URL=%s FLEET_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${FLEET_PG_URL-unset}" "${FLEET_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
 [[ -n "${PGSTUB_FAIL:-}" ]] && exit 1
 echo "${PGSTUB_SERVER:-160004}"
 EOF
 cat > "$ROOT/pgbin/pg_dump" <<'EOF'
 #!/bin/bash
-printf 'pg_dump %s PGPASSFILE=%s MARVEEN_PG_URL=%s MARVEEN_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${MARVEEN_PG_URL-unset}" "${MARVEEN_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
+printf 'pg_dump %s PGPASSFILE=%s FLEET_PG_URL=%s FLEET_PG_MIGRATE_URL=%s PGPASSWORD=%s PGCONNECT_TIMEOUT=%s\n' "$*" "${PGPASSFILE:-}" "${FLEET_PG_URL-unset}" "${FLEET_PG_MIGRATE_URL-unset}" "${PGPASSWORD-unset}" "${PGCONNECT_TIMEOUT-unset}" >> "$PG_LOG"
 if [[ "${1:-}" == "--version" ]]; then echo "pg_dump (PostgreSQL) ${PGDUMP_VERSION:-16.4}"; exit 0; fi
 out=""; prev=""
 for a in "$@"; do [[ "$prev" == "-f" ]] && out="$a"; prev="$a"; done
@@ -103,7 +103,7 @@ lines_missing() {
     for s in "$@"; do grep -qF -- "$s" <<<"$l" || { echo "$l"; break; }; done
   done
 }
-PG=(MARVEEN_PG_CONFIGURED=1)
+PG=(FLEET_PG_CONFIGURED=1)
 
 # ---------------------------------------------------------------------------------------------------------------------
 echo "pre-modify-backup.sh --pg-dump"
@@ -182,7 +182,7 @@ if [[ $RC -ne 0 ]] && grep -q 'backup FAILED' <<<"$OUT" && [[ "$(dump_files "$R/
 R="$(mk_install d12)"; : > "$PG_LOG"
 cp "$ROOT/pgpass-ok" "$ROOT/home/.pgpass-marveen-backup"; chmod 600 "$ROOT/home/.pgpass-marveen-backup"
 OUT="$(cd "$R" && env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECRET_MOUNT_DIR="$ROOT/nomount" PG_LOG="$PG_LOG" \
-  PG_DRILL_BIN_DIR="$ROOT/pgbin" MARVEEN_PG_CONFIGURED=1 bash scripts/pre-modify-backup.sh --pg-dump d12 2>&1 < /dev/null)"; RC=$?
+  PG_DRILL_BIN_DIR="$ROOT/pgbin" FLEET_PG_CONFIGURED=1 bash scripts/pre-modify-backup.sh --pg-dump d12 2>&1 < /dev/null)"; RC=$?
 if [[ $RC -eq 0 ]] && grep -qF "PGPASSFILE=$ROOT/home/.pgpass-marveen-backup" "$PG_LOG"; then
   pass "D12: no override: the default passfile is the backup role's under HOME"; else fail "D12 default passfile" "exit 0 and PGPASSFILE under HOME" "exit $RC: $(head -c 160 <<<"$OUT")"; fi
 
@@ -224,15 +224,15 @@ EXTRA=("${PG[@]}" PGSTUB_FAIL=1); run_pg "$R" d18 --pg-dump
 if [[ $RC -ne 0 ]] && grep -q 'cannot read the server version' <<<"$OUT" && [[ "$(dump_files "$R/store/backups")" == 0 && "$(dump_runs)" == 0 ]]; then
   pass "D18: the server version cannot be read: exit $RC, fails closed, no dump"; else fail "D18 psql error" "non-zero, cannot-read message, no dump" "exit $RC: $(tail -n 3 <<<"$OUT" | tr "\n" "|")"; fi
 
-# D19 (G2): the serving URL never reaches the tools: a canary MARVEEN_PG_URL is in no output, log or snapshot
+# D19 (G2): the serving URL never reaches the tools: a canary FLEET_PG_URL is in no output, log or snapshot
 R="$(mk_install d19)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 URL_CANARY="postgres://canary-user:URLCANARY-$RANDOM@canary-host.invalid:5432/canary"
 MIG_CANARY="postgres://canary-owner:MIGCANARY-$RANDOM@canary-host.invalid:5432/canary"
 PW_CANARY="PWCANARY-$RANDOM"
-EXTRA=("${PG[@]}" "MARVEEN_PG_URL=$URL_CANARY" "MARVEEN_PG_MIGRATE_URL=$MIG_CANARY" "PGPASSWORD=$PW_CANARY"); run_pg "$R" d19 --pg-dump
+EXTRA=("${PG[@]}" "FLEET_PG_URL=$URL_CANARY" "FLEET_PG_MIGRATE_URL=$MIG_CANARY" "PGPASSWORD=$PW_CANARY"); run_pg "$R" d19 --pg-dump
 if [[ $RC -eq 0 ]] && ! grep -rqF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" "$R/store/backups" && ! grep -qF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" <<<"$OUT" \
   && ! grep -qF -e "URLCANARY" -e "MIGCANARY" -e "PWCANARY" "$PG_LOG" && grep -q '^pg_dump .*-U marveen_backup' "$PG_LOG" \
-  && grep -q 'MARVEEN_PG_URL=unset MARVEEN_PG_MIGRATE_URL=unset PGPASSWORD=unset' "$PG_LOG"; then
+  && grep -q 'FLEET_PG_URL=unset FLEET_PG_MIGRATE_URL=unset PGPASSWORD=unset' "$PG_LOG"; then
   pass "D19: the serving, owner and password canaries reach no tool, output or snapshot; the dump uses the backup role"; else fail "D19 serving URL" "no canary anywhere, all three unset in the tools, dump via the backup role" "exit $RC"; fi
 
 # D20 (H1): the pg_dump client major on its own: pg_dump 15 against pg_restore 16 and a server of 16
@@ -246,7 +246,7 @@ if [[ $RC -ne 0 ]] && grep -q 'the client is PostgreSQL 15' <<<"$OUT" && [[ "$(d
 R="$(mk_install d21)"; PASSFILE="$ROOT/pgpass-ok"; : > "$PG_LOG"
 ( cd "$R" && exec env -i PATH="$ROOT/pgbin:/usr/bin:/bin" HOME="$ROOT/home" SECRET_MOUNT_DIR="$ROOT/nomount" \
     PG_LOG="$PG_LOG" PG_DRILL_BIN_DIR="$ROOT/pgbin" PG_DRILL_BACKUP_PASSFILE="$PASSFILE" \
-    MARVEEN_PG_CONFIGURED=1 PGDUMP_SLEEP=4 bash scripts/pre-modify-backup.sh --pg-dump d21 ) > "$ROOT/d21.out" 2>&1 < /dev/null &
+    FLEET_PG_CONFIGURED=1 PGDUMP_SLEEP=4 bash scripts/pre-modify-backup.sh --pg-dump d21 ) > "$ROOT/d21.out" 2>&1 < /dev/null &
 KPID=$!
 # wait until the dump is being written (its temporary file, or a dump under the final name, which a wrong order would give)
 for _ in $(seq 1 100); do find "$R/store/backups" \( -name '.marveen-pg.dump.partial' -o -name 'marveen-pg.dump' \) 2>/dev/null | grep -q . && break; sleep 0.1; done

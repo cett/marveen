@@ -291,7 +291,7 @@ describe('POST /api/voice/stt -- success and failure', () => {
     await tryHandleVoice(ctx)
     expect(getChannelBotToken).toHaveBeenCalledWith('a')
     const [, args, opts] = vi.mocked(spawn).mock.calls[0] as unknown as [string, string[], { env: Record<string, string> }]
-    expect(opts.env.MARVEEN_CHANNEL_BOT_TOKEN).toBe('111111:SERVER-SIDE-TOKEN-aaaaaaaaaaaa')
+    expect(opts.env.FLEET_CHANNEL_BOT_TOKEN).toBe('111111:SERVER-SIDE-TOKEN-aaaaaaaaaaaa')
     expect(args.join(' ')).not.toContain('SERVER-SIDE-TOKEN')
   })
 
@@ -432,7 +432,7 @@ describe('POST /api/voice/tts as a fleet_agent', () => {
     expect(serverMaySendTo).toHaveBeenCalledWith('zed', '4242')
     const [, args, opts] = vi.mocked(spawn).mock.calls[0] as unknown as [string, string[], { env: Record<string, string> }]
     expect(args).toContain('4242')
-    expect(opts.env.MARVEEN_CHANNEL_BOT_TOKEN).toBe('222222:ZED-VAULT-TOKEN-bbbbbbbbbbbbbbb')
+    expect(opts.env.FLEET_CHANNEL_BOT_TOKEN).toBe('222222:ZED-VAULT-TOKEN-bbbbbbbbbbbbbbb')
     expect(args.join(' ')).not.toContain('ZED-VAULT-TOKEN')
   })
 

@@ -61,11 +61,11 @@ serve() {
   printf '%s\n%s\n%s\n%s\n' 4242 "$DATA" 1700000000 "$1" > "$DATA/postmaster.pid"
 }
 
-# pgc PORT ARGS...: run the script with MARVEEN_PG_TEST_PORT=PORT (unset when PORT is "-"); output in OUT, exit code in RC
+# pgc PORT ARGS...: run the script with FLEET_PG_TEST_PORT=PORT (unset when PORT is "-"); output in OUT, exit code in RC
 pgc() {
   local port="$1"; shift
-  local envs=(HOME="$ROOT/home" PATH="$PATH" MARVEEN_PG_TEST_BIN="$STUB" MARVEEN_PG_TEST_DIR="$BASE" PG_STUB_LOG="$STUB_LOG")
-  if [ "$port" != "-" ]; then envs+=(MARVEEN_PG_TEST_PORT="$port"); fi
+  local envs=(HOME="$ROOT/home" PATH="$PATH" FLEET_PG_TEST_BIN="$STUB" FLEET_PG_TEST_DIR="$BASE" PG_STUB_LOG="$STUB_LOG")
+  if [ "$port" != "-" ]; then envs+=(FLEET_PG_TEST_PORT="$port"); fi
   OUT="$(env -i "${envs[@]}" bash "$SCRIPT" "$@" 2>&1)"
   RC=$?
 }
@@ -138,7 +138,7 @@ fi
 
 echo "== accepted: the URL is built from the port the server listens on"
 reset; serve 55432
-pgc 55432 run -- sh -c 'echo "$MARVEEN_PG_TEST_URL"'
+pgc 55432 run -- sh -c 'echo "$FLEET_PG_TEST_URL"'
 if [ "$RC" -eq 0 ] && [[ "$OUT" == *"postgres://postgres:fixture-password@127.0.0.1:55432/postgres"* ]] && [[ "$OUT" != *":5432/"* ]]; then
   pass "running on 55432, run hands the child a 55432 URL"
 else
@@ -146,7 +146,7 @@ else
 fi
 
 reset
-pgc 55432 run -- sh -c 'echo "$MARVEEN_PG_TEST_URL"'
+pgc 55432 run -- sh -c 'echo "$FLEET_PG_TEST_URL"'
 if [ "$RC" -eq 0 ] && started && grep -q -- '-p 55432 ' "$STUB_LOG" && [[ "$OUT" == *"127.0.0.1:55432/postgres"* ]]; then
   pass "stopped, port 55432: run starts the server on 55432 and builds the 55432 URL"
 else
@@ -154,7 +154,7 @@ else
 fi
 
 reset
-pgc - run -- sh -c 'echo "$MARVEEN_PG_TEST_URL"'
+pgc - run -- sh -c 'echo "$FLEET_PG_TEST_URL"'
 if [ "$RC" -eq 0 ] && grep -q -- '-p 55432 ' "$STUB_LOG" && [[ "$OUT" == *"127.0.0.1:55432/postgres"* ]]; then
   pass "port unset: the default 55432 is used"
 else

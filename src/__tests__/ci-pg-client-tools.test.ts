@@ -28,7 +28,7 @@ describe('the file list of the app-role run', () => {
   it('is what the config runs, as the app role, behind the strict server check, and red when empty', async () => {
     const cfg = await load()
     expect(cfg.test.include).toEqual(files)
-    expect(cfg.test.env?.MARVEEN_TEST_PG_ROLE).toBe('app')
+    expect(cfg.test.env?.FLEET_TEST_PG_ROLE).toBe('app')
     expect(cfg.test.globalSetup).toEqual(['./src/__tests__/pg/global-setup.ts'])
     expect(cfg.test.passWithNoTests).toBe(false)
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> }

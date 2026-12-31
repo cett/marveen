@@ -1,4 +1,4 @@
-// The catalog comparison on PostgreSQL (`npm run test:pg:local`, or MARVEEN_PG_TEST_URL on a throwaway server).
+// The catalog comparison on PostgreSQL (`npm run test:pg:local`, or FLEET_PG_TEST_URL on a throwaway server).
 //
 // Two databases get the whole migration chain applied (A and B: the same chain, applied twice, not copied). Then:
 //   - A = B: every section is the same, and no section is empty unless it is declared empty;

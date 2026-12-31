@@ -15,9 +15,9 @@ let scratch = ''
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'coord-ingest-entry-'))
   mkdirSync(join(scratch, 'store'))
-  vi.stubEnv('MARVEEN_STORE_DIR', join(scratch, 'store'))
+  vi.stubEnv('FLEET_STORE_DIR', join(scratch, 'store'))
   vi.stubEnv('CLAUDECLAW_ENV_DIR', join(scratch, 'envdir'))
-  vi.stubEnv('MARVEEN_PG_URL', '')
+  vi.stubEnv('FLEET_PG_URL', '')
   vi.resetModules()
 })
 

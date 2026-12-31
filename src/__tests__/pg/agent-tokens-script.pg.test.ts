@@ -39,8 +39,8 @@ afterAll(async () => {
 /** One run of a real entry; the environment carries the application URL, never the owner URL, and no shared token. */
 function cli(entry: string[], args: string[], pgUrl: string = db.appUrl) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, DASHBOARD_TOKEN: '' }
-    delete env['MARVEEN_PG_MIGRATE_URL']
+    const env: NodeJS.ProcessEnv = { ...process.env, FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, DASHBOARD_TOKEN: '' }
+    delete env['FLEET_PG_MIGRATE_URL']
     const p = spawn(TSX, [...entry, ...args], { cwd: ROOT, env })
     let stdout = ''
     let stderr = ''

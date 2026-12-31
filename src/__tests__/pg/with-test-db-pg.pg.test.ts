@@ -1,4 +1,4 @@
-// useTestDb, against the real server (MARVEEN_PG_TEST_URL, `npm run test:pg`). The cells that make a "green on
+// useTestDb, against the real server (FLEET_PG_TEST_URL, `npm run test:pg`). The cells that make a "green on
 // PostgreSQL" mean PostgreSQL: dbx really is the PG adapter, every test starts on a clean clone of the baseline, the
 // SQLite handle is not there to catch a stray raw call, and no backend survives into a file that does not ask for one.
 import { describe, expect, it, vi } from 'vitest'

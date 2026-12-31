@@ -68,7 +68,7 @@ class Base(unittest.TestCase):
             "PATH": os.environ.get("PATH", ""),
             "WORKSPACE_PUT_API_CMD": self.fake,
             "FAKE_STATE": self.state,
-            "MARVEEN_AGENT_ID": "a",
+            "FLEET_AGENT_ID": "a",
         }
 
     def tearDown(self):
@@ -338,7 +338,7 @@ class TestUpload(Base):
 
     def test_agent_resolution(self):
         env = dict(self.env)
-        del env["MARVEEN_AGENT_ID"]
+        del env["FLEET_AGENT_ID"]
         src = self.doc()
         code, _, err = self.run_main(["--file", src, "--doc-key", "plan/c1"], env)
         self.assertEqual(code, 2)
@@ -347,7 +347,7 @@ class TestUpload(Base):
         self.assertEqual(self.run_main(["--file", src, "--doc-key", "plan/c1"], env)[0], 0)
         self.assertEqual(self.calls()[-1][:2], ["--agent", "bee"])
         env2 = dict(self.env)
-        del env2["MARVEEN_AGENT_ID"]
+        del env2["FLEET_AGENT_ID"]
         env2["CLAUDE_CONFIG_DIR"] = "/x/agents/cfg/.claude-config"
         self.assertEqual(self.run_main(["--file", src, "--doc-key", "plan/c1"], env2)[0], 0)
         self.assertEqual(self.calls()[-1][:2], ["--agent", "cfg"])

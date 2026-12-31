@@ -34,13 +34,13 @@ function cleanEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     SECRET_MOUNT_DIR: join(tmp, 'no-secrets'),
-    MARVEEN_PG_CONFIGURED: '',
+    FLEET_PG_CONFIGURED: '',
     HOME: join(tmp, 'home'),
   }
-  // the inherited PostgreSQL layers go first; the cell's own values (which may name MARVEEN_PG_URL) go after
-  delete env['MARVEEN_PG_URL']
-  delete env['MARVEEN_PG_MIGRATE_URL']
-  delete env['MARVEEN_STORE_DIR']
+  // the inherited PostgreSQL layers go first; the cell's own values (which may name FLEET_PG_URL) go after
+  delete env['FLEET_PG_URL']
+  delete env['FLEET_PG_MIGRATE_URL']
+  delete env['FLEET_STORE_DIR']
   delete env['CLAUDECLAW_ENV_DIR']
   return { ...env, ...extra }
 }
@@ -84,9 +84,9 @@ describe('scripts/pg-preflight.sh', () => {
   })
 
   it.each([
-    ['the install .env', (root: string) => writeFileSync(join(root, '.env'), `MARVEEN_PG_URL=${URL_A}\n`), {}],
-    ['the process environment', () => undefined, { MARVEEN_PG_URL: URL_A }],
-    ['the secret mount', () => { mkdirSync(join(tmp, 'no-secrets')); writeFileSync(join(tmp, 'no-secrets', 'MARVEEN_PG_URL'), URL_A) }, {}],
+    ['the install .env', (root: string) => writeFileSync(join(root, '.env'), `FLEET_PG_URL=${URL_A}\n`), {}],
+    ['the process environment', () => undefined, { FLEET_PG_URL: URL_A }],
+    ['the secret mount', () => { mkdirSync(join(tmp, 'no-secrets')); writeFileSync(join(tmp, 'no-secrets', 'FLEET_PG_URL'), URL_A) }, {}],
     ['the store marker', (root: string) => writeFileSync(join(root, 'store', '.pg-installed'), ''), {}],
   ] as Array<[string, (root: string) => void, NodeJS.ProcessEnv]>)('passes (0, silent) with a SQLite file beside it when the URL comes from %s', (_n, setup, extra) => {
     const root = makeRoot('install-c')
@@ -99,7 +99,7 @@ describe('scripts/pg-preflight.sh', () => {
 
   it('a blank URL line does not count (the same rule as the app): it still stops', () => {
     const root = makeRoot('install-d')
-    writeFileSync(join(root, '.env'), 'MARVEEN_PG_URL=   \n')
+    writeFileSync(join(root, '.env'), 'FLEET_PG_URL=   \n')
     expect(run(root).status).toBe(78)
   })
 
@@ -157,7 +157,7 @@ describe('update.sh: the PostgreSQL-only gate', () => {
   const runUpdate = (install: string, stubBin: string, extra: NodeJS.ProcessEnv = {}) =>
     spawnSync('bash', [join(install, 'update.sh')], {
       cwd: install, encoding: 'utf-8', timeout: 120_000,
-      env: cleanEnv({ PATH: `${stubBin}:${process.env['PATH']}`, MARVEEN_LANG: 'en', ...extra }),
+      env: cleanEnv({ PATH: `${stubBin}:${process.env['PATH']}`, FLEET_LANG: 'en', ...extra }),
     })
   const lastResult = (install: string) => JSON.parse(readFileSync(join(install, 'store', 'update.last-result'), 'utf-8')) as { status: string; phase: string; message: string }
 
@@ -219,7 +219,7 @@ describe('update.sh: the PostgreSQL-only gate', () => {
     git(seed, 'rm', '-q', 'scripts/pg-preflight.sh')
     git(seed, 'commit', '-q', '-m', 'three'); git(seed, 'push', '-q', 'origin', 'main')
     // a configured PostgreSQL install: without the missing script, the gate would pass and the build (the stub, exit 6) would run
-    writeFileSync(join(install, '.env'), `MARVEEN_PG_URL=${URL_A}\n`)
+    writeFileSync(join(install, '.env'), `FLEET_PG_URL=${URL_A}\n`)
     const r = runUpdate(install, stubBin)
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(7)
     expect(r.stdout + r.stderr).toContain('pg-preflight.sh')
@@ -235,7 +235,7 @@ describe('update.sh: the PostgreSQL-only gate', () => {
   })
 
   it.each([
-    ['a URL in the .env', (install: string) => writeFileSync(join(install, '.env'), `MARVEEN_PG_URL=${URL_A}\n`)],
+    ['a URL in the .env', (install: string) => writeFileSync(join(install, '.env'), `FLEET_PG_URL=${URL_A}\n`)],
     ['the store marker', (install: string) => writeFileSync(join(install, 'store', '.pg-installed'), '')],
   ] as Array<[string, (install: string) => void]>)('passes the gate with %s (it then fails at the stubbed build, exit 6, never 7)', (_n, configure) => {
     const { install, stubBin } = setup({ cloneAt: 1 })
@@ -311,7 +311,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
   const step = (code: string, env: NodeJS.ProcessEnv, install: string) =>
     spawnSync('bash', ['-c', `. "${ROOT}/scripts/pg-installer-step.sh"\n${code}`], {
       cwd: install, encoding: 'utf-8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
-      env: cleanEnv({ MARVEEN_LANG: 'en', ...env }),
+      env: cleanEnv({ FLEET_LANG: 'en', ...env }),
     })
   // the probe script is looked up under the install dir: point it at this checkout through a scratch install
   function installDir(): string {
@@ -325,7 +325,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
 
   it('an unreachable server stops the install (non-zero), prints a code and no secret, and writes no .env', () => {
     const d = installDir()
-    const r = step('pg_installer_collect "' + d + '"; echo "rc=$?"', { MARVEEN_PG_URL: dead }, d)
+    const r = step('pg_installer_collect "' + d + '"; echo "rc=$?"', { FLEET_PG_URL: dead }, d)
     expect(r.stdout).toContain('rc=1')
     expect(r.stdout).toContain('not reachable')
     expect(r.stdout).toContain('docs/pg-provisioning.md')
@@ -338,7 +338,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
 
   it('a malformed URL is refused by shape before any connection, and names the problem without echoing the value', () => {
     const d = installDir()
-    const r = step('pg_installer_collect "' + d + '"; echo "rc=$?"', { MARVEEN_PG_URL: 'mysql://user-a:secret-a-9d2f@host-a/db-a' }, d)
+    const r = step('pg_installer_collect "' + d + '"; echo "rc=$?"', { FLEET_PG_URL: 'mysql://user-a:secret-a-9d2f@host-a/db-a' }, d)
     expect(r.stdout).toContain('rc=1')
     expect(r.stdout).toContain('not a postgres:// or postgresql:// URL')
     expect(r.stdout).not.toContain('secret-a-9d2f')
@@ -353,7 +353,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
 
   it('the .env ends at mode 0600 with both keys, a rerun replaces them instead of stacking, and nothing is echoed', () => {
     const d = installDir()
-    writeFileSync(join(d, '.env'), 'OWNER_NAME=owner-a\nMARVEEN_PG_URL=postgresql://old-user:old-secret@host-z:5432/old\n', { mode: 0o644 })
+    writeFileSync(join(d, '.env'), 'OWNER_NAME=owner-a\nFLEET_PG_URL=postgresql://old-user:old-secret@host-z:5432/old\n', { mode: 0o644 })
     const owner = 'postgresql://owner-a:owner-secret-5e1c@host-a:5432/db-a'
     const code = `_PG_STEP_URL='${URL_A}'; _PG_STEP_OWNER_URL='${owner}'; pg_installer_write_env "${d}"; pg_installer_write_env "${d}"`
     const r = step(code, {}, d)
@@ -361,9 +361,9 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
     const env = readFileSync(join(d, '.env'), 'utf-8')
     expect(statSync(join(d, '.env')).mode & 0o777).toBe(0o600)
     expect(env).toContain('OWNER_NAME=owner-a')
-    expect(env.match(/^MARVEEN_PG_URL=/gm)).toHaveLength(1)
-    expect(env.match(/^MARVEEN_PG_MIGRATE_URL=/gm)).toHaveLength(1)
-    expect(env).toContain(`MARVEEN_PG_URL=${URL_A}`)
+    expect(env.match(/^FLEET_PG_URL=/gm)).toHaveLength(1)
+    expect(env.match(/^FLEET_PG_MIGRATE_URL=/gm)).toHaveLength(1)
+    expect(env).toContain(`FLEET_PG_URL=${URL_A}`)
     expect(env).not.toContain('old-secret')
     for (const stream of [r.stdout, r.stderr]) {
       expect(stream).not.toContain('secret-a')
@@ -430,20 +430,20 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
     }
     const traced = (d: string, env: NodeJS.ProcessEnv, input = '') =>
       spawnSync('bash', ['-c', `. "${d}/scripts/step.sh"\nset -x\nif pg_installer_collect "${d}" && pg_installer_write_env "${d}"; then echo done-ok; fi\ncase $- in *x*) echo trace-still-on ;; esac`], {
-        cwd: d, encoding: 'utf-8', timeout: 90_000, input, env: cleanEnv({ MARVEEN_LANG: 'en', ...env }),
+        cwd: d, encoding: 'utf-8', timeout: 90_000, input, env: cleanEnv({ FLEET_LANG: 'en', ...env }),
       })
 
     it.each(['environment', 'earlier .env', 'typed at the prompt'])('URLs from the %s', (source) => {
       const d = tracedInstall(source === 'typed at the prompt')
-      if (source === 'earlier .env') writeFileSync(join(d, '.env'), `MARVEEN_PG_URL=${URL_SERVING}\nMARVEEN_PG_MIGRATE_URL=${URL_OWNER}\n`)
+      if (source === 'earlier .env') writeFileSync(join(d, '.env'), `FLEET_PG_URL=${URL_SERVING}\nFLEET_PG_MIGRATE_URL=${URL_OWNER}\n`)
       const r = source === 'environment'
-        ? traced(d, { MARVEEN_PG_URL: URL_SERVING, MARVEEN_PG_MIGRATE_URL: URL_OWNER })
+        ? traced(d, { FLEET_PG_URL: URL_SERVING, FLEET_PG_MIGRATE_URL: URL_OWNER })
         : traced(d, {}, source === 'typed at the prompt' ? `${URL_SERVING}\n${URL_OWNER}\n` : '')
 
       expect(r.stdout, r.stderr).toContain('done-ok')
       expect(r.stdout).toContain('trace-still-on')
       expect(r.stderr).toContain('+ echo done-ok') // the trace really was running around the two steps
-      expect(readFileSync(join(d, '.env'), 'utf-8')).toContain(`MARVEEN_PG_MIGRATE_URL=${URL_OWNER}`)
+      expect(readFileSync(join(d, '.env'), 'utf-8')).toContain(`FLEET_PG_MIGRATE_URL=${URL_OWNER}`)
       for (const stream of [r.stdout, r.stderr]) {
         expect(stream).not.toContain('serving-secret-71ab')
         expect(stream).not.toContain('owner-secret-c402')
@@ -471,25 +471,25 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
 
     it('no schema and no owner URL: the install stops, says why, and collects nothing', () => {
       const d = fakeProbeInstall()
-      const r = run(d, { MARVEEN_PG_URL: serving('no-schema') })
+      const r = run(d, { FLEET_PG_URL: serving('no-schema') })
       expect(r.stdout).toContain('rc=1')
       expect(r.stdout).toContain('has no schema yet')
       expect(r.stdout).toContain('owner URL is required')
-      expect(r.stdout).toContain('MARVEEN_PG_MIGRATE_URL')
+      expect(r.stdout).toContain('FLEET_PG_MIGRATE_URL')
       expect(r.stdout).toContain('owner-empty')
       expect(r.stdout + r.stderr).not.toContain('secret-a')
     })
 
     it('no schema and an owner URL: the step passes and keeps the owner URL', () => {
       const d = fakeProbeInstall()
-      const r = run(d, { MARVEEN_PG_URL: serving('no-schema'), MARVEEN_PG_MIGRATE_URL: owner })
+      const r = run(d, { FLEET_PG_URL: serving('no-schema'), FLEET_PG_MIGRATE_URL: owner })
       expect(r.stdout).toContain('rc=0')
       expect(r.stdout).toContain('owner-collected')
     })
 
     it('a migrated database and no owner URL: the step passes (the owner URL is optional then)', () => {
       const d = fakeProbeInstall()
-      const r = run(d, { MARVEEN_PG_URL: serving('with-schema') })
+      const r = run(d, { FLEET_PG_URL: serving('with-schema') })
       expect(r.stdout).toContain('rc=0')
       expect(r.stdout).not.toContain('has no schema yet')
       expect(r.stdout).toContain('owner-empty')
@@ -516,7 +516,7 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
 
   it('reads a URL from an earlier .env, so a rerun of the installer does not ask again (the probe then decides)', () => {
     const d = installDir()
-    writeFileSync(join(d, '.env'), `MARVEEN_PG_URL=${dead}\n`)
+    writeFileSync(join(d, '.env'), `FLEET_PG_URL=${dead}\n`)
     const r = step('pg_installer_collect "' + d + '"; echo "rc=$?"', {}, d)
     // dead server: stopped, but by the probe, not by a missing value
     expect(r.stdout).toContain('not reachable')

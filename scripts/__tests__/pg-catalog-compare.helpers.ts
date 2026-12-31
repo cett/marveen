@@ -1,5 +1,5 @@
 // Shared by the PostgreSQL cells of the catalog comparison (pg-catalog-compare.pg.test.ts). Every database here is a
-// throwaway on the test server (MARVEEN_PG_TEST_URL); the live cluster is refused by the harness helpers.
+// throwaway on the test server (FLEET_PG_TEST_URL); the live cluster is refused by the harness helpers.
 import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import {

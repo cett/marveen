@@ -33,8 +33,8 @@ beforeEach(() => {
 
 describe('the bootstrap (src/index.ts) on the process boot', () => {
   it('with no URL (PostgreSQL-only build) the bootstrap refuses with exit 78: the application is never imported and no snapshot is read', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', '')
-    vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
+    vi.stubEnv('FLEET_PG_URL', '')
+    vi.stubEnv('FLEET_PG_CONFIGURED', '')
     const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => { throw new Error(`exit:${code}`) }) as never)
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     try {
@@ -51,7 +51,7 @@ describe('the bootstrap (src/index.ts) on the process boot', () => {
   })
 
   it('a PostgreSQL URL: the snapshot is loaded from that URL and set before the application is imported', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     await import('../index.js')
     expect(calls.order).toEqual(['loader', 'main'])
     expect(calls.url).toBe(PG_URL)
@@ -60,7 +60,7 @@ describe('the bootstrap (src/index.ts) on the process boot', () => {
   })
 
   it('a failed snapshot read ends the boot before the application is imported', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     calls.loaderThrows = true
     await expect(import('../index.js')).rejects.toThrow('system_config snapshot could not be read')
     expect(calls.order).toEqual(['loader'])

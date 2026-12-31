@@ -105,8 +105,8 @@ describe('channel-monitor: post-respawn cold-start guard (2026-06-01 480s outage
   const fnBody = src.slice(fnStart, fnEnd > fnStart ? fnEnd : undefined)
 
   it('post-respawn grace is at least 300 seconds (covers a large-context cold start)', () => {
-    const m = src.match(/const\s+MARVEEN_POST_RESPAWN_GRACE_MS\s*=\s*([\d_]+)/)
-    expect(m, 'MARVEEN_POST_RESPAWN_GRACE_MS constant not found').not.toBeNull()
+    const m = src.match(/const\s+FLEET_POST_RESPAWN_GRACE_MS\s*=\s*([\d_]+)/)
+    expect(m, 'FLEET_POST_RESPAWN_GRACE_MS constant not found').not.toBeNull()
     const value = parseInt((m![1] as string).replace(/_/g, ''), 10)
     expect(value).toBeGreaterThanOrEqual(300_000)
   })
@@ -116,13 +116,13 @@ describe('channel-monitor: post-respawn cold-start guard (2026-06-01 480s outage
     // fresh-respawn updated but a future refactor might not. lastMainRespawnAt()
     // is the single source of truth for "we respawned recently, give it time".
     expect(fnBody).toMatch(/lastMainRespawnAt\(\)/)
-    expect(fnBody).toMatch(/MARVEEN_POST_RESPAWN_GRACE_MS/)
+    expect(fnBody).toMatch(/FLEET_POST_RESPAWN_GRACE_MS/)
   })
 
   it('the cold-start guard returns BEFORE the cascade creates a down state', () => {
     // The grace check must short-circuit before the `if (!mainAgentDownState)`
     // branch, otherwise a still-booting session would begin stage 1 and stack.
-    const guardIdx = fnBody.indexOf('MARVEEN_POST_RESPAWN_GRACE_MS')
+    const guardIdx = fnBody.indexOf('FLEET_POST_RESPAWN_GRACE_MS')
     const downStateIdx = fnBody.indexOf('if (!mainAgentDownState)')
     expect(guardIdx, 'grace guard missing from handleMainAgentDown').toBeGreaterThan(0)
     expect(downStateIdx, 'down-state init missing from handleMainAgentDown').toBeGreaterThan(0)

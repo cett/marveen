@@ -27,10 +27,10 @@ const OWNER = 'Operator'
 
 // Anything that still hardcodes the product brand would surface as one of these
 // literals in a value derived from a non-marveen identity.
-const MARVEEN_RX = /marveen/i
+const FLEET_RX = /marveen/i
 
 function assertNoMarveen(value: string, label: string): void {
-  expect(value, `${label} leaked a literal brand: ${value}`).not.toMatch(MARVEEN_RX)
+  expect(value, `${label} leaked a literal brand: ${value}`).not.toMatch(FLEET_RX)
 }
 
 describe('BRAND_NAME / BOT_NAME separation', () => {

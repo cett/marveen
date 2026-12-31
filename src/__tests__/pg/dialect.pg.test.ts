@@ -1,4 +1,4 @@
-// src/db/dialect.ts on a real PostgreSQL server (MARVEEN_PG_TEST_URL, `npm run test:pg`), checked against oracles that are
+// src/db/dialect.ts on a real PostgreSQL server (FLEET_PG_TEST_URL, `npm run test:pg`), checked against oracles that are
 // not PostgreSQL: JS Intl for the local days, a byte comparison for the order, and a table of expected results for the
 // case-insensitive matches. The shape of the fragments without a server: src/__tests__/dialect.test.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'

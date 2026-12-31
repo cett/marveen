@@ -1,7 +1,7 @@
 // PostgreSQL test harness for the Phase 2 parity tests (and the PG tests that follow them).
 //
 // One database per test file, cloned from a template that holds the PG baseline (src/migrations-pg/*.sql, applied in
-// file-name order). The server comes from MARVEEN_PG_TEST_URL, an admin URL of a throwaway server (the CI service
+// file-name order). The server comes from FLEET_PG_TEST_URL, an admin URL of a throwaway server (the CI service
 // container, or a local one): the harness creates and drops databases on it. There is no skip when the variable is
 // missing, a PG test without a server is an error, because a skipped parity test proves nothing. The PG tests live in
 // src/__tests__/pg/ and run through `npm run test:pg` (vitest.pg.config.ts); the default suite does not see them.
@@ -26,7 +26,7 @@ import { createPgDbx, type PgDbx } from '../../db/pg/dbx.js'
 import { PG_TEST_APP_ROLE } from './pg-app-role.js'
 import { parseInt8Safe, pgTypes } from '../../db/pg/types.js'
 
-export const PG_TEST_URL_ENV = 'MARVEEN_PG_TEST_URL'
+export const PG_TEST_URL_ENV = 'FLEET_PG_TEST_URL'
 export const LOCK_KEY = 'marveen-pg-test-template'
 const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations-pg', import.meta.url))
 
@@ -165,7 +165,7 @@ export interface PgTestDb {
 export interface PgTestDbOptions {
   /** Directory of the baseline `.sql` files (default src/migrations-pg). */
   migrationsDir?: string
-  /** Admin URL (default MARVEEN_PG_TEST_URL). */
+  /** Admin URL (default FLEET_PG_TEST_URL). */
   url?: string
 }
 

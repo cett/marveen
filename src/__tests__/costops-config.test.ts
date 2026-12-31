@@ -19,7 +19,7 @@ const { storeDir } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { join } = require('node:path')
   const dir: string = mkdtempSync(join(tmpdir(), 'costops-config-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return { storeDir: dir }
 })
 

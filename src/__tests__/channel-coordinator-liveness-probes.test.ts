@@ -85,13 +85,13 @@ describe('readRespawnStampMs / readKeepaliveAgeMs (STORE_DIR-relative files)', (
 
   beforeEach(async () => {
     storeDir = mkdtempSync(join(tmpdir(), 'liveness-probes-'))
-    process.env['MARVEEN_STORE_DIR'] = storeDir
+    process.env['FLEET_STORE_DIR'] = storeDir
     vi.resetModules()
     mod = await import('../channel-coordinator/liveness.js')
   })
 
   afterEach(() => {
-    delete process.env['MARVEEN_STORE_DIR']
+    delete process.env['FLEET_STORE_DIR']
     rmSync(storeDir, { recursive: true, force: true })
   })
 

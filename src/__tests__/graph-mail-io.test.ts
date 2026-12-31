@@ -131,36 +131,36 @@ describe('graph-mail: connector switched off (no credentials file)', () => {
 })
 
 describe('graph-mail: credentials path (rename compatibility)', () => {
-  const savedEnv = process.env.MARVEEN_MAIL_CREDS
+  const savedEnv = process.env.FLEET_MAIL_CREDS
 
   afterEach(() => {
-    if (savedEnv === undefined) delete process.env.MARVEEN_MAIL_CREDS
-    else process.env.MARVEEN_MAIL_CREDS = savedEnv
+    if (savedEnv === undefined) delete process.env.FLEET_MAIL_CREDS
+    else process.env.FLEET_MAIL_CREDS = savedEnv
   })
 
   it('uses the renamed fleet-mail-ugyfelkod file when it exists', async () => {
-    delete process.env.MARVEEN_MAIL_CREDS
+    delete process.env.FLEET_MAIL_CREDS
     mockExistsSync.mockImplementation((p: string) => String(p).endsWith('/fleet-mail-ugyfelkod'))
     const { credsPath } = await loadGraphMail()
     expect(credsPath().endsWith('/fleet-mail-ugyfelkod')).toBe(true)
   })
 
   it('falls back to the legacy marveen-mail-ugyfelkod when the renamed file is absent', async () => {
-    delete process.env.MARVEEN_MAIL_CREDS
+    delete process.env.FLEET_MAIL_CREDS
     mockExistsSync.mockReturnValue(false)
     const { credsPath } = await loadGraphMail()
     expect(credsPath().endsWith('/marveen-mail-ugyfelkod')).toBe(true)
   })
 
-  it('an explicit MARVEEN_MAIL_CREDS wins over both file names', async () => {
-    process.env.MARVEEN_MAIL_CREDS = '/scratch/fake-override-creds'
+  it('an explicit FLEET_MAIL_CREDS wins over both file names', async () => {
+    process.env.FLEET_MAIL_CREDS = '/scratch/fake-override-creds'
     mockExistsSync.mockReturnValue(true)
     const { credsPath } = await loadGraphMail()
     expect(credsPath()).toBe('/scratch/fake-override-creds')
   })
 
   it('only checks existence: the credentials content is not read to pick the path', async () => {
-    delete process.env.MARVEEN_MAIL_CREDS
+    delete process.env.FLEET_MAIL_CREDS
     mockExistsSync.mockReturnValue(true)
     const { credsPath } = await loadGraphMail()
     credsPath()
@@ -168,7 +168,7 @@ describe('graph-mail: credentials path (rename compatibility)', () => {
   })
 
   it('the cache and the not-found error use the resolved path (legacy file, renamed absent)', async () => {
-    delete process.env.MARVEEN_MAIL_CREDS
+    delete process.env.FLEET_MAIL_CREDS
     mockExistsSync.mockReturnValue(false)
     mockStatSync.mockImplementation(() => { throw new Error('ENOENT') })
     const { verifyAccess } = await loadGraphMail()

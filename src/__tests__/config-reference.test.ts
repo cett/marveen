@@ -136,8 +136,8 @@ describe('the whole check on a throwaway repository', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('a compiled Python cache directory with a MARVEEN_ name in it leaves the check clean', () => {
-    write('scripts/__pycache__/hook.cpython-312.pyc', 'MARVEEN_CACHE_ONLY')
+  it('a compiled Python cache directory with a FLEET_ name in it leaves the check clean', () => {
+    write('scripts/__pycache__/hook.cpython-312.pyc', 'FLEET_CACHE_ONLY')
     expect(problems()).toEqual([])
   })
 
@@ -188,16 +188,16 @@ describe('the whole check on a throwaway repository', () => {
     expect(problems()).toEqual([])
   })
 
-  it('a MARVEEN_ name in scripts/ must be documented or listed as a script variable, and a listed one must still occur', () => {
-    write('scripts/helper.sh', 'echo "${MARVEEN_NEW_SCRIPT_VAR:-x}"\n')
-    expect(problems().join('\n')).toMatch(/unexplained script variable MARVEEN_NEW_SCRIPT_VAR \(scripts\/helper\.sh\)/)
-    write('scripts/config-reference-exceptions.json', JSON.stringify({ variables: [], dynamic: [], scripts: [{ name: 'MARVEEN_NEW_SCRIPT_VAR', class: 'operator', reason: 'x' }] }))
-    expect(problems().join('\n')).not.toMatch(/MARVEEN_NEW_SCRIPT_VAR/)
+  it('a FLEET_ name in scripts/ must be documented or listed as a script variable, and a listed one must still occur', () => {
+    write('scripts/helper.sh', 'echo "${FLEET_NEW_SCRIPT_VAR:-x}"\n')
+    expect(problems().join('\n')).toMatch(/unexplained script variable FLEET_NEW_SCRIPT_VAR \(scripts\/helper\.sh\)/)
+    write('scripts/config-reference-exceptions.json', JSON.stringify({ variables: [], dynamic: [], scripts: [{ name: 'FLEET_NEW_SCRIPT_VAR', class: 'operator', reason: 'x' }] }))
+    expect(problems().join('\n')).not.toMatch(/FLEET_NEW_SCRIPT_VAR/)
     write('scripts/helper.sh', 'echo nothing\n')
-    expect(problems().join('\n')).toMatch(/stale script exception MARVEEN_NEW_SCRIPT_VAR/)
+    expect(problems().join('\n')).toMatch(/stale script exception FLEET_NEW_SCRIPT_VAR/)
     // compiled Python in a cache directory is not a script that reads a name
-    write('scripts/__pycache__/cached.cpython-312.pyc', 'MARVEEN_CACHE_ONLY')
-    expect(problems().join('\n')).not.toMatch(/MARVEEN_CACHE_ONLY/)
+    write('scripts/__pycache__/cached.cpython-312.pyc', 'FLEET_CACHE_ONLY')
+    expect(problems().join('\n')).not.toMatch(/FLEET_CACHE_ONLY/)
   })
 
   it('an operator variable needs its effect, default, allowed values and source, and a system one needs only a reason', () => {

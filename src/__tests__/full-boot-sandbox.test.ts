@@ -17,8 +17,8 @@ const SAFE_FACTS = {
 }
 
 describe('FULL-BOOT-SANDBOX: the switch is on only for the exact value', () => {
-  it('is on for MARVEEN_SANDBOX_FULL_BOOT=true and off for anything else, including unset', () => {
-    expect(FULL_BOOT_SANDBOX_ENV).toBe('MARVEEN_SANDBOX_FULL_BOOT')
+  it('is on for FLEET_SANDBOX_FULL_BOOT=true and off for anything else, including unset', () => {
+    expect(FULL_BOOT_SANDBOX_ENV).toBe('FLEET_SANDBOX_FULL_BOOT')
     expect(fullBootSandboxRequested({ [FULL_BOOT_SANDBOX_ENV]: 'true' })).toBe(true)
     expect(fullBootSandboxRequested({ [FULL_BOOT_SANDBOX_ENV]: '1' })).toBe(false)
     expect(fullBootSandboxRequested({ [FULL_BOOT_SANDBOX_ENV]: 'TRUE' })).toBe(false)
@@ -34,7 +34,7 @@ describe('FULL-BOOT-SANDBOX: refusals', () => {
   it('refuses without an isolated store, even when everything else is right (production is never a sandbox)', () => {
     const reasons = fullBootSandboxRefusals({ ...SAFE_FACTS, isolated: false })
     expect(reasons).toHaveLength(1)
-    expect(reasons[0]).toContain('MARVEEN_STORE_DIR')
+    expect(reasons[0]).toContain('FLEET_STORE_DIR')
   })
 
   it('refuses on the live dashboard port, even when isolated', () => {

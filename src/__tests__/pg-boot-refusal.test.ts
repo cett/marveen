@@ -35,11 +35,11 @@ beforeEach(() => {
   // an existing, empty mount directory: "no secret here" is absent (a missing configured mount would be unreadable, G2d)
   mkdirSync(join(root, 'secrets'))
   vi.stubEnv('SECRET_MOUNT_DIR', join(root, 'secrets'))
-  vi.stubEnv('MARVEEN_STORE_DIR', storeDir)
-  vi.stubEnv('MARVEEN_PG_URL', '')
+  vi.stubEnv('FLEET_STORE_DIR', storeDir)
+  vi.stubEnv('FLEET_PG_URL', '')
   // the marker is inherited from a PostgreSQL-configured parent: stubbed empty so these cells see the unmarked install
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('MARVEEN_PG_MIGRATE_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_MIGRATE_URL', '')
   pgLoaded = false
 })
 
@@ -69,7 +69,7 @@ describe('bootPgBackend: the url step', () => {
     const err = await boot.bootPgBackend({ url: value }).then(() => null, (e: unknown) => e as InstanceType<typeof boot.PgBootError>)
     expect(err).toBeInstanceOf(boot.PgBootError)
     expect(err!.step).toBe('url')
-    expect(err!.message).toContain('MARVEEN_PG_URL')
+    expect(err!.message).toContain('FLEET_PG_URL')
     expect(err!.message).not.toContain('secret-a')
     expect(err!.message).not.toContain(value)
     expect(pgLoaded).toBe(false)
@@ -243,7 +243,7 @@ describe('what a boot error exposes to the logger', () => {
     const bad = 'mysql://user-m:secret-m@127.0.0.1:1/db-m'
     const err = await boot.bootPgBackend({ url: DEAD_URL, migrateUrl: bad }).then(() => null, (e: unknown) => e as InstanceType<typeof boot.PgBootError>)
     expect(err!.step).toBe('schema')
-    expect(err!.message).toContain('MARVEEN_PG_MIGRATE_URL')
+    expect(err!.message).toContain('FLEET_PG_MIGRATE_URL')
     expect(err!.message).not.toContain('secret-m')
     expect(err!.message).not.toContain('user-m')
   })
@@ -337,7 +337,7 @@ describe('pgRolePreflight: what it cannot read it refuses', () => {
 
 describe('initDatabaseAsync', () => {
   it('with a URL configured it refuses the boot (no SQLite fallback): the rejection names the step, and no SQLite file appears', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', DEAD_URL)
+    vi.stubEnv('FLEET_PG_URL', DEAD_URL)
     const { db } = await load()
     await expect(db.initDatabaseAsync()).rejects.toMatchObject({ name: 'PgBootError', step: 'pool' })
     expect(readdirSync(storeDir)).toEqual([])

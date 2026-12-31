@@ -35,7 +35,7 @@ const SEEDED_CREATED_AT = 1700000000
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  process.env.MARVEEN_PG_URL = db.appUrl
+  process.env.FLEET_PG_URL = db.appUrl
   expect(await initDatabaseAsync()).toBe('pg')
   await runAs.system('otel-gauges-seed', async () => {
     await dbx.run(
@@ -47,7 +47,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closePgBackend()
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_PG_URL
   await db?.close()
   rmSync(STORE, { recursive: true, force: true })
 })

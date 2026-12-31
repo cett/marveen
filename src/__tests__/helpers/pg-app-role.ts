@@ -1,4 +1,4 @@
-// The useTestDb files under the APP role (MARVEEN_TEST_PG_ROLE=app, `npm run test:app-role`).
+// The useTestDb files under the APP role (FLEET_TEST_PG_ROLE=app, `npm run test:app-role`).
 //
 // The default suite normally talks to PostgreSQL as the superuser of the test server: it sees every row whatever the
 // policies say, so a module that works there can still fail as the role the dashboard runs as (marveen_app: DML rights
@@ -21,12 +21,12 @@ import { PG_SET_CONTEXT_SQL, type PgClientLike, type PgPoolLike } from '../../db
 /** The job name the default context carries, so a grep of a failure finds it. */
 export const APP_ROLE_DEFAULT_JOB = 'test-default-context'
 
-export const TEST_PG_ROLE_ENV = 'MARVEEN_TEST_PG_ROLE'
+export const TEST_PG_ROLE_ENV = 'FLEET_TEST_PG_ROLE'
 
 /** The role the dashboard serves with; pg-test-db.ts creates it under this name. */
 export const PG_TEST_APP_ROLE = 'fleet_app'
 
-/** `app` when MARVEEN_TEST_PG_ROLE=app, `admin` when it is unset or `admin`; any other value is an error (a typo must not run the superuser quietly). */
+/** `app` when FLEET_TEST_PG_ROLE=app, `admin` when it is unset or `admin`; any other value is an error (a typo must not run the superuser quietly). */
 export function testPgRole(env: NodeJS.ProcessEnv = process.env): 'admin' | 'app' {
   const v = env[TEST_PG_ROLE_ENV]
   if (v === undefined || v === '' || v === 'admin') return 'admin'

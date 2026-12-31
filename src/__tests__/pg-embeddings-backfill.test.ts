@@ -78,7 +78,7 @@ function stubEmbedder(): void {
 /** The URL of this cell's own database for one of the harness roles. */
 async function roleUrl(role: string): Promise<string> {
   const name = (await dbx.get<{ name: string }>('SELECT current_database() AS name'))!.name
-  return pgTestRoleUrl(process.env['MARVEEN_PG_TEST_URL']!, name, role)
+  return pgTestRoleUrl(process.env['FLEET_PG_TEST_URL']!, name, role)
 }
 
 let envDir: string | undefined
@@ -104,7 +104,7 @@ function command(pgUrl: string, args: string[] = []): { status: number | null; s
     cwd: repo,
     encoding: 'utf8',
     timeout: 120000,
-    env: { ...process.env, CLAUDECLAW_ENV_DIR: envDir, MARVEEN_PG_URL: pgUrl },
+    env: { ...process.env, CLAUDECLAW_ENV_DIR: envDir, FLEET_PG_URL: pgUrl },
   })
 }
 

@@ -14,11 +14,11 @@ import {
 } from '../web/agent-scaffold.js'
 import { PROJECT_ROOT } from '../config.js'
 
-// When running from a git worktree under /tmp, vitest sets MARVEEN_SCRIPTS_DIR
+// When running from a git worktree under /tmp, vitest sets FLEET_SCRIPTS_DIR
 // to the main repo root so that inject functions can resolve scripts without
 // hitting the /tmp prefix guard. Tests that build the expected hook command must
 // use the same base so hookCommandWired comparisons stay consistent.
-const SCRIPTS_DIR = process.env['MARVEEN_SCRIPTS_DIR'] ?? PROJECT_ROOT
+const SCRIPTS_DIR = process.env['FLEET_SCRIPTS_DIR'] ?? PROJECT_ROOT
 
 // Review feedback on PR #803, pinned as tests:
 //  1. every injector must write a QUOTED absolute interpreter path -- an

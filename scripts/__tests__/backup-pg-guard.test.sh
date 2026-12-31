@@ -44,16 +44,16 @@ run_in() {
   local envs=(PATH="$PATH" HOME="$ROOT/home" PG_DRILL_BIN_DIR="$SETUP/pgbin" BACKUP_SECURITY_BIN=/usr/bin/false)
   rm -f "$SETUP/.env"
   case "$layer" in
-    mount) printf '%s\n' "$URL" > "$SETUP/secrets/MARVEEN_PG_URL"; envs+=(SECRET_MOUNT_DIR="$SETUP/secrets") ;;
-    env) envs+=(MARVEEN_PG_URL="$URL" SECRET_MOUNT_DIR="$SETUP/nomount") ;;
-    file) printf 'MARVEEN_PG_URL=%s\n' "$URL" > "$SETUP/.env"; envs+=(SECRET_MOUNT_DIR="$SETUP/nomount") ;;
-    marker) envs+=(MARVEEN_PG_CONFIGURED=1 SECRET_MOUNT_DIR="$SETUP/nomount") ;;
-    markerenv) printf 'OTHER_KEY=1\n' > "$SETUP/.env"; envs+=(MARVEEN_PG_CONFIGURED=1 SECRET_MOUNT_DIR="$SETUP/nomount") ;;
-    blank) printf '%s\n' '  ' > "$SETUP/secrets/MARVEEN_PG_URL"; printf 'MARVEEN_PG_URL=   \n' > "$SETUP/.env"
-           envs+=(MARVEEN_PG_URL='   ' SECRET_MOUNT_DIR="$SETUP/secrets") ;;
+    mount) printf '%s\n' "$URL" > "$SETUP/secrets/FLEET_PG_URL"; envs+=(SECRET_MOUNT_DIR="$SETUP/secrets") ;;
+    env) envs+=(FLEET_PG_URL="$URL" SECRET_MOUNT_DIR="$SETUP/nomount") ;;
+    file) printf 'FLEET_PG_URL=%s\n' "$URL" > "$SETUP/.env"; envs+=(SECRET_MOUNT_DIR="$SETUP/nomount") ;;
+    marker) envs+=(FLEET_PG_CONFIGURED=1 SECRET_MOUNT_DIR="$SETUP/nomount") ;;
+    markerenv) printf 'OTHER_KEY=1\n' > "$SETUP/.env"; envs+=(FLEET_PG_CONFIGURED=1 SECRET_MOUNT_DIR="$SETUP/nomount") ;;
+    blank) printf '%s\n' '  ' > "$SETUP/secrets/FLEET_PG_URL"; printf 'FLEET_PG_URL=   \n' > "$SETUP/.env"
+           envs+=(FLEET_PG_URL='   ' SECRET_MOUNT_DIR="$SETUP/secrets") ;;
     none) envs+=(SECRET_MOUNT_DIR="$SETUP/nomount") ;;
   esac
-  [[ "$layer" == mount || "$layer" == blank ]] || rm -f "$SETUP/secrets/MARVEEN_PG_URL"
+  [[ "$layer" == mount || "$layer" == blank ]] || rm -f "$SETUP/secrets/FLEET_PG_URL"
   (cd "$SETUP" && env -i "${envs[@]}" bash "scripts/$script" "$@" 2>&1)
 }
 

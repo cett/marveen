@@ -241,11 +241,11 @@ STUB
   echo "$r"
 }
 used_url() { head -n1 "$1/urls.log" 2>/dev/null; }
-R="$(make_url_root h-default)"; MARVEEN_WEB_PORT= WEB_PORT= run_sweep "$R" >/dev/null
+R="$(make_url_root h-default)"; MARVEEN_WEB_PORT= FLEET_WEB_PORT= WEB_PORT= run_sweep "$R" >/dev/null
 case "$(used_url "$R")" in "http://localhost:3420/"*) pass "no .env, no env: the default 3420";; *) fail "default port: '$(used_url "$R")'";; esac
-R="$(make_url_root h-envfile)"; echo "WEB_PORT=3521" > "$R/.env"; MARVEEN_WEB_PORT= WEB_PORT= run_sweep "$R" >/dev/null
+R="$(make_url_root h-envfile)"; echo "WEB_PORT=3521" > "$R/.env"; MARVEEN_WEB_PORT= FLEET_WEB_PORT= WEB_PORT= run_sweep "$R" >/dev/null
 case "$(used_url "$R")" in "http://localhost:3521/"*) pass ".env WEB_PORT=3521 is the port called";; *) fail ".env port: '$(used_url "$R")'";; esac
-R="$(make_url_root h-envvar)"; echo "WEB_PORT=3521" > "$R/.env"; MARVEEN_WEB_PORT= WEB_PORT=3622 run_sweep "$R" >/dev/null
+R="$(make_url_root h-envvar)"; echo "WEB_PORT=3521" > "$R/.env"; MARVEEN_WEB_PORT= FLEET_WEB_PORT= WEB_PORT=3622 run_sweep "$R" >/dev/null
 case "$(used_url "$R")" in "http://localhost:3622/"*) pass "the WEB_PORT env wins over .env";; *) fail "env port: '$(used_url "$R")'";; esac
 
 echo ""

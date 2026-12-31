@@ -23,8 +23,8 @@ import { assertSqliteEntryAllowed, SqliteEntryRefusedError } from '../db/pg/url.
 const marker = join(STORE, '.pg-installed')
 
 beforeEach(() => {
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
   vi.stubEnv('CLAUDECLAW_ENV_DIR', ENVDIR)
   vi.stubEnv('SECRET_MOUNT_DIR', SECRETS)
   chmodSync(STORE, 0o755)
@@ -54,7 +54,7 @@ describe('decision D3: the SQLite entry refuses on the install marker', () => {
     expect(message).toContain('store/.pg-installed')
     expect(message).toContain('Where the URLs live')
     expect(message).toContain('removing the URL does not change that')
-    expect(message).not.toMatch(/unset MARVEEN_PG_URL|go back to SQLite|run it on SQLite/)
+    expect(message).not.toMatch(/unset FLEET_PG_URL|go back to SQLite|run it on SQLite/)
     expect(message).not.toContain('postgres://')
   })
 

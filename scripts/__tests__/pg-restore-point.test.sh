@@ -106,7 +106,7 @@ cp "$HERE/backup.sh" "$HERE/pg-configured.sh" "$HERE/pg-restore-point.sh" "$REPO
 cp "$HERE/lib/portable.sh" "$REPO/scripts/lib/"
 printf '[]\n' > "$REPO/scheduled-tasks.json"   # something to archive, so the normal path runs (not the nothing-to-archive exit)
 run_backup() {
-  (cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" MARVEEN_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_SECURITY_BIN=/usr/bin/false \
+  (cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" FLEET_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_SECURITY_BIN=/usr/bin/false \
     SECRET_MOUNT_DIR="$ROOT/nomount" PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen \
     PG_DRILL_BACKUP_ROLE=marveen_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" \
     bash scripts/backup.sh 2>&1)
@@ -138,7 +138,7 @@ for old in marveen-20260201-000000 marveen-20260202-000000 marveen-20260203-0000
 done
 sleep 1
 BEFORE="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
-OUT="$(cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" MARVEEN_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_NOTIFY_CMD="$ROOT/notify.sh" \
+OUT="$(cd "$REPO" && env -i PATH="$PATH" HOME="$HOME_T" FLEET_PG_CONFIGURED=1 BACKUP_KEEP=2 BACKUP_NOTIFY_CMD="$ROOT/notify.sh" \
   BACKUP_SECURITY_BIN=/usr/bin/false SECRET_MOUNT_DIR="$ROOT/nomount" PG_DRILL_HOST=127.0.0.1 PG_DRILL_PORT="$PORT" PG_DRILL_DB=marveen \
   PG_DRILL_BACKUP_ROLE=marveen_backup PG_DRILL_BACKUP_PASSFILE="$PASSFILE" PG_DRILL_BIN_DIR="" bash scripts/backup.sh 2>&1)"; RC=$?
 AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"

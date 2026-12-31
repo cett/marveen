@@ -33,8 +33,8 @@ afterAll(async () => {
 /** One run of the real script; the environment carries the application URL, never the owner URL. */
 function cli(args: string[], stdin = '', pgUrl: string = db.appUrl) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl }
-    delete env['MARVEEN_PG_MIGRATE_URL']
+    const env: NodeJS.ProcessEnv = { ...process.env, FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl }
+    delete env['FLEET_PG_MIGRATE_URL']
     const p = spawn(TSX, ['scripts/dashboard-user.ts', ...args], { cwd: ROOT, env })
     let stdout = ''
     let stderr = ''

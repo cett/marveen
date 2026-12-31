@@ -73,7 +73,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   rmSync(sshDir, { recursive: true, force: true })
-  delete process.env.MARVEEN_SSH_DIR
+  delete process.env.FLEET_SSH_DIR
 })
 
 describe('bridgeEnroll', () => {
@@ -304,8 +304,8 @@ describe('POST /api/security/bridge-enroll (HTTP)', () => {
     expect(await listDeviceKeys()).toHaveLength(0)
   })
 
-  it('enrolls end-to-end over the route (MARVEEN_SSH_DIR seam) and audits', async () => {
-    process.env.MARVEEN_SSH_DIR = sshDir
+  it('enrolls end-to-end over the route (FLEET_SSH_DIR seam) and audits', async () => {
+    process.env.FLEET_SSH_DIR = sshDir
     // The route uses default deps; loopback keyscan may fail in CI, so give it
     // a host-key file candidate instead: point readFile via a real file the
     // resolver checks -- not injectable here, so accept either outcome:
@@ -321,7 +321,7 @@ describe('POST /api/security/bridge-enroll (HTTP)', () => {
     expect(await findDeviceKeyByInstallId(installId)).not.toBeNull()
     const audit = (await dbx.all("SELECT new_value FROM config_change_log WHERE key='security.bridge_enroll'")) as { new_value: string }[]
     expect(audit).toHaveLength(1)
-    // The active MARVEEN_SSH_DIR override must be visible in the audit row.
+    // The active FLEET_SSH_DIR override must be visible in the audit row.
     expect(audit[0]!.new_value).toContain('sshdir_override=1')
   })
 })
@@ -330,7 +330,7 @@ describe('DELETE /api/auth/device-keys/:id for a paired key', () => {
   it('drops the authorized_keys line together with the key', async () => {
     const { line, installId } = makeKeyLine()
     const outcome = await bridgeEnroll({ keyLine: line, name: 'device-c' }, testDeps())
-    process.env.MARVEEN_SSH_DIR = sshDir
+    process.env.FLEET_SSH_DIR = sshDir
     const r = await call(tryHandleAuth, 'DELETE', `/api/auth/device-keys/${outcome.deviceKeyId}`, { auth: { kind: 'token' } })
     expect(r.statusCode).toBe(200)
     expect(r.json().ssh_removed).toBe(true)

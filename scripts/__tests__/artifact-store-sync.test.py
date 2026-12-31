@@ -414,7 +414,8 @@ class TestMcpSyncAgainstAFakeDashboard(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         payload = {"tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
                    "cwd": os.path.join(root, "agents", "agent-a"), "session_id": "s1"}
-        env = dict(os.environ, WEB_PORT=str(self.server.server_address[1]), MARVEEN_AGENT_TOKEN_FILE=self.token_file)
+        env = dict(os.environ, WEB_PORT=str(self.server.server_address[1]), FLEET_AGENT_TOKEN_FILE=self.token_file)
+        env["MARVEEN_AGENT_TOKEN_FILE"] = self.token_file  # GATE-TWIN
         r = subprocess.run([sys.executable, _HOOK_PATH], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return [q for q in type(self).requests]

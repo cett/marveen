@@ -666,7 +666,7 @@ class ClaimSignature(SenderCase):
         other = tempfile.mkdtemp(prefix='gmail-send-key-')
         try:
             self.dash.claim = _claim_ok(sig_key=OTHER_KEY)
-            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'MARVEEN_STORE_DIR', 'STORE_DIR'):
+            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'FLEET_STORE_DIR', 'STORE_DIR', 'MARVEEN_STORE_DIR'):  # GATE-TWIN: the last one
                 self.dash.requests.clear()
                 res = self.run_sender(MAIL_ARGS, extra_env={name: OTHER_KEY if 'FILE' not in name and 'DIR' not in name else other})
                 self.assertEqual(res.rc, 3, name)
@@ -865,7 +865,7 @@ class AgentEnvironment(SenderCase):
         decoy = Dash(self.events)
         try:
             res = self.run_sender(MAIL_ARGS, extra_env={
-                'DASHBOARD_BASE_URL': 'http://127.0.0.1:%d' % decoy.port, 'MARVEEN_DASHBOARD_BASE': 'http://127.0.0.1:%d' % decoy.port,
+                'DASHBOARD_BASE_URL': 'http://127.0.0.1:%d' % decoy.port, 'FLEET_DASHBOARD_BASE': 'http://127.0.0.1:%d' % decoy.port,
                 'WEB_PORT': str(decoy.port), 'WEB_HOST': '127.0.0.1'})
             self.assertEqual(res.rc, 0, res.text)
             self.assertEqual(decoy.requests, [])

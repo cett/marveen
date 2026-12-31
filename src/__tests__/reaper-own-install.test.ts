@@ -168,23 +168,23 @@ describe('detached channel claudes: only this install', () => {
   })
 
   it('kills a detached claude with no state dir and our marker: the main session', () => {
-    expect(reap({ 101: { env: { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT } } }).reaped).toEqual([101])
+    expect(reap({ 101: { env: { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT } } }).reaped).toEqual([101])
   })
 
   it.each([
-    ['a foreign state dir, even with our marker', { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: mainState(OTHER_ROOT) }],
-    ['an empty state dir with our marker', { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: '' }],
-    ['the marker of another install', { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: OTHER_ROOT }],
-    ['a marker that only starts like ours', { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: `${ROOT}-copy` }],
-    ['our marker on another socket', { TMUX: '/private/tmp/tmux-900/second,1,0', MARVEEN_INSTALL_ROOT: ROOT }],
-    ['our marker and no TMUX', { MARVEEN_INSTALL_ROOT: ROOT }],
+    ['a foreign state dir, even with our marker', { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: mainState(OTHER_ROOT) }],
+    ['an empty state dir with our marker', { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: '' }],
+    ['the marker of another install', { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: OTHER_ROOT }],
+    ['a marker that only starts like ours', { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: `${ROOT}-copy` }],
+    ['our marker on another socket', { TMUX: '/private/tmp/tmux-900/second,1,0', FLEET_INSTALL_ROOT: ROOT }],
+    ['our marker and no TMUX', { FLEET_INSTALL_ROOT: ROOT }],
   ])('spares a claude with %s', (_label, env: Record<string, string>) => {
     expect(reap({ 101: { env } }).signals).toEqual([])
   })
 
   it('compares the marker with the real path of the install root', () => {
     const real = (p: string) => p.replace(/^\/tmp(\/|$)/, '/private/tmp$1')
-    const identity = { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: '/private/tmp/inst' }
+    const identity = { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: '/private/tmp/inst' }
     expect(judgeOwnership(identity, SOCKET, { kind: 'install', projectRoot: '/tmp/inst' }, real)).toBe('own')
   })
 
@@ -218,7 +218,7 @@ describe('agent pollers: bot.pid and the env scan only nominate', () => {
   })
 
   it('the main marker counts for the main reaper only, not for an agent reaper', () => {
-    const main: Fake = { argv: 'bun run start', env: { TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT } }
+    const main: Fake = { argv: 'bun run start', env: { TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT } }
     const agent = reapDeps({ 306: main }, { botPid: 306 })
     expect(reapChannelOrphans('telegram', AGENT_DIR, agent.deps).reaped).toEqual([])
     expect(agent.signals).toEqual([])
@@ -249,7 +249,7 @@ describe('reading the two values', () => {
   })
 
   it('a doubled state dir with our marker is unknown, from both parsers', () => {
-    const entries = [`TMUX=${TMUX_VALUE}`, `MARVEEN_INSTALL_ROOT=${ROOT}`,
+    const entries = [`TMUX=${TMUX_VALUE}`, `FLEET_INSTALL_ROOT=${ROOT}`,
       `TELEGRAM_STATE_DIR=${mainState(OTHER_ROOT)}`, `TELEGRAM_STATE_DIR=${mainState()}`]
     for (const identity of [parseEnviron(entries.join('\0')), parsePsEnv(`cmd ${entries.join(' ')}`, 'cmd')]) {
       expect(judgeOwnership(identity, SOCKET, { kind: 'install', projectRoot: ROOT }, (p) => p)).toBe('unknown')
@@ -321,9 +321,9 @@ describe('the shell path', () => {
 
   it('prints a main poller that carries our marker and no state dir, not one of an agent or of another install', () => {
     const r = cli(['/fake/tmux', 'telegram', '511', '512', '513'], {
-      511: main({ TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT }),
-      512: main({ TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: agentState('agent-a') }),
-      513: main({ TMUX: TMUX_VALUE, MARVEEN_INSTALL_ROOT: OTHER_ROOT }),
+      511: main({ TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT }),
+      512: main({ TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: ROOT, TELEGRAM_STATE_DIR: agentState('agent-a') }),
+      513: main({ TMUX: TMUX_VALUE, FLEET_INSTALL_ROOT: OTHER_ROOT }),
     })
     expect(r.out).toBe('511\n')
     expect(r.err).toBe('')

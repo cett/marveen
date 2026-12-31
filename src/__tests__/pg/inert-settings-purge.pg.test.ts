@@ -223,7 +223,7 @@ describe('inert settings purge on PostgreSQL', () => {
   })
 
   // moved from the SQLite run: on PostgreSQL the leftover config-overrides.json is not migrated (the step is skipped by design),
-  // so the file value (7) of a normal key does not overwrite the stored one (5). The file lives in the test store dir (MARVEEN_STORE_DIR).
+  // so the file value (7) of a normal key does not overwrite the stored one (5). The file lives in the test store dir (FLEET_STORE_DIR).
   it('a leftover config-overrides.json is not migrated on PostgreSQL: the step is skipped, no row is written', async () => {
     const { writeFileSync, rmSync } = await import('node:fs')
     const { join } = await import('node:path')

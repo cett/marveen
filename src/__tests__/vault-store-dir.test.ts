@@ -1,4 +1,4 @@
-// The vault files live under STORE_DIR (MARVEEN_STORE_DIR when set), not under PROJECT_ROOT/store:
+// The vault files live under STORE_DIR (FLEET_STORE_DIR when set), not under PROJECT_ROOT/store:
 // an isolated verify instance must read and write its own vault.json and .vault-key, never the ones of
 // the worktree it runs from. Without an override STORE_DIR is PROJECT_ROOT/store, so a normal install
 // keeps the same paths.
@@ -55,25 +55,25 @@ describe('vault paths follow STORE_DIR', () => {
 })
 
 describe('config STORE_DIR default', () => {
-  it('is PROJECT_ROOT/store without MARVEEN_STORE_DIR, and the override when it is set', async () => {
-    const saved = process.env['MARVEEN_STORE_DIR']
+  it('is PROJECT_ROOT/store without FLEET_STORE_DIR, and the override when it is set', async () => {
+    const saved = process.env['FLEET_STORE_DIR']
     try {
       vi.resetModules()
       vi.doUnmock('../config.js')
       vi.doUnmock('../paths.js')
-      delete process.env['MARVEEN_STORE_DIR']
+      delete process.env['FLEET_STORE_DIR']
       const plain = await import('../config.js')
       expect(plain.STORE_DIR).toBe(join(plain.PROJECT_ROOT, 'store'))
 
       vi.resetModules()
       const dir = mkdtempSync(join(tmpdir(), 'vault-env-store-'))
-      process.env['MARVEEN_STORE_DIR'] = dir
+      process.env['FLEET_STORE_DIR'] = dir
       const isolated = await import('../config.js')
       expect(isolated.STORE_DIR).toBe(dir)
       rmSync(dir, { recursive: true, force: true })
     } finally {
-      if (saved === undefined) delete process.env['MARVEEN_STORE_DIR']
-      else process.env['MARVEEN_STORE_DIR'] = saved
+      if (saved === undefined) delete process.env['FLEET_STORE_DIR']
+      else process.env['FLEET_STORE_DIR'] = saved
     }
   })
 })

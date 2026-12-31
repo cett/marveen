@@ -121,7 +121,7 @@ describe('POST /api/voice/tts with forged channel files', () => {
     const out = await tts({ text: 'hi', chat_id: '42', state_dir: chanDir() })
     expect(out.status).toBe(200)
     const [call] = spoken()
-    expect(call.env.MARVEEN_CHANNEL_BOT_TOKEN).toBe(TOKEN_ZED)
+    expect(call.env.FLEET_CHANNEL_BOT_TOKEN).toBe(TOKEN_ZED)
     expect(call.args.join(' ')).not.toContain(FOREIGN)
     expect(JSON.stringify(call.env)).not.toContain(FOREIGN)
   })

@@ -28,13 +28,13 @@ let pgDb: PgTestDb
 
 beforeAll(async () => {
   pgDb = await createPgTestDb()
-  process.env.MARVEEN_PG_URL = pgDb.appUrl
+  process.env.FLEET_PG_URL = pgDb.appUrl
   expect(await initDatabaseAsync()).toBe('pg')
 }, 60000)
 
 afterAll(async () => {
   await closePgBackend().catch(() => undefined)
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_PG_URL
   await pgDb?.close()
   rmSync(STORE, { recursive: true, force: true })
 })
