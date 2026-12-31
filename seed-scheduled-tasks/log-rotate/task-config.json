@@ -1,0 +1,11 @@
+{
+  "schedule": "23 * * * *",
+  "agent": "{{MAIN_AGENT_ID}}",
+  "enabled": true,
+  "type": "command",
+  "description": "Naplórotáció LLM nélkül (scripts/log-rotate.ts): az 50 MB fölötti dashboard- és PostgreSQL-naplót ellenőrzött gzip archívumba menti, majd helyben üríti; naplónként 5 archívum marad. Hibánál a command-task health Telegram-riasztást küld.",
+  "command": "'{{INSTALL_DIR}}/node_modules/.bin/tsx' '{{INSTALL_DIR}}/scripts/log-rotate.ts' --agent-id {{MAIN_AGENT_ID}}",
+  "timeoutMs": 300000,
+  "failThreshold": 1,
+  "createdAt": 0
+}
