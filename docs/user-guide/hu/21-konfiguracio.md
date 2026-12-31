@@ -86,7 +86,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 # Platform override (ha az auto-detect nem megfelelő)
 # Lehetséges értékek: macos | linux-server | linux-gui
 # A szolgáltatás környezetébe kell (launchd plist / systemd unit), nem a .env-be: a folyamat a .env-et nem tölti be.
-# MARVEEN_ENV=linux-server
+# FLEET_ENV=linux-server
 ```
 
 ### Modell és AI
