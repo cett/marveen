@@ -28,7 +28,8 @@ mkrepo() {
   mkdir -p "$r/scripts" "$r/store" "$r/home" "$r/backups"
   # BACKUP_SH: another copy of the script (how a mutant is run against these checks)
   cp "${BACKUP_SH:-$INSTALL_DIR/scripts/backup.sh}" "$r/scripts/backup.sh"
-  cp "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
+  cp "$INSTALL_DIR/scripts/pg-configured.sh" "$INSTALL_DIR/scripts/pg-restore-point.sh" "$r/scripts/"
+  mkdir -p "$r/scripts/lib" && cp "$INSTALL_DIR/scripts/lib/portable.sh" "$r/scripts/lib/"
   # the main-agent notice goes to this stub, which appends its argument to notify.log next to it (never to the dashboard)
   cat > "$r/notify-stub" <<'STUB'
 #!/bin/bash
@@ -38,6 +39,23 @@ STUB
   # a stub that cannot deliver the notice (the dashboard is down)
   printf '#!/bin/bash\nexit 1\n' > "$r/notify-fail"; chmod 755 "$r/notify-fail"
   : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
+  # The dump step runs on every PostgreSQL install. These stubs stand for psql, pg_dump and pg_restore (a 16.x server, a
+  # placeholder dump), so the retention cells below see the dump the way a real install writes it. No database is involved.
+  mkdir -p "$r/pgbin"
+  cat > "$r/pgbin/pgstub" <<'PGSTUB'
+#!/bin/bash
+case "$(basename "$0")" in
+  psql) if [[ "$*" == *--version* ]]; then echo "psql (PostgreSQL) 16.0"; else echo 160000; fi ;;
+  pg_dump)
+    if [[ "$*" == *--version* ]]; then echo "pg_dump (PostgreSQL) 16.0"; exit 0; fi
+    out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -f ]] && out="$2"; shift; done
+    printf 'PGDMP-stub\n' > "$out" ;;
+  pg_restore) if [[ "$*" == *--version* ]]; then echo "pg_restore (PostgreSQL) 16.0"; fi; exit 0 ;;
+esac
+PGSTUB
+  chmod 755 "$r/pgbin/pgstub"
+  for t in psql pg_dump pg_restore; do ln -s pgstub "$r/pgbin/$t"; done
+  printf '*:*:*:*:stub\n' > "$r/home/.pgpass-marveen-backup"; chmod 600 "$r/home/.pgpass-marveen-backup"
   # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
   for ((i = 1; i <= $2; i++)); do
     local stamp
@@ -49,7 +67,7 @@ STUB
   echo "$r"
 }
 # run_in <repo> [VAR=value ...]: the script with the given extra environment; stdout+stderr in $OUT, exit code in $RC.
-run_in() { local r="$1"; shift; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" BACKUP_NOTIFY_CMD="$r/notify-stub" "$@" bash scripts/backup.sh 2>&1 )"; RC=$?; }
+run_in() { local r="$1"; shift; sleep 1; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" BACKUP_NOTIFY_CMD="$r/notify-stub" PG_DRILL_BIN_DIR="$r/pgbin" "$@" bash scripts/backup.sh 2>&1 )"; RC=$?; }
 # archives <repo>: how many archives the backups directory holds
 archives() { ls -1 "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | wc -l | tr -d ' '; }
 
@@ -296,5 +314,49 @@ sim_day "$R" 29 4 29 1   # daily rotation, no notice
 sim_day "$R" 29 5 29 1
 
 echo
+echo "(h) database dumps: a run with no dump still prunes the archives; a dump placed by hand is neither counted nor pruned"
+R="$(mkrepo nodump 5)"
+# no PostgreSQL marker: this install writes no dump at all, so the prune runs with no dump file anywhere
+python3 -c 'import os, sys; os.remove(sys.argv[1])' "$R/store/.pg-installed"
+printf '[]\n' > "$R/scheduled-tasks.json"   # something to archive, so the run gets as far as the retention
+run_in "$R" "BACKUP_KEEP=2"
+pend_age 2
+run_in "$R" "BACKUP_KEEP=2"
+[ "$RC" -eq 0 ] && [ "$(archives "$R")" = "2" ] && pass "no dump: the pruning run exits 0 and leaves 2 archives" || fail "no dump: exit $RC, $(archives "$R") archives: $OUT"
+[ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "2" ] && pass "no dump: the applied count is recorded" || fail "no dump: no applied 2 recorded"
+
+R="$(mkrepo handdump 5)"
+printf 'hand\n' > "$R/backups/marveen-20200101-000000-manual.dump"
+printf 'dump\n' > "$R/backups/marveen-20200101-000000.dump"
+printf 'dump\n' > "$R/backups/marveen-20200102-000000.dump"
+printf 'dump\n' > "$R/backups/marveen-20200103-000000.dump"
+run_in "$R" "BACKUP_KEEP=2"
+pend_age 2
+run_in "$R" "BACKUP_KEEP=2"
+[ "$RC" -eq 0 ] && pass "hand dump: the pruning run exits 0" || fail "hand dump: exit $RC: $OUT"
+[ -f "$R/backups/marveen-20200101-000000-manual.dump" ] && pass "hand dump: a dump with another name survives the prune" || fail "hand dump: pruned a hand-placed dump"
+[ ! -e "$R/backups/marveen-20200101-000000.dump" ] && pass "hand dump: the oldest own dump is pruned (own names only, keep 2)" || fail "hand dump: own dump 20200101 not pruned"
+[ ! -e "$R/backups/marveen-20200103-000000.dump" ] && [ ! -e "$R/backups/marveen-20200102-000000.dump" ] \
+  && pass "hand dump: all three old own dumps are pruned (the two runs' own dumps are the newest by stamp)" \
+  || fail "hand dump: old own dumps not all pruned: $(ls "$R/backups" | tr '\n' ' ')"
+[ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "2" ] && pass "hand dump: exactly 2 own dumps remain (keep 2)" || fail "hand dump: own dump count is not 2"
+
+echo "(i) the dumps are counted apart: with KEEP 3, three archives without a dump that are newer than three with one leave the three newest dumps"
+R="$(mkrepo countapart 6)"
+for n in 1 2 3; do
+  printf 'dump\n' > "$R/backups/marveen-2020010${n}-000000.dump"
+  printf 'x\n' > "$R/backups/marveen-2020010${n}-000000.dump.sha256"
+done
+run_in "$R" "BACKUP_KEEP=3"   # held: the count is new (its dump is written, nothing pruned)
+pend_age 3
+run_in "$R" "BACKUP_KEEP=3"
+[ "$RC" -eq 0 ] && pass "countapart: the pruning run exits 0" || fail "countapart: exit $RC: $OUT"
+[ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "3" ] \
+  && pass "countapart: exactly 3 dumps remain" || fail "countapart: dump count: $(ls "$R/backups" | tr '\n' ' ')"
+[ -f "$R/backups/marveen-20200103-000000.dump" ] && [ ! -e "$R/backups/marveen-20200101-000000.dump" ] \
+  && [ ! -e "$R/backups/marveen-20200102-000000.dump" ] \
+  && pass "countapart: the dumped archive 03 (one of the 3 newest dumps) stays, 01 and 02 go" \
+  || fail "countapart: $(ls "$R/backups" | tr '\n' ' ')"
+
 echo "backup-keep: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

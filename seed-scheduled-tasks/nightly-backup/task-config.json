@@ -5,7 +5,7 @@
   "type": "command",
   "description": "Napi automatikus adatmentés 03:00-kor (LLM nélkül): a scripts/backup.sh futtatása. Hibánál (nem 0 exit kód) a command-task health Telegram-riasztást küld.",
   "command": "bash '{{INSTALL_DIR}}/scripts/backup.sh'",
-  "timeoutMs": 120000,
+  "timeoutMs": 1200000,
   "failThreshold": 1,
   "createdAt": 0
 }

@@ -21,6 +21,15 @@ interface BackupEntry {
   created_at: number
   has_checksum: boolean
   checksum: string | null
+  // The database dump backup.sh wrote in the same run (marveen-<stamp>.dump), or null when there is none.
+  dump: { name: string; size: number } | null
+}
+
+// The dump and its sidecar share the archive's stamp. The stamp comes from a name that already matched the archive
+// pattern, so the paths stay inside BACKUP_DIR.
+function dumpNames(archiveName: string): { dump: string; sidecar: string } {
+  const stamp = archiveName.slice('claudeclaw-'.length, -'.tar.gz'.length)
+  return { dump: `marveen-${stamp}.dump`, sidecar: `marveen-${stamp}.dump.sha256` }
 }
 
 function listBackups(): BackupEntry[] {
@@ -40,6 +49,8 @@ function listBackups(): BackupEntry[] {
         checksum = readFileSync(sha256Path, 'utf-8').trim().split(/\s+/)[0] ?? null
       } catch { checksum = null }
     }
+    const dumpFile = dumpNames(name).dump
+    const dumpPath = join(BACKUP_DIR, dumpFile)
     return {
       name,
       path,
@@ -47,6 +58,7 @@ function listBackups(): BackupEntry[] {
       created_at: Math.floor(stat.mtimeMs / 1000),
       has_checksum: checksum !== null,
       checksum,
+      dump: existsSync(dumpPath) ? { name: dumpFile, size: statSync(dumpPath).size } : null,
     }
   })
 }
@@ -84,13 +96,21 @@ export async function tryHandleBackups(ctx: RouteContext): Promise<boolean> {
     }
     const filePath = join(BACKUP_DIR, name)
     if (!existsSync(filePath)) { json(res, { error: 'not_found', hint: 'Archive not found' }, 404); return true }
-    unlinkSync(filePath)
     const sha256Path = filePath.replace('.tar.gz', '.sha256')
-    if (existsSync(sha256Path)) { try { unlinkSync(sha256Path) } catch { /* ignore */ } }
-    // The vault master key lives in its own sidecar (never inside the archive);
-    // remove it with its archive so a deleted backup leaves no orphan key behind.
-    const keyPath = filePath.replace('.tar.gz', '.vault-key')
-    if (existsSync(keyPath)) { try { unlinkSync(keyPath) } catch { /* ignore */ } }
+    // The vault master key lives in its own sidecar (never inside the archive); the database dump and its sidecar
+    // from the same run go with it. Every file is removed on its own; a failure is reported with what is left.
+    const names = dumpNames(name)
+    const targets = [filePath, sha256Path, filePath.replace('.tar.gz', '.vault-key'),
+      join(BACKUP_DIR, names.dump), join(BACKUP_DIR, names.sidecar)]
+    const remaining: string[] = []
+    for (const target of targets) {
+      if (!existsSync(target)) continue
+      try { unlinkSync(target) } catch { remaining.push(target.slice(BACKUP_DIR.length + 1)) }
+    }
+    if (remaining.length > 0) {
+      json(res, { error: 'internal_error', hint: 'Some files of this backup could not be removed', remaining }, 500)
+      return true
+    }
     json(res, { ok: true })
     return true
   }

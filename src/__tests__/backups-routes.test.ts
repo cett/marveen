@@ -10,6 +10,7 @@ const fsState: {
   statSize: number
   statMtimeMs: number
   unlinked: string[]
+  failUnlink: Set<string>
 } = {
   existing: new Set(),
   dirFiles: [],
@@ -17,6 +18,7 @@ const fsState: {
   statSize: 1234,
   statMtimeMs: 1_700_000_000_000,
   unlinked: [],
+  failUnlink: new Set(),
 }
 
 vi.mock('node:fs', () => ({
@@ -28,7 +30,10 @@ vi.mock('node:fs', () => ({
     if (c === undefined) throw new Error(`ENOENT: ${p}`)
     return c
   },
-  unlinkSync: (p: string) => { fsState.unlinked.push(p) },
+  unlinkSync: (p: string) => {
+    if (fsState.failUnlink.has(p)) throw new Error(`EACCES: ${p}`)
+    fsState.unlinked.push(p)
+  },
 }))
 
 const spawnMock = vi.fn()
@@ -65,6 +70,7 @@ beforeEach(() => {
   fsState.dirFiles = []
   fsState.fileContents = new Map()
   fsState.unlinked = []
+  fsState.failUnlink = new Set()
   spawnMock.mockReset()
   spawnMock.mockReturnValue({ unref: vi.fn() })
   execFileImpl = (_file, _args, _opts, cb) => cb(null, { stdout: 'ok', stderr: '' })
@@ -169,6 +175,81 @@ describe('DELETE /api/backups/:name', () => {
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(fsState.unlinked).toEqual(['/repo/backups/claudeclaw-20260101-000000.tar.gz'])
+  })
+
+  it('also deletes the database dump and its sidecar from the same run', async () => {
+    const stamp = '20260101-000000'
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.sha256`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
+    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(body()).toEqual({ ok: true })
+    expect(fsState.unlinked.sort()).toEqual([
+      `/repo/backups/claudeclaw-${stamp}.sha256`,
+      `/repo/backups/claudeclaw-${stamp}.tar.gz`,
+      `/repo/backups/marveen-${stamp}.dump`,
+      `/repo/backups/marveen-${stamp}.dump.sha256`,
+    ].sort())
+  })
+
+  it('deletes an archive that has no dump without touching anything else', async () => {
+    const stamp = '20260101-000000'
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/marveen-20260102-000000.dump`)
+    fsState.existing.add(`/repo/backups/marveen-20260102-000000.dump.sha256`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
+  })
+
+  it('leaves a foreign file that only looks like a dump untouched', async () => {
+    const stamp = '20260101-000000'
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.bak`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.sha256`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
+  })
+
+  it('reports what is left when a removal fails part-way', async () => {
+    const stamp = '20260101-000000'
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
+    fsState.failUnlink.add(`/repo/backups/marveen-${stamp}.dump`)
+    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(500)
+    expect(body().error).toBe('internal_error')
+    expect(body().remaining).toEqual([`marveen-${stamp}.dump`])
+    expect(fsState.unlinked).toContain(`/repo/backups/marveen-${stamp}.dump.sha256`)
+  })
+
+  it('refuses a traversal name before any path is built', async () => {
+    const { ctx, status } = makeCtx('DELETE', '/api/backups/..%2Fmarveen-20260101-000000.dump')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(400)
+    expect(fsState.unlinked).toEqual([])
+  })
+})
+
+describe('GET /api/backups -- dump per archive', () => {
+  it('shows the dump name and size beside the archive, or null when there is none', async () => {
+    fsState.existing.add('/repo/backups')
+    fsState.dirFiles = ['claudeclaw-20260101-000000.tar.gz', 'claudeclaw-20260102-000000.tar.gz']
+    fsState.existing.add('/repo/backups/marveen-20260102-000000.dump')
+    const { ctx, status, body } = makeCtx('GET', '/api/backups')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    const byName = Object.fromEntries(body().backups.map((b: any) => [b.name, b.dump]))
+    expect(byName['claudeclaw-20260102-000000.tar.gz']).toEqual({ name: 'marveen-20260102-000000.dump', size: 1234 })
+    expect(byName['claudeclaw-20260101-000000.tar.gz']).toBeNull()
   })
 })
 
