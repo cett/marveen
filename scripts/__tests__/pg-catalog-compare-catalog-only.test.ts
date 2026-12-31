@@ -9,7 +9,27 @@ import {
   type CatalogRow,
   type SectionName,
 } from '../pg-catalog-compare/compare.js'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { USAGE } from '../pg-catalog-compare.js'
+
+describe('an unknown switch starts no run', () => {
+  it('--catalog_only (a typo) is exit 2 with no run: no RESULT line, and the typed argument is not echoed', () => {
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    // the URL argument carries a password on purpose: it must not appear in any output
+    const r = spawnSync('npx', ['tsx', script, '--catalog_only', 'postgres://u:catcmp-argv-pw-5@127.0.0.1:1/x'], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: 'postgres://u:p@127.0.0.1:1/a', CATALOG_COMPARE_B_URL: 'postgres://u:p@127.0.0.1:1/b' },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(2)
+    expect(r.stderr).toContain('no run started')
+    expect(r.stdout).not.toContain('RESULT')
+    expect(out).not.toContain('catcmp-argv-pw-5')
+    expect(out).not.toContain('--catalog_only')
+  }, 120_000)
+})
 
 describe('the help text names the privileges the role needs', () => {
   it('catalog-only: SELECT on the sequences, NO SELECT on any table; a missing privilege is an error, not a skip', () => {

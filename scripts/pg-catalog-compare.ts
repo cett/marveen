@@ -73,6 +73,14 @@ async function main(): Promise<number> {
     console.log(USAGE)
     return 0
   }
+  // An unknown switch must not start a run: a typo such as --catalog_only would otherwise compare the rows too.
+  const known = ['--catalog-only']
+  const unknown = args.filter((a) => !known.includes(a))
+  if (unknown.length > 0) {
+    // the argument itself is not echoed: a mistyped connection string on the command line would be printed with its password
+    console.error(`unknown argument (${unknown.length} not recognised; no run started; see --help)`)
+    return 2
+  }
   const urlA = process.env.CATALOG_COMPARE_A_URL
   const urlB = process.env.CATALOG_COMPARE_B_URL
   if (!urlA || !urlB) {
