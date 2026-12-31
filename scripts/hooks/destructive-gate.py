@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """destructive-gate.py -- PreToolUse gate for genuinely irreversible operations.
 
-Adapted from upstream Szotasz/marveen PR #1357 (scaffold decision D1: a new,
+Adapted from upstream code, credited in ATTRIBUTIONS.md (scaffold decision D1: a new,
 separate file mirroring upstream's own structure, NOT merged into
 post-tool-injection-gate.py -- that hook scans tool OUTPUT for injection
 markers; this one scans tool INPUT before it runs, for a short, deliberately

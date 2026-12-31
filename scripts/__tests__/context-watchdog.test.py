@@ -470,19 +470,21 @@ class TestBuildModelSpan(unittest.TestCase):
     def test_a_measured_duration_moves_the_start_back_and_marks_the_span_approximate(self):
         start, end, attrs = self._span(duration_ms=2500)
         self.assertEqual(end - start, 2500)
-        self.assertEqual(attrs["marveen.duration.source"], "transcript")
+        self.assertEqual(attrs["fleet.duration.source"], "transcript")
+        # the old key is not written any more
+        self.assertNotIn("marveen.duration.source", attrs)
 
     def test_without_a_duration_the_span_is_as_before_and_unmarked(self):
         for kw in ({}, {"duration_ms": None}):
             start, end, attrs = self._span(**kw)
             self.assertEqual(start, end)
-            self.assertNotIn("marveen.duration.source", attrs)
+            self.assertNotIn("fleet.duration.source", attrs)
 
     def test_a_duration_that_is_not_plausible_is_ignored_not_trusted(self):
         for bad in (0, -5, hook.DURATION_MAX_MS + 1, True, "3000", 2.5, float("nan")):
             start, end, attrs = self._span(duration_ms=bad)
             self.assertEqual(start, end, bad)
-            self.assertNotIn("marveen.duration.source", attrs, bad)
+            self.assertNotIn("fleet.duration.source", attrs, bad)
 
     def test_the_cap_itself_is_accepted(self):
         start, end, _ = self._span(duration_ms=hook.DURATION_MAX_MS)

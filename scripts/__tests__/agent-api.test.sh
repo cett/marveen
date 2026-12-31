@@ -430,6 +430,39 @@ priv_reset; DASHBOARD_BASE_URL=http://example.invalid:9 bash "$W" --agent a GET 
 check "the agent's own token is NOT limited to loopback" bash -c "test \"\$(cat '$T/calls')\" = 1 && grep -q 'Bearer own-a' '$T/stdin'"
 check "...and its call keeps the proxy behaviour (no --noproxy)" bash -c "! grep -qx -- '--noproxy' '$T/argv'"
 
+# The pre-rename variable names have no effect. Each old name is paired with its new one, so the cell shows the
+# setup can see an effect at all.
+clean_call() { # clean_call [VAR=value...] -- wrapper args
+  local vars=()
+  while [ "$1" != "--" ]; do vars+=("$1"); shift; done; shift
+  ERR="$(cd "$T/scratch" && env -u FLEET_AGENT_ID -u FLEET_AGENT_TOKEN_FILE -u FLEET_STORE_DIR -u FLEET_WEB_PORT -u WEB_PORT \
+    -u CLAUDE_CONFIG_DIR -u DASHBOARD_BASE_URL ${vars[@]+"${vars[@]}"} bash "$W" "$@" 2>&1 >/dev/null)"; RC=$?
+}
+mkdir -p "$T/scratch" "$T/otherstore"
+reset; echo own-a > "$INSTALL/agents/a/.agent-token"
+clean_call MARVEEN_AGENT_ID=a -- GET /api/x
+check "old name MARVEEN_AGENT_ID: names nobody (exit 3, no request)" bash -c "test $RC -eq 3 && test ! -e '$T/calls'"
+clean_call FLEET_AGENT_ID=a -- GET /api/x
+check "new name FLEET_AGENT_ID: names the agent" grep -q 'Bearer own-a' "$T/stdin"
+
+reset; echo own-a > "$INSTALL/agents/a/.agent-token"; echo from-file > "$T/othertok"
+clean_call "MARVEEN_AGENT_TOKEN_FILE=$T/othertok" -- --agent a GET /api/x
+check "old name MARVEEN_AGENT_TOKEN_FILE: the agent's own token is sent" grep -q 'Bearer own-a' "$T/stdin"
+clean_call "FLEET_AGENT_TOKEN_FILE=$T/othertok" -- --agent a GET /api/x
+check "new name FLEET_AGENT_TOKEN_FILE: the named file is sent" grep -q 'Bearer from-file' "$T/stdin"
+
+reset; echo own-a > "$INSTALL/agents/a/.agent-token"
+clean_call MARVEEN_WEB_PORT=4998 -- --agent a GET /api/x
+check "old name MARVEEN_WEB_PORT: the port stays 3420" grep -qx 'http://localhost:3420/api/x' "$T/argv"
+clean_call FLEET_WEB_PORT=4998 -- --agent a GET /api/x
+check "new name FLEET_WEB_PORT: the port moves" grep -qx 'http://localhost:4998/api/x' "$T/argv"
+
+reset; echo op-install > "$INSTALL/store/.operator-token"; echo op-other > "$T/otherstore/.operator-token"
+clean_call "MARVEEN_STORE_DIR=$T/otherstore" -- --token operator GET /api/x
+check "old name MARVEEN_STORE_DIR: the install's store is read" grep -q 'Bearer op-install' "$T/stdin"
+clean_call "FLEET_STORE_DIR=$T/otherstore" -- --token operator GET /api/x
+check "new name FLEET_STORE_DIR: the named store is read" grep -q 'Bearer op-other' "$T/stdin"
+
 echo ""
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

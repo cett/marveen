@@ -56,16 +56,16 @@ class HookTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = self.tmp.name
-        self._saved = (hook.HOME, hook.MARVEEN_ROOT, hook.AGENTS_BASE_DIR, hook._post)
+        self._saved = (hook.HOME, hook.FLEET_ROOT, hook.AGENTS_BASE_DIR, hook._post)
         hook.HOME = os.path.join(root, "home")
-        hook.MARVEEN_ROOT = os.path.join(root, "proj")
-        hook.AGENTS_BASE_DIR = os.path.join(hook.MARVEEN_ROOT, "agents")
+        hook.FLEET_ROOT = os.path.join(root, "proj")
+        hook.AGENTS_BASE_DIR = os.path.join(hook.FLEET_ROOT, "agents")
         self.post = Recorder()
         hook._post = self.post
         os.environ["MAIN_AGENT_ID"] = "mainx"
 
     def tearDown(self):
-        hook.HOME, hook.MARVEEN_ROOT, hook.AGENTS_BASE_DIR, hook._post = self._saved
+        hook.HOME, hook.FLEET_ROOT, hook.AGENTS_BASE_DIR, hook._post = self._saved
         os.environ.pop("MAIN_AGENT_ID", None)
         self.tmp.cleanup()
 
@@ -151,7 +151,7 @@ class PlainSkillSync(HookTestCase):
     def test_agent_skill_md_maps_to_its_agent_id_and_the_main_agent_to_the_project_skills(self):
         for base, expected in (
             (os.path.join(hook.AGENTS_BASE_DIR, "ann", ".claude", "skills", "loc"), "agent/ann/loc"),
-            (os.path.join(hook.MARVEEN_ROOT, ".claude", "skills", "loc"), "agent/mainx/loc"),
+            (os.path.join(hook.FLEET_ROOT, ".claude", "skills", "loc"), "agent/mainx/loc"),
         ):
             os.makedirs(base)
             p = os.path.join(base, "SKILL.md")

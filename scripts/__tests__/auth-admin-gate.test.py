@@ -2450,6 +2450,12 @@ URL_NAMED_BLOCKED = [
     ('PG URL via env form, isolated store, tokens rotate-shared', 'env FLEET_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
     ('PG URL exported earlier in the line, isolated store, tokens issue-operator', 'export FLEET_PG_URL=' + PG_URL_VALUE + '; FLEET_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
 ]
+# the pre-rename URL names are dead: they no longer void the throw-away store (the app does not read them). The same
+# line with the new name is refused (URL_NAMED_BLOCKED above), and on a PostgreSQL install the mode refuses both.
+ALLOWED.extend([
+    ('old PG URL name does not void the throw-away store', 'MARVEEN_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
+    ('old migrate URL name does not void the throw-away store', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+])
 # the mode cannot be read: fail closed, the isolated store does not exempt the command
 FAIL_CLOSED_BLOCKED = [
     ('mode unreadable, isolated store, reset-password', 'FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),

@@ -78,7 +78,7 @@ null-check its result), it recognises ONLY the two structurally-verifiable
 cwd shapes -- the main install root, or a sub-agent's own agents/<id>
 directory -- and returns None for anything else, INCLUDING the ephemeral
 worker homes above (ledger_lib's own fallback would instead return their
-basename, e.g. ".marveen-worker", which is truthy and would silently pass a
+basename, e.g. ".<name>-worker", which is truthy and would silently pass a
 naive "is not None" check). Kept local to this hook rather than folded into
 ledger_lib so the other callers' existing contract (always a non-None
 string) is untouched.
@@ -445,7 +445,7 @@ def build_model_span(session_id: str, ev: dict, turn_span_id, duration_ms=None) 
     no-op upsert on the server, not a duplicate span.
 
     `duration_ms` (model_call_duration_ms) moves the span's start back from the response's transcript time; the span
-    is then marked marveen.duration.source=transcript, because the figure is an approximation. Without one (None, or
+    is then marked fleet.duration.source=transcript, because the figure is an approximation. Without one (None, or
     anything that is not a plausible positive duration) start == end, no marker. None without a message id or a
     usable timestamp."""
     msg = ev.get("message") or {}
@@ -465,7 +465,7 @@ def build_model_span(session_id: str, ev: dict, turn_span_id, duration_ms=None) 
     start_ms = ts_ms
     if isinstance(duration_ms, int) and not isinstance(duration_ms, bool) and 0 < duration_ms <= DURATION_MAX_MS:
         start_ms = ts_ms - duration_ms
-        attributes["marveen.duration.source"] = "transcript"
+        attributes["fleet.duration.source"] = "transcript"
     return {
         "operation": "model.call",
         "trace_id": session_id,
@@ -824,7 +824,7 @@ def main():
         sys.exit(0)
 
     # Claude Code's OWN "agent_id" payload field -- unrelated to this script's
-    # `agent_id` above (a Marveen fleet member's identity, resolved from cwd).
+    # `agent_id` above (a Fleetward fleet member's identity, resolved from cwd).
     # This one is the UUID of an Agent-tool-spawned sub-agent (fork,
     # quarantine-reader, general-purpose, ...); it is present ONLY on a
     # PostToolUse event that originates from such a sub-agent's own tool call,

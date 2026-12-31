@@ -39,7 +39,7 @@ into the error text. kern.waketime (also moved by a DarkWake) fixes it two ways:
 run does nothing, and afterwards an age is counted from the later of the file's mtime and the wake. Unknown wake
 time (not macOS, no sysctl, unreadable, or a wake time in the future) is the behaviour without this gate.
 
-Standalone: scans every agent's per-agent telegram state dir. No marveen src
+Standalone: scans every agent's per-agent telegram state dir. No dashboard src
 dependency; only Python stdlib + the `tmux` binary. Bot API base is overridable
 via TELEGRAM_API_BASE (tests point it at a local stub).
 """
@@ -50,29 +50,22 @@ import os, glob, json, time, subprocess, urllib.request
 # TGWDOGVAK913: this daemon is launched by launchd/systemd, and launchd does NOT
 # pass the operator's shell environment to a job -- the plist EnvironmentVariables
 # holds only what the installer writes. So FLEET_ROOT is NOT set in the
-# daemon's environment unless the installer put it there, and the old
-# `~/marveen` default pointed at a directory that does not exist on the real
-# install (root: /Users/<user>/ClaudeClaw). The watchdog then scanned two
-# non-existent globs and its log stayed 0 bytes -- a sentry that guards nothing.
+# daemon's environment unless the installer put it there, and a fixed default
+# folder under the home directory did not exist on a real install: the watchdog
+# then scanned two non-existent globs and its log stayed 0 bytes -- a sentry that
+# guards nothing.
 #
-# The durable fix is self-location: when the daemon runs the repo copy at
+# The durable fix is self-location: the daemon runs the repo copy at
 # <root>/scripts/hooks/telegram_progress_watchdog.py (where the installer points
-# the plist), the root is two directories up, needing no environment at all.
-# FLEET_ROOT still wins as an explicit override; ~/marveen stays as the
-# last-resort legacy fallback.
+# the plist), so the root is two directories up, needing no environment at all.
+# FLEET_ROOT still wins as an explicit override. There is no other fallback.
 def _derive_fleet_root():
     env = os.environ.get("FLEET_ROOT")
     if env:
         return env
     here = os.path.dirname(os.path.abspath(__file__))
     # <root>/scripts/hooks/telegram_progress_watchdog.py -> <root>
-    if os.path.basename(here) == "hooks" and os.path.basename(os.path.dirname(here)) == "scripts":
-        cand = os.path.dirname(os.path.dirname(here))
-        # Confirm it looks like an install root, so a stray copy in some other
-        # scripts/hooks/ tree does not silently capture the scan.
-        if os.path.isdir(os.path.join(cand, ".claude")) or os.path.isdir(os.path.join(cand, "agents")):
-            return cand
-    return os.path.expanduser("~/marveen")
+    return os.path.dirname(os.path.dirname(here))
 
 
 FLEET_ROOT = _derive_fleet_root()

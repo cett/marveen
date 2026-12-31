@@ -123,5 +123,67 @@ class TestStoreMarkerEitherPlace(Env):
         self.assertFalse(hook_pg_mode.pg_mode(root))
 
 
+class TestOldVariableNamesAreDead(Env):
+    """The pre-rename names say nothing. Each cell runs the old name and then the new one on the same root, so it shows
+    the layer is really read."""
+
+    OLD = ('MARVEEN_PG_URL', 'MARVEEN_PG_CONFIGURED', 'MARVEEN_STORE_DIR')
+    URL = 'postgres://app@127.0.0.1:5432/db'
+
+    def setUp(self):
+        super().setUp()
+        saved = {k: os.environ.pop(k, None) for k in self.OLD}
+
+        def restore():
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+
+    def test_secret_mount_file(self):
+        root = make_root()
+        mount = os.environ['SECRET_MOUNT_DIR']
+        os.makedirs(mount)
+        with open(os.path.join(mount, 'MARVEEN_PG_URL'), 'w') as f:
+            f.write(self.URL)
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.rename(os.path.join(mount, 'MARVEEN_PG_URL'), os.path.join(mount, 'FLEET_PG_URL'))
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_environment_url(self):
+        root = make_root()
+        os.environ['MARVEEN_PG_URL'] = self.URL
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_PG_URL'] = self.URL
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_dotenv_line(self):
+        root = make_root()
+        with open(os.path.join(root, '.env'), 'w') as f:
+            f.write('MARVEEN_PG_URL=%s\n' % self.URL)
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        with open(os.path.join(root, '.env'), 'a') as f:
+            f.write('FLEET_PG_URL=%s\n' % self.URL)
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_configured_marker_variable(self):
+        root = make_root()
+        os.environ['MARVEEN_PG_CONFIGURED'] = '1'
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_PG_CONFIGURED'] = '1'
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_store_dir(self):
+        root = make_root()
+        other = make_root()
+        put_marker(other)
+        os.environ['CLAUDECLAW_ENV_DIR'] = root
+        os.environ['MARVEEN_STORE_DIR'] = os.path.join(other, 'store')
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_STORE_DIR'] = os.path.join(other, 'store')
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

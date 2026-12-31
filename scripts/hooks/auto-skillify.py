@@ -29,20 +29,20 @@ import agent_token  # noqa: E402
 # file's location (same computation as ledger_lib.py's _install_dir()), so it
 # is correct regardless of the machine or the session's cwd.
 _HERE = os.path.dirname(os.path.abspath(__file__))
-MARVEEN_ROOT = os.path.dirname(os.path.dirname(_HERE))
-DASHBOARD_STORE_DIR = os.path.join(MARVEEN_ROOT, "store")
+FLEET_ROOT = os.path.dirname(os.path.dirname(_HERE))
+DASHBOARD_STORE_DIR = os.path.join(FLEET_ROOT, "store")
 DASHBOARD_URL = "http://localhost:3420"
 
 
 def _read_env_main_agent_id() -> str:
-    """Read MAIN_AGENT_ID from .env; fall back to env var, then 'marveen'."""
-    env_file = os.path.join(MARVEEN_ROOT, ".env")
+    """Read MAIN_AGENT_ID from .env; fall back to env var, then 'fleetward'."""
+    env_file = os.path.join(FLEET_ROOT, ".env")
     if os.path.exists(env_file):
         with open(env_file) as f:
             for line in f:
                 if line.startswith("MAIN_AGENT_ID="):
                     return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return os.environ.get("MAIN_AGENT_ID", "marveen")
+    return os.environ.get("MAIN_AGENT_ID", "fleetward")
 
 
 _MAIN_AGENT_ID = _read_env_main_agent_id()
@@ -151,7 +151,7 @@ def _draft_path(agent_name: str) -> str:
     if agent_name == _MAIN_AGENT_ID:
         base = os.path.expanduser("~/.claude/skills/auto-discovered")
     else:
-        base = os.path.join(MARVEEN_ROOT, "agents", agent_name, ".claude", "skills", "auto-discovered")
+        base = os.path.join(FLEET_ROOT, "agents", agent_name, ".claude", "skills", "auto-discovered")
     os.makedirs(base, exist_ok=True)
     return os.path.join(base, f"{ts}-draft.md")
 

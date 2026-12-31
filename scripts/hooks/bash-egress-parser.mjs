@@ -77,7 +77,7 @@
 // and heredoc bodies, length-preserving), so a `curl` or `;` inside a quoted argument or a heredoc
 // is not a command; the URL from the ORIGINAL text of the same span.
 //
-// WHAT THIS DOES NOT CLOSE -- said here so nobody reads "merged" as "closed" (owner/Marveen 29047):
+// WHAT THIS DOES NOT CLOSE -- said here so nobody reads "merged" as "closed" (owner/Fleetward 29047):
 // the name-and-shape list will never be complete. Still OPEN: network calls INSIDE a script file
 // (`bash x.sh`, `python3 x.py` -- the hook sees only the outer command); a program that reaches an
 // interpreter through a PIPE or a file rather than a heredoc / here-string attached to the interpreter

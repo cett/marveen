@@ -116,10 +116,10 @@ describe('buildManifest brands the PWA manifest', () => {
 
 describe('buildGateMsg brands the email-gate deny message', () => {
   it('renders the governance message with the stock defaults', () => {
-    expect(buildGateMsg('Marveen', 'Szabolcs')).toBe(
+    expect(buildGateMsg('Fleetward', 'Szabolcs')).toBe(
       'Email-kuldes sub-agentkent tiltott (governance hard-gate). ' +
-        'Kuldd a tervezett emailt (CIMZETT + TARGY + TELJES SZOVEG) Marveennek inter-agent uzenetben ' +
-        'jovahagyasra; a kimeno emailt Marveen kuldi. Csak VERIFIKALT cimre (soha nem nevbol talalt cim). ' +
+        'Kuldd a tervezett emailt (CIMZETT + TARGY + TELJES SZOVEG) Fleetwardnek inter-agent uzenetben ' +
+        'jovahagyasra; a kimeno emailt Fleetward kuldi. Csak VERIFIKALT cimre (soha nem nevbol talalt cim). ' +
         'Soha ne irj ala Szabolcs nevevel, es soha ne kerj penzt senki neveben.',
     )
   })
@@ -129,7 +129,7 @@ describe('buildGateMsg brands the email-gate deny message', () => {
     expect(msg).toContain('Novanek inter-agent')
     expect(msg).toContain('a kimeno emailt Nova kuldi')
     expect(msg).toContain('Soha ne irj ala John nevevel')
-    expect(msg).not.toContain('Marveen')
+    expect(msg).not.toContain('Fleetward')
     expect(msg).not.toMatch(/Szab(olcs|i)/)
   })
 })
@@ -148,7 +148,7 @@ describe('readBrandEnv reads the install brand from .env', () => {
   })
 
   it('falls back to the stock defaults for missing keys', () => {
-    expect(readBrandEnv(() => 'WEB_PORT=3420\n')).toEqual({ botName: 'Marveen', ownerName: 'Szabolcs' })
+    expect(readBrandEnv(() => 'WEB_PORT=3420\n')).toEqual({ botName: 'Fleetward', ownerName: 'Szabolcs' })
   })
 
   it('falls back to the stock defaults when the file cannot be read', () => {
@@ -156,7 +156,7 @@ describe('readBrandEnv reads the install brand from .env', () => {
       readBrandEnv(() => {
         throw new Error('ENOENT')
       }),
-    ).toEqual({ botName: 'Marveen', ownerName: 'Szabolcs' })
+    ).toEqual({ botName: 'Fleetward', ownerName: 'Szabolcs' })
   })
 })
 

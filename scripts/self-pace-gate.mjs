@@ -101,7 +101,7 @@ const SCHED_BOUNDARY = '[;&|(`]'
 // an at(1) TIMESPEC. crontab/systemd-run keep the plain match (not English words).
 const AT_INVOCATION = String.raw`(?=\s*$|\s+-|\s*<|\s+(?:now|noon|midnight|teatime|today|tomorrow|next\b|\+\s*\d|\d{1,2}:\d{2}|\d{3,4}\b|\d{1,2}\s*(?:am|pm)\b|\d{1,2}[./]\d{1,2}|(?:mon|tue|wed|thu|fri|sat|sun)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)))`
 // launchctl needs similar narrowing: fleet heartbeats include launchctl job labels
-// (e.g. `launchctl com.marveen.channels PID 555`) at segment-starts in status prose.
+// (e.g. `launchctl com.example.channels PID 555`) at segment-starts in status prose.
 // Require a subcommand-shaped next token (bare lowercase word, no dot/slash).
 // Every real self-pace vector (load/bootstrap/submit/kickstart/start/enable/...)
 // takes a subcommand word. A job label and a path both fail and pass as prose.

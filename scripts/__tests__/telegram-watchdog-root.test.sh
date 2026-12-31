@@ -1,26 +1,26 @@
 #!/bin/bash
-# TGWDOGVAK913 -- the watchdog must find the REAL fleet root, not ~/marveen.
+# TGWDOGVAK913 -- the watchdog must find the REAL fleet root from its own path.
 #
 # The daemon is launched by launchd/systemd, which pass NO shell env to a job,
-# so FLEET_ROOT is unset unless the installer wrote it into the unit. The old
-# default `~/marveen` does not exist on a real install (root: <home>/ClaudeClaw),
-# so the watchdog scanned two non-existent globs and its log stayed 0 bytes -- a
-# sentry guarding nothing. The fix self-locates from __file__ when the daemon
-# runs the repo copy at <root>/scripts/hooks/, keeps FLEET_ROOT as an explicit
-# override, and ~/marveen as the last-resort legacy fallback.
+# so FLEET_ROOT is unset unless the installer wrote it into the unit. A fixed
+# default folder under the home directory did not exist on a real install, so the
+# watchdog scanned two non-existent globs and its log stayed 0 bytes -- a sentry
+# guarding nothing. The root is derived from __file__ (the daemon runs the repo
+# copy at <root>/scripts/hooks/), FLEET_ROOT stays an explicit override, and
+# there is no home-folder fallback.
 #
 # This test measures the ROOT RESOLUTION specifically (the existing wedged test
 # always pins FLEET_ROOT, so it never exercises the derivation that broke):
 #   1. run from the repo-copy layout with FLEET_ROOT UNSET -> finds the marker
-#      under <root>/agents (the fallback fires: proof it self-located);
-#   2. MUTATION: run the same script from a NON scripts/hooks/ location with
-#      FLEET_ROOT unset -> falls to ~/marveen, finds nothing (the vacuous
-#      behaviour the fix leaves behind only when NOT run from the repo copy);
-#   3. FLEET_ROOT override wins regardless of the script's location.
+#      under <root>/agents (proof it self-located);
+#   2. run a copy from a NON scripts/hooks/ location with FLEET_ROOT unset, the
+#      marker under the old home-folder default -> not found (no such fallback);
+#   3. FLEET_ROOT override wins regardless of the script's location;
+#   4. the old variable name has no effect.
 #
-# Fully hermetic: HOME pinned to a temp tree (so ~/marveen and ~/.claude resolve
-# into empty temp dirs, never the operator's real ones) and all Bot API traffic
-# routed to a local stub via TELEGRAM_API_BASE.
+# Fully hermetic: HOME pinned to a temp tree (so ~/.claude resolves into empty
+# temp dirs, never the operator's real ones) and all Bot API traffic routed to a
+# local stub via TELEGRAM_API_BASE.
 
 set -u
 PASS=0; FAIL=0
@@ -100,34 +100,47 @@ env -u FLEET_ROOT HOME="$HOME1" TELEGRAM_API_BASE="$API_BASE" \
 assert_eq "self-located to <root>: the wedged marker fired (generic error)" "1" "$(count editMessageText)"
 
 # ---------------------------------------------------------------------------
-# (2) MUTATION: run from a NON scripts/hooks/ location -> falls to ~/marveen.
-# Same marker, but the script sits at <root>/.claude/hooks/ (the old installer
-# copy location), so the derivation cannot fire and ~/marveen (empty temp home)
-# is scanned -> nothing found. This is exactly the vacuous state the card
-# describes; it proves the fix is what makes case (1) fire.
+# (2) NO HOME FALLBACK: a copy at <root>/.claude/hooks/ (the old installer copy
+# location) derives a root that holds no agents, and the old home-folder default
+# is planted with a wedged marker: it must not be scanned.
 # ---------------------------------------------------------------------------
 echo ""
-echo "(2) mutation: run from ~/.claude/hooks-style path -> ~/marveen, finds nothing"
+echo "(2) run from a ~/.claude/hooks-style path: the old home default is not scanned"
 R2="$TMP/case2"; HOME2="$TMP/home2"
 mkdir -p "$R2/.claude/hooks" "$HOME2"
 cp "$REAL_WATCHDOG" "$R2/.claude/hooks/telegram_progress_watchdog.py"
-plant_marker "$R2" a2
+plant_marker "$HOME2/marveen" a2old
+plant_marker "$HOME2/fleetward" a2new
 : > "$REQLOG"
 env -u FLEET_ROOT HOME="$HOME2" TELEGRAM_API_BASE="$API_BASE" \
   TELEGRAM_WATCHDOG_FORCE_AGENT_UP=0 \
   python3 "$R2/.claude/hooks/telegram_progress_watchdog.py"
-assert_eq "not run from repo copy: no delivery (falls to nonexistent ~/marveen)" "0" "$(count editMessageText)"
+assert_eq "not run from repo copy: no delivery from a home-folder default" "0" "$(count editMessageText)"
 
 # ---------------------------------------------------------------------------
 # (3) OVERRIDE: FLEET_ROOT wins regardless of the script's location.
 # ---------------------------------------------------------------------------
 echo ""
 echo "(3) FLEET_ROOT override wins (script at the non-repo path)"
+plant_marker "$R2" a3
 : > "$REQLOG"
 FLEET_ROOT="$R2" HOME="$HOME2" TELEGRAM_API_BASE="$API_BASE" \
   TELEGRAM_WATCHDOG_FORCE_AGENT_UP=0 \
   python3 "$R2/.claude/hooks/telegram_progress_watchdog.py"
 assert_eq "FLEET_ROOT override reaches the marker: fired" "1" "$(count editMessageText)"
+
+# ---------------------------------------------------------------------------
+# (4) OLD NAME IS DEAD: the pre-rename root variable does not move the scan.
+# ---------------------------------------------------------------------------
+echo ""
+echo "(4) MARVEEN_ROOT has no effect"
+R4="$TMP/case4"
+plant_marker "$R4" a4
+: > "$REQLOG"
+env -u FLEET_ROOT MARVEEN_ROOT="$R4" HOME="$HOME2" TELEGRAM_API_BASE="$API_BASE" \
+  TELEGRAM_WATCHDOG_FORCE_AGENT_UP=0 \
+  python3 "$R2/.claude/hooks/telegram_progress_watchdog.py"
+assert_eq "MARVEEN_ROOT does not reach the marker: no delivery" "0" "$(count editMessageText)"
 
 echo ""
 echo "==========================================="

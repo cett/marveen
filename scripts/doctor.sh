@@ -1,5 +1,5 @@
 #!/bin/bash
-# Marveen system health check. Run: bash scripts/doctor.sh
+# Fleetward system health check. Run: bash scripts/doctor.sh
 # Exit 0 = all OK, 1 = something failed
 
 set -u
@@ -21,7 +21,7 @@ MAIN_AGENT_ID="$(grep -E '^MAIN_AGENT_ID=' .env 2>/dev/null | head -1 | cut -d= 
 # and it is run precisely when something is already wrong.
 WEB_PORT="${WEB_PORT:-$(grep -E '^WEB_PORT=' "$(dirname "$0")/../.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' "')}"
 WEB_PORT="${WEB_PORT:-3420}"
-MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
+MAIN_AGENT_ID="${MAIN_AGENT_ID:-fleetward}"
 
 # Authenticated GET against the dashboard; prints nothing and fails when the
 # token is missing or the dashboard does not answer. The doctor reads database
@@ -32,7 +32,7 @@ api_get() {
   printf '%s\n' "$out"
 }
 
-echo -e "\n${BOLD}Marveen Doctor${RESET}: $(date '+%Y-%m-%d %H:%M:%S')\n"
+echo -e "\n${BOLD}Fleetward Doctor${RESET}: $(date '+%Y-%m-%d %H:%M:%S')\n"
 
 # --- Services (systemd on Linux, launchd on macOS) ---
 echo -e "${BOLD}Services${RESET}"
@@ -266,7 +266,7 @@ done
 # does not exist), no PGHOST, PGHOSTADDR, PGUSER, PGDATABASE or PGPORT override, C locale so a refusal is recognised by its
 # English text. A libpq warning on stderr is never a refusal: the refusal patterns are the server's own messages.
 wall_psql() {
-  env -u PGPASSWORD -u PGHOST -u PGHOSTADDR -u PGSERVICE -u PGUSER -u PGDATABASE -u PGPORT PGPASSFILE=/nonexistent/marveen-doctor-no-pgpass \
+  env -u PGPASSWORD -u PGHOST -u PGHOSTADDR -u PGSERVICE -u PGUSER -u PGDATABASE -u PGPORT PGPASSFILE=/nonexistent/fleetward-doctor-no-pgpass \
     PGCONNECT_TIMEOUT=5 LC_ALL=C psql -X -w "$@"
 }
 

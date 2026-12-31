@@ -93,7 +93,7 @@ class TestIdentityFromTheLaunch(Base):
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self.install, "agents", "a")
         self.assertIsNone(self.res(cwd=self.scratch).agent_id)
 
-    def test_the_marveen_agent_id_variable_wins_over_the_config_dir(self):
+    def test_the_fleet_agent_id_variable_wins_over_the_config_dir(self):
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self.install, "agents", "a", ".claude-config")
         os.environ["FLEET_AGENT_ID"] = "m"
         self.assertEqual(self.res(cwd=self.scratch).agent_id, "m")
@@ -193,6 +193,30 @@ class TestResolution(Base):
         self.put("store/.dashboard-token", "shared")
         os.environ["FLEET_AGENT_TOKEN_FILE"] = os.path.join(self.install, "nope")
         self.assertEqual(self.res(agent_id="a").source, at.SOURCE_NONE)
+
+
+class TestOldVariableNamesAreDead(Base):
+    """The pre-rename names have no effect; the FLEET_ cells above show the new ones do."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("MARVEEN_AGENT_ID", "MARVEEN_AGENT_TOKEN_FILE"):
+            saved = os.environ.pop(name, None)
+            if saved is not None:
+                self.addCleanup(os.environ.__setitem__, name, saved)
+            self.addCleanup(os.environ.pop, name, None)
+
+    def test_the_old_agent_id_variable_names_nobody(self):
+        self.put("agents/a/.agent-token", "own-a")
+        os.environ["MARVEEN_AGENT_ID"] = "a"
+        r = self.res(cwd="/some/scratch")
+        self.assertEqual((r.token, r.source, r.agent_id), ("", at.SOURCE_NONE, None))
+
+    def test_the_old_token_file_variable_does_not_replace_the_agent_file(self):
+        self.put("agents/a/.agent-token", "own-a")
+        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.put("elsewhere/tok", "explicit")
+        r = self.res(agent_id="a")
+        self.assertEqual((r.token, r.source), ("own-a", at.SOURCE_AGENT))
 
 
 class TestIdentity(Base):

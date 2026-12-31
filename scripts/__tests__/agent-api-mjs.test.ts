@@ -67,6 +67,37 @@ describe('identity from the launch (a cwd that names nobody)', () => {
   })
 })
 
+// The pre-rename variable names have no effect (the new names are covered by the cells around these).
+describe('old variable names are dead', () => {
+  it('MARVEEN_AGENT_ID names nobody', () => {
+    put('agents/a/.agent-token', 'own-a')
+    const r = res({ cwd: '/some/scratch', env: env({ MARVEEN_AGENT_ID: 'a' }) })
+    expect([r.token, r.source, r.agentId]).toEqual(['', 'none', null])
+  })
+  it('MARVEEN_AGENT_TOKEN_FILE does not replace the agent file', () => {
+    put('agents/a/.agent-token', 'own-a')
+    const p = put('elsewhere/tok', 'explicit')
+    expect(res({ agentId: 'a', env: env({ MARVEEN_AGENT_TOKEN_FILE: p }) }).token).toBe('own-a')
+  })
+  it('MARVEEN_WEB_PORT does not move the port; FLEET_WEB_PORT does', async () => {
+    put('agents/a/.agent-token', 'own-a')
+    const urls: string[] = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (url: string) => {
+      urls.push(String(url))
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+    try {
+      for (const extra of [{ MARVEEN_WEB_PORT: '4998' }, { FLEET_WEB_PORT: '4998' }] as Record<string, string>[]) {
+        await api.agentApi('GET', '/api/x', undefined, { agentId: 'a', installDir: install, env: env(extra) })
+      }
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    expect(urls).toEqual(['http://localhost:3420/api/x', 'http://localhost:4998/api/x'])
+  })
+})
+
 describe('resolveToken', () => {
   it('prefers the agent own token over the shared one', () => {
     put('agents/a/.agent-token', 'own-a\n'); put('store/.dashboard-token', 'shared')
