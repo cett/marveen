@@ -8,18 +8,65 @@
 PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
 PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
 
+# Bare value of KEY in a .env file ("" when the file or the line is missing). A hand-edited line may quote the value
+# (a name with spaces needs it) and may end in spaces or a CR, so take the bare value: CR and trailing blanks off,
+# one pair of matching quotes off, trailing blanks off again.
+env_bare_value() {
+  local key="$1" env_file="$2" existing=""
+  if [ -f "$env_file" ]; then
+    existing="$(sed -n "s/^${key}=//p" "$env_file" | head -1 | tr -d '\r' \
+      | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//')" || true
+  fi
+  printf '%s' "$existing"
+}
+
 # Default for the bot-name prompt. A re-run keeps the name the install already has (BOT_NAME of its .env);
 # only a fresh install falls back to the product name. Taking the product name on a re-run would give a second
 # MAIN_AGENT_ID (and a second set of units) after a rename.
 default_bot_name() {
-  local env_file="$1" existing=""
-  if [ -f "$env_file" ]; then
-    # A hand-edited line may quote the name (a name with spaces needs it) and may end in spaces or a CR.
-    # Take the bare value: CR and trailing blanks off, one pair of matching quotes off, trailing blanks off again.
-    existing="$(sed -n 's/^BOT_NAME=//p' "$env_file" | head -1 | tr -d '\r' \
-      | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//')" || true
-  fi
+  local existing
+  existing="$(env_bare_value BOT_NAME "$1")"
   printf '%s' "${existing:-$PRODUCT_NAME}"
+}
+
+# MAIN_AGENT_ID for this run (the id that keys the units, tmux sessions, the DB agent_id and the API routing).
+#  - An install that already has a .env keeps the id in it, whatever the bot name is now: a rename or a changed
+#    default must not mint a second set of units and data.
+#  - An install whose .env has no MAIN_AGENT_ID line keeps the id the code uses by default, "marveen", for the
+#    same reason.
+#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and
+#    "marveen" when nothing is left.
+main_agent_id_for() {
+  local bot_name="$1" env_file="$2" existing
+  if [ -f "$env_file" ]; then
+    existing="$(env_bare_value MAIN_AGENT_ID "$env_file")"
+    printf '%s' "${existing:-marveen}"
+    return 0
+  fi
+  python3 - "$bot_name" <<'PYEOF'
+import sys, unicodedata, re
+s = sys.argv[1].strip()
+s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
+s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
+print(s or 'marveen')
+PYEOF
+}
+
+# The bot name is written unquoted into .env and into the generated files (JSON, XML plist, unit files) and through
+# a sed replacement. These characters break one of those: quotes, the shell and XML specials, backslash, and any
+# control character including a line break. Such a name is refused with a clear message before anything is written.
+# A slash is fine: sed_escape_value makes it safe for the sed replacement.
+bot_name_is_safe() {
+  case "$1" in
+    *'"'*|*"'"*|*'<'*|*'>'*|*'&'*|*'$'*|*'`'*|*'\'*) return 1 ;;
+  esac
+  [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ] || return 1
+  return 0
+}
+
+# A value as the replacement part of "s/PATTERN/REPLACEMENT/g": backslash, ampersand and the slash delimiter escaped.
+sed_escape_value() {
+  python3 -c 'import sys; sys.stdout.write(sys.argv[1].replace("\\", "\\\\").replace("&", "\\&").replace("/", "\\/"))' "$1"
 }
 
 _t() {
@@ -169,6 +216,8 @@ _t() {
     # ── Agent ID / build ──────────────────────────────────────────────
     en:macos.agent_id_info) echo "  Internal agent ID: " ;;
     hu:macos.agent_id_info) echo "  Ügynök belső azonosító: " ;;
+    en:bot_name_invalid) echo "The bot name contains a character the installer cannot write safely (quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or a line break). Pick another name and run the installer again." ;;
+    hu:bot_name_invalid) echo "A bot neve olyan karaktert tartalmaz (idézőjel, aposztróf, kisebb- vagy nagyobb jel, és-jel, dollárjel, visszacsatoló aposztróf, backslash vagy sortörés), amit a telepítő nem tud biztonságosan kiírni. Válassz másik nevet, és futtasd újra a telepítőt." ;;
     en:macos.npm_done) echo "npm packages installed" ;;
     hu:macos.npm_done) echo "npm csomagok telepítve" ;;
     en:macos.building) echo "  Building..." ;;
