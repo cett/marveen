@@ -237,4 +237,4 @@ systemctl --user status marveen-dashboard
 
 ---
 
-*Next: [F02 Operations](F02-operations.md)*
+*Next: [F02 Configuration](F02-configuration.md)*

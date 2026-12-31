@@ -775,7 +775,9 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   echo ""
   read -rsp "$(_t prompt_telegram_token)" BOT_TOKEN
   echo ""
+  _env_quiet_begin  # the token is an argument here: no trace of it (DEBUG=1)
   probe_telegram_token "$BOT_TOKEN"
+  _env_quiet_end
 elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo ""
   echo -e "${DIM}  Az AI asszisztensed Discordon kommunikal veled.${NC}"
@@ -1088,26 +1090,14 @@ if [ -d "$BB_SEED_TI" ] && [ ! -d "$BB_TARGET_TI" ]; then
   ok "Bumblebee threat-intel katalogusok telepitve"
 fi
 
-# Seed config: copy default config files into store/ (idempotent: never overwrite)
-SEED_CONFIG_DIR="$INSTALL_DIR/seed-config"
-if [ -d "$SEED_CONFIG_DIR" ]; then
-  for cfg in "$SEED_CONFIG_DIR"/*.json; do
-    [ -f "$cfg" ] || continue
-    cfg_name=$(basename "$cfg")
-    target="$INSTALL_DIR/store/$cfg_name"
-    if [ ! -f "$target" ]; then
-      cp "$cfg" "$target"
-      ok "Seed config: $cfg_name"
-    fi
-  done
-fi
-
 # Channel state directory setup
 CHANNEL_DIR="$HOME/.claude/channels/$CHANNEL_PROVIDER"
 mkdir -p "$CHANNEL_DIR"
 
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then  # :+set keeps the value out of a trace
+  _env_quiet_begin
   (umask 077 && echo "TELEGRAM_BOT_TOKEN=$BOT_TOKEN" >"$CHANNEL_DIR/.env")
+  _env_quiet_end
   chmod 600 "$CHANNEL_DIR/.env"
   cat >"$CHANNEL_DIR/access.json" <<ACCESSEOF
 {
@@ -1118,7 +1108,7 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
 }
 ACCESSEOF
   ok "$(_t linux.tg_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "$SLACK_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "slack" ] && [ -n "${SLACK_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat >"$CHANNEL_DIR/.env" <<SLACKENVEOF
 SLACK_BOT_TOKEN=$SLACK_BOT_TOKEN
 SLACK_APP_TOKEN=$SLACK_APP_TOKEN
@@ -1134,7 +1124,7 @@ SLACKENVEOF
 }
 ACCESSEOF
   ok "$(_t linux.slack_channel_configured)"
-elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "$DISCORD_BOT_TOKEN" ]; then
+elif [ "$CHANNEL_PROVIDER" = "discord" ] && [ -n "${DISCORD_BOT_TOKEN:+set}" ]; then
   (umask 077 && cat >"$CHANNEL_DIR/.env" <<DISCORDENVEOF
 DISCORD_BOT_TOKEN=$DISCORD_BOT_TOKEN
 DISCORD_CHANNEL_ID=$DISCORD_CHANNEL_ID
@@ -1217,16 +1207,13 @@ if [ -d "$SEED_SKILLS_DIR" ]; then
       SEED_SKIP=$((SEED_SKIP + 1))
       continue
     fi
-    mkdir -p "$target"
-    for f in "$skill_dir"*; do
-      [ -f "$f" ] || continue
-      cp "$f" "$target/$(basename "$f")"
-    done
+    seed_tree_copy "$skill_dir" "$target"
     SEED_NEW=$((SEED_NEW + 1))
   done
   if [ "$SEED_NEW" -gt 0 ] || [ "$SEED_SKIP" -gt 0 ]; then
     ok "Seed skills: ${SEED_NEW} uj, ${SEED_SKIP} kihagyva (mar letezik)"
   fi
+  seed_skills_add_missing_subdirs "$SEED_SKILLS_DIR" "$SKILLS_DIR"
 fi
 
 INSTALL_STEP="ollama-whisper"
@@ -1684,7 +1671,7 @@ fi
 # ─────────────────────────────────────────────
 # Channel pairing (Telegram only; Slack uses OAuth / App install)
 # ─────────────────────────────────────────────
-if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "$BOT_TOKEN" ]; then
+if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then
   echo ""
   echo -e "${BOLD}Telegram parositas${NC}"
 

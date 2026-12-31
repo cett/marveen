@@ -37,6 +37,9 @@ Earlier entries are in the git history of this file.
 - **[Security]** The installers' auth probe no longer puts the Claude token or API key on a command line. A traced run (`bash -x`, `DEBUG=1`) no longer prints the typed token on macOS or the PostgreSQL URLs.
 - **[Security]** A token typed into `install-linux.sh`, `install-macos.sh` or `scripts/auth.sh` (Claude token or API key, Telegram, Discord and Slack bot tokens) is no longer echoed while it is typed or pasted.
 - **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.
+- **[Fix]** Built-in skills are installed with their subfolders, so `fleet-helper/scripts/` is there. `./update.sh` adds a missing subfolder to a skill installed earlier; a subfolder that exists is left as it is.
+- **[Security]** A traced run of an installer (`DEBUG=1`, `bash -x`) no longer prints the Telegram, Discord or Slack bot token.
+- The installers and `update.sh` no longer look for a `seed-config/` folder, which was never shipped. Broken links in the guides are fixed.
 - The update checker's `User-Agent` is `fleetward-update-check`.
 
 Test the service scripts after the update: `bash scripts/stop.sh && bash scripts/start.sh`.

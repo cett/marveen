@@ -624,6 +624,11 @@ run_seed_refresh() {
     WEB_PORT="${WEB_PORT:-$(sed -n 's/^WEB_PORT=//p' "$INSTALL_DIR/.env" | head -1 | tr -d '"')}"
   fi
   refresh_untouched_seeds "seed-skills" "$HOME/.claude/skills" "verbatim"
+  # Skills seeded without their subfolders get them here, above the up-to-date exit (see the unit maintenance note).
+  seed_skills_add_missing_subdirs "$INSTALL_DIR/seed-skills" "$HOME/.claude/skills"
+  if [ "$SEED_SUBDIRS_ADDED" -gt 0 ]; then
+    echo -e "  ${GREEN}✓${NC} Hianyzo skill-almappa potolva: ${SEED_SUBDIRS_ADDED}"
+  fi
   if [ -n "${MAIN_AGENT_ID:-}" ]; then
     refresh_untouched_seeds "seed-scheduled-tasks" "$HOME/.claude/scheduled-tasks" "template"
   fi
@@ -869,11 +874,7 @@ if [ -d "$SEED_SKILLS_DIR" ]; then
         continue
       fi
     fi
-    mkdir -p "$target"
-    for f in "$skill_dir"*; do
-      [ -f "$f" ] || continue
-      cp "$f" "$target/$(basename "$f")"
-    done
+    seed_tree_copy "$skill_dir" "$target"
     note_refreshed_seed_skill "$skill_name"
     if [ "$forced" = "1" ]; then SEED_FORCED=$((SEED_FORCED + 1)); else SEED_NEW=$((SEED_NEW + 1)); fi
   done
@@ -983,40 +984,6 @@ INNER_EOF
       echo -e "     Ez tipikusan egy régi sablon maradéka. Tisztítsd kézzel, vagy futtasd: ./update.sh --regen-claudemd"
     fi
   fi
-fi
-
-# Seed config: merge missing keys into existing store/ configs.
-# Fresh install: copy if target absent. Existing install: merge new
-# categories into autonomy-config.json without touching user-set levels.
-SEED_CONFIG_DIR="$INSTALL_DIR/seed-config"
-if [ -d "$SEED_CONFIG_DIR" ]; then
-  for cfg in "$SEED_CONFIG_DIR"/*.json; do
-    [ -f "$cfg" ] || continue
-    cfg_name=$(basename "$cfg")
-    target="$INSTALL_DIR/store/$cfg_name"
-    if [ ! -f "$target" ]; then
-      cp "$cfg" "$target"
-      echo -e "  ${GREEN}✓${NC} Seed config: $cfg_name"
-    elif [ "$cfg_name" = "autonomy-config.json" ] && command -v node >/dev/null 2>&1; then
-      MERGED=$(node -e "
-        const seed = JSON.parse(require('fs').readFileSync('$cfg','utf8'));
-        const live = JSON.parse(require('fs').readFileSync('$target','utf8'));
-        const existing = new Set(live.categories.map(c => c.key));
-        let added = 0;
-        for (const c of seed.categories) {
-          if (!existing.has(c.key)) { live.categories.push(c); added++; }
-        }
-        if (added) {
-          live.updated_at = Math.floor(Date.now()/1000);
-          require('fs').writeFileSync('$target', JSON.stringify(live,null,2)+'\n');
-        }
-        console.log(added);
-      " 2>/dev/null || echo "0")
-      if [ "$MERGED" != "0" ] && [ -n "$MERGED" ]; then
-        echo -e "  ${GREEN}✓${NC} autonomy-config.json: ${MERGED} uj kategoria merge-elve"
-      fi
-    fi
-  done
 fi
 
 # Slack channel plugin smoke-test: if the marketplace slack-channel ref

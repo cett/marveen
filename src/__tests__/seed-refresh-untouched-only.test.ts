@@ -74,6 +74,7 @@ function runRefresh(install: string, home: string): { out: string; code: number 
     `INSTALL_DIR="${install}"`,
     `HOME="${home}"`,
     'MAIN_AGENT_ID=""; BOT_NAME=""; OWNER_NAME=""; WEB_PORT=""',
+    `source "${join(ROOT, 'install-lang.sh')}"`,   // the seed tree helpers update.sh sources
     FUNCS,
     'run_seed_refresh',
   ].join('\n') + '\n')

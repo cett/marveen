@@ -237,4 +237,4 @@ systemctl --user status marveen-dashboard
 
 ---
 
-*Következő fejezet: [F02 Üzemeltetés](F02-uzemeltetes.md)*
+*Következő fejezet: [F02 Konfiguráció](F02-konfiguracio.md)*

@@ -21,6 +21,49 @@ env_bare_value() {
   printf '%s' "$existing"
 }
 
+# ── seed skills (shared by install-macos.sh, install-linux.sh and update.sh) ─────────────────────────────────
+# A seed skill is a whole tree: SKILL.md and whatever sits under it (scripts/ and the like).
+
+# seed_tree_copy <seed dir> <target dir>: every file of the seed tree, subfolders and dotfiles included. Run-time
+# leftovers of a developer checkout (__pycache__, .DS_Store) are not part of it. Fails on the first failed copy.
+seed_tree_copy() {
+  local src="${1%/}" dst="$2" rel
+  mkdir -p "$dst" || return 1
+  while IFS= read -r rel; do
+    rel="${rel#./}"
+    mkdir -p "$dst/$(dirname "$rel")" || return 1
+    cp "$src/$rel" "$dst/$rel" || return 1
+  done < <(cd "$src" && find . -type f ! -path '*/__pycache__/*' ! -name .DS_Store)
+  return 0
+}
+
+# seed_skills_add_missing_subdirs <seed-skills dir> <skills dir>: an already seeded skill gets each shipped SUBFOLDER
+# that it does not have at all (earlier installers copied the top-level files only). A name that exists is the
+# operator's: nothing is added under it and nothing is overwritten. A skill that is not there is left to the seeder.
+# Sets SEED_SUBDIRS_ADDED. Always returns 0: a failed copy is reported and removed, so the next run tries again.
+seed_skills_add_missing_subdirs() {
+  local seed_root="$1" target_root="$2" skill sub name dst
+  SEED_SUBDIRS_ADDED=0
+  for skill in "$seed_root"/*/; do
+    [ -d "$skill" ] || continue
+    dst="$target_root/$(basename "$skill")"
+    [ -d "$dst" ] || continue
+    for sub in "$skill"*/; do
+      [ -d "$sub" ] || continue
+      name="$(basename "$sub")"
+      [ "$name" = "__pycache__" ] && continue
+      if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then continue; fi
+      if seed_tree_copy "$sub" "$dst/$name"; then
+        SEED_SUBDIRS_ADDED=$((SEED_SUBDIRS_ADDED + 1))
+      else
+        rm -rf "${dst:?}/${name:?}"
+        echo "  ! seed skill subfolder not copied: $dst/$name" >&2
+      fi
+    done
+  done
+  return 0
+}
+
 # ── .env merge (shared by install-macos.sh and install-linux.sh) ─────────────────────────────────────────────
 # The installers own only the keys they write. A re-run merges them into <INSTALL_DIR>/.env key by key, so every other
 # line (wizard-saved credentials, operator-added keys, a live pairing) stays. Secrets: a value is written with the printf
