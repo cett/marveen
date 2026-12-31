@@ -126,7 +126,7 @@ The `rbac-shadow-monitor` scheduled command task (daily at 07:30, no LLM) summar
 **Accepted risks:**
 - The fleet bearer token (`store/.dashboard-token`) has the admin role, so an agent that falls back to it is not tenant-limited. The tenant boundary applies to tenant users' own tokens and logins.
 - The main agent is deliberately outside the tenant skill gate: a fail-closed hook could stop the fleet's coordination.
-- Marveen does not run an MCP server of its own, so there is no tenant filter at the MCP layer. The catalog servers are external and do not know the tenant id.
+- The system does not run an MCP server of its own, so there is no tenant filter at the MCP layer. The catalog servers are external and do not know the tenant id.
 
 ### Deleting a tenant
 

@@ -36,7 +36,7 @@ The banner can be dismissed; the dismissal is stored in the browser per branch. 
 
 ## Claude Code update
 
-Below the version status, a **Claude Code** card shows how the `claude` binary itself is kept up to date. It is separate from the Marveen update above. The card is visible to admins only.
+Below the version status, a **Claude Code** card shows how the `claude` binary itself is kept up to date. It is separate from the system update above. The card is visible to admins only.
 
 - **Installed / latest published** -- the version running on this machine and the newest one published.
 - **Last check** -- when the weekly update task last ran and how it ended: updated, already current, held back (pinned) or failed.

@@ -51,8 +51,8 @@ A peer-ek táblázatban jelennek meg. Minden sor tartalmazza:
 Az Import forrásokból rendszeres időközönként tölt be tartalmakat a memória-adatbázisba. Támogatott forrástípusok:
 
 - **Helyi fájl** -- a szerveren elérhető könyvtárból
-- **Google Drive** -- Drive-fájlok szinkronizálása
-- **SharePoint** -- SharePoint dokumentumkönyvtárak
+- **Google Drive** -- felvehető, de az importja még nem működik
+- **SharePoint** -- felvehető, de az importja még nem működik
 - **Confluence** -- Confluence oldalak
 
 ### Import-forrás kezelése

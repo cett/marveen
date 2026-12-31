@@ -31,6 +31,10 @@ _spec = importlib.util.spec_from_file_location("send_digest_email", _SCRIPT_PATH
 mod = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(mod)  # type: ignore[union-attr]
 
+# The default bot name, read here independently of the script under test.
+with open(os.path.join(mod.REPO_ROOT, "product.json"), encoding="utf-8") as _fh:
+    _PRODUCT_NAME = json.load(_fh)["displayName"]
+
 
 def _fake_response(payload_bytes):
     resp = MagicMock()
@@ -88,7 +92,7 @@ class TestBuildSignature(unittest.TestCase):
             os.environ.pop("BOT_NAME", None)
             os.environ.pop("OWNER_NAME", None)
             with patch.object(mod, "_load_dotenv", return_value={}):
-                self.assertEqual(mod.build_signature(), "\n\n--\nMarveen, Owner AI asszisztense")
+                self.assertEqual(mod.build_signature(), "\n\n--\n%s, Owner AI asszisztense" % _PRODUCT_NAME)
 
     def test_falls_back_to_dotenv_when_env_var_unset(self):
         with patch.dict(os.environ, {}, clear=False):
@@ -646,7 +650,7 @@ class TestDoneNoticeLimits(unittest.TestCase):
 
     def test_a_signature_name_with_nothing_usable_left_falls_back_to_the_generic_one(self):
         body = self._signature_of({"BOT_NAME": "...://", "OWNER_NAME": "\r\n"})
-        self.assertTrue(body.endswith("\n\n--\nMarveen, Owner AI asszisztense"), body)
+        self.assertTrue(body.endswith("\n\n--\n%s, Owner AI asszisztense" % _PRODUCT_NAME), body)
 
     def test_the_worst_case_message_fits_the_body_cap(self):
         # every variable part at its cap, in the widest characters

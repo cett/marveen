@@ -50,8 +50,8 @@ runs the table a QA agent used to run by hand and writes one JSON report (step, 
 trouble) plus a one-line-per-step summary on stderr. Exit 0 only when every step answered rc 0; a failing step does
 not stop the others.
 
-- Default profile (the rows of the manual T1 table): `ci.yml` parity, `npm run typecheck`, the README fork-diff
-  check, the 6 ratchets, the async lint of `src`, the async lint of the tests, its ratchet, and the full vitest suite.
+- Default profile (the rows of the manual T1 table): `ci.yml` parity, `npm run typecheck`,
+  the ratchets, the async lint of `src`, the async lint of the tests, its ratchet, and the full vitest suite.
 - `--ci` adds what the CI jobs run on top of that and needs no network: the CSS guard, the commit-subject check and
   the CHANGELOG check (both need `--base-sha`, they are skipped with a note without it), the two lint self-tests, the
   shell tests and the python tests. `--build` also runs `npm run build`. `npm audit` and the

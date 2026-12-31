@@ -2,7 +2,7 @@
 
 ## Fleet -- managing multiple agents
 
-The fleet is the collective name for all Claude Code agents running within a single Marveen installation. Each agent has its own role description (`agents/<name>/CLAUDE.md`), its own tmux session (`agent-<name>`), and optionally its own channel configuration.
+The fleet is the collective name for all Claude Code agents running within a single installation. Each agent has its own role description (`agents/<name>/CLAUDE.md`), its own tmux session (`agent-<name>`), and optionally its own channel configuration.
 
 ### Creating an agent
 
@@ -135,7 +135,7 @@ Tenant rule for this endpoint: a non-admin caller can only update messages of it
 
 ## Tenant management (RBAC)
 
-Marveen supports multi-user operation: each tenant's data (memories, kanban, agents) is stored in isolation from other tenants.
+The system supports multi-user operation: each tenant's data (memories, kanban, agents) is stored in isolation from other tenants.
 
 > **Note:** tenant enforcement is **live** (`RBAC_MODE=enforce`): the gate refuses what a role does not allow, enforce is also the default when nothing is set, and shadow mode is only a rollback state chosen by name. Observation, rollback and the rules for touching the gate: "RBAC mode, shadow log and rollback" below.
 
@@ -208,7 +208,7 @@ An external partner (B2B tenant) receives an `agent`-role token scoped to their 
 
 **Gating the dashboard.** Pages and tabs carry a `data-rbac-perm` attribute in `index.html`, and one router guard (`web/modules/nav-gate.js`, `can()`/`roleHas()` from `rbac-client.js`) redirects to the overview. A caller with no session role (the legacy bearer token) sees everything, and the guard never unhides what other code hides. It is a UX layer only: the server's 403 decides. Give a new admin-only page a `data-rbac-perm`; the drift test of the client role map (`rbac-client` against `rbac.ts`) fails when a permission is missing from it.
 
-**Accepted risks.** (1) The fleet token is admin, so the running agents are not tenant-limited; the tenant boundary applies to tenant users' own tokens and logins. (2) The main agent is deliberately outside the tenant skill gate (a fail-closed hook could stop the fleet's coordination); the other agents have the hook. (3) There is no Marveen-hosted MCP server, so there is no MCP-level tenant filter; if one is ever built, tenant filtering is mandatory (see F06). (4) A shared agent can still read another tenant's skill rows through the API with the fleet token; the use-time gate covers the `Skill` tool and file access, not a `curl` from a shell (see F02).
+**Accepted risks.** (1) The fleet token is admin, so the running agents are not tenant-limited; the tenant boundary applies to tenant users' own tokens and logins. (2) The main agent is deliberately outside the tenant skill gate (a fail-closed hook could stop the fleet's coordination); the other agents have the hook. (3) There is no self-hosted MCP server, so there is no MCP-level tenant filter; if one is ever built, tenant filtering is mandatory (see F06). (4) A shared agent can still read another tenant's skill rows through the API with the fleet token; the use-time gate covers the `Skill` tool and file access, not a `curl` from a shell (see F02).
 
 ### Scheduled tasks and tenants
 
@@ -284,7 +284,7 @@ The database row is the source of truth for `enabled`; `task-config.json` is onl
 
 ### Built-in tasks
 
-Marveen seeds the following tasks at install time:
+The system seeds the following tasks at install time:
 
 | Task | Cron | Description |
 |------|------|-------------|
@@ -504,7 +504,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Federation (experimental)
 
-Federation connects two independent Marveen installations so they can exchange messages reliably without sharing a database. The link runs over an SSH tunnel.
+Federation connects two independent installations so they can exchange messages reliably without sharing a database. The link runs over an SSH tunnel.
 
 ### How it works
 

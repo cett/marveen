@@ -1,6 +1,6 @@
 # Introduction
 
-This guide covers the use of the Marveen dashboard. Marveen is the web interface for an AI agent system: from here you can configure agents, track tasks, manage memory, and monitor system operation.
+This guide covers the use of the dashboard. The dashboard is the web interface for an AI agent system: from here you can configure agents, track tasks, manage memory, and monitor system operation.
 
 ---
 
