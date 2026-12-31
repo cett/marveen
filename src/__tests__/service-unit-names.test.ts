@@ -172,10 +172,11 @@ describe('auth.sh restart report', () => {
     expect(addressed(r.calls)).toEqual(['agent-a'])
   })
 
-  it('warns instead of claiming a restart when no unit is installed', () => {
+  it('fails instead of claiming a restart when no unit is installed', () => {
     dotenv(SPLIT)
     const r = run('auth.sh', 'Darwin', ANSWERS)
-    expect(r.code).toBe(0)
+    expect(r.code).toBe(1)
+    expect(r.out).not.toContain('Kesz.')
     expect(r.out).toContain('ujrainditasa nem sikerult')
     expect(r.out).not.toContain('Szolgaltatasok ujrainditva')
     expect(r.err).toContain('Keresett azonosítók: svc-b agent-a')
