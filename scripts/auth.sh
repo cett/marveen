@@ -35,11 +35,13 @@ read -rp "  Valasztas [1]: " MODE
 MODE="${MODE:-1}"
 if [ "$MODE" = "2" ]; then
   AUTH_KEY="ANTHROPIC_API_KEY"; OTHER_KEY="CLAUDE_CODE_OAUTH_TOKEN"
-  read -rp "  ANTHROPIC_API_KEY (sk-ant-...): " AUTH_VAL
+  read -rsp "  ANTHROPIC_API_KEY (sk-ant-...): " AUTH_VAL
+  echo ""
 else
   AUTH_KEY="CLAUDE_CODE_OAUTH_TOKEN"; OTHER_KEY="ANTHROPIC_API_KEY"
   echo -e "  ${DIM}Egy bongeszos gepen: claude setup-token -> masold ide a tokent.${NC}"
-  read -rp "  OAuth token (sk-ant-oat01-...): " AUTH_VAL
+  read -rsp "  OAuth token (sk-ant-oat01-...): " AUTH_VAL
+  echo ""
 fi
 AUTH_VAL="$(printf '%s' "$AUTH_VAL" | tr -d '[:space:]')"
 if [ -z "$AUTH_VAL" ]; then err "Ures ertek -- kilepes, .env valtozatlan."; exit 1; fi

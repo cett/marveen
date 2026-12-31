@@ -535,7 +535,8 @@ else
   if [ "$AUTH_MODE" = "1" ]; then
     echo ""
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
-    read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    read -rsp "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    echo ""
     # xtrace off from the test on (DEBUG=1 traces every command, the [ -n ] test included): the key must not reach the output
     _env_quiet_begin
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
@@ -557,7 +558,8 @@ else
     echo -e "  ${BOLD}3.${NC} A bongeszo megnyilik, jelentkezz be a Claude fiokoddal"
     echo -e "  ${BOLD}4.${NC} Masold vissza ide a kiirt tokent:"
     echo ""
-    read -p "  OAuth token: " OAUTH_TOKEN_INPUT
+    read -rsp "  OAuth token: " OAUTH_TOKEN_INPUT
+    echo ""
     _env_quiet_begin  # from the test on: the token must not reach the trace (DEBUG=1)
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
@@ -771,7 +773,8 @@ if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   echo -e "${DIM}  3. Adj nevet a botodnak${NC}"
   echo -e "${DIM}  4. Masold ide a kapott tokent:${NC}"
   echo ""
-  read -rp "$(_t prompt_telegram_token)" BOT_TOKEN
+  read -rsp "$(_t prompt_telegram_token)" BOT_TOKEN
+  echo ""
   probe_telegram_token "$BOT_TOKEN"
 elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo ""
@@ -783,7 +786,8 @@ elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
   echo -e "${DIM}  5. Masold ki a csatorna ID-jet (Developer Mode > jobb klikk > Copy Channel ID)${NC}"
   echo -e "${DIM}  6. Sajat (operator) user ID: jobb klikk a nevedre > Copy User ID${NC}"
   echo ""
-  read -rp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  read -rsp "$(_t prompt_discord_bot_token)" DISCORD_BOT_TOKEN
+  echo ""
   read -rp "$(_t prompt_discord_channel_id)" DISCORD_CHANNEL_ID
   echo ""
   echo -e "${DIM}  Az operator user ID-re a parositashoz kell: amikor egy uj felhasznalo${NC}"
@@ -802,8 +806,10 @@ else
   echo -e "${DIM}     app_mention, message.channels, message.groups, message.im${NC}"
   echo -e "${DIM}  5. Installald a workspace-be${NC}"
   echo ""
-  read -rp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
-  read -rp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  read -rsp "$(_t prompt_slack_bot_token)" SLACK_BOT_TOKEN
+  echo ""
+  read -rsp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
+  echo ""
 fi
 
 _BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"

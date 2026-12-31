@@ -197,8 +197,8 @@ function runInstallerBlock(name: string, body: string, opts: { xtrace: boolean; 
 
 describe('install-linux.sh: no secret value reaches the output (DEBUG=1 traces every command)', () => {
   const src = readFileSync(LINUX, 'utf-8')
-  const keyBlock = () => block(src, 'read -p "  ANTHROPIC_API_KEY', 'warn "API key nem lett megadva, kihagyas."\n    fi\n')
-  const tokenBlock = () => block(src, 'read -p "  OAuth token: "', 'warn "Token nem lett megadva, kihagyas."\n    fi\n')
+  const keyBlock = () => block(src, 'read -rsp "  ANTHROPIC_API_KEY', 'warn "API key nem lett megadva, kihagyas."\n    fi\n')
+  const tokenBlock = () => block(src, 'read -rsp "  OAuth token: "', 'warn "Token nem lett megadva, kihagyas."\n    fi\n')
   const probeBlock = () => block(src, 'INSTALL_AUTH_STATE="BROKEN"\n_env_quiet_begin', 'unset _svc_token _svc_apikey\n_env_quiet_end')
   // the control: the same block with the quiet pair removed must leak, or the cell below proves nothing
   const unquiet = (s: string) => s.replace(/^.*_env_quiet_(begin|end).*$/gm, ':')

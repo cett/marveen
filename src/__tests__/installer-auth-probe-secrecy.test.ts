@@ -111,7 +111,7 @@ describe('install-macos.sh -- the typed setup token under bash -x', () => {
   const MACOS = source('install-macos.sh')
 
   it('the prompt block does not trace it', () => {
-    const block = slice(MACOS, '  read -rp "  OAuth token: " MACOS_OAUTH_TOKEN_INPUT', '\nfi\n')
+    const block = slice(MACOS, '  read -rsp "  OAuth token: " MACOS_OAUTH_TOKEN_INPUT', '\nfi\n')
     const r = run(`BOLD= BLUE= DIM= NC=\nif true; then\n${block}\necho "LEN=\${#MACOS_OAUTH_TOKEN_INPUT}"`, { trace: true, input: `${TOKEN}\n` })
     expect(r.code, r.err).toBe(0)
     expect(r.out).toContain(`LEN=${TOKEN.length}`)
@@ -126,4 +126,72 @@ describe('install-macos.sh -- the typed setup token under bash -x', () => {
     expect(readFileSync(join(dir, 'install', 'store', '.claude-oauth-token'), 'utf-8')).toBe(TOKEN)
     expect(r.out + r.err).not.toContain(TOKEN)
   })
+})
+
+// A typed credential on a real terminal. A pipe never echoes, so each prompt line (and the line after it) runs on a
+// pseudo terminal: the driver types the value once the prompt is out and the terminal echo is off. A prompt that leaves
+// the echo on is still fed after a second, and the value then shows in the output.
+const PTY_DRIVER = `
+import os, select, subprocess, sys, termios, time
+script, prompt, typed = sys.argv[1], sys.argv[2].encode(), sys.stdin.read()
+master, slave = os.openpty()
+child = subprocess.Popen(['bash', '-c', script], stdin=slave, stdout=slave, stderr=slave)
+out = b''
+def pump(wait):
+    global out
+    if not select.select([master], [], [], wait)[0]:
+        return False
+    out += os.read(master, 4096)
+    return True
+deadline = time.time() + 10
+while prompt not in out and time.time() < deadline:
+    pump(0.05)
+limit = time.time() + 1
+while termios.tcgetattr(slave)[3] & termios.ECHO and time.time() < limit:
+    time.sleep(0.01)
+os.write(master, (typed + '\\n').encode())
+while child.poll() is None and time.time() < deadline:
+    pump(0.05)
+while pump(0.1):
+    pass
+if child.poll() is None:
+    child.kill()
+    sys.exit('timeout')
+sys.stdout.write(out.decode('utf-8', 'replace'))
+sys.exit(child.returncode)
+`
+
+// [file, variable, how often the variable is prompted for in that file]
+const SECRET_PROMPTS: [string, string, number][] = [
+  ['install-macos.sh', 'MACOS_OAUTH_TOKEN_INPUT', 1],
+  ['install-macos.sh', 'BOT_TOKEN', 1],
+  ['install-macos.sh', 'DISCORD_BOT_TOKEN', 1],
+  ['install-macos.sh', 'SLACK_BOT_TOKEN', 1],
+  ['install-macos.sh', 'SLACK_APP_TOKEN', 1],
+  ['install-linux.sh', 'ANTHROPIC_API_KEY_INPUT', 1],
+  ['install-linux.sh', 'OAUTH_TOKEN_INPUT', 1],
+  ['install-linux.sh', 'BOT_TOKEN', 1],
+  ['install-linux.sh', 'DISCORD_BOT_TOKEN', 1],
+  ['install-linux.sh', 'SLACK_BOT_TOKEN', 1],
+  ['install-linux.sh', 'SLACK_APP_TOKEN', 1],
+  ['scripts/auth.sh', 'AUTH_VAL', 2],
+]
+
+it.each(SECRET_PROMPTS)('%s: the value typed into %s does not show on the terminal', (file, name, count) => {
+  const prompts = source(file).match(new RegExp(`^[ \\t]*read [^\\n]* ${name}\\n[^\\n]*$`, 'gm')) ?? []
+  expect(prompts).toHaveLength(count)
+  for (const lines of prompts) {
+    // The prompt text is a fixed marker: the real one may come from the language table or hold parentheses.
+    const script = `set -euo pipefail\n${lines.replace(/(read -[a-z]+ )"[^"]*"/, '$1"ASK "')}\necho "LEN=\${#${name}}"`
+    const r = spawnSync('python3', ['-c', PTY_DRIVER, script, 'ASK '], {
+      encoding: 'utf-8',
+      input: TOKEN,
+      env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: join(dir, 'home') },
+      timeout: 30_000,
+    })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).not.toContain(TOKEN)
+    // the value arrived, and the next output starts on its own line
+    expect(r.stdout.replaceAll('\r', '')).toContain(`ASK \nLEN=${TOKEN.length}\n`)
+  }
 })
