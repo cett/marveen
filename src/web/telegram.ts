@@ -92,7 +92,7 @@ export function readMainAgentSlackConfig(): { hasSlack: boolean } {
 // Bot username changes require a restart anyway, so a long cache is fine.
 export const mainAgentBotUsernameCache: { value?: string; fetchedAt: number } = { fetchedAt: 0 }
 
-export async function refreshMarveenBotUsername(): Promise<void> {
+export async function refreshMainAgentBotUsername(): Promise<void> {
   const envPath = join(homedir(), '.claude', 'channels', 'telegram', '.env')
   if (!existsSync(envPath)) return
   const tokenMatch = readFileOr(envPath, '').match(/TELEGRAM_BOT_TOKEN=(.+)/)

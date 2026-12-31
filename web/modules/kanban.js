@@ -178,7 +178,7 @@ export async function loadKanban() {
     const saveCardBtnEl = document.getElementById('saveCardBtn')
     if (saveCardBtnEl) saveCardBtnEl.disabled = !_canWriteKanban
 
-    // Always refresh the marveen config so values changed on the Settings page
+    // Always refresh the main agent config so values changed on the Settings page
     // (e.g. WIP limits) show up on the board on the next Kanban open, without a
     // hard reload. The full /api/v1/main-agent payload includes kanbanAging, kanbanWip,
     // kanbanSwimlanes and kanbanLabels, so the labels (from the labels feature)

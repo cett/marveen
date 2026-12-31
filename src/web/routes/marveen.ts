@@ -66,7 +66,7 @@ export function buildMainAgentIdentityCore(
   }
 }
 
-export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promise<boolean> {
+export async function tryHandleMainAgent(ctx: RouteContext, webDir: string): Promise<boolean> {
   const { req, res, path, method } = ctx
 
   if (path === '/api/main-agent' && method === 'GET') {

@@ -86,7 +86,7 @@ import {
   validateTelegramToken,
   sendTelegramMessage,
   sendMainAgentAlert,
-  refreshMarveenBotUsername,
+  refreshMainAgentBotUsername,
   mainAgentBotUsernameCache,
 } from '../web/telegram.js'
 
@@ -247,17 +247,17 @@ describe('sendMainAgentAlert', () => {
   })
 })
 
-describe('refreshMarveenBotUsername', () => {
+describe('refreshMainAgentBotUsername', () => {
   it('fetches and caches bot username', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () => Promise.resolve({ ok: true, result: { username: 'MarveenBot' } }),
     }) as any
-    await refreshMarveenBotUsername()
+    await refreshMainAgentBotUsername()
     expect(mainAgentBotUsernameCache.value).toBe('@MarveenBot')
   })
 
   it('handles network error silently (does not throw)', async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error('offline')) as any
-    await expect(refreshMarveenBotUsername()).resolves.toBeUndefined()
+    await expect(refreshMainAgentBotUsername()).resolves.toBeUndefined()
   })
 })

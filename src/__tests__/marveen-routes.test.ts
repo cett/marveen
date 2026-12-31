@@ -57,7 +57,7 @@ vi.mock('../web/auto-restart-store.js', () => ({
   readAutoRestartConfig: vi.fn().mockReturnValue({ enabled: false, sessionName: 'marveen-channels' }),
 }))
 
-import { tryHandleMarveen } from '../web/routes/marveen.js'
+import { tryHandleMainAgent } from '../web/routes/marveen.js'
 import { parseMultipart } from '../web/multipart.js'
 import { gateManualRestart } from '../web/manual-restart-gate.js'
 import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
@@ -81,10 +81,10 @@ function makeCtx(method: string, path: string, body?: object, headers?: Record<s
   return { ctx: { req, res, path: url.pathname, method, url, role: 'admin' } as RouteContext, out }
 }
 
-describe('tryHandleMarveen', () => {
+describe('tryHandleMainAgent', () => {
   it('GET /api/main-agent returns identity and config data', async () => {
     const { ctx, out } = makeCtx('GET', '/api/main-agent')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(200)
     expect(out.body.name).toBe('TestBot')
     expect(out.body.agentId).toBe('marveen')
@@ -94,14 +94,14 @@ describe('tryHandleMarveen', () => {
 
   it('PUT /api/main-agent returns readonly:true', async () => {
     const { ctx, out } = makeCtx('PUT', '/api/main-agent')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(200)
     expect(out.body.readonly).toBe(true)
   })
 
   it('POST /api/main-agent/restart returns ok when restart succeeds', async () => {
     const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(200)
     expect(out.body.ok).toBe(true)
   })
@@ -115,7 +115,7 @@ describe('tryHandleMarveen', () => {
     it('a busy pane answers 409 conflict/busy and nothing is restarted', async () => {
       vi.mocked(gateManualRestart).mockResolvedValueOnce({ allow: false, reason: 'busy' })
       const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
-      expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+      expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
       expect(out.status).toBe(409)
       expect(out.body.error).toBe('conflict')
       expect(out.body.reason).toBe('busy')
@@ -127,7 +127,7 @@ describe('tryHandleMarveen', () => {
     it('an unreadable pane answers 409 conflict/no_pane and nothing is restarted', async () => {
       vi.mocked(gateManualRestart).mockResolvedValueOnce({ allow: false, reason: 'no_pane' })
       const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
-      expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+      expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
       expect(out.status).toBe(409)
       expect(out.body.reason).toBe('no_pane')
       expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
@@ -135,7 +135,7 @@ describe('tryHandleMarveen', () => {
 
     it('the dashboard button sends no body and is still gated', async () => {
       const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
-      expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+      expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
       expect(gateManualRestart).toHaveBeenCalledTimes(1)
       expect(out.status).toBe(200)
       expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
@@ -144,7 +144,7 @@ describe('tryHandleMarveen', () => {
     it('{"force": true} skips the gate, restarts, and is logged', async () => {
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
       const { ctx, out } = makeCtx('POST', '/api/main-agent/restart', { force: true })
-      expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+      expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
       expect(gateManualRestart).not.toHaveBeenCalled()
       expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
       expect(out.status).toBe(200)
@@ -160,7 +160,7 @@ describe('tryHandleMarveen', () => {
         ;(ctx.req as any).removeAllListeners('data')
         ;(ctx.req as any).removeAllListeners('end')
         setImmediate(() => { (ctx.req as any).emit('data', Buffer.from(raw)); (ctx.req as any).emit('end') })
-        expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+        expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
         expect(out.status).toBe(409)
         expect(gateManualRestart).toHaveBeenCalledTimes(1)
       }
@@ -171,7 +171,7 @@ describe('tryHandleMarveen', () => {
     const monitor = await import('../web/channel-monitor.js')
     vi.mocked(monitor.hardRestartMainAgentChannels).mockReturnValueOnce({ ok: false, error: 'tmux failed' })
     const { ctx, out } = makeCtx('POST', '/api/main-agent/restart')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(500)
     expect(out.body.error).toBe('internal_error')
     expect(out.body.hint).toMatch(/restart failed/i)
@@ -182,13 +182,13 @@ describe('tryHandleMarveen', () => {
     const { rmSync } = require('node:fs') // eslint-disable-line @typescript-eslint/no-require-imports
     rmSync('/tmp/marveen-test/store', { recursive: true, force: true })
     const { ctx, out } = makeCtx('GET', '/api/main-agent/avatar')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir-no-avatars')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir-no-avatars')).toBe(true)
     expect(out.status).toBe(404)
   })
 
   it('POST /api/main-agent/avatar returns 400 when no file uploaded', async () => {
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', undefined, { 'content-type': 'multipart/form-data' })
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('required')
     expect(out.body.hint).toMatch(/no file/i)
@@ -196,7 +196,7 @@ describe('tryHandleMarveen', () => {
 
   it('POST /api/main-agent/avatar returns 400 when galleryAvatar missing in JSON', async () => {
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', {}, { 'content-type': 'application/json' })
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('required')
     expect(out.body.field).toBe('avatar')
@@ -204,7 +204,7 @@ describe('tryHandleMarveen', () => {
 
   it('POST /api/main-agent/avatar returns 404 when gallery file missing', async () => {
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', { galleryAvatar: 'nonexistent.png' }, { 'content-type': 'application/json' })
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir-no-avatars')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir-no-avatars')).toBe(true)
     expect(out.status).toBe(404)
     expect(out.body.error).toBe('not_found')
     expect(out.body.hint).toMatch(/not found/i)
@@ -212,7 +212,7 @@ describe('tryHandleMarveen', () => {
 
   it('POST /api/main-agent/avatar returns 400 for path traversal in galleryAvatar', async () => {
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', { galleryAvatar: '../etc/passwd' }, { 'content-type': 'application/json' })
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(400)
     expect(out.body.error).toBe('invalid_value')
     expect(out.body.hint).toMatch(/invalid avatar name/i)
@@ -233,7 +233,7 @@ describe('tryHandleMarveen', () => {
     mkdirSync(pjoin(webDir, 'avatars'), { recursive: true })
     writeFileSync(pjoin(webDir, 'avatars', 'gallery.png'), Buffer.from('PNG'))
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', { galleryAvatar: 'gallery.png' }, { 'content-type': 'application/json' })
-    expect(await tryHandleMarveen(ctx, webDir)).toBe(true)
+    expect(await tryHandleMainAgent(ctx, webDir)).toBe(true)
     expect(out.status).toBe(200)
     expect(out.body.ok).toBe(true)
     // written under the new name, and the file of the former name is gone
@@ -248,7 +248,7 @@ describe('tryHandleMarveen', () => {
     mkdirSync('/tmp/marveen-test/store', { recursive: true })
     writeFileSync('/tmp/marveen-test/store/marveen-avatar.png', Buffer.from('\x89PNG'))
     const { ctx, out } = makeCtx('GET', '/api/main-agent/avatar')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(200)
     unlinkSync('/tmp/marveen-test/store/marveen-avatar.png')
   })
@@ -259,7 +259,7 @@ describe('tryHandleMarveen', () => {
     writeFileSync('/tmp/marveen-test/store/marveen-avatar.webp', Buffer.from('OLD'))
     vi.mocked(parseMultipart).mockReturnValueOnce({ file: { name: 'upload.jpg', data: Buffer.from('NEW') } } as never)
     const { ctx, out } = makeCtx('POST', '/api/main-agent/avatar', undefined, { 'content-type': 'multipart/form-data' })
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(true)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(true)
     expect(out.status).toBe(200)
     expect(readdirSync('/tmp/marveen-test/store').filter((f: string) => f.includes('avatar'))).toEqual(['main-agent-avatar.jpg'])
     rmSync('/tmp/marveen-test/store', { recursive: true, force: true })
@@ -267,6 +267,6 @@ describe('tryHandleMarveen', () => {
 
   it('returns false for unmatched route', async () => {
     const { ctx } = makeCtx('GET', '/api/other')
-    expect(await tryHandleMarveen(ctx, '/tmp/webdir')).toBe(false)
+    expect(await tryHandleMainAgent(ctx, '/tmp/webdir')).toBe(false)
   })
 })
