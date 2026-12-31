@@ -47,7 +47,7 @@ echo "doctor: the newer-database line"
 
 run_doctor '{"backend":"pg","runningOnNewerDatabase":true,"overrideEnabled":true,"databaseHighest":"0012","shippedHighest":"0009"}'
 case "$LINE" in
-  *"running on a newer database (database 0012, this build ships 0009); MARVEEN_PG_ALLOW_NEWER_DATABASE is on"*) pass "newer on PostgreSQL: a line naming both versions and the override" ;;
+  *"running on a newer database (database 0012, this build ships 0009); FLEET_PG_ALLOW_NEWER_DATABASE is on"*) pass "newer on PostgreSQL: a line naming both versions and the override" ;;
   *) fail "newer on PostgreSQL" "the line with 0012 and 0009" "${LINE:-<none>}" ;;
 esac
 case "$LINE" in

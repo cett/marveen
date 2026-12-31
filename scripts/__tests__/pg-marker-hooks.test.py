@@ -3,7 +3,7 @@
 
   1. hook_pg_mode: the marker alone is PostgreSQL; the marker is read from the install root's store, never from the
      LEDGER_DB_PATH test override; an absent marker with no layer is SQLite; a stat that fails is doubt = PostgreSQL.
-  2. decision 4: the marker counts from either place, the install root's store or $MARVEEN_STORE_DIR.
+  2. decision 4: the marker counts from either place, the install root's store or $FLEET_STORE_DIR.
 
 The "rule drift" cells this file used to carry (gate_audit_lib, tenant-context, tenant-skill-gate: the marker says
 PostgreSQL while the copy of the rule says SQLite) no longer apply: those three hooks have no SQLite arm left to
@@ -25,10 +25,8 @@ sys.path.insert(0, HOOKS)
 
 import hook_pg_mode  # noqa: E402
 
-# GATE-TWIN: this file tests gate hooks, so its old names move to FLEET_ with the gate rename
-FOR_ENV = ('MARVEEN_PG_URL', 'MARVEEN_PG_CONFIGURED', 'LEDGER_DB_PATH', 'SECRET_MOUNT_DIR', 'CLAUDECLAW_ENV_DIR',
-           'MARVEEN_STORE_DIR')
-FOR_ENV += ('FLEET_PG_URL', 'FLEET_PG_CONFIGURED', 'FLEET_STORE_DIR')  # GATE-TWIN
+FOR_ENV = ('FLEET_PG_URL', 'FLEET_PG_CONFIGURED', 'LEDGER_DB_PATH', 'SECRET_MOUNT_DIR', 'CLAUDECLAW_ENV_DIR',
+           'FLEET_STORE_DIR')
 
 
 def make_root():
@@ -98,14 +96,14 @@ class TestPgModeMarker(Env):
 
 
 class TestStoreMarkerEitherPlace(Env):
-    """P-E, decision 4: the hooks look for the store marker in <install>/store AND in $MARVEEN_STORE_DIR when it is set.
+    """P-E, decision 4: the hooks look for the store marker in <install>/store AND in $FLEET_STORE_DIR when it is set.
     The three cells: the marker only in the environment store, only in the install store, and neither."""
 
     def test_marker_only_in_the_environment_store_counts(self):
         root = make_root()           # install store: no marker
         env_root = make_root()
         put_marker(env_root)         # the marker lives in the store the variable names
-        os.environ['MARVEEN_STORE_DIR'] = os.path.join(env_root, 'store')
+        os.environ['FLEET_STORE_DIR'] = os.path.join(env_root, 'store')
         self.assertTrue(hook_pg_mode.store_marker_present(root))
         self.assertTrue(hook_pg_mode.pg_mode(root))
 
@@ -113,16 +111,78 @@ class TestStoreMarkerEitherPlace(Env):
         root = make_root()
         put_marker(root)
         env_root = make_root()       # the variable names an empty store
-        os.environ['MARVEEN_STORE_DIR'] = os.path.join(env_root, 'store')
+        os.environ['FLEET_STORE_DIR'] = os.path.join(env_root, 'store')
         self.assertTrue(hook_pg_mode.store_marker_present(root))
         self.assertTrue(hook_pg_mode.pg_mode(root))
 
     def test_neither_place_has_the_marker_is_sqlite(self):
         root = make_root()
         env_root = make_root()
-        os.environ['MARVEEN_STORE_DIR'] = os.path.join(env_root, 'store')
+        os.environ['FLEET_STORE_DIR'] = os.path.join(env_root, 'store')
         self.assertFalse(hook_pg_mode.store_marker_present(root))
         self.assertFalse(hook_pg_mode.pg_mode(root))
+
+
+class TestOldVariableNamesAreDead(Env):
+    """The pre-rename names say nothing. Each cell runs the old name and then the new one on the same root, so it shows
+    the layer is really read."""
+
+    OLD = ('MARVEEN_PG_URL', 'MARVEEN_PG_CONFIGURED', 'MARVEEN_STORE_DIR')
+    URL = 'postgres://app@127.0.0.1:5432/db'
+
+    def setUp(self):
+        super().setUp()
+        saved = {k: os.environ.pop(k, None) for k in self.OLD}
+
+        def restore():
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+
+    def test_secret_mount_file(self):
+        root = make_root()
+        mount = os.environ['SECRET_MOUNT_DIR']
+        os.makedirs(mount)
+        with open(os.path.join(mount, 'MARVEEN_PG_URL'), 'w') as f:
+            f.write(self.URL)
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.rename(os.path.join(mount, 'MARVEEN_PG_URL'), os.path.join(mount, 'FLEET_PG_URL'))
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_environment_url(self):
+        root = make_root()
+        os.environ['MARVEEN_PG_URL'] = self.URL
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_PG_URL'] = self.URL
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_dotenv_line(self):
+        root = make_root()
+        with open(os.path.join(root, '.env'), 'w') as f:
+            f.write('MARVEEN_PG_URL=%s\n' % self.URL)
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        with open(os.path.join(root, '.env'), 'a') as f:
+            f.write('FLEET_PG_URL=%s\n' % self.URL)
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_configured_marker_variable(self):
+        root = make_root()
+        os.environ['MARVEEN_PG_CONFIGURED'] = '1'
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_PG_CONFIGURED'] = '1'
+        self.assertTrue(hook_pg_mode.pg_mode(root))
+
+    def test_store_dir(self):
+        root = make_root()
+        other = make_root()
+        put_marker(other)
+        os.environ['CLAUDECLAW_ENV_DIR'] = root
+        os.environ['MARVEEN_STORE_DIR'] = os.path.join(other, 'store')
+        self.assertFalse(hook_pg_mode.pg_mode(root))
+        os.environ['FLEET_STORE_DIR'] = os.path.join(other, 'store')
+        self.assertTrue(hook_pg_mode.pg_mode(root))
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Contract tests for the PostgreSQL .env check of the doctor (the ".env keys" section).
 #
-# A .env that holds MARVEEN_PG_URL or MARVEEN_PG_MIGRATE_URL must be readable by its owner only (mode 0600):
+# A .env that holds FLEET_PG_URL or FLEET_PG_MIGRATE_URL must be readable by its owner only (mode 0600):
 # a wider mode is a failure. The owner key in .env is a warning: the owner credentials belong to one migration
 # run, not to the serving process. No PostgreSQL key: the check prints nothing. The check prints key names and the
 # file mode, never a value.
@@ -91,11 +91,11 @@ run_doctor() {
   printf '%s\n' "$1" > "$ROOT/.env"
   chmod "$2" "$ROOT/.env"
   OUT_ALL="$(cd "$ROOT" && WEB_PORT=9 timeout 120 bash scripts/doctor.sh 2>&1 || true)"
-  PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds MARVEEN_PG|MARVEEN_PG_MIGRATE_URL is in' || true)"
+  PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds FLEET_PG|FLEET_PG_MIGRATE_URL is in' || true)"
 }
 
 # 1. 0600 with the serving URL: an owner-only line, no failure
-run_doctor "MARVEEN_PG_URL=$SECRET" 600
+run_doctor "FLEET_PG_URL=$SECRET" 600
 if printf '%s' "$PG_LINES" | grep -q 'owner-only' && ! printf '%s' "$PG_LINES" | grep -q 'must be 0600'; then
   pass "mode 0600 with the serving URL passes"
 else
@@ -103,7 +103,7 @@ else
 fi
 
 # 2. 0644 with the serving URL: a failure that names the mode
-run_doctor "MARVEEN_PG_URL=$SECRET" 644
+run_doctor "FLEET_PG_URL=$SECRET" 644
 if printf '%s' "$PG_LINES" | grep -q 'must be 0600' && printf '%s' "$PG_LINES" | grep -q 'mode 644'; then
   pass "mode 0644 with the serving URL fails and names the mode"
 else
@@ -111,7 +111,7 @@ else
 fi
 
 # 2b. 0640: a group read bit is wider than 0600: a failure (the mask must catch group bits, not only other bits)
-run_doctor "MARVEEN_PG_URL=$SECRET" 640
+run_doctor "FLEET_PG_URL=$SECRET" 640
 if printf '%s' "$PG_LINES" | grep -q 'must be 0600' && printf '%s' "$PG_LINES" | grep -q 'mode 640'; then
   pass "mode 0640 with the serving URL fails (group bits count)"
 else
@@ -119,7 +119,7 @@ else
 fi
 
 # 2c. 0400: owner read-only is narrower than 0600: owner-only passes
-run_doctor "MARVEEN_PG_URL=$SECRET" 400
+run_doctor "FLEET_PG_URL=$SECRET" 400
 if printf '%s' "$PG_LINES" | grep -q 'owner-only' && ! printf '%s' "$PG_LINES" | grep -q 'must be 0600'; then
   pass "mode 0400 with the serving URL passes"
 else
@@ -127,11 +127,11 @@ else
 fi
 
 # 3. the owner key in .env, mode 0600: a warning that names the key
-run_doctor "$(printf 'MARVEEN_PG_URL=%s\nMARVEEN_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 600
-if printf '%s' "$PG_LINES" | grep -q 'MARVEEN_PG_MIGRATE_URL is in .env'; then
+run_doctor "$(printf 'FLEET_PG_URL=%s\nFLEET_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 600
+if printf '%s' "$PG_LINES" | grep -q 'FLEET_PG_MIGRATE_URL is in .env'; then
   pass "the owner key in .env warns"
 else
-  fail "the owner key in .env warns" "a MARVEEN_PG_MIGRATE_URL warning" "$PG_LINES"
+  fail "the owner key in .env warns" "a FLEET_PG_MIGRATE_URL warning" "$PG_LINES"
 fi
 
 # 4. no PostgreSQL key: silent (a SQLite install prints nothing new)
@@ -143,7 +143,7 @@ else
 fi
 
 # 5. across the cells, the secret value never reaches the output (the wide-mode, both-keys case here)
-run_doctor "$(printf 'MARVEEN_PG_URL=%s\nMARVEEN_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 644
+run_doctor "$(printf 'FLEET_PG_URL=%s\nFLEET_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 644
 if ! printf '%s' "$OUT_ALL" | grep -q 'placeholder-secret'; then
   pass "the URL value is never printed"
 else
@@ -154,7 +154,7 @@ fi
 HBA_RE='db\.invalid|127\.0\.0\.1|local socket|\[::1\]|could not be parsed|read differently|psql not found|pg_hba|passwordless|connection without|wall|trust|no password'
 run_hba() {
   export STUB_VIEW="$1" STUB_PROBE="$2" STUB_NEWER="$3" STUB_SOCKET="${4:-refused}"
-  printf '%s\n' "MARVEEN_PG_URL=$SECRET" > "$ROOT/.env"
+  printf '%s\n' "FLEET_PG_URL=$SECRET" > "$ROOT/.env"
   chmod 600 "$ROOT/.env"
   OUT_ALL="$(cd "$ROOT" && WEB_PORT=9 timeout 120 bash scripts/doctor.sh 2>&1 || true)"
   HBA_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E "$HBA_RE" || true)"
@@ -217,7 +217,7 @@ else
   fail "a newer pg_hba.conf warns" "a 'changed after the last reload' line" "$HBA_LINES"
 fi
 
-# 5i. the target is the host and port of MARVEEN_PG_URL, and the URL's credentials never reach the psql arguments or the output
+# 5i. the target is the host and port of FLEET_PG_URL, and the URL's credentials never reach the psql arguments or the output
 run_hba clean refused f
 if grep -q -- '-h db.invalid -p 5432' "$STUB_LOG" && ! grep -q 'placeholder-secret' "$STUB_LOG" && ! printf '%s' "$OUT_ALL" | grep -q 'placeholder-secret'; then
   pass "psql goes to the URL's host and port, with no credential in the arguments or the output"
@@ -225,11 +225,11 @@ else
   fail "psql goes to the URL's host and port" "-h db.invalid -p 5432 in the stub log, no placeholder-secret" "see $STUB_LOG"
 fi
 
-# run_url <url> [socket]: the doctor with that MARVEEN_PG_URL (clean view, refused URL probe, the socket probe as given).
+# run_url <url> [socket]: the doctor with that FLEET_PG_URL (clean view, refused URL probe, the socket probe as given).
 # Sets HBA_LINES, OUT_ALL and empties the stub log.
 run_url() {
   export STUB_VIEW=clean STUB_PROBE=refused STUB_NEWER=f STUB_SOCKET="${2:-refused}"
-  printf '%s\n' "MARVEEN_PG_URL=$1" > "$ROOT/.env"
+  printf '%s\n' "FLEET_PG_URL=$1" > "$ROOT/.env"
   chmod 600 "$ROOT/.env"
   : > "$STUB_LOG"
   OUT_ALL="$(cd "$ROOT" && WEB_PORT=9 timeout 120 bash scripts/doctor.sh 2>&1 || true)"
@@ -279,9 +279,9 @@ fi
 # 5m. a quoted value (the app drops the quotes) is checked like the unquoted one
 run_url "\"$SECRET\""
 if printf '%s' "$HBA_LINES" | grep -q 'no trust or peer rule' && ! printf '%s' "$OUT_ALL" | grep -qF -- 'placeholder-secret'; then
-  pass "a quoted MARVEEN_PG_URL is checked like the unquoted one"
+  pass "a quoted FLEET_PG_URL is checked like the unquoted one"
 else
-  fail "a quoted MARVEEN_PG_URL is checked" "an OK line, no value in the output" "$HBA_LINES"
+  fail "a quoted FLEET_PG_URL is checked" "an OK line, no value in the output" "$HBA_LINES"
 fi
 
 # 5n. the default socket accepts without a password while the URL is refused: a WARN that names the socket
@@ -302,30 +302,30 @@ fi
 
 # 5p. the probe runs under the C locale: a translated refusal would read as "not tested"
 run_url "postgresql://app-user:placeholder-secret@db.invalid:5432/marveen"
-if grep -q -- 'LC_ALL=C PGPASSFILE=/nonexistent/marveen-doctor-no-pgpass -X -w -h db.invalid -p 5432' "$STUB_LOG" && ! grep -q 'dev/null' "$STUB_LOG"; then
+if grep -q -- 'LC_ALL=C PGPASSFILE=/nonexistent/fleetward-doctor-no-pgpass -X -w -h db.invalid -p 5432' "$STUB_LOG" && ! grep -q 'dev/null' "$STUB_LOG"; then
   pass "the probe runs with LC_ALL=C and a PGPASSFILE that does not exist"
 else
   fail "the probe runs with LC_ALL=C and a missing PGPASSFILE" "an 'LC_ALL=C PGPASSFILE=/nonexistent/... -X -w -h db.invalid -p 5432' stub line, no /dev/null" "$(cat "$STUB_LOG" 2>/dev/null)"
 fi
 
-# 5q. one role trusted (marveen_backup), the others refused: a WARN that names the role and the database
-export STUB_TRUST_ROLE=marveen_backup
+# 5q. one role trusted (fleet_backup), the others refused: a WARN that names the role and the database
+export STUB_TRUST_ROLE=fleet_backup
 run_url "postgresql://app-user:placeholder-secret@db.invalid:5432/marveen"
 unset STUB_TRUST_ROLE
-if printf '%s' "$HBA_LINES" | grep -q 'db.invalid:5432: a connection without a password succeeds (role marveen_backup to database marveen)'; then
+if printf '%s' "$HBA_LINES" | grep -q 'db.invalid:5432: a connection without a password succeeds (role fleet_backup to database marveen)'; then
   pass "a trust rule for one role only warns and names the role and the database"
 else
-  fail "a trust rule for one role warns" "a 'marveen_backup to database marveen' warning" "$HBA_LINES"
+  fail "a trust rule for one role warns" "a 'fleet_backup to database marveen' warning" "$HBA_LINES"
 fi
 
 # 5r. the server answers "role does not exist" with no password: that is a passwordless pass, so a WARN
-export STUB_MISSING_ROLE=marveen_drill
+export STUB_MISSING_ROLE=fleet_drill
 run_url "postgresql://app-user:placeholder-secret@db.invalid:5432/marveen"
 unset STUB_MISSING_ROLE
-if printf '%s' "$HBA_LINES" | grep -q 'a connection without a password succeeds (role marveen_drill to database marveen)'; then
+if printf '%s' "$HBA_LINES" | grep -q 'a connection without a password succeeds (role fleet_drill to database marveen)'; then
   pass "a role that does not exist after the passwordless pass warns, it is not a refusal"
 else
-  fail "a missing-role answer after a passwordless pass warns" "a 'marveen_drill to database postgres' warning" "$HBA_LINES"
+  fail "a missing-role answer after a passwordless pass warns" "a 'fleet_drill to database postgres' warning" "$HBA_LINES"
 fi
 
 # 5s. the default socket is dead, the TCP paths are refused: OK, and the socket is named as not reachable
@@ -338,12 +338,12 @@ fi
 
 # 5u. every role and database is probed with -U and -d, and the replication connection is probed too
 run_url "postgresql://app-user:placeholder-secret@127.0.0.1:5432/marveen"
-if grep -q -- '-U app-user -d marveen' "$STUB_LOG" && grep -q -- '-U marveen_owner -d marveen' "$STUB_LOG" \
-   && grep -q -- '-U marveen_backup -d marveen' "$STUB_LOG" && grep -q -- '-U marveen_drill -d marveen' "$STUB_LOG" \
+if grep -q -- '-U app-user -d marveen' "$STUB_LOG" && grep -q -- '-U fleet_owner -d marveen' "$STUB_LOG" \
+   && grep -q -- '-U fleet_backup -d marveen' "$STUB_LOG" && grep -q -- '-U fleet_drill -d marveen' "$STUB_LOG" \
    && grep -q -- 'replication=true' "$STUB_LOG"; then
   pass "every role and database is probed with -U and -d, and so is the replication connection"
 else
-  fail "every role and database is probed" "-U lines for app-user, marveen_owner, marveen_backup, marveen_drill and a replication=true line" "$(cat "$STUB_LOG" 2>/dev/null)"
+  fail "every role and database is probed" "-U lines for app-user, fleet_owner, fleet_backup, fleet_drill and a replication=true line" "$(cat "$STUB_LOG" 2>/dev/null)"
 fi
 
 # 5v. the default socket answers "role does not exist" after a passwordless pass while the URL refuses: a WARN, not an OK
@@ -408,11 +408,11 @@ check_no_leak query-host-after-other 'postgresql://app-user:placeholder-secret@d
 
 # 6. a symlinked .env is judged by the mode of its target (stat -L): the 0600 target passes. Last cell: it replaces .env.
 REAL="$ROOT/real-env"
-printf '%s\n' "MARVEEN_PG_URL=$SECRET" > "$REAL"
+printf '%s\n' "FLEET_PG_URL=$SECRET" > "$REAL"
 chmod 600 "$REAL"
 ln -sfn "$REAL" "$ROOT/.env"
 OUT_ALL="$(cd "$ROOT" && WEB_PORT=9 timeout 120 bash scripts/doctor.sh 2>&1 || true)"
-PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds MARVEEN_PG|MARVEEN_PG_MIGRATE_URL is in' || true)"
+PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds FLEET_PG|FLEET_PG_MIGRATE_URL is in' || true)"
 if printf '%s' "$PG_LINES" | grep -q 'owner-only' && ! printf '%s' "$PG_LINES" | grep -q 'must be 0600'; then
   pass "a symlinked .env is judged by its target's mode (0600 passes)"
 else
@@ -421,15 +421,41 @@ fi
 
 # 7. a symlinked .env whose target is 0644 fails: the link is judged by its target, not the link itself
 REAL2="$ROOT/real-env-wide"
-printf '%s\n' "MARVEEN_PG_URL=$SECRET" > "$REAL2"
+printf '%s\n' "FLEET_PG_URL=$SECRET" > "$REAL2"
 chmod 644 "$REAL2"
 ln -sfn "$REAL2" "$ROOT/.env"
 OUT_ALL="$(cd "$ROOT" && WEB_PORT=9 timeout 120 bash scripts/doctor.sh 2>&1 || true)"
-PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds MARVEEN_PG|MARVEEN_PG_MIGRATE_URL is in' || true)"
+PG_LINES="$(printf '%s\n' "$OUT_ALL" | grep -E 'holds FLEET_PG|FLEET_PG_MIGRATE_URL is in' || true)"
 if printf '%s' "$PG_LINES" | grep -q 'must be 0600' && printf '%s' "$PG_LINES" | grep -q 'mode 644'; then
   pass "a symlinked .env whose target is 0644 fails"
 else
   fail "a symlinked .env whose target is 0644 fails" "a 'must be 0600' line naming mode 644" "$PG_LINES"
+fi
+
+# 8. the pre-rename names are dead (the FLEET_ cells above show the new ones are read)
+rm -f "$ROOT/.env"
+# 8a. old URL keys in .env: the PostgreSQL env check does not see them
+run_doctor "$(printf 'MARVEEN_PG_URL=%s\nMARVEEN_PG_MIGRATE_URL=%s' "$SECRET" "$SECRET")" 644
+if [ -z "$PG_LINES" ]; then
+  pass "the old URL keys in .env are not read"
+else
+  fail "the old URL keys in .env are not read" "no PostgreSQL line" "$PG_LINES"
+fi
+
+# 8b. old URL name in the environment: the pg_hba check reads .env as before; 8c. the old role names are not probed
+: > "$STUB_LOG"
+export MARVEEN_PG_URL="$SECRET"
+run_hba clean refused f
+unset MARVEEN_PG_URL
+if ! printf '%s' "$HBA_LINES" | grep -q 'is set in the environment' && grep -q 'fleet_owner' "$STUB_LOG"; then
+  pass "the old URL name in the environment does not stop the pg_hba check"
+else
+  fail "the old URL name in the environment does not stop the pg_hba check" "the probes ran from .env" "$HBA_LINES"
+fi
+if grep -q 'fleet_backup' "$STUB_LOG" && ! grep -qE 'marveen_(owner|backup|drill)' "$STUB_LOG"; then
+  pass "only the fleet_ roles are probed"
+else
+  fail "only the fleet_ roles are probed" "fleet_ roles, no old role" "$(grep -oE '(fleet|marveen)_(owner|backup|drill)' "$STUB_LOG" | sort -u | tr '\n' ' ')"
 fi
 
 echo "PASS=$PASS FAIL=$FAIL"

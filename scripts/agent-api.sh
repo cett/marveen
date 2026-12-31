@@ -6,7 +6,7 @@
 #   PATH     /api/..., query string included, e.g. "/api/memories?agent=alpha&q=term"
 #   BODY     a JSON string, "-" to read it from STDIN, or "@file" to send that file as is
 # Options (before METHOD):
-#   --agent ID          act as this agent. Without it the agent is, in this order: MARVEEN_AGENT_ID, the
+#   --agent ID          act as this agent. Without it the agent is, in this order: FLEET_AGENT_ID, the
 #                       agent the session was launched as (CLAUDE_CONFIG_DIR), the agent the cwd names
 #                       (agents/<id>, the install root = the main agent). The launch beats the cwd: a
 #                       sub-agent that cd'd to the install root is still itself.
@@ -33,7 +33,7 @@
 # CLAUDE_CONFIG_DIR is agents/<id>/.claude-config) may not
 #   E1  ask for the main agent's identity (--token main, --token admin)
 #   E2  ask for the operator token (--token operator)
-#   E3  act as another agent (--agent / MARVEEN_AGENT_ID naming someone else)
+#   E3  act as another agent (--agent / FLEET_AGENT_ID naming someone else)
 # With 1 such a call exits 3 and NO request is made. With 0 the call goes out as before and stderr says it
 # would be refused, except --token admin: --token admin from a sub-agent session is refused in both modes (as
 # before for its own directory); E1-E3 for the other tokens only warn under STRICT=0. A call with no sub-agent session (a system script, cron, the main agent) is never
@@ -51,19 +51,19 @@
 # (`curl -K -`), the body goes through a 0600 temp file. A token that is present but REFUSED
 # (401, a revoked or stale file) is NOT retried on another token: that would hide the fault.
 #
-# Env: MARVEEN_AGENT_ID, MARVEEN_AGENT_TOKEN_FILE (explicit own-token file), MAIN_AGENT_ID, AGENT_API_STRICT,
-#      DASHBOARD_BASE_URL (default http://localhost:<MARVEEN_WEB_PORT|WEB_PORT|.env|3420>).
+# Env: FLEET_AGENT_ID, FLEET_AGENT_TOKEN_FILE (explicit own-token file), MAIN_AGENT_ID, AGENT_API_STRICT,
+#      DASHBOARD_BASE_URL (default http://localhost:<FLEET_WEB_PORT|WEB_PORT|.env|3420>).
 # Portable to macOS /bin/bash 3.2.
 set -uo pipefail
 # The id allowlists below are `case` ranges: in a UTF-8 locale [A-Za-z] can match accented letters. Not exported.
 LC_ALL=C
 
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STORE="${MARVEEN_STORE_DIR:-$BASE/store}"
+STORE="${FLEET_STORE_DIR:-$BASE/store}"
 
 usage() { sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-AGENT="${MARVEEN_AGENT_ID:-}"; KIND="agent"; MAXTIME=""; WITHSTATUS=0
+AGENT="${FLEET_AGENT_ID:-}"; KIND="agent"; MAXTIME=""; WITHSTATUS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --agent) [ $# -ge 2 ] || usage; AGENT="$2"; shift 2 ;;
@@ -115,7 +115,7 @@ esac
 case "$CFG_AGENT" in *[!A-Za-z0-9_-]*|"") CFG_AGENT="" ;; esac
 [ "${#CFG_AGENT}" -le 64 ] || CFG_AGENT=""
 
-# How the acting agent was named: explicit (--agent or MARVEEN_AGENT_ID: the caller said so), config (the config
+# How the acting agent was named: explicit (--agent or FLEET_AGENT_ID: the caller said so), config (the config
 # directory the session was launched with), root (the install root as cwd), cwd (an agent directory),
 # token-main (--token main). Order: explicit > config > cwd. The launch beats the cwd, so a sub-agent that
 # cd'd to the install root still acts as itself (and the main agent does not turn into a sub-agent by cd'ing).
@@ -148,7 +148,7 @@ if [ -n "$CFG_AGENT" ] && [ "$CFG_AGENT" != "$MAIN" ]; then
   elif [ "$KIND" = "operator" ]; then
     RULE="E2"; WHY="a sub-agent session ($CFG_AGENT) asked for the operator token: ask the main agent through /api/messages"
   elif [ "$AGENT_BY" = "explicit" ] && [ "$AGENT" != "$CFG_AGENT" ]; then
-    RULE="E3"; WHY="a sub-agent session ($CFG_AGENT) may not act as another agent (--agent / MARVEEN_AGENT_ID): drop the flag or pass --agent $CFG_AGENT"
+    RULE="E3"; WHY="a sub-agent session ($CFG_AGENT) may not act as another agent (--agent / FLEET_AGENT_ID): drop the flag or pass --agent $CFG_AGENT"
   fi
   if [ -n "$RULE" ]; then
     if [ "$STRICT" = "1" ]; then echo "agent-api: refused ($RULE): $WHY" >&2; exit 3; fi
@@ -173,8 +173,8 @@ if [ "$KIND" = "operator" ]; then
   TOKEN_PATH="$STORE/.operator-token"; TOKEN="$(read_token "$TOKEN_PATH")"; OWN_SOURCE="operator"
 else
   OWN_SOURCE="agent"
-  if [ -n "${MARVEEN_AGENT_TOKEN_FILE:-}" ]; then
-    TOKEN_PATH="$MARVEEN_AGENT_TOKEN_FILE"; TOKEN="$(read_token "$TOKEN_PATH")"
+  if [ -n "${FLEET_AGENT_TOKEN_FILE:-}" ]; then
+    TOKEN_PATH="$FLEET_AGENT_TOKEN_FILE"; TOKEN="$(read_token "$TOKEN_PATH")"
   elif [ -n "$AGENT" ]; then
     if [ "$AGENT" = "$MAIN" ]; then TOKEN_PATH="$BASE/.agent-token"; else TOKEN_PATH="$BASE/agents/$AGENT/.agent-token"; fi
     TOKEN="$(read_token "$TOKEN_PATH")"
@@ -186,20 +186,20 @@ else
   # only hide the fault). The fix is named so the next step is not a guess.
   if [ "$KIND" = "operator" ]; then FIX="npm run agent-tokens -- issue-operator"
   elif [ -n "$AGENT" ]; then FIX="npm run agent-tokens -- issue $AGENT"
-  else FIX="set MARVEEN_AGENT_ID or run it as the agent"; fi
+  else FIX="set FLEET_AGENT_ID or run it as the agent"; fi
   echo "agent-api: no readable own token${TOKEN_PATH:+ ($TOKEN_PATH)} for ${AGENT:-an unknown agent}; the operator issues it with: $FIX" >&2
   exit 3
 fi
 [ "${AGENT_API_VERBOSE:-}" = "1" ] && echo "agent-api: token source=$SOURCE agent=${AGENT:-?}" >&2
-PORT="${MARVEEN_WEB_PORT:-${WEB_PORT:-$(env_file_value WEB_PORT)}}"
+PORT="${FLEET_WEB_PORT:-${WEB_PORT:-$(env_file_value WEB_PORT)}}"
 ORIGIN_URL="${DASHBOARD_BASE_URL:-http://localhost:${PORT:-3420}}"
 URL="${ORIGIN_URL}${APIPATH}"
 PRIVILEGED=0
 WHAT="--token $ASKED_KIND"
 case "$ASKED_KIND" in main|operator|admin) PRIVILEGED=1 ;; esac
 # The main agent's token is privileged however it was asked for: a call that merely resolved to the main agent (the
-# launch identity dropped, so the cwd names it; --agent / MARVEEN_AGENT_ID naming it; its token file given as
-# MARVEEN_AGENT_TOKEN_FILE) sends the same admin token.
+# launch identity dropped, so the cwd names it; --agent / FLEET_AGENT_ID naming it; its token file given as
+# FLEET_AGENT_TOKEN_FILE) sends the same admin token.
 if [ "$PRIVILEGED" -eq 0 ] && { { [ -n "$AGENT" ] && [ "$AGENT" = "$MAIN" ]; } || [ "$TOKEN_PATH" = "$BASE/.agent-token" ]; }; then
   PRIVILEGED=1; WHAT="the main agent's token (as '${AGENT:-?}')"
 fi

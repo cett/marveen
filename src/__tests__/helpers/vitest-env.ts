@@ -27,8 +27,7 @@ export function testStoreDir(): string {
   return dir
 }
 
-/** The store variables of a test process. The gate files still read the old name, so both point at the same directory. */
-export function testStoreEnv(): { FLEET_STORE_DIR: string; MARVEEN_STORE_DIR: string } {
-  const dir = testStoreDir()
-  return { FLEET_STORE_DIR: dir, MARVEEN_STORE_DIR: dir } // GATE-TWIN
+/** The store variables of a test process. */
+export function testStoreEnv(): { FLEET_STORE_DIR: string } {
+  return { FLEET_STORE_DIR: testStoreDir() }
 }

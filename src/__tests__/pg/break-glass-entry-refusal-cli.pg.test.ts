@@ -40,9 +40,6 @@ function run(script: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   delete env['DASHBOARD_BASE_URL']
   delete env['FLEET_WEB_PORT']
   delete env[AGENT_SESSION_ENV]
-  // GATE-TWIN: the gate-side API client still reads the old names
-  env['MARVEEN_STORE_DIR'] = storeDir
-  delete env['MARVEEN_WEB_PORT']
   Object.assign(env, extraEnv)
   return spawnSync(TSX, [`scripts/${script}.ts`, ...args], { cwd: REPO, encoding: 'utf-8', env, timeout: 120_000 })
 }

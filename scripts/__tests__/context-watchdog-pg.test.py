@@ -214,14 +214,14 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def env(self, url=None, pg=True):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MARVEEN_PG") and k != "DASHBOARD_BASE_URL"}
-        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FLEET_PG") and k != "DASHBOARD_BASE_URL"}
+        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, FLEET_AGENT_TOKEN_FILE=self.token_file,
                    LEDGER_DB_PATH=self.db_path)
         # the poison is on in both modes: the hook has no SQLite branch left that may connect
         env["PYTHONPATH"] = self.poison_dir
         env["POISON_MARK"] = self.poison_mark
         if pg:
-            env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
+            env["FLEET_PG_URL"] = "postgres://placeholder.invalid/db"
         if url:
             env["DASHBOARD_BASE_URL"] = url
         return env

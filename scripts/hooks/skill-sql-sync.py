@@ -33,8 +33,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 import dashboard_api  # noqa: E402
 
-MARVEEN_ROOT = os.path.dirname(os.path.dirname(_HERE))
-AGENTS_BASE_DIR = os.path.join(MARVEEN_ROOT, "agents")
+FLEET_ROOT = os.path.dirname(os.path.dirname(_HERE))
+AGENTS_BASE_DIR = os.path.join(FLEET_ROOT, "agents")
 HOME = os.path.expanduser("~")
 POST_TIMEOUT = 5
 
@@ -42,7 +42,7 @@ HANDLED_TOOLS = {"Edit", "Write", "MultiEdit"}
 
 
 def _main_agent_id() -> str:
-    env_file = os.path.join(MARVEEN_ROOT, ".env")
+    env_file = os.path.join(FLEET_ROOT, ".env")
     try:
         with open(env_file) as f:
             for line in f:
@@ -73,9 +73,9 @@ def _skill_id_from_path(file_path: str) -> "str | None":
     if os.path.normpath(skills_dir) == global_skills:
         return f"global/{name}"
 
-    # agent/<MAIN_AGENT_ID>/<name>: <MARVEEN_ROOT>/.claude/skills/<name>/SKILL.md
+    # agent/<MAIN_AGENT_ID>/<name>: <FLEET_ROOT>/.claude/skills/<name>/SKILL.md
     main_agent_id = _main_agent_id()
-    project_skills = os.path.normpath(os.path.join(MARVEEN_ROOT, ".claude", "skills"))
+    project_skills = os.path.normpath(os.path.join(FLEET_ROOT, ".claude", "skills"))
     if os.path.normpath(skills_dir) == project_skills:
         return f"agent/{main_agent_id}/{name}"
 

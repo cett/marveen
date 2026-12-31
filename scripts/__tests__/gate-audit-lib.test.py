@@ -188,7 +188,7 @@ class LibCase(PgEnv):
 
 
 class NotOnPostgresCase(unittest.TestCase):
-    """The removal of the SQLite writer. This install is not on PostgreSQL (no MARVEEN_PG_URL, no MARVEEN_PG_CONFIGURED, the
+    """The removal of the SQLite writer. This install is not on PostgreSQL (no FLEET_PG_URL, no FLEET_PG_CONFIGURED, the
     secret mount and the env directory are empty, the isolated store has no marker). A reachable dashboard and a trusted
     agent are present, so a library that still delivered (or wrote) would have everything it needs. The calls must return the
     gate's own verdict, print NOTHING, make no network call and write nothing anywhere: a checksum of the whole isolated
@@ -217,7 +217,7 @@ class NotOnPostgresCase(unittest.TestCase):
             'CLAUDECLAW_ENV_DIR': self.empty,
             'DASHBOARD_BASE_URL': self.dash.url,
             'CLAUDE_CONFIG_DIR': agent_a_config(self.install),
-            'MARVEEN_AGENT_TOKEN_FILE': self.token,
+            'FLEET_AGENT_TOKEN_FILE': self.token,
         })
         self.planted = os.path.join(self.store, 'claudeclaw.db')
         make_audit_db(self.planted)
@@ -332,7 +332,7 @@ class NotOnPostgresCase(unittest.TestCase):
     def test_control_the_same_setup_on_postgresql_does_deliver(self):
         # Without this, "no request reached the dashboard" could be true only because the setup (token, agent, URL) cannot
         # deliver. The one difference: the install is now on PostgreSQL (and the store is a throw-away one, not the isolated one).
-        os.environ['MARVEEN_PG_CONFIGURED'] = '1'
+        os.environ['FLEET_PG_CONFIGURED'] = '1'
         os.environ['LEDGER_DB_PATH'] = os.path.join(self.tmp, 'store', 'claudeclaw.db')
         self.assertTrue(lib._pg_mode())
         self.assertTrue(lib.record('destructive-gate', 'deny', 'denied', agent_id='agent-a', deny_row=True))
@@ -619,10 +619,10 @@ class GateProcessCase(unittest.TestCase):
         """The environment of a gate process: PostgreSQL (or not), the trusted agent-a and its token, a dashboard at `url`, and a
         throw-away store directory (where the spool would live)."""
         env = {'SECRET_MOUNT_DIR': self.empty, 'CLAUDECLAW_ENV_DIR': self.empty, 'DASHBOARD_BASE_URL': url,
-               'MARVEEN_AGENT_TOKEN_FILE': self.token, 'CLAUDE_CONFIG_DIR': agent_a_config(root),
+               'FLEET_AGENT_TOKEN_FILE': self.token, 'CLAUDE_CONFIG_DIR': agent_a_config(root),
                'LEDGER_DB_PATH': os.path.join(store, 'claudeclaw.db')}
         if pg:
-            env['MARVEEN_PG_CONFIGURED'] = '1'
+            env['FLEET_PG_CONFIGURED'] = '1'
         return env
 
     def run_gate(self, gate, spec, env_extra, root=None):

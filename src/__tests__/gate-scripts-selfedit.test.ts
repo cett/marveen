@@ -342,10 +342,10 @@ describe('the hook end to end, and where it is wired', () => {
     expect(r.stdout).toBe('')
   })
   it('protectedSet derives from the script location: real paths under scripts/ and store/', () => {
-    // protectedSet adds the store directory named by MARVEEN_STORE_DIR when the environment sets it (a second store the
+    // protectedSet adds the store directory named by FLEET_STORE_DIR when the environment sets it (a second store the
     // gate has to protect). This test is about the location-derived set, so it decides from its own fixture and not from
     // whatever environment it runs in: a run under an isolated store override (as QA runs it) must not change the answer.
-    vi.stubEnv('MARVEEN_STORE_DIR', '')
+    vi.stubEnv('FLEET_STORE_DIR', '')
     let set: { entries: Array<{ real: string }> }
     try { set = protectedSet({}) } finally { vi.unstubAllEnvs() }
     const real = realpathSync(installScripts)
@@ -357,6 +357,18 @@ describe('the hook end to end, and where it is wired', () => {
     expect(paths).toContain(join(dirname(real), 'store', 'egress-vendor-hosts.json'))
     expect(paths).toContain(join(dirname(real), 'store', '.egress-allowlist-cache.json'))
     expect(set.entries.every((e: { real: string }) => e.real.startsWith(dirname(real) + '/'))).toBe(true)
+  })
+  it('only FLEET_STORE_DIR adds a second store to the set, MARVEEN_STORE_DIR has no effect', () => {
+    const other = join(wt, 'other-store')
+    const added = (name: string) => {
+      vi.stubEnv('FLEET_STORE_DIR', '')
+      vi.stubEnv(name, other)
+      try {
+        return protectedSet({}).entries.some((e: { real: string }) => e.real.endsWith(join('other-store', 'egress-vendor-hosts.json')))
+      } finally { vi.unstubAllEnvs() }
+    }
+    expect(added('MARVEEN_STORE_DIR')).toBe(false)
+    expect(added('FLEET_STORE_DIR')).toBe(true)
   })
   it('the decision function takes no tool but Bash and the four file tools into account', () => {
     expect(bashProtectedDecision('ls', { ...opts(root) })).toEqual({ deny: false })

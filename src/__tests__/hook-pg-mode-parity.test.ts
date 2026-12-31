@@ -19,7 +19,7 @@ interface Fixture {
   name: string
   /** the secret mount file content (null: no file) */
   mount?: string | null
-  /** the MARVEEN_PG_URL environment variable (undefined: not set) */
+  /** the FLEET_PG_URL environment variable (undefined: not set) */
   env?: string
   /** the .env file content (null: no file) */
   dotenv?: string | null
@@ -27,7 +27,7 @@ interface Fixture {
   unreadableDotenv?: boolean
   /** the store marker <install>/store/.pg-installed is present (the fifth layer, P-E: durable, written by the PG boot) */
   storeMarker?: boolean
-  /** the marker MARVEEN_PG_CONFIGURED=1 */
+  /** the marker FLEET_PG_CONFIGURED=1 */
   marker?: boolean
   /** the store dir holds the marker but has no search bit: the marker cannot be stat'ed (a chmod row: skipped as root) */
   unreadableStore?: boolean
@@ -35,7 +35,7 @@ interface Fixture {
   storeIsFile?: boolean
   /** the marker path is a symlink to itself (a loop: stat fails with ELOOP, the marker is still present) */
   markerLoop?: boolean
-  /** the MARVEEN_STORE_DIR environment variable names an env store: 'marker' (the marker is in it) or 'empty' (it is not) */
+  /** the FLEET_STORE_DIR environment variable names an env store: 'marker' (the marker is in it) or 'empty' (it is not) */
   envStore?: 'marker' | 'empty'
   /** the answer the app must give (a row that pins the rule, not only the agreement of the three readers) */
   expect?: 'PG' | 'SQLite'
@@ -48,27 +48,27 @@ const FIXTURES: Fixture[] = [
   { name: 'mount blank', mount: '   \n' },
   { name: 'environment with a URL', env: URL },
   { name: 'environment whitespace', env: '   ' },
-  { name: '.env with a URL', dotenv: `MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with a quoted URL', dotenv: `MARVEEN_PG_URL="${URL}"\n` },
-  { name: '.env blank value', dotenv: 'MARVEEN_PG_URL=   \n' },
-  { name: '.env with leading spaces before the key', dotenv: `  MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with a tab before the key', dotenv: `\tMARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with spaces around the equals sign', dotenv: `MARVEEN_PG_URL = ${URL}\n` },
+  { name: '.env with a URL', dotenv: `FLEET_PG_URL=${URL}\n` },
+  { name: '.env with a quoted URL', dotenv: `FLEET_PG_URL="${URL}"\n` },
+  { name: '.env blank value', dotenv: 'FLEET_PG_URL=   \n' },
+  { name: '.env with leading spaces before the key', dotenv: `  FLEET_PG_URL=${URL}\n` },
+  { name: '.env with a tab before the key', dotenv: `\tFLEET_PG_URL=${URL}\n` },
+  { name: '.env with spaces around the equals sign', dotenv: `FLEET_PG_URL = ${URL}\n` },
   { name: 'marker only', marker: true },
   { name: 'a readable .env without a URL, and the marker only', dotenv: 'OTHER_KEY=1\n', marker: true },
-  { name: '.env value is an empty double-quoted pair', dotenv: 'MARVEEN_PG_URL=""\n' },
-  { name: '.env value is an empty single-quoted pair', dotenv: "MARVEEN_PG_URL=''\n" },
-  { name: '.env with CRLF line endings', dotenv: `MARVEEN_PG_URL=${URL}\r\n` },
-  { name: '.env with a commented line', dotenv: `# MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env: a URL then a blank value (the last one wins: not PostgreSQL)', dotenv: `MARVEEN_PG_URL=${URL}\nMARVEEN_PG_URL=\n` },
-  { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `MARVEEN_PG_URL=\nMARVEEN_PG_URL=${URL}\n` },
+  { name: '.env value is an empty double-quoted pair', dotenv: 'FLEET_PG_URL=""\n' },
+  { name: '.env value is an empty single-quoted pair', dotenv: "FLEET_PG_URL=''\n" },
+  { name: '.env with CRLF line endings', dotenv: `FLEET_PG_URL=${URL}\r\n` },
+  { name: '.env with a commented line', dotenv: `# FLEET_PG_URL=${URL}\n` },
+  { name: '.env: a URL then a blank value (the last one wins: not PostgreSQL)', dotenv: `FLEET_PG_URL=${URL}\nFLEET_PG_URL=\n` },
+  { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `FLEET_PG_URL=\nFLEET_PG_URL=${URL}\n` },
   { name: 'all absent', mount: null, dotenv: null },
   { name: 'unreadable .env with the marker', unreadableDotenv: true, marker: true },
   { name: 'unreadable .env without the marker', unreadableDotenv: true, divergent: true },
   { name: 'a URL in the mount and the marker', mount: `${URL}\n`, marker: true },
   // the fifth layer: the store marker outlives the configuration (a lost .env, a shell without the variable)
   { name: 'store marker alone (no URL anywhere, no variable)', storeMarker: true },
-  { name: 'store marker with a blank URL in the .env', storeMarker: true, dotenv: 'MARVEEN_PG_URL=   \n' },
+  { name: 'store marker with a blank URL in the .env', storeMarker: true, dotenv: 'FLEET_PG_URL=   \n' },
   { name: 'store marker with an unreadable .env', storeMarker: true, unreadableDotenv: true },
   { name: 'store marker absent, nothing configured', storeMarker: false },
   // one rule for an unreadable store (P-E, decision 3): the marker is PRESENT when its store cannot be read or is not a
@@ -77,19 +77,19 @@ const FIXTURES: Fixture[] = [
   { name: 'store path is a regular file, not a directory', storeIsFile: true, expect: 'PG' },
   // a symlink loop at the marker path: stat fails with ELOOP, which is not "absent" in any of the three readers
   { name: 'marker path is a symlink loop (stat fails with ELOOP)', markerLoop: true, expect: 'PG' },
-  // the second place (P-E, decision 4): the hooks and the shell look in <install>/store AND in $MARVEEN_STORE_DIR when it is
+  // the second place (P-E, decision 4): the hooks and the shell look in <install>/store AND in $FLEET_STORE_DIR when it is
   // set; the app reads its own store only, so a row that names an env store compares the app against THAT store
-  { name: 'store marker in the environment store alone (MARVEEN_STORE_DIR set)', envStore: 'marker', expect: 'PG' },
+  { name: 'store marker in the environment store alone (FLEET_STORE_DIR set)', envStore: 'marker', expect: 'PG' },
   { name: 'environment store set and empty, no marker anywhere', envStore: 'empty', expect: 'SQLite' },
   // rows that are specific to the Python parser (not in the shell table)
-  { name: 'py-only: a lone double quote as the value', dotenv: 'MARVEEN_PG_URL="\n' },
-  { name: 'py-only: a value with a space inside the quotes only', dotenv: 'MARVEEN_PG_URL=" "\n' },
-  { name: 'py-only: a line without an equals sign', dotenv: 'MARVEEN_PG_URL\n' },
-  { name: 'py-only: the URL contains an equals sign (split at the first one)', dotenv: 'MARVEEN_PG_URL=a=b\n' },
-  { name: 'py-only: another key that only contains the name', dotenv: `X_MARVEEN_PG_URL=${URL}\n` },
+  { name: 'py-only: a lone double quote as the value', dotenv: 'FLEET_PG_URL="\n' },
+  { name: 'py-only: a value with a space inside the quotes only', dotenv: 'FLEET_PG_URL=" "\n' },
+  { name: 'py-only: a line without an equals sign', dotenv: 'FLEET_PG_URL\n' },
+  { name: 'py-only: the URL contains an equals sign (split at the first one)', dotenv: 'FLEET_PG_URL=a=b\n' },
+  { name: 'py-only: another key that only contains the name', dotenv: `X_FLEET_PG_URL=${URL}\n` },
 ]
 
-/** One fixture on disk: the secret mount, the install root, and the env store (MARVEEN_STORE_DIR when a row sets it). */
+/** One fixture on disk: the secret mount, the install root, and the env store (FLEET_STORE_DIR when a row sets it). */
 interface Case {
   mountDir: string
   installRoot: string
@@ -104,9 +104,9 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'hook-pg-parity-'))
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '')
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '')
 })
 
 afterEach(() => {
@@ -119,12 +119,12 @@ function materialise(f: Fixture): Case {
   const dir = mkdtempSync(join(root, 'case-'))
   const mountDir = join(dir, 'secrets')
   mkdirSync(mountDir)
-  if (f.mount !== undefined && f.mount !== null) writeFileSync(join(mountDir, 'MARVEEN_PG_URL'), f.mount)
+  if (f.mount !== undefined && f.mount !== null) writeFileSync(join(mountDir, 'FLEET_PG_URL'), f.mount)
   const installRoot = join(dir, 'install')
   mkdirSync(installRoot)
   if (f.dotenv !== undefined && f.dotenv !== null) writeFileSync(join(installRoot, '.env'), f.dotenv)
   if (f.unreadableDotenv) {
-    writeFileSync(join(installRoot, '.env'), `MARVEEN_PG_URL=${URL}\n`)
+    writeFileSync(join(installRoot, '.env'), `FLEET_PG_URL=${URL}\n`)
     chmodSync(join(installRoot, '.env'), 0o000)
   }
   if (f.storeMarker || f.unreadableStore) {
@@ -148,9 +148,9 @@ function materialise(f: Fixture): Case {
 
 function childEnv(f: Fixture, c: Case): Record<string, string> {
   const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', SECRET_MOUNT_DIR: c.mountDir }
-  if (f.envStore !== undefined) env.MARVEEN_STORE_DIR = c.envStoreDir
-  if (f.env !== undefined) env.MARVEEN_PG_URL = f.env
-  if (f.marker) env.MARVEEN_PG_CONFIGURED = '1'
+  if (f.envStore !== undefined) env.FLEET_STORE_DIR = c.envStoreDir
+  if (f.env !== undefined) env.FLEET_PG_URL = f.env
+  if (f.marker) env.FLEET_PG_CONFIGURED = '1'
   return env
 }
 
@@ -183,12 +183,12 @@ async function appAnswer(f: Fixture, c: Case): Promise<string> {
   vi.resetModules()
   process.env.SECRET_MOUNT_DIR = c.mountDir
   process.env.CLAUDECLAW_ENV_DIR = c.installRoot
-  if (f.env !== undefined) process.env.MARVEEN_PG_URL = f.env
-  else delete process.env.MARVEEN_PG_URL
-  if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
-  else delete process.env.MARVEEN_PG_CONFIGURED
+  if (f.env !== undefined) process.env.FLEET_PG_URL = f.env
+  else delete process.env.FLEET_PG_URL
+  if (f.marker) process.env.FLEET_PG_CONFIGURED = '1'
+  else delete process.env.FLEET_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
+  const marker = process.env.FLEET_PG_CONFIGURED === '1'
   // the store marker, the fifth layer: the app's OWN reader (the same function its SQLite entry calls, decision D3),
   // applied to the install's store dir (the parity cell measures the real reader, not a second existsSync)
   // the app reads its OWN store only: the env store when the row names one, else the install's store (P-E)

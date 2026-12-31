@@ -90,7 +90,6 @@ TOKEN = "test-token-agent-a"
 ENV_KEYS = ("FLEET_PG_CONFIGURED", "FLEET_PG_URL", "SECRET_MOUNT_DIR", "CLAUDECLAW_ENV_DIR", "DASHBOARD_BASE_URL",
             "LEDGER_DB_PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "FLEET_AGENT_TOKEN_FILE", "FLEET_AGENT_ID",
             "WEB_PORT", "FLEET_STORE_DIR", "MAIN_AGENT_ID")
-ENV_KEYS += ("MARVEEN_PG_CONFIGURED", "MARVEEN_PG_URL", "MARVEEN_AGENT_TOKEN_FILE", "MARVEEN_AGENT_ID", "MARVEEN_STORE_DIR")  # GATE-TWIN
 
 
 def agent_a_config(install):
@@ -120,7 +119,6 @@ class PgEnv(unittest.TestCase):
             "CLAUDE_CONFIG_DIR": agent_a_config(isolated_install_root()),
             "FLEET_AGENT_TOKEN_FILE": token,
         })
-        os.environ.update({"MARVEEN_PG_CONFIGURED": "1", "MARVEEN_AGENT_TOKEN_FILE": token})  # GATE-TWIN
         self.dash = None
         self.spool_dir = os.path.join(self.tmp, "store", ".gate-audit-spool")
         self.counts_file = os.path.join(self.spool_dir, "agent-a.counts")

@@ -41,11 +41,11 @@ export function agentIdFromCwd(cwd, install = installDir(), env = process.env) {
 
 /**
  * The identity the spawner gave this process, for a working directory that names nobody (a
- * worktree, a scratch directory): MARVEEN_AGENT_ID, else CLAUDE_CONFIG_DIR -- <install>/agents/<id>/.claude-config
+ * worktree, a scratch directory): FLEET_AGENT_ID, else CLAUDE_CONFIG_DIR -- <install>/agents/<id>/.claude-config
  * is that agent's, <install>/.channels-config the main agent's. Set at launch, not by a later `cd`.
  */
 export function agentIdFromEnv(install = installDir(), env = process.env) {
-  const v = (env.MARVEEN_AGENT_ID || '').trim()
+  const v = (env.FLEET_AGENT_ID || '').trim()
   if (v) return v
   const cfg = (env.CLAUDE_CONFIG_DIR || '').trim()
   if (!cfg) return null
@@ -70,7 +70,7 @@ export const ADMIN_ONLY_MESSAGE = 'this call needs admin rights and only the mai
 
 export function missingTokenMessage(agentId, install = installDir(), env = process.env) {
   if (!agentId) {
-    return 'cannot tell which agent this is (no agent id from the arguments, the working directory or MARVEEN_AGENT_ID / CLAUDE_CONFIG_DIR) and so which token file to read; set MARVEEN_AGENT_ID or run it as the agent'
+    return 'cannot tell which agent this is (no agent id from the arguments, the working directory or FLEET_AGENT_ID / CLAUDE_CONFIG_DIR) and so which token file to read; set FLEET_AGENT_ID or run it as the agent'
   }
   return `no readable own token for agent '${agentId}' (${agentTokenPath(agentId, install, env)}); the operator issues it with: npm run agent-tokens -- issue ${agentId}`
 }
@@ -111,14 +111,14 @@ export function resolveToken({ agentId, cwd, kind = 'agent', installDir: install
   }
   if (kind !== 'agent') return make('', SOURCE_NONE, `unsupported token kind '${kind}' (agent, operator, admin or main)`)
 
-  const explicit = (env.MARVEEN_AGENT_TOKEN_FILE || '').trim()
+  const explicit = (env.FLEET_AGENT_TOKEN_FILE || '').trim()
   const own = explicit ? readTrim(explicit) : (id ? readTrim(agentTokenPath(id, install, env)) : '')
   return own ? make(own, SOURCE_AGENT) : make('', SOURCE_NONE, missingTokenMessage(id, install, env))
 }
 
 function baseUrl(install, env) {
   if (env.DASHBOARD_BASE_URL) return env.DASHBOARD_BASE_URL.replace(/\/+$/, '')
-  let port = env.MARVEEN_WEB_PORT || env.WEB_PORT
+  let port = env.FLEET_WEB_PORT || env.WEB_PORT
   if (!port) {
     for (const line of readTrim(join(install, '.env')).split('\n')) {
       if (line.startsWith('WEB_PORT=')) { port = line.slice('WEB_PORT='.length).trim().replace(/^["']|["']$/g, ''); break }

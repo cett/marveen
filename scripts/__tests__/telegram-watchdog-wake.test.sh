@@ -8,7 +8,7 @@
 # age is counted from the later of the file's mtime and the wake. Unknown wake time, or one in the future, keeps
 # the behaviour without the gate.
 #
-# Hermetic like telegram-watchdog-wedged.test.sh: HOME and MARVEEN_ROOT are pinned to a temp tree, all Bot API
+# Hermetic like telegram-watchdog-wedged.test.sh: HOME and FLEET_ROOT are pinned to a temp tree, all Bot API
 # traffic goes to a local stub, and kern.waketime comes from a stub sysctl (PORTABLE_SYSCTL_BIN) that prints
 # STUB_WAKE_AGO seconds before now. Neutral fixtures only.
 
@@ -103,7 +103,7 @@ wd_log() { cat "$1/debug.log" 2>/dev/null; }
 # run_wd FORCE_UP WEDGED_UP_SEC  -- the wake comes from the environment of the caller (STUB_WAKE_AGO / STUB_WAKE_RAW)
 run_wd() {
     : > "$REQLOG"
-    HOME="$TMP" MARVEEN_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" \
+    HOME="$TMP" FLEET_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" \
       PORTABLE_SYSCTL_BIN="${SYSCTL_BIN:-$TMP/sysctl}" \
       TELEGRAM_WATCHDOG_FORCE_AGENT_UP="$1" TELEGRAM_WATCHDOG_WEDGED_UP_SEC="$2" \
       python3 "$WATCHDOG"
@@ -225,7 +225,7 @@ mkdir -p "$TMP/stray/scripts/hooks" "$TMP/stray/.claude"
 cp "$WATCHDOG" "$TMP/stray/scripts/hooks/telegram_progress_watchdog.py"
 make_case wn work 1000 >/dev/null
 : > "$REQLOG"
-HOME="$TMP" MARVEEN_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" PORTABLE_SYSCTL_BIN="$TMP/sysctl" STUB_WAKE_AGO=60 \
+HOME="$TMP" FLEET_ROOT="$TMP/root" TELEGRAM_API_BASE="$API_BASE" PORTABLE_SYSCTL_BIN="$TMP/sysctl" STUB_WAKE_AGO=60 \
   TELEGRAM_WATCHDOG_FORCE_AGENT_UP=1 python3 "$TMP/stray/scripts/hooks/telegram_progress_watchdog.py"
 assert_eq "no portable.sh next to it: runs as before and delivers" "1" "$(count sendMessage)"
 

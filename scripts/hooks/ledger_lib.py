@@ -14,7 +14,7 @@ dashboard cannot be reached the turn is appended to a bounded spool file
 (store/.ledger-spool/<agent>.jsonl) that the next successful write flushes and
 the dashboard drains at boot.
 
-Generic across all three channel agents (marveen / dia / erno-ba): agent_id is
+Generic across all channel agents: agent_id is
 derived from the running session's cwd so each session only ever sees its OWN
 chat. Pure stdlib -- no node startup, no jq.
 """
@@ -48,7 +48,7 @@ def main_agent_id():
     except Exception:
         pass
     # #927: this third arm used to be silent. On a renamed install (main
-    # agent id != "marveen") running from an environment where MAIN_AGENT_ID
+    # agent id != "fleetward") running from an environment where MAIN_AGENT_ID
     # is unset AND .env is unreadable (e.g. a worktree without the install's
     # .env alongside it), this fallback quietly resolves to the wrong id --
     # a caller like the destructive-gate coordinator-allowlist then compares
@@ -56,8 +56,8 @@ def main_agent_id():
     # nothing in the logs to explain why. The fallback direction itself stays
     # safe and unchanged; this only makes the silent branch visible. Never
     # raise here -- hooks rely on this fallback firing cleanly.
-    sys.stderr.write("ledger_lib: MAIN_AGENT_ID nem talalhato (env es .env sem), fallback: marveen\n")
-    return "marveen"
+    sys.stderr.write("ledger_lib: MAIN_AGENT_ID nem talalhato (env es .env sem), fallback: fleetward\n")
+    return "fleetward"
 
 
 def owner_name():

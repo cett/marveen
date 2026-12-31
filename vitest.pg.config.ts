@@ -15,7 +15,7 @@ process.on('exit', () => rmSync(PG_TEST_STORE_DIR, { recursive: true, force: tru
 // skip when no server is there. A missing variable fails here, before any test, instead of skipping.
 export default defineConfig({
   test: {
-    env: { FLEET_STORE_DIR: PG_TEST_STORE_DIR, MARVEEN_STORE_DIR: PG_TEST_STORE_DIR }, // GATE-TWIN: the second one
+    env: { FLEET_STORE_DIR: PG_TEST_STORE_DIR },
     include: ['src/**/*.pg.test.ts', 'scripts/__tests__/**/*.pg.test.ts'],
     globalSetup: ['./src/__tests__/pg/global-setup.ts'],
     testTimeout: 30000,

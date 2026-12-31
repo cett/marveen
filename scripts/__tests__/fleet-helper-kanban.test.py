@@ -33,7 +33,7 @@ def card(cid, **kw):
 class FleetBaseUrl(unittest.TestCase):
     """The dashboard address is not a literal: CLAW_BASE, else the install's port."""
 
-    KEYS = ("CLAW_BASE", "CLAW_DIR", "FLEET_WEB_PORT", "WEB_PORT", "MARVEEN_WEB_PORT")  # GATE-TWIN: the last one
+    KEYS = ("CLAW_BASE", "CLAW_DIR", "FLEET_WEB_PORT", "WEB_PORT")
 
     def setUp(self):
         import tempfile
@@ -235,7 +235,7 @@ class FleetAuthHeaders(unittest.TestCase):
         self.prev_cwd = os.getcwd()
         self.addCleanup(os.chdir, self.prev_cwd)
         os.chdir(os.path.join(self.tmp, "agents", "alpha"))
-        self.prev_env = {k: os.environ.pop(k, None) for k in ("CLAW_DIR", "FLEET_AGENT_TOKEN_FILE", "MAIN_AGENT_ID", "MARVEEN_AGENT_TOKEN_FILE")}  # GATE-TWIN: the last one
+        self.prev_env = {k: os.environ.pop(k, None) for k in ("CLAW_DIR", "FLEET_AGENT_TOKEN_FILE", "MAIN_AGENT_ID")}
         self.addCleanup(lambda: [os.environ.__setitem__(k, v) for k, v in self.prev_env.items() if v is not None])
         os.environ["CLAW_DIR"] = self.tmp
 

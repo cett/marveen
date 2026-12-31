@@ -666,7 +666,7 @@ class ClaimSignature(SenderCase):
         other = tempfile.mkdtemp(prefix='gmail-send-key-')
         try:
             self.dash.claim = _claim_ok(sig_key=OTHER_KEY)
-            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'FLEET_STORE_DIR', 'STORE_DIR', 'MARVEEN_STORE_DIR'):  # GATE-TWIN: the last one
+            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'FLEET_STORE_DIR', 'STORE_DIR'):
                 self.dash.requests.clear()
                 res = self.run_sender(MAIL_ARGS, extra_env={name: OTHER_KEY if 'FILE' not in name and 'DIR' not in name else other})
                 self.assertEqual(res.rc, 3, name)

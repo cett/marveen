@@ -100,10 +100,6 @@ describe('the real scripts: exit 77 at the entry, a throw-away store and ssh dir
     delete env['DASHBOARD_BASE_URL']
     delete env['FLEET_WEB_PORT']
     delete env[AGENT_SESSION_ENV]
-    // GATE-TWIN: the gate-side API client still reads the old names
-    env['MARVEEN_STORE_DIR'] = storeDir
-    delete env['MARVEEN_PG_URL']
-    delete env['MARVEEN_WEB_PORT']
     Object.assign(env, extraEnv)
     return spawnSync(join(__dirname, '..', '..', 'node_modules', '.bin', 'tsx'), [`scripts/${script}.ts`, ...args],
       { cwd: join(__dirname, '..', '..'), encoding: 'utf-8', env, timeout: 120_000 })

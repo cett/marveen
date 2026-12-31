@@ -32,7 +32,7 @@ import tenant_context_lib as tcl  # noqa: E402
 
 
 # The cause named when the prompt is refused because this install is not on PostgreSQL.
-NOT_PG_MESSAGE = ("tenant-context: refusing the prompt, this install is not on PostgreSQL (no MARVEEN_PG_URL, no "
+NOT_PG_MESSAGE = ("tenant-context: refusing the prompt, this install is not on PostgreSQL (no FLEET_PG_URL, no "
                   "PostgreSQL install marker), so the tenant context cannot be recorded\n")
 
 

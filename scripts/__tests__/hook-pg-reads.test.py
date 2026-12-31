@@ -113,11 +113,11 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def env(self, url=None, db=None, pg=True):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MARVEEN_PG") and k != "DASHBOARD_BASE_URL"}
-        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FLEET_PG") and k != "DASHBOARD_BASE_URL"}
+        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, FLEET_AGENT_TOKEN_FILE=self.token_file,
                    LEDGER_DB_PATH=db or os.path.join(self.tmp.name, "does-not-exist", "x.db"))
         if pg:
-            env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
+            env["FLEET_PG_URL"] = "postgres://placeholder.invalid/db"
         if url:
             env["DASHBOARD_BASE_URL"] = url
         return env

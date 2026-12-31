@@ -25,9 +25,9 @@ class Base(unittest.TestCase):
         self.install = tempfile.mkdtemp(prefix="t3-install-")
         os.makedirs(os.path.join(self.install, "store"))
         os.makedirs(os.path.join(self.install, "agents", "a"))
-        self._env = {k: os.environ.get(k) for k in ("MAIN_AGENT_ID", "MARVEEN_AGENT_TOKEN_FILE", "MARVEEN_AGENT_ID", "CLAUDE_CONFIG_DIR")}
+        self._env = {k: os.environ.get(k) for k in ("MAIN_AGENT_ID", "FLEET_AGENT_TOKEN_FILE", "FLEET_AGENT_ID", "CLAUDE_CONFIG_DIR")}
         os.environ["MAIN_AGENT_ID"] = "m"
-        for k in ("MARVEEN_AGENT_TOKEN_FILE", "MARVEEN_AGENT_ID", "CLAUDE_CONFIG_DIR"):
+        for k in ("FLEET_AGENT_TOKEN_FILE", "FLEET_AGENT_ID", "CLAUDE_CONFIG_DIR"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -93,9 +93,9 @@ class TestIdentityFromTheLaunch(Base):
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self.install, "agents", "a")
         self.assertIsNone(self.res(cwd=self.scratch).agent_id)
 
-    def test_the_marveen_agent_id_variable_wins_over_the_config_dir(self):
+    def test_the_fleet_agent_id_variable_wins_over_the_config_dir(self):
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self.install, "agents", "a", ".claude-config")
-        os.environ["MARVEEN_AGENT_ID"] = "m"
+        os.environ["FLEET_AGENT_ID"] = "m"
         self.assertEqual(self.res(cwd=self.scratch).agent_id, "m")
 
     def test_the_working_directory_still_wins_over_the_environment(self):
@@ -103,11 +103,11 @@ class TestIdentityFromTheLaunch(Base):
         self.assertEqual(self.res(cwd=self.install).agent_id, "m")
 
     def test_an_explicit_agent_id_wins_over_everything(self):
-        os.environ["MARVEEN_AGENT_ID"] = "m"
+        os.environ["FLEET_AGENT_ID"] = "m"
         self.assertEqual(self.res(agent_id="a", cwd=self.scratch).agent_id, "a")
 
     def test_a_path_like_agent_id_in_the_environment_is_ignored(self):
-        os.environ["MARVEEN_AGENT_ID"] = "../x"
+        os.environ["FLEET_AGENT_ID"] = "../x"
         r = self.res(cwd=self.scratch)
         self.assertEqual((r.agent_id, r.source), (None, at.SOURCE_NONE))
 
@@ -184,15 +184,39 @@ class TestResolution(Base):
     def test_env_token_file_overrides_the_agent_file(self):
         self.put("agents/a/.agent-token", "own-a")
         p = self.put("elsewhere/tok", "explicit")
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = p
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = p
         r = self.res(agent_id="a")
         self.assertEqual((r.token, r.source), ("explicit", at.SOURCE_AGENT))
 
     def test_env_token_file_missing_is_none_not_the_agent_file_and_not_shared(self):
         self.put("agents/a/.agent-token", "own-a")
         self.put("store/.dashboard-token", "shared")
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = os.path.join(self.install, "nope")
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = os.path.join(self.install, "nope")
         self.assertEqual(self.res(agent_id="a").source, at.SOURCE_NONE)
+
+
+class TestOldVariableNamesAreDead(Base):
+    """The pre-rename names have no effect; the FLEET_ cells above show the new ones do."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("MARVEEN_AGENT_ID", "MARVEEN_AGENT_TOKEN_FILE"):
+            saved = os.environ.pop(name, None)
+            if saved is not None:
+                self.addCleanup(os.environ.__setitem__, name, saved)
+            self.addCleanup(os.environ.pop, name, None)
+
+    def test_the_old_agent_id_variable_names_nobody(self):
+        self.put("agents/a/.agent-token", "own-a")
+        os.environ["MARVEEN_AGENT_ID"] = "a"
+        r = self.res(cwd="/some/scratch")
+        self.assertEqual((r.token, r.source, r.agent_id), ("", at.SOURCE_NONE, None))
+
+    def test_the_old_token_file_variable_does_not_replace_the_agent_file(self):
+        self.put("agents/a/.agent-token", "own-a")
+        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.put("elsewhere/tok", "explicit")
+        r = self.res(agent_id="a")
+        self.assertEqual((r.token, r.source), ("own-a", at.SOURCE_AGENT))
 
 
 class TestIdentity(Base):
@@ -210,7 +234,7 @@ class TestIdentity(Base):
         self.put("store/.dashboard-token", "shared")
         r = self.res(cwd="/some/scratch")
         self.assertEqual(r.source, at.SOURCE_NONE)
-        self.assertIn("MARVEEN_AGENT_ID", r.error)  # no identity: the error says how to give one
+        self.assertIn("FLEET_AGENT_ID", r.error)  # no identity: the error says how to give one
         self.assertNotIn("X-Agent-Id", r.headers())
 
     def test_cwd_drives_the_resolution(self):

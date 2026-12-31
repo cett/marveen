@@ -48,7 +48,7 @@ def block(msg):
 
 
 # The cause named in the deny when this install is not on PostgreSQL (the only data path left).
-NOT_PG_MESSAGE = ("ez a telepites nem PostgreSQL-en fut (nincs MARVEEN_PG_URL, nincs PostgreSQL telepites jelolo), "
+NOT_PG_MESSAGE = ("ez a telepites nem PostgreSQL-en fut (nincs FLEET_PG_URL, nincs PostgreSQL telepites jelolo), "
                   "a kapu nem tud tenant-adatot olvasni, ezert BLOKKOL.")
 
 

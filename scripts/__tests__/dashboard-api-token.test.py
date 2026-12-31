@@ -50,10 +50,10 @@ class TestDashboardApiToken(unittest.TestCase):
         Recorder.seen = []
         Recorder.status = 200
         self.store = tempfile.mkdtemp(prefix="t3-store-")
-        self._env = {k: os.environ.get(k) for k in ("LEDGER_DB_PATH", "DASHBOARD_BASE_URL", "MARVEEN_AGENT_TOKEN_FILE")}
+        self._env = {k: os.environ.get(k) for k in ("LEDGER_DB_PATH", "DASHBOARD_BASE_URL", "FLEET_AGENT_TOKEN_FILE")}
         os.environ["LEDGER_DB_PATH"] = os.path.join(self.store, "x.db")
         os.environ["DASHBOARD_BASE_URL"] = "http://127.0.0.1:%d" % self.srv.server_address[1]
-        os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)
+        os.environ.pop("FLEET_AGENT_TOKEN_FILE", None)
 
     def tearDown(self):
         shutil.rmtree(self.store, ignore_errors=True)
@@ -67,7 +67,7 @@ class TestDashboardApiToken(unittest.TestCase):
         return p
 
     def test_own_token_is_sent(self):
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
         self.write(".dashboard-token", "shared")
         api.request("GET", "/api/x", agent_id="zz-test")
         self.assertEqual(Recorder.seen, [{"auth": "Bearer own-zz", "agent": "zz-test"}])
@@ -82,7 +82,7 @@ class TestDashboardApiToken(unittest.TestCase):
         self.assertEqual(Recorder.seen[0]["auth"], None)
 
     def test_refused_own_token_raises_and_is_not_retried_on_the_shared_one(self):
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
         self.write(".dashboard-token", "shared")
         Recorder.status = 401
         with self.assertRaises(Exception):
@@ -91,7 +91,7 @@ class TestDashboardApiToken(unittest.TestCase):
         self.assertEqual(Recorder.seen[0]["auth"], "Bearer own-zz")
 
     def test_kind_shared_no_longer_selects_the_shared_token(self):
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = self.write("own", "own-zz")
         self.write(".dashboard-token", "shared")
         api.request("GET", "/api/x", agent_id="zz-test", kind="shared")
         self.assertEqual(Recorder.seen[0]["auth"], "Bearer own-zz")

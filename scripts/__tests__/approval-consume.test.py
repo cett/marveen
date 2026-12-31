@@ -77,7 +77,6 @@ class CliTest(unittest.TestCase):
         env["DASHBOARD_BASE_URL"] = base or "http://127.0.0.1:%d" % self.server.server_address[1]
         env["FLEET_AGENT_TOKEN_FILE"] = token_file or self.token_file
         env["FLEET_AGENT_ID"] = "main-agent"
-        env["MARVEEN_AGENT_TOKEN_FILE"], env["MARVEEN_AGENT_ID"] = env["FLEET_AGENT_TOKEN_FILE"], "main-agent"  # GATE-TWIN
         return subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True,
                               text=True, timeout=30)
 

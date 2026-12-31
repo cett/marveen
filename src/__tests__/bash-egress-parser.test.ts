@@ -782,10 +782,10 @@ describe('the hook process', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
-  it('keeps its block log and vendor list under MARVEEN_STORE_DIR in an isolated instance', () => {
+  it('keeps its block log and vendor list under FLEET_STORE_DIR in an isolated instance', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bash-egress-store-'))
     try {
-      const env = { ...process.env, MARVEEN_STORE_DIR: dir }
+      const env = { ...process.env, FLEET_STORE_DIR: dir }
       delete (env as Record<string, string | undefined>).BASH_EGRESS_BLOCK_LOG
       delete (env as Record<string, string | undefined>).BASH_EGRESS_VENDOR_HOSTS
       writeFileSync(join(dir, 'egress-vendor-hosts.json'), JSON.stringify({ hosts: ['api.vendor.example'] }))
@@ -795,6 +795,21 @@ describe('the hook process', () => {
       expect(run2('curl -s https://api.vendor.example/x').stdout).toBe('')
       expect(JSON.parse(run2('curl -s http://example.org/x').stdout).hookSpecificOutput.permissionDecision).toBe('deny')
       expect(readFileSync(join(dir, 'bash-egress-blocks.jsonl'), 'utf-8')).toContain('"hosts":["example.org"]')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('MARVEEN_STORE_DIR has no effect: the vendor list there opens nothing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bash-egress-old-store-'))
+    try {
+      const env = { ...process.env, MARVEEN_STORE_DIR: dir, BASH_EGRESS_BLOCK_LOG: join(dir, 'log.jsonl') }
+      delete (env as Record<string, string | undefined>).FLEET_STORE_DIR
+      delete (env as Record<string, string | undefined>).BASH_EGRESS_VENDOR_HOSTS
+      writeFileSync(join(dir, 'egress-vendor-hosts.json'), JSON.stringify({ hosts: ['api.vendor.example'] }))
+      const r = spawnSync(process.execPath, [HOOK], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'curl -s https://api.vendor.example/x' } }),
+        encoding: 'utf-8', env,
+      })
+      expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

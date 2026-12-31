@@ -698,7 +698,7 @@ class ClaimSignature(GateCase):
                 fh.write(OTHER_KEY)
             self.write('store/.claim-signing-key', CLAIM_KEY)
             self.dash.claim = _claim_ok(sig_key=OTHER_KEY)
-            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'MARVEEN_STORE_DIR', 'STORE_DIR'):
+            for name in ('CLAIM_SIGNING_KEY', 'CLAIM_SIGNING_KEY_FILE', 'FLEET_STORE_DIR', 'STORE_DIR'):
                 self.dash.requests.clear()
                 rc, out, err = self.run_gate(SEND_TOOL, dict(MAIL), extra_env={name: OTHER_KEY if 'FILE' not in name and 'DIR' not in name else other})
                 self.assertEqual(rc, 2, name)
@@ -873,8 +873,8 @@ class AgentEnvironmentCannotMoveTheGate(GateCase):
     def test_no_switch_relaxes_it(self):
         self.dash.autonomy = _autonomy(level=1)
         flags = {k: '1' for k in ('EMAIL_APPROVAL_GATE_DISABLE', 'EMAIL_APPROVAL_GATE_SHADOW', 'EMAIL_GATE_OFF', 'DISABLE_HOOKS',
-                                  'APPROVAL_HUMAN_ONLY_ENFORCE', 'SHADOW', 'MARVEEN_AGENT_ID')}
-        flags['MARVEEN_AGENT_ID'] = 'someone-else'
+                                  'APPROVAL_HUMAN_ONLY_ENFORCE', 'SHADOW', 'FLEET_AGENT_ID')}
+        flags['FLEET_AGENT_ID'] = 'someone-else'
         self.expect_deny(self.run_gate(SEND_TOOL, dict(MAIL), extra_env=flags), 'level1')
 
     def test_redirects_are_not_followed(self):

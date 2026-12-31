@@ -12,7 +12,6 @@ import os
 import socket
 
 LAUNCHER_KEYS = ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "FLEET_AGENT_ID")
-LAUNCHER_KEYS += ("MARVEEN_AGENT_ID",)  # GATE-TWIN: the gate helpers still read this name
 
 
 def _closed_port():
