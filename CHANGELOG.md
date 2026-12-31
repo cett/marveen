@@ -15,6 +15,18 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Repo cleanup
+
+- Removed unused scripts, configs and assets (manual helpers, the gitnexus autorebuild helper, `knip.json`, a gallery page, the memory heartbeat meta-template), the one-off migration and backfill tools, and the Windows installer (`install-windows.ps1`, WSL2 path, not supported). The dashboard no longer copies the `reggeli-napindito` task at its start; an existing install keeps its live task.
+- Personal references in kept files replaced with neutral examples (hook-policy text, OpenAPI example, dream-engine skill, memory-link task config, operator guide). The ignore list uses `private-*` examples for private document names: local files with the old names now show up as untracked.
+- The OpenAPI example for the messages endpoint uses a neutral text; no API behaviour changed.
+
+### Optional mail and document connectors
+
+- Removed `scripts/support-mail/` (IMAP/SMTP tooling for one install's support mailbox). An install that used it must copy the folder out of the checkout **before** updating: the update deletes the tracked files. The send gates match on the program name, so a copy kept elsewhere stays gated.
+- Microsoft 365 mail and Google Docs are optional connectors: each is off until its credential file exists, says so in one line, and has a setup guide (`docs/m365-mail.md`, `docs/google-docs.md`).
+- `gdocs.py auth-exchange` no longer prints the token response when the exchange fails, and it creates the token file owner-only.
+
 ### Running API deprecations
 
 - **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2027-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
@@ -49,6 +61,7 @@ Earlier entries are in the git history of this file.
 - Existing installs keep their service names. A fresh install whose bot name has no ASCII character now gets `fleetward` as its id instead of `marveen`; while `marveen` units are still installed, a lost `.env` keeps that id.
 - The reference units in `scripts/systemd/` are renamed: `marveen-channels.service`, `marveen-host-watchdog.service` and `marveen-notify@.service` are now `fleetward-*`. Installed units are not touched. If you linked or copied one of these files by its old name, use the new one.
 - **[Fix]** `start.sh`, `stop.sh` and `auth.sh` address the units that are installed (`SERVICE_ID`, else `MAIN_AGENT_ID`) instead of always `MAIN_AGENT_ID`, and fail with a message when there is none. `auth.sh` no longer reports a restart that did not happen: it saves the login, says so, and exits with 1. The backup also collects the `SERVICE_ID` launchd jobs.
+- **[Fix]** On Linux `start.sh` exits with 1 when `systemctl --user start` fails, so `auth.sh` no longer reports that restart as done.
 - **[Security]** The installers' auth probe no longer puts the Claude token or API key on a command line. A traced run (`bash -x`, `DEBUG=1`) no longer prints the typed token on macOS or the PostgreSQL URLs.
 - **[Security]** A token typed into `install-linux.sh`, `install-macos.sh` or `scripts/auth.sh` (Claude token or API key, Telegram, Discord and Slack bot tokens) is no longer echoed while it is typed or pasted.
 - **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.

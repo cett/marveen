@@ -49,7 +49,12 @@ if [ "$OS" = "Darwin" ]; then
 elif [ "$OS" = "Linux" ]; then
   if pidof systemd >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
     UNIT_ID="$(service_unit_id "$INSTALL_DIR/.env")" || { service_units_missing "$INSTALL_DIR/.env"; exit 1; }
-    systemctl --user start "${UNIT_ID}-dashboard" "${UNIT_ID}-channels"
+    # A refused start must fail this script: auth.sh reports a restart from its exit status.
+    if ! systemctl --user start "${UNIT_ID}-dashboard" "${UNIT_ID}-channels"; then
+      echo "✗ A szolgaltatas indulasa sikertelen (systemctl start)." >&2
+      echo "  Ellenorzes: systemctl --user status ${UNIT_ID}-dashboard ${UNIT_ID}-channels" >&2
+      exit 1
+    fi
   else
     echo "systemd not available (WSL or container), using direct launch..."
     mkdir -p "$INSTALL_DIR/store"

@@ -29,7 +29,6 @@ protected by a test.
 ```
 node tools/qa/await-mutants.mjs --base <sha> --list                 # the mutant list, nothing runs
 node tools/qa/await-mutants.mjs --base <sha> --workers 4 > mutants.json
-node tools/qa/compare-mutants.mjs serial.json parallel.json         # validation: same status per mutant
 ```
 
 - Runs from COPIES of the committed HEAD (`git archive`, one per worker, each with its own empty git repository

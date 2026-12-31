@@ -127,32 +127,6 @@ describe('shipped templates carry no hardcoded identity', () => {
     }
     expect(violations, `Hardcoded operator identity found in web/app.js:\n${violations.join('\n')}`).toEqual([])
   })
-
-  // scripts/support-mail ships operator tooling that talks to a real mailbox.
-  // It must carry no operator identity either: the mailbox address, vault key,
-  // owner name and branding flow from config (.env) / {{...}} placeholders, so a
-  // committed file must not bake in an absolute home path, a personal email, or
-  // the default owner-name literal.
-  it('scripts/support-mail carries no absolute home path, personal email, or default owner-name literal', () => {
-    const violations: string[] = []
-    for (const file of walk(join(REPO_ROOT, 'scripts', 'support-mail'))) {
-      const text = readText(file)
-      if (text === null) continue
-      const rel = file.slice(REPO_ROOT.length + 1)
-      text.split('\n').forEach((line, i) => {
-        if (!line.includes('://') && HOME_PATH_RX.test(line)) {
-          violations.push(`${rel}:${i + 1} absolute home path (derive from __file__): ${line.trim().slice(0, 100)}`)
-        }
-        if (PERSONAL_EMAIL_RX.test(line)) {
-          violations.push(`${rel}:${i + 1} personal email: ${line.trim().slice(0, 100)}`)
-        }
-        if (FOREIGN_DEFAULT_OWNER_RX.test(line)) {
-          violations.push(`${rel}:${i + 1} default owner name literal (use config / {{SUPPORT_SIGNATURE}}): ${line.trim().slice(0, 100)}`)
-        }
-      })
-    }
-    expect(violations, `Hardcoded identity found in scripts/support-mail:\n${violations.join('\n')}`).toEqual([])
-  })
 })
 
 describe('runtime-seeded placeholders are all substituted', () => {
@@ -180,13 +154,8 @@ describe('runtime-seeded placeholders are all substituted', () => {
   // every placeholder actually used under scheduled-tasks/ is in the known
   // set. (Empty set is fine -- nothing to leak.)
   it('every placeholder used under scheduled-tasks/ is in the known set', () => {
-    // *.agent.md files are meta-templates consumed by scaffoldAgentMemoriaHeartbeat
-    // (not by ensureDefaultScheduledTasks / resolveTemplatePlaceholders). They
-    // legitimately use {{AGENT_NAME}}, which is substituted at scaffold time rather
-    // than at install seed time, so they are excluded from this check.
     const used = new Set<string>()
     for (const file of walk(join(REPO_ROOT, 'scheduled-tasks'))) {
-      if (file.endsWith('.agent.md')) continue
       const text = readText(file)
       if (text === null) continue
       for (const m of text.matchAll(/\{\{([A-Z_]+)\}\}/g)) used.add(m[1])

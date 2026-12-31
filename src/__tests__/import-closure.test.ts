@@ -35,9 +35,7 @@ const RUNNER_SCRIPTS = [
 ]
 
 // libraries under scripts/ and the ones that are not entries: they reach config.ts through a runner script or a caller
-const LIBRARIES = [
-  'scripts/lib/dashboard-user-format.ts',
-]
+const LIBRARIES: string[] = []
 
 // run directly on purpose (an admin command the auth-admin gate matches by its command line); it refuses on a PostgreSQL
 // install until the cutover. Never routed through the runner, and package.json calls it directly.

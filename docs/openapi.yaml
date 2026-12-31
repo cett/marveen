@@ -1923,7 +1923,7 @@ paths:
             example:
               from: "agent-b"
               to: "agent-a"
-              content: "feat/openapi-spec kész, 23ec40d, Jónás tesztre vár"
+              content: "feat/openapi-spec kész, 23ec40d, a reviewer tesztre vár"
       responses:
         "200":
           description: Message created

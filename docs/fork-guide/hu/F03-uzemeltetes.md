@@ -270,7 +270,7 @@ A blokkolt előfordulás `skipped_author_inactive` vagy `skipped_author_unverifi
 1. A build első újraindítása ELŐTT írd be a dashboard `.env` fájljába: `SCHEDULE_AUTHOR_GATE=shadow`. Ez az első lépés: a migráció és az ellenőrzés ugyanazzal az újraindítással érkezik.
 2. Deploy és újraindítás.
 3. Ellenőrzés: a `GET /api/v1/schedules` minden feladaton `authorState: ok`-t mutat (a mai flotta: 28 feladat, ebből 27 engedélyezett és 1 szüneteltetett, mind `ok`, az `authorLabel` az 1-es azonosítójú felhasználó neve), az audit naplóban pedig nincs `author_gate_shadow` sor.
-4. Figyeld egy teljes reggeli lánc ciklusán (`dream-engine`, `peter-reggeli-report`, `reggeli-napindito`) és 24 órán át: az `author_gate_shadow` marad 0.
+4. Figyeld egy teljes reggeli lánc ciklusán (a reggeli összefoglaló feladatain) és 24 órán át: az `author_gate_shadow` marad 0.
 5. Told ki a sort a `.env`-ből, és indítsd újra (ez az `enforce`).
 6. Az első `enforce` módú reggeli lánc után nézd meg a `task_runs` táblát: nincs `skipped_author_%` sor.
 
@@ -438,7 +438,7 @@ Az `agent-tokens check` csak olvas és tokent soha nem ír ki. Fájlonként egy 
 | `shared_mismatch` | a `store/.dashboard-token` nem az aktív `dashboard` sor hash-ét adja | `rotate-shared` (3. lépés) |
 | `shared_in_env` | `DASHBOARD_TOKEN` van az `.env`-ben vagy a környezetben; az archívum viszi az `.env`-et, a változó pedig felülírja a token-fájlt | töröld az `.env`-ből, majd `rotate-shared` |
 
-A `doctor.sh` az "Agent tokens" szakaszában ugyanezt az ellenőrzést futtatja. A hiányzó vagy elavult ágens- vagy operátor-token ott FAIL (nem figyelmeztetés): a közös tokenre már semmi nem esik vissza. Az operátor-scriptek (`fleet-safe-start`, `pre-pr-review`, `settings-verify`, `doctor.sh` és társaik) a hiányzó `store/.operator-token` esetén az `agent-tokens issue-operator` futtatását kérik: más tokent nem fogadnak el.
+A `doctor.sh` az "Agent tokens" szakaszában ugyanezt az ellenőrzést futtatja. A hiányzó vagy elavult ágens- vagy operátor-token ott FAIL (nem figyelmeztetés): a közös tokenre már semmi nem esik vissza. Az operátor-scriptek (`fleet-safe-start`, `pre-pr-review`, `doctor.sh` és társaik) a hiányzó `store/.operator-token` esetén az `agent-tokens issue-operator` futtatását kérik: más tokent nem fogadnak el.
 
 ### Visszaállítás után: a skill-fájlok újragenerálása
 

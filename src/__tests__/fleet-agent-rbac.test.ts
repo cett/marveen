@@ -65,6 +65,23 @@ describe('the fleet_agent role', () => {
     }
   })
 
+  it('pins the endpoints a fleet agent token is refused on, and the ones it needs', () => {
+    const may = (m: string, p: string): boolean => {
+      const need = resolveRequiredPermission(m, p)
+      return need !== null && hasPermission('fleet_agent', need)
+    }
+    for (const [m, p] of [
+      ['POST', '/api/agents/x/restart'], ['POST', '/api/agents/x/start'], ['POST', '/api/agents/x/stop'],
+      ['GET', '/api/vault'], ['GET', '/api/messages'], ['PATCH', '/api/blackboard/abc'],
+      ['POST', '/api/schedules/x/activate'], ['GET', '/api/schedules/tick-status'], ['GET', '/api/agents/x/export'],
+    ] as const) expect(may(m, p), `${m} ${p}`).toBe(false)
+    for (const [m, p] of [
+      ['GET', '/api/memories'], ['POST', '/api/daily-log'], ['POST', '/api/messages'], ['POST', '/api/kanban'],
+      ['GET', '/api/blackboard'], ['GET', '/api/agents'], ['GET', '/api/autonomy'], ['POST', '/api/approvals'],
+      ['POST', '/api/voice/tts'], ['PUT', '/api/agent-state/a/k'], ['POST', '/api/artifacts'], ['GET', '/api/schedules'],
+    ] as const) expect(may(m, p), `${m} ${p}`).toBe(true)
+  })
+
   // The skills/sql rows are prefix rows. The file-based routes (/api/skills/<name>, with ?agent= for any agent's
   // directory) must not fall under them: a name that starts with 'sql', or 'sql%2F..%2F<name>', did.
   it('gives the skills/sql permissions to that segment only, not to a skill name that starts with sql', () => {

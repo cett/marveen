@@ -53,9 +53,9 @@ mcp-catalog.local.json
 # Old rebuild prompts (keep V3 which is the current one)
 REBUILD_PROMPT.md
 REBUILD_PROMPT_V2.md
-SKOOL_*.md
-alkuszokatas_dashboard.md
-napindito-prompt.md
+private-*.md
+private-dashboard.md
+private-prompt.md
 scheduled-tasks.json
 claudeclaw.log
 
@@ -79,11 +79,6 @@ REBUILD_PROMPT_V3.1.md
 # theirs under agents/ (already ignored); the main agent's lives at the repo root
 # and is per-install runtime state, never source.
 /agent-config.json
-
-# Operator's branded support auto-reply. The shipped support-mail tooling is a
-# generic IMAP/SMTP CLI (no operator data); each operator keeps their own
-# branded auto-reply here locally. Ignored so it never ships to other installs.
-scripts/support-mail/no-support-reply.html
 
 # M365 / Graph mail credentials (client secret, tenant/client IDs). Plaintext
 # secret -- never commit. Operator keeps this locally per install.

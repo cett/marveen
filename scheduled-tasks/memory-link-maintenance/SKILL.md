@@ -2,7 +2,7 @@
 name: memory-link-maintenance
 description: Nightly memory link-graph maintenance via POST /api/memories/links/maintain
 last_synced: 2026-09-14
-# last_synced konvenció: lásd scheduled-tasks/reggeli-napindito/SKILL.md
+# last_synced konvenció: lásd a reggeli napindító feladat leírását
 ---
 
 # Memory Link Maintenance Job
