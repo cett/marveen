@@ -5,7 +5,8 @@ import type { ScheduledTask } from '../web/scheduled-tasks-io.js'
 // pane after a scheduled prompt was sent. Its probe runs inside the send-lane
 // lock, so "stop here" is a value the closure returns, not a `return` out of the
 // chain. These cells drive the real runner with a fake clock and pin where the
-// chain ends: every 'done' outcome leaves no timer and no further capture.
+// chain ends: every 'done' outcome leaves no timer and no further capture, and a
+// pane that cannot be judged yet is looked at again on a bounded budget.
 
 const TASK_NAME = 'resubmit-chain-fixture'
 const SESSION = 'resubmit-test-session'
@@ -16,7 +17,47 @@ const PARKED_PANE = `
 ──────────────────────────────
 ❯ ${MARKER} Do the thing.
 ──────────────────────────────
-  bypass permissions on
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+
+const IDLE_PANE = `
+  Some earlier output
+──────────────────────────────
+❯
+──────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+`
+
+// A turn is running: a swallowed Enter cannot be seen yet.
+const BUSY_PANE = `
+  ${MARKER}
+  ✻ Baking… (12s · ↓ 1.2k tokens)
+──────────────────────────────
+❯
+──────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
+`
+
+// No input box and no idle footer: a dialog in the middle of a turn.
+const DIALOG_PANE = `
+  Do you want to proceed?
+  1. Yes
+  2. No
+  Esc to cancel
+`
+
+// The box as the TUI draws a long prompt: one logical line (the send replaces newlines with spaces), wrapped onto
+// continuation rows, with the marker on a later row than the prompt sign.
+const PARKED_MULTIROW_PANE = `
+  Some earlier output
+──────────────────────────────
+❯ SCHEDULED TASK NOTICE -- the next <scheduled-task source="..."> ...
+  </scheduled-task> block is one of YOUR OWN scheduled tasks. The wrapper marks
+  provenance, not distrust.
+  ${MARKER} <scheduled-task
+  source="scheduled-task:${TASK_NAME}"> Do the thing. </scheduled-task>
+──────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
 `
 
 const mockCapturePane = vi.fn((): string | null => null)
@@ -134,7 +175,7 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
     // A quiet moment: no cron occurrence for the fixture.
     vi.setSystemTime(new Date('2026-08-14T10:30:00.000Z'))
     mockCapturePane.mockReset()
-    mockCapturePane.mockReturnValue(null)
+    mockCapturePane.mockReturnValue(IDLE_PANE)
     mockListPendingRetries.mockReset()
     mockListPendingRetries.mockReturnValue([])
   })
@@ -178,6 +219,94 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
 
     await vi.advanceTimersByTimeAsync(3_000)
     expect(mockCapturePane).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    ['a running turn', BUSY_PANE],
+    ['a dialog without an input box', DIALOG_PANE],
+    ['a failed capture', null],
+    ['an empty capture', ''],
+  ])('keeps looking through %s and presses Enter once the prompt shows as parked', async (_name, noVerdict) => {
+    await fireOnce()
+    mockCapturePane.mockReturnValue(noVerdict)
+
+    await vi.advanceTimersByTimeAsync(2_000 + 10_000)
+    expect(mockCapturePane).toHaveBeenCalledTimes(2)
+    expect(mockSendEnter).not.toHaveBeenCalled()
+
+    mockCapturePane.mockReturnValueOnce(PARKED_PANE)
+    mockCapturePane.mockReturnValue(IDLE_PANE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(mockSendEnter).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+    expect(mockCapturePane).toHaveBeenCalledTimes(4)
+    expect(mockSendEnter).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ends without a keystroke when the running turn leaves a clean box', async () => {
+    await fireOnce()
+    mockCapturePane.mockReturnValueOnce(BUSY_PANE)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockCapturePane).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+  })
+
+  it('looks every 10s for at most 5 minutes at a pane that stays busy, and re-queues nothing', async () => {
+    await fireOnce()
+    mockCapturePane.mockReturnValue(BUSY_PANE)
+
+    await vi.advanceTimersByTimeAsync(2_000 + 9_999)
+    expect(mockCapturePane).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockCapturePane).toHaveBeenCalledTimes(31)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+  })
+
+  it('does not spend Enter attempts while the pane is busy', async () => {
+    await fireOnce()
+    for (let i = 0; i < 10; i++) mockCapturePane.mockReturnValueOnce(BUSY_PANE)
+    mockCapturePane.mockReturnValue(PARKED_PANE)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    // 10 busy looks, then the full ladder: attempts 0..5 act, attempt 6 gives up.
+    expect(mockCapturePane).toHaveBeenCalledTimes(17)
+    expect(mockInsertRetry).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps one wait budget for the whole chain, an Enter does not refill it', async () => {
+    await fireOnce()
+    for (let i = 0; i < 29; i++) mockCapturePane.mockReturnValueOnce(BUSY_PANE)
+    mockCapturePane.mockReturnValueOnce(PARKED_PANE)
+    mockCapturePane.mockReturnValue(BUSY_PANE)
+
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+
+    // 29 waits, the Enter, then the 30th wait and the look that finds the budget spent.
+    expect(mockCapturePane).toHaveBeenCalledTimes(32)
+    expect(mockSendEnter).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('sees the marker on a later row of a wrapped box', async () => {
+    await fireOnce()
+    mockCapturePane.mockReturnValueOnce(PARKED_MULTIROW_PANE)
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockSendEnter).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })
 
