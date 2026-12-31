@@ -71,8 +71,9 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 6. One login per role with a passfile; all of them must succeed (skip the last one when there is no drill role).
 
    The superuser, `fleet_owner` and `fleet_app` have no permanent passfile line (`docs/pg-provisioning.md`,
-   "Passwords"). Make a window passfile for them in an editor, mode `0600`, one line each
-   (`<host>:<port>:*:<role>:<password>`), and point the shell at it. It is deleted at the end of step 7.
+   "Passwords"). Make a window passfile for them in an editor, mode `0600`, outside the repository and the backup
+   folder, one line each (`<host>:<port>:*:<role>:<password>`), and point the shell at it. It is deleted at the end
+   of step 7, or first thing on a way back.
 
    ```bash
    export PGPASSFILE=<window passfile>
@@ -125,7 +126,17 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 
 ## Way back: reverse rename (keeps the data)
 
-Stop everything first. Then, in this order:
+Stop everything first. Then clean up what steps 6 and 7 left behind, also after a NO-GO: the reference database (a
+second attempt cannot create it while it exists), the window passfile with the superuser password, and the variable
+that still points at it. All three lines are safe when the step was never reached:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE IF EXISTS fleet_ref'
+rm -f <window passfile>
+unset PGPASSFILE
+```
+
+Then, in this order:
 
 1. Database names, connected to `postgres`. Skip the first line when the database was not renamed yet (`preflight`
    answers on `marveen`), and the second when there is no drill template or it was not renamed:
@@ -150,6 +161,14 @@ Stop everything first. Then, in this order:
 Loses everything written after the dump. `<dump>` is the window's own dump in the backup folder, taken right after the
 stop. Check it before anything is renamed: `shasum -a 256 <dump>` equals the recorded hash, and `pg_restore -l <dump>`
 lists it.
+
+Clean up what steps 6 and 7 left behind, in the shell that ran them:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE IF EXISTS fleet_ref'
+rm -f <window passfile>
+unset PGPASSFILE
+```
 
 The roles are renamed back first, because the dump names them. Connected to `postgres` as the superuser:
 
