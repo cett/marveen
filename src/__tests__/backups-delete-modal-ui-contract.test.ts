@@ -42,4 +42,14 @@ describe('backups delete-modal UI wiring', () => {
     // bypassing the helpers (that was the exact shape of the original bug).
     expect(BACKUPS).not.toMatch(/getElementById\(\s*['"]backupsDeleteModal['"]\s*\)\.hidden\s*=/)
   })
+
+  it('the delete dialog names the database dump when the archive has one, and hides that line when it has none', () => {
+    const body = fnBody(BACKUPS, 'showDeleteDump')
+    expect(body).toMatch(/dumpLine\.hidden\s*=\s*!dumpName/)
+    expect(body).toMatch(/backups\.modal\.delete\.dump/)
+    expect(BACKUPS).toMatch(/showDeleteDump\(deleteBtn\.dataset\.dump/)
+    expect(BACKUPS).toMatch(/makeActionCell\(b\.name, b\.dump \? b\.dump\.name : ''\)/)
+    const html = readFileSync(join(__dirname, '../../web/index.html'), 'utf-8')
+    expect(html).toMatch(/id="backupsDeleteModalDump"[^>]*\bhidden\b/)
+  })
 })

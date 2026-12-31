@@ -567,9 +567,26 @@ Each machine running Marveen is an independent installation — there is no dist
 The files are in the archive, the data is in the nightly PostgreSQL dump. With a PostgreSQL URL configured (the mount, the
 environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1` that the app sets at start):
 
-- `backup.sh` writes the archive without a database. The `MANIFEST.txt` gets the line
-  `database: not included (PostgreSQL install)` and stderr gets a NOTICE: back the PostgreSQL data up separately, that is
-  the operator's duty.
+- `backup.sh` writes the archive and, in the same run, the database dump `marveen-<stamp>.dump` with its
+  `marveen-<stamp>.dump.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The restore drill
+  (`scripts/pg-restore-drill.sh`) takes the newest dump from `~/pg-backups` or from the backups directory, whichever is
+  newer; `PG_DRILL_DUMP_DIR` still overrides both. The dashboard backup list shows the dump beside each archive (name and size, or none).
+  Deleting an archive there also deletes its dump and the dump's sidecar, and nothing else: only the exact
+  `marveen-<stamp>.dump` and `marveen-<stamp>.dump.sha256` names are removed, never anything outside `backups/`. If a
+  removal fails part-way, the answer is HTTP 500 `internal_error` with the files still present in `remaining`.
+- Timeout: the `nightly-backup` task allows 20 minutes (`timeoutMs` 1200000). The dump's own limit is 900 s
+  (`PG_DUMP_TIMEOUT_SECS`), so a slow dump fails with its own message before the task is killed. An install that already
+  has the task keeps its old 120 s limit until it is updated: `PUT /api/schedules/nightly-backup` with
+  `timeout_ms` 1200000 (a deploy step, the schedule is not changed by the code). The `MANIFEST.txt` still says
+  `database: not included`, because the database is not in the archive; the dump is its own file. The dump is verified
+  with `pg_restore -l` before it gets its final name (scripts/pg-restore-point.sh). If the dump cannot be made (no
+  backup role passfile, a version mismatch, the server unreachable), the archive is still written, the run exits 4 with
+  `NO DATABASE DUMP` and the reason, and nothing is pruned in that run.
+- Copies made elsewhere are the owner's job and are outside this system. Keep the vault key file that `backup.sh` writes
+  beside the archive in a separate place, not with the archive: without it the vault in the archive cannot be opened.
+- Retiring the separate nightly dump: once `backup.sh` has produced a dump on this install and a run has passed, disable
+  the old `nightly-pg-dump` schedule so there is one dump, not two. The files already in `~/pg-backups` are not deleted
+  by this change.
 - `verify-restore.sh` checks the archive for everything except the database and says so (`[SKIP] database not in this
   archive`). A pass means the files are intact, nothing about the data.
 - Without a PostgreSQL configuration, an install that still holds `store/claudeclaw.db` is refused by `backup.sh` (exit 2)

@@ -43,7 +43,7 @@ mkrepo() {
   local r="$ROOT/$1"
   mkdir -p "$r/scripts/lib" "$r/store" "$r/home"
   printf '[]\n' > "$r/scheduled-tasks.json"
-  cp "$SRC/backup.sh" "$SRC/pg-configured.sh" "$r/scripts/"
+  cp "$SRC/backup.sh" "$SRC/pg-configured.sh" "$SRC/pg-restore-point.sh" "$r/scripts/"
   cp "$SRC/lib/portable.sh" "$r/scripts/lib/" 2>/dev/null || true
   printf '%s\n' "$ROW_MARK_A" > "$r/store/claudeclaw.db"
   printf '%s\n' "$ROW_MARK_B" > "$r/store/claudeclaw.db-wal"
@@ -74,7 +74,9 @@ for layer in env file marker; do
   MAN="$(tar -xzOf "$A" MANIFEST.txt 2>/dev/null)"
   X="$ROOT/x-$layer"; mkdir -p "$X"; tar -xzf "$A" -C "$X" 2>/dev/null
 
-  [[ $RC -eq 0 && -n "$A" ]] && pass "B1 $layer: backup exits 0 and writes an archive" || fail "B1 $layer backup" "exit 0 and an archive" "exit $RC: $(tail -c 300 <<<"$OUT")"
+  # This temp home has no backup role passfile, so the database dump cannot run: the archive is still written and the run
+  # exits 4 with the explicit message (a PostgreSQL install never exits 0 without its restore point).
+  [[ $RC -eq 4 && -n "$A" ]] && grep -q 'NO DATABASE DUMP' <<<"$OUT" && pass "B1 $layer: archive written, exit 4 with NO DATABASE DUMP (no passfile here)" || fail "B1 $layer backup" "exit 4, NO DATABASE DUMP, and an archive" "exit $RC: $(tail -c 300 <<<"$OUT")"
   if ! grep -q 'residual' <<<"$LIST"; then pass "B1 $layer: no residual dump in the archive"; else fail "B1 $layer residual file" "none" "$(grep residual <<<"$LIST")"; fi
   if ! grep -q 'claudeclaw.db' <<<"$LIST"; then pass "B1 $layer: no database file in the archive"; else fail "B1 $layer database" "none" "present"; fi
   if ! grep -qi 'residual' <<<"$MAN"; then pass "B1 $layer: MANIFEST.txt has no residual line"; else fail "B1 $layer MANIFEST" "no residual line" "$(grep -i residual <<<"$MAN")"; fi

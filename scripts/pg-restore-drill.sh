@@ -4,7 +4,8 @@
 # Usage: bash scripts/pg-restore-drill.sh
 #
 # What it does, in order:
-#   1. takes the newest ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups}/marveen-<date>-<time>.dump and fails when there is none,
+#   1. takes the newest marveen-<date>-<time>.dump in ${PG_DRILL_DUMP_DIR:-$HOME/pg-backups} and in the backups directory
+#      (scripts/pg-drill-pick-dump.sh; PG_DRILL_DUMP_DIR set means that directory only) and fails when there is none,
 #      when it is older than 36 hours (the nightly dump has stopped), when its .sha256 sidecar is missing or does not
 #      match, or when pg_restore cannot list it;
 #   2. checks what the restore needs and says exactly what is missing (see "One-time setup" below);
@@ -72,6 +73,9 @@
 set -uo pipefail
 
 DUMP_DIR="${PG_DRILL_DUMP_DIR:-${HOME}/pg-backups}"
+# Without the override the drill takes the newest of the nightly dumps (DUMP_DIR) and the dumps backup.sh writes beside its
+# archives (PG_DRILL_BACKUP_DIR, default the repo backups/ directory). With the override only that directory is used.
+BACKUP_DUMP_DIR="${PG_DRILL_BACKUP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/backups}"
 MAX_AGE_MIN="${PG_DRILL_MAX_AGE_MIN:-2160}"
 BIN_DIR="${PG_DRILL_BIN_DIR-/opt/homebrew/opt/postgresql@16/bin}"
 HOST="${PG_DRILL_HOST:-127.0.0.1}"
@@ -174,8 +178,18 @@ done
 
 # --- 1. the dump -------------------------------------------------------------------------------------------------------
 # marveen-<date>-<time>.dump only: a probe dump (marveen-probe-*.dump) or any other file must never be drilled.
-NEWEST="$(ls -1t "${DUMP_DIR}"/marveen-[0-9]*-[0-9]*.dump 2>/dev/null | head -1 || true)"
-[[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR}"
+if [[ -n "${PG_DRILL_DUMP_DIR:-}" ]]; then
+  PICK_DIRS=("${DUMP_DIR}")
+else
+  PICK_DIRS=("${DUMP_DIR}" "${BACKUP_DUMP_DIR}")
+fi
+PICK_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pg-drill-pick-dump.sh"
+NEWEST="$(bash "${PICK_SCRIPT}" "${PICK_DIRS[@]}" || true)"
+if [[ -z "${PG_DRILL_DUMP_DIR:-}" ]]; then
+  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR} or ${BACKUP_DUMP_DIR}"
+else
+  [[ -n "${NEWEST}" ]] || fail "no dump marveen-<date>-<time>.dump in ${DUMP_DIR}"
+fi
 DUMP_NAME="$(basename "${NEWEST}")"
 if [[ -n "$(find "${NEWEST}" -mmin "+${MAX_AGE_MIN}" 2>/dev/null)" ]]; then
   fail "the newest dump (${DUMP_NAME}) is older than $((MAX_AGE_MIN / 60)) hours: the nightly dump has stopped"
