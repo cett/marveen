@@ -23,9 +23,11 @@ mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }  # GNU first:
 new_repo() {
   local r="$TMPDIR_BASE/$1"
   mkdir -p "$r/scripts" "$r/store" "$TMPDIR_BASE/home-$1"
-  cp "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/scripts/verify-restore.sh" "$INSTALL_DIR/scripts/pg-configured.sh" "$r/scripts/"
+  cp "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/scripts/verify-restore.sh" "$INSTALL_DIR/scripts/pg-configured.sh" "$INSTALL_DIR/scripts/pg-restore-point.sh" "$r/scripts/"
+  mkdir -p "$r/scripts/lib" && cp "$INSTALL_DIR/scripts/lib/portable.sh" "$r/scripts/lib/"
   echo '[{"id":"x","encrypted":"ZW5jcnlwdGVk"}]' > "$r/store/vault.json"; chmod 600 "$r/store/vault.json"
   : > "$r/store/.pg-installed"   # the marker of a PostgreSQL install
+  . "$INSTALL_DIR/scripts/__tests__/pg-client-stubs.sh"; install_pg_stubs "$r" "$TMPDIR_BASE/home-$1"
   # Token files of every kind exist in the install; none of them may reach the archive.
   echo shared-fixture > "$r/store/.dashboard-token"; echo operator-fixture > "$r/store/.operator-token"
   echo main-fixture > "$r/.agent-token"
@@ -64,7 +66,7 @@ stub_security() {
 run_backup() {  # run_backup <repo> <stub> [extra env...]; sets OUT, ERR, RC
   local r="$1" stub="$2"; shift 2
   OUT="$TMPDIR_BASE/out.txt"; ERR="$TMPDIR_BASE/err.txt"
-  env HOME="$TMPDIR_BASE/home-$(basename "$r")" BACKUP_SECURITY_BIN="$stub" "$@" \
+  env HOME="$TMPDIR_BASE/home-$(basename "$r")" PG_DRILL_BIN_DIR="$r/pgbin" BACKUP_SECURITY_BIN="$stub" "$@" \
     bash "$r/scripts/backup.sh" >"$OUT" 2>"$ERR"; RC=$?
 }
 archive_of() { ls -1t "$1"/backups/claudeclaw-*.tar.gz | head -1; }

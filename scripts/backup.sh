@@ -351,6 +351,10 @@ fi
 ( umask 077; echo "${CHECKSUM}  $(basename "${ARCHIVE}")" > "${ARCHIVE%.tar.gz}.sha256" )
 echo "backup: wrote ${ARCHIVE} (${ARCHIVE_BYTES} bytes)"
 echo "backup: sha256 ${CHECKSUM}"
+if [[ "${PG_CONFIGURED}" -eq 1 ]]; then
+  # The archive still does not hold the database (its MANIFEST says so); the dump is the separate file beside it.
+  echo "backup: NOTICE -- this install is configured for PostgreSQL. The database is NOT in this archive; its dump is the separate file marveen-<stamp>.dump beside it. Copy both off the machine (operator's duty)." >&2
+fi
 database_step
 
 # The archive contains sensitive tokens (dashboard bearer, channel bot tokens,
@@ -376,6 +380,19 @@ echo "backup: WARNING -- archive contains sensitive tokens; keep ${BACKUP_DIR} o
 # So a new or lower count is announced once, then prunes on the next run at least 6 h later, and from then on it is the applied
 # count: later runs prune daily without a notice. A lower count that deletes nothing (T = 0) is not recorded, so its first real
 # deletion is held. The daily rotation (K = A, one new archive, one old one out) is the second row.
+# The database dumps this script wrote: exactly marveen-<YYYYMMDD>-<HHMMSS>.dump, newest first (the fixed-width stamp sorts
+# by name). A dump placed by hand (marveen-before-migration.dump) never matches: it is neither counted nor pruned. Always
+# succeeds, also when there is no dump at all (set -o pipefail must not abort a run that has none).
+list_own_dumps() {
+  local f base
+  for f in "${BACKUP_DIR}"/marveen-*.dump; do
+    [[ -f "${f}" ]] || continue
+    base="${f##*/}"
+    if [[ "${base}" =~ ^marveen-[0-9]{8}-[0-9]{6}\.dump$ ]]; then
+      printf '%s\n' "${f}"
+    fi
+  done | sort -r
+}
 APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
 PENDING_FILE="${BACKUP_DIR}/.pending-keep"
 PENDING_MIN_AGE_S=21600
@@ -395,7 +412,7 @@ fi
 if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
   TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
   # The hold decision counts the dumps as well: a lowered count that would prune dumps is held and announced like archives.
-  DUMPS_TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/marveen-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  DUMPS_TO_PRUNE="$(list_own_dumps | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
   TO_PRUNE=$(( ${TO_PRUNE:-0} > ${DUMPS_TO_PRUNE:-0} ? ${TO_PRUNE:-0} : ${DUMPS_TO_PRUNE:-0} ))
   # A record is valid only when the whole file is one count (pending: a count and a Unix time). Anything else is no record.
   APPLIED=""
@@ -429,13 +446,13 @@ if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
       ( umask 077; echo "${KEEP} ${NOW}" > "${PENDING_FILE}" ) || echo "backup: WARNING -- could not record the pending count in ${PENDING_FILE}" >&2
     fi
   else
-    ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+    { ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null || true; } | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
       [[ -z "${f}" ]] && continue
       rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
       echo "backup: pruned $(basename "${f}")"
     done
     # Database dumps follow the same count and the same rule: pruned only in a run that prunes the archives.
-    ls -1t "${BACKUP_DIR}"/marveen-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+    list_own_dumps | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
       [[ -z "${f}" ]] && continue
       rm -f "${f}" "${f}.sha256"
       echo "backup: pruned $(basename "${f}")"
