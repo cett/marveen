@@ -94,7 +94,7 @@ import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
-import { holdsWholePrompt, isClearedPrompt, isTypedFragment, isTypedTail, setParkedClearedHandler } from './parked-cleared.js'
+import { isClearedPrompt, isTypedFragment, isTypedTail, isUnprovenTail, setParkedClearedHandler } from './parked-cleared.js'
 import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 // How many bare-Enter attempts the post-send resubmit tries before escalating
 // to a clear + re-inject, and the hard cap after which it gives up.
@@ -223,18 +223,63 @@ const taskInflightMap = new Map<string, TaskInflightEntry>()
 // not lose the entry (best effort, never throws). An existing entry on the same key is replaced, in both.
 export async function trackInflight(entry: TaskInflightEntry): Promise<void> {
   entry.seq = ++injectionSeq
+  lastSeqByPane.set(paneKey(entry.session, entry.host), entry.seq)
   taskInflightMap.set(inflightKey(entry.taskName, entry.agentName), entry)
   await persistInflightUpsert(entry)
 }
 let injectionSeq = 0
+// The last number typed into each pane. Kept apart from the map: a newer entry that has left the map (finished, lost,
+// re-queued) must not make an older one the newest again.
+const lastSeqByPane = new Map<string, number>()
+const paneKey = (session: string, host: string | null): string => JSON.stringify([session, host])
 
 // True when the runner has typed nothing into this pane since `seq`. Only then may a bare END of a prompt be taken for
 // this run's: every by-reference task closes with the same words, so an older run would claim a newer one's parked box.
 function isNewestInjection(session: string, host: string | null, seq: number): boolean {
+  return (lastSeqByPane.get(paneKey(session, host)) ?? 0) <= seq
+}
+
+// How many tracked runs of this pane were typed with a prompt that ends in the box text.
+function countTailOwners(session: string, host: string | null, boxText: string): number {
+  let owners = 0
   for (const e of taskInflightMap.values()) {
-    if (e.session === session && e.host === host && (e.seq ?? 0) > seq) return false
+    if (e.session === session && e.host === host && e.typedPrompt !== undefined && isTypedTail(boxText, e.typedPrompt)) owners++
   }
-  return true
+  return owners
+}
+
+// Why a bare end of a prompt in the box proves nothing about a run: the box is not scrolled, so its head has LEFT the box
+// and may have been submitted ('tail-only'), or several tracked runs end like this ('shared-tail'). Null otherwise.
+function unprovenParkedTail(pane: string | null, entry: TaskInflightEntry): 'tail-only' | 'shared-tail' | null {
+  if (!pane || detectPaneState(pane) === 'busy') return null
+  const box = liveInputBoxText(pane)
+  const { typedPrompt, promptMarker } = entry
+  if (box == null || typedPrompt === undefined || promptMarker === undefined) return null
+  if (!paneBoxScrolled(pane)) return isUnprovenTail(box, typedPrompt, promptMarker) ? 'tail-only' : null
+  return isTypedTail(box, typedPrompt) && countTailOwners(entry.session, entry.host, box) > 1 ? 'shared-tail' : null
+}
+
+type UnprovenReason = 'tail-only' | 'shared-tail' | 'scrolled-giveup' | 'cleared-tail'
+
+// Only an end of the prompt is left and nothing proves that the run did not start: no Enter, no retry (a task must never
+// run twice). Recorded lost with an alert (log and audit row, like expireParkedRetry). The last-run stamp stays, so the
+// cron path does not serve the occurrence again either.
+async function dropUnprovenRun(entry: TaskInflightEntry, reason: UnprovenReason): Promise<void> {
+  const key = inflightKey(entry.taskName, entry.agentName)
+  // A newer injection of the task, or nothing, holds the key: there is no tracked run of this entry left to judge.
+  if (taskInflightMap.get(key) !== entry) return
+  taskInflightMap.delete(key)
+  logger.warn(
+    { task: entry.taskName, agent: entry.agentName, session: entry.session, reason },
+    'lost-run alert: only the end of a scheduled prompt is left in the input box -- recording as lost, not running it again',
+  )
+  const tenantId = entry.tenantId ?? DEFAULT_TASK_TENANT
+  await inTaskTenant(tenantId, () => appendTaskRun(entry.taskName, entry.agentName, 'lost', tenantId))
+  await persistInflightRemove(key)
+  try {
+    await writeAgentAuditLog({ agent_id: 'scheduler', entity: 'schedule', action: 'parked_prompt_unproven',
+      entity_id: entry.taskName, detail: { task: entry.taskName, agent: entry.agentName, reason } })
+  } catch { /* audit failure must not block the caller */ }
 }
 
 export type TaskTimeoutDecision = 'clear' | 'alert' | 'hold' | 'lost'
@@ -1459,10 +1504,21 @@ async function attemptFireTask(
           // Enter hit the laptop session, not a (nonexistent) local one.
           const pane = capturePane(session, host)
           const own = isNewestInjection(session, host, inflightEntry.seq ?? 0) ? fullPrompt : undefined
+          const unproven = own !== undefined ? unprovenParkedTail(pane, inflightEntry) : null
+          if (unproven) {
+            await dropUnprovenRun(inflightEntry, unproven)
+            return 'done'
+          }
           const stuck = isScheduledPromptStuck(pane, marker, own)
           const action = decideScheduledResubmitAction(attempt, stuck)
           if (action === 'none') return paneGivesNoVerdict(pane) ? 'wait' : 'done'
           if (action === 'giveup') {
+            // A scrolled box gets no retry: whoever finds it can still send it by hand, and a queued retry would then
+            // run the task a second time.
+            if (pane != null && paneBoxScrolled(pane)) {
+              await dropUnprovenRun(inflightEntry, 'scrolled-giveup')
+              return 'done'
+            }
             logger.warn({ task: task.name, session }, 'Scheduled prompt still stuck after Enter + re-inject retries -- giving up')
             // The prompt is parked (never submitted), yet attemptFireTask
             // already recorded the task 'fired' + stamped last_run_at
@@ -1728,13 +1784,16 @@ async function sendTaskTimeoutAlert(entry: TaskInflightEntry, elapsedMs: number)
 export async function requeueClearedScheduledPrompt(session: string, host: string | null, clearedText: string): Promise<number> {
   let requeued = 0
   // An entry restored after a restart has no typed text: we cannot tell what was in the box, nothing is re-queued for it.
-  const matches = [...taskInflightMap].filter(([, e]) => e.session === session && e.host === host &&
-    e.typedPrompt !== undefined && e.promptMarker !== undefined &&
-    isClearedPrompt(clearedText, e.typedPrompt, e.promptMarker))
-  // Every run whose whole prompt sat in the box. A mere part can be the end of several prompts (the by-reference tasks
-  // close with the same words), and re-queueing an earlier one would run it twice: only the newest can be the parked one.
-  const whole = matches.filter(([, e]) => holdsWholePrompt(clearedText, e.typedPrompt!))
-  const targets = whole.length > 0 ? whole : matches.sort(([, a], [, b]) => (b.seq ?? 0) - (a.seq ?? 0)).slice(0, 1)
+  const tracked = [...taskInflightMap].filter(([, e]) => e.session === session && e.host === host &&
+    e.typedPrompt !== undefined && e.promptMarker !== undefined)
+  // Only what proves the run never started: the whole prompt, or a part of it that names the task.
+  const targets = tracked.filter(([, e]) => isClearedPrompt(clearedText, e.typedPrompt!, e.promptMarker!))
+  if (targets.length === 0) {
+    // A bare end (the by-reference tasks all close with the same words): the newest run it fits is recorded lost.
+    const newest = tracked.filter(([, e]) => isTypedTail(clearedText, e.typedPrompt!))
+      .sort(([, a], [, b]) => (b.seq ?? 0) - (a.seq ?? 0))[0]
+    if (newest) await dropUnprovenRun(newest[1], 'cleared-tail')
+  }
   for (const [key, entry] of targets) {
     // Claim first: the watchdog sweep must not judge this entry while the writes below are in flight.
     taskInflightMap.delete(key)

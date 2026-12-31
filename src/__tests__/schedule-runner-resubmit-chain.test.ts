@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduledTask } from '../web/scheduled-tasks-io.js'
+import type { TaskInflightEntry } from '../web/schedule-runner.js'
 
 // The post-send resubmit chain: a detached setTimeout ladder that looks at the
 // pane after a scheduled prompt was sent. Its probe runs inside the send-lane
@@ -171,11 +172,41 @@ async function fireOnce(row: { first_attempt?: number; last_reason?: string } = 
   return { withSessionSendLock, typed }
 }
 
-/** The end of a long prompt in a box scrolled out of view: no prompt sign, no marker. */
-function scrolledTailPane(typed: string): string {
+const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+
+/** The last 240 characters of a prompt, drawn on three rows. */
+function tailRows(typed: string): string[] {
   const tail = typed.replace(/\n/g, ' ').slice(-240)
-  const rows = [tail.slice(0, 80), tail.slice(80, 160), tail.slice(160)]
-  return ['', `─── ↑ 9 more ${'─'.repeat(60)}`, ...rows.map((r) => `  ${r}`), '─'.repeat(80), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')
+  return [tail.slice(0, 80), tail.slice(80, 160), tail.slice(160)]
+}
+
+/** The end of a long prompt in a box scrolled out of view: no prompt sign. */
+function scrolledTailPane(typed: string): string {
+  return ['', `─── ↑ 9 more ${'─'.repeat(60)}`, ...tailRows(typed).map((r) => `  ${r}`), '─'.repeat(80), FOOTER].join('\n')
+}
+
+/** The head went out as a message of its own; only the end is left, in a box that is NOT scrolled. */
+function unscrolledTailPane(typed: string, footer: string = FOOTER): string {
+  const [first, ...rest] = tailRows(typed)
+  const head = typed.replace(/\n/g, ' ').slice(0, 60)
+  return ['', `❯ ${head}`, '⏺ Working on it.', '─'.repeat(80), `❯ ${first}`, ...rest.map((r) => `  ${r}`), '─'.repeat(80), footer].join('\n')
+}
+
+/** A task body long enough that the end of the prompt no longer reaches back to the marker. */
+const LONG_BODY = `Do the thing. ${Array.from({ length: 60 }, (_, i) => `step${i}`).join(' ')}`
+
+const lostRuns = () => mockAppendTaskRun.mock.calls.filter((c) => c[2] === 'lost')
+const unprovenAudits = () => mockAudit.mock.calls
+  .map((c) => c[0] as { action: string; entity_id: string; detail: { reason: string } })
+  .filter((a) => a.action === 'parked_prompt_unproven')
+
+/** An in-flight entry of another run in the same pane. */
+function otherRun(over: Partial<TaskInflightEntry> = {}): TaskInflightEntry {
+  return {
+    taskName: 'other-task', agentName: 'agent-a', session: SESSION, host: null, injectedAt: Date.now(), alerted: false,
+    sawTurn: false, workingDir: '/nonexistent', configDir: undefined, timeoutMs: 300_000, blackboardSnapshot: undefined,
+    ...over,
+  }
 }
 
 /** One tick over one queued retry row of the given age and reason. */
@@ -255,6 +286,7 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllEnvs()
+    TASK.prompt = 'Do the thing.'
   })
 
   it('stops after one look when nothing is parked', async () => {
@@ -284,30 +316,116 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
     expect(mockClearParked.mock.calls.every((c) => (c as unknown[])[2] !== undefined)).toBe(true)
   })
 
-  it('sees its own prompt in a box scrolled out of view: acts on it, then one pending retry', async () => {
+  it('sees its own prompt in a box scrolled out of view: acts on it, then records it lost instead of queueing it', async () => {
     const { typed } = await fireOnce()
+    mockAppendTaskRun.mockClear()
     mockCapturePane.mockReturnValue(scrolledTailPane(typed))
 
     await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
 
     expect(mockSendEnter).toHaveBeenCalled()
-    expect(mockInsertRetry).toHaveBeenCalledTimes(1)
-    expect(mockInsertRetry).toHaveBeenCalledWith(TASK_NAME, 'agent-a', expect.any(Number), 'giveup')
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+    expect(mockQueueParked).not.toHaveBeenCalled()
+    expect(lostRuns()).toHaveLength(1)
+    expect(unprovenAudits()).toEqual([expect.objectContaining({ entity_id: TASK_NAME, detail: expect.objectContaining({ reason: 'scrolled-giveup' }) })])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('leaves a scrolled box alone once something newer was typed into the pane', async () => {
+  it('presses nothing in a scrolled box whose end two tracked runs share: the newest is recorded lost', async () => {
+    const { trackInflight, listInflightEntries } = await import('../web/schedule-runner.js')
+    // Tracked before the run under test, so it is the older one; its prompt is filled in once that one is known.
+    const older = otherRun()
+    await trackInflight(older)
     const { typed } = await fireOnce()
-    const { trackInflight } = await import('../web/schedule-runner.js')
-    await trackInflight({
-      taskName: 'later-task', agentName: 'agent-a', session: SESSION, host: null, injectedAt: Date.now(), alerted: false,
-      sawTurn: false, workingDir: '/nonexistent', configDir: undefined, timeoutMs: 300_000, blackboardSnapshot: undefined,
-    })
+    older.typedPrompt = `another head ${typed}`
+    mockAppendTaskRun.mockClear()
     mockCapturePane.mockReturnValue(scrolledTailPane(typed))
 
     await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
 
     expect(mockSendEnter).not.toHaveBeenCalled()
     expect(mockInsertRetry).not.toHaveBeenCalled()
+    expect(lostRuns()).toHaveLength(1)
+    expect(unprovenAudits()).toEqual([expect.objectContaining({ entity_id: TASK_NAME, detail: expect.objectContaining({ reason: 'shared-tail' }) })])
+    expect(listInflightEntries().map((e) => e.taskName)).toEqual(['other-task'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('neither submits nor re-queues an end left under a submitted head: recorded lost at the first look', async () => {
+    TASK.prompt = LONG_BODY
+    const { typed } = await fireOnce()
+    mockAppendTaskRun.mockClear()
+    mockCapturePane.mockReturnValue(unscrolledTailPane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockCapturePane).toHaveBeenCalledTimes(1)
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockClearParked).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+    expect(lostRuns()).toHaveLength(1)
+    expect(unprovenAudits()).toEqual([expect.objectContaining({ entity_id: TASK_NAME, detail: expect.objectContaining({ reason: 'tail-only' }) })])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not judge that end while the turn is running', async () => {
+    TASK.prompt = LONG_BODY
+    const { typed } = await fireOnce()
+    mockAppendTaskRun.mockClear()
+    mockCapturePane.mockReturnValueOnce(unscrolledTailPane(typed, `${FOOTER} · esc to interrupt`))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockCapturePane).toHaveBeenCalledTimes(2)
+    expect(lostRuns()).toHaveLength(0)
+    expect(unprovenAudits()).toEqual([])
+  })
+
+  it('writes no second lost run for an entry that was already re-queued', async () => {
+    TASK.prompt = LONG_BODY
+    const { typed } = await fireOnce()
+    const { requeueClearedScheduledPrompt } = await import('../web/schedule-runner.js')
+    mockAppendTaskRun.mockClear()
+    expect(await requeueClearedScheduledPrompt(SESSION, null, typed)).toBe(1)
+    mockCapturePane.mockReturnValue(unscrolledTailPane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(lostRuns()).toHaveLength(1)
+    expect(unprovenAudits()).toEqual([])
+    expect(mockSendEnter).not.toHaveBeenCalled()
+  })
+
+  it('stays out of a scrolled box also after the newer entry has left the map', async () => {
+    const { typed } = await fireOnce()
+    const { trackInflight, requeueClearedScheduledPrompt, listInflightEntries } = await import('../web/schedule-runner.js')
+    await trackInflight(otherRun({ typedPrompt: 'another prompt [Utemezett feladat: other-task]', promptMarker: '[Utemezett feladat: other-task]' }))
+    expect(await requeueClearedScheduledPrompt(SESSION, null, 'another prompt [Utemezett feladat: other-task]')).toBe(1)
+    expect(listInflightEntries().map((e) => e.taskName)).toEqual([TASK_NAME])
+    mockCapturePane.mockReturnValue(scrolledTailPane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a scrolled box', scrolledTailPane],
+    ['an end left in an unscrolled box', unscrolledTailPane],
+  ])('leaves %s alone once something newer was typed into the pane', async (_name, pane) => {
+    TASK.prompt = LONG_BODY
+    const { typed } = await fireOnce()
+    const { trackInflight } = await import('../web/schedule-runner.js')
+    await trackInflight(otherRun())
+    mockAppendTaskRun.mockClear()
+    mockCapturePane.mockReturnValue(pane(typed))
+
+    await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+
+    expect(mockSendEnter).not.toHaveBeenCalled()
+    expect(mockInsertRetry).not.toHaveBeenCalled()
+    expect(lostRuns()).toHaveLength(0)
   })
 
   // A run cleared unsent and re-delivered keeps the time of its FIRST fire through every further park.

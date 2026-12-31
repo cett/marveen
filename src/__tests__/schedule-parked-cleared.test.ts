@@ -29,7 +29,7 @@ import {
 } from '../db.js'
 import { useTestDb } from './helpers/with-test-db.js'
 import { paneBoxVerifiedEmpty, stuckInputSignature, type StuckInputState } from '../pane-state.js'
-import { isClearedPrompt, notifyParkedCleared, setParkedClearedHandler, PARKED_SUFFIX_MIN_CHARS, type ParkedClearedHandler } from '../web/parked-cleared.js'
+import { isClearedPrompt, isUnprovenTail, notifyParkedCleared,setParkedClearedHandler, PARKED_SUFFIX_MIN_CHARS, type ParkedClearedHandler } from '../web/parked-cleared.js'
 import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 import { withSessionSendLock } from '../web/session-send-lock.js'
 
@@ -91,16 +91,38 @@ describe('isClearedPrompt', () => {
     expect(isClearedPrompt(wrapped(TYPED, 17).join('\n'), TYPED, MARKER)).toBe(true)
   })
 
-  it('matches a long visible END of the prompt whose head with the marker is gone', () => {
+  it('does not take a long END without the marker for proof: the head may have been submitted', () => {
     const tail = TYPED.slice(-300)
     expect(tail).not.toContain(MARKER)
-    expect(isClearedPrompt(tail, TYPED, MARKER)).toBe(true)
+    expect(isClearedPrompt(tail, TYPED, MARKER)).toBe(false)
+    expect(isUnprovenTail(tail, TYPED, MARKER)).toBe(true)
   })
 
   it('refuses a short end without the marker', () => {
     const tail = TYPED.slice(-40)
     expect(tail.replace(/\s+/g, '').length).toBeLessThan(PARKED_SUFFIX_MIN_CHARS)
     expect(isClearedPrompt(tail, TYPED, MARKER)).toBe(false)
+    expect(isUnprovenTail(tail, TYPED, MARKER)).toBe(false)
+  })
+
+  it('takes a part for proof only when it covers the whole marker, up to the exact edges', () => {
+    const at = TYPED.indexOf(MARKER)
+    const end = at + MARKER.length
+    expect(isClearedPrompt(TYPED.slice(at), TYPED, MARKER)).toBe(true)
+    expect(isClearedPrompt(TYPED.slice(0, end), TYPED, MARKER)).toBe(true)
+    expect(isClearedPrompt(TYPED.slice(at + 1), TYPED, MARKER)).toBe(false)
+    expect(isClearedPrompt(TYPED.slice(0, end - 1), TYPED, MARKER)).toBe(false)
+    expect(isUnprovenTail(TYPED.slice(at + 1), TYPED, MARKER)).toBe(true)
+    expect(isUnprovenTail(TYPED.slice(at), TYPED, MARKER)).toBe(false)
+  })
+
+  it('does not count a later copy of the marker in the body', () => {
+    const repeated = `${TYPED} Reminder: ${MARKER} ${FILLER}`
+    const tail = repeated.slice(repeated.lastIndexOf(MARKER) - 100)
+    expect(tail).toContain(MARKER)
+    expect(isClearedPrompt(tail, repeated, MARKER)).toBe(false)
+    expect(isUnprovenTail(tail, repeated, MARKER)).toBe(true)
+    expect(isClearedPrompt(repeated.slice(repeated.lastIndexOf(MARKER), -100), repeated, MARKER)).toBe(false)
   })
 
   it('refuses a long stretch from the middle without the marker', () => {
@@ -119,6 +141,7 @@ describe('isClearedPrompt', () => {
   it('refuses an empty box and an empty prompt', () => {
     expect(isClearedPrompt('   ', TYPED, MARKER)).toBe(false)
     expect(isClearedPrompt(MARKER, '', MARKER)).toBe(false)
+    expect(isClearedPrompt(TYPED.slice(0, 40), TYPED, '')).toBe(false)
   })
 })
 
@@ -220,15 +243,44 @@ describe('requeueClearedScheduledPrompt', () => {
   const sharedTail = (task: string) => `[Utemezett feladat: ${task}] body of ${task}. ${CLOSING}`
   const trackShared = (task: string) => track({ taskName: task, typedPrompt: sharedTail(task), promptMarker: `[Utemezett feladat: ${task}]` })
 
-  it('re-queues only the newest run when the box shows an end that several share', async () => {
+  const unprovenRows = () => dbx.all<{ entity_id: string; detail: string }>(
+    'SELECT entity_id, detail FROM agent_audit_log WHERE action = ?', 'parked_prompt_unproven')
+
+  it('queues nothing for a bare end: the run is recorded lost, with an alert, and keeps its stamp', async () => {
+    await track()
+
+    expect(await requeueClearedScheduledPrompt(SESSION, null, TYPED.slice(-300))).toBe(0)
+
+    expect(await getPendingTaskRetry(TASK, AGENT)).toBeUndefined()
+    expect(await runStatuses()).toEqual(['lost'])
+    expect(Number((await getScheduleFromDb(TASK))!.last_run_at)).toBe(FIRED_AT)
+    expect(listInflightEntries()).toHaveLength(0)
+    const rows = await unprovenRows()
+    expect(rows.map((r) => r.entity_id)).toEqual([TASK])
+    expect(JSON.parse(rows[0].detail)).toMatchObject({ reason: 'cleared-tail' })
+  })
+
+  it('queues nothing for an end that several runs share, and records only the newest lost', async () => {
     await trackShared(TASK)
     await trackShared('task-b')
 
-    expect(await requeueClearedScheduledPrompt(SESSION, null, CLOSING)).toBe(1)
+    expect(await requeueClearedScheduledPrompt(SESSION, null, CLOSING)).toBe(0)
 
-    expect(await getPendingTaskRetry('task-b', AGENT)).toBeDefined()
+    expect(await getPendingTaskRetry('task-b', AGENT)).toBeUndefined()
     expect(await getPendingTaskRetry(TASK, AGENT)).toBeUndefined()
+    expect((await unprovenRows()).map((r) => r.entity_id)).toEqual(['task-b'])
     expect(listInflightEntries().map((e) => e.taskName)).toEqual([TASK])
+  })
+
+  it('re-queues the run the box names, also when it is not the newest', async () => {
+    await trackShared(TASK)
+    await trackShared('task-b')
+
+    expect(await requeueClearedScheduledPrompt(SESSION, null, sharedTail(TASK).slice(0, 80))).toBe(1)
+
+    expect(await getPendingTaskRetry(TASK, AGENT)).toBeDefined()
+    expect(listInflightEntries().map((e) => e.taskName)).toEqual(['task-b'])
+    expect(await unprovenRows()).toEqual([])
   })
 
   it('re-queues every run whose whole prompt sat in the box', async () => {

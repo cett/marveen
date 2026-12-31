@@ -13,7 +13,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### A scheduled prompt stuck in the input box is no longer lost
 
-- **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. When several runs end with the same text, only the latest one is queued again, so a finished run does not start twice.
+- **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
 - **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
 
 ### Provider API keys stay out of the process list
