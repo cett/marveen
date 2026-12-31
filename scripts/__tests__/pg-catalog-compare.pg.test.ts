@@ -475,6 +475,80 @@ describe('reading and the command line', () => {
   }, 120_000)
 })
 
+// The sequence-position switch (--ignore-sequence-positions) on real catalogs, both directions. OFF by default: a moved
+// position is red, in the library and on the command line. ON: the position is not compared, and the run names the sequence
+// on the side that moved it (A or B) and is not a full match (exit 3). A definition is still red with the switch on.
+describe('sequence-position switch on real catalogs: off by default, on lists the moved side', () => {
+  const movedSequence = async (): Promise<string> => {
+    const [seq] = await adminQuery<{ s: string }>(ADMIN, A, `
+      SELECT sequencename AS s FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL ORDER BY 1 LIMIT 1`)
+    expect(seq, 'a sequence that has been called on A').toBeDefined()
+    return seq!.s
+  }
+  const runCli = (urlA: string, urlB: string, extra: string[] = []) => {
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    return spawnSync('npx', ['tsx', script, ...extra], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: urlA, CATALOG_COMPARE_B_URL: urlB, CATALOG_COMPARE_RENAMES: EMPTY_MAP },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+  }
+
+  it('OFF (the default): a position moved on B is red in the library, and the command line exits 1 naming the sequence', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-off-b')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyB(c.report, 'sequences')).toContain(`sequence public.${seq}`)
+    expect(c.report.positionsNotCompared).toEqual([])
+    const r = runCli(at(A), at(b))
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(1)
+    expect(r.stdout).toContain(`public.${seq}`)
+    expect(r.stdout).not.toContain('POSITIONS NOT COMPARED')
+  }, 180_000)
+
+  it('ON, moved on B: the position is not compared, the run names "B sequence", and the command line exits 3 as not a full match', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-on-b')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(A), at(b), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(true)
+    // the switch lists every sequence row it did not compare, on both sides: the moved one is among them
+    expect(c.report.positionsNotCompared).toContain(`B sequence public.${seq}`)
+    expect(c.report.positionsNotCompared.every((p) => /^[AB] sequence public\./.test(p))).toBe(true)
+    const r = runCli(at(A), at(b), ['--ignore-sequence-positions'])
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(3)
+    expect(r.stdout).toContain(`B sequence public.${seq}`)
+    expect(r.stdout).toContain('RESULT: OK, SEQUENCE POSITIONS NOT COMPARED (not a full match)')
+    expect(r.stdout).not.toContain('RESULT: OK\n')
+    expect(out).not.toContain(`:${REAL_PASSWORD}@`)
+  }, 180_000)
+
+  it('ON, moved on A (the copy is the first side): the run names "A sequence", so both directions are listed', async () => {
+    const seq = await movedSequence()
+    const a = await copyOfB('ctl-switch-on-a')
+    await runOn(a, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(a), at(B), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(true)
+    expect(c.report.positionsNotCompared).toContain(`A sequence public.${seq}`)
+    expect(c.report.positionsNotCompared.every((p) => /^[AB] sequence public\./.test(p))).toBe(true)
+  }, 180_000)
+
+  it('ON does not hide a definition: a policy removed from B stays red with the switch on', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-on-def')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const [pol] = await adminQuery<{ p: string; t: string }>(ADMIN, A, `
+      SELECT policyname AS p, tablename AS t FROM pg_policies WHERE schemaname = 'public' ORDER BY 1 LIMIT 1`)
+    expect(pol, 'a policy on A').toBeDefined()
+    await runOn(b, `DROP POLICY ${q(pol!.p)} ON ${q(pol!.t)}`)
+    const c = await compareDatabases(at(A), at(b), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(false)
+  }, 180_000)
+})
+
 // The catalog-only switch: a role with no SELECT on any TABLE compares the catalogs and reads no table row. The sequence
 // positions are read too (pg_sequence_last_value), which needs SELECT on the SEQUENCES: the probe gets that, and a second
 // role without it must be refused loudly, not skipped. The probe's password is NOT its name, so the bare password is a
