@@ -129,8 +129,8 @@ describe('board wiring', () => {
   })
 
   it('the sort choice is persisted and restored, and changing it goes through the filter-change path', () => {
-    expect(kanbanJs).toContain("localStorage.setItem('fleet.kanbanSort', kanbanSort)")
-    expect(kanbanJs).toContain("normalizeKanbanSort(localStorage.getItem('fleet.kanbanSort'))")
+    expect(kanbanJs).toContain("storageSet('fleet.kanbanSort', kanbanSort)")
+    expect(kanbanJs).toContain("normalizeKanbanSort(storageGet('fleet.kanbanSort'))")
     expect(kanbanJs).toMatch(/getElementById\('kanbanSort'\)\.addEventListener\('change'[\s\S]*?_kanbanFilterChanged\(\)/)
   })
 

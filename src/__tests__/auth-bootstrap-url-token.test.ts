@@ -18,6 +18,9 @@ const APP = readFileSync(join(__dirname, '../../web/app.js'), 'utf-8')
 const START = APP.indexOf('(() => {\n  const TOKEN_KEY')
 const END = APP.indexOf('\n})()', START) + '\n})()'.length
 const BOOTSTRAP = APP.slice(START, END)
+// The block reads the token through web/modules/storage.js: run the real helpers inside the same vm context, so
+// they see the fake localStorage of each boot.
+const STORAGE = readFileSync(join(__dirname, '../../web/modules/storage.js'), 'utf-8').replace(/^export /gm, '')
 
 const KEY = 'fleet-dashboard-token'
 const SESSION = { authenticated: true, method: 'session', user: 'person-a', login_available: true }
@@ -55,7 +58,7 @@ function boot(opts: { search: string; hash?: string; stored?: string; probe: () 
     window, localStorage, document: { getElementById: () => null }, alert: () => {}, setTimeout,
     URLSearchParams, Headers, Request, console, enrollUnlessSession, adoptUrlTokenUnlessSession,
   })
-  vm.runInContext(BOOTSTRAP, ctx)
+  vm.runInContext(`${STORAGE}\n${BOOTSTRAP}`, ctx)
   return { window, calls, store, replaced }
 }
 

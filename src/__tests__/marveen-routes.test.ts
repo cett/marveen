@@ -178,6 +178,9 @@ describe('tryHandleMarveen', () => {
   })
 
   it('GET /api/main-agent/avatar returns 404 when no avatar file exists', async () => {
+    // The mocked store is a fixed path: a file left by an interrupted run must not decide this cell.
+    const { rmSync } = require('node:fs') // eslint-disable-line @typescript-eslint/no-require-imports
+    rmSync('/tmp/marveen-test/store', { recursive: true, force: true })
     const { ctx, out } = makeCtx('GET', '/api/main-agent/avatar')
     expect(await tryHandleMarveen(ctx, '/tmp/webdir-no-avatars')).toBe(true)
     expect(out.status).toBe(404)
