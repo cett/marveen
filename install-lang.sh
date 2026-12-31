@@ -41,7 +41,11 @@ main_agent_id_for() {
   local bot_name="$1" env_file="$2" existing
   if [ -f "$env_file" ]; then
     existing="$(env_bare_value MAIN_AGENT_ID "$env_file")"
-    printf '%s' "${existing:-marveen}"
+    existing="${existing:-marveen}"
+    # The kept id keys the units, the paths and the sed replacements. A value outside the slug alphabet is refused,
+    # not rewritten: a rewrite would be a second identity under the same install.
+    [[ "$existing" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
+    printf '%s' "$existing"
     return 0
   fi
   python3 - "$bot_name" <<'PYEOF'
@@ -219,6 +223,8 @@ _t() {
     hu:macos.agent_id_info) echo "  Ügynök belső azonosító: " ;;
     en:bot_name_invalid) echo "The bot name contains a character the installer cannot write safely (quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or a line break). Pick another name and run the installer again." ;;
     hu:bot_name_invalid) echo "A bot neve olyan karaktert tartalmaz (idézőjel, aposztróf, kisebb- vagy nagyobb jel, és-jel, dollárjel, visszacsatoló aposztróf, backslash vagy sortörés), amit a telepítő nem tud biztonságosan kiírni. Válassz másik nevet, és futtasd újra a telepítőt." ;;
+    en:main_agent_id_invalid) echo "The MAIN_AGENT_ID in .env has a character the installer does not accept (letters, digits, dash, underscore; starts with a letter or digit). Fix that line by hand and run the installer again; it is not rewritten." ;;
+    hu:main_agent_id_invalid) echo "A .env MAIN_AGENT_ID sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (betű, szám, kötőjel, aláhúzás; betűvel vagy számmal kezdődik). Javítsd kézzel ezt a sort, és futtasd újra; a telepítő nem írja át." ;;
     en:macos.npm_done) echo "npm packages installed" ;;
     hu:macos.npm_done) echo "npm csomagok telepítve" ;;
     en:macos.building) echo "  Building..." ;;

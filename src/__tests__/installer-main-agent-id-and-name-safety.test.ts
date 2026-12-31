@@ -102,6 +102,25 @@ describe('MAIN_AGENT_ID for a run', () => {
     })
   })
 
+  it('a kept MAIN_AGENT_ID outside the id alphabet is refused, and the .env value is not rewritten', () => {
+    for (const value of ['a/b', '../x', 'a<b', 'a&b', 'a;b', 'a b', '-a']) {
+      withEnvFile(`MAIN_AGENT_ID=${value}\n`, (f) => {
+        const r = bash(`${SOURCE}; main_agent_id_for "$NAME" "$ENVF"`, { NAME: 'Renamed Bot', ENVF: f })
+        expect(r.status, value).not.toBe(0)
+        expect(r.stdout, value).toBe('')
+        expect(readFileSync(f, 'utf-8'), value).toBe(`MAIN_AGENT_ID=${value}\n`)
+      })
+    }
+  })
+
+  it('both installers stop with the clear message when the kept id is refused', () => {
+    for (const file of INSTALLERS) {
+      const text = readFileSync(join(ROOT, file), 'utf-8')
+      expect(text, file).toContain('|| fail "$(_t main_agent_id_invalid)"')
+    }
+    expect(run(`${SOURCE}; MARVEEN_LANG=en _t main_agent_id_invalid`)).toContain('not rewritten')
+  })
+
   it('the unit key (SERVICE_ID) follows the kept id, as both installers set it', () => {
     withEnvFile('MAIN_AGENT_ID=agent-a\n', (f) => {
       const out = run(`${SOURCE}; MAIN_AGENT_ID="$(main_agent_id_for "$NAME" "$ENVF")"; SERVICE_ID="$MAIN_AGENT_ID"; printf '%s' "$SERVICE_ID"`, {

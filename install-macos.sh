@@ -704,7 +704,7 @@ BOT_NAME_SED="$(sed_escape_value "$BOT_NAME")"
 # The ASCII slug the backend uses everywhere (tmux sessions, plist labels, DB
 # agent_id, API routing). An existing install keeps its own id whatever the name
 # is now; only a fresh install derives it from the name (see main_agent_id_for).
-MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")"
+MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t main_agent_id_invalid)"
 if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
