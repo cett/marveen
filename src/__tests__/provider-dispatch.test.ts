@@ -11,7 +11,8 @@ vi.mock('../config.js', async (importOriginal) => {
   return { ...actual, OLLAMA_URL: 'http://localhost:11434' }
 })
 
-import { buildProviderEnv } from '../web/provider-dispatch.js'
+import { buildProviderEnv, providerKeyVaultId } from '../web/provider-dispatch.js'
+import { readAndRemoveSecretExport } from '../web/runtime-secret-file.js'
 import { getSecret } from '../web/vault.js'
 
 const mockGetSecret = vi.mocked(getSecret)
@@ -67,55 +68,52 @@ describe('buildProviderEnv', () => {
   })
 
   describe('Deepseek models', () => {
-    it('sets the Deepseek base URL and API key from vault', () => {
-      mockGetSecret.mockReturnValue('dskey-abc123')
-      const env = buildProviderEnv('deepseek-v3')
-      expect(env).toContain('export ANTHROPIC_AUTH_TOKEN="dskey-abc123"')
+    it('reads the Deepseek key from the runtime secret file and removes it, never inlining the value', () => {
+      const env = buildProviderEnv('deepseek-v3', '/store/runtime-secrets/agent/a.provider')
+      expect(env).toContain(readAndRemoveSecretExport('ANTHROPIC_AUTH_TOKEN', '/store/runtime-secrets/agent/a.provider'))
       expect(env).toContain('export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic')
       expect(env).toContain("export ANTHROPIC_MODEL='deepseek-v3'")
       expect(env.endsWith(' && ')).toBe(true)
     })
 
-    it('uses an empty key when vault returns null', () => {
-      mockGetSecret.mockReturnValue(null)
-      const env = buildProviderEnv('deepseek-coder')
+    it('uses an empty key when no key file is given', () => {
+      const env = buildProviderEnv('deepseek-coder', null)
       expect(env).toContain('export ANTHROPIC_AUTH_TOKEN=""')
     })
 
-    it('fetches DEEPSEEK_API_KEY from vault', () => {
-      mockGetSecret.mockReturnValue('key')
-      buildProviderEnv('deepseek-v4-pro')
-      expect(mockGetSecret).toHaveBeenCalledWith('DEEPSEEK_API_KEY')
+    it('maps Deepseek models to the DEEPSEEK_API_KEY vault entry', () => {
+      expect(providerKeyVaultId('deepseek-v4-pro')).toBe('DEEPSEEK_API_KEY')
     })
   })
 
   describe('OpenRouter models', () => {
-    it('sets the OpenRouter base URL and key from vault', () => {
-      mockGetSecret.mockReturnValue('orkey-xyz')
-      const env = buildProviderEnv('anthropic/claude-opus-5')
-      expect(env).toContain('export ANTHROPIC_AUTH_TOKEN="orkey-xyz"')
+    it('reads the OpenRouter key from the runtime secret file and removes it', () => {
+      const env = buildProviderEnv('anthropic/claude-opus-5', '/store/runtime-secrets/agent/a.provider')
+      expect(env).toContain(readAndRemoveSecretExport('ANTHROPIC_AUTH_TOKEN', '/store/runtime-secrets/agent/a.provider'))
       expect(env).toContain('export ANTHROPIC_BASE_URL=https://openrouter.ai/api')
       expect(env).toContain("export ANTHROPIC_MODEL='anthropic/claude-opus-5'")
       expect(env.endsWith(' && ')).toBe(true)
     })
 
-    it('fetches openrouter-fleet-key from vault', () => {
-      mockGetSecret.mockReturnValue('k')
-      buildProviderEnv('meta-llama/llama-3-70b')
-      expect(mockGetSecret).toHaveBeenCalledWith('openrouter-fleet-key')
+    it('maps OpenRouter models to the openrouter-fleet-key vault entry', () => {
+      expect(providerKeyVaultId('meta-llama/llama-3-70b')).toBe('openrouter-fleet-key')
     })
 
     it('treats provider/model with slash as OpenRouter, not Ollama', () => {
-      mockGetSecret.mockReturnValue('k')
-      const env = buildProviderEnv('mistralai/mistral-large')
+      const env = buildProviderEnv('mistralai/mistral-large', null)
       expect(env).toContain('openrouter.ai')
       expect(env).not.toContain('localhost:11434')
     })
 
-    it('uses empty key when vault returns null', () => {
-      mockGetSecret.mockReturnValue(null)
-      const env = buildProviderEnv('openai/gpt-4o')
+    it('uses empty key when no key file is given', () => {
+      const env = buildProviderEnv('openai/gpt-4o', null)
       expect(env).toContain('export ANTHROPIC_AUTH_TOKEN=""')
+    })
+
+    it('never puts a key value into the returned string, even with a vault value present', () => {
+      mockGetSecret.mockReturnValue('orkey-xyz')
+      const env = buildProviderEnv('anthropic/claude-opus-5', '/k/file')
+      expect(env).not.toContain('orkey-xyz')
     })
   })
 

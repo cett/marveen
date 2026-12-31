@@ -1,6 +1,6 @@
 {
-  "name": "Marveen Dashboard",
-  "short_name": "Marveen",
+  "name": "Dashboard",
+  "short_name": "Dashboard",
   "description": "AI fleet management dashboard",
   "start_url": "/",
   "display": "standalone",

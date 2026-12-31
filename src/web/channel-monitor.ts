@@ -1126,7 +1126,7 @@ export async function resumeMarveenSession(opts: { byMonitor?: boolean } = {}): 
       logger.warn({ err }, 'resumeMarveenSession: post-respawn modal dismiss failed (continuing)')
     }
 
-    logger.warn({ provider: provider.type }, 'Marveen session respawned with --continue')
+    logger.warn({ provider: provider.type }, 'Main session respawned with --continue')
     // Re-establish /name on the brand-new claude process (the prior session's
     // identity is gone after respawn-pane; channels.sh sets it on a normal
     // start). /remote-control was dropped (the operator no longer uses it).
@@ -1156,7 +1156,7 @@ export async function resumeMarveenSession(opts: { byMonitor?: boolean } = {}): 
     writeRespawnStamp()
     return true
   } catch (err) {
-    logger.error({ err }, 'Marveen session respawn failed')
+    logger.error({ err }, 'Main session respawn failed')
     return false
   }
 }
@@ -1312,7 +1312,7 @@ function respawnMarveenSessionFresh(): boolean {
       fleetToken: hasFleetOauthToken(),
     })
     execFileSync(TMUX, ['respawn-pane', '-k', '-t', MAIN_CHANNELS_SESSION, claudeCmd], { timeout: 15000 })
-    logger.warn({ provider: provider.type }, 'Hard restart: marveen session respawned fresh (no --continue)')
+    logger.warn({ provider: provider.type }, 'Hard restart: main session respawned fresh (no --continue)')
     // Re-establish /name on the fresh process (see note in resumeMarveenSession).
     // scheduleIdentitySetup only schedules delayed timers -> fire-and-forget.
     void scheduleIdentitySetup(MAIN_CHANNELS_SESSION, BOT_NAME)
@@ -1635,7 +1635,7 @@ function checkMainKeepaliveStaleness(): void {
   refreshKeepaliveFromInbound()
 
   // GROUND-TRUTH SHORTCUT (2026-06-01 21:18 incident): if the channel
-  // plugin's bun poller is ALIVE under Marveen's claude pid, the channel
+  // plugin's bun poller is ALIVE under the main agent's claude pid, the channel
   // is healthy by definition -- Telegram traffic CAN reach us. A stale
   // keepalive file with a live poller is just a quiet conversation, NOT
   // deafness. Respawning here would kill the session for nothing (Szabi
@@ -1717,7 +1717,7 @@ async function handleMarveenDown(): Promise<void> {
   }
   if (!marveenDownState) {
     marveenDownState = { downSince: now, stage: 'soft', lastAlertAt: now, softAttempts: 0 }
-    logger.warn({ provider: providerLabel }, 'Marveen channel plugin down -- stage 1 (soft /mcp reconnect, silent)')
+    logger.warn({ provider: providerLabel }, 'Main channel plugin down -- stage 1 (soft /mcp reconnect, silent)')
     // Diagnostic 409 probe (Telegram only). Fire-and-forget so the sync
     // check-loop is not blocked on a network call. Logs explicitly when the
     // upstream returns the orphan-poller's "terminated by other getUpdates
@@ -1759,7 +1759,7 @@ async function handleMarveenDown(): Promise<void> {
     marveenDownState.stage = 'save'
     marveenDownState.stageStartedAt = now
     marveenDownState.lastAlertAt = now
-    logger.warn({ provider: providerLabel }, 'Marveen channel plugin still down -- stage 2 (memory save)')
+    logger.warn({ provider: providerLabel }, 'Main channel plugin still down -- stage 2 (memory save)')
     await triggerMarveenMemorySave()
     return
   }
@@ -1769,7 +1769,7 @@ async function handleMarveenDown(): Promise<void> {
     marveenDownState.stage = 'resume'
     marveenDownState.stageStartedAt = now
     marveenDownState.lastAlertAt = now
-    logger.warn({ provider: providerLabel }, 'Marveen channel plugin still down -- stage 3 (session resume)')
+    logger.warn({ provider: providerLabel }, 'Main channel plugin still down -- stage 3 (session resume)')
     await resumeMarveenSession({ byMonitor: true })
     return
   }
@@ -1779,7 +1779,7 @@ async function handleMarveenDown(): Promise<void> {
     marveenDownState.stage = 'hard'
     marveenDownState.stageStartedAt = now
     marveenDownState.lastAlertAt = now
-    logger.warn({ provider: providerLabel }, 'Marveen channel plugin still down -- stage 4 (hard restart)')
+    logger.warn({ provider: providerLabel }, 'Main channel plugin still down -- stage 4 (hard restart)')
     const svcName = process.platform === 'linux' ? 'systemctl' : 'launchctl'
     const r = hardRestartMarveenChannels()
     monitorMainRespawnAt = Date.now()
@@ -1790,7 +1790,7 @@ async function handleMarveenDown(): Promise<void> {
   if (marveenDownState.stage === 'hard') {
     marveenDownState.stage = 'gave_up'
     marveenDownState.lastAlertAt = now
-    logger.error({ provider: providerLabel }, 'Marveen channel plugin still down after hard restart -- giving up auto-recovery')
+    logger.error({ provider: providerLabel }, 'Main channel plugin still down after hard restart -- giving up auto-recovery')
     const serviceCmd = process.platform === 'linux'
       ? `\`systemctl --user status ${SERVICE_ID}-channels\``
       : `\`launchctl list | grep ${SERVICE_ID}\``
@@ -1813,7 +1813,7 @@ function handleMarveenUp(): void {
     const downedFor = report.downedForSec
     const stage = report.stage
     const providerLabel = getMainAgentProvider()
-    logger.info({ stage, downedFor, provider: providerLabel }, 'Marveen channel plugin recovered')
+    logger.info({ stage, downedFor, provider: providerLabel }, 'Main channel plugin recovered')
     // Owner transparency (2026-07-30, "reggeli leallas"): a resume-stage
     // recovery means the main session was actually respawned -- the owner's
     // in-flight messages may have been dropped, so it must not be silent. Short

@@ -553,9 +553,10 @@ async function initSidebarBrand() {
       // Publish the brand tokens so every t() call ({brand}/{bot}/{agentId})
       // renders the configured names, then re-apply the static i18n so any
       // label painted before this fetch resolved picks up the real brand.
+      const baked = window._brandTokens.brand
       window._brandTokens = {
-        brand: brand || 'Marveen',
-        bot: m.name || brand || 'Marveen',
+        brand: brand || baked,
+        bot: m.name || brand || baked,
         agentId: m.agentId || 'marveen',
       }
       renderStaticI18n()

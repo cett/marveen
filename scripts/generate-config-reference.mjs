@@ -30,7 +30,7 @@ const DESC_PREFIX = 'settings.desc.'
 const NAME_RE = /^[A-Z][A-Z0-9_]*$/
 const REQUIRED = ['key', 'type', 'default', 'module', 'secret', 'requiresRestart']
 // operator, secret, url and switch are operator-facing (documented row by row, env-only); system, test and internal are
-// set by the OS, the test runner or Marveen itself and are listed briefly.
+// set by the OS, the test runner or the system itself and are listed briefly.
 const CLASSES = ['operator', 'secret', 'url', 'switch', 'system', 'test', 'internal']
 const ENV_ONLY_CLASSES = ['operator', 'secret', 'url', 'switch']
 
@@ -53,7 +53,7 @@ function topLevelConsts(ts, sf) {
   return consts
 }
 
-function literalValue(ts, node, consts, where, depth = 0) {
+function literalValue(ts, node, consts, where, product = null, depth = 0) {
   if (depth > 5) throw new Error(`${where}: constant chain too deep`)
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
   if (ts.isNumericLiteral(node)) return Number(node.text)
@@ -62,8 +62,11 @@ function literalValue(ts, node, consts, where, depth = 0) {
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand)) {
     return -Number(node.operand.text)
   }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.map((e) => literalValue(ts, e, consts, where, depth + 1))
-  if (ts.isIdentifier(node) && consts.has(node.text)) return literalValue(ts, consts.get(node.text), consts, where, depth + 1)
+  if (ts.isArrayLiteralExpression(node)) return node.elements.map((e) => literalValue(ts, e, consts, where, product, depth + 1))
+  if (ts.isIdentifier(node) && consts.has(node.text)) return literalValue(ts, consts.get(node.text), consts, where, product, depth + 1)
+  // PRODUCT.<field> is src/product.ts, whose values are those of product.json.
+  if (product && ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'PRODUCT'
+    && Object.hasOwn(product, node.name.text)) return product[node.name.text]
   throw new Error(`${where}: only literal values are allowed in the registry`)
 }
 
@@ -74,7 +77,7 @@ function propName(ts, name) {
 
 // ---- the registry ------------------------------------------------------------------------------------------------
 
-export function parseRegistry(ts, text, file = REGISTRY_FILE) {
+export function parseRegistry(ts, text, file = REGISTRY_FILE, product = null) {
   const sf = parseFile(ts, file, text)
   const consts = topLevelConsts(ts, sf)
   let array = null
@@ -96,7 +99,7 @@ export function parseRegistry(ts, text, file = REGISTRY_FILE) {
       if (!ts.isPropertyAssignment(p)) throw new Error(`${file}: registry entries take plain properties only`)
       const name = propName(ts, p.name)
       if (name === null) throw new Error(`${file}: property name must be an identifier or a string`)
-      raw[name] = literalValue(ts, p.initializer, consts, `${file} ${raw.key ?? '?'}.${name}`)
+      raw[name] = literalValue(ts, p.initializer, consts, `${file} ${raw.key ?? '?'}.${name}`, product)
     }
     for (const f of REQUIRED) {
       if (raw[f] === undefined) throw new Error(`${file}: entry ${raw.key ?? '?'} has no ${f}`)
@@ -315,7 +318,10 @@ export function scanScripts(root, extraNames = []) {
 }
 
 export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
-  const registry = parseRegistry(ts, readFileSync(path.join(root, REGISTRY_FILE), 'utf-8'))
+  // Without the file a registry that names PRODUCT is refused below, one that does not needs no product.
+  const productFile = path.join(root, 'product.json')
+  const product = existsSync(productFile) ? JSON.parse(readFileSync(productFile, 'utf-8')) : null
+  const registry = parseRegistry(ts, readFileSync(path.join(root, REGISTRY_FILE), 'utf-8'), REGISTRY_FILE, product)
   const english = parseEnglish(ts, readFileSync(path.join(root, ENGLISH_FILE), 'utf-8'))
   const exceptions = readExceptions(root)
   const scan = scanRepo(ts, root)
@@ -497,7 +503,7 @@ export function render(model) {
   out.push('')
   out.push('## System, test and internal variables')
   out.push('')
-  out.push('Set by the operating system, the test runner or Marveen itself. Not operator settings; listed so that every read has a reason.')
+  out.push('Set by the operating system, the test runner or the system itself. Not operator settings; listed so that every read has a reason.')
   out.push('')
   if (shortList.length) {
     out.push('| Name | Class | Reason | Read in |')

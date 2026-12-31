@@ -129,7 +129,7 @@ export async function openAgentDetail(agentName) {
   // Process control (the restart button is synced there too)
   updateProcessControl(currentAgent)
 
-  // Restore editable Settings (Marveen detail flips this to read-only).
+  // Restore editable Settings (the main agent's detail flips this to read-only).
   applyMarveenReadonlyMode(false)
 
   // Delete button (restore visibility for normal agents)
@@ -172,7 +172,7 @@ export async function openAgentDetail(agentName) {
       const objectUrl = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = objectUrl
-      a.download = `marveen-agent-${name}.tar.gz`
+      a.download = `fleet-agent-${name}.tar.gz`
       document.body.appendChild(a)
       a.click()
       a.remove()
@@ -938,7 +938,7 @@ if (exportAllAgentsBtn) {
       const objectUrl = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = objectUrl
-      a.download = 'marveen-fleet.tar.gz'
+      a.download = 'fleet-export.tar.gz'
       document.body.appendChild(a)
       a.click()
       a.remove()
