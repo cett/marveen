@@ -30,8 +30,9 @@ SETUP="$ROOT/install"
 mkdir -p "$SETUP/scripts/lib" "$SETUP/store" "$SETUP/secrets"
 # the test HOME: its own, empty, never the runner's (a real HOME can hold files the backup archives, or none)
 mkdir -p "$ROOT/home"
+. "$SRC/__tests__/pg-client-stubs.sh"; install_pg_stubs "$SETUP" "$ROOT/home"
 printf '[]\n' > "$SETUP/scheduled-tasks.json"
-cp "$SRC/backup.sh" "$SRC/verify-restore.sh" "$SRC/pg-configured.sh" "$SETUP/scripts/"
+cp "$SRC/backup.sh" "$SRC/verify-restore.sh" "$SRC/pg-configured.sh" "$SRC/pg-restore-point.sh" "$SETUP/scripts/"
 cp "$SRC/lib/portable.sh" "$SETUP/scripts/lib/" 2>/dev/null || true
 printf 'placeholder of an old SQLite database\n' > "$SETUP/store/claudeclaw.db"
 
@@ -40,7 +41,7 @@ printf 'placeholder of an old SQLite database\n' > "$SETUP/store/claudeclaw.db"
 run_in() {
   local layer="$1" script="$2"
   shift 2
-  local envs=(PATH="$PATH" HOME="$ROOT/home" BACKUP_SECURITY_BIN=/usr/bin/false)
+  local envs=(PATH="$PATH" HOME="$ROOT/home" PG_DRILL_BIN_DIR="$SETUP/pgbin" BACKUP_SECURITY_BIN=/usr/bin/false)
   rm -f "$SETUP/.env"
   case "$layer" in
     mount) printf '%s\n' "$URL" > "$SETUP/secrets/MARVEEN_PG_URL"; envs+=(SECRET_MOUNT_DIR="$SETUP/secrets") ;;

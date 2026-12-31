@@ -29,6 +29,14 @@ let loadedRetention = null
 // .modal-overlay only becomes visible via the .active class -- [hidden]
 // alone toggles display:none/block but never restores opacity/visibility.
 // Both must be set (see web/modules/audit-log.js for the same pattern).
+// The delete dialog names the archive's database dump when there is one (the dump goes with the archive).
+function showDeleteDump(dumpName) {
+  const dumpLine = document.getElementById('backupsDeleteModalDump')
+  if (!dumpLine) return
+  dumpLine.hidden = !dumpName
+  dumpLine.textContent = dumpName ? `${t('backups.modal.delete.dump')} ${dumpName}` : ''
+}
+
 function openDeleteModal() {
   const m = document.getElementById('backupsDeleteModal')
   if (m) { m.hidden = false; m.classList.add('active') }
@@ -69,7 +77,7 @@ function makeChecksumCell(entry) {
   return td
 }
 
-function makeActionCell(name) {
+function makeActionCell(name, dumpName) {
   const td = document.createElement('td')
   td.style.cssText = 'white-space:nowrap;display:flex;gap:4px'
 
@@ -85,6 +93,7 @@ function makeActionCell(name) {
   deleteBtn.dataset.variant = 'secondary'
   deleteBtn.dataset.size = 'compact'
   deleteBtn.dataset.name = name
+  deleteBtn.dataset.dump = dumpName || ''
   deleteBtn.style.color = 'var(--danger,#e53e3e)'
   deleteBtn.textContent = t('backups.modal.delete.confirm')
 
@@ -116,7 +125,7 @@ function renderTable(backups) {
     tr.appendChild(tdDate)
     tr.appendChild(tdSize)
     tr.appendChild(makeChecksumCell(b))
-    tr.appendChild(makeActionCell(b.name))
+    tr.appendChild(makeActionCell(b.name, b.dump ? b.dump.name : ''))
     tbody.appendChild(tr)
   })
 }
@@ -248,6 +257,7 @@ function wireEvents() {
       pendingDeleteName = deleteBtn.dataset.name
       const desc = document.getElementById('backupsDeleteModalDesc')
       if (desc) desc.textContent = deleteBtn.dataset.name
+      showDeleteDump(deleteBtn.dataset.dump || '')
       openDeleteModal()
     }
   })
