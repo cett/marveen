@@ -236,14 +236,14 @@ A feladat egyszer jön létre, a telepítés első indulásakor ezzel a verzióv
 
 ## Tenant alapcsomag
 
-Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezett feladat, az **alapcsomag**. Jelenleg egyetlen feladatból áll, a `<tenant>-starter-daily-summary` nevű napi összefoglalóból. A mostantól létrehozott tenant magától megkapja, amint kiválasztható hozzá egy ágens: létrehozáskor, ha a tenantnak már van, különben amikor az első ágenst engedélyezik neki a Felhasználók nézeten. Meglévő tenantnál és javításhoz csak globális admin tudja létrehozni, a Felhasználók nézet Tenantok fülén (lásd [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag)); a feladat utána a Feladatok listájában is ott van, mint bármelyik másik. Az automatikusan létrejött feladat is piszkozat és szüneteltetett, mint a kézzel készített, így semmi nem megy ki, amíg valaki meg nem nézte; az admin által törölt feladat nem jön létre újra.
+Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezett feladat, az **alapcsomag**. Jelenleg egyetlen feladatból áll, a `<tenant>-starter-daily-summary` nevű napi összefoglalóból. A mostantól létrehozott tenant magától megkapja, amint kiválasztható hozzá egy ágens: létrehozáskor, ha a tenantnak már van, különben amikor az első ágenst engedélyezik neki a Felhasználók nézeten. Meglévő tenantnál, javításhoz, vagy ha a rendszer nem tud egyedül ágenst választani, csak globális admin tudja létrehozni az **Alapcsomag** gombbal, a Felhasználók nézet Tenantok fülén (lásd [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag)); a feladat utána a Feladatok listájában is ott van, mint bármelyik másik. Az automatikusan létrejött feladat is piszkozat és szüneteltetett, mint a kézzel készített, így semmi nem megy ki, amíg valaki meg nem nézte; az admin által törölt feladat nem jön létre újra.
 
 | Beállítás | Érték |
 |-----------|-------|
 | Típus | Feladat |
 | Ütemezés | naponta 21:30 (a szerver időzónájában) |
 | Nyelv | magyar |
-| Ágens | a tenant fő ágense; ha nincs, az egyetlen a tenantnál engedélyezett ágens; több jelölt esetén az admin választ |
+| Ágens | a tenant fő ágense; ha nincs, az egyetlen a tenantnál engedélyezett ágens (a flotta főágense nem számít, és az sem, amely más tenantot is kiszolgál); több jelölt, vagy egy sem esetén az admin választ a Tenantok fül Alapcsomag panelján |
 | Kezdő állapot | piszkozat, szüneteltetve |
 
 ### Mit csinál a feladat
@@ -254,7 +254,7 @@ Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezet
 4. Egy 5-8 mondatos összefoglalót ír az ágens napi naplójába.
 5. Csatornaüzenet csak akkor megy, ha a futtató Telegram-kézbesítési utasítást adott a feladatnak (lásd lent). Ilyenkor ugyanez a szöveg megy ki sima szövegként, legfeljebb 1500 karakterben.
 
-Szívdobogás típusú feladatot az alapcsomag nem hoz létre.
+Szívdobogás típusú feladatot az alapcsomag nem hoz létre. A backend szabályai (létrehozás, újracélozás, API) a [26 - Fleet](26-fleet.md#tenant-alapcsomag) fejezetben vannak.
 
 ### Aktiválás két lépésben
 
@@ -273,11 +273,11 @@ Az összefoglaló csatornaüzenete csak Telegramon, a tenant saját csevegéseib
 
 - van a tenant és a feladat ágense számára létrehozott Telegram csatorna-kötése (lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)),
 - a kötés magánbeszélgetés (a csoportos csevegések kimaradnak), és
-- ugyanez a csevegés az ágens Telegram engedélyezett listáján is szerepel.
+- ugyanez a csevegés az ágens Telegram engedélyezett listáján is szerepel: ha a tulajdonos már átvette a csatornát, az átvett csevegéslistán, addig az ágens `access.json` fájljának `allowFrom` listájában.
 
-Legfeljebb 3 címzett kap üzenetet. Másik tenant kötése sosem címzett. Ha nincs ilyen kötés, a feladat nem küld üzenetet, az eredmény csak a napi naplóba kerül. Kötést csak admin hozhat létre (tenant-felhasználó nem), ezért a címzettek körét az admin dönti el.
+Legfeljebb 3 címzett kap üzenetet. Másik tenant kötése sosem címzett. Ha nincs ilyen kötés, a feladat nem küld üzenetet, az eredmény csak a napi naplóba kerül. Kötést csak admin hozhat létre (tenant-felhasználó nem), ezért a címzettek körét az admin dönti el. A kötéseket kizárólag az admin API-n keresztül lehet létrehozni és törölni (`PUT` és `DELETE /api/v1/admin/channel-bindings`, lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)), felület nincs hozzájuk. Csatornaként egyelőre csak a Telegram van.
 
-Ez a szabály minden `default`-tól különböző tenant feladatára érvényes, nem csak az alapcsomagéra: korábban az ágens engedélyezett listájának első bejegyzése kapta az eredményt, ami a flotta tulajdonosa is lehetett. A `default` tenant feladatai és a szívdobogások nem változtak.
+Ez a szabály minden `default`-tól különböző tenant feladatára érvényes, nem csak az alapcsomagéra: korábban az ágens engedélyezett listájának első bejegyzése kapta az eredményt, ami a flotta tulajdonosa is lehetett. A `default` tenant feladatai továbbra is az ágens kötött csevegésére mennek, a szívdobogás pedig sosem kap kézbesítési utasítást.
 
 ### Ha a tenant ágense megváltozik
 
@@ -286,6 +286,7 @@ A feladat követi az ágenst:
 - Az Agent-hozzáférés mátrix minden módosítása után a rendszer újraellenőrzi a tenant alapcsomagját. Ha a tenantnak egyértelműen más ágense lett, a feladat az új ágensre kerül, és **visszakerül piszkozat és szüneteltetett állapotba**: újra kell aktiválni és folytatni. Más mezőhöz (prompt, ütemezés, leírás) nem nyúl, a kézi szerkesztések megmaradnak.
 - Ha a feladat ágense már nem szolgálja ki a tenantot, és nincs egyértelmű új, a feladat parkol (piszkozat, szüneteltetve), az ágens változatlan marad, a Tenantok fül Alapcsomag panelje pedig ágens-választást kér.
 - Ha az átállítást nem bejelentkezett admin váltja ki (például a megosztott tokennel hívó ágens), a főágens `[SCHEDULE_REVIEW]` üzenetet kap `retargeted` okkal, a szokásos óránkénti korláttal. A bejelentkezett admin a saját műveletéből tudja, neki nem megy üzenet.
+- Ha egy második ágenst engedélyeznek a tenantnak, az nem helyez át és nem minősít vissza semmit: a feladat marad az eredeti ágensnél, amíg az még kiszolgálja a tenantot és nincs megosztva másik tenanttal.
 
 ### Szerkesztés, törlés, ismételt létrehozás
 

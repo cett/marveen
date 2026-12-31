@@ -175,7 +175,7 @@ Az ütemezett feladatoknak tenant a tulajdonosa (részletek: [06 - Feladatok](06
 
 ### Tenant alapcsomag
 
-Az alapcsomag egy kész ütemezett feladat (napi összefoglaló) egy tenantnak. Hogy mit csinál a feladat, hogyan kell aktiválni és kinek megy a csatornaüzenet: [06 - Feladatok](06-feladatok.md#tenant-alapcsomag). A mostantól létrehozott tenant magától megkapja a feladatot (piszkozatként, szüneteltetve), amint kiválasztható hozzá egy ágens; a gomb a már meglévő tenantokhoz, az ágens kiválasztásához és a feladat javításához való. Ez a szakasz azt írja le, hol van a gomb, és kinek mi érhető el.
+Az alapcsomag egy kész ütemezett feladat (napi összefoglaló) egy tenantnak. Hogy mit csinál a feladat, hogyan kell aktiválni és kinek megy a csatornaüzenet: [06 - Feladatok](06-feladatok.md#tenant-alapcsomag). A backend szabályai (létrehozás, újracélozás, API) a [26 - Fleet](26-fleet.md#tenant-alapcsomag) alatt vannak. Ez a szakasz azt írja le, hol van a gomb, és kinek mi érhető el.
 
 **A gomb helye.** A **Tenantok** fülön minden tenant sorában, az **Agentkezelés** gomb mellett van az **Alapcsomag** gomb (a `default` tenantnál nincs). A gombra kattintva a tenant-lista alatt megnyílik az Alapcsomag panel, amely megmutatja:
 
@@ -183,7 +183,7 @@ Az alapcsomag egy kész ütemezett feladat (napi összefoglaló) egy tenantnak. 
 - a feladat nevét, ágensét, státuszát (piszkozat vagy aktív) és hogy engedélyezett-e;
 - melyik ágenst választaná a rendszer automatikusan (a tenant fő ágense, ennek hiányában az egyetlen engedélyezett ágens).
 
-Az ágens-választó csak akkor jelenik meg, ha a rendszer nem tud egyedül választani (nincs vagy több jelölt van). Olyan ágens nem választható, amely más tenantot is kiszolgál. A gomb neve **Alapcsomag létrehozása**, ha a feladat még nincs meg, egyébként **Ellenőrzés / újracélozás**.
+Az ágens-választó csak akkor jelenik meg, ha a rendszer nem tud egyedül választani (nincs vagy több jelölt van). Olyan ágens nem választható, amely más tenantot is kiszolgál. A gomb neve **Alapcsomag létrehozása**, ha a feladat még nincs meg, egyébként **Ellenőrzés / újracélozás**. A panel az ágens-hozzáférés módosítása után frissül.
 
 **Ismételt megnyomás.** A gomb idempotens: létező feladatot sosem ír felül, és ha semmi nem változott, nem csinál semmit ("Nincs változás"). Ha az ágens megváltozott, újracélozza a feladatot, és visszateszi piszkozat és szüneteltetett állapotba. Ha a feladatot időközben törölték, újra létrehozza.
 
@@ -200,12 +200,12 @@ Az ágens-választó csak akkor jelenik meg, ha a rendszer nem tud egyedül vál
 
 A táblázat mellé:
 
-- A tenant-felhasználó nem látja a gombot és a panelt: nem csak rejtve van, a lap felépítésében sincs ott. Az alapcsomag API-ját is csak admin szerepkör éri el; más szerepkör, az eszközkulcs és a föderációs principal 403-at kap. Ez módtól függetlenül így van (visszaállított shadow módban is), mert az admin-ellenőrzés az útvonalban is él, nem csak a jogosultsági táblában.
+- A tenant-felhasználó nem látja a gombot és a panelt: nem csak rejtve van, a lap felépítésében sincs ott. Az alapcsomag API-ját is csak admin szerepkör éri el; más szerepkör, az eszközkulcs és a föderációs principal 403-at kap. Ez módtól függetlenül így van (visszaállított shadow módban is), mert az admin-ellenőrzés az útvonalban is él, nem csak a jogosultsági táblában. A gomb és a panel csak globális adminnak jelenik meg (ugyanaz a feltétel, mint a Tenantok fül többi vezérlőjénél); ez csak megjelenítés, a védelmet az útvonal-ellenőrzés adja.
 - A tenant-felhasználó a saját tenantja alapcsomag-feladatát a Feladatok listában látja, piszkozat jelvénnyel, amíg nincs aktiválva. Nem aktiválhatja (az aktiváláshoz bejelentkezett admin kell). Az aktiválás utáni Folytatásra az `agent` szerepkör is jogosult, ahogy bármelyik másik feladat szüneteltetésére és folytatására.
 - Ha a tenant-felhasználó szerkeszti az alapcsomag feladatát, rá is a szokásos szabály vonatkozik: élő feladatnál a módosítás újabb jóváhagyást kér (lásd [06 - Feladatok](06-feladatok.md)).
 - A tenant nélküli nem admin fiókot az ütemezés minden végpontja elutasítja, így az alapcsomag feladatát sem látja.
 - A csatornaüzenet címzettjeit nem a felhasználó adja meg: a Telegram csatorna-kötéseket csak admin hozhatja létre (lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)). Aki nem szerepel a tenant kötései között, az az összefoglalót csatornán nem kapja meg, még ha látja is a feladatot.
-- Az alapcsomag feladata és a napi összefoglaló bejegyzése csak a tenant saját adatait használja és írja, a tenant memóriáját a tenant hatókörével olvassa.
+- Az alapcsomag feladata csak a tenant saját memóriáját olvassa, a tenant hatókörével. Összefoglalója az ágens napi naplójába kerül, amelynek nincs tenant-oszlopa (ágens szerint kulcsolt): a napi napló útvonala az ágens tenantján keresztül ellenőrzi a hozzáférést, mint minden tenant-útvonal (lásd [26 - Fleet](26-fleet.md#tenant-alapcsomag)).
 
 ### Külső MCP-szerverek és tenant-izoláció
 

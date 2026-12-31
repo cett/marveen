@@ -236,14 +236,14 @@ The task is created once, the first time an installation starts with this versio
 
 ## Tenant starter pack
 
-Every tenant other than `default` can be given a ready-made scheduled task, the **starter pack**. For now it consists of a single task, a daily summary named `<tenant>-starter-daily-summary`. A tenant created from now on gets it by itself, as soon as an agent can be chosen for it: at creation if the tenant already has one, otherwise when the first agent is enabled for it on the Users view. For an existing tenant, and to repair a task, a global admin creates it on the Tenants tab of the Users view (see [15 - Users](15-users.md#tenant-starter-pack)); after that the task also appears in the Tasks list like any other. An automatically created task is a draft and paused, like one made by hand, so nothing goes out before someone has looked at it; a task an admin deleted is not created again.
+Every tenant other than `default` can be given a ready-made scheduled task, the **starter pack**. For now it consists of a single task, a daily summary named `<tenant>-starter-daily-summary`. A tenant created from now on gets it by itself, as soon as an agent can be chosen for it: at creation if the tenant already has one, otherwise when the first agent is enabled for it on the Users view. For an existing tenant, to repair a task, or to pick the agent when the system cannot choose one, a global admin uses the **Starter pack** button on the Tenants tab of the Users view (see [15 - Users](15-users.md#tenant-starter-pack)); after that the task also appears in the Tasks list like any other. An automatically created task is a draft and paused, like one made by hand, so nothing goes out before someone has looked at it; a task an admin deleted is not created again.
 
 | Setting | Value |
 |---------|-------|
 | Type | Task |
 | Schedule | daily at 21:30 (in the server time zone) |
 | Language | Hungarian |
-| Agent | the tenant's main agent; failing that, the only agent enabled for the tenant; with several candidates the admin picks |
+| Agent | the tenant's main agent; failing that, the only agent enabled for the tenant (the fleet's main agent does not count, and neither does an agent that also serves another tenant); with several candidates, or none, the admin picks one on the Starter pack panel |
 | Initial state | draft, paused |
 
 ### What the task does
@@ -254,7 +254,7 @@ Every tenant other than `default` can be given a ready-made scheduled task, the 
 4. It writes a 5-8 sentence summary to the agent's daily log.
 5. A channel message goes out only when the runner gave the task a Telegram delivery instruction (see below). The same text is then sent as plain text, at most 1500 characters.
 
-The starter pack does not create a heartbeat task.
+The starter pack does not create a heartbeat task. The backend rules (creation, re-aim, the API) are in [26 - Fleet](26-fleet.md#tenant-starter-pack).
 
 ### Activation in two steps
 
@@ -273,11 +273,11 @@ The summary's channel message goes only to Telegram, to the tenant's own chats. 
 
 - a Telegram channel binding exists for the tenant and the task's agent (see [22 - Operations](22-operations.md#tenant-skill-gate)),
 - the binding is a private chat (group chats are left out), and
-- the same chat is also on the agent's Telegram allowlist.
+- the same chat is also on the agent's Telegram allowlist: the adopted chat list once the channel has been adopted, until then the `allowFrom` list of the agent's `access.json`.
 
-At most 3 recipients get the message. Another tenant's binding is never a recipient. With no such binding the task sends no message, and the result goes to the daily log only. Only an admin can create a binding (a tenant user cannot), so the admin decides who the recipients are.
+At most 3 recipients get the message. Another tenant's binding is never a recipient. With no such binding the task sends no message, and the result goes to the daily log only. Only an admin can create a binding (a tenant user cannot), so the admin decides who the recipients are. Bindings are made only through the admin API (`PUT` and `DELETE /api/v1/admin/channel-bindings`, see [22 - Operations](22-operations.md#tenant-skill-gate)); there is no screen for them. For now the only channel is Telegram.
 
-This rule holds for the tasks of every tenant other than `default`, not just the starter pack: the result used to go to the first entry of the agent's allowlist, which could be the fleet owner. Tasks of the `default` tenant and heartbeats are unchanged.
+This rule holds for the tasks of every tenant other than `default`, not just the starter pack: the result used to go to the first entry of the agent's allowlist, which could be the fleet owner. Tasks of the `default` tenant still go to the agent's bound chat, and heartbeats never get a delivery instruction.
 
 ### When the tenant's agent changes
 
@@ -286,6 +286,7 @@ The task follows the agent:
 - After every change in the Agent access matrix the system re-checks the tenant's starter pack. If the tenant now clearly has a different agent, the task moves to the new agent and **returns to draft and paused**: it has to be activated and resumed again. It touches no other field (prompt, schedule, description), so manual edits stay.
 - If the task's agent no longer serves the tenant and no new one is clear, the task is parked (draft, paused), the agent stays as it was, and the Starter pack panel on the Tenants tab asks for an agent.
 - If the move is triggered by someone other than a signed-in admin (for example an agent calling with the shared token), the main agent gets a `[SCHEDULE_REVIEW]` message with the reason `retargeted`, with the usual one-per-hour limit. A signed-in admin knows from their own action, so no message goes out.
+- Enabling a second agent for the tenant moves nothing and demotes nothing: the task stays with its current agent as long as that agent still serves the tenant and is not shared with another tenant.
 
 ### Editing, deleting, creating again
 

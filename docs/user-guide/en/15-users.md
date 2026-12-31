@@ -175,7 +175,7 @@ Scheduled tasks are owned by a tenant (details in [06 - Tasks](06-tasks.md)):
 
 ### Tenant starter pack
 
-The starter pack is a ready-made scheduled task (a daily summary) for a tenant. What the task does, how to activate it and who gets the channel message: [06 - Tasks](06-tasks.md#tenant-starter-pack). A tenant created from now on gets the task by itself (a draft, paused), as soon as an agent can be chosen for it; the button is for tenants that already existed, for choosing the agent and for repairing the task. This section describes where the button is and who can reach what.
+The starter pack is a ready-made scheduled task (a daily summary) for a tenant. What the task does, how to activate it and who gets the channel message: [06 - Tasks](06-tasks.md#tenant-starter-pack). The backend rules (creation, re-aim, the API) are in [26 - Fleet](26-fleet.md#tenant-starter-pack). This section describes where the button is and who can reach what.
 
 **Where the button is.** On the **Tenants** tab, in each tenant's row next to the agent-management button, there is a **Starter pack** button (not on the `default` tenant). Clicking it opens the Starter pack panel below the tenant list. The panel shows:
 
@@ -183,7 +183,7 @@ The starter pack is a ready-made scheduled task (a daily summary) for a tenant. 
 - the task's name, agent, status (draft or live) and whether it is enabled;
 - which agent the system would choose by itself (the tenant's main agent, failing that the only enabled agent).
 
-The agent picker appears only when the system cannot choose on its own (none or several candidates). An agent that also serves another tenant cannot be chosen. The button reads **Create starter pack** when the task does not exist yet, and **Check / re-aim** otherwise.
+The agent picker appears only when the system cannot choose on its own (none or several candidates). An agent that also serves another tenant cannot be chosen. The button reads **Create starter pack** when the task does not exist yet, and **Check / re-aim** otherwise. The panel refreshes after every change in the tenant's agent availability.
 
 **Pressing it again.** The button is idempotent: it never overwrites an existing task, and when nothing changed it does nothing ("Nothing changed"). When the agent changed, it re-aims the task and puts it back to draft and paused. When the task was deleted in the meantime, it creates it again.
 
@@ -200,12 +200,12 @@ The agent picker appears only when the system cannot choose on its own (none or 
 
 Alongside the table:
 
-- A tenant user does not see the button or the panel: it is not merely hidden, it is not in the page at all. The starter-pack API is also reachable only with the admin role; any other role, a device key and a federation principal get 403. That holds whatever the mode (in a rolled-back shadow mode too), because the admin check also lives in the route, not only in the permission table.
+- A tenant user does not see the button or the panel: it is not merely hidden, it is not in the page at all. The starter-pack API is also reachable only with the admin role; any other role, a device key and a federation principal get 403. That holds whatever the mode (in a rolled-back shadow mode too), because the admin check also lives in the route, not only in the permission table. The button and the panel are rendered only for a global admin (the same condition as the rest of the Tenants tab's controls); that is a display rule only, the protection is the route check.
 - A tenant user sees the starter-pack task of their own tenant in the Tasks list, with a draft badge until it is activated. They cannot activate it (activation needs a signed-in admin). Resuming after activation is open to the `agent` role, as pausing and resuming any other task is.
 - When a tenant user edits the starter-pack task, the usual rule applies to them too: for a live task the change asks for re-review (see [06 - Tasks](06-tasks.md)).
 - A non-admin account without a tenant is refused by every schedules endpoint, so it does not see the starter-pack task either.
 - The recipients of the channel message are not set by the user: Telegram channel bindings can only be created by an admin (see [22 - Operations](22-operations.md#tenant-skill-gate)). Someone who is not among the tenant's bindings does not receive the summary on a channel, even if they can see the task.
-- The starter-pack task and its daily-summary entry use and write only the tenant's own data; the tenant's memory is read with the tenant scope.
+- The starter-pack task reads only the tenant's own memory, with the tenant scope. Its summary goes into the agent's daily log, which has no tenant column of its own (it is keyed by agent): the daily-log route checks access through the agent's tenant, as it does for every tenant route (see [26 - Fleet](26-fleet.md#tenant-starter-pack)).
 
 ### External MCP servers and tenant isolation
 
