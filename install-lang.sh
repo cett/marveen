@@ -203,8 +203,9 @@ default_bot_name() {
 # MAIN_AGENT_ID for this run (the id that keys the units, tmux sessions, the DB agent_id and the API routing).
 #  - An install that already has a .env keeps the id in it, whatever the bot name is now: a rename or a changed
 #    default must not mint a second set of units and data.
-#  - An install whose .env has no MAIN_AGENT_ID line keeps the id the code uses by default, "marveen", for the
-#    same reason.
+#  - An install whose .env has no MAIN_AGENT_ID line gets the stock default, the app's own "fleetward", unless the
+#    legacy units of its directory are installed (then the legacy id stays). The id is written into .env by
+#    installer_write_env, so the next run keeps it.
 #  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and the
 #    product name's slug when nothing is left.
 #  - A .env that got LOST is not a fresh install: while "marveen" units are installed for this directory the id stays
@@ -228,7 +229,9 @@ main_agent_id_for() {
   local bot_name="$1" env_file="$2" existing
   if [ -f "$env_file" ]; then
     existing="$(env_bare_value MAIN_AGENT_ID "$env_file")"
-    existing="${existing:-marveen}"
+    if [ -z "$existing" ]; then
+      if _marveen_unit_installed "$(dirname "$env_file")"; then existing=marveen; else existing=fleetward; fi
+    fi
     # The kept id keys the units, the paths and the sed replacements. A value outside the slug alphabet is refused,
     # not rewritten: a rewrite would be a second identity under the same install.
     [[ "$existing" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
@@ -243,7 +246,7 @@ import sys, unicodedata, re
 def slug(value):
     s = unicodedata.normalize('NFKD', value.strip()).encode('ASCII', 'ignore').decode()
     return re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(slug(sys.argv[1]) or slug(sys.argv[2]) or 'marveen')
+print(slug(sys.argv[1]) or slug(sys.argv[2]) or 'fleetward')
 PYEOF
 }
 

@@ -2,7 +2,8 @@
 //
 // 1. MAIN_AGENT_ID is the key of the units, tmux sessions, DB agent_id and API routing. A re-run must keep the id
 //    an install already has, whatever the bot name is now: a rename must not mint a second set of units and data.
-//    An install whose .env has no id keeps the code default "marveen". Only a fresh install derives the id from the name.
+//    An install whose .env has no id gets the app default "fleetward" (a legacy install with units installed keeps its id).
+//    Only a fresh install derives the id from the name.
 // 2. The bot name is written into .env and the generated files, and into sed replacements. A name with a character
 //    that breaks one of those is refused before anything is written; a slash survives the sed replacement.
 import { describe, it, expect, vi } from 'vitest'
@@ -125,16 +126,36 @@ describe('MAIN_AGENT_ID for a run', () => {
     })
   })
 
-  it('an install whose .env has no MAIN_AGENT_ID keeps "marveen", not a slug of the name', () => {
+  it('an install whose .env has no MAIN_AGENT_ID gets the app default "fleetward", not a slug of the name', () => {
     withEnvFile('CHANNEL_PROVIDER=telegram\nBOT_NAME=Renamed Bot\n', (f) => {
+      expect(mainAgentIdFor('Renamed Bot', f)).toBe('fleetward')
+    })
+  })
+
+  it('an install with a blank MAIN_AGENT_ID line gets "fleetward" when no legacy unit is installed', () => {
+    withEnvFile('MAIN_AGENT_ID=\n', (f) => {
+      expect(mainAgentIdFor('Renamed Bot', f)).toBe('fleetward')
+    })
+  })
+
+  it('a running install whose .env has no MAIN_AGENT_ID keeps the legacy id while its legacy units are installed', () => {
+    withEnvFile('CHANNEL_PROVIDER=telegram\nBOT_NAME=Renamed Bot\n', (f) => {
+      installUnit(dirname(f), 'launchd', 'marveen', dirname(f))
       expect(mainAgentIdFor('Renamed Bot', f)).toBe('marveen')
     })
   })
 
-  it('an install with a blank MAIN_AGENT_ID line keeps "marveen"', () => {
-    withEnvFile('MAIN_AGENT_ID=\n', (f) => {
-      expect(mainAgentIdFor('Renamed Bot', f)).toBe('marveen')
-    })
+  it('installer_write_env puts the derived MAIN_AGENT_ID into the .env, so the next run keeps it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'main-agent-write-'))
+    try {
+      run(`${SOURCE}; installer_write_env`, {
+        INSTALL_DIR: dir, HOME: dir, CHANNEL_PROVIDER: 'telegram', BOT_NAME: 'Fleetward', OWNER_NAME: 'Owner',
+        MAIN_AGENT_ID: 'fleetward', SERVICE_ID: 'fleetward', WEB_PORT: '3420', BOT_TOKEN: '', CHAT_ID: '0',
+      })
+      expect(readFileSync(join(dir, '.env'), 'utf-8')).toMatch(/^MAIN_AGENT_ID=fleetward$/m)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('a kept MAIN_AGENT_ID outside the id alphabet is refused, and the .env value is not rewritten', () => {
@@ -214,6 +235,8 @@ describe('both shell installers use the same rules', () => {
       expect(service, file).toBeGreaterThan(derive)
       // The old inline derivation, which re-derived the id from the name on every run, is gone.
       expect(text, file).not.toContain("print(s or 'marveen')")
+      // The "id is not the default" notice compares against the stock default, fleetward (the app's own default).
+      expect(text, file).toContain('if [ "$MAIN_AGENT_ID" != "fleetward" ]; then')
     })
 
     it(`${file}: the name is checked before it is used, and the checked value is the one substituted`, () => {
