@@ -16,8 +16,11 @@
 export const API_V1_PREFIX = '/api/v1'
 export const API_PREFIX = '/api'
 
-/** RFC 8594 Sunset date for the legacy /api/* alias. */
-export const SUNSET_DATE = 'Wed, 31 Dec 2026 23:59:59 GMT'
+/**
+ * RFC 8594 Sunset date for every legacy alias. There is one date: a renamed
+ * path alias uses this constant too.
+ */
+export const SUNSET_DATE = 'Fri, 31 Dec 2027 23:59:59 GMT'
 
 export interface NormalizedPath {
   /** The canonical /api/<resource> path that route handlers consume. */
