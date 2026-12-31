@@ -105,7 +105,7 @@ A `~/.claude/` (felhasználói home) a Claude Code globális konfigurációit ta
 
 ## Adatbázis
 
-Az adatbázis PostgreSQL; a kiszolgáló kapcsolat a `MARVEEN_PG_URL`. A séma a `src/migrations-pg/` könyvtárban lévő sorszámozott SQL fájlokból épül fel. Az elvégzetlen migrációk induláskor a tulajdonosi kapcsolaton (`MARVEEN_PG_MIGRATE_URL`) futnak le; ha ez nincs beállítva, az indítás csak ellenőrzi a sémát, és elmaradt migrációnál leáll. A szerver és a szerepkörök beállítása: `docs/pg-provisioning.md`.
+Az adatbázis PostgreSQL; a kiszolgáló kapcsolat a `FLEET_PG_URL`. A séma a `src/migrations-pg/` könyvtárban lévő sorszámozott SQL fájlokból épül fel. Az elvégzetlen migrációk induláskor a tulajdonosi kapcsolaton (`FLEET_PG_MIGRATE_URL`) futnak le; ha ez nincs beállítva, az indítás csak ellenőrzi a sémát, és elmaradt migrációnál leáll. A szerver és a szerepkörök beállítása: `docs/pg-provisioning.md`.
 
 ### Táblacsoportok
 

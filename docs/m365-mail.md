@@ -26,7 +26,7 @@ The connector cannot check the limit by itself: `verify` only shows that the mai
 ## 2. Credentials file
 
 `fleet-mail-ugyfelkod` in the installation directory (git-ignored). The older name `marveen-mail-ugyfelkod` is
-still read when the new one does not exist. `MARVEEN_MAIL_CREDS` points to another path.
+still read when the new one does not exist. `FLEET_MAIL_CREDS` points to another path.
 
 ```
 TENANT_ID=00000000-0000-0000-0000-000000000000

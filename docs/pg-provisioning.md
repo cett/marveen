@@ -51,8 +51,8 @@ The `vector` extension needs its files installed on the server first; `docs/loca
 
 Two keys matter:
 
-- `MARVEEN_PG_URL`: the serving connection (`marveen_app`). It is required: this build runs on PostgreSQL only, and a process that finds no URL refuses to start (see "Upgrading an install").
-- `MARVEEN_PG_MIGRATE_URL`: the owner connection, used only for the schema step. Absent means the boot checks the schema and never changes it.
+- `FLEET_PG_URL`: the serving connection (`marveen_app`). It is required: this build runs on PostgreSQL only, and a process that finds no URL refuses to start (see "Upgrading an install").
+- `FLEET_PG_MIGRATE_URL`: the owner connection, used only for the schema step. Absent means the boot checks the schema and never changes it.
 
 Each key is resolved through three layers, the first non-empty value wins:
 
@@ -62,13 +62,13 @@ Each key is resolved through three layers, the first non-empty value wins:
 
 Each layer answers one of three ways. A value found wins. A layer that has no value (no file, an empty file, no key) is absent, and the lookup goes on. A layer that exists but cannot be read stops the lookup: the process exits 75 and is started again, and the lower layers are not read, because their URL may name another database. An install that mounts its secrets must set `SECRET_MOUNT_DIR` to the mount: with the variable set, a mount directory that is not ready is unreadable (75). Without it, a missing `/run/secrets` is simply absent, so an install that does not mount secrets and has no URL in `.env` exits 78.
 
-On the macOS install there is no `/run/secrets`, so use `.env` or the environment. Keep `.env` at mode `0600`. `scripts/doctor.sh` fails when the `.env` file that holds either URL has a mode wider than `0600`, and warns when that file also holds the owner URL (`MARVEEN_PG_MIGRATE_URL`).
+On the macOS install there is no `/run/secrets`, so use `.env` or the environment. Keep `.env` at mode `0600`. `scripts/doctor.sh` fails when the `.env` file that holds either URL has a mode wider than `0600`, and warns when that file also holds the owner URL (`FLEET_PG_MIGRATE_URL`).
 
 Put the URL in the secret mount or in the `0600` `.env` file, not only in the environment the process was launched with. A child process that the system starts (for example a scheduled command task, or the CLI through `scripts/with-config.ts`) no longer receives the URL from its parent's environment, so the only layers it can still read are the mount and `.env`. An install that keeps the URL only in the launch environment works for the main process and fails for those children.
 
 ## What the process does with the URLs
 
-At start, before anything spawns a child, the process moves both keys out of its own environment (`capturePgCredentials()`, first step of `ensureConfigSnapshot()`). It also sets `MARVEEN_PG_CONFIGURED=1`, a marker with no value: a child that cannot read the URL then refuses the SQLite-only entry points instead of opening the stale SQLite file. The values are kept in the process for its resolvers, with the same precedence. What this buys and what it does not:
+At start, before anything spawns a child, the process moves both keys out of its own environment (`capturePgCredentials()`, first step of `ensureConfigSnapshot()`). It also sets `FLEET_PG_CONFIGURED=1`, a marker with no value: a child that cannot read the URL then refuses the SQLite-only entry points instead of opening the stale SQLite file. The values are kept in the process for its resolvers, with the same precedence. What this buys and what it does not:
 
 - It keeps the URLs out of the environment of the child processes: the agent sessions, tmux, and the helpers the process starts do not receive them.
 - It does not hide the URLs from a hostile process of the same OS user. The `.env` file is still readable by that user, and the process memory is not protected by a delete. On Linux the initial environment block of a process (`/proc/<pid>/environ`) is also not changed by the delete. This is a child-process and log hygiene measure, not an access boundary.
@@ -84,7 +84,7 @@ Three passwords, each with one home:
 |----------|---------------|----------------|
 | superuser | the cluster's superuser | the password manager only |
 | owner | `marveen_owner` (schema changes only) | the password manager only |
-| shared | `marveen_app`, `marveen_backup`, `marveen_drill` | `MARVEEN_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
+| shared | `marveen_app`, `marveen_backup`, `marveen_drill` | `FLEET_PG_URL` in `.env` (the serving password is in the URL); `~/.pgpass-marveen-backup` and `~/.pgpass-marveen-drill` (both mode `0600`) |
 
 The three roles keep their own rights; only the password is shared. A rotation of the shared password touches three roles and three files, and a partial change makes the nightly dump or the restore drill fail without a visible error, so the change is done in one step (see Rotation). The serving role has no line in `~/.pgpass`: a fourth place to change would be one more chance to miss one.
 
@@ -111,7 +111,7 @@ host    replication  all   ::1/128        scram-sha-256
 
 1. Note the data directory (`SHOW data_directory;`) and copy `pg_hba.conf` to `pg_hba.conf.pre-wall`. The copy is the rollback. The superuser session of step 2 stays open until the reload of step 4 is done.
 2. Connect as the superuser over the local socket while the file still says `trust`. Set the superuser's own password, then `marveen_owner`, then `marveen_app`, `marveen_backup` and `marveen_drill` with the same shared password. Each `\password` prompts; nothing is typed on the command line.
-3. Update the consumers: the `MARVEEN_PG_URL` line in `.env` (the serving role's password in the URL), the backup and drill password files. The owner URL is not written to `.env`; `MARVEEN_PG_MIGRATE_URL` exists only for a migration run and is removed after it.
+3. Update the consumers: the `FLEET_PG_URL` line in `.env` (the serving role's password in the URL), the backup and drill password files. The owner URL is not written to `.env`; `FLEET_PG_MIGRATE_URL` exists only for a migration run and is removed after it.
 4. Change all six rules in `pg_hba.conf` to `scram-sha-256`, then reload at OS level: `pg_ctl -D <data directory> reload`, run as the install's OS user. Do not use `SELECT pg_reload_conf();` here: a new SQL connection asks for the superuser password once the wall is up. A reload changes only new connections.
 5. Restart the dashboard and the coordinator. Their pools hold connections made under `trust`, and a restart is the only way to see a wrong password now, not at the next reconnect.
 6. Run the cutover checklist below.
@@ -121,7 +121,7 @@ host    replication  all   ::1/128        scram-sha-256
 Rotation happens on suspicion or after an incident; there is no calendar. For the shared password, in one window:
 
 1. `\password` for `marveen_app`, `marveen_backup` and `marveen_drill`, with the new password.
-2. Change the three places: `MARVEEN_PG_URL` in `.env`, `~/.pgpass-marveen-backup`, `~/.pgpass-marveen-drill`.
+2. Change the three places: `FLEET_PG_URL` in `.env`, `~/.pgpass-marveen-backup`, `~/.pgpass-marveen-drill`.
 3. Restart the dashboard and the coordinator.
 4. Before closing the window, run one manual dump and one restore drill.
 
@@ -151,9 +151,9 @@ Run in the agreed window, in this order, and stop at the first failure:
 
 The schema step is the only one that changes the database. It runs with the owner connection, once, deliberately (step 4):
 
-1. Set `MARVEEN_PG_MIGRATE_URL` for one start (in `.env` or the environment of that start only).
+1. Set `FLEET_PG_MIGRATE_URL` for one start (in `.env` or the environment of that start only).
 2. Start the process and check the boot.
-3. Remove `MARVEEN_PG_MIGRATE_URL` again and restart, so the serving process runs without the owner credentials.
+3. Remove `FLEET_PG_MIGRATE_URL` again and restart, so the serving process runs without the owner credentials.
 
 The migrations grant the serving role its data rights; this page does not repeat them. The row-level-security migration (0009) creates the `app` schema and its helper functions, grants `marveen_app` DML on every table and sequence (with default privileges for the tables and sequences a later migration adds), and revokes the write rights on `schema_version`, which the serving role only reads. Do not grant table or sequence rights to `marveen_app` by hand: a hand grant on `schema_version` undoes that revoke.
 
@@ -171,7 +171,7 @@ The boot runs in these steps, in this order. A failure names the step:
 - `url`: the URL is set and parses. Only the key name is reported.
 - `pool`: the serving pool connects.
 - `role`: the serving role is one that row-level security binds (not a superuser, no `BYPASSRLS`, owns no table). Checked before and after the schema step.
-- `schema`: with `MARVEEN_PG_MIGRATE_URL` set, the shipped migrations apply through the owner connection (a pool of one, ended before anything is served). Without it, the boot only reads `schema_version` and refuses when a shipped file is not applied.
+- `schema`: with `FLEET_PG_MIGRATE_URL` set, the shipped migrations apply through the owner connection (a pool of one, ended before anything is served). Without it, the boot only reads `schema_version` and refuses when a shipped file is not applied.
 - `preflight`: the server encoding and the extensions the full-text search relies on. Fails closed; a locale warning is reported, not fatal.
 - `caches`: the PostgreSQL backend is switched on and the three synchronous caches are loaded for it.
 
@@ -183,8 +183,8 @@ This build carries no copy tool. An old SQLite install is moved with the tool of
 
 1. Provision PostgreSQL (the steps on this page).
 2. Bring the SQLite install to `last-sqlite-build` (`git checkout last-sqlite-build`, install, build) and start it once, so that its SQLite schema is the one the tool knows. Stop it again.
-3. In that checkout, run the copy (`check`, `copy`, then the `embeddings` stage) as its `docs/pg-copy.md` says, before `MARVEEN_PG_URL` is set on the install. The target database is empty and gets its schema from that checkout, not from this build.
-4. Update to this build and start it once with `MARVEEN_PG_MIGRATE_URL` ("The migration run"), which applies the migrations that came after the tag.
+3. In that checkout, run the copy (`check`, `copy`, then the `embeddings` stage) as its `docs/pg-copy.md` says, before `FLEET_PG_URL` is set on the install. The target database is empty and gets its schema from that checkout, not from this build.
+4. Update to this build and start it once with `FLEET_PG_MIGRATE_URL` ("The migration run"), which applies the migrations that came after the tag.
 
 ## Filling missing search vectors
 
@@ -194,15 +194,15 @@ A memory, a workspace document or an artifact can be left without its search vec
 npx tsx scripts/with-config.ts pg-embeddings-backfill
 ```
 
-It runs as the application role (`MARVEEN_PG_URL`), never changes the schema, and may run while the dashboard is serving. Memories and workspace documents are filled from the stored blob; artifacts are embedded again by the local Ollama (`OLLAMA_URL`). The report on stdout holds counts only: `pending` is an artifact the embedder did not answer for (the next run tries it again), `skipped` a row with a bad blob or an artifact with no text. It refuses when a side table carries a user trigger. Exit codes: `0` done (also with rows left pending), `2` usage or connection error; it takes no argument.
+It runs as the application role (`FLEET_PG_URL`), never changes the schema, and may run while the dashboard is serving. Memories and workspace documents are filled from the stored blob; artifacts are embedded again by the local Ollama (`OLLAMA_URL`). The report on stdout holds counts only: `pending` is an artifact the embedder did not answer for (the next run tries it again), `skipped` a row with a bad blob or an artifact with no text. It refuses when a side table carries a user trigger. Exit codes: `0` done (also with rows left pending), `2` usage or connection error; it takes no argument.
 
 ## Upgrading an install that is still on SQLite
 
-This build does not create or open a SQLite install. With no `MARVEEN_PG_URL` (secret mount, process environment, `.env`) the dashboard and the channel coordinator refuse to start, and that is the same for an install that holds `store/claudeclaw.db` and for a fresh machine. The check runs before any database is touched and uses `stat`, never an open: the SQLite file is byte-identical afterwards and no `-wal` or `-shm` file appears. The message says what the store holds (path, size, date, never the content), that nothing was changed, and what to run:
+This build does not create or open a SQLite install. With no `FLEET_PG_URL` (secret mount, process environment, `.env`) the dashboard and the channel coordinator refuse to start, and that is the same for an install that holds `store/claudeclaw.db` and for a fresh machine. The check runs before any database is touched and uses `stat`, never an open: the SQLite file is byte-identical afterwards and no `-wal` or `-shm` file appears. The message says what the store holds (path, size, date, never the content), that nothing was changed, and what to run:
 
 1. Provision PostgreSQL: the steps on this page.
 2. Move the data: "Moving the data from SQLite" above (the copy tool is in the build tagged `last-sqlite-build`).
-3. Set `MARVEEN_PG_URL` (secret mount, environment, or the `0600` `.env`), then start again.
+3. Set `FLEET_PG_URL` (secret mount, environment, or the `0600` `.env`), then start again.
 
 To stay on SQLite for now, stay on the build tagged `last-sqlite-build`; this build will not run on it.
 
@@ -210,7 +210,7 @@ To stay on SQLite for now, stay on the build tagged `last-sqlite-build`; this bu
 
 **`update.sh`.** After the pull and before the dependency install, build and restart, `scripts/pg-preflight.sh` checks the same facts (URL resolvable, or the store marker present) without opening anything. On a SQLite install it stops, puts the source back on the old commit, prints the message and exits 7; the running service never moves to a build that cannot boot, and the SQLite file is untouched. An `update.sh` that is older than this gate runs its own old code through the pull and never reaches the preflight; for that run the boot refusal above is the net (the service stops with exit 78 and the old data is still on disk).
 
-**A fresh install.** The macOS and Linux installers ask for the serving URL and the owner URL (hidden input, or the environment variables `MARVEEN_PG_URL` and `MARVEEN_PG_MIGRATE_URL`), probe the server (reachable, `vector` and `unaccent` installed, and whether the schema exists yet) and stop with the steps above when it is not ready; the run is resumable. A database without a schema can only be started with the owner URL, so the installers require it then (it is optional, Enter skips, when the schema already exists). The installers do not seed a tenant: on a fresh install the default tenant's `main_agent_id` is NULL (no installer step and no admin tenant route sets it today), and the app uses `MAIN_AGENT_ID` of the `.env` until an operator sets the column. They write the URLs to the `.env` at mode `0600`. They do not install PostgreSQL or pgvector (`docs/local-pgvector.md`) and do not create the roles or the database. Remove the `MARVEEN_PG_MIGRATE_URL` line after the first successful start. The Windows installer fails closed: run the Linux installer inside WSL.
+**A fresh install.** The macOS and Linux installers ask for the serving URL and the owner URL (hidden input, or the environment variables `FLEET_PG_URL` and `FLEET_PG_MIGRATE_URL`), probe the server (reachable, `vector` and `unaccent` installed, and whether the schema exists yet) and stop with the steps above when it is not ready; the run is resumable. A database without a schema can only be started with the owner URL, so the installers require it then (it is optional, Enter skips, when the schema already exists). The installers do not seed a tenant: on a fresh install the default tenant's `main_agent_id` is NULL (no installer step and no admin tenant route sets it today), and the app uses `MAIN_AGENT_ID` of the `.env` until an operator sets the column. They write the URLs to the `.env` at mode `0600`. They do not install PostgreSQL or pgvector (`docs/local-pgvector.md`) and do not create the roles or the database. Remove the `FLEET_PG_MIGRATE_URL` line after the first successful start. The Windows installer fails closed: run the Linux installer inside WSL.
 
 ## After the migration run
 
@@ -285,8 +285,8 @@ Security note: no existing role is widened. `marveen_owner` keeps its attributes
 The channel coordinator (`dist/channel-coordinator.js`, its own launchd unit) is a backfill poller for inbound Telegram updates: it polls only while the native channel is down. It runs on the same backend as the dashboard.
 
 - **The URL** is resolved exactly as the dashboard resolves it (the three layers above). The installer does not copy it anywhere: the state directory `.env` of the coordinator holds the bot token and nothing else, and the launchd plist never holds a URL. Put the URL in the secret mount or the `0600` `.env` of the install and the unit finds it. A layer that is present but cannot be read (a mount that is not ready, a file the process may not read) is not skipped: the coordinator waits about 30 seconds and exits 75, and the unit starts it again; the lower layers are never read in its place, because their URL may name another database. Exit 78 is only for a missing URL.
-- **The role** is the application role (`MARVEEN_PG_URL`), the same as the dashboard, so row-level security applies. The coordinator has no tenant context: every database call it makes runs as one named system job (`channel-coordinator-ingest`).
-- **It never migrates.** On PostgreSQL the coordinator boots with the migration URL switched off, even when `MARVEEN_PG_MIGRATE_URL` (the owner role) is in the `.env`: it only checks that the schema is current. A coordinator that starts before the dashboard on a database that is behind refuses to boot with the step named in the log, and creates no table. The unit's `KeepAlive` starts it again, so it comes up once the dashboard has migrated.
+- **The role** is the application role (`FLEET_PG_URL`), the same as the dashboard, so row-level security applies. The coordinator has no tenant context: every database call it makes runs as one named system job (`channel-coordinator-ingest`).
+- **It never migrates.** On PostgreSQL the coordinator boots with the migration URL switched off, even when `FLEET_PG_MIGRATE_URL` (the owner role) is in the `.env`: it only checks that the schema is current. A coordinator that starts before the dashboard on a database that is behind refuses to boot with the step named in the log, and creates no table. The unit's `KeepAlive` starts it again, so it comes up once the dashboard has migrated.
 - **Without a URL** it refuses to start (exit 78), like the dashboard; it never opens the SQLite file. The code that opened it (`initProcessDatabase()`) stays in `db/connection.ts` for the tests and is not an install entry point.
 - **Who is let in.** The coordinator drops every update whose sender is not in the access list of the native Telegram plugin (`access.json` in `TELEGRAM_STATE_DIR`, default `~/.claude/channels/telegram`: `allowFrom` for a DM, `groups` for a group, `dmPolicy: "disabled"` lets nothing in). The list is read on every batch, so a change applies without a restart, and it is the one list: there is no second one in the database. A dropped update writes nothing, is handed off to nobody, and is not answered: there is NO pairing reply, and the coordinator never writes the file. A missing, unreadable or malformed list lets nothing through (one log line per failure), and it is no verdict on the sender: the update is not settled, so the poll offset does not move, the batch waits with the loop's backoff like at a failed insert (no poison limit applies), and the message is asked for again and passes once the list is readable (a plugin that rewrites the file, or a half-written JSON, delays the owner's message and does not lose it). When the list has been closed for ten minutes without a good read in between, the owner gets ONE alert (the text names the minutes, not the file); a good read resets it, and the next outage alerts again. Telegram drops an update it has not seen confirmed after about a day, so the alert is the time to fix the list. A sender that is simply not on a readable list is different: the update is settled (not asked for again). The stored events of a sender that is not listed are closed as failed; with an unreadable list they stay pending. EVERY message of a configured group passes, from every member the group's list allows, WITHOUT the mention check the plugin applies (the coordinator cannot judge a mention from a stored row): configure only groups whose every message the main agent may see, the body stays untrusted. If the plugin runs with another `TELEGRAM_STATE_DIR`, give the coordinator unit the same variable.
 - **Tenants.** Every row the coordinator writes belongs to the default tenant: all coordinator rows belong to the default tenant; another tenant's user on the same bot is not handled by this process. `incoming_events` and `poll_offset` have no tenant column; the handoff row in `agent_messages` carries the default tenant as an explicit value.
@@ -296,7 +296,7 @@ The channel coordinator (`dist/channel-coordinator.js`, its own launchd unit) is
 
 The tmux server that runs the agent sessions keeps the environment of whichever process started it. After the first deploy with the URL scrub, restart the tmux server once (restart the agent sessions), or the old server keeps passing the keys to new sessions.
 
-The override `MARVEEN_PG_ALLOW_NEWER_DATABASE=1` lets the process start on a database that is newer than the build (after a rollback). It is read from the process environment only, never from the `.env` file or the secret mount. With it on, nothing is migrated and every boot logs a warning; the state is shown at the admin endpoint `GET /api/admin/pg-runtime-status`. Turn it off again once the build matches the database. The marker `MARVEEN_PG_CONFIGURED` is inherited the same way: if you later switch the install back to SQLite (the URL removed), a long-lived tmux server still passes the marker, so new sessions refuse to open SQLite until the tmux server is restarted.
+The override `FLEET_PG_ALLOW_NEWER_DATABASE=1` lets the process start on a database that is newer than the build (after a rollback). It is read from the process environment only, never from the `.env` file or the secret mount. With it on, nothing is migrated and every boot logs a warning; the state is shown at the admin endpoint `GET /api/admin/pg-runtime-status`. Turn it off again once the build matches the database. The marker `FLEET_PG_CONFIGURED` is inherited the same way: if you later switch the install back to SQLite (the URL removed), a long-lived tmux server still passes the marker, so new sessions refuse to open SQLite until the tmux server is restarted.
 
 ## A fresh restore point before a risky change
 
