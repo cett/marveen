@@ -1,11 +1,12 @@
 // Split from the former monolithic src/db.ts (see db/index.ts for the
 // re-export surface and boot orchestration).
 
-import { moveOwnSkillsToHomeTenant } from './agents.js'
+import { lockAgentBindings, moveOwnSkillsToHomeTenant } from './agents.js'
 import { dbx, type SqlOps } from './facade.js'
 import { forNoKeyUpdate, forUpdate, groupConcatDistinct, likeNoCase, orderBytes, searchNoCase, orderNoCase } from './dialect.js'
 import { likeContains } from './like.js'
 import { Memory, MemoryVersion } from './memory.js'
+import { MAIN_AGENT_ID } from '../config.js'
 import { DashboardUser, DashboardUserPublic, lockAdminRows } from './sessions.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { assertTenantForRole, isBlankTenant, roleNeedsTenant, TENANTLESS_ROLES_SQL_LIST } from './user-tenant-rule.js'
@@ -482,6 +483,8 @@ export async function updateTenant(id: string, patch: { display_name?: string; d
   // without it two overlapping updates both decide on the same stale main_agent_id, and a change back to the
   // stale value skips the context drop although the main agent did change.
   return dbx.tx(async (tx): Promise<Tenant | null> => {
+    // The main agent is a tenant-agent binding too: before the row lock (see lockAgentBindings).
+    if (patch.main_agent_id !== undefined) await lockAgentBindings(tx)
     const existing = await tx.get<Tenant>(`SELECT * FROM tenants WHERE id = ? ${forUpdate()}`, id)
     if (!existing) return null
     if (fields.length === 0) return existing
@@ -559,7 +562,8 @@ export interface TenantDeleteResult {
 // Permanently delete a tenant and all its associated data.
 // Deletion order respects FK constraints and audit requirements:
 //   1. Reject pending approvals first (before dashboard_users are gone).
-//   2. Revoke api_tokens (tombstone: kept for access-history audit, revoked_at set).
+//   2. Revoke api_tokens (tombstone: kept for access-history audit, revoked_at set): the tenant's own tokens, and
+//      the fleet_agent tokens of the agents the delete leaves without a tenant.
 //   3. Drop identity/access rows: dashboard_users, partner_senders, device_keys.
 //   4. Drop all approvals (including now-rejected ones per Jonas 2026-08-30).
 //   5. Drop agent_messages and import_memories.
@@ -612,6 +616,9 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
 
   const sqlResult = await dbx.tx(async (tx): Promise<Omit<TenantDeleteResult, 'secretsDeleted'>> => {
     await assertDeletePrivileged(tx)
+    // Before anything is read: the agents this delete leaves without a tenant are decided from rows that another
+    // delete or a binding write may be taking away at this moment.
+    await lockAgentBindings(tx)
     // 0. Agents exclusive to this tenant: exactly one enabled availability row, and it is this tenant's
     //    (the same reading as resolveAgentTenant). Must run before step 13 deletes the availability rows.
     const exclusiveAgents = (
@@ -633,6 +640,32 @@ export async function deleteTenant(tenantId: string): Promise<TenantDeleteResult
 
     // 2. Revoke api_tokens (tombstone -- keep row for audit, mark revoked)
     await tx.run('UPDATE api_tokens SET revoked_at = unixepoch() WHERE tenant_id = ? AND revoked_at IS NULL', tenantId)
+
+    // A fleet_agent token stores no tenant: it takes it from the agent's availability rows and main-agent binding.
+    // An agent that loses the last of those here would resolve to 'default' on its next request and read and write
+    // the fleet's data, so its token is revoked. Must run before the availability and tenant rows are deleted.
+    // A switched-off row counts as tied to this tenant: it keeps the agent refused until this delete removes it.
+    // Not revoked: an agent tied to any other tenant ('default' included) and the fleet's main agent.
+    const orphanedAgents = (
+      await tx.all<{ agent_id: string }>(
+        `SELECT a.agent_id FROM (
+           SELECT agent_id FROM tenant_agent_availability WHERE tenant_id = ?
+           UNION
+           SELECT main_agent_id FROM tenants WHERE id = ? AND main_agent_id IS NOT NULL
+         ) a
+         WHERE NOT EXISTS (SELECT 1 FROM tenant_agent_availability o WHERE o.agent_id = a.agent_id AND o.enabled = 1 AND o.tenant_id <> ?)
+           AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.main_agent_id = a.agent_id AND t.id <> ?)`,
+        tenantId, tenantId, tenantId, tenantId,
+      )
+    ).map((r) => r.agent_id).filter((id) => id !== MAIN_AGENT_ID)
+    if (orphanedAgents.length > 0) {
+      const ph = orphanedAgents.map(() => '?').join(', ')
+      const { changes } = await tx.run(
+        `UPDATE api_tokens SET revoked_at = unixepoch() WHERE role = 'fleet_agent' AND revoked_at IS NULL AND agent_id IN (${ph})`,
+        ...orphanedAgents,
+      )
+      logger.warn({ tenantId, agents: orphanedAgents, tokensRevoked: changes }, 'tenant delete: agents left without a tenant, their tokens revoked')
+    }
 
     // 3. Drop identity/access rows
     await tx.run('DELETE FROM dashboard_users WHERE tenant_id = ?', tenantId)

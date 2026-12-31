@@ -6,7 +6,7 @@ import { writeAgentAuditLog } from './audit.js'
 import { deactivatePlanForAgent } from './claude-plans.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { dbx, type SqlOps } from './facade.js'
-import { forUpdate, likeNoCase } from './dialect.js'
+import { advisoryLockSql, forUpdate, likeNoCase } from './dialect.js'
 import { likePrefix } from './like.js'
 import { getDelegationTenant } from './tenant-channel-bindings.js'
 import { KanbanCard } from './kanban.js'
@@ -817,11 +817,22 @@ export async function listTenantAgentAvailability(tenantId: string): Promise<Ten
   return dbx.all<TenantAgentAvailability>('SELECT tenant_id, agent_id, enabled, updated_at FROM tenant_agent_availability WHERE tenant_id = ? ORDER BY agent_id', tenantId)
 }
 
+/**
+ * Serializes the writes of the tenant-agent bindings with each other and with the tenant delete. The delete decides
+ * from those rows which agents it leaves without a tenant, and under READ COMMITTED two overlapping transactions would
+ * each still see the row the other one is taking away. Must be the FIRST statement of the transaction that writes:
+ * taken after a row lock it can deadlock with the delete.
+ */
+export async function lockAgentBindings(tx: SqlOps): Promise<void> {
+  await tx.run(advisoryLockSql('tenant-agent-binding'))
+}
+
 /** Upsert a (tenant, agent) availability row. Returns the new row. */
 export async function setTenantAgentAvailability(tenantId: string, agentId: string, enabled: boolean): Promise<TenantAgentAvailability> {
   const now = Math.floor(Date.now() / 1000)
   // The availability row and the context delete are one step: a disabled agent never keeps its use-time context.
   return dbx.tx(async (tx) => {
+    await lockAgentBindings(tx)
     await tx.run(`
       INSERT INTO tenant_agent_availability (tenant_id, agent_id, enabled, updated_at)
       VALUES (?, ?, ?, ?)
