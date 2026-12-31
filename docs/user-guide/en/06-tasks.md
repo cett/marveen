@@ -183,7 +183,7 @@ An approved (live) task is only trusted for the content that was approved. When 
 
 ## Tenants and tasks
 
-Every scheduled task belongs to exactly one tenant. There is no tenant-less "fleet" scope: the tasks that keep the system itself running (nightly backup, memory maintenance, the monitors) belong to the `default` tenant, like every task created without naming a tenant.
+Every scheduled task belongs to exactly one tenant. There is no tenant-less "fleet" scope: the tasks that keep the system itself running (nightly backup, memory maintenance, the monitors) belong to the `default` tenant, and so does a task a signed-in admin creates without naming a tenant. An agent that creates a task without a tenant it can be tied to is refused. The server-side rule is in [26 - Fleet](26-fleet.md#tenant-ownership-of-scheduled-tasks).
 
 ### What each user sees
 
@@ -203,7 +203,7 @@ The server checks the same rule on save, so a combination that is not valid is r
 
 ### Moving a task to another tenant
 
-Only a signed-in global admin can change the tenant of an existing task. The dialog warns about the consequence as soon as you pick a different tenant: **the task goes back to Draft and has to be activated again**. After saving, a message says so ("Task moved, now a draft: activate it again"). The move is checked like a new task: the agent has to serve the new tenant, so change both together when the old agent does not. An edit that leaves the tenant alone changes nothing about the task's tenant or status.
+Only a signed-in global admin can change the tenant of an existing task. Anyone else who sends a different tenant gets a `403`, the shared agent token included. The dialog warns about the consequence as soon as you pick a different tenant: **the task goes back to Draft and has to be activated again**. After saving, a notice says so ("Task moved (tenant name), now a draft: activate it again"). The move is checked like a new task: the agent has to serve the new tenant, so change both together when the old agent does not. A move does not send a `[SCHEDULE_REVIEW]` message to the main agent; the audit log records it as an ordinary task update with the new tenant. The `retargeted` message is a different thing: it belongs to the starter pack's own re-aim, see [When the tenant's agent changes](#when-the-tenants-agent-changes). An edit that leaves the tenant alone does not move the task; its status changes only through the [re-review rule](#editing-a-live-task-re-review).
 
 ### Tasks created through a chat or by an agent
 
@@ -217,7 +217,7 @@ The tenant is recorded from what the agent reports about itself, which is why th
 
 ### What an edit can change
 
-Besides the tenant move, the fields an edit can change are the description, prompt, schedule, enabled state, type, the busy and send options, the target session and the command settings. Changing most of these on a live task as a non-admin sends it back to review (see [Editing a live task: re-review](#editing-a-live-task-re-review)). The review status (Draft, Live), the tenant and the runner script options can only be changed through the dedicated actions (Activate, the tenant move by an admin), never by simply sending them in an edit. The agent of an existing task can only be changed by an admin, and only to one that serves the task's tenant. This holds whether or not role enforcement is switched on; see [15 - Users](15-users.md) for what only enforcement adds.
+Besides the tenant move, the fields an edit can change are the description, prompt, schedule, enabled state, type, the busy and send options, the target session and the command settings. Changing most of these on a live task as a non-admin sends it back to review (see [Editing a live task: re-review](#editing-a-live-task-re-review)). The review status (Draft, Live), the tenant and the runner script options (pre-check, catch-up and stuck limits, required MCP servers) are never set by the fields of an edit, even when a request sends them: the status changes through Activate (or to pending review, see above), the tenant only through an admin's move. The accepted field list is in [26 - Fleet](26-fleet.md#tenant-ownership-of-scheduled-tasks). The agent of an existing task can only be changed by an admin, and only to one that serves the task's tenant. This holds whether or not role enforcement is switched on; see [15 - Users](15-users.md) for what only enforcement adds.
 
 ---
 

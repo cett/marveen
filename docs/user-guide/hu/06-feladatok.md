@@ -183,7 +183,7 @@ Egy jóváhagyott (live) feladatban csak a jóváhagyott tartalom megbízható. 
 
 ## Tenantok és feladatok
 
-Minden ütemezett feladat pontosan egy tenanthoz tartozik. Tenant nélküli, "flotta-szintű" hatókör nincs: a rendszert működtető feladatok (éjszakai adatmentés, memória-karbantartás, a figyelők) a `default` tenanthoz tartoznak, mint minden feladat, amelynek létrehozásakor nem neveztek meg tenantot.
+Minden ütemezett feladat pontosan egy tenanthoz tartozik. Tenant nélküli, "flotta-szintű" hatókör nincs: a rendszert működtető feladatok (éjszakai adatmentés, memória-karbantartás, a figyelők) a `default` tenanthoz tartoznak, ahogy az is, amit bejelentkezett admin tenant megnevezése nélkül hoz létre. Ha egy ágens olyan feladatot hozna létre, amelyhez nem tud tenantot rendelni, a szerver elutasítja. A szerver oldali szabály a [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md#ütemezett-feladatok-tenant-tulajdonlása) fejezetben van.
 
 ### Ki mit lát
 
@@ -203,7 +203,7 @@ A szerver mentéskor ugyanezt a szabályt ellenőrzi, ezért az érvénytelen ko
 
 ### Feladat áthelyezése másik tenantba
 
-Egy meglévő feladat tenantját csak bejelentkezett globális admin változtathatja meg. Az ablak a következményre azonnal figyelmeztet, amint másik tenantot választasz: **a feladat visszakerül Vázlat állapotba, és újra aktiválni kell**. Mentés után egy üzenet ezt ki is mondja ("Feladat áthelyezve, piszkozat: aktiválni kell"). Az áthelyezést úgy ellenőrzi a rendszer, mint az új feladatot: az ágensnek ki kell szolgálnia az új tenantot, ezért ha a régi ágens nem teszi, a kettőt együtt változtasd. Az a szerkesztés, amely nem érinti a tenantot, nem változtat a feladat tenantján és státuszán.
+Egy meglévő feladat tenantját csak bejelentkezett globális admin változtathatja meg; aki nem az, és másik tenantot küld, `403`-as választ kap, a megosztott ágens-token is. Az ablak a következményre azonnal figyelmeztet, amint másik tenantot választasz: **a feladat visszakerül Vázlat állapotba, és újra aktiválni kell**. Mentés után egy értesítés ezt ki is mondja ("Feladat áthelyezve (tenant neve), piszkozat: aktiválni kell"). Az áthelyezést úgy ellenőrzi a rendszer, mint az új feladatot: az ágensnek ki kell szolgálnia az új tenantot, ezért ha a régi ágens nem teszi, a kettőt együtt változtasd. Az áthelyezés nem küld `[SCHEDULE_REVIEW]` üzenetet a főágensnek; a naplóban egy szokásos feladat-módosítás jelenik meg az új tenant megnevezésével. A `retargeted` üzenet más eset: a starter pack saját újracélozásához tartozik, lásd [Ha a tenant ágense megváltozik](#ha-a-tenant-ágense-megváltozik). Az a szerkesztés, amely nem érinti a tenantot, nem mozgatja a feladatot; a státusza csak a [visszaküldési szabály](#élő-feladat-szerkesztése-újabb-jóváhagyás) szerint változhat.
 
 ### Csevegésen át vagy ágens által létrehozott feladat
 
@@ -217,7 +217,7 @@ A tenantot az ágens saját bejelentéséből veszi a rendszer, ezért a feladat
 
 ### Mit változtathat egy szerkesztés
 
-A tenant-áthelyezésen kívül egy szerkesztés ezeket a mezőket változtathatja: leírás, prompt, ütemezés, engedélyezett állapot, típus, a foglaltsági és küldési opciók, a célsession, valamint a parancs beállításai. Ezek többségének módosítása élő feladaton, nem adminként, visszaküldi a feladatot jóváhagyásra (lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)). A jóváhagyási állapot (Vázlat, Aktív), a tenant és a futtató szkript-opciók csak a megfelelő műveletekkel módosíthatók (Aktiválás, az admin tenant-áthelyezése), a szerkesztésben egyszerű elküldésükkel soha. Egy meglévő feladat ágensét csak admin változtathatja, és csak olyanra, amely kiszolgálja a feladat tenantját. Ez akkor is így van, ha a szerepkör-kikényszerítés nincs bekapcsolva; hogy mit ad hozzá csak a kikényszerítés, azt a [15 - Felhasználók](15-felhasznalok.md) fejezet írja le.
+A tenant-áthelyezésen kívül egy szerkesztés ezeket a mezőket változtathatja: leírás, prompt, ütemezés, engedélyezett állapot, típus, a foglaltsági és küldési opciók, a célsession, valamint a parancs beállításai. Ezek többségének módosítása élő feladaton, nem adminként, visszaküldi a feladatot jóváhagyásra (lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)). A jóváhagyási állapotot (Vázlat, Aktív), a tenantot és a futtató szkript-opciókat (előellenőrzés, utolérési és elakadási határ, szükséges MCP-szerverek) a szerkesztés mezői soha nem írják, akkor sem, ha a kérés elküldi őket: az állapot az Aktiválással (vagy a fent leírt visszaküldéssel) változik, a tenant csak az admin áthelyezésével. Egy meglévő feladat ágensét csak admin változtathatja, és csak olyanra, amely kiszolgálja a feladat tenantját. Ez akkor is így van, ha a szerepkör-kikényszerítés nincs bekapcsolva; hogy mit ad hozzá csak a kikényszerítés, azt a [15 - Felhasználók](15-felhasznalok.md) fejezet írja le.
 
 ---
 
