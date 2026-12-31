@@ -11,6 +11,7 @@
 // line that names the script directly. Routing it through this runner would let the gate pass a command it refuses. It keeps
 // its direct npm script and loads the snapshot itself, before its body is imported (the same two calls as this runner).
 import { ensureConfigSnapshot } from '../src/config-bootstrap.js'
+import { MEMORY_MAINTENANCE_USAGE, memoryMaintenanceMode } from './lib/memory-maintenance-args.js'
 
 const SCRIPTS = [
   'setup',
@@ -25,6 +26,7 @@ const SCRIPTS = [
   'claude-plan-rotate-check',
   'regen-skills',
   'tenant-count',
+  'memory-maintenance',
 ] as const
 
 const name = process.argv[2]
@@ -42,6 +44,14 @@ process.argv[1] = new URL(`./${name}.ts`, import.meta.url).pathname
 // (nothing on the static import path of this file loads the logger).
 if (name === 'orphan-children-count' || name === 'backup-keep' || name === 'pg-embeddings-backfill' || name === 'claude-plan-rotate-check') {
   process.env['LOG_TO_STDERR'] ??= '1'
+}
+// The memory maintenance runs over every tenant and may print totals only, so no log line at all. Set, not defaulted: a
+// LOG_LEVEL=debug in the environment must not bring the error objects back.
+if (name === 'memory-maintenance') process.env['LOG_LEVEL'] = 'silent'
+// Its switches are judged here, before the snapshot: a refused command line must not open the database at all.
+if (name === 'memory-maintenance' && memoryMaintenanceMode(process.argv.slice(2)) === undefined) {
+  console.error(MEMORY_MAINTENANCE_USAGE)
+  process.exit(2)
 }
 
 // A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack

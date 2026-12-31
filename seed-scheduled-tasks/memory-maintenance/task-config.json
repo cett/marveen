@@ -3,7 +3,7 @@
   "agent": "{{MAIN_AGENT_ID}}",
   "enabled": true,
   "type": "command",
-  "description": "Napi memória-karbantartás LLM nélkül: tier-átsorolás és memory_versions prune (POST /api/memories/resort), majd a link-gráf karbantartása (POST /api/memories/links/maintain). Hibánál a command-task health Telegram-riasztást küld; ha a link-karbantartás néhány memóriát nem tudott összekötni (linksFailed), lelet (42-es kilépési kód) jelzi.",
+  "description": "Napi memória-karbantartás LLM nélkül, minden tenantra (scripts/memory-maintenance.ts): tier-átsorolás és memory_versions prune, majd a link-gráf karbantartása, tenantonként külön adatbázis-környezetben. Ha egy tenant elbukik, a command-task health Telegram-riasztást küld (a többi lefut); ha néhány memóriát nem tudott összekötni, lelet (42-es kilépési kód) jelzi.",
   "command": "export DASHBOARD_BASE_URL='http://localhost:{{WEB_PORT}}'; bash '{{INSTALL_DIR}}/scripts/memory-maintenance.sh' {{MAIN_AGENT_ID}}",
   "timeoutMs": 480000,
   "failThreshold": 1,
