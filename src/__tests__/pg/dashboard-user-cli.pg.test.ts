@@ -80,7 +80,7 @@ const made: PgTestDb[] = []
 afterAll(async () => {
   for (const d of made) await d.close()
   rmSync(TMP_STORE, { recursive: true, force: true })
-})
+}, 180_000) // one database per test is dropped here; a slow runner needs more than the default 60 s
 afterEach(async () => {
   await closePgBackend()
   vi.unstubAllEnvs()

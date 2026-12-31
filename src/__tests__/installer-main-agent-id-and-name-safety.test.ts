@@ -173,7 +173,8 @@ describe('both shell installers use the same rules', () => {
     it(`${file}: the id comes from main_agent_id_for and SERVICE_ID follows it`, () => {
       const text = readFileSync(join(ROOT, file), 'utf-8')
       const derive = text.indexOf('MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")"')
-      const service = text.indexOf('SERVICE_ID="$MAIN_AGENT_ID"')
+      // SERVICE_ID is the kept value of the .env, else the id (service_id_for); it is set after the id is derived
+      const service = text.indexOf('SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")"')
       expect(derive, file).toBeGreaterThan(-1)
       expect(service, file).toBeGreaterThan(derive)
       // The old inline derivation, which re-derived the id from the name on every run, is gone.

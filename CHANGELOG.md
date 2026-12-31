@@ -29,6 +29,13 @@ Earlier entries are in the git history of this file.
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.
 
+### The installer re-run keeps the .env it already has
+
+- **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.
+- **[Fix]** On macOS the Telegram and Discord steps called helpers that were not defined, so the installer stopped there. The helpers now live in `install-lang.sh`.
+- **[Fix]** A re-run keeps `BRAND_NAME`, `SERVICE_ID` and `WEB_PORT` that the `.env` already has. `WEB_PORT` precedence: `--port` or the env var, then the `.env` value, then 3420. A value that is not a port number is refused with a message.
+- **[Fix]** Under `DEBUG=1` the Linux installer no longer traces the Claude auth values.
+
 ### Provider API keys stay out of the process list
 
 - **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.

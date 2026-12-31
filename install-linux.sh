@@ -113,7 +113,8 @@ ensure_in_rc() {
     [ -f "$rc" ] || continue
     grep -qF "$marker" "$rc" 2>/dev/null && continue
     printf '%s\n' "$line" >>"$rc"
-    warn "RC frissitve ($(basename "$rc")): $line"
+    # only the marker is shown: the line carries the key or the token
+    warn "RC frissitve ($(basename "$rc")): $marker"
   done
 }
 
@@ -147,7 +148,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
   esac
 done
-WEB_PORT="${WEB_PORT:-3420}"
+# WEB_PORT: --port or the env var, else the .env's own value (a re-run keeps a custom port), else 3420 (web_port_for).
+WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 
 clear
 echo ""
@@ -534,12 +536,16 @@ else
     echo ""
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
     read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    # xtrace off from the test on (DEBUG=1 traces every command, the [ -n ] test included): the key must not reach the output
+    _env_quiet_begin
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
       export ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY_INPUT"
       ensure_in_rc 'ANTHROPIC_API_KEY' "export ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY_INPUT\""
       CLAUDE_AUTH_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY_INPUT}"
+      _env_quiet_end
       ok "ANTHROPIC_API_KEY beallitva"
     else
+      _env_quiet_end
       warn "API key nem lett megadva, kihagyas."
     fi
 
@@ -552,10 +558,12 @@ else
     echo -e "  ${BOLD}4.${NC} Masold vissza ide a kiirt tokent:"
     echo ""
     read -p "  OAuth token: " OAUTH_TOKEN_INPUT
+    _env_quiet_begin  # from the test on: the token must not reach the trace (DEBUG=1)
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
       ensure_in_rc 'CLAUDE_CODE_OAUTH_TOKEN' "export CLAUDE_CODE_OAUTH_TOKEN=\"$OAUTH_TOKEN_INPUT\""
       CLAUDE_AUTH_ENV_LINE="CLAUDE_CODE_OAUTH_TOKEN=${OAUTH_TOKEN_INPUT}"
+      _env_quiet_end
       # Ellenorzes
       if claude auth status &>/dev/null; then
         ok "OAuth token elfogadva, bejelentkezes sikeres"
@@ -563,6 +571,7 @@ else
         warn "Token beallitva, de az ellenorzes sikertelen -- ellenorizd a tokent."
       fi
     else
+      _env_quiet_end
       warn "Token nem lett megadva, kihagyas."
     fi
 
@@ -818,8 +827,10 @@ fi
 # capability, default = the agent name), but the install flow hardcodes them to
 # the defaults, so the systemd unit names below stay byte-identical to a
 # brand-unaware install.
-BRAND_NAME="$BOT_NAME"
-SERVICE_ID="$MAIN_AGENT_ID"
+# A re-run keeps the BRAND_NAME and SERVICE_ID the .env already has: they name the units, so the value the units are
+# named with and the value in .env must be the same one (service_id_for / brand_name_for in install-lang.sh).
+BRAND_NAME="$(brand_name_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t brand_name_invalid)"
+SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")" || fail "$(_t service_id_invalid)"
 
 INSTALL_STEP="npm-install"
 # ─────────────────────────────────────────────
@@ -875,35 +886,9 @@ INSTALL_STEP="configuration"
 echo ""
 echo -e "${BOLD}  Konfiguracio letrehozasa...${NC}"
 
-(
-  umask 077 && cat >"$INSTALL_DIR/.env" <<ENVEOF
-# Main agent konfiguracio
-CHANNEL_PROVIDER=${CHANNEL_PROVIDER}
-OWNER_NAME=${OWNER_NAME}
-BOT_NAME=${BOT_NAME}
-BRAND_NAME=${BRAND_NAME}
-MAIN_AGENT_ID=${MAIN_AGENT_ID}
-SERVICE_ID=${SERVICE_ID}
-WEB_PORT=${WEB_PORT:-3420}
-ENVEOF
-)
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
-  echo "TELEGRAM_BOT_TOKEN=${BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "ALLOWED_CHAT_ID=${CHAT_ID}" >> "$INSTALL_DIR/.env"
-elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
-  echo "DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID}" >> "$INSTALL_DIR/.env"
-  echo "OPERATOR_DISCORD_USER_ID=${OPERATOR_DISCORD_USER_ID}" >> "$INSTALL_DIR/.env"
-else
-  echo "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}" >> "$INSTALL_DIR/.env"
-fi
-# Claude auth credentials (API key or OAuth token) -- channels.sh reads
-# these selectively so the tmux-spawned claude process can authenticate.
-if [ -n "${CLAUDE_AUTH_ENV_LINE:-}" ]; then
-  echo "$CLAUDE_AUTH_ENV_LINE" >> "$INSTALL_DIR/.env"
-fi
-chmod 600 "$INSTALL_DIR/.env"
+# Create or MERGE .env (install-lang.sh: installer_write_env). It also merges the Claude auth line (CLAUDE_AUTH_ENV_LINE,
+# read by channels.sh), so a re-run keeps every key this installer does not own.
+installer_write_env
 pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be sikertelen."
 # Fleet setup-token file: per-agent config-dir isolation and the credentials
 # guard are BOTH gated on store/.claude-oauth-token; without it every
@@ -912,10 +897,14 @@ pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be 
 # the dashboard wizard (/api/onboarding/claude-auth) and scripts/auth.sh.
 # Shape-gated (a garbage paste must not poison every sub-agent launch) and
 # written under umask 077 (no 644 window before a chmod).
+_env_quiet_begin  # the token passes through printf and grep: no trace of it (DEBUG=1)
 if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -Eq '^sk-ant-oat01-[A-Za-z0-9_-]{40,}$'; then
   mkdir -p "$INSTALL_DIR/store"
   (umask 077 && printf '%s' "$OAUTH_TOKEN_INPUT" > "$INSTALL_DIR/store/.claude-oauth-token")
+  _env_quiet_end
   ok "Fleet setup-token eltarolva (store/.claude-oauth-token) -- per-agent izolacio aktiv"
+else
+  _env_quiet_end
 fi
 ok ".env letrehozva (chmod 600)"
 
@@ -934,6 +923,7 @@ ok ".env letrehozva (chmod 600)"
 #   BROKEN   -- no credential, or a credential that does not work
 #   UNKNOWN  -- the probe could not run (no claude binary, no network)
 INSTALL_AUTH_STATE="BROKEN"
+_env_quiet_begin  # the probe handles the token and the key: no trace of them (DEBUG=1), until the unset below
 _svc_token=""
 if [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
   _svc_token="$(cat "$INSTALL_DIR/store/.claude-oauth-token" 2>/dev/null || true)"
@@ -976,6 +966,7 @@ else
   rm -rf "$_probe_cfg" 2>/dev/null || true
 fi
 unset _svc_token _svc_apikey
+_env_quiet_end
 
 case "$INSTALL_AUTH_STATE" in
   OK)
