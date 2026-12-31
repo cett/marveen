@@ -40,7 +40,7 @@ function usageCollect(overrides: Partial<{ source: string; usedPercent: number; 
 
 const EMPTY_STATE: ClaudePlansState = { activePlanByAgent: {}, plans: {} }
 
-describe('decideAndRecord: preconditions (design 6.2)', () => {
+describe('decideAndRecord: preconditions', () => {
   it('no-ops with fewer than 2 registered plans', () => {
     const result = decideAndRecord({
       agentId: 'marveen',

@@ -19,11 +19,15 @@ const settings: Record<string, string> = {
   OTEL_EXPORTER_OTLP_ENDPOINT: '',
   OTEL_EXPORTER_OTLP_HEADERS: '',
   OTEL_EXPORT_INPUT_SUMMARY: '0',
-  OTEL_SERVICE_NAME: 'marveen',
 }
-vi.mock('../settings-store.js', () => ({
-  getEffectiveSettingValue: vi.fn((key: string) => settings[key]),
-}))
+// A key that is not set falls through to the registry default, as getEffectiveSettingValue does.
+vi.mock('../settings-store.js', async () => {
+  const { getSettingDefinition } = await import('../config-registry.js')
+  return {
+    getEffectiveSettingValue: vi.fn((key: string) =>
+      key in settings ? settings[key] : getSettingDefinition(key)?.default),
+  }
+})
 
 // .env stand-in for the OTEL keys: the headers (and, while they are set, the endpoint) are read from .env
 // only. Any other caller of readEnvFile (config.ts at import) still gets the real thing.
@@ -41,6 +45,7 @@ vi.mock('../env.js', async (importOriginal) => {
 
 const { resetMetricValues } = await import('../otel-metrics.js')
 const { tick, getOtelExporterStatus, resetOtelExporterStatus } = await import('../web/otel-push-exporter.js')
+const { spansToOtelJson } = await import('../otel-exporter.js')
 
 // Every test starts on a fresh database (useTestDb), so no span or token row needs clearing between tests.
 const { dbx } = useTestDb()
@@ -49,7 +54,7 @@ beforeEach(async () => {
   settings.OTEL_EXPORT_ENABLED = '0'
   settings.OTEL_EXPORTER_OTLP_ENDPOINT = ''
   settings.OTEL_EXPORTER_OTLP_HEADERS = ''
-  settings.OTEL_SERVICE_NAME = 'marveen'
+  delete settings.OTEL_SERVICE_NAME
   for (const k of Object.keys(envFile)) delete envFile[k]
   resetOtelExporterStatus()
   resetMetricValues()
@@ -67,6 +72,30 @@ async function seedClosedSpan(traceId: string, spanId: string) {
 }
 
 describe('tick', () => {
+  it('nothing set: the pushed service.namespace is fleet, the value the pull path sends', async () => {
+    delete settings.OTEL_SERVICE_NAME
+    settings.OTEL_EXPORT_ENABLED = '1'
+    settings.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://collector.local:4318'
+    await seedClosedSpan('trace-ns-default', 'span-ns-default')
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+
+    await tick()
+
+    const tracesCall = fetchSpy.mock.calls.find(c => String(c[0]).endsWith('/v1/traces'))
+    const pushed = JSON.parse(String((tracesCall![1] as RequestInit).body))
+    const pushNamespace = pushed.resourceSpans[0].resource.attributes
+      .find((a: any) => a.key === 'service.namespace').value.stringValue
+    // The pull route (routes/spans.ts) passes no namespace, so spansToOtelJson's own default applies.
+    const pull: any = spansToOtelJson([{
+      trace_id: 'trace-ns-pull', span_id: 'span-ns-pull', parent_span_id: null, agent_id: 'agent-ns-pull',
+      operation: 'test.op', start_ms: 1000, end_ms: 2000, status: 'ok', attributes: null, tenant_id: 'default',
+    } as any], undefined, {})
+    const pullNamespace = pull.resourceSpans[0].resource.attributes
+      .find((a: any) => a.key === 'service.namespace').value.stringValue
+    expect(pushNamespace).toBe('fleet')
+    expect(pullNamespace).toBe(pushNamespace)
+  })
+
   it('does nothing when OTEL_EXPORT_ENABLED is off, even with an endpoint set', async () => {
     settings.OTEL_EXPORT_ENABLED = '0'
     settings.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://collector.local:4318'
@@ -175,7 +204,7 @@ describe('tick', () => {
       .map(c => JSON.parse(String((c[1] as RequestInit).body)))
     const block = bodies
       .flatMap(b => b.resourceMetrics)
-      .find((r: any) => r.resource.attributes.some((a: any) => a.value.stringValue === 'marveen-agent-agent-tick-test-hist'))
+      .find((r: any) => r.resource.attributes.some((a: any) => a.value.stringValue === 'fleet-agent-agent-tick-test-hist'))
     expect(block).toBeDefined()
     const metrics = block.scopeMetrics[0].metrics
     const hist = metrics.find((m: any) => m.name === 'gen_ai.client.token.usage')
@@ -363,7 +392,7 @@ describe('transport behaviour', () => {
     expect(registryCalls().length).toBeGreaterThanOrEqual(1)
     const body = JSON.parse(String((registryCalls()[0][1] as RequestInit).body))
     const resource = body.resourceMetrics[0].resource.attributes
-    expect(resource.find((a: any) => a.key === 'service.name').value.stringValue).toBe('marveen-dashboard')
+    expect(resource.find((a: any) => a.key === 'service.name').value.stringValue).toBe('fleet-dashboard')
     const metrics = body.resourceMetrics[0].scopeMetrics[0].metrics
     const failures = metrics.find((m: any) => m.name === 'marveen.otel.export.failures').sum
     expect(failures.aggregationTemporality).toBe(2) // cumulative

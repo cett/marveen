@@ -1,6 +1,4 @@
-// store/claude-plans-state.json, the machine-managed rotation side-car
-// described in
-// docs/superpowers/specs/2026-09-11-claude-key-rotation-design.md section 5.2.
+// store/claude-plans-state.json, the machine-managed rotation side-car.
 //
 // PR2b shipped ONLY the reader (behind GET /api/claude-plans/state, for the
 // dashboard's plan cards), with a deliberately lenient schema because open
@@ -267,7 +265,7 @@ export function appendRotationLog(state: ClaudePlansState, entry: RotationLogEnt
 }
 
 // Pure state transition: point `agentId` at `targetPlanId`. Used both by an
-// actual rotation and by the one-time bootstrap assignment (design 6.5/4's
+// actual rotation and by the one-time bootstrap assignment (the
 // open bootstrap question, resolved in the PR2c description: the very first
 // assignment for an agent is just a rotation with no prior active plan --
 // there is no separate bootstrap code path).

@@ -37,6 +37,12 @@ vi.mock('../../db-migrations-pg.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../db-migrations-pg.js')>()
   return { ...real, applyPgMigrations: vi.fn(real.applyPgMigrations) }
 })
+// The weekly quota check reads files of the install, not the database (its own cells: quota-alert.test.ts). Here only how the
+// job runs it matters, and no cell may read the checkout's real store.
+vi.mock('../../costops/quota-alert.js', () => ({
+  QUOTA_ALERT_ID: 'claude-weekly-quota',
+  runQuotaAlertCheck: vi.fn(() => Promise.resolve({ outcome: 'skipped', reason: 'no-reading' })),
+}))
 // pass-through unless a cell makes one call fail: the evaluation is the step after the boot, so a rejection there is a failure
 // of the job with the boot complete
 vi.mock('../../costops/budget-alert.js', async (importOriginal) => {
@@ -49,6 +55,7 @@ import { dbx } from '../../db/facade.js'
 import { runAs } from '../../db/context.js'
 import { runBudgetAlertCheck } from '../../costops/budget-alert-runner.js'
 import { runBudgetAlertCli, runBudgetAlertJob } from '../../costops/budget-alert-job.js'
+import { runQuotaAlertCheck } from '../../costops/quota-alert.js'
 import { evaluateBudgets } from '../../costops/budget-alert.js'
 import { applyPgMigrations } from '../../db-migrations-pg.js'
 import { resetPgCredentialCaptureForTests } from '../../db/pg/url.js'
@@ -82,6 +89,11 @@ async function seededDb(): Promise<PgTestDb> {
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-t1', 'Tenant 1', 1) ON CONFLICT DO NOTHING")
   vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
   return db
+}
+
+/** A database URL nothing listens on. */
+function stubUnreachableDatabase(): void {
+  vi.stubEnv('MARVEEN_PG_URL', 'postgres://marveen_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
 }
 
 interface BudgetFixture { id: string; scope: 'global' | 'agent' | 'tenant'; scope_ref?: string; amount: number }
@@ -262,12 +274,12 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
     expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
     expect(stderr.mock.calls.some((c) => String(c[0]).includes('the next run retries: global-monthly'))).toBe(true)
     stderr.mockRestore()
-    expect(String(notify.mock.calls[0]?.[0])).toContain('Budget riasztás')
+    expect(String(notify.mock.calls[0]?.[0])).toContain('Havi tokenkeret riasztás')
 
     // no cooldown was set by the failed delivery: the warning goes out again
     expect(await runBudgetAlertCli(NOW_MS)).toBe(0)
     expect(notify).toHaveBeenCalledTimes(2)
-    expect(String(notify.mock.calls[1]?.[0])).toContain('Budget riasztás')
+    expect(String(notify.mock.calls[1]?.[0])).toContain('Havi tokenkeret riasztás')
   })
 
   it('a throw after one budget was delivered keeps that budget\'s cooldown: the next run sends only the one that was not', async () => {
@@ -309,13 +321,50 @@ describe('the entry point: the pool is ended, and a boot failure is a named, URL
   })
 
   it('a connection that cannot be made refuses at the pool step, and the error holds no password', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', 'postgres://marveen_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
+    stubUnreachableDatabase()
 
     const err = await runBudgetAlertJob(NOW_MS).then(() => undefined, (e: unknown) => e)
 
     expect(err).toBeInstanceOf(PgBootError)
     expect((err as PgBootError).step).toBe('pool')
     expect(String((err as Error).message)).not.toContain('not-a-real-secret')
+  })
+})
+
+describe('the weekly quota check inside the job: neither part takes the other down', () => {
+  async function seeded(): Promise<PgTestDb> {
+    const db = await seededDb()
+    await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })
+    await addRaw(db, 'default', 'agent-a', 900, 0) // the budget warning is due in every cell
+    return db
+  }
+
+  it('an undelivered quota alert is in the undelivered list and makes the run exit 1', async () => {
+    await seeded()
+    vi.mocked(runQuotaAlertCheck).mockResolvedValue({ outcome: 'undelivered', percent: 85, threshold: 80 })
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    expect(stderr.mock.calls.some((c) => String(c[0]).includes('1 alert(s) not delivered, the next run retries: claude-weekly-quota'))).toBe(true)
+    stderr.mockRestore()
+    expect(notify).toHaveBeenCalledTimes(1) // the budget warning still went out
+    vi.mocked(runQuotaAlertCheck).mockResolvedValue({ outcome: 'skipped', reason: 'no-reading' })
+  })
+
+  it('a quota check that throws does not stop the budgets, and fails the run', async () => {
+    await seeded()
+    vi.mocked(runQuotaAlertCheck).mockRejectedValueOnce(new Error('quota failed on purpose'))
+
+    expect(await runBudgetAlertCli(NOW_MS)).toBe(1)
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('a database that cannot be reached still runs the quota check, and the run still fails on the boot', async () => {
+    stubUnreachableDatabase()
+
+    await expect(runBudgetAlertJob(NOW_MS)).rejects.toBeInstanceOf(PgBootError)
+    expect(runQuotaAlertCheck).toHaveBeenCalledTimes(1)
+    expect(runQuotaAlertCheck).toHaveBeenCalledWith(NOW_MS)
   })
 })
 

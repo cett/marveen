@@ -22,6 +22,12 @@ Earlier entries are in the git history of this file.
 - **[API]** On `GET /api/v1/memories` the `agent_id` query parameter is deprecated; use `agent`.
 - **[API]** On `POST /api/v1/memories` the `tier` body field is deprecated; use `category`.
 
+### Alert on the weekly Claude quota
+
+- The budget check now also watches the weekly Claude subscription quota and sends one message at 80% and one at 100% per period, with the local time of the reset. With more than one registered subscription the active one counts and the message names it. No alert goes out on data that is missing, older than six hours or about a period that has ended.
+- The alerts of the token budgets say that they are about the monthly token budget.
+- The seeded `budget-plafon-monitor` task is now a `command` task: it runs without a model, so a busy session does not skip it. An existing install keeps its old task until it is changed: `PUT /api/schedules/budget-plafon-monitor` with `type`, `command`, `timeoutMs`, `failThreshold` and `description` as in `seed-scheduled-tasks/budget-plafon-monitor/task-config.json`. That file has `{{INSTALL_DIR}}` in `command`, and the API does not fill it in: write the folder of your install there, for example `cd '/opt/fleetward' && node_modules/.bin/tsx scripts/with-config.ts budget-alert-check`. Then approve the change on the dashboard if it asks.
+
 ### The product is now called Fleetward
 
 - The display name in `product.json` is `Fleetward`. `BOT_NAME` and `BRAND_NAME` in `.env` still go before it, so a configured name stays; an install without them shows the new name after the update.
@@ -44,6 +50,11 @@ Earlier entries are in the git history of this file.
 - The update checker's `User-Agent` is `fleetward-update-check`.
 
 Test the service scripts after the update: `bash scripts/stop.sh && bash scripts/start.sh`.
+
+### Plain renames: temporary folder prefixes and OpenTelemetry identity
+
+- Temporary files and folders now start with `fleet-` instead of the former product prefix: the SSH key staging folders, the agent export, import and bundle folders, the MCP list working folder, and the SSH control-socket folder (`$XDG_RUNTIME_DIR/fleet-ssh`, or `/tmp/fleet-ssh-<uid>`). A control master started before the upgrade keeps its old socket until it expires; it is not reused.
+- **[Ops]** The OpenTelemetry resource identity changed: `service.name` is `fleet-dashboard` for the dashboard process and `fleet-agent-<agent id>` for each agent, the instrumentation scope name is `fleet`, and `service.namespace` defaults to `fleet` when `OTEL_SERVICE_NAME` is empty. A dashboard or alert that filters on the old values needs the new ones. The signal names (the metrics, attributes and log events under the former product prefix) are unchanged in this release.
 
 ### Fleet environment names: FLEET_ is primary, MARVEEN_ is still accepted
 

@@ -172,7 +172,7 @@ function readConfig(): {
   endpointMissingForHeaders: boolean
 } {
   const enabled = getEffectiveSettingValue('OTEL_EXPORT_ENABLED') === '1'
-  const serviceNamespace = String(getEffectiveSettingValue('OTEL_SERVICE_NAME')).trim() || 'marveen'
+  const serviceNamespace = String(getEffectiveSettingValue('OTEL_SERVICE_NAME')).trim() || 'fleet'
   const env = readEnvFile(['OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS'])
   const headersRaw = (env['OTEL_EXPORTER_OTLP_HEADERS'] ?? '').trim()
   if (headersRaw) {

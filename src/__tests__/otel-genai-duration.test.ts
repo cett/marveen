@@ -14,7 +14,7 @@ const cfg: Record<string, string> = {
   OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.local:4318',
   OTEL_EXPORTER_OTLP_HEADERS: '',
   OTEL_EXPORT_INPUT_SUMMARY: '0',
-  OTEL_SERVICE_NAME: 'marveen',
+  OTEL_SERVICE_NAME: 'fleet',
 }
 vi.mock('../settings-store.js', () => ({
   getEffectiveSettingValue: vi.fn((key: string) => cfg[key]),
@@ -141,7 +141,7 @@ describe('durationToOtelMetricsJson', () => {
     const rm = payload.resourceMetrics
     expect(rm).toHaveLength(1)
     const res = Object.fromEntries(rm[0].resource.attributes.map((a: any) => [a.key, a.value.stringValue]))
-    expect(res).toMatchObject({ 'service.name': 'marveen-agent-agent-dur-a', 'service.namespace': 'ns-a', 'service.instance.id': 'inst-a' })
+    expect(res).toMatchObject({ 'service.name': 'fleet-agent-agent-dur-a', 'service.namespace': 'ns-a', 'service.instance.id': 'inst-a' })
     const metric = rm[0].scopeMetrics[0].metrics[0]
     expect(metric.name).toBe('gen_ai.client.operation.duration')
     expect(metric.unit).toBe('s')

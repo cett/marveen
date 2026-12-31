@@ -1,13 +1,11 @@
 // Named Claude subscription registry -- dashboard-facing CRUD (PR2b), plus
-// the rotation trigger (PR2c). See
-// docs/superpowers/specs/2026-09-11-claude-key-rotation-design.md sections 6
-// and 7.
+// the rotation trigger (PR2c).
 //
 // GET was the whole surface in PR1 (moved here unchanged from agents-models.ts
 // on this fork). PR2b added POST/PUT/DELETE on store/claude-plans.json plus a
 // read-only GET .../state. PR2c adds the write side of the state side-car
 // (POST .../rotate) -- the one code path both a (not-yet-built) manual
-// dashboard button and the automatic heartbeat decision (design 6.3, wired in
+// dashboard button and the automatic heartbeat decision (wired in
 // scripts/claude-plan-rotate-check.ts) call.
 //
 // Every plan write runs the body through validatePlan() -- the exact function
@@ -81,14 +79,14 @@ export async function tryHandleClaudePlans(ctx: RouteContext): Promise<boolean> 
     return true
   }
 
-  // Trigger a rotation for one agent (PR2c, design 6.5/5). Body:
+  // Trigger a rotation for one agent (PR2c). Body:
   // { agentId?: string, targetPlanId: string }. agentId defaults to the main
   // channels agent -- the only caller today is the heartbeat script, and a
   // manual dashboard button (not yet built) would default the same way.
   //
   // This is ALSO how an agent's very first plan assignment happens: there is
   // no separate "bootstrap" endpoint. applyRotation() just adds an entry when
-  // none existed (design 6.5/4's open bootstrap question -- resolved this
+  // none existed (the open bootstrap question -- resolved this
   // way because a first assignment and a later rotation are the same
   // operation: "agentId is now on targetPlanId").
   if (path === '/api/claude-plans/rotate' && method === 'POST') {
