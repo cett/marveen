@@ -14,6 +14,7 @@ files in INSTALL_DIR; this file holds only constants and the fixed watch lists.
 import argparse
 import base64
 import contextlib
+import difflib
 import errno
 import getpass
 import glob
@@ -210,15 +211,19 @@ def as_user(cfg):
         return
     saved_groups = os.getgroups()
     saved_egid = os.getegid()
-    os.setgroups([cfg.gid])
-    os.setegid(cfg.gid)
-    os.seteuid(cfg.uid)
     try:
+        os.setgroups([cfg.gid])
+        os.setegid(cfg.gid)
+        os.seteuid(cfg.uid)
         yield
     finally:
         os.seteuid(0)
         os.setegid(saved_egid)
-        os.setgroups(saved_groups)
+        try:
+            os.setgroups(saved_groups)
+        except OSError:
+            # Root's file access does not depend on its supplementary groups, so a failed restore is not fatal.
+            pass
 
 
 # ---------------------------------------------------------------- reading files
@@ -485,6 +490,7 @@ def _key_for_abs(cfg, path):
 
 def _resolve_token(cfg, project, token, warnings):
     path = token.replace('${CLAUDE_PROJECT_DIR}', project).replace('$CLAUDE_PROJECT_DIR', project)
+    path = re.sub(r'\$\{HOME\}|\$HOME(?![A-Za-z0-9_])', lambda _m: cfg.home, path)
     if path.startswith('~/'):
         path = os.path.join(cfg.home, path[2:])
     if '$' in path or '`' in path:
@@ -511,10 +517,11 @@ def _import_targets(cfg, prefix, rel, text):
                 names = [p.strip().split(' ')[0] for p in m.group(2).split(',') if p.strip()]
             for name in names:
                 cand = os.path.join(base_dir, name + '.py')
+                # A package of the same name shadows the module, so it is warned about even when both exist.
+                if os.path.isdir(os.path.join(base_dir, name)):
+                    out.append((None, 'csomag, nem követjük: %s' % clean(name)))
                 if os.path.isfile(cand):
                     out.append((cand, None))
-                elif os.path.isdir(os.path.join(base_dir, name)):
-                    out.append((None, 'csomag, nem követjük: %s' % clean(name)))
     elif ext in ('.mjs', '.cjs', '.js', '.ts'):
         for spec in JS_REL_RE.findall(text):
             hit = None
@@ -546,10 +553,13 @@ def discover(cfg, commands):
         toks = HOOK_PATH_RE.findall(cmd)
         if not toks:
             warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
-        for arg in cmd.split():
-            path_like = '/' in arg or arg.startswith('.')
-            if path_like and not arg.startswith('-') and not HOOK_PATH_RE.fullmatch(arg):
-                warnings.append('hook-parancs ismeretlen útvonal-argumentum, nem követve: %s' % clean(arg))
+        # Every operand after the executable that is not a watched file is a warning, not a silent skip.
+        for arg in cmd.split()[1:]:
+            bare = arg.strip('"\'')
+            if not bare or bare.startswith('-') or set(bare) <= set(';|&()<>') or '<' in bare or '>' in bare:
+                continue
+            if not HOOK_PATH_RE.fullmatch(bare):
+                warnings.append('hook-parancs nem követett operandus: %s' % clean(bare))
         for tok in toks:
             found = _resolve_token(cfg, project, tok, warnings)
             if found is not None:
@@ -635,8 +645,8 @@ def dist_warnings(diffs):
 def alert_text(items, restored=False):
     head = 'Kapu-figyelő: változás volt, azóta visszaállt, %d tétel:' if restored else 'Kapu-figyelő: változás, %d tétel:'
     lines = [head % len(items)]
-    for key, kind in items[:MAX_ALERT_LINES]:
-        lines.append('%s: %s' % (clean(display(key)), kind))
+    for item in items[:MAX_ALERT_LINES]:
+        lines.append('%s: %s' % (clean(display(item[0])), item[1]))
     if len(items) > MAX_ALERT_LINES:
         lines.append('+%d' % (len(items) - MAX_ALERT_LINES))
     return '\n'.join(lines)
@@ -748,9 +758,17 @@ def write_status(cfg, now, state, files, deviations, approved):
     }, mode=0o644)
 
 
-def _merge_pending(pending, diffs):
-    merged = set(tuple(x) for x in pending) | set(tuple(x) for x in diffs)
-    return [list(x) for x in sorted(merged)]
+def _merge_pending(pending, fresh):
+    """One item per key: [key, kind, content hash]. The newest kind and hash win."""
+    by_key = {}
+    for item in list(pending):
+        by_key[item[0]] = (list(item) + [None, None, None])[:3]
+    for item in fresh:
+        # A touch (same content, new ctime) must not hide a content change that is still pending.
+        if item[1] == 'érintve' and item[0] in by_key:
+            continue
+        by_key[item[0]] = (list(item) + [None, None, None])[:3]
+    return [by_key[k] for k in sorted(by_key)]
 
 
 def run_check(cfg):
@@ -768,7 +786,8 @@ def run_check(cfg):
     diffs = compare(baseline.get('entries', {}), entries, devs)
     rchg = runner_changes(baseline.get('runners', {}), runner_snapshot(cfg))
     if diffs:
-        state['pending'] = _merge_pending(state.get('pending', []), diffs)
+        fresh = [[key, kind, entries.get(key, {}).get('sha256')] for key, kind in diffs]
+        state['pending'] = _merge_pending(state.get('pending', []), fresh)
     pending = state.get('pending', [])
     if pending:
         # The digest covers everything still unsent, so any new item makes the state due.
@@ -815,6 +834,37 @@ def _is_tmux(ancestors):
     return 'unknown' in ancestors or any('tmux' in name for name in ancestors)
 
 
+def _is_hash_only(key):
+    return key.split('#', 1)[0] in ['repo:' + rel for rel in REPO_HASH_ONLY]
+
+
+def _text_lines(key, data):
+    text = data.decode('utf-8', 'backslashreplace')
+    if '#' in key and key.rsplit('#', 1)[1] in ('hooks', 'disableAllHooks'):
+        try:
+            text = json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=True)
+        except ValueError:
+            pass
+    return text.split('\n')
+
+
+def content_diff(key, before, after):
+    """Unified diff of the approved content against the snapshot, every line cleaned. Hash-only items,
+    env values and dist build output never show content."""
+    if _is_hash_only(key) or '#env' in key or key.startswith('repo:dist/'):
+        return []
+    old = base64.b64decode(before['b64']) if isinstance(before, dict) and 'b64' in before else None
+    new = base64.b64decode(after['b64']) if isinstance(after, dict) and 'b64' in after else None
+    if old is None and new is None:
+        return []
+    label = display(key)
+    lines = difflib.unified_diff(
+        _text_lines(key, old) if old is not None else [],
+        _text_lines(key, new) if new is not None else [],
+        fromfile=label + ' (jóváhagyott)', tofile=label + ' (most)', lineterm='')
+    return [clean(line) for line in lines]
+
+
 def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=None):
     """The snapshot taken here, in memory, becomes the baseline. A file rewritten after it is a change
     the next check reports; it never ends up in the baseline."""
@@ -849,12 +899,15 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
             out('Hook-parancs: %s' % clean(cmd))
     for key, kind in diffs:
         out('%s: %s' % (clean(display(key)), kind))
+        for line in content_diff(key, baseline.get('entries', {}).get(key), entries.get(key)):
+            out(line)
     for name in rchg:
         out('Futtató (csak jelzés): %s' % clean(name))
     list_changed = bool(new_watch ^ old_watch)
     pending = load_state(cfg).get('pending', [])
-    for key, kind in pending:
-        out('Függő (még nem küldött): %s: %s' % (clean(display(key)), clean(kind)))
+    shown = set((item[0], item[1]) for item in pending)
+    for item in pending:
+        out('Függő (még nem küldött): %s: %s' % (clean(display(item[0])), clean(item[1])))
     if not diffs and not rchg and not list_changed and not pending and baseline:
         out('Nincs eltérés a jóváhagyotthoz képest.')
         return 0
@@ -871,7 +924,8 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     state = load_state(cfg)
     state['last_digest'] = None
     state['last_alert_ts'] = 0
-    state['pending'] = []
+    # Only the items shown above are approved; anything a concurrent check added meanwhile stays.
+    state['pending'] = [x for x in state.get('pending', []) if (x[0], x[1]) not in shown]
     _send(cfg, 'Kapu-figyelő: jóváhagyva, %d változás.' % (len(diffs) + len(rchg)), state, cfg.now())
     write_private(cfg.path(STATE_FILE), state)
     out('Jóváhagyva.')

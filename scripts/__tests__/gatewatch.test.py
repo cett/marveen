@@ -547,6 +547,154 @@ class Source(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, self.src)
 
 
+class ContentDiff(Fixture):
+    def test_changed_gate_line_is_shown_and_secret_and_env_values_are_not(self):
+        write(self.repo, "scripts/hooks/a.py", "GATE-NEW-LINE\n")
+        write(self.repo, "store/.claim-signing-key", "KEYMARK-9f3\n")
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "env": {"NAME": "ENVMARK-77"},
+        }))
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("-print(1)", lines)
+        self.assertIn("+GATE-NEW-LINE", lines)
+        self.assertIn("store/.claim-signing-key: megváltozott", out)
+        self.assertNotIn("KEYMARK-9f3", out)
+        self.assertNotIn("ENVMARK-77", out)
+
+    def test_hooks_diff_is_indented_json_with_the_changed_command(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py --mark HOOKMARK-2c"}]}]},
+        }))
+        rc, lines = self.approve(answer="nem")
+        self.assertTrue(any(line.startswith("+ ") and "HOOKMARK-2c" in line for line in lines), lines)
+
+    def test_dist_change_shows_only_its_name(self):
+        write(self.repo, "dist/security/secret-gate.js", "DISTMARK-5e\n")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("dist/security/secret-gate.js: megváltozott", out)
+        self.assertNotIn("DISTMARK-5e", out)
+
+
+class RootBranch(unittest.TestCase):
+    SAVED = [0, 20, 80]
+
+    def run_root(self, fail_restore=False, fail_entry=False, body_error=None):
+        """Runs as_user with the root branch forced on and the os calls recorded, never real ones."""
+        from unittest import mock
+        import types
+        calls = []
+        ran = []
+        saved = list(self.SAVED)
+
+        def setgroups(groups):
+            calls.append(('setgroups', list(groups)))
+            if fail_restore and list(groups) == saved:
+                raise OSError(22, 'EINVAL')
+
+        def setegid(gid):
+            calls.append(('setegid', gid))
+            if fail_entry and gid == 20:
+                raise OSError(1, 'EPERM')
+
+        def seteuid(uid):
+            calls.append(('seteuid', uid))
+
+        cfg = types.SimpleNamespace(uid=501, gid=20)
+        error = None
+        with mock.patch('os.geteuid', return_value=0), mock.patch('os.getegid', return_value=0), \
+                mock.patch('os.getgroups', return_value=saved), mock.patch('os.setgroups', side_effect=setgroups), \
+                mock.patch('os.setegid', side_effect=setegid), mock.patch('os.seteuid', side_effect=seteuid):
+            try:
+                with gw.as_user(cfg):
+                    ran.append(True)
+                    if body_error is not None:
+                        raise body_error
+            except Exception as e:
+                error = e
+        return calls, ran, error
+
+    def test_root_branch_switches_identity_and_restores_in_order(self):
+        calls, ran, error = self.run_root()
+        self.assertIsNone(error)
+        self.assertEqual(ran, [True])
+        self.assertEqual(calls, [('setgroups', [20]), ('setegid', 20), ('seteuid', 501),
+                                 ('seteuid', 0), ('setegid', 0), ('setgroups', self.SAVED)])
+
+    def test_failed_group_restore_does_not_fail_the_run(self):
+        calls, ran, error = self.run_root(fail_restore=True)
+        self.assertIsNone(error)
+        self.assertEqual(ran, [True])
+        self.assertIn(('seteuid', 0), calls)
+
+    def test_body_error_still_restores_identity_and_propagates(self):
+        calls, ran, error = self.run_root(body_error=ValueError("boom"))
+        self.assertIsInstance(error, ValueError)
+        self.assertIn(('seteuid', 0), calls)
+        self.assertIn(('setegid', 0), calls)
+
+    def test_failed_switch_still_restores_identity(self):
+        calls, ran, error = self.run_root(fail_entry=True)
+        self.assertIsInstance(error, OSError)
+        self.assertEqual(ran, [])
+        self.assertIn(('seteuid', 0), calls)
+        self.assertIn(('setgroups', self.SAVED), calls)
+
+
+class DiscoveryEdges(Fixture):
+    def test_home_variable_resolves_to_the_home_directory(self):
+        write(self.home, "scripts/homehook.py", "print(3)\n")
+        Discovery.set_hooks(self, "python3 $HOME/scripts/homehook.py")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("Figyelt lista: bekerül: ~/scripts/homehook.py", out)
+        self.assertNotIn("számított útvonal", out)
+
+    def test_package_beside_a_module_of_the_same_name_is_a_warning(self):
+        write(self.repo, "scripts/other/main.py", "import pkg\n")
+        write(self.repo, "scripts/other/pkg.py", "x = 1\n")
+        write(self.repo, "scripts/other/pkg/__init__.py", "y = 2\n")
+        Discovery.set_hooks(self, "python3 scripts/other/main.py")
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("csomag, nem követjük: pkg", "\n".join(lines))
+
+    def test_unfollowed_operand_is_a_warning(self):
+        Discovery.set_hooks(self, "python3 scripts/hooks/a.py extra-operand")
+        rc, lines = self.approve(answer="nem")
+        self.assertIn("hook-parancs nem követett operandus: extra-operand", "\n".join(lines))
+
+
+class PendingDisplayed(Fixture):
+    def test_same_file_changed_twice_with_different_content_alerts_twice(self):
+        write(self.repo, "scripts/hooks/a.py", "first\n")
+        self.assertEqual(len(self.check()), 1)
+        self.clock[0] += 6 * 60
+        write(self.repo, "scripts/hooks/a.py", "second\n")
+        self.assertEqual(len(self.check()), 1)
+
+    def test_approve_removes_only_the_items_it_showed(self):
+        path = os.path.join(self.inst, gw.STATE_FILE)
+        state = gw.load_state(self.cfg)
+        state["pending"] = [["repo:scripts/hooks/a.py", "megváltozott", "h1"]]
+        gw.write_private(path, state)
+
+        def check_during_prompt(_prompt):
+            # A check that runs while the operator reads the prompt adds an item the operator did not see.
+            now = gw.load_state(self.cfg)
+            now["pending"] = now["pending"] + [["repo:scripts/lib/b.py", "megváltozott", "h2"]]
+            gw.write_private(path, now)
+            return "igen"
+
+        lines = []
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=check_during_prompt, out=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertIn("Függő (még nem küldött): scripts/hooks/a.py: megváltozott", lines)
+        remaining = [x[0] for x in gw.load_state(self.cfg)["pending"]]
+        self.assertEqual(remaining, ["repo:scripts/lib/b.py"])
+
+
 class Install(Fixture):
     def test_install_refuses_without_root(self):
         if os.geteuid() == 0:
