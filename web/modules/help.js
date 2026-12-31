@@ -1,9 +1,9 @@
 // Help viewer (#help or #help/<doc-path>): with a doc path it fetches a
-// user-guide/fork-guide chapter's raw markdown from GET /api/docs/<doc-path>
+// user-guide chapter's raw markdown from GET /api/docs/<doc-path>
 // and renders it with the shared renderMarkdown() -- the same renderer the
 // Skills/Artifacts/Memories panels use. Without one (bare '#help', reached
-// from the sidebar's Súgó nav link) it renders an index of every chapter in
-// both guides, language-aware, each linking to its own #help/<doc-path>.
+// from the sidebar's Súgó nav link) it renders an index of every chapter,
+// language-aware, each linking to its own #help/<doc-path>.
 // Per-view "? Súgó" links (renderHelpLinks() in app-core.js) open a specific
 // chapter directly in a new tab; the doc path itself is resolved by
 // app-core.js's routeFromHash() and read here via getHelpDocPath().
@@ -12,7 +12,7 @@ import { t, getLang, onLangChange } from './i18n.js'
 import { getHelpDocPath } from './app-core.js'
 import { escapeHtml, escapeAttr } from './util.js'
 
-// Slugs mirror the actual docs/user-guide and docs/fork-guide filenames
+// Slugs mirror the actual docs/user-guide filenames
 // (hu/en trees, path-traversal-allowlisted server-side by DOC_PATH_PATTERN
 // in src/web/routes/docs.ts). Titles are separate i18n keys (help.chapter.*)
 // rather than reusing the sidebar's nav.* labels, since two user-guide
@@ -38,28 +38,30 @@ const USER_GUIDE_CHAPTERS = [
   { key: 'connections', hu: '16-kapcsolatok', en: '16-connections' },
   { key: 'updates', hu: '17-frissitesek', en: '17-updates' },
   { key: 'profile', hu: '18-profil', en: '18-profile' },
+  // Chapters 19-26 (installation and operations) continue the same numbering.
+  // The index shows them in their own group, see renderIndexHtml().
+  { key: 'prerequisites', hu: '19-elofeltetelek', en: '19-prerequisites' },
+  { key: 'installation', hu: '20-telepites', en: '20-installation' },
+  { key: 'configuration', hu: '21-konfiguracio', en: '21-configuration' },
+  { key: 'operations', hu: '22-uzemeltetes', en: '22-operations' },
+  { key: 'architecture', hu: '23-architektura', en: '23-architecture' },
+  { key: 'channels', hu: '24-csatornak', en: '24-channels' },
+  { key: 'mcp', hu: '25-mcp', en: '25-mcp' },
+  { key: 'fleet', hu: '26-fleet', en: '26-fleet' },
 ]
 
-const FORK_GUIDE_CHAPTERS = [
-  { key: 'prerequisites', hu: 'F00-elofeltetelek', en: 'F00-prerequisites' },
-  { key: 'installation', hu: 'F01-telepites', en: 'F01-installation' },
-  { key: 'configuration', hu: 'F02-konfiguracio', en: 'F02-configuration' },
-  { key: 'operations', hu: 'F03-uzemeltetes', en: 'F03-operations' },
-  { key: 'architecture', hu: 'F04-architektura', en: 'F04-architecture' },
-  { key: 'channels', hu: 'F05-csatornak', en: 'F05-channels' },
-  { key: 'mcp', hu: 'F06-mcp', en: 'F06-mcp' },
-  { key: 'fleet', hu: 'F07-fleet', en: 'F07-fleet' },
-]
+// Number of chapters in the user-facing group; the rest is the technical group.
+const USER_FACING_CHAPTER_COUNT = 18
 
-function chaptersForTree(tree) {
-  return tree === 'fork-guide' ? FORK_GUIDE_CHAPTERS : USER_GUIDE_CHAPTERS
+function chaptersForTree() {
+  return USER_GUIDE_CHAPTERS
 }
 
 // docPath is always '<tree>/<lang>/<slug>.md' (see DOC_PATH_PATTERN in
 // src/web/routes/docs.ts) -- split it into its three parts, or null if it
 // doesn't match (e.g. a stale/hand-typed hash).
 function parseDocPath(docPath) {
-  const m = /^(user-guide|fork-guide)\/(hu|en)\/([^/]+)\.md$/.exec(docPath || '')
+  const m = /^(user-guide)\/(hu|en)\/([^/]+)\.md$/.exec(docPath || '')
   return m ? { tree: m[1], lang: m[2], slug: m[3] } : null
 }
 
@@ -68,7 +70,7 @@ function chapterIndexForSlug(chapters, slug) {
 }
 
 // Re-express a doc path in another language, keeping the same chapter (the
-// hu/en filenames differ per chapter, see USER_GUIDE_CHAPTERS/FORK_GUIDE_CHAPTERS
+// hu/en filenames differ per chapter, see USER_GUIDE_CHAPTERS
 // above). Returns null if the path doesn't parse or the chapter is unknown.
 function mapDocPathToLang(docPath, lang) {
   const parsed = parseDocPath(docPath)
@@ -145,9 +147,9 @@ function renderIndexHtml() {
   const lang = getLang()
   return (
     `<h2>${escapeHtml(t('help.index.user_guide_heading'))}</h2>` +
-    `<ul>${renderChapterListHtml(USER_GUIDE_CHAPTERS, 'user-guide', lang)}</ul>` +
-    `<h2>${escapeHtml(t('help.index.fork_guide_heading'))}</h2>` +
-    `<ul>${renderChapterListHtml(FORK_GUIDE_CHAPTERS, 'fork-guide', lang)}</ul>`
+    `<ul>${renderChapterListHtml(USER_GUIDE_CHAPTERS.slice(0, USER_FACING_CHAPTER_COUNT), 'user-guide', lang)}</ul>` +
+    `<h2>${escapeHtml(t('help.index.technical_heading'))}</h2>` +
+    `<ul>${renderChapterListHtml(USER_GUIDE_CHAPTERS.slice(USER_FACING_CHAPTER_COUNT), 'user-guide', lang)}</ul>`
   )
 }
 

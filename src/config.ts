@@ -532,7 +532,7 @@ export const SKILL_SQL_REGEN = parseSkillSqlRegen(process.env['SKILL_SQL_REGEN']
 //   single only agents enabled for exactly ONE tenant (default): no other tenant's requests reach
 //          that agent, so the copy (and its companion scripts) cannot cross a tenant boundary
 // An agent shared by several tenants NEVER gets a file copy: its tenant skills are DB-only (the
-// owner's decision, see docs/fork-guide F02 "Shared agents and tenant skills"). The former `all`
+// owner's decision, see docs/user-guide/en/21-configuration.md "Shared agents and tenant skills"). The former `all`
 // value, which wrote them anyway, is gone: it is read as single, with a startup warning.
 // Anything unrecognised (or unset/empty) means single, the safe default.
 export type TenantSkillFilesMode = 'off' | 'single'

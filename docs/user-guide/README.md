@@ -3,6 +3,8 @@
 Ez a kézikönyv a dashboard minden nézetét dokumentálja, magyar és angol nyelven.
 This guide documents every view of the dashboard, in Hungarian and English.
 
+Telepítési és üzemeltetési útmutató a rendszer saját példányának futtatásához: a 19-26 fejezetek. / Installation and operations guide for running your own instance of the system: chapters 19-26.
+
 ---
 
 ## Magyar (HU)
@@ -28,6 +30,19 @@ This guide documents every view of the dashboard, in Hungarian and English.
 | 17 | [Frissítések](hu/17-frissitesek.md) | Verzióellenőrzés, changelog, auth-recovery |
 | 18 | [Profil](hu/18-profil.md) | Felhasználói profil és hozzáférés |
 
+### Telepítés és üzemeltetés
+
+| # | Fejezet |
+|---|---------|
+| 19 | [Előfeltételek](hu/19-elofeltetelek.md) |
+| 20 | [Telepítés](hu/20-telepites.md) |
+| 21 | [Konfiguráció](hu/21-konfiguracio.md) |
+| 22 | [Üzemeltetés](hu/22-uzemeltetes.md) |
+| 23 | [Architektúra](hu/23-architektura.md) |
+| 24 | [Csatornák konfigurálása](hu/24-csatornak.md) |
+| 25 | [MCP connectorok](hu/25-mcp.md) |
+| 26 | [Fleet és tenant-kezelés](hu/26-fleet.md) |
+
 ---
 
 ## English (EN)
@@ -52,6 +67,33 @@ This guide documents every view of the dashboard, in Hungarian and English.
 | 16 | [Connections](en/16-connections.md) | MCP connectors, federation, import |
 | 17 | [Updates](en/17-updates.md) | Version check, changelog, auth-recovery |
 | 18 | [Profile](en/18-profile.md) | User profile and access |
+
+### Installation and operations
+
+| # | Chapter |
+|---|---------|
+| 19 | [Prerequisites](en/19-prerequisites.md) |
+| 20 | [Installation](en/20-installation.md) |
+| 21 | [Configuration](en/21-configuration.md) |
+| 22 | [Operations](en/22-operations.md) |
+| 23 | [Architecture](en/23-architecture.md) |
+| 24 | [Channel configuration](en/24-channels.md) |
+| 25 | [MCP connectors](en/25-mcp.md) |
+| 26 | [Fleet and tenant management](en/26-fleet.md) |
+
+---
+
+## Gyors kezdés / Quick start
+
+```bash
+git clone https://github.com/cett/marveen.git
+cd marveen
+./install.sh          # macOS / Linux
+```
+
+A Windows (WSL 2) telepítés jelenleg nem működik, ne használd. / Installing on Windows (WSL 2) does not work at the moment; do not use it.
+
+Dashboard: `http://localhost:3420`
 
 ---
 

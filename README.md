@@ -141,8 +141,8 @@ Az adatbázis mentéséhez a telepítés után állítsd be a mentő szerepkört
 
 ## Dokumentáció
 
-- [Előfeltételek](./docs/fork-guide/hu/F00-elofeltetelek.md), [telepítés](./docs/fork-guide/hu/F01-telepites.md), [konfiguráció](./docs/fork-guide/hu/F02-konfiguracio.md)
-- [Üzemeltetés](./docs/fork-guide/hu/F03-uzemeltetes.md), [architektúra](./docs/fork-guide/hu/F04-architektura.md), [csatornák](./docs/fork-guide/hu/F05-csatornak.md)
+- [Előfeltételek](./docs/user-guide/hu/19-elofeltetelek.md), [telepítés](./docs/user-guide/hu/20-telepites.md), [konfiguráció](./docs/user-guide/hu/21-konfiguracio.md)
+- [Üzemeltetés](./docs/user-guide/hu/22-uzemeltetes.md), [architektúra](./docs/user-guide/hu/23-architektura.md), [csatornák](./docs/user-guide/hu/24-csatornak.md)
 - [Felhasználói kézikönyv](./docs/user-guide/README.md) (a dashboardból is elérhető)
 - [Biztonsági leírás](./SECURITY.md), [közreműködés](./CONTRIBUTING.md)
 

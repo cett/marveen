@@ -22,7 +22,7 @@ window._i18n.en = {
   'help.load_error':          'Failed to load the help chapter.',
   'nav.help':                 'Help',
   'help.index.user_guide_heading':   'User guide',
-  'help.index.fork_guide_heading':   'Installation and operations guide',
+  'help.index.technical_heading':    'Installation and operations guide',
   'help.nav.prev':            'Previous',
   'help.nav.next':            'Next',
   'help.nav.toc':             'Table of contents',

@@ -271,7 +271,7 @@ Until then the draft takes one place in the tenant's limit of 20 tasks waiting f
 
 The summary's channel message goes only to Telegram, to the tenant's own chats. A recipient is someone for whom all of these hold:
 
-- a Telegram channel binding exists for the tenant and the task's agent (see [F03 - Operations](../../fork-guide/en/F03-operations.md#tenant-skill-gate)),
+- a Telegram channel binding exists for the tenant and the task's agent (see [22 - Operations](22-operations.md#tenant-skill-gate)),
 - the binding is a private chat (group chats are left out), and
 - the same chat is also on the agent's Telegram allowlist.
 

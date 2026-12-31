@@ -203,7 +203,9 @@ A="$(archive_of "$R")"
 [ -f "${A%.tar.gz}.vault-key" ] && [ "$(cat "${A%.tar.gz}.vault-key")" = "$KEY_VALUE" ] && tar -xOzf "$A" MANIFEST.txt | grep -q 'source: store/.vault-key' && pass "falls through to store/.vault-key after a failed keychain read" || fail "no fallback after failed keychain read"
 
 echo ""; echo "(l) restore instructions keep the key off argv"
-if grep -rnE 'add-generic-password[^`]*-w[[:space:]]+"?\$\(' "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/docs/fork-guide" >/dev/null; then fail "a restore doc still passes the key via -w \"\$(cat ...)\""; else pass "no doc/header passes the key as a -w argument"; fi
+grep -rnE 'add-generic-password[^`]*-w[[:space:]]+"?\$\(' "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/docs/user-guide" >/dev/null; grc=$?
+# grep exit: 0 = a match (fail), 1 = no match (pass), 2 = a scanned path is missing or unreadable (fail, never a silent pass)
+if [ "$grc" -eq 0 ]; then fail "a restore doc still passes the key via -w \"\$(cat ...)\""; elif [ "$grc" -eq 1 ]; then pass "no doc/header passes the key as a -w argument"; else fail "restore-doc scan could not read its paths (grep exit $grc)"; fi
 
 echo ""; echo "(m) launchd jobs: named after SERVICE_ID on new installs, after MAIN_AGENT_ID on older ones"
 R="$(new_repo m)"; stub_security "$TMPDIR_BASE/sec-ok" ok

@@ -92,7 +92,7 @@ class TheCheck(Tree):
 
     def test_documentation_and_tests_may_name_the_route(self):
         self.allowed_only()
-        for rel in ("CHANGELOG.md", "SECURITY.md", "README.md", "docs/openapi.yaml", "docs/fork-guide/en/x.md",
+        for rel in ("CHANGELOG.md", "SECURITY.md", "README.md", "docs/openapi.yaml", "docs/user-guide/en/x.md",
                     "scripts/__tests__/some.test.py", "src/__tests__/some.test.ts", "node_modules/pkg/index.js", "dist/x.js", "store/x.txt"):
             self.put(rel, ROUTE_LINE)
         code, out = self.run_main()

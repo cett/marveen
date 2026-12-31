@@ -61,7 +61,7 @@ A dashboard Felhasználók fülének "Szerepkör-jogosultság mátrix" nézete a
 
 ### Az alap bearer token
 
-A telepítéskor generált `store/.dashboard-token` fájl egy admin szerepkörű, globális hatókörű tokent tartalmaz. Az ágensenkénti tokenek érvényesítéséig minden ágensnél tovább működik; az ágensek most már a saját tokenjükkel hívják az API-t (`agents/<id>/.agent-token`), és erre csak akkor esnek vissza, ha a saját fájljuk hiányzik (lásd a fork-guide F07 fejezetét).
+A telepítéskor generált `store/.dashboard-token` fájl egy admin szerepkörű, globális hatókörű tokent tartalmaz. Az ágensenkénti tokenek érvényesítéséig minden ágensnél tovább működik; az ágensek most már a saját tokenjükkel hívják az API-t (`agents/<id>/.agent-token`), és erre csak akkor esnek vissza, ha a saját fájljuk hiányzik (lásd a [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md) fejezetet).
 
 ### A dashboard megnyitása új böngészőben
 
@@ -105,7 +105,7 @@ Az RBAC-kapu **enforce módban fut** (`RBAC_MODE=enforce`, ez a beállítás hi�
 **Mit lát a nem admin hívó:**
 - Az ágensek listáját és a szervezeti ábrát (org chart) a rendszer a saját tenantjára engedélyezett ágensekre szűri. Nincs benne főágens-csomópont, más tenant azonosítója vagy neve, és olyan kapcsolat sem, amely rejtett ágensre mutat.
 - A blackboard a saját tenantra szűkül; a flotta teljes képe az adminé.
-- A márka és a nyelv minden bejelentkezett szerepkörnek elérhető (`GET /api/marveen`, `GET /api/settings`), de a nem admin csak engedélyezőlistás mezőket kap: a nevet, a márkanevet, az ágens-azonosítót, a szerepkört, a csatorna-szolgáltatót és a kanban megjelenítési beállításait, a beállításokból pedig kizárólag a `DASHBOARD_LANG` értékét. Utasításfájlok, MCP-konfiguráció, a tulajdonos neve, a modell és a session nem látszik. Az írás (`PUT /api/marveen`, `POST /api/settings`) admin marad.
+- A márka és a nyelv minden bejelentkezett szerepkörnek elérhető (`GET /api/main-agent`, `GET /api/settings`), de a nem admin csak engedélyezőlistás mezőket kap: a nevet, a márkanevet, az ágens-azonosítót, a szerepkört, a csatorna-szolgáltatót és a kanban megjelenítési beállításait, a beállításokból pedig kizárólag a `DASHBOARD_LANG` értékét. Utasításfájlok, MCP-konfiguráció, a tulajdonos neve, a modell és a session nem látszik. Az írás (`PUT /api/main-agent`, `POST /api/settings`) admin marad.
 - Az ágens-export (`/api/agents/export-all`, `/api/agents/<név>/export`) csak adminnak érhető el.
 - A dashboard elrejti azokat a menüpontokat, amelyeket a szerepkör nem használhat: az Üzenetek, Skillek, Ötletek, Artifactok, Token-monitor, Frissítések, Beállítások, Mentések, MCP-csatlakozók és Import (mind `admin:all`) a nem adminnak nem látszik, a Föderációt (`federation:read`) pedig a `read_only` és a `viewer` nem látja. Egy begépelt hash vagy könyvjelző ilyen oldalra az áttekintőre visz. Ez csak kezelőfelületi réteg: a szerver 403-a marad a végső szó.
 
@@ -187,7 +187,7 @@ A táblázat mellé:
 - A tenant-felhasználó a saját tenantja alapcsomag-feladatát a Feladatok listában látja, piszkozat jelvénnyel, amíg nincs aktiválva. Nem aktiválhatja (az aktiváláshoz bejelentkezett admin kell). Az aktiválás utáni Folytatásra az `agent` szerepkör is jogosult, ahogy bármelyik másik feladat szüneteltetésére és folytatására.
 - Ha a tenant-felhasználó szerkeszti az alapcsomag feladatát, rá is a szokásos szabály vonatkozik: élő feladatnál a módosítás újabb jóváhagyást kér (lásd [06 - Feladatok](06-feladatok.md)).
 - A tenant nélküli nem admin fiókot az ütemezés minden végpontja elutasítja, így az alapcsomag feladatát sem látja.
-- A csatornaüzenet címzettjeit nem a felhasználó adja meg: a Telegram csatorna-kötéseket csak admin hozhatja létre (lásd [F03 - Üzemeltetés](../../fork-guide/hu/F03-uzemeltetes.md#tenant-skill-kapu)). Aki nem szerepel a tenant kötései között, az az összefoglalót csatornán nem kapja meg, még ha látja is a feladatot.
+- A csatornaüzenet címzettjeit nem a felhasználó adja meg: a Telegram csatorna-kötéseket csak admin hozhatja létre (lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)). Aki nem szerepel a tenant kötései között, az az összefoglalót csatornán nem kapja meg, még ha látja is a feladatot.
 - Az alapcsomag feladata és a napi összefoglaló bejegyzése csak a tenant saját adatait használja és írja, a tenant memóriáját a tenant hatókörével olvassa.
 
 ### Külső MCP-szerverek és tenant-izoláció

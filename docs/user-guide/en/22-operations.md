@@ -1,4 +1,4 @@
-# F03 Operations
+# 22 - Operations
 
 ## Starting and stopping services
 
@@ -207,7 +207,7 @@ bash scripts/agent-api.sh --token operator PUT /api/v1/admin/channel-bindings '{
 - A source with no binding belongs to the `default` tenant: tenant skills are not usable for it.
 - A message an agent sends while serving a tenant's request is stamped with that tenant, so a coordinator's delegation carries it to the receiving agent. That message is then visible to that tenant's dashboard users and to admins, and to no other tenant.
 - The agent must be enabled for the tenant (or be its main agent) and the tenant must not be disabled; otherwise the source resolves to "unknown" and no tenant skill is usable.
-- A scheduled task carries its tenant in its own row (`schedules.tenant_id`, `default` when missing), not in a chat binding: the hook reads it from the task prompt. The task's agent has to serve that tenant. The schedules API enforces this when a task is created or edited, and the runner re-checks it on every tick and does not fire a task whose pair broke (run history `skipped_tenant_mismatch`); see F07, "Tenant ownership of scheduled tasks".
+- A scheduled task carries its tenant in its own row (`schedules.tenant_id`, `default` when missing), not in a chat binding: the hook reads it from the task prompt. The task's agent has to serve that tenant. The schedules API enforces this when a task is created or edited, and the runner re-checks it on every tick and does not fire a task whose pair broke (run history `skipped_tenant_mismatch`); see 26, "Tenant ownership of scheduled tasks".
 - Changing or deleting a binding, disabling an agent for a tenant, disabling a tenant or changing its main agent drops the affected context at once; tenant skills stay denied until the agent's next prompt re-resolves the source.
 - Fail closed: a missing table, a database error, a stale context (`TENANT_CONTEXT_MAX_AGE_SECONDS`) or a gate error denies the tenant skill. The prompt hook refuses the prompt when it cannot record the context. It never creates tables: migration 0065 owns `agent_tenant_context`, so the dashboard must have migrated first.
 
@@ -236,7 +236,7 @@ Limits: this enforces the **use** of tenant skills, best-effort on the shell sid
 
 ### Starter pack for an existing tenant
 
-The starter pack (one daily-summary scheduled task, details: F07 "Tenant starter pack") is created by itself only for a tenant created after the release that introduced it (see F07 "Tenant starter pack", automatic creation); an existing tenant does not get it automatically. For those, and for a repair, an admin asks for it, per tenant, at any time; the request is idempotent, and repeating it never overwrites anything. On the dashboard the **Starter pack** button on the Tenants tab does it; through the API:
+The starter pack (one daily-summary scheduled task, details: 26 "Tenant starter pack") is created by itself only for a tenant created after the release that introduced it (see 26 "Tenant starter pack", automatic creation); an existing tenant does not get it automatically. For those, and for a repair, an admin asks for it, per tenant, at any time; the request is idempotent, and repeating it never overwrites anything. On the dashboard the **Starter pack** button on the Tenants tab does it; through the API:
 
 ```bash
 bash scripts/agent-api.sh --token operator POST /api/v1/admin/tenants/<tenant>/starter-pack '{"agent_id":"<agent>"}'
@@ -354,7 +354,7 @@ Archives go to `backups/` (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) with a SHA-256 s
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see F07, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
+The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see 26, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
 
 ### Archive contents
 
@@ -550,18 +550,18 @@ Sensitive files and their permissions:
 | `~/.claude/channels/*/.env` | `0600` | Channel bot tokens |
 | `~/.claude/channels/*/access.json` | `0644` | Pairing state (not sensitive) |
 
-Vault secrets are stored encrypted in the database — actual values are never written to plaintext files (see F02 Configuration, Vault section).
+Vault secrets are stored encrypted in the database — actual values are never written to plaintext files (see 21 Configuration, Vault section).
 
 **Network exposure:** by default the dashboard binds to loopback only (`WEB_HOST=127.0.0.1`). If you expose it to the network (`WEB_HOST=0.0.0.0`), set a strong Bearer token and place it behind a reverse proxy with HTTPS.
 
 ## Multi-node
 
-Each machine running the system is an independent installation: there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see F06 Fleet), which provides reliable message exchange between two instances without sharing a database.
+Each machine running the system is an independent installation: there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see 25 Fleet), which provides reliable message exchange between two instances without sharing a database.
 
 ---
 
-*Previous: [F02 Configuration](F02-configuration.md)*
-*Next: F04 Channel configuration (coming soon)*
+*Previous: [21 - Configuration](21-configuration.md)*
+*Next: [23 - Architecture](23-architecture.md)*
 
 ## Backup and restore on a PostgreSQL install
 

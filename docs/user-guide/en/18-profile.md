@@ -68,7 +68,7 @@ The running server enforces the reset within 60 seconds; no restart is needed.
 
 The holder of the dashboard-token can change a password via `POST /api/auth/password` without `current_password` by supplying a `username`. Only accessible with `token` authentication -- session, device key, or federation principal receives a 403.
 
-When human-only approvals are enforced (`APPROVAL_HUMAN_ONLY_ENFORCE=1`, see the fork guide F02) and at least one dashboard user is enabled, this route is closed to every token too (`403`, `human_session_required`): resetting another user's password is then for a signed-in global admin only. The way back in is the CLI above, run on the machine.
+When human-only approvals are enforced (`APPROVAL_HUMAN_ONLY_ENFORCE=1`, see [21 - Configuration](21-configuration.md)) and at least one dashboard user is enabled, this route is closed to every token too (`403`, `human_session_required`): resetting another user's password is then for a signed-in global admin only. The way back in is the CLI above, run on the machine.
 
 ### Human-only approvals and your login
 

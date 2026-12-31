@@ -1,4 +1,4 @@
-# F06 MCP connectors
+# 25 - MCP connectors
 
 MCP (Model Context Protocol) connectors extend agent capabilities: filesystem access, web search, Google Workspace, GitHub, communication tools, and other external systems. The system ships with a built-in MCP catalog, manageable from the dashboard Settings > MCP page.
 
@@ -122,7 +122,7 @@ Brave Search example:
 
 ## Vault integration
 
-Secret values (API keys, tokens) in MCP configurations are stored as `vault:<id>` references. The system provides three wrapper scripts for injecting Vault secrets (full details in [F02 Configuration](F02-configuration.md)):
+Secret values (API keys, tokens) in MCP configurations are stored as `vault:<id>` references. The system provides three wrapper scripts for injecting Vault secrets (full details in [21 Configuration](21-configuration.md)):
 
 | Script | When to use |
 |--------|------------|
@@ -206,5 +206,5 @@ npx playwright install chromium
 
 ---
 
-*Previous: [F05 Channel configuration](F05-channels.md)*
-*Next: F07 Fleet and tenant management (coming soon)*
+*Previous: [24 - Channel configuration](24-channels.md)*
+*Next: [26 - Fleet, tenant management, and scheduling](26-fleet.md)*

@@ -1,4 +1,4 @@
-# F01 Telepítés
+# 20 - Telepítés
 
 ## Áttekintés
 
@@ -237,4 +237,4 @@ systemctl --user status marveen-dashboard
 
 ---
 
-*Következő fejezet: [F02 Konfiguráció](F02-konfiguracio.md)*
+*Következő fejezet: [21 - Konfiguráció](21-konfiguracio.md)*
