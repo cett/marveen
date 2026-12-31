@@ -12,11 +12,11 @@ import { isMainChannelsAgent } from './main-agent.js'
 import { readAllAutoRestartConfigs } from './auto-restart-store.js'
 import { detectPaneState } from '../pane-state.js'
 
-// On Marveen startup, reconcile desired agents with what tmux actually has.
+// On dashboard startup, reconcile desired agents with what tmux actually has.
 //
-// Two scenarios after a Marveen restart:
+// Two scenarios after a dashboard restart:
 //
-//   A. Tmux session alive  (tmux outlived Marveen)
+//   A. Tmux session alive  (tmux outlived the dashboard)
 //      -> Reconnect: re-register in desired set, do NOT launch a new session.
 //         Claude Code context is preserved inside the existing session.
 //         If the session is stale (CC crashed inside), restart it.
@@ -45,7 +45,7 @@ export function probeAgentLiveness(name: string): 'live' | 'stale' {
   return state === 'idle' || state === 'busy' || state === 'typing' ? 'live' : 'stale'
 }
 
-// Reconcile desired agents against actual tmux state on Marveen startup.
+// Reconcile desired agents against actual tmux state on dashboard startup.
 // Call once after the HTTP server is up; do NOT await on the critical path
 // (fire-and-forget via void is fine -- logged errors never propagate).
 export async function reconcileAgentsOnStartup(): Promise<void> {
@@ -107,7 +107,7 @@ export async function reconcileAgentsOnStartup(): Promise<void> {
         if (result.ok) {
           logger.info({ agent: name }, 'startup-reconciliation: launched successfully')
         } else if (result.error === 'conflict') {
-          // Race: another Marveen process started it between our check and now.
+          // Race: another dashboard process started it between our check and now.
           logger.debug({ agent: name }, 'startup-reconciliation: agent already running (start race)')
         } else {
           logger.warn({ agent: name, error: result.error }, 'startup-reconciliation: launch failed')

@@ -12,7 +12,7 @@
 //   incoming_events -- every inbound Telegram update, deduped on (source,update_id)
 //   poll_offset     -- the persisted getUpdates offset (one row), so a restart
 //                      resumes instead of replaying or skipping.
-// The handoff to Marveen reuses the existing agent_messages table + the proven
+// The handoff to the main agent reuses the existing agent_messages table + the proven
 // message-router (5s tick, tmux injection, wrapUntrusted) -- we just INSERT a
 // pending row from 'telegram-coordinator' to the main agent.
 
@@ -133,7 +133,7 @@ export const markEventFailed = inIngestJob(async (eventId: number, error: string
 //       insert and createHandoffMessage -> agent_message_id IS NULL), or
 //   (b) they were handed off but the message-router abandoned the agent_message
 //       after its retry window (am.status = 'failed') -- the user's message
-//       never actually reached Marveen.
+//       never actually reached the main agent.
 // Events whose handoff is still in-flight (am.status pending/delivered/done) are
 // NOT returned, so we never double-deliver a message that is merely waiting.
 // Idempotency against re-handoff is further guaranteed by UNIQUE(source,update_id)

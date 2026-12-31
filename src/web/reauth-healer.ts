@@ -26,7 +26,7 @@ import { systemJob } from '../db/background-jobs.js'
 // + LOUD escalation to the owner via notify.sh (plugin-independent Bot API, so
 // it reaches the owner even when the channel plugin is also wedged).
 //
-// Scope (Marveen-approved): sub-agents get best-effort /login send-keys +
+// Scope (approved in review): sub-agents get best-effort /login send-keys +
 // escalate; the MAIN agent (always-on channels session) is escalate-ONLY -- we
 // do not inject /login into a live conversation autonomously. Production-host
 // only (RESPAWN_ENABLED), like the other recovery loops.
