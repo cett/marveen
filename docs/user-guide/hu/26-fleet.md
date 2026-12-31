@@ -240,10 +240,7 @@ Az ütemezett feladatok fájl-alapúak: minden feladat egy könyvtárból áll, 
 }
 ```
 
-**`type`** értékei:
-- `task` -- futás után mindig értesítést küld az eredményről
-- `heartbeat` -- csak akkor küld értesítést, ha fontos vagy sürgős esemény van
-- `command` -- shell parancsot futtat közvetlenül (nincs ágens-session, nincs prompt); lásd lejjebb a "Command feladatok" szakaszt
+**`type`** értékei: `task`, `heartbeat`, `command`. Hogy melyik típus mit csinál, az a [06 - Feladatok](06-feladatok.md#feladattípusok) szakaszban van; a `command` típust lent, a "Command feladatok" szakaszban részletezzük.
 
 A `tenantId` a feladat tulajdonos tenantját nevezi meg. A tükör minden írása rögzíti, a `tenantId` nélküli `task-config.json` (régi fájl, vagy olyan seed, amely nem nevez meg tenantot) pedig `default` alá kerül, amikor az üres schedules táblát a fájlokból seedelik (`seedSchedulesFromFilesIfEmpty`, induláskor fut), így egy újraseedelés sosem hoz létre tenant nélküli feladatot.
 
@@ -265,7 +262,7 @@ A rendszer telepítéskor seed-feladatokat hoz létre:
 
 ### Feladat létrehozása és módosítása
 
-A dashboard Ütemezés oldalán grafikusan kezelhető. API-n:
+A dashboard a Feladatok nézetben kezeli ([06 - Feladatok](06-feladatok.md)). API-n:
 
 ```bash
 # Új feladat

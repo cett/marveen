@@ -240,10 +240,7 @@ Scheduled tasks are file-based: each task is a directory containing a `SKILL.md`
 }
 ```
 
-**`type`** values:
-- `task` -- always sends a notification with the result after each run
-- `heartbeat` -- only notifies when something important or urgent is detected
-- `command` -- runs a shell command directly (no agent session, no prompt); see "Command tasks" below
+**`type`** values: `task`, `heartbeat`, `command`. What each type does is described in [Task types](06-tasks.md#task-types); the `command` type is detailed under "Command tasks" below.
 
 `tenantId` names the tenant that owns the task. Every write of the mirror records it, and a `task-config.json` without one (an old file, or a seed that does not name a tenant) is filed under `default` when an empty schedules table is seeded from the files (`seedSchedulesFromFilesIfEmpty`, run at boot), so a reseed can never produce a task without a tenant.
 
@@ -265,7 +262,7 @@ The system seeds the following tasks at install time:
 
 ### Creating and modifying tasks
 
-Tasks can be managed graphically from the dashboard Scheduling page. Via the API:
+The dashboard manages tasks in the Tasks view ([06 - Tasks](06-tasks.md)). Via the API:
 
 ```bash
 # Create

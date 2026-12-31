@@ -118,7 +118,7 @@ The server refuses a change that would turn a command task into another type unl
 A task that works through an MCP server (for example email or calendar) can declare the servers it needs with `requires.mcp_servers` in its configuration. Before the prompt is delivered, the scheduler checks that each named server has a live process under the agent's session.
 
 - If a required server is proven to be missing, the prompt is not delivered. The run is held and retried on later checks until the server is back, and the dashboard log names the missing server.
-- The check sees servers configured at user level, in the project and in the agent's own configuration (in this order of precedence). Servers started through `npx`, `bunx` or `pnpm dlx` are recognised by their package name.
+- The check sees servers configured at user level, in the project and in the agent's own configuration. If the same server name is defined in more than one of them, the agent's own configuration wins, then the project, then user level. Servers started through `npx`, `bunx` or `pnpm dlx` are recognised by their package name.
 - Servers that cannot be identified by a process (remote URL-based servers, an unreadable configuration) and sessions on a remote host are not checked and count as available.
 - Command tasks have no MCP requirements check.
 
