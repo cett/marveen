@@ -392,6 +392,33 @@ describe('the installer step (scripts/pg-installer-step.sh)', () => {
     expect(existsSync(join(d, '.env'))).toBe(false)
   })
 
+  it('a read error while the old .env is filtered (grep exit 2) leaves the .env byte-identical and writes no URL', () => {
+    const d = installDir()
+    const before = 'OWNER_NAME=owner-a\nTELEGRAM_BOT_TOKEN=token-a\n'
+    writeFileSync(join(d, '.env'), before, { mode: 0o600 })
+    // a grep that emits a truncated copy and fails the way a full disk or a read error does
+    const stub = join(tmp, 'grep-fails')
+    mkdirSync(stub)
+    writeFileSync(join(stub, 'grep'), '#!/bin/sh\necho "OWNER_NAME=owner-a"\nexit 2\n', { mode: 0o755 })
+    const r = step(`_PG_STEP_URL='${URL_A}'; pg_installer_write_env "${d}"; echo "rc=$?"`, { PATH: `${stub}:${process.env.PATH ?? ''}` }, d)
+    expect(r.stdout).toContain('rc=1')
+    expect(r.stdout).toContain('the .env is untouched')
+    expect(readFileSync(join(d, '.env'), 'utf-8')).toBe(before)
+    expect(readdirSync(d).filter((f) => f.includes('.pgstep.'))).toEqual([])
+    expect(r.stdout + r.stderr).not.toContain('token-a')
+  })
+
+  it('an .env with no lines left to keep (grep exit 1) ends with the new URL line and nothing else', () => {
+    const d = installDir()
+    writeFileSync(join(d, '.env'), '', { mode: 0o644 })
+    const r = step(`_PG_STEP_URL='${URL_A}'; _PG_STEP_OWNER_URL=''; pg_installer_write_env "${d}"`, {}, d)
+    expect(r.status, r.stderr).toBe(0)
+    const lines = readFileSync(join(d, '.env'), 'utf-8').split('\n').filter((l) => l !== '')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(URL_A)
+    expect(statSync(join(d, '.env')).mode & 0o777).toBe(0o600)
+  })
+
   describe('an empty database needs the owner URL (the first boot has no schema to check without it)', () => {
     // A stand-in probe, so the cells decide the shell logic without a server: the URL text says what the "server" answers.
     function fakeProbeInstall(): string {
