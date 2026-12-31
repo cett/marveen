@@ -79,6 +79,15 @@ describe('scrolled box: only the ledger-backed requeue may act', () => {
     }
   })
 
+  it('F3: a scrolled hand-typed draft quoting the security-tag marker decides hold, sub-agent and main, never clear-scheduled', () => {
+    const pane = scrolled(['[[SECURITY_TAG_REMOVED_0d2648d8]] a hand-typed quote, the start is out of view', 'and a second line'])
+    expect(parkedScheduledTaskInput(pane)).toBe(false)
+    expect(parkedMachineOriginInput(pane)).toBe(false)
+    for (const allow of [true, false]) {
+      expect(decideStuckInputAction(facts(pane, allow))).toBe('hold')
+    }
+  })
+
   it('F3, main session: a scrolled draft quoting "fired by the local scheduler" is held, not cleared or restarted on', () => {
     const pane = scrolled(['a human quotes fired by the local scheduler here', 'and a second line'])
     expect(parkedScheduledTaskInput(pane)).toBe(false)
