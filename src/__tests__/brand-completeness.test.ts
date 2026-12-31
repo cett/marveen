@@ -67,7 +67,7 @@ describe('the brand before /api/marveen has answered', () => {
     const fakeWindow: Record<string, unknown> = {}
     vi.stubGlobal('window', fakeWindow)
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
-    vi.stubGlobal('fetch', async () => ({ ok: false }))
+    vi.stubGlobal('fetch', () => Promise.resolve({ ok: false }))
     vi.stubGlobal('document', {
       querySelector: (selector: string) =>
         selector === 'meta[name="apple-mobile-web-app-title"]' ? { getAttribute: () => 'Acme Suite' } : null,
