@@ -92,7 +92,8 @@ Egy saját gépen futó telepítés, egy adatbázissal. Néhány tipikus helyzet
 
 **Kapcsolódás**
 - Telegram, Slack vagy Discord csatorna (egyszerre egy aktív).
-- E-mail: Google, illetve egy Microsoft 365 postafiók (Graph API), ez utóbbi parancssori segédeszközzel, dashboard-beállítás nélkül.
+- E-mail: Google, illetve egy Microsoft 365 postafiók (Graph API), ez utóbbi választható csatlakozó, parancssori segédeszközzel, dashboard-beállítás nélkül ([beállítás](docs/m365-mail.md)).
+- Google Docs olvasása és szerkesztése: választható csatlakozó, parancssori segédeszközzel ([beállítás](docs/google-docs.md)).
 - MCP connectorok katalógusból, föderáció más példányok ágenseivel.
 
 A dashboard magyarul és angolul használható.

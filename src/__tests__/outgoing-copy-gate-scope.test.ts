@@ -69,6 +69,12 @@ describe('outgoing-copy gate: every real send shape still fires (no false negati
     expect(isSend('./scripts/support-mail/send.py --to=a@b.hu < /tmp/body.txt')).toBe(true)
   })
 
+  it('a send.py kept outside the repository fires too', () => {
+    expect(isSend('python3 /srv/local-tools/support-mail/send.py --to a@b.hu --subject "X" --body "Y"')).toBe(true)
+    expect(isSend('cd ~/local-tools/support-mail && python3 send.py --to a@b.hu')).toBe(true)
+    expect(isSend('cat /srv/local-tools/support-mail/send.py')).toBe(false)
+  })
+
   it('send.py WITHOUT a recipient does not fire (--help is not a send)', () => {
     expect(isSend('python3 scripts/support-mail/send.py --help')).toBe(false)
   })

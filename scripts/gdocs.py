@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Google Docs reader/editor helper.
+Google Docs reader/editor helper. Optional connector: it is on when a credential
+file exists (see below) and off otherwise; nothing runs it on its own.
 
 Lets an agent read and edit Google Docs from the command line. Authentication
 is service-account based by default; an OAuth user-token path is also supported
@@ -30,10 +31,7 @@ handles separation).
 
 See docs/google-docs.md for setup.
 """
-import sys, os, json, re, urllib.parse, urllib.request
-from google.oauth2 import service_account
-from google.oauth2.credentials import Credentials as UserCredentials
-from googleapiclient.discovery import build
+import sys, os, json, re, urllib.error, urllib.parse, urllib.request
 
 SCOPES = ["https://www.googleapis.com/auth/documents",
           "https://www.googleapis.com/auth/drive"]
@@ -46,15 +44,34 @@ TOKEN_URI = "https://oauth2.googleapis.com/token"
 def _sa_path():
     return os.environ.get("GDOCS_SA", os.path.join(STORE, ".gdocs-sa.json"))
 
+def _not_set_up(missing):
+    raise SystemExit(f"gdocs: the Google Docs connector is not set up ({missing}). See docs/google-docs.md.")
+
+def _google():
+    """The Google client libraries, imported on first use: a switched-off connector needs none of them."""
+    try:
+        from google.oauth2 import service_account
+        from google.oauth2.credentials import Credentials as UserCredentials
+        from googleapiclient.discovery import build
+    except ImportError as e:
+        raise SystemExit(f"gdocs: a Python dependency is missing ({e.name}). "
+                         "Install scripts/gdocs-requirements.txt, see docs/google-docs.md.")
+    return service_account, UserCredentials, build
+
 def _client_cfg():
     """Read the OAuth client (Desktop) id+secret; supports Google's downloaded
     {'installed': {...}} wrapper or a flat {client_id, client_secret} object."""
+    if not os.path.exists(OAUTH_CLIENT):
+        _not_set_up(f"no OAuth client file at {OAUTH_CLIENT}")
     with open(OAUTH_CLIENT) as f:
         d = json.load(f)
     d = d.get("installed", d.get("web", d))
     return d["client_id"], d["client_secret"]
 
 def _svc():
+    if not os.path.exists(OAUTH_TOKEN) and not os.path.exists(_sa_path()):
+        _not_set_up(f"no OAuth token at {OAUTH_TOKEN} and no service account key at {_sa_path()}")
+    service_account, UserCredentials, build = _google()
     # Preferred: OAuth user creds -> edits appear as the authorizing user.
     if os.path.exists(OAUTH_TOKEN):
         with open(OAUTH_TOKEN) as f:
@@ -85,6 +102,8 @@ def _text(doc):
     return "".join(out)
 
 def cmd_whoami():
+    if not os.path.exists(_sa_path()):
+        _not_set_up(f"no service account key at {_sa_path()}")
     with open(_sa_path()) as f:
         print(json.load(f).get("client_email", "(no client_email in key)"))
 
@@ -178,14 +197,24 @@ def cmd_auth_exchange(code):
     data = urllib.parse.urlencode({
         "code": code, "client_id": cid, "client_secret": secret,
         "redirect_uri": REDIRECT, "grant_type": "authorization_code"}).encode()
-    with urllib.request.urlopen(urllib.request.Request(TOKEN_URI, data=data)) as r:
-        tok = json.load(r)
+    # Neither branch below echoes the response body: it can carry tokens.
+    try:
+        with urllib.request.urlopen(urllib.request.Request(TOKEN_URI, data=data)) as r:
+            tok = json.load(r)
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"gdocs: the code exchange failed (HTTP {e.code}). Run auth-url again for a new code.")
     if "refresh_token" not in tok:
-        raise SystemExit(f"No refresh_token in response: {tok}")
-    with open(OAUTH_TOKEN, "w") as f:
-        json.dump({"refresh_token": tok["refresh_token"], "client_id": cid, "client_secret": secret}, f)
-    os.chmod(OAUTH_TOKEN, 0o600)
+        raise SystemExit("gdocs: the response holds no refresh_token. Run auth-url again and approve the consent screen.")
+    _write_token({"refresh_token": tok["refresh_token"], "client_id": cid, "client_secret": secret})
     print("OK: refresh token saved ->", OAUTH_TOKEN)
+
+def _write_token(data):
+    """Owner-only from the first byte: created with 0600, and an older, wider file is narrowed before the write."""
+    fd = os.open(OAUTH_TOKEN, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.truncate()
+        json.dump(data, f)
 
 def main():
     if len(sys.argv) < 2:

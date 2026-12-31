@@ -4,10 +4,11 @@
 //
 //   tsx scripts/graph-mail.ts verify
 //   tsx scripts/graph-mail.ts list [--unread] [--top N] [--folder inbox|sentitems]
-//   tsx scripts/graph-mail.ts send --to a@b.hu[,c@d.hu] --subject "..." --body "..." [--cc ...] [--html]
+//   tsx scripts/graph-mail.ts send --to a@example.com[,c@example.com] --subject "..." --body "..." [--cc ...] [--html]
 //
-// Credentials come from the gitignored marveen-mail-ugyfelkod file (override
-// with MARVEEN_MAIL_CREDS). Send is intentionally CLI-explicit; the sub-agent
+// Optional connector, off until the gitignored credentials file exists
+// (fleet-mail-ugyfelkod, override with MARVEEN_MAIL_CREDS): see
+// docs/m365-mail.md. Send is intentionally CLI-explicit; the sub-agent
 // email-send-gate hook still applies to any programmatic use elsewhere.
 
 import { listMessages, sendMail, verifyAccess } from '../src/graph-mail.js'
