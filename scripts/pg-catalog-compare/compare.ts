@@ -92,9 +92,52 @@ export interface CompareReport {
   problems: string[]
 }
 
+/**
+ * A declared change of one row's value (T2): the row is found by its key in A (after the renames), its value must be
+ * exactly `from`, and it is compared as `to`. Used where a rename cannot express the change, e.g. a removed column
+ * default. Exact on both sides: a `from` that does not match, or a `to` that B does not have, is a difference.
+ */
+export interface DeclaredReplacement {
+  section: SectionName
+  key: string
+  from: string
+  to: string
+  reason: string
+}
+
 export interface CompareOptions {
   renames?: RenameEntry[]
+  replacements?: DeclaredReplacement[]
   expectedEmpty?: Partial<Record<SectionName, string>>
+}
+
+/** Applies the declared replacements to A's reading. A replacement that matches no single row of A is a problem. */
+export function applyReplacements(
+  reading: CatalogReading,
+  replacements: DeclaredReplacement[],
+): { reading: CatalogReading; problems: string[]; applied: DeclaredReplacement[] } {
+  const problems: string[] = []
+  const applied: DeclaredReplacement[] = []
+  let current: CatalogReading = reading
+  for (const r of replacements) {
+    const rows = current[r.section] ?? []
+    const hits = rows.filter((row) => row.key === r.key && row.value === r.from)
+    if (hits.length !== 1) {
+      problems.push(`declared change ${r.section} ${r.key}: ${hits.length} row(s) in A with the declared value (need exactly 1): stale or wrong declaration`)
+      continue
+    }
+    let replaced = false
+    const next = rows.map((row) => {
+      if (!replaced && row.key === r.key && row.value === r.from) {
+        replaced = true
+        return { key: row.key, value: r.to }
+      }
+      return row
+    })
+    current = { ...current, [r.section]: next }
+    applied.push(r)
+  }
+  return { reading: current, problems, applied }
 }
 
 const NAME_TOKEN = /^[A-Za-z0-9_.]+$/
@@ -149,7 +192,9 @@ function emptyReading(): CatalogReading {
 /** Compares A (renamed by the declared map) with B. Pure: the same inputs always give the same report. */
 export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: CompareOptions = {}): CompareReport {
   const expectedEmpty = opts.expectedEmpty ?? EXPECTED_EMPTY
-  const renamed = applyRenames(a, opts.renames ?? [])
+  const renamed0 = applyRenames(a, opts.renames ?? [])
+  const replaced = applyReplacements(renamed0.reading, opts.replacements ?? [])
+  const renamed = { reading: replaced.reading, uses: renamed0.uses, problems: [...renamed0.problems, ...replaced.problems] }
   const problems: string[] = [...renamed.problems]
   const sections: SectionReport[] = []
   const bReading = b ?? emptyReading()
@@ -200,8 +245,10 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
 
 const MAX_VALUE = 240
 
+/** Display only: a multi-line definition is shown on one line. The comparison itself uses the exact text. */
 function clip(s: string): string {
-  return s.length > MAX_VALUE ? `${s.slice(0, MAX_VALUE)}...` : s
+  const one = s.replace(/\s+/g, ' ').trim()
+  return one.length > MAX_VALUE ? `${one.slice(0, MAX_VALUE)}...` : one
 }
 
 /** The report as plain text lines: one line per section, then each difference and each problem. */

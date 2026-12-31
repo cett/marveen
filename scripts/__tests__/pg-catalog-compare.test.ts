@@ -141,17 +141,94 @@ describe('compareSnapshots: declared renames', () => {
 
 describe('parseRenameMap', () => {
   it('accepts an empty map and a valid entry', () => {
-    expect(parseRenameMap({ renames: [] })).toEqual([])
-    expect(parseRenameMap({ renames: [{ section: 'grants', from: 'a', to: 'b', reason: 'why' }] })).toEqual([
+    expect(parseRenameMap({ renames: [] })).toEqual({ renames: [], replacements: [] })
+    expect(parseRenameMap({ renames: [{ section: 'grants', from: 'a', to: 'b', reason: 'why' }] }).renames).toEqual([
       { section: 'grants', from: 'a', to: 'b', reason: 'why' },
     ])
+  })
+
+  it('accepts a declared replacement and refuses one without a key, one with equal values, or one for every section', () => {
+    const ok = parseRenameMap({ renames: [], replacements: [{ section: 'columns', key: 'column public.t.c', from: 'a', to: 'b', reason: 'default removed' }] })
+    expect(ok.replacements).toHaveLength(1)
+    expect(() => parseRenameMap({ renames: [], replacements: [{ section: 'columns', from: 'a', to: 'b', reason: 'x' }] })).toThrow('"key" must be a string')
+    expect(() => parseRenameMap({ renames: [], replacements: [{ section: 'columns', key: 'k', from: 'a', to: 'a', reason: 'x' }] })).toThrow('nothing to declare')
+    expect(() => parseRenameMap({ renames: [], replacements: [{ section: '*', key: 'k', from: 'a', to: 'b', reason: 'x' }] })).toThrow('unknown section')
   })
 
   it('refuses a document without a renames array, an unknown section and a missing reason', () => {
     expect(() => parseRenameMap([])).toThrow('must be a JSON object')
     expect(() => parseRenameMap({})).toThrow('"renames" must be an array')
     expect(() => parseRenameMap({ renames: [{ section: 'nope', from: 'a', to: 'b', reason: 'x' }] })).toThrow('unknown section')
-    expect(() => parseRenameMap({ renames: [{ section: 'grants', from: 'a', to: 'b', reason: ' ' }] })).toThrow('"reason" must be a non-empty string')
+    expect(() => parseRenameMap({ renames: [{ section: 'grants', from: 'a', to: 'b', reason: ' ' }] })).toThrow('"reason" must not be empty')
+  })
+})
+
+describe('declared replacements (T2): exact on both sides', () => {
+  const key = 'column public.memories.agent_id'
+  const A_VALUE = "pos=8 type=text notnull=true default='marveen'::text"
+  const B_VALUE = 'pos=8 type=text notnull=true default=-'
+
+  it('a declared value change matches when A has the declared value and B the declared target', () => {
+    const a = full({ columns: [{ key, value: A_VALUE }] })
+    const b = full({ columns: [{ key, value: B_VALUE }] })
+    const r = compareSnapshots(a, b, {
+      expectedEmpty: NO_EMPTY,
+      replacements: [{ section: 'columns', key, from: A_VALUE, to: B_VALUE, reason: 'default removed (option C)' }],
+    })
+    expect(r.problems).toEqual([])
+    expect(r.ok).toBe(true)
+  })
+
+  it('an undeclared value change stays red', () => {
+    const a = full({ columns: [{ key, value: A_VALUE }] })
+    const b = full({ columns: [{ key, value: B_VALUE }] })
+    const r = compareSnapshots(a, b, { expectedEmpty: NO_EMPTY })
+    expect(r.ok).toBe(false)
+    expect(r.sections.find((s) => s.section === 'columns')!.onlyB.map((d) => d.value)).toEqual([B_VALUE])
+  })
+
+  it('a declaration whose from does not match A is a problem, not a silent pass', () => {
+    const a = full({ columns: [{ key, value: 'pos=8 type=text notnull=true default=other' }] })
+    const r = compareSnapshots(a, a, {
+      expectedEmpty: NO_EMPTY,
+      replacements: [{ section: 'columns', key, from: A_VALUE, to: B_VALUE, reason: 'stale' }],
+    })
+    expect(r.ok).toBe(false)
+    expect(r.problems.join('\n')).toContain('need exactly 1')
+  })
+
+  it('a declared target that B does not have stays a difference', () => {
+    const a = full({ columns: [{ key, value: A_VALUE }] })
+    const b = full({ columns: [{ key, value: 'pos=8 type=text notnull=true default=x' }] })
+    const r = compareSnapshots(a, b, {
+      expectedEmpty: NO_EMPTY,
+      replacements: [{ section: 'columns', key, from: A_VALUE, to: B_VALUE, reason: 'target differs' }],
+    })
+    expect(r.ok).toBe(false)
+    expect(r.sections.find((s) => s.section === 'columns')!.onlyB.length).toBe(1)
+  })
+})
+
+describe('full-name renames (T3): the underscore is part of a name', () => {
+  it('"marveen" does not rename "marveen_owner"; the full name does', () => {
+    const a = full({ grants: [{ key: 'grant schema marveen_owner USAGE', value: '' }] })
+    const b = full({ grants: [{ key: 'grant schema fleet_owner USAGE', value: '' }] })
+    const short = compareSnapshots(a, b, { expectedEmpty: NO_EMPTY, renames: [{ section: 'grants', from: 'marveen', to: 'fleet', reason: 'short' }] })
+    expect(short.ok).toBe(false)
+    const full_ = compareSnapshots(a, b, { expectedEmpty: NO_EMPTY, renames: [{ section: 'grants', from: 'marveen_owner', to: 'fleet_owner', reason: 'full' }] })
+    expect(full_.ok).toBe(true)
+  })
+
+  it('a function body text is renamed inside the value, so a renamed body compares equal', () => {
+    const bodyA = 'CREATE FUNCTION marveen_x() RETURNS trigger ... marveen_x'
+    const bodyB = 'CREATE FUNCTION fleet_x() RETURNS trigger ... fleet_x'
+    const a = full({ functions: [{ key: 'function public.marveen_x()', value: `def=${bodyA}` }] })
+    const b = full({ functions: [{ key: 'function public.fleet_x()', value: `def=${bodyB}` }] })
+    const r = compareSnapshots(a, b, {
+      expectedEmpty: NO_EMPTY,
+      renames: [{ section: 'functions', from: 'marveen_x', to: 'fleet_x', reason: 'function renamed' }],
+    })
+    expect(r.ok).toBe(true)
   })
 })
 

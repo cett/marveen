@@ -50,15 +50,15 @@ async function main(): Promise<number> {
     return 2
   }
   const mapPath = process.env.CATALOG_COMPARE_RENAMES || DEFAULT_RENAME_MAP
-  let renames
+  let declared
   try {
-    renames = parseRenameMap(JSON.parse(readFileSync(mapPath, 'utf-8')))
+    declared = parseRenameMap(JSON.parse(readFileSync(mapPath, 'utf-8')))
   } catch (err) {
     console.error(`rename map ${mapPath}: ${(err as Error).message}`)
     return 2
   }
   try {
-    const c = await compareDatabases(urlA, urlB, { renames })
+    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements })
     console.log(formatReport(c.report))
     console.log(notesText('A', c.notesA))
     console.log(notesText('B', c.notesB))

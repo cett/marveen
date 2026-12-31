@@ -16,6 +16,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { pgTestUrl } from '../../src/__tests__/helpers/pg-test-db.js'
 import { compareDatabases } from '../pg-catalog-compare.js'
+import { readDatabase } from '../pg-catalog-compare/queries.js'
 import { EXPECTED_EMPTY, SECTIONS, type CompareReport, type SectionName } from '../pg-catalog-compare/compare.js'
 import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-catalog-compare.helpers.js'
 
@@ -275,6 +276,39 @@ describe('partitions: a month boundary is no difference (rule P1)', () => {
     expect(part.onlyB).toEqual([
       { key: 'partition public.catcmp_ev public.catcmp_ev_<period>', value: "FOR VALUES FROM ('<date>') TO ('<date>')", count: 1 },
     ])
+  })
+})
+
+describe('function bodies (T1) and declared changes (T2)', () => {
+  it('a function body changed in B is red, under the function name, on both sides', async () => {
+    const b = await copyOfB('ctl-body')
+    await runOn(b, `CREATE OR REPLACE FUNCTION public.marveen_artifacts_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    const name = 'function public.marveen_artifacts_updated_at()'
+    expect(onlyA(c.report, 'functions').some((k) => k === name)).toBe(true)
+    expect(onlyB(c.report, 'functions').some((k) => k === name)).toBe(true)
+  })
+
+  it('a removed column default: red undeclared; green with the exact declaration (A value, B value)', async () => {
+    const key = 'column public.memories.agent_id'
+    const aRows = (await readDatabase(at(A))).reading.columns.filter((r) => r.key === key)
+    expect(aRows.length).toBe(1)
+    const b = await copyOfB('ctl-default-removed')
+    await runOn(b, 'ALTER TABLE public.memories ALTER COLUMN agent_id DROP DEFAULT')
+    const bRows = (await readDatabase(at(b))).reading.columns.filter((r) => r.key === key)
+    expect(bRows.length).toBe(1)
+    expect(bRows[0]!.value).not.toBe(aRows[0]!.value)
+
+    const undeclared = await compareDatabases(at(A), at(b))
+    expect(undeclared.report.ok).toBe(false)
+    expect(onlyA(undeclared.report, 'columns')).toContain(key)
+
+    const declared = await compareDatabases(at(A), at(b), {
+      replacements: [{ section: 'columns', key, from: aRows[0]!.value, to: bRows[0]!.value, reason: 'default removed (option C)' }],
+    })
+    expect(declared.report.problems).toEqual([])
+    expect(declared.report.ok).toBe(true)
   })
 })
 

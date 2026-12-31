@@ -115,7 +115,7 @@ const SQL: Record<SqlSection, string> = {
            || ' volatile=' || p.provolatile::text || ' leakproof=' || p.proleakproof::text || ' strict=' || p.proisstrict::text
            || ' parallel=' || p.proparallel::text || ' config=' || COALESCE(array_to_string(p.proconfig, ','), '-')
            || ' returns=' || CASE WHEN p.prokind <> 'p' THEN pg_get_function_result(p.oid) ELSE '-' END
-           || ' def_md5=' || CASE WHEN p.prokind IN ('f', 'p') THEN md5(pg_get_functiondef(p.oid)) ELSE '-' END AS value
+           || ' def=' || CASE WHEN p.prokind IN ('f', 'p') THEN pg_get_functiondef(p.oid) ELSE '-' END AS value
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_language l ON l.oid = p.prolang
