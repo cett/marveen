@@ -27,6 +27,7 @@ Earlier entries are in the git history of this file.
 - **[Security]** **[API]** Disabling a tenant now suspends its access: its API tokens, fleet agent tokens (the tenant's main agent included), browser sessions, logins and device keys assigned to it are refused (401), in RBAC shadow mode too. Nothing is revoked: the same credentials work again once the tenant is re-enabled. A credential that names a tenant without a row is refused as well.
 - **[Security]** **[API]** The scheduler runs nothing for a disabled tenant: no cron run, no queued retry and no manual run (409 `tenant_disabled`), command tasks included.
 - **[Security]** The browser session of a disabled, deleted or re-created dashboard user is refused. Disabling or deleting a user signs it out. Before this, such a session kept reading the `default` tenant, and after a user was re-created under the same name it acted as the new account.
+- **[Security]** A password set by an admin (`PATCH /api/v1/admin/users/:id`) signs the user out of every browser session. An admin who changes their own password keeps the session they act from.
 
 ### Alert on the weekly Claude quota
 

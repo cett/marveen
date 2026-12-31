@@ -91,6 +91,39 @@ describe('disabling or deleting a user drops its sessions', () => {
     expect((await read(cookie)).status).toBe(401)
   })
 
+  it('PATCH password by an admin: the sessions of that user are dead, the admin and other users stay', async () => {
+    const admin = await sessionFor(await user('user-admin', 'admin', null), 'user-admin')
+    const other = await sessionFor(await user('user-b', 'agent', 'tenant-a'), 'user-b')
+    const id = await user('user-a', 'agent', 'tenant-a')
+    const first = await sessionFor(id, 'user-a')
+    const second = await sessionFor(id, 'user-a')
+    expect((await read(first)).status).toBe(200)
+    expect((await gate.call('PATCH', `/api/v1/admin/users/${id}`, admin, { password: 'new-password-1234' })).status).toBe(200)
+    expect((await read(first)).status).toBe(401)
+    expect((await read(second)).status).toBe(401)
+    expect(await sessionRows(id)).toBe(0)
+    expect((await read(other)).status).toBe(200)
+    expect((await read(admin)).status).toBe(200)
+  })
+
+  it('PATCH of an admin\'s own password keeps the session that made it, and drops the others', async () => {
+    const id = await user('user-admin', 'admin', null)
+    const current = await sessionFor(id, 'user-admin')
+    const forgotten = await sessionFor(id, 'user-admin')
+    expect((await read(forgotten)).status).toBe(200)
+    expect((await gate.call('PATCH', `/api/v1/admin/users/${id}`, current, { password: 'new-password-1234' })).status).toBe(200)
+    expect((await read(forgotten)).status).toBe(401)
+    expect((await read(current)).status).toBe(200)
+  })
+
+  it('a PATCH that changes neither the password nor the state signs nobody out', async () => {
+    const admin = await sessionFor(await user('user-admin', 'admin', null), 'user-admin')
+    const id = await user('user-a', 'agent', 'tenant-a')
+    const cookie = await sessionFor(id, 'user-a')
+    expect((await gate.call('PATCH', `/api/v1/admin/users/${id}`, admin, { display_name: 'User A' })).status).toBe(200)
+    expect((await read(cookie)).status).toBe(200)
+  })
+
   it('DELETE: no session row is left behind', async () => {
     const admin = await sessionFor(await user('user-admin', 'admin', null), 'user-admin')
     const id = await user('user-a', 'agent', 'tenant-a')
