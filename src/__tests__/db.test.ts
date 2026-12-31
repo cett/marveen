@@ -84,11 +84,11 @@ describe('memories', () => {
     const chatId = 'tenant-mutation-chat'
     for (let i = 0; i < 4; i++) {
       await dbx.run(
-        'INSERT INTO memories (chat_id, content, sector, agent_id, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 'agent-a', 1.0, ?, ?, ?)',
+        'INSERT INTO memories (chat_id, content, sector, agent_id, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, \'agent-a\', 1.0, ?, ?, ?)',
         chatId, `tenant-a memory ${i}`, 'semantic', now + i, now + i, 'tenant-a',
       )
       await dbx.run(
-        'INSERT INTO memories (chat_id, content, sector, agent_id, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, 'agent-a', 1.0, ?, ?, ?)',
+        'INSERT INTO memories (chat_id, content, sector, agent_id, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, \'agent-a\', 1.0, ?, ?, ?)',
         chatId, `tenant-b memory ${i}`, 'semantic', now + i, now + i, 'tenant-b',
       )
     }

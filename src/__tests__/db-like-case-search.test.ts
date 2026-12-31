@@ -37,7 +37,7 @@ const AUDIT: Searched[] = [
     base: { key: 'k', old_value: 'o', new_value: 'n', actor: 'a', created_at: 100 } },
   { name: 'idea status log', source: 'idea', table: 'idea_status_log', columns: ['idea_id', 'to_status', 'note', 'actor'],
     base: { idea_id: 'i', to_status: 's', note: 'n', actor: 'a', created_at: 100 },
-    parent: (row) => dbx.run('INSERT INTO idea_box (id, title, source, created_at, updated_at) VALUES (?, ?, 'test', 100, 100) ON CONFLICT DO NOTHING', row.idea_id, 'idea') },
+    parent: (row) => dbx.run('INSERT INTO idea_box (id, title, source, created_at, updated_at) VALUES (?, ?, \'test\', 100, 100) ON CONFLICT DO NOTHING', row.idea_id, 'idea') },
   { name: 'store file audit', source: 'store', table: 'store_file_audit', columns: ['rel_path', 'agent'],
     base: { rel_path: 'p', event_type: 'write', agent: 'a', created_at: 100 } },
   { name: 'diary: daily logs', source: 'diary', table: 'daily_logs', columns: ['content'],
