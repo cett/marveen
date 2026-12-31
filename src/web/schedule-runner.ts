@@ -98,6 +98,10 @@ import { runAs } from '../db/context.js'
 const RESUBMIT_BARE_ENTER_ATTEMPTS = 2
 const RESUBMIT_MAX_ATTEMPTS = 6
 const RESUBMIT_LANE_BUSY_MAX_SKIPS = 20
+// A busy or unreadable pane gives no verdict: a swallowed Enter only shows once the running turn ends. The
+// chain looks again on its own budget (30 x 10s = 5 minutes), which does not use up the Enter attempts.
+const RESUBMIT_PANE_WAIT_MS = 10_000
+const RESUBMIT_PANE_MAX_WAITS = 30
 
 // --- Post-fire timeout watchdog ---
 // After a task/heartbeat injection, we track the target session to detect the
@@ -318,6 +322,14 @@ async function writeBlackboardIfUnchanged(
 }
 
 export type ResubmitAction = 'none' | 'enter' | 'reinject' | 'giveup'
+
+// True when a capture cannot say whether our prompt is parked: it failed, a turn is running, or the screen is
+// not one with an input box (a dialog in the middle of a turn). Only asked when the prompt was not seen stuck.
+function paneGivesNoVerdict(pane: string | null): boolean {
+  if (!pane || !pane.trim()) return true
+  const state = detectPaneState(pane)
+  return state === 'busy' || state === 'unknown'
+}
 
 // Decide what the post-send resubmit loop should do on a given attempt. Pure
 // so the escalation ladder is unit-tested without tmux I/O.
@@ -1384,7 +1396,7 @@ async function attemptFireTask(
     const marker = task.type === 'heartbeat'
       ? `[Heartbeat: ${task.name}]`
       : `[Utemezett feladat: ${task.name}]`
-    const resubmit = async (attempt: number, laneBusySkips = 0): Promise<void> => {
+    const resubmit = async (attempt: number, laneBusySkips = 0, paneWaits = 0): Promise<void> => {
       try {
         // TASKTAIL805: the whole probe+act step is one recover-mode critical
         // section on the pane's send lane. The resubmit timer escapes the
@@ -1396,13 +1408,13 @@ async function attemptFireTask(
         // duplicating the span -- the truncation+duplication observed twice).
         // The MEASUREMENT must be atomic with the action too: a pane sampled
         // outside the lock can change before the keystroke lands.
-        const res = await withSessionSendLock(session, host, 'recover', async (): Promise<'done' | 'continue'> => {
+        const res = await withSessionSendLock(session, host, 'recover', async (): Promise<'done' | 'continue' | 'wait'> => {
           // Host-aware so a remote agent's post-send stuck-check + recovery
           // Enter hit the laptop session, not a (nonexistent) local one.
           const pane = capturePane(session, host)
           const stuck = isScheduledPromptStuck(pane, marker)
           const action = decideScheduledResubmitAction(attempt, stuck)
-          if (action === 'none') return 'done'
+          if (action === 'none') return paneGivesNoVerdict(pane) ? 'wait' : 'done'
           if (action === 'giveup') {
             logger.warn({ task: task.name, session }, 'Scheduled prompt still stuck after Enter + re-inject retries -- giving up')
             // The prompt is parked (never submitted), yet attemptFireTask
@@ -1453,10 +1465,24 @@ async function attemptFireTask(
             return
           }
           logger.info({ task: task.name, session, attempt, laneBusySkips }, 'Post-send resubmit skipped: a delivery is in flight into this pane (fail-closed)')
-          setTimeout(() => { void resubmit(attempt, laneBusySkips + 1) }, 3000)
+          setTimeout(() => { void resubmit(attempt, laneBusySkips + 1, paneWaits) }, 3000)
           return
         }
-        setTimeout(() => { void resubmit(attempt + 1) }, 3000)
+        // 'done' only returns from the lock closure, so the chain has to end
+        // here: without this every fired task keeps polling its pane every 3s
+        // until restart, and a given-up one keeps re-queueing its retry.
+        if (res.value === 'done') return
+        if (res.value === 'wait') {
+          // Out of budget: no re-queue. The prompt may well be the turn that is still running, and a retry
+          // would run the task twice.
+          if (paneWaits >= RESUBMIT_PANE_MAX_WAITS) {
+            logger.info({ task: task.name, session, attempt }, 'Post-send resubmit stopped: the pane gave no verdict within the wait budget')
+            return
+          }
+          setTimeout(() => { void resubmit(attempt, 0, paneWaits + 1) }, RESUBMIT_PANE_WAIT_MS)
+          return
+        }
+        setTimeout(() => { void resubmit(attempt + 1, 0, paneWaits) }, 3000)
       } catch (err) {
         logger.warn({ err, task: task.name }, 'Post-send resubmit failed')
       }

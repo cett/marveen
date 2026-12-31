@@ -300,7 +300,7 @@ describe('schedule-runner: resubmit probe+act is a recover-mode critical section
     // A skip is not an escalation: the pane was never measured, so the attempt
     // counter must not advance (else a busy lane walks the ladder to giveup
     // without a single real probe).
-    expect(SRC).toMatch(/resubmit\(attempt, laneBusySkips \+ 1\)/)
+    expect(SRC).toMatch(/resubmit\(attempt, laneBusySkips \+ 1, paneWaits\)/)
   })
 
   it('bounds the lane-busy skip chain and logs both the skip and the give-up', () => {
