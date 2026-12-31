@@ -1,7 +1,7 @@
 // Split from the former monolithic src/db.ts (see db/index.ts for the
 // re-export surface and boot orchestration).
 
-import { ALLOWED_CHAT_ID } from '../config.js'
+import { ALLOWED_CHAT_ID, MAIN_AGENT_ID } from '../config.js'
 import { writeAgentAuditLog } from './audit.js'
 import { dbx } from './facade.js'
 import { forUpdate, searchNoCase } from './dialect.js'
@@ -58,7 +58,8 @@ export async function saveMemory(
   const now = Math.floor(Date.now() / 1000)
   // The stamp is an explicit value (as in saveAgentMemory), not the column default, so a write inside a tenant block carries
   // the tenant of the block under row-level security.
-  await dbx.run('INSERT INTO memories (chat_id, topic_key, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?)', chatId, topicKey ?? null, content, sector, now, now, tenantId)
+  // agent_id is explicit too: the column default ('marveen') is going away in the baseline (plan/pg-baseline, option C).
+  await dbx.run('INSERT INTO memories (chat_id, topic_key, content, sector, salience, created_at, accessed_at, agent_id, tenant_id) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?)', chatId, topicKey ?? null, content, sector, now, now, MAIN_AGENT_ID, tenantId)
 }
 
 
