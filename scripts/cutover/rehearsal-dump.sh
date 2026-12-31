@@ -26,7 +26,13 @@ step() {
 # The only lines of the cutover script's output that are shown: names, states and counts
 show() { grep -E '^(state|schema-version|verifier|BLOCKER|NOTE|convert|revert): ' "$WORK/step.out" || true; }
 
-cut_over() { bash "$CUTOVER" "$@" > "$WORK/step.out" 2>> "$WORK/errors.log"; show; }
+# shown on a refusal too: a BLOCKER line is what names the reason, and the run's directory does not outlive it
+cut_over() {
+  local status=0
+  bash "$CUTOVER" "$@" > "$WORK/step.out" 2>> "$WORK/errors.log" || status=$?
+  show
+  return "$status"
+}
 
 # One line per table (row count and content hash, as the superuser, so row-level security hides nothing) and one for the
 # sequence positions.

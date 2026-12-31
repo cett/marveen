@@ -129,7 +129,7 @@
     "scripts/cutover/preflight.sql": 5,
     "scripts/cutover/rehearsal-chain.ts": 2,
     "scripts/cutover/rehearsal-dump.sh": 21,
-    "scripts/cutover/rehearsal.sh": 84,
+    "scripts/cutover/rehearsal.sh": 86,
     "scripts/cutover/revert.sql": 5,
     "scripts/dashboard-user.ts": 3,
     "scripts/doctor.sh": 31,

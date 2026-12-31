@@ -386,6 +386,16 @@ has "from-dump steps passed"
 has "ok step=way-back-restore"
 directory_gone
 
+# a dump that preflight refuses: the output names the state and the blocker
+sq marveen -c 'DELETE FROM public.schema_version WHERE version = 15'
+pg_dump -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" -d marveen -Fc -f "$WORK/unknown.dump"
+sidecar "$WORK/unknown.dump"
+expect 1 "from-dump: a dump in an unknown state" dump_run "$WORK/unknown.dump"
+has "FAILED step=preflight"
+has "state: UNKNOWN"
+has "BLOCKER: the state is UNKNOWN"
+directory_gone
+
 # a restore that fails on a row: the error and its context quote the value, the output must not
 MARK="INVENTED-MARKER-$(secret)"
 sq marveen <<SQL
