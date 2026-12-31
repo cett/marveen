@@ -50,11 +50,11 @@ WHAT IS BLOCKED (exit 2):
 READS ARE ALLOWED: SELECT, `.dump`, `.schema`, `.tables`, `npm run dashboard-user -- list`,
 `npm run agent-tokens -- check|archive-shared-age` (`list` is not: it prints every tenant's token ids and names).
 The throw-away-store exemption: a MARVEEN_STORE_DIR that points away from the live store exempts the login CLI, and
-the token CLI for `issue-operator`, `rotate-shared` and `revoke` (they write the database and files under the store
-dir), only while no PostgreSQL configuration is seen. It does NOT exempt `issue`: that verb writes each agent's token
-file into the agent's own directory, outside the store dir. A PostgreSQL URL in any layer (command, environment, .env,
-secret mount, mode marker) voids the exemption for both CLIs, because the CLI then reads its database from the install's
-URL, not from the store dir.
+the token CLI for `issue-operator`, `rotate-shared` and `revoke`, only while no PostgreSQL configuration is seen. It does
+NOT exempt `issue`: that verb writes each agent's token file into the agent's own directory, outside the store dir. A
+PostgreSQL URL in any layer (command, environment, .env, secret mount, mode marker) voids the exemption for both CLIs.
+Neither CLI keeps a database in the store dir: both take it from MARVEEN_PG_URL and refuse to start without one, so what
+the exemption lets through finds no database to write.
 
 BOUNDED AND FAIL-CLOSED (same rules as outgoing-copy-gate.py, #650): one linear lexer
 pass, hard limits (command size, heredoc openers, opener line length, nesting depth, a
@@ -200,8 +200,9 @@ TOKEN_CLI_NAME = 'agent-tokens'
 # The verbs an agent may run: none of them writes an auth row (`check` reads, `archive-shared-age` compares
 # an extracted archive with the live row). Every other verb, an unknown verb and a missing verb is denied (default-deny).
 TOKEN_CLI_READ_VERBS = ('check', 'archive-shared-age')
-# The write verbs a throw-away MARVEEN_STORE_DIR exempts: they change the database of the install and files UNDER the
-# store dir (store/.operator-token, store/.dashboard-token), so on a throw-away store they touch nothing live. `issue` is
+# The write verbs a throw-away MARVEEN_STORE_DIR exempts: their files are UNDER the store dir (store/.operator-token,
+# store/.dashboard-token). The database is not: it comes from MARVEEN_PG_URL, and a configuration that names one voids
+# the exemption (without one the CLI refuses to start). `issue` is
 # NOT here: it writes the token file of each agent into the agent's own directory (agents/<name>/.agent-token, the
 # project root for the main agent), which is outside the store dir, so a throw-away store would still replace the file
 # of a live agent with a token the live database does not know (that agent would be locked out).
@@ -1177,7 +1178,7 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
             if rest and rest[0] in TOKEN_CLI_READ_VERBS:
                 continue
             if state.isolated_cli and rest and rest[0] in TOKEN_CLI_STORE_ONLY_VERBS:
-                continue      # MARVEEN_STORE_DIR points at a throw-away store: its database and its store files, not the live ones
+                continue      # MARVEEN_STORE_DIR points at a throw-away store, no PostgreSQL configuration seen
             raise Deny('agent-tokens hivas (alparancs: %s). A parancs a futo telepites bearer-tokenjeit hozza letre, '
                        'forgatja es vonja vissza kozvetlenul az adatbazisban, HTTP es hitelesites nelkul, ezert '
                        'agensnek nem engedett. Csak a `check` es `archive-shared-age` engedett (a `list` nem: minden tenant token-azonositojat es nevet kiirja), minden mas '
@@ -2653,8 +2654,8 @@ def _pg_voids_isolation(seg, words, state):
 def _isolated_store(seg, words, cmdword, state):
     """True when THIS command runs with MARVEEN_STORE_DIR set (inline `VAR=x cmd`, `env VAR=x cmd`, or
     an earlier `export`/assignment in the same command line) to a directory that is not the live
-    store. The app and the CLI read their database from it, so the logins they touch are a QA
-    instance's own. A value the gate cannot resolve (an unset variable, a substitution) is NOT isolated."""
+    store. No database is read from that directory (the CLIs take it from MARVEEN_PG_URL); it only holds store files
+    such as the token files. A value the gate cannot resolve (an unset variable, a substitution) is NOT isolated."""
     val = None
     if seg is not None:
         for name, v in seg.assigns:
@@ -2906,7 +2907,7 @@ _FW_VALUE_FLAGS = {
               '-T', '--timeout', '--suffix', '-M'),
     'scp': ('-P', '-i', '-o', '-F', '-J', '-S', '-c', '-l'),
 }
-# The files of the live database by NAME: the app reads them whether or not they exist yet.
+# The legacy database file names, guarded by NAME whether or not they exist: the app reads no such file.
 _LIVE_DB_NAMES = ('claudeclaw.db', 'claudeclaw.db-wal', 'claudeclaw.db-shm', 'claudeclaw.db-journal')
 # A dynamic (unresolved) target only counts when the text that IS known says "the store": the app and
 # the scheduled tasks keep state files in the same directory, and a QA script's `$S/claudeclaw.db` is
