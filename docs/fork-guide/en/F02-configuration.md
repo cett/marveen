@@ -43,7 +43,8 @@ BOT_NAME=Fleetward
 # BRAND_NAME=AcmeAI
 
 # Internal agent identifier: tmux session name, database agent_id, API routing
-# Generated automatically from BOT_NAME (ASCII slug)
+# A fresh install derives it from BOT_NAME (ASCII slug); a later installer run
+# keeps it, also when BOT_NAME changes
 # MAIN_AGENT_ID=marveen
 
 # OS service name (launchd com.<id>.* / systemd <id>-*)

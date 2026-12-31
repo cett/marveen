@@ -191,7 +191,11 @@ Az első futtatáskor az ágens vár a párosításra. Küldj egy üzenetet a bo
 
 ## Újrafuttatás / frissítés
 
-A telepítő idempotens: meglévő fájlokat nem írja felül, a tokeneket megtartja. Frissítéshez az `update.sh` ajánlott:
+A telepítő újrafuttatása nem frissítés: a `.env` és a `CLAUDE.md` fájlt a válaszaidból és a sablonból újraírja, és előtte nem készít róluk másolatot, ezért újrafuttatás előtt mentsd el mindkettőt. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `BRAND_NAME` a bot nevét, a `SERVICE_ID` a `MAIN_AGENT_ID` értékét kapja, a `.env`-be kézzel felvett egyéb sorok elvesznek. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
+
+A telepítő üzenettel leáll, ha a bot neve idézőjelet, aposztrófot, kisebb- vagy nagyobb jelet, és-jelet, dollárjelet, visszacsatoló aposztrófot, backslasht vagy sortörést tartalmaz, illetve ha a `.env`-ben lévő `MAIN_AGENT_ID` nem csak betűből, számból, kötőjelből és aláhúzásból áll, betűvel vagy számmal kezdve.
+
+Frissítéshez az `update.sh` való:
 
 ```bash
 ./update.sh

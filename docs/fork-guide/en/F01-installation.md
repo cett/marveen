@@ -191,7 +191,11 @@ On first run, the agent waits for pairing. Send a message to your bot in Telegra
 
 ## Re-running / updating
 
-The installer is idempotent: it does not overwrite existing files and preserves tokens. For updates, use `update.sh`:
+Running the installer again is not an update: it rewrites `.env` and `CLAUDE.md` from your answers and the template, and makes no copy first, so copy both aside before a re-run. It offers the current `BOT_NAME` as the default and keeps `MAIN_AGENT_ID`. It sets `BRAND_NAME` to the bot name and `SERVICE_ID` to `MAIN_AGENT_ID`, and other lines added to `.env` by hand are lost. `SOUL.md`, existing scheduled tasks and existing skills are kept.
+
+The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that is not letters, digits, dash and underscore starting with a letter or digit.
+
+For updates use `update.sh`:
 
 ```bash
 ./update.sh

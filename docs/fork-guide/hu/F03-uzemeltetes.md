@@ -354,7 +354,7 @@ Az archívum a `backups/` könyvtárba kerül (`claudeclaw-YYYYMMDD-HHMMSS.tar.g
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-Az éjszakai futtatáshoz ütemezd `type: command` feladatként (lásd F07, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
+A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd F07, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
 
 ### Az archívum tartalma
 
@@ -375,7 +375,7 @@ Az archívum két csoportból áll:
 - `.claude/channels/*/` -- csatorna-tokenek és párosítási állapot
 - `Library/LaunchAgents/com.<agent-id>.*.plist` -- launchd jobs (macOS)
 
-**Szándékosan NINCS az archívumban:** az ágensenkénti token-fájlok (`agents/<ágens>/.agent-token`), a fő ágens projekt-gyökérbeli `.agent-token` fájlja, a `store/.operator-token` és a közös dashboard-token fájl, a `store/.dashboard-token` (egy archivált közös token a már lecserélt tokent élesztené újra). Visszaállítás után újra ki kell adni vagy rotálni kell őket.
+**Szándékosan NINCS az archívumban:** az ágensenkénti token-fájlok (`agents/<ágens>/.agent-token`), a fő ágens projekt-gyökérbeli `.agent-token` fájlja, a `store/.operator-token` és a közös dashboard-token fájl, a `store/.dashboard-token` (egy archivált közös token a már lecserélt tokent élesztené újra). Visszaállítás után újra ki kell adni vagy rotálni kell őket. A `store/runtime-secrets` alatti, rövid életű szolgáltatói kulcsfájlok szintén soha nem kerülnek az archívumba.
 
 ### Vault mesterkulcs
 

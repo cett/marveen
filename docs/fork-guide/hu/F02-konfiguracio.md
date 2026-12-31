@@ -43,7 +43,8 @@ BOT_NAME=Fleetward
 # BRAND_NAME=AcmeAI
 
 # Belső ágens-azonosító: tmux session neve, adatbázis agent_id, API routing
-# Automatikusan generálódik a BOT_NAME-ből (ASCII slug)
+# Friss telepítés a BOT_NAME-ből képezi (ASCII slug); a telepítő későbbi futása
+# megtartja, akkor is, ha a BOT_NAME változik
 # MAIN_AGENT_ID=marveen
 
 # OS-service-name (launchd com.<id>.* / systemd <id>-*)

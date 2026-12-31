@@ -354,7 +354,7 @@ Archives go to `backups/` (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) with a SHA-256 s
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-To run the backup nightly, schedule it as a `type: command` task (see F07, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
+The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see F07, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
 
 ### Archive contents
 
@@ -375,7 +375,7 @@ The archive has two groups:
 - `.claude/channels/*/` — channel tokens and pairing state
 - `Library/LaunchAgents/com.<agent-id>.*.plist` — launchd jobs (macOS)
 
-**Not in the archive, on purpose:** the per-agent token files (`agents/<agent>/.agent-token`), the main agent's `.agent-token` in the project root, `store/.operator-token` and the shared dashboard token file `store/.dashboard-token` (an archived shared token would bring a rotated-away token back to life). They are re-issued or rotated after a restore.
+**Not in the archive, on purpose:** the per-agent token files (`agents/<agent>/.agent-token`), the main agent's `.agent-token` in the project root, `store/.operator-token` and the shared dashboard token file `store/.dashboard-token` (an archived shared token would bring a rotated-away token back to life). They are re-issued or rotated after a restore. The short-lived provider key files under `store/runtime-secrets` are never archived either.
 
 ### Vault master key
 
