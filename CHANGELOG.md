@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### A gate-file watcher reports changes to the gate files and their settings
+
+An optional, operator-installed watcher (`scripts/gate-watcher/gatewatch.py`, see `docs/gate-watcher.md`) checks the gate scripts, the hook and env keys in the settings files, the shell rc files and the runner binaries every 30 seconds. A change is reported once per state to the operator, with the path and the kind of change, never the content. It never blocks anything. Nothing is installed by the update; the operator installs it once with root and approves each intended gate change in a terminal.
+
 ### The nightly memory maintenance covers every tenant
 
 - **[Ops]** **[PostgreSQL]** `scripts/memory-maintenance.sh` (the `memory-maintenance` task) no longer calls the two HTTP routes. Under row-level security the main agent's token is a `default` tenant caller, so only that tenant's memories were resorted, pruned and linked. The script now runs `scripts/memory-maintenance.ts --apply` (`npm run memory-maintenance -- --apply`; without `--apply` or `--dry-run`, or with both, it prints the usage line, exits `2` and does not open the database), which visits every tenant, a disabled one included, each in its own row-level security context: every tenant's resort first, then the link upkeep of the tenants whose resort succeeded. One tenant's failure does not stop the others and fails the run (exit `1`); memories that could not be linked stay a finding (exit `42`). The output is totals and error codes only. The stored task command is unchanged, and `POST /api/memories/resort` and `/links/maintain` behave as before (the caller's tenant).

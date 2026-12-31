@@ -37,6 +37,7 @@ export const EXCLUDED_STEPS = [
   { job: 'build-checks', name: 'Install dependencies', reason: 'npm ci: the worktree already has its dependencies (node_modules is a symlink to the main checkout); t1 assumes a built environment, like a QA agent\'s manual run.' },
   { job: 'build-checks', name: 'Check SDK is up to date', reason: 'writes src/generated/api.ts and diffs it: mutates the working tree. Run "npm run generate:sdk" by hand if that is in question.' },
   { job: 'build-checks', name: 'Check API spec for breaking changes', reason: 'downloads the oasdiff binary (network) and needs the PR base sha; out of scope for an offline/local T1 run.' },
+  { job: 'build-checks', name: 'Gate watcher hash', reason: 'runs only on a develop push and writes a summary of the committed blob hash; it checks nothing, so there is no verdict for t1 to repeat.' },
   { job: 'vitest', name: 'Install dependencies', reason: 'see build-checks/"Install dependencies" above.' },
   { job: 'vitest', name: 'Stub external binaries (claude, tmux) for module-load resolution', reason: 'a CI-runner-only workaround for a missing claude/tmux binary; a worktree has the real ones.' },
   { job: 'gates', name: 'Install dependencies', reason: 'see build-checks/"Install dependencies" above.' },
