@@ -226,7 +226,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE marveen_owner IN SCHEMA public GRANT SELECT ON
 
 ## The weekly restore drill
 
-`scripts/pg-restore-drill.sh` (see F03, "The weekly restore drill on PostgreSQL") restores the newest nightly dump into a
+`scripts/pg-restore-drill.sh` (see chapter 22 of the user guide, "The weekly restore drill on PostgreSQL") restores the newest nightly dump into a
 throwaway database next to the live one. It needs a role and a template the provisioning above does not create. The script checks each
 one before it creates anything and says which is missing. Run as a superuser:
 
