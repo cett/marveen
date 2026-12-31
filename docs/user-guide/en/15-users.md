@@ -84,7 +84,7 @@ The **Tokens** tab lets you create additional tokens. Each token has:
 - **expiry** -- optional; if not set, the token does not expire
 - **revocation state** -- a revoked token is immediately invalid; data is not deleted
 
-**Create a token:** click **+ Add token**, fill in the fields. The raw token value is shown only once -- save it somewhere secure.
+**Create a token:** click **+ Token**, fill in the fields. The raw token value is shown only once -- save it somewhere secure.
 
 **Rotate a token:** use the button at the end of the row to generate a new token. The old one is immediately invalidated.
 
@@ -111,7 +111,7 @@ A fleet agent's own token is normally issued with `npm run agent-tokens -- issue
 
 A tenant is an isolated data island. All data (memories, kanban, messages, imported content) belongs to a specific tenant. That data is not visible or modifiable with another tenant's token. The system supports multi-user operation. Agents follow the same rule for a non-admin: it sees only the agents enabled for its own tenant (see below).
 
-**Add a tenant:** use the **+ Add tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
+**Add a tenant:** use the **+ Tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
 
 **Disable a tenant:** `PATCH /api/v1/admin/tenants/<id>` with `{"disabled": true}` (global admin only; the `default` tenant cannot be disabled). The call does not revoke the tenant's API tokens: revoke them separately (see [Token routes and rules](#token-routes-and-rules)). The tenant's scheduled tasks stop running and its agents drop the tenant context; the data is retained. `{"disabled": false}` enables it again.
 

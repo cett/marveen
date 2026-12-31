@@ -37,13 +37,13 @@ A feladatok háromféle nézetben tekinthetők meg:
 | **Ágens** | Melyik ágens futtatja (a parancs típusú feladatok futtatásához nem használja) |
 | **Státusz** | Aktív (live, jelvény nélkül), vagy egy jelvény: **piszkozat** (még sosem hagyták jóvá) vagy **jóváhagyásra vár** (korábban jóváhagyott, azóta módosították; lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)) |
 | **Tenant** | Melyik tenanthoz tartozik a feladat, kis jelvényként az ágens mellett (csak globális adminnak, lásd [Tenantok és feladatok](#tenantok-és-feladatok)) |
-| **Műveletek** | Aktiválás (csak vázlatnál és jóváhagyásra váró feladatnál, csak adminnak) / Futtatás most / Szüneteltetés / Folytatás / Futási előzmények / Törlés; szerkeszteni a sorra kattintva lehet |
+| **Műveletek** | Aktiválás (csak vázlatnál és jóváhagyásra váró feladatnál, csak adminnak) / Futtatás most / Szüneteltetés / Folytatás / Futtatási előzmények / Törlés; szerkeszteni a sorra kattintva lehet |
 
 ---
 
 ## Új feladat létrehozása
 
-1. Kattints az **+ Feladat** gombra.
+1. Kattints az **Új feladat** gombra.
 2. Globális adminként válaszd ki a **Tenant**et, amelyhez a feladat tartozik (a mező az ablak tetején van; lásd [Tenantok és feladatok](#tenantok-és-feladatok)). Más felhasználónak nincs ilyen mezője, a feladat a saját tenantjához kerül.
 3. Add meg a nevet (egyedi, utólag nem módosítható) és az opcionális leírást.
 4. Válaszd ki a feladattípust (Feladat / Szívdobogás / Parancs). A parancs típusú feladat prompt helyett egy shell-parancsot, egy opcionális időkorlátot és azt a számot kéri, ahány egymás utáni hiba után riasztás megy; lásd [Parancs típusú feladatok](#parancs-típusú-feladatok).
@@ -100,7 +100,7 @@ Az a feladat, amely MCP szerveren keresztül dolgozik (például e-mail vagy nap
 
 ## Futási előzmények és kihagyott futások
 
-A lista sorában a **Futási előzmények** művelet a feladat legutóbbi 10 futását mutatja: az időpontot, az állapotot és a becsült tokenhasználatot. A szokásos állapotok Rendben, Hiba és Kihagyva néven jelennek meg; minden más állapot a tárolt nevén látszik.
+A lista sorában a **Futtatási előzmények** művelet a feladat legutóbbi 10 futását mutatja: az időpontot, az állapotot és a becsült tokenhasználatot. A szokásos állapotok Rendben, Hiba és Kihagyva néven jelennek meg; minden más állapot a tárolt nevén látszik.
 
 Az ütemező nem hagyja nyomtalanul eltűnni egy engedélyezett feladat esedékes előfordulását. Ha egy előfordulás esedékes, de a feladatot visszatartják, a futási előzményekbe egy sor kerül, előfordulásonként egyszer, és minden olyan ágensre külön, amelyen a feladat futott volna:
 
@@ -181,7 +181,7 @@ Egy meglévő feladat tenantját csak bejelentkezett globális admin változtath
 
 ### Csevegésen át vagy ágens által létrehozott feladat
 
-Az a tenant-felhasználó, aki az ütemezett feladatokhoz írási joggal rendelkezik (az `agent` szerepkör, lásd [15 - Felhasználók](15-felhasznalok.md)), a saját tenantja feladatait a dashboardon is létrehozhatja és szerkesztheti: a **+ Feladat** gomb, a szerkesztő ablak és a Futtatás most, Szüneteltetés és Törlés művelet elérhető számára, és minden általa létrehozott feladat piszkozat. A csak olvasó szerepkörű felhasználók (`read_only`, `viewer`) látják a feladatokat, de a **+ Feladat** gomb rejtett, a sorműveletek pedig le vannak tiltva. Mindenkinek, aki nem admin, az **Aktiválás** gomb le van tiltva, mert az aktiválás maga a jóváhagyási lépés. A felhasználó a csevegésben az ágensét is megkérheti, az ágens pedig az API-n hozza létre a feladatot. Az ágens által létrehozott feladat:
+Az a tenant-felhasználó, aki az ütemezett feladatokhoz írási joggal rendelkezik (az `agent` szerepkör, lásd [15 - Felhasználók](15-felhasznalok.md)), a saját tenantja feladatait a dashboardon is létrehozhatja és szerkesztheti: az **Új feladat** gomb, a szerkesztő ablak és a Futtatás most, Szüneteltetés és Törlés művelet elérhető számára, és minden általa létrehozott feladat piszkozat. A csak olvasó szerepkörű felhasználók (`read_only`, `viewer`) látják a feladatokat, de a **+ Feladat** gomb rejtett, a sorműveletek pedig le vannak tiltva. Mindenkinek, aki nem admin, az **Aktiválás** gomb le van tiltva, mert az aktiválás maga a jóváhagyási lépés. A felhasználó a csevegésben az ágensét is megkérheti, az ágens pedig az API-n hozza létre a feladatot. Az ágens által létrehozott feladat:
 
 - annak a tenantnak a része, amelynek a kérését az ágens abban a pillanatban kiszolgálja (amelyikhez a csevegés kötve van), vagy az ágens egyetlen tenantjáé, ha csak egyet szolgál ki;
 - mindig **Vázlat** állapotban jön létre: addig nem fut, amíg egy bejelentkezett admin nem aktiválja. A soron ott a tenant-jelvény, az Aktiválás gomb súgószövege pedig megnevezi a tenantot, így az admin jóváhagyás előtt látja, kié a feladat;

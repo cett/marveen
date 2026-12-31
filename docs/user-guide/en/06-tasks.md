@@ -43,7 +43,7 @@ Tasks can be viewed in three layouts:
 
 ## Creating a new task
 
-1. Click the **+ Task** button.
+1. Click the **New task** button.
 2. Global admins: pick the **Tenant** the task belongs to (the field is at the top of the dialog; see [Tenants and tasks](#tenants-and-tasks)). Everyone else has no such field, the task goes to their own tenant.
 3. Enter a name (unique, cannot be changed later) and an optional description.
 4. Select the task type (Task / Heartbeat / Command). A command task asks for a shell command, an optional timeout and the number of consecutive failures after which an alert is sent, instead of a prompt; see [Command tasks](#command-tasks).
@@ -181,7 +181,7 @@ Only a signed-in global admin can change the tenant of an existing task. Anyone 
 
 ### Tasks created through a chat or by an agent
 
-A tenant user with write access to scheduled tasks (the `agent` role, see [15 - Users](15-users.md)) can create and edit tasks of their own tenant in the dashboard too: the **+ Task** button, the edit dialog and the Run now, Pause and Delete actions are available to them, and every task they create is a draft. Users with a read-only role (`read_only`, `viewer`) see the tasks but the **+ Task** button is hidden and the row actions are disabled. For everyone who is not an admin the **Activate** button is disabled, because activation is the approval step itself. A user can also ask their agent in the chat, and the agent creates the task through the API. A task created by an agent:
+A tenant user with write access to scheduled tasks (the `agent` role, see [15 - Users](15-users.md)) can create and edit tasks of their own tenant in the dashboard too: the **New task** button, the edit dialog and the Run now, Pause and Delete actions are available to them, and every task they create is a draft. Users with a read-only role (`read_only`, `viewer`) see the tasks but the **+ Task** button is hidden and the row actions are disabled. For everyone who is not an admin the **Activate** button is disabled, because activation is the approval step itself. A user can also ask their agent in the chat, and the agent creates the task through the API. A task created by an agent:
 
 - belongs to the tenant of the request the agent is serving at that moment (the tenant the chat is bound to), or to the agent's only tenant when it serves just one;
 - is always created as a **Draft**: it does not run until a signed-in admin activates it. The row shows the tenant badge, and the Activate button's tooltip names the tenant, so the admin sees whose task it is before approving it;

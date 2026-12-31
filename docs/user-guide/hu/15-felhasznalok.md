@@ -84,7 +84,7 @@ A **Tokenek** fülön további tokeneket hozhatsz létre. Minden tokennek van:
 - **lejárati ideje** -- opcionális; ha nincs beállítva, a token nem jár le
 - **visszavonási állapota** -- visszavont token azonnal érvénytelen, az adatok nem törlődnek
 
-**Token létrehozása:** kattints az **+ Token hozzáadása** gombra, töltsd ki az adatokat. A token nyers értéke csak egyszer jelenik meg -- mentsd biztonságos helyre.
+**Token létrehozása:** kattints az **+ Token** gombra, töltsd ki az adatokat. A token nyers értéke csak egyszer jelenik meg -- mentsd biztonságos helyre.
 
 **Token rotálása:** a sor végén lévő gombbal új tokent generálhatsz. A régi token azonnal érvénytelen lesz.
 
@@ -111,7 +111,7 @@ Egy flotta-ágens saját tokenjét általában az `npm run agent-tokens -- issue
 
 Egy tenant egy önálló adatszigetet jelent. Minden adat (memóriák, kanban, üzenetek, import-tartalmak) egy konkrét tenanthoz tartozik. Más tenant tokenjével ezek az adatok nem láthatók és nem módosíthatók. A rendszer többfelhasználós működésre is alkalmas. Az ágensekre ugyanez a szabály vonatkozik a nem adminnak: csak a saját tenantjára engedélyezett ágenseket látja (lásd lent).
 
-**Tenant felvétele:** a **Tenantok** fülön az **+ Tenant hozzáadása** gombbal. Az azonosító (slug) a mentés után nem módosítható.
+**Tenant felvétele:** a **Tenantok** fülön az **+ Tenant** gombbal. Az azonosító (slug) a mentés után nem módosítható.
 
 **Tenant letiltása:** a `PATCH /api/v1/admin/tenants/<id>` hívás `{"disabled": true}` törzzsel (csak globális admin; a `default` tenant nem tiltható le). A hívás nem vonja vissza a tenant API-tokenjeit: azokat külön kell visszavonni (lásd [Token útvonalak és szabályok](#token-útvonalak-és-szabályok)). A tenant ütemezett feladatai nem futnak tovább, az ágensek pedig elvesztik a tenant kontextusát; az adatok megmaradnak. A `{"disabled": false}` újra engedélyezi.
 
