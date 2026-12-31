@@ -1,4 +1,4 @@
-// The boot runs as the app role (marveen_app, no BYPASSRLS, FORCE on every table) and carries no db context of its own, so
+// The boot runs as the app role (fleet_app, no BYPASSRLS, FORCE on every table) and carries no db context of its own, so
 // every boot step that reads or writes a global table has to open its OWN system context (db/background-jobs.ts: the
 // jobs pg-boot-caches, rbac-mode-load, boot-marker). An empty context sees ZERO rows, it does not fail: before this, the
 // caches booted empty and the stored RBAC mode was never applied. Each cell seeds through the admin pool (the oracle that the

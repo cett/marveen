@@ -76,7 +76,7 @@ describe('npm run dashboard-user on PostgreSQL (the real script, a child process
 
   it('a failed config snapshot load is one Error line on stderr and exit 1, with no stack trace', async () => {
     // nothing listens on port 1: the snapshot load fails before the body is imported
-    const out = await cli(['list'], '', 'postgres://marveen_app@127.0.0.1:1/marveen')
+    const out = await cli(['list'], '', 'postgres://fleet_app@127.0.0.1:1/marveen')
     expect(out.status).toBe(1)
     expect(out.stderr).toMatch(/^Error: /m)
     expect(out.stderr).not.toMatch(/^\s+at /m)

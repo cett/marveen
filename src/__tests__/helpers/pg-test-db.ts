@@ -150,11 +150,11 @@ export interface PgTestDb {
    */
   pool: pg.Pool
   /**
-   * A pool connected as the app role (marveen_app): what an isolation cell claims against. It holds only DML rights,
+   * A pool connected as the app role (fleet_app): what an isolation cell claims against. It holds only DML rights,
    * owns nothing and does not bypass row-level security, the way the dashboard will serve.
    */
   appPool: pg.Pool
-  /** A pool connected as the owner role (marveen_owner): only for the DDL a cell needs (a test-local table and policy). */
+  /** A pool connected as the owner role (fleet_owner): only for the DDL a cell needs (a test-local table and policy). */
   ownerPool: pg.Pool
   /** The facade over the app pool: `createPgDbx(appPool)`, a new facade per call over the one pool. */
   appDbx(): PgDbx

@@ -4,7 +4,7 @@
 // is a harness database (the real baseline schema, row-level security forced), the dump is a real `pg_dump -Fc` taken the
 // way the nightly job takes it (the backup role, which bypasses row-level security, with the provisioning grants of
 // docs/pg-provisioning.md step 5), and the restoring role is a test role of its own with CREATEDB: no superuser, no BYPASSRLS,
-// no membership in marveen_owner, no grant on the live database (the dump is restored with --no-owner --no-acl). No credential is
+// no membership in fleet_owner, no grant on the live database (the dump is restored with --no-owner --no-acl). No credential is
 // real: the passwords are the harness-only throwaway values, written into 0600 password files, never into argv.
 //
 // Cells: OK (equal; live ahead OR shrunk inside the tolerance, with the drift named in the summary; the fixed default list);
@@ -30,7 +30,7 @@ import { createPgTestDb, pgTestUrl, PG_TEST_BACKUP_ROLE, PG_TEST_OWNER_ROLE, typ
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const script = join(repo, 'scripts', 'pg-restore-drill.sh')
-const BACKUP_PASSWORD = 'harness-only-backup' // the harness value of marveen_backup (src/__tests__/helpers/pg-test-db.ts)
+const BACKUP_PASSWORD = 'harness-only-backup' // the harness value of fleet_backup (src/__tests__/helpers/pg-test-db.ts)
 const DRILL_PASSWORD = 'harness-only-drill-owner'
 const quote = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
 
@@ -194,7 +194,7 @@ beforeAll(async () => {
   live = await createPgTestDb() // also makes sure the harness roles exist
   preexisting = new Set(await throwawayDatabases())
 
-  // roles: the drill role is its own role (CREATEDB, no superuser, no BYPASSRLS, NO membership in marveen_owner, no grant on
+  // roles: the drill role is its own role (CREATEDB, no superuser, no BYPASSRLS, NO membership in fleet_owner, no grant on
   // the live database); a second one has no CREATEDB for the precondition cell
   await adminSql(`CREATE ROLE ${quote(DRILL)} LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '${DRILL_PASSWORD}'`)
   await adminSql(`CREATE ROLE ${quote(NOCREATEDB)} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${DRILL_PASSWORD}'`)
