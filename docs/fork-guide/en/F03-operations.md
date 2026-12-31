@@ -2,7 +2,7 @@
 
 ## Starting and stopping services
 
-Marveen runs as two background services: `dashboard` (API + web UI) and `channels` (channel connection + agents).
+The system runs as two background services: `dashboard` (API + web UI) and `channels` (channel connection + agents).
 
 ### macOS (launchd)
 
@@ -105,7 +105,7 @@ When enabled, the seeded `auto-update` scheduled task runs `update.sh` every Wed
 
 ## Claude Code updates
 
-This is separate from the Marveen update above: it updates the `claude` binary itself.
+This is separate from the system update above: it updates the `claude` binary itself.
 
 Claude Code's built-in auto-updater is **switched off in every session** (`DISABLE_AUTOUPDATER=1` at every launch site and in the tmux global environment). With a fleet of sessions respawned together, each session used to start the updater in the same second against the one shared install (npm-global installs failed with `ENOTEMPTY` on the package-directory rename), and the binary changed under a running session at a moment nobody chose.
 
@@ -555,7 +555,7 @@ Vault secrets are stored encrypted in the database — actual values are never w
 
 ## Multi-node
 
-Each machine running Marveen is an independent installation — there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see F06 Fleet), which provides reliable message exchange between two Marveen instances without sharing a database.
+Each machine running the system is an independent installation — there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see F06 Fleet), which provides reliable message exchange between two instances without sharing a database.
 
 ---
 

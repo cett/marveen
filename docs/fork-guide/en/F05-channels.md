@@ -1,6 +1,6 @@
 # F05 Channel configuration
 
-Marveen supports three channel types: **Telegram**, **Slack**, and **Discord**. Only one channel can be active at a time, set by the `CHANNEL_PROVIDER` value (`telegram`, `slack`, or `discord`).
+The system supports three channel types: **Telegram**, **Slack**, and **Discord**. Only one channel can be active at a time, set by the `CHANNEL_PROVIDER` value (`telegram`, `slack`, or `discord`).
 
 The install wizard configures the channel automatically. This chapter covers manual setup, troubleshooting, and advanced options.
 

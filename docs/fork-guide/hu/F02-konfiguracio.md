@@ -2,7 +2,7 @@
 
 ## Áttekintés
 
-A Marveen konfigurációja három rétegen alapul. Az első alkalmazott érték nyer:
+A rendszer konfigurációja három rétegen alapul. Az első alkalmazott érték nyer:
 
 1. **`system_config` adatbázis** -- a dashboard Beállítások oldalán szerkeszthető; minden indításkor betöltődik
 2. **`/run/secrets/<KULCS>`** -- Docker/Kubernetes secret-mount (ha jelen van)
@@ -109,7 +109,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 # Tulajdonos e-mail cím (ágensek <OWNER_EMAIL> placeholderben használják)
 # OWNER_EMAIL=your.email@example.com
 
-# Marveen kódja nem olvassa
+# A rendszer kódja nem olvassa
 # GOOGLE_API_KEY=...
 
 # Artifact HMAC kulcs (opcionális, külön rotálható a dashboard Bearer tokentől)

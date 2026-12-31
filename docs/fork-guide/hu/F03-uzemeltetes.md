@@ -2,7 +2,7 @@
 
 ## Szolgáltatások indítása és leállítása
 
-A Marveen két háttérszolgáltatásból áll: `dashboard` (API + webes felület) és `channels` (csatorna-kapcsolat + ágensek).
+A rendszer két háttérszolgáltatásból áll: `dashboard` (API + webes felület) és `channels` (csatorna-kapcsolat + ágensek).
 
 ### macOS (launchd)
 
@@ -105,7 +105,7 @@ Engedélyezve, a seedelt `auto-update` ütemezett feladat minden szerdán 04:00-
 
 ## Claude Code frissítés
 
-Ez különbözik a fenti Marveen-frissítéstől: magát a `claude` binárist frissíti.
+Ez különbözik a fenti rendszerfrissítéstől: magát a `claude` binárist frissíti.
 
 A Claude Code beépített automatikus frissítője **minden sessionben ki van kapcsolva** (`DISABLE_AUTOUPDATER=1` minden indítási helyen és a tmux globális környezetében). Ha egyszerre indul újra sok session, korábban mindegyik ugyanabban a másodpercben indította a frissítőt az egyetlen közös telepítésre (az npm-global telepítések `ENOTEMPTY` hibával buktak a csomagkönyvtár átnevezésén), a binárist pedig egy futó session alatt cserélte ki valaki olyan pillanatban, amit senki sem választott.
 
@@ -571,7 +571,7 @@ A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem
 
 ## Több gépen / multi-node
 
-Ha több gépen futtatod a Marveen-t, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd F06 Fleet), amely két Marveen-példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
+Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd F06 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
 
 ---
 

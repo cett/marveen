@@ -1,8 +1,8 @@
 # Fork Guide
 
-Telepítési és üzemeltetési útmutató saját Marveen-példány futtatásához.
+Telepítési és üzemeltetési útmutató a rendszer saját példányának futtatásához.
 
-**Installation and operations guide for running your own Marveen instance.**
+**Installation and operations guide for running your own instance of the system.**
 
 ---
 

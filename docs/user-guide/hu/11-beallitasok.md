@@ -1,6 +1,6 @@
 # Beállítások
 
-A Beállítások nézet a Marveen rendszer konfigurációs kulcsait csoportosítja fülekre. A változtatások egy piszkos-állapot-sávon keresztül menthetők; a mentés csak a ténylegesen módosított kulcsokat írja a szervernek.
+A Beállítások nézet a rendszer konfigurációs kulcsait csoportosítja fülekre. A változtatások egy piszkos-állapot-sávon keresztül menthetők; a mentés csak a ténylegesen módosított kulcsokat írja a szervernek.
 
 ---
 

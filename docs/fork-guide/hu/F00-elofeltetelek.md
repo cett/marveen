@@ -1,6 +1,6 @@
 # F00 Előfeltételek
 
-A Marveen natív módon fut: nincs Docker, nincs konténer. A telepítő elvégzi a legtöbb függőség beállítását, de néhány eszköznek előre elérhetőnek kell lennie.
+A rendszer natív módon fut: nincs Docker, nincs konténer. A telepítő elvégzi a legtöbb függőség beállítását, de néhány eszköznek előre elérhetőnek kell lennie.
 
 ## Támogatott operációs rendszerek
 
@@ -13,13 +13,13 @@ A Marveen natív módon fut: nincs Docker, nincs konténer. A telepítő elvégz
 | Fedora 40+ / Nobara / RHEL 9+ | Teljes körű támogatás |
 | Windows 11 | WSL 2 + Ubuntu szükséges (lásd lent) |
 
-> **Windows:** a Marveen WSL 2 alatt fut Ubuntu-ban. A `install-windows.ps1` szkript telepíti a WSL-t és az Ubuntu-t, majd az Ubuntu-ban folytatja a Linux-os telepítővel. A telepítés minden lépése az Ubuntu shellben zajlik.
+> **Windows:** a rendszer WSL 2 alatt fut Ubuntu-ban. A `install-windows.ps1` szkript telepíti a WSL-t és az Ubuntu-t, majd az Ubuntu-ban folytatja a Linux-os telepítővel. A telepítés minden lépése az Ubuntu shellben zajlik.
 
 ## Kötelező előfeltételek
 
 ### Claude Code CLI
 
-A Marveen Claude Code CLI-t igényel az ágensek futtatásához.
+A rendszer Claude Code CLI-t igényel az ágensek futtatásához.
 
 **Telepítés:**
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Marveen consists of two independent processes that coordinate through a shared PostgreSQL database:
+The system consists of two independent processes that coordinate through a shared PostgreSQL database:
 
 | Process | Managed by | Role |
 |---------|-----------|------|

@@ -1,6 +1,6 @@
 # F05 Csatornák konfigurálása
 
-A Marveen három csatorna-típust támogat: **Telegram**, **Slack** és **Discord**. Egyszerre csak egy csatorna lehet aktív a `CHANNEL_PROVIDER` beállítástól függően (az értéke: `telegram`, `slack` vagy `discord`).
+A rendszer három csatorna-típust támogat: **Telegram**, **Slack** és **Discord**. Egyszerre csak egy csatorna lehet aktív a `CHANNEL_PROVIDER` beállítástól függően (az értéke: `telegram`, `slack` vagy `discord`).
 
 A csatornát a telepítési varázsló konfigurálja. Ez a fejezet a kézi beállítást, a hibaelhárítást és a speciális opciókat ismerteti.
 

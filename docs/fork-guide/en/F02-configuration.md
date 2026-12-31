@@ -2,7 +2,7 @@
 
 ## Overview
 
-Marveen's configuration has three layers. The first matching value wins:
+The system's configuration has three layers. The first matching value wins:
 
 1. **`system_config` database** — editable on the dashboard Settings page; loaded at every startup
 2. **`/run/secrets/<KEY>`** — Docker/Kubernetes secret-mount (if present)
@@ -109,7 +109,7 @@ The system looks for credentials in five places, in this order (first match wins
 # Owner email address (agents use this in <OWNER_EMAIL> placeholders)
 # OWNER_EMAIL=your.email@example.com
 
-# Not read by Marveen's code
+# Not read by the system's code
 # GOOGLE_API_KEY=...
 
 # Artifact HMAC key (optional, rotatable independently of the dashboard Bearer token).

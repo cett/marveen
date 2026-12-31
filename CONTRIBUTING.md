@@ -1,4 +1,4 @@
-# Hogyan járulhatsz hozzá a Marveen projekthez?
+# Hogyan járulhatsz hozzá a projekthez?
 
 Örülünk, hogy érdeklődsz az AI csapat fejlesztése iránt! A következő lépésekkel tudsz csatlakozni:
 
@@ -8,7 +8,7 @@
 - **Tesztek futtatása:** Agens- vagy QA-futtatáshoz `npx vitest` helyett a `npm run test:guarded` (egész suite) vagy `python3 scripts/vitest-guard.py -- run <fájl>` / `-- related <fájlok> --run` használatos: időkorlátos (alapból 1800 s teljes suite-ra, 600 s `related`/fájllistára; `--limit SEC` vagy `VITEST_GUARD_SECS` felülírja), lejáratkor a teljes folyamatcsoportot leállítja, így nem marad árva vitest-worker. Az árvákat az ütemezett `scripts/vitest-janitor.py` is leállítja (`--dry-run`: csak listáz).
 - **Pull Request beküldése:** Nyiss PR-t a `develop` ág felé. A PR megnyitásakor automatikusan betöltődik a sablon (`.github/pull_request_template.md`); töltsd ki minden szakaszát, hogy a változtatásod egységesen, könnyen áttekinthetően legyen dokumentálva.
 
-# How can you contribute to the Marveen project?
+# How can you contribute to the project?
 
 We are glad that you are interested in developing the AI team! You can join with the following steps:
 
