@@ -1,0 +1,146 @@
+# Sourced by rehearsal.sh for --from-dump: rehearsal 2, the same order on a restored copy of a dump. Not run by itself.
+#
+# What may reach the output: step names, exit codes, an SQLSTATE, object names, counts, hashes and durations. A row or a
+# value never does, on failure either: an ERROR, DETAIL or CONTEXT line can quote one. So every client's error output
+# goes to a file in the run's own directory, the server log stays there too, nothing here prints either of them, and
+# both are deleted with the cluster. No application process is started against the copy.
+
+now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+since() { perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "$1"; }
+
+# Everything from here on: stderr to the file; fd 4 stays the caller's stderr (rehearsal.sh).
+: > "$WORK/errors.log"
+exec 2>> "$WORK/errors.log"
+
+# step NAME COMMAND...: runs the command; a failure leaves through the exit trap, which reports the step by name
+step() {
+  STEP="$1"
+  shift
+  LOG_MARK="$(wc -l < "$WORK/server.log" | tr -d ' ')"
+  local started
+  started="$(now)"
+  "$@"
+  echo "ok step=$STEP seconds=$(since "$started")"
+}
+
+# The only lines of the cutover script's output that are shown: names, states and counts
+show() { grep -E '^(state|schema-version|verifier|BLOCKER|NOTE|convert|revert): ' "$WORK/step.out" || true; }
+
+cut_over() { bash "$CUTOVER" "$@" > "$WORK/step.out" 2>> "$WORK/errors.log"; show; }
+
+# One line per table (row count and content hash, as the superuser, so row-level security hides nothing) and one for the
+# sequence positions.
+digest() { # DATABASE OUTFILE
+  psql -X -q -A -t -w -v ON_ERROR_STOP=1 -h "$PGSERVER" -p "$PORT" -U "$ADMIN" -d "$1" > "$2" <<'SQL'
+SET search_path = pg_catalog;
+SELECT format('SELECT %L || count(*) || %L || md5(coalesce(string_agg(row_hash, %L ORDER BY row_hash), %L)) FROM (SELECT md5(rehearsal_row::text) AS row_hash FROM %I.%I rehearsal_row) s',
+              n.nspname || '.' || c.relname || ' rows=', ' md5=', '', '', n.nspname, c.relname)
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'm') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+ ORDER BY n.nspname, c.relname \gexec
+SELECT 'sequences count=' || count(*) || ' md5='
+       || md5(coalesce(string_agg(schemaname || '.' || sequencename || '=' || coalesce(last_value::text, 'unused'), ','
+                                  ORDER BY schemaname, sequencename), ''))
+  FROM pg_sequences;
+SQL
+}
+
+# same FILE-A DATABASE [TABLE-TO-SKIP]: the database reads as FILE-A; on a difference only the names are shown
+same() {
+  digest "$2" "$WORK/digest.now"
+  local skip="${3:-nothing.to.skip}"
+  if ! diff <(grep -v "^$skip " "$1") <(grep -v "^$skip " "$WORK/digest.now") > "$WORK/diff"; then
+    echo "DIFFERS:$(awk '/^[<>]/ {print " " $2}' "$WORK/diff" | sort -u | tr -d '\n')"
+    return 1
+  fi
+}
+
+role_logins() { # PREFIX DATABASE
+  local role
+  for role in owner app backup; do login "${1}_$role" "$2" > /dev/null; done
+  login "${1}_drill" postgres > /dev/null
+}
+
+state_is() { # DATABASE STATE
+  cut_over preflight "${TARGET[@]}" --database "$1"
+  grep -qx "state: $2" "$WORK/step.out"
+}
+
+restore() { # DUMP
+  pg_restore -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" --create --exit-on-error -d postgres "$1" >> "$WORK/errors.log"
+}
+
+snapshot_a() {
+  digest marveen "$WORK/digest.a"
+  sq postgres -c 'CREATE DATABASE rehearsal_a TEMPLATE marveen'
+}
+
+window_dump() {
+  pg_dump -w -h "$PGSERVER" -p "$PORT" -U marveen_backup -d marveen -Fc -f "$WORK/window.dump"
+  pg_restore -l "$WORK/window.dump" > /dev/null
+  WINDOW_SHA="$(shasum -a 256 "$WORK/window.dump" | awk '{print $1}')"
+}
+
+dry_run() {
+  cut_over convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID"
+  same "$WORK/digest.a" marveen
+}
+
+apply_convert() { # STATE-DIR
+  cut_over convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" --apply --state-dir "$1"
+  CSV="$(sed -n 's/^CSV: //p' "$WORK/step.out")"
+}
+
+proof_converted() {
+  state_is fleet CONVERTED
+  same "$WORK/digest.a" fleet public.schema_version
+}
+
+way_back_reverse() {
+  rename_databases_back
+  cut_over revert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" --csv "$CSV" --apply
+  same "$WORK/digest.a" marveen
+  state_is marveen OLD
+  role_logins marveen marveen
+}
+
+way_back_restore() {
+  rename_databases_back
+  local role
+  for role in owner app backup drill; do sq postgres -c "ALTER ROLE fleet_$role RENAME TO marveen_$role"; done
+  sq postgres -c 'ALTER DATABASE marveen RENAME TO marveen_failed'
+  restore "$WORK/window.dump"
+  same "$WORK/digest.a" marveen
+  state_is marveen OLD
+  role_logins marveen marveen
+}
+
+source_unchanged() { [ "$(shasum -a 256 "$FROM_DUMP" | awk '{print $1}')" = "$DUMP_SHA" ]; }
+
+# ---- the run -------------------------------------------------------------------------------------------------------
+echo "sha old-ref=$(git -C "$ROOT" rev-parse "$OLD_REF") new-ref=$(git -C "$ROOT" rev-parse "$NEW_REF")"
+echo "sha scripts=$(git -C "$ROOT" rev-parse HEAD) uncommitted=$(git -C "$ROOT" status --porcelain -- scripts/cutover | wc -l | tr -d ' ')"
+echo "sha baseline=$(shasum -a 256 "$WORK/new/src/migrations-pg/0001_baseline.sql" | awk '{print $1}')"
+echo "size dump-bytes=$(wc -c < "$FROM_DUMP" | tr -d ' ') dump-sha256=$DUMP_SHA"
+echo "load$(uptime | sed 's/.*load average[s]*://')"
+
+step restore restore "$FROM_DUMP"
+step snapshot snapshot_a
+echo "size database-bytes=$(sq postgres -c "SELECT pg_database_size('marveen')")"
+echo "size tables=$(grep -c ' rows=' "$WORK/digest.a") rows=$(sed -n 's/.* rows=\([0-9]*\) .*/\1/p' "$WORK/digest.a" | awk '{s += $1} END {print s + 0}')"
+grep -E '^(public\.schema_version|public\.egress_allowlist|sequences) ' "$WORK/digest.a"
+step window-dump window_dump
+echo "size window-dump-bytes=$(wc -c < "$WORK/window.dump" | tr -d ' ') sha256=$WINDOW_SHA"
+step preflight state_is marveen OLD
+step convert-dry-run dry_run
+step convert-apply apply_convert "$STATE"
+step database-rename rename_databases_forward
+step proof proof_converted
+step login role_logins fleet fleet
+step way-back-reverse way_back_reverse
+step convert-again apply_convert "$STATE-again"
+rename_databases_forward
+step way-back-restore way_back_restore
+step source-dump-unchanged source_unchanged
+echo "rehearsal: from-dump steps passed"
+echo "rehearsal: NOT covered yet: the catalog compare against a fresh baseline and against the snapshot copy (plan 2.3)"

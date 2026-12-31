@@ -4,24 +4,33 @@
 # cannot reach the live cluster; roles are cluster wide, and a rename there would rename the live roles.
 #
 #   scripts/cutover/rehearsal.sh --old-ref REF --new-ref REF [--port P] [--keep]
+#   scripts/cutover/rehearsal.sh --old-ref REF --new-ref REF [--port P] --from-dump FILE
 #
 # --old-ref is the pre-cutover commit (the old chain), --new-ref the cutover commit (the baseline and the rename map).
 # The cutover scripts themselves are the ones of this working tree. --keep leaves the temp directory and the stopped
 # cluster for reading.
+#
+# --from-dump is rehearsal 2 (rehearsal-dump.sh): the same order on a restored copy of a dump with its .sha256 beside it.
+# The copy is real data, so it listens on a unix socket only, prints no row and no error text, and is always deleted.
+# Run it under caffeinate: a sleeping machine distorts the measured times.
 set -euo pipefail
+umask 077
+exec 4>&2 # the caller's stderr, also after --from-dump sends the script's own errors to a file
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 die() { echo "rehearsal: $*" >&2; exit 1; }
 
-OLD_REF="" NEW_REF="" PORT=55471 KEEP=0
+OLD_REF="" NEW_REF="" PORT=55471 KEEP=0 FROM_DUMP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --old-ref) OLD_REF="${2:?}"; shift 2 ;;
     --new-ref) NEW_REF="${2:?}"; shift 2 ;;
     --port) PORT="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    *) die "usage: rehearsal.sh --old-ref REF --new-ref REF [--port P] [--keep]" ;;
+    --from-dump) FROM_DUMP="${2:?}"; shift 2 ;;
+    # the argument is not echoed: a refused URL may carry a secret
+    *) die "usage: rehearsal.sh --old-ref REF --new-ref REF [--port P] [--keep | --from-dump FILE]" ;;
   esac
 done
 [ -n "$OLD_REF" ] && [ -n "$NEW_REF" ] || die "--old-ref and --new-ref are required"
@@ -33,8 +42,21 @@ BIN="${CUTOVER_PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}"
 export PATH="$BIN:$PATH"
 unset PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGOPTIONS PGPASSWORD
 
+DUMP_SHA=""
+if [ -n "$FROM_DUMP" ]; then
+  [ "$KEEP" = 0 ] || die "--keep is refused with --from-dump: the copy is always deleted"
+  [ -f "$FROM_DUMP" ] || die "--from-dump takes a dump file (no URL, no connection)"
+  [ -f "$FROM_DUMP.sha256" ] || die "the dump has no .sha256 file beside it"
+  DUMP_SHA="$(shasum -a 256 "$FROM_DUMP" | awk '{print $1}')"
+  [ "$(awk '{print $1; exit}' "$FROM_DUMP.sha256")" = "$DUMP_SHA" ] || die "the dump does not match its .sha256 file"
+  [ "$(df -Pk /tmp | awk 'NR==2 {print $4}')" -ge $((10 * 1024 * 1024)) ] || die "less than 10 GB free for the copy"
+  # short on purpose: a unix socket path has a length limit
+  TMP_BASE="$(cd /tmp && pwd -P)"
+else
+  TMP_BASE="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+fi
+
 # The one directory this run may delete: the one it makes here. It carries a marker with this run's own token.
-TMP_BASE="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 WORK_PREFIX="$TMP_BASE/cutover-rehearsal-"
 WORK="$(mktemp -d "${WORK_PREFIX}XXXXXX")"
 RUN_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -49,7 +71,7 @@ cleanup() {
   if [ -d "$DATA" ] && "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; then
     "$BIN/pg_ctl" -D "$DATA" -m immediate -w stop >/dev/null 2>&1 || true
     if "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; then
-      echo "rehearsal: the cluster did not stop, NOT deleted: $WORK" >&2
+      echo "rehearsal: the cluster did not stop, NOT deleted: $WORK" >&4
       return
     fi
   fi
@@ -58,12 +80,31 @@ cleanup() {
     [ -f "$WORK/$MARKER" ] && [ ! -L "$WORK/$MARKER" ] && [ "$(cat "$WORK/$MARKER")" = "$RUN_TOKEN" ]; then
     rm -rf -- "$WORK"
   else
-    echo "rehearsal: the directory is not provably this run's own, NOT deleted: $WORK" >&2
+    echo "rehearsal: the directory is not provably this run's own, NOT deleted: $WORK" >&4
   fi
 }
-trap cleanup EXIT
+
+# --from-dump reports a failure as step, exit code and SQLSTATE, nothing else. The code is read from the server log's
+# line prefix; no line of the log or of a client's error text is ever printed.
+STEP=setup DONE=0 LOG_MARK=0
+first_sqlstate() {
+  [ -f "$WORK/server.log" ] || return 0
+  tail -n +"$((LOG_MARK + 1))" "$WORK/server.log" |
+    awk '/^[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z] (ERROR|FATAL|PANIC):  / && !found { print $1; found = 1 }'
+}
+on_exit() {
+  local status=$? code=""
+  if [ -n "$FROM_DUMP" ] && [ "$DONE" != 1 ]; then
+    code="$(first_sqlstate)"
+    echo "FAILED step=$STEP exit=$status sqlstate=${code:-none}"
+  fi
+  cleanup
+  if [ "$DONE" != 1 ] && [ "$status" = 0 ]; then exit 1; fi
+}
+trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
+echo "rehearsal: work directory $WORK"
 
 # ---- the two trees -------------------------------------------------------------------------------------------------
 mkdir -p "$WORK/old" "$WORK/new/scripts/pg-catalog-compare" "$WORK/new/src/migrations-pg"
@@ -73,7 +114,16 @@ git -C "$ROOT" show "$NEW_REF:src/migrations-pg/0001_baseline.sql" > "$WORK/new/
 cp -R "$DIR" "$WORK/new/scripts/cutover"
 CUTOVER="$WORK/new/scripts/cutover/cutover.sh"
 
-# ---- the cluster: its own directory, TCP only, scram for every connection ------------------------------------------
+# ---- the cluster: its own directory, scram for every connection ----------------------------------------------------
+# rehearsal 1: TCP on 127.0.0.1 only. --from-dump: a unix socket in the run's directory only, so nothing else finds it.
+if [ -n "$FROM_DUMP" ]; then
+  PGSERVER="$WORK/sock"
+  mkdir "$PGSERVER"
+  LISTEN="-c listen_addresses='' -c unix_socket_directories='$PGSERVER' -c unix_socket_permissions=0700"
+else
+  PGSERVER=127.0.0.1
+  LISTEN="-c listen_addresses=127.0.0.1 -c unix_socket_directories=''"
+fi
 secret() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
 ADMIN=rehearsal_admin
 PW_ADMIN="$(secret)" PW_OWNER="$(secret)" PW_APP="$(secret)" PW_BACKUP="$(secret)" PW_DRILL="$(secret)"
@@ -84,35 +134,57 @@ export PGPASSFILE="$WORK/passfile"
   for line in "$ADMIN:$PW_ADMIN" \
     "marveen_owner:$PW_OWNER" "marveen_app:$PW_APP" "marveen_backup:$PW_BACKUP" "marveen_drill:$PW_DRILL" \
     "fleet_owner:$PW_OWNER" "fleet_app:$PW_APP" "fleet_backup:$PW_BACKUP" "fleet_drill:$PW_DRILL"; do
-    printf '127.0.0.1:%s:*:%s\n' "$PORT" "$line"
+    printf '*:%s:*:%s\n' "$PORT" "$line"
   done > "$PGPASSFILE"
 )
 "$BIN/initdb" -D "$DATA" -U "$ADMIN" --auth=scram-sha-256 --pwfile="$WORK/admin-password" --encoding=UTF8 \
   --locale="${CUTOVER_PG_LOCALE:-en_US.UTF-8}" >/dev/null
 "$BIN/pg_ctl" -D "$DATA" -l "$WORK/server.log" -w -t 30 \
-  -o "-p $PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c max_prepared_transactions=2" start >/dev/null ||
-  { tail -5 "$WORK/server.log" >&2; die "the rehearsal cluster did not start (port in use? try --port)"; }
+  -o "-p $PORT $LISTEN -c max_prepared_transactions=2 -c log_line_prefix='%e ' -c log_min_error_statement=panic" start >/dev/null ||
+  { tail -5 "$WORK/server.log" >&4; die "the rehearsal cluster did not start (port in use? try --port)"; }
 
-sq() { local database="$1"; shift; psql -X -q -A -t -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$PORT" -U "$ADMIN" -d "$database" "$@"; }
+sq() { local database="$1"; shift; psql -X -q -A -t -w -v ON_ERROR_STOP=1 -h "$PGSERVER" -p "$PORT" -U "$ADMIN" -d "$database" "$@"; }
 
 # before any write: the server on this port is the one this script has just created
 [ "$(sq postgres -c 'SHOW data_directory')" = "$DATA" ] || die "the server on port $PORT is not this rehearsal's own cluster: stopped"
 SYSTEM_ID="$(sq postgres -c 'SELECT system_identifier FROM pg_control_system()')"
-echo "rehearsal: own cluster on 127.0.0.1:$PORT"
+echo "rehearsal: own cluster on $PGSERVER port $PORT"
 
-# ---- the old installation, as docs/pg-provisioning.md makes it ----------------------------------------------------
+# one password login as the role, with the invented password of the passfile
+login() { psql -X -q -A -t -w -h "$PGSERVER" -p "$PORT" -U "$1" -d "$2" -c 'SELECT current_user'; }
+TARGET=(--host "$PGSERVER" --port "$PORT" --superuser "$ADMIN")
+STATE="$WORK/state" # a run that applies gets its own state directory, so none has to delete what another left
+rename_databases_forward() {
+  sq postgres -c 'ALTER DATABASE marveen RENAME TO fleet' -c 'ALTER DATABASE marveen_drill_tpl RENAME TO fleet_drill_tpl'
+}
+rename_databases_back() {
+  sq postgres -c 'ALTER DATABASE fleet RENAME TO marveen' -c 'ALTER DATABASE fleet_drill_tpl RENAME TO marveen_drill_tpl'
+}
+
+# ---- the old installation, as docs/pg-provisioning.md makes it: the roles and the drill template -------------------
 sq postgres <<SQL
 CREATE ROLE marveen_owner LOGIN PASSWORD '$PW_OWNER' NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE marveen_app LOGIN PASSWORD '$PW_APP' NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE marveen_backup LOGIN PASSWORD '$PW_BACKUP' NOSUPERUSER BYPASSRLS;
 CREATE ROLE marveen_drill LOGIN CREATEDB NOSUPERUSER NOBYPASSRLS PASSWORD '$PW_DRILL';
-CREATE DATABASE marveen OWNER marveen_owner;
 CREATE DATABASE marveen_drill_tpl;
 \c marveen_drill_tpl
 CREATE EXTENSION vector;
 CREATE EXTENSION unaccent;
 \c postgres
 ALTER DATABASE marveen_drill_tpl IS_TEMPLATE true;
+SQL
+
+if [ -n "$FROM_DUMP" ]; then
+  # shellcheck source=scripts/cutover/rehearsal-dump.sh
+  . "$DIR/rehearsal-dump.sh"
+  DONE=1
+  exit 0
+fi
+
+# ---- rehearsal 1: the old database with invented rows --------------------------------------------------------------
+sq postgres <<'SQL'
+CREATE DATABASE marveen OWNER marveen_owner;
 \c marveen
 CREATE EXTENSION vector;
 CREATE EXTENSION unaccent;
@@ -130,7 +202,6 @@ INSERT INTO idea_box (id, title, created_at, updated_at) VALUES ('invented', 'in
 SQL
 
 # ---- helpers of the cells ------------------------------------------------------------------------------------------
-TARGET=(--host 127.0.0.1 --port "$PORT" --superuser "$ADMIN")
 OUT=""
 CELLS=0
 # expect CODE LABEL COMMAND...: the command ends with that exit code; its output is kept in OUT
@@ -156,8 +227,6 @@ unchanged_since() { # SNAPSHOT-FILE LABEL
   CELLS=$((CELLS + 1))
   echo "ok: $2"
 }
-# one password login as the role, with the invented password of the passfile
-login() { psql -X -q -A -t -w -h 127.0.0.1 -p "$PORT" -U "$1" -d "$2" -c 'SELECT current_user'; }
 logins() { # PREFIX DATABASE
   local role
   for role in owner app backup; do expect 0 "password login as ${1}_$role" login "${1}_$role" "$2"; done
@@ -167,15 +236,8 @@ logins() { # PREFIX DATABASE
 preflight() { bash "$CUTOVER" preflight "${TARGET[@]}" --database "$1"; }
 convert() { bash "$CUTOVER" convert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" "$@"; }
 revert() { bash "$CUTOVER" revert "${TARGET[@]}" --database marveen --system-id "$SYSTEM_ID" "$@"; }
-rename_databases_forward() {
-  sq postgres -c 'ALTER DATABASE marveen RENAME TO fleet' -c 'ALTER DATABASE marveen_drill_tpl RENAME TO fleet_drill_tpl'
-}
-rename_databases_back() {
-  sq postgres -c 'ALTER DATABASE fleet RENAME TO marveen' -c 'ALTER DATABASE fleet_drill_tpl RENAME TO marveen_drill_tpl'
-}
 
 snapshot > "$WORK/old.snapshot"
-STATE="$WORK/state" # a cell that applies gets its own state directory, so no cell has to delete what another left
 
 # ---- the old state, and everything that must stop the conversion --------------------------------------------------
 expect 0 "preflight on the old database" preflight marveen
@@ -293,5 +355,62 @@ has "state: OLD"
 logins marveen marveen
 unchanged_since "$WORK/old.snapshot" "R-B: the restored database equals the old one"
 
+# ---- --from-dump (rehearsal 2's mode), on dumps of this run's invented data ----------------------------------------
+dump_run() { # FILE [MORE OPTIONS]
+  local file="$1"
+  shift
+  bash "$DIR/rehearsal.sh" --old-ref "$OLD_REF" --new-ref "$NEW_REF" --port $((PORT + 1)) --from-dump "$file" "$@"
+}
+# the directory a nested run named is gone
+directory_gone() {
+  local dir
+  dir="$(printf '%s\n' "$OUT" | sed -n 's/^rehearsal: work directory //p')"
+  [ -n "$dir" ] && [ ! -e "$dir" ] || die "FAIL: the run left its directory: $dir"
+}
+sidecar() { shasum -a 256 "$1" > "$1.sha256"; }
+
+sidecar "$WORK/marveen.dump"
+expect 1 "from-dump refuses --keep" dump_run "$WORK/marveen.dump" --keep
+has "--keep is refused"
+expect 1 "from-dump refuses a URL, without echoing it" dump_run "postgres://admin:invented-secret@db.invalid/x"
+case "$OUT" in *invented-secret*) die "FAIL: the refused URL is echoed" ;; esac
+cp "$WORK/marveen.dump" "$WORK/other.dump"
+expect 1 "from-dump refuses a dump without its .sha256" dump_run "$WORK/other.dump"
+has "no .sha256"
+printf '%064d  other.dump\n' 0 > "$WORK/other.dump.sha256"
+expect 1 "from-dump refuses a dump that does not match its .sha256" dump_run "$WORK/other.dump"
+has "does not match"
+
+expect 0 "from-dump: the whole order on a dump" dump_run "$WORK/marveen.dump"
+has "from-dump steps passed"
+has "ok step=way-back-restore"
+directory_gone
+
+# a restore that fails on a row: the error and its context quote the value, the output must not
+MARK="INVENTED-MARKER-$(secret)"
+sq marveen <<SQL
+CREATE FUNCTION public.rehearsal_check(v text) RETURNS boolean LANGUAGE plpgsql AS \$f\$ BEGIN RETURN true; END \$f\$;
+CREATE TABLE public.rehearsal_poison (v text CHECK (public.rehearsal_check(v)));
+INSERT INTO public.rehearsal_poison VALUES ('$MARK');
+CREATE OR REPLACE FUNCTION public.rehearsal_check(v text) RETURNS boolean LANGUAGE plpgsql
+  AS \$f\$ BEGIN RAISE EXCEPTION 'refused value %', v; END \$f\$;
+SQL
+pg_dump -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" -d marveen -Fc -f "$WORK/poisoned.dump"
+sidecar "$WORK/poisoned.dump"
+# control: without this the next cell could pass because the error never held the value
+sq postgres -c 'CREATE DATABASE rehearsal_control OWNER marveen_owner'
+expect 1 "control: a plain restore of the dump fails" \
+  pg_restore -w -h "$PGSERVER" -p "$PORT" -U "$ADMIN" --exit-on-error -d rehearsal_control "$WORK/poisoned.dump"
+has "$MARK"
+has "COPY rehearsal_poison"
+expect 1 "from-dump: a COPY error in the restore" dump_run "$WORK/poisoned.dump"
+has "FAILED step=restore exit=1 sqlstate=P0001"
+case "$OUT" in *"$MARK"*) die "FAIL: the row value reached the output" ;; esac
+case "$OUT" in *CONTEXT* | *DETAIL* | *"ERROR:"*) die "FAIL: error text reached the output" ;; esac
+directory_gone
+CELLS=$((CELLS + 1))
+echo "ok: the value and the error text stay out of the output, the copy is gone"
+
+DONE=1
 echo "rehearsal: $CELLS cells passed"
 echo "rehearsal: NOT covered yet: the catalog compare of the converted database against a fresh baseline (plan 2.3)"
