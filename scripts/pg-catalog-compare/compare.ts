@@ -102,6 +102,8 @@ export interface CompareReport {
   removed: DeclaredRemoval[]
   /** declarations that were not checked because their section was not read (catalog-only): listed, never counted as applied */
   unchecked: string[]
+  /** sequence positions that were not compared (the switch): "A sequence <name>" / "B sequence <name>", never a value */
+  positionsNotCompared: string[]
   /** how many declarations the map held (the summary line of the report: what the run was allowed to differ by) */
   declared: { renames: number; replacements: number; removed: number }
 }
@@ -137,6 +139,12 @@ export interface CompareOptions {
   expectedEmpty?: Partial<Record<SectionName, string>>
   /** sections that were not read (catalog-only): skipped, not compared, not an empty-section problem */
   skipped?: SectionName[]
+  /**
+   * The sequence POSITIONS are not compared (--ignore-sequence-positions). A live database renamed in place has positions
+   * that differ from a fresh baseline's, and that is not a difference in the schema. Only the position is removed: the
+   * type, start, increment, bounds, cache and cycle are still compared. Every ignored position is listed in the report.
+   */
+  ignoreSequencePositions?: boolean
 }
 
 /**
@@ -276,6 +284,7 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
   ]
   const problems: string[] = [...removal.problems, ...renamed.problems]
   const sections: SectionReport[] = []
+  const positionsNotCompared: string[] = []
   const bReading = b ?? emptyReading()
 
   for (const section of SECTIONS) {
@@ -284,8 +293,16 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
       sections.push({ section, countA: 0, countB: 0, onlyA: [], onlyB: [], skipped: true })
       continue
     }
-    const rowsA = renamed.reading[section] ?? []
-    const rowsB = bReading[section] ?? []
+    // the switch: a sequence's position is taken out of its value on both sides, and each one is listed as not compared
+    const view = (rows: CatalogRow[], side: 'A' | 'B'): CatalogRow[] => {
+      if (!opts.ignoreSequencePositions || section !== 'sequences') return rows
+      return rows.map((r) => {
+        if (POSITION_PART.test(r.value)) positionsNotCompared.push(`${side} sequence ${r.key.replace(/^sequence /, '')}`)
+        return { key: r.key, value: stripSequencePosition(r.value) }
+      })
+    }
+    const rowsA = view(renamed.reading[section] ?? [], 'A')
+    const rowsB = view(bReading[section] ?? [], 'B')
     const counts = new Map<string, { key: string; value: string; a: number; b: number }>()
     for (const r of rowsA) {
       const id = `${r.key}\u0000${r.value}`
@@ -325,6 +342,7 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
     renameUses: renamed.uses,
     problems,
     skipped: [...skipped],
+    positionsNotCompared,
     removed: removal.applied,
     unchecked,
     declared: {
@@ -333,6 +351,14 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
       removed: (opts.removed ?? []).length,
     },
   }
+}
+
+/** The sequences section ends its value with " position=<last value or 'not called'>" (queries.ts). */
+const POSITION_PART = / position=[\s\S]*$/
+
+/** A sequence value with its position replaced by a fixed text: the rest of the definition is kept as it is. */
+export function stripSequencePosition(value: string): string {
+  return value.replace(POSITION_PART, ' position=<not compared>')
 }
 
 const MAX_VALUE = 240
@@ -379,8 +405,16 @@ export function formatReport(report: CompareReport): string {
     `removals applied to A: ${report.removed.length}`,
   )
   for (const p of report.problems) lines.push(`PROBLEM: ${p}`)
+  if (report.positionsNotCompared.length > 0) {
+    lines.push(
+      `SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions): ${report.positionsNotCompared.length} row(s): ` +
+      report.positionsNotCompared.join('; '),
+    )
+  }
   if (!report.ok) lines.push('RESULT: FAILED')
-  else if (report.skipped.length > 0) lines.push('RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)')
+  else if (report.skipped.length > 0 && report.positionsNotCompared.length === 0) lines.push('RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)')
+  else if (report.skipped.length === 0 && report.positionsNotCompared.length > 0) lines.push('RESULT: OK, SEQUENCE POSITIONS NOT COMPARED (not a full match)')
+  else if (report.skipped.length > 0) lines.push('RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)')
   else lines.push('RESULT: OK')
   return lines.join('\n')
 }
