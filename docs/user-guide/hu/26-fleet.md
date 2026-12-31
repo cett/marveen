@@ -135,32 +135,11 @@ Tenant-szabály erre a végpontra: nem-admin hívó csak a saját tenantjának �
 
 ## Tenant-kezelés (RBAC)
 
-A rendszer többfelhasználós működésre is alkalmas: az egyes tenantok adatai (memóriák, kanban, ágensek) egymástól elkülönítve tárolódnak.
-
-> **Megjegyzés:** a tenant-enforcement **él** (`RBAC_MODE=enforce`): a kapu elutasítja, amit a szerepkör nem engedélyez, az `enforce` beállítás nélkül is az alapértelmezés, a shadow mód csak név szerint választott visszaállítási állapot. A megfigyelés, a visszaállítás és a kapuhoz nyúlás szabályai: "RBAC-mód, shadow-napló és visszaállítás" lent.
-
-### Szerepkörök
-
-| Szerepkör | Hozzáférés |
-|-----------|-----------|
-| `admin` | Teljes hozzáférés, minden tenant, adminisztrációs felület. Csak globális fiók lehet (tenant nélküli, vagy `default` tenantú): más tenant esetén minden védett útvonal `403`, az olvasások is. `admin` token csak a `default` tenantot kaphatja: mással a létrehozás és a rotálás `400 invalid_value`, a visszavonás működik |
-| `agent` | Egy tenant összes adata (olvasás + írás), nincs admin |
-| `read_only` | Egy tenant adatai csak olvasásra |
-| `viewer` | Memóriák, kanban, ágensek listázása (blackboard nélkül) |
-| `fleet_agent` | Egy flotta-ágens saját API tokenjének szerepköre (ágensenként egy, az `agent_id` nevezi meg; az `npm run agent-tokens` állítja ki, lásd fent). Memóriák, kanban és blackboard (olvasás és írás), ütemezések (csak olvasás: a `default` tenanton, ahol a tokenje mindig van, az írás `403`, ezért az ütemezés-módosítás a főágensen át megy), ágensek (csak olvasás), jóváhagyások (kérést adhat be, döntést sosem hoz), az ágensnek a saját működéséhez kellő gépi végpontok (főkönyv, ágens-állapot, napi napló, artifactok, skillek, hangválasz a saját csatornán), az ágens saját adataira szűkítve. Az üzenetek csak küldésre szólnak (`POST` és `PUT /api/messages`; a `GET /api/messages` `403`). A `GET /api/settings` és a `/api/v1/main-agent` nem-admin nézetét olvashatja (`200`). Admin végpontot nem ér el (ágens-életciklus, vault, tokenek, RBAC). Nem tenant-felhasználói szerepkör: a token nem hordoz saját tenantot. |
+A tenant-modell (izoláció, enforce mód, és hogy mit lát a nem admin) a [15 - Felhasználók](15-felhasznalok.md#tenant-kezelés) fejezetben van leírva. A shadow-napló, a visszaállítás és a kapuhoz nyúlás szabályai a [RBAC-mód, shadow-napló és visszaállítás](#rbac-mód-shadow-napló-és-visszaállítás) alfejezetben vannak, lent. A szerepkörök és a jogosultságaik a [15 - Felhasználók](15-felhasznalok.md#szerepkörök-és-jogosultságok) fejezetben vannak.
 
 ### Token kezelés
 
-Az API tokenek a `/api/v1/admin/tokens` végponton kezelhetők (a régi `/api/admin/tokens` ugyanaz az útvonal). Mind a négy útvonalhoz `admin:all` kell. A nyers tokenértéket a létrehozás és a rotálás hívása adja vissza egyszer; a lista sosem tartalmazza.
-
-| Útvonal | Mit csinál |
-|---------|-----------|
-| `GET /api/v1/admin/tokens` | A tokenek listája (`id`, `name`, `role`, `tenant_id`, `agent_id`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `rotated_from`; hash és token nélkül) |
-| `POST /api/v1/admin/tokens` | Új token. Törzs: `name` (kötelező), `role` (kötelező: `admin`, `agent`, `read_only`, `viewer` vagy `fleet_agent`), `tenant_id` (alapértelmezett `default`), `expires_in_days` (mostantól számított napok száma; elhagyva a token nem jár le), `agent_id` (`fleet_agent`-nél kötelező, `admin` tokenen elhagyható címke, a többi szerepkörnél elutasított; ismert ágenst kell megneveznie). A `fleet_agent` token a `tenant_id` értékétől függetlenül mindig a `default` tenantba kerül. 201-et ad a `token` mezővel és a sorral |
-| `POST /api/v1/admin/tokens/<id>/rotate` | Új tokenérték, a régit ugyanabban a lépésben visszavonja. Törzs (elhagyható): `expires_in_days`; elhagyva az új token megtartja a régi lejáratát. `409 conflict`, ha a token már vissza van vonva |
-| `DELETE /api/v1/admin/tokens/<id>/revoke` | Visszavonás csere nélkül. `409 conflict`, ha már vissza van vonva. Tokenre `PATCH` nincs |
-
-Az `<id>` a listából vett numerikus `id`. Példák:
+Tokenek kiadása, rotálása és visszavonása a wrapperrel (az útvonalak táblája, a törzsmezők, a státuszkódok és az ágens-hívókra vonatkozó szabályok a [15 - Felhasználók](15-felhasznalok.md#token-útvonalak-és-szabályok) fejezetben vannak):
 
 ```bash
 # Tenant-felhasználói token 90 napos lejárattal
@@ -182,19 +161,7 @@ bash scripts/agent-api.sh --token operator POST /api/v1/admin/tokens/<id>/rotate
 bash scripts/agent-api.sh --token operator DELETE /api/v1/admin/tokens/<id>/revoke
 ```
 
-(A `POST /api/v1/admin/tokens/<id>/rotate` új tokent ad a régi helyett; tokenre nincs `PATCH`.)
-
-Egy flotta-ágens saját tokenjét általában az `npm run agent-tokens -- issue` állítja ki (fent), nem kézzel. Amíg az `APPROVAL_HUMAN_ONLY_ENFORCE` be van kapcsolva, a létrehozás és a rotálás `403 human_session_required`-et ad az ágens hívónak (`fleet_agent` token, bármely `agent_id`-t hordozó token, eszközkulcs vagy föderációs társ), hacsak nincs személy bejelentkezve a dashboardra; a visszavonást ez nem korlátozza. Ugyanez az őr áll a többi hitelesítő-kiadó útvonalon is: `POST /api/admin/browser-enroll-codes`, `POST /api/auth/device-keys` és a Bridge-párosítás. Az operátor token (`admin` szerepkör, ágens nélkül) nem ágens.
-
-### B2B partner beléptetése
-
-Egy külső partner (B2B tenant) alapvetően az `agent` szerepkörrel kap tokent, és a saját `tenant_id`-jére szűrt adatokat lát. A beléptetési folyamat:
-
-1. Tenant felvétele az admin felületen (Beállítások > Tenantok)
-2. `agent` token generálása a partner számára (lejárattal, `expires_in_days`, pl. 90)
-3. A tokent biztonságos csatornán kell átadni (nem emailben nyílt szövegként)
-4. Izolációs teszt: az új tokennel egy `default` tenant memória lekérdezésének üres listát kell adnia
-5. Rotációs folyamat egyeztetése: új token igénylése lejárat előtt legalább 2 héttel. A rotálás (`POST .../rotate`) a régi értéket azonnal visszavonja, ezért az újat a hívás után rögtön át kell adni
+A partner beléptetése (tokenátadás, izolációs teszt, rotálás) a [15 - Felhasználók](15-felhasznalok.md#b2b-partner-bevezetési-lépések-tervezett) fejezetben van leírva.
 
 ### RBAC-mód, shadow-napló és visszaállítás
 
@@ -212,28 +179,7 @@ Egy külső partner (B2B tenant) alapvetően az `agent` szerepkörrel kap tokent
 
 ### Ütemezett feladatok és tenantok
 
-Az ütemezett feladatoknak tenant a tulajdonosa (`schedules.tenant_id`, sosem üres; lásd lejjebb az "Ütemezett feladatok tenant-tulajdonlása" szakaszt). A hozzáférési modellre ez azt jelenti:
-
-- A nem-admin hívó csak a saját tenantja feladatait, a választható ágenseket (`GET /api/v1/schedules/agents`) és a függő újrapróbálkozásokat kapja; másik tenant feladata `404 not_found` választ ad, mint egy nem létező név.
-- Két jogosultság fedi a csoportot: a `schedules:read` (admin, agent, read_only, viewer) és a `schedules:write` (admin, agent). Minden tenant-felhasználó automatikusan megkapja a `schedules:write` jogot az `agent` szerepkörön át; tenantonkénti kapcsoló és új szerepkör nincs. Az `ENDPOINT_PERMISSION_TABLE` sorai (az útvonalak már normalizálva, `/api/v1`-ről `/api`-ra alakítva érnek a táblához, ezért `/api/v1/schedules` sor nincs):
-
-| Kérés | Szükséges jog | Hol |
-|-------|---------------|-----|
-| `GET /api/schedules/tick-status` | `admin:all` | pontos sor, a GET prefix-sor előtt, hogy a prefix ne fedje |
-| `GET /api/schedules` (prefix: lista, `agents`, `pending`, `<name>/runs`) | `schedules:read` | prefix-sor |
-| `POST /api/schedules/<name>/activate` | `admin:all` | regex-tábla; a prefix-tábla előtt kérdezi le a rendszer, így a POST prefix-sor nem fedheti az aktiválást |
-| `POST /api/schedules` (prefix: létrehozás, toggle, run, `expand-questions`, `expand-prompt`) | `schedules:write` | prefix-sor |
-| `PUT /api/schedules` (prefix) | `schedules:write` | prefix-sor |
-| `DELETE /api/schedules` (prefix: egy feladat, `pending/<id>`) | `schedules:write` | prefix-sor |
-
-- **Sorrend és útvonal-szabályok.** Két sorrendi szabály érvényes, ha a csoporthoz nyúlsz: a `tick-status` sor a GET prefix-sor előtt marad, az aktiválás sora pedig a regex-táblában (azt kérdezi le a rendszer először); egy új, admin-only ütemezés-útvonalat a metódusa prefix-sora előtt kell illeszteni. Az `RBAC_MODE`-tól **függetlenül** érvényes útvonal-szabályok a `src/web/routes/schedules.ts`-ben vannak (`nonAdminRefusal`, minden `/api/schedules*` útvonalon, bármely más ellenőrzés előtt fut), és azokra a hívókra vonatkoznak, akiknek a szerepköre nem `admin`: a tenant nélküli fiók minden kérésre 403-at kap, az olvasást is beleértve; az íráshoz `auth.kind` `session` vagy `token` kell (az eszközkulcs és a föderációs principal 403-at kap); a `default` tenanton végzett írás 403-at ad. A megosztott dashboard-token és a bejelentkezett admin `admin` szerepkört hordoz, ezért kivétel a függvény alól; hogy mit írhatnak, azt az alábbi jóváhagyási kapu dönti el. A jogosultsági sorok ezzel szemben csak `enforce` módban döntenek valamit (ez az élő mód): ott a szerepkörök közti különbségek (például a `read_only` és a `viewer` írása) elutasításként jelennek meg. Visszaállított shadow módban az `applyRbacGate` would-deny bejegyzést naplóz (`rbac:shadow` a naplóban, és egy sor a `rbac_shadow_log` táblában), és átengedi a kérést; amíg így áll a mód, ne adj tenant-felhasználóknak API-t elérő belépést vagy tokent.
-- A tenant-szabályok többi része az útvonal-kezelőkben van, és mindkét módban érvényes: más tenantok láthatatlanok (404), az aktiválás bejelentkezett admint kér (403), a szerkesztés `status`, `tenantId` és futtató szkript kulcsai eldobódnak, a nem-admin `agent` kulcsa figyelmen kívül marad, a más `tenant_id`-t megnevező nem-admin 403-at kap, és a nem-admin által létrehozott feladat a saját tenantjában `draft`.
-- **Jóváhagyási kapu és újabb jóváhagyás.** A státusz `draft` (még sosem hagyták jóvá), `pending_review` (jóváhagyott, majd egy nem bejelentkezett admin hívó módosította) vagy `live`; az ütemező mindkét nem éles állapotot egyformán visszatartja (lásd "Visszatartott előfordulások"). A `PUT /api/v1/schedules/<name>` bárki által, aki nem bejelentkezett admin (`isHumanAdmin`: `admin` szerepkör és `auth.kind` `session`; a megosztott token hordozza a szerepkört, de nem ember), egy `live` feladatot `pending_review` állapotba tesz, ha megváltoztatja a `prompt`, `command`, `type`, `schedule`, `agent`, `targetSession`, `timeoutMs`, `failThreshold`, `skipIfBusy` vagy `forceSend` mezők valamelyikét. A `description` és az `enabled` sosem váltja ki. Az összehasonlítás mezőnként történik, az írás pillanatában tárolt sorral szemben (`reviewTriggerFields`, `src/web/schedule-review.ts`): a sztringek trimmelve vannak, az üres sztring, a null és a hiányzó érték ugyanaz, a `false` a két logikai opciónál a beállítatlannal egyenlő, a számok és a sztringek típus szerint térnek el. A tárolt értékek újraküldése (a dashboard minden mentéskor ezt teszi) ezért műveletmentes: a feladat `live` marad, és a válasz sima `{ ok: true }`. A nem éles feladat szerkesztéskor megtartja a státuszát, az admin tenant-áthelyezése sima `draft` marad, és nem megy át ezen a szabályon; a szabály az útvonalban és a tiszta segédfüggvényben él, nem a `writeScheduledTask`-ban, mert a seed, a flotta-import és a toggle fájl-tükre közvetlenül azt az írót hívja. Az írás előbb megtörténik; a kiváltó szerkesztés válasza `{ ok: true, status: "pending_review", review_required: true, changed: [mező, ...] }`.
-- **Aktiválási protokoll.** A `GET /api/v1/schedules` minden feladathoz hozzáadja a `contentHash` mezőt: a jóváhagyott mezők (`REVIEWED_FIELDS`: prompt, schedule, agent, type, skipIfBusy, forceSend, targetSession, command, timeoutMs, failThreshold) rögzített sorrendű, normalizált alakjának SHA-256 lenyomata, így a leírás vagy az engedélyezett állapot változása nem mozdítja. A `POST /api/v1/schedules/<name>/activate?expected_hash=<contentHash>` összeveti a jelenlegi lenyomattal, és eltérésnél `409 stale_revision` választ ad, a törzsben a `content_hash` mezővel (a jelenlegi érték); semmi sem aktiválódik, a dashboard pedig újratölti a listát, hogy az admin az aktuális tartalmat nézze meg, majd azt aktiválja. A paraméter opcionális: a képernyő nélküli hívó (szkript, a `dashboard-schedule-crud` recept) elhagyja, és az aktiválás ellenőrzés nélkül megy. Az útvonal mindkét esetben bejelentkezett admint kér (egyébként 403). A `stale_revision` hibatoken szerepel a katalógusban (`src/api-error-catalog.ts`, 409-hez engedélyezett), az OpenAPI enumban és mindkét dashboard-nyelven.
-- **Piszkozat-korlát.** Egy tenantnak legfeljebb 20 nem éles ütemezése lehet (draft vagy `pending_review`), ez az útvonalban a `MAX_OPEN_REVIEW_PER_TENANT`. A 21. piszkozat létrehozása `400 limit_exceeded` választ ad (mező: `name`, a hintben a darabszámmal), és semmit sem ír. Az éles feladatok nem számítanak, a törlés helyet szabadít fel, a tenant már meglévő feladatának szerkesztését sosem akadályozza, a bejelentkezett admin által létrehozott `live` feladat mentes; a megosztott tokenes ágens által egy tenantnak létrehozott piszkozat beleszámít. Ki hozhat létre: bárki, akit az útvonal-szabályok átengednek, `draft` feladatot hoz létre; `live` feladatot csak a bejelentkezett admin.
-- **Audit és értesítés.** Minden ütemezés-írás egy `agent_audit_log` sort ír (entitás: `schedule`; akció: `create`, `update`, `delete`, `toggle`, `activate`, `review_requested` vagy `retarget`, utóbbi a tenant alapcsomagjának újracélozása; az entitás azonosítója a feladat neve). A részletben ott a tenant, az `actor_kind` (`session`, `token`, `device`, `other`), az önbevallott `X-Agent-Id` külön `claimed_agent` néven (nem hitelesítés), szerkesztésnél pedig a megváltozott mezők neve előtte-utána SHA-256 lenyomattal és az új érték rövid (200 karakteres) előnézetével, soha nem a teljes értékkel. Az `agent_id` a munkamenet felhasználója, scoped tokennél `token:<név>`, fejléces megosztott tokennél `claimed:<id>`. Az elutasított írás (másik tenant feladata, 403) nem hagy sort. A jóváhagyásra visszaküldött feladat, és a nem admin által létrehozott piszkozat is rendszerüzenetet küld a főágensnek (`createAgentMessage('system', MAIN_AGENT_ID, ...)`) ilyen alakban: `[SCHEDULE_REVIEW] task=<név> tenant=<id> reason=edited|created|retargeted [changed=[...]] by=<végrehajtó>`. A `retargeted` ok csak az alapcsomag újracélozásánál fordul elő, és csak akkor, ha a kiváltó nem bejelentkezett admin (lásd "Tenant alapcsomag"). Feladatonként és okonként óránként legfeljebb egy üzenet megy, a visszatartás a memóriában él (újraindítás után egy többlet-üzenet mehet), az audit vagy az értesítés hibája sosem buktatja el az írást (best effort). Hogy a főágens mit kezd vele, a saját utasításain múlik.
-- **Dashboard.** A Feladatok oldal a `can('schedules:write')` jogra kapuz: a **+ Feladat** gombra, a szerkesztő ablak mentésére, valamint a Futtatás most, Szüneteltetés és Törlés műveletre. Az aktiválás és az ütemező-szívverés jelző a `can('admin:all')` jogra kapuz. A visszatartott feladaton a `tasks.status.pending_review` jelvény látszik ("jóváhagyásra vár" / "awaiting review"), a `review_required` választ adó mentés után pedig a `tasks.toast.review_required` üzenet. Az Aktiválás kérés viszi az `expected_hash`-t. A Felhasználók fül szerepkör-jogosultság mátrixa és a képernyő-hozzáférési mátrixa felsorolja a két jogot, a Feladatok képernyő sora pedig követi őket.
-- **Új jogosultság felvétele.** A jogosultságok egyetlen tuple-ben vannak, `ALL_PERMISSIONS` a `src/web/rbac.ts`-ben, és a `Permission` típus ebből származik. A dashboard kézzel írt tükröket tart, amelyek nem importálhatják: `web/modules/rbac-client.js` (a `can()` szerepkör-térképe), `web/modules/rbac-permission-matrix-data.js` és `web/modules/rbac-screen-access-data.js`, valamint az i18n-címkék (`admin.b2b.perm.<erőforrás>.<akció>.label` / `.desc` és a kategória-címke, a `hu.js`-ben és az `en.js`-ben egyaránt). A `src/__tests__/rbac-permission-matrix-data.test.ts` az `ALL_PERMISSIONS`-t veti össze a mátrix-tükörrel, és elbukik a sor nélküli jogosultságon, az `rbac-screen-access-data.test.ts` pedig azt ellenőrzi, hogy a Feladatok képernyő sora követi a `schedules:read` és `schedules:write` jogot. Az `rbac-client.js` szerepkör-térképét (`ROLE_PERMISSIONS`, a teszt kedvéért exportálva) az `rbac-client-mirror.test.ts` veti össze az `rbac.ts`-sel szerepkörönként, így egy lemaradt jogosultság ott bukik el; a térképet ettől még az `rbac.ts`-sel együtt módosítsd.
+Az ütemezés-végpontok hozzáférési szabályai (a jogosultsági tábla, a nem admin hívókra vonatkozó útvonal-szabályok, a jóváhagyási kapu és az audit) a [15 - Felhasználók](15-felhasznalok.md#ütemezett-feladatok-és-tenantok) fejezetben vannak.
 
 ### Külső rendszerek üzenetküldési engedélye
 
@@ -273,10 +219,7 @@ Az ütemezett feladatok fájl-alapúak: minden feladat egy könyvtárból áll, 
 }
 ```
 
-**`type`** értékei:
-- `task` -- futás után mindig értesítést küld az eredményről
-- `heartbeat` -- csak akkor küld értesítést, ha fontos vagy sürgős esemény van
-- `command` -- shell parancsot futtat közvetlenül (nincs ágens-session, nincs prompt); lásd lejjebb a "Command feladatok" szakaszt
+**`type`** értékei: `task`, `heartbeat`, `command`. Hogy melyik típus mit csinál, az a [06 - Feladatok](06-feladatok.md#feladattípusok) szakaszban van; a `command` típust lent, a "Command feladatok" szakaszban részletezzük.
 
 A `tenantId` a feladat tulajdonos tenantját nevezi meg. A tükör minden írása rögzíti, a `tenantId` nélküli `task-config.json` (régi fájl, vagy olyan seed, amely nem nevez meg tenantot) pedig `default` alá kerül, amikor az üres schedules táblát a fájlokból seedelik (`seedSchedulesFromFilesIfEmpty`, induláskor fut), így egy újraseedelés sosem hoz létre tenant nélküli feladatot.
 
@@ -298,7 +241,7 @@ A rendszer telepítéskor seed-feladatokat hoz létre:
 
 ### Feladat létrehozása és módosítása
 
-A dashboard Ütemezés oldalán grafikusan kezelhető. API-n:
+A dashboard a Feladatok nézetben kezeli ([06 - Feladatok](06-feladatok.md)). API-n:
 
 ```bash
 # Új feladat
@@ -319,6 +262,8 @@ Részletes cron-formátum és payload: a `dashboard-schedule-crud` skill tartalm
 
 ### Ütemezett feladatok tenant-tulajdonlása
 
+Ez a szakasz a szerver-oldali szabályt és az adatmodellt írja le. Amit a dashboard mutat (a tenant-szelektor, az ablak mezője, a feladat áthelyezése, az ágens által létrehozott vázlat), az a [06 - Feladatok, Tenantok és feladatok](06-feladatok.md#tenantok-és-feladatok) fejezetben van.
+
 Minden feladat pontosan egy tenanthoz tartozik: a `schedules.tenant_id` értéke `'default'` vagy egy tenant azonosító, sosem üres. Az oszlop `NOT NULL`, alapértéke `'default'`. A 0066-os migráció a tenant nélküli sorokat a `default` tenantba tette (`UPDATE schedules SET tenant_id = 'default' WHERE tenant_id IS NULL`, idempotens, a már tenantot megnevező sorokhoz nem nyúl). A tenant-context hook a hiányzó tenantot és a `default`-ot eddig is ugyanúgy olvasta, így futásidőben semmi nem változott, és egyetlen feladat sem költözött. A tenant nélküli "flotta" hatókör megszűnt: a `?tenant=fleet` semmit nem talál.
 
 Frissítés előtt készíts mentést (`scripts/backup.sh`); az újraindítás után a `SELECT tenant_id, count(*) FROM schedules GROUP BY 1` nem mutathat NULL-t.
@@ -330,7 +275,7 @@ Frissítés előtt készíts mentést (`scripts/backup.sh`); az újraindítás u
 3. bejelentkezett emberi admin, aki nem küld ilyet: `default`;
 4. egyébként (a megosztott token `tenant_id` nélkül): az `X-Agent-Id` fejlécből levezetett tenant. A fejléc önbevallott, nem hitelesítés. A tenant annak a kérésnek a tenantja, amelyet az ágens éppen kiszolgál: az `agent_tenant_context` friss `bound` sora, amelynek tenantját az ágens még kiszolgálja, vagy egy friss `default` sor (kötetlen forrás). A "friss" a `TENANT_CONTEXT_MAX_AGE_SECONDS` (alapból 43200, 12 óra). Használható kontextus nélkül az ágens saját tenantja számít, de csak ha pontosan egy van (engedélyezett `tenant_agent_availability` sor nélkül ez `default`). A több tenantra engedélyezett, kontextus nélküli ágens nem egyértelmű.
 
-Ha ebből nem jön ki tenant (nincs `X-Agent-Id`, vagy nem egyértelmű a megosztott ágens), a válasz `400 tenant_required` (mező: `tenant_id`) néma `default` helyett. A feladat sosem kerül sorra találgatás alapján, és nem emberi hívónál `draft` marad, így egy ember aktiválja, látva a tenantot (jelvény és súgószöveg a dashboardon). A generált ágens-`CLAUDE.md` fájlok létrehozási példája küldi az `X-Agent-Id`-t; az e változás előtt generált utasításokban nincs ilyen, és az azokból indított létrehozás `tenant_required` választ kap, amíg a fejléc nem kerül bele.
+Ha ebből nem jön ki tenant (nincs `X-Agent-Id`, vagy nem egyértelmű a megosztott ágens), a válasz `400 tenant_required` (mező: `tenant_id`) néma `default` helyett. A feladat sosem kerül sorra találgatás alapján, és nem emberi hívónál `draft` marad, így egy ember aktiválja (a dashboard aktiválás előtt mutatja a tenantot, lásd [06](06-feladatok.md#csevegésen-át-vagy-ágens-által-létrehozott-feladat)). A generált ágens-`CLAUDE.md` fájlok létrehozási példája küldi az `X-Agent-Id`-t; az e változás előtt generált utasításokban nincs ilyen, és az azokból indított létrehozás `tenant_required` választ kap, amíg a fejléc nem kerül bele.
 
 Miután a tenant ismert: léteznie kell, és nem lehet letiltva (`400 invalid_value`, mező: `tenant_id`).
 
@@ -343,7 +288,7 @@ Miután a tenant ismert: léteznie kell, és nem lehet letiltva (`400 invalid_va
 
 Az ismeretlen ágensnév minden tenantnál érvénytelen.
 
-**Szerkesztés (`PUT`).** A kezelő csak ezeket írja: `description`, `prompt`, `schedule`, `enabled`, `type`, `skipIfBusy`, `forceSend`, `targetSession`, `command`, `timeoutMs`, `failThreshold`. Minden más kulcs eldobódik, különösen a `status` (egy szerkesztés már nem tehet éles feladattá egy vázlatot: az aktiválás a bejelentkezett admin lépése marad), a `tenantId`, és a futtató szkript kulcsai: `preCheck`, `catchUpMaxAgeMinutes`, `stuckAfterMinutes`, `requires`. Az `agent` csak adminnak szól (másoknál figyelmen kívül marad, de a megosztott token admin szerepkörű, így az azon hívó ágens beállíthat egyet), és az eredő párosnak érvényesnek kell lennie. Az a nem bejelentkezett admin hívó, aki egy `live` feladat végrehajtott mezőjét megváltoztatja, a feladatot `pending_review` állapotba is teszi (lásd fent a "Jóváhagyási kapu és újabb jóváhagyás" pontot). A `tenant_id` áthelyezi a feladatot: csak bejelentkezett admin (mindenki másnak `403`, a megosztott tokennek is, ha más tenantot nevez meg), a célnak léteznie kell és engedélyezettnek kell lennie, a páros újra ellenőrzött, a feladat visszakerül `draft` állapotba, a válasz `{ ok: true, tenant_id, status: "draft" }`. Az aktuálissal egyező `tenant_id` nem csinál semmit. A nem-admin csak a saját tenantja feladatait éri el (egyébként `404`), a `PUT`, `DELETE`, toggle, azonnali futtatás és `runs` hívásoknál.
+**Szerkesztés (`PUT`).** A kezelő csak ezeket írja: `description`, `prompt`, `schedule`, `enabled`, `type`, `skipIfBusy`, `forceSend`, `targetSession`, `command`, `timeoutMs`, `failThreshold`. Minden más kulcs eldobódik, különösen a `status` (egy szerkesztés már nem tehet éles feladattá egy vázlatot: az aktiválás a bejelentkezett admin lépése marad), a `tenantId`, és a futtató szkript kulcsai: `preCheck`, `catchUpMaxAgeMinutes`, `stuckAfterMinutes`, `requires`. Az `agent` csak adminnak szól (másoknál figyelmen kívül marad, de a megosztott token admin szerepkörű, így az azon hívó ágens beállíthat egyet), és az eredő párosnak érvényesnek kell lennie. Az a nem bejelentkezett admin hívó, aki egy `live` feladat végrehajtott mezőjét megváltoztatja, a feladatot `pending_review` állapotba is teszi (lásd [Élő feladat szerkesztése: újabb jóváhagyás](06-feladatok.md#élő-feladat-szerkesztése-újabb-jóváhagyás)). A `tenant_id` áthelyezi a feladatot: csak bejelentkezett admin (mindenki másnak `403`, a megosztott tokennek is, ha más tenantot nevez meg), a célnak léteznie kell és engedélyezettnek kell lennie, a páros újra ellenőrzött, a feladat visszakerül `draft` állapotba, a válasz `{ ok: true, tenant_id, status: "draft" }`. Az aktuálissal egyező `tenant_id` nem csinál semmit. Az áthelyezés nem küld `[SCHEDULE_REVIEW]` üzenetet; a naplóban egy szokásos `update` sor jelenik meg, `moved_to_tenant` jelzővel (a dashboard oldala a [06](06-feladatok.md#feladat-áthelyezése-másik-tenantba) fejezetben van). A nem-admin csak a saját tenantja feladatait éri el (egyébként `404`), a `PUT`, `DELETE`, toggle, azonnali futtatás és `runs` hívásoknál.
 
 **Olvasás.** A `GET /schedules` minden feladatot `tenantId`-vel ad vissza: az adminok az összeset vagy a `?tenant=` szerintieket, mindenki más a saját tenantját. A `GET /schedules/agents` `{ name, label, avatar }` objektumokat ad: a nem-admin csak a tenantját kiszolgáló ágenseket, az admin az összeset vagy a `?tenant=` szerintieket (a dashboard-ablak ezzel szűkíti a választót). A `GET /schedules/pending` és a `DELETE /schedules/pending/<id>` az újrapróbálkozás feladatának tenantját követi; az a függő újrapróbálkozás, amelynek a feladata már nincs, csak adminnak szól.
 
@@ -360,7 +305,7 @@ Az ismeretlen ágensnév minden tenantnál érvénytelen.
 
 ### Tenant alapcsomag
 
-Egy tenant alapcsomagja jelenleg egyetlen kész ütemezett feladat, a napi összefoglaló: `<tenant>-starter-daily-summary` (a tenant azonosítója `sanitizeScheduleName`-en átfuttatva, plusz a `-starter-daily-summary` végződés). A kód a `src/web/tenant-starter-pack.ts`-ben van, a sablon a `templates/tenant-starter-pack/daily-summary/` alatt (`SKILL.md` és `task-config.json`), az útvonalak a `src/web/routes/admin-b2b.ts`-ben. Heartbeat-feladatot a csomag nem tartalmaz: a flotta memória-heartbeat sweepjét ez nem érinti, a kettő nem fedi át egymást.
+Egy tenant alapcsomagja jelenleg egyetlen kész ütemezett feladat, a napi összefoglaló: `<tenant>-starter-daily-summary` (a tenant azonosítója `sanitizeScheduleName`-en átfuttatva, plusz a `-starter-daily-summary` végződés). A kód a `src/web/tenant-starter-pack.ts`-ben van, a sablon a `templates/tenant-starter-pack/daily-summary/` alatt (`SKILL.md` és `task-config.json`), az útvonalak a `src/web/routes/admin-b2b.ts`-ben. Heartbeat-feladatot a csomag nem tartalmaz: a flotta memória-heartbeat sweepjét ez nem érinti, a kettő nem fedi át egymást. Hogy mit csinál a feladat és kinek megy a csatornaüzenet: [06 - Feladatok](06-feladatok.md#tenant-alapcsomag). A tenant oldali nézet és a gomb: [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag).
 
 **Automatikus létrehozás új tenantnál.** A `POST /api/admin/tenants` megjelöli az új tenantot, hogy jár neki alapcsomag-feladat (`markStarterPackPending`: üres fájl a `store/starter-pack-pending/<tenant>` helyen), és azonnal megpróbálja létrehozni (`autoCreateStarterPack`, ami a `createStarterPack`-et hívja, tehát ugyanaz a piszkozat + letiltott sor, ugyanazokkal az ágens-szabályokkal). Az új tenantnak még nincs ágense, ezért ez rendszerint `ambiguous` miatt elutasítódik; a jelölés ilyenkor megmarad, és a `PUT /api/admin/agent-availability` a reconcile után újra próbálja. A jelölés akkor törlődik, amikor a feladat létezik (vagy a nevét másik tenant feladata foglalja, amin a várakozás nem segít), így az admin által törölt feladat nem jön vissza. A jelölés nélküli tenanthoz, vagyis minden ez előtt a kiadás előtt létrehozotthoz, ez nem nyúl: azoknak a gomb (`POST .../starter-pack`) marad a módja. A csomag szándékosan egy tenant-hatókörű LLM feladat, nem a telepítés-szintű `daily-log-summary` command feladat: az csak a `default` tenantot olvassa, a tenant-feladatnak viszont a tenant ágensének nevében, a tenant saját memóriájából kell futnia.
 
@@ -391,15 +336,9 @@ Egy tenant alapcsomagja jelenleg egyetlen kész ütemezett feladat, a napi össz
 
 Az újracélozás nem az ütemezés PUT útvonalán megy, ezért az ottani visszaminősítés (élő feladat szerkesztése) nem fut: a `draft` állapotot maga a művelet állítja be. Ha a kiváltó nem bejelentkezett admin (`isHumanAdmin` hamis, például a megosztott tokennel hívó ágens), a főágens egy `[SCHEDULE_REVIEW]` üzenetet kap `reason=retargeted` okkal (a meglévő óránkénti korláttal); a bejelentkezett admin a válaszból és a panelből tudja, neki nem megy üzenet.
 
-**A csatornaüzenet címzettjei (futtató).** A `src/web/schedule-runner.ts` `buildTaskDeliveryPrefix` függvénye a nem-heartbeat feladat promptja elé írja a kézbesítési utasítást. A nem `default` tenant feladatánál a címzettek a `resolveTenantDeliveryChats(ágens, tenant)` eredményei: a (tenant, ágens) páros `tenant_channel_bindings` sorai közül azok, amelyek
+**A csatornaüzenet címzettjei (futtató).** A `src/web/schedule-runner.ts` `buildTaskDeliveryPrefix` függvénye a nem-heartbeat feladat promptja elé írja a kézbesítési utasítást. A nem `default` tenant feladatánál a címzettek a `resolveTenantDeliveryChats(ágens, tenant)` eredményei, amely a `selectTenantDeliveryChats`-ot alkalmazza a (tenant, ágens) páros `tenant_channel_bindings` sorain. Egy sor akkor felel meg, ha Telegram csatornához tartozik, számjegyes azonosítója van (a csoportos csevegés azonosítója negatív), az azonosítója szerepel a listán (az átvett csevegéslista, ha a csatornát már átvették, egyébként az ágens `access.json` `allowFrom` listája; az `allowFrom[0]` sosem tartalék), és legfeljebb `MAX_TENANT_DELIVERY_CHATS` (3) sor marad meg, a kötések sorrendjében. Címzett nélkül a prompt nem kap Telegram-utasítást, a naplóba `tenant has no deliverable telegram binding` figyelmeztetés kerül, és a feladat csendben fut. A `default` tenant a `resolveBoundChatId`-t tartja meg; a szívdobogás nem kap kézbesítési utasítást. A kötéseket a `PUT`/`DELETE /api/v1/admin/channel-bindings` írja (lásd 22 "Tenant skill-kapu"). A felhasználói szabály a [06 - Feladatok](06-feladatok.md#tenant-alapcsomag) fejezetben van.
 
-- Telegram csatornához tartoznak és számjegyes azonosítójúak (magánbeszélgetés; a csoportos csevegés azonosítója negatív, ezért kimarad), és
-- az azonosítójuk az ágens Telegram `access.json` fájljának `allowFrom` listájában is szerepel (így a reply eszköz is kézbesíteni tudja), és
-- legfeljebb `MAX_TENANT_DELIVERY_CHATS` (3) darab, a kötések sorrendjében.
-
-Ha nincs ilyen címzett, a prompt nem kap Telegram-utasítást (a naplóba `tenant has no deliverable telegram binding` figyelmeztetés kerül), és a feladat csendben fut. Korábban minden feladat az ágens `access.json` `allowFrom` első bejegyzését kapta, tenant-kontextus nélkül; ez a flotta tulajdonosa is lehetett, vagyis egy tenant feladata rossz embernek küldhette az eredményt. Ez a nem `default` tenantoknál megszűnt, és az alapcsomagon kívül minden tenant-feladatra vonatkozik. A `default` tenant feladata továbbra is az ágens kötött chatjét kapja (`resolveBoundChatId`), a heartbeat továbbra sem kap kézbesítési utasítást. A címzetteket kizárólag az admin API-val (`PUT`/`DELETE /api/v1/admin/channel-bindings`, lásd 22 "Tenant skill-kapu") hozott kötések alakítják, felület nincs hozzá. A csatorna egyelőre csak a Telegram.
-
-**Dashboard.** A **Tenantok** fülön minden nem `default` tenant sorában **Alapcsomag** gomb van (`show-starter`), amely az alatta lévő panelt nyitja: a `GET` állapotát mutatja, ágens-választót csak akkor kínál, ha a szerver nem tud választani, és a gomb a `POST`-ot hívja. A panel az ágens-hozzáférés módosítása után frissül. A gomb és a panel csak globális adminnak jelenik meg (`role === 'admin'` és tenant nélküli hatókör, ugyanaz a feltétel, mint a Tenantok fül többi vezérlőjénél), a nem adminnak a DOM-ban sincs; a feltétel csak megjelenítés, a védelmet az útvonal-ellenőrzés adja. Az új sztringek az `admin.b2b.starter.*` kulcsok a `hu.js`-ben és az `en.js`-ben.
+**Dashboard, kód.** Az Alapcsomag gomb a `data-action="show-starter"` elem a Tenantok fül minden nem `default` tenant sorában; a panel a `GET` állapotát mutatja, a gomb a `POST`-ot hívja. A megjelenítési feltétel (`role === 'admin'` tenant nélküli hatókörrel) csak megjelenítés; a védelmet az útvonal-ellenőrzés adja. Az új sztringek az `admin.b2b.starter.*` kulcsok a `web/lang/hu.js`-ben és a `web/lang/en.js`-ben. A felhasználói viselkedés a [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag) fejezetben van.
 
 ### Command feladatok
 
@@ -408,13 +347,16 @@ A `type: command` feladat a `command` mezőt `bash -lc`-vel futtatja a dashboard
 | Mező | Alapérték | Jelentés |
 |------|-----------|----------|
 | `command` | -- | Shell parancs; parancs nélküli feladat kimarad |
-| `timeoutMs` | `10000` | Futásidő-korlát |
+| `timeoutMs` | `10000` | Futásidő-korlát. Azt az időt számolja, amíg a gép ébren volt: a futás közbeni alvást nem terheli a parancsra |
 | `failThreshold` | `2` | Hány egymás utáni hiba után jön az első riasztás |
 
 - A parancs **aszinkron** fut, így a dashboard közben is kiszolgálja a kéréseket. A dashboard saját API-ját hívó parancs (`curl http://localhost:<port>/api/...`) ezért kap választ.
 - Időtúllépéskor a **teljes folyamatfa** leáll (SIGTERM, 2 másodperc után SIGKILL), nem csak a shell, és a futás hibának számít.
 - Az az előfordulás, amely még fut, amikor a következő esedékes (vagy egy kézi futtatás) megérkezik, kimarad, sosem indul kétszer.
-- Az állapotot feladatonként a `store/command-task-health.json` tartja (hibasorozat, utolsó státusz, utolsó futás). Telegram-riasztás egyszer megy, amikor a sorozat eléri a `failThreshold`-ot, és helyreállás-üzenet, amikor a feladat újra sikeres. `failThreshold: 1` mellett már az első hiba riaszt. A `42`-es kilépési kód **lelet**, nem hiba: a futás span-je `ok` marad (így nem számít hibának az Áttekintésen), a hibasorozatot nem érinti, a lelet kezdetén egy "lelet" riasztás megy, a helyreállás-üzenet az első tiszta futás után jön. A riasztáshoz be kell állítani a Telegram tokent és a chat azonosítót, különben csak naplózódik.
+- **Nincs visszatartás**: a parancs típusú feladat figyelmen kívül hagyja az ágens-feladatokra érvényes "kihagyás, ha foglalt" opciót, a használati-keret miatti visszatartást és az előellenőrzést.
+- **Kimenet**: a 0-s kilépési kód siker. Bármilyen más kilépési kód, az indítás sikertelensége vagy az időkorlát elérése hiba. A standard kimenet elvész; a hibakimenet első 200 karaktere a hiba részleteként (`lastDetail`) megmarad.
+- **Leállás után pótlás**: ha a dashboard le volt állva, amikor egy futás esedékes lett, a következő induláskor pótlódik, ha legfeljebb 24 órás (a parancs típusnál alapértelmezetten; a feladatoknál 3 óra, a szívdobogásoknál 30 perc). A régebbi esedékességek kihagyottként kerülnek rögzítésre.
+- Az állapotot feladatonként a `store/command-task-health.json` tartja: a hibasorozatot, azt, hogy ment-e már riasztás, az utolsó állapotot (`ok`, `findings` vagy `fail`), az utolsó futás idejét (ezredmásodperc az epoch óta) és a `lastDetail` mezőt, azaz hogy az utolsó futás miért végződött úgy. Telegram-riasztás egyszer megy, amikor a sorozat eléri a `failThreshold`-ot, és helyreállás-üzenet, amikor a feladat újra sikeres. `failThreshold: 1` mellett már az első hiba riaszt. A `42`-es kilépési kód **lelet**, nem hiba: a futás span-je `ok` marad (így nem számít hibának az Áttekintésen), a hibasorozatot nem érinti, a lelet kezdetén egy "lelet" riasztás megy, a helyreállás-üzenet az első tiszta futás után jön. A riasztáshoz be kell állítani a Telegram tokent és a chat azonosítót, különben csak naplózódik. A riasztás szövege jelenleg mindig magyar.
 
 Példa: éjszakai mentés, amely az első hibánál riaszt (adj neki bőséges időkorlátot, az alapértelmezett 10 másodperc kevés egy mentéshez):
 
@@ -430,6 +372,8 @@ Példa: éjszakai mentés, amely az első hibánál riaszt (adj neki bőséges i
   "failThreshold": 1
 }
 ```
+
+Az API-n a `POST /api/schedules` hívás `type: command` típussal `command` értéket kér, `prompt` nélkül; a `timeoutMs` és a `failThreshold` opcionális pozitív egész szám. A szerver elutasítja azt a módosítást, amely a parancs típusú feladatot másik típusra váltaná, hacsak a kérés nem küldi az `allowTypeChange: true` értéket, így egy régebbi kliens nem alakíthatja át véletlenül.
 
 ### Feladat kézi futtatása
 
@@ -504,23 +448,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Föderáció (kísérleti)
 
-A föderáció két önálló telepítés összekapcsolását teszi lehetővé, anélkül hogy az adatbázisaik közösek lennének. Megbízható üzenetváltás SSH-alagúton keresztül.
-
-### Működési elv
-
-Egy "partnergép" ágens üzenete a helyi `agent_messages` táblán keresztül kerül kézbesítésre, egy SSH forward tunnel biztosítja a kapcsolatot a remote gép dashboardjával. A forrás telepítés sosem lát bele a célgép adatbázisába.
-
-### Kulcs-regisztráció
-
-```bash
-# Saját public key megjelenítése (beléptetéshez)
-bash scripts/agent-api.sh --token operator GET /api/federation/key
-
-# Partnergép kulcsának regisztrálása
-bash scripts/agent-api.sh --token operator POST /api/federation/enroll '{"bundle": "<base64-bundle-a-partnertol>"}'
-```
-
-A kulcscsere mindkét irányban elvégzendő; a beállítás a dashboard Beállítások > Föderáció oldalán is elvégezhető.
+A föderációt a [16 - Kapcsolatok](16-kapcsolatok.md#föderáció-kísérleti) fejezet írja le: hogyan kézbesülnek az üzenetek a telepítések között, és hogyan vehetők fel és párosíthatók a peerek.
 
 ---
 

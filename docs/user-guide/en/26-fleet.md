@@ -135,32 +135,11 @@ Tenant rule for this endpoint: a non-admin caller can only update messages of it
 
 ## Tenant management (RBAC)
 
-The system supports multi-user operation: each tenant's data (memories, kanban, agents) is stored in isolation from other tenants.
-
-> **Note:** tenant enforcement is **live** (`RBAC_MODE=enforce`): the gate refuses what a role does not allow, enforce is also the default when nothing is set, and shadow mode is only a rollback state chosen by name. Observation, rollback and the rules for touching the gate: "RBAC mode, shadow log and rollback" below.
-
-### Roles
-
-| Role | Access |
-|------|--------|
-| `admin` | Full access, all tenants, administration interface. Accepted for a global account only (no tenant, or the `default` tenant): with any other tenant every gated route is a `403`, reads included. An `admin` token takes the `default` tenant only: with another one create and rotate answer `400 invalid_value`, revoke still works |
-| `agent` | Full read/write access to one tenant's data, no admin |
-| `read_only` | One tenant's data, read-only |
-| `viewer` | List memories, kanban, agents (without blackboard) |
-| `fleet_agent` | The role of a fleet agent's own API token (one per agent, `agent_id` names it; issued with `npm run agent-tokens`, see above). Memories, kanban and blackboard (read and write), schedules (read only: a write on the `default` tenant, which is where its token always sits, is a `403`, so schedule changes go through the main agent), agents (read only), approvals (it can file a request, never decide one), the machine endpoints an agent needs to run itself (ledger, agent state, daily log, artifacts, skills, voice replies in its own channel), scoped to the agent itself. Messages are send-only (`POST` and `PUT /api/messages`; `GET /api/messages` is a `403`). It reads the non-admin view of `GET /api/settings` and `/api/v1/main-agent` (`200`). No admin endpoint (agent lifecycle, vault, tokens, RBAC). It is not a tenant-user role: the token carries no tenant of its own. |
+The tenant model (isolation, enforce mode, and what a non-admin sees) is described in [15 - Users](15-users.md#tenant-management). The shadow log, the rollback and the rules for touching the gate are in [RBAC mode, shadow log and rollback](#rbac-mode-shadow-log-and-rollback) below. The roles and what each one may do are in [15 - Users](15-users.md#roles-and-permissions).
 
 ### Token management
 
-API tokens are managed at `/api/v1/admin/tokens` (the legacy `/api/admin/tokens` is the same route). All four routes need `admin:all`. The raw token value is returned once, by the create and the rotate call; the list never carries it.
-
-| Route | What it does |
-|-------|--------------|
-| `GET /api/v1/admin/tokens` | List the tokens (`id`, `name`, `role`, `tenant_id`, `agent_id`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `rotated_from`; no hash, no token) |
-| `POST /api/v1/admin/tokens` | Create a token. Body: `name` (required), `role` (required: `admin`, `agent`, `read_only`, `viewer` or `fleet_agent`), `tenant_id` (default `default`), `expires_in_days` (a number of days from now; left out, the token does not expire), `agent_id` (required for `fleet_agent`, an optional label on an `admin` token, refused for the other roles; must name a known agent). A `fleet_agent` token is always stored in the `default` tenant, whatever `tenant_id` says. Answers 201 with `token` and the row |
-| `POST /api/v1/admin/tokens/<id>/rotate` | New token value, the old one is revoked in the same step. Body (optional): `expires_in_days`; left out, the new token keeps the old expiry. `409 conflict` when the token is already revoked |
-| `DELETE /api/v1/admin/tokens/<id>/revoke` | Revoke without a replacement. `409 conflict` when it is already revoked. There is no `PATCH` on a token |
-
-`<id>` is the numeric `id` from the list. Examples:
+Issue, rotate and revoke tokens with the wrapper (the route table, the body fields, the status codes and the rules for agent callers are in [15 - Users](15-users.md#token-routes-and-rules)):
 
 ```bash
 # Create a tenant-user token that expires in 90 days
@@ -182,19 +161,7 @@ bash scripts/agent-api.sh --token operator POST /api/v1/admin/tokens/<id>/rotate
 bash scripts/agent-api.sh --token operator DELETE /api/v1/admin/tokens/<id>/revoke
 ```
 
-(`POST /api/v1/admin/tokens/<id>/rotate` issues a replacement; there is no `PATCH` on a token.)
-
-A fleet agent's own token is normally issued with `npm run agent-tokens -- issue` (above), not by hand. While `APPROVAL_HUMAN_ONLY_ENFORCE` is on, create and rotate refuse a caller that is an agent (a `fleet_agent` token, any token that carries an `agent_id`, a device key or a federation peer) with `403 human_session_required`, unless a person is signed in to the dashboard; revoke is not limited that way. The same guard sits on the other credential-issuing routes: `POST /api/admin/browser-enroll-codes`, `POST /api/auth/device-keys` and the Bridge pairing. The operator token (role `admin`, no agent) is not an agent.
-
-### Onboarding a B2B partner
-
-An external partner (B2B tenant) receives an `agent`-role token scoped to their own `tenant_id` and can only see data in that scope. Onboarding steps:
-
-1. Create the tenant in the admin UI (Settings > Tenants)
-2. Generate an `agent` token with an expiry (`expires_in_days`, e.g. 90)
-3. Deliver the token over a secure channel (not in plaintext email)
-4. Isolation test: a query for a `default` tenant memory using the new token must return an empty list
-5. Agree on a rotation process: the partner should request a new token at least 2 weeks before expiry. Rotating (`POST .../rotate`) revokes the old value at once, so deliver the new one right after the call
+Partner onboarding (token delivery, isolation test, rotation) is described in [15 - Users](15-users.md#b2b-partner-onboarding-steps-planned).
 
 ### RBAC mode, shadow log and rollback
 
@@ -212,28 +179,7 @@ An external partner (B2B tenant) receives an `agent`-role token scoped to their 
 
 ### Scheduled tasks and tenants
 
-Scheduled tasks are tenant-owned (`schedules.tenant_id`, never empty; see "Tenant ownership of scheduled tasks" below). For the access model this means:
-
-- A non-admin caller only gets the tasks, the selectable agents (`GET /api/v1/schedules/agents`) and the pending retries of its own tenant; another tenant's task answers `404 not_found`, like a missing name.
-- Two permissions cover the group: `schedules:read` (admin, agent, read_only, viewer) and `schedules:write` (admin, agent). Every tenant user holds `schedules:write` automatically through the `agent` role; there is no per-tenant switch and no new role. The rows in `ENDPOINT_PERMISSION_TABLE` (paths reach the table already normalised from `/api/v1` to `/api`, so there are no `/api/v1/schedules` rows):
-
-| Request | Needs | Where |
-|---------|-------|-------|
-| `GET /api/schedules/tick-status` | `admin:all` | exact row, listed before the GET prefix row so the prefix cannot cover it |
-| `GET /api/schedules` (prefix: list, `agents`, `pending`, `<name>/runs`) | `schedules:read` | prefix row |
-| `POST /api/schedules/<name>/activate` | `admin:all` | regex table; it is consulted before the prefix table, so the POST prefix row cannot cover activation |
-| `POST /api/schedules` (prefix: create, toggle, run, `expand-questions`, `expand-prompt`) | `schedules:write` | prefix row |
-| `PUT /api/schedules` (prefix) | `schedules:write` | prefix row |
-| `DELETE /api/schedules` (prefix: a task, `pending/<id>`) | `schedules:write` | prefix row |
-
-- **Row order and route rules.** Two ordering rules hold if you touch the group: the `tick-status` row stays before the GET prefix row, and the activate row stays in the regex table (consulted first); a new admin-only schedules route has to be matched before the prefix row of its method. Route rules that apply **whatever `RBAC_MODE` says** sit in `src/web/routes/schedules.ts` (`nonAdminRefusal`, run for every `/api/schedules*` path before any other check) and apply to callers whose role is not `admin`: an account without a tenant gets 403 on every request including reads; a write needs `auth.kind` `session` or `token` (a device key and a federation principal get 403); a write on the `default` tenant gets 403. The shared dashboard token and a signed-in admin carry the `admin` role and are exempt from this function; what they may write is decided by the review gate below. The permission rows, on the other hand, only decide anything in `enforce` mode (the live mode): there the role differences (for example `read_only` and `viewer` writing) show up as refusals. In a rolled-back shadow mode `applyRbacGate` logs a would-deny (`rbac:shadow` in the log, and a row in `rbac_shadow_log`) and lets the request through; while the mode stands there, do not give tenant users a login or token that can reach the API.
-- The rest of the tenant rules sit in the route handlers and hold in both modes: other tenants are invisible (404), activation needs a signed-in admin (403), `status`, `tenantId` and the runner script keys of an edit are dropped, a non-admin's `agent` key is ignored, a non-admin naming a different `tenant_id` gets 403, and a task a non-admin creates is a `draft` in its own tenant.
-- **Review gate and re-review.** Status is `draft` (never approved), `pending_review` (approved, then changed by a caller that is not a signed-in admin) or `live`; the runner holds both non-live states the same way (see "Held-back occurrences"). `PUT /api/v1/schedules/<name>` by anyone who is not a signed-in admin (`isHumanAdmin`: role `admin` and `auth.kind` `session`; the shared token has the role but is no person) sets a `live` task to `pending_review` when it changes any of `prompt`, `command`, `type`, `schedule`, `agent`, `targetSession`, `timeoutMs`, `failThreshold`, `skipIfBusy` or `forceSend`. `description` and `enabled` never trigger it. The comparison is per field against the row as it is stored at the moment of the write (`reviewTriggerFields` in `src/web/schedule-review.ts`): strings are trimmed, an empty string, null and a missing value are the same, `false` equals unset for the two boolean options, numbers and strings differ by type. Resending the stored values (the dashboard does that on every save) is therefore a no-op: the task stays `live` and the answer is a plain `{ ok: true }`. A task that is not live keeps its status when edited, a tenant move by an admin stays a plain `draft` and does not go through this rule, and the rule lives in the route and the pure helper, not in `writeScheduledTask`, because the seed, fleet import and the toggle file mirror call that writer directly. The write lands first; a triggering edit answers `{ ok: true, status: "pending_review", review_required: true, changed: [field, ...] }`.
-- **Activation protocol.** `GET /api/v1/schedules` adds `contentHash` to every task: a SHA-256 over the reviewed fields (`REVIEWED_FIELDS`: prompt, schedule, agent, type, skipIfBusy, forceSend, targetSession, command, timeoutMs, failThreshold) in fixed order and normalised form, so a changed description or enabled state does not move it. `POST /api/v1/schedules/<name>/activate?expected_hash=<contentHash>` compares it with the current hash and answers `409 stale_revision` with `content_hash` (the current value) in the body when they differ; nothing is activated, and the dashboard reloads the list so the admin looks at, and then activates, the current content. The parameter is optional: a caller with no screen (a script, the `dashboard-schedule-crud` recipe) omits it and activation is unchecked. The route needs a signed-in admin either way (403 otherwise). `stale_revision` is an error token in the catalog (`src/api-error-catalog.ts`, allowed for 409), the OpenAPI enum and both dashboard languages.
-- **Draft cap.** A tenant may have at most 20 schedules that are not live (draft or `pending_review`), `MAX_OPEN_REVIEW_PER_TENANT` in the route. Creating the 21st draft answers `400 limit_exceeded` (field `name`, hint with the count) and writes nothing. Live tasks do not count, deleting frees a slot, editing a task the tenant already owns is never blocked, and a signed-in admin creating a `live` task is exempt; an agent on the shared token creating a draft for a tenant is counted. Who may create: any caller the route guards let through creates a `draft`; only a signed-in admin creates `live`.
-- **Audit and notification.** Every schedule write writes one `agent_audit_log` row (entity `schedule`; action `create`, `update`, `delete`, `toggle`, `activate`, `review_requested` or `retarget`, the last being the re-aim of a tenant's starter pack; entity id the task name). The detail holds the tenant, `actor_kind` (`session`, `token`, `device`, `other`), the self-declared `X-Agent-Id` kept apart as `claimed_agent` (it is not authentication), and for an edit the changed field names with a before and after SHA-256 and a short preview of the new value (200 characters), never the whole value. The `agent_id` is the session user, `token:<name>` for a scoped token, `claimed:<id>` for the shared token with a header. A write that is refused (another tenant's task, a 403) leaves no row. A task sent back to review, and a draft created by a non-admin, also send the main agent a system message (`createAgentMessage('system', MAIN_AGENT_ID, ...)`) of the form `[SCHEDULE_REVIEW] task=<name> tenant=<id> reason=edited|created|retargeted [changed=[...]] by=<actor>`. The `retargeted` reason only occurs when a tenant's starter pack is re-aimed, and only when the trigger is not a signed-in admin (see "Tenant starter pack"). It is at most one message per task and reason per hour, the throttle is in memory (a restart can send one more), and an audit or notification failure never fails the write (best effort). What the main agent does with it is up to its own instructions.
-- **Dashboard.** The Tasks page gates on `can('schedules:write')`: the **+ Task** button, the edit dialog's save and the Run now, Pause and Delete actions. Activation and the scheduler heartbeat indicator gate on `can('admin:all')`. A held task shows the badge `tasks.status.pending_review` ("awaiting review" / "jóváhagyásra vár"), and a save that answers `review_required` shows the `tasks.toast.review_required` toast. The Activate request carries `expected_hash`. The role-permission matrix and the screen-access matrix of the Users tab list the two permissions and the Tasks screen row follows them.
-- **Adding a permission.** The permissions are one tuple, `ALL_PERMISSIONS` in `src/web/rbac.ts`, and the `Permission` type derives from it. The dashboard keeps hand-written mirrors that cannot import it: `web/modules/rbac-client.js` (the `can()` role map), `web/modules/rbac-permission-matrix-data.js` and `web/modules/rbac-screen-access-data.js`, plus the i18n labels (`admin.b2b.perm.<resource>.<action>.label` / `.desc` and the category label, in both `hu.js` and `en.js`). `src/__tests__/rbac-permission-matrix-data.test.ts` walks `ALL_PERMISSIONS` against the matrix mirror and fails on a permission without a row, and `rbac-screen-access-data.test.ts` checks that the Tasks screen row follows `schedules:read` and `schedules:write`. The role map of `rbac-client.js` (`ROLE_PERMISSIONS`, exported for the test) is walked against `rbac.ts` role by role by `rbac-client-mirror.test.ts`, so a permission that went missing there fails; still change the map together with `rbac.ts`.
+The access rules for the schedules endpoints (the permission table, the route rules for non-admin callers, the review gate and the audit trail) are in [15 - Users](15-users.md#scheduled-tasks-and-tenants).
 
 ### External system message sending
 
@@ -273,10 +219,7 @@ Scheduled tasks are file-based: each task is a directory containing a `SKILL.md`
 }
 ```
 
-**`type`** values:
-- `task` -- always sends a notification with the result after each run
-- `heartbeat` -- only notifies when something important or urgent is detected
-- `command` -- runs a shell command directly (no agent session, no prompt); see "Command tasks" below
+**`type`** values: `task`, `heartbeat`, `command`. What each type does is described in [Task types](06-tasks.md#task-types); the `command` type is detailed under "Command tasks" below.
 
 `tenantId` names the tenant that owns the task. Every write of the mirror records it, and a `task-config.json` without one (an old file, or a seed that does not name a tenant) is filed under `default` when an empty schedules table is seeded from the files (`seedSchedulesFromFilesIfEmpty`, run at boot), so a reseed can never produce a task without a tenant.
 
@@ -298,7 +241,7 @@ The system seeds the following tasks at install time:
 
 ### Creating and modifying tasks
 
-Tasks can be managed graphically from the dashboard Scheduling page. Via the API:
+The dashboard manages tasks in the Tasks view ([06 - Tasks](06-tasks.md)). Via the API:
 
 ```bash
 # Create
@@ -319,6 +262,8 @@ For the full cron format and payload reference, see the `dashboard-schedule-crud
 
 ### Tenant ownership of scheduled tasks
 
+This subsection is the server rule and the data model. What the dashboard shows (the tenant selector, the dialog field, moving a task, drafts an agent creates) is in [06 - Tasks, Tenants and tasks](06-tasks.md#tenants-and-tasks).
+
 Every task belongs to exactly one tenant: `schedules.tenant_id` is `'default'` or a tenant id, never empty. The column is `NOT NULL`, its default value is `'default'`. Migration 0066 gave every row without a tenant the `default` tenant (`UPDATE schedules SET tenant_id = 'default' WHERE tenant_id IS NULL`, idempotent, rows that already name a tenant are untouched). The tenant-context hook already read a missing tenant and `default` the same way, so nothing changed at run time and no task moved. The tenant-less "fleet" scope is gone: `?tenant=fleet` matches nothing.
 
 Before an upgrade, back up (`scripts/backup.sh`); after the restart, `SELECT tenant_id, count(*) FROM schedules GROUP BY 1` must show no NULL.
@@ -330,7 +275,7 @@ Before an upgrade, back up (`scripts/backup.sh`); after the restart, `SELECT ten
 3. a signed-in human admin that sends none: `default`;
 4. otherwise (the shared token with no `tenant_id`): the tenant derived from the `X-Agent-Id` header. The header is self-declared, not authentication. The tenant is the one of the request the agent is serving right now: a fresh `bound` context row in `agent_tenant_context` whose tenant the agent still serves, or a fresh `default` row (an unbound source). "Fresh" is `TENANT_CONTEXT_MAX_AGE_SECONDS` (default 43200, 12 hours). Without a usable context, the agent's own tenant counts, but only when it has exactly one (no enabled `tenant_agent_availability` row means `default`). An agent enabled for several tenants and without a context is ambiguous.
 
-When none of that yields a tenant (no `X-Agent-Id`, or an ambiguous shared agent), the answer is `400 tenant_required` (field `tenant_id`) instead of a silent `default`. The task is never filed under a guess, and it stays a `draft` for a non-human caller, so a person activates it with the tenant shown (badge and tooltip in the dashboard). Generated agent `CLAUDE.md` files send `X-Agent-Id` in their create example; instructions generated before that change do not, and their create calls answer `tenant_required` until the header is added.
+When none of that yields a tenant (no `X-Agent-Id`, or an ambiguous shared agent), the answer is `400 tenant_required` (field `tenant_id`) instead of a silent `default`. The task is never filed under a guess, and it stays a `draft` for a non-human caller, so a person activates it (the dashboard shows the tenant before activation, see [06](06-tasks.md#tasks-created-through-a-chat-or-by-an-agent)). Generated agent `CLAUDE.md` files send `X-Agent-Id` in their create example; instructions generated before that change do not, and their create calls answer `tenant_required` until the header is added.
 
 After the tenant is known: it must exist and not be disabled (`400 invalid_value`, field `tenant_id`).
 
@@ -343,7 +288,7 @@ After the tenant is known: it must exist and not be disabled (`400 invalid_value
 
 An unknown agent name is invalid for every tenant.
 
-**Editing (`PUT`).** The handler writes only `description`, `prompt`, `schedule`, `enabled`, `type`, `skipIfBusy`, `forceSend`, `targetSession`, `command`, `timeoutMs`, `failThreshold`. Every other key is dropped, in particular `status` (an edit can no longer turn a draft into a live task: activation stays the signed-in admin's step), `tenantId`, and the runner script keys `preCheck`, `catchUpMaxAgeMinutes`, `stuckAfterMinutes`, `requires`. `agent` is admin-only (ignored for others, but the shared token has the admin role, so an agent on it can set one) and the resulting pair must be valid. A caller that is not a signed-in admin who changes an executed field of a `live` task also sets it to `pending_review` (see "Review gate and re-review" above). `tenant_id` moves the task: signed-in admin only (`403` for anyone else, the shared token included, when it names a different tenant), target must exist and be enabled, the pair is re-checked, the task goes back to `draft` and the answer is `{ ok: true, tenant_id, status: "draft" }`. A `tenant_id` equal to the current one is a no-op. A non-admin only reaches tasks of its own tenant (`404` otherwise), on `PUT`, `DELETE`, toggle, run-now and `runs`.
+**Editing (`PUT`).** The handler writes only `description`, `prompt`, `schedule`, `enabled`, `type`, `skipIfBusy`, `forceSend`, `targetSession`, `command`, `timeoutMs`, `failThreshold`. Every other key is dropped, in particular `status` (an edit can no longer turn a draft into a live task: activation stays the signed-in admin's step), `tenantId`, and the runner script keys `preCheck`, `catchUpMaxAgeMinutes`, `stuckAfterMinutes`, `requires`. `agent` is admin-only (ignored for others, but the shared token has the admin role, so an agent on it can set one) and the resulting pair must be valid. A caller that is not a signed-in admin who changes an executed field of a `live` task also sets it to `pending_review` (see [Editing a live task: re-review](06-tasks.md#editing-a-live-task-re-review)). `tenant_id` moves the task: signed-in admin only (`403` for anyone else, the shared token included, when it names a different tenant), target must exist and be enabled, the pair is re-checked, the task goes back to `draft` and the answer is `{ ok: true, tenant_id, status: "draft" }`. A `tenant_id` equal to the current one is a no-op. A move sends no `[SCHEDULE_REVIEW]` message; it is audited as an ordinary `update` row carrying `moved_to_tenant` (the dashboard side is in [06](06-tasks.md#moving-a-task-to-another-tenant)). A non-admin only reaches tasks of its own tenant (`404` otherwise), on `PUT`, `DELETE`, toggle, run-now and `runs`.
 
 **Reads.** `GET /schedules` returns every task with `tenantId`: admins get all of them or those of `?tenant=`, everyone else their own tenant. `GET /schedules/agents` returns `{ name, label, avatar }` objects: a non-admin only the agents serving its tenant, an admin all of them or those of `?tenant=` (the dashboard dialog uses it to narrow the selector). `GET /schedules/pending` and `DELETE /schedules/pending/<id>` follow the tenant of the retry's schedule; a retry whose schedule is gone is admin-only.
 
@@ -360,7 +305,7 @@ An unknown agent name is invalid for every tenant.
 
 ### Tenant starter pack
 
-A tenant's starter pack is, for now, one ready-made scheduled task, the daily summary: `<tenant>-starter-daily-summary` (the tenant id run through `sanitizeScheduleName`, plus the `-starter-daily-summary` suffix). The code is in `src/web/tenant-starter-pack.ts`, the template under `templates/tenant-starter-pack/daily-summary/` (`SKILL.md` and `task-config.json`), the routes in `src/web/routes/admin-b2b.ts`. The pack contains no heartbeat task: it does not touch the fleet memory heartbeat sweep, and the two do not overlap.
+A tenant's starter pack is, for now, one ready-made scheduled task, the daily summary: `<tenant>-starter-daily-summary` (the tenant id run through `sanitizeScheduleName`, plus the `-starter-daily-summary` suffix). The code is in `src/web/tenant-starter-pack.ts`, the template under `templates/tenant-starter-pack/daily-summary/` (`SKILL.md` and `task-config.json`), the routes in `src/web/routes/admin-b2b.ts`. The pack contains no heartbeat task: it does not touch the fleet memory heartbeat sweep, and the two do not overlap. What the task does and who gets its channel message: [06 - Tasks](06-tasks.md#tenant-starter-pack). The tenant-side view and the button: [15 - Users](15-users.md#tenant-starter-pack).
 
 **Automatic creation for new tenants.** `POST /api/admin/tenants` marks the new tenant as owed a starter task (`markStarterPackPending`: an empty file `store/starter-pack-pending/<tenant>`) and tries to create it at once (`autoCreateStarterPack`, which calls `createStarterPack`, so the result is the same draft + disabled row with the same agent rules). A new tenant has no agent yet, so that normally refuses with `ambiguous`; the marker then stays, and `PUT /api/admin/agent-availability` tries again after its reconcile. The marker is removed when the task exists (or its name is taken by another tenant's task, which waiting cannot cure), so an admin who deletes the task does not see it return. A tenant without the marker, which means every tenant created before this release, is never touched by it: the button (`POST .../starter-pack`) stays the way to give those their task. The pack is deliberately one tenant-scoped LLM task, not the install-level `daily-log-summary` command task: that one reads the default tenant only, and the tenant task must run in the tenant agent's name from the tenant's own memories.
 
@@ -391,15 +336,9 @@ A tenant's starter pack is, for now, one ready-made scheduled task, the daily su
 
 The re-aim does not go through the schedules PUT route, so the demotion rule there (editing a live task) does not run: the operation sets `draft` itself. When the trigger is not a signed-in admin (`isHumanAdmin` false, for example an agent calling with the shared token), the main agent gets a `[SCHEDULE_REVIEW]` message with `reason=retargeted` (with the existing one-per-hour throttle); a signed-in admin knows from the response and the panel, and no message goes out.
 
-**Recipients of the channel message (runner).** `buildTaskDeliveryPrefix` in `src/web/schedule-runner.ts` puts the delivery instruction in front of a non-heartbeat task's prompt. For a task of a tenant other than `default` the recipients come from `resolveTenantDeliveryChats(agent, tenant)`: of the `tenant_channel_bindings` rows of the (tenant, agent) pair, those that
+**Recipients of the channel message (runner).** `buildTaskDeliveryPrefix` in `src/web/schedule-runner.ts` puts the delivery instruction in front of a non-heartbeat task's prompt. For a task of a tenant other than `default` the recipients come from `resolveTenantDeliveryChats(agent, tenant)`, which applies `selectTenantDeliveryChats` to the (tenant, agent) rows of `tenant_channel_bindings`. A row qualifies when it belongs to the Telegram channel with a digits-only id (a group chat's id is negative), its id is on the allowlist (the adopted chat list once the channel is adopted, otherwise the `allowFrom` of the agent's `access.json`; `allowFrom[0]` is never a fallback), and at most `MAX_TENANT_DELIVERY_CHATS` (3) rows are kept, in binding order. With no recipient the prompt omits the Telegram instruction, a `tenant has no deliverable telegram binding` warning goes to the log, and the task runs silently. The `default` tenant keeps `resolveBoundChatId`; heartbeats get no delivery instruction. Bindings are written by `PUT`/`DELETE /api/v1/admin/channel-bindings` (see 22 "Tenant skill gate"). The user-facing rule is in [06 - Tasks](06-tasks.md#tenant-starter-pack).
 
-- belong to the Telegram channel and have a digits-only id (a private chat; a group chat's id is negative, so it is left out), and
-- whose id is also in the `allowFrom` list of the agent's Telegram `access.json` (so the reply tool can deliver to it), and
-- at most `MAX_TENANT_DELIVERY_CHATS` (3), in the order of the bindings.
-
-With no such recipient the prompt gets no Telegram instruction (a `tenant has no deliverable telegram binding` warning goes to the log) and the task runs silently. Before, every task got the first entry of the agent's `access.json` `allowFrom`, with no tenant context; that could be the fleet owner, so a tenant's task could send its result to the wrong person. For tenants other than `default` that is gone, and it applies to every tenant task, not just the starter pack. A task of the `default` tenant still gets the agent's bound chat (`resolveBoundChatId`), and a heartbeat still gets no delivery instruction. The recipients are shaped only by bindings made through the admin API (`PUT`/`DELETE /api/v1/admin/channel-bindings`, see 22 "Tenant skill gate"); there is no UI for it. The only channel for now is Telegram.
-
-**Dashboard.** On the **Tenants** tab, every tenant row other than `default` has a **Starter pack** button (`show-starter`) that opens the panel under it: it shows the `GET` state, offers an agent picker only when the server cannot choose, and its button calls the `POST`. The panel refreshes after an agent availability change. The button and panel are rendered for a global admin only (`role === 'admin'` with no tenant scope, the same condition as the rest of the Tenants tab's controls); for anyone else they are not in the DOM. That condition is display only, the protection is the route check. The new strings are the `admin.b2b.starter.*` keys in `hu.js` and `en.js`.
+**Dashboard code.** The **Starter pack** button is `data-action="show-starter"` in each non-`default` tenant row of the Tenants tab; the panel shows the `GET` state, and its button calls the `POST`. The render condition (`role === 'admin'` with no tenant scope) is display only; the protection is the route check. The strings are the `admin.b2b.starter.*` keys in `web/lang/hu.js` and `web/lang/en.js`. The user-facing behaviour is in [15 - Users](15-users.md#tenant-starter-pack).
 
 ### Command tasks
 
@@ -408,13 +347,16 @@ A `type: command` task runs its `command` through `bash -lc` inside the dashboar
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `command` | -- | Shell command; a task without one is skipped |
-| `timeoutMs` | `10000` | Run time limit |
+| `timeoutMs` | `10000` | Run time limit. It counts the time the computer was awake: a sleep in the middle of a run is not charged to the command |
 | `failThreshold` | `2` | Consecutive failures before the first alert |
 
 - The command runs **asynchronously**, so the dashboard keeps serving requests while it runs. A command that calls the dashboard's own API (`curl http://localhost:<port>/api/...`) therefore gets an answer.
 - On timeout the **whole process tree** is stopped (SIGTERM, then SIGKILL after 2 seconds), not only the shell, and the run counts as a failure.
 - A run that is still in progress when the next occurrence (or a manual run) arrives is skipped, never started twice.
-- Health is tracked per task in `store/command-task-health.json` (failure streak, last status, last run). A Telegram alert is sent once when the streak reaches `failThreshold`, and a recovery message when the task succeeds again. With `failThreshold: 1` the first failure alerts. Exit code `42` is a **finding**, not a failure: the run span stays `ok` (so it is not an error on the Overview), the failure streak is untouched, one "finding" alert goes out when the findings start, and the recovery message follows the first clean run. Alerts need the Telegram token and chat id to be configured; otherwise they are only logged.
+- **Not held back**: a command task ignores the skip-if-busy option, the usage-quota hold-back and the pre-check that apply to agent tasks.
+- **Output**: exit code 0 is a success; any other exit code, a failure to start or the time limit is a failure. Standard output is discarded. The first 200 characters of the error output are kept as the failure detail (`lastDetail`).
+- **Catch-up after downtime**: a run that was due while the dashboard was down is caught up at the next start if it is at most 24 hours old (the default for command tasks; 3 hours for tasks, 30 minutes for heartbeats). Older occurrences are recorded as missed.
+- Health is tracked per task in `store/command-task-health.json`: the failure streak, whether an alert was sent, the last status (`ok`, `findings` or `fail`), the last run time (milliseconds since the epoch) and `lastDetail`, the reason the last run ended as it did. A Telegram alert is sent once when the streak reaches `failThreshold`, and a recovery message when the task succeeds again. With `failThreshold: 1` the first failure alerts. Exit code `42` is a **finding**, not a failure: the run span stays `ok` (so it is not an error on the Overview), the failure streak is untouched, one "finding" alert goes out when the findings start, and the recovery message follows the first clean run. Alerts need the Telegram token and chat id to be configured; otherwise they are only logged. The alert text is currently always Hungarian.
 
 Example, a nightly backup that alerts on the first failure (give it a generous timeout, the default 10 seconds is too short for a backup):
 
@@ -430,6 +372,8 @@ Example, a nightly backup that alerts on the first failure (give it a generous t
   "failThreshold": 1
 }
 ```
+
+Through the API, `POST /api/schedules` with `type: command` needs a `command` and no `prompt`; `timeoutMs` and `failThreshold` are optional positive integers. The server refuses a change that would turn a command task into another type unless the request sends `allowTypeChange: true`, so an older client cannot convert it by accident.
 
 ### Running a task manually
 
@@ -504,23 +448,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Federation (experimental)
 
-Federation connects two independent installations so they can exchange messages reliably without sharing a database. The link runs over an SSH tunnel.
-
-### How it works
-
-A message from a "partner machine" agent is delivered through the local `agent_messages` table; an SSH forward tunnel provides the connection to the remote installation's dashboard. The source installation never has direct access to the remote database.
-
-### Key enrollment
-
-```bash
-# Display your own public key (to share with the partner)
-bash scripts/agent-api.sh --token operator GET /api/federation/key
-
-# Register the partner's key
-bash scripts/agent-api.sh --token operator POST /api/federation/enroll '{"bundle": "<base64-bundle-from-partner>"}'
-```
-
-Key exchange must be performed in both directions. The setup is also available from the dashboard Settings > Federation page.
+Federation (experimental) is described in [16 - Connections](16-connections.md#federation-experimental): how messages are delivered between installations, and how peers are added and paired.
 
 ---
 

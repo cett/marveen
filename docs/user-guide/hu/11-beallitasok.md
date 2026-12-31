@@ -207,7 +207,7 @@ A gyűjtőnek kell naplókezelő pipeline (az OpenTelemetry Collector `otlp` rec
 
 | Kulcs | Leírás |
 |-------|--------|
-| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg (pozitív egész szám, legfeljebb 9 jegyű, alapérték 30). A következő mentéstől él, újraindítás nem kell. A mentő szkript környezetében megadott érték felülírja, ott a hibás érték miatt a mentés nem fut le. Hibás mentett vagy `.env`-értéknél nem töröl semmit |
+| `BACKUP_KEEP` | Hány biztonsági mentési fájlt őrizzen meg. A felület 10, 30, 60 és 180 közül kínálja (alapérték 30), az API más értéket elutasít. A mentő szkript a saját shell-környezetéből, a mentett beállításból vagy a `.env`-ből bármely legfeljebb 9 jegyű pozitív egész számot elfogad; a listán kívüli `.env`-érték a felületen olyan, amilyen. A következő mentéstől él, újraindítás nem kell. A mentő szkript környezetében megadott érték felülírja a mentettet; ott a hibás érték a mentést az írás előtt leállítja (kilépési kód: 2). Hibás mentett vagy `.env`-értéknél nem töröl semmit |
 
 ---
 

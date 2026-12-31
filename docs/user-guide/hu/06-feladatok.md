@@ -37,13 +37,13 @@ A feladatok háromféle nézetben tekinthetők meg:
 | **Ágens** | Melyik ágens futtatja (a parancs típusú feladatok futtatásához nem használja) |
 | **Státusz** | Aktív (live, jelvény nélkül), vagy egy jelvény: **piszkozat** (még sosem hagyták jóvá) vagy **jóváhagyásra vár** (korábban jóváhagyott, azóta módosították; lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)) |
 | **Tenant** | Melyik tenanthoz tartozik a feladat, kis jelvényként az ágens mellett (csak globális adminnak, lásd [Tenantok és feladatok](#tenantok-és-feladatok)) |
-| **Műveletek** | Aktiválás (csak vázlatnál és jóváhagyásra váró feladatnál, csak adminnak) / Futtatás most / Szüneteltetés / Folytatás / Futási előzmények / Törlés; szerkeszteni a sorra kattintva lehet |
+| **Műveletek** | Aktiválás (csak vázlatnál és jóváhagyásra váró feladatnál, csak adminnak) / Futtatás most / Szüneteltetés / Folytatás / Futtatási előzmények / Törlés; szerkeszteni a sorra kattintva lehet |
 
 ---
 
 ## Új feladat létrehozása
 
-1. Kattints az **+ Feladat** gombra.
+1. Kattints az **Új feladat** gombra.
 2. Globális adminként válaszd ki a **Tenant**et, amelyhez a feladat tartozik (a mező az ablak tetején van; lásd [Tenantok és feladatok](#tenantok-és-feladatok)). Más felhasználónak nincs ilyen mezője, a feladat a saját tenantjához kerül.
 3. Add meg a nevet (egyedi, utólag nem módosítható) és az opcionális leírást.
 4. Válaszd ki a feladattípust (Feladat / Szívdobogás / Parancs). A parancs típusú feladat prompt helyett egy shell-parancsot, egy opcionális időkorlátot és azt a számot kéri, ahány egymás utáni hiba után riasztás megy; lásd [Parancs típusú feladatok](#parancs-típusú-feladatok).
@@ -60,7 +60,7 @@ A feladatok háromféle nézetben tekinthetők meg:
 8. Válaszd ki a célágenst. Ha az ablakban van tenant-mező, a lista csak a kiválasztott tenantot kiszolgáló ágenseket kínálja.
 9. Kattints a **Mentés** gombra.
 
-Aktív (live) feladatot csak bejelentkezett admin hoz létre. Amit bárki más hoz létre (tenant-felhasználó a dashboardon, API-tokenes felhasználó, ágens), az **piszkozatként** indul, és addig nem fut, amíg egy bejelentkezett admin nem aktiválja. Egy tenantnak egyszerre legfeljebb **20** jóváhagyásra váró feladata lehet (piszkozatok és jóváhagyásra váró feladatok együtt): a 21. piszkozatot a rendszer 400-as hibával elutasítja (token: `limit_exceeded`, "This tenant already has N schedules waiting for review (max 20); an admin must activate or delete some first"). Az aktív feladatok nem számítanak bele, egy feladat törlése helyet szabadít fel, a tenant már meglévő feladatának szerkesztését a korlát sosem akadályozza, és a bejelentkezett admin által létrehozott aktív feladatra nem vonatkozik.
+Aktív (live) feladatot csak bejelentkezett admin hoz létre. Amit bárki más hoz létre (tenant-felhasználó a dashboardon, API-tokenes felhasználó, ágens), az **piszkozatként** indul, és addig nem fut, amíg egy bejelentkezett admin nem aktiválja. Egy tenantnak egyszerre legfeljebb **20** jóváhagyásra váró feladata lehet (piszkozatok és jóváhagyásra váró feladatok együtt): a 21. piszkozatot a rendszer 400-as hibával elutasítja (token: `limit_exceeded`, mező: `name`, "This tenant already has N schedules waiting for review (max 20); an admin must activate or delete some first"). Az aktív feladatok nem számítanak bele, egy feladat törlése helyet szabadít fel, a tenant már meglévő feladatának szerkesztését a korlát sosem akadályozza, és a bejelentkezett admin által létrehozott aktív feladatra nem vonatkozik. Az a piszkozat is beleszámít, amelyet az ágens a megosztott ágens-tokennel hoz létre.
 
 ---
 
@@ -77,39 +77,13 @@ A lista sorában a **Futtatás most** gomb azonnal, az ütemezéstől független
 
 A parancs típusú feladat egy nyers shell-parancsot (`bash -lc`) futtat a szerveren. Nincs benne AI modell és ágens-munkamenet, ezért nem fogyaszt tokent, és akkor is működik, ha az ágens le van állítva vagy éppen dolgozik. Olyan ellenőrzésekre és munkákra való, amelyek nem függhetnek AI-tól: éjszakai adatmentés, token-frissítés, lemez-ellenőrzés.
 
-| Beállítás | Jelentés |
-|-----------|----------|
-| `command` | A futtatandó shell-parancs |
-| `timeoutMs` | Időkorlát ezredmásodpercben (alapértelmezetten 10000). Azt az időt számolja, amíg a gép ébren volt: a futás közbeni alvást nem terheli a parancsra |
-| `failThreshold` | Hány egymás utáni hiba után megy riasztás (alapértelmezetten 2) |
-
-Működése:
-
-- **Siker és hiba** - a 0-s kilépési kód siker. Bármilyen más kilépési kód, az indítás sikertelensége vagy az időkorlát elérése hiba. A standard kimenet elvész; a hibakimenet első 200 karaktere a hiba részleteként megmarad.
-- **Nincs visszatartás** - a parancs típusú feladat figyelmen kívül hagyja az ágens-feladatokra érvényes "kihagyás, ha foglalt" opciót, a használati-keret miatti visszatartást és az előellenőrzést.
-- **Aszinkron** - a parancs a háttérben fut, és soha nem blokkolja a dashboardot, így akár a dashboard saját API-ját is hívhatja. Az időkorlát elérésekor a parancs által indított teljes folyamatfa leáll (először szelíd leállítás, 2 másodperc után kényszerített), nem csak a shell.
-- **Nincs átfedés** - ha az előző futás még tart, amikor a következő esedékes lenne, vagy amikor a Futtatás most gombot nyomod, az új futás kimarad ahelyett, hogy kétszer indulna.
-- **Leállás után** - ha a dashboard le volt állva, amikor egy parancs típusú feladat esedékes lett, a futás a következő induláskor pótlódik, amíg alapértelmezetten legfeljebb 24 órás (a feladatoknál 3 óra, a szívdobogásoknál 30 perc). A régebbi esedékességek kihagyottként kerülnek rögzítésre.
-
-### Állapotfájl és hiba-riasztások
-
-Minden futás frissíti a `store/command-task-health.json` fájlt, amely parancs típusú feladatonként egy bejegyzést tartalmaz: az egymás utáni hibák számát, hogy ment-e már riasztás, az utolsó állapotot (`ok`, `findings` vagy `fail`), az utolsó futás idejét (ezredmásodperc az epoch óta) és a `lastDetail` mezőt, azaz hogy az utolsó futás miért végződött úgy (a kilépési kód a hibakimenet elejével, vagy az időtúllépés).
-
-- Egy sikeres futás nullázza a hibaszámlálót.
-- Amikor a számláló eléri a `failThreshold` értékét, egyetlen Telegram-riasztás megy a tulajdonosnak a hiba részleteivel. A további hibák nem ismétlik a riasztást.
-- A riasztás utáni első sikeres futás egyetlen "helyreállt" üzenetet küld, és törli a riasztási állapotot.
-- Az a parancs, amely valamit ellenőriz és jelentése van (figyelő), `42`-es kóddal léphet ki. Ez **lelet**, nem futási hiba: az Áttekintésen nem számít hibának, nem növeli a hibaszámlálót, és a lelet kezdetén egyetlen "lelet" riasztást küld (az első tiszta futás után "helyreállt" üzenet jön). Minden más nem nulla kilépési kód továbbra is hiba.
-- A riasztáshoz be kell állítani a Telegram bot tokent és a tulajdonos csevegését; ennek hiányában a riasztás kimarad, és csak a naplóba kerül. A riasztás szövege jelenleg mindig magyar.
-
-Minden lefutott futás bekerül a feladat futási előzményeibe is. A listában látható `parancs lefutott` jelvény csak azt jelzi, hogy a futás elindult; az eredményt az állapotfájlból lehet kiolvasni.
+A beállításokat, a futás működését, a riasztásokat, az állapotfájlt és az API-mezőket a [26-os fejezet Command feladatok része](26-fleet.md#command-feladatok) írja le.
 
 ### Beállítás
 
 Az Új feladat ablakban válaszd a **Parancs (shell, LLM nélkül)** típust. Az ablak ilyenkor a **Parancs** mezőt (kötelező), az **Időkorlát (ms)** és a **Riasztás ennyi egymás utáni hiba után** értékét kéri, a prompt nem kötelező, és nem kerül elküldésre. A Szerkesztés ablak a meglévő parancs típusú feladatot ugyanígy mutatja, letiltott típusválasztóval, és mentéskor megtartja a típusát.
 
-Az API-n a `POST /api/schedules` hívás `command` típussal `command` értéket kér, `prompt` nélkül; a `timeoutMs` és a `failThreshold` opcionális pozitív egész szám.
-
-A szerver elutasítja azt a módosítást, amely a parancs típusú feladatot másik típusra váltaná, hacsak a kérés kifejezetten nem küldi az `allowTypeChange: true` értéket, így egy régebbi kliens nem alakíthatja át véletlenül.
+Minden lefutott futás bekerül a feladat futási előzményeibe is. A listában látható `parancs lefutott` jelvény csak azt jelzi, hogy a futás elindult; az eredményt az állapotfájlból lehet kiolvasni, lásd a 26-os fejezetet.
 
 ---
 
@@ -118,7 +92,7 @@ A szerver elutasítja azt a módosítást, amely a parancs típusú feladatot m�
 Az a feladat, amely MCP szerveren keresztül dolgozik (például e-mail vagy naptár), a konfigurációjában a `requires.mcp_servers` mezővel megadhatja a szükséges szervereket. Az utasítás kézbesítése előtt az ütemező ellenőrzi, hogy minden megnevezett szervernek van-e élő folyamata az ágens munkamenete alatt.
 
 - Ha egy szükséges szerverről bizonyosan kiderül, hogy hiányzik, az utasítás nem kerül kézbesítésre. A futás várakozik, és a későbbi ellenőrzéseken újrapróbálódik, amíg a szerver vissza nem tér; a dashboard naplója megnevezi a hiányzó szervert.
-- Az ellenőrzés látja a felhasználói szinten, a projektben és az ágens saját konfigurációjában beállított szervereket (ebben a precedencia-sorrendben). Az `npx`, `bunx` vagy `pnpm dlx` segítségével indított szervereket a csomagnevük alapján ismeri fel.
+- Az ellenőrzés látja a felhasználói szinten, a projektben és az ágens saját konfigurációjában beállított szervereket. Ha ugyanaz a szervernév több helyen is szerepel, az ágens saját konfigurációja írja felül a projektet, az pedig a felhasználói szintet. Az `npx`, `bunx` vagy `pnpm dlx` segítségével indított szervereket a csomagnevük alapján ismeri fel.
 - Az olyan szerverek, amelyeket folyamat alapján nem lehet azonosítani (távoli, URL-alapú szerverek, olvashatatlan konfiguráció), valamint a távoli gépen futó munkamenetek nincsenek ellenőrizve, és elérhetőnek számítanak.
 - A parancs típusú feladatoknál nincs MCP-követelmény ellenőrzés.
 
@@ -126,7 +100,7 @@ Az a feladat, amely MCP szerveren keresztül dolgozik (például e-mail vagy nap
 
 ## Futási előzmények és kihagyott futások
 
-A lista sorában a **Futási előzmények** művelet a feladat legutóbbi 10 futását mutatja: az időpontot, az állapotot és a becsült tokenhasználatot. A szokásos állapotok Rendben, Hiba és Kihagyva néven jelennek meg; minden más állapot a tárolt nevén látszik.
+A lista sorában a **Futtatási előzmények** művelet a feladat legutóbbi 10 futását mutatja: az időpontot, az állapotot és a becsült tokenhasználatot. A szokásos állapotok Rendben, Hiba és Kihagyva néven jelennek meg; minden más állapot a tárolt nevén látszik.
 
 Az ütemező nem hagyja nyomtalanul eltűnni egy engedélyezett feladat esedékes előfordulását. Ha egy előfordulás esedékes, de a feladatot visszatartják, a futási előzményekbe egy sor kerül, előfordulásonként egyszer, és minden olyan ágensre külön, amelyen a feladat futott volna:
 
@@ -175,7 +149,7 @@ Egy jóváhagyott (live) feladatban csak a jóváhagyott tartalom megbízható. 
 - A főágens egyetlen üzenetet kap a rendszertől, amely `[SCHEDULE_REVIEW]` előtaggal indul, és megnevezi a feladatot, a tenantot, az okot (`edited`, vagy `created`, ha nem admin hozott létre piszkozatot), a megváltozott mezőket és a módosítót. Feladatonként és okonként óránként legfeljebb egyszer megy, és egy ki nem kézbesíthető üzenet sosem buktatja el a mentést. Hogy a főágens mit kezd vele (például szól-e a tulajdonosnak Telegramon), a saját utasításain múlik.
 - Minden feladat-írás (létrehozás, szerkesztés, szüneteltetés vagy folytatás, törlés, aktiválás) bekerül az audit nyomvonalba, a végrehajtó és a megváltozott mezők nevével. A jóváhagyásra visszaküldött feladat `review_requested` néven kerül be.
 
-**Hogyan hagyja jóvá az admin.** A bejelentkezett admin az **Aktiválás** gombra kattint a piszkozat vagy a jóváhagyásra váró feladat sorában; más nem teheti (a nem admin 403-at kap, gombbal vagy gomb nélkül). A dashboard elküldi a megjelenített tartalom ujjlenyomatát is (`contentHash`, amelyet a `GET /api/schedules` minden feladatnál visszaad; a promptot, parancsot, típust, ütemezést, ágenst, célsessiont, időkorlátot, hibaküszöböt és a két foglaltsági opciót fedi, a leírást és az engedélyezett állapotot nem). Ha a feladatot azután szerkesztették újra, hogy az admin betöltötte a listát, az aktiválás `409 stale_revision` válasszal elutasítódik, és semmi sem változik: a dashboard azt írja, hogy "A feladat megváltozott, mióta megnyitottad -- nézd át az aktuális változatot, és aktiváld újra", újratölti a listát, az admin pedig azt aktiválja, ami most látszik. Így a megtekintés és a kattintás között szerkesztett feladatot nem lehet látatlanban jóváhagyni. Képernyő nélküli hívó, például egy admin által futtatott szkript, elhagyhatja az ujjlenyomatot (`expected_hash`, a `POST /api/schedules/{name}/activate` lekérdezési paramétere); ilyenkor az aktiválás ellenőrzés nélkül működik.
+**Hogyan hagyja jóvá az admin.** A bejelentkezett admin az **Aktiválás** gombra kattint a piszkozat vagy a jóváhagyásra váró feladat sorában; más nem teheti (a nem admin 403-at kap, gombbal vagy gomb nélkül). A dashboard elküldi a megjelenített tartalom ujjlenyomatát is (`contentHash`, amelyet a `GET /api/schedules` minden feladatnál visszaad; a promptot, parancsot, típust, ütemezést, ágenst, célsessiont, időkorlátot, hibaküszöböt és a két foglaltsági opciót fedi, a leírást és az engedélyezett állapotot nem). Ha a feladatot azután szerkesztették újra, hogy az admin betöltötte a listát, az aktiválás `409 stale_revision` válasszal elutasítódik, és semmi sem változik (a válasz törzse a `content_hash` aktuális értékét adja): a dashboard azt írja, hogy "A feladat megváltozott, mióta megnyitottad -- nézd át az aktuális változatot, és aktiváld újra", újratölti a listát, az admin pedig azt aktiválja, ami most látszik. Így a megtekintés és a kattintás között szerkesztett feladatot nem lehet látatlanban jóváhagyni. Képernyő nélküli hívó, például egy admin által futtatott szkript, elhagyhatja az ujjlenyomatot (`expected_hash`, a `POST /api/schedules/{name}/activate` lekérdezési paramétere); ilyenkor az aktiválás ellenőrzés nélkül működik.
 
 **A másik tenantba áthelyezés** külön szabály (a feladat piszkozat lesz, lásd lent), és nem ezen a szabályon megy át.
 
@@ -183,7 +157,7 @@ Egy jóváhagyott (live) feladatban csak a jóváhagyott tartalom megbízható. 
 
 ## Tenantok és feladatok
 
-Minden ütemezett feladat pontosan egy tenanthoz tartozik. Tenant nélküli, "flotta-szintű" hatókör nincs: a rendszert működtető feladatok (éjszakai adatmentés, memória-karbantartás, a figyelők) a `default` tenanthoz tartoznak, mint minden feladat, amelynek létrehozásakor nem neveztek meg tenantot.
+Minden ütemezett feladat pontosan egy tenanthoz tartozik. Tenant nélküli, "flotta-szintű" hatókör nincs: a rendszert működtető feladatok (éjszakai adatmentés, memória-karbantartás, a figyelők) a `default` tenanthoz tartoznak, ahogy az is, amit bejelentkezett admin tenant megnevezése nélkül hoz létre. Ha egy ágens olyan feladatot hozna létre, amelyhez nem tud tenantot rendelni, a szerver elutasítja. A szerver oldali szabály a [26 - Fleet, tenant-kezelés és ütemezés](26-fleet.md#ütemezett-feladatok-tenant-tulajdonlása) fejezetben van.
 
 ### Ki mit lát
 
@@ -203,11 +177,11 @@ A szerver mentéskor ugyanezt a szabályt ellenőrzi, ezért az érvénytelen ko
 
 ### Feladat áthelyezése másik tenantba
 
-Egy meglévő feladat tenantját csak bejelentkezett globális admin változtathatja meg. Az ablak a következményre azonnal figyelmeztet, amint másik tenantot választasz: **a feladat visszakerül Vázlat állapotba, és újra aktiválni kell**. Mentés után egy üzenet ezt ki is mondja ("Feladat áthelyezve, piszkozat: aktiválni kell"). Az áthelyezést úgy ellenőrzi a rendszer, mint az új feladatot: az ágensnek ki kell szolgálnia az új tenantot, ezért ha a régi ágens nem teszi, a kettőt együtt változtasd. Az a szerkesztés, amely nem érinti a tenantot, nem változtat a feladat tenantján és státuszán.
+Egy meglévő feladat tenantját csak bejelentkezett globális admin változtathatja meg; aki nem az, és másik tenantot küld, `403`-as választ kap, a megosztott ágens-token is. Az ablak a következményre azonnal figyelmeztet, amint másik tenantot választasz: **a feladat visszakerül Vázlat állapotba, és újra aktiválni kell**. Mentés után egy értesítés ezt ki is mondja ("Feladat áthelyezve (tenant neve), piszkozat: aktiválni kell"). Az áthelyezést úgy ellenőrzi a rendszer, mint az új feladatot: az ágensnek ki kell szolgálnia az új tenantot, ezért ha a régi ágens nem teszi, a kettőt együtt változtasd. Az áthelyezés nem küld `[SCHEDULE_REVIEW]` üzenetet a főágensnek; a naplóban egy szokásos feladat-módosítás jelenik meg az új tenant megnevezésével. A `retargeted` üzenet más eset: a starter pack saját újracélozásához tartozik, lásd [Ha a tenant ágense megváltozik](#ha-a-tenant-ágense-megváltozik). Az a szerkesztés, amely nem érinti a tenantot, nem mozgatja a feladatot; a státusza csak a [visszaküldési szabály](#élő-feladat-szerkesztése-újabb-jóváhagyás) szerint változhat.
 
 ### Csevegésen át vagy ágens által létrehozott feladat
 
-Az a tenant-felhasználó, aki az ütemezett feladatokhoz írási joggal rendelkezik (az `agent` szerepkör, lásd [15 - Felhasználók](15-felhasznalok.md)), a saját tenantja feladatait a dashboardon is létrehozhatja és szerkesztheti: a **+ Feladat** gomb, a szerkesztő ablak és a Futtatás most, Szüneteltetés és Törlés művelet elérhető számára, és minden általa létrehozott feladat piszkozat. A csak olvasó szerepkörű felhasználók (`read_only`, `viewer`) látják a feladatokat, de a **+ Feladat** gomb rejtett, a sorműveletek pedig le vannak tiltva. Mindenkinek, aki nem admin, az **Aktiválás** gomb le van tiltva, mert az aktiválás maga a jóváhagyási lépés. A felhasználó a csevegésben az ágensét is megkérheti, az ágens pedig az API-n hozza létre a feladatot. Az ágens által létrehozott feladat:
+Az a tenant-felhasználó, aki az ütemezett feladatokhoz írási joggal rendelkezik (az `agent` szerepkör, lásd [15 - Felhasználók](15-felhasznalok.md)), a saját tenantja feladatait a dashboardon is létrehozhatja és szerkesztheti: az **Új feladat** gomb, a szerkesztő ablak és a Futtatás most, Szüneteltetés és Törlés művelet elérhető számára, és minden általa létrehozott feladat piszkozat. A csak olvasó szerepkörű felhasználók (`read_only`, `viewer`) látják a feladatokat, de a **Új feladat** gomb rejtett, a sorműveletek pedig le vannak tiltva. Mindenkinek, aki nem admin, az **Aktiválás** gomb le van tiltva, mert az aktiválás maga a jóváhagyási lépés. A felhasználó a csevegésben az ágensét is megkérheti, az ágens pedig az API-n hozza létre a feladatot. Az ágens által létrehozott feladat:
 
 - annak a tenantnak a része, amelynek a kérését az ágens abban a pillanatban kiszolgálja (amelyikhez a csevegés kötve van), vagy az ágens egyetlen tenantjáé, ha csak egyet szolgál ki;
 - mindig **Vázlat** állapotban jön létre: addig nem fut, amíg egy bejelentkezett admin nem aktiválja. A soron ott a tenant-jelvény, az Aktiválás gomb súgószövege pedig megnevezi a tenantot, így az admin jóváhagyás előtt látja, kié a feladat;
@@ -217,7 +191,7 @@ A tenantot az ágens saját bejelentéséből veszi a rendszer, ezért a feladat
 
 ### Mit változtathat egy szerkesztés
 
-A tenant-áthelyezésen kívül egy szerkesztés ezeket a mezőket változtathatja: leírás, prompt, ütemezés, engedélyezett állapot, típus, a foglaltsági és küldési opciók, a célsession, valamint a parancs beállításai. Ezek többségének módosítása élő feladaton, nem adminként, visszaküldi a feladatot jóváhagyásra (lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)). A jóváhagyási állapot (Vázlat, Aktív), a tenant és a futtató szkript-opciók csak a megfelelő műveletekkel módosíthatók (Aktiválás, az admin tenant-áthelyezése), a szerkesztésben egyszerű elküldésükkel soha. Egy meglévő feladat ágensét csak admin változtathatja, és csak olyanra, amely kiszolgálja a feladat tenantját. Ez akkor is így van, ha a szerepkör-kikényszerítés nincs bekapcsolva; hogy mit ad hozzá csak a kikényszerítés, azt a [15 - Felhasználók](15-felhasznalok.md) fejezet írja le.
+A tenant-áthelyezésen kívül egy szerkesztés ezeket a mezőket változtathatja: leírás, prompt, ütemezés, engedélyezett állapot, típus, a foglaltsági és küldési opciók, a célsession, valamint a parancs beállításai. Ezek többségének módosítása élő feladaton, nem adminként, visszaküldi a feladatot jóváhagyásra (lásd [Élő feladat szerkesztése: újabb jóváhagyás](#élő-feladat-szerkesztése-újabb-jóváhagyás)). A jóváhagyási állapotot (Vázlat, Aktív), a tenantot és a futtató szkript-opciókat (előellenőrzés, utolérési és elakadási határ, szükséges MCP-szerverek) a szerkesztés mezői soha nem írják, akkor sem, ha a kérés elküldi őket: az állapot az Aktiválással (vagy a fent leírt visszaküldéssel) változik, a tenant csak az admin áthelyezésével. Az elfogadott mezőlista a [26 - Fleet](26-fleet.md#ütemezett-feladatok-tenant-tulajdonlása)-ban van. Egy meglévő feladat ágensét csak admin változtathatja, és csak olyanra, amely kiszolgálja a feladat tenantját. Ez akkor is így van, ha a szerepkör-kikényszerítés nincs bekapcsolva; hogy mit ad hozzá csak a kikényszerítés, azt a [15 - Felhasználók](15-felhasznalok.md) fejezet írja le.
 
 ---
 
@@ -236,14 +210,14 @@ A feladat egyszer jön létre, a telepítés első indulásakor ezzel a verzióv
 
 ## Tenant alapcsomag
 
-Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezett feladat, az **alapcsomag**. Jelenleg egyetlen feladatból áll, a `<tenant>-starter-daily-summary` nevű napi összefoglalóból. A mostantól létrehozott tenant magától megkapja, amint kiválasztható hozzá egy ágens: létrehozáskor, ha a tenantnak már van, különben amikor az első ágenst engedélyezik neki a Felhasználók nézeten. Meglévő tenantnál és javításhoz csak globális admin tudja létrehozni, a Felhasználók nézet Tenantok fülén (lásd [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag)); a feladat utána a Feladatok listájában is ott van, mint bármelyik másik. Az automatikusan létrejött feladat is piszkozat és szüneteltetett, mint a kézzel készített, így semmi nem megy ki, amíg valaki meg nem nézte; az admin által törölt feladat nem jön létre újra.
+Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezett feladat, az **alapcsomag**. Jelenleg egyetlen feladatból áll, a `<tenant>-starter-daily-summary` nevű napi összefoglalóból. A mostantól létrehozott tenant magától megkapja, amint kiválasztható hozzá egy ágens: létrehozáskor, ha a tenantnak már van, különben amikor az első ágenst engedélyezik neki a Felhasználók nézeten. Meglévő tenantnál, javításhoz, vagy ha a rendszer nem tud egyedül ágenst választani, csak globális admin tudja létrehozni az **Alapcsomag** gombbal, a Felhasználók nézet Tenantok fülén (lásd [15 - Felhasználók](15-felhasznalok.md#tenant-alapcsomag)); a feladat utána a Feladatok listájában is ott van, mint bármelyik másik. Az automatikusan létrejött feladat is piszkozat és szüneteltetett, mint a kézzel készített, így semmi nem megy ki, amíg valaki meg nem nézte; az admin által törölt feladat nem jön létre újra.
 
 | Beállítás | Érték |
 |-----------|-------|
 | Típus | Feladat |
 | Ütemezés | naponta 21:30 (a szerver időzónájában) |
 | Nyelv | magyar |
-| Ágens | a tenant fő ágense; ha nincs, az egyetlen a tenantnál engedélyezett ágens; több jelölt esetén az admin választ |
+| Ágens | a tenant fő ágense; ha nincs, az egyetlen a tenantnál engedélyezett ágens (a flotta főágense nem számít; a más tenantot is kiszolgáló ágens viszont beleszámít, így egy saját és egy közös ágens esetén az admin választ, a közös ágens pedig nem választható); több jelölt, vagy egy sem esetén az admin választ a Tenantok fül Alapcsomag panelján |
 | Kezdő állapot | piszkozat, szüneteltetve |
 
 ### Mit csinál a feladat
@@ -254,7 +228,7 @@ Minden `default`-tól különböző tenantnak létrehozható egy kész ütemezet
 4. Egy 5-8 mondatos összefoglalót ír az ágens napi naplójába.
 5. Csatornaüzenet csak akkor megy, ha a futtató Telegram-kézbesítési utasítást adott a feladatnak (lásd lent). Ilyenkor ugyanez a szöveg megy ki sima szövegként, legfeljebb 1500 karakterben.
 
-Szívdobogás típusú feladatot az alapcsomag nem hoz létre.
+Szívdobogás típusú feladatot az alapcsomag nem hoz létre. A backend szabályai (létrehozás, újracélozás, API) a [26 - Fleet](26-fleet.md#tenant-alapcsomag) fejezetben vannak.
 
 ### Aktiválás két lépésben
 
@@ -273,11 +247,11 @@ Az összefoglaló csatornaüzenete csak Telegramon, a tenant saját csevegéseib
 
 - van a tenant és a feladat ágense számára létrehozott Telegram csatorna-kötése (lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)),
 - a kötés magánbeszélgetés (a csoportos csevegések kimaradnak), és
-- ugyanez a csevegés az ágens Telegram engedélyezett listáján is szerepel.
+- ugyanez a csevegés az ágens Telegram engedélyezett listáján is szerepel: ha a tulajdonos már átvette a csatornát, az átvett csevegéslistán, addig az ágens `access.json` fájljának `allowFrom` listájában.
 
-Legfeljebb 3 címzett kap üzenetet. Másik tenant kötése sosem címzett. Ha nincs ilyen kötés, a feladat nem küld üzenetet, az eredmény csak a napi naplóba kerül. Kötést csak admin hozhat létre (tenant-felhasználó nem), ezért a címzettek körét az admin dönti el.
+Legfeljebb 3 címzett kap üzenetet. Másik tenant kötése sosem címzett. Ha nincs ilyen kötés, a feladat nem küld üzenetet, az eredmény csak a napi naplóba kerül. Kötést csak admin hozhat létre (tenant-felhasználó nem), ezért a címzettek körét az admin dönti el. A kötéseket kizárólag az admin API-n keresztül lehet létrehozni és törölni (`PUT` és `DELETE /api/v1/admin/channel-bindings`, lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)), felület nincs hozzájuk. Csatornaként egyelőre csak a Telegram van.
 
-Ez a szabály minden `default`-tól különböző tenant feladatára érvényes, nem csak az alapcsomagéra: korábban az ágens engedélyezett listájának első bejegyzése kapta az eredményt, ami a flotta tulajdonosa is lehetett. A `default` tenant feladatai és a szívdobogások nem változtak.
+Ez a szabály minden `default`-tól különböző tenant feladatára érvényes, nem csak az alapcsomagéra: korábban az ágens engedélyezett listájának első bejegyzése kapta az eredményt, ami a flotta tulajdonosa is lehetett. A `default` tenant feladatai továbbra is az ágens kötött csevegésére mennek, a szívdobogás pedig sosem kap kézbesítési utasítást.
 
 ### Ha a tenant ágense megváltozik
 
@@ -286,6 +260,7 @@ A feladat követi az ágenst:
 - Az Agent-hozzáférés mátrix minden módosítása után a rendszer újraellenőrzi a tenant alapcsomagját. Ha a tenantnak egyértelműen más ágense lett, a feladat az új ágensre kerül, és **visszakerül piszkozat és szüneteltetett állapotba**: újra kell aktiválni és folytatni. Más mezőhöz (prompt, ütemezés, leírás) nem nyúl, a kézi szerkesztések megmaradnak.
 - Ha a feladat ágense már nem szolgálja ki a tenantot, és nincs egyértelmű új, a feladat parkol (piszkozat, szüneteltetve), az ágens változatlan marad, a Tenantok fül Alapcsomag panelje pedig ágens-választást kér.
 - Ha az átállítást nem bejelentkezett admin váltja ki (például a megosztott tokennel hívó ágens), a főágens `[SCHEDULE_REVIEW]` üzenetet kap `retargeted` okkal, a szokásos óránkénti korláttal. A bejelentkezett admin a saját műveletéből tudja, neki nem megy üzenet.
+- Ha egy második ágenst engedélyeznek a tenantnak, az nem helyez át és nem minősít vissza semmit: a feladat marad az eredeti ágensnél, amíg az még kiszolgálja a tenantot és nincs megosztva másik tenanttal.
 
 ### Szerkesztés, törlés, ismételt létrehozás
 

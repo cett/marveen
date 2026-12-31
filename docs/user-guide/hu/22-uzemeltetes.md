@@ -74,6 +74,8 @@ A frissítő elvégzi: `git pull` (fast-forward only), `npm install`, TypeScript
 
 **Automatikus visszaállás (rollback):** ha a fordítás vagy az újraindítás után a dashboard nem válaszol 20 másodpercen belül, a frissítő automatikusan visszaállítja a korábbi commit-ot és újraindít.
 
+A Frissítések nézet (verzió-állapot, changelog-csoportosítás, ág-eltérés figyelmeztetés) leírása a [17 - Frissítések](17-frissitesek.md) fejezetben található.
+
 ### Frissítési opciók
 
 ```bash
@@ -105,15 +107,7 @@ Engedélyezve, a seedelt `auto-update` ütemezett feladat minden szerdán 04:00-
 
 ## Claude Code frissítés
 
-Ez különbözik a fenti rendszerfrissítéstől: magát a `claude` binárist frissíti.
-
-A Claude Code beépített automatikus frissítője **minden sessionben ki van kapcsolva** (`DISABLE_AUTOUPDATER=1` minden indítási helyen és a tmux globális környezetében). Ha egyszerre indul újra sok session, korábban mindegyik ugyanabban a másodpercben indította a frissítőt az egyetlen közös telepítésre (az npm-global telepítések `ENOTEMPTY` hibával buktak a csomagkönyvtár átnevezésén), a binárist pedig egy futó session alatt cserélte ki valaki olyan pillanatban, amit senki sem választott.
-
-Helyette egyetlen command task frissít egyszer:
-
-- A `claude-update` ütemezés (telepítésenként egyszer seedelve, hétfő 06:00 a szerver időzónájában) a `scripts/claude-update.sh`-t futtatja. Zárat vesz, összeveti a telepített verziót a legfrissebb kiadottal, egyszer frissít (natív telepítésnél `claude update`, npm-global telepítésnél egyetlen `npm install -g`), ellenőrzi, hogy a bináris még fut, és az eredményt a `store/claude-update.json`-ba írja. Hibánál az első előfordulásra Telegram-riasztás megy, és semmi sem indul újra.
-- Valódi verzióváltás után a dashboard újraindítja a váltás előtt indult sessionöket: **csak idle sessionöket, egyenként, legalább 45 másodperc eltéréssel, a fő-agenst utoljára**. A sub-agentek `--continue`-val folytatják, a fő-agens friss beszélgetéssel jön vissza (a memória megmarad). A távoli agentek a saját telepítésüket használják, őket nem érinti.
-- A **Frissítések** nézet mutatja a telepített és a legfrissebb verziót, az utolsó ellenőrzést, hogy van-e függő újraindítás, és figyelmeztet, ha az utolsó ellenőrzés 10 napnál régebbi (a heti feladat nem fut).
+A `claude` binárist a heti command task frissíti, nem a Claude Code saját frissítője, amely minden sessionben ki van kapcsolva. A feladat működése, a frissítés utáni újraindítások és a Frissítések nézet leírása: lásd a [17 - Frissítések](17-frissitesek.md#claude-code-frissítés) fejezetet.
 
 Vezérlés:
 
@@ -340,21 +334,7 @@ Azok a jelek, amelyek már nem élő munkát írnak le, figyelmen kívül maradn
 
 ## Mentés és visszaállítás
 
-### Mentés futtatása
-
-```bash
-bash scripts/backup.sh
-```
-
-Az archívum a `backups/` könyvtárba kerül (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) SHA-256 sidecar fájllal együtt (`.sha256`). Ha van vault, a vault mesterkulcsa külön fájlba kerül (`claudeclaw-YYYYMMDD-HHMMSS.vault-key`, 0600 mód) -- lásd lentebb.
-
-**Megőrzés:** az utolsó 30 archívum marad meg (alapértelmezés). Felülírható:
-
-```bash
-BACKUP_KEEP=14 bash scripts/backup.sh
-```
-
-A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd 26, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
+Mentések készítése, a napi feladat és a megőrzési szám a [14 - Adatmentés](14-adatmentes.md#manuális-mentés-futtatása) fejezetben van. Ez a rész az archívum tartalmát és a visszaállítás lépéseit írja le.
 
 ### Az archívum tartalma
 

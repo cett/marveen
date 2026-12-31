@@ -21,15 +21,17 @@ The page is divided into six tabs:
 
 ## Roles and permissions
 
-The system defines four access levels.
+The system defines four access levels. A fleet agent's own token has a fifth role, described last.
 
-**Admin** -- full access to all tenant data and the admin interface. Running agents use a bearer token with admin privileges.
+**Admin** -- full access to all tenant data and the admin interface, for a global account only (no tenant, or the `default` tenant). With any other tenant every gated route answers `403`, reads included. Running agents use a bearer token with admin privileges. An `admin` token takes the `default` tenant only: creating or rotating one for another tenant answers `400 invalid_value` (`field: tenant_id`); revoking still works.
 
 **Agent** -- full read and write access to one tenant's data (memories, kanban, messages, blackboard, scheduled tasks). No access to other tenants' data or the admin interface. Default role for B2B partners.
 
-**Read-only** -- read only: list memories, kanban, agents, blackboard, and scheduled tasks. No create or delete.
+**Read-only** -- read only: list memories, kanban, agents, blackboard, scheduled tasks, and approvals. No create or delete.
 
-**Viewer** -- dashboard view: read memories, kanban, and agents, without blackboard. Default role for new users.
+**Viewer** -- dashboard view: read memories, kanban, agents, blackboard, scheduled tasks, and approvals. Default role for new users.
+
+**Fleet agent** -- the role of a fleet agent's own API token: one per agent, with `agent_id` naming the agent. It is issued with `npm run agent-tokens` (see [Agent API tokens and the API wrapper](26-fleet.md#agent-api-tokens-and-the-api-wrapper)). Memories, kanban and blackboard: read and write. Scheduled tasks: effectively read only, because the token always sits on the `default` tenant, where a write answers `403`; schedule changes go through the main agent. Agents: read only. Approvals: it can file a request, never decide one. Messages: send only (`POST` and `PUT /api/messages`); `GET /api/messages` answers `403`. The machine endpoints an agent needs to run itself (ledger, agent state, daily log, artifacts, skills, voice replies in its own channel) are open to it, scoped to the agent itself. It reads the non-admin view of `GET /api/settings` and `GET /api/v1/main-agent` (`200`). No admin endpoint (agent lifecycle, vault, tokens, RBAC). It is not a tenant-user role: the token carries no tenant of its own.
 
 ### Permission summary
 
@@ -77,26 +79,41 @@ The dashboard link no longer contains the shared token. It contains a one-time e
 The **Tokens** tab lets you create additional tokens. Each token has:
 
 - **name** -- human-readable identifier
-- **role** -- admin / agent / read_only / viewer
+- **role** -- admin / agent / read_only / viewer / fleet_agent
 - **tenant scope** -- which tenant's data it can access (empty for global admin)
 - **expiry** -- optional; if not set, the token does not expire
 - **revocation state** -- a revoked token is immediately invalid; data is not deleted
 
-**Create a token:** click **+ Add token**, fill in the fields. The raw token value is shown only once -- save it somewhere secure.
+**Create a token:** click **+ Token**, fill in the fields. The raw token value is shown only once -- save it somewhere secure.
 
 **Rotate a token:** use the button at the end of the row to generate a new token. The old one is immediately invalidated.
 
 **Revoke a token:** revocation is immediate. Requests with a revoked token receive a 401 error.
 
+### Token routes and rules
+
+API tokens are managed at `/api/v1/admin/tokens` (the legacy `/api/admin/tokens` is the same route). All four routes need `admin:all`. The raw token value is returned once, by the create and the rotate call; the list never carries it.
+
+| Route | What it does |
+|-------|--------------|
+| `GET /api/v1/admin/tokens` | List the tokens (`id`, `name`, `role`, `tenant_id`, `agent_id`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`, `rotated_from`; no hash, no token) |
+| `POST /api/v1/admin/tokens` | Create a token. Body: `name` (required), `role` (required: `admin`, `agent`, `read_only`, `viewer` or `fleet_agent`), `tenant_id` (default `default`), `expires_in_days` (a number of days from now; left out, the token does not expire), `agent_id` (required for `fleet_agent`, an optional label on an `admin` token, refused for the other roles; must name a known agent). A `fleet_agent` token is always stored in the `default` tenant, whatever `tenant_id` says. Answers 201 with `token` and the row |
+| `POST /api/v1/admin/tokens/<id>/rotate` | New token value, the old one is revoked in the same step. Body (optional): `expires_in_days`; left out, the new token keeps the old expiry. `409 conflict` when the token is already revoked |
+| `DELETE /api/v1/admin/tokens/<id>/revoke` | Revoke without a replacement. `409 conflict` when it is already revoked. There is no `PATCH` on a token |
+
+`<id>` is the numeric `id` from the list. The examples are in [26 - Fleet, tenant management, and scheduling](26-fleet.md#token-management).
+
+A fleet agent's own token is normally issued with `npm run agent-tokens -- issue` (see [26 - Fleet, tenant management, and scheduling](26-fleet.md#agent-api-tokens-and-the-api-wrapper)), not by hand. While `APPROVAL_HUMAN_ONLY_ENFORCE` is on, create and rotate refuse a caller that is an agent (a `fleet_agent` token, any token that carries an `agent_id`, a device key or a federation peer) with `403 human_session_required`, unless a person is signed in to the dashboard; revoke is not limited that way. The same guard sits on the other credential-issuing routes: `POST /api/admin/browser-enroll-codes`, `POST /api/auth/device-keys` and the Bridge pairing. The operator token (role `admin`, no agent) is not an agent.
+
 ---
 
 ## Tenant management
 
-A tenant is an isolated data island. All data (memories, kanban, messages, imported content) belongs to a specific tenant. That data is not visible or modifiable with another tenant's token.
+A tenant is an isolated data island. All data (memories, kanban, messages, imported content) belongs to a specific tenant. That data is not visible or modifiable with another tenant's token. The system supports multi-user operation. Agents follow the same rule for a non-admin: it sees only the agents enabled for its own tenant (see below).
 
-**Add a tenant:** use the **+ Add tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
+**Add a tenant:** use the **+ Tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
 
-**Disable a tenant:** revokes the token and removes access -- data is retained.
+**Disable a tenant:** `PATCH /api/v1/admin/tenants/<id>` with `{"disabled": true}` (global admin only; the `default` tenant cannot be disabled). The tenant's API tokens, fleet agent tokens, browser sessions, logins and device keys are refused (401) from the next request, and its open live views close. Nothing is revoked, so the same credentials work again once the tenant is re-enabled; to end a token for good, revoke it (see [Token routes and rules](#token-routes-and-rules)). An agent or bot that is already running is not stopped, and a process that uses the shared dashboard token keeps its access. The tenant's scheduled tasks stop running and its agents drop the tenant context; the data is retained. `{"disabled": false}` enables it again.
 
 ### Tenant isolation and the RBAC mode
 
@@ -140,25 +157,48 @@ Deleting a tenant (`DELETE /api/v1/admin/tenants/<tenant_id>`, admin only; the `
 
 Scheduled tasks are owned by a tenant (details in [06 - Tasks](06-tasks.md)):
 
-- Every task belongs to exactly one tenant. The system's own tasks (backup, maintenance, monitors) and every task created without naming a tenant belong to `default`.
-- A tenant user only gets the tasks, the agents to choose from and the pending retries of its own tenant. Another tenant's task answers as if it did not exist.
-- Access is governed by two permissions: `schedules:read` (list the tasks, their runs and the pending retries) and `schedules:write` (create, edit, pause or resume, run and delete). The `admin` and `agent` roles have both, so every tenant user can manage the tasks of their own tenant in the dashboard: the **+ Task** button, the edit dialog and the Run now, Pause and Delete actions are theirs. `read_only` and `viewer` only have `schedules:read`: they see the tasks, the **+ Task** button is hidden and the row actions are disabled. There is no per-tenant switch; the role grants the permission.
+- Every task belongs to exactly one tenant (`schedules.tenant_id`, never empty). The system's own tasks (backup, maintenance, monitors) and a task a signed-in admin creates without naming a tenant belong to `default`. An agent that cannot be tied to a tenant is refused (`400 tenant_required`).
+- A tenant user only gets the tasks, the agents to choose from and the pending retries of its own tenant. The agents come from `GET /api/v1/schedules/agents`, which lists only the agents that serve the tenant. Another tenant's task answers `404 not_found`, the same as a missing name.
+- Access is governed by two permissions: `schedules:read` (list the tasks, their runs and the pending retries) and `schedules:write` (create, edit, pause or resume, run and delete). The `admin`, `agent` and `fleet_agent` roles hold both (a fleet agent's token sits on the `default` tenant, where its writes are refused by the route rules below), so every tenant user can manage the tasks of their own tenant in the dashboard: the **New task** button, the edit dialog and the Run now, Pause and Delete actions are theirs. `read_only` and `viewer` only have `schedules:read`: they see the tasks, the **New task** button is hidden and the row actions are disabled. There is no per-tenant switch; the role grants the permission.
 - Activation and the scheduler heartbeat indicator stay admin-only (`admin:all`), and activation additionally needs a signed-in admin. Moving a task to another tenant is also an admin action. A task a tenant user (or an agent on their behalf, through the chat) creates is a draft in that user's tenant, and an admin activates it after seeing which tenant it belongs to. A tenant can have at most 20 tasks waiting for review at a time.
 - When a tenant user changes what an approved task executes (prompt, command, schedule and so on), the task goes back to review: it stops running until an admin activates it again. Details, with the exact fields: [06 - Tasks](06-tasks.md).
 - The default tenant holds the system's own tasks. Nothing on it can be changed by a non-admin, and a non-admin account that has no tenant is refused on every schedules endpoint.
 - A task only runs on an agent that serves its tenant. If the agent is switched off for the tenant, or the tenant is disabled, the task stops firing and each missed occurrence is recorded as `skipped_tenant_mismatch` in its run history.
 - Deleting a tenant also deletes its tasks, their pending retries and their mirrored files.
+- **Audit and notification.** Every schedule write adds one row to the audit log (entity `schedule`, entity id the task name; actions `create`, `update`, `delete`, `toggle`, `activate`, `adopt`, `review_requested` or `retarget`). The row records the tenant, the `actor_kind` (`session`, `token`, `device` or `other`) and the self-declared `X-Agent-Id` as `claimed_agent`, which is not authentication. The `agent_id` is the signed-in user, `token:<name>` for a scoped token, `claimed:<id>` for the shared token with an `X-Agent-Id` header, and `token:shared` for the shared token without one. An edit lists the changed fields, each with a SHA-256 of its value before and after and a preview of at most 200 characters of the new value, never the whole value, since a prompt may hold tenant data. A refused write leaves no row. The message to the main agent (see [06 - Tasks](06-tasks.md#editing-a-live-task-re-review)) is limited to one per task and reason per hour; that limit is kept in memory, so a restart can send one more. The reason `retargeted` is only used when a tenant's starter pack is re-aimed to another agent, and only when the caller is not a signed-in admin (see [Tenant starter pack](#tenant-starter-pack)). A failed audit entry or notification never fails the write.
+
+The permission rows for the schedules endpoints, with the canonical `/api/v1` paths. The RBAC gate checks them only in `enforce` mode; in a rolled-back shadow mode it logs a would-deny instead (the log tag `rbac:shadow`, and a row in `rbac_shadow_log`).
+
+| Request | Needs |
+|---------|-------|
+| `GET /api/v1/schedules/tick-status` | `admin:all` |
+| `GET /api/v1/schedules` (the list, `agents`, `pending`, `<name>/runs`) | `schedules:read` |
+| `POST /api/v1/schedules/<name>/activate` | `admin:all` |
+| `POST /api/v1/schedules` (create, toggle, run, `expand-questions`, `expand-prompt`) | `schedules:write` |
+| `PUT /api/v1/schedules/<name>` | `schedules:write` |
+| `DELETE /api/v1/schedules` (a task, or `pending/<id>`) | `schedules:write` |
+
+`schedules:read` is held by the admin, fleet agent, agent, `read_only` and `viewer` roles; `schedules:write` by the admin, fleet agent and agent roles. The role-permission matrix and the screen-access matrix on the Users tab list the two permissions, and the Tasks row follows them.
 
 > **Scheduled-task rules and the RBAC mode.** Two layers decide who may do what with the schedules endpoints, and only one of them depends on the mode.
 >
-> - **Route rules, in both modes** (shadow mode too). A non-admin caller (a dashboard login or an API token that is not admin) whose account has no tenant is refused with 403, for reads as well. A non-admin cannot change tasks on the `default` tenant (the system's own tasks stay with the admins), and a device key or a federation principal cannot change any task (403). Another tenant's task answers 404, as if it did not exist. Activation needs a signed-in admin (403 for everyone else, the shared agent token included). An edit cannot change a task's status, tenant or runner script options (those keys are dropped; asking for a different tenant answers 403), the agent of a task is changed by admins only, and a task a non-admin creates is always a draft in their own tenant, within the limit of 20 tasks waiting for review per tenant. A non-admin edit of what a live task executes sends it back to review (see [06 - Tasks](06-tasks.md)).
+> - **Route rules, in both modes** (shadow mode too). The shared dashboard token and a signed-in admin are exempt from these rules; what they may write is decided by the review gate. A non-admin caller (a dashboard login or an API token that is not admin) whose account has no tenant is refused with 403, for reads as well. A non-admin cannot change tasks on the `default` tenant (the system's own tasks stay with the admins), and a device key or a federation principal cannot change any task (403). Another tenant's task answers 404, as if it did not exist. Activation needs a signed-in admin (403 for everyone else, the shared agent token included). An edit cannot change a task's status, tenant or runner script options (those keys are dropped; asking for a different tenant answers 403), the agent of a task is changed by admins only (a non-admin's `agent` key is ignored), and a task a non-admin creates is always a draft in their own tenant, within the limit of 20 tasks waiting for review per tenant. A non-admin edit of what a live task executes sends it back to review (see [06 - Tasks](06-tasks.md)).
 > - **The permission table, in enforce mode.** `schedules:read`, `schedules:write` and, for activation and the scheduler heartbeat, `admin:all` are checked by the RBAC gate only when `RBAC_MODE=enforce`. In enforce mode the differences between the roles (for example that `read_only` and `viewer` do not write) show up as refusals. If you roll the mode back to shadow, the gate only logs what it would refuse and those differences no longer apply.
 >
 > If you roll the mode back to shadow, do not give tenant users a login or token that can reach the API until enforce is switched back on.
 
+**Maintainer notes.**
+
+- The non-admin route rules are `nonAdminRefusal` in `src/web/routes/schedules.ts`. They run before any other check and do not depend on the mode. `isHumanAdmin` (`src/web/schedule-review-effects.ts`) is what separates a signed-in person from the shared token, which has the `admin` role.
+- The permission rows are in `ENDPOINT_PERMISSION_TABLE` (`src/web/rbac.ts`). Paths reach it already normalised from `/api/v1` to `/api`, so it has no `/api/v1/schedules` rows. Keep the `tick-status` row before the GET prefix row, and the activate row in the regex table (matched first). A new admin-only schedules route must be matched before the prefix row of its method.
+- Adding a permission: `ALL_PERMISSIONS` in `src/web/rbac.ts` is the source. The dashboard keeps hand-written mirrors that cannot import it: `web/modules/rbac-client.js` (the `can()` role map, `ROLE_PERMISSIONS`), `web/modules/rbac-permission-matrix-data.js` and `web/modules/rbac-screen-access-data.js`, plus the labels `admin.b2b.perm.<resource>.<action>.label` and `.desc` and the category label in `web/lang/hu.js` and `web/lang/en.js`. `rbac-permission-matrix-data.test.ts` fails on a permission without a matrix row, `rbac-screen-access-data.test.ts` checks the Tasks row, and `rbac-client-mirror.test.ts` checks the role map against `rbac.ts` role by role. Still change the role map together with `rbac.ts`.
+- Review comparison (`reviewTriggerFields` in `src/web/schedule-review.ts`): strings are trimmed; an empty string, null and a missing value are the same; `false` equals unset for `skipIfBusy` and `forceSend`; numbers and strings differ by type. The rule lives in the route and in that helper, not in `writeScheduledTask`, because the seed, the fleet import and the toggle mirror call the writer directly.
+- Activation fingerprint: `scheduleContentHash` over `REVIEWED_FIELDS` in a fixed order (`src/web/schedule-review.ts`). The `stale_revision` token is in `src/api-error-catalog.ts` (409), the OpenAPI enum and both dashboard languages.
+- Draft cap: `MAX_OPEN_REVIEW_PER_TENANT` (20) in `src/web/routes/schedules.ts`.
+
 ### Tenant starter pack
 
-The starter pack is a ready-made scheduled task (a daily summary) for a tenant. What the task does, how to activate it and who gets the channel message: [06 - Tasks](06-tasks.md#tenant-starter-pack). A tenant created from now on gets the task by itself (a draft, paused), as soon as an agent can be chosen for it; the button is for tenants that already existed, for choosing the agent and for repairing the task. This section describes where the button is and who can reach what.
+The starter pack is a ready-made scheduled task (a daily summary) for a tenant. What the task does, how to activate it and who gets the channel message: [06 - Tasks](06-tasks.md#tenant-starter-pack). The backend rules (creation, re-aim, the API) are in [26 - Fleet](26-fleet.md#tenant-starter-pack). This section describes where the button is and who can reach what.
 
 **Where the button is.** On the **Tenants** tab, in each tenant's row next to the agent-management button, there is a **Starter pack** button (not on the `default` tenant). Clicking it opens the Starter pack panel below the tenant list. The panel shows:
 
@@ -166,7 +206,7 @@ The starter pack is a ready-made scheduled task (a daily summary) for a tenant. 
 - the task's name, agent, status (draft or live) and whether it is enabled;
 - which agent the system would choose by itself (the tenant's main agent, failing that the only enabled agent).
 
-The agent picker appears only when the system cannot choose on its own (none or several candidates). An agent that also serves another tenant cannot be chosen. The button reads **Create starter pack** when the task does not exist yet, and **Check / re-aim** otherwise.
+The agent picker appears only when the system cannot choose on its own (none or several candidates). An agent that also serves another tenant cannot be chosen. The button reads **Create starter pack** when the task does not exist yet, and **Check / re-aim** otherwise. The panel refreshes after every change in the tenant's agent availability.
 
 **Pressing it again.** The button is idempotent: it never overwrites an existing task, and when nothing changed it does nothing ("Nothing changed"). When the agent changed, it re-aims the task and puts it back to draft and paused. When the task was deleted in the meantime, it creates it again.
 
@@ -183,12 +223,12 @@ The agent picker appears only when the system cannot choose on its own (none or 
 
 Alongside the table:
 
-- A tenant user does not see the button or the panel: it is not merely hidden, it is not in the page at all. The starter-pack API is also reachable only with the admin role; any other role, a device key and a federation principal get 403. That holds whatever the mode (in a rolled-back shadow mode too), because the admin check also lives in the route, not only in the permission table.
+- A tenant user does not see the button or the panel: it is not merely hidden, it is not in the page at all. The starter-pack API is also reachable only with the admin role; any other role, a device key and a federation principal get 403. That holds whatever the mode (in a rolled-back shadow mode too), because the admin check also lives in the route, not only in the permission table. The button and the panel are rendered only for a global admin (the same condition as the rest of the Tenants tab's controls); that is a display rule only, the protection is the route check.
 - A tenant user sees the starter-pack task of their own tenant in the Tasks list, with a draft badge until it is activated. They cannot activate it (activation needs a signed-in admin). Resuming after activation is open to the `agent` role, as pausing and resuming any other task is.
 - When a tenant user edits the starter-pack task, the usual rule applies to them too: for a live task the change asks for re-review (see [06 - Tasks](06-tasks.md)).
 - A non-admin account without a tenant is refused by every schedules endpoint, so it does not see the starter-pack task either.
 - The recipients of the channel message are not set by the user: Telegram channel bindings can only be created by an admin (see [22 - Operations](22-operations.md#tenant-skill-gate)). Someone who is not among the tenant's bindings does not receive the summary on a channel, even if they can see the task.
-- The starter-pack task and its daily-summary entry use and write only the tenant's own data; the tenant's memory is read with the tenant scope.
+- The starter-pack task reads only the tenant's own memory, with the tenant scope. Its summary goes into the agent's daily log, which has no tenant column of its own (it is keyed by agent): the daily-log route checks access through the agent's tenant (see [26 - Fleet](26-fleet.md#tenant-starter-pack)).
 
 ### External MCP servers and tenant isolation
 
@@ -202,11 +242,14 @@ For high-risk MCP servers (`hetzner`, `github`, `gitlab`, `filesystem`, `ga4` fa
 
 > The steps below become actionable once tenant enforcement is enabled.
 
+The partner gets an `agent`-role token scoped to its own `tenant_id`, and it can only see data in that scope (see [Roles and permissions](#roles-and-permissions)).
+
 1. **Define a tenant identifier** -- a unique, URL-safe slug (e.g. `acme-corp`).
 2. **Create the tenant** on the Tenants tab.
-3. **Generate an agent token** for the partner (Tokens tab) with a 90-day expiry.
-4. **Isolation test** -- query `default` tenant memories with the new token: expect an empty list.
-5. **Agree on a rotation process** with the partner (at least 2 weeks before expiry).
+3. **Generate an agent token** for the partner (Tokens tab) with a 90-day expiry. Through the API this is `expires_in_days` (e.g. `90`); the route rules are in [Token routes and rules](#token-routes-and-rules).
+4. **Deliver the token over a secure channel**, not in plaintext email.
+5. **Isolation test** -- query `default` tenant memories with the new token: expect an empty list.
+6. **Agree on a rotation process** with the partner: the partner should request a new token at least 2 weeks before expiry. Rotating (`POST /api/v1/admin/tokens/<id>/rotate`) revokes the old value at once, so deliver the new one right after the call.
 
 ---
 

@@ -207,7 +207,7 @@ The collector needs a logs pipeline (the OpenTelemetry Collector's `otlp` receiv
 
 | Key | Description |
 |-----|-------------|
-| `BACKUP_KEEP` | Number of backup files to retain (a positive whole number of at most 9 digits, default 30). Takes effect at the next backup run, without a restart. A value in the environment of the backup script overrides it, and a bad value there makes the backup refuse to run. A bad saved or `.env` value prunes nothing |
+| `BACKUP_KEEP` | Number of backup files to retain. The dashboard offers 10, 30, 60 and 180 (default 30), and the API refuses any other value. The backup script also accepts any positive whole number of at most 9 digits from its shell environment, the saved setting or `.env`; a `.env` value off the list is shown in the dashboard as it is. Takes effect at the next backup run, without a restart. A value in the environment of the backup script overrides the saved one, and a bad value there stops the backup before anything is written (exit code 2). A bad saved or `.env` value prunes nothing |
 
 ---
 

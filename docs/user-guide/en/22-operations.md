@@ -74,6 +74,8 @@ The updater runs: `git pull` (fast-forward only), `npm install`, TypeScript comp
 
 **Automatic rollback:** if the dashboard does not respond within 20 seconds after restart, the updater automatically reverts to the previous commit and restarts again.
 
+The Updates view (version status, changelog grouping, branch drift warning) is described in [17 - Updates](17-updates.md).
+
 ### Update options
 
 ```bash
@@ -105,15 +107,7 @@ When enabled, the seeded `auto-update` scheduled task runs `update.sh` every Wed
 
 ## Claude Code updates
 
-This is separate from the system update above: it updates the `claude` binary itself.
-
-Claude Code's built-in auto-updater is **switched off in every session** (`DISABLE_AUTOUPDATER=1` at every launch site and in the tmux global environment). With a fleet of sessions respawned together, each session used to start the updater in the same second against the one shared install (npm-global installs failed with `ENOTEMPTY` on the package-directory rename), and the binary changed under a running session at a moment nobody chose.
-
-Instead, one command task updates the binary once:
-
-- The `claude-update` schedule (seeded once per install, Monday 06:00 in the server's time zone) runs `scripts/claude-update.sh`. It takes a lock, compares the installed version with the latest published one, updates once (`claude update` for a native install, a single `npm install -g` for an npm-global install), checks that the binary still runs and records the result in `store/claude-update.json`. A failure alerts on Telegram after the first occurrence and restarts nothing.
-- After a real version change the dashboard restarts the sessions that started before the change: **only idle sessions, one at a time, at least 45 seconds apart, the main agent last**. Sub-agents resume with `--continue`; the main agent comes back with a fresh conversation (memory persists). Remote agents run their own install and are not touched.
-- The **Updates** view shows the installed and latest version, the last check, whether a restart is pending and a warning when the last check is older than 10 days (the weekly task is not running).
+The `claude` binary is updated by a weekly command task, not by Claude Code's own updater, which is switched off in every session. How the task works, which sessions restart after an update and what the Updates view shows are described in [17 - Updates](17-updates.md#claude-code-update).
 
 Controls:
 
@@ -340,21 +334,7 @@ Signals that no longer describe live work are ignored, so a gate cannot stay shu
 
 ## Backup and restore
 
-### Running a backup
-
-```bash
-bash scripts/backup.sh
-```
-
-Archives go to `backups/` (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) with a SHA-256 sidecar file (`.sha256`). When a vault exists, the vault master key is written to a separate `claudeclaw-YYYYMMDD-HHMMSS.vault-key` file (mode 0600) -- see below.
-
-**Retention:** the most recent 30 archives are kept (default). Override:
-
-```bash
-BACKUP_KEEP=14 bash scripts/backup.sh
-```
-
-The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see 26, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
+Creating backups, the nightly task and the retention count are described in [14 - Backups](14-backups.md#running-a-manual-backup). This section covers what an archive contains and how to restore it.
 
 ### Archive contents
 

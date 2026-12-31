@@ -43,7 +43,7 @@ Tasks can be viewed in three layouts:
 
 ## Creating a new task
 
-1. Click the **+ Task** button.
+1. Click the **New task** button.
 2. Global admins: pick the **Tenant** the task belongs to (the field is at the top of the dialog; see [Tenants and tasks](#tenants-and-tasks)). Everyone else has no such field, the task goes to their own tenant.
 3. Enter a name (unique, cannot be changed later) and an optional description.
 4. Select the task type (Task / Heartbeat / Command). A command task asks for a shell command, an optional timeout and the number of consecutive failures after which an alert is sent, instead of a prompt; see [Command tasks](#command-tasks).
@@ -60,7 +60,7 @@ Tasks can be viewed in three layouts:
 8. Select the target agent. When the dialog has a tenant field, the list only offers the agents that serve the picked tenant.
 9. Click **Save**.
 
-Who creates a live task: only a signed-in admin. A task that anyone else creates (a tenant user in the dashboard, a user with an API token, an agent) starts as a **draft** and does not run until a signed-in admin activates it. A tenant can have at most **20** tasks waiting for review (drafts plus tasks awaiting review) at the same time: the 21st draft is refused with a 400 error (token `limit_exceeded`, "This tenant already has N schedules waiting for review (max 20); an admin must activate or delete some first"). Live tasks do not count, deleting a task frees a slot, editing a task the tenant already has is never blocked by the cap, and a signed-in admin creating a live task is not subject to it.
+Who creates a live task: only a signed-in admin. A task that anyone else creates (a tenant user in the dashboard, a user with an API token, an agent) starts as a **draft** and does not run until a signed-in admin activates it. A tenant can have at most **20** tasks waiting for review (drafts plus tasks awaiting review) at the same time: the 21st draft is refused with a 400 error (token `limit_exceeded`, field `name`, "This tenant already has N schedules waiting for review (max 20); an admin must activate or delete some first"). Live tasks do not count, deleting a task frees a slot, editing a task the tenant already has is never blocked by the cap, and a signed-in admin creating a live task is not subject to it. A draft that an agent creates with the shared agent token counts like any other draft.
 
 ---
 
@@ -77,39 +77,13 @@ The **Run now** button in the list row runs the task immediately, outside its sc
 
 A command task runs a raw shell command (`bash -lc`) on the server. There is no AI model and no agent session involved, so it costs no tokens and works even when the agent is stopped or busy. It is meant for checks and jobs that must not depend on an AI: a nightly backup, a token refresh, a disk check.
 
-| Setting | Meaning |
-|---------|---------|
-| `command` | The shell command to run |
-| `timeoutMs` | Time limit in milliseconds (default 10000). It counts the time the computer was awake: a sleep in the middle of a run is not charged to the command |
-| `failThreshold` | Consecutive failures before an alert is sent (default 2) |
-
-How it behaves:
-
-- **Success and failure** - exit code 0 is a success. Any other exit code, a failure to start, or hitting the time limit is a failure. Standard output is discarded; the first 200 characters of the error output are kept as the failure detail.
-- **Not held back** - a command task ignores the skip-if-busy option, the usage-quota hold-back and the pre-check that apply to agent tasks.
-- **Asynchronous** - the command runs in the background and never blocks the dashboard, so it may even call the dashboard's own API. When the time limit is reached, the whole process tree the command started is stopped (a polite stop first, a forced kill after 2 seconds), not just the shell.
-- **No overlap** - if the previous run is still going when the next one is due, or when you press Run now, the new run is skipped instead of started twice.
-- **After downtime** - if the dashboard was down when a command task was due, the run is caught up on the next start as long as it is at most 24 hours old by default (tasks: 3 hours, heartbeats: 30 minutes). Older occurrences are recorded as missed.
-
-### Health file and failure alerts
-
-Every run updates `store/command-task-health.json`, which holds one entry per command task: the number of consecutive failures, whether an alert has already been sent, the last status (`ok`, `findings` or `fail`), the time of the last run (milliseconds since the epoch) and `lastDetail`, why the last run ended as it did (the exit code with the start of the error output, or the timeout).
-
-- A success resets the failure counter.
-- When the counter reaches `failThreshold`, one Telegram alert goes to the owner with the failure detail. Further failures do not repeat the alert.
-- The first success after an alert sends a single "recovered" message and clears the alert state.
-- A command that checks something and has a report (a monitor) can exit with code `42`. That is a **finding**, not a failed run: it does not count as an error on the Overview, does not touch the failure counter, and sends one "finding" alert when the findings start (and a "recovered" message after the first clean run). Any other non-zero exit stays a failure.
-- Alerts need the Telegram bot token and the owner chat to be configured; otherwise the alert is skipped and only written to the log. The alert text is currently always Hungarian.
-
-Each finished run is also added to the task's run history. The badge in the list (`command ran`) only tells that the run was started; read the health file for the result.
+The settings, how a run behaves, the failure alerts, the health file and the API fields are described in [Command tasks in chapter 26](26-fleet.md#command-tasks).
 
 ### Setting one up
 
 Choose the **Command (shell, no LLM)** type in the New task dialog. The dialog then asks for the **Command** (required), the **Timeout (ms)** and **Alert after this many consecutive failures**, and the prompt is not required and is not sent. The Edit dialog shows an existing command task the same way with the type selector disabled, and keeps its type when you save it.
 
-Through the API, `POST /api/schedules` with `type` set to `command` needs a `command` and no `prompt`; `timeoutMs` and `failThreshold` are optional positive integers.
-
-The server refuses a change that would turn a command task into another type unless the request explicitly sends `allowTypeChange: true`, so an older client cannot convert it by accident.
+Each finished run is also added to the task's run history. The badge in the list (`command ran`) only tells that the run was started; the result is in the health file, see chapter 26.
 
 ---
 
@@ -118,7 +92,7 @@ The server refuses a change that would turn a command task into another type unl
 A task that works through an MCP server (for example email or calendar) can declare the servers it needs with `requires.mcp_servers` in its configuration. Before the prompt is delivered, the scheduler checks that each named server has a live process under the agent's session.
 
 - If a required server is proven to be missing, the prompt is not delivered. The run is held and retried on later checks until the server is back, and the dashboard log names the missing server.
-- The check sees servers configured at user level, in the project and in the agent's own configuration (in this order of precedence). Servers started through `npx`, `bunx` or `pnpm dlx` are recognised by their package name.
+- The check sees servers configured at user level, in the project and in the agent's own configuration. If the same server name is defined in more than one of them, the agent's own configuration wins, then the project, then user level. Servers started through `npx`, `bunx` or `pnpm dlx` are recognised by their package name.
 - Servers that cannot be identified by a process (remote URL-based servers, an unreadable configuration) and sessions on a remote host are not checked and count as available.
 - Command tasks have no MCP requirements check.
 
@@ -175,7 +149,7 @@ An approved (live) task is only trusted for the content that was approved. When 
 - The main agent gets one message from the system that starts with `[SCHEDULE_REVIEW]` and names the task, the tenant, the reason (`edited`, or `created` for a draft a non-admin created), the changed fields and who made the change. It is sent at most once an hour per task and reason, and a message that cannot be delivered never makes the save fail. What the main agent does with it, for example telling the owner on Telegram, depends on its own instructions.
 - Every task write (create, edit, pause or resume, delete, activate) is recorded in the audit trail with who did it and which fields changed. A task sent back to review is recorded as `review_requested`.
 
-**How an admin approves.** A signed-in admin clicks **Activate** on the row of the draft or awaiting-review task; nobody else can (a non-admin gets 403, with or without the button). The dashboard sends along the content fingerprint it displayed (`contentHash`, which `GET /api/schedules` returns for every task; it covers the prompt, command, type, schedule, agent, target session, timeout, failure threshold and the two busy options, not the description or the enabled state). If the task was edited again after the admin loaded the list, the activation is refused with `409 stale_revision` and nothing changes: the dashboard says "The task changed after you opened it -- review the current version and activate again", reloads the list, and the admin activates what is now on screen. So a task edited between looking at it and clicking cannot be approved unseen. A caller without a screen, for example a script run by an admin, may omit the fingerprint (`expected_hash`, a query parameter of `POST /api/schedules/{name}/activate`); activation then works without the check.
+**How an admin approves.** A signed-in admin clicks **Activate** on the row of the draft or awaiting-review task; nobody else can (a non-admin gets 403, with or without the button). The dashboard sends along the content fingerprint it displayed (`contentHash`, which `GET /api/schedules` returns for every task; it covers the prompt, command, type, schedule, agent, target session, timeout, failure threshold and the two busy options, not the description or the enabled state). If the task was edited again after the admin loaded the list, the activation is refused with `409 stale_revision` and nothing changes (the answer body carries `content_hash`, the current value): the dashboard says "The task changed after you opened it -- review the current version and activate again", reloads the list, and the admin activates what is now on screen. So a task edited between looking at it and clicking cannot be approved unseen. A caller without a screen, for example a script run by an admin, may omit the fingerprint (`expected_hash`, a query parameter of `POST /api/schedules/{name}/activate`); activation then works without the check.
 
 **Moving a task to another tenant** is a separate rule (the task becomes a draft, see below) and does not go through this one.
 
@@ -183,7 +157,7 @@ An approved (live) task is only trusted for the content that was approved. When 
 
 ## Tenants and tasks
 
-Every scheduled task belongs to exactly one tenant. There is no tenant-less "fleet" scope: the tasks that keep the system itself running (nightly backup, memory maintenance, the monitors) belong to the `default` tenant, like every task created without naming a tenant.
+Every scheduled task belongs to exactly one tenant. There is no tenant-less "fleet" scope: the tasks that keep the system itself running (nightly backup, memory maintenance, the monitors) belong to the `default` tenant, and so does a task a signed-in admin creates without naming a tenant. An agent that creates a task without a tenant it can be tied to is refused. The server-side rule is in [26 - Fleet](26-fleet.md#tenant-ownership-of-scheduled-tasks).
 
 ### What each user sees
 
@@ -203,11 +177,11 @@ The server checks the same rule on save, so a combination that is not valid is r
 
 ### Moving a task to another tenant
 
-Only a signed-in global admin can change the tenant of an existing task. The dialog warns about the consequence as soon as you pick a different tenant: **the task goes back to Draft and has to be activated again**. After saving, a message says so ("Task moved, now a draft: activate it again"). The move is checked like a new task: the agent has to serve the new tenant, so change both together when the old agent does not. An edit that leaves the tenant alone changes nothing about the task's tenant or status.
+Only a signed-in global admin can change the tenant of an existing task. Anyone else who sends a different tenant gets a `403`, the shared agent token included. The dialog warns about the consequence as soon as you pick a different tenant: **the task goes back to Draft and has to be activated again**. After saving, a notice says so ("Task moved (tenant name), now a draft: activate it again"). The move is checked like a new task: the agent has to serve the new tenant, so change both together when the old agent does not. A move does not send a `[SCHEDULE_REVIEW]` message to the main agent; the audit log records it as an ordinary task update with the new tenant. The `retargeted` message is a different thing: it belongs to the starter pack's own re-aim, see [When the tenant's agent changes](#when-the-tenants-agent-changes). An edit that leaves the tenant alone does not move the task; its status changes only through the [re-review rule](#editing-a-live-task-re-review).
 
 ### Tasks created through a chat or by an agent
 
-A tenant user with write access to scheduled tasks (the `agent` role, see [15 - Users](15-users.md)) can create and edit tasks of their own tenant in the dashboard too: the **+ Task** button, the edit dialog and the Run now, Pause and Delete actions are available to them, and every task they create is a draft. Users with a read-only role (`read_only`, `viewer`) see the tasks but the **+ Task** button is hidden and the row actions are disabled. For everyone who is not an admin the **Activate** button is disabled, because activation is the approval step itself. A user can also ask their agent in the chat, and the agent creates the task through the API. A task created by an agent:
+A tenant user with write access to scheduled tasks (the `agent` role, see [15 - Users](15-users.md)) can create and edit tasks of their own tenant in the dashboard too: the **New task** button, the edit dialog and the Run now, Pause and Delete actions are available to them, and every task they create is a draft. Users with a read-only role (`read_only`, `viewer`) see the tasks but the **New task** button is hidden and the row actions are disabled. For everyone who is not an admin the **Activate** button is disabled, because activation is the approval step itself. A user can also ask their agent in the chat, and the agent creates the task through the API. A task created by an agent:
 
 - belongs to the tenant of the request the agent is serving at that moment (the tenant the chat is bound to), or to the agent's only tenant when it serves just one;
 - is always created as a **Draft**: it does not run until a signed-in admin activates it. The row shows the tenant badge, and the Activate button's tooltip names the tenant, so the admin sees whose task it is before approving it;
@@ -217,7 +191,7 @@ The tenant is recorded from what the agent reports about itself, which is why th
 
 ### What an edit can change
 
-Besides the tenant move, the fields an edit can change are the description, prompt, schedule, enabled state, type, the busy and send options, the target session and the command settings. Changing most of these on a live task as a non-admin sends it back to review (see [Editing a live task: re-review](#editing-a-live-task-re-review)). The review status (Draft, Live), the tenant and the runner script options can only be changed through the dedicated actions (Activate, the tenant move by an admin), never by simply sending them in an edit. The agent of an existing task can only be changed by an admin, and only to one that serves the task's tenant. This holds whether or not role enforcement is switched on; see [15 - Users](15-users.md) for what only enforcement adds.
+Besides the tenant move, the fields an edit can change are the description, prompt, schedule, enabled state, type, the busy and send options, the target session and the command settings. Changing most of these on a live task as a non-admin sends it back to review (see [Editing a live task: re-review](#editing-a-live-task-re-review)). The review status (Draft, Live), the tenant and the runner script options (pre-check, catch-up and stuck limits, required MCP servers) are never set by the fields of an edit, even when a request sends them: the status changes through Activate (or to pending review, see above), the tenant only through an admin's move. The accepted field list is in [26 - Fleet](26-fleet.md#tenant-ownership-of-scheduled-tasks). The agent of an existing task can only be changed by an admin, and only to one that serves the task's tenant. This holds whether or not role enforcement is switched on; see [15 - Users](15-users.md) for what only enforcement adds.
 
 ---
 
@@ -236,14 +210,14 @@ The task is created once, the first time an installation starts with this versio
 
 ## Tenant starter pack
 
-Every tenant other than `default` can be given a ready-made scheduled task, the **starter pack**. For now it consists of a single task, a daily summary named `<tenant>-starter-daily-summary`. A tenant created from now on gets it by itself, as soon as an agent can be chosen for it: at creation if the tenant already has one, otherwise when the first agent is enabled for it on the Users view. For an existing tenant, and to repair a task, a global admin creates it on the Tenants tab of the Users view (see [15 - Users](15-users.md#tenant-starter-pack)); after that the task also appears in the Tasks list like any other. An automatically created task is a draft and paused, like one made by hand, so nothing goes out before someone has looked at it; a task an admin deleted is not created again.
+Every tenant other than `default` can be given a ready-made scheduled task, the **starter pack**. For now it consists of a single task, a daily summary named `<tenant>-starter-daily-summary`. A tenant created from now on gets it by itself, as soon as an agent can be chosen for it: at creation if the tenant already has one, otherwise when the first agent is enabled for it on the Users view. For an existing tenant, to repair a task, or to pick the agent when the system cannot choose one, a global admin uses the **Starter pack** button on the Tenants tab of the Users view (see [15 - Users](15-users.md#tenant-starter-pack)); after that the task also appears in the Tasks list like any other. An automatically created task is a draft and paused, like one made by hand, so nothing goes out before someone has looked at it; a task an admin deleted is not created again.
 
 | Setting | Value |
 |---------|-------|
 | Type | Task |
 | Schedule | daily at 21:30 (in the server time zone) |
 | Language | Hungarian |
-| Agent | the tenant's main agent; failing that, the only agent enabled for the tenant; with several candidates the admin picks |
+| Agent | the tenant's main agent; failing that, the only agent enabled for the tenant (the fleet's main agent does not count; an agent that also serves another tenant does count here, so with one own and one shared agent enabled the admin picks, and a shared agent cannot be chosen); with several candidates, or none, the admin picks one on the Starter pack panel |
 | Initial state | draft, paused |
 
 ### What the task does
@@ -254,7 +228,7 @@ Every tenant other than `default` can be given a ready-made scheduled task, the 
 4. It writes a 5-8 sentence summary to the agent's daily log.
 5. A channel message goes out only when the runner gave the task a Telegram delivery instruction (see below). The same text is then sent as plain text, at most 1500 characters.
 
-The starter pack does not create a heartbeat task.
+The starter pack does not create a heartbeat task. The backend rules (creation, re-aim, the API) are in [26 - Fleet](26-fleet.md#tenant-starter-pack).
 
 ### Activation in two steps
 
@@ -273,11 +247,11 @@ The summary's channel message goes only to Telegram, to the tenant's own chats. 
 
 - a Telegram channel binding exists for the tenant and the task's agent (see [22 - Operations](22-operations.md#tenant-skill-gate)),
 - the binding is a private chat (group chats are left out), and
-- the same chat is also on the agent's Telegram allowlist.
+- the same chat is also on the agent's Telegram allowlist: the adopted chat list once the channel has been adopted, until then the `allowFrom` list of the agent's `access.json`.
 
-At most 3 recipients get the message. Another tenant's binding is never a recipient. With no such binding the task sends no message, and the result goes to the daily log only. Only an admin can create a binding (a tenant user cannot), so the admin decides who the recipients are.
+At most 3 recipients get the message. Another tenant's binding is never a recipient. With no such binding the task sends no message, and the result goes to the daily log only. Only an admin can create a binding (a tenant user cannot), so the admin decides who the recipients are. Bindings are made only through the admin API (`PUT` and `DELETE /api/v1/admin/channel-bindings`, see [22 - Operations](22-operations.md#tenant-skill-gate)); there is no screen for them. For now the only channel is Telegram.
 
-This rule holds for the tasks of every tenant other than `default`, not just the starter pack: the result used to go to the first entry of the agent's allowlist, which could be the fleet owner. Tasks of the `default` tenant and heartbeats are unchanged.
+This rule holds for the tasks of every tenant other than `default`, not just the starter pack: the result used to go to the first entry of the agent's allowlist, which could be the fleet owner. Tasks of the `default` tenant still go to the agent's bound chat, and heartbeats never get a delivery instruction.
 
 ### When the tenant's agent changes
 
@@ -286,6 +260,7 @@ The task follows the agent:
 - After every change in the Agent access matrix the system re-checks the tenant's starter pack. If the tenant now clearly has a different agent, the task moves to the new agent and **returns to draft and paused**: it has to be activated and resumed again. It touches no other field (prompt, schedule, description), so manual edits stay.
 - If the task's agent no longer serves the tenant and no new one is clear, the task is parked (draft, paused), the agent stays as it was, and the Starter pack panel on the Tenants tab asks for an agent.
 - If the move is triggered by someone other than a signed-in admin (for example an agent calling with the shared token), the main agent gets a `[SCHEDULE_REVIEW]` message with the reason `retargeted`, with the usual one-per-hour limit. A signed-in admin knows from their own action, so no message goes out.
+- Enabling a second agent for the tenant moves nothing and demotes nothing: the task stays with its current agent as long as that agent still serves the tenant and is not shared with another tenant.
 
 ### Editing, deleting, creating again
 
