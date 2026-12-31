@@ -58,7 +58,7 @@ export async function saveMemory(
   const now = Math.floor(Date.now() / 1000)
   // The stamp is an explicit value (as in saveAgentMemory), not the column default, so a write inside a tenant block carries
   // the tenant of the block under row-level security.
-  // agent_id is explicit too: the column default ('marveen') is going away in the baseline (plan/pg-baseline, option C).
+  // agent_id is explicit too, so the row carries the configured main agent and does not depend on the column default.
   await dbx.run('INSERT INTO memories (chat_id, topic_key, content, sector, salience, created_at, accessed_at, agent_id, tenant_id) VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?)', chatId, topicKey ?? null, content, sector, now, now, MAIN_AGENT_ID, tenantId)
 }
 
