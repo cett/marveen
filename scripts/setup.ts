@@ -1,12 +1,12 @@
 import { execSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, copyFileSync, unlinkSync } from 'node:fs'
+import { readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { homedir, platform } from 'node:os'
 import { tryResolveFromPath } from '../src/platform.js'
 import { PRODUCT } from '../src/product.js'
-import { SERVICE_ID, BRAND_NAME, appServiceLabel, LEGACY_SERVICE_ID, LEGACY_APP_SERVICE_LABEL } from '../src/config.js'
+import { SERVICE_ID, BRAND_NAME, appServiceLabel } from '../src/config.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = join(__dirname, '..')
@@ -234,17 +234,6 @@ async function main() {
 </dict>
 </plist>`
 
-      // Retire a service unit from an older install that used the legacy fixed
-      // name, so an in-place re-run does not leave an orphan launchd job
-      // fighting for the same port as the newly named one.
-      if (plistName !== LEGACY_APP_SERVICE_LABEL) {
-        const legacyPlist = join(homedir(), 'Library', 'LaunchAgents', `${LEGACY_APP_SERVICE_LABEL}.plist`)
-        if (existsSync(legacyPlist)) {
-          try { execSync(`launchctl unload ${legacyPlist} 2>/dev/null`, { stdio: 'ignore' }) } catch { /* not loaded */ }
-          try { unlinkSync(legacyPlist) } catch { /* already gone */ }
-          warn(`Regi ${LEGACY_APP_SERVICE_LABEL} szolgaltatas eltavolitva (atnevezve: ${plistName})`)
-        }
-      }
       writeFileSync(plistPath, plist)
       try {
         execSync(`launchctl unload ${plistPath} 2>/dev/null`, { stdio: 'ignore' })
@@ -280,16 +269,6 @@ RestartSec=5
 WantedBy=default.target`
 
       writeFileSync(servicePath, service)
-      // Retire a legacy-named unit from an older install so the two do not run
-      // side by side after a rename.
-      if (SERVICE_ID !== LEGACY_SERVICE_ID) {
-        const legacyUnit = join(serviceDir, `${LEGACY_SERVICE_ID}.service`)
-        if (existsSync(legacyUnit)) {
-          try { execSync(`systemctl --user disable --now ${LEGACY_SERVICE_ID} 2>/dev/null`, { stdio: 'ignore' }) } catch { /* not active */ }
-          try { unlinkSync(legacyUnit) } catch { /* already gone */ }
-          warn(`Regi ${LEGACY_SERVICE_ID} systemd egyseg eltavolitva`)
-        }
-      }
       execSync('systemctl --user daemon-reload')
       execSync(`systemctl --user enable ${SERVICE_ID}`)
       execSync(`systemctl --user start ${SERVICE_ID}`)
