@@ -1,6 +1,6 @@
 # NOTE: replace /path/to/marveen (install dir) and /home/USER (home) with your values.
 [Unit]
-Description=Marveen stuck-modal guard (close a wedged /mcp modal in the main channels session)
+Description=Stuck-modal guard (close a wedged /mcp modal in the main channels session)
 After=marveen-dashboard.service network-online.target
 Wants=network-online.target
 

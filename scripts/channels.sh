@@ -653,7 +653,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         $TMUX kill-session -t "$SESSION" 2>/dev/null
         _CHANNELS_STARTDIR="$(mktemp -d /tmp/marveen-channels-XXXXXX)"
         # Carry the project CLAUDE.md into the fallback cwd so the session keeps
-        # Marveen's instructions/personality instead of running as a generic,
+        # the main agent's instructions/personality instead of running as a generic,
         # context-less assistant (the biggest degradation of the /tmp fallback).
         # Best-effort: a symlink failure degrades to the prior behaviour and
         # never blocks startup. The trust dialog for the fresh /tmp path still

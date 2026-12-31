@@ -11,9 +11,33 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The installer re-run keeps the .env it already has
+
+- **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.
+- **[Fix]** On macOS the Telegram and Discord steps called helpers that were not defined, so the installer stopped there. The helpers now live in `install-lang.sh`.
+- **[Fix]** A re-run keeps `BRAND_NAME`, `SERVICE_ID` and `WEB_PORT` that the `.env` already has. `WEB_PORT` precedence: `--port` or the env var, then the `.env` value, then 3420. A value that is not a port number is refused with a message.
+- **[Fix]** Under `DEBUG=1` the Linux installer no longer traces the Claude auth values.
+
+### Provider API keys stay out of the process list
+
+- **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.
+
+### A scheduled prompt stuck in the input box is no longer lost
+
+- **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
+- **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
+
+### The application takes its visible name from `product.json`
+
+`product.json` at the repository root now holds the display name and the repository URL; the values are unchanged. The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
+
+- **[API]** The suggested download file names are now `fleet-agent-<name>.tar.gz` (one agent) and `fleet-export.tar.gz` (the fleet). Bundles exported earlier import as before: the file name plays no part in the import.
+- **[API]** The OpenAPI title is `Fleet Dashboard API`. No path, schema or token name changes.
+
 ### Every PostgreSQL backup includes the database dump
 
 On a PostgreSQL install `backup.sh` writes `marveen-<stamp>.dump` with `marveen-<stamp>.dump.sha256` beside the archive, in the same run and under the same retention count. A failed dump keeps the archive, exits 4 with `NO DATABASE DUMP` and a remedy line, and prunes nothing. The restore drill takes the newer of the nightly dumps and the backup directory's dumps. The `nightly-backup` limit is raised to 20 minutes; an existing install must update its schedule (`PUT /api/schedules/nightly-backup`, `timeout_ms` 1200000). The dashboard backup list shows the dump beside each archive, and deleting an archive there deletes its dump and sidecar too.
+
 ### A gate-file watcher reports changes to the gate files and their settings
 
 An optional, operator-installed watcher (`scripts/gate-watcher/gatewatch.py`, see `docs/gate-watcher.md`) checks the gate scripts, the hook and env keys in the settings files, the shell rc files and the runner binaries every 30 seconds. A change is reported once per state to the operator, with the path and the kind of change, never the content. It never blocks anything. Nothing is installed by the update; the operator installs it once with root and approves each intended gate change in a terminal.

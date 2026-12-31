@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { serveFile, MIME } from '../http-helpers.js'
@@ -6,11 +7,10 @@ import type { RouteContext } from './types.js'
 
 // Substitute the configured brand into the PWA manifest's user-visible fields
 // (name/short_name) so an install that sets BRAND_NAME shows its own name on
-// the installed home-screen icon. Replaces only those two quoted string values
-// in place, preserving the file's exact formatting (whitespace + trailing
-// newline), so a stock install (brandName == the shipped default) serves the
-// file BYTE-FOR-BYTE unchanged. Keyed on the exact `"name"` / `"short_name"`
-// keys (the `"name"` rule cannot match `"short_name"`). Pure + side-effect-free
+// the installed home-screen icon. The shipped file holds a neutral placeholder;
+// only those two quoted string values are replaced in place, preserving the
+// file's exact formatting (whitespace + trailing newline). Keyed on the exact
+// `"name"` / `"short_name"` keys (the `"name"` rule cannot match `"short_name"`). Pure + side-effect-free
 // so it is provable independent of the request pipeline; a manifest missing the
 // keys is returned untouched rather than throwing.
 export function buildManifest(raw: string, brandName: string): string {
@@ -31,9 +31,19 @@ function assetVersion(webDir: string, fileName: string): string {
 }
 
 // Pure HTML rewrite step: injects ?v= cache-busting tokens and bakes the brand
-// name into the iOS title meta. Exported for unit testing.
+// name into the page chrome (tab title, iOS title meta, mobile topbar, sidebar
+// name and its letter mark), which the file ships with neutral placeholders, so
+// the name is right before any script has run. Exported for unit testing.
 export function rewriteIndexHtml(html: string, appVer: string, cssVer: string, brandName: string): string {
+  const brand = escapeAttr(brandName)
+  const mark = escapeAttr(([...brandName.trim()][0] ?? '').toUpperCase())
+  // Replacer functions, not replacement strings: a "$" in a brand stays a "$".
+  const fill = (text: string) => (_match: string, before: string, after: string) => `${before}${text}${after}`
   return html
+    .replace(/(<title>)[^<]*(<\/title>)/, fill(brand))
+    .replace(/(id="mobileTopbarTitle">)[^<]*(<)/, fill(brand))
+    .replace(/(id="sidebarBrandName">)[^<]*(<)/, fill(brand))
+    .replace(/(id="sidebarBrandMark">)[^<]*(<)/, fill(mark))
     .replace(
       // Matches <script src="/app.js"> AND <script type="module" src="/app.js">
       // (any attributes between <script and src=). The \b prevents partial
@@ -45,10 +55,7 @@ export function rewriteIndexHtml(html: string, appVer: string, cssVer: string, b
       /(<link\s+rel="stylesheet"\s+href=")\/css\/index\.css(")/,
       `$1/css/index.css?v=${cssVer}$2`,
     )
-    .replace(
-      /(<meta name="apple-mobile-web-app-title" content=")[^"]*(">)/,
-      `$1${escapeAttr(brandName)}$2`,
-    )
+    .replace(/(<meta name="apple-mobile-web-app-title" content=")[^"]*(">)/, fill(brand))
 }
 
 // Regex that validates a web/modules/*.js filename (path-traversal guard).
@@ -65,10 +72,12 @@ function serveIndexHtml(ctx: RouteContext, webDir: string): void {
   try {
     const filePath = join(webDir, 'index.html')
     const s = statSync(filePath)
-    // Both versioned asset tokens are part of the index ETag: a cached
-    // index.html must be invalidated whenever the rewritten ?v= URLs change.
+    // Both versioned asset tokens and the baked brand are part of the index
+    // ETag: a cached index.html must be invalidated whenever the rewritten ?v=
+    // URLs or the name change. Hashed, because a header cannot carry every name.
     const cssVer = assetVersion(webDir, 'css/index.css')
-    const etag = `"${s.mtimeMs}-${s.size}-${assetVersion(webDir, 'app.js')}-${cssVer}"`
+    const brandVer = createHash('sha256').update(BRAND_NAME).digest('hex').slice(0, 8)
+    const etag = `"${s.mtimeMs}-${s.size}-${assetVersion(webDir, 'app.js')}-${cssVer}-${brandVer}"`
     const ifNoneMatch = req.headers['if-none-match']
     if (ifNoneMatch === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' })

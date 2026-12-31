@@ -1,5 +1,5 @@
 #!/bin/bash
-# Marveen - AI Team Setup
+# AI Team Setup (macOS)
 # Interactive installer for macOS
 
 set -e
@@ -30,12 +30,13 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
   esac
 done
-WEB_PORT="${WEB_PORT:-3420}"
-
 INSTALL_STEP="init"
 
 # shellcheck source=install-lang.sh
 source "$(dirname "$0")/install-lang.sh"
+
+# WEB_PORT: --port or the env var, else the .env's own value (a re-run keeps a custom port), else 3420 (web_port_for).
+WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 
 # The managed-settings.json writes below are machine-wide (org-policy layer)
 # and need root. Say what is written and why, ONCE, before the first of them asks
@@ -79,7 +80,7 @@ offer_claude_fallback() {
   fi
   echo ""
   echo -e "${ORANGE}$(_t macos.claude_available)${NC}"
-  local prompt="Marveen installer failed at step \"${step}\". Error: ${err_msg}. Script: install.sh${line_info}. Repo: https://github.com/Szotasz/marveen. OS: macOS $(sw_vers -productVersion 2>/dev/null || echo unknown). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this Marveen installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
+  local prompt="${PRODUCT_NAME} installer failed at step \"${step}\". Error: ${err_msg}. Script: install.sh${line_info}. Repo: ${PRODUCT_REPO_URL}. OS: macOS $(sw_vers -productVersion 2>/dev/null || echo unknown). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this ${PRODUCT_NAME} installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
   if [ -t 0 ]; then
     read -rp "$(_t prompt_open_claude)" OPEN_CLAUDE
     OPEN_CLAUDE=${OPEN_CLAUDE:-n}
@@ -113,7 +114,7 @@ trap 'on_error $LINENO' ERR
 
 clear
 echo ""
-echo -e "${BOLD}  ▐▛███▜▌   Marveen${NC}"
+echo -e "${BOLD}  ▐▛███▜▌   ${PRODUCT_NAME}${NC}"
 if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD} ▝▜█████▛▘  Your AI team, running while you sleep.${NC}"
 else
@@ -454,7 +455,7 @@ probe_telegram_token() {
   _ptt_wh="$(curl_tok_url "$_ptt_t" 'https://api.telegram.org/bot@TOKEN@/getWebhookInfo' -s --max-time 8 2>/dev/null)" || return 0
   case "$_ptt_wh" in
     *'"url":"http'*)
-      warn "A bot token ervenyes, de a bot WEBHOOKRA van kotve -- a Marveen poller igy nem tud ra csatlakozni."
+      warn "A bot token ervenyes, de a bot WEBHOOKRA van kotve -- a poller igy nem tud ra csatlakozni."
       echo -e "    ${DIM}Teendo: nyisd meg bongeszoben: https://api.telegram.org/bot<A-TOKENED>/deleteWebhook${NC}"
       echo -e "    ${DIM}vagy keszits uj botot a @BotFather-nel, es futtasd ujra a telepitot azzal.${NC}"
       return 0 ;;
@@ -694,20 +695,17 @@ if [ -f "$INSTALL_DIR/scripts/ensure-managed-channels-enabled.sh" ]; then
   bash "$INSTALL_DIR/scripts/ensure-managed-channels-enabled.sh" || true
 fi
 
+_BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"
 read -rp "$(_t prompt_bot_name)" BOT_NAME
-BOT_NAME=${BOT_NAME:-"Marveen"}
+BOT_NAME=${BOT_NAME:-"$_BOT_NAME_DEFAULT"}
+bot_name_is_safe "$BOT_NAME" || fail "$(_t bot_name_invalid)"
+# The bot name as a sed replacement value (the {{BOT_NAME}} substitutions below).
+BOT_NAME_SED="$(sed_escape_value "$BOT_NAME")"
 
-# Derive the ASCII slug the backend uses everywhere (tmux sessions, plist
-# labels, DB agent_id, API routing). NFKD + ASCII + lowercase dashes, empty
-# fallback to "marveen" so we never end up with a blank identifier.
-MAIN_AGENT_ID=$(python3 - "$BOT_NAME" <<'PYEOF'
-import sys, unicodedata, re
-s = sys.argv[1].strip()
-s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
-s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(s or 'marveen')
-PYEOF
-)
+# The ASCII slug the backend uses everywhere (tmux sessions, plist labels, DB
+# agent_id, API routing). An existing install keeps its own id whatever the name
+# is now; only a fresh install derives it from the name (see main_agent_id_for).
+MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t main_agent_id_invalid)"
 if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
@@ -718,8 +716,10 @@ fi
 # capability, default = the agent name), but the install flow hardcodes them to
 # the defaults, so the launchd labels below stay byte-identical to a
 # brand-unaware install.
-BRAND_NAME="$BOT_NAME"
-SERVICE_ID="$MAIN_AGENT_ID"
+# A re-run keeps the BRAND_NAME and SERVICE_ID the .env already has: they name the services, so the value the units are
+# named with and the value in .env must be the same one (service_id_for / brand_name_for in install-lang.sh).
+BRAND_NAME="$(brand_name_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t brand_name_invalid)"
+SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")" || fail "$(_t service_id_invalid)"
 
 # Resolve the Node the launchd SERVICES will run, and pin the whole install to
 # it. Idempotent: sets NODE_PATH / NODE_BIN_DIR once, both the npm step below and
@@ -806,36 +806,8 @@ INSTALL_STEP="configuration"
 echo ""
 echo -e "${BOLD}$(_t section_6_macos)${NC}"
 
-# Create .env
-(umask 077 && cat > "$INSTALL_DIR/.env" << ENVEOF
-# Main agent konfiguracio
-CHANNEL_PROVIDER=${CHANNEL_PROVIDER}
-OWNER_NAME=${OWNER_NAME}
-BOT_NAME=${BOT_NAME}
-BRAND_NAME=${BRAND_NAME}
-MAIN_AGENT_ID=${MAIN_AGENT_ID}
-SERVICE_ID=${SERVICE_ID}
-WEB_PORT=${WEB_PORT:-3420}
-ENVEOF
-)
-# Append provider-specific tokens
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
-  env_keep_or_set TELEGRAM_BOT_TOKEN "${BOT_TOKEN}"
-  # Never demote a paired install: CHAT_ID=0 means pairing was skipped THIS
-  # run -- it must not overwrite a real chat id from a previous run.
-  _existing_chat="$(grep '^ALLOWED_CHAT_ID=' "$INSTALL_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
-  if [ "${CHAT_ID}" != "0" ] || [ -z "$_existing_chat" ]; then
-    env_merge_key ALLOWED_CHAT_ID "${CHAT_ID}"
-  fi
-elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
-  env_keep_or_set DISCORD_BOT_TOKEN "${DISCORD_BOT_TOKEN}"
-  env_keep_or_set DISCORD_CHANNEL_ID "${DISCORD_CHANNEL_ID}"
-  env_keep_or_set OPERATOR_DISCORD_USER_ID "${OPERATOR_DISCORD_USER_ID}"
-else
-  echo "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}" >> "$INSTALL_DIR/.env"
-fi
-chmod 600 "$INSTALL_DIR/.env"
+# Create or MERGE .env (install-lang.sh: installer_write_env). A re-run keeps every key this installer does not own.
+installer_write_env
 pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be sikertelen."
 echo -e "  ${GREEN}✓${NC} $(_t macos.env_created)"
 
@@ -927,7 +899,7 @@ if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
       -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
       -e "s/{{CHAT_ID}}/$CHAT_ID/g" \
-      -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+      -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
       -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
       -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
       "$INSTALL_DIR/templates/CLAUDE.md.template" > "$INSTALL_DIR/CLAUDE.md"
@@ -941,7 +913,7 @@ fi
 # have one before, so the dashboard showed "Nincs SOUL.md".
 if [ -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
-      -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+      -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
       "$INSTALL_DIR/templates/SOUL.md.template" > "$INSTALL_DIR/SOUL.md"
   echo -e "  ${GREEN}✓${NC} $(_t macos.soul_md_generated)"
 elif [ ! -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
@@ -967,7 +939,7 @@ if [ -d "$SCHED_TPL_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
@@ -1123,7 +1095,7 @@ if [ -d "$SEED_SCHED_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \

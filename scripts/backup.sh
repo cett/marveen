@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marveen backup.
+# Backup of the installation.
 #
 # The archive has two top-level groups so a restore is unambiguous about
 # where each file belongs (see docs/fork-guide/en/F03-operations.md, "Backup and restore"):
@@ -267,6 +267,18 @@ database_step() {
   fi
 }
 
+# Launch key files (store/runtime-secrets, see src/web/runtime-secret-file.ts) are transient and hold a live provider
+# key: they are never archived. Dropped from both lists here, so no later addition can pull them in.
+exclude_runtime_secrets() {
+  local list="$1" tmp
+  tmp="$(mktemp -t claudeclaw-filter.XXXXXX)"
+  # Status 1 means no line was left, which is fine; a real grep error must stop the backup, not empty the list.
+  grep -v -E '(^|/)runtime-secrets(/|$)' "${list}" > "${tmp}" || [[ $? -eq 1 ]]
+  mv "${tmp}" "${list}"
+}
+exclude_runtime_secrets "${REPOLIST}"
+exclude_runtime_secrets "${HOMELIST}"
+
 if [[ ! -s "${REPOLIST}" && ! -s "${HOMELIST}" ]]; then
   echo "backup: nothing to archive" >&2
   database_step
@@ -278,7 +290,7 @@ fi
 
 # --- Manifest (stored at the archive root for self-description). -----------
 {
-  echo "Marveen backup ${STAMP}"
+  echo "Backup ${STAMP}"
   echo "host: $(hostname 2>/dev/null || echo '?')   user: ${USER:-?}   home: ${HOME}"
   echo "repo root: ${REPO_ROOT}"
   echo "Restore: tar -xpzf <archive> -C <tmp>; copy repo/* -> project root, home/* -> \$HOME."

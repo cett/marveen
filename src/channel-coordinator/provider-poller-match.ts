@@ -3,7 +3,7 @@
 // `hasChannelPluginAlive` walks the process tree under a marveen-channels claude
 // looking for the plugin's bun/node poller. Before this module, the per-provider
 // check was a loose substring search: `cmd.includes('/telegram/') && ...` or a
-// generic `bun + server.ts` fallback. In a multi-plugin setup -- e.g. Marveen
+// generic `bun + server.ts` fallback. In a multi-plugin setup -- e.g. one install
 // running both the upstream Telegram plugin AND a SynoChat worker (both spawned
 // as `bun run --cwd <plugin-dir>` children of the same claude pid) -- the
 // generic fallback can MATCH the unrelated SynoChat process and report

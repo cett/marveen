@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Voice components installer for the Marveen agent fleet.
+# Voice components installer for the agent fleet.
 #
 # Installs: faster-whisper (STT) + piper-tts (TTS) + ffmpeg/libopus
 #           + Hungarian TTS voice models (imre, anna) + fleet helper scripts.

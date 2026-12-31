@@ -20,7 +20,7 @@ ENV_FILE="${TELEGRAM_ENV:-$HOME/.claude/channels/telegram/.env}"
 CHAT_ID="${MARVEEN_ALERT_CHAT_ID:-}"
 
 now_local="$(date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || echo now)"
-msg="Marveen app-crash: a(z) ${UNIT} unit FAILED állapotba került (${now_local}).
+msg="App-crash: a(z) ${UNIT} unit FAILED állapotba került (${now_local}).
 (Ez alkalmazás/service szintű hiba, NEM host/VM restart. A host-restartot a host-restart-watchdog jelzi külön.)"
 
 token=""

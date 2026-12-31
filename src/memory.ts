@@ -24,7 +24,7 @@ import { logger } from './logger.js'
 import { wrapUntrusted, UNTRUSTED_PREAMBLE } from './prompt-safety.js'
 
 // Dedicated cwd for the daily-digest sub-agent. We can't reuse PROJECT_ROOT
-// here -- the Marveen Telegram channels session runs claude --continue in
+// here -- the main Telegram channels session runs claude --continue in
 // PROJECT_ROOT, and the SDK's per-cwd session/lock state collides with it
 // when two Claude Code processes share the same project dir, dropping the
 // channels plugin every night at 23:00. A throwaway dir under the user's
@@ -42,7 +42,7 @@ function ensureDigestCwd(): string {
     } catch { /* try next */ }
   }
   // Last resort: tmpdir itself. Worst case we share with whatever else is
-  // in /tmp, but that still doesn't collide with the Marveen project dir.
+  // in /tmp, but that still doesn't collide with the project dir.
   return tmpdir()
 }
 

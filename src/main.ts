@@ -23,6 +23,7 @@ import { closePgBackend, backfillEmbeddings } from './db.js'
 import { bootProcessDatabase } from './process-db-boot.js'
 import { refusalExitCode } from './db/pg/url.js'
 import { flushLedgerSpool } from './conversation-ledger-spool.js'
+import { sweepRuntimeSecrets } from './web/runtime-secret-file.js'
 import { backfillWorkspaceDocs } from './db/workspace.js'
 import { runDecaySweep, runDailyDigest } from './memory.js'
 import { ensureHeartbeatAgent, shouldBootHeartbeatAgent, HEARTBEAT_AGENT_NAME } from './web/heartbeat-agent-scaffold.js'
@@ -79,7 +80,7 @@ const SHUTDOWN_HARD_KILL_MS = 5000
 const DASHBOARD_BINARY_PATTERN = /(?:^|[\s/])(?:dist\/index\.js|src\/index\.ts)(?:\s|$)/
 
 // Own-install affinity guard for the takeover kill. The binary pattern alone
-// matches ANY Marveen dashboard argv of the same UID -- including a SECOND
+// matches ANY dashboard argv of this product under the same UID -- including a SECOND
 // install's live process (federation makes multi-install machines a supported
 // reality, and dev/test copies always existed). Only processes that belong to
 // THIS install may be taken over: an absolute argv must contain PROJECT_ROOT,
@@ -559,6 +560,15 @@ async function main(): Promise<void> {
   // Turns the ledger hooks spooled while the dashboard was down.
   await runAs.system('boot-sequence', () => flushLedgerSpool())
 
+  // Key files a crashed launch left behind: removed before any agent or worker starts (the heartbeat agent below,
+  // the web server's reconciliation and the worker pre-start all come later). Non-fatal: boot goes on either way.
+  try {
+    const swept = sweepRuntimeSecrets()
+    if (swept.removed || swept.failed) logger.info(swept, 'runtime secret files swept at boot')
+  } catch (err) {
+    logger.warn({ err }, 'runtime secret sweep failed (non-fatal)')
+  }
+
   if (IS_ISOLATED_MODE) {
     if (!fullBootSandbox) {
       // Isolated mode: serve the web dashboard only, no background tasks or agent management.
@@ -568,7 +578,7 @@ async function main(): Promise<void> {
       process.env['WEB_ONLY'] = 'true'
       webServer = await startWebServer(WEB_PORT)
       endDbBootPhase()
-      logger.info(`Marveen fut izolalt modban! Dashboard: http://localhost:${WEB_PORT}`)
+      logger.info(`A rendszer fut izolalt modban! Dashboard: http://localhost:${WEB_PORT}`)
       return
     }
     // Full-boot sandbox: WEB_ONLY stays unset, so the runners and startWebServer run in the normal order below.
@@ -620,7 +630,7 @@ async function main(): Promise<void> {
 
   // Heartbeat -- 2026-06-02 architecture switch: the dedicated channel-less
   // `heartbeat` sub-agent now handles the hourly summary via the scheduled-
-  // task runner. The legacy native scheduler was the source of the Marveen
+  // task runner. The legacy native scheduler was the source of the main agent's
   // self-poll loop that caused channel-disconnect every fire; it has been
   // removed, and nothing here starts a heartbeat timer.
   // The heartbeat sub-agent is OFF by default. It auto-starts only when it
@@ -687,7 +697,7 @@ async function main(): Promise<void> {
   // The boot sequence is over: from here a db call without a context is unexpected (db/context.ts).
   endDbBootPhase()
 
-  logger.info(`Marveen fut! Dashboard: http://localhost:${WEB_PORT}`)
+  logger.info(`A rendszer fut! Dashboard: http://localhost:${WEB_PORT}`)
   logger.info('Telegram kommunikacio: Claude Code Channels kezeli')
 }
 
