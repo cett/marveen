@@ -49,6 +49,7 @@ ledger_env() {
     shift
     mkdir -p "$(dirname "$db")"
     printf 'test-token' > "$(dirname "$db")/.test-agent-token"
+    # GATE-TWIN: the old token-file name below goes with the gate rename (same in the two other calls of this file)
     env LEDGER_DB_PATH="$db" FLEET_AGENT_TOKEN_FILE="$(dirname "$db")/.test-agent-token" MARVEEN_AGENT_TOKEN_FILE="$(dirname "$db")/.test-agent-token" \
         DASHBOARD_BASE_URL="http://127.0.0.1:$STUB_PORT/db/$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$db")" \
         "$@"

@@ -121,6 +121,7 @@ class FetchSummaryTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".token", delete=False) as tf:
             tf.write("token-a\n")
         try:
+            # GATE-TWIN: the old token-file name goes with the gate rename
             with patch.dict(os.environ, {"FLEET_AGENT_TOKEN_FILE": tf.name, "MARVEEN_AGENT_TOKEN_FILE": tf.name}), \
                     patch.object(mod, "DASHBOARD_BASE", "http://localhost:1234"), \
                     patch.object(mod.urllib.request, "urlopen", fake_urlopen):

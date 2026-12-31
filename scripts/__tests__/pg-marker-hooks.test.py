@@ -25,6 +25,7 @@ sys.path.insert(0, HOOKS)
 
 import hook_pg_mode  # noqa: E402
 
+# GATE-TWIN: this file tests gate hooks, so its old names move to FLEET_ with the gate rename
 FOR_ENV = ('MARVEEN_PG_URL', 'MARVEEN_PG_CONFIGURED', 'LEDGER_DB_PATH', 'SECRET_MOUNT_DIR', 'CLAUDECLAW_ENV_DIR',
            'MARVEEN_STORE_DIR')
 FOR_ENV += ('FLEET_PG_URL', 'FLEET_PG_CONFIGURED', 'FLEET_STORE_DIR')  # GATE-TWIN
