@@ -422,7 +422,7 @@ bash scripts/doctor.sh
 ```
 
 `agent-tokens` connects with the install's PostgreSQL URL as the application role (no migrate URL, no owner credential, no schema change) and runs the whole command as one system job, because the token table is under row-level security and a run without that context would see no rows. Exit codes: 0 ok, 1 failed, 2 usage. Each run writes one info line to stderr (backend, command, number of active tokens seen; no token, no name, no hash): "seen 0" on an install that has tokens means the run was blind, and `issue` must not be trusted then. The write verbs (`issue`, `issue-operator`, `rotate-shared`, `revoke`) are the owner's: the auth-admin gate refuses them in an agent session, and only `check` passes (`list` prints every tenant's token ids and names: run it on the machine); run the write verbs yourself on the machine. Every write leaves one row in the config journal (actor `cli`, the agent id, `operator` or `shared`, never a token).
-`agent-tokens issue-operator` is also what the operator scripts (`fleet-safe-start`, `pre-pr-review`, `settings-verify`, `doctor.sh` and the like) tell you to run when `store/.operator-token` is missing: they take no other token.
+`agent-tokens issue-operator` is also what the operator scripts (`fleet-safe-start`, `pre-pr-review`, `doctor.sh` and the like) tell you to run when `store/.operator-token` is missing: they take no other token.
 
 `agent-tokens check` is read-only and never prints a token. One line per file, `subject  status  role  path`, exit code 1 when anything is not `ok`:
 
