@@ -206,8 +206,19 @@ if [[ -f "${REPO_ROOT}/.env" ]]; then
     | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/' || true)"
   [[ -n "${_mid}" ]] && MAIN_AGENT_ID="${_mid}"
 fi
+# The installers name the jobs after SERVICE_ID, which may differ from MAIN_AGENT_ID: collect both, so nothing that
+# was archived before drops out. A value outside the identifier alphabet is ignored (it would be a find pattern).
+SERVICE_ID=""
+if [[ -f "${REPO_ROOT}/.env" ]]; then
+  SERVICE_ID="$(grep -E '^[[:space:]]*SERVICE_ID[[:space:]]*=' "${REPO_ROOT}/.env" | tail -1 \
+    | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/' || true)"
+fi
+[[ "${SERVICE_ID}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "${SERVICE_ID}" != "${MAIN_AGENT_ID}" ]] || SERVICE_ID=""
 if [[ -d "${HOME}/Library/LaunchAgents" ]]; then
   ( cd "${HOME}" && find Library/LaunchAgents -maxdepth 1 -name "com.${MAIN_AGENT_ID}.*.plist" -print ) >> "${HOMELIST}"
+  if [[ -n "${SERVICE_ID}" ]]; then
+    ( cd "${HOME}" && find Library/LaunchAgents -maxdepth 1 -name "com.${SERVICE_ID}.*.plist" -print ) >> "${HOMELIST}"
+  fi
 fi
 
 # --- Vault master key (goes to a SEPARATE file, never into the archive). ---

@@ -68,22 +68,36 @@ if [ "$AUTH_KEY" = "CLAUDE_CODE_OAUTH_TOKEN" ] && [ -d "$INSTALL_DIR/store" ]; t
 fi
 
 # --- 3. Restart services (owner/access config UNTOUCHED) ---
-SLUG="$(grep -E '^MAIN_AGENT_ID=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2-)"
-SLUG="${SLUG:-marveen}"
+# The id of the installed units (see service-unit.sh). Empty when none is found or a helper file is missing.
+UNIT_ID=""
+if [ -f "$INSTALL_DIR/install-lang.sh" ] && [ -f "$INSTALL_DIR/scripts/service-unit.sh" ]; then
+  . "$INSTALL_DIR/install-lang.sh"
+  . "$INSTALL_DIR/scripts/service-unit.sh"
+  UNIT_ID="$(service_unit_id "$ENV_FILE")" || UNIT_ID=""
+fi
+UNIT_NAMES="${UNIT_ID:+ (${UNIT_ID}-dashboard / ${UNIT_ID}-channels)}"
 echo ""
 echo -e "  Szolgaltatasok ujrainditasa..."
+RESTARTED=1
 if [ -x "$INSTALL_DIR/scripts/stop.sh" ] && [ -x "$INSTALL_DIR/scripts/start.sh" ]; then
   "$INSTALL_DIR/scripts/stop.sh" >/dev/null 2>&1 || true
-  "$INSTALL_DIR/scripts/start.sh" >/dev/null 2>&1 || true
-else
+  # stderr stays visible: start.sh says there why it failed.
+  "$INSTALL_DIR/scripts/start.sh" >/dev/null || RESTARTED=0
+elif [ -n "$UNIT_ID" ]; then
   case "$(uname -s)" in
-    Darwin) launchctl kickstart -k "gui/$(id -u)/com.${SLUG}.dashboard" 2>/dev/null || true
-            launchctl kickstart -k "gui/$(id -u)/com.${SLUG}.channels" 2>/dev/null || true ;;
-    Linux)  systemctl --user restart "${SLUG}-dashboard" "${SLUG}-channels" 2>/dev/null || true ;;
-    *)      warn "Ismeretlen OS -- indits ujra kezzel: $INSTALL_DIR/scripts/start.sh" ;;
+    Darwin) launchctl kickstart -k "gui/$(id -u)/com.${UNIT_ID}.dashboard" 2>/dev/null || RESTARTED=0
+            launchctl kickstart -k "gui/$(id -u)/com.${UNIT_ID}.channels" 2>/dev/null || RESTARTED=0 ;;
+    Linux)  systemctl --user restart "${UNIT_ID}-dashboard" "${UNIT_ID}-channels" 2>/dev/null || RESTARTED=0 ;;
+    *)      RESTARTED=0 ;;
   esac
+else
+  RESTARTED=0
 fi
-ok "Szolgaltatasok ujrainditva (${SLUG}-dashboard / ${SLUG}-channels)"
+if [ "$RESTARTED" = 1 ]; then
+  ok "Szolgaltatasok ujrainditva${UNIT_NAMES}"
+else
+  warn "A szolgaltatasok ujrainditasa nem sikerult -- inditsd kezzel: bash $INSTALL_DIR/scripts/start.sh"
+fi
 
 # --- 4. Verify (auth status = no API-spend; doctor for the rest) ---
 echo ""

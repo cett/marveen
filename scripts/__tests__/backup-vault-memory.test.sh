@@ -205,6 +205,26 @@ A="$(archive_of "$R")"
 echo ""; echo "(l) restore instructions keep the key off argv"
 if grep -rnE 'add-generic-password[^`]*-w[[:space:]]+"?\$\(' "$INSTALL_DIR/scripts/backup.sh" "$INSTALL_DIR/docs/fork-guide" >/dev/null; then fail "a restore doc still passes the key via -w \"\$(cat ...)\""; else pass "no doc/header passes the key as a -w argument"; fi
 
+echo ""; echo "(m) launchd jobs: named after SERVICE_ID on new installs, after MAIN_AGENT_ID on older ones"
+R="$(new_repo m)"; stub_security "$TMPDIR_BASE/sec-ok" ok
+LA="$TMPDIR_BASE/home-m/Library/LaunchAgents"; mkdir -p "$LA"
+: > "$LA/com.agent-a.dashboard.plist"; : > "$LA/com.svc-b.channels.plist"; : > "$LA/com.other.dashboard.plist"
+plists_of() { tar -tzf "$1" | grep '\.plist$' | sed 's|.*/||' | sort | tr '\n' ' '; }
+jobs_for() {  # jobs_for <.env lines...>: the plist names a backup of repo m archives with that .env
+  printf '%s\n' "$@" > "$R/.env"
+  sleep 1.1   # archive names are per-second
+  run_backup "$R" "$TMPDIR_BASE/sec-ok"
+  plists_of "$(archive_of "$R")"
+}
+GOT="$(jobs_for 'MAIN_AGENT_ID=agent-a' 'SERVICE_ID=svc-b')"
+[ "$GOT" = "com.agent-a.dashboard.plist com.svc-b.channels.plist " ] && pass "both ids' jobs are archived when they differ" || fail "split ids archived: $GOT"
+GOT="$(jobs_for 'MAIN_AGENT_ID=agent-a' 'SERVICE_ID=agent-a')"
+[ "$GOT" = "com.agent-a.dashboard.plist " ] && pass "equal ids: the same list as before" || fail "equal ids archived: $GOT"
+GOT="$(jobs_for 'MAIN_AGENT_ID=agent-a')"
+[ "$GOT" = "com.agent-a.dashboard.plist " ] && pass "no SERVICE_ID: the same list as before" || fail "no SERVICE_ID archived: $GOT"
+GOT="$(jobs_for 'MAIN_AGENT_ID=agent-a' 'SERVICE_ID=*')"
+[ "$GOT" = "com.agent-a.dashboard.plist " ] && pass "a SERVICE_ID outside the identifier alphabet is ignored" || fail "pattern SERVICE_ID archived: $GOT"
+
 echo ""; echo "(i) contract with the app's keychain module and no baked-in paths"
 SVC="$(grep -oE "SERVICE = '[^']+'" "$INSTALL_DIR/src/web/keychain.ts" | sed -E "s/.*'(.*)'/\1/")"
 ACC="$(grep -oE "ACCOUNT = '[^']+'" "$INSTALL_DIR/src/web/keychain.ts" | sed -E "s/.*'(.*)'/\1/")"

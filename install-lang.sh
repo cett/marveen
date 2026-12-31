@@ -547,6 +547,9 @@ _t() {
     hu:stop.stopping) echo "leallitas..." ;;
     en:stop.stopped) echo "stopped" ;;
     hu:stop.stopped) echo "leallitva" ;;
+    # ── scripts/service-unit.sh ───────────────────────────────────────
+    en:service.units_missing) echo "No installed service units found. Run the installer, or check SERVICE_ID and MAIN_AGENT_ID in .env. Looked for:" ;;
+    hu:service.units_missing) echo "Nem találhatók telepített szolgáltatás-egységek. Futtasd a telepítőt, vagy ellenőrizd a .env SERVICE_ID és MAIN_AGENT_ID sorát. Keresett azonosítók:" ;;
     # ── scripts/migrate.sh ────────────────────────────────────────────
     en:migrate.title) echo "${PRODUCT_NAME} - System Migration" ;;
     hu:migrate.title) echo "${PRODUCT_NAME} - Rendszer költöztetés" ;;
