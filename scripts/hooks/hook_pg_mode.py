@@ -9,8 +9,8 @@ src/env.ts readEnvFile (the app). TRUE when ANY layer says PostgreSQL:
      readEnvFile parses it: each line trimmed, comments and lines without '=' skipped, key and value split at the
      FIRST '=' and both trimmed, ONE pair of outer quotes removed, the LAST assignment of the key wins;
   4. the marker MARVEEN_PG_CONFIGURED=1 (the app sets it at start, so a child that cannot read the URL still
-     knows). A .env that cannot be read plus the marker is TRUE: doubt means PostgreSQL, because a false SQLite
-     answer would make a gate read a stale file.
+     knows). A .env that cannot be read plus the marker is TRUE: doubt means PostgreSQL, because a false "not
+     PostgreSQL" answer would open the throw-away-store exemption of the login gate and leave the gate audit silent.
 
 The parity cell (src/__tests__/hook-pg-mode-parity.test.ts) runs one fixture table through this function, the
 app's rule and pg-configured.sh: the three must give the same boolean per row.
@@ -96,8 +96,8 @@ def store_marker_paths(install_root=None):
 
 
 def store_marker_present(install_root=None):
-    """The store marker exists in either place (P-E). The SQLite arms of the hooks call this as a second check: a copy of the
-    rule that says SQLite while the marker is there is a drift, and the SQLite file is not opened (fail closed)."""
+    """The store marker exists in either place (P-E). pg_mode() asks this when no configuration layer says PostgreSQL:
+    the marker outlives the configuration."""
     return any(_marker_present(p) for p in store_marker_paths(install_root))
 
 

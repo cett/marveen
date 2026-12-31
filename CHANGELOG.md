@@ -11,6 +11,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The guard hooks' texts no longer describe a SQLite data path
+
+- **[Docs]** Comments and module texts of the guard hooks describe PostgreSQL as the only data path. One refusal message of the login-CLI gate now says the CLI writes the database directly. No rule, exit code or test changes: without docstrings, the syntax trees of the touched hooks are identical apart from that message.
+- The database file name patterns and the `sqlite3` handling of the gates are kept: they guard the store directory, legacy files and a client that is still installed.
+
 ### SQLite remnants are removed from the database layer and the texts
 
 - The unique-violation and id-taken checks recognize PostgreSQL errors only, and the unused lock and transaction-scope helpers of the old engine are gone. No behaviour change on PostgreSQL.

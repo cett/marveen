@@ -6,10 +6,10 @@ WHY A HOOK: the dashboard routes that create users, tokens, device keys and brow
 enrolment codes are session-only (403 `human_session_required` for a bearer caller), but
 the machine's own break-glass paths do the same work with NO HTTP and NO auth gate:
   (1) the dashboard-user CLI (`npm run dashboard-user`, tsx/node on scripts/dashboard-user.*,
-      scripts/security-reset*), which talks to SQLite directly,
+      scripts/security-reset*), which writes the database directly,
   (2) the per-agent token CLI (`npm run agent-tokens`, scripts/agent-tokens.*), which mints, rotates and revokes
-      the bearer tokens of the live store (SQLite or PostgreSQL) with no HTTP and no auth gate, and
-  (3) a direct write to the auth tables of the live store DB (sqlite3 / python / node).
+      the bearer tokens of the live store with no HTTP and no auth gate, and
+  (3) a direct write to the auth tables of the live database (a SQL client such as psql or sqlite3, python, node).
 An agent that can run either can give itself a human session, and then a human-only
 approval (email_send, ...) is no longer a human decision. A hook runs regardless of the
 permission mode (see destructive-gate.py for why a settings.json deny list is not enough).
@@ -49,11 +49,12 @@ WHAT IS BLOCKED (exit 2):
      inspected, so it is not let through).
 READS ARE ALLOWED: SELECT, `.dump`, `.schema`, `.tables`, `npm run dashboard-user -- list`,
 `npm run agent-tokens -- check|archive-shared-age` (`list` is not: it prints every tenant's token ids and names).
-The throw-away-store exemption: a MARVEEN_STORE_DIR that points away from the live store exempts the login CLI on
-SQLite, and the token CLI for `issue-operator`, `rotate-shared` and `revoke` (they write the database and files under
-the store dir). It does NOT exempt `issue`: that verb writes each agent's token file into the agent's own directory,
-outside the store dir. A PostgreSQL URL in any layer (command, environment, .env, secret mount, mode marker) voids the
-exemption for both CLIs, because on PostgreSQL the CLI reads its database from the install's URL, not from the store dir.
+The throw-away-store exemption: a MARVEEN_STORE_DIR that points away from the live store exempts the login CLI, and
+the token CLI for `issue-operator`, `rotate-shared` and `revoke` (they write the database and files under the store
+dir), only while no PostgreSQL configuration is seen. It does NOT exempt `issue`: that verb writes each agent's token
+file into the agent's own directory, outside the store dir. A PostgreSQL URL in any layer (command, environment, .env,
+secret mount, mode marker) voids the exemption for both CLIs, because the CLI then reads its database from the install's
+URL, not from the store dir.
 
 BOUNDED AND FAIL-CLOSED (same rules as outgoing-copy-gate.py, #650): one linear lexer
 pass, hard limits (command size, heredoc openers, opener line length, nesting depth, a
@@ -1188,7 +1189,7 @@ def _cli_decision(rest, state, kinds=(KIND_LOGIN,)):
         if state.isolated_cli:      # MARVEEN_STORE_DIR points at a throw-away store: not the live logins
             continue
         raise Deny('dashboard-user / security-reset hivas (alparancs: %s). Ez a gep break-glass belepoje: '
-                   'kozvetlenul SQLite-ot ir, HTTP es hitelesites nelkul, ezert agensnek nem engedett. '
+                   'kozvetlenul az adatbazisba ir, HTTP es hitelesites nelkul, ezert agensnek nem engedett. '
                    'Egyedul a csak olvaso `list` engedett.' % sub[:40])
 
 
@@ -1481,7 +1482,8 @@ def _link_hits(real, state, below=False):
     return False
 
 
-# The file names of a SQLite database and its sidecars; the live store dir holds them.
+# Database file names and their sidecars. The app reads no such file any more; the pattern is kept on purpose: it
+# guards legacy files in the live store dir (by path and by inode) and the paths that point at them.
 _DB_FILE_RE = re.compile(r'(?:\.db|\.sqlite3?)(?:-wal|-shm|-journal)?$|^claudeclaw', re.I)
 
 
