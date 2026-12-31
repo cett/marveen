@@ -107,7 +107,7 @@
     "scripts/channels.sh": 19,
     "scripts/check_commit_subjects.py": 2,
     "scripts/config-reference-exceptions.json": 1,
-    "scripts/cutover/OUTSIDE-STEPS.md": 24,
+    "scripts/cutover/OUTSIDE-STEPS.md": 25,
     "scripts/cutover/cluster-names.json": 3,
     "scripts/cutover/convert.sql": 6,
     "scripts/cutover/env-leftover-check.sh": 5,
