@@ -1,0 +1,322 @@
+// The catalog comparison on PostgreSQL (`npm run test:pg:local`, or MARVEEN_PG_TEST_URL on a throwaway server).
+//
+// Two databases get the whole migration chain applied (A and B: the same chain, applied twice, not copied). Then:
+//   - A = B: every section is the same, and no section is empty unless it is declared empty;
+//   - forward controls: a policy, a grant, a column default and a seed row removed from a copy of B: each one red, and
+//     the report names the object;
+//   - reverse controls: an extra table, an extra grant and a seed row that exists only in B (in a table that is empty in
+//     A): each one red;
+//   - partitions: a month boundary (December on A, January on B) is the same, an extra partition on B is red;
+//   - the reading is read-only, the command line keeps the password out of its output, and a wrong password is reported
+//     without the password or the URL.
+// Every control runs on its own copy of B, so one control cannot hide another.
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { pgTestUrl } from '../../src/__tests__/helpers/pg-test-db.js'
+import { compareDatabases } from '../pg-catalog-compare.js'
+import { EXPECTED_EMPTY, SECTIONS, type CompareReport, type SectionName } from '../pg-catalog-compare/compare.js'
+import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-catalog-compare.helpers.js'
+
+const ADMIN = pgTestUrl()
+const REAL_PASSWORD = decodeURIComponent(new URL(ADMIN).password)
+const made: string[] = []
+
+const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
+const at = (db: string): string => withDatabase(ADMIN, db)
+
+/** A SQL literal for a NOT NULL column of this type, or undefined for a type this file does not fill. */
+function valueFor(typ: string): string | undefined {
+  if (/^(text|character varying|character|varchar)/.test(typ)) return "''"
+  if (/^(smallint|integer|bigint|numeric|real|double precision)$/.test(typ)) return '0'
+  if (typ === 'boolean') return 'false'
+  if (/^(timestamp|timestamp with time zone|timestamp without time zone|date)$/.test(typ)) return 'now()'
+  if (/^(json|jsonb)$/.test(typ)) return `'{}'`
+  if (typ === 'uuid') return 'gen_random_uuid()'
+  return undefined
+}
+
+/** One statement on one database through a pg client (no shell), returning its row count. */
+async function runOn(db: string, sql: string): Promise<number> {
+  const c = new pg.Client({ connectionString: at(db) })
+  await c.connect()
+  try {
+    const res = await c.query(sql)
+    return res.rowCount ?? 0
+  } finally {
+    await c.end()
+  }
+}
+
+function onlyA(report: CompareReport, section: SectionName): string[] {
+  return report.sections.find((s) => s.section === section)!.onlyA.map((d) => d.key)
+}
+function onlyB(report: CompareReport, section: SectionName): string[] {
+  return report.sections.find((s) => s.section === section)!.onlyB.map((d) => d.key)
+}
+
+let A: string
+let B: string
+
+beforeAll(async () => {
+  A = await createChainDb(ADMIN, 'chain-a')
+  made.push(A)
+  B = await createChainDb(ADMIN, 'chain-b')
+  made.push(B)
+}, 60_000)
+
+afterAll(async () => {
+  await dropAll(ADMIN, made)
+}, 60_000)
+
+/** A fresh copy of B for one control. The copy is the test's own; it is dropped with the others. */
+async function copyOfB(label: string): Promise<string> {
+  const name = await cloneDb(ADMIN, B, label)
+  made.push(name)
+  return name
+}
+
+describe('the chain against itself', () => {
+  it('A = B: every section is the same, and no section is empty unless it is declared empty', async () => {
+    const c = await compareDatabases(at(A), at(B))
+    expect(c.report.problems).toEqual([])
+    expect(c.report.ok).toBe(true)
+    for (const s of c.report.sections) {
+      expect(s.onlyA.concat(s.onlyB), s.section).toEqual([])
+      if (EXPECTED_EMPTY[s.section] === undefined) expect(s.countA, `section ${s.section}`).toBeGreaterThan(0)
+    }
+    expect(c.readOnlyA).toBe('on')
+    expect(c.readOnlyB).toBe('on')
+  })
+
+  it('the declared-empty sections are really empty on the chain (a declaration that is stale fails)', async () => {
+    const c = await compareDatabases(at(A), at(B))
+    for (const name of Object.keys(EXPECTED_EMPTY) as SectionName[]) {
+      expect(c.report.sections.find((s) => s.section === name)!.countA, name).toBe(0)
+    }
+    expect(c.report.sections.map((x) => x.section)).toEqual([...SECTIONS])
+  })
+})
+
+describe('forward controls: something removed from B is red, and the report names it', () => {
+  it('a policy removed from B', async () => {
+    const b = await copyOfB('ctl-policy')
+    const [pol] = await adminQuery<{ t: string; p: string }>(
+      ADMIN, b, `SELECT tablename AS t, policyname AS p FROM pg_policies WHERE schemaname = 'public' ORDER BY 1, 2 LIMIT 1`)
+    await runOn(b, `DROP POLICY ${q(pol!.p)} ON ${q(pol!.t)}`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'policies')).toEqual([`policy public.${pol!.t}.${pol!.p}`])
+    expect(onlyB(c.report, 'policies')).toEqual([])
+  })
+
+  it('a grant removed from B', async () => {
+    const b = await copyOfB('ctl-grant')
+    const [g] = await adminQuery<{ t: string }>(ADMIN, b, `
+      SELECT c.relname AS t FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.privilege_type = 'SELECT'
+         AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'marveen_app')
+       ORDER BY 1 LIMIT 1`)
+    await runOn(b, `REVOKE SELECT ON ${q(g!.t)} FROM marveen_app`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    const keys = onlyA(c.report, 'grants')
+    expect(keys.length).toBe(1)
+    expect(keys[0]!.startsWith(`grant relation public.${g!.t} SELECT to marveen_app by`)).toBe(true)
+  })
+
+  it('a column default dropped in B', async () => {
+    const b = await copyOfB('ctl-default')
+    const [col] = await adminQuery<{ t: string; c: string }>(ADMIN, b, `
+      SELECT table_name AS t, column_name AS c FROM information_schema.columns
+       WHERE table_schema = 'public' AND column_default IS NOT NULL AND is_identity = 'NO'
+       ORDER BY 1, 2 LIMIT 1`)
+    await runOn(b, `ALTER TABLE ${q(col!.t)} ALTER COLUMN ${q(col!.c)} DROP DEFAULT`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'columns')).toEqual([`column public.${col!.t}.${col!.c}`])
+  })
+
+  it('a seed row removed from B', async () => {
+    const b = await copyOfB('ctl-seed')
+    const tables = await adminQuery<{ t: string }>(ADMIN, b, `
+      SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 1`)
+    let picked: string | undefined
+    for (const { t } of tables) {
+      // a row that another table refers to cannot go (the foreign key refuses it): the next table is tried
+      try {
+        if ((await runOn(b, `DELETE FROM ${q(t)} WHERE ctid = (SELECT ctid FROM ${q(t)} LIMIT 1)`)) === 1) {
+          picked = t
+          break
+        }
+      } catch {
+        // refused: next table
+      }
+    }
+    expect(picked, 'a table with one deletable row').toBeDefined()
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'seed-rows')).toContain(`seed public.${picked}`)
+  })
+})
+
+describe('reverse controls: something only in B is red too', () => {
+  it('an extra table in B', async () => {
+    const b = await copyOfB('ctl-extra-table')
+    await runOn(b, 'CREATE TABLE public.catcmp_extra (id integer PRIMARY KEY)')
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyB(c.report, 'tables')).toEqual(['table public.catcmp_extra'])
+  })
+
+  it('an extra grant in B', async () => {
+    const b = await copyOfB('ctl-extra-grant')
+    const [t] = await adminQuery<{ t: string }>(ADMIN, b, `
+      SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r'
+         AND NOT EXISTS (SELECT 1 FROM aclexplode(c.relacl) AS x WHERE x.grantee = 0)
+       ORDER BY 1 LIMIT 1`)
+    await runOn(b, `GRANT SELECT ON ${q(t!.t)} TO PUBLIC`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    const keys = onlyB(c.report, 'grants')
+    expect(keys.length).toBe(1)
+    expect(keys[0]!.startsWith(`grant relation public.${t!.t} SELECT to PUBLIC by`)).toBe(true)
+  })
+
+  it('a seed row only in B, in a table that is empty in A', async () => {
+    const tables = await adminQuery<{ t: string }>(ADMIN, A, `
+      SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 1`)
+    const empty: string[] = []
+    for (const { t } of tables) {
+      const rows = await adminQuery<{ x: number }>(ADMIN, A, `SELECT 1 AS x FROM ${q(t)} LIMIT 1`)
+      if (rows.length === 0) empty.push(t)
+    }
+    expect(empty.length, 'an empty table in A').toBeGreaterThan(0)
+    const b = await copyOfB('ctl-extra-row')
+    let picked: string | undefined
+    for (const t of empty) {
+      // every NOT NULL column without a default gets a value of its type; a table with a type not listed here is skipped
+      const need = await adminQuery<{ col: string; typ: string }>(ADMIN, A, `
+        SELECT a.attname AS col, format_type(a.atttypid, a.atttypmod) AS typ
+          FROM pg_attribute a
+         WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
+           AND a.attnotnull AND a.attidentity = '' AND a.attgenerated = ''
+           AND NOT EXISTS (SELECT 1 FROM pg_attrdef d WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum)
+         ORDER BY a.attnum`, [`public.${q(t)}`])
+      const values = need.map((n) => valueFor(n.typ))
+      if (values.includes(undefined)) continue
+      const cols = need.map((n) => q(n.col)).join(', ')
+      const sql = need.length === 0
+        ? `INSERT INTO ${q(t)} DEFAULT VALUES`
+        : `INSERT INTO ${q(t)} (${cols}) VALUES (${values.join(', ')})`
+      try {
+        if ((await runOn(b, sql)) === 1) {
+          picked = t
+          break
+        }
+      } catch {
+        // a check, a foreign key or a trigger refuses the row: next empty table
+      }
+    }
+    expect(picked, 'an empty table in A that takes a default row').toBeDefined()
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyB(c.report, 'seed-rows')).toContain(`seed public.${picked}`)
+    expect(onlyA(c.report, 'seed-rows').filter((k) => k === `seed public.${picked}`)).toEqual([])
+  })
+})
+
+describe('partitions: a month boundary is no difference (rule P1)', () => {
+  const PARENT = `CREATE TABLE public.catcmp_ev (id integer NOT NULL, at date NOT NULL, PRIMARY KEY (id, at)) PARTITION BY RANGE (at)`
+  // the declared emptiness of `partitions` is wrong for a database that has a partition: the comparison of these cells
+  // lifts it for that one section, and the first cell shows that the declaration itself is refused
+  const withPartitions = { ...EXPECTED_EMPTY, partitions: undefined }
+
+  it('December on A and January on B compare the same (the declared emptiness is refused on A)', async () => {
+    const a2 = await cloneDb(ADMIN, A, 'ctl-part-a')
+    made.push(a2)
+    const b2 = await cloneDb(ADMIN, B, 'ctl-part-b')
+    made.push(b2)
+    await runOn(a2, PARENT)
+    await runOn(a2, `CREATE TABLE public.catcmp_ev_2026_12 PARTITION OF public.catcmp_ev FOR VALUES FROM ('2026-12-01') TO ('2027-01-01')`)
+    await runOn(b2, PARENT)
+    await runOn(b2, `CREATE TABLE public.catcmp_ev_2027_01 PARTITION OF public.catcmp_ev FOR VALUES FROM ('2027-01-01') TO ('2027-02-01')`)
+
+    const declared = await compareDatabases(at(a2), at(b2))
+    expect(declared.report.ok).toBe(false)
+    expect(declared.report.problems.join('\n')).toContain('section partitions is declared empty')
+
+    const lifted = await compareDatabases(at(a2), at(b2), { expectedEmpty: withPartitions })
+    expect(lifted.report.problems).toEqual([])
+    expect(lifted.report.ok).toBe(true)
+  })
+
+  it('an extra partition on B is red, and the report names the normalized partition', async () => {
+    const a2 = await cloneDb(ADMIN, A, 'ctl-part-a2')
+    made.push(a2)
+    const b3 = await cloneDb(ADMIN, B, 'ctl-part-b3')
+    made.push(b3)
+    await runOn(a2, PARENT)
+    await runOn(a2, `CREATE TABLE public.catcmp_ev_2026_12 PARTITION OF public.catcmp_ev FOR VALUES FROM ('2026-12-01') TO ('2027-01-01')`)
+    await runOn(b3, PARENT)
+    await runOn(b3, `CREATE TABLE public.catcmp_ev_2027_01 PARTITION OF public.catcmp_ev FOR VALUES FROM ('2027-01-01') TO ('2027-02-01')`)
+    await runOn(b3, `CREATE TABLE public.catcmp_ev_2027_02 PARTITION OF public.catcmp_ev FOR VALUES FROM ('2027-02-01') TO ('2027-03-01')`)
+
+    const c = await compareDatabases(at(a2), at(b3), { expectedEmpty: withPartitions })
+    expect(c.report.ok).toBe(false)
+    const part = c.report.sections.find((s) => s.section === 'partitions')!
+    expect(part.onlyA).toEqual([])
+    expect(part.onlyB).toEqual([
+      { key: 'partition public.catcmp_ev public.catcmp_ev_<period>', value: "FOR VALUES FROM ('<date>') TO ('<date>')", count: 1 },
+    ])
+  })
+})
+
+describe('reading and the command line', () => {
+  it('a wrong password is reported without the password or the URL', async () => {
+    const bad = new URL(at(B))
+    bad.password = 'wrong-pw-catcmp-7'
+    const badUrl = bad.toString()
+    let message = ''
+    try {
+      await compareDatabases(badUrl, at(B))
+    } catch (err) {
+      message = (err as Error).message
+    }
+    expect(message.length).toBeGreaterThan(0)
+    expect(message).not.toContain('wrong-pw-catcmp-7')
+    expect(message).not.toContain(badUrl)
+    expect(message).not.toContain(REAL_PASSWORD)
+  })
+
+  it('the command line: no connection strings is exit 2', () => {
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    const r = spawnSync('npx', ['tsx', script], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: '', CATALOG_COMPARE_B_URL: '' },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+    expect(r.status).toBe(2)
+  })
+
+  it('the command line on A = B: exit 0, RESULT OK, and the output carries neither the password nor the URL', () => {
+    expect(REAL_PASSWORD.length).toBeGreaterThan(0)
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    const r = spawnSync('npx', ['tsx', script], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: at(A), CATALOG_COMPARE_B_URL: at(B) },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(0)
+    expect(r.stdout).toContain('RESULT: OK')
+    expect(out).not.toContain(REAL_PASSWORD)
+    expect(out).not.toContain(ADMIN)
+  }, 120_000)
+})

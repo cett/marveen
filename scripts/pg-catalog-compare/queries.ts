@@ -266,7 +266,8 @@ const SQL_PARTITIONS = `
       JOIN pg_class c ON c.oid = i.inhparent
       JOIN pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_namespace cn ON cn.oid = ch.relnamespace
-     WHERE ch.relispartition AND ${NS.replace(/n\.nspname/g, 'cn.nspname')} AND ${notExt('pg_class', 'ch.oid')}`
+     WHERE ch.relispartition AND ch.relkind IN ('r', 'p', 'f')
+       AND ${NS.replace(/n\.nspname/g, 'cn.nspname')} AND ${notExt('pg_class', 'ch.oid')}`
 
 const SQL_TABLES_FOR_SEEDS = `
     SELECT n.nspname AS s, c.relname AS t, c.oid::text AS oid, c.relkind AS k
@@ -274,10 +275,14 @@ const SQL_TABLES_FOR_SEEDS = `
      WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${NS} AND ${notExt('pg_class', 'c.oid')}
      ORDER BY 1, 2`
 
-const SQL_TIMESTAMP_COLUMNS = `
+// Rule T1: a timestamp column, or an integer column named as a time (_at, _ms, _time, _epoch, or `at`), is not hashed:
+// the chain stores its times as epoch numbers, and they are set at insert time.
+const SQL_TIME_COLUMNS = `
     SELECT a.attname AS col FROM pg_attribute a
      WHERE a.attrelid = $1::oid AND a.attnum > 0 AND NOT a.attisdropped
-       AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype)
+       AND (a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype)
+            OR (a.atttypid IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+                AND (a.attname ~ '_(at|ms|time|epoch)$' OR a.attname = 'at')))
      ORDER BY a.attnum`
 
 const SQL_CHILD_COUNT = `
@@ -285,12 +290,14 @@ const SQL_CHILD_COUNT = `
      WHERE c.relispartition AND c.relkind IN ('r', 'p', 'f') AND ${NS}`
 
 export interface ReadingNotes {
-  /** rule T1: timestamp columns left out of the seed-row hashes (qualified names) */
-  timestampColumnsExcluded: string[]
+  /** rule T1: time columns left out of the seed-row hashes (qualified names) */
+  timeColumnsExcluded: string[]
   /** partition children, which are compared through `partitions` only */
   partitionChildren: number
   /** tables whose rows were read for `seed-rows` */
   seedTables: number
+  /** rows read for `seed-rows`, all tables together (per-table counts are not printed: the content is not shown) */
+  seedRows: number
 }
 
 export interface DatabaseReading {
@@ -353,6 +360,9 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
   }
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    // Row-level security would otherwise filter the rows read here, silently, for a role that is not the owner: with it
+    // off, PostgreSQL raises an error on a table whose policy would apply, and the run fails instead of comparing part of a table.
+    await client.query('SET LOCAL row_security = off')
     const ro = (await client.query<{ transaction_read_only: string }>('SHOW transaction_read_only')).rows[0]?.transaction_read_only
     if (ro !== 'on') throw new Error('the reading transaction is not read-only: refusing to read')
 
@@ -369,7 +379,7 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
     const seedRows: CatalogRow[] = []
     const tables = await client.query<{ s: string; t: string; oid: string; k: string }>(SQL_TABLES_FOR_SEEDS)
     for (const tbl of tables.rows) {
-      const ts = await client.query<{ col: string }>(SQL_TIMESTAMP_COLUMNS, [tbl.oid])
+      const ts = await client.query<{ col: string }>(SQL_TIME_COLUMNS, [tbl.oid])
       const cols = ts.rows.map((r) => r.col)
       for (const col of cols) excluded.push(`${tbl.s}.${tbl.t}.${col}`)
       // a partitioned parent is read with its children's rows (plain FROM), a plain table without its inheritance children (ONLY)
@@ -385,9 +395,10 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
       reading: reading as CatalogReading,
       transactionReadOnly: ro,
       notes: {
-        timestampColumnsExcluded: excluded.sort(),
+        timeColumnsExcluded: excluded.sort(),
         partitionChildren: Number(children.rows[0]?.n ?? 0),
         seedTables: tables.rows.length,
+        seedRows: seedRows.length,
       },
     }
   } catch (err) {
