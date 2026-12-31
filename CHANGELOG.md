@@ -17,7 +17,8 @@ Earlier entries are in the git history of this file.
 
 ### Running API deprecations
 
-- **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2026-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
+- **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2027-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
+- **[API]** The former main agent routes `/api/marveen` and `/api/v1/marveen` (with everything under them) are deprecated; use `/api/v1/main-agent`. Sunset: 2027-12-31.
 - **[API]** On `GET /api/v1/memories` the `agent_id` query parameter is deprecated; use `agent`.
 - **[API]** On `POST /api/v1/memories` the `tier` body field is deprecated; use `category`.
 
@@ -40,6 +41,16 @@ Earlier entries are in the git history of this file.
 - **[Fix]** On macOS the Telegram and Discord steps called helpers that were not defined, so the installer stopped there. The helpers now live in `install-lang.sh`.
 - **[Fix]** A re-run keeps `BRAND_NAME`, `SERVICE_ID` and `WEB_PORT` that the `.env` already has. `WEB_PORT` precedence: `--port` or the env var, then the `.env` value, then 3420. A value that is not a port number is refused with a message.
 - **[Fix]** Under `DEBUG=1` the Linux installer no longer traces the Claude auth values.
+
+### The main agent routes and browser storage drop the former product name
+
+- **[API]** The main agent routes are now `/api/v1/main-agent` (and `/api/main-agent`). `/api/marveen` and everything under it stays as a deprecated alias with the `Deprecation` and `Sunset` headers, in both its versioned and unversioned form. The alias is rewritten before every gate, so both names share one authentication and permission verdict. Nothing is removed. Security level: unchanged.
+- The dashboard stores its settings under `fleet.*` and the access token under `fleet-dashboard-token`. A value saved under the former key is still read; the first write moves it and removes the old key, and signing out removes both, so an old token cannot come back.
+- An uploaded main agent avatar is written under the new file name; a file saved under the former name is still found.
+
+### The legacy `/api/*` alias stays until the end of 2027
+
+- **[API]** The Sunset date of the legacy `/api/<resource>` alias moves from 31 December 2026 to `Fri, 31 Dec 2027 23:59:59 GMT`: fleet scripts and skills still call it. Nothing is removed, and `/api/v1/<resource>` stays the canonical form.
 
 ### Remote-access and mail identifiers: new names written, old names still read
 

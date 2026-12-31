@@ -7465,11 +7465,27 @@ paths:
                     description: Admin-only. Omitted for non-admin callers.
                     type: integer
 
+  /main-agent:
+    get:
+      tags: [internal]
+      operationId: getMainAgent
+      summary: System info and runtime settings of the main agent
+      x-internal: true
+      responses:
+        "200":
+          description: System info
+          content:
+            application/json:
+              schema:
+                type: object
+
   /marveen:
     get:
       tags: [internal]
       operationId: getSystemInfo
-      summary: System info and runtime settings
+      summary: Former name of /main-agent
+      description: Deprecated alias of `/main-agent`, answered by the same handler behind the same permissions.
+      deprecated: true
       x-internal: true
       responses:
         "200":

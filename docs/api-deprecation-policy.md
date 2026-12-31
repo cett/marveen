@@ -15,7 +15,7 @@ three RFC 8594 response headers:
 
 ```
 Deprecation: true
-Sunset: Wed, 31 Dec 2026 23:59:59 GMT
+Sunset: Fri, 31 Dec 2027 23:59:59 GMT
 Link: </api/v1>; rel="successor-version"
 ```
 
@@ -29,7 +29,8 @@ place to update when extending the window.
 
 | Legacy alias        | Sunset date        | Status       |
 |---------------------|--------------------|--------------|
-| `/api/*` (no ver.)  | 2026-12-31         | Deprecated   |
+| `/api/*` (no ver.)  | 2027-12-31         | Deprecated   |
+| `/api/marveen*`     | 2027-12-31         | Deprecated, use `/api/v1/main-agent` |
 
 **Minimum deprecation window: 6 months** from the date the successor version
 is published and the `Deprecation` header first appears in responses.
@@ -94,7 +95,7 @@ Entry shape for a deprecation:
 ### Changed
 
 - **[API]** Deprecate `/api/<resource>` (legacy alias) -- use `/api/v1/<resource>`.
-  Sunset: 2026-12-31. Responses carry RFC 8594 Deprecation + Sunset headers.
+  Sunset: 2027-12-31. Responses carry RFC 8594 Deprecation + Sunset headers.
 ```
 
 Entry shape for a removal:
@@ -102,7 +103,7 @@ Entry shape for a removal:
 ```markdown
 ### Removed
 
-- **[API]** Remove deprecated `/api/<resource>` legacy alias (Sunset was 2026-12-31).
+- **[API]** Remove deprecated `/api/<resource>` legacy alias (Sunset was 2027-12-31).
 ```
 
 ---

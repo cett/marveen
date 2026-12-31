@@ -152,7 +152,7 @@ describe('GET /api/schedules/agents', () => {
     expect(handled).toBe(true)
     expect(out.status).toBe(200)
     const agents = out.body as unknown as Array<{ name: string; label: string; avatar: string }>
-    expect(agents[0]).toEqual({ name: 'jarvis', label: 'Jarvis', avatar: '/api/marveen/avatar' })
+    expect(agents[0]).toEqual({ name: 'jarvis', label: 'Jarvis', avatar: '/api/main-agent/avatar' })
     expect(agents[1]).toEqual({ name: 'agent-b', label: 'agent-b', avatar: '/api/agents/agent-b/avatar' })
     expect(agents[2]).toEqual({ name: 'agent-c', label: 'agent-c', avatar: '/api/agents/agent-c/avatar' })
   })

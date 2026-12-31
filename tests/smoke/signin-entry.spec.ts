@@ -14,7 +14,7 @@ import { test, expect, type APIRequestContext } from '@playwright/test'
 const TOKEN = process.env.DASHBOARD_TOKEN || ''
 const USER = process.env.DASHBOARD_TEST_USER || ''
 const PASSWORD = process.env.DASHBOARD_TEST_PASSWORD || ''
-const KEY = 'marveen-dashboard-token'
+const KEY = 'fleet-dashboard-token'
 
 async function issueCode(request: APIRequestContext): Promise<string> {
   const r = await request.post('/api/admin/browser-enroll-codes', { headers: { Authorization: `Bearer ${TOKEN}` } })

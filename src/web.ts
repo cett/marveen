@@ -21,7 +21,7 @@ import { answerRlsRefusal } from './web/rls-refusal-response.js'
 import { answerSkillContentRefused } from './web/skill-content-response.js'
 import { dispatchBehindAdminScopeGuard } from './web/admin-scope-guard.js'
 import { detectLanIp } from './web/network-info.js'
-import { normalizePath, applyDeprecationHeaders } from './web/routes/versioning.js'
+import { applyDeprecationHeaders } from './web/routes/versioning.js'
 import { instrumentHttpRequest, assignRequestTrace, type HttpTrust } from './otel-http.js'
 import { AGENTS_BASE_DIR, listAgentNames } from './web/agent-config.js'
 import { backfillQuarantineReaders } from './web/quarantine-backfill.js'
@@ -81,7 +81,7 @@ import { tryHandleAgentsSkills } from './web/routes/agents-skills.js'
 import { tryHandleSkills } from './web/routes/skills.js'
 import { tryHandleAgents } from './web/routes/agents.js'
 import { tryHandleClaudePlans } from './web/routes/claude-plans.js'
-import { tryHandleMarveen } from './web/routes/marveen.js'
+import { tryHandleMarveen, normalizeRequestPath } from './web/routes/marveen.js'
 import { tryHandleRecall } from './web/routes/recall.js'
 import { tryHandleBackgroundTasks, sweepOrphanedBackgroundTasks } from './web/routes/background-tasks.js'
 import { tryHandleOverview } from './web/routes/overview.js'
@@ -260,7 +260,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
 
   const handleRequest = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || '/', `http://localhost:${port}`)
-    const { path, deprecated, apiVersion } = normalizePath(url.pathname)
+    const { path, deprecated, apiVersion } = normalizeRequestPath(url.pathname)
     const method = req.method || 'GET'
 
     // HTTP server telemetry (OTel H6a): the duration of every request with a route TEMPLATE, a span for the slow and
@@ -698,7 +698,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
   // channel-coordinator 409 cooldown hysteresis). That fix and this one are
   // complementary -- both 409 vectors must be addressed.
 
-  // Warm the main agent's bot username cache so /api/marveen returns @username on
+  // Warm the main agent's bot username cache so /api/main-agent returns @username on
   // the first dashboard load. Re-fetched lazily otherwise.
   refreshMarveenBotUsername().catch(() => {})
 

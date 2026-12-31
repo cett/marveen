@@ -1,11 +1,12 @@
 // ES module imports (issue #3 modularization). app.js is type="module".
+import { storageGet, storageRemove, storageSet } from './modules/storage.js'
 import { showToast } from './modules/toast.js'
 import { t, setLang, getLang, onLangChange } from './modules/i18n.js'
 import { registerPage, registerAlias, switchPage, boot, renderNav, renderStaticI18n, setPageSwitchHook, setPageGuard, getCurrentPage } from './modules/app-core.js'
 import { loadKanban, startKanbanRefresh, stopKanbanRefresh, initKanban, kanbanState } from './modules/kanban.js'
 import { wireKanbanColumnDnD, wireKanbanCardTouchDnD } from './modules/kanban-dnd.js'
 import {
-  initAgents, loadAgents, startAgentsBusyPoll, stopAgentsBusyPoll, openMarveenDetail,
+  initAgents, loadAgents, startAgentsBusyPoll, stopAgentsBusyPoll, openMainAgentDetail,
   setAgentsView, getAgentsActiveView, setAgentsActiveView, hideAgentsLiveView,
   getFederatedPeerStatus, setFederatedPeerStatus, federatedAgentEntries,
   avatarBust, agentApiName, populateAvatarGrid, loadAvailableModels,
@@ -65,17 +66,17 @@ function closeModal(overlay) {
 // fetch as a Bearer header so the server lets us through. A browser that already holds a token
 // (or arrives with a legacy ?token=XXX link) keeps working the same way.
 
-// The main (channels) agent's real id. The backend /api/marveen route returns
-// the configured MAIN_AGENT_ID (NOT the literal "marveen") in window._marveen;
+// The main (channels) agent's real id. The backend /api/v1/main-agent route returns
+// the configured MAIN_AGENT_ID (NOT the literal "marveen") in window._mainAgent;
 // use this everywhere an agent id is sent to /api/agents/... or compared to a
 // fleet name, so the dashboard works on non-"marveen" installs. Falls back to
-// "marveen" only before /api/marveen has resolved (or on a legacy backend).
+// "marveen" only before /api/v1/main-agent has resolved (or on a legacy backend).
 function mainAgentId() {
-  return window._marveen?.agentId || 'marveen'
+  return window._mainAgent?.agentId || 'marveen'
 }
 
 (() => {
-  const TOKEN_KEY = 'marveen-dashboard-token'
+  const TOKEN_KEY = 'fleet-dashboard-token'
   const urlParams = new URLSearchParams(window.location.search)
   const urlToken = urlParams.get('token')
   // Keep the token in memory for the whole session in addition to localStorage.
@@ -104,10 +105,10 @@ function mainAgentId() {
     urlTokenPromise = adoptUrlTokenUnlessSession({ token: urlToken, probeStatus: probeCookieStatus }).then((token) => {
       if (!token) return
       sessionToken = token
-      try { localStorage.setItem(TOKEN_KEY, token) } catch { /* storage blocked */ }
+      try { storageSet(TOKEN_KEY, token) } catch { /* storage blocked */ }
     })
   } else {
-    try { sessionToken = localStorage.getItem(TOKEN_KEY) || '' } catch { /* storage blocked */ }
+    try { sessionToken = storageGet(TOKEN_KEY) || '' } catch { /* storage blocked */ }
   }
 
   // Trades a one-time enrollment code for this browser's own token. Resolves to the token, or ''
@@ -143,10 +144,10 @@ function mainAgentId() {
     }).then((token) => {
       if (!token) return
       sessionToken = token
-      try { localStorage.setItem(TOKEN_KEY, token) } catch { /* storage blocked */ }
+      try { storageSet(TOKEN_KEY, token) } catch { /* storage blocked */ }
     })
   }
-  window.__marveenEnrollWithCode = enrollWithCode
+  window.__fleetEnrollWithCode = enrollWithCode
 
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : String(input))
@@ -159,7 +160,7 @@ function mainAgentId() {
       if (urlTokenPromise) await urlTokenPromise
       if (enrollPromise) await enrollPromise
       let token = sessionToken
-      if (!token) { try { token = localStorage.getItem(TOKEN_KEY) } catch { token = '' } }
+      if (!token) { try { token = storageGet(TOKEN_KEY) } catch { token = '' } }
       if (token) {
         init = init || {}
         const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined))
@@ -172,10 +173,10 @@ function mainAgentId() {
       // Token missing, wrong, or revoked. Wipe and prompt once per page load.
       // Keep a URL-provided session token so a transient 401 does not lock out
       // a session whose localStorage copy was purged.
-      try { localStorage.removeItem(TOKEN_KEY) } catch { /* storage blocked */ }
+      try { storageRemove(TOKEN_KEY) } catch { /* storage blocked */ }
       if (!urlToken) sessionToken = ''
-      if (!window.__marveenAuthPrompted) {
-        window.__marveenAuthPrompted = true
+      if (!window.__fleetAuthPrompted) {
+        window.__fleetAuthPrompted = true
         handleAuthFailure()
       }
     }
@@ -256,7 +257,7 @@ function mainAgentId() {
           // in-memory copy used first (line 97); localStorage is the persisted
           // fallback -- both must be cleared.
           sessionToken = ''
-          try { localStorage.removeItem(TOKEN_KEY) } catch { /* storage blocked */ }
+          try { storageRemove(TOKEN_KEY) } catch { /* storage blocked */ }
           window.location.reload(); return
         }
         if (r.status === 429) {
@@ -285,7 +286,7 @@ function mainAgentId() {
   function showStandaloneTokenPrompt(tokenKey) {
     if (document.getElementById('mv-token-overlay')) return
     // Lang files are not yet loaded here; use a local inline lookup so EN mode works.
-    const _lang = localStorage.getItem('marveen.lang') || 'hu'
+    const _lang = storageGet('fleet.lang') || 'hu'
     const _pwa = {
       hu: {
         title: 'Hozzáférés szükséges',
@@ -334,9 +335,9 @@ function mainAgentId() {
           const m = raw.match(/[?&#]enroll=([^&#\s]+)/)
           if (m) { try { code = decodeURIComponent(m[1]) } catch { code = m[1] } }
         }
-        const enrolled = code ? await window.__marveenEnrollWithCode(code) : ''
+        const enrolled = code ? await window.__fleetEnrollWithCode(code) : ''
         if (!enrolled) { errEl.textContent = _p.enroll_failed; return }
-        localStorage.setItem(tokenKey, enrolled)
+        storageSet(tokenKey, enrolled)
         window.location.reload()
         return
       }
@@ -355,7 +356,7 @@ function mainAgentId() {
       }
       token = token.trim()
       if (!token) { errEl.textContent = _p.empty_token; return }
-      localStorage.setItem(tokenKey, token)
+      storageSet(tokenKey, token)
       window.location.reload()
     }
     overlay.querySelector('#mv-token-save').addEventListener('click', submit)
@@ -399,10 +400,10 @@ themeToggle.addEventListener('click', () => {
 // Page lifecycle hooks are registered at the bottom of this file, just before boot().
 
 // === Collapsible sidebar groups ===
-// Open/closed state lives in localStorage (marveen.sidebarGroups) as a JSON
+// Open/closed state lives in localStorage (fleet.sidebarGroups) as a JSON
 // array of open group keys. Missing or corrupt state means everything starts
 // collapsed -- that is the designed default, not an error.
-const SIDEBAR_GROUPS_LS_KEY = 'marveen.sidebarGroups'
+const SIDEBAR_GROUPS_LS_KEY = 'fleet.sidebarGroups'
 // Declarative single source of truth for the group -> pages mapping. The markup
 // order is only the default snapshot: at boot the static links are re-parented
 // into their group containers per this map, so regrouping a page (say, moving
@@ -435,7 +436,7 @@ SIDEBAR_GROUPS.forEach((def) => {
 
 function loadSidebarGroupState() {
   try {
-    const arr = JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_LS_KEY))
+    const arr = JSON.parse(storageGet(SIDEBAR_GROUPS_LS_KEY))
     return Array.isArray(arr) ? arr.filter((k) => typeof k === 'string') : []
   } catch { return [] }
 }
@@ -448,7 +449,7 @@ function setSidebarGroupOpen(groupEl, open, persist = true) {
     const key = groupEl.dataset.group
     const state = loadSidebarGroupState().filter((k) => k !== key)
     if (open) state.push(key)
-    try { localStorage.setItem(SIDEBAR_GROUPS_LS_KEY, JSON.stringify(state)) } catch {}
+    try { storageSet(SIDEBAR_GROUPS_LS_KEY, JSON.stringify(state)) } catch {}
   }
 }
 
@@ -533,7 +534,7 @@ const esc = escapeHtml
 // loadOverview, formatRelative, fmtTokensShort moved to web/modules/overview.js (S-13a)
 
 // Brand mark + product-brand chrome: pull the configured brand from
-// /api/marveen and apply it to the dashboard chrome (tab title, mobile topbar,
+// /api/v1/main-agent and apply it to the dashboard chrome (tab title, mobile topbar,
 // sidebar name, updates subtitle). brandName is the product/system name and is
 // distinct from the main agent's display name; the backend defaults brandName to
 // BOT_NAME, so a brand-unaware install keeps showing the agent name. If the
@@ -541,12 +542,12 @@ const esc = escapeHtml
 async function initSidebarBrand() {
   try {
     const img = document.createElement('img')
-    img.src = '/api/marveen/avatar' + avatarBust()
+    img.src = '/api/v1/main-agent/avatar' + avatarBust()
     img.onload = () => {
       const mark = document.getElementById('sidebarBrandMark')
       if (mark) { mark.textContent = ''; mark.appendChild(img) }
     }
-    const res = await fetch('/api/marveen')
+    const res = await fetch('/api/v1/main-agent')
     if (res.ok) {
       const m = await res.json()
       const brand = m.brandName || m.name
@@ -1128,7 +1129,7 @@ if (document.readyState !== 'loading') boot();
   const closeBtn = document.getElementById('mobileLoginClose')
 
   async function render() {
-    const token = localStorage.getItem('marveen-dashboard-token')
+    const token = storageGet('fleet-dashboard-token')
     if (!token) {
       qrBox.innerHTML = `<p class="muted">${t('mobile_login.no_token')}</p>`
       return

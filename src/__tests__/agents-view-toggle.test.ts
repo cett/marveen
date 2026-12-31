@@ -31,7 +31,7 @@ const installDom = () => {
     getElementById: (id: string) => el(id), querySelector: () => null, querySelectorAll: () => [], createElement: () => makeEl('created'),
     addEventListener() {}, removeEventListener() {}, body: makeEl('body'), documentElement: makeEl('html'), readyState: 'complete',
   })
-  vi.stubGlobal('window', { _marveen: { agentId: 'agent-main', name: 'Main' }, addEventListener() {}, location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
+  vi.stubGlobal('window', { _mainAgent: { agentId: 'agent-main', name: 'Main' }, addEventListener() {}, location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   vi.stubGlobal('navigator', { language: 'en', clipboard: {} })

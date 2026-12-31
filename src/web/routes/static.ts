@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { serveFile, MIME } from '../http-helpers.js'
-import { PROJECT_ROOT, STORE_DIR, BRAND_NAME } from '../../config.js'
+import { PROJECT_ROOT, BRAND_NAME } from '../../config.js'
+import { findMainAgentAvatar } from '../main-agent-avatar.js'
 import type { RouteContext } from './types.js'
 
 // Substitute the configured brand into the PWA manifest's user-visible fields
@@ -102,13 +103,10 @@ function serveIndexHtml(ctx: RouteContext, webDir: string): void {
 }
 
 // Resolve the stored main-agent avatar's MIME type (null if none stored, so we
-// keep the static fallback icons). Mirrors the /api/marveen/avatar route's
-// extension probe order.
+// keep the static fallback icons). Same file as the /api/main-agent/avatar route serves.
 function detectAvatarType(): string | null {
-  for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
-    if (existsSync(join(STORE_DIR, `marveen-avatar${ext}`))) return MIME[ext]
-  }
-  return null
+  const stored = findMainAgentAvatar()
+  return stored ? MIME[extname(stored)] : null
 }
 
 function escapeAttr(s: string): string {
@@ -128,7 +126,7 @@ export async function tryHandleStatic(ctx: RouteContext, webDir: string): Promis
     // Brand the manifest (name/short_name -> BRAND_NAME, byte-preserving for the
     // shipped default via buildManifest) and, when a main-agent avatar is stored,
     // repoint the install icons at the live avatar so the home-screen / PWA icon
-    // matches the browser favicon (<link rel="icon" href="/api/marveen/avatar">).
+    // matches the browser favicon (<link rel="icon" href="/api/v1/main-agent/avatar">).
     // The declared icon MIME type is detected from the stored file -- Chrome drops
     // icons whose type lies. Falls back to the static manifest if anything fails.
     try {
@@ -140,8 +138,8 @@ export async function tryHandleStatic(ctx: RouteContext, webDir: string): Promis
       } else {
         const manifest = JSON.parse(branded)
         manifest.icons = [
-          { src: '/api/marveen/avatar', sizes: '192x192', type: avatarType, purpose: 'any' },
-          { src: '/api/marveen/avatar', sizes: '512x512', type: avatarType, purpose: 'any' },
+          { src: '/api/v1/main-agent/avatar', sizes: '192x192', type: avatarType, purpose: 'any' },
+          { src: '/api/v1/main-agent/avatar', sizes: '512x512', type: avatarType, purpose: 'any' },
         ]
         res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' })
         res.end(JSON.stringify(manifest))

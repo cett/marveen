@@ -1,8 +1,8 @@
-import { existsSync, unlinkSync, copyFileSync, writeFileSync } from 'node:fs'
+import { existsSync, copyFileSync, writeFileSync } from 'node:fs'
 import { NON_ADMIN_MARVEEN_FIELDS, pickFields } from '../non-admin-views.js'
 import { join, extname } from 'node:path'
 import {
-  PROJECT_ROOT, STORE_DIR, MAIN_AGENT_ID, CHANNEL_PROVIDER,
+  PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER,
   currentBotName, currentBrandName, currentOwnerName,
 } from '../../config.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
@@ -18,12 +18,30 @@ import { readActiveModelFromProjectDir, readContextTokensFromProjectDir } from '
 import { readAutoRestartConfig } from '../auto-restart-store.js'
 import { logger } from '../../logger.js'
 import type { RouteContext } from './types.js'
+import { findMainAgentAvatar, mainAgentAvatarTarget, removeMainAgentAvatar } from '../main-agent-avatar.js'
+import { normalizePath, type NormalizedPath } from './versioning.js'
+
+const MAIN_AGENT_API = '/api/main-agent'
+/** The former name of the main agent routes, kept as a deprecated alias. */
+const LEGACY_MAIN_AGENT_API = '/api/marveen'
+
+/**
+ * normalizePath() plus the former name of the main agent routes. web.ts runs it BEFORE every gate, so the old and
+ * the new name are one path for the auth gate, the permission table and the handlers, and cannot get different
+ * verdicts. The old name is marked deprecated in both its versioned and unversioned form.
+ */
+export function normalizeRequestPath(rawPath: string): NormalizedPath {
+  const normalized = normalizePath(rawPath)
+  const { path } = normalized
+  if (path !== LEGACY_MAIN_AGENT_API && !path.startsWith(LEGACY_MAIN_AGENT_API + '/')) return normalized
+  return { ...normalized, path: MAIN_AGENT_API + path.slice(LEGACY_MAIN_AGENT_API.length), deprecated: true }
+}
 
 function getActiveMarveenModel(): string {
   return readActiveModelFromProjectDir(PROJECT_ROOT) ?? 'unknown'
 }
 
-// Pure identity-core of the /api/marveen payload: the brand-relevant fields the
+// Pure identity-core of the /api/main-agent payload: the brand-relevant fields the
 // dashboard chrome + agent routing depend on. Extracted so the mapping (display
 // name -> name, product brand -> brandName, canonical id -> agentId) is provable
 // for any non-default identity, independent of the route's file I/O.
@@ -51,7 +69,7 @@ export function buildMarveenIdentityCore(
 export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promise<boolean> {
   const { req, res, path, method } = ctx
 
-  if (path === '/api/marveen' && method === 'GET') {
+  if (path === '/api/main-agent' && method === 'GET') {
     const claudeMd = readFileOr(join(PROJECT_ROOT, 'CLAUDE.md'), '')
     const soulMd = readFileOr(join(PROJECT_ROOT, 'SOUL.md'), '')
     const mcpJson = readFileOr(join(PROJECT_ROOT, '.mcp.json'), '')
@@ -147,12 +165,12 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
   // edited from the filesystem or via a Telegram request to the main agent itself,
   // not through the dashboard. A leaked dashboard token would otherwise allow
   // remote identity rewrite of the live agent.
-  if (path === '/api/marveen' && method === 'PUT') {
+  if (path === '/api/main-agent' && method === 'PUT') {
     json(res, { ok: true, readonly: true })
     return true
   }
 
-  if (path === '/api/marveen/restart' && method === 'POST') {
+  if (path === '/api/main-agent/restart' && method === 'POST') {
     // A manual restart does not cut a running turn. A stuck main agent can read busy for good, so only an
     // explicit {"force": true} body skips the gate (logged); the dashboard button sends no body.
     if (wantsForceRestart(await readBody(req))) {
@@ -171,29 +189,24 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     return true
   }
 
-  if (path === '/api/marveen/avatar' && method === 'GET') {
+  if (path === '/api/main-agent/avatar' && method === 'GET') {
     // Avatars are ~1MB each and rarely change: let browsers reuse them for an
     // hour without a round-trip (an avatar swapped in another session shows up
     // after at most 1h, then ETag revalidation; the swapping session itself
     // busts via the frontend avatar epoch).
-    for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
-      const p = join(STORE_DIR, `marveen-avatar${ext}`)
-      if (existsSync(p)) { serveFile(req, res, p, { cacheSeconds: 3600 }); return true }
-    }
+    const stored = findMainAgentAvatar()
+    if (stored) { serveFile(req, res, stored, { cacheSeconds: 3600 }); return true }
     const fallback = join(webDir, 'avatars', '01_robot.png')
     if (existsSync(fallback)) { serveFile(req, res, fallback, { cacheSeconds: 3600 }); return true }
     res.writeHead(404); res.end()
     return true
   }
 
-  if (path === '/api/marveen/avatar' && method === 'POST') {
+  if (path === '/api/main-agent/avatar' && method === 'POST') {
     const body = await readBody(req)
     const contentType = req.headers['content-type'] || ''
 
-    for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
-      const p = join(STORE_DIR, `marveen-avatar${ext}`)
-      if (existsSync(p)) unlinkSync(p)
-    }
+    removeMainAgentAvatar()
 
     if (contentType.includes('application/json')) {
       const { galleryAvatar } = JSON.parse(body.toString()) as { galleryAvatar: string }
@@ -204,13 +217,13 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       }
       const srcPath = join(webDir, 'avatars', galleryAvatar)
       if (!existsSync(srcPath)) { json(res, { error: 'not_found', hint: 'Avatar not found' }, 404); return true }
-      const destPath = join(STORE_DIR, `marveen-avatar${extname(galleryAvatar) || '.png'}`)
+      const destPath = mainAgentAvatarTarget(extname(galleryAvatar))
       copyFileSync(srcPath, destPath)
       sendMarveenAvatarChange(destPath).catch(() => {})
     } else {
       const { file } = parseMultipart(body, contentType)
       if (!file) { json(res, { error: 'required', field: 'file', hint: 'No file uploaded' }, 400); return true }
-      const destPath = join(STORE_DIR, `marveen-avatar${extname(file.name) || '.png'}`)
+      const destPath = mainAgentAvatarTarget(extname(file.name))
       writeFileSync(destPath, file.data)
       sendMarveenAvatarChange(destPath).catch(() => {})
     }

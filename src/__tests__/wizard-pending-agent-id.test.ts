@@ -7,7 +7,7 @@ import { join } from 'node:path'
 //
 // Cause, traced through the code: the wizard asks mainAgentId(), which falls
 // back to the literal 'marveen' until /api/marveen has populated
-// window._marveen. On a renamed install that literal is NOT the main agent, so
+// window._mainAgent. On a renamed install that literal is NOT the main agent, so
 // the backend takes its sub-agent branch (agents.ts: name !== MAIN_AGENT_ID &&
 // !existsSync(agentDir(name))) and answers 404 -- which the wizard then parsed
 // as a body and turned into an empty list. The Channel view uses the selected
@@ -54,16 +54,16 @@ function loadPendingBlock(): string {
 describe('PAIRAPPROVE1: the wizard resolves the real agent id before asking', () => {
   it('the boot-race guard still exists and is what we reuse', () => {
     // Fork: the guard is inlined in loadPending (no separate ensureMarveenLoaded),
-    // using the same window._marveen?.agentId check as the upstream guard.
-    expect(APP).toContain("if (!window._marveen?.agentId)")
+    // using the same window._mainAgent?.agentId check as the upstream guard.
+    expect(APP).toContain("if (!window._mainAgent?.agentId)")
     // it must remain a no-op once the id is known, or every poll refetches
-    expect(loadPendingBlock()).toMatch(/if \(!window\._marveen\?\.agentId\)/)
+    expect(loadPendingBlock()).toMatch(/if \(!window\._mainAgent\?\.agentId\)/)
   })
 
   it('awaits the guard BEFORE fetching pending (order is the whole fix)', () => {
     const blk = loadPendingBlock()
     // Fork: guard is a synchronous if-block, not an await; check it precedes fetch
-    const guard = blk.indexOf("if (!window._marveen?.agentId)")
+    const guard = blk.indexOf("if (!window._mainAgent?.agentId)")
     const fetchAt = blk.indexOf('await fetch(')
     expect(guard, 'guard not present in loadPending').toBeGreaterThan(-1)
     expect(fetchAt).toBeGreaterThan(-1)
@@ -95,7 +95,7 @@ describe('PAIRAPPROVE1: the wizard resolves the real agent id before asking', ()
 
   it('leaves the mainAgentId fallback alone (other call sites depend on it)', () => {
     // Fork: mainAgentId() is defined in web/modules/util.js
-    expect(UTIL).toMatch(/window\._marveen\?\.agentId \|\| 'marveen'/)
+    expect(UTIL).toMatch(/window\._mainAgent\?\.agentId \|\| 'marveen'/)
   })
 
   it('keeps the expiry filter, which is correct (the plugin writes ms)', () => {

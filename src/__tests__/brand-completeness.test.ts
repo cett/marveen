@@ -164,8 +164,8 @@ describe('i18n brand tokens keep a stock install byte-identical (en)', () => {
   it('renders the original English strings with default tokens', async () => {
     const en = await loadLang('en')
     expect(substitute(en['updates.brand_subtitle'], DEFAULT_TOKENS)).toBe('Marveen version check')
-    expect(substitute(en['agents.marveen_boss'], DEFAULT_TOKENS)).toBe('Marveen Boss')
-    expect(substitute(en['agents.toast.marveen_restarted'], DEFAULT_TOKENS)).toBe('Marveen channels restarted')
+    expect(substitute(en['agents.main_agent_boss'], DEFAULT_TOKENS)).toBe('Marveen Boss')
+    expect(substitute(en['agents.toast.main_agent_restarted'], DEFAULT_TOKENS)).toBe('Marveen channels restarted')
     expect(substitute(en['agents.confirm.hard_restart'], DEFAULT_TOKENS)).toBe(
       'Hard restart the marveen-channels session. The ongoing Marveen conversation will be lost (memory is preserved). Continue?',
     )
@@ -176,7 +176,7 @@ describe('i18n brand tokens keep a stock install byte-identical (en)', () => {
 
   it('carries the brand/agent names with non-default tokens and drops Marveen', async () => {
     const en = await loadLang('en')
-    expect(substitute(en['agents.marveen_boss'], BRANDED_TOKENS)).toBe('Nova Boss')
+    expect(substitute(en['agents.main_agent_boss'], BRANDED_TOKENS)).toBe('Nova Boss')
     expect(substitute(en['updates.brand_subtitle'], BRANDED_TOKENS)).toBe('Acme version check')
     const restart = substitute(en['agents.confirm.hard_restart'], BRANDED_TOKENS)
     expect(restart).toContain('nova-channels')
@@ -191,8 +191,8 @@ describe('i18n brand tokens keep a stock install byte-identical (hu)', () => {
   it('renders the original Hungarian strings with default tokens', async () => {
     const hu = await loadLang('hu')
     expect(substitute(hu['updates.brand_subtitle'], DEFAULT_TOKENS)).toBe('Marveen verzió ellenőrzés')
-    expect(substitute(hu['agents.marveen_boss'], DEFAULT_TOKENS)).toBe('Marveen Főnök')
-    expect(substitute(hu['agents.toast.marveen_restarted'], DEFAULT_TOKENS)).toBe('Marveen channels újraindítva')
+    expect(substitute(hu['agents.main_agent_boss'], DEFAULT_TOKENS)).toBe('Marveen Főnök')
+    expect(substitute(hu['agents.toast.main_agent_restarted'], DEFAULT_TOKENS)).toBe('Marveen channels újraindítva')
     expect(substitute(hu['agents.confirm.hard_restart'], DEFAULT_TOKENS)).toBe(
       'Hard restart a marveen-channels session-ön. A folyamatban lévő Marveen beszélgetés elveszik (memória megmarad). Folytatod?',
     )
@@ -200,7 +200,7 @@ describe('i18n brand tokens keep a stock install byte-identical (hu)', () => {
 
   it('carries the brand/agent names with non-default tokens and drops Marveen', async () => {
     const hu = await loadLang('hu')
-    expect(substitute(hu['agents.marveen_boss'], BRANDED_TOKENS)).toBe('Nova Főnök')
+    expect(substitute(hu['agents.main_agent_boss'], BRANDED_TOKENS)).toBe('Nova Főnök')
     expect(substitute(hu['updates.brand_subtitle'], BRANDED_TOKENS)).toBe('Acme verzió ellenőrzés')
     expect(substitute(hu['agents.confirm.hard_restart'], BRANDED_TOKENS)).not.toMatch(/marveen/i)
   })
