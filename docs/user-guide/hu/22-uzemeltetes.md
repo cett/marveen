@@ -418,7 +418,7 @@ Az `agent-tokens check` csak olvas és tokent soha nem ír ki. Fájlonként egy 
 | `shared_mismatch` | a `store/.dashboard-token` nem az aktív `dashboard` sor hash-ét adja | `rotate-shared` (3. lépés) |
 | `shared_in_env` | `DASHBOARD_TOKEN` van az `.env`-ben vagy a környezetben; az archívum viszi az `.env`-et, a változó pedig felülírja a token-fájlt | töröld az `.env`-ből, majd `rotate-shared` |
 
-A `doctor.sh` az "Agent tokens" szakaszában ugyanezt az ellenőrzést futtatja. A hiányzó vagy elavult ágens- vagy operátor-token ott FAIL (nem figyelmeztetés): a közös tokenre már semmi nem esik vissza. Az operátor-scriptek (`fleet-safe-start`, `pre-pr-review`, `settings-verify`, `doctor.sh` és társaik) a hiányzó `store/.operator-token` esetén az `agent-tokens issue-operator` futtatását kérik: más tokent nem fogadnak el.
+A `doctor.sh` az "Agent tokens" szakaszában ugyanezt az ellenőrzést futtatja. A hiányzó vagy elavult ágens- vagy operátor-token ott FAIL (nem figyelmeztetés): a közös tokenre már semmi nem esik vissza. Az operátor-scriptek (`fleet-safe-start`, `pre-pr-review`, `doctor.sh` és társaik) a hiányzó `store/.operator-token` esetén az `agent-tokens issue-operator` futtatását kérik: más tokent nem fogadnak el.
 
 ### Visszaállítás után: a skill-fájlok újragenerálása
 
@@ -556,7 +556,7 @@ A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem
 
 ## Több gépen / multi-node
 
-Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd 25 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
+Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd 26 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
 
 ---
 

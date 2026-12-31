@@ -114,4 +114,9 @@ if [ -x "$INSTALL_DIR/scripts/doctor.sh" ]; then
   bash "$INSTALL_DIR/scripts/doctor.sh" || true
 fi
 echo ""
+# The login itself is saved, but the running services still use the old one: that is a failure for the caller.
+if [ "$RESTARTED" != 1 ]; then
+  warn "A bejelentkezes elmentve, de a szolgaltatasok nem indultak ujra."
+  exit 1
+fi
 ok "Kesz. Ha a bejovo channel-uzenetek meg sem jonnek, futtasd: bash $INSTALL_DIR/scripts/doctor.sh"

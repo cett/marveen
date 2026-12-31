@@ -80,11 +80,6 @@ REBUILD_PROMPT_V3.1.md
 # and is per-install runtime state, never source.
 /agent-config.json
 
-# Operator's branded support auto-reply. The shipped support-mail tooling is a
-# generic IMAP/SMTP CLI (no operator data); each operator keeps their own
-# branded auto-reply here locally. Ignored so it never ships to other installs.
-scripts/support-mail/no-support-reply.html
-
 # M365 / Graph mail credentials (client secret, tenant/client IDs). Plaintext
 # secret -- never commit. Operator keeps this locally per install.
 fleet-mail-ugyfelkod

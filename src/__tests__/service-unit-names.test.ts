@@ -160,6 +160,31 @@ describe.each(['Darwin', 'Linux'])('service unit names on %s', (os) => {
   })
 })
 
+describe('a refused systemctl start on Linux', () => {
+  // `status` still answers, so the script takes the systemd branch; only `start` is refused.
+  beforeEach(() => {
+    stub('systemctl', `echo "systemctl $*" >> "${log}"\n[ "$2" = start ] && exit 1\nexit 0`)
+    dotenv(SPLIT)
+    installUnits('agent-a', 'Linux')
+  })
+
+  it('start.sh exits with an error, names the units and prints no success line', () => {
+    const r = run('start.sh', 'Linux')
+    expect(r.calls).toContain('systemctl --user start agent-a-dashboard agent-a-channels')
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('systemctl --user status agent-a-dashboard agent-a-channels')
+    expect(r.out).not.toContain('✓')
+  })
+
+  it('auth.sh reports that the restart failed', () => {
+    const r = run('auth.sh', 'Linux', '1\nfixture-token-value\n')
+    expect(r.calls).toContain('systemctl --user start agent-a-dashboard agent-a-channels')
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('ujrainditasa nem sikerult')
+    expect(r.out).not.toContain('Szolgaltatasok ujrainditva')
+  })
+})
+
 describe('auth.sh restart report', () => {
   const ANSWERS = '1\nfixture-token-value\n'
 
@@ -172,10 +197,11 @@ describe('auth.sh restart report', () => {
     expect(addressed(r.calls)).toEqual(['agent-a'])
   })
 
-  it('warns instead of claiming a restart when no unit is installed', () => {
+  it('fails instead of claiming a restart when no unit is installed', () => {
     dotenv(SPLIT)
     const r = run('auth.sh', 'Darwin', ANSWERS)
-    expect(r.code).toBe(0)
+    expect(r.code).toBe(1)
+    expect(r.out).not.toContain('Kesz.')
     expect(r.out).toContain('ujrainditasa nem sikerult')
     expect(r.out).not.toContain('Szolgaltatasok ujrainditva')
     expect(r.err).toContain('Keresett azonosítók: svc-b agent-a')

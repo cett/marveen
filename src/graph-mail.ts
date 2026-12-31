@@ -3,11 +3,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { logger } from './logger.js'
 
-// Microsoft Graph mail for a single M365 mailbox (mailbox@example.com), via the
-// app-only client-credentials flow. The app registration holds NO tenant-wide
-// Mail.* Graph permission; access is scoped to one mailbox by an Exchange
-// Online RBAC ManagementScope, so this module can only ever touch that box.
-// See the m365-graph-mailbox-scoping skill for the full provisioning story.
+// Optional connector: Microsoft Graph mail for a single M365 mailbox, via the
+// app-only client-credentials flow. It is on when the credentials file exists
+// and off otherwise; nothing calls it on its own.
+//
+// The app registration must hold NO tenant-wide Mail.* Graph permission: access
+// is to be scoped to one mailbox in Exchange Online (RBAC for Applications).
+// This module cannot check that. Setup: docs/m365-mail.md.
 //
 // No @azure/msal-node dependency: the client-credentials flow is a single
 // form-POST to the token endpoint, and Graph calls are plain fetch with a
@@ -121,8 +123,9 @@ function loadCredentials(): MailCredentials {
     currentMtime = statSync(credsPath()).mtimeMs
   } catch {
     throw new Error(
-      `graph-mail: credentials file not found at ${credsPath()}. ` +
-        `Set MARVEEN_MAIL_CREDS or create the file with TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX.`,
+      `graph-mail: the M365 mail connector is not set up (credentials file not found at ${credsPath()}). ` +
+        `Set MARVEEN_MAIL_CREDS or create the file with TENANT_ID / CLIENT_ID / CLIENT_SECRET / MAILBOX. ` +
+        `See docs/m365-mail.md.`,
     )
   }
   if (!cachedCreds || cachedCreds.mtimeMs !== currentMtime) {
