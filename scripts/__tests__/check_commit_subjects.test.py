@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/check_commit_subjects.py.
 
-Covers the core distinction this gate exists for: a bare #NNN must resolve
-on the FORK (cett/marveen); an explicit "upstream #NNN" is checked against
-Szotasz/marveen instead; API errors (rate-limit/network/5xx) warn but never
-fail the build. Only merge-commit subjects and Co-Authored-By lines are
+Covers the core rule this gate exists for: every #NNN must resolve on the
+FORK (cett/marveen), including one written after "upstream" (there is no
+upstream exemption any more); API errors (rate-limit/network/5xx) warn but
+never fail the build. Only merge-commit subjects and Co-Authored-By lines are
 skipped outright -- Closes/Fixes/Refs/Resolves/See/Part of trailers are
 still validated (a rowid must not be able to hide behind the trailer
 keyword), just like any other #NNN in the message.
@@ -33,11 +33,16 @@ def _http_error(code):
 class TestCandidatesInMessage(unittest.TestCase):
     def test_bare_hash_is_a_fork_candidate(self):
         cands = list(gate.candidates_in_message("test(coverage step 5): #8001 example module"))
-        self.assertEqual(cands, [(8001, False)])
+        self.assertEqual(cands, [8001])
 
-    def test_upstream_prefixed_is_tagged_upstream(self):
+    def test_upstream_prefixed_is_still_a_fork_candidate(self):
+        # No exemption: "upstream #NNN" is checked like any bare #NNN.
         cands = list(gate.candidates_in_message("docs: port fix from upstream #1357"))
-        self.assertEqual(cands, [(1357, True)])
+        self.assertEqual(cands, [1357])
+
+    def test_upstream_url_is_not_a_candidate(self):
+        msg = "docs: port fix from https://github.com/Szotasz/marveen/pull/1357"
+        self.assertEqual(list(gate.candidates_in_message(msg)), [])
 
     def test_merge_commit_subject_skipped(self):
         msg = "Merge pull request #451 from cett/feat/example-fix"
@@ -50,7 +55,7 @@ class TestCandidatesInMessage(unittest.TestCase):
     def test_closes_trailer_line_is_a_candidate_not_skipped(self):
         # A kanban rowid must not be able to hide behind a "Closes" keyword.
         msg = "fix(auth): resolve principal from auth gate\n\nCloses #8003"
-        self.assertEqual(list(gate.candidates_in_message(msg)), [(8003, False)])
+        self.assertEqual(list(gate.candidates_in_message(msg)), [8003])
 
     def test_fixes_refs_resolves_see_partof_are_candidates_coauthor_skipped(self):
         msg = (
@@ -60,17 +65,16 @@ class TestCandidatesInMessage(unittest.TestCase):
         )
         self.assertEqual(
             list(gate.candidates_in_message(msg)),
-            [(100, False), (101, False), (102, False), (103, False), (104, False)],
+            [100, 101, 102, 103, 104],
         )
 
     def test_no_duplicate_yield_same_number_same_message(self):
         msg = "fix(#8001): mention #8001 twice in the subject"
-        self.assertEqual(list(gate.candidates_in_message(msg)), [(8001, False)])
+        self.assertEqual(list(gate.candidates_in_message(msg)), [8001])
 
-    def test_upstream_number_not_also_yielded_as_bare(self):
-        # "upstream #1357" should not ALSO produce a bare (1357, False) candidate.
-        cands = list(gate.candidates_in_message("port upstream #1357 fix"))
-        self.assertEqual(cands, [(1357, True)])
+    def test_number_yielded_once_per_message(self):
+        cands = list(gate.candidates_in_message("port upstream #1357 fix (#1357)"))
+        self.assertEqual(cands, [1357])
 
 
 class TestCheckIssue(unittest.TestCase):
@@ -132,21 +136,23 @@ class TestMain(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
 
-    def test_explicit_upstream_ref_checked_against_upstream_repo(self):
+    def test_upstream_prefixed_number_is_checked_on_the_fork_only(self):
+        # An "upstream #NNN" must resolve on the fork like any bare #NNN.
+        # The lookup table has no upstream key, so any upstream call would raise.
         rc = self._run_main(
             {"BASE_SHA": "abc", "GITHUB_TOKEN": "tok"},
             ["docs: port fix from upstream #1357"],
-            {("Szotasz/marveen", 1357): "exists"},
-        )
-        self.assertEqual(rc, 0)
-
-    def test_explicit_upstream_ref_missing_upstream_fails(self):
-        rc = self._run_main(
-            {"BASE_SHA": "abc", "GITHUB_TOKEN": "tok"},
-            ["docs: port fix from upstream #9999"],
-            {("Szotasz/marveen", 9999): "missing"},
+            {("cett/marveen", 1357): "missing"},
         )
         self.assertEqual(rc, 1)
+
+    def test_upstream_pr_written_without_hash_passes_without_lookup(self):
+        rc = self._run_main(
+            {"BASE_SHA": "abc", "GITHUB_TOKEN": "tok"},
+            ["docs: port fix from upstream PR 1357"],
+            {},
+        )
+        self.assertEqual(rc, 0)
 
     def test_merge_commit_never_checked(self):
         rc = self._run_main(

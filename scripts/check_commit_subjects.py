@@ -7,7 +7,7 @@ missing gate, not an attention problem. This script is the machine
 replacement, run once per PR against every commit in the PR's range.
 
 Why this is NOT a simple "GET the fork API, 404 = fail" check: this repo is
-a FORK (FORK_REPO) of the upstream (UPSTREAM_REPO). A bare `#NNN` in a commit subject
+a FORK (FORK_REPO) of an upstream repo. A bare `#NNN` in a commit subject
 is ambiguous by construction -- it could be a real fork issue, a real
 upstream issue/PR (upstream has 1000+, so nearly any 2-4 digit number
 resolves to SOMETHING there -- existence alone proves nothing), or an
@@ -17,11 +17,9 @@ upstream issue's title to the commit's content requires editorial judgment
 a script cannot make reliably.
 
 So the gate encodes a convention instead of trying to replicate that
-judgment: a bare `#NNN` must resolve on THIS fork -- if you mean the
-upstream repo, say so explicitly with the literal words "upstream #NNN".
-That phrasing is exempted from the fork-existence check (verified against
-upstream instead, existence only, never title-matched) instead of being
-rejected outright.
+judgment: every bare `#NNN` must resolve on THIS fork. A reference to an
+upstream issue or PR is written without `#` (the full URL, or "upstream
+PR NNN"), so it is not a candidate at all.
 """
 import os
 import re
@@ -31,7 +29,6 @@ import urllib.error
 import urllib.request
 
 FORK_REPO = "cett/marveen"
-UPSTREAM_REPO = "Szotasz/marveen"
 
 # Whole-line skip patterns: lines a #NNN token can never be a leak candidate
 # on, by construction. Merge-commit subjects are GitHub-generated (always a
@@ -47,13 +44,8 @@ SKIP_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# An explicit "upstream #NNN" reference -- the convention this gate enforces
-# in place of a bare, ambiguous #NNN. Word boundary before "upstream" so it
-# doesn't match mid-word.
-UPSTREAM_REF_RE = re.compile(r"\bupstream\s+#(\d{2,4})\b", re.IGNORECASE)
-
-# Any remaining bare #NNN candidate (2-4 digits, matching kanban seq / GitHub
-# issue number range in this repo).
+# Every #NNN candidate (2-4 digits, matching kanban seq / GitHub issue number
+# range in this repo). Each one must resolve on the fork.
 CANDIDATE_RE = re.compile(r"#(\d{2,4})\b")
 
 
@@ -67,24 +59,18 @@ def commit_messages(base_sha):
 
 
 def candidates_in_message(msg):
-    """Yield (number, is_upstream_ref) for every #NNN token worth checking,
-    skipping whole lines that match SKIP_LINE_RE and upstream-ref numbers
-    (returned separately, tagged, rather than dropped)."""
+    """Yield every #NNN number worth checking, once per message, skipping
+    whole lines that match SKIP_LINE_RE."""
     seen = set()
     for line in msg.splitlines():
         if SKIP_LINE_RE.match(line):
             continue
-        upstream_nums = {int(n) for n in UPSTREAM_REF_RE.findall(line)}
-        for n in upstream_nums:
-            if n not in seen:
-                seen.add(n)
-                yield n, True
         for m in CANDIDATE_RE.finditer(line):
             n = int(m.group(1))
-            if n in upstream_nums or n in seen:
+            if n in seen:
                 continue
             seen.add(n)
-            yield n, False
+            yield n
 
 
 def check_issue(repo, number, token):
@@ -122,31 +108,23 @@ def main():
 
     for msg in commit_messages(base_sha):
         subject = msg.splitlines()[0] if msg.splitlines() else msg
-        for number, is_upstream_ref in candidates_in_message(msg):
-            repo = UPSTREAM_REPO if is_upstream_ref else FORK_REPO
-            key = (repo, number)
+        for number in candidates_in_message(msg):
+            key = (FORK_REPO, number)
             if key not in checked:
-                checked[key] = check_issue(repo, number, token)
+                checked[key] = check_issue(FORK_REPO, number, token)
             result = checked[key]
 
             if result == "error":
                 warnings.append(
-                    f"  WARNING #{number} ({'upstream' if is_upstream_ref else 'fork'}): "
-                    f"GitHub API error, skipped -- \"{subject}\""
+                    f"  WARNING #{number}: GitHub API error, skipped -- \"{subject}\""
                 )
             elif result == "missing":
-                if is_upstream_ref:
-                    failures.append(
-                        f"  #{number} marked \"upstream #{number}\" but it does not exist "
-                        f"in {UPSTREAM_REPO} -- \"{subject}\""
-                    )
-                else:
-                    failures.append(
-                        f"  #{number} does not exist in {FORK_REPO} -- looks like an internal "
-                        f"kanban rowid, not a GitHub reference -- \"{subject}\"\n"
-                        f"    If this really means an upstream issue, write it as "
-                        f"\"upstream #{number}\" instead of a bare \"#{number}\"."
-                    )
+                failures.append(
+                    f"  #{number} does not exist in {FORK_REPO} -- looks like an internal "
+                    f"kanban rowid, not a GitHub reference -- \"{subject}\"\n"
+                    f"    If this means an upstream issue or PR, write it without the '#' "
+                    f"(the full URL, or \"upstream PR {number}\")."
+                )
             # "exists" -> fine, no output.
 
     if warnings:
@@ -159,8 +137,8 @@ def main():
         print(
             "\nA bare #NNN in a commit subject/body must resolve to a real issue/PR in "
             f"{FORK_REPO}. If it's an internal kanban card number, drop the # entirely "
-            "(e.g. \"coverage step 5\" not \"#1234 step 5\"). If it's a real upstream "
-            f"reference, write \"upstream #NNN\" explicitly."
+            "(e.g. \"coverage step 5\" not \"#1234 step 5\"). If it's an upstream issue or "
+            "PR, write it without the '#' (the full URL, or \"upstream PR NNN\")."
         )
         return 1
 
