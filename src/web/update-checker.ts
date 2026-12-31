@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { PROJECT_ROOT } from '../config.js'
 import { TOOL_TIMEOUTS } from '../tool-timeouts.js'
+import { PRODUCT } from '../product.js'
+
+// owner/repo of the product repo (product.json). Used when origin is not a GitHub remote.
+const PRODUCT_REPO = PRODUCT.repoUrl.replace('https://github.com/', '')
 
 export interface UpdateCommit {
   sha: string
@@ -46,7 +50,7 @@ let updateStatusCache: UpdateStatus = {
   latest: '',
   behind: 0,
   commits: [],
-  remote: 'Szotasz/marveen',
+  remote: PRODUCT_REPO,
   lastChecked: 0,
 }
 
@@ -90,7 +94,7 @@ export function parseGitHubRemote(): string {
     const m = url.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/i)
     if (m) return m[1]
   } catch { /* fall through */ }
-  return 'Szotasz/marveen'
+  return PRODUCT_REPO
 }
 
 type GhCompare = {
