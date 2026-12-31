@@ -24,7 +24,7 @@ The **Gallery** tab shows a browsable catalog of installable MCP connectors. Fil
 
 ---
 
-## Federation
+## Federation (experimental)
 
 Federation lets you connect to agents running in separate, independent systems. Through federated peer connections, agents can see each other's status and exchange messages.
 
@@ -43,6 +43,54 @@ Peers are shown in a table. Each row shows:
 **Add a peer:** click **+ Add peer**, enter the name and URL. The system attempts to connect automatically.
 
 **Edit / delete a peer:** use the buttons at the end of the row.
+
+### How it works
+
+Federation connects two independent installations without sharing a database. A message to an agent on a peer system is first stored in the local `agent_messages` table. The message router then sends it to the peer with a `POST` to the peer's `/api/federation/inbox` endpoint, authenticated with the peer's outbound token as a Bearer token. The source installation never has direct access to the peer's database.
+
+Peer URLs must use `https`. Plain `http` is accepted only for loopback addresses.
+
+Delivery rules:
+
+- If the peer is unreachable, answers with a 5xx status, or rejects the token with 401, the message stays queued and is retried. Failed attempts back off per peer: the wait starts at 10 seconds, doubles with each failure, and is capped at 5 minutes. Messages to a peer in backoff are not attempted until the wait ends.
+- Any other 4xx response fails the message at once.
+- A queued message that the peer has not accepted within the peer's abandon window is failed, and the sender receives a failure notice. The window defaults to 60 minutes. Set it per peer with `abandonWindowMinutes` (5 minutes to 7 days).
+
+Federation is off by default. Switch it on with the master switch:
+
+```bash
+bash scripts/agent-api.sh --token admin POST /api/v1/federation/enabled '{"enabled": true}'
+```
+
+While it is off, incoming federation requests are refused. Turning it off fails every pending outbound message.
+
+### Key enrollment
+
+Federation has no key-exchange command. Peers authenticate each other with bearer tokens, and you exchange them by hand, in both directions:
+
+1. Add the partner as a peer with its ID and URL. The response contains the `inboundToken` for this peer. Give it to the partner: the partner stores it as the outbound token of its peer entry for you.
+
+```bash
+bash scripts/agent-api.sh --token admin POST /api/v1/federation/peers '{"id": "<peer-id>", "baseUrl": "https://<partner-host>"}'
+```
+
+2. The partner does the same on its side and sends you its inbound token. Store it as the outbound token of your peer entry:
+
+```bash
+bash scripts/agent-api.sh --token admin PATCH /api/v1/federation/peers/<peer-id> '{"outboundToken": "<partner-inbound-token>"}'
+```
+
+3. Each side must complete both steps. A peer without an outbound token is shown as `unpaired`, and messages to it fail at once.
+
+The same steps are available on the Federation page: **+ Add peer** takes the outbound token, and the inbound token can be revealed or rotated from the peer's row.
+
+Rules:
+
+- Tokens must be at least 32 characters.
+- Peer IDs are case-insensitive and stored in lowercase. An ID that equals your own system ID or an existing peer is refused.
+- Adding, changing, and rotating peers needs the admin token (`--token admin`).
+- An inbound token lets the partner's system deliver messages to your agents. Treat it like a password.
+- To rotate an inbound token, call `POST /api/v1/federation/peers/<peer-id>/rotate-inbound-token`. The old token stops working at once, so update the partner right after rotating.
 
 ---
 

@@ -468,23 +468,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Federation (experimental)
 
-Federation connects two independent installations so they can exchange messages reliably without sharing a database. The link runs over an SSH tunnel.
-
-### How it works
-
-A message from a "partner machine" agent is delivered through the local `agent_messages` table; an SSH forward tunnel provides the connection to the remote installation's dashboard. The source installation never has direct access to the remote database.
-
-### Key enrollment
-
-```bash
-# Display your own public key (to share with the partner)
-bash scripts/agent-api.sh --token operator GET /api/federation/key
-
-# Register the partner's key
-bash scripts/agent-api.sh --token operator POST /api/federation/enroll '{"bundle": "<base64-bundle-from-partner>"}'
-```
-
-Key exchange must be performed in both directions. The setup is also available from the dashboard Settings > Federation page.
+Federation (experimental) is described in [16 - Connections](16-connections.md#federation-experimental): how messages are delivered between installations, and how peers are added and paired.
 
 ---
 

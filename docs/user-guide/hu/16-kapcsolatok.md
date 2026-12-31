@@ -24,7 +24,7 @@ A **Galéria** fülön a telepíthető MCP connectorok böngészhető katalógus
 
 ---
 
-## Föderáció
+## Föderáció (kísérleti)
 
 A Föderáció lehetővé teszi, hogy egymástól független rendszerek ágenseihez kapcsolódj. A föderált peer-kapcsolatokon keresztül az ágensek kölcsönösen látják egymás állapotát és üzeneteket küldhetnek egymásnak.
 
@@ -43,6 +43,54 @@ A peer-ek táblázatban jelennek meg. Minden sor tartalmazza:
 **Peer hozzáadása:** kattints a **+ Peer hozzáadása** gombra, add meg a nevet és az URL-t. A rendszer automatikusan próbál csatlakozni.
 
 **Peer szerkesztése / törlése:** a sor végén lévő gombokkal.
+
+### Működési elv
+
+A föderáció két önálló telepítést köt össze úgy, hogy az adatbázisuk nem közös. A másik rendszer ágensének címzett üzenet először a helyi `agent_messages` táblába kerül. Az útválasztó ezután a peernek küldi `POST` kéréssel a peer `/api/federation/inbox` végpontjára, a peer kimenő tokenjével Bearer hitelesítésben. A forrás telepítés soha nem fér hozzá közvetlenül a peer adatbázisához.
+
+A peer URL-jének `https`-nek kell lennie. Sima `http` csak loopback címnél fogadható el.
+
+Kézbesítési szabályok:
+
+- Ha a peer nem érhető el, 5xx állapottal válaszol, vagy 401-gyel elutasítja a tokent, az üzenet sorban marad és újrapróbálkozik. A sikertelen próbálkozások peerenként visszalépést indítanak: a várakozás 10 másodpercről indul, minden hibánál duplázódik, és legfeljebb 5 percig tart. A visszalépés alatt álló peer üzeneteit a rendszer nem próbálja újra, amíg a várakozás le nem telik.
+- Minden más 4xx válasz azonnal hibásnak jelöli az üzenetet.
+- Ha a sorban álló üzenetet a peer a peerhez tartozó türelmi ablakon belül sem fogadja el, az üzenet hibás lesz, a feladó pedig hibaértesítést kap. Az ablak alapértelmezése 60 perc. Peerenként a `abandonWindowMinutes` mezővel állítható, 5 perc és 7 nap között.
+
+A föderáció alapból ki van kapcsolva. A főkapcsolóval kapcsolható be:
+
+```bash
+bash scripts/agent-api.sh --token admin POST /api/v1/federation/enabled '{"enabled": true}'
+```
+
+Kikapcsolt állapotban a bejövő föderációs kéréseket a rendszer elutasítja. A kikapcsolás minden függőben lévő kimenő üzenetet hibásnak jelöl.
+
+### Kulcsregisztráció
+
+A föderációnak nincs külön kulcscsere-parancsa. A peerek bearer tokenekkel hitelesítik egymást, ezeket kézzel kell kicserélni, mindkét irányban:
+
+1. Vedd fel a partnert peerként az azonosítójával és az URL-jével. A válasz tartalmazza az adott peerhez tartozó `inboundToken` értéket. Ezt add oda a partnernek: ő a saját peer-bejegyzésében a neked szóló kimenő tokenként tárolja.
+
+```bash
+bash scripts/agent-api.sh --token admin POST /api/v1/federation/peers '{"id": "<peer-azonosito>", "baseUrl": "https://<partner-host>"}'
+```
+
+2. A partner ugyanezt elvégzi a saját oldalán, és elküldi neked a saját inbound tokenjét. Ezt a peer-bejegyzésed kimenő tokenjeként tárold:
+
+```bash
+bash scripts/agent-api.sh --token admin PATCH /api/v1/federation/peers/<peer-azonosito> '{"outboundToken": "<partner-inbound-token>"}'
+```
+
+3. Mindkét oldalnak el kell végeznie mindkét lépést. Kimenő token nélküli peer `párosítatlan` állapotot kap, az neki szóló üzenetek pedig azonnal hibásak lesznek.
+
+Ugyanez elvégezhető a Föderáció oldalon is: a **+ Peer hozzáadása** ablakban adható meg a kimenő token, a bejövő tokent pedig a peer sorából lehet megjeleníteni vagy újragenerálni.
+
+Szabályok:
+
+- A tokenek legalább 32 karakteresek.
+- A peer-azonosítók kis- és nagybetűtől függetlenek, kisbetűvel tárolódnak. A saját rendszer-azonosítóval vagy már létező peer-azonosítóval megegyező azonosító nem fogadható el.
+- Peerek hozzáadása, módosítása és token-rotálása admin tokennel (`--token admin`) történik.
+- A bejövő token egy távoli rendszernek ad jogot üzenetet küldeni az ágenseidnek. Kezeld jelszóként.
+- Bejövő token rotálása: `POST /api/v1/federation/peers/<peer-azonosito>/rotate-inbound-token`. A régi token azonnal érvénytelen, ezért a rotálás után azonnal értesítsd a partnert.
 
 ---
 

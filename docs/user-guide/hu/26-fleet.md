@@ -468,23 +468,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Föderáció (kísérleti)
 
-A föderáció két önálló telepítés összekapcsolását teszi lehetővé, anélkül hogy az adatbázisaik közösek lennének. Megbízható üzenetváltás SSH-alagúton keresztül.
-
-### Működési elv
-
-Egy "partnergép" ágens üzenete a helyi `agent_messages` táblán keresztül kerül kézbesítésre, egy SSH forward tunnel biztosítja a kapcsolatot a remote gép dashboardjával. A forrás telepítés sosem lát bele a célgép adatbázisába.
-
-### Kulcs-regisztráció
-
-```bash
-# Saját public key megjelenítése (beléptetéshez)
-bash scripts/agent-api.sh --token operator GET /api/federation/key
-
-# Partnergép kulcsának regisztrálása
-bash scripts/agent-api.sh --token operator POST /api/federation/enroll '{"bundle": "<base64-bundle-a-partnertol>"}'
-```
-
-A kulcscsere mindkét irányban elvégzendő; a beállítás a dashboard Beállítások > Föderáció oldalán is elvégezhető.
+A föderációt a [16 - Kapcsolatok](16-kapcsolatok.md#föderáció-kísérleti) fejezet írja le: hogyan kézbesülnek az üzenetek a telepítések között, és hogyan vehetők fel és párosíthatók a peerek.
 
 ---
 
