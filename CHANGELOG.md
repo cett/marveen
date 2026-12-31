@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### A gate-file watcher reports changes to the gate files and their settings
+
+An optional, operator-installed watcher (`scripts/gate-watcher/gatewatch.py`, see `docs/gate-watcher.md`) checks the gate scripts, the hook and env keys in the settings files, the shell rc files and the runner binaries every 30 seconds. A change is reported once per state to the operator, with the path and the kind of change, never the content. It never blocks anything. Nothing is installed by the update; the operator installs it once with root and approves each intended gate change in a terminal.
+
 ### Fleet import: a kanban card listed before its parent
 
 - A fleet file may list a kanban card before its parent. The restore now writes the parent first, whatever the order of the file, where before the child's foreign key rolled the whole restore back. A card whose parent is neither in the file nor on this host, or that stands on a cycle of parents, goes in without a parent, and the import logs those card ids.

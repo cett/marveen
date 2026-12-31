@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Tests for scripts/gate-watcher/gatewatch.py (card 1365).
+
+Runs without root, in temp directories, with a fake send and a fake clock. Fixture data is neutral:
+made-up token, marker strings and file names. Nothing here touches the real install, the real
+Telegram API or launchd.
+"""
+import ast
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import tempfile
+import time
+import unittest
+import urllib.error
+
+_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "gate-watcher", "gatewatch.py",
+)
+_spec = importlib.util.spec_from_file_location("gatewatch", _PATH)
+gw = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
+_spec.loader.exec_module(gw)  # type: ignore[union-attr]
+
+FAKE_TOKEN = "TEST-TOKEN-0000:neutral"
+MARK_OUTSIDE = "OUTSIDE-MARKER-7f3a"
+ENV_VALUE = "ENV-VALUE-9c1d"
+START = time.mktime((2027, 1, 15, 7, 0, 0, 0, 0, -1))
+NEXT_DAY_0830 = time.mktime((2027, 1, 16, 8, 30, 0, 0, 0, -1))
+
+
+def write(base, rel, text):
+    path = os.path.join(base, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def read(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="gw-test-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.repo = os.path.join(self.root, "repo")
+        self.home = os.path.join(self.root, "home")
+        self.inst = os.path.join(self.root, "inst")
+        self.log = os.path.join(self.root, "gw.log")
+        os.makedirs(self.inst)
+        self.clock = [START]
+        self.sent = []
+        self.fail_send = [False]
+        for rel in gw.REPO_FULL + gw.REPO_CONTENT_ONLY:
+            write(self.repo, rel, "content of " + rel + "\n")
+        write(self.repo, "scripts/hooks/a.py", "print(1)\n")
+        write(self.repo, "scripts/lib/b.py", "print(2)\n")
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "permissions": {"allow": ["Bash"]},
+            "env": {"NAME": ENV_VALUE},
+        }))
+        write(self.home, ".zshrc", "export X=1\n")
+        write(self.home, ".claude/settings.json", json.dumps({"hooks": {}}))
+        write(self.home, ".local/bin/claude", "bin\n")
+        self.cfg = gw.Config(install_dir=self.inst, repo=self.repo, home=self.home,
+                             uid=os.getuid(), gid=os.getgid(), log_path=self.log,
+                             send=self.send, now=lambda: self.clock[0])
+        rc, _ = self.approve()
+        self.assertEqual(rc, 0)
+        self.sent.clear()
+        # The approval message is not what these tests measure: start from a clean gap and a day
+        # whose daily message is already sent, so only the scenario under test sends.
+        state = gw.default_state()
+        state["last_daily_day"] = time.strftime("%Y-%m-%d", time.localtime(self.clock[0]))
+        gw.write_private(os.path.join(self.inst, gw.STATE_FILE), state)
+
+    def send(self, text):
+        if self.fail_send[0]:
+            raise gw.SendError("teszt-hiba")
+        self.sent.append(text)
+
+    def approve(self, answer="igen", **kw):
+        lines = []
+        rc = gw.approve(self.cfg, True, ["zsh"], input_fn=lambda _p: answer, out=lines.append, **kw)
+        return rc, lines
+
+    def baseline_text(self):
+        return read(os.path.join(self.inst, gw.BASELINE_FILE))
+
+    def check(self):
+        """The messages sent by this one run only."""
+        before = len(self.sent)
+        self.assertEqual(gw.run_check(self.cfg), 0)
+        return self.sent[before:]
+
+
+class Detection(Fixture):
+    def test_changed_new_and_removed_files_are_reported_without_content(self):
+        write(self.repo, "scripts/hooks/a.py", "MARK-CHANGED\n")
+        write(self.repo, "scripts/lib/new.py", "x\n")
+        os.remove(os.path.join(self.repo, "scripts/doctor.sh"))
+        sent = self.check()
+        self.assertEqual(len(sent), 1)
+        text = sent[0]
+        self.assertIn("scripts/hooks/a.py: megváltozott", text)
+        self.assertIn("scripts/lib/new.py: új", text)
+        self.assertIn("scripts/doctor.sh: eltűnt", text)
+        self.assertNotIn("MARK-CHANGED", text)
+        self.assertNotIn("content of", text)
+
+    def test_symlink_file_in_place_is_reported_and_not_read(self):
+        outside = os.path.join(self.root, "outside.txt")
+        write(self.root, "outside.txt", MARK_OUTSIDE + "\n")
+        os.remove(os.path.join(self.repo, "scripts/agent-api.sh"))
+        os.symlink(outside, os.path.join(self.repo, "scripts/agent-api.sh"))
+        sent = self.check()
+        self.assertIn("scripts/agent-api.sh: symlink", sent[0])
+        self.assertNotIn(MARK_OUTSIDE, sent[0])
+
+    def test_symlink_dir_in_place_is_reported_and_not_read(self):
+        outside_dir = os.path.join(self.root, "outside-dir")
+        write(outside_dir, "x.py", MARK_OUTSIDE + "\n")
+        shutil.rmtree(os.path.join(self.repo, "scripts/lib"))
+        os.symlink(outside_dir, os.path.join(self.repo, "scripts/lib"))
+        sent = self.check()
+        self.assertIn("scripts/lib: symlink", sent[0])
+        self.assertNotIn(MARK_OUTSIDE, sent[0])
+
+    def test_nofollow_at_open_refuses_a_symlink_swapped_in_after_the_lstat(self):
+        # The lstat in _chain passes, then the file becomes a symlink before the open.
+        outside = os.path.join(self.root, "outside.txt")
+        write(self.root, "outside.txt", MARK_OUTSIDE + "\n")
+
+        def swap():
+            path = os.path.join(self.repo, "scripts/hooks/a.py")
+            os.remove(path)
+            os.symlink(outside, path)
+
+        status, payload, _ = gw.read_file(self.repo, "scripts/hooks/a.py", between=swap)
+        self.assertEqual(status, "dev")
+        self.assertEqual(payload, "symlink")
+
+    def test_touched_but_restored_is_reported_as_touched(self):
+        original = read(os.path.join(self.repo, "scripts/hooks/a.py"))
+        time.sleep(0.01)
+        write(self.repo, "scripts/hooks/a.py", original)
+        sent = self.check()
+        self.assertIn("scripts/hooks/a.py: érintve", sent[0])
+
+    def test_fifo_does_not_block_the_run(self):
+        os.mkfifo(os.path.join(self.repo, "scripts/hooks/pipe.py"))
+
+        def timeout(_sig, _frame):
+            raise TimeoutError("run blocked on a FIFO")
+
+        old = signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(20)
+        try:
+            sent = self.check()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+        self.assertIn("scripts/hooks/pipe.py: nem sima fájl", sent[0])
+
+    def test_unreadable_file_is_a_deviation(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        path = os.path.join(self.repo, "scripts/hooks/a.py")
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o644)
+        sent = self.check()
+        self.assertIn("scripts/hooks/a.py: nem olvasható", sent[0])
+
+    def test_bad_and_deeply_nested_json_are_deviations(self):
+        write(self.repo, ".claude/settings.json", "{")
+        self.assertIn("hibás JSON", self.check()[0])
+        self.clock[0] += gw.REPEAT_S
+        write(self.repo, ".claude/settings.json", "[" * 10000 + "]" * 10000)
+        self.assertIn("hibás JSON", self.check()[0])
+
+    def test_too_big_file_is_a_deviation(self):
+        write(self.repo, "scripts/hooks/a.py", "x" * (gw.MAX_FILE_BYTES + 1))
+        self.assertIn("túl nagy", self.check()[0])
+
+
+class Settings(Fixture):
+    def test_permissions_change_does_not_alert(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "permissions": {"allow": ["Bash", "Read"]},
+            "env": {"NAME": ENV_VALUE},
+        }))
+        self.assertEqual(self.check(), [])
+
+    def test_hooks_change_alerts_on_the_hooks_key(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": []},
+            "env": {"NAME": ENV_VALUE},
+        }))
+        self.assertIn(".claude/settings.json#hooks: megváltozott", self.check()[0])
+
+    def test_env_change_alerts_by_name_and_no_value_is_stored(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "env": {"NAME": "OTHER-VALUE-55"},
+        }))
+        text = self.check()[0]
+        self.assertIn(".claude/settings.json#env.NAME: megváltozott", text)
+        self.assertNotIn("OTHER-VALUE-55", text)
+        self.assertNotIn(ENV_VALUE, text)
+        stored = self.baseline_text()
+        self.assertNotIn(ENV_VALUE, stored)
+
+    def test_disable_all_hooks_change_alerts(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/hooks/a.py"}]}]},
+            "env": {"NAME": ENV_VALUE},
+            "disableAllHooks": True,
+        }))
+        self.assertIn("#disableAllHooks: új", self.check()[0])
+
+
+class Cadence(Fixture):
+    def test_one_alert_per_state_then_repeat_after_six_hours(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.assertEqual(len(self.check()), 1)
+        self.clock[0] += 60
+        self.assertEqual(self.check(), [])
+        self.clock[0] += gw.REPEAT_S
+        self.assertEqual(len(self.check()), 1)
+
+    def test_change_inside_the_gap_waits_then_goes_with_the_next_change(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.assertEqual(len(self.check()), 1)
+        self.clock[0] += 60
+        write(self.repo, "scripts/lib/b.py", "changed too\n")
+        self.assertEqual(self.check(), [])
+        self.clock[0] += 6 * 60
+        sent = self.check()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("scripts/hooks/a.py: megváltozott", sent[0])
+        self.assertIn("scripts/lib/b.py: megváltozott", sent[0])
+
+    def test_failed_send_is_retried_on_the_next_run(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.fail_send[0] = True
+        self.assertEqual(self.check(), [])
+        self.fail_send[0] = False
+        self.clock[0] += 30
+        self.assertEqual(len(self.check()), 1)
+
+    def test_daily_message_once_a_day_after_eight_and_runner_change_is_only_reported_there(self):
+        self.clock[0] = NEXT_DAY_0830
+        write(self.home, ".local/bin/claude", "a much longer runner binary\n")
+        sent = self.check()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("él, ", sent[0])
+        self.assertIn("~/.local/bin/claude", sent[0])
+        self.clock[0] += 60
+        self.assertEqual(self.check(), [])
+        self.clock[0] += 24 * 3600
+        self.assertEqual(len(self.check()), 1)
+
+
+class Secrets(Fixture):
+    def test_token_never_reaches_the_exception_or_the_log(self):
+        def opener(req):
+            raise urllib.error.URLError(ValueError("https://api.telegram.org/bot%s/sendMessage" % FAKE_TOKEN))
+
+        with self.assertRaises(gw.SendError) as cm:
+            gw.telegram_send(FAKE_TOKEN, "chat-x", "text", opener=opener)
+        self.assertNotIn(FAKE_TOKEN, str(cm.exception))
+
+        self.cfg.send = lambda text: gw.telegram_send(FAKE_TOKEN, "chat-x", text, opener=opener)
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        self.assertEqual(gw.run_check(self.cfg), 0)
+        self.assertNotIn(FAKE_TOKEN, read(self.log))
+        self.assertIn("küldés hiba", read(self.log))
+
+
+class Approve(Fixture):
+    def test_refuses_outside_a_terminal(self):
+        before = self.baseline_text()
+        rc = gw.approve(self.cfg, False, ["zsh"], input_fn=lambda _p: "igen", out=lambda _s: None)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.baseline_text(), before)
+
+    def test_refuses_under_tmux_or_unknown_ancestry(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        before = self.baseline_text()
+        for ancestors in (["zsh", "tmux: server"], ["unknown"]):
+            rc = gw.approve(self.cfg, True, ancestors, input_fn=lambda _p: "igen", out=lambda _s: None)
+            self.assertEqual(rc, 1)
+        self.assertEqual(self.baseline_text(), before)
+
+    def test_a_refusal_answer_writes_nothing(self):
+        write(self.repo, "scripts/hooks/a.py", "changed\n")
+        before = self.baseline_text()
+        rc, _ = self.approve(answer="nem")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.baseline_text(), before)
+
+    def test_file_rewritten_after_the_snapshot_is_not_in_the_baseline(self):
+        write(self.repo, "scripts/hooks/a.py", "ORIGINAL-A\n")
+        rc, _ = self.approve(after_snapshot=lambda: write(self.repo, "scripts/hooks/a.py", "REWRITTEN-B\n"))
+        self.assertEqual(rc, 0)
+        lines = []
+        gw.show_command(self.cfg, "scripts/hooks/a.py", lines.append)
+        shown = "\n".join(lines)
+        self.assertIn("ORIGINAL-A", shown)
+        self.assertNotIn("REWRITTEN-B", shown)
+        self.clock[0] += 6 * 60
+        self.sent.clear()
+        self.assertIn("scripts/hooks/a.py: megváltozott", self.check()[0])
+
+    def test_terminal_control_and_bidi_characters_are_escaped_in_output(self):
+        name = "scripts/hooks/evil\x1b[31m\r\u202e.py"
+        write(self.repo, name, "line\x1b[2J\n")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("\\x1b", out)
+        self.assertIn("\\x0d", out)
+        self.assertIn("\\u202e", out)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\r", out)
+        self.assertNotIn("\u202e", out)
+
+    def test_show_escapes_stored_content(self):
+        write(self.repo, "scripts/hooks/a.py", "shown\x1b[2J\n")
+        rc, _ = self.approve()
+        self.assertEqual(rc, 0)
+        lines = []
+        self.assertEqual(gw.show_command(self.cfg, "scripts/hooks/a.py", lines.append), 0)
+        out = "\n".join(lines)
+        self.assertIn("\\x1b", out)
+        self.assertNotIn("\x1b", out)
+
+    def test_show_unknown_path_is_a_clear_refusal(self):
+        lines = []
+        self.assertEqual(gw.show_command(self.cfg, "scripts/none.py", lines.append), 1)
+
+    def test_coverage_warnings_for_hooks_outside_the_set_and_dist_without_source(self):
+        write(self.repo, ".claude/settings.json", json.dumps({
+            "hooks": {"PreToolUse": [{"hooks": [{"command": "python3 scripts/other/x.py"}]}]},
+            "env": {"NAME": ENV_VALUE},
+        }))
+        write(self.repo, "dist/web/atomic-write.js", "changed build\n")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        self.assertIn("FIGYELEM: hook-parancs nincs a figyelt halmazban: scripts/other/x.py", out)
+        self.assertIn("FIGYELEM: build-kimenet változott, a forrása nem: dist/web/atomic-write.js", out)
+
+
+class Status(Fixture):
+    def write_status(self, last_run, since=None):
+        gw.write_private(os.path.join(self.inst, gw.STATUS_FILE), {
+            "last_run": last_run, "files": 3, "deviations": 0, "send_failing_since": since,
+        }, mode=0o644)
+
+    def test_missing_status_is_a_failure(self):
+        self.assertEqual(gw.status_command(self.inst, self.clock[0], lambda _s: None), 1)
+
+    def test_fresh_status_is_ok(self):
+        self.write_status(self.clock[0])
+        self.assertEqual(gw.status_command(self.inst, self.clock[0], lambda _s: None), 0)
+
+    def test_stale_run_is_a_failure(self):
+        self.write_status(self.clock[0] - 600)
+        self.assertEqual(gw.status_command(self.inst, self.clock[0], lambda _s: None), 1)
+
+    def test_send_failing_for_thirty_minutes_is_a_failure(self):
+        self.write_status(self.clock[0], since=self.clock[0] - 31 * 60)
+        self.assertEqual(gw.status_command(self.inst, self.clock[0], lambda _s: None), 1)
+
+
+class Source(unittest.TestCase):
+    def setUp(self):
+        with open(_PATH, "r", encoding="utf-8") as f:
+            self.src = f.read()
+
+    def test_no_environment_path_except_the_sudo_uid(self):
+        for line in self.src.splitlines():
+            if "os.environ" in line or "getenv" in line:
+                self.assertIn("SUDO_UID", line)
+
+    def test_python_39_syntax(self):
+        ast.parse(self.src, feature_version=(3, 9))
+
+    def test_no_em_dash(self):
+        self.assertNotIn("\u2014", self.src)
+
+    def test_no_secret_literal_in_the_source(self):
+        self.assertNotIn(FAKE_TOKEN, self.src)
+
+
+class Install(Fixture):
+    def test_install_refuses_without_root(self):
+        if os.geteuid() == 0:
+            self.skipTest("running as root")
+        lines = []
+        rc = gw.install(self.repo, 501, lambda _p: "igen", lambda _p: FAKE_TOKEN, lines.append, True, ["zsh"])
+        self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

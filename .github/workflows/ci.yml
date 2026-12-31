@@ -86,6 +86,11 @@ jobs:
       - name: CSS design system guard
         run: bash scripts/css-guard.sh
 
+      - name: Gate watcher hash
+        # The SHA256 the operator checks before installing the gate watcher
+        # (docs/gate-watcher.md) is read from this summary, not from an agent message.
+        run: sha256sum scripts/gate-watcher/gatewatch.py | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Cache TypeScript incremental build info
         # dist/ must be cached together with .tsbuildinfo: a fresh runner has no
         # dist/ at all, and if tsc's incremental state (restored from cache)
