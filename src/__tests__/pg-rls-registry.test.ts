@@ -28,7 +28,8 @@ function migrationTexts(): string[] {
 function schemaTables(): Map<string, SqlTable> {
   const tables = new Map<string, SqlTable>()
   for (const text of migrationTexts()) {
-    for (const m of text.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?\s*\(/gi)) {
+    // the baseline writes public.<name>; the older files wrote <name>: both are the public table
+    for (const m of text.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?public"?\.)?"?(\w+)"?\s*\(/gi)) {
       let depth = 1
       let i = m.index! + m[0].length
       const start = i

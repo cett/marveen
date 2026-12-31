@@ -89,9 +89,11 @@ const contentOf = async (id: number): Promise<string> => ((await dbx.get('SELECT
 
 describe('memories content not-blank CHECK (PostgreSQL baseline)', () => {
   it('the code points of the PostgreSQL baseline CHECK are exactly the ones isBlankContent treats as blank', () => {
-    const checks = [...PG_BASELINE.matchAll(/CHECK \(btrim\(content, E'([^']*)'\) <> ''\)/g)]
-    expect(checks).toHaveLength(1) // the memories table
-    const listed = [...checks[0]![1]!.matchAll(/\\u([0-9a-fA-F]{4})/g)].map((m) => parseInt(m[1]!, 16)).sort((a, b) => a - b)
+    // The baseline is pg_dump's text: the literal holds the characters themselves (the chain wrote E'...' with \uXXXX).
+    expect([...PG_BASELINE.matchAll(/btrim\(content, /g)]).toHaveLength(1) // the memories table
+    const literal = /btrim\(content, E?'([\s\S]*?)'(?:::text)?\)\s*<>/.exec(PG_BASELINE)?.[1]
+    expect(literal).toBeDefined()
+    const listed = [...literal!].map((c) => c.codePointAt(0)!).sort((a, b) => a - b)
     expect(listed).toEqual(blankCodePoints())
   })
 
