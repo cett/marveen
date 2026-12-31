@@ -23,6 +23,7 @@ import { closePgBackend, backfillEmbeddings } from './db.js'
 import { bootProcessDatabase } from './process-db-boot.js'
 import { refusalExitCode } from './db/pg/url.js'
 import { flushLedgerSpool } from './conversation-ledger-spool.js'
+import { sweepRuntimeSecrets } from './web/runtime-secret-file.js'
 import { backfillWorkspaceDocs } from './db/workspace.js'
 import { runDecaySweep, runDailyDigest } from './memory.js'
 import { ensureHeartbeatAgent, shouldBootHeartbeatAgent, HEARTBEAT_AGENT_NAME } from './web/heartbeat-agent-scaffold.js'
@@ -558,6 +559,15 @@ async function main(): Promise<void> {
 
   // Turns the ledger hooks spooled while the dashboard was down.
   await runAs.system('boot-sequence', () => flushLedgerSpool())
+
+  // Key files a crashed launch left behind: removed before any agent or worker starts (the heartbeat agent below,
+  // the web server's reconciliation and the worker pre-start all come later). Non-fatal: boot goes on either way.
+  try {
+    const swept = sweepRuntimeSecrets()
+    if (swept.removed || swept.failed) logger.info(swept, 'runtime secret files swept at boot')
+  } catch (err) {
+    logger.warn({ err }, 'runtime secret sweep failed (non-fatal)')
+  }
 
   if (IS_ISOLATED_MODE) {
     if (!fullBootSandbox) {
