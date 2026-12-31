@@ -113,7 +113,7 @@ A tenant is an isolated data island. All data (memories, kanban, messages, impor
 
 **Add a tenant:** use the **+ Tenant** button on the Tenants tab. The identifier (slug) cannot be changed after saving.
 
-**Disable a tenant:** `PATCH /api/v1/admin/tenants/<id>` with `{"disabled": true}` (global admin only; the `default` tenant cannot be disabled). The call does not revoke the tenant's API tokens: revoke them separately (see [Token routes and rules](#token-routes-and-rules)). The tenant's scheduled tasks stop running and its agents drop the tenant context; the data is retained. `{"disabled": false}` enables it again.
+**Disable a tenant:** `PATCH /api/v1/admin/tenants/<id>` with `{"disabled": true}` (global admin only; the `default` tenant cannot be disabled). The tenant's API tokens, fleet agent tokens, browser sessions, logins and device keys are refused (401) from the next request, and its open live views close. Nothing is revoked, so the same credentials work again once the tenant is re-enabled; to end a token for good, revoke it (see [Token routes and rules](#token-routes-and-rules)). An agent or bot that is already running is not stopped, and a process that uses the shared dashboard token keeps its access. The tenant's scheduled tasks stop running and its agents drop the tenant context; the data is retained. `{"disabled": false}` enables it again.
 
 ### Tenant isolation and the RBAC mode
 
