@@ -10,11 +10,12 @@
 // code may carry an error object, and nothing of a tenant's rows may reach the output.
 import './lib/log-to-stderr.js'
 import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
+import { MEMORY_MAINTENANCE_USAGE, memoryMaintenanceMode } from './lib/memory-maintenance-args.js'
 
-// Exactly one of the two switches. Writing is asked for by name: a forgotten or mistyped switch must not delete anything.
-const args = process.argv.slice(2)
-if (args.length !== 1 || (args[0] !== '--apply' && args[0] !== '--dry-run')) {
-  process.stderr.write('usage: memory-maintenance --apply | --dry-run\n')
+// The runner has already refused a bad command line; this is for a run of this file without it.
+const mode = memoryMaintenanceMode(process.argv.slice(2))
+if (mode === undefined) {
+  process.stderr.write(`${MEMORY_MAINTENANCE_USAGE}\n`)
   process.exit(2)
 }
 
@@ -26,7 +27,7 @@ try {
   closePgBackend = boot.closePgBackend
   const { runMemoryMaintenanceCli } = await import('../src/db/memory-maintenance-all.js')
   await boot.bootPgBackend({ migrateUrl: '' })
-  process.exitCode = await runMemoryMaintenanceCli(args[0] !== '--apply')
+  process.exitCode = await runMemoryMaintenanceCli(mode !== 'apply')
 } catch {
   process.stderr.write('memory-maintenance: the database could not be opened\n')
   process.exitCode = 1

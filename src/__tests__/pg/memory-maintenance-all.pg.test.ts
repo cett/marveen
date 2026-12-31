@@ -274,11 +274,11 @@ describe('the command, as a child process (the real runner, script and shell wra
   beforeAll(() => { storeDir = mkdtempSync(join(tmpdir(), 'mm-pg-script-')) })
   afterAll(() => { rmSync(storeDir, { recursive: true, force: true }) })
 
-  function run(command: string, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  function run(command: string, args: string[], pgUrl = db.appUrl): Promise<{ status: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? '', HOME: storeDir, CLAUDECLAW_ENV_DIR: storeDir, SECRET_MOUNT_DIR: storeDir,
-        MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: db.appUrl, OLLAMA_URL: 'http://127.0.0.1:9',
+        MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl, OLLAMA_URL: 'http://127.0.0.1:9',
         // a debug level in the environment must not bring log lines (and with them error objects) back
         LOG_LEVEL: 'debug',
       }
@@ -333,6 +333,20 @@ describe('the command, as a child process (the real runner, script and shell wra
     expect(r.stderr).toBe('usage: memory-maintenance --apply | --dry-run\n')
     expect(r.stdout).toBe('')
     expect(await snapshot()).toEqual(before)
+  }, 120_000)
+
+  // A server nothing listens on: a command line that is refused must say so without trying to connect. The accepted one is the
+  // control that this URL does fail as soon as the database is opened.
+  it('a refused command line does not open the database', async () => {
+    const nowhere = 'postgres://marveen_app:x@127.0.0.1:9/none'
+    const args = ['scripts/with-config.ts', 'memory-maintenance']
+
+    const refused = await run(TSX, args, nowhere)
+    const accepted = await run(TSX, [...args, '--dry-run'], nowhere)
+
+    expect(refused).toEqual({ status: 2, stdout: '', stderr: 'usage: memory-maintenance --apply | --dry-run\n' })
+    expect(accepted.status).toBe(1)
+    expect(accepted.stderr).toContain('with-config:')
   }, 120_000)
 
   it('the shell wrapper maintains a foreign tenant, exit 0', async () => {
