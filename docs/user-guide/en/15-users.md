@@ -21,15 +21,17 @@ The page is divided into six tabs:
 
 ## Roles and permissions
 
-The system defines four access levels.
+The system defines four access levels. A fleet agent's own token has a fifth role, described last.
 
-**Admin** -- full access to all tenant data and the admin interface. Running agents use a bearer token with admin privileges.
+**Admin** -- full access to all tenant data and the admin interface, for a global account only (no tenant, or the `default` tenant). With any other tenant every gated route answers `403`, reads included. Running agents use a bearer token with admin privileges. An `admin` token takes the `default` tenant only: creating or rotating one for another tenant answers `400 invalid_value` (`field: tenant_id`); revoking still works.
 
 **Agent** -- full read and write access to one tenant's data (memories, kanban, messages, blackboard, scheduled tasks). No access to other tenants' data or the admin interface. Default role for B2B partners.
 
-**Read-only** -- read only: list memories, kanban, agents, blackboard, and scheduled tasks. No create or delete.
+**Read-only** -- read only: list memories, kanban, agents, blackboard, scheduled tasks, and approvals. No create or delete.
 
-**Viewer** -- dashboard view: read memories, kanban, and agents, without blackboard. Default role for new users.
+**Viewer** -- dashboard view: read memories, kanban, agents, blackboard, scheduled tasks, and approvals. Default role for new users.
+
+**Fleet agent** -- the role of a fleet agent's own API token: one per agent, with `agent_id` naming the agent. It is issued with `npm run agent-tokens` (see [Agent API tokens and the API wrapper](26-fleet.md#agent-api-tokens-and-the-api-wrapper)). Memories, kanban and blackboard: read and write. Scheduled tasks: effectively read only, because the token always sits on the `default` tenant, where a write answers `403`; schedule changes go through the main agent. Agents: read only. Approvals: it can file a request, never decide one. Messages: send only (`POST` and `PUT /api/messages`); `GET /api/messages` answers `403`. The machine endpoints an agent needs to run itself (ledger, agent state, daily log, artifacts, skills, voice replies in its own channel) are open to it, scoped to the agent itself. It reads the non-admin view of `GET /api/settings` and `GET /api/v1/main-agent` (`200`). No admin endpoint (agent lifecycle, vault, tokens, RBAC). It is not a tenant-user role: the token carries no tenant of its own.
 
 ### Permission summary
 

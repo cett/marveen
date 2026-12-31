@@ -21,15 +21,17 @@ Az oldal hat fülre tagolódik:
 
 ## Szerepkörök és jogosultságok
 
-A rendszer négy hozzáférési szintet különböztet meg.
+A rendszer négy hozzáférési szintet különböztet meg. Egy flotta-ágens saját tokenjének van egy ötödik szerepköre, ez utoljára van leírva.
 
-**Admin** -- teljes hozzáférés minden tenant adatához és az adminisztrációs felülethez. A futó ágensek bearer tokenje admin jogosultsággal fut.
+**Admin** -- teljes hozzáférés minden tenant adatához és az adminisztrációs felülethez, de csak globális fiók esetén (tenant nélkül, vagy a `default` tenanttal). Más tenanttal minden védett útvonal `403`-at ad, az olvasások is. A futó ágensek bearer tokenje admin jogosultsággal fut. Az `admin` token csak a `default` tenantot kaphatja: másik tenanthoz létrehozás vagy rotálás `400 invalid_value` (`field: tenant_id`), a visszavonás működik.
 
 **Agent** -- egy tenant adataihoz teljes olvasási és írási hozzáférés (memóriák, kanban, üzenetváltások, blackboard, ütemezett feladatok). Nincs hozzáférés más tenantok adataihoz és az admin felülethez. B2B partnerek alapértelmezett jogköre.
 
-**Read-only** -- csak olvasás: memóriák, kanban, ágensek, blackboard és ütemezett feladatok listázása. Sem létrehozás, sem törlés.
+**Read-only** -- csak olvasás: memóriák, kanban, ágensek, blackboard, ütemezett feladatok és jóváhagyások listázása. Sem létrehozás, sem törlés.
 
-**Viewer** -- dashboard megtekintés: memóriák, kanban és ágensek olvasása, blackboard nélkül. Új felhasználó alapértelmezett szerepköre.
+**Viewer** -- dashboard megtekintés: memóriák, kanban, ágensek, blackboard, ütemezett feladatok és jóváhagyások olvasása. Új felhasználó alapértelmezett szerepköre.
+
+**Flotta-ágens** -- egy flotta-ágens saját API tokenjének szerepköre: ágensenként egy, az `agent_id` nevezi meg az ágenst. Az `npm run agent-tokens` állítja ki (lásd [Ágens API tokenek és az API wrapper](26-fleet.md#ágens-api-tokenek-és-az-api-wrapper)). Memóriák, kanban és blackboard: olvasás és írás. Ütemezések: gyakorlatilag csak olvasás, mert a token mindig a `default` tenanton ül, ahol az írás `403`, ezért az ütemezés-módosítás a főágensen át megy. Ágensek: csak olvasás. Jóváhagyások: kérést benyújthat, döntést sosem hoz. Üzenetek: csak küldés (`POST` és `PUT /api/messages`), a `GET /api/messages` `403`. Az ágensnek a saját működéséhez kellő gépi végpontok (főkönyv, ágens-állapot, napi napló, artifactok, skillek, hangválasz a saját csatornán) elérhetők, az ágens saját adataira szűkítve. A `GET /api/settings` és a `GET /api/v1/main-agent` nem-admin nézetét olvassa (`200`). Admin végpontot nem ér el (ágens-életciklus, vault, tokenek, RBAC). Nem tenant-felhasználói szerepkör: a token nem hordoz saját tenantot.
 
 ### Jogosultsági összefoglaló
 

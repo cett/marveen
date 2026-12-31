@@ -135,17 +135,7 @@ Tenant-szabály erre a végpontra: nem-admin hívó csak a saját tenantjának �
 
 ## Tenant-kezelés (RBAC)
 
-A tenant-modell (izoláció, enforce mód, és hogy mit lát a nem admin) a [15 - Felhasználók](15-felhasznalok.md#tenant-kezelés) fejezetben van leírva. A shadow-napló, a visszaállítás és a kapuhoz nyúlás szabályai a [RBAC-mód, shadow-napló és visszaállítás](#rbac-mód-shadow-napló-és-visszaállítás) alfejezetben vannak, lent.
-
-### Szerepkörök
-
-| Szerepkör | Hozzáférés |
-|-----------|-----------|
-| `admin` | Teljes hozzáférés, minden tenant, adminisztrációs felület. Csak globális fiók lehet (tenant nélküli, vagy `default` tenantú): más tenant esetén minden védett útvonal `403`, az olvasások is. `admin` token csak a `default` tenantot kaphatja: mással a létrehozás és a rotálás `400 invalid_value`, a visszavonás működik |
-| `agent` | Egy tenant összes adata (olvasás + írás), nincs admin |
-| `read_only` | Egy tenant adatai csak olvasásra |
-| `viewer` | Memóriák, kanban, ágensek listázása (blackboard nélkül) |
-| `fleet_agent` | Egy flotta-ágens saját API tokenjének szerepköre (ágensenként egy, az `agent_id` nevezi meg; az `npm run agent-tokens` állítja ki, lásd fent). Memóriák, kanban és blackboard (olvasás és írás), ütemezések (csak olvasás: a `default` tenanton, ahol a tokenje mindig van, az írás `403`, ezért az ütemezés-módosítás a főágensen át megy), ágensek (csak olvasás), jóváhagyások (kérést adhat be, döntést sosem hoz), az ágensnek a saját működéséhez kellő gépi végpontok (főkönyv, ágens-állapot, napi napló, artifactok, skillek, hangválasz a saját csatornán), az ágens saját adataira szűkítve. Az üzenetek csak küldésre szólnak (`POST` és `PUT /api/messages`; a `GET /api/messages` `403`). A `GET /api/settings` és a `/api/v1/main-agent` nem-admin nézetét olvashatja (`200`). Admin végpontot nem ér el (ágens-életciklus, vault, tokenek, RBAC). Nem tenant-felhasználói szerepkör: a token nem hordoz saját tenantot. |
+A tenant-modell (izoláció, enforce mód, és hogy mit lát a nem admin) a [15 - Felhasználók](15-felhasznalok.md#tenant-kezelés) fejezetben van leírva. A shadow-napló, a visszaállítás és a kapuhoz nyúlás szabályai a [RBAC-mód, shadow-napló és visszaállítás](#rbac-mód-shadow-napló-és-visszaállítás) alfejezetben vannak, lent. A szerepkörök és a jogosultságaik a [15 - Felhasználók](15-felhasznalok.md#szerepkörök-és-jogosultságok) fejezetben vannak.
 
 ### Token kezelés
 

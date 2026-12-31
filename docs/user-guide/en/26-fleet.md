@@ -135,17 +135,7 @@ Tenant rule for this endpoint: a non-admin caller can only update messages of it
 
 ## Tenant management (RBAC)
 
-The tenant model (isolation, enforce mode, and what a non-admin sees) is described in [15 - Users](15-users.md#tenant-management). The shadow log, the rollback and the rules for touching the gate are in [RBAC mode, shadow log and rollback](#rbac-mode-shadow-log-and-rollback) below.
-
-### Roles
-
-| Role | Access |
-|------|--------|
-| `admin` | Full access, all tenants, administration interface. Accepted for a global account only (no tenant, or the `default` tenant): with any other tenant every gated route is a `403`, reads included. An `admin` token takes the `default` tenant only: with another one create and rotate answer `400 invalid_value`, revoke still works |
-| `agent` | Full read/write access to one tenant's data, no admin |
-| `read_only` | One tenant's data, read-only |
-| `viewer` | List memories, kanban, agents (without blackboard) |
-| `fleet_agent` | The role of a fleet agent's own API token (one per agent, `agent_id` names it; issued with `npm run agent-tokens`, see above). Memories, kanban and blackboard (read and write), schedules (read only: a write on the `default` tenant, which is where its token always sits, is a `403`, so schedule changes go through the main agent), agents (read only), approvals (it can file a request, never decide one), the machine endpoints an agent needs to run itself (ledger, agent state, daily log, artifacts, skills, voice replies in its own channel), scoped to the agent itself. Messages are send-only (`POST` and `PUT /api/messages`; `GET /api/messages` is a `403`). It reads the non-admin view of `GET /api/settings` and `/api/v1/main-agent` (`200`). No admin endpoint (agent lifecycle, vault, tokens, RBAC). It is not a tenant-user role: the token carries no tenant of its own. |
+The tenant model (isolation, enforce mode, and what a non-admin sees) is described in [15 - Users](15-users.md#tenant-management). The shadow log, the rollback and the rules for touching the gate are in [RBAC mode, shadow log and rollback](#rbac-mode-shadow-log-and-rollback) below. The roles and what each one may do are in [15 - Users](15-users.md#roles-and-permissions).
 
 ### Token management
 
