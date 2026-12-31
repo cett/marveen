@@ -340,21 +340,7 @@ Azok a jelek, amelyek már nem élő munkát írnak le, figyelmen kívül maradn
 
 ## Mentés és visszaállítás
 
-### Mentés futtatása
-
-```bash
-bash scripts/backup.sh
-```
-
-Az archívum a `backups/` könyvtárba kerül (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) SHA-256 sidecar fájllal együtt (`.sha256`). Ha van vault, a vault mesterkulcsa külön fájlba kerül (`claudeclaw-YYYYMMDD-HHMMSS.vault-key`, 0600 mód) -- lásd lentebb.
-
-**Megőrzés:** az utolsó 30 archívum marad meg (alapértelmezés). Felülírható:
-
-```bash
-BACKUP_KEEP=14 bash scripts/backup.sh
-```
-
-A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd 26, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
+Mentések készítése, a napi feladat és a megőrzési szám a [14 - Adatmentés](14-adatmentes.md#manuális-mentés-futtatása) fejezetben van. Ez a rész az archívum tartalmát és a visszaállítás lépéseit írja le.
 
 ### Az archívum tartalma
 

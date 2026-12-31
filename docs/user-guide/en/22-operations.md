@@ -340,21 +340,7 @@ Signals that no longer describe live work are ignored, so a gate cannot stay shu
 
 ## Backup and restore
 
-### Running a backup
-
-```bash
-bash scripts/backup.sh
-```
-
-Archives go to `backups/` (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) with a SHA-256 sidecar file (`.sha256`). When a vault exists, the vault master key is written to a separate `claudeclaw-YYYYMMDD-HHMMSS.vault-key` file (mode 0600) -- see below.
-
-**Retention:** the most recent 30 archives are kept (default). Override:
-
-```bash
-BACKUP_KEEP=14 bash scripts/backup.sh
-```
-
-The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see 26, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
+Creating backups, the nightly task and the retention count are described in [14 - Backups](14-backups.md#running-a-manual-backup). This section covers what an archive contains and how to restore it.
 
 ### Archive contents
 
