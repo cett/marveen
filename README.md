@@ -14,7 +14,7 @@ Röviden: egyetlen PostgreSQL adatbázis, több bérlő egy telepítésen, OpenT
 
 A feladatok, üzenetek, memória és embeddingek, jóváhagyások, skillek, munkadokumentumok és audit naplók ugyanabban az adatbázisban vannak (a szolgáltatások futási naplói fájlok).
 
-- **Mentés:** az éjszakai mentés a fájlok (vault, `.env`, ágensfájlok) archívuma mellé az adatbázis `pg_dump`-mentését is elkészíti, azonos időbélyeggel; a visszaállítás kipróbálásához szkript van. Az adatbázis mentéséhez a mentő szerepkört és a jelszófájlt (passfile) egyelőre kézzel kell beállítani. A mentések a telepítés `backups/` mappájába kerülnek, másik gépre másolni az üzemeltető feladata.
+- **Mentés:** az éjszakai mentés a fájlok (vault, `.env`, ágensfájlok) archívuma mellé az adatbázis `pg_dump`-mentését is elkészíti, azonos időbélyeggel; a visszaállítás kipróbálásához szkript van. Az adatbázis mentéséhez a mentő szerepkört és a jelszófájlt (passfile) egyelőre kézzel kell beállítani, és ha az adatbázis nem a helyi gépen, az alapértelmezett porton és `marveen` néven fut, a címét és a nevét is. A `pg_dump` ne legyen régebbi az adatbázis-szervernél. A mentések a telepítés `backups/` mappájába kerülnek, másik gépre másolni az üzemeltető feladata.
 - **Keresés:** teljes szöveges és vektoros (pgvector) keresés ugyanazon az adaton, külön keresőmotor nélkül.
 - **Elkülönítés:** a sor-szintű védelmet (RLS) maga az adatbázis érvényesíti. A dashboard nem indul el olyan adatbázis-szerepkörrel, amely ezt megkerülhetné.
 
@@ -23,12 +23,12 @@ A feladatok, üzenetek, memória és embeddingek, jóváhagyások, skillek, munk
 - Tenantok saját adatokkal, felhasználókkal és engedélyezett ágensekkel.
 - Négy szerepkör: admin, agent, read_only, viewer.
 - A tenant szerinti szűrést az API és az adatbázis (RLS) is érvényesíti.
-- A tenant törlése a hozzá kulcsolt adatokat törli; az audit naplók és a token-bejegyzések megmaradnak.
+- A tenant törlése a hozzá kulcsolt adatokat törli, a jóváhagyási események és az import naplójával együtt. Az ágensek írásainak és a hookok döntéseinek naplója, valamint az API-tokenek nyilvántartása megmarad.
 
 ### Telemetria
 
 - Bekapcsolható OpenTelemetry (OTLP) export: trace-ek, token-használati metrikák és audit-naplók a saját megfigyelő rendszeredbe. Az eszközhívások tartalmi összefoglalója alapból nem megy ki.
-- Nyomkövetés a dashboardon: egy ágensek közötti üzenethez tartozó eszközhívások idővonala.
+- Nyomkövetés a dashboardon: egy munkamenet eszközhívásainak idővonala, és külön az ágensek közötti üzeneteké. A kettőt a dashboard egyelőre nem köti össze.
 - Token-használat és becsült költség ágensenként, beállítható költségkeretekkel.
 
 ### Adatvédelmi és szabályozási szempontok
@@ -37,11 +37,11 @@ A Fleetward a GDPR, a NIS2 és az EU AI Act szempontjait szem előtt tartva kés
 
 | Funkció | Miben segít |
 |---|---|
-| Audit napló, JSON export, beállítható megőrzés | visszakereshető, mit írtak az ágensek és mit döntött egy kapu |
+| Audit napló, JSON export, beállítható megőrzés | visszakereshetők az ágensek naplózott írásai (például kanban, memória, skillek, jóváhagyások) és a hookok naplózott döntései; nem minden művelet kerül bele |
 | Jóváhagyások lejárati idővel | az emberi döntés rögzítése |
 | Tenant-elkülönítés és szerepkörök | a hozzáférés korlátozása |
 | Titoktár | hozzáférési adatok titkosított tárolása |
-| Megőrzési idők, tenant törlése | adatok törlése (az audit naplók és token-bejegyzések a tenant törlésekor megmaradnak) |
+| Megőrzési idők, tenant törlése | adatok törlése (az ágensek írásainak és a hookok döntéseinek naplója, valamint az API-tokenek nyilvántartása a tenant törlésekor megmarad) |
 
 A megfelelés az üzemeltető feladata. A jogalap, az adatkezelési nyilvántartás, a modellszolgáltatóval kötött adatfeldolgozói szerződés és a kockázatértékelés nem része a szoftvernek, és a használata önmagában nem tesz megfelelővé.
 
@@ -51,7 +51,7 @@ Egy saját gépen futó telepítés, egy adatbázissal. Néhány tipikus helyzet
 
 - **Egy szolgáltató, több ügyfél.** Például egy könyvelőiroda vagy IT-szolgáltató ügyfelenként tenantot hoz létre, és az ügyfél felhasználója a saját tenantja adatait látja. Az ágensek futtatása és az MCP-kapcsolatok szintjén ez nem teljes elválasztás: ahol az ügyfeleket technikailag szigorúan el kell különíteni, külön telepítés kell.
 - **Egy cég, több részleg.** Az értékesítés, a pénzügy és az ügyfélszolgálat külön tenantban dolgozik, a részlegre szabott ágensekkel.
-- **Kimenő levél jóváhagyással.** Az ágens előkészíti a levelet, a felismert küldési utakon a kiküldés a jóváhagyásod után történik, és a döntés visszakereshető. A kivételeket és a lefedetlen utakat a [SECURITY.md](./SECURITY.md) sorolja fel.
+- **Kimenő levél jóváhagyással.** A levelet bármelyik ágens előkészítheti, de jóváhagyást csak a főágens kérhet rá, és ő küldi el. A felismert küldési utakon a kiküldés a jóváhagyásod után történik, és a döntés visszakereshető. A kivételeket és a lefedetlen utakat a [SECURITY.md](./SECURITY.md) sorolja fel.
 - **Látható költség.** Az ágensenkénti token-használat és becsült költség megmutatja, melyik feladatkör mennyit fogyaszt.
 
 ## Hogyan működik
@@ -81,18 +81,18 @@ Egy saját gépen futó telepítés, egy adatbázissal. Néhány tipikus helyzet
 - Ötletláda, munkadokumentumok és ágensek által mentett fájlkimenetek.
 
 **Tudás**
-- Rétegzett memória (aktív, tartós, archív, megosztott) szöveges és szemantikus kereséssel, újrarangsorolással.
-- Skill-könyvtár az adatbázisban, felülvizsgálati állapotokkal: csak az élő skill jut el az ágensekhez.
-- Memória-import fájlrendszerből, Google Drive-ból, SharePointból és Confluence Cloudból.
+- Rétegzett memória (aktív, tartós, archív, megosztott) szöveges és szemantikus kereséssel; az újrarangsorolás bekapcsolható, alapból ki van kapcsolva.
+- Skill-könyvtár az adatbázisban, felülvizsgálati állapotokkal: a többi ágenshez csak az élő skill jut el. Annál az ágensnél, amelyik írta, a saját fájlja már a felülvizsgálat előtt is hat.
+- Memória-import fájlrendszerből és Confluence Cloudból. A Google Drive és a SharePoint forrás felvehető, de az importja még nem működik.
 
 **Irányítás és ellenőrzés**
 - Jóváhagyási kérések kategóriánként állítható autonómia-szinttel és lejárati idővel.
-- Audit napló az ágensek írásairól és a hookok döntéseiről.
+- Audit napló az ágensek naplózott írásairól és a hookok naplózott döntéseiről. A hálózati kapu tiltásai külön fájlba kerülnek.
 - Titoktár (vault), amely a titkokat titkosítva tárolja, és futáskor adja át az ágenseknek.
 
 **Kapcsolódás**
 - Telegram, Slack vagy Discord csatorna (egyszerre egy aktív).
-- E-mail: Google, illetve egy Microsoft 365 postafiók (Graph API).
+- E-mail: Google, illetve egy Microsoft 365 postafiók (Graph API), ez utóbbi parancssori segédeszközzel, dashboard-beállítás nélkül.
 - MCP connectorok katalógusból, föderáció más példányok ágenseivel.
 
 A dashboard magyarul és angolul használható.
@@ -102,7 +102,7 @@ A dashboard magyarul és angolul használható.
 - **Hiba esetén tiltás.** Ha egy blokkoló kapu időtúllépés vagy hiba miatt nem tud dönteni, a hívás nem megy át.
 - **Ember dönt a kényes lépésekről.** A kimenő levél a felismert küldési utakon csak egyszer felhasználható jóváhagyással indulhat el, két dokumentált kivétellel (lásd [SECURITY.md](./SECURITY.md)).
 - **Egy forrás az igazságra.** A közös állapot az adatbázisban él; a vault, a `.env` és az ágens-beállítások egy része fájlban marad.
-- **Követhetőség.** A jóváhagyások, a hook-döntések és az ágensek írásai naplóba kerülnek.
+- **Követhetőség.** A jóváhagyások, valamint a hook-döntések és az ágensek írásainak nagy része naplóba kerül.
 - **Saját azonosítás.** Minden ágens saját tokennel hív; a közös dashboard-token egy paranccsal visszavonható.
 
 ## Amit nem tud (2026-12-31-i állapot)
@@ -123,7 +123,7 @@ A dashboard magyarul és angolul használható.
 ## Telepítés
 
 Amire szükség van:
-- macOS vagy Linux, Node.js 20-23, tmux, git
+- macOS vagy Linux, Node.js 20.19 vagy újabb, de 24-nél régebbi, python3, tmux, git
 - Claude Code CLI 2.1.314 vagy újabb (régebbi verzióval a hiba esetén tiltás nem garantált)
 - előre létrehozott PostgreSQL adatbázis pgvector és unaccent kiterjesztéssel, három szerepkörrel
 - Anthropic-előfizetés (OAuth token) vagy API-kulcs
