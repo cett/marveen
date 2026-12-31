@@ -288,10 +288,14 @@ function readExceptions(root) {
 
 // ---- the whole check ---------------------------------------------------------------------------------------------
 
-// The MARVEEN_ names written anywhere in scripts/ (shell, Python, JavaScript, TypeScript, plists). A textual search on
+// The FLEET_ names written anywhere in scripts/ (shell, Python, JavaScript, TypeScript, plists). A textual search on
 // purpose: the scripts are not parsed. Each name must be a registry key, a documented variable, or a named entry of the
 // "scripts" list of the exceptions file, and a named entry that no longer occurs is stale.
-const SCRIPT_NAME_RE = /MARVEEN_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
+// The gate files still read the old prefix, so it is searched too; an old name is explained by the entry of its new name.
+// The gate rename drops the old prefix from this pattern.
+const SCRIPT_NAME_RE = /(?:FLEET|MARVEEN)_[A-Z0-9]+(?:_[A-Z0-9]+)*/g
+const newName = (name) => name.replace(/^MARVEEN_/, 'FLEET_')
+const oldName = (name) => name.replace(/^FLEET_/, 'MARVEEN_')
 export function scanScripts(root, extraNames = []) {
   const names = new Map() // name -> [{ file }]
   const walk = (dir) => {
@@ -411,16 +415,17 @@ export function build(root = REPO_ROOT, ts = loadTypeScript(root)) {
     if (registryKeys.has(s.name) || varExc.has(s.name)) problems.push(`script exception ${s.name} is already documented: remove it`)
     scriptsExc.set(s.name, s)
   }
-  // Names that are not MARVEEN_ prefixed are found only when listed (a named list, checked for staleness); the MARVEEN_
-  // names are found by the search, so every one of them must be documented.
-  const scriptNames = scanScripts(root, [...scriptsExc.keys()].filter((n) => !n.startsWith('MARVEEN_')))
+  // Names without a fleet prefix are found only when listed (a named list, checked for staleness); the prefixed names
+  // are found by the search, so every one of them must be documented.
+  const scriptNames = scanScripts(root, [...scriptsExc.keys()].filter((n) => !n.startsWith('FLEET_')))
   for (const [name, sites] of [...scriptNames].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (!name.startsWith('MARVEEN_')) continue
-    if (registryKeys.has(name) || varExc.has(name) || scriptsExc.has(name)) continue
+    if (!/^(?:FLEET|MARVEEN)_/.test(name)) continue
+    const known = newName(name)
+    if (registryKeys.has(known) || varExc.has(known) || scriptsExc.has(known)) continue
     problems.push(`unexplained script variable ${name} (${sites.map((s) => s.file).join(', ')}): add it to the scripts list of ${EXCEPTIONS_FILE}`)
   }
   for (const name of scriptsExc.keys()) {
-    if (!scriptNames.has(name)) problems.push(`stale script exception ${name}: no script mentions it`)
+    if (!scriptNames.has(name) && !scriptNames.has(oldName(name))) problems.push(`stale script exception ${name}: no script mentions it`)
   }
 
   return {
@@ -515,7 +520,7 @@ export function render(model) {
   out.push('')
   out.push('## Script variables')
   out.push('')
-  out.push('MARVEEN_ names that the scripts in `scripts/` mention and the application does not read (a textual search, not a parse).')
+  out.push('FLEET_ names that the scripts in `scripts/` mention and the application does not read (a textual search, not a parse).')
   out.push('')
   if (model.scriptVariables.length) {
     out.push('| Name | Class | Reason | Mentioned in |')
