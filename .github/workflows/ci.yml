@@ -29,7 +29,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: bash scripts/ci-npm-ci.sh
 
       - name: Security audit
         run: npm audit --audit-level=high
@@ -99,7 +99,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: bash scripts/ci-npm-ci.sh
 
       - name: CSS design system guard
         run: bash scripts/css-guard.sh
@@ -241,8 +241,8 @@ jobs:
         # QA delta-class tests count the awaits a delta adds through it (tools/qa/lib/common.mjs loadTypeScript). Without
         # it `awaitsAdded` is null and those tests fail; the `gates` job installs the same toolchain for its lints.
         run: |
-          npm ci
-          npm ci --prefix tools/eslint --ignore-scripts
+          bash scripts/ci-npm-ci.sh
+          bash scripts/ci-npm-ci.sh --prefix tools/eslint --ignore-scripts
       - name: Stub external binaries (claude, tmux) for module-load resolution
         run: |
           mkdir -p "$HOME/bin"
@@ -314,7 +314,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: npm ci
+        run: bash scripts/ci-npm-ci.sh
       - name: Stub external binaries (claude, tmux) for module-load resolution
         run: |
           mkdir -p "$HOME/bin"
@@ -377,7 +377,7 @@ jobs:
         # resolve would silently report nothing while the TypeScript 7 build stays green. This step lints
         # tools/eslint/fixture/cases.ts and fails unless it yields exactly the findings marked in the file.
         run: |
-          npm ci --prefix tools/eslint --ignore-scripts
+          bash scripts/ci-npm-ci.sh --prefix tools/eslint --ignore-scripts
           node tools/eslint/check-fixture.mjs
           node tools/eslint/tests-ratchet-selftest.mjs
 
@@ -387,7 +387,7 @@ jobs:
         # tools/eslint toolchain (TypeScript 6.0 for the linter only). See tools/eslint/eslint.config.mjs.
         # The summary is printed whether or not the lint passed.
         run: |
-          npm ci --prefix tools/eslint --ignore-scripts
+          bash scripts/ci-npm-ci.sh --prefix tools/eslint --ignore-scripts
           status=0
           tools/eslint/node_modules/.bin/eslint -c tools/eslint/eslint.config.mjs -f json -o "$RUNNER_TEMP/eslint-async.json" src || status=$?
           node tools/eslint/summarize.mjs "$RUNNER_TEMP/eslint-async.json" 15
@@ -452,7 +452,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: npm ci
+        run: bash scripts/ci-npm-ci.sh
       - name: Stub external binaries (claude, tmux) for module-load resolution
         run: |
           mkdir -p "$HOME/bin"
@@ -599,18 +599,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        # Three attempts, as in pg-suite: the job is aggregated into the required context `test`.
-        run: |
-          for attempt in 1 2 3; do
-            if npm ci; then
-              exit 0
-            fi
-            echo "npm ci failed (attempt $attempt of 3)" >&2
-            if [ "$attempt" -lt 3 ]; then
-              sleep 15
-            fi
-          done
-          exit 1
+        run: bash scripts/ci-npm-ci.sh
 
       - name: Download the coverage blobs
         uses: actions/download-artifact@v4
@@ -717,8 +706,8 @@ jobs:
         # The project's types for the program the scanners build, and the classic TypeScript API
         # (6.0) from the isolated tools/eslint toolchain, which TypeScript 7 does not ship.
         run: |
-          npm ci
-          npm ci --prefix tools/eslint --ignore-scripts
+          bash scripts/ci-npm-ci.sh
+          bash scripts/ci-npm-ci.sh --prefix tools/eslint --ignore-scripts
 
       - name: Scanner self-test (fixture, FAILS the build)
         # Runs both scanners over tools/qa/fixture and fails unless they report exactly the lines
@@ -849,20 +838,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        # The required context `test` aggregates this job, so a network flake of the install (the onnxruntime-node binary
-        # download times out now and then) would block a merge. Three attempts with a short wait; npm ci starts from an
-        # empty node_modules each time. A real failure (a bad lockfile, a broken package) fails all three and stays red.
-        run: |
-          for attempt in 1 2 3; do
-            if npm ci; then
-              exit 0
-            fi
-            echo "npm ci failed (attempt $attempt of 3)" >&2
-            if [ "$attempt" -lt 3 ]; then
-              sleep 15
-            fi
-          done
-          exit 1
+        run: bash scripts/ci-npm-ci.sh
 
       - name: Stub external binaries (claude, tmux) for module-load resolution
         # Same stubs as in the `vitest` job: test files moved from there import modules that resolve these at load.
