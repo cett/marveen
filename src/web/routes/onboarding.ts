@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { PROJECT_ROOT, STORE_DIR, CHANNEL_PROVIDER } from '../../config.js'
+import { PRODUCT } from '../../product.js'
 import { logger } from '../../logger.js'
 import { resolveFromPath } from '../../platform.js'
 import { atomicWriteFileSync } from '../atomic-write.js'
@@ -175,7 +176,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     const pr = paired()
     json(res, {
       identityConfirmed: identityConfirmed(),
-      currentAgentName: readEnvValue('BRAND_NAME') || readEnvValue('BOT_NAME') || 'Marveen',
+      currentAgentName: readEnvValue('BRAND_NAME') || readEnvValue('BOT_NAME') || PRODUCT.displayName,
       currentOwnerName: readEnvValue('OWNER_NAME') || '',
       claudeAuthPresent: claude,
       agentsRunning: running,
@@ -215,7 +216,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     }
 
     const servicesUp = agentsRunning()
-    const prevAgentName = readEnvValue('BOT_NAME') || 'Marveen'
+    const prevAgentName = readEnvValue('BOT_NAME') || PRODUCT.displayName
     const prevOwnerName = readEnvValue('OWNER_NAME') || ''
     try {
       setEnvKey('OWNER_NAME', ownerName)

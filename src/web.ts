@@ -698,7 +698,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
   // channel-coordinator 409 cooldown hysteresis). That fix and this one are
   // complementary -- both 409 vectors must be addressed.
 
-  // Warm the Marveen bot username cache so /api/marveen returns @username on
+  // Warm the main agent's bot username cache so /api/marveen returns @username on
   // the first dashboard load. Re-fetched lazily otherwise.
   refreshMarveenBotUsername().catch(() => {})
 
@@ -716,7 +716,7 @@ export async function startWebServer(port = 3420): Promise<http.Server> {
   }
 
   // ADR-001: on startup, reconnect agents whose tmux sessions survived the
-  // Marveen restart (context preserved) and relaunch those whose sessions
+  // dashboard restart (context preserved) and relaunch those whose sessions
   // are gone (accepting lost context). Fire-and-forget: errors are logged
   // internally and never bubble to the caller.
   if (!webOnly) {

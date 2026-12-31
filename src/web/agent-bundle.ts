@@ -194,7 +194,7 @@ export function exportAgentBundle(
 export function readBundleManifest(extractedRoot: string): BundleManifest {
   const manifestPath = join(extractedRoot, 'manifest.json')
   if (!existsSync(manifestPath)) {
-    throw new Error('Invalid bundle: manifest.json missing (not a Marveen agent bundle?)')
+    throw new Error('Invalid bundle: manifest.json missing (not an agent bundle?)')
   }
   let parsed: unknown
   try { parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) } catch {
@@ -206,7 +206,7 @@ export function readBundleManifest(extractedRoot: string): BundleManifest {
   if (schemaVersion > BUNDLE_SCHEMA_VERSION) {
     throw new Error(
       `Bundle schema version ${schemaVersion} is newer than this install supports ` +
-      `(max ${BUNDLE_SCHEMA_VERSION}). Update Marveen on this machine first.`,
+      `(max ${BUNDLE_SCHEMA_VERSION}). Update this install first.`,
     )
   }
   const agentName = typeof m.agentName === 'string' ? m.agentName : ''
@@ -300,7 +300,7 @@ export function importAgentBundle(
 // goes into a Content-Disposition header).
 export function bundleFilename(name: string): string {
   const safe = basename(name).replace(/[^A-Za-z0-9_-]/g, '') || 'agent'
-  return `marveen-agent-${safe}.tar.gz`
+  return `fleet-agent-${safe}.tar.gz`
 }
 
 // ===========================================================================
@@ -370,7 +370,7 @@ export function exportAllAgentsBundle(
 export function readFleetManifest(extractedRoot: string): FleetBundleManifest {
   const manifestPath = join(extractedRoot, 'manifest.json')
   if (!existsSync(manifestPath)) {
-    throw new Error('Invalid bundle: manifest.json missing (not a Marveen bundle?)')
+    throw new Error('Invalid bundle: manifest.json missing (not a fleet bundle?)')
   }
   let parsed: unknown
   try { parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) } catch {
@@ -382,7 +382,7 @@ export function readFleetManifest(extractedRoot: string): FleetBundleManifest {
   if (schemaVersion > BUNDLE_SCHEMA_VERSION) {
     throw new Error(
       `Bundle schema version ${schemaVersion} is newer than this install supports ` +
-      `(max ${BUNDLE_SCHEMA_VERSION}). Update Marveen on this machine first.`,
+      `(max ${BUNDLE_SCHEMA_VERSION}). Update this install first.`,
     )
   }
   if (m.kind !== 'fleet') throw new Error('Invalid bundle: not a fleet bundle')
@@ -413,7 +413,7 @@ export function peekBundleKind(bundle: Buffer): 'agent' | 'fleet' {
     }
     const manifestPath = join(work, 'manifest.json')
     if (!existsSync(manifestPath)) {
-      throw new Error('Invalid bundle: manifest.json missing (not a Marveen bundle?)')
+      throw new Error('Invalid bundle: manifest.json missing (not a fleet bundle?)')
     }
     let parsed: unknown
     try { parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) } catch {
@@ -486,5 +486,5 @@ export function importAllAgentsBundle(
 }
 
 export function fleetBundleFilename(): string {
-  return 'marveen-fleet.tar.gz'
+  return 'fleet-export.tar.gz'
 }

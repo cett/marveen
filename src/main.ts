@@ -80,7 +80,7 @@ const SHUTDOWN_HARD_KILL_MS = 5000
 const DASHBOARD_BINARY_PATTERN = /(?:^|[\s/])(?:dist\/index\.js|src\/index\.ts)(?:\s|$)/
 
 // Own-install affinity guard for the takeover kill. The binary pattern alone
-// matches ANY Marveen dashboard argv of the same UID -- including a SECOND
+// matches ANY dashboard argv of this product under the same UID -- including a SECOND
 // install's live process (federation makes multi-install machines a supported
 // reality, and dev/test copies always existed). Only processes that belong to
 // THIS install may be taken over: an absolute argv must contain PROJECT_ROOT,
@@ -578,7 +578,7 @@ async function main(): Promise<void> {
       process.env['WEB_ONLY'] = 'true'
       webServer = await startWebServer(WEB_PORT)
       endDbBootPhase()
-      logger.info(`Marveen fut izolalt modban! Dashboard: http://localhost:${WEB_PORT}`)
+      logger.info(`A rendszer fut izolalt modban! Dashboard: http://localhost:${WEB_PORT}`)
       return
     }
     // Full-boot sandbox: WEB_ONLY stays unset, so the runners and startWebServer run in the normal order below.
@@ -630,7 +630,7 @@ async function main(): Promise<void> {
 
   // Heartbeat -- 2026-06-02 architecture switch: the dedicated channel-less
   // `heartbeat` sub-agent now handles the hourly summary via the scheduled-
-  // task runner. The legacy native scheduler was the source of the Marveen
+  // task runner. The legacy native scheduler was the source of the main agent's
   // self-poll loop that caused channel-disconnect every fire; it has been
   // removed, and nothing here starts a heartbeat timer.
   // The heartbeat sub-agent is OFF by default. It auto-starts only when it
@@ -697,7 +697,7 @@ async function main(): Promise<void> {
   // The boot sequence is over: from here a db call without a context is unexpected (db/context.ts).
   endDbBootPhase()
 
-  logger.info(`Marveen fut! Dashboard: http://localhost:${WEB_PORT}`)
+  logger.info(`A rendszer fut! Dashboard: http://localhost:${WEB_PORT}`)
   logger.info('Telegram kommunikacio: Claude Code Channels kezeli')
 }
 

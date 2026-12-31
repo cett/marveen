@@ -1,7 +1,9 @@
+import { PRODUCT } from './product.js'
+
 // The model a fresh install runs when DEFAULT_AGENT_MODEL is unset. Kept here
-// (a zero-import module) so the registry default and the boot-time constant in
-// config.ts cannot drift apart -- bumping the distribution default is a
-// one-line change in exactly one place.
+// (a leaf module: its only import is product.ts, itself a leaf) so the registry
+// default and the boot-time constant in config.ts cannot drift apart -- bumping
+// the distribution default is a one-line change in exactly one place.
 export const DISTRIBUTION_DEFAULT_AGENT_MODEL = 'claude-opus-5'
 
 // Single source of truth for settings the dashboard's "Beallitasok" page can
@@ -251,7 +253,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     key: 'DASHBOARD_PUBLIC_URL',
     type: 'string',
     default: '',
-    description: 'A dashboard nyilvánosan elérhető URL-je (pl. https://marveen.example.com). Üres = nincs CORS whitelist bővítés.',
+    description: 'A dashboard nyilvánosan elérhető URL-je (pl. https://dashboard.example.com). Üres = nincs CORS whitelist bővítés.',
     module: 'system',
     secret: false,
     requiresRestart: true,
@@ -484,8 +486,8 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     key: 'BOT_NAME',
     envOnly: true,
     type: 'string',
-    default: 'Marveen',
-    description: 'A főágens megjelenített neve (pl. "Marveen"). Alapértelmezi a BRAND_NAME értékét is, ha az nincs külön beállítva.',
+    default: PRODUCT.displayName,
+    description: 'A főágens megjelenített neve. Alapértelmezi a BRAND_NAME értékét is, ha az nincs külön beállítva.',
     module: 'system',
     secret: false,
     requiresRestart: true,
@@ -782,7 +784,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     key: 'OTEL_SERVICE_NAME',
     type: 'string',
     default: 'marveen',
-    description: 'OTLP resource service.namespace attribútum értéke (a service.name per-ágens marad, pl. marveen-agent-zack). Több Marveen-telepítés megkülönböztetésére a közös collectoron.',
+    description: 'OTLP resource service.namespace attribútum értéke (a service.name per-ágens marad). Több telepítés megkülönböztetésére a közös collectoron.',
     module: 'observability',
     secret: false,
     requiresRestart: false,

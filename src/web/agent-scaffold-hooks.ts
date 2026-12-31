@@ -661,7 +661,7 @@ export function writeAgentSettingsFromProfile(name: string, profile: ProfileTemp
 }
 
 // Which agents are subject to the email-send hard-gate: every agent EXCEPT the
-// main agent (MAIN_AGENT_ID, e.g. Marveen). Name-agnostic -- keyed on the
+// main agent (MAIN_AGENT_ID). Name-agnostic -- keyed on the
 // configured main-agent id, not a hardcoded 'marveen', so a customer install
 // gates its own sub-agents and exempts its own owner (distribution-hardcode
 // rule). Pure + exported so the main-exempt guarantee is unit-testable.

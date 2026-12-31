@@ -92,6 +92,17 @@ describe('the registry reader', () => {
     expect(() => gen.parseRegistry(ts, text, 'r.ts')).toThrow(/only literal values/)
   })
 
+  it('resolves PRODUCT.<field> from product.json, and nothing else of that shape', () => {
+    const entry = (value: string) =>
+      `export const SETTINGS_REGISTRY = [{ key: 'K', type: 'string', default: ${value}, description: 'd', module: 'm', secret: false, requiresRestart: false }]`
+    const product = { displayName: 'Acme Suite' }
+    expect(gen.parseRegistry(ts, entry('PRODUCT.displayName'), 'r.ts', product)[0]).toMatchObject({ default: 'Acme Suite' })
+    for (const value of ['PRODUCT.missing', 'PRODUCT.constructor', 'other.displayName']) {
+      expect(() => gen.parseRegistry(ts, entry(value), 'r.ts', product), value).toThrow(/only literal values/)
+    }
+    expect(() => gen.parseRegistry(ts, entry('PRODUCT.displayName'), 'r.ts')).toThrow(/only literal values/)
+  })
+
   it('refuses a missing required field and a duplicate key', () => {
     const noDefault = "export const SETTINGS_REGISTRY = [{ key: 'K', type: 'int', description: 'd', module: 'm', secret: false, requiresRestart: false }]"
     expect(() => gen.parseRegistry(ts, noDefault, 'r.ts')).toThrow(/has no default/)

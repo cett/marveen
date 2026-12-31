@@ -43,8 +43,8 @@ export function readAgentTeamsConfig(name: string): { hasTeams: boolean } {
   return { hasTeams: !!m?.[1]?.trim() }
 }
 
-// Marveen's Telegram channel lives under the global ~/.claude path, not
-// under agents/marveen, because the main agent reuses the system Claude
+// The main agent's Telegram channel lives under the global ~/.claude path, not
+// under agents/<id>, because the main agent reuses the system Claude
 // Code channel install. Read it the same way the plugin does.
 export function readMarveenTelegramConfig(): { hasTelegram: boolean; botUsername?: string } {
   const envPath = join(homedir(), '.claude', 'channels', 'telegram', '.env')
@@ -57,8 +57,8 @@ export function readMarveenTelegramConfig(): { hasTelegram: boolean; botUsername
 }
 
 // Discord / Slack mirror of the above: same global ~/.claude/channels path
-// since Marveen's channel session reuses the system install. Lets the
-// dashboard answer "is Marveen connected?" per provider without per-agent
+// since the main channel session reuses the system install. Lets the
+// dashboard answer "is the main agent connected?" per provider without per-agent
 // state lookup. botUsername omitted -- the Discord/Slack flows don't
 // surface a @username the same way Telegram does.
 export function readMarveenDiscordConfig(): { hasDiscord: boolean } {
@@ -164,7 +164,7 @@ export async function sendWelcomeMessage(agentName: string, token: string): Prom
 }
 
 export async function sendMarveenAvatarChange(avatarPath: string): Promise<void> {
-  // Marveen's token is in the global .env
+  // The main agent's token is in the global .env
   const envPath = join(PROJECT_ROOT, '.env')
   const envContent = readFileOr(envPath, '')
   const tokenMatch = envContent.match(/TELEGRAM_BOT_TOKEN=(.+)/)
@@ -183,9 +183,9 @@ export async function sendMarveenAvatarChange(avatarPath: string): Promise<void>
     const msg = messages[Math.floor(Math.random() * messages.length)]
     await sendTelegramMessage(token, chatId, msg)
     await sendTelegramPhoto(token, chatId, avatarPath, 'Állítsd be profilképként: nyisd meg a @BotFather chatet, /setuserpic, válaszd ki a botodat, küldd be ezt a képet.')
-    logger.info('Marveen avatar change message sent')
+    logger.info('Main agent avatar change message sent')
   } catch (err) {
-    logger.warn({ err }, 'Failed to send Marveen avatar change message')
+    logger.warn({ err }, 'Failed to send main agent avatar change message')
   }
 }
 
@@ -242,6 +242,6 @@ export async function sendMarveenAlert(text: string): Promise<void> {
     if (!token) return
     await sendTelegramMessage(token, ALLOWED_CHAT_ID, text)
   } catch (err) {
-    logger.warn({ err }, 'Failed to send marveen plugin alert')
+    logger.warn({ err }, 'Failed to send main plugin alert')
   }
 }

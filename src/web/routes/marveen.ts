@@ -68,7 +68,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     const tc = readMarveenTeamsConfig()
     // Brand-relevant identity core. `name` = main agent display name (BOT_NAME),
     // `brandName` = product brand for the dashboard chrome (defaults to BOT_NAME;
-    // the client falls back to its own HTML default "Marveen" if absent on a
+    // the client keeps the name the server baked into the HTML if absent on a
     // legacy backend), `agentId` = canonical MAIN_AGENT_ID so the dashboard can
     // hit /api/agents/<id>/skills for the main agent.
     const idCore = buildMarveenIdentityCore(currentBotName(), currentBrandName(), MAIN_AGENT_ID)
@@ -143,8 +143,8 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     return true
   }
 
-  // Intentionally read-only: Marveen's CLAUDE.md / SOUL.md / .mcp.json must be
-  // edited from the filesystem or via a Telegram request to Marveen herself,
+  // Intentionally read-only: the main agent's CLAUDE.md / SOUL.md / .mcp.json must be
+  // edited from the filesystem or via a Telegram request to the main agent itself,
   // not through the dashboard. A leaked dashboard token would otherwise allow
   // remote identity rewrite of the live agent.
   if (path === '/api/marveen' && method === 'PUT') {
@@ -163,7 +163,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     }
     const result = hardRestartMarveenChannels()
     if (!result.ok) {
-      logger.error({ err: result.error }, 'Marveen restart failed')
+      logger.error({ err: result.error }, 'Main agent restart failed')
       json(res, { error: 'internal_error', hint: 'Restart failed' }, 500)
       return true
     }

@@ -21,7 +21,7 @@ import { resolveNewSkillRowTenant, skillRowExistsAnywhere } from '../../db/skill
 import { isSkillIdTakenError, SHARED_AGENT_SKILL_HINT, SKILL_ROW_KEPT_HINT } from '../skill-write-refusal.js'
 import { createSkill, deleteSkill, seedSkillIfAbsent, listAgentOwnedSkills, listGlobalFleetSkills, listSkillIdsGrantedTo, type SkillRow, type CreateSkillResult } from '../../db.js'
 
-// Marveen's skills live at the global ~/.claude/skills/ path (shared with
+// The main agent's skills live at the global ~/.claude/skills/ path (shared with
 // the operator's Claude Code install); sub-agents under their own
 // agents/<name>/.claude/skills/. agentDir(MAIN_AGENT_ID) points at the
 // non-existent agents/marveen/ folder so we must branch here.

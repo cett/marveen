@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Marveen</title>
+  <title>Dashboard</title>
   <link rel="stylesheet" href="/css/index.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5/css/xterm.css">
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.js"></script>
@@ -20,7 +20,7 @@
   <meta name="theme-color" content="#1a1917">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Marveen">
+  <meta name="apple-mobile-web-app-title" content="Dashboard">
   <script>
     // Service worker intentionally DISABLED. A caching SW caused iOS load
     // failures (respondWith null on cache miss) and a reload-loop when combined
@@ -40,7 +40,7 @@
   <div class="modal-overlay onboarding-overlay" id="onboardingOverlay" hidden>
     <div class="modal onboarding-modal">
       <button class="modal-close" id="onboardingClose" title="Bezárás" aria-label="Bezárás">&times;</button>
-      <h2 data-i18n="onboarding.title">Marveen beállítása</h2>
+      <h2 data-i18n="onboarding.title">Beállítás</h2>
       <p class="onb-sub" data-i18n="onboarding.subtitle">Fejezd be a beállítást innen, a dashboardból -- SSH nélkül.</p>
       <div class="onboarding-steps" id="onboardingSteps">
         <div class="onboarding-step" data-ostep="1"><span class="onb-num">1</span> <span data-i18n="onboarding.identity.tab">Név</span></div>
@@ -57,14 +57,14 @@
     <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Menü" aria-expanded="false">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
     </button>
-    <span class="mobile-topbar-title" id="mobileTopbarTitle">Marveen</span>
+    <span class="mobile-topbar-title" id="mobileTopbarTitle">Dashboard</span>
   </div>
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
   <aside class="sidebar">
     <div class="sidebar-brand">
-      <div class="sidebar-brand-mark" id="sidebarBrandMark">M</div>
+      <div class="sidebar-brand-mark" id="sidebarBrandMark">D</div>
       <div class="sidebar-brand-text">
-        <div class="sidebar-brand-name" id="sidebarBrandName">Marveen</div>
+        <div class="sidebar-brand-name" id="sidebarBrandName">Dashboard</div>
         <div class="sidebar-brand-sub">online</div>
       </div>
     </div>
@@ -2147,7 +2147,7 @@
         <div class="page-header-row">
           <div>
             <h1 data-i18n="updates.page_title">Frissítések</h1>
-            <p class="subtitle" id="updatesSubtitle" data-i18n="updates.brand_subtitle">Marveen verzió ellenőrzés</p>
+            <p class="subtitle" id="updatesSubtitle" data-i18n="updates.brand_subtitle">Verzió ellenőrzés</p>
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn" data-variant="secondary" data-size="compact" id="updatesCheckBtn" data-i18n="updates.btn.check">
