@@ -2319,6 +2319,7 @@ window._i18n.hu = {
   'backups.settings.choose_value':     'Válassz egy értéket.',
   'backups.modal.delete.title':        'Archívum törlése',
   'backups.modal.delete.confirm':      'Törlés',
+  'backups.modal.delete.dump':         'Ugyanebből a futásból az adatbázis-mentés is törlődik:',
 
   'bb.signal.a.label':   'Frissíteni felejtett',
   'bb.signal.a.tooltip': 'Az ágens az utóbbi órákban küldött üzenetet, de a blackboard-sora nem frissült.',
