@@ -570,8 +570,10 @@ environment, the `.env` file, or the marker `MARVEEN_PG_CONFIGURED=1` that the a
 - `backup.sh` writes the archive and, in the same run, the database dump `marveen-<stamp>.dump` with its
   `marveen-<stamp>.dump.sha256` beside it (same stamp, same `BACKUP_KEEP` count). The restore drill
   (`scripts/pg-restore-drill.sh`) takes the newest dump from `~/pg-backups` or from the backups directory, whichever is
-  newer; `PG_DRILL_DUMP_DIR` still overrides both. The dashboard backup list shows archives only, so dumps do not appear
-  there; their removal is manual for now.
+  newer; `PG_DRILL_DUMP_DIR` still overrides both. The dashboard backup list shows the dump beside each archive (name and size, or none).
+  Deleting an archive there also deletes its dump and the dump's sidecar, and nothing else: only the exact
+  `marveen-<stamp>.dump` and `marveen-<stamp>.dump.sha256` names are removed, never anything outside `backups/`. If a
+  removal fails part-way, the answer is HTTP 500 `internal_error` with the files still present in `remaining`.
 - Timeout: the `nightly-backup` task allows 20 minutes (`timeoutMs` 1200000). The dump's own limit is 900 s
   (`PG_DUMP_TIMEOUT_SECS`), so a slow dump fails with its own message before the task is killed. An install that already
   has the task keeps its old 120 s limit until it is updated: `PUT /api/schedules/nightly-backup` with

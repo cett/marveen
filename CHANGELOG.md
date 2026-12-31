@@ -13,7 +13,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Every PostgreSQL backup includes the database dump
 
-On a PostgreSQL install `backup.sh` writes `marveen-<stamp>.dump` with `marveen-<stamp>.dump.sha256` beside the archive, in the same run and under the same retention count. A failed dump keeps the archive, exits 4 with `NO DATABASE DUMP` and a remedy line, and prunes nothing. The restore drill takes the newer of the nightly dumps and the backup directory's dumps. The `nightly-backup` limit is raised to 20 minutes; an existing install must update its schedule (`PUT /api/schedules/nightly-backup`, `timeout_ms` 1200000). The dashboard backup list still shows archives only.
+On a PostgreSQL install `backup.sh` writes `marveen-<stamp>.dump` with `marveen-<stamp>.dump.sha256` beside the archive, in the same run and under the same retention count. A failed dump keeps the archive, exits 4 with `NO DATABASE DUMP` and a remedy line, and prunes nothing. The restore drill takes the newer of the nightly dumps and the backup directory's dumps. The `nightly-backup` limit is raised to 20 minutes; an existing install must update its schedule (`PUT /api/schedules/nightly-backup`, `timeout_ms` 1200000). The dashboard backup list shows the dump beside each archive, and deleting an archive there deletes its dump and sidecar too.
 
 ### The nightly memory maintenance covers every tenant
 
