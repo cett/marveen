@@ -9,7 +9,7 @@
 # Two git hooks, both scoped to the MAIN worktree only (linked worktrees have
 # a different toplevel and pass untouched):
 #   pre-commit.d/05-prod-tree-guard -- BLOCKS a commit on the main checkout.
-#                    Override: MARVEEN_PROD_COMMIT_OK=1 git commit ...
+#                    Override: FLEET_PROD_COMMIT_OK=1 git commit ...
 #                    Installed as a CHAIN ENTRY, not as the pre-commit file:
 #                    the secret gate (install-secret-gate-hook.sh) shares the
 #                    same pre-commit.d dispatcher, and a monolithic pre-commit
@@ -19,7 +19,7 @@
 #   post-checkout -- git has no pre-checkout, so a branch switch cannot be
 #                    blocked; this ALERTS the main agent and, when the tracked
 #                    tree is clean, auto-reverts to the default branch.
-#                    Override: MARVEEN_PROD_CHECKOUT_OK=1 git checkout ...
+#                    Override: FLEET_PROD_CHECKOUT_OK=1 git checkout ...
 #
 # No operator-specific paths are baked in: the guarded root is derived from
 # the repository itself (the main worktree of the .git the hook lives in), so
@@ -40,7 +40,7 @@ mkdir -p "$HOOK_DIR/pre-commit.d"
 # Content matters, not just the marker: the 2026-08-22 hand-installed host
 # files PREDATE the marker convention this PR introduced (review, msg 14200).
 # But the recognition is deliberately NARROW: never match the override/alert
-# TOKENS (MARVEEN_PROD_COMMIT_OK etc.) -- those are published in our own
+# TOKENS (FLEET_PROD_COMMIT_OK etc.) -- those are published in our own
 # error messages, so a foreign hook whose comment merely mentions the bypass
 # would match and be deleted without trace (review, msg 14204; measured with
 # a foreign lint-hook). On any doubt the default is PRESERVATION: a wrongly
@@ -68,17 +68,17 @@ cat > "$GUARD" <<'EOF'
 # The dashboard serves static files from this tree and host updates pull into
 # it; repo work belongs in a worktree. Managed by
 # scripts/install-prod-tree-guard-hook.sh -- edit there, not here.
-# Deliberate override: MARVEEN_PROD_COMMIT_OK=1 git commit ...
+# Deliberate override: FLEET_PROD_COMMIT_OK=1 git commit ...
 set -euo pipefail
-PROD_ROOT="${MARVEEN_PROD_ROOT:-$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")}"
+PROD_ROOT="${FLEET_PROD_ROOT:-$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")}"
 TOPLEVEL="$(git rev-parse --show-toplevel 2>/dev/null || echo)"
-if [ "$TOPLEVEL" = "$PROD_ROOT" ] && [ "${MARVEEN_PROD_COMMIT_OK:-0}" != "1" ]; then
+if [ "$TOPLEVEL" = "$PROD_ROOT" ] && [ "${FLEET_PROD_COMMIT_OK:-0}" != "1" ]; then
   echo "" >&2
   echo "BLOCKED: commit on the running main checkout ($PROD_ROOT)." >&2
   echo "The dashboard serves static files from this tree and host updates pull into it." >&2
   echo "Work in a worktree instead:" >&2
   echo "  git worktree add ../$(basename "$PROD_ROOT")-wt-<topic> -b <branch> origin/develop" >&2
-  echo "Deliberate override: MARVEEN_PROD_COMMIT_OK=1 git commit ..." >&2
+  echo "Deliberate override: FLEET_PROD_COMMIT_OK=1 git commit ..." >&2
   exit 1
 fi
 exit 0
@@ -123,15 +123,15 @@ cat > "$HOOK_DIR/post-checkout" <<'EOF'
 # hook, so the switch itself cannot be blocked -- but it must not sit silent
 # either (PRODFAAG822: the 10:10 switch was found only on the next manual
 # look). Managed by scripts/install-prod-tree-guard-hook.sh -- edit there.
-# Deliberate switch: MARVEEN_PROD_CHECKOUT_OK=1 git checkout ...
+# Deliberate switch: FLEET_PROD_CHECKOUT_OK=1 git checkout ...
 # Never fails the checkout itself (no set -e; every step is best-effort).
 [ "${3:-0}" = "1" ] || exit 0   # flag=1 -> branch switch; file checkouts exit here
-PROD_ROOT="${MARVEEN_PROD_ROOT:-$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")}"
+PROD_ROOT="${FLEET_PROD_ROOT:-$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")}"
 TOPLEVEL="$(git rev-parse --show-toplevel 2>/dev/null || echo)"
 [ "$TOPLEVEL" = "$PROD_ROOT" ] || exit 0
 BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo ismeretlen)"
 case "$BRANCH" in develop|main|master) exit 0 ;; esac
-[ "${MARVEEN_PROD_CHECKOUT_OK:-0}" = "1" ] && exit 0
+[ "${FLEET_PROD_CHECKOUT_OK:-0}" = "1" ] && exit 0
 # Revert target: the deployment's default branch, derived, not assumed.
 HOME_BRANCH=""
 for b in develop main master; do
@@ -178,7 +178,7 @@ API_WRAPPER="$PROD_ROOT/scripts/agent-api.sh"
 # reader starts an investigation (cost one wasted round on 2026-08-22).
 # The dashboard origin is read from the .env of the guarded tree, NEVER from the environment of the session (see
 # above); it must be http://localhost or http://127.0.0.1 with an optional port, anything else falls back to the default.
-ORIGIN="$(grep -E '^MARVEEN_DASHBOARD_ORIGIN=' "$PROD_ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
+ORIGIN="$(grep -E '^FLEET_DASHBOARD_ORIGIN=' "$PROD_ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
 [[ "$ORIGIN" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$ ]] || ORIGIN="http://localhost:3420"
 # The default recipient (and the sender of the retry) is the install's own main agent (MAIN_AGENT_ID in the .env of the
 # guarded tree, read here at alert time, never baked in), not a fixed "marveen": on an install whose main agent has
@@ -187,7 +187,7 @@ MAIN_ID="$(grep -E '^MAIN_AGENT_ID=' "$PROD_ROOT/.env" 2>/dev/null | head -1 | c
 MAIN_ID="${MAIN_ID//[^a-zA-Z0-9_-]/}"
 MAIN_ID="${MAIN_ID:-marveen}"
 # The override comes from the session's environment and goes into hand-built JSON: same filter as MAIN_ID.
-ALERT_TO="${MARVEEN_GUARD_ALERT_TO:-$MAIN_ID}"
+ALERT_TO="${FLEET_GUARD_ALERT_TO:-$MAIN_ID}"
 ALERT_TO="${ALERT_TO//[^a-zA-Z0-9_-]/}"
 ALERT_TO="${ALERT_TO:-$MAIN_ID}"
 # The body is hand-built JSON. A branch name may hold a double quote (git allows it), which ends the string early:
@@ -195,10 +195,10 @@ ALERT_TO="${ALERT_TO:-$MAIN_ID}"
 # unreported. Only path-safe characters are kept in the two values that come from the repository.
 BRANCH="${BRANCH//[^A-Za-z0-9._\/-]/_}"
 TOPLEVEL="${TOPLEVEL//[^A-Za-z0-9._\/ -]/_}"
-TEXT="\"to\":\"$ALERT_TO\",\"content\":\"[PROD-FA ORSEG, post-checkout hook] Fa: $TOPLEVEL -- agat valtott a(z) $BRANCH agra. (Ha ez az utvonal nem a telepites fo faja, ez PROBA, nem eles riasztas.) AUTO-VISSZAALLITAS: $REVERTED. Commitot a pre-commit hook blokkol; szandekos valtashoz MARVEEN_PROD_CHECKOUT_OK=1.\"}"
+TEXT="\"to\":\"$ALERT_TO\",\"content\":\"[PROD-FA ORSEG, post-checkout hook] Fa: $TOPLEVEL -- agat valtott a(z) $BRANCH agra. (Ha ez az utvonal nem a telepites fo faja, ez PROBA, nem eles riasztas.) AUTO-VISSZAALLITAS: $REVERTED. Commitot a pre-commit hook blokkol; szandekos valtashoz FLEET_PROD_CHECKOUT_OK=1.\"}"
 # send_alert <json-body>: the wrapper's stderr is kept (a failed send is reported below, never swallowed)
 CALL_ENV=(PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin DASHBOARD_BASE_URL="$ORIGIN")
-for v in CLAUDE_CONFIG_DIR MARVEEN_AGENT_ID MARVEEN_AGENT_TOKEN_FILE AGENT_API_STRICT; do
+for v in CLAUDE_CONFIG_DIR FLEET_AGENT_ID FLEET_AGENT_TOKEN_FILE AGENT_API_STRICT; do
   [ -n "${!v:-}" ] && CALL_ENV+=("$v=${!v}")
 done
 send_alert() { printf '%s' "$1" | env -i "${CALL_ENV[@]}" /bin/bash "$API_WRAPPER" --max-time 5 POST /api/messages - 2>&1 >/dev/null; }

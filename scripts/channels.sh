@@ -129,7 +129,7 @@ resolve_main_model() {
   # cheaper model WITHOUT touching .env, so the operator's MAIN_AGENT_MODEL below
   # stays intact as the revert target. The value ends up single-quoted into the
   # launch command, so anything that is not a plain model id is ignored.
-  local _fb_state="${MARVEEN_STORE_DIR:-$INSTALL_DIR/store}/model-fallback-state.json"
+  local _fb_state="${FLEET_STORE_DIR:-$INSTALL_DIR/store}/model-fallback-state.json"
   if [ -f "$_fb_state" ] && command -v jq >/dev/null 2>&1; then
     local _fb_model
     _fb_model="$(jq -r --arg id "${MAIN_AGENT_ID:-marveen}" '.[$id].current // empty' "$_fb_state" 2>/dev/null)"
@@ -347,16 +347,16 @@ TMUX="$(command -v tmux)"
 # dim-strip catches it on the recovery side, but killing it at the SOURCE on MAIN
 # too closes the gap end-to-end). Parity with the sub-agent launch.
 #
-# MARVEEN_COORDINATOR_PUSH_ALLOWED=1: the destructive-command gate
+# FLEET_COORDINATOR_PUSH_ALLOWED=1: the destructive-command gate
 # (scripts/hooks/destructive-gate.py, _is_coordinator_push_allowed()) reads
 # this to exempt the coordinator's own `git push` from the default block,
 # independent of the tmux session-name check. Set ONLY here -- never in the
 # sub-agent spawn path (agent-process-spawn.ts) -- so a sub-agent's process
 # environment never carries it.
-MCP_BATCH_ENV="export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 DISABLE_AUTOUPDATER=1 MCP_SERVER_CONNECTION_BATCH_SIZE=10 MCP_CONNECTION_NONBLOCKING=1 MCP_TIMEOUT=60000 MARVEEN_COORDINATOR_PUSH_ALLOWED=1 && "
+MCP_BATCH_ENV="export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 DISABLE_AUTOUPDATER=1 MCP_SERVER_CONNECTION_BATCH_SIZE=10 MCP_CONNECTION_NONBLOCKING=1 MCP_TIMEOUT=60000 FLEET_COORDINATOR_PUSH_ALLOWED=1 && "
 
 # The process reapers' marker of the MAIN agent (src/web/process-ownership.ts): which install this claude belongs to.
-INSTALL_ROOT_ENV="export MARVEEN_INSTALL_ROOT='$(cd "$INSTALL_DIR" && pwd -P | sed "s/'/'\\\\''/g")' && "
+INSTALL_ROOT_ENV="export FLEET_INSTALL_ROOT='$(cd "$INSTALL_DIR" && pwd -P | sed "s/'/'\\\\''/g")' && "
 
 # Resolve the main agent's model so we can pass --model explicitly. Without
 # --model claude-code falls back to its built-in default, which can drift
@@ -628,7 +628,7 @@ $TMUX kill-session -t "$SESSION" 2>/dev/null || true
 # X2/B (review): the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). The channel session is not
 # always named by the patterns (a headless claude -p child, an overridden name), so it carries the marker too.
 $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
-  "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
 
 # Session startup guard: a Claude Code first-run dialogusait auto-accept-eljuk
 # kulonben a headless session orokre parkolna a prompton es a Telegram plugin
@@ -669,7 +669,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         $TMUX new-session -d -s "$SESSION" -c "$_CHANNELS_STARTDIR" \
-          "export MARVEEN_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
         unset _CHANNELS_STARTDIR
       fi
       continue

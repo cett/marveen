@@ -206,8 +206,8 @@ def log_line(action, outcome, now_ts):
 
 
 def store_dir():
-    """Where the log goes: MARVEEN_STORE_DIR, else <repo>/store (the same rule as src/config.ts)."""
-    env = os.environ.get("MARVEEN_STORE_DIR")
+    """Where the log goes: FLEET_STORE_DIR, else <repo>/store (the same rule as src/config.ts)."""
+    env = os.environ.get("FLEET_STORE_DIR")
     if env:
         return env
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "store")

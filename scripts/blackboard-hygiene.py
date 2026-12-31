@@ -87,9 +87,9 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 
 def _web_port():
-    """Dashboard port: MARVEEN_WEB_PORT, WEB_PORT, REPO_ROOT/.env (parsed, never sourced), then 3420
+    """Dashboard port: FLEET_WEB_PORT, WEB_PORT, REPO_ROOT/.env (parsed, never sourced), then 3420
     (the same chain as scripts/agent-api.sh)."""
-    port = os.environ.get("MARVEEN_WEB_PORT") or os.environ.get("WEB_PORT")
+    port = os.environ.get("FLEET_WEB_PORT") or os.environ.get("WEB_PORT")
     if not port:
         try:
             with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
@@ -103,8 +103,8 @@ def _web_port():
     return port or "3420"
 
 
-DASHBOARD_BASE = os.environ.get("MARVEEN_DASHBOARD_BASE") or "http://localhost:%s" % _web_port()
-STORE_DIR = os.environ.get("MARVEEN_STORE_DIR") or os.path.join(REPO_ROOT, "store")
+DASHBOARD_BASE = os.environ.get("FLEET_DASHBOARD_BASE") or "http://localhost:%s" % _web_port()
+STORE_DIR = os.environ.get("FLEET_STORE_DIR") or os.path.join(REPO_ROOT, "store")
 
 sys.path.insert(0, os.path.join(SCRIPT_DIR, "hooks"))
 import agent_token  # noqa: E402

@@ -13,8 +13,8 @@
 #   large / multi-line content may come from STDIN when the 3rd arg is "-":
 #     echo "<long text>" | bash scripts/agent-msg.sh <from> <to> -
 # Output: success -> "OK id=<n>"; failure -> "FAIL <reason>" + a line in store/agent-msg-failures.log, exit 1.
-# Env: MARVEEN_WEB_PORT (default 3420).
-#      MARVEEN_HOMOGLYPH_BIN  the checker (default <repo>/scripts/lib/homoglyph.py)
+# Env: FLEET_WEB_PORT (default 3420).
+#      FLEET_HOMOGLYPH_BIN  the checker (default <repo>/scripts/lib/homoglyph.py)
 set -uo pipefail
 
 # base dir = the parent of this script's dir (scripts/..), so it works from any CWD / any install
@@ -56,7 +56,7 @@ FROM="${1:?from required}"; TO="${2:?to required}"; C="${3:?content required (or
 # else is closed: contaminated text with the checker PRESENT is refused (rc 3),
 # and a checker that is present but fails is NOT a pass (rc 4).
 # Overridable so the suite can measure the missing-checker branch too.
-HG="${MARVEEN_HOMOGLYPH_BIN:-$BASE/scripts/lib/homoglyph.py}"
+HG="${FLEET_HOMOGLYPH_BIN:-$BASE/scripts/lib/homoglyph.py}"
 if [ -r "$HG" ] && command -v python3 >/dev/null 2>&1; then
   # THE CHECKER IS A VERDICT, NOT A FILTER: what goes out is the text the
   # sender typed, never the checker's stdout. A checker that exits 0 with EMPTY
@@ -74,7 +74,7 @@ if [ -r "$HG" ] && command -v python3 >/dev/null 2>&1; then
     3) echo "FAIL: homoglyph gate refused the message; nothing was sent." >&2
        exit 3 ;;
     *) echo "FAIL: homoglyph checker CRASHED (rc=$HG_RC) at $HG; nothing was sent." >&2
-       echo "  This is not a verdict on the text -- fix or unset MARVEEN_HOMOGLYPH_BIN." >&2
+       echo "  This is not a verdict on the text -- fix or unset FLEET_HOMOGLYPH_BIN." >&2
        exit 4 ;;
   esac
 else

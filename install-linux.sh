@@ -154,7 +154,7 @@ WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 clear
 echo ""
 echo -e "${BOLD}  ▐▛███▜▌   ${PRODUCT_NAME}${NC}"
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD} ▝▜█████▛▘  Your AI team, running while you sleep.${NC}"
 else
   echo -e "${BOLD} ▝▜█████▛▘  $(_t tagline)${NC}"
@@ -1445,7 +1445,7 @@ WorkingDirectory=$INSTALL_DIR
 ExecStart=$NODE_PATH $INSTALL_DIR/dist/index.js
 Restart=on-failure
 RestartSec=5
-# Exit 78 (EX_CONFIG) is a refusal on purpose: this build is PostgreSQL-only and MARVEEN_PG_URL is not set (see
+# Exit 78 (EX_CONFIG) is a refusal on purpose: this build is PostgreSQL-only and FLEET_PG_URL is not set (see
 # docs/pg-provisioning.md). Restarting cannot fix that, so the unit stays stopped instead of crash-looping; set the URL, then
 # start the unit. The OnFailure notifier below still reports the stop.
 RestartPreventExitStatus=78
@@ -1541,7 +1541,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=$INSTALL_DIR/scripts/host-restart-watchdog.sh
-Environment=MARVEEN_STORE=$INSTALL_DIR/store
+Environment=FLEET_STORE=$INSTALL_DIR/store
 Environment=TELEGRAM_ENV=$HOME/.claude/channels/telegram/.env
 Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=$HOME

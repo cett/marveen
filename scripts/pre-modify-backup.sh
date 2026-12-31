@@ -57,7 +57,7 @@ if [ -f "$STORE/claudeclaw.db" ] && ! pg_configured "$REPO"; then
 fi
 
 # --pg-dump, the restore point. It uses the drill's connection facts and defaults (pg-restore-drill.sh), and the backup role's
-# passfile, which the nightly dump already uses. Nothing new is created and no serving URL is used: MARVEEN_PG_URL is the
+# passfile, which the nightly dump already uses. Nothing new is created and no serving URL is used: FLEET_PG_URL is the
 # serving role, bound by row-level security (a dump through it is partial). The passfile is checked by test -f and stat only:
 # it is never read, never printed, never put in an argument or an error text. Error texts name files by path and the role by
 # name. The dump is written under a temporary name and renamed into place only after it is verified: a failure removes the
@@ -87,7 +87,7 @@ pg_dump_restore_point() {
   local dump="$dest/marveen-pg.dump" err="$dest/.pg-dump.err"
   local part="$dest/.marveen-pg.dump.partial" side_tmp="$dest/.marveen-pg.dump.sha256.partial"
   # The serving URL and the owner URL, and a password in the environment, never reach the client tools: they are not used.
-  unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
+  unset FLEET_PG_URL FLEET_PG_MIGRATE_URL PGPASSWORD
   local mode psql pgd pgr server_num server_major client_major restore_major
 
   [ -f "$passfile" ] || { pg_dump_die "no backup passfile at $passfile" "$dest"; return 1; }

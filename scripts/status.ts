@@ -84,7 +84,7 @@ if (existsSync(envPath)) {
 
 // Adatbázis (a futó dashboardon át, nem a fájlt nyitjuk meg)
 // Signed as the operator through the API client (scripts/lib/agent-api.mjs): this script never reads a token file.
-const apiEnv = { ...process.env, MARVEEN_WEB_PORT: String(WEB_PORT) }
+const apiEnv = { ...process.env, FLEET_WEB_PORT: String(WEB_PORT) }
 async function apiGet(path: string): Promise<any> {
   const r = await agentApi('GET', path, undefined, { kind: 'operator', timeoutMs: 5000, env: apiEnv })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)

@@ -22,7 +22,7 @@ _PG_STEP_OWNER_URL=""
 _PGS_SCHEMA=""
 
 _pgs_t() { # _pgs_t <hu> <en>
-  if [ "${MARVEEN_LANG:-hu}" = "en" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+  if [ "${FLEET_LANG:-hu}" = "en" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
 }
 
 # The last non-blank value of KEY in a .env file, trimmed, one pair of outer quotes removed (the app's reader does the same).
@@ -59,7 +59,7 @@ _pgs_print_provisioning() { # _pgs_print_provisioning <install-dir> <missing-or-
 # probe <label> <url>: prints nothing on success; on failure prints one line and returns non-zero. Sets _PGS_PROBE_RC.
 _pgs_probe() { # _pgs_probe <install-dir> <url>
   local dir="$1" out rc
-  out="$(MARVEEN_PROBE_URL="$2" node "$dir/scripts/pg-probe.mjs" MARVEEN_PROBE_URL 2>/dev/null)"
+  out="$(FLEET_PROBE_URL="$2" node "$dir/scripts/pg-probe.mjs" FLEET_PROBE_URL 2>/dev/null)"
   rc=$?
   _PGS_PROBE_RC=$rc
   _PGS_PROBE_OUT="$out"
@@ -145,9 +145,9 @@ _pgs_collect() {
   _PG_STEP_OWNER_URL=""
   _PGS_SCHEMA=""
   _pgs_get_one "$dir" \
-    'Kiszolgalo URL (MARVEEN_PG_URL, a bevitel rejtett): ' \
-    'Serving URL (MARVEEN_PG_URL, input hidden): ' \
-    MARVEEN_PG_URL 1 _PG_STEP_URL || return 1
+    'Kiszolgalo URL (FLEET_PG_URL, a bevitel rejtett): ' \
+    'Serving URL (FLEET_PG_URL, input hidden): ' \
+    FLEET_PG_URL 1 _PG_STEP_URL || return 1
   # The serving role never changes the schema. A database that has none yet (nothing migrated) can only be started with the
   # owner URL: without it the first boot has no schema to check and refuses, over and over. So the owner URL is REQUIRED then,
   # and optional (Enter skips) only when the schema exists.
@@ -157,9 +157,9 @@ _pgs_collect() {
     echo "  $(_pgs_t 'Az adatbazisban meg nincs sema: a tulajdonos URL kotelezo (az elso inditas azzal migral).' 'The database has no schema yet: the owner URL is required (the first start migrates with it).')"
   fi
   _pgs_get_one "$dir" \
-    'Tulajdonos URL az elso migraciohoz (MARVEEN_PG_MIGRATE_URL, rejtett bevitel, Enter = kihagy, ha a sema mar kesz): ' \
-    'Owner URL for the first migration run (MARVEEN_PG_MIGRATE_URL, input hidden, Enter skips if the schema exists): ' \
-    MARVEEN_PG_MIGRATE_URL "$owner_mode" _PG_STEP_OWNER_URL || return 1
+    'Tulajdonos URL az elso migraciohoz (FLEET_PG_MIGRATE_URL, rejtett bevitel, Enter = kihagy, ha a sema mar kesz): ' \
+    'Owner URL for the first migration run (FLEET_PG_MIGRATE_URL, input hidden, Enter skips if the schema exists): ' \
+    FLEET_PG_MIGRATE_URL "$owner_mode" _PG_STEP_OWNER_URL || return 1
   echo "  $(_pgs_t 'PostgreSQL elerheto es kesz.' 'PostgreSQL is reachable and ready.')"
   return 0
 }
@@ -176,21 +176,21 @@ _pgs_write_env() {
   # keep every line except an earlier assignment of either key (a rerun does not stack duplicates). grep exit 0 = lines kept,
   # 1 = none kept (both fine); 2 or more = a read or write error: the .env is NOT replaced.
   if [ -f "$env_file" ]; then
-    grep -v -E '^[[:space:]]*MARVEEN_PG_(MIGRATE_)?URL[[:space:]]*=' "$env_file" >> "$tmp" || grep_rc=$?
+    grep -v -E '^[[:space:]]*FLEET_PG_(MIGRATE_)?URL[[:space:]]*=' "$env_file" >> "$tmp" || grep_rc=$?
     if [ "$grep_rc" -gt 1 ]; then
       rm -f "$tmp"
       echo "  $(_pgs_t 'HIBA: a .env olvasasa nem sikerult, nem irtam at.' 'ERROR: reading the .env failed; the .env is untouched.')"
       return 1
     fi
   fi
-  printf 'MARVEEN_PG_URL=%s\n' "$_PG_STEP_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  printf 'FLEET_PG_URL=%s\n' "$_PG_STEP_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
   if [ -n "$_PG_STEP_OWNER_URL" ]; then
-    printf 'MARVEEN_PG_MIGRATE_URL=%s\n' "$_PG_STEP_OWNER_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
+    printf 'FLEET_PG_MIGRATE_URL=%s\n' "$_PG_STEP_OWNER_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
   fi
   chmod 600 "$tmp" && mv "$tmp" "$env_file" || { rm -f "$tmp"; return 1; }
   echo "  $(_pgs_t 'PostgreSQL URL-ek mentve a .env-be (chmod 600).' 'PostgreSQL URLs saved to the .env (chmod 600).')"
   if [ -n "$_PG_STEP_OWNER_URL" ]; then
-    echo "  $(_pgs_t 'Az elso sikeres indulas utan vedd ki a MARVEEN_PG_MIGRATE_URL sort a .env-bol (docs/pg-provisioning.md).' 'After the first successful start, remove the MARVEEN_PG_MIGRATE_URL line from the .env (docs/pg-provisioning.md).')"
+    echo "  $(_pgs_t 'Az elso sikeres indulas utan vedd ki a FLEET_PG_MIGRATE_URL sort a .env-bol (docs/pg-provisioning.md).' 'After the first successful start, remove the FLEET_PG_MIGRATE_URL line from the .env (docs/pg-provisioning.md).')"
   fi
   return 0
 }

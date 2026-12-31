@@ -21,10 +21,10 @@ _pg_preflight_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/pg-configured.sh
 . "$_pg_preflight_dir/pg-configured.sh"
 
-# The store that holds the SQLite file: $MARVEEN_STORE_DIR when set (as the app reads it), else <install>/store.
+# The store that holds the SQLite file: $FLEET_STORE_DIR when set (as the app reads it), else <install>/store.
 _pg_preflight_store() {
-  if [[ -n "${MARVEEN_STORE_DIR:-}" ]]; then
-    printf '%s' "${MARVEEN_STORE_DIR%/}"
+  if [[ -n "${FLEET_STORE_DIR:-}" ]]; then
+    printf '%s' "${FLEET_STORE_DIR%/}"
   else
     printf '%s' "${1%/}/store"
   fi
@@ -40,7 +40,7 @@ pg_preflight_check() {
   store="$(_pg_preflight_store "$root")"
   db="$store/claudeclaw.db"
   {
-    echo "This build is PostgreSQL-only, and MARVEEN_PG_URL is not set (no secret mount, no environment value, no .env line, no store marker)."
+    echo "This build is PostgreSQL-only, and FLEET_PG_URL is not set (no secret mount, no environment value, no .env line, no store marker)."
     # -e follows a symlink; -L catches a dangling one. Either way a file is "there".
     if [[ -e "$db" || -L "$db" ]]; then
       size="$(stat -c %s "$db" 2>/dev/null || stat -f %z "$db" 2>/dev/null || echo unknown)"
@@ -50,7 +50,7 @@ pg_preflight_check() {
     else
       echo "The store holds no SQLite install either: nothing is configured to run on."
     fi
-    echo "Provision PostgreSQL and move the data (docs/pg-provisioning.md; the copy tool is in the build tagged ${PG_PREFLIGHT_LAST_SQLITE_REF}), set MARVEEN_PG_URL (secret mount, environment or the 0600 .env of the install), then update again."
+    echo "Provision PostgreSQL and move the data (docs/pg-provisioning.md; the copy tool is in the build tagged ${PG_PREFLIGHT_LAST_SQLITE_REF}), set FLEET_PG_URL (secret mount, environment or the 0600 .env of the install), then update again."
     echo "To stay on SQLite, stay on the build tagged ${PG_PREFLIGHT_LAST_SQLITE_REF}."
   } >&2
   return 78

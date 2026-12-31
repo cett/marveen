@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install script i18n helper — sourced by install-macos.sh and install-linux.sh
-# MARVEEN_LANG=hu (default) or MARVEEN_LANG=en
+# FLEET_LANG=hu (default) or FLEET_LANG=en
 
 # Product name and repo URL, read from product.json at the repo root (one source).
 # Sourced before the Node check, so sed is used instead of node -p. The path is
@@ -303,7 +303,7 @@ sed_escape_value() {
 
 _t() {
   local key="$1"
-  local lang="${MARVEEN_LANG:-hu}"
+  local lang="${FLEET_LANG:-hu}"
   case "${lang}:${key}" in
     # ── Sections ──────────────────────────────────────────────────────
     en:section_1) echo "[1/7] Checking prerequisites..." ;;

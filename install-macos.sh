@@ -115,14 +115,14 @@ trap 'on_error $LINENO' ERR
 clear
 echo ""
 echo -e "${BOLD}  ▐▛███▜▌   ${PRODUCT_NAME}${NC}"
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD} ▝▜█████▛▘  Your AI team, running while you sleep.${NC}"
 else
   echo -e "${BOLD} ▝▜█████▛▘  $(_t tagline)${NC}"
 fi
 echo -e "${DIM}   ▘▘ ▝▝${NC}"
 echo ""
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${DIM}  Setup wizard - macOS${NC}"
 else
   echo -e "${DIM}$(_t macos.wizard_title)${NC}"
@@ -1336,7 +1336,7 @@ cat > "$PLIST_DIR/${DASHBOARD_PLIST}.plist" << PLISTEOF
   <true/>
   <key>KeepAlive</key>
   <true/>
-  <!-- launchd has no "do not restart on exit 78". A PostgreSQL-only build that finds no MARVEEN_PG_URL refuses to boot on
+  <!-- launchd has no "do not restart on exit 78". A PostgreSQL-only build that finds no FLEET_PG_URL refuses to boot on
        purpose (exit 78, the message is in dashboard.error.log); KeepAlive starts it again, and the loop is expected until the
        URL is set. 30 seconds keeps that loop quiet (the channels unit uses the same value). -->
   <key>ThrottleInterval</key>

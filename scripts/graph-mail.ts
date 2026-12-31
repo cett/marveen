@@ -7,7 +7,7 @@
 //   tsx scripts/graph-mail.ts send --to a@example.com[,c@example.com] --subject "..." --body "..." [--cc ...] [--html]
 //
 // Optional connector, off until the gitignored credentials file exists
-// (fleet-mail-ugyfelkod, override with MARVEEN_MAIL_CREDS): see
+// (fleet-mail-ugyfelkod, override with FLEET_MAIL_CREDS): see
 // docs/m365-mail.md. Send is intentionally CLI-explicit; the sub-agent
 // email-send-gate hook still applies to any programmatic use elsewhere.
 

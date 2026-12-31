@@ -45,7 +45,7 @@ pg_restore_point_write() {
   local name="marveen-${stamp}.dump" side="marveen-${stamp}.dump.sha256"
   local dump="$dest/$name" err="$dest/.pg-dump-${stamp}.err"
   local part="$dest/.marveen-${stamp}.dump.partial" side_tmp="$dest/.marveen-${stamp}.dump.sha256.partial"
-  unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
+  unset FLEET_PG_URL FLEET_PG_MIGRATE_URL PGPASSWORD
   # A run killed without its shell cleanup (SIGKILL, a timeout of its caller) leaves its hidden partial files behind, and
   # nothing else removes them. At the start of a run, remove those of this script's own names that are older than a day.
   # Anything fresh, and any file with another name, is left alone (a live run is always fresh).

@@ -13,8 +13,8 @@ NC='\033[0m'
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$INSTALL_DIR"
 # ── Language (saved by installer, falls back to HU) ──────────────────────────
-MARVEEN_LANG="$(cat "${INSTALL_DIR}/.lang" 2>/dev/null || echo hu)"
-export MARVEEN_LANG
+FLEET_LANG="$(cat "${INSTALL_DIR}/.lang" 2>/dev/null || echo hu)"
+export FLEET_LANG
 # shellcheck source=install-lang.sh
 source "$(dirname "$0")/install-lang.sh"
 
@@ -191,7 +191,7 @@ fi
 exec > >(tee -a "$UPDATE_LOG") 2>&1
 
 echo ""
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD}${PRODUCT_NAME} update...${NC} [$(date -u +%Y-%m-%dT%H:%M:%SZ)]"
 else
   echo -e "${BOLD}${PRODUCT_NAME} frissítés...${NC} [$(date -u +%Y-%m-%dT%H:%M:%SZ)]"
@@ -213,7 +213,7 @@ CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 DEFAULT_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
 DEFAULT_BRANCH=${DEFAULT_BRANCH:-main}
 if [ "$CURRENT_BRANCH" = "HEAD" ] || [ -z "$CURRENT_BRANCH" ]; then
-  if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+  if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
     echo -e "${RED}ERROR:${NC} The repo is in detached-HEAD state."
   else
     echo -e "${RED}HIBA:${NC} A repo detached-HEAD állapotban van."
@@ -226,7 +226,7 @@ fi
 # ref to fast-forward to (e.g. a local-only feature branch). Fail early with
 # a clear message instead of letting set -e abort mid-run.
 if ! git ls-remote --exit-code --heads origin "$CURRENT_BRANCH" >/dev/null 2>&1; then
-  if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+  if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
     echo -e "${RED}ERROR:${NC} Branch '${CURRENT_BRANCH}' does not exist on origin."
   else
     echo -e "${RED}HIBA:${NC} A '${CURRENT_BRANCH}' branch nem létezik az origin-on."
@@ -255,7 +255,7 @@ if [ -n "$DIRTY" ]; then
   if [ "${AUTO_STASH:-0}" = "1" ]; then
     echo -e "  Lokalis valtozasok stash-elve (auto-stash)..."
     if ! git stash push -u -m "marveen-update-auto-stash $(date +%Y%m%d-%H%M%S)"; then
-      if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+      if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
         echo -e "${RED}ERROR:${NC} Auto-stash failed. Check: git status"
       else
         echo -e "${RED}HIBA:${NC} Auto-stash sikertelen. Nézd meg: git status"
@@ -264,7 +264,7 @@ if [ -n "$DIRTY" ]; then
     fi
     STASHED_AUTO=1
   else
-    if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+    if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
       echo -e "${RED}ERROR:${NC} The working tree has uncommitted changes."
     else
       echo -e "${RED}HIBA:${NC} A working tree módosult állapotban van."
@@ -287,7 +287,7 @@ restore_stash_before_exit() {
     if git stash pop; then
       STASHED_AUTO=0
     else
-      if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+      if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
         echo -e "${RED}WARNING:${NC} Auto-stash pop had conflicts; the stash remains in 'git stash list'."
       else
         echo -e "${RED}FIGYELEM:${NC} Auto-stash pop konfliktusos; a stash benne marad a 'git stash list'-ben."
@@ -361,12 +361,12 @@ if ! bash "$INSTALL_DIR/scripts/pg-preflight.sh" "$INSTALL_DIR"; then
       git reset --hard "$OLD_VERSION_FULL" >/dev/null 2>&1 || true
       echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, a forras visszaall a korabbi verziora (${OLD_VERSION})."
       RESULT_STATUS="rolled-back"
-      RESULT_MSG="A frissites leallt: az uj verzio csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). A forras visszaallt a korabbi verziora (${OLD_VERSION}), semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md (az adatmasolo a last-sqlite-build cimkeju verzioban van), azutan a MARVEEN_PG_URL beallitasa."
+      RESULT_MSG="A frissites leallt: az uj verzio csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva FLEET_PG_URL). A forras visszaallt a korabbi verziora (${OLD_VERSION}), semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md (az adatmasolo a last-sqlite-build cimkeju verzioban van), azutan a FLEET_PG_URL beallitasa."
     else
       # nothing was pulled (HEAD was already on this commit): there is no older version to go back to, and none is claimed
       echo -e "${RED}HIBA:${NC} ez a verzio csak PostgreSQL-lel fut, ez a telepites meg nem azon van. A frissites leall, semmi nem fordul le es nem indul ujra (a verzio: ${NEW_VERSION})."
       RESULT_STATUS="failed"
-      RESULT_MSG="A frissites leallt: ez a verzio (${NEW_VERSION}) csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva MARVEEN_PG_URL). Nem volt mit visszaallitani: a forras mar ezen a commiton volt, semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md (az adatmasolo a last-sqlite-build cimkeju verzioban van), azutan a MARVEEN_PG_URL beallitasa."
+      RESULT_MSG="A frissites leallt: ez a verzio (${NEW_VERSION}) csak PostgreSQL-lel fut, a telepites meg SQLite-on van (vagy nincs beallitva FLEET_PG_URL). Nem volt mit visszaallitani: a forras mar ezen a commiton volt, semmi nem fordult le es nem indult ujra. Teendo: docs/pg-provisioning.md (az adatmasolo a last-sqlite-build cimkeju verzioban van), azutan a FLEET_PG_URL beallitasa."
     fi
     restore_stash_before_exit
     exit 7
@@ -538,7 +538,7 @@ strip_skill_header() {
 # regen writes the old row back over it. The dashboard applies this marker
 # (src/web/skill-seed-refresh.ts) before the regen runs.
 note_refreshed_seed_skill() {
-  marker_dir="${MARVEEN_STORE_DIR:-$INSTALL_DIR/store}"
+  marker_dir="${FLEET_STORE_DIR:-$INSTALL_DIR/store}"
   mkdir -p "$marker_dir" 2>/dev/null || return 0
   printf '%s\n' "$1" >>"$marker_dir/.seed-refreshed-skills" 2>/dev/null || true
   return 0
@@ -674,7 +674,7 @@ if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
       echo -e "  ${ORANGE}↻${NC} Mar a legfrissebb verzion ($NEW_VERSION), de a dist elavult (built=${BUILT_COMMIT:-none}) -> ongyogyito ujraforditas + restart"
     fi
   elif [ "$RESEED_FLEET" != "1" ] && [ "$REGEN_CLAUDEMD" != "1" ]; then
-    if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+    if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
       echo -e "  ${GREEN}✓${NC} Already on the latest version ($NEW_VERSION)"
     else
       echo -e "  ${GREEN}✓${NC} Már a legfrissebb verzión vagy ($NEW_VERSION)"
@@ -699,7 +699,7 @@ if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
     # run even when the code is already current. dist is verified fresh (marker
     # == HEAD), so skip the dep-install + build below and jump to the
     # seed/identity refresh.
-    if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+    if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
       echo -e "  ${GREEN}✓${NC} Already on the latest version ($NEW_VERSION), continuing due to fleet-reseed/regen flag"
     else
       echo -e "  ${GREEN}✓${NC} Már a legfrissebb verzión ($NEW_VERSION), folytatás a kért fleet-reseed/regen miatt"
@@ -766,7 +766,7 @@ if git diff "$OLD_VERSION" "$NEW_VERSION" --name-only | grep -qE "^package(-lock
   # whether to roll back.
   echo -e "  Biztonsagi ellenorzes..."
   if ! npm audit --audit-level=high --omit=dev --silent; then
-    if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+    if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
       echo -e "  WARNING: npm audit reported high-severity item(s)."
     else
       echo -e "  FIGYELEM: npm audit magas-súlyosságú tételt jelzett."
@@ -1008,7 +1008,7 @@ if [ -d "$MARKETPLACE_PLUGIN_DIR" ]; then
       if grep -q 'SLACK_SMOKE_TEST_ALLOWED=true' "$AGENT_ENV" 2>/dev/null; then
         echo -e "  Slack smoke-test futtatasa ($SLACK_AGENT)..."
         if ! bash "$INSTALL_DIR/scripts/smoke-test-slack-channel.sh" "$SLACK_AGENT"; then
-          if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+          if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
             echo -e "${RED}WARNING:${NC} Slack smoke-test FAILED. Check the plugin integration."
           else
             echo -e "${RED}FIGYELEM:${NC} Slack smoke-test SIKERTELEN. Ellenőrizd a plugin integrációt."
@@ -1058,7 +1058,7 @@ if [ "$STASHED_AUTO" = "1" ]; then
     if [ "${SKIP_BUILD:-0}" != "1" ]; then
       echo -e "  Ujraforditas a visszaallitott helyi valtozasokkal..."
       if ! retry 2 3 npm run build --silent; then
-        if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+        if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
           echo -e "${RED}WARNING:${NC} Rebuild after stash-restore failed; dist/ may not reflect local changes."
         else
           echo -e "${RED}FIGYELEM:${NC} Az ujraforditas a stash-visszaallitas utan sikertelen; a dist/ lehet hogy nem tartalmazza a helyi valtozasokat."
@@ -1069,7 +1069,7 @@ if [ "$STASHED_AUTO" = "1" ]; then
       fi
     fi
   else
-    if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+    if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
       echo -e "${RED}WARNING:${NC} Auto-stash pop had conflicts; the stash remains in 'git stash list'."
     else
       echo -e "${RED}FIGYELEM:${NC} Auto-stash pop konfliktusos; a stash benne marad a 'git stash list'-ben."
@@ -1160,10 +1160,10 @@ echo -e "  Szolgaltatasok ujrainditasa..."
 RESULT_PHASE="restart"
 # The finalizer owns the result file from here; do not let our EXIT trap write.
 FINALIZE_LAUNCHED=1
-# MARVEEN_UPDATE_NOTIFY=1 (set by the unattended auto-update task) makes the
+# FLEET_UPDATE_NOTIFY=1 (set by the unattended auto-update task) makes the
 # finalizer send a channel report after the restart+health outcome. A manual
 # dashboard-triggered run leaves it unset -> silent (the UI polls the status).
-FINALIZE_ARGS=("$INSTALL_DIR" "$OLD_VERSION_FULL" "$OLD_VERSION" "${WEB_PORT:-3420}" "$RESULT_FILE" "$BUILT_COMMIT_FILE" "$NEW_VERSION" "${NODE_PIN_DIR:-}" "${MARVEEN_UPDATE_NOTIFY:-0}")
+FINALIZE_ARGS=("$INSTALL_DIR" "$OLD_VERSION_FULL" "$OLD_VERSION" "${WEB_PORT:-3420}" "$RESULT_FILE" "$BUILT_COMMIT_FILE" "$NEW_VERSION" "${NODE_PIN_DIR:-}" "${FLEET_UPDATE_NOTIFY:-0}")
 XDG_RUN="${XDG_RUNTIME_DIR:-/run/user/$(id -u 2>/dev/null)}"
 if command -v systemd-run >/dev/null 2>&1 && [ -d "$XDG_RUN" ]; then
   # Linux/systemd: the finalizer runs inside a transient scope whose OWN cgroup
@@ -1184,7 +1184,7 @@ else
 fi
 
 echo ""
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${GREEN}✓ Update applied (${OLD_VERSION} -> ${NEW_VERSION}); restarting and health-checking...${NC}"
 else
   echo -e "${GREEN}✓ Frissites alkalmazva (${OLD_VERSION} -> ${NEW_VERSION}); ujrainditas es health-check folyamatban...${NC}"

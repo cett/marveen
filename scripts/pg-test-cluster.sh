@@ -15,28 +15,28 @@
 #   scripts/pg-test-cluster.sh start          start it
 #   scripts/pg-test-cluster.sh stop           fast stop; the data stays
 #   scripts/pg-test-cluster.sh status         running or stopped
-#   scripts/pg-test-cluster.sh run -- CMD...  start if needed, set MARVEEN_PG_TEST_URL for CMD, run CMD
+#   scripts/pg-test-cluster.sh run -- CMD...  start if needed, set FLEET_PG_TEST_URL for CMD, run CMD
 #   scripts/pg-test-cluster.sh destroy        stop and delete the base directory (only one that holds this script's marker)
 #
 # Environment:
-#   MARVEEN_PG_TEST_DIR   base directory (default: $HOME/.cache/marveen-pg-test)
-#   MARVEEN_PG_TEST_PORT  port (default: 55432): plain decimal, 1024..65535, not 5432; a running server must be on it
-#   MARVEEN_PG_TEST_BIN   directory with initdb and pg_ctl (default: Homebrew postgresql@16, else pg_config --bindir)
-#   MARVEEN_PG_TEST_LOCALE  cluster locale (default: en_US.UTF-8, as in CI; C fails the collation cells)
+#   FLEET_PG_TEST_DIR   base directory (default: $HOME/.cache/marveen-pg-test)
+#   FLEET_PG_TEST_PORT  port (default: 55432): plain decimal, 1024..65535, not 5432; a running server must be on it
+#   FLEET_PG_TEST_BIN   directory with initdb and pg_ctl (default: Homebrew postgresql@16, else pg_config --bindir)
+#   FLEET_PG_TEST_LOCALE  cluster locale (default: en_US.UTF-8, as in CI; C fails the collation cells)
 set -euo pipefail
 
 LIVE_PORT=5432
 PORT_RE='^[1-9][0-9]{0,4}$'
 # An unset variable takes the default; a set-but-empty one stays empty and is refused below.
-PORT="${MARVEEN_PG_TEST_PORT-55432}"
-BASE="${MARVEEN_PG_TEST_DIR:-$HOME/.cache/marveen-pg-test}"
+PORT="${FLEET_PG_TEST_PORT-55432}"
+BASE="${FLEET_PG_TEST_DIR:-$HOME/.cache/marveen-pg-test}"
 DATA="$BASE/data"
 PW_FILE="$BASE/superuser-password" # 0600; the URL is built from it at run time, with the port in use then
 LOG="$BASE/server.log"
 MARKER="$BASE/.marveen-pg-test-cluster"
 REQUIRED_MAJOR=16 # CI runs PostgreSQL 16; the harness is tested against that major only
 # A UTF-8 ctype: the collation, accent-folding and ctype cells of the harness need it (CI runs en_US.UTF-8). C is not enough.
-LOCALE="${MARVEEN_PG_TEST_LOCALE:-en_US.UTF-8}"
+LOCALE="${FLEET_PG_TEST_LOCALE:-en_US.UTF-8}"
 
 die() { echo "pg-test-cluster: $*" >&2; exit 1; }
 
@@ -47,26 +47,26 @@ valid_port() {
 }
 valid_port "$PORT" || die "port '$PORT' is not a plain decimal port (1024..65535, no leading zero, sign, hex or spaces): refused"
 if [ "$PORT" = "$LIVE_PORT" ]; then
-  die "port $LIVE_PORT is the live cluster's port: refused (set MARVEEN_PG_TEST_PORT to another port)"
+  die "port $LIVE_PORT is the live cluster's port: refused (set FLEET_PG_TEST_PORT to another port)"
 fi
 case "$BASE" in
   /opt/homebrew/var/*|/usr/local/var/*) die "base directory $BASE is inside a Homebrew var directory (the live cluster's home): refused" ;;
 esac
 
 find_bin() {
-  if [ -n "${MARVEEN_PG_TEST_BIN:-}" ]; then echo "$MARVEEN_PG_TEST_BIN"; return; fi
+  if [ -n "${FLEET_PG_TEST_BIN:-}" ]; then echo "$FLEET_PG_TEST_BIN"; return; fi
   for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin; do
     if [ -x "$d/initdb" ]; then echo "$d"; return; fi
   done
   if command -v pg_config >/dev/null 2>&1; then pg_config --bindir; return; fi
-  die "no initdb found: set MARVEEN_PG_TEST_BIN to the PostgreSQL $REQUIRED_MAJOR bin directory"
+  die "no initdb found: set FLEET_PG_TEST_BIN to the PostgreSQL $REQUIRED_MAJOR bin directory"
 }
 
 BIN="$(find_bin)"
 check_major() {
   local major
   major="$("$BIN/initdb" --version | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
-  [ "$major" = "$REQUIRED_MAJOR" ] || die "PostgreSQL $major found in $BIN, the harness needs $REQUIRED_MAJOR (set MARVEEN_PG_TEST_BIN)"
+  [ "$major" = "$REQUIRED_MAJOR" ] || die "PostgreSQL $major found in $BIN, the harness needs $REQUIRED_MAJOR (set FLEET_PG_TEST_BIN)"
 }
 
 is_running() { [ -f "$DATA/postmaster.pid" ] && "$BIN/pg_ctl" -D "$DATA" status >/dev/null 2>&1; }
@@ -84,13 +84,13 @@ served_port() {
   actual="$(running_port)"
   valid_port "$actual" || die "cannot read a valid port from $DATA/postmaster.pid (got '$actual'): refused"
   [ "$actual" != "$LIVE_PORT" ] || die "the server runs on $LIVE_PORT, the live cluster's port: refused"
-  [ "$actual" = "$PORT" ] || die "a server already runs on port $actual, not $PORT: refused (stop it, or set MARVEEN_PG_TEST_PORT=$actual)"
+  [ "$actual" = "$PORT" ] || die "a server already runs on port $actual, not $PORT: refused (stop it, or set FLEET_PG_TEST_PORT=$actual)"
   echo "$actual"
 }
 
 cmd_init() {
   check_major
-  [ ! -e "$BASE" ] || die "base directory $BASE already exists: refused (use destroy first, or another MARVEEN_PG_TEST_DIR)"
+  [ ! -e "$BASE" ] || die "base directory $BASE already exists: refused (use destroy first, or another FLEET_PG_TEST_DIR)"
   mkdir -p "$BASE"
   chmod 700 "$BASE"
   touch "$MARKER"
@@ -137,7 +137,7 @@ cmd_run() {
   local actual pw
   actual="$(served_port)" || exit 1
   pw="$(cat "$PW_FILE")"
-  MARVEEN_PG_TEST_URL="postgres://postgres:${pw}@127.0.0.1:${actual}/postgres" "$@"
+  FLEET_PG_TEST_URL="postgres://postgres:${pw}@127.0.0.1:${actual}/postgres" "$@"
 }
 
 cmd_destroy() {

@@ -21,9 +21,9 @@ _launchd_label_read_env() { # <file> <key>
 }
 
 # helper_launchd_label <project_dir> <name> -> prints com.<service-id>.<name>
-# MARVEEN_ENV_FILE overrides the .env path (tests only, as in the progress hooks).
+# FLEET_ENV_FILE overrides the .env path (tests only, as in the progress hooks).
 helper_launchd_label() {
-  _hll_env="${MARVEEN_ENV_FILE:-$1/.env}"
+  _hll_env="${FLEET_ENV_FILE:-$1/.env}"
   _hll_id=""
   if [ -f "$_hll_env" ]; then
     _hll_id="$(_launchd_label_read_env "$_hll_env" SERVICE_ID)"

@@ -86,7 +86,7 @@ cat > "$PLIST" <<PLIST_EOF
   <true/>
   <key>KeepAlive</key>
   <true/>
-  <!-- A PostgreSQL-only build refuses to boot on purpose without MARVEEN_PG_URL (exit 78); launchd has no way to skip the
+  <!-- A PostgreSQL-only build refuses to boot on purpose without FLEET_PG_URL (exit 78); launchd has no way to skip the
        restart, so the loop is expected until the URL is set, and the throttle keeps it quiet. -->
   <key>ThrottleInterval</key>
   <integer>30</integer>

@@ -33,17 +33,17 @@ GATE="$HERE/fleet-memory-gate.sh"
 INSTALL_DIR="$(cd "$HERE/.." && pwd)"
 _env_val() { [[ -f "$INSTALL_DIR/.env" ]] && grep -E "^$1=" "$INSTALL_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"'"'"'\r'; }
 MAIN_AGENT_ID="$(_env_val MAIN_AGENT_ID)"; MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
-STORE="${MARVEEN_STORE:-$HOME/marveen/store}"
-DASH="${MARVEEN_DASHBOARD_URL:-http://localhost:3420}"
+STORE="${FLEET_STORE:-$HOME/marveen/store}"
+DASH="${FLEET_DASHBOARD_URL:-http://localhost:3420}"
 # Core = started first / never throttled. Defaults to THIS install's main agent
-# so the primary bot always comes up; override with MARVEEN_CORE_AGENTS.
-CORE_AGENTS="${MARVEEN_CORE_AGENTS:-$MAIN_AGENT_ID}"
-STAGGER_SEC="${MARVEEN_STAGGER_SEC:-20}"
+# so the primary bot always comes up; override with FLEET_CORE_AGENTS.
+CORE_AGENTS="${FLEET_CORE_AGENTS:-$MAIN_AGENT_ID}"
+STAGGER_SEC="${FLEET_STAGGER_SEC:-20}"
 
 log() { echo "[fleet-safe-start] $*"; }
 
 # Restarting agents is admin:all: the operator's token, through the wrapper (never on a command line).
-api() { MARVEEN_STORE_DIR="$STORE" DASHBOARD_BASE_URL="$DASH" bash "$HERE/agent-api.sh" --token operator "$@" 2>/dev/null; }
+api() { FLEET_STORE_DIR="$STORE" DASHBOARD_BASE_URL="$DASH" bash "$HERE/agent-api.sh" --token operator "$@" 2>/dev/null; }
 
 [[ -x "$GATE" ]] || { log "gate script not found/executable: $GATE"; exit 1; }
 [[ -f "$STORE/.operator-token" ]] || { log "no operator token in $STORE (npm run agent-tokens -- issue-operator)"; exit 1; }

@@ -21,7 +21,7 @@ Subcommands:
       touches the live Telegram-facing stt.sh/tts.sh state or sends anything.
 
 Where the bot token comes from:
-  * MARVEEN_CHANNEL_BOT_TOKEN, when set. The dashboard server sets it per call
+  * FLEET_CHANNEL_BOT_TOKEN, when set. The dashboard server sets it per call
     from its own record (the vault) and passes "-" in the state_dir slot: the
     server path never reads a channel directory an agent can write.
   * otherwise <state_dir>/.env, for a hand-run of stt.sh / tts.sh by the agent
@@ -43,7 +43,7 @@ VENV_PY = os.environ.get("VOICE_VENV_PY") or os.path.join(
 
 
 def _token(state_dir):
-    from_env = os.environ.get("MARVEEN_CHANNEL_BOT_TOKEN", "").strip()
+    from_env = os.environ.get("FLEET_CHANNEL_BOT_TOKEN", "").strip()
     if from_env:
         return from_env
     env = open(os.path.join(state_dir, ".env")).read()

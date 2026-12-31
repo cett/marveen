@@ -8,13 +8,13 @@
 //   npm run dashboard-user -- sessions:clear [<username>]
 //   npm run dashboard-user -- security:reset
 //
-// THIS IS THE BREAK-GLASS PATH: it reaches the database of this install directly (PostgreSQL, through MARVEEN_PG_URL), with no HTTP and no auth gate, so it works even when the web login is misconfigured or unreachable. The operator
+// THIS IS THE BREAK-GLASS PATH: it reaches the database of this install directly (PostgreSQL, through FLEET_PG_URL), with no HTTP and no auth gate, so it works even when the web login is misconfigured or unreachable. The operator
 // can always run commands on the machine hosting the install, so "I can run this CLI" is the root credential -- when it is run
 // by the owner. Run inside an agent session, the mutating verbs (add, reset-password, remove, sessions:clear, security:reset) are
 // refused: exit 77, one stderr line, one audit row with the verb only. list is never refused; an owner terminal is unchanged.
-// Two signals, refused on either (src/agent-session-guard.ts): the environment marker MARVEEN_AGENT_SESSION that the spawner sets
+// Two signals, refused on either (src/agent-session-guard.ts): the environment marker FLEET_AGENT_SESSION that the spawner sets
 // on every agent session, and an ancestor that is the pane process of an agent session (a tmux session named agent-*, *-worker,
-// *-worker-fast or *-channels). MARVEEN_AGENT_ID is deliberately NOT a signal: no spawner sets it, a measured agent shell does not
+// *-worker-fast or *-channels). FLEET_AGENT_ID is deliberately NOT a signal: no spawner sets it, a measured agent shell does not
 // carry it, and an owner shell may carry it for scripts, so it would refuse the owner. Named residuals: an agent that scrubs its
 // environment and detaches its process (a double fork) is not detected; an owner who runs this in an agent's tmux pane is refused,
 // by design: the owner opens a normal terminal.

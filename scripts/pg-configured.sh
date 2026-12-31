@@ -2,12 +2,12 @@
 # pg_configured: is this install configured for PostgreSQL? Sourced by backup.sh and pre-modify-backup.sh.
 #
 # TRUE when ANY layer says PostgreSQL, with the rules of the app (src/db/pg/url.ts, src/env.ts):
-#   1. the secret mount file ${SECRET_MOUNT_DIR:-/run/secrets}/MARVEEN_PG_URL, non-blank after trimming;
-#   2. the environment variable MARVEEN_PG_URL, non-blank;
-#   3. the MARVEEN_PG_URL line of the install's .env (CLAUDECLAW_ENV_DIR overrides the directory, as env.ts does);
-#   4. the marker MARVEEN_PG_CONFIGURED=1, which the app sets at start so that a child process (a scheduled command
+#   1. the secret mount file ${SECRET_MOUNT_DIR:-/run/secrets}/FLEET_PG_URL, non-blank after trimming;
+#   2. the environment variable FLEET_PG_URL, non-blank;
+#   3. the FLEET_PG_URL line of the install's .env (CLAUDECLAW_ENV_DIR overrides the directory, as env.ts does);
+#   4. the marker FLEET_PG_CONFIGURED=1, which the app sets at start so that a child process (a scheduled command
 #      task) can still tell that the install is PostgreSQL when it cannot read the URL;
-#   5. the store marker <install>/store/.pg-installed, or $MARVEEN_STORE_DIR/.pg-installed when that variable is set (either
+#   5. the store marker <install>/store/.pg-installed, or $FLEET_STORE_DIR/.pg-installed when that variable is set (either
 #      place counts), which the PostgreSQL boot writes once (P-E): durable, it survives a lost .env or a shell without the
 #      variable. A PostgreSQL install that lost its configuration is not read as SQLite. A store that cannot be read or is
 #      not a directory counts as present (pg_store_marker_at).
@@ -37,14 +37,14 @@ pg_configured() {
   mount_dir="${mount_dir%/}"
 
   # 1. the secret mount
-  if [[ -r "$mount_dir/MARVEEN_PG_URL" ]]; then
-    if [[ -n "$(tr -d '[:space:]' < "$mount_dir/MARVEEN_PG_URL" 2>/dev/null)" ]]; then
+  if [[ -r "$mount_dir/FLEET_PG_URL" ]]; then
+    if [[ -n "$(tr -d '[:space:]' < "$mount_dir/FLEET_PG_URL" 2>/dev/null)" ]]; then
       return 0
     fi
   fi
 
   # 2. the environment
-  if [[ -n "$(printf '%s' "${MARVEEN_PG_URL:-}" | tr -d '[:space:]')" ]]; then
+  if [[ -n "$(printf '%s' "${FLEET_PG_URL:-}" | tr -d '[:space:]')" ]]; then
     return 0
   fi
 
@@ -75,28 +75,28 @@ pg_configured() {
       elif [[ "$value" == '"' || "$value" == "'" ]]; then
         value=""
       fi
-      if [[ "$key" == "MARVEEN_PG_URL" ]]; then
+      if [[ "$key" == "FLEET_PG_URL" ]]; then
         found="$value"
       fi
     done < "$env_file"
     if [[ -n "$(printf '%s' "$found" | tr -d '[:space:]')" ]]; then
       return 0
     fi
-  elif [[ "${MARVEEN_PG_CONFIGURED:-}" == "1" ]]; then
+  elif [[ "${FLEET_PG_CONFIGURED:-}" == "1" ]]; then
     # the .env cannot be read and the marker says PostgreSQL: doubt is PostgreSQL
     return 0
   fi
 
   # 5. the store marker: the PostgreSQL boot writes <store>/.pg-installed once, and it outlives the environment (a lost .env
   #    or a shell without the marker variable does not erase it). Read from the install root's store, as the hooks read it.
-  # either place (P-E, decision 4): the install's store, and $MARVEEN_STORE_DIR when that variable is set
+  # either place (P-E, decision 4): the install's store, and $FLEET_STORE_DIR when that variable is set
   if [[ -n "$root" ]] && pg_store_marker_at "$root/store"; then
     return 0
   fi
-  if [[ -n "${MARVEEN_STORE_DIR:-}" ]] && pg_store_marker_at "$MARVEEN_STORE_DIR"; then
+  if [[ -n "${FLEET_STORE_DIR:-}" ]] && pg_store_marker_at "$FLEET_STORE_DIR"; then
     return 0
   fi
 
   # 4. the marker alone
-  [[ "${MARVEEN_PG_CONFIGURED:-}" == "1" ]]
+  [[ "${FLEET_PG_CONFIGURED:-}" == "1" ]]
 }

@@ -37,7 +37,7 @@ Karakterek: betű, szám, `.`, `_`, `-`; 2-4 szegmens. A `series-<slug>` előtag
      --doc-key plan/<kártya> --type plan --task-ref <kártya> --delete-source
    ```
    - `--title` elhagyható: az első markdown címsor lesz, különben a doc_key.
-   - `--agent` elhagyható: a saját agent_id-d (MARVEEN_AGENT_ID, BOT_NAME vagy a launch config).
+   - `--agent` elhagyható: a saját agent_id-d (FLEET_AGENT_ID, BOT_NAME vagy a launch config).
    - `--content-type code` HTML/kód forráshoz (4 MB, a text 2 MB).
    - `--file -` stdinről olvas (ilyenkor nincs `--delete-source`).
 3. A script a `scripts/agent-api.sh` wrapperen át küld (a token sosem kerül a parancssorba), visszaolvassa a sort, és csak egyező tartalomhossz esetén törli a forrást. Siker: `workspace-put: ok doc_key=... id=...`.

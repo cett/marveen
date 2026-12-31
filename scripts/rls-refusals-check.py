@@ -44,7 +44,7 @@ class CounterError(Exception):
 
 
 def store_dir() -> str:
-    explicit = os.environ.get("MARVEEN_STORE_DIR", "").strip()
+    explicit = os.environ.get("FLEET_STORE_DIR", "").strip()
     if explicit:
         return explicit
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
