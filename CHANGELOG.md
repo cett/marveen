@@ -26,7 +26,7 @@ Earlier entries are in the git history of this file.
 
 - The budget check now also watches the weekly Claude subscription quota and sends one message at 80% and one at 100% per period, with the local time of the reset. With more than one registered subscription the active one counts and the message names it. No alert goes out on data that is missing, older than six hours or about a period that has ended.
 - The alerts of the token budgets say that they are about the monthly token budget.
-- The seeded `budget-plafon-monitor` task is now a `command` task: it runs without a model, so a busy session does not skip it. An existing install keeps its old task until it is changed: `PUT /api/schedules/budget-plafon-monitor` with `type`, `command`, `timeoutMs`, `failThreshold` and `description` as in `seed-scheduled-tasks/budget-plafon-monitor/task-config.json`, then approve it on the dashboard if it asks.
+- The seeded `budget-plafon-monitor` task is now a `command` task: it runs without a model, so a busy session does not skip it. An existing install keeps its old task until it is changed: `PUT /api/schedules/budget-plafon-monitor` with `type`, `command`, `timeoutMs`, `failThreshold` and `description` as in `seed-scheduled-tasks/budget-plafon-monitor/task-config.json`. That file has `{{INSTALL_DIR}}` in `command`, and the API does not fill it in: write the folder of your install there, for example `cd '/opt/fleetward' && node_modules/.bin/tsx scripts/with-config.ts budget-alert-check`. Then approve the change on the dashboard if it asks.
 
 ### The product is now called Fleetward
 
