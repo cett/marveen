@@ -36,7 +36,7 @@ describe('the help text names the privileges the role needs', () => {
     expect(USAGE).toContain('SELECT on the SEQUENCES of public')
     expect(USAGE).toContain('NO SELECT on any table')
     expect(USAGE).toContain('a missing privilege stops the run with an error (exit 2)')
-    expect(USAGE).toContain('3 catalog-only run')
+    expect(USAGE).toContain('3 the catalogs the same, but rows NOT compared (catalog-only)')
   })
 })
 
