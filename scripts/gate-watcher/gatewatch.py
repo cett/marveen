@@ -377,19 +377,26 @@ def _walk_tree(repo, tree, devs):
             if e.name in SKIP_NAMES:
                 continue
             rel = rel_dir + '/' + e.name
-            if e.is_symlink():
+            try:
+                # On filesystems without a stored entry type these calls stat the entry, and that can fail.
+                if e.is_symlink():
+                    kind, size = 'symlink', 0
+                elif e.is_dir(follow_symlinks=False):
+                    kind, size = 'dir', 0
+                else:
+                    kind, size = 'file', e.stat(follow_symlinks=False).st_size
+            except OSError:
+                devs['repo:' + rel] = DEV_LABELS['unreadable']
+                continue
+            if kind == 'symlink':
                 devs['repo:' + rel] = DEV_LABELS['symlink']
-            elif e.is_dir(follow_symlinks=False):
+            elif kind == 'dir':
                 stack.append(rel)
             else:
                 if len(found) >= MAX_FILES:
                     devs['limit:files'] = DEV_LABELS['too_many']
                     return sorted(found)
-                try:
-                    total += e.stat(follow_symlinks=False).st_size
-                except OSError:
-                    devs['repo:' + rel] = DEV_LABELS['unreadable']
-                    continue
+                total += size
                 if total > MAX_TREE_BYTES:
                     devs['limit:bytes'] = DEV_LABELS['too_big']
                     return sorted(found)

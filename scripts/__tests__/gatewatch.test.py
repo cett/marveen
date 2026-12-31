@@ -512,13 +512,19 @@ class Limits(Fixture):
         write(self.repo, "scripts/lib/locked/inner.py", "x\n")
         self.approve()
         self.sent.clear()
-        os.chmod(locked, 0)
-        self.addCleanup(os.chmod, locked, 0o755)
-        write(self.repo, "scripts/hooks/a.py", "changed\n")
-        self.clock[0] += 6 * 60
-        text = "\n".join(self.check())
-        self.assertIn("scripts/lib/locked: nem olvasható", text)
-        self.assertIn("scripts/hooks/a.py: megváltozott", text)
+        # 0: cannot be listed. 0o444: listed, but its entries cannot be stat-ed (read without search).
+        for mode, path in ((0, "scripts/lib/locked: nem olvasható"),
+                           (0o444, "scripts/lib/locked/inner.py: nem olvasható")):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(locked, mode)
+                self.addCleanup(os.chmod, locked, 0o755)
+                write(self.repo, "scripts/hooks/a.py", "changed %s\n" % oct(mode))
+                self.clock[0] += 6 * 60
+                text = "\n".join(self.check())
+                self.assertIn(path, text)
+                self.assertIn("scripts/hooks/a.py: megváltozott", text)
+                os.chmod(locked, 0o755)
+                self.sent.clear()
 
     def test_file_cap_is_enforced_while_enumerating_and_base_files_are_still_checked(self):
         for i in range(gw.MAX_FILES + 5):
