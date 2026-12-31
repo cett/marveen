@@ -176,6 +176,18 @@ describe('what a disabled tenant does not take with it', () => {
     expect(await stored()).toBe('default:1')
   })
 
+  it("the fleet's main agent enabled for that one tenant only: disabled and switched off alike", async () => {
+    await serve('tenant-a', MAIN_AGENT_ID)
+    const headers = await fleetToken(MAIN_AGENT_ID)
+    await setDisabled('tenant-a', true)
+    expect((await read(headers)).status).toBe(200)
+    expect((await write(headers, MAIN_AGENT_ID)).status).toBe(200)
+
+    await setDisabled('tenant-a', false)
+    await runAs.system('boot-sequence', () => setTenantAgentAvailability('tenant-a', MAIN_AGENT_ID, false))
+    expect((await write(headers, MAIN_AGENT_ID)).status).toBe(200)
+  })
+
   it('a fleet-internal agent with no tenant is untouched', async () => {
     const headers = await fleetToken('agent-internal')
     await setDisabled('tenant-a', true)
