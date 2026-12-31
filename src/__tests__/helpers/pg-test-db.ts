@@ -229,9 +229,9 @@ async function buildTemplate(adminUrl: string, template: string, files: string[]
   } finally {
     await admin.end()
   }
-  // The extensions are created by the admin (R1: provisioning does it; the migrations keep their IF NOT EXISTS, which
-  // is then a no-op for the owner). Only for a template that has a baseline: an EMPTY template stays empty, no table and
-  // no extension, because a test that boots on it relies on the migrations creating what the boot preflight demands.
+  // The extensions are created by the admin, as provisioning does (R1). The baseline does not create them, so the helper
+  // does it here. Only for a template that has a baseline: an EMPTY template stays empty, no table and no extension, so
+  // a test that boots on it sees the preflight refuse a database without the extensions.
   if (files.length > 0) {
     const ext = new pg.Client({ connectionString: withDatabase(adminUrl, building) })
     await ext.connect()

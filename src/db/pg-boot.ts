@@ -18,8 +18,9 @@
 //   schema     the schema is brought to, or checked against, src/migrations-pg/ (db-migrations-pg.ts). WITH a migration URL
 //              (MARVEEN_PG_MIGRATE_URL, the owner of the objects) a pool of ONE connection on it applies the files and is
 //              ENDED before anything is served: the serving pool never holds DDL rights. WITHOUT one the boot only reads
-//              schema_version through the serving pool and refuses when a shipped file is not applied. Before the preflight
-//              on purpose: a migration may create the extensions the preflight then insists on
+//              schema_version through the serving pool and refuses when a shipped file is not applied. The baseline does
+//              not create the extensions (provisioning does), so the preflight is run BEFORE the schema: a fresh database
+//              without them is refused at 'preflight', with nothing created
 //   preflight  encoding and extensions (db/pg/preflight.ts), fail closed
 //   caches     the backend is switched on (useDbxBackend) and the three synchronous caches are loaded for it. A failure
 //              here leaves no backend switched on and ends the pool, so a refused boot leaves nothing half-wired
