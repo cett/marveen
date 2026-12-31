@@ -46,6 +46,22 @@ describe('backup.sh and the launch key files', () => {
     }
   })
 
+  it('a filter error stops the backup and leaves the list as it was', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'backup-filter-'))
+    try {
+      const list = join(dir, 'list.txt')
+      writeFileSync(list, 'store/vault.json\n')
+      // grep exits 2 on a real error (an unreadable file, a full disk); the stub stands in for that.
+      const script = `set -euo pipefail\ngrep() { return 2; }\n${FILTER}\nexclude_runtime_secrets "$1"\necho reached`
+      const r = spawnSync('bash', ['-c', script, 'bash', list], { encoding: 'utf-8' })
+      expect(r.status).not.toBe(0)
+      expect(r.stdout).not.toContain('reached')
+      expect(readFileSync(list, 'utf-8')).toBe('store/vault.json\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('an empty list stays empty and the call does not fail', () => {
     const dir = mkdtempSync(join(tmpdir(), 'backup-filter-'))
     try {

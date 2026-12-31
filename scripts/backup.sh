@@ -272,7 +272,8 @@ database_step() {
 exclude_runtime_secrets() {
   local list="$1" tmp
   tmp="$(mktemp -t claudeclaw-filter.XXXXXX)"
-  grep -v -E '(^|/)runtime-secrets(/|$)' "${list}" > "${tmp}" || true
+  # Status 1 means no line was left, which is fine; a real grep error must stop the backup, not empty the list.
+  grep -v -E '(^|/)runtime-secrets(/|$)' "${list}" > "${tmp}" || [[ $? -eq 1 ]]
   mv "${tmp}" "${list}"
 }
 exclude_runtime_secrets "${REPOLIST}"
