@@ -125,6 +125,21 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
    rm <window passfile> && unset PGPASSFILE && test ! -e <window passfile> && echo GONE
    ```
 
+8. Leftover env keys (GO needs it). The application and the gates read the `FLEET_` names only, so a key that still
+   carries the old prefix is silently ignored. Run from the cutover checkout, in a new shell, as the user the services
+   run as. `--root` is the live installation, not the cutover checkout; the password comes from the backup role's
+   passfile:
+
+   ```bash
+   PGPASSFILE=<backup passfile> bash scripts/cutover/env-leftover-check.sh --root <live install dir> --host <host> --port <port>
+   ```
+
+   It prints places and key names only, never a value. It looks in `.env`, the secret mount, launchd plists, systemd
+   units, the env blocks and hook commands of the settings and MCP files, the shell start files, the command schedules,
+   the shell's own environment and `launchctl`. Only `GO: no old key found` is a pass. A finding (exit 1) or a place
+   that could not be checked (exit 2) is a NO-GO. In particular an old `..._STORE_DIR` key stays a NO-GO until the owner
+   has renamed it, or has moved or protected the directory it names. Reinstall the watchdog service after renaming.
+
 ## Way back: reverse rename (keeps the data)
 
 Stop everything first. Then clean up what steps 6 and 7 left behind, also after a NO-GO: the reference database (a
