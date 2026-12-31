@@ -29,6 +29,17 @@ Earlier entries are in the git history of this file.
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.
 
+### Service names and installer leftovers
+
+- Existing installs keep their service names. A fresh install whose bot name has no ASCII character now gets `fleetward` as its id instead of `marveen`; while `marveen` units are still installed, a lost `.env` keeps that id.
+- The reference units in `scripts/systemd/` are renamed: `marveen-channels.service`, `marveen-host-watchdog.service` and `marveen-notify@.service` are now `fleetward-*`. Installed units are not touched. If you linked or copied one of these files by its old name, use the new one.
+- **[Fix]** `start.sh`, `stop.sh` and `auth.sh` address the units that are installed (`SERVICE_ID`, else `MAIN_AGENT_ID`) instead of always `MAIN_AGENT_ID`, and fail with a message when there is none. `auth.sh` no longer reports a restart that did not happen. The backup also collects the `SERVICE_ID` launchd jobs.
+- **[Security]** The installers' auth probe no longer puts the Claude token or API key on a command line. A traced run (`bash -x`, `DEBUG=1`) no longer prints the typed token on macOS or the PostgreSQL URLs.
+- **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.
+- The update checker's `User-Agent` is `fleetward-update-check`.
+
+Test the service scripts after the update: `bash scripts/stop.sh && bash scripts/start.sh`.
+
 ### The installer re-run keeps the .env it already has
 
 - **[Fix]** Both installers wrote `.env` from scratch on every run, so a re-run dropped the keys it did not set and could overwrite the bot token or the chat id with an empty value. The `.env` step now merges key by key: an existing value stays unless the run has a new one, a skipped pairing keeps the real chat id, and the file stays `0600`.
