@@ -39,7 +39,7 @@ A dashboard jobb felső sarkában lévő nyelvváltóval váltani lehet a magyar
 
 Egyes nézetek és funkciók csak rendszergazdák számára láthatók (pl. Vault, Audit, Felhasználókezelés). Ezeket a kézikönyvben `[ADMIN]` jelzés azonosítja.
 
-Ha egy nézet nem látható a navigációban, valószínűleg nem rendelkezel a szükséges jogosultságokkal. Az adminisztrátori hozzáférésről lásd: [Felhasználókezelés](19-felhasznalok.md).
+Ha egy nézet nem látható a navigációban, valószínűleg nem rendelkezel a szükséges jogosultságokkal. Az adminisztrátori hozzáférésről lásd: [Felhasználókezelés](15-felhasznalok.md).
 
 ---
 

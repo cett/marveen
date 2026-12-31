@@ -42,6 +42,21 @@ Earlier entries are in the git history of this file.
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.
 
+### Service names and installer leftovers
+
+- Existing installs keep their service names. A fresh install whose bot name has no ASCII character now gets `fleetward` as its id instead of `marveen`; while `marveen` units are still installed, a lost `.env` keeps that id.
+- The reference units in `scripts/systemd/` are renamed: `marveen-channels.service`, `marveen-host-watchdog.service` and `marveen-notify@.service` are now `fleetward-*`. Installed units are not touched. If you linked or copied one of these files by its old name, use the new one.
+- **[Fix]** `start.sh`, `stop.sh` and `auth.sh` address the units that are installed (`SERVICE_ID`, else `MAIN_AGENT_ID`) instead of always `MAIN_AGENT_ID`, and fail with a message when there is none. `auth.sh` no longer reports a restart that did not happen: it saves the login, says so, and exits with 1. The backup also collects the `SERVICE_ID` launchd jobs.
+- **[Security]** The installers' auth probe no longer puts the Claude token or API key on a command line. A traced run (`bash -x`, `DEBUG=1`) no longer prints the typed token on macOS or the PostgreSQL URLs.
+- **[Security]** A token typed into `install-linux.sh`, `install-macos.sh` or `scripts/auth.sh` (Claude token or API key, Telegram, Discord and Slack bot tokens) is no longer echoed while it is typed or pasted.
+- **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.
+- **[Fix]** Built-in skills are installed with their subfolders, so `fleet-helper/scripts/` is there. `./update.sh` adds a missing subfolder to a skill installed earlier; a subfolder that exists is left as it is.
+- **[Security]** A traced run of an installer (`DEBUG=1`, `bash -x`) no longer prints the Telegram, Discord or Slack bot token.
+- The installers and `update.sh` no longer look for the retired `seed-config/` folder. Broken links in the guides are fixed.
+- The update checker's `User-Agent` is `fleetward-update-check`.
+
+Test the service scripts after the update: `bash scripts/stop.sh && bash scripts/start.sh`.
+
 ### Plain renames: temporary folder prefixes and OpenTelemetry identity
 
 - Temporary files and folders now start with `fleet-` instead of the former product prefix: the SSH key staging folders, the agent export, import and bundle folders, the MCP list working folder, and the SSH control-socket folder (`$XDG_RUNTIME_DIR/fleet-ssh`, or `/tmp/fleet-ssh-<uid>`). A control master started before the upgrade keeps its old socket until it expires; it is not reused.

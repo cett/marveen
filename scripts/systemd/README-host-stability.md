@@ -14,11 +14,15 @@ WSL handle/terminal closes), Windows sleep/hibernate -> resume, `wsl
 
 ## Pieces installed here
 
+The files named here are the reference units of this directory. `install-linux.sh`
+writes its own units under `~/.config/systemd/user/`, named after the install's
+`SERVICE_ID` (`<SERVICE_ID>-host-watchdog.service` and so on).
+
 | File | Role |
 |------|------|
-| `host-restart-watchdog.sh` + `marveen-host-watchdog.service` | oneshot at every user-manager start; if `/proc/stat btime` changed vs `store/.last-btime`, Telegrams "host/WSL VM restarted" with an estimated downtime. btime-change => host restart. |
-| `unit-fail-notify.sh` + `marveen-notify@.service` | instantiated by `OnFailure=marveen-notify@%n.service` drop-ins on the dashboard/channels units; Telegrams "app-crash: <unit> FAILED". OnFailure => app crash. |
-| `marveen-channels.service` StartLimit fix | `StartLimitIntervalSec`/`StartLimitBurst` moved from `[Service]` (where systemd logged "Unknown key ... in section [Service]" and ignored them) to `[Unit]`, so the crash-loop throttle actually applies. |
+| `host-restart-watchdog.sh` + `fleetward-host-watchdog.service` | oneshot at every user-manager start; if `/proc/stat btime` changed vs `store/.last-btime`, Telegrams "host/WSL VM restarted" with an estimated downtime. btime-change => host restart. |
+| `unit-fail-notify.sh` + `fleetward-notify@.service` | instantiated by `OnFailure=<SERVICE_ID>-notify@%n.service` drop-ins on the dashboard/channels units; Telegrams "app-crash: <unit> FAILED". OnFailure => app crash. |
+| `fleetward-channels.service` StartLimit fix | `StartLimitIntervalSec`/`StartLimitBurst` moved from `[Service]` (where systemd logged "Unknown key ... in section [Service]" and ignored them) to `[Unit]`, so the crash-loop throttle actually applies. |
 
 The two notifiers deliberately use different triggers so a fleet-wide silence
 can be classified: **btime change = host/VM restart**, **OnFailure = app crash**.
@@ -38,10 +42,13 @@ Linux side must not write it automatically.
 
 ## Rollback
 
-    systemctl --user disable --now marveen-host-watchdog.service
-    rm ~/.config/systemd/user/marveen-host-watchdog.service
-    rm -rf ~/.config/systemd/user/marveen-dashboard.service.d/onfailure.conf \
-           ~/.config/systemd/user/marveen-channels.service.d/onfailure.conf
-    rm ~/.config/systemd/user/marveen-notify@.service
+These act on the INSTALLED units: replace `<SERVICE_ID>` with the value from the
+install's `.env` (or `MAIN_AGENT_ID` when there is no `SERVICE_ID` line).
+
+    systemctl --user disable --now <SERVICE_ID>-host-watchdog.service
+    rm ~/.config/systemd/user/<SERVICE_ID>-host-watchdog.service
+    rm -rf ~/.config/systemd/user/<SERVICE_ID>-dashboard.service.d/onfailure.conf \
+           ~/.config/systemd/user/<SERVICE_ID>-channels.service.d/onfailure.conf
+    rm ~/.config/systemd/user/<SERVICE_ID>-notify@.service
     # revert the channels StartLimit move by reinstalling the previous unit, then:
     systemctl --user daemon-reload

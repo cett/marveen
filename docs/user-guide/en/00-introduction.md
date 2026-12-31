@@ -39,7 +39,7 @@ The language switcher in the top-right corner toggles between the Hungarian and 
 
 Some views and features are only visible to administrators (e.g. Vault, Audit Log, User Management). These are marked `[ADMIN]` throughout this guide.
 
-If a view is not visible in the sidebar, you likely do not have the required permissions. For administrator access, see: [User Management](19-users.md).
+If a view is not visible in the sidebar, you likely do not have the required permissions. For administrator access, see: [User Management](15-users.md).
 
 ---
 

@@ -187,6 +187,9 @@ describe('refreshUpdateStatus', () => {
     expect(status.behind).toBe(1)
     expect(status.commits).toHaveLength(1)
     expect(globalThis.fetch).toHaveBeenCalledTimes(3)
+    // both request shapes (latest commit and compare) name the product, from product.json
+    const agents = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => (init?.headers as Record<string, string>)['User-Agent'])
+    expect(agents).toEqual(Array(3).fill(`${PRODUCT.displayName.toLowerCase()}-update-check`))
   })
 
   it('reports zero behind for a fork whose merge-base already is the upstream tip', async () => {

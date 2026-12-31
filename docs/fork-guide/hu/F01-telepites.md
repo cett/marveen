@@ -191,7 +191,7 @@ Az első futtatáskor az ágens vár a párosításra. Küldj egy üzenetet a bo
 
 ## Újrafuttatás / frissítés
 
-A telepítő újrafuttatása nem frissítés. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `.env`-et kulcsonként fésüli össze: az általa nem írt sorok megmaradnak, a `BRAND_NAME` és a `SERVICE_ID` megtartja az értékét, a kihagyott token vagy párosítás pedig nem törli a mentettet. A `WEB_PORT` is megtartja a `.env`-ben lévő értékét, hacsak nem adsz meg `--port` kapcsolót vagy környezeti változót; ha egyik sincs, 3420 lesz. A szolgáltatás-egységek nevét a `.env` `SERVICE_ID` értéke adja, ennek hiányában a `MAIN_AGENT_ID`. A `CLAUDE.md` a sablonból újra elkészül, és előtte nem készül róla másolat, ezért újrafuttatás előtt mentsd el. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
+A telepítő újrafuttatása nem frissítés. Alapértéknek a jelenlegi `BOT_NAME` értéket ajánlja fel, a `MAIN_AGENT_ID` megmarad. A `.env`-et kulcsonként fésüli össze: az általa nem írt sorok megmaradnak, a `BRAND_NAME` és a `SERVICE_ID` megtartja az értékét, a kihagyott token vagy párosítás pedig nem törli a mentettet. A `WEB_PORT` is megtartja a `.env`-ben lévő értékét, hacsak nem adsz meg `--port` kapcsolót vagy környezeti változót; ha egyik sincs, 3420 lesz. A szolgáltatás-egységek nevét a `.env` `SERVICE_ID` értéke adja, ennek hiányában a `MAIN_AGENT_ID`. A nem üres `CLAUDE.md` változatlan marad; a hiányzó vagy üres a sablonból készül el. A `./update.sh --regen-claudemd` újra legenerálja, és előtte másolatot ment róla. A `SOUL.md`, a meglévő ütemezett feladatok és a meglévő skillek megmaradnak.
 
 A telepítő üzenettel leáll, ha a bot neve idézőjelet, aposztrófot, kisebb- vagy nagyobb jelet, és-jelet, dollárjelet, visszacsatoló aposztrófot, backslasht vagy sortörést tartalmaz, illetve ha a `.env`-ben lévő `MAIN_AGENT_ID` nem csak betűből, számból, kötőjelből és aláhúzásból áll, betűvel vagy számmal kezdve.
 
@@ -237,4 +237,4 @@ systemctl --user status marveen-dashboard
 
 ---
 
-*Következő fejezet: [F02 Üzemeltetés](F02-uzemeltetes.md)*
+*Következő fejezet: [F02 Konfiguráció](F02-konfiguracio.md)*

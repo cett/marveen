@@ -21,6 +21,49 @@ env_bare_value() {
   printf '%s' "$existing"
 }
 
+# ── seed skills (shared by install-macos.sh, install-linux.sh and update.sh) ─────────────────────────────────
+# A seed skill is a whole tree: SKILL.md and whatever sits under it (scripts/ and the like).
+
+# seed_tree_copy <seed dir> <target dir>: every file of the seed tree, subfolders and dotfiles included. Run-time
+# leftovers of a developer checkout (__pycache__, .DS_Store) are not part of it. Fails on the first failed copy.
+seed_tree_copy() {
+  local src="${1%/}" dst="$2" rel
+  mkdir -p "$dst" || return 1
+  while IFS= read -r rel; do
+    rel="${rel#./}"
+    mkdir -p "$dst/$(dirname "$rel")" || return 1
+    cp "$src/$rel" "$dst/$rel" || return 1
+  done < <(cd "$src" && find . -type f ! -path '*/__pycache__/*' ! -name .DS_Store)
+  return 0
+}
+
+# seed_skills_add_missing_subdirs <seed-skills dir> <skills dir>: an already seeded skill gets each shipped SUBFOLDER
+# that it does not have at all (earlier installers copied the top-level files only). A name that exists is the
+# operator's: nothing is added under it and nothing is overwritten. A skill that is not there is left to the seeder.
+# Sets SEED_SUBDIRS_ADDED. Always returns 0: a failed copy is reported and removed, so the next run tries again.
+seed_skills_add_missing_subdirs() {
+  local seed_root="$1" target_root="$2" skill sub name dst
+  SEED_SUBDIRS_ADDED=0
+  for skill in "$seed_root"/*/; do
+    [ -d "$skill" ] || continue
+    dst="$target_root/$(basename "$skill")"
+    [ -d "$dst" ] || continue
+    for sub in "$skill"*/; do
+      [ -d "$sub" ] || continue
+      name="$(basename "$sub")"
+      [ "$name" = "__pycache__" ] && continue
+      if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then continue; fi
+      if seed_tree_copy "$sub" "$dst/$name"; then
+        SEED_SUBDIRS_ADDED=$((SEED_SUBDIRS_ADDED + 1))
+      else
+        rm -rf "${dst:?}/${name:?}"
+        echo "  ! seed skill subfolder not copied: $dst/$name" >&2
+      fi
+    done
+  done
+  return 0
+}
+
 # ── .env merge (shared by install-macos.sh and install-linux.sh) ─────────────────────────────────────────────
 # The installers own only the keys they write. A re-run merges them into <INSTALL_DIR>/.env key by key, so every other
 # line (wizard-saved credentials, operator-added keys, a live pairing) stays. Secrets: a value is written with the printf
@@ -98,6 +141,17 @@ env_merge_assignment() {
   _env_quiet_end
 }
 
+# claude_service_probe VAR VALUE CONFIG_DIR: `claude --print "ping"` the way a service runs it: an empty environment with
+# only PATH, HOME, the isolated config dir and the one credential (VAR). The value crosses a pipe from the printf BUILTIN
+# and is exported inside the child shell, so it is never on a command line (visible in the process list) and never on
+# disk. The output is claude's stdout and stderr, the status is claude's. Call it with xtrace off (_env_quiet_begin):
+# a trace of the calling line would show the value.
+claude_service_probe() {
+  local var="$1" value="$2" config_dir="$3"
+  printf '%s\n' "$value" | env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$config_dir" \
+    bash -c 'IFS= read -r v; export "$1=$v"; unset v; exec claude --print "ping" </dev/null' probe "$var" 2>&1
+}
+
 # installer_write_env: the configuration step, shared by both installers. Reads the installer's variables:
 #   CHANNEL_PROVIDER OWNER_NAME BOT_NAME BRAND_NAME MAIN_AGENT_ID SERVICE_ID WEB_PORT (always)
 #   BOT_TOKEN CHAT_ID (telegram); DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID OPERATOR_DISCORD_USER_ID (discord);
@@ -151,8 +205,25 @@ default_bot_name() {
 #    default must not mint a second set of units and data.
 #  - An install whose .env has no MAIN_AGENT_ID line keeps the id the code uses by default, "marveen", for the
 #    same reason.
-#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and
-#    "marveen" when nothing is left.
+#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and the
+#    product name's slug when nothing is left.
+#  - A .env that got LOST is not a fresh install: while "marveen" units are installed for this directory the id stays
+#    "marveen", whatever the name is, and an empty slug stays "marveen" while any such unit is installed. A second set
+#    of units would mean two channel pollers on one bot token.
+
+# _marveen_unit_installed [DIR]: a dashboard or channels unit of the id "marveen" is installed; with DIR, only one that
+# runs from that directory.
+_marveen_unit_installed() {
+  local dir="${1:-}" unit
+  for unit in "$HOME/Library/LaunchAgents"/com.marveen.{dashboard,channels}.plist \
+              "$HOME/.config/systemd/user"/marveen-{dashboard,channels}.service; do
+    [ -f "$unit" ] || continue
+    if [ -z "$dir" ]; then return 0; fi
+    if grep -qF -- "<string>${dir}</string>" "$unit" || grep -qxF -- "WorkingDirectory=${dir}" "$unit"; then return 0; fi
+  done
+  return 1
+}
+
 main_agent_id_for() {
   local bot_name="$1" env_file="$2" existing
   if [ -f "$env_file" ]; then
@@ -164,12 +235,15 @@ main_agent_id_for() {
     printf '%s' "$existing"
     return 0
   fi
-  python3 - "$bot_name" <<'PYEOF'
+  if _marveen_unit_installed "$(dirname "$env_file")"; then printf '%s' marveen; return 0; fi
+  local fallback="$PRODUCT_NAME"
+  if _marveen_unit_installed; then fallback=marveen; fi
+  python3 - "$bot_name" "$fallback" <<'PYEOF'
 import sys, unicodedata, re
-s = sys.argv[1].strip()
-s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
-s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(s or 'marveen')
+def slug(value):
+    s = unicodedata.normalize('NFKD', value.strip()).encode('ASCII', 'ignore').decode()
+    return re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
+print(slug(sys.argv[1]) or slug(sys.argv[2]) or 'marveen')
 PYEOF
 }
 
@@ -395,6 +469,8 @@ _t() {
     hu:macos.dirs_created) echo "  Könyvtárak létrehozva" ;;
     en:macos.claude_md_generated) echo "  CLAUDE.md generated" ;;
     hu:macos.claude_md_generated) echo "  CLAUDE.md generalva" ;;
+    en:claude_md_kept) echo "CLAUDE.md already has content, kept as it is. To render it again from the template: ./update.sh --regen-claudemd (it saves a copy first)." ;;
+    hu:claude_md_kept) echo "A CLAUDE.md már nem üres, változatlan maradt. Sablonból újra: ./update.sh --regen-claudemd (előtte másolatot ment)." ;;
     en:macos.soul_md_generated) echo "  SOUL.md generated" ;;
     hu:macos.soul_md_generated) echo "  SOUL.md generalva" ;;
     # ── Channel config ────────────────────────────────────────────────
@@ -547,6 +623,9 @@ _t() {
     hu:stop.stopping) echo "leallitas..." ;;
     en:stop.stopped) echo "stopped" ;;
     hu:stop.stopped) echo "leallitva" ;;
+    # ── scripts/service-unit.sh ───────────────────────────────────────
+    en:service.units_missing) echo "No installed service units found. Run the installer, or check SERVICE_ID and MAIN_AGENT_ID in .env. Looked for:" ;;
+    hu:service.units_missing) echo "Nem találhatók telepített szolgáltatás-egységek. Futtasd a telepítőt, vagy ellenőrizd a .env SERVICE_ID és MAIN_AGENT_ID sorát. Keresett azonosítók:" ;;
     # ── scripts/migrate.sh ────────────────────────────────────────────
     en:migrate.title) echo "${PRODUCT_NAME} - System Migration" ;;
     hu:migrate.title) echo "${PRODUCT_NAME} - Rendszer költöztetés" ;;

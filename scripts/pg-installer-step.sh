@@ -123,7 +123,21 @@ _pgs_get_one() {
   return 1
 }
 
-pg_installer_collect() {
+# A URL carries a password and lives in shell variables inside both steps, so a traced installer (bash -x, DEBUG=1) would
+# print it: xtrace is off while a step runs, then restored as it was. The status is the step's own. This file can be
+# sourced on its own, so it does not use the helpers of install-lang.sh. Both callers test the status (`if !`, `||`).
+_pgs_untraced() {
+  local traced=0 rc=0
+  case $- in *x*) traced=1; set +x ;; esac
+  "$@" && rc=0 || rc=$?
+  if [ "$traced" = 1 ]; then set -x; fi
+  return $rc
+}
+
+pg_installer_collect() { _pgs_untraced _pgs_collect "$@"; }
+pg_installer_write_env() { _pgs_untraced _pgs_write_env "$@"; }
+
+_pgs_collect() {
   local dir="${1:?install dir}"
   echo ""
   echo "  $(_pgs_t 'PostgreSQL (kotelezo): ez a verzio csak PostgreSQL-lel fut.' 'PostgreSQL (required): this build runs on PostgreSQL only.')"
@@ -151,7 +165,7 @@ pg_installer_collect() {
 }
 
 # Appends the two keys to the .env the installer just wrote. The file is created at 0600 if absent and forced to 0600 after.
-pg_installer_write_env() {
+_pgs_write_env() {
   local dir="${1:?install dir}" env_file tmp grep_rc=0
   env_file="$dir/.env"
   [ -n "$_PG_STEP_URL" ] || { echo "  $(_pgs_t 'HIBA: nincs mentheto PostgreSQL URL.' 'ERROR: no PostgreSQL URL to save.')"; return 1; }

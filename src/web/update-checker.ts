@@ -102,7 +102,9 @@ type GhCompare = {
   commits?: { sha: string; commit: { message: string; author: { name: string; date: string } } }[]
 }
 
-const GH_HEADERS = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'marveen-update-check' }
+// A header value: the display name is reduced to lowercase ASCII, since fetch refuses characters outside Latin-1.
+const USER_AGENT = `${PRODUCT.displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-update-check`
+const GH_HEADERS = { 'Accept': 'application/vnd.github+json', 'User-Agent': USER_AGENT }
 
 // Fetch the GitHub compare of base...head. Returns the parsed body, the
 // sentinel { notFound: true } on a 404 (base or head not on the remote), or
@@ -208,7 +210,7 @@ export async function refreshUpdateStatus(): Promise<UpdateStatus> {
     // 1) find HEAD of the branch this checkout follows via the commits endpoint
     const branch = trackedBranch()
     const latestRes = await fetch(`https://api.github.com/repos/${remote}/commits/${encodeURIComponent(branch)}`, {
-      headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'marveen-update-check' },
+      headers: GH_HEADERS,
       signal: AbortSignal.timeout(TOOL_TIMEOUTS['github']),
     })
     if (!latestRes.ok) throw new Error(`GitHub /commits/${branch} -> ${latestRes.status}`)
