@@ -380,7 +380,11 @@ def _walk_tree(repo, tree, devs):
                 if len(found) >= MAX_FILES:
                     devs['limit:files'] = DEV_LABELS['too_many']
                     return sorted(found)
-                total += e.stat(follow_symlinks=False).st_size
+                try:
+                    total += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    devs['repo:' + rel] = DEV_LABELS['unreadable']
+                    continue
                 if total > MAX_TREE_BYTES:
                     devs['limit:bytes'] = DEV_LABELS['too_big']
                     return sorted(found)
@@ -509,6 +513,8 @@ def _import_targets(cfg, prefix, rel, text):
                 cand = os.path.join(base_dir, name + '.py')
                 if os.path.isfile(cand):
                     out.append((cand, None))
+                elif os.path.isdir(os.path.join(base_dir, name)):
+                    out.append((None, 'csomag, nem követjük: %s' % clean(name)))
     elif ext in ('.mjs', '.cjs', '.js', '.ts'):
         for spec in JS_REL_RE.findall(text):
             hit = None
@@ -539,8 +545,11 @@ def discover(cfg, commands):
     for project, cmd in sorted(set(commands)):
         toks = HOOK_PATH_RE.findall(cmd)
         if not toks:
-            warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd)[:200])
-            continue
+            warnings.append('hook-parancs nem tartalmaz feloldható útvonalat: %s' % clean(cmd))
+        for arg in cmd.split():
+            path_like = '/' in arg or arg.startswith('.')
+            if path_like and not arg.startswith('-') and not HOOK_PATH_RE.fullmatch(arg):
+                warnings.append('hook-parancs ismeretlen útvonal-argumentum, nem követve: %s' % clean(arg))
         for tok in toks:
             found = _resolve_token(cfg, project, tok, warnings)
             if found is not None:
@@ -762,7 +771,8 @@ def run_check(cfg):
         state['pending'] = _merge_pending(state.get('pending', []), diffs)
     pending = state.get('pending', [])
     if pending:
-        digest = digest_of(diffs, entries) if diffs else 'restored:' + sha(canon(pending))
+        # The digest covers everything still unsent, so any new item makes the state due.
+        digest = sha(canon(pending))
         if digest != state['last_digest']:
             log(cfg, 'új állapot, %d tétel' % len(pending))
         due = digest != state['last_digest'] or now - state['last_alert_ts'] >= REPEAT_S
@@ -835,14 +845,17 @@ def approve(cfg, isatty, ancestors, input_fn=input, out=print, after_snapshot=No
     for warn in warnings + dist_warnings(diffs):
         out('FIGYELEM: %s' % clean(warn))
     if any(key.endswith('#hooks') for key, _ in diffs):
-        for project, cmd in sorted(set(commands))[:MAX_ALERT_LINES]:
-            out('Hook-parancs: %s' % clean(cmd)[:200])
+        for project, cmd in sorted(set(commands)):
+            out('Hook-parancs: %s' % clean(cmd))
     for key, kind in diffs:
         out('%s: %s' % (clean(display(key)), kind))
     for name in rchg:
         out('Futtató (csak jelzés): %s' % clean(name))
     list_changed = bool(new_watch ^ old_watch)
-    if not diffs and not rchg and not list_changed and baseline:
+    pending = load_state(cfg).get('pending', [])
+    for key, kind in pending:
+        out('Függő (még nem küldött): %s: %s' % (clean(display(key)), clean(kind)))
+    if not diffs and not rchg and not list_changed and not pending and baseline:
         out('Nincs eltérés a jóváhagyotthoz képest.')
         return 0
     if input_fn('Jóváhagyás? Írd be: igen > ').strip() != 'igen':

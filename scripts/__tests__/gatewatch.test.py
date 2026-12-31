@@ -408,6 +408,43 @@ class Discovery(Fixture):
         self.clock[0] += 6 * 60
         self.assertIn("scripts/other/main.py: megváltozott", self.check()[0])
 
+    def test_import_chain_is_followed_transitively(self):
+        write(self.repo, "scripts/other/main.py", "import helper2\n")
+        write(self.repo, "scripts/other/helper2.py", "import leaf\n")
+        write(self.repo, "scripts/other/leaf.py", "x = 1\n")
+        self.set_hooks("python3 scripts/other/main.py")
+        rc, lines = self.approve(answer="nem")
+        out = "\n".join(lines)
+        for name in ("main.py", "helper2.py", "leaf.py"):
+            self.assertIn("bekerül: scripts/other/" + name, out)
+
+    def test_discovery_never_removes_a_base_pattern_file(self):
+        self.set_hooks()
+        rc, _ = self.approve()
+        self.assertEqual(rc, 0)
+        baseline = gw.load_json(os.path.join(self.inst, gw.BASELINE_FILE), {})
+        self.assertIn("repo:scripts/hooks/a.py", baseline["entries"])
+        self.assertIn("repo:scripts/lib/b.py", baseline["entries"])
+
+    def test_secret_key_content_appears_nowhere(self):
+        marker = "KEY-MARKER-7e21"
+        write(self.repo, "store/.claim-signing-key", marker + "\n")
+        rc, lines = self.approve()
+        self.assertEqual(rc, 0)
+        write(self.repo, "store/.claim-signing-key", marker + "changed\n")
+        self.clock[0] += 6 * 60
+        self.check()
+        shown = []
+        gw.show_command(self.cfg, "store/.claim-signing-key", shown.append)
+        collected = [self.baseline_text(), "\n".join(lines), "\n".join(shown), "\n".join(self.sent)]
+        for name in (gw.STATE_FILE, gw.STATUS_FILE, "gw.log"):
+            path = self.log if name == "gw.log" else os.path.join(self.inst, name)
+            if os.path.exists(path):
+                collected.append(read(path))
+        self.assertTrue(any("store/.claim-signing-key: megváltozott" in text for text in self.sent))
+        for text in collected:
+            self.assertNotIn(marker, text)
+
     def test_removed_hook_file_is_listed_as_leaving_the_list(self):
         write(self.repo, "scripts/other/main.py", "x = 1\n")
         self.set_hooks("python3 scripts/other/main.py")
