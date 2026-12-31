@@ -156,8 +156,8 @@ describe('the .env step: a re-run merges and never loses what it does not own', 
 
     it(`${f}: BRAND_NAME and SERVICE_ID that the .env already has are kept on a re-run`, () => {
       const src = readFileSync(join(ROOT, f), 'utf-8')
-      expect(src).toMatch(/^BRAND_NAME="\$BOT_NAME"$/m)
-      expect(src).toMatch(/^SERVICE_ID="\$MAIN_AGENT_ID"$/m)
+      expect(src).toMatch(/^BRAND_NAME="\$\(brand_name_for "\$BOT_NAME" "\$INSTALL_DIR\/\.env"\)" \|\| fail/m)
+      expect(src).toMatch(/^SERVICE_ID="\$\(service_id_for "\$MAIN_AGENT_ID" "\$INSTALL_DIR\/\.env"\)" \|\| fail/m)
       writeFileSync(envFile(), 'BRAND_NAME=Hand Edited Brand\nSERVICE_ID=hand-service\n')
       const r = runShell('installer_write_env', config('telegram', { BRAND_NAME: 'computed-brand', SERVICE_ID: 'computed-service' }))
       expect(r.status, r.stderr).toBe(0)

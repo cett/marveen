@@ -44,7 +44,8 @@ _env_quiet_end() {
 }
 
 # env_merge_key KEY VALUE: replaces the KEY line in place (the first one; any further KEY line is dropped), or appends
-# KEY=VALUE when there is none. Every other line is copied as it is.
+# KEY=VALUE when there is none. Every other line is copied as it is. A KEY line is recognised the same way env_bare_value
+# reads it: blanks around the key and the "=" are allowed ("KEY = value"), so the app and the installer see the same line.
 env_merge_key() {
   _env_quiet_begin
   local key="$1" value="$2" file tmp line found=0
@@ -53,11 +54,11 @@ env_merge_key() {
   (umask 077 && : > "$tmp")
   if [ -f "$file" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        "$key="*)
-          if [ "$found" = 0 ]; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; found=1; fi ;;
-        *) printf '%s\n' "$line" >> "$tmp" ;;
-      esac
+      if [[ "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
+        if [ "$found" = 0 ]; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; found=1; fi
+      else
+        printf '%s\n' "$line" >> "$tmp"
+      fi
     done < "$file"
   fi
   if [ "$found" = 0 ]; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; fi
@@ -176,6 +177,43 @@ PYEOF
 # a sed replacement. These characters break one of those: quotes, the shell and XML specials, backslash, and any
 # control character including a line break. Such a name is refused with a clear message before anything is written.
 # A slash is fine: sed_escape_value makes it safe for the sed replacement.
+# WEB_PORT of this run. Precedence: the explicit value (--port, or the WEB_PORT env var), then the value the .env already
+# has, then 3420. A value must be a port number 1..65535; anything else is refused with a message, never defaulted.
+web_port_for() {
+  local explicit="$1" env_file="$2" value source
+  if [ -n "$explicit" ]; then
+    value="$explicit"; source="--port / WEB_PORT"
+  else
+    value="$(env_bare_value WEB_PORT "$env_file")"; source=".env WEB_PORT"
+    if [ -z "$value" ]; then printf '%s' 3420; return 0; fi
+  fi
+  if [[ "$value" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$value))" -ge 1 ] && [ "$((10#$value))" -le 65535 ]; then
+    printf '%s' "$((10#$value))"
+    return 0
+  fi
+  echo "Error: $source must be a port number between 1 and 65535 (the value is not one; nothing was changed)." >&2
+  return 1
+}
+
+# SERVICE_ID of a re-run: the value the .env already has (it names the launchd labels and the systemd units), else the
+# default. It gets the MAIN_AGENT_ID rule: an identifier, a kept value outside the slug alphabet is refused, not rewritten.
+service_id_for() {
+  local default="$1" env_file="$2" existing
+  existing="$(env_bare_value SERVICE_ID "$env_file")"
+  if [ -z "$existing" ]; then printf '%s' "$default"; return 0; fi
+  [[ "$existing" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
+  printf '%s' "$existing"
+}
+
+# BRAND_NAME of a re-run: the value the .env already has, else the default; a kept value must pass the bot-name check.
+brand_name_for() {
+  local default="$1" env_file="$2" existing
+  existing="$(env_bare_value BRAND_NAME "$env_file")"
+  if [ -z "$existing" ]; then printf '%s' "$default"; return 0; fi
+  bot_name_is_safe "$existing" || return 1
+  printf '%s' "$existing"
+}
+
 bot_name_is_safe() {
   case "$1" in
     *'"'*|*"'"*|*'<'*|*'>'*|*'&'*|*'$'*|*'`'*|*'\'*) return 1 ;;
@@ -340,6 +378,10 @@ _t() {
     hu:bot_name_invalid) echo "A bot neve olyan karaktert tartalmaz (idézőjel, aposztróf, kisebb- vagy nagyobb jel, és-jel, dollárjel, visszacsatoló aposztróf, backslash vagy sortörés), amit a telepítő nem tud biztonságosan kiírni. Válassz másik nevet, és futtasd újra a telepítőt." ;;
     en:main_agent_id_invalid) echo "The MAIN_AGENT_ID in .env has a character the installer does not accept (letters, digits, dash, underscore; starts with a letter or digit). Fix that line by hand and run the installer again; it is not rewritten." ;;
     hu:main_agent_id_invalid) echo "A .env MAIN_AGENT_ID sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (betű, szám, kötőjel, aláhúzás; betűvel vagy számmal kezdődik). Javítsd kézzel ezt a sort, és futtasd újra; a telepítő nem írja át." ;;
+    en:service_id_invalid) echo "The SERVICE_ID in .env has a character the installer does not accept (letters, digits, dash, underscore; starts with a letter or digit). It names the services, so it is not rewritten: fix that line by hand and run the installer again." ;;
+    hu:service_id_invalid) echo "A .env SERVICE_ID sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (betű, szám, kötőjel, aláhúzás; betűvel vagy számmal kezdődik). A szolgáltatások nevét adja, ezért a telepítő nem írja át: javítsd kézzel ezt a sort, és futtasd újra." ;;
+    en:brand_name_invalid) echo "The BRAND_NAME in .env has a character the installer does not accept (no quotes, angle brackets, ampersand, dollar, backtick, backslash or control characters). It is not rewritten: fix that line by hand and run the installer again." ;;
+    hu:brand_name_invalid) echo "A .env BRAND_NAME sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (idézőjel, szögletes zárójel, és jel, dollár, backtick, backslash vagy vezérlőkarakter). A telepítő nem írja át: javítsd kézzel ezt a sort, és futtasd újra." ;;
     en:macos.npm_done) echo "npm packages installed" ;;
     hu:macos.npm_done) echo "npm csomagok telepítve" ;;
     en:macos.building) echo "  Building..." ;;

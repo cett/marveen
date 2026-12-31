@@ -147,7 +147,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
   esac
 done
-WEB_PORT="${WEB_PORT:-3420}"
+# WEB_PORT: --port or the env var, else the .env's own value (a re-run keeps a custom port), else 3420 (web_port_for).
+WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 
 clear
 echo ""
@@ -535,9 +536,12 @@ else
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
     read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
+      # xtrace off while the key passes (DEBUG=1 traces every command): the value must not reach the output
+      _env_quiet_begin
       export ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY_INPUT"
       ensure_in_rc 'ANTHROPIC_API_KEY' "export ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY_INPUT\""
       CLAUDE_AUTH_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY_INPUT}"
+      _env_quiet_end
       ok "ANTHROPIC_API_KEY beallitva"
     else
       warn "API key nem lett megadva, kihagyas."
@@ -553,9 +557,11 @@ else
     echo ""
     read -p "  OAuth token: " OAUTH_TOKEN_INPUT
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
+      _env_quiet_begin
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
       ensure_in_rc 'CLAUDE_CODE_OAUTH_TOKEN' "export CLAUDE_CODE_OAUTH_TOKEN=\"$OAUTH_TOKEN_INPUT\""
       CLAUDE_AUTH_ENV_LINE="CLAUDE_CODE_OAUTH_TOKEN=${OAUTH_TOKEN_INPUT}"
+      _env_quiet_end
       # Ellenorzes
       if claude auth status &>/dev/null; then
         ok "OAuth token elfogadva, bejelentkezes sikeres"
@@ -818,8 +824,10 @@ fi
 # capability, default = the agent name), but the install flow hardcodes them to
 # the defaults, so the systemd unit names below stay byte-identical to a
 # brand-unaware install.
-BRAND_NAME="$BOT_NAME"
-SERVICE_ID="$MAIN_AGENT_ID"
+# A re-run keeps the BRAND_NAME and SERVICE_ID the .env already has: they name the units, so the value the units are
+# named with and the value in .env must be the same one (service_id_for / brand_name_for in install-lang.sh).
+BRAND_NAME="$(brand_name_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t brand_name_invalid)"
+SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")" || fail "$(_t service_id_invalid)"
 
 INSTALL_STEP="npm-install"
 # ─────────────────────────────────────────────
@@ -886,10 +894,14 @@ pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be 
 # the dashboard wizard (/api/onboarding/claude-auth) and scripts/auth.sh.
 # Shape-gated (a garbage paste must not poison every sub-agent launch) and
 # written under umask 077 (no 644 window before a chmod).
+_env_quiet_begin  # the token passes through printf and grep: no trace of it (DEBUG=1)
 if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -Eq '^sk-ant-oat01-[A-Za-z0-9_-]{40,}$'; then
   mkdir -p "$INSTALL_DIR/store"
   (umask 077 && printf '%s' "$OAUTH_TOKEN_INPUT" > "$INSTALL_DIR/store/.claude-oauth-token")
+  _env_quiet_end
   ok "Fleet setup-token eltarolva (store/.claude-oauth-token) -- per-agent izolacio aktiv"
+else
+  _env_quiet_end
 fi
 ok ".env letrehozva (chmod 600)"
 

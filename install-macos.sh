@@ -30,12 +30,13 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
   esac
 done
-WEB_PORT="${WEB_PORT:-3420}"
-
 INSTALL_STEP="init"
 
 # shellcheck source=install-lang.sh
 source "$(dirname "$0")/install-lang.sh"
+
+# WEB_PORT: --port or the env var, else the .env's own value (a re-run keeps a custom port), else 3420 (web_port_for).
+WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 
 # The managed-settings.json writes below are machine-wide (org-policy layer)
 # and need root. Say what is written and why, ONCE, before the first of them asks
@@ -715,8 +716,10 @@ fi
 # capability, default = the agent name), but the install flow hardcodes them to
 # the defaults, so the launchd labels below stay byte-identical to a
 # brand-unaware install.
-BRAND_NAME="$BOT_NAME"
-SERVICE_ID="$MAIN_AGENT_ID"
+# A re-run keeps the BRAND_NAME and SERVICE_ID the .env already has: they name the services, so the value the units are
+# named with and the value in .env must be the same one (service_id_for / brand_name_for in install-lang.sh).
+BRAND_NAME="$(brand_name_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t brand_name_invalid)"
+SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")" || fail "$(_t service_id_invalid)"
 
 # Resolve the Node the launchd SERVICES will run, and pin the whole install to
 # it. Idempotent: sets NODE_PATH / NODE_BIN_DIR once, both the npm step below and
