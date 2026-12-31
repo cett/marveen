@@ -35,7 +35,6 @@
     "install-lang.sh": 9,
     "install-linux.sh": 16,
     "install-macos.sh": 19,
-    "install-windows.ps1": 6,
     "install.sh": 6,
     "product.json": 1,
     "scheduled-tasks/dream-engine/task-config.json": 1,
