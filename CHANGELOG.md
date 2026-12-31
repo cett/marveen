@@ -25,7 +25,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 ### Usage-limit lines: the weekly and N-hour wordings
 
-- "You've hit your weekly limit" and "You've hit your 5-hour limit" now count as an exhausted plan quota in the model fallback, as the session wording already did. The limit monitor also matches any "hit your <word> limit" line. Before, these lines raised no fallback and no alert.
+- "You've hit your weekly limit" and "You've hit your 5-hour limit" now count as an exhausted plan quota in the model fallback, as the session wording already did. The limit monitor matches the same closed list of wordings (session, usage, weekly, N-hour) and no other "hit your ... limit" line. Before, these lines raised no fallback and no alert.
 
 ### SQLite remnants are removed from the database layer and the texts
 

@@ -49,7 +49,9 @@ run_case() {
 echo "limit-monitor: hit-your-limit wordings"
 run_case signal "weekly limit line raises a signal" "  ⎿  You've hit your weekly limit · resets 6am (Europe/Budapest)"
 run_case signal "5-hour limit line raises a signal" "  ⎿  You've hit your 5-hour limit · resets 10:30am (UTC)"
+run_case signal "session limit line raises a signal" "  ⎿  You've hit your session limit · resets 5:50pm"
 run_case quiet  "a line that only names the monitor stays quiet" "limit-monitor: You've hit your 5-hour limit"
+run_case quiet  "a model-name limit line stays quiet (only the closed wording list alerts)" "  ⎿  You've hit your Fable limit · resets 10pm"
 
 if [ "$FAILED" -eq 0 ]; then
   echo "ALL PASS"
