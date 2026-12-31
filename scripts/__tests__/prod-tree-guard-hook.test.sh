@@ -6,7 +6,7 @@
 # the guarded tree, read when the alert is sent) through the API wrapper, as WHOEVER RAN THE CHECKOUT: the wrapper's
 # own identity, no `--token main`, no `from` in the body (the server takes it from a fleet-agent token), and a retry
 # naming the main agent when the server insists on a sender (the main agent's token). A failed send is reported on
-# stderr, never swallowed. Not as a fixed "marveen" (an unknown recipient is rejected by the API), and not with curl
+# stderr, never swallowed. Not as a fixed "fleetward" (an unknown recipient is rejected by the API), and not with curl
 # and the dashboard token file. Here the installer runs in a throw-away git repo, with a stub wrapper that records its
 # arguments and the request body, so nothing real is contacted; a second part runs the REAL wrapper with a fake curl.
 
@@ -77,10 +77,10 @@ assert_eq "the clean tree is auto-reverted to develop" "develop" "$(git -C "$ROO
 echo "fallbacks"
 make_tree b NOENV yes
 switch "$ROOT"
-assert_eq "no .env: the stock id marveen" "marveen" "$(field "$ROOT" to)"
+assert_eq "no .env: the stock id fleetward" "fleetward" "$(field "$ROOT" to)"
 make_tree c "OTHER=1" yes
 switch "$ROOT"
-assert_eq ".env without MAIN_AGENT_ID: marveen" "marveen" "$(field "$ROOT" to)"
+assert_eq ".env without MAIN_AGENT_ID: fleetward" "fleetward" "$(field "$ROOT" to)"
 make_tree d 'MAIN_AGENT_ID=bad;"id$(x)' yes
 switch "$ROOT"
 assert_eq "an id with shell or JSON characters is stripped to its safe part" "badidx" "$(field "$ROOT" to)"

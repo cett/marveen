@@ -496,7 +496,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     key: 'MAIN_AGENT_ID',
     envOnly: true,
     type: 'string',
-    default: 'marveen',
+    default: 'fleetward',
     description: 'A fő agent kanonikus azonosítója (DB-sorok, tmux session-ek, launchd/systemd label-ek, API-routing). A telepítő a BOT_NAME-ből származtatja (NFKD + ASCII + kisbetűs kötőjelezés). A módosítás a szolgáltatás újraindításakor lép életbe -- élő átnevezés a meglévő session-eket/unit-okat NEM migrálja.',
     module: 'system',
     secret: false,

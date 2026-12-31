@@ -7,7 +7,7 @@
 # installs under one user would let the last installer take the helper over. The
 # id is read from the install's .env the same way
 # install-telegram-progress-hook.sh does (SERVICE_ID, else MAIN_AGENT_ID, else
-# marveen).
+# fleetward).
 
 # Read one key from a .env file without sourcing it (sourcing would execute it).
 _launchd_label_read_env() { # <file> <key>
@@ -33,10 +33,10 @@ helper_launchd_label() {
   # the installer itself produces is accepted. Anything else falls back to the
   # default, and says so -- a silent fallback would hide a second collision.
   case "$_hll_id" in
-    '') _hll_id="marveen" ;;
+    '') _hll_id="fleetward" ;;
     *[!A-Za-z0-9_-]*|-*)
-      echo "WARN: SERVICE_ID '$_hll_id' is not a valid label part; using 'marveen'" >&2
-      _hll_id="marveen" ;;
+      echo "WARN: SERVICE_ID '$_hll_id' is not a valid label part; using 'fleetward'" >&2
+      _hll_id="fleetward" ;;
   esac
   printf 'com.%s.%s' "$_hll_id" "$2"
 }

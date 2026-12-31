@@ -59,7 +59,7 @@ read_env() {
 SERVICE_ID="$(read_env SERVICE_ID)"
 MAIN_AGENT_ID_ENV="$(read_env MAIN_AGENT_ID)"
 BOT_NAME="$(read_env BOT_NAME)"
-SERVICE_ID="${SERVICE_ID:-${MAIN_AGENT_ID_ENV:-marveen}}"
+SERVICE_ID="${SERVICE_ID:-${MAIN_AGENT_ID_ENV:-fleetward}}"
 PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$INSTALL_DIR/product.json" | head -1)"
 BOT_NAME="${BOT_NAME:-$PRODUCT_NAME}"
 

@@ -29,7 +29,7 @@ a lagging agent and is counted and escalated the same way. Rows of the three
 cases are disjoint (blocked vs active/stale, active pane vs idle), so an agent
 still gets at most one message per round.
 
-The coordinator (MAIN_AGENT_ID: env, then .env, then the same "marveen"
+The coordinator (MAIN_AGENT_ID: env, then .env, then the same "fleetward"
 fallback src/config.ts uses) is never nudged.
 
 Three guards keep an idle agent from being flagged for its own maintenance
@@ -123,7 +123,7 @@ def _main_agent_id():
                     return val.strip().strip('"').strip("'")
     except OSError:
         pass
-    return "marveen"
+    return "fleetward"
 
 
 COORDINATOR = _main_agent_id()

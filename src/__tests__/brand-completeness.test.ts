@@ -76,7 +76,7 @@ describe('the brand before /api/marveen has answered', () => {
       vi.resetModules()
       // @ts-expect-error -- plain browser module, no types
       await import('../../web/modules/i18n.js')
-      expect(fakeWindow._brandTokens).toEqual({ brand: 'Acme Suite', bot: 'Acme Suite', agentId: 'marveen' })
+      expect(fakeWindow._brandTokens).toEqual({ brand: 'Acme Suite', bot: 'Acme Suite', agentId: 'fleetward' })
       expect(g.window).toBe(fakeWindow)
     } finally {
       vi.unstubAllGlobals()

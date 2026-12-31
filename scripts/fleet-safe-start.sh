@@ -32,7 +32,7 @@ GATE="$HERE/fleet-memory-gate.sh"
 # distribution rule); mirrors fleet-memory-gate.sh so the same agent is "core".
 INSTALL_DIR="$(cd "$HERE/.." && pwd)"
 _env_val() { [[ -f "$INSTALL_DIR/.env" ]] && grep -E "^$1=" "$INSTALL_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"'"'"'\r'; }
-MAIN_AGENT_ID="$(_env_val MAIN_AGENT_ID)"; MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
+MAIN_AGENT_ID="$(_env_val MAIN_AGENT_ID)"; MAIN_AGENT_ID="${MAIN_AGENT_ID:-fleetward}"
 STORE="${FLEET_STORE:-$HOME/marveen/store}"
 DASH="${FLEET_DASHBOARD_URL:-http://localhost:3420}"
 # Core = started first / never throttled. Defaults to THIS install's main agent

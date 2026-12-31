@@ -136,7 +136,7 @@ mkdir -p "$CASE"
 OUT="$(run_env_parse "$CASE")"
 EXIT=$?
 assert_zero "no .env: exits 0"                  $EXIT
-assert_eq   "no .env: SERVICE_ID=marveen"  "SERVICE_ID=marveen" "$(echo "$OUT" | grep '^SERVICE_ID=')"
+assert_eq   "no .env: SERVICE_ID=fleetward"  "SERVICE_ID=fleetward" "$(echo "$OUT" | grep '^SERVICE_ID=')"
 PRODUCT_NAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["displayName"])' "$REPO_ROOT/product.json")"
 assert_eq   "no .env: BOT_NAME=product name" "BOT_NAME=$PRODUCT_NAME" "$(echo "$OUT" | grep '^BOT_NAME=')"
 

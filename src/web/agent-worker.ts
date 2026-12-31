@@ -88,8 +88,8 @@ export interface WorkerCtx {
  * own MAIN_AGENT_ID must never resolve to -- and write into -- the default
  * install's live worker config dir (the 2026-07-28 same-host sandbox boot
  * seeded credentials into the live ~/.marveen-worker/.claude-config this way).
- * The default id 'marveen' keeps the historical .marveen-worker path, so
- * existing installs see no migration and their Keychain path-hash
+ * An install that sets MAIN_AGENT_ID=marveen keeps the historical .marveen-worker
+ * path, so existing installs see no migration and their Keychain path-hash
  * (configDirKeychainService) is unchanged; any other id derives its own dir,
  * which hashes to its own Keychain service automatically.
  */
@@ -124,7 +124,7 @@ export function makeWorkerCtx(session: string, homeDir: string): WorkerCtx {
 // worker -- all existing callers default to this. Session name AND worker home
 // key off MAIN_AGENT_ID (per #611 + WORKERHOME1) so notify.sh's
 // "${MAIN_AGENT_ID}-worker" branch matches on renamed installs and a non-default
-// id gets its own isolated home; default installs stay "marveen-worker" /
+// id gets its own isolated home; with MAIN_AGENT_ID=marveen the old home stays
 // ~/.marveen-worker (byte-identical to the historical fixed path).
 const ctxSlow = makeWorkerCtx(
   process.env.FLEET_WORKER_SESSION || `${MAIN_AGENT_ID}-worker`,

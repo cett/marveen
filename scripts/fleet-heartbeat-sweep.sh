@@ -24,7 +24,7 @@ _read_main_agent_id() {
     val="${val//\"/}"; val="${val//\'/}"
     [[ -n "$val" ]] && { echo "$val"; return; }
   fi
-  echo "marveen"
+  echo "fleetward"
 }
 MAIN_AGENT="${MAIN_AGENT_ID:-$(_read_main_agent_id)}"  # coordinator; excluded from the sweep (has its own heartbeat)
 STAGGER="${1:-60}"           # seconds between agents, avoids a fleet-wide token spike

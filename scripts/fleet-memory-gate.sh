@@ -50,12 +50,12 @@ fi
 
 # Resolve this install's own dir + main agent id from its .env (no hardcoded
 # owner/agent/chat-id -- distribution rule). SERVICE_ID falls back to
-# MAIN_AGENT_ID which falls back to "marveen"; the main agent MUST be core so
+# MAIN_AGENT_ID which falls back to "fleetward"; the main agent MUST be core so
 # a memory-pressure band never throttles the operator's primary bot.
 INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/curl-tok.sh" 2>/dev/null || true  # curl_tok_url: the bot token goes to curl on stdin, not argv
 _env_val() { [[ -f "$INSTALL_DIR/.env" ]] && grep -E "^$1=" "$INSTALL_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"'"'"'\r'; }
-MAIN_AGENT_ID="$(_env_val MAIN_AGENT_ID)"; MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
+MAIN_AGENT_ID="$(_env_val MAIN_AGENT_ID)"; MAIN_AGENT_ID="${MAIN_AGENT_ID:-fleetward}"
 
 WARN_PCT="${FLEET_MEM_WARN_PCT:-80}"
 HARD_PCT="${FLEET_MEM_HARD_PCT:-90}"

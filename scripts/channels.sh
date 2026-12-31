@@ -11,7 +11,7 @@
 # 3. Ha a claude kilép, a tmux session záródik, a script is kilép
 # 4. A launchd KeepAlive újraindítja
 #
-# Kézzel rácsatlakozás: tmux attach -t <MAIN_AGENT_ID>-channels (pl. marveen-channels)
+# Kézzel rácsatlakozás: tmux attach -t <MAIN_AGENT_ID>-channels (pl. fleetward-channels)
 
 INSTALL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -54,7 +54,7 @@ if [ -f "$INSTALL_DIR/.env" ]; then
   MAIN_AGENT_MODEL="$(grep -E '^MAIN_AGENT_MODEL=' "$INSTALL_DIR/.env" | head -1 | cut -d= -f2-)"
 fi
 CHANNEL_PROVIDER="${CHANNEL_PROVIDER:-telegram}"
-SESSION="${MAIN_AGENT_ID:-marveen}-channels"
+SESSION="${MAIN_AGENT_ID:-fleetward}-channels"
 
 # Resolve plugin ID from provider.
 #
@@ -132,7 +132,7 @@ resolve_main_model() {
   local _fb_state="${FLEET_STORE_DIR:-$INSTALL_DIR/store}/model-fallback-state.json"
   if [ -f "$_fb_state" ] && command -v jq >/dev/null 2>&1; then
     local _fb_model
-    _fb_model="$(jq -r --arg id "${MAIN_AGENT_ID:-marveen}" '.[$id].current // empty' "$_fb_state" 2>/dev/null)"
+    _fb_model="$(jq -r --arg id "${MAIN_AGENT_ID:-fleetward}" '.[$id].current // empty' "$_fb_state" 2>/dev/null)"
     if [ -n "$_fb_model" ] && printf '%s' "$_fb_model" | grep -Eq '^[][A-Za-z0-9._:/-]{1,128}$'; then
       printf '%s' "$_fb_model"
       return 0
@@ -698,7 +698,7 @@ unset _eperm_restarted
 
 # Set agent name once the session is ready. (/remote-control dropped: the operator no
 # longer uses Remote Control.)
-_bot_name="${BOT_NAME:-${MAIN_AGENT_ID:-marveen}}"
+_bot_name="${BOT_NAME:-${MAIN_AGENT_ID:-fleetward}}"
 sleep 1
 $TMUX send-keys -t "$SESSION" "/name ${_bot_name}" Enter
 unset _bot_name

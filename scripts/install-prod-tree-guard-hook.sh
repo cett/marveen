@@ -181,11 +181,11 @@ API_WRAPPER="$PROD_ROOT/scripts/agent-api.sh"
 ORIGIN="$(grep -E '^FLEET_DASHBOARD_ORIGIN=' "$PROD_ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
 [[ "$ORIGIN" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$ ]] || ORIGIN="http://localhost:3420"
 # The default recipient (and the sender of the retry) is the install's own main agent (MAIN_AGENT_ID in the .env of the
-# guarded tree, read here at alert time, never baked in), not a fixed "marveen": on an install whose main agent has
-# another id the API rejects an unknown recipient. No .env or no id = the stock "marveen".
+# guarded tree, read here at alert time, never baked in), not a fixed "fleetward": on an install whose main agent has
+# another id the API rejects an unknown recipient. No .env or no id = the stock "fleetward".
 MAIN_ID="$(grep -E '^MAIN_AGENT_ID=' "$PROD_ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
 MAIN_ID="${MAIN_ID//[^a-zA-Z0-9_-]/}"
-MAIN_ID="${MAIN_ID:-marveen}"
+MAIN_ID="${MAIN_ID:-fleetward}"
 # The override comes from the session's environment and goes into hand-built JSON: same filter as MAIN_ID.
 ALERT_TO="${FLEET_GUARD_ALERT_TO:-$MAIN_ID}"
 ALERT_TO="${ALERT_TO//[^a-zA-Z0-9_-]/}"
