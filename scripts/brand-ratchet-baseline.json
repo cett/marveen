@@ -40,7 +40,6 @@
     "product.json": 1,
     "scheduled-tasks/dream-engine/task-config.json": 1,
     "scheduled-tasks/memoria-heartbeat/task-config.json": 1,
-    "scheduled-tasks/reggeli-napindito/task-config.json": 1,
     "scripts/__tests__/agent-api-mjs.test.ts": 8,
     "scripts/__tests__/agent-api.test.sh": 32,
     "scripts/__tests__/agent-msg-homoglyph.test.sh": 4,

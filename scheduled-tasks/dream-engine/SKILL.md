@@ -2,7 +2,7 @@
 name: dream-engine
 description: Éjszakai analízis-loop az aznapi memóriákról, naplóról és kanban-állapotról. Generál 4 priorizált akció-javaslatot reggelre.
 last_synced: 2026-09-01
-# last_synced konvenció: lásd scheduled-tasks/reggeli-napindito/SKILL.md
+# last_synced konvenció: lásd a reggeli napindító feladat leírását
 ---
 
 Te most a "Dream Engine" éjszakai analízis-loopot futtatod. 02:07-kor vagy, {{OWNER_NAME}} alszik, NE küldj üzenetet a beállított csatornára.
