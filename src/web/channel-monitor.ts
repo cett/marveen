@@ -35,6 +35,7 @@ import { reapChannelOrphans, reapDetachedChannelClaudes, collectPollerEvidence }
 import { matchDelivery, matchDeliveryTail, removeDeliveryByMsgId } from './delivery-intent.js'
 import { requeueDeliveredMessage, writeAgentAuditLog } from '../db.js'
 import { logParkForensicsOnce, endParkEpisode } from './park-forensics.js'
+import { notifyParkedCleared } from './parked-cleared.js'
 import { probeTelegramConflict } from './channel-conflict-probe.js'
 import { schedulePluginUnlockAfterRespawn, wasPluginConfirmedAbsent, clearPluginAbsent } from './channel-plugin-unlock.js'
 import {
@@ -42,7 +43,7 @@ import {
   stuckInputSignature, decideStuckInputRecovery, parkedChannelInput,
   parkedInputText, shouldClearTruncatedPreamble,
   parkedInputRowCount, submitLanded, decideStuckInputAction,
-  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy, paneBoxScrolled,
+  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy, paneBoxScrolled, paneBoxVerifiedEmpty,
   type StuckInputState, type StuckInputThresholds, type StuckInputAction,
   type StuckInputActionFacts,
 } from '../pane-state.js'
@@ -594,8 +595,8 @@ async function performStuckInputAction(
         await clearInputBuffer(session)
         break
       case 'clear-scheduled':
-        logger.warn({ session, attempt }, 'Stuck input -- parked scheduled-task tick, clearing buffer (no re-inject; next schedule fire re-delivers)')
-        await clearInputBuffer(session)
+        logger.warn({ session, attempt }, 'Stuck input -- parked scheduled-task tick, clearing buffer (no re-type; re-queued if the runner tracks it)')
+        await clearParkedScheduledTick(session, attempt)
         break
       case 'clear-requeue':
         await clearAndRequeueHeadLost(session, paneBefore, prevSig, attempt)
@@ -629,6 +630,24 @@ async function performStuckInputAction(
         ? 'Stuck input -- recovery action landed'
         : 'Stuck input -- recovery action did NOT land (escalating next tick within budget)',
     )
+  }
+}
+
+// Clear a parked scheduled tick. "The next fire re-delivers it" does not hold for a one-off or a daily task, so once the
+// box is verified empty the removed text is handed to the schedule runner, which re-queues the run it belongs to.
+// Under the recover lane lock: the runner's own resubmit chain presses Enter into the same box, and an Enter between the
+// read and the clear would submit the prompt and then re-queue it as never run.
+async function clearParkedScheduledTick(session: string, attempt: number): Promise<void> {
+  const res = await withSessionSendLock(session, null, 'recover', async () => {
+    const before = captureParkedInputView(session)
+    const text = before != null ? parkedInputText(before) : null
+    await clearInputBuffer(session)
+    if (text != null && paneBoxVerifiedEmpty(captureParkedInputView(session))) {
+      await notifyParkedCleared(session, null, text)
+    }
+  })
+  if (!res.ran) {
+    logger.info({ session, attempt }, 'Stuck-input recovery (clear-scheduled) skipped: a delivery is in flight into this pane (fail-closed)')
   }
 }
 

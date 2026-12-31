@@ -18,6 +18,7 @@ import {
   deletePendingTaskRetry,
   updatePendingTaskRetry,
   insertPendingTaskRetryIfNew,
+  queueParkedClearedRetry,
   markPendingTaskRetryAlert,
   markScheduledTaskKanbanWaiting,
   upsertBlackboard,
@@ -93,6 +94,8 @@ import { recordScheduledSkillUse } from './schedule-skill-usage.js'
 
 import { systemJob, runAsItemTenant } from '../db/background-jobs.js'
 import { runAs } from '../db/context.js'
+import { isClearedPrompt, setParkedClearedHandler } from './parked-cleared.js'
+import { baseRetryReason, isParkedClearedReason } from '../retry-reason.js'
 // How many bare-Enter attempts the post-send resubmit tries before escalating
 // to a clear + re-inject, and the hard cap after which it gives up.
 const RESUBMIT_BARE_ENTER_ATTEMPTS = 2
@@ -170,7 +173,15 @@ export interface TaskInflightEntry {
   // timeout alert moves the kanban card of THIS tenant. Not persisted: a restored entry never reaches the 'lost' branch,
   // and the timeout alert moves no card for it (it cannot name the tenant whose card to move; see sendTaskTimeoutAlert).
   tenantId?: string
+  // In memory only (never persisted): what was typed and its task marker, so a prompt that is later cleared out of the
+  // input box unsent can be traced back to this run (requeueClearedScheduledPrompt).
+  typedPrompt?: string
+  promptMarker?: string
 }
+
+// How late a run whose prompt was cleared unsent may still start. Later than this it is recorded lost instead: a one-off
+// or daily task must not fire hours after its time.
+export const PARKED_RETRY_MAX_AGE_MS = 60 * 60_000
 
 // How long a fired task may stay busy before the watchdog calls it stuck.
 // TASK_FIRE_TIMEOUT_MS is the right default for the common case -- a
@@ -1371,7 +1382,12 @@ async function attemptFireTask(
     // previous entry (task re-fired before the prior one completed -- e.g. a
     // manual "run now" overlapping a cron tick; track the latest injection
     // because the agent is processing that one).
+    const marker = task.type === 'heartbeat'
+      ? `[Heartbeat: ${task.name}]`
+      : `[Utemezett feladat: ${task.name}]`
     const inflightEntry: TaskInflightEntry = {
+      typedPrompt: fullPrompt,
+      promptMarker: marker,
       taskName: task.name,
       agentName,
       session,
@@ -1393,9 +1409,6 @@ async function attemptFireTask(
     // line. We want the prompt to run, not disappear -- so if the pane
     // still shows our marker below ❯ after a short wait, re-send Enter so
     // the submit sticks. We retry a couple of times before giving up.
-    const marker = task.type === 'heartbeat'
-      ? `[Heartbeat: ${task.name}]`
-      : `[Utemezett feladat: ${task.name}]`
     const resubmit = async (attempt: number, laneBusySkips = 0, paneWaits = 0): Promise<void> => {
       try {
         // TASKTAIL805: the whole probe+act step is one recover-mode critical
@@ -1439,7 +1452,7 @@ async function attemptFireTask(
             // would otherwise burn its whole budget and time out every attempt.
             // lockMode 'held': we are already inside this pane's lane; taking
             // the lock again would deadlock the promise-chain mutex.
-            if (await clearStaleParkedInput(session, host)) {
+            if (await clearStaleParkedInput(session, host, { callerRetypes: true })) {
               await sendPromptToSession(session, fullPrompt, host, { waitForIdle: false })
               logger.info({ task: task.name, session, attempt }, 'Scheduled prompt re-injected after swallowed Enter')
             } else {
@@ -1626,14 +1639,15 @@ async function sendPendingRetryAlert(view: PendingRetryView, nowMs: number): Pro
   const ageMinutes = Math.floor(view.ageMs / 60000)
   // A retry stuck on a dead required MCP names the server(s): the operator's
   // fix is restarting an MCP, not freeing up a busy session.
-  const mcpMissing = view.lastReason?.startsWith('mcp-missing')
-    ? view.lastReason.slice('mcp-missing:'.length) || 'ismeretlen'
+  const lastReason = baseRetryReason(view.lastReason)
+  const mcpMissing = lastReason?.startsWith('mcp-missing')
+    ? lastReason.slice('mcp-missing:'.length) || 'ismeretlen'
     : null
   // A first-run-gated session (fresh install: mappa-trust dialog / belépés-
   // választó) needs the operator to know the ACTUAL blocker: the fix is a
   // one-time login/consent on the agent session, not waiting for a busy
   // session to free up.
-  const firstRunStuck = view.lastReason === 'first-run'
+  const firstRunStuck = lastReason === 'first-run'
   const reason = mcpMissing ? `mcp-missing:${mcpMissing}` : firstRunStuck ? 'first-run' : 'pending-retry'
   logger.info(
     { task: view.taskName, agent: view.agentName, ageMinutes, reason },
@@ -1670,6 +1684,55 @@ async function sendTaskTimeoutAlert(entry: TaskInflightEntry, elapsedMs: number)
     { task: entry.taskName, agent: entry.agentName, ageMinutes, thresholdMinutes },
     `task-timeout alert: "${entry.taskName}" (${entry.agentName}) ${ageMinutes} perce fut, kuszob ${thresholdMinutes} perc (dashboard-only, no Telegram alert)`,
   )
+}
+
+// A clearing path removed parked text from a box and verified it empty (see parked-cleared.ts). If that text was the
+// prompt of a tracked injection, the run never happened: queue it again, record it lost and take back the last-run
+// stamp (only if no newer run has stamped since). Returns how many injections were re-queued.
+export async function requeueClearedScheduledPrompt(session: string, host: string | null, clearedText: string): Promise<number> {
+  let requeued = 0
+  for (const [key, entry] of taskInflightMap) {
+    if (entry.session !== session || entry.host !== host) continue
+    // An entry restored after a restart has neither: we cannot tell what was typed, so nothing is re-queued for it.
+    if (!entry.typedPrompt || !entry.promptMarker) continue
+    if (!isClearedPrompt(clearedText, entry.typedPrompt, entry.promptMarker)) continue
+    // Claim first: the watchdog sweep must not judge this entry while the writes below are in flight.
+    taskInflightMap.delete(key)
+    try {
+      await queueParkedClearedRetry(entry.taskName, entry.agentName, entry.injectedAt)
+    } catch (err) {
+      taskInflightMap.set(key, entry)
+      throw err
+    }
+    logger.warn(
+      { task: entry.taskName, agent: entry.agentName, session },
+      'Scheduled prompt cleared out of the input box unsent -- recording as lost and re-queueing',
+    )
+    const tenantId = entry.tenantId ?? DEFAULT_TASK_TENANT
+    await inTaskTenant(tenantId, () => appendTaskRun(entry.taskName, entry.agentName, 'lost', tenantId))
+    await inTaskTenant(tenantId, () => clearScheduleLastRunIfMatches(entry.taskName, entry.injectedAt))
+    await persistInflightRemove(key)
+    requeued++
+  }
+  return requeued
+}
+setParkedClearedHandler((session, host, clearedText) =>
+  runAs.system('schedule-runner', () => requeueClearedScheduledPrompt(session, host, clearedText)))
+
+// A cleared run that waited past its limit is given up: recorded lost, with a dashboard alert (log and audit row, no
+// Telegram: the same channel as the other scheduler alerts).
+async function expireParkedRetry(task: ScheduledTask, agentName: string, ageMs: number): Promise<void> {
+  if (!await deletePendingTaskRetry(task.name, agentName)) return
+  await recordTaskRun(task, agentName, 'lost')
+  const ageMinutes = Math.floor(ageMs / 60_000)
+  logger.warn(
+    { task: task.name, agent: agentName, ageMinutes },
+    'lost-run alert: the run was cleared unsent and could not be re-delivered within its age limit, not running it late',
+  )
+  try {
+    await writeAgentAuditLog({ agent_id: 'scheduler', entity: 'schedule', action: 'parked_retry_expired',
+      entity_id: task.name, detail: { task: task.name, agent: agentName, ageMinutes } })
+  } catch { /* audit failure must not block the tick */ }
 }
 
 // Post-fire timeout watchdog sweep, one pass. Exported so the decisions (clear / alert / lost, and the restored
@@ -1955,6 +2018,13 @@ export function startScheduleRunner(): NodeJS.Timeout {
         await noteAuthorShadow(taskDef, retryAuthor)
       }
 
+      // A run whose prompt was cleared unsent has an upper age limit (see PARKED_RETRY_MAX_AGE_MS). Checked before
+      // the key is registered, so an occurrence that is due in this very tick still fires from the cron loop.
+      if (isParkedClearedReason(row.last_reason) && now - row.first_attempt > PARKED_RETRY_MAX_AGE_MS) {
+        await expireParkedRetry(taskDef, row.agent_name, now - row.first_attempt)
+        continue
+      }
+
       // Register the key only once we know the retry is live, so the cron
       // loop below doesn't treat a dead row as a reason to skip.
       const key = `${row.task_name}@${row.agent_name}`
@@ -1982,7 +2052,7 @@ export function startScheduleRunner(): NodeJS.Timeout {
       // morning briefing, 2026-07-13) is dropped with only a debug log. Keep
       // the row instead; the alertDue path below surfaces a long-stuck one to
       // the operator, and the run-log records the state.
-      if (result === 'missing' && row.last_reason !== 'missing') {
+      if (result === 'missing' && baseRetryReason(row.last_reason) !== 'missing') {
         // Log the TRANSITION into missing only (a stuck-missing task would
         // otherwise write a row per 60s tick); the pending row itself keeps
         // the live state.

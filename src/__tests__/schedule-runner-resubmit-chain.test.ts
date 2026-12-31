@@ -66,6 +66,9 @@ const mockSendPrompt = vi.fn(() => 'sent')
 const mockClearParked = vi.fn(() => Promise.resolve(true))
 const mockInsertRetry = vi.fn()
 const mockListPendingRetries = vi.fn(() => [] as unknown[])
+const mockDeleteRetry = vi.fn(() => true)
+const mockAppendTaskRun = vi.fn((..._a: unknown[]) => Promise.resolve())
+const mockAudit = vi.fn((..._a: unknown[]) => Promise.resolve())
 
 vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
@@ -76,9 +79,10 @@ vi.mock('../web/atomic-write.js', () => ({
 }))
 
 vi.mock('../db.js', () => ({
-  appendTaskRun: vi.fn(),
+  appendTaskRun: (...a: unknown[]) => mockAppendTaskRun(...a),
+  writeAgentAuditLog: (...a: unknown[]) => mockAudit(...a),
   listPendingTaskRetries: () => mockListPendingRetries(),
-  deletePendingTaskRetry: vi.fn(),
+  deletePendingTaskRetry: (...a: unknown[]) => mockDeleteRetry(...(a as [])),
   updatePendingTaskRetry: vi.fn(() => true),
   insertPendingTaskRetryIfNew: (...a: unknown[]) => mockInsertRetry(...a),
   markPendingTaskRetryAlert: vi.fn(() => Promise.resolve(false)),
@@ -163,6 +167,63 @@ async function fireOnce() {
   return { withSessionSendLock }
 }
 
+/** One tick over one queued retry row of the given age and reason. */
+async function tickWithRetry(ageMs: number, lastReason: string) {
+  mockListPendingRetries.mockReturnValueOnce([{
+    task_name: TASK_NAME,
+    agent_name: 'agent-a',
+    first_attempt: Date.now() - ageMs,
+    last_attempt: Date.now() - 15_000,
+    attempt_count: 2,
+    last_reason: lastReason,
+    alert_sent_at: Date.now() - 1_000,
+  }])
+  const { startScheduleRunner } = await import('../web/schedule-runner.js')
+  const tick = startScheduleRunner()
+  await vi.advanceTimersByTimeAsync(20_000)
+  clearInterval(tick)
+}
+
+describe('schedule runner: the retry of a run that was cleared unsent has an age limit', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.stubEnv('SCHEDULER_TZ', 'Europe/Budapest')
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-14T10:30:00.000Z'))
+    mockCapturePane.mockReset()
+    mockCapturePane.mockReturnValue(IDLE_PANE)
+    mockListPendingRetries.mockReset()
+    mockListPendingRetries.mockReturnValue([])
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each(['parked-cleared', 'parked-cleared:busy'])('records it lost instead of running it late (%s)', async (reason) => {
+    await tickWithRetry(61 * 60_000, reason)
+
+    expect(mockSendPrompt).not.toHaveBeenCalled()
+    expect(mockDeleteRetry).toHaveBeenCalledWith(TASK_NAME, 'agent-a')
+    expect(mockAppendTaskRun.mock.calls.map((c) => c[2])).toEqual(['lost'])
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'parked_retry_expired', entity_id: TASK_NAME }))
+  })
+
+  it('still sends it inside the limit', async () => {
+    await tickWithRetry(59 * 60_000, 'parked-cleared:busy')
+
+    expect(mockSendPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('never gives up an unmarked retry', async () => {
+    await tickWithRetry(24 * 60 * 60_000, 'busy')
+
+    expect(mockSendPrompt).toHaveBeenCalledTimes(1)
+  })
+})
+
 /** Far past the longest possible ladder. */
 const LONG_AFTER_MS = 10 * 60_000
 
@@ -207,6 +268,9 @@ describe('schedule runner: the post-send resubmit chain ends', () => {
     expect(mockInsertRetry).toHaveBeenCalledTimes(1)
     expect(mockInsertRetry).toHaveBeenCalledWith(TASK_NAME, 'agent-a', expect.any(Number), 'giveup')
     expect(vi.getTimerCount()).toBe(0)
+    // The re-inject rungs type the prompt again themselves: their clear must not also queue a retry.
+    expect(mockClearParked).toHaveBeenCalledWith(SESSION, null, { callerRetypes: true })
+    expect(mockClearParked.mock.calls.every((c) => (c as unknown[])[2] !== undefined)).toBe(true)
   })
 
   it('goes on to the next round after acting, and stops when the box clears', async () => {
