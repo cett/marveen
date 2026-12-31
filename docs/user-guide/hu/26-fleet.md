@@ -367,7 +367,7 @@ Példa: éjszakai mentés, amely az első hibánál riaszt (adj neki bőséges i
   "enabled": true,
   "type": "command",
   "description": "Éjszakai mentés",
-  "command": "cd /path/to/marveen && bash scripts/backup.sh",
+  "command": "cd /path/to/fleetward && bash scripts/backup.sh",
   "timeoutMs": 600000,
   "failThreshold": 1
 }

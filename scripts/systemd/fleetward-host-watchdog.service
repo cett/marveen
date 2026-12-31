@@ -1,4 +1,4 @@
-# NOTE: replace /path/to/marveen (install dir) and /home/USER (home) with your values.
+# NOTE: replace /path/to/fleetward (install dir) and /home/USER (home) with your values.
 # Host / WSL-VM restart watchdog. Runs once at every user-manager start and, if
 # the kernel boot time (/proc/stat btime) changed since the last run, sends one
 # Telegram notice that the whole host/VM restarted (distinct from an app crash,
@@ -11,8 +11,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/path/to/marveen/scripts/host-restart-watchdog.sh
-Environment=MARVEEN_STORE=/path/to/marveen/store
+ExecStart=/path/to/fleetward/scripts/host-restart-watchdog.sh
+Environment=MARVEEN_STORE=/path/to/fleetward/store
 Environment=TELEGRAM_ENV=/home/USER/.claude/channels/telegram/.env
 Environment=PATH=/home/USER/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/USER

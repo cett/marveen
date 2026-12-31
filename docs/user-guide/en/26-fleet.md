@@ -367,7 +367,7 @@ Example, a nightly backup that alerts on the first failure (give it a generous t
   "enabled": true,
   "type": "command",
   "description": "Nightly backup",
-  "command": "cd /path/to/marveen && bash scripts/backup.sh",
+  "command": "cd /path/to/fleetward && bash scripts/backup.sh",
   "timeoutMs": 600000,
   "failThreshold": 1
 }

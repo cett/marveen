@@ -1,4 +1,4 @@
-# NOTE: replace /path/to/marveen (install dir), /home/USER (home), and USER=youruser with your values.
+# NOTE: replace /path/to/fleetward (install dir), /home/USER (home), and USER=youruser with your values.
 [Unit]
 Description=Channels (Telegram bridge)
 After=network.target
@@ -17,16 +17,16 @@ Type=simple
 # channels.sh kill-sessions its own session before new-session, so the surviving
 # session does not collide on relaunch.
 KillMode=process
-WorkingDirectory=/path/to/marveen
-ExecStart=/path/to/marveen/scripts/channels.sh
+WorkingDirectory=/path/to/fleetward
+ExecStart=/path/to/fleetward/scripts/channels.sh
 # P1 FIX: always (not on-failure). channels.sh exits 0 when the tmux session
 # dies normally, which on-failure did NOT restart -> the bridge was dead for
 # ~28 min (08:29-08:57). The StartLimit above + channels.sh's own rapid-fail
 # backoff protect against a tight restart loop.
 Restart=always
 RestartSec=10
-StandardOutput=append:/path/to/marveen/store/channels.log
-StandardError=append:/path/to/marveen/store/channels.error.log
+StandardOutput=append:/path/to/fleetward/store/channels.log
+StandardError=append:/path/to/fleetward/store/channels.error.log
 Environment=PATH=/home/USER/.local/bin:/home/USER/.bun/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/USER
 Environment=USER=youruser

@@ -1,4 +1,4 @@
-# NOTE: replace /path/to/marveen (install dir) and /home/USER (home) with your values.
+# NOTE: replace /path/to/fleetward (install dir) and /home/USER (home) with your values.
 # Templated app-crash notifier. Instantiated by an `OnFailure=` line on a unit,
 # e.g. a drop-in on fleetward-dashboard.service / fleetward-channels.service:
 #   [Unit]
@@ -11,7 +11,7 @@ Description=App-crash notifier for %i
 
 [Service]
 Type=oneshot
-ExecStart=/path/to/marveen/scripts/unit-fail-notify.sh %i
+ExecStart=/path/to/fleetward/scripts/unit-fail-notify.sh %i
 Environment=TELEGRAM_ENV=/home/USER/.claude/channels/telegram/.env
 Environment=PATH=/home/USER/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/USER

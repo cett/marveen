@@ -621,7 +621,7 @@ Schedule (a command task, Sunday 03:45, 15 minutes after the old SQLite drill's 
   "schedule": "45 3 * * 0",
   "agent": "<main-agent-id>",
   "enabled": true,
-  "command": "bash '/path/to/marveen/scripts/pg-restore-drill.sh'",
+  "command": "bash '/path/to/fleetward/scripts/pg-restore-drill.sh'",
   "timeoutMs": 900000,
   "failThreshold": 1,
   "description": "Weekly PostgreSQL restore drill, Sunday 03:45 (no LLM): restores the newest nightly dump into a throwaway database, compares nine key tables with the live database, drops it again. Non-zero exit alerts."
