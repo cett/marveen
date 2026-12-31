@@ -25,8 +25,13 @@ Earlier entries are in the git history of this file.
 
 - The display name in `product.json` is `Fleetward`. `BOT_NAME` and `BRAND_NAME` in `.env` still go before it, so a configured name stays; an install without them shows the new name after the update.
 - The installers take the product name and the repository URL from `product.json`, and the one-line install clones that repository's default branch. Running an installer again keeps the configured name.
+- Running an installer again also keeps the install's `MAIN_AGENT_ID`, so a changed name does not create a second set of services and data. The installer stops with a message on a bot name with a quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or line break, and on a `MAIN_AGENT_ID` in `.env` that it does not accept (letters, digits, dash and underscore, starting with a letter or digit).
 - Installing on Windows (WSL 2) does not work at the moment and is not supported.
 - The README, the banner and the documentation are renewed.
+
+### Provider API keys stay out of the process list
+
+- **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.
 
 ### The application takes its visible name from `product.json`
 

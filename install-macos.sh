@@ -697,18 +697,14 @@ fi
 _BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"
 read -rp "$(_t prompt_bot_name)" BOT_NAME
 BOT_NAME=${BOT_NAME:-"$_BOT_NAME_DEFAULT"}
+bot_name_is_safe "$BOT_NAME" || fail "$(_t bot_name_invalid)"
+# The bot name as a sed replacement value (the {{BOT_NAME}} substitutions below).
+BOT_NAME_SED="$(sed_escape_value "$BOT_NAME")"
 
-# Derive the ASCII slug the backend uses everywhere (tmux sessions, plist
-# labels, DB agent_id, API routing). NFKD + ASCII + lowercase dashes, empty
-# fallback to "marveen" so we never end up with a blank identifier.
-MAIN_AGENT_ID=$(python3 - "$BOT_NAME" <<'PYEOF'
-import sys, unicodedata, re
-s = sys.argv[1].strip()
-s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
-s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(s or 'marveen')
-PYEOF
-)
+# The ASCII slug the backend uses everywhere (tmux sessions, plist labels, DB
+# agent_id, API routing). An existing install keeps its own id whatever the name
+# is now; only a fresh install derives it from the name (see main_agent_id_for).
+MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t main_agent_id_invalid)"
 if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
@@ -928,7 +924,7 @@ if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
       -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
       -e "s/{{CHAT_ID}}/$CHAT_ID/g" \
-      -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+      -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
       -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
       -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
       "$INSTALL_DIR/templates/CLAUDE.md.template" > "$INSTALL_DIR/CLAUDE.md"
@@ -942,7 +938,7 @@ fi
 # have one before, so the dashboard showed "Nincs SOUL.md".
 if [ -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
-      -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+      -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
       "$INSTALL_DIR/templates/SOUL.md.template" > "$INSTALL_DIR/SOUL.md"
   echo -e "  ${GREEN}✓${NC} $(_t macos.soul_md_generated)"
 elif [ ! -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
@@ -968,7 +964,7 @@ if [ -d "$SCHED_TPL_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
@@ -1124,7 +1120,7 @@ if [ -d "$SEED_SCHED_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
