@@ -76,8 +76,8 @@ describe('a duplicate of another key is not mistaken for the named one (app role
     // table has no RLS and the app role gets INSERT only (no SELECT): that withholds the detail the way RLS does on the real tables.
     await db.ownerPool.query('CREATE SCHEMA scratch_other')
     await db.ownerPool.query('CREATE TABLE scratch_other.other_t (k text NOT NULL, CONSTRAINT device_keys_key_hash_key UNIQUE (k))')
-    await db.ownerPool.query('GRANT USAGE ON SCHEMA scratch_other TO marveen_app')
-    await db.ownerPool.query('GRANT INSERT ON scratch_other.other_t TO marveen_app')
+    await db.ownerPool.query('GRANT USAGE ON SCHEMA scratch_other TO fleet_app')
+    await db.ownerPool.query('GRANT INSERT ON scratch_other.other_t TO fleet_app')
     const ins = "INSERT INTO scratch_other.other_t (k) VALUES ('k-a')"
     const dbx = db.appDbx()
     await runAs.system('unique-probe', () => dbx.run(ins))
