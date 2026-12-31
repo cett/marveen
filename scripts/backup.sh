@@ -4,7 +4,8 @@
 # The archive has two top-level groups so a restore is unambiguous about
 # where each file belongs (see docs/fork-guide/en/F03-operations.md, "Backup and restore"):
 #
-#   THE DATABASE IS NOT IN THE ARCHIVE. The data lives in PostgreSQL; its restore point is the PostgreSQL dump
+#   THE DATABASE IS NOT IN THE ARCHIVE. The data lives in PostgreSQL; its restore point is marveen-<stamp>.dump, written
+#   by this script beside the archive on a PostgreSQL install (scripts/pg-restore-point.sh). A run without it exits 4
 #   (docs/fork-guide/en/F03-operations.md). An install that still holds a SQLite database and is not configured for
 #   PostgreSQL is refused (exit 2): back it up from the last-sqlite-build tag.
 #
@@ -66,6 +67,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # A PostgreSQL install: the archive says that the database is not in it (MANIFEST.txt, stderr). See scripts/pg-configured.sh.
 # shellcheck source=scripts/pg-configured.sh
 . "${REPO_ROOT}/scripts/pg-configured.sh"
+# shellcheck source=scripts/lib/portable.sh
+. "${REPO_ROOT}/scripts/lib/portable.sh"
+# shellcheck source=scripts/pg-restore-point.sh
+. "${REPO_ROOT}/scripts/pg-restore-point.sh"
 PG_CONFIGURED=0
 if pg_configured "${REPO_ROOT}"; then
   PG_CONFIGURED=1
@@ -242,8 +247,31 @@ if [[ -f store/vault.json ]]; then
   fi
 fi
 
+# The database restore point is part of every backup on a PostgreSQL install, written beside the archive under the same stamp.
+# A missing role or passfile does not stop the archive; it makes this run exit 4 and blocks every pruning in this run.
+# A function, so that the nothing-to-archive exit below takes the dump too.
+database_step() {
+  DUMP_STATUS="none"
+  if [[ "${PG_CONFIGURED}" -eq 1 ]]; then
+    OLD_UMASK="$(umask)"
+    umask 077
+    if pg_restore_point_write "${BACKUP_DIR}" "${STAMP}"; then
+      DUMP_STATUS="ok"
+      echo "backup: wrote ${PG_DUMP_FILE} (${PG_DUMP_SIZE}, sha256 ${PG_DUMP_HASH})"
+    else
+      DUMP_STATUS="failed"
+      echo "backup: ERROR -- NO DATABASE DUMP in this run: ${PG_DUMP_REASON}. The archive was written; this run does not back up the database. Nothing is pruned in this run." >&2
+    fi
+    umask "${OLD_UMASK}"
+  fi
+}
+
 if [[ ! -s "${REPOLIST}" && ! -s "${HOMELIST}" ]]; then
   echo "backup: nothing to archive" >&2
+  database_step
+  if [[ "${DUMP_STATUS}" == "failed" ]]; then
+    exit 4
+  fi
   exit 0
 fi
 
@@ -322,9 +350,7 @@ fi
 ( umask 077; echo "${CHECKSUM}  $(basename "${ARCHIVE}")" > "${ARCHIVE%.tar.gz}.sha256" )
 echo "backup: wrote ${ARCHIVE} (${ARCHIVE_BYTES} bytes)"
 echo "backup: sha256 ${CHECKSUM}"
-if [[ "${PG_CONFIGURED}" -eq 1 ]]; then
-  echo "backup: NOTICE -- this install is configured for PostgreSQL. The database is NOT in this archive. Back the PostgreSQL data up separately (operator's duty)." >&2
-fi
+database_step
 
 # The archive contains sensitive tokens (dashboard bearer, channel bot tokens,
 # project .env secrets). Do not auto-sync ${BACKUP_DIR} to iCloud, Dropbox,
@@ -362,7 +388,10 @@ notify_main() {
   bash "${REPO_ROOT}/scripts/agent-api.sh" --agent "${MAIN_AGENT_ID}" POST /api/messages \
     "{\"from\":\"${MAIN_AGENT_ID}\",\"to\":\"${MAIN_AGENT_ID}\",\"content\":\"$1\"}" >/dev/null 2>&1
 }
-if [[ -n "${KEEP}" ]]; then
+if [[ "${DUMP_STATUS}" == "failed" ]]; then
+  echo "backup: NOTICE -- retention skipped in this run: the database dump failed, so no archive or dump is pruned" >&2
+fi
+if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
   TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
   # A record is valid only when the whole file is one count (pending: a count and a Unix time). Anything else is no record.
   APPLIED=""
@@ -401,6 +430,12 @@ if [[ -n "${KEEP}" ]]; then
       rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
       echo "backup: pruned $(basename "${f}")"
     done
+    # Database dumps follow the same count and the same rule: pruned only in a run that prunes the archives.
+    ls -1t "${BACKUP_DIR}"/marveen-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+      [[ -z "${f}" ]] && continue
+      rm -f "${f}" "${f%.dump}.sha256"
+      echo "backup: pruned $(basename "${f}")"
+    done
     rm -f "${PENDING_FILE}"
     # A run that deleted is recorded, also a lower count (it was announced and confirmed; keeping the higher applied count would
     # hold every later deletion again). A lower count that deletes nothing is not recorded: the applied count stays the higher
@@ -409,4 +444,9 @@ if [[ -n "${KEEP}" ]]; then
       ( umask 077; echo "${KEEP}" > "${APPLIED_FILE}" ) || echo "backup: WARNING -- could not record the applied retention count in ${APPLIED_FILE}" >&2
     fi
   fi
+fi
+
+# A failed database dump is a failed backup: non-zero exit, after the archive and with nothing pruned.
+if [[ "${DUMP_STATUS}" == "failed" ]]; then
+  exit 4
 fi
