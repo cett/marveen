@@ -783,7 +783,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   {
     key: 'OTEL_SERVICE_NAME',
     type: 'string',
-    default: 'marveen',
+    default: 'fleet',
     description: 'OTLP resource service.namespace attribútum értéke (a service.name per-ágens marad). Több telepítés megkülönböztetésére a közös collectoron.',
     module: 'observability',
     secret: false,

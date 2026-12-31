@@ -122,7 +122,7 @@ Settings: 77. Environment variables read by the code that are not settings: 92.
 | `OTEL_EXPORT_ENABLED` | boolean | `0` | 1 or 0 | no | no | no | OTLP push exporter on/off. When on, the 30-second background loop pushes closed traces and token-usage metrics to the OTLP endpoint. Default: off. |
 | `OTEL_EXPORT_INPUT_SUMMARY` | boolean | `0` | 1 or 0 | no | no | no | Adds the input_summary attribute to exported tool-call spans (start of a Bash command, file path, URL, search term). Off by default. When on, the text is cut to 120 characters and credentials and the home directory path are masked by heuristics, with no guarantee. |
 | `OTEL_EXPORT_LOGS` | boolean | `0` | 1 or 0 | no | no | no | Also sends rows of the audit tables as OTLP logs to the /v1/logs path (approval events, RBAC refusals and would-deny decisions, settings changes, agent audit, hook refusals, blackboard history and kanban card events). Off by default; needs OTEL_EXPORT_ENABLED too. Only identifiers and numbers leave. Approval, RBAC, settings, agent audit and kanban records replace each actor with a per-installation salted HMAC pseudonym; hook refusal and blackboard records carry the plain agent name. Enabling it does not replay past rows. |
-| `OTEL_SERVICE_NAME` | string | `marveen` | - | no | no | no | OTLP resource service.namespace attribute value. |
+| `OTEL_SERVICE_NAME` | string | `fleet` | - | no | no | no | OTLP resource service.namespace attribute value. |
 
 ## system
 

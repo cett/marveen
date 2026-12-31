@@ -627,7 +627,7 @@ export async function tryHandleAgentsCrud(ctx: RouteContext, webDir: string): Pr
     const names = listAgentNames().filter((n) => n !== MAIN_AGENT_ID)
     if (names.length === 0) { json(res, { error: 'not_found', hint: 'no agents available to export' }, 404); return true }
     const includeSecrets = /[?&]secrets=(1|true)\b/.test(req.url || '')
-    const work = mkdtempSync(join(tmpdir(), 'marveen-fleet-dl-'))
+    const work = mkdtempSync(join(tmpdir(), 'fleet-dl-'))
     const outPath = join(work, fleetBundleFilename())
     try {
       exportAllAgentsBundle(outPath, names, {
@@ -662,7 +662,7 @@ export async function tryHandleAgentsCrud(ctx: RouteContext, webDir: string): Pr
     }
     if (!assertAgentExists(name, res)) return true
     const includeSecrets = /[?&]secrets=(1|true)\b/.test(req.url || '')
-    const work = mkdtempSync(join(tmpdir(), 'marveen-agent-dl-'))
+    const work = mkdtempSync(join(tmpdir(), 'fleet-agent-dl-'))
     const outPath = join(work, bundleFilename(name))
     try {
       exportAgentBundle(name, outPath, {
