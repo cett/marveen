@@ -1,6 +1,6 @@
 #!/bin/bash
-# scripts/ci-npm-ci.sh: the retry contract on stub `npm` and `sleep` binaries, and the rule that ci.yml
-# installs only through it. Run: bash scripts/__tests__/ci-npm-ci.test.sh
+# scripts/ci-npm-ci.sh: the retry contract on stub `npm` and `sleep` binaries, and the rule that ci.yml and secret-gate.yml
+# install only through it. Run: bash scripts/__tests__/ci-npm-ci.test.sh
 
 set -u
 
@@ -13,7 +13,7 @@ eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "$2" "$3"; fi; }
 
 INSTALL_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 SCRIPT="$INSTALL_DIR/scripts/ci-npm-ci.sh"
-CI="$INSTALL_DIR/.github/workflows/ci.yml"
+WORKFLOWS="$INSTALL_DIR/.github/workflows"
 
 # The stub npm records each call and fails the first $STUB_FAILURES of them. The stub sleep records the
 # wait instead of waiting.
@@ -65,12 +65,15 @@ case "$ERR" in
   *) fail "a real failure: the last attempt is reported" "attempt 3 of 3" "$ERR" ;;
 esac
 
-# ci.yml: no step installs with a bare `npm ci`. Comment lines and step names may mention it.
-bare=$(grep -nE 'npm +(ci|clean-install)' "$CI" | grep -vE '^[0-9]+: *(#|- name:)' || true)
-eq "ci.yml has no bare npm ci" "" "$bare"
-# Guard against the check above passing on an empty or moved file: the workflow does call the script.
-used=$(grep -cF 'bash scripts/ci-npm-ci.sh' "$CI")
-if [ "$used" -gt 0 ]; then pass "ci.yml calls the script ($used times)"; else fail "ci.yml calls the script" ">0" "$used"; fi
+for name in ci.yml secret-gate.yml; do
+  workflow="$WORKFLOWS/$name"
+  # No step installs with a bare `npm ci`. Comment lines and step names may mention it.
+  bare=$(grep -nE 'npm +(ci|clean-install)' "$workflow" | grep -vE '^[0-9]+: *(#|- name:)' || true)
+  eq "$name has no bare npm ci" "" "$bare"
+  # Guard against the check above passing on an empty or moved file: the workflow does call the script.
+  used=$(grep -cF 'bash scripts/ci-npm-ci.sh' "$workflow")
+  if [ "${used:-0}" -gt 0 ]; then pass "$name calls the script ($used times)"; else fail "$name calls the script" ">0" "$used"; fi
+done
 
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
