@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 # Restore point of backup.sh against a disposable PostgreSQL cluster (temp dir, own port, trust auth).
-# Exit 77 (skip) when the PostgreSQL tools are not installed.
+# Without the PostgreSQL server tools the test is skipped on a developer machine and fails in CI, where a skip would hide
+# that the dump step is not tested.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1 -- $2"; }
 
-command -v initdb >/dev/null 2>&1 && command -v pg_ctl >/dev/null 2>&1 || { echo "pg-restore-point: SKIP (no PostgreSQL tools)"; exit 77; }
+# Debian and Ubuntu keep the server tools out of PATH, in a directory per major version.
+if ! command -v initdb >/dev/null 2>&1; then
+  for bin in /usr/lib/postgresql/*/bin; do
+    [[ -x "$bin/initdb" && -x "$bin/pg_dump" ]] && PATH="$bin:$PATH"
+  done
+fi
+if ! command -v initdb >/dev/null 2>&1 || ! command -v pg_ctl >/dev/null 2>&1; then
+  echo "pg-restore-point: SKIP (no PostgreSQL tools)"
+  [[ -n "${CI:-}" ]] && exit 1
+  exit 0
+fi
 
 ROOT="$(mktemp -d /tmp/pgrp-test.XXXXXX)"
 PORT=$((55000 + RANDOM % 900))
