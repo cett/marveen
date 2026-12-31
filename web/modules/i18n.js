@@ -1,6 +1,6 @@
 // i18n runtime module (S-2, issue #3).
 //
-// Priority: localStorage['marveen.lang'] > DASHBOARD_LANG (server setting) > 'hu'.
+// Priority: localStorage['fleet.lang'] > DASHBOARD_LANG (server setting) > 'hu'.
 // i18n spec: t(key,params), window._i18n={hu,en}, {name}
 // interpolation, EN-fallback then key, dev-mode warning.
 //
@@ -16,7 +16,8 @@
 //      Bearer-injecting version -- otherwise the /api/settings call goes out
 //      unauthenticated and gets a 401.
 
-const LS_KEY = 'marveen.lang'
+import { storageGet, storageSet } from './storage.js'
+const LS_KEY = 'fleet.lang'
 const VALID = new Set(['hu', 'en'])
 
 // Module-private language state. window._lang is kept in sync for any code that
@@ -65,7 +66,7 @@ export function t(key, params = {}) {
     window._i18n?.[_lang]?.[key] ??
     window._i18n?.['en']?.[key] ??
     key
-  if (str === key && localStorage.getItem('marveen.dev') === '1') {
+  if (str === key && storageGet('fleet.dev') === '1') {
     console.warn('[i18n] missing key:', key)
   }
   const vals = { ...window._brandTokens, ...params }
@@ -79,7 +80,7 @@ export function t(key, params = {}) {
 export function setLang(lang) {
   if (!VALID.has(lang)) return
   _applyLang(lang)
-  localStorage.setItem(LS_KEY, lang)
+  storageSet(LS_KEY, lang)
   _fire()
 }
 
@@ -98,13 +99,13 @@ function _fire() {
 // ── Initialisation ───────────────────────────────────────────────────────────
 
 // Ensure window._brandTokens exists so t() can merge it safely before
-// initSidebarBrand() fills in the real values from /api/marveen. Until then the
+// initSidebarBrand() fills in the real values from /api/v1/main-agent. Until then the
 // name is the one the server baked into the page's iOS title meta.
 const bakedBrand = globalThis.document?.querySelector?.('meta[name="apple-mobile-web-app-title"]')?.getAttribute?.('content') || 'Dashboard'
 window._brandTokens = window._brandTokens || { brand: bakedBrand, bot: bakedBrand, agentId: 'marveen' }
 
 // Seed language from localStorage immediately (synchronous).
-_applyLang(localStorage.getItem(LS_KEY) || 'hu')
+_applyLang(storageGet(LS_KEY) || 'hu')
 
 // Fetch server default (DASHBOARD_LANG) after the Bearer-injecting fetch wrapper
 // is installed. queueMicrotask defers until after the full classic script
@@ -113,7 +114,7 @@ queueMicrotask(() => {
   fetch('/api/settings')
     .then(r => r.ok ? r.json() : null)
     .then(data => {
-      if (!data || localStorage.getItem(LS_KEY)) return
+      if (!data || storageGet(LS_KEY)) return
       const entry = (data.settings || []).find(s => s.key === 'DASHBOARD_LANG')
       if (!entry || !VALID.has(entry.value) || entry.value === _lang) return
       // Apply WITHOUT persisting to localStorage (server default must not win

@@ -11,7 +11,7 @@ const inFlight = new Set()
  * @returns {{ url: string, isMain: boolean }}
  */
 export function restartTargetOf(agentName, mainAgentId) {
-  if (agentName === mainAgentId) return { url: '/api/marveen/restart', isMain: true }
+  if (agentName === mainAgentId) return { url: '/api/v1/main-agent/restart', isMain: true }
   return { url: `/api/agents/${encodeURIComponent(agentName)}/restart`, isMain: false }
 }
 
@@ -65,7 +65,7 @@ export function isStillShown(shownAgentName, requestedAgentName) {
 /**
  * Writes the process-control block (status dot and label, Start, Stop, uptime line) for `agent`. The main agent is
  * always running and has no Start or Stop: its two buttons stay hidden and its status and uptime, which
- * openMarveenDetail sets from the main agent's own data, are left alone. Its API record has `running: true` and no
+ * openMainAgentDetail sets from the main agent's own data, are left alone. Its API record has `running: true` and no
  * `session`, so the sub-agent rule would show Stop (a 400 on the main agent) and blank the tmux line.
  *
  * @param {{ dot: { className: string }, label: { textContent: string }, uptime: { textContent: string },
@@ -133,7 +133,7 @@ export async function runAgentRestart(agentName, deps) {
     // apiData carries the full response body for the error text; a bare network error has none
     if (!res.ok) throw Object.assign(new Error('api call failed'), { apiData: data })
     // The main agent's success toast names it through the brand token {bot} (its display name), not the agent id.
-    toast(tFn(isMain ? 'agents.toast.marveen_restarted' : 'agents.toast.agent_restarted', { agent: agentName }))
+    toast(tFn(isMain ? 'agents.toast.main_agent_restarted' : 'agents.toast.agent_restarted', { agent: agentName }))
     if (!isMain) await refreshDetail(agentName).catch((err) => console.warn('agent detail refresh after restart failed', err))
     reloadList()
   } catch (err) {

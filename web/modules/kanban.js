@@ -14,6 +14,7 @@
 //   wireCardTouch            -- wireKanbanCardTouchDnD from app.js DnD block (extracted in S-5)
 //   loadIdeasPage            -- app.js page loader, called by breakdown accept in idea mode
 
+import { storageGet, storageSet } from './storage.js'
 import { escapeHtml, mainAgentId } from './util.js'
 import { liveAgentIdForAssignee, agentLiveState } from './kanban-agent-state.js'
 import { t, getLang } from './i18n.js'
@@ -179,21 +180,21 @@ export async function loadKanban() {
 
     // Always refresh the marveen config so values changed on the Settings page
     // (e.g. WIP limits) show up on the board on the next Kanban open, without a
-    // hard reload. The full /api/marveen payload includes kanbanAging, kanbanWip,
+    // hard reload. The full /api/v1/main-agent payload includes kanbanAging, kanbanWip,
     // kanbanSwimlanes and kanbanLabels, so the labels (from the labels feature)
     // stay populated too. Also covers opening the Kanban page first, before the
-    // Agents page populated window._marveen.
+    // Agents page populated window._mainAgent.
     try {
-      const mr = await fetch('/api/marveen')
-      if (mr.ok) window._marveen = { ...(window._marveen || {}), ...(await mr.json()) }
-    } catch { /* ignore -- aging/WIP/swimlanes/labels just won't render until _marveen loads */ }
+      const mr = await fetch('/api/v1/main-agent')
+      if (mr.ok) window._mainAgent = { ...(window._mainAgent || {}), ...(await mr.json()) }
+    } catch { /* ignore -- aging/WIP/swimlanes/labels just won't render until _mainAgent loads */ }
     if (!kanbanGroupByInitialized) {
       kanbanGroupByInitialized = true
       // A user's own past choice (saved to localStorage) wins over the
       // server-configured default, so switching the grouping sticks across
       // page reloads instead of resetting every time.
-      const stored = localStorage.getItem('marveen.kanbanGroupBy')
-      const defaultGroup = window._marveen?.kanbanSwimlanes?.defaultGroup
+      const stored = storageGet('fleet.kanbanGroupBy')
+      const defaultGroup = window._mainAgent?.kanbanSwimlanes?.defaultGroup
       const initialGroup = (stored === 'assignee' || stored === 'priority' || stored === 'none')
         ? stored
         : (defaultGroup === 'assignee' || defaultGroup === 'priority' ? defaultGroup : 'none')
@@ -202,17 +203,17 @@ export async function loadKanban() {
         const sel = document.getElementById('kanbanGroupBy')
         if (sel) sel.value = initialGroup
       }
-      kanbanSort = normalizeKanbanSort(localStorage.getItem('marveen.kanbanSort'))
+      kanbanSort = normalizeKanbanSort(storageGet('fleet.kanbanSort'))
       const sortSel = document.getElementById('kanbanSort')
       if (sortSel) sortSel.value = kanbanSort
       // Active label-filter selection, restored the same way as the groupBy
       // choice -- a fresh page load should not lose the filters set up.
       try {
-        const storedLabels = JSON.parse(localStorage.getItem('marveen.kanbanLabelFilter') || '[]')
+        const storedLabels = JSON.parse(storageGet('fleet.kanbanLabelFilter') || '[]')
         if (Array.isArray(storedLabels)) kanbanLabelFilter = new Set(storedLabels)
       } catch { /* ignore malformed storage */ }
       try {
-        const storedHiddenCols = JSON.parse(localStorage.getItem('marveen.kanbanHiddenColumns') || '[]')
+        const storedHiddenCols = JSON.parse(storageGet('fleet.kanbanHiddenColumns') || '[]')
         if (Array.isArray(storedHiddenCols)) kanbanHiddenColumns = new Set(storedHiddenCols)
       } catch { /* ignore malformed storage */ }
     }
@@ -309,13 +310,13 @@ async function _loadMoreKanbanColumn(status) {
 
 document.getElementById('kanbanGroupBy').addEventListener('change', (e) => {
   kanbanGroupBy = e.target.value
-  localStorage.setItem('marveen.kanbanGroupBy', kanbanGroupBy)
+  storageSet('fleet.kanbanGroupBy', kanbanGroupBy)
   _kanbanFilterChanged()
 })
 
 document.getElementById('kanbanSort').addEventListener('change', (e) => {
   kanbanSort = normalizeKanbanSort(e.target.value)
-  localStorage.setItem('marveen.kanbanSort', kanbanSort)
+  storageSet('fleet.kanbanSort', kanbanSort)
   _kanbanFilterChanged()
 })
 
@@ -373,7 +374,7 @@ function renderKanbanColumnChips() {
     chip.addEventListener('click', () => {
       if (kanbanHiddenColumns.has(def.status)) kanbanHiddenColumns.delete(def.status)
       else kanbanHiddenColumns.add(def.status)
-      localStorage.setItem('marveen.kanbanHiddenColumns', JSON.stringify([...kanbanHiddenColumns]))
+      storageSet('fleet.kanbanHiddenColumns', JSON.stringify([...kanbanHiddenColumns]))
       renderKanban()
     })
     container.appendChild(chip)
@@ -520,7 +521,7 @@ function clearKanbanQuickFilters() {
 }
 
 function persistKanbanFilters() {
-  localStorage.setItem('marveen.kanbanLabelFilter', JSON.stringify([...kanbanLabelFilter]))
+  storageSet('fleet.kanbanLabelFilter', JSON.stringify([...kanbanLabelFilter]))
 }
 
 // Quick-filter chip row: one chip per defined label (not per priority), tinted
@@ -732,7 +733,7 @@ function renderSwimlaneBoard(grouped, embeddedSubtaskIds, columnCounts) {
   const leftoverKeys = [...presentKeys].filter(k => !orderedKeys.includes(k)).sort((a, b) => a.localeCompare(b))
   const keys = [...orderedKeys, ...leftoverKeys]
 
-  const separatorColor = window._marveen?.kanbanSwimlanes?.separatorColor
+  const separatorColor = window._mainAgent?.kanbanSwimlanes?.separatorColor
 
   for (const key of keys) {
     const meta = kanbanSwimlaneMeta(key)
@@ -826,7 +827,7 @@ function renderKanbanBoardTotals(visibleCount) {
 }
 
 function updateWipBadges(grouped, columnCounts) {
-  const cfg = window._marveen?.kanbanWip
+  const cfg = window._mainAgent?.kanbanWip
   for (const [status, cards] of Object.entries(grouped)) {
     const el = document.getElementById(WIP_COUNT_IDS[status])
     if (!el) continue
@@ -960,9 +961,9 @@ function createCardEl(card, embeddedTrees = []) {
     : ''
 
   // Card aging: left stripe + top-right badge based on hours since last update.
-  // Skipped for done cards. Config thresholds and colours come from window._marveen.kanbanAging.
+  // Skipped for done cards. Config thresholds and colours come from window._mainAgent.kanbanAging.
   let agingBadgeHtml = ''
-  const agingCfg = window._marveen?.kanbanAging
+  const agingCfg = window._mainAgent?.kanbanAging
   if (agingCfg && card.updated_at && card.status !== 'done') {
     const hoursOld = (Date.now() / 1000 - card.updated_at) / 3600
     let agingLevel = null
@@ -1346,7 +1347,7 @@ async function renderCardLabelsSection(card) {
     newNameInput.value = ''
   }
 
-  const palette = window._marveen?.kanbanLabels?.colors || ['#64748b']
+  const palette = window._mainAgent?.kanbanLabels?.colors || ['#64748b']
   newColorsEl.innerHTML = ''
   let selectedColor = palette[0]
   palette.forEach((color, i) => {

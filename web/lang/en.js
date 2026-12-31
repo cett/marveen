@@ -1249,8 +1249,8 @@ window._i18n.en = {
   'agents.soul_md_generating':			'Generating SOUL.md...',
   'agents.status.online':          'Online',
   'agents.status.offline':         'Offline',
-  'agents.marveen_process_tip':    'Running: the main assistant always runs in the --channels session. This card always shows Running -- no per-agent tmux check.',
-  'agents.marveen_channel_tip':    'Online: the main assistant channel is managed by the --channels session, so it is always online (no separate token check).',
+  'agents.main_agent_process_tip':    'Running: the main assistant always runs in the --channels session. This card always shows Running -- no per-agent tmux check.',
+  'agents.main_agent_channel_tip':    'Online: the main assistant channel is managed by the --channels session, so it is always online (no separate token check).',
   'agents.running_tip':            'Running: the agent has a live tmux session (Claude Code process running). Source: tmux list-sessions.',
   'agents.stopped_tip':            'Stopped: no live tmux session for this agent. Source: tmux list-sessions.',
   'agents.online_tip':             'Online: a channel token is configured (own bot). Note: this is not a live connection check, only confirms the token exists.',
@@ -1365,7 +1365,7 @@ window._i18n.en = {
   'agents.confirm.hard_restart':   'Hard restart the {agentId}-channels session. The ongoing {bot} conversation will be lost (memory is preserved). Continue?',
   'agents.confirm.stop':           'Stop this agent?',
   'agents.confirm.delete':         'Delete agent: {name}?',
-  'agents.toast.marveen_restarted': '{bot} channels restarted',
+  'agents.toast.main_agent_restarted': '{bot} channels restarted',
   'agents.toast.restart_failed':   '{agent}: restart failed. {msg}',
   'agents.confirm.restart_channel_context': '{agent}: the conversation in progress will be lost, the memory is kept. Restart?',
   'agents.confirm.restart_force_busy':   '{agent} is working; restarting now would cut the running task. Restart anyway?',
@@ -1702,7 +1702,7 @@ window._i18n.en = {
   'agents.channel.connected':    'Connected',
   'agents.channel.disconnected': 'Not connected',
   'agents.strict_mode':          ' (strict)',
-  'agents.marveen_boss':         '{bot} Boss',
+  'agents.main_agent_boss':         '{bot} Boss',
   'agents.btn.login':            'Login',
 
   // --- Agent model switch card ---

@@ -49,7 +49,7 @@ const installDom = () => {
     readyState: 'complete',
   }
   vi.stubGlobal('document', doc)
-  vi.stubGlobal('window', { _marveen: { agentId: 'agent-main', name: 'Main' }, addEventListener() {}, location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
+  vi.stubGlobal('window', { _mainAgent: { agentId: 'agent-main', name: 'Main' }, addEventListener() {}, location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   vi.stubGlobal('navigator', { language: 'en', clipboard: {} })

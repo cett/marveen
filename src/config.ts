@@ -2,6 +2,7 @@ import { DISTRIBUTION_DEFAULT_AGENT_MODEL } from './config-registry.js'
 import { CronExpressionParser } from 'cron-parser'
 import { hostname } from 'node:os'
 import { readEnvFile } from './env.js'
+import { resolveFleetEnv } from './fleet-env.js'
 import { PROJECT_ROOT, STORE_DIR } from './paths.js'
 import { getProviderType, getChannelToken, getChannelChatId, type ChannelProviderType } from './channel-provider.js'
 import { validateEnvConfig } from './config-schema.js'
@@ -14,10 +15,10 @@ import { getConfigSnapshot, ConfigSnapshotMissingError } from './config-snapshot
 export { PROJECT_ROOT, STORE_DIR }
 // When vitest runs from a git worktree under /tmp, PROJECT_ROOT resolves to
 // /tmp/wt-*/ which isUnsafeHookCommand() (agent-scaffold-hooks.ts) blocks as a
-// volatile tmpfs path. MARVEEN_SCRIPTS_DIR lets the test environment point
+// volatile tmpfs path. FLEET_SCRIPTS_DIR (or the legacy MARVEEN_SCRIPTS_DIR) lets the test environment point
 // hook-script lookups at the real repo root without moving PROJECT_ROOT
 // (which is also the agents/ and templates/ base).
-export const SCRIPTS_DIR = process.env['MARVEEN_SCRIPTS_DIR'] ?? PROJECT_ROOT
+export const SCRIPTS_DIR = resolveFleetEnv('SCRIPTS_DIR') ?? PROJECT_ROOT
 // Isolated mode: MARVEEN_STORE_DIR is set to a non-default path.
 // In this mode the instance skips takeover/reaper/reconciliation so it
 // can run alongside the production dashboard without interfering.
@@ -398,7 +399,7 @@ export const KANBAN_AGING_CAUTION_COLOR = env['KANBAN_AGING_CAUTION_COLOR'] ?? '
 export const KANBAN_AGING_CRITICAL_COLOR = env['KANBAN_AGING_CRITICAL_COLOR'] ?? '#c53030'
 // Kanban WIP limits per column (0 = unlimited). Override via .env.
 // NOTE: these constants are frozen at process start (this module reads .env
-// once at import time). The dashboard's Settings page and the /api/marveen
+// once at import time). The dashboard's Settings page and the /api/main-agent
 // kanbanWip payload do NOT read these directly anymore -- they resolve
 // through settings-store.ts (system_config DB > .env > registry default) so
 // a value saved in the UI takes effect without a restart. These

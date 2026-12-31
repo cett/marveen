@@ -1,10 +1,10 @@
 // What a non-admin session may read from the two boot-time endpoints every dashboard session calls:
-// GET /api/marveen (brand and agent name, kanban display config) and GET /api/settings (the UI language).
+// GET /api/main-agent (brand and agent name, kanban display config) and GET /api/settings (the UI language).
 // Allowlists, not blocklists: a field added to either response later stays admin-only until someone
 // puts it here on purpose. The admin (and the legacy bearer token, which resolves to admin) still gets
 // the full response.
 
-/** GET /api/marveen fields a non-admin sees: identity for the chrome and the kanban display config. */
+/** GET /api/main-agent fields a non-admin sees: identity for the chrome and the kanban display config. */
 export const NON_ADMIN_MARVEEN_FIELDS = [
   'name', 'brandName', 'agentId', 'role', 'channelProvider',
   'kanbanAging', 'kanbanWip', 'kanbanSwimlanes', 'kanbanLabels',

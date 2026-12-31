@@ -17,7 +17,8 @@ Earlier entries are in the git history of this file.
 
 ### Running API deprecations
 
-- **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2026-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
+- **[API]** The legacy alias `/api/<resource>` is deprecated; use `/api/v1/<resource>`. Sunset: 2027-12-31. Responses carry the RFC 8594 `Deprecation` and `Sunset` headers. The alias is still served (see `docs/api-deprecation-policy.md`).
+- **[API]** The former main agent routes `/api/marveen` and `/api/v1/marveen` (with everything under them) are deprecated; use `/api/v1/main-agent`. Sunset: 2027-12-31.
 - **[API]** On `GET /api/v1/memories` the `agent_id` query parameter is deprecated; use `agent`.
 - **[API]** On `POST /api/v1/memories` the `tier` body field is deprecated; use `category`.
 
@@ -39,10 +40,17 @@ Earlier entries are in the git history of this file.
 - **[Fix]** Running an installer again keeps a `CLAUDE.md` that has content. `./update.sh --regen-claudemd` fills in the chat id from `ALLOWED_CHAT_ID`.
 - **[Fix]** Built-in skills are installed with their subfolders, so `fleet-helper/scripts/` is there. `./update.sh` adds a missing subfolder to a skill installed earlier; a subfolder that exists is left as it is.
 - **[Security]** A traced run of an installer (`DEBUG=1`, `bash -x`) no longer prints the Telegram, Discord or Slack bot token.
-- The installers and `update.sh` no longer look for a `seed-config/` folder, which was never shipped. Broken links in the guides are fixed.
+- The installers and `update.sh` no longer look for the retired `seed-config/` folder. Broken links in the guides are fixed.
 - The update checker's `User-Agent` is `fleetward-update-check`.
 
 Test the service scripts after the update: `bash scripts/stop.sh && bash scripts/start.sh`.
+
+### Fleet environment names: FLEET_ is primary, MARVEEN_ is still accepted
+
+- **[Change]** Four settings now take the `FLEET_` name first: `FLEET_SCRIPTS_DIR`, `FLEET_ENV`, `FLEET_AGENT_TIMEOUT_MS` and `FLEET_SANDBOX_FULL_BOOT`. The old `MARVEEN_` names keep working with the same values. When both forms are set and differ, the process refuses to start and names the two variables, never their values (exit 78). An empty value counts as set.
+- The application reads the new names. The scripts and the gate hooks in `scripts/` still read the `MARVEEN_` names, so the names that scripts read (`MARVEEN_STORE_DIR` and the others) are unchanged in this release. `MARVEEN_STORE_DIR` has no `FLEET_` form yet. `MARVEEN_PG_ALLOW_NEWER_DATABASE` keeps its legacy name only, until the scripts read a `FLEET_` name too.
+- `MARVEEN_AGENT_BACKEND` is unchanged for now: it moves after the agent-process slice merges.
+- The other `MARVEEN_` names are unchanged, and so are the PostgreSQL URLs and the other secrets, which stay `MARVEEN_` only (including `MARVEEN_PG_ALLOW_NEWER_DATABASE`).
 
 ### The installer re-run keeps the .env it already has
 
@@ -50,6 +58,16 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 - **[Fix]** On macOS the Telegram and Discord steps called helpers that were not defined, so the installer stopped there. The helpers now live in `install-lang.sh`.
 - **[Fix]** A re-run keeps `BRAND_NAME`, `SERVICE_ID` and `WEB_PORT` that the `.env` already has. `WEB_PORT` precedence: `--port` or the env var, then the `.env` value, then 3420. A value that is not a port number is refused with a message.
 - **[Fix]** Under `DEBUG=1` the Linux installer no longer traces the Claude auth values.
+
+### The main agent routes and browser storage drop the former product name
+
+- **[API]** The main agent routes are now `/api/v1/main-agent` (and `/api/main-agent`). `/api/marveen` and everything under it stays as a deprecated alias with the `Deprecation` and `Sunset` headers, in both its versioned and unversioned form. The alias is rewritten before every gate, so both names share one authentication and permission verdict. Nothing is removed. Security level: unchanged.
+- The dashboard stores its settings under `fleet.*` and the access token under `fleet-dashboard-token`. A value saved under the former key is still read; the first write moves it and removes the old key, and signing out removes both, so an old token cannot come back.
+- An uploaded main agent avatar is written under the new file name; a file saved under the former name is still found.
+
+### The legacy `/api/*` alias stays until the end of 2027
+
+- **[API]** The Sunset date of the legacy `/api/<resource>` alias moves from 31 December 2026 to `Fri, 31 Dec 2027 23:59:59 GMT`: fleet scripts and skills still call it. Nothing is removed, and `/api/v1/<resource>` stays the canonical form.
 
 ### Remote-access and mail identifiers: new names written, old names still read
 
@@ -67,6 +85,12 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 
 - **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
 - **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
+
+### A tool that compares the catalogs of two PostgreSQL databases
+
+- `scripts/pg-catalog-compare.ts` reads two databases in read-only transactions and fails on every difference that is not in the declared rename map. With `--catalog-only` it reads no table row, for use on a live database.
+- A database made by the old migration chain is refused with a message that names the situation, when the build ships a new first migration. This build still ships the old chain, so nothing changes for a running install.
+- A memory saved by the conversation capture or the daily digest carries the configured main agent id instead of the column default.
 
 ### The application takes its visible name from `product.json`
 
