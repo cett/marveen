@@ -4,7 +4,7 @@ import { PROJECT_ROOT } from '../../config.js'
 import { json } from '../http-helpers.js'
 import type { RouteContext } from './types.js'
 
-// Read-only viewer for the user-facing docs (docs/user-guide, docs/fork-guide),
+// Read-only viewer for the user-facing docs (docs/user-guide, chapters 01-26),
 // serving raw markdown for the dashboard's client-side renderer (renderHelpLinks
 // -> web/modules/help.js). Sits under /api/* so it inherits the same bearer-
 // token/session auth gate as every other user-facing route -- a logged-in B2B
@@ -13,15 +13,13 @@ import type { RouteContext } from './types.js'
 // non-admin permission, same tier as /api/workspace and /api/recall reads).
 const DOCS_DIR = join(PROJECT_ROOT, 'docs')
 
-// Allowlist: only the two known guide trees (docs/user-guide, docs/fork-guide),
-// each with a hu/en language subdir, one filename deep. user-guide slugs are
-// lowercase-numbered (01-overview.md); fork-guide slugs carry an uppercase F
-// prefix (F01-installation.md) -- both are covered by the mixed-case class.
-// Combined with the resolved-path containment check below (belt-and-
+// Allowlist: only the one known guide tree (docs/user-guide), with a hu/en
+// language subdir, one filename deep. Slugs are lowercase-numbered
+// (01-overview.md, 26-fleet.md). Combined with the resolved-path containment check below (belt-and-
 // suspenders), this blocks path traversal (../, absolute paths, encoded
 // segments) -- the same two-layer pattern as static.ts's
 // MODULE_FILENAME_PATTERN/CSS_FILENAME_PATTERN.
-export const DOC_PATH_PATTERN = /^(?:user-guide|fork-guide)\/(?:hu|en)\/[A-Za-z0-9-]+\.md$/
+export const DOC_PATH_PATTERN = /^user-guide\/(?:hu|en)\/[A-Za-z0-9-]+\.md$/
 
 export async function tryHandleDocs(ctx: RouteContext): Promise<boolean> {
   const { res, path, method } = ctx

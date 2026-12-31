@@ -1,5 +1,5 @@
 // The human-only approval flow is described in several places an agent or an operator reads: the fork
-// guide (F02), the user guide's recovery chapter, the OpenAPI description of the create call, and the
+// configuration chapter (21), the user guide's recovery chapter, the OpenAPI description of the create call, and the
 // kanban-audit seed skill. Each of them names markers, a switch and error codes that live in code; this
 // reads the names from the code and requires every text to carry them, so a rename leaves a red test
 // instead of a stale doc. String contracts, the house idiom for text with no behaviour to run.
@@ -13,8 +13,8 @@ import type { Approval } from '../db.js'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const read = (p: string) => readFileSync(join(__dirname, '../..', p), 'utf-8')
 
-const F02_EN = read('docs/fork-guide/en/F02-configuration.md')
-const F02_HU = read('docs/fork-guide/hu/F02-konfiguracio.md')
+const F02_EN = read('docs/user-guide/en/21-configuration.md')
+const F02_HU = read('docs/user-guide/hu/21-konfiguracio.md')
 const PROFILE_EN = read('docs/user-guide/en/18-profile.md')
 const PROFILE_HU = read('docs/user-guide/hu/18-profil.md')
 const OPENAPI = read('docs/openapi.yaml')
@@ -49,9 +49,9 @@ describe('the names the docs rely on exist in code', () => {
 })
 
 describe.each([
-  ['F02 (en)', F02_EN],
-  ['F02 (hu)', F02_HU],
-])('fork guide %s', (_name, doc) => {
+  ['21 (en)', F02_EN],
+  ['21 (hu)', F02_HU],
+])('configuration chapter %s', (_name, doc) => {
   const section = doc.slice(doc.search(/^## (Human-only approvals|Csak-ember jóváhagyások)$/m))
 
   it('has the section, placed before the next chapter', () => {

@@ -1,4 +1,4 @@
-# F04 Architektúra
+# 23 - Architektúra
 
 ## Áttekintés
 
@@ -149,7 +149,7 @@ Az adatbázis PostgreSQL; a kiszolgáló kapcsolat a `MARVEEN_PG_URL`. A séma a
 | Tábla | Tartalom |
 |-------|---------|
 | `scheduled_tasks` | Ütemezett feladat definíciók |
-| `schedules` | Ütemezési bejegyzések. Minden sornak van `tenant_id`-ja (`default` vagy egy tenant azonosító; az oszlop `NOT NULL`, alapértéke `default`) és jóváhagyási `status`-a (`draft`, `pending_review`, `live`). A `(tenant_id, agent)` párosnak érvényesnek kell lennie; lásd F07, "Ütemezett feladatok tenant-tulajdonlása" |
+| `schedules` | Ütemezési bejegyzések. Minden sornak van `tenant_id`-ja (`default` vagy egy tenant azonosító; az oszlop `NOT NULL`, alapértéke `default`) és jóváhagyási `status`-a (`draft`, `pending_review`, `live`). A `(tenant_id, agent)` párosnak érvényesnek kell lennie; lásd 26, "Ütemezett feladatok tenant-tulajdonlása" |
 | `task_runs` | Futás-napló |
 | `background_tasks` | Háttérfeladatok (async operációk) |
 | `pending_task_retries` | Retry-sorban váró feladatok |
@@ -218,7 +218,7 @@ A konfiguráció háromszintű precedenciát követ (az első találat érvénye
 2. `/run/secrets/<KULCS>` fájlok (Docker/Kubernetes secret-mount)
 3. `.env` fájl
 
-Részletesen lásd [F02 Konfiguráció](F02-konfiguracio.md).
+Részletesen lásd [21 Konfiguráció](21-konfiguracio.md).
 
 ## Adatfolyam (egyszerűsített)
 
@@ -243,5 +243,5 @@ A dashboard külön folyamat: REST API-t és web UI-t szolgál ki, az adatbázis
 
 ---
 
-*Előző fejezet: [F03 Üzemeltetés](F03-uzemeltetes.md)*
-*Következő fejezet: [F05 Csatornák konfigurálása](F05-csatornak.md) (hamarosan)*
+*Előző fejezet: [22 - Üzemeltetés](22-uzemeltetes.md)*
+*Következő fejezet: [24 - Csatornák konfigurálása](24-csatornak.md)*

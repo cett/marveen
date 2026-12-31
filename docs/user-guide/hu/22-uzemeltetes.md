@@ -1,4 +1,4 @@
-# F03 Üzemeltetés
+# 22 - Üzemeltetés
 
 ## Szolgáltatások indítása és leállítása
 
@@ -207,7 +207,7 @@ bash scripts/agent-api.sh --token operator PUT /api/v1/admin/channel-bindings '{
 - A kötés nélküli forrás a `default` tenanthez tartozik: tenant-skill nem használható hozzá.
 - Az ágens által egy tenant kérésének kiszolgálása közben küldött üzenet megkapja a tenant bélyegét, így a koordinátor delegálása a fogadó ágenshez is elviszi. Az ilyen üzenetet az adott tenant dashboard-felhasználói és az adminok látják, más tenant nem.
 - Az ágensnek engedélyezettnek kell lennie a tenantnál (vagy annak főágensének), a tenant nem lehet letiltva; különben a forrás "ismeretlen", és tenant-skill nem használható.
-- Az ütemezett feladat a tenantját a saját sorában hordozza (`schedules.tenant_id`, hiányában `default`), nem csevegés-kötésben: a hook a feladat promptjából olvassa. A feladat ágensének ki kell szolgálnia ezt a tenantot. Az ütemezés API ezt létrehozáskor és szerkesztéskor kikényszeríti, a futtató pedig minden ütemben újra ellenőrzi, és nem tüzeli azt a feladatot, amelynek a párosa megtörött (futási előzmény: `skipped_tenant_mismatch`); lásd F07, "Ütemezett feladatok tenant-tulajdonlása".
+- Az ütemezett feladat a tenantját a saját sorában hordozza (`schedules.tenant_id`, hiányában `default`), nem csevegés-kötésben: a hook a feladat promptjából olvassa. A feladat ágensének ki kell szolgálnia ezt a tenantot. Az ütemezés API ezt létrehozáskor és szerkesztéskor kikényszeríti, a futtató pedig minden ütemben újra ellenőrzi, és nem tüzeli azt a feladatot, amelynek a párosa megtörött (futási előzmény: `skipped_tenant_mismatch`); lásd 26, "Ütemezett feladatok tenant-tulajdonlása".
 - Kötés módosítása vagy törlése, ágens letiltása egy tenantnál, tenant letiltása vagy a főágens cseréje azonnal törli az érintett kontextust; a tenant-skillek a következő promptig tiltottak, amíg az újra nem oldja a forrást.
 - Fail-closed: hiányzó tábla, adatbázis-hiba, elavult kontextus (`TENANT_CONTEXT_MAX_AGE_SECONDS`) vagy kapu-hiba esetén a tenant-skill tiltott. A prompt-hook elutasítja a promptot, ha nem tudja rögzíteni a kontextust. Táblát sosem hoz létre: az `agent_tenant_context`-et a 0065 migráció birtokolja, ezért a dashboardnak előbb migrálnia kell.
 
@@ -236,7 +236,7 @@ Korlátok: ez a tenant-skillek **használatát** kényszeríti ki, a shell oldal
 
 ### Alapcsomag egy meglévő tenantra
 
-Az alapcsomag (egy napi összefoglaló ütemezett feladat, részletek: F07 "Tenant alapcsomag") magától csak az azt bevezető kiadás után létrehozott tenantnál jön létre (lásd F07 "Tenant alapcsomag", automatikus létrehozás); a már meglévő tenant nem kapja meg automatikusan. Ezeknél és javításhoz az admin kéri, tenantonként, bármikor; a kérés idempotens, ismétlése sosem ír felül semmit. A dashboardon a Tenantok fül **Alapcsomag** gombja végzi, API-n:
+Az alapcsomag (egy napi összefoglaló ütemezett feladat, részletek: 26 "Tenant alapcsomag") magától csak az azt bevezető kiadás után létrehozott tenantnál jön létre (lásd 26 "Tenant alapcsomag", automatikus létrehozás); a már meglévő tenant nem kapja meg automatikusan. Ezeknél és javításhoz az admin kéri, tenantonként, bármikor; a kérés idempotens, ismétlése sosem ír felül semmit. A dashboardon a Tenantok fül **Alapcsomag** gombja végzi, API-n:
 
 ```bash
 bash scripts/agent-api.sh --token operator POST /api/v1/admin/tenants/<tenant>/starter-pack '{"agent_id":"<ágens>"}'
@@ -354,7 +354,7 @@ Az archívum a `backups/` könyvtárba kerül (`claudeclaw-YYYYMMDD-HHMMSS.tar.g
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd F07, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
+A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd 26, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
 
 ### Az archívum tartalma
 
@@ -570,15 +570,15 @@ Az érzékeny fájlok jogosultságai:
 | `~/.claude/channels/*/.env` | `0600` | Csatorna bot tokenek |
 | `~/.claude/channels/*/access.json` | `0644` | Párosítási állapot (nem titkos) |
 
-A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem kerülnek plaintext fájlba (lásd F02 Konfiguráció, Vault szekció).
+A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem kerülnek plaintext fájlba (lásd 21 Konfiguráció, Vault szekció).
 
 **Hálózati kitettség:** alapértelmezetten a dashboard csak a loopback interfészre köt (`WEB_HOST=127.0.0.1`). Ha hálózatról is elérhetővé teszed (`WEB_HOST=0.0.0.0`), állíts be erős Bearer tokent, és helyezd fordított proxy mögé HTTPS-sel.
 
 ## Több gépen / multi-node
 
-Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd F06 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
+Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd 26 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
 
 ---
 
-*Előző fejezet: [F02 Konfiguráció](F02-konfiguracio.md)*
-*Következő fejezet: F04 Csatornák konfigurálása (hamarosan)*
+*Előző fejezet: [21 - Konfiguráció](21-konfiguracio.md)*
+*Következő fejezet: [23 - Architektúra](23-architektura.md)*

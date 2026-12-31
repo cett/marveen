@@ -1,4 +1,4 @@
-# F05 Channel configuration
+# 24 - Channel configuration
 
 The system supports three channel types: **Telegram**, **Slack**, and **Discord**. Only one channel can be active at a time, set by the `CHANNEL_PROVIDER` value (`telegram`, `slack`, or `discord`).
 
@@ -226,5 +226,5 @@ Check that the bot is running (`launchctl list | grep <agent-id>` / `systemctl -
 
 ---
 
-*Previous: [F04 Architecture](F04-architecture.md)*
-*Next: F06 MCP connectors (coming soon)*
+*Previous: [23 - Architecture](23-architecture.md)*
+*Next: [25 - MCP connectors](25-mcp.md)*

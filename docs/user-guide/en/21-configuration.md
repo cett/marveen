@@ -1,4 +1,4 @@
-# F02 Configuration
+# 21 - Configuration
 
 ## Overview
 
@@ -20,7 +20,7 @@ The `.env` file lives in the install directory with `0600` permissions (owner-re
 # Channel type: telegram | slack | discord
 CHANNEL_PROVIDER=telegram
 
-# Bot credentials (channel-specific — see F04 Channels)
+# Bot credentials (channel-specific — see 24 Channels)
 TELEGRAM_BOT_TOKEN=...
 # SLACK_BOT_TOKEN=...
 # SLACK_APP_TOKEN=...
@@ -327,5 +327,5 @@ Changes made on the dashboard Settings page go into the `system_config` database
 
 ---
 
-*Previous: [F01 Installation](F01-installation.md)*  
-*Next: F03 Operations (coming soon)*
+*Previous: [20 - Installation](20-installation.md)*  
+*Next: [22 - Operations](22-operations.md)*

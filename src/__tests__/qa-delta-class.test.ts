@@ -112,7 +112,7 @@ describe('classifyPath', () => {
     ['docs/schema.json', 'src'],
     ['docs/notes', 'src'],
     ['docs/api-deprecation-policy.md', 'docs'],
-    ['docs/fork-guide/setup.md', 'docs'],
+    ['docs/user-guide/setup.md', 'docs'],
     ['docs/img/diagram.png', 'docs'],
     ['docs/img/diagram.SVG', 'docs'],
     ['docs/plain.txt', 'docs'],

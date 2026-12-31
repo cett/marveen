@@ -15,6 +15,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Guides
+
+- The installation and operations guide is merged into the user guide: its eight chapters are now `docs/user-guide/{en,hu}/19-26-*.md`, numbered on from chapter 18, and the dashboard help lists them in their own group. The old `#help/fork-guide/...` and `/api/docs/fork-guide/...` addresses are gone and the API answers them with `400` (invalid doc path).
+
 ### Repo cleanup
 
 - Removed unused scripts, configs and assets (manual helpers, the gitnexus autorebuild helper, `knip.json`, a gallery page, the memory heartbeat meta-template), the one-off migration and backfill tools, and the Windows installer (`install-windows.ps1`, WSL2 path, not supported). The dashboard no longer copies the `reggeli-napindito` task at its start; an existing install keeps its live task.

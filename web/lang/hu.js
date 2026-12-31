@@ -22,7 +22,7 @@ window._i18n.hu = {
   'help.load_error':          'A súgó-fejezet betöltése nem sikerült.',
   'nav.help':                 'Súgó',
   'help.index.user_guide_heading':   'Felhasználói kézikönyv',
-  'help.index.fork_guide_heading':   'Telepítési és üzemeltetési kézikönyv',
+  'help.index.technical_heading':    'Telepítési és üzemeltetési kézikönyv',
   'help.nav.prev':            'Előző',
   'help.nav.next':            'Következő',
   'help.nav.toc':             'Tartalomjegyzék',

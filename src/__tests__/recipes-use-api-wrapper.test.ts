@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const ROOT = join(__dirname, '..', '..')
-const SCAN_DIRS = ['templates', 'seed-skills', 'seed-scheduled-tasks', 'scheduled-tasks', 'skills', 'docs/fork-guide', 'docs/user-guide']
+const SCAN_DIRS = ['templates', 'seed-skills', 'seed-scheduled-tasks', 'scheduled-tasks', 'skills', 'docs/user-guide']
 const TEXT_EXT = /\.(md|json|sh|py|template)$/
 // Each pattern is a recipe that sends a credential through argv or builds the header by hand.
 const FORBIDDEN: Array<{ name: string; re: RegExp }> = [

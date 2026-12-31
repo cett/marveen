@@ -271,7 +271,7 @@ A piszkozat addig beleszámít a tenant 20 jóváhagyásra váró feladatot enge
 
 Az összefoglaló csatornaüzenete csak Telegramon, a tenant saját csevegéseibe megy. Címzett az, akire egyszerre igaz, hogy
 
-- van a tenant és a feladat ágense számára létrehozott Telegram csatorna-kötése (lásd [F03 - Üzemeltetés](../../fork-guide/hu/F03-uzemeltetes.md#tenant-skill-kapu)),
+- van a tenant és a feladat ágense számára létrehozott Telegram csatorna-kötése (lásd [22 - Üzemeltetés](22-uzemeltetes.md#tenant-skill-kapu)),
 - a kötés magánbeszélgetés (a csoportos csevegések kimaradnak), és
 - ugyanez a csevegés az ágens Telegram engedélyezett listáján is szerepel.
 
