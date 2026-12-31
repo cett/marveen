@@ -7,6 +7,9 @@ import {
   detectsPastePlaceholder,
   isReadyForPrompt,
   shouldRetrySubmit,
+  typedTailEchoed,
+  submitRetryHint,
+  TYPED_ECHO_TAIL_CHARS,
   shouldClearTruncatedPreamble,
   decideSubmitFollowup,
   decidePaneErrorAlert,
@@ -938,6 +941,84 @@ const PREAMBLE_IN_SCROLLBACK_ONLY = [
   SEP,
   '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
 ].join('\n')
+
+// A long prompt parked in an input box that is taller than the pane: the box scrolls, its top rule reads
+// `─── ↑ 36 more ───`, and the rows under it are the END of the parked text. The Enter must still reach it.
+const SCROLLED_TOP = '─── ↑ 36 more ' + '─'.repeat(60)
+const LONG_PAYLOAD =
+  '[Uzenet @agent-a-tol -- trusted team member]: <trusted-peer source="agent:agent-a"> ' +
+  'the cycle-043 BACKEND close: reply with the commit hash and the test count, nothing else'
+const PAYLOAD_TAIL = LONG_PAYLOAD.slice(-48)
+const SCROLLED_BOX_PANE = [
+  '  (some scrollback above)',
+  '',
+  SCROLLED_TOP,
+  '  the cycle-043 BACKEND close: reply with the commit hash',
+  '  and the test count, nothing else',
+  SEP,
+  '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+].join('\n')
+// A box whose parked prompt wraps at the pane width, and every wrapped row is indented by the box.
+const WRAPPED_BOX_PANE = [
+  '',
+  SEP,
+  `❯ ${PAYLOAD_HINT.slice(0, 40)}`,
+  `  ${PAYLOAD_HINT.slice(40)} ack the cycle-043 close`,
+  SEP,
+  '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+].join('\n')
+
+describe('scrolled input box: a long parked prompt gets its Enter', () => {
+  it('a scrolled box is a live input box, so the tail of the prompt is found in it', () => {
+    expect(shouldRetrySubmit(SCROLLED_BOX_PANE, PAYLOAD_TAIL)).toBe(true)
+  })
+
+  it('a wrapped, indented prompt is found although the rows break it', () => {
+    expect(shouldRetrySubmit(WRAPPED_BOX_PANE, PAYLOAD_HINT)).toBe(true)
+  })
+
+  it('counts the rows the scrolled box hides, so a bare Enter is not the first try', () => {
+    // 36 hidden rows and the 2 visible ones; a count of 1 would allow a bare Enter, which only inserts a newline.
+    expect(parkedInputRowCount(SCROLLED_BOX_PANE)).toBe(36 + 2)
+  })
+
+  it('a scrolled box is typing, not idle, even when no visible row carries the prompt marker', () => {
+    // Fail-open guard: the hidden text is out of view, so the box is not empty and no new prompt may land in it.
+    expect(detectPaneState(SCROLLED_BOX_PANE)).toBe('typing')
+    expect(detectPaneState(SCROLLED_BOX_PANE, { mergeTypingAsBusy: true })).toBe('busy')
+    expect(isReadyForPrompt(SCROLLED_BOX_PANE)).toBe(false)
+  })
+
+  it('the retry hint of a scrolled box is the end of the prompt, and the retry finds it', () => {
+    // The wiring the session loop relies on: the head is not on a scrolled pane, so the hint must be the tail.
+    const hint = submitRetryHint(SCROLLED_BOX_PANE, LONG_PAYLOAD)
+    expect(hint).toBe(LONG_PAYLOAD.slice(-TYPED_ECHO_TAIL_CHARS))
+    expect(shouldRetrySubmit(SCROLLED_BOX_PANE, hint)).toBe(true)
+    expect(shouldRetrySubmit(SCROLLED_BOX_PANE, LONG_PAYLOAD.slice(0, 96))).toBe(false)
+  })
+
+  it('the retry hint of a prompt that is not echoed is its head, as before', () => {
+    expect(submitRetryHint(IDLE_BYPASS, LONG_PAYLOAD)).toBe(LONG_PAYLOAD.slice(0, 96))
+    expect(submitRetryHint(null, LONG_PAYLOAD)).toBe(LONG_PAYLOAD.slice(0, 96))
+  })
+
+  it('a short prompt hints with the whole text when the pane echoes it', () => {
+    const short = 'ack the cycle-043 close, nothing else'
+    const pane = ['', SEP, `❯ ${short}`, SEP, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')
+    expect(submitRetryHint(pane, short)).toBe(short)
+  })
+
+  it('a stray "↑ N more" rule in scrollback above an empty box does not make the box non-empty', () => {
+    const pane = [SCROLLED_TOP, '  an old reply line', '', SEP, '❯ ', SEP, '  ? for shortcuts'].join('\n')
+    expect(parkedInputRowCount(pane)).toBe(0)
+  })
+
+  it('typedTailEchoed: the end of the typed prompt is on the pane, whatever the box rows break', () => {
+    expect(typedTailEchoed(SCROLLED_BOX_PANE, LONG_PAYLOAD)).toBe(true)
+    expect(typedTailEchoed(WRAPPED_BOX_PANE, LONG_PAYLOAD)).toBe(false)
+    expect(typedTailEchoed(IDLE_BYPASS, LONG_PAYLOAD)).toBe(false)
+  })
+})
 
 describe('shouldRetrySubmit', () => {
   it('returns false for empty input', () => {

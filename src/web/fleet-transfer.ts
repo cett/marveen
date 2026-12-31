@@ -1729,6 +1729,59 @@ export interface ImportFleetOptions {
   actor?: string
 }
 
+// kanban_cards.parent_id is a foreign key, checked at every insert, and the restore is one transaction: a child written
+// before its parent rolled the whole restore back. An honest export can hold that order (a card can be moved under a
+// younger one), so a parent goes in before its children, whatever the order of the file. A parent that is neither in
+// the file nor already on this host, and every link of a cycle of parents (a card that is its own parent too), goes in
+// without a parent. The card itself always goes in. `onHost` holds the parent ids already in the database.
+export function orderKanbanCardsForImport<T extends { id: unknown; parent_id?: unknown }>(
+  cards: readonly T[],
+  onHost: ReadonlySet<string>,
+): { cards: Array<T & { parent_id: string | null }>; withoutParent: string[] } {
+  const byId = new Map<string, T>()
+  for (const card of cards) {
+    // The first of two rows with one id is the one the insert keeps.
+    const id = String(card.id)
+    if (!byId.has(id)) byId.set(id, card)
+  }
+  const parents = new Map<string, string | null>()
+  for (const [id, card] of byId) {
+    const parent = card.parent_id == null || card.parent_id === '' ? null : String(card.parent_id)
+    parents.set(id, parent !== null && (byId.has(parent) || onHost.has(parent)) ? parent : null)
+  }
+  // Walk up from every card once. Meeting a card of the same walk again closes a cycle: the cards from there on are cut.
+  const walked = new Set<string>()
+  for (const start of byId.keys()) {
+    const path: string[] = []
+    let id: string | null = start
+    while (id !== null && byId.has(id) && !walked.has(id)) {
+      walked.add(id)
+      path.push(id)
+      id = parents.get(id) ?? null
+    }
+    const from = id === null ? -1 : path.indexOf(id)
+    if (from >= 0) for (const cycled of path.slice(from)) parents.set(cycled, null)
+  }
+  // Each chain from a card up to its first placed ancestor is written top-down, so a parent is always written first.
+  const out: Array<T & { parent_id: string | null }> = []
+  const placed = new Set<string>()
+  for (const start of byId.keys()) {
+    const chain: string[] = []
+    for (let id: string | null = start; id !== null && byId.has(id) && !placed.has(id); id = parents.get(id) ?? null) {
+      placed.add(id)
+      chain.push(id)
+    }
+    for (const id of chain.reverse()) {
+      const card = byId.get(id)
+      if (card) out.push({ ...card, parent_id: parents.get(id) ?? null })
+    }
+  }
+  const withoutParent = [...byId.values()]
+    .filter((card) => card.parent_id != null && card.parent_id !== '' && parents.get(String(card.id)) === null)
+    .map((card) => String(card.id))
+  return { cards: out, withoutParent }
+}
+
 export async function importFleet(
   rawBody: string,
   options: ImportFleetOptions,
@@ -2067,7 +2120,7 @@ async function runImportFleet(
         return true
       }), tx)
 
-      await importFleetRows('kanban_cards', (fleet.kanban?.cards ?? []).filter((card) => {
+      const cardRows = (fleet.kanban?.cards ?? []).filter((card) => {
         const c = card as any
         if (!c.id || !c.title || !c.status || !c.priority || c.sort_order == null
           || breaksTableRules(c, ['created_at', 'updated_at'], {
@@ -2078,7 +2131,20 @@ async function runImportFleet(
         }
         clearUnusablePhaseProgress(c)
         return true
-      }), tx)
+      })
+      // Parents first, whatever the order of the file (see orderKanbanCardsForImport).
+      const parentIds = new Set<string>()
+      for (const c of cardRows) {
+        const p = (c as any).parent_id
+        if (p != null && p !== '') parentIds.add(String(p))
+      }
+      const onHost = new Set<string>()
+      for (const pid of parentIds) if (await fleetRowIdExists('kanban_cards', pid, tx)) onHost.add(pid)
+      const cardPlan = orderKanbanCardsForImport(cardRows as Array<{ id: unknown; parent_id?: unknown }>, onHost)
+      if (cardPlan.withoutParent.length > 0) {
+        logger.warn({ cardIds: cardPlan.withoutParent }, 'Fleet import: kanban cards written without their parent, it is not on this host or the parents form a cycle')
+      }
+      await importFleetRows('kanban_cards', cardPlan.cards, tx)
 
       // kanban comments (idempotent: card_id + content)
       await importFleetRows('kanban_comments', (fleet.kanban?.comments ?? []).filter((comment) => {

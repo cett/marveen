@@ -77,8 +77,10 @@ const USAGE_LIMIT_LINES_ABOVE_BOX = 5
 // "session limit" variant observed in production (2026-08-08):
 //   "You hit your session limit · resets 5:50pm"
 // The original regex only covered "usage limit"; "session" was missing.
+// "hit your weekly limit" and "hit your 5-hour limit" are the wordings the CLI
+// draws on the pane for the weekly and the 5-hour quota; they were missing too.
 const USAGE_LIMIT_RX =
-  /(usage limit reached|reached your usage limit|hit (?:your|the) (?:session|usage) limit|usage limit (?:will )?reset|limit will reset at|\d+-hour limit reached|upgrade to increase your usage limit)/i
+  /(usage limit reached|reached your usage limit|hit (?:your|the) (?:session|usage|weekly|\d+-hour) limit|usage limit (?:will )?reset|limit will reset at|\d+-hour limit reached|upgrade to increase your usage limit)/i
 
 /**
  * True when the live pane shows a Claude *plan usage-limit* banner (not a

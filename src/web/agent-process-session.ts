@@ -4,7 +4,7 @@ import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { CHANNEL_PROVIDER } from '../config.js'
 import { logger } from '../logger.js'
 import { notifyChannel } from '../notify.js'
-import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion } from '../pane-state.js'
+import { decideSubmitFollowup, detectPaneState, detectsExternalImportsDialog, detectsPastePlaceholder, idleConsideringDimGhost, paneLooksIdle, paneShowsContextSaturation, parkedClearSequence, parkedInputRowCount, parkedInputText, shouldClearTruncatedPreamble, stripGhostSuggestion, submitRetryHint, scrolledBoxHiddenRows, paneBoxScrolled } from '../pane-state.js'
 import { makeLazyBinResolver, tmuxBin } from '../platform.js'
 import { agentDir, readAgentChannelProvider, readAgentRemoteHost } from './agent-config.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -516,10 +516,11 @@ export async function sendPromptToSession(
   //     ('clear-and-resend'). The same Ctrl-C path also clears an expanded
   //     multi-row verbatim buffer that a plain Enter cannot submit, so a
   //     resend that itself parks is re-cleared and retried until it lands.
-  const payloadHint = oneLine.slice(0, Math.min(oneLine.length, 96))
   for (let attempt = 0; ; attempt++) {
     await delay(SUBMIT_RETRY_POLL_MS)
     const pane = capturePane(session, host)
+    // A scrolled input box shows only the end of a long prompt, so the hint is the end then (see submitRetryHint).
+    const payloadHint = submitRetryHint(pane, oneLine)
     const action = decideSubmitFollowup(pane, payloadHint, attempt, SUBMIT_RETRY_MAX_ATTEMPTS)
     if (action === 'done') break
     if (action === 'give-up') {
@@ -527,6 +528,13 @@ export async function sendPromptToSession(
       break
     }
     if (action === 'clear-and-resend') {
+      // A scrolled box: Ctrl-C empties the whole box, including its hidden top, which may be a human's draft. Only the
+      // own prompt's Enter and a ledger-backed requeue may act there, so give up and leave the stub to the stuck-input
+      // recovery (its Enter does not submit a stub, so a retry-Enter would not help either).
+      if (pane != null && paneBoxScrolled(pane)) {
+        logger.warn({ session, attempt }, 'sendPromptToSession: paste placeholder in a scrolled box -- not cleared (Ctrl-C would empty the hidden top too), giving up')
+        break
+      }
       // Placeholder confirmed in the pane (box non-empty, not busy), so the
       // Ctrl-C in discardPlaceholderBuffer is safe. Clear it, then replay the
       // chunk stream. The loop re-samples on the next iteration and will keep
@@ -872,6 +880,25 @@ export async function clearStaleParkedInput(session: string, host: string | null
       logger.debug({ session, ...redactParkedForLog(parked), fails }, 'message-router: main-agent parked input -- left untouched')
     }
     unwedgeAttempts.set(key, { last: nowMs, sig: parked, fails, escalated })
+    return false
+  }
+
+  // A box scrolled out of view ("↑ N more" on its top rule): the clear keys reach only the visible rows, so a clear would
+  // strip a fragment and leave the rest parked. Do not clear. Count it as a failed attempt and alert the operator once
+  // after the usual threshold, the same as a box that resists the clear. The caller then falls back to a bare Enter.
+  if (scrolledBoxHiddenRows(a) > 0) {
+    const fails = (prev && prev.sig === parked ? prev.fails : 0) + 1
+    let escalated = !!(prev && prev.sig === parked && prev.escalated)
+    if (!escalated && fails >= SUBAGENT_PARKED_ESCALATE_AFTER) {
+      const preview = parked.slice(0, 80).replace(/[<>&]/g, ' ')
+      notifyChannel(
+        `⚠️ Egy sub-agent (${session}) input-mezeje gorgetett, rejtett sorokkal, es az auto-tisztitas nem nyul hozza. ` +
+        `Lehet kezi beavatkozas kell. Reszlet: "${preview}"`,
+      ).catch(() => { /* notify is best-effort */ })
+      escalated = true
+    }
+    unwedgeAttempts.set(key, { last: nowMs, sig: parked, fails, escalated })
+    logger.warn({ session, ...redactParkedForLog(parked), fails }, 'message-router: parked input in a scrolled sub-agent box -- not cleared')
     return false
   }
 

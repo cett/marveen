@@ -180,6 +180,15 @@ function measureContext(workingDir: string, configDir: string | undefined, sessi
     try {
       const entry = JSON.parse(line)
       parsed++
+      // A compaction written after the last usage line ends the reading. Until the next turn's usage the session holds
+      // the compacted context, so the boundary's postTokens is its size, or null (unmeasurable) when it has none. The
+      // pre-compaction usage would read near 100% against the compaction point the same boundary sets.
+      if (entry?.type === 'system' && entry?.subtype === 'compact_boundary') {
+        const post = Number(entry?.compactMetadata?.postTokens)
+        return Number.isFinite(post) && post > 0
+          ? { tokens: post, unmeasurableReason: null }
+          : unmeasurable('compaction boundary without postTokens')
+      }
       const total = contextTokensOfEntry(entry)
       if (total > 0) return { tokens: total, unmeasurableReason: null }
     } catch { /* skip malformed JSON line */ }

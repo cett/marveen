@@ -243,7 +243,10 @@ export function detectsPastePlaceholder(pane: string): boolean {
 
 // Input-box separator lines are made of U+2500 BOX DRAWINGS LIGHT
 // HORIZONTAL. At least 10 in a run to ignore stray `-` glyphs.
-const BOX_SEP_RX = /^─{10,}/
+// An input box taller than the pane scrolls, and its top rule then reads `─── ↑ 36 more ───`.
+// The rows under that rule are the end of the parked text, so the rule is a box separator too.
+const SCROLLED_BOX_TOP_RX = /^─+ ↑ (\d+) more ─/
+const BOX_SEP_RX = /^─{10,}|^─+ ↑ \d+ more ─/
 
 // Prompt line inside the input box. `❯` followed by at least one
 // horizontal whitespace and then a non-whitespace character means the
@@ -787,7 +790,9 @@ export function detectPaneState(
       // path this guards. 'busy' is the honest answer: input IS waiting, it
       // just isn't ours to submit. See QUEUED_MESSAGES_HINT_RX.
       if (inputLines.some(l => QUEUED_MESSAGES_HINT_RX.test(l))) return 'busy'
-      if (inputLines.some(l => PARKED_INPUT_RX.test(l))) {
+      // A scrolled box holds text that is out of view ("↑ N more"), so it is never an empty box, even when no visible
+      // row carries the prompt marker. An idle reading here would let a new prompt land in parked text.
+      if (SCROLLED_BOX_TOP_RX.test(lines[topSep]) || inputLines.some(l => PARKED_INPUT_RX.test(l))) {
         return opts.mergeTypingAsBusy ? 'busy' : 'typing'
       }
     }
@@ -852,7 +857,7 @@ export function idleConsideringDimGhost(plain: string, dimStripped: string | nul
 // Anchor on the LAST TWO box separators (/^\u2500{10,}/) and treat the span
 // between them as the input box ONLY when its first non-empty row starts with
 // the \u276F prompt -- otherwise a pair of scrollback rules would be mis-read.
-function liveInputBoxFooterless(lines: string[]): string | null {
+function liveInputBoxFooterless(lines: string[]): { topSep: number; bottomSep: number } | null {
   const seps: number[] = []
   for (let i = 0; i < lines.length; i++) {
     if (BOX_SEP_RX.test(lines[i])) seps.push(i)
@@ -860,13 +865,13 @@ function liveInputBoxFooterless(lines: string[]): string | null {
   if (seps.length < 2) return null
   const topSep = seps[seps.length - 2]
   const bottomSep = seps[seps.length - 1]
-  const inner = lines.slice(topSep + 1, bottomSep)
-  const firstNonEmpty = inner.find(l => l.trim().length > 0)
+  const firstNonEmpty = lines.slice(topSep + 1, bottomSep).find(l => l.trim().length > 0)
   if (firstNonEmpty == null || !/^\s*\u276F/.test(firstNonEmpty)) return null
-  return inner.join('\n')
+  return { topSep, bottomSep }
 }
 
-function liveInputBox(pane: string): string | null {
+// The line numbers of the live input box: its top and bottom separators. Null when there is no box.
+function liveInputBoxBounds(pane: string): { topSep: number; bottomSep: number } | null {
   const lines = pane.split('\n')
   const footerIdx = lines.findIndex(l => IDLE_FOOTER_RX.test(l))
   if (footerIdx < 0) return liveInputBoxFooterless(lines)
@@ -880,7 +885,13 @@ function liveInputBox(pane: string): string | null {
     if (BOX_SEP_RX.test(lines[i])) { topSep = i; break }
   }
   if (topSep < 0) return null
-  return lines.slice(topSep + 1, bottomSep).join('\n')
+  return { topSep, bottomSep }
+}
+
+function liveInputBox(pane: string): string | null {
+  const bounds = liveInputBoxBounds(pane)
+  if (bounds == null) return null
+  return pane.split('\n').slice(bounds.topSep + 1, bounds.bottomSep).join('\n')
 }
 
 // Marker strings from prompt-safety.ts preambles. We do NOT import them
@@ -997,8 +1008,10 @@ export function shouldRetrySubmit(
   const rawMin = opts.minHintChars
   const safeMin = typeof rawMin === 'number' && Number.isFinite(rawMin) ? rawMin : 16
   const minHint = Math.max(safeMin, 1)
-  if (payloadHint.length < minHint) return false
-  return inputBox.includes(payloadHint)
+  // Whitespace removed on both sides: the box wraps the text at the pane width and indents every wrapped row.
+  const hintFlat = payloadHint.replace(/\s+/g, '')
+  if (hintFlat.length < minHint) return false
+  return inputBox.replace(/\s+/g, '').includes(hintFlat)
 }
 
 /**
@@ -1032,6 +1045,8 @@ export function shouldClearTruncatedPreamble(pane: string): boolean {
   if (!pane) return false
   const inputBox = liveInputBox(pane)
   if (inputBox == null) return false
+  // A scrolled box (its head is out of view) may hold a human's draft that quotes a preamble: never a clear.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
 
   const hasPreamble =
     TRUSTED_PREAMBLE_MARKER.test(inputBox) ||
@@ -1284,6 +1299,9 @@ export function parkedChannelInput(pane: string): ParkedChannelInput | null {
   if (box == null) return null
   const flat = box.replace(/\s+/g, ' ').trim()
   if (!/<channel\s+source="plugin:/.test(flat)) return null // human draft -> not ours
+  // A scrolled box shows the END of its text: a channel block visible in it may be a quote inside a human draft
+  // whose real start is out of view. Not ours to re-inject (see MACHINE_ORIGIN_PREFIXES).
+  if (scrolledBoxHiddenRows(pane) > 0) return null
   const m = flat.match(/<channel\s+source="plugin:[^"]*"[^>]*>.*?<\/channel>/)
   if (!m) return { complete: false, block: null, chatId: null } // opening tag only -> truncated
   const block = m[0]
@@ -1319,6 +1337,10 @@ export function parkedInputText(pane: string): string | null {
 // hard-restart a wedged pane) without risking a human's work-in-progress.
 // Anchored to the box START on purpose: a human draft that merely QUOTES a
 // wrapper deeper in the text stays protected.
+// These prefixes are checked against the START of the parked text only. In a scrolled box (see scrolledBoxHiddenRows)
+// the first visible row is not the start, so they are not checked there at all: a human draft whose visible first row
+// reads like a notice is not a notice. The unanchored markers below do not apply to a scrolled box either: a scrolled box
+// is neither a tick nor a machine origin, whatever it quotes (see parkedMachineOriginInput and parkedScheduledTaskInput).
 const MACHINE_ORIGIN_PREFIXES = [
   /^SCHEDULED TASK NOTICE/,
   /^<scheduled-task[\s>]/,
@@ -1343,7 +1365,8 @@ const MACHINE_ORIGIN_PREFIXES = [
 // like "SCHEDULED TASK NOTICE", which someone may legitimately type while
 // discussing the system. That distinction is why the list above is anchored and
 // this one is not; the human-draft fixtures in parked-machine-input.test.ts
-// guard it.
+// guard it. None of these markers counts in a scrolled box, anchored or not:
+// its visible part may be a quote inside a draft.
 const MACHINE_ORIGIN_TRUNCATED_MARKERS = [
   /<\/scheduled-task>/,
   /is one of YOUR OWN scheduled tasks/,
@@ -1355,6 +1378,8 @@ const MACHINE_ORIGIN_TRUNCATED_MARKERS = [
 export function parkedMachineOriginInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
+  // A scrolled box: a marker in its visible part may be quoted inside a human draft whose start is out of view. Not origin.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
   return MACHINE_ORIGIN_PREFIXES.some((rx) => rx.test(flat))
     || MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
 }
@@ -1369,8 +1394,10 @@ export function parkedMachineOriginInput(pane: string): boolean {
 export function parkedScheduledTaskInput(pane: string): boolean {
   const flat = parkedInputText(pane)
   if (flat == null) return false
+  // A scrolled box: its start is out of view, so a tick marker in its visible part may be quoted in a human draft. Not a tick.
+  if (scrolledBoxHiddenRows(pane) > 0) return false
   if (/^SCHEDULED TASK NOTICE/.test(flat) || /^<scheduled-task[\s>]/.test(flat)) return true
-  // Head dropped by the TUI -- see MACHINE_ORIGIN_TRUNCATED_MARKERS. Clear-only
+  // Head dropped by the TUI, with no scroll rule above it -- see MACHINE_ORIGIN_TRUNCATED_MARKERS. Clear-only
   // is exactly as safe here as for an intact tick: the instruction is already
   // corrupted by the truncation, and the next schedule fire re-delivers it.
   return MACHINE_ORIGIN_TRUNCATED_MARKERS.some((rx) => rx.test(flat))
@@ -1427,7 +1454,37 @@ export function parkedClearSequence(rowCount: number): string[] {
 // prompt marker; an empty box (`❯ ` only) or no box at all -> 0. Pure: no
 // tmux, only the captured text.
 export function parkedInputRowCount(pane: string): number {
-  return parkedInputRows(pane).length
+  return parkedInputRows(pane).length + scrolledBoxHiddenRows(pane)
+}
+
+// The rows a scrolled input box says it hides above its visible tail (`─── ↑ 36 more ───`); 0 for any other box.
+export function scrolledBoxHiddenRows(pane: string): number {
+  const bounds = liveInputBoxBounds(pane)
+  if (bounds == null) return 0
+  return Number(SCROLLED_BOX_TOP_RX.exec(pane.split('\n')[bounds.topSep])?.[1] ?? 0)
+}
+
+// True when the box's top is out of view ("↑ N more"): its start cannot be verified, so no automation may clear or re-send
+// from it (see decideStuckInputAction). Only the head-lost requeue is exempt: its text comes back from the ledger.
+export function paneBoxScrolled(pane: string): boolean {
+  return scrolledBoxHiddenRows(pane) > 0
+}
+
+// How many characters of the end of a typed prompt the submit retry looks for: a scrolled box shows only that end.
+export const TYPED_ECHO_TAIL_CHARS = 48
+
+// True when the end of the typed text is on the pane (whitespace-insensitive). Used to pick the tail as the
+// retry's hint, because the head of a long prompt is not on the pane once its box has scrolled.
+export function typedTailEchoed(pane: string | null, text: string): boolean {
+  const tail = text.slice(-TYPED_ECHO_TAIL_CHARS).replace(/\s+/g, '')
+  if (tail.length === 0 || !pane) return false
+  return pane.replace(/\s+/g, '').includes(tail)
+}
+
+// The text the submit retry looks for in the pane: the end of the typed prompt when the pane shows it (a scrolled box
+// shows only that end), else its first 96 characters, as before.
+export function submitRetryHint(pane: string | null, oneLine: string): string {
+  return typedTailEchoed(pane, oneLine) ? oneLine.slice(-TYPED_ECHO_TAIL_CHARS) : oneLine.slice(0, Math.min(oneLine.length, 96))
 }
 
 // The non-empty rows of the live input box, each trimmed and without the leading prompt marker (a row keeps its
@@ -1626,6 +1683,15 @@ export interface StuckInputActionFacts {
   headLostMatch?: 'unique' | 'ambiguous' | 'none'
   /** The requeue budget of the matched message is not spent (one requeue per message id). Omit = spent. */
   requeueBudgetLeft?: boolean
+  /** paneBoxScrolled(pane): the box's top is out of view. Nothing clears or re-sends from it, except clear-requeue. */
+  scrolled?: boolean
+}
+
+// The head-lost requeue: a box that is a verbatim suffix of exactly one fresh router delivery, multi-row, with budget left.
+// Its text is read back from the ledger, so it is the one move allowed on a scrolled box.
+function isClearRequeue(f: StuckInputActionFacts): boolean {
+  return f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
+    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
 }
 
 /**
@@ -1645,6 +1711,9 @@ export interface StuckInputActionFacts {
  */
 export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputAction {
   const multiRow = f.rowCount > 1
+  // Scrolled box (top out of view): the start of the text is hidden, so no automation clears or re-sends from it. A
+  // scrolled box may hold a human's draft that quotes a machine marker. Only the ledger-backed requeue may act here.
+  if (f.scrolled) return isClearRequeue(f) ? 'clear-requeue' : 'hold'
   // Complete channel block: chat_id-safe verbatim re-inject. Multi-row is itself
   // a reason to escalate now (a plain Enter would corrupt it).
   if (f.blockComplete) {
@@ -1681,12 +1750,7 @@ export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputActi
   // and the message still lives in the ledger: clear, then requeue it, and the router re-wraps it from the DB.
   // Sub-agent sessions only (allowPlainReinject): the main session can hold a human draft and never reaches this.
   // Multi-row only (the existing hold case); a spent budget holds (the caller alerts once).
-  if (
-    f.allowPlainReinject && f.hasPlainText && !f.blockTruncated && f.rowCount > 1
-    && f.headLostMatch === 'unique' && f.requeueBudgetLeft === true
-  ) {
-    return 'clear-requeue'
-  }
+  if (isClearRequeue(f)) return 'clear-requeue'
   // Truncated safety preamble: clear only (never re-inject a stale preamble).
   if (f.truncatedPreamble && f.escalate) return 'clear-preamble'
   // Truncated <channel> block: hold a multi-row (Enter would corrupt; re-inject
@@ -1705,6 +1769,9 @@ export function decideStuckInputAction(f: StuckInputActionFacts): StuckInputActi
 // incident: parked multi-row scheduled-task -> hold + 'typing' deferred both
 // the stuck-input hard restart AND the keepalive-staleness respawn).
 export function parkedMainInputHasRemedy(pane: string): boolean {
+  // A scrolled box has no soft move (see decideStuckInputAction), but the hard restart must not run on it either: its
+  // start may be a human draft. Report a remedy so the restart guard defers instead of destroying that text.
+  if (paneBoxScrolled(pane)) return true
   const block = parkedChannelInput(pane)
   const facts: StuckInputActionFacts = {
     escalate: true,

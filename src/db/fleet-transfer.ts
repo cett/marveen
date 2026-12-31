@@ -82,9 +82,9 @@ const ID_TABLES = ['kanban_cards', 'labels', 'schedules', 'import_sources', 'vau
 export type FleetIdTable = typeof ID_TABLES[number]
 
 /** True when the table already has a row with this id. */
-export async function fleetRowIdExists(table: FleetIdTable, id: unknown): Promise<boolean> {
+export async function fleetRowIdExists(table: FleetIdTable, id: unknown, ops: SqlOps = dbx): Promise<boolean> {
   if (!ID_TABLES.includes(table)) throw new Error(`Fleet diff: unknown table ${String(table)}`)
-  return !!await dbx.get(`SELECT 1 FROM ${table} WHERE id = ?`, id)
+  return !!await ops.get(`SELECT 1 FROM ${table} WHERE id = ?`, id)
 }
 
 /**

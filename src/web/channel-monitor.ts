@@ -42,7 +42,7 @@ import {
   stuckInputSignature, decideStuckInputRecovery, parkedChannelInput,
   parkedInputText, shouldClearTruncatedPreamble,
   parkedInputRowCount, submitLanded, decideStuckInputAction,
-  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy,
+  parkedScheduledTaskInput, parkedMachineOriginInput, parkedMainInputHasRemedy, paneBoxScrolled,
   type StuckInputState, type StuckInputThresholds, type StuckInputAction,
   type StuckInputActionFacts,
 } from '../pane-state.js'
@@ -252,6 +252,30 @@ export function decideStuckInputRestart(
   if (restartCount >= maxConsecutive) return restartCount === maxConsecutive ? 'alert' : 'skip'
   return 'restart'
 }
+
+// The main session's input box is scrolled (its top out of view) and the soft recovery has used its whole budget: nothing
+// acts on it, and nothing would tell the operator. One alert per park episode, without the text itself. The episode
+// runs until the box is PROVEN empty (mainInputBoxProvenEmpty), not merely unparked: a busy or unreadable tick proves
+// nothing, so it does not reopen the episode. Text that changes inside one episode is still the same episode.
+export function decideScrolledParkAlert(f: {
+  parked: boolean
+  scrolled: boolean
+  attempts: number
+  maxAttempts: number
+  alerted: boolean
+}): { alert: boolean; alerted: boolean } {
+  if (!f.parked || !f.scrolled || f.attempts < f.maxAttempts) return { alert: false, alerted: f.alerted }
+  if (f.alerted) return { alert: false, alerted: true }
+  return { alert: true, alerted: true }
+}
+
+// The episode closes only on a proven-empty box.
+export function nextScrolledParkAlerted(alerted: boolean, provenEmpty: boolean): boolean {
+  return provenEmpty ? false : alerted
+}
+
+// Whether the scrolled-park alert went out in the current park episode (see decideScrolledParkAlert).
+let scrolledParkAlerted = false
 
 // Bookkeeping of the stuck-input restart ladder between ticks.
 //   count     -> restarts spent in the current spell
@@ -484,6 +508,8 @@ export async function recoverStuckInputForSession(
         ? matchDelivery(session, plainText)
         : undefined,
       machineOrigin: parkedMachineOriginInput(pane),
+      // Top of the box hidden: no clear or re-send from it (only the ledger-backed requeue), see decideStuckInputAction.
+      scrolled: paneBoxScrolled(pane),
       headLostMatch: tail == null ? 'none' : tail.kind === 'match' ? 'unique' : tail.kind,
       requeueBudgetLeft: tail?.kind === 'match' ? !requeuedMsgIds.has(tail.ledger.msgId) : false,
     }
@@ -1426,6 +1452,8 @@ function maybeRestartWedgedMainChannel(state: StuckInputState): void {
     logger.info({ session: MAIN_CHANNELS_SESSION }, 'Stuck main channel input cleared -- closing the cap alert')
     sendAlert(`✅ A ${MAIN_CHANNELS_SESSION} bemenete felszabadult: a panel tetlen es a beviteli mezo ures. A beragadt-bemenet riasztas lezarva.`)
   }
+  // A proven-empty box closes the park episode, so the next parking may alert again.
+  scrolledParkAlerted = nextScrolledParkAlerted(scrolledParkAlerted, mainInputBoxProvenEmpty(plain, dimStripped))
   if (!parked) return
   // Busy-guard: never hard-restart while the main pane is actively generating --
   // a parked <channel> block then is a busy session, not a wedge. See
@@ -1452,7 +1480,23 @@ function maybeRestartWedgedMainChannel(state: StuckInputState): void {
         : 'Stuck-input restart deferred -- parked input still recoverable or possibly a human draft',
     )
   }
-  if (action === 'skip') return
+  if (action === 'skip') {
+    // A scrolled box the soft recovery cannot touch (its top is hidden): hold, and say so once per park episode. The
+    // alert carries no text: the operator clears or sends the box by hand.
+    const scrolledAlert = decideScrolledParkAlert({
+      parked,
+      scrolled: paneContent != null && paneBoxScrolled(paneContent),
+      attempts: state.attempts,
+      maxAttempts: MAIN_STUCK_THRESHOLDS.maxAttempts,
+      alerted: scrolledParkAlerted,
+    })
+    scrolledParkAlerted = scrolledAlert.alerted
+    if (scrolledAlert.alert) {
+      logger.warn({ session: MAIN_CHANNELS_SESSION, attempts: state.attempts }, 'Main channel input is scrolled and the soft recovery is exhausted -- held, operator alerted once')
+      sendAlert(`⚠️ A ${MAIN_CHANNELS_SESSION} beviteli mezeje gorgetett: hosszu szoveg ragadt benne, es az automatika nem nyul hozza. Kezi beavatkozas kell: tmux attach -t ${MAIN_CHANNELS_SESSION}, majd kuldd el vagy torold a sort. A szoveg tartalma nincs benne ebben az uzenetben.`)
+    }
+    return
+  }
   if (action === 'alert') {
     logger.error({ session: MAIN_CHANNELS_SESSION }, 'Stuck main channel input survived max restart escalations -- manual intervention needed')
     sendAlert(`⛔ A ${MAIN_CHANNELS_SESSION} bemenete beragadt es ${STUCK_RESTART_MAX_CONSECUTIVE} automatikus respawn-pane sem szabaditotta ki. Kezi beavatkozas kell: inditsd ujra a ${SERVICE_ID}-channels szolgaltatast.`)

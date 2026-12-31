@@ -11,6 +11,26 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### Fleet import: a kanban card listed before its parent
+
+- A fleet file may list a kanban card before its parent. The restore now writes the parent first, whatever the order of the file, where before the child's foreign key rolled the whole restore back. A card whose parent is neither in the file nor on this host, or that stands on a cycle of parents, goes in without a parent, and the import logs those card ids.
+
+### The context guard reads a just-compacted session at its compacted size
+
+- After a compaction and before the next turn's usage line, the context-token reading is the compaction's post-size, or unmeasurable when the compaction records none. Before, it was the usage from before the compaction, which read near 100% and could make the guard restart or hand off a session that had just been compacted. Readings with a usage line after the compaction are unchanged.
+
+### A scrolled human draft is not mistaken for a machine notice
+
+- A draft too long for the input box scrolls, and its first visible row is not the start of the text. While the top of the box is out of view, no automatic recovery clears or re-sends from it: no notice marker in its visible part, anchored or not, is read as a machine notice or a scheduler tick, the pre-send clear of a stale preamble is skipped, a paste placeholder is not cleared with Ctrl-C (the submit gives up and leaves it), the stuck-input recovery holds instead of clearing or re-injecting, and the scheduled-task retry and the janitor do not clear a scrolled sub-agent box. The one exception is the requeue of a head-lost inter-agent message, whose text comes back from the database. A scrolled main-session box that the recovery has given up on is reported to the operator once per park episode, without the text; the episode ends only when the box is proven empty, and then the next parking is reported again. Boxes that are not scrolled are unchanged.
+
+### A long prompt in a scrolled input box gets its Enter
+
+- A prompt too long for the input box leaves the box scrolled, with a top rule that reads "↑ N more". The submit retry now finds that box, so a prompt parked in it is submitted again, where it used to stay parked. The retry also matches a wrapped, indented prompt, and it counts the rows the scrolled box hides, so a bare Enter is not the first try.
+
+### Usage-limit lines: the weekly and N-hour wordings
+
+- "You've hit your weekly limit" and "You've hit your 5-hour limit" now count as an exhausted plan quota in the model fallback, as the session wording already did. The limit monitor matches the same closed list of wordings (session, usage, weekly, N-hour) and no other "hit your ... limit" line. Before, these lines raised no fallback and no alert.
+
 ### The guard hooks' texts no longer describe a SQLite data path
 
 - **[Docs]** Comments and module texts of the guard hooks describe PostgreSQL as the only data path. One refusal message of the login-CLI gate now says the CLI writes the database directly. No rule, exit code or test changes: without docstrings, the syntax trees of the touched hooks are identical apart from that message.
