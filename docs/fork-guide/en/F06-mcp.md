@@ -1,6 +1,6 @@
 # F06 MCP connectors
 
-MCP (Model Context Protocol) connectors extend agent capabilities: filesystem access, web search, Google Workspace, GitHub, communication tools, and other external systems. Marveen ships with a built-in MCP catalog, manageable from the dashboard Settings > MCP page.
+MCP (Model Context Protocol) connectors extend agent capabilities: filesystem access, web search, Google Workspace, GitHub, communication tools, and other external systems. The system ships with a built-in MCP catalog, manageable from the dashboard Settings > MCP page.
 
 ## MCP configuration files
 
@@ -47,7 +47,7 @@ For a remote (HTTP) MCP server:
 
 ## Built-in catalog
 
-Marveen ships with 14 pre-configured MCP connectors:
+The system ships with 14 pre-configured MCP connectors:
 
 ### Productivity
 
@@ -122,7 +122,7 @@ Brave Search example:
 
 ## Vault integration
 
-Secret values (API keys, tokens) in MCP configurations are stored as `vault:<id>` references. Marveen provides three wrapper scripts for injecting Vault secrets (full details in [F02 Configuration](F02-configuration.md)):
+Secret values (API keys, tokens) in MCP configurations are stored as `vault:<id>` references. The system provides three wrapper scripts for injecting Vault secrets (full details in [F02 Configuration](F02-configuration.md)):
 
 | Script | When to use |
 |--------|------------|
@@ -167,7 +167,7 @@ Conversely, a connector needed by all agents belongs in the project-root `.mcp.j
 
 ## Tenant isolation at the MCP layer
 
-There is no self-hosted Marveen MCP server in this repository, and the servers in the catalog are external:
+There is no self-hosted MCP server in this repository, and the servers in the catalog are external:
 none of them has a notion of `tenant_id`, so a `WHERE tenant_id = ?` cannot be enforced at the MCP layer for
 them. What protects a tenant today is the layer around the MCP servers:
 
@@ -177,7 +177,7 @@ them. What protects a tenant today is the layer around the MCP servers:
   `confirm: true`; the confirmation is audited (`admin.agent_availability.risky_confirmed`).
 - **Per-agent scope.** An agent only gets the MCP tools in its `mcpScope`; the rest are denied by name.
 
-If a Marveen-hosted MCP server is ever built (for example over the database), tenant filtering at that layer is
+If a self-hosted MCP server is ever built (for example over the database), tenant filtering at that layer is
 **mandatory**: every query takes the caller's tenant from the authenticated request, never from tool arguments,
 and an admin-only tool is the only way past it. That is the pattern to apply then; until such a server exists
 there is nothing to filter in the MCP layer.

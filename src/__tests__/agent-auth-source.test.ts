@@ -104,7 +104,9 @@ describe('launcher source the classifiers mirror', () => {
   it('sub-agent: the API key is exported only for authMode api on a Claude model', () => {
     expect(spawn).toContain("const ownApiKeyAuth = isClaude && authMode === 'api'")
     expect(spawn).toContain('if (ownApiKeyAuth) {')
-    expect(spawn).toContain('apiKeyEnv = `export ANTHROPIC_API_KEY=')
+    // The key itself is never part of the command line: the launch shell reads it from a runtime secret file.
+    expect(spawn).toContain("apiKeyEnv = readAndRemoveSecretExport('ANTHROPIC_API_KEY', apiKeyFile)")
+    expect(spawn).not.toContain('export ANTHROPIC_API_KEY=')
   })
 
   it('sub-agent: the fleet token is exported for a dir-less agent, except one on its own API key', () => {

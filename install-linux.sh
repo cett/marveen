@@ -1,5 +1,5 @@
 #!/bin/bash
-# Marveen - AI Team Setup
+# AI Team Setup (Linux)
 # Interactive installer for Linux (Ubuntu/Debian)
 
 set -e
@@ -22,6 +22,11 @@ ok() { echo -e "  ${GREEN}✓${NC} $*"; }
 warn() { echo -e "  ${ORANGE}!${NC} $*"; }
 
 INSTALL_STEP="init"
+
+# Repo the bootstrap clones when this script runs outside a checkout (then no
+# product.json exists yet). Must match repoUrl in product.json; the test in
+# src/__tests__/installer-repo-url.test.ts checks it.
+REPO_URL="https://github.com/cett/marveen"
 
 # shellcheck source=install-lang.sh
 source "$(dirname "$0")/install-lang.sh"
@@ -47,7 +52,7 @@ offer_claude_fallback() {
   fi
   echo ""
   echo -e "${ORANGE}Claude Code elerheto a gepen.${NC}"
-  local prompt="Marveen installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: https://github.com/Szotasz/marveen. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this Marveen installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
+  local prompt="${PRODUCT_NAME} installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: ${REPO_URL}. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this ${PRODUCT_NAME} installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
   if [ -t 0 ]; then
     read -rp "$(_t prompt_open_claude)" OPEN_CLAUDE
     OPEN_CLAUDE=${OPEN_CLAUDE:-n}
@@ -108,7 +113,8 @@ ensure_in_rc() {
     [ -f "$rc" ] || continue
     grep -qF "$marker" "$rc" 2>/dev/null && continue
     printf '%s\n' "$line" >>"$rc"
-    warn "RC frissitve ($(basename "$rc")): $line"
+    # only the marker is shown: the line carries the key or the token
+    warn "RC frissitve ($(basename "$rc")): $marker"
   done
 }
 
@@ -142,11 +148,12 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help for usage)" >&2; exit 1 ;;
   esac
 done
-WEB_PORT="${WEB_PORT:-3420}"
+# WEB_PORT: --port or the env var, else the .env's own value (a re-run keeps a custom port), else 3420 (web_port_for).
+WEB_PORT="$(web_port_for "${WEB_PORT:-}" "$INSTALL_DIR/.env")" || exit 1
 
 clear
 echo ""
-echo -e "${BOLD}  ▐▛███▜▌   Marveen${NC}"
+echo -e "${BOLD}  ▐▛███▜▌   ${PRODUCT_NAME}${NC}"
 if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD} ▝▜█████▛▘  Your AI team, running while you sleep.${NC}"
 else
@@ -326,10 +333,9 @@ if [ ! -f "$INSTALL_DIR/package.json" ]; then
     git -C "$TARGET_DIR" pull --ff-only 2>/dev/null || warn "git pull kihagyva (helyi valtozasok lehetnek)."
   else
     echo -e "  Repo klonozasa -> ${TARGET_DIR} ..."
-    # A repo default branch-e a develop, de a publikus telepito main-rol fut
-    # (a Windows/WSL wrapper is main-rol fetcheli a scriptet) -> pineljuk a main-t.
-    git clone --depth 1 --branch main https://github.com/Szotasz/marveen.git "$TARGET_DIR" \
-      || fail "git clone sikertelen: https://github.com/Szotasz/marveen.git (main branch)"
+    # No --branch: the clone takes the default branch of REPO_URL.
+    git clone --depth 1 "$REPO_URL" "$TARGET_DIR" \
+      || fail "git clone sikertelen: $REPO_URL"
     ok "Repo klonozva: $TARGET_DIR"
   fi
   echo -e "  Telepito ujrainditasa a checkoutbol..."
@@ -530,12 +536,16 @@ else
     echo ""
     echo -e "  ${DIM}API kulcsot itt talalod: https://console.anthropic.com/settings/keys${NC}"
     read -p "  ANTHROPIC_API_KEY (sk-ant-...): " ANTHROPIC_API_KEY_INPUT
+    # xtrace off from the test on (DEBUG=1 traces every command, the [ -n ] test included): the key must not reach the output
+    _env_quiet_begin
     if [ -n "$ANTHROPIC_API_KEY_INPUT" ]; then
       export ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY_INPUT"
       ensure_in_rc 'ANTHROPIC_API_KEY' "export ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY_INPUT\""
       CLAUDE_AUTH_ENV_LINE="ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY_INPUT}"
+      _env_quiet_end
       ok "ANTHROPIC_API_KEY beallitva"
     else
+      _env_quiet_end
       warn "API key nem lett megadva, kihagyas."
     fi
 
@@ -548,10 +558,12 @@ else
     echo -e "  ${BOLD}4.${NC} Masold vissza ide a kiirt tokent:"
     echo ""
     read -p "  OAuth token: " OAUTH_TOKEN_INPUT
+    _env_quiet_begin  # from the test on: the token must not reach the trace (DEBUG=1)
     if [ -n "$OAUTH_TOKEN_INPUT" ]; then
       export CLAUDE_CODE_OAUTH_TOKEN="$OAUTH_TOKEN_INPUT"
       ensure_in_rc 'CLAUDE_CODE_OAUTH_TOKEN' "export CLAUDE_CODE_OAUTH_TOKEN=\"$OAUTH_TOKEN_INPUT\""
       CLAUDE_AUTH_ENV_LINE="CLAUDE_CODE_OAUTH_TOKEN=${OAUTH_TOKEN_INPUT}"
+      _env_quiet_end
       # Ellenorzes
       if claude auth status &>/dev/null; then
         ok "OAuth token elfogadva, bejelentkezes sikeres"
@@ -559,6 +571,7 @@ else
         warn "Token beallitva, de az ellenorzes sikertelen -- ellenorizd a tokent."
       fi
     else
+      _env_quiet_end
       warn "Token nem lett megadva, kihagyas."
     fi
 
@@ -729,7 +742,7 @@ probe_telegram_token() {
   _ptt_wh="$(curl_tok_url "$_ptt_t" 'https://api.telegram.org/bot@TOKEN@/getWebhookInfo' -s --max-time 8 2>/dev/null)" || return 0
   case "$_ptt_wh" in
     *'"url":"http'*)
-      warn "A bot token ervenyes, de a bot WEBHOOKRA van kotve -- a Marveen poller igy nem tud ra csatlakozni."
+      warn "A bot token ervenyes, de a bot WEBHOOKRA van kotve -- a poller igy nem tud ra csatlakozni."
       echo -e "    ${DIM}Teendo: nyisd meg bongeszoben: https://api.telegram.org/bot<A-TOKENED>/deleteWebhook${NC}"
       echo -e "    ${DIM}vagy keszits uj botot a @BotFather-nel, es futtasd ujra a telepitot azzal.${NC}"
       return 0 ;;
@@ -793,20 +806,17 @@ else
   read -rp "$(_t prompt_slack_app_token)" SLACK_APP_TOKEN
 fi
 
+_BOT_NAME_DEFAULT="$(default_bot_name "$INSTALL_DIR/.env")"
 read -rp "$(_t prompt_bot_name)" BOT_NAME
-BOT_NAME=${BOT_NAME:-"Marveen"}
+BOT_NAME=${BOT_NAME:-"$_BOT_NAME_DEFAULT"}
+bot_name_is_safe "$BOT_NAME" || fail "$(_t bot_name_invalid)"
+# The bot name as a sed replacement value (the {{BOT_NAME}} substitutions below).
+BOT_NAME_SED="$(sed_escape_value "$BOT_NAME")"
 
-# Derive the ASCII slug the backend uses everywhere (tmux sessions, systemd
-# unit labels, DB agent_id, API routing). NFKD + ASCII + lowercase dashes,
-# empty fallback to "marveen" so we never end up with a blank identifier.
-MAIN_AGENT_ID=$(python3 - "$BOT_NAME" <<'PYEOF'
-import sys, unicodedata, re
-s = sys.argv[1].strip()
-s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
-s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
-print(s or 'marveen')
-PYEOF
-)
+# The ASCII slug the backend uses everywhere (tmux sessions, systemd unit labels,
+# DB agent_id, API routing). An existing install keeps its own id whatever the
+# name is now; only a fresh install derives it from the name (see main_agent_id_for).
+MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t main_agent_id_invalid)"
 if [ "$MAIN_AGENT_ID" != "marveen" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
@@ -817,8 +827,10 @@ fi
 # capability, default = the agent name), but the install flow hardcodes them to
 # the defaults, so the systemd unit names below stay byte-identical to a
 # brand-unaware install.
-BRAND_NAME="$BOT_NAME"
-SERVICE_ID="$MAIN_AGENT_ID"
+# A re-run keeps the BRAND_NAME and SERVICE_ID the .env already has: they name the units, so the value the units are
+# named with and the value in .env must be the same one (service_id_for / brand_name_for in install-lang.sh).
+BRAND_NAME="$(brand_name_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t brand_name_invalid)"
+SERVICE_ID="$(service_id_for "$MAIN_AGENT_ID" "$INSTALL_DIR/.env")" || fail "$(_t service_id_invalid)"
 
 INSTALL_STEP="npm-install"
 # ─────────────────────────────────────────────
@@ -874,35 +886,9 @@ INSTALL_STEP="configuration"
 echo ""
 echo -e "${BOLD}  Konfiguracio letrehozasa...${NC}"
 
-(
-  umask 077 && cat >"$INSTALL_DIR/.env" <<ENVEOF
-# Main agent konfiguracio
-CHANNEL_PROVIDER=${CHANNEL_PROVIDER}
-OWNER_NAME=${OWNER_NAME}
-BOT_NAME=${BOT_NAME}
-BRAND_NAME=${BRAND_NAME}
-MAIN_AGENT_ID=${MAIN_AGENT_ID}
-SERVICE_ID=${SERVICE_ID}
-WEB_PORT=${WEB_PORT:-3420}
-ENVEOF
-)
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
-  echo "TELEGRAM_BOT_TOKEN=${BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "ALLOWED_CHAT_ID=${CHAT_ID}" >> "$INSTALL_DIR/.env"
-elif [ "$CHANNEL_PROVIDER" = "discord" ]; then
-  echo "DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID}" >> "$INSTALL_DIR/.env"
-  echo "OPERATOR_DISCORD_USER_ID=${OPERATOR_DISCORD_USER_ID}" >> "$INSTALL_DIR/.env"
-else
-  echo "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}" >> "$INSTALL_DIR/.env"
-  echo "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}" >> "$INSTALL_DIR/.env"
-fi
-# Claude auth credentials (API key or OAuth token) -- channels.sh reads
-# these selectively so the tmux-spawned claude process can authenticate.
-if [ -n "${CLAUDE_AUTH_ENV_LINE:-}" ]; then
-  echo "$CLAUDE_AUTH_ENV_LINE" >> "$INSTALL_DIR/.env"
-fi
-chmod 600 "$INSTALL_DIR/.env"
+# Create or MERGE .env (install-lang.sh: installer_write_env). It also merges the Claude auth line (CLAUDE_AUTH_ENV_LINE,
+# read by channels.sh), so a re-run keeps every key this installer does not own.
+installer_write_env
 pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be sikertelen."
 # Fleet setup-token file: per-agent config-dir isolation and the credentials
 # guard are BOTH gated on store/.claude-oauth-token; without it every
@@ -911,10 +897,14 @@ pg_installer_write_env "$INSTALL_DIR" || fail "PostgreSQL URL mentese a .env-be 
 # the dashboard wizard (/api/onboarding/claude-auth) and scripts/auth.sh.
 # Shape-gated (a garbage paste must not poison every sub-agent launch) and
 # written under umask 077 (no 644 window before a chmod).
+_env_quiet_begin  # the token passes through printf and grep: no trace of it (DEBUG=1)
 if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -Eq '^sk-ant-oat01-[A-Za-z0-9_-]{40,}$'; then
   mkdir -p "$INSTALL_DIR/store"
   (umask 077 && printf '%s' "$OAUTH_TOKEN_INPUT" > "$INSTALL_DIR/store/.claude-oauth-token")
+  _env_quiet_end
   ok "Fleet setup-token eltarolva (store/.claude-oauth-token) -- per-agent izolacio aktiv"
+else
+  _env_quiet_end
 fi
 ok ".env letrehozva (chmod 600)"
 
@@ -933,6 +923,7 @@ ok ".env letrehozva (chmod 600)"
 #   BROKEN   -- no credential, or a credential that does not work
 #   UNKNOWN  -- the probe could not run (no claude binary, no network)
 INSTALL_AUTH_STATE="BROKEN"
+_env_quiet_begin  # the probe handles the token and the key: no trace of them (DEBUG=1), until the unset below
 _svc_token=""
 if [ -s "$INSTALL_DIR/store/.claude-oauth-token" ]; then
   _svc_token="$(cat "$INSTALL_DIR/store/.claude-oauth-token" 2>/dev/null || true)"
@@ -975,6 +966,7 @@ else
   rm -rf "$_probe_cfg" 2>/dev/null || true
 fi
 unset _svc_token _svc_apikey
+_env_quiet_end
 
 case "$INSTALL_AUTH_STATE" in
   OK)
@@ -1001,7 +993,7 @@ if [ -f "$INSTALL_DIR/templates/CLAUDE.md.template" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
     -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
     -e "s/{{CHAT_ID}}/$CHAT_ID/g" \
-    -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+    -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
     -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
     -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
     "$INSTALL_DIR/templates/CLAUDE.md.template" >"$INSTALL_DIR/CLAUDE.md"
@@ -1013,7 +1005,7 @@ fi
 # SOUL.md generalasa template-bol (personality definition for the main agent).
 if [ -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
   sed -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
-      -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+      -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
       "$INSTALL_DIR/templates/SOUL.md.template" > "$INSTALL_DIR/SOUL.md"
   ok "SOUL.md generalva"
 elif [ ! -f "$INSTALL_DIR/templates/SOUL.md.template" ] && [ ! -f "$INSTALL_DIR/SOUL.md" ]; then
@@ -1039,7 +1031,7 @@ if [ -d "$SCHED_TPL_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \
@@ -1070,7 +1062,7 @@ if [ -d "$SEED_SCHED_DIR" ]; then
     for f in "$tpl"*; do
       [ -f "$f" ] || continue
       sed -e "s/{{MAIN_AGENT_ID}}/$MAIN_AGENT_ID/g" \
-          -e "s/{{BOT_NAME}}/$BOT_NAME/g" \
+          -e "s/{{BOT_NAME}}/$BOT_NAME_SED/g" \
           -e "s/{{OWNER_NAME}}/$OWNER_NAME/g" \
           -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
           -e "s/{{WEB_PORT}}/${WEB_PORT:-3420}/g" \

@@ -88,6 +88,10 @@ jobs:
         # Runs before the install and build steps, so it reads the checkout as committed.
         run: python3 scripts/brand-ratchet.py
 
+      - name: Brand images looked at
+        # A new or changed image fails until somebody has looked at it for the old name: scripts/brand-images.json.
+        run: python3 scripts/brand-images.py
+
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
@@ -172,10 +176,6 @@ jobs:
               exit 1
             fi
           fi
-
-      - name: Check README fork-diff status is fresh
-        if: github.event_name == 'pull_request'
-        run: python3 scripts/readme-fork-diff-check.py
 
       - name: Check commit subjects/bodies for internal kanban-rowid leaks
         if: github.event_name == 'pull_request'

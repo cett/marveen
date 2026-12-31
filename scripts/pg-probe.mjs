@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pg-probe: is this PostgreSQL URL well-formed, reachable, and ready for Marveen? Used by the installers (pg-installer-step.sh)
+// pg-probe: is this PostgreSQL URL well-formed, reachable, and ready for this install? Used by the installers (pg-installer-step.sh)
 // before the first start. The URL is read from the environment variable named by argv[2] (default MARVEEN_PROBE_URL), never
 // from a command-line argument, so the password stays out of `ps`.
 //

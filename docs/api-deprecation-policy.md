@@ -1,6 +1,6 @@
 # API Deprecation Policy
 
-This document defines how Marveen dashboard API versions are deprecated,
+This document defines how dashboard API versions are deprecated,
 how long they remain available, and when they are removed.
 
 ---

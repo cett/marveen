@@ -2,6 +2,231 @@
 # Install script i18n helper — sourced by install-macos.sh and install-linux.sh
 # MARVEEN_LANG=hu (default) or MARVEEN_LANG=en
 
+# Product name and repo URL, read from product.json at the repo root (one source).
+# Sourced before the Node check, so sed is used instead of node -p. The path is
+# relative to this file (BASH_SOURCE), which sits next to product.json.
+PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
+PRODUCT_REPO_URL="$(sed -n 's/.*"repoUrl": *"\([^"]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/product.json" | head -1)"
+
+# Bare value of KEY in a .env file ("" when the file or the line is missing). A hand-edited line may quote the value
+# (a name with spaces needs it) and may end in spaces or a CR, so take the bare value: CR and trailing blanks off,
+# one pair of matching quotes off, trailing blanks off again. As in src/env.ts, blanks around the key and the "=" are
+# allowed and the last definition of a repeated key wins, so the installer and the app read the same value.
+env_bare_value() {
+  local key="$1" env_file="$2" existing=""
+  if [ -f "$env_file" ]; then
+    existing="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$env_file" | tail -1 | tr -d '\r' \
+      | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//')" || true
+  fi
+  printf '%s' "$existing"
+}
+
+# ── .env merge (shared by install-macos.sh and install-linux.sh) ─────────────────────────────────────────────
+# The installers own only the keys they write. A re-run merges them into <INSTALL_DIR>/.env key by key, so every other
+# line (wizard-saved credentials, operator-added keys, a live pairing) stays. Secrets: a value is written with the printf
+# BUILTIN and never on a command line (no external process gets it), the .env is rewritten through a 0600 temp file, and
+# xtrace (DEBUG=1 / set -x) is off while a value passes through, so it never reaches the output.
+
+# xtrace is off from the outermost quiet call until it returns, then restored as it was. A depth counter: a nested call
+# (env_keep_or_set -> env_merge_key) must not overwrite the saved state. Always returns 0 (set -e safe).
+_env_quiet_begin() {
+  if [ "${_ENV_QUIET_DEPTH:-0}" = 0 ]; then
+    _ENV_XTRACE_WAS_ON=0
+    case $- in *x*) _ENV_XTRACE_WAS_ON=1; set +x ;; esac
+  fi
+  _ENV_QUIET_DEPTH=$(( ${_ENV_QUIET_DEPTH:-0} + 1 ))
+  return 0
+}
+_env_quiet_end() {
+  _ENV_QUIET_DEPTH=$(( ${_ENV_QUIET_DEPTH:-1} - 1 ))
+  if [ "$_ENV_QUIET_DEPTH" = 0 ] && [ "${_ENV_XTRACE_WAS_ON:-0}" = 1 ]; then set -x; fi
+  return 0
+}
+
+# env_merge_key KEY VALUE: replaces the KEY line in place (the first one; any further KEY line is dropped), or appends
+# KEY=VALUE when there is none. Every other line is copied as it is. A KEY line is recognised the same way env_bare_value
+# reads it: blanks around the key and the "=" are allowed ("KEY = value"), so the app and the installer see the same line.
+env_merge_key() {
+  _env_quiet_begin
+  local key="$1" value="$2" file tmp line found=0
+  file="${INSTALL_DIR:?INSTALL_DIR is not set}/.env"
+  tmp="$file.merge.$$"
+  (umask 077 && : > "$tmp")
+  if [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
+        if [ "$found" = 0 ]; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; found=1; fi
+      else
+        printf '%s\n' "$line" >> "$tmp"
+      fi
+    done < "$file"
+  fi
+  if [ "$found" = 0 ]; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
+  chmod 600 "$file"
+  _env_quiet_end
+}
+
+# env_keep_or_set KEY VALUE: like env_merge_key, but an EMPTY new value never overwrites an existing non-empty one (a
+# re-run with a skipped prompt keeps the token it already has).
+env_keep_or_set() {
+  _env_quiet_begin
+  local key="$1" value="$2" existing
+  existing="$(env_bare_value "$key" "${INSTALL_DIR:?INSTALL_DIR is not set}/.env")"
+  if [ -z "$value" ] && [ -n "$existing" ]; then _env_quiet_end; return 0; fi
+  env_merge_key "$key" "$value"
+  _env_quiet_end
+}
+
+# env_keep_existing KEY VALUE: an existing NON-EMPTY value always wins (a re-run never changes it); VALUE is used only when
+# the key has no value yet. For identity keys the installer must not change on a re-run (BRAND_NAME, SERVICE_ID).
+env_keep_existing() {
+  _env_quiet_begin
+  local key="$1" value="$2" existing
+  existing="$(env_bare_value "$key" "${INSTALL_DIR:?INSTALL_DIR is not set}/.env")"
+  if [ -n "$existing" ]; then _env_quiet_end; return 0; fi
+  env_merge_key "$key" "$value"
+  _env_quiet_end
+}
+
+# env_merge_assignment "KEY=VALUE": the same for one whole assignment line (the Claude auth line the Linux installer writes).
+env_merge_assignment() {
+  _env_quiet_begin
+  local assignment="$1"
+  env_merge_key "${assignment%%=*}" "${assignment#*=}"
+  _env_quiet_end
+}
+
+# installer_write_env: the configuration step, shared by both installers. Reads the installer's variables:
+#   CHANNEL_PROVIDER OWNER_NAME BOT_NAME BRAND_NAME MAIN_AGENT_ID SERVICE_ID WEB_PORT (always)
+#   BOT_TOKEN CHAT_ID (telegram); DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID OPERATOR_DISCORD_USER_ID (discord);
+#   SLACK_BOT_TOKEN SLACK_APP_TOKEN (slack).
+# A fresh file gets the header line; an existing one is merged. CHAT_ID=0 (pairing skipped this run) never demotes a
+# real ALLOWED_CHAT_ID. The file ends at mode 600.
+installer_write_env() {
+  _env_quiet_begin
+  local file="${INSTALL_DIR:?INSTALL_DIR is not set}/.env"
+  (umask 077 && touch "$file")
+  chmod 600 "$file"
+  if [ ! -s "$file" ]; then (umask 077 && printf '# Main agent konfiguracio\n' > "$file"); fi
+  env_merge_key CHANNEL_PROVIDER "${CHANNEL_PROVIDER}"
+  env_keep_or_set OWNER_NAME "${OWNER_NAME:-}"
+  env_merge_key BOT_NAME "${BOT_NAME}"
+  env_keep_existing BRAND_NAME "${BRAND_NAME}"
+  env_merge_key MAIN_AGENT_ID "${MAIN_AGENT_ID}"
+  env_keep_existing SERVICE_ID "${SERVICE_ID}"
+  env_merge_key WEB_PORT "${WEB_PORT:-3420}"
+  case "$CHANNEL_PROVIDER" in
+    telegram)
+      env_keep_or_set TELEGRAM_BOT_TOKEN "${BOT_TOKEN:-}"
+      if [ "${CHAT_ID:-0}" != "0" ] || [ -z "$(env_bare_value ALLOWED_CHAT_ID "$file")" ]; then
+        env_merge_key ALLOWED_CHAT_ID "${CHAT_ID:-0}"
+      fi ;;
+    discord)
+      env_keep_or_set DISCORD_BOT_TOKEN "${DISCORD_BOT_TOKEN:-}"
+      env_keep_or_set DISCORD_CHANNEL_ID "${DISCORD_CHANNEL_ID:-}"
+      env_keep_or_set OPERATOR_DISCORD_USER_ID "${OPERATOR_DISCORD_USER_ID:-}" ;;
+    *)
+      env_keep_or_set SLACK_BOT_TOKEN "${SLACK_BOT_TOKEN:-}"
+      env_keep_or_set SLACK_APP_TOKEN "${SLACK_APP_TOKEN:-}" ;;
+  esac
+  # Claude auth line (API key or OAuth token), Linux installer: merged by its own key, value never traced.
+  if [ -n "${CLAUDE_AUTH_ENV_LINE:-}" ]; then env_merge_assignment "$CLAUDE_AUTH_ENV_LINE"; fi
+  chmod 600 "$file"
+  _env_quiet_end
+}
+
+# Default for the bot-name prompt. A re-run keeps the name the install already has (BOT_NAME of its .env);
+# only a fresh install falls back to the product name. Taking the product name on a re-run would give a second
+# MAIN_AGENT_ID (and a second set of units) after a rename.
+default_bot_name() {
+  local existing
+  existing="$(env_bare_value BOT_NAME "$1")"
+  printf '%s' "${existing:-$PRODUCT_NAME}"
+}
+
+# MAIN_AGENT_ID for this run (the id that keys the units, tmux sessions, the DB agent_id and the API routing).
+#  - An install that already has a .env keeps the id in it, whatever the bot name is now: a rename or a changed
+#    default must not mint a second set of units and data.
+#  - An install whose .env has no MAIN_AGENT_ID line keeps the id the code uses by default, "marveen", for the
+#    same reason.
+#  - Only a fresh install (no .env yet) derives the id from the bot name: ASCII slug, lowercase, dashes, and
+#    "marveen" when nothing is left.
+main_agent_id_for() {
+  local bot_name="$1" env_file="$2" existing
+  if [ -f "$env_file" ]; then
+    existing="$(env_bare_value MAIN_AGENT_ID "$env_file")"
+    existing="${existing:-marveen}"
+    # The kept id keys the units, the paths and the sed replacements. A value outside the slug alphabet is refused,
+    # not rewritten: a rewrite would be a second identity under the same install.
+    [[ "$existing" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
+    printf '%s' "$existing"
+    return 0
+  fi
+  python3 - "$bot_name" <<'PYEOF'
+import sys, unicodedata, re
+s = sys.argv[1].strip()
+s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode()
+s = re.sub(r'[^a-zA-Z0-9]+', '-', s).strip('-').lower()
+print(s or 'marveen')
+PYEOF
+}
+
+# The bot name is written unquoted into .env and into the generated files (JSON, XML plist, unit files) and through
+# a sed replacement. These characters break one of those: quotes, the shell and XML specials, backslash, and any
+# control character including a line break. Such a name is refused with a clear message before anything is written.
+# A slash is fine: sed_escape_value makes it safe for the sed replacement.
+# WEB_PORT of this run. Precedence: the explicit value (--port, or the WEB_PORT env var), then the value the .env already
+# has, then 3420. A value must be a port number 1..65535; anything else is refused with a message, never defaulted.
+web_port_for() {
+  local explicit="$1" env_file="$2" value source
+  if [ -n "$explicit" ]; then
+    value="$explicit"; source="--port / WEB_PORT"
+  else
+    value="$(env_bare_value WEB_PORT "$env_file")"; source=".env WEB_PORT"
+    if [ -z "$value" ]; then printf '%s' 3420; return 0; fi
+  fi
+  if [[ "$value" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$value))" -ge 1 ] && [ "$((10#$value))" -le 65535 ]; then
+    printf '%s' "$((10#$value))"
+    return 0
+  fi
+  echo "Error: $source must be a port number between 1 and 65535 (the value is not one; nothing was changed)." >&2
+  return 1
+}
+
+# SERVICE_ID of a re-run: the value the .env already has (it names the launchd labels and the systemd units), else the
+# default. It gets the MAIN_AGENT_ID rule: an identifier, a kept value outside the slug alphabet is refused, not rewritten.
+service_id_for() {
+  local default="$1" env_file="$2" existing
+  existing="$(env_bare_value SERVICE_ID "$env_file")"
+  if [ -z "$existing" ]; then printf '%s' "$default"; return 0; fi
+  [[ "$existing" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || return 1
+  printf '%s' "$existing"
+}
+
+# BRAND_NAME of a re-run: the value the .env already has, else the default; a kept value must pass the bot-name check.
+brand_name_for() {
+  local default="$1" env_file="$2" existing
+  existing="$(env_bare_value BRAND_NAME "$env_file")"
+  if [ -z "$existing" ]; then printf '%s' "$default"; return 0; fi
+  bot_name_is_safe "$existing" || return 1
+  printf '%s' "$existing"
+}
+
+bot_name_is_safe() {
+  case "$1" in
+    *'"'*|*"'"*|*'<'*|*'>'*|*'&'*|*'$'*|*'`'*|*'\'*) return 1 ;;
+  esac
+  [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ] || return 1
+  return 0
+}
+
+# A value as the replacement part of "s/PATTERN/REPLACEMENT/g": backslash, ampersand and the slash delimiter escaped.
+sed_escape_value() {
+  python3 -c 'import sys; sys.stdout.write(sys.argv[1].replace("\\", "\\\\").replace("&", "\\&").replace("/", "\\/"))' "$1"
+}
+
 _t() {
   local key="$1"
   local lang="${MARVEEN_LANG:-hu}"
@@ -56,8 +281,8 @@ _t() {
     hu:prompt_discord_channel_id) echo "  Discord channel ID: " ;;
     en:prompt_discord_user_id) echo "  Your Discord user ID (operator): " ;;
     hu:prompt_discord_user_id) echo "  A Te Discord user ID-d (operator): " ;;
-    en:prompt_bot_name) echo "  What should your bot be named? [Marveen]: " ;;
-    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [Marveen]: " ;;
+    en:prompt_bot_name) echo "  What should your bot be named? [${_BOT_NAME_DEFAULT:-${PRODUCT_NAME}}]: " ;;
+    hu:prompt_bot_name) echo "  Mi legyen a botod neve? [${_BOT_NAME_DEFAULT:-${PRODUCT_NAME}}]: " ;;
     en:prompt_pair_code) echo "  Pairing code (or leave empty, do it later): " ;;
     hu:prompt_pair_code) echo "  Párosító kód (vagy hagyd üresen, ha később csinálod): " ;;
     en:prompt_migrate) echo "  Would you like to run the migration now? (y/n) [n]: " ;;
@@ -73,10 +298,10 @@ _t() {
     # ── Key messages ─────────────────────────────────────────────────
     en:warn_pair_missing) echo "  WARNING: Telegram pairing was not completed!" ;;
     hu:warn_pair_missing) echo "  FIGYELEM: Telegram párosítás nem történt meg!" ;;
-    en:success_installed) echo "  ✓ Marveen successfully installed!" ;;
-    hu:success_installed) echo "  ✓ Marveen sikeresen telepítve!" ;;
-    en:success_installed_services_down) echo "  ! Marveen is installed, but its services are NOT running yet (see below)." ;;
-    hu:success_installed_services_down) echo "  ! Marveen telepítve, de a szolgáltatások MÉG NEM FUTNAK (lásd lent)." ;;
+    en:success_installed) echo "  ✓ ${PRODUCT_NAME} successfully installed!" ;;
+    hu:success_installed) echo "  ✓ ${PRODUCT_NAME} sikeresen telepítve!" ;;
+    en:success_installed_services_down) echo "  ! ${PRODUCT_NAME} is installed, but its services are NOT running yet (see below)." ;;
+    hu:success_installed_services_down) echo "  ! ${PRODUCT_NAME} telepítve, de a szolgáltatások MÉG NEM FUTNAK (lásd lent)." ;;
     # ── Tagline / wizard ─────────────────────────────────────────────
     en:tagline) echo "Your AI team, running while you sleep." ;;
     hu:tagline) echo "AI csapatod, ami fut amíg te alszol." ;;
@@ -149,6 +374,14 @@ _t() {
     # ── Agent ID / build ──────────────────────────────────────────────
     en:macos.agent_id_info) echo "  Internal agent ID: " ;;
     hu:macos.agent_id_info) echo "  Ügynök belső azonosító: " ;;
+    en:bot_name_invalid) echo "The bot name contains a character the installer cannot write safely (quote, apostrophe, angle bracket, ampersand, dollar sign, backtick, backslash or a line break). Pick another name and run the installer again." ;;
+    hu:bot_name_invalid) echo "A bot neve olyan karaktert tartalmaz (idézőjel, aposztróf, kisebb- vagy nagyobb jel, és-jel, dollárjel, visszacsatoló aposztróf, backslash vagy sortörés), amit a telepítő nem tud biztonságosan kiírni. Válassz másik nevet, és futtasd újra a telepítőt." ;;
+    en:main_agent_id_invalid) echo "The MAIN_AGENT_ID in .env has a character the installer does not accept (letters, digits, dash, underscore; starts with a letter or digit). Fix that line by hand and run the installer again; it is not rewritten." ;;
+    hu:main_agent_id_invalid) echo "A .env MAIN_AGENT_ID sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (betű, szám, kötőjel, aláhúzás; betűvel vagy számmal kezdődik). Javítsd kézzel ezt a sort, és futtasd újra; a telepítő nem írja át." ;;
+    en:service_id_invalid) echo "The SERVICE_ID in .env has a character the installer does not accept (letters, digits, dash, underscore; starts with a letter or digit). It names the services, so it is not rewritten: fix that line by hand and run the installer again." ;;
+    hu:service_id_invalid) echo "A .env SERVICE_ID sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (betű, szám, kötőjel, aláhúzás; betűvel vagy számmal kezdődik). A szolgáltatások nevét adja, ezért a telepítő nem írja át: javítsd kézzel ezt a sort, és futtasd újra." ;;
+    en:brand_name_invalid) echo "The BRAND_NAME in .env has a character the installer does not accept (no quotes, angle brackets, ampersand, dollar, backtick, backslash or control characters). It is not rewritten: fix that line by hand and run the installer again." ;;
+    hu:brand_name_invalid) echo "A .env BRAND_NAME sora olyan karaktert tartalmaz, amit a telepítő nem fogad el (idézőjel, szögletes zárójel, és jel, dollár, backtick, backslash vagy vezérlőkarakter). A telepítő nem írja át: javítsd kézzel ezt a sort, és futtasd újra." ;;
     en:macos.npm_done) echo "npm packages installed" ;;
     hu:macos.npm_done) echo "npm csomagok telepítve" ;;
     en:macos.building) echo "  Building..." ;;
@@ -315,8 +548,8 @@ _t() {
     en:stop.stopped) echo "stopped" ;;
     hu:stop.stopped) echo "leallitva" ;;
     # ── scripts/migrate.sh ────────────────────────────────────────────
-    en:migrate.title) echo "Marveen - System Migration" ;;
-    hu:migrate.title) echo "Marveen - Rendszer költöztetés" ;;
+    en:migrate.title) echo "${PRODUCT_NAME} - System Migration" ;;
+    hu:migrate.title) echo "${PRODUCT_NAME} - Rendszer költöztetés" ;;
     en:migrate.subtitle) echo "Migrating previous AI assistant" ;;
     hu:migrate.subtitle) echo "Korábbi AI asszisztens átmigrálása" ;;
     en:migrate.section_1) echo "[1/4] Source selection" ;;

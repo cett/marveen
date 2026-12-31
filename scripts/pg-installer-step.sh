@@ -152,21 +152,28 @@ pg_installer_collect() {
 
 # Appends the two keys to the .env the installer just wrote. The file is created at 0600 if absent and forced to 0600 after.
 pg_installer_write_env() {
-  local dir="${1:?install dir}" env_file
+  local dir="${1:?install dir}" env_file tmp grep_rc=0
   env_file="$dir/.env"
   [ -n "$_PG_STEP_URL" ] || { echo "  $(_pgs_t 'HIBA: nincs mentheto PostgreSQL URL.' 'ERROR: no PostgreSQL URL to save.')"; return 1; }
-  # drop an earlier assignment of either key, so a rerun does not stack duplicates
+  # The whole new .env is built in a temp file and only then moved over the old one: a failure leaves the old .env as it was.
+  # The temp file is created at 0600 (umask), so no 644 window.
+  tmp="$env_file.pgstep.$$"
+  (umask 077 && : > "$tmp") || { echo "  $(_pgs_t 'HIBA: a .env ideiglenes fajlja nem keszult el, nem irtam at.' 'ERROR: could not create the temp file for the .env; the .env is untouched.')"; return 1; }
+  # keep every line except an earlier assignment of either key (a rerun does not stack duplicates). grep exit 0 = lines kept,
+  # 1 = none kept (both fine); 2 or more = a read or write error: the .env is NOT replaced.
   if [ -f "$env_file" ]; then
-    local tmp="$env_file.pgstep.$$"
-    (umask 077 && grep -v -E '^[[:space:]]*MARVEEN_PG_(MIGRATE_)?URL[[:space:]]*=' "$env_file" > "$tmp" || true)
-    mv "$tmp" "$env_file"
+    grep -v -E '^[[:space:]]*MARVEEN_PG_(MIGRATE_)?URL[[:space:]]*=' "$env_file" >> "$tmp" || grep_rc=$?
+    if [ "$grep_rc" -gt 1 ]; then
+      rm -f "$tmp"
+      echo "  $(_pgs_t 'HIBA: a .env olvasasa nem sikerult, nem irtam at.' 'ERROR: reading the .env failed; the .env is untouched.')"
+      return 1
+    fi
   fi
-  (
-    umask 077
-    printf 'MARVEEN_PG_URL=%s\n' "$_PG_STEP_URL" >> "$env_file"
-    if [ -n "$_PG_STEP_OWNER_URL" ]; then printf 'MARVEEN_PG_MIGRATE_URL=%s\n' "$_PG_STEP_OWNER_URL" >> "$env_file"; fi
-  )
-  chmod 600 "$env_file"
+  printf 'MARVEEN_PG_URL=%s\n' "$_PG_STEP_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  if [ -n "$_PG_STEP_OWNER_URL" ]; then
+    printf 'MARVEEN_PG_MIGRATE_URL=%s\n' "$_PG_STEP_OWNER_URL" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  fi
+  chmod 600 "$tmp" && mv "$tmp" "$env_file" || { rm -f "$tmp"; return 1; }
   echo "  $(_pgs_t 'PostgreSQL URL-ek mentve a .env-be (chmod 600).' 'PostgreSQL URLs saved to the .env (chmod 600).')"
   if [ -n "$_PG_STEP_OWNER_URL" ]; then
     echo "  $(_pgs_t 'Az elso sikeres indulas utan vedd ki a MARVEEN_PG_MIGRATE_URL sort a .env-bol (docs/pg-provisioning.md).' 'After the first successful start, remove the MARVEEN_PG_MIGRATE_URL line from the .env (docs/pg-provisioning.md).')"

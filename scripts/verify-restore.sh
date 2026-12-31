@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# verify-restore.sh -- verify a Marveen backup archive before restoring.
+# verify-restore.sh -- verify a backup archive before restoring.
 #
 # Usage: scripts/verify-restore.sh <archive.tar.gz>
 #

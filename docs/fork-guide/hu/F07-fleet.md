@@ -2,7 +2,7 @@
 
 ## Fleet -- több ágens kezelése
 
-A flotta az összes Claude Code ágens gyűjtőneve, amelyek egy Marveen telepítésen belül futnak. Minden ágensnek saját munkakör-leírása (`agents/<name>/CLAUDE.md`), saját tmux munkamenete (`agent-<name>`) és opcionálisan saját csatorna-konfigurációja van.
+A flotta az összes Claude Code ágens gyűjtőneve, amelyek egy telepítésen belül futnak. Minden ágensnek saját munkakör-leírása (`agents/<name>/CLAUDE.md`), saját tmux munkamenete (`agent-<name>`) és opcionálisan saját csatorna-konfigurációja van.
 
 ### Ágens létrehozása
 
@@ -135,7 +135,7 @@ Tenant-szabály erre a végpontra: nem-admin hívó csak a saját tenantjának �
 
 ## Tenant-kezelés (RBAC)
 
-A Marveen többfelhasználós működésre is alkalmas: az egyes tenantok adatai (memóriák, kanban, ágensek) egymástól elkülönítve tárolódnak.
+A rendszer többfelhasználós működésre is alkalmas: az egyes tenantok adatai (memóriák, kanban, ágensek) egymástól elkülönítve tárolódnak.
 
 > **Megjegyzés:** a tenant-enforcement **él** (`RBAC_MODE=enforce`): a kapu elutasítja, amit a szerepkör nem engedélyez, az `enforce` beállítás nélkül is az alapértelmezés, a shadow mód csak név szerint választott visszaállítási állapot. A megfigyelés, a visszaállítás és a kapuhoz nyúlás szabályai: "RBAC-mód, shadow-napló és visszaállítás" lent.
 
@@ -208,7 +208,7 @@ Egy külső partner (B2B tenant) alapvetően az `agent` szerepkörrel kap tokent
 
 **A dashboard kapuzása.** A menüpontok és fülek `data-rbac-perm` attribútumot kapnak az `index.html`-ben, és egyetlen router-őr (`web/modules/nav-gate.js`, a `can()`/`roleHas()` a `rbac-client.js`-ből) irányít át az áttekintőre. Szerepkör nélküli hívó (régi bearer token) mindent lát, az őr sosem old fel olyat, amit más kód elrejt. Csak UX-réteg, a szerver 403-a dönt. Új admin-only oldalnál vegyél fel `data-rbac-perm`-et; a kliens szerepkör-tükör drift-tesztje (`rbac-client` vs `rbac.ts`) bukik, ha egy jog hiányzik belőle.
 
-**Elfogadott kockázatok.** (1) A flotta tokenje admin, a futó ágensek nem tenant-korlátosak; a tenant-határ a tenant-felhasználók saját tokenjére és belépésére vonatkozik. (2) A főágens szándékosan kívül van a tenant-skill kapun (a fail-closed hook leállíthatná a flotta koordinációját), a többi ágensnél a hook él. (3) Nincs Marveen által üzemeltetett MCP-szerver, ezért nincs MCP-szintű tenant-szűrés; ha valaha lesz, a tenant-szűrés kötelező (lásd F06). (4) A megosztott ágens API-n át a flotta tokenjével más tenant skill-soraihoz is hozzáfér; a használati kapu a `Skill` eszközt és a fájlhozzáférést fedi, a shellből induló `curl`-t nem (lásd F02).
+**Elfogadott kockázatok.** (1) A flotta tokenje admin, a futó ágensek nem tenant-korlátosak; a tenant-határ a tenant-felhasználók saját tokenjére és belépésére vonatkozik. (2) A főágens szándékosan kívül van a tenant-skill kapun (a fail-closed hook leállíthatná a flotta koordinációját), a többi ágensnél a hook él. (3) Nincs saját üzemeltetésű MCP-szerver, ezért nincs MCP-szintű tenant-szűrés; ha valaha lesz, a tenant-szűrés kötelező (lásd F06). (4) A megosztott ágens API-n át a flotta tokenjével más tenant skill-soraihoz is hozzáfér; a használati kapu a `Skill` eszközt és a fájlhozzáférést fedi, a shellből induló `curl`-t nem (lásd F02).
 
 ### Ütemezett feladatok és tenantok
 
@@ -284,7 +284,7 @@ Az `enabled` igazságforrása az adatbázis-sor; a `task-config.json` csak a tü
 
 ### Beépített feladatok
 
-A Marveen telepítéskor seed-feladatokat hoz létre:
+A rendszer telepítéskor seed-feladatokat hoz létre:
 
 | Feladat | Cron | Leírás |
 |---------|------|--------|
@@ -504,7 +504,7 @@ grep SCHEDULER_TZ .env || date
 
 ## Föderáció (kísérleti)
 
-A föderáció két önálló Marveen telepítés összekapcsolását teszi lehetővé, anélkül hogy az adatbázisaik közösek lennének. Megbízható üzenetváltás SSH-alagúton keresztül.
+A föderáció két önálló telepítés összekapcsolását teszi lehetővé, anélkül hogy az adatbázisaik közösek lennének. Megbízható üzenetváltás SSH-alagúton keresztül.
 
 ### Működési elv
 

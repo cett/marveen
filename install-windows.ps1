@@ -1,4 +1,4 @@
-﻿# Marveen - Windows telepítő (WSL alapú)
+﻿# Windows telepítő (WSL alapú)
 # Futtatás: PowerShell-ben: .\install-windows.ps1
 
 # NOTE: wsl.exe emits its output as UTF-16LE, so PowerShell captures each char
@@ -11,7 +11,14 @@
 # on Windows PowerShell 5.1; the targeted null-strip is side-effect-free.
 
 Write-Host ""
-Write-Host "  ▐▛███▜▌   Marveen" -ForegroundColor Cyan
+# Repo and raw installer URL. The one-line install runs before any checkout exists, so these two
+# literals stay here. They must match repoUrl in product.json; src/__tests__/installer-repo-url.test.ts checks it.
+$RepoUrl = "https://github.com/cett/marveen"
+$RawInstallerUrl = "https://raw.githubusercontent.com/cett/marveen/HEAD/install-linux.sh"
+# Product display name. Same reason as above; must match displayName in product.json (checked by the same test).
+$ProductName = "Fleetward"
+
+Write-Host "  ▐▛███▜▌   $ProductName" -ForegroundColor Cyan
 Write-Host " ▝▜█████▛▘  AI csapatod, ami fut amíg te alszol." -ForegroundColor Cyan
 Write-Host "   ▘▘ ▝▝" -ForegroundColor DarkCyan
 Write-Host ""
@@ -46,7 +53,7 @@ try {
 if (-not $wslInstalled) {
     Write-Host "  ✗ WSL nem található" -ForegroundColor Red
     Write-Host ""
-    Write-Host "  A Marveen WSL-ben fut (Windows Subsystem for Linux)." -ForegroundColor Yellow
+    Write-Host "  A $ProductName WSL-ben fut (Windows Subsystem for Linux)." -ForegroundColor Yellow
     Write-Host "  Telepítéshez futtasd rendszergazdaként:" -ForegroundColor Yellow
     Write-Host ""
     Write-Host "    wsl --install" -ForegroundColor Cyan
@@ -89,10 +96,10 @@ if ($distros -match "Ubuntu") {
         Write-Host "  Telepítés folytatása az Ubuntu-ban (install-linux.sh)..." -ForegroundColor Cyan
         # Triggers first-run init if still pending; if the distro needs a reboot
         # the call fails and we fall through to the manual instructions below.
-        wsl -d Ubuntu -- bash -c "curl -fsSL https://raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh -o /tmp/marveen-install.sh && bash /tmp/marveen-install.sh"
+        wsl -d Ubuntu -- bash -c "curl -fsSL $RawInstallerUrl -o /tmp/marveen-install.sh && bash /tmp/marveen-install.sh"
         if ($LASTEXITCODE -eq 0) {
             Write-Host ""
-            Write-Host "  ✓ Marveen telepítve az Ubuntu-ban (install-linux.sh)." -ForegroundColor Green
+            Write-Host "  ✓ $ProductName telepítve az Ubuntu-ban (install-linux.sh)." -ForegroundColor Green
             exit 0
         }
         Write-Host "  Az automatikus folytatás nem sikerült (lehet hogy újraindítás kell az Ubuntu-hoz)." -ForegroundColor Yellow
@@ -100,7 +107,7 @@ if ($distros -match "Ubuntu") {
     Write-Host ""
     Write-Host "  Fejezd be így: indítsd el az Ubuntu-t (Start menü -> Ubuntu), állítsd" -ForegroundColor Yellow
     Write-Host "  be a felhasználót, majd az Ubuntu shellben futtasd:" -ForegroundColor Yellow
-    Write-Host "    curl -fsSL https://raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh -o install.sh && bash install.sh" -ForegroundColor Cyan
+    Write-Host "    curl -fsSL $RawInstallerUrl -o install.sh && bash install.sh" -ForegroundColor Cyan
     Write-Host "  (vagy indítsd újra ezt a PowerShell scriptet, ha kell a gép-újraindítás)" -ForegroundColor DarkGray
     exit 0
 }
@@ -118,7 +125,7 @@ if ! command -v node &>/dev/null; then
     curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
     sudo apt-get install -y nodejs
 fi
-echo "  ✓ Node.js \$(node -v)"
+echo "  ✓ Node.js `$(node -v)"
 
 # tmux
 if ! command -v tmux &>/dev/null; then
@@ -157,16 +164,16 @@ echo '  ✓ Claude Code CLI'
 if ! command -v bun &>/dev/null; then
     echo '  Bun telepítése...'
     curl -fsSL https://bun.sh/install | bash
-    export PATH="\$HOME/.bun/bin:\$PATH"
+    export PATH="`$HOME/.bun/bin:`$PATH"
 fi
 echo '  ✓ Bun'
 "@
 
 Write-Host "  ✓ Függőségek telepítve" -ForegroundColor Green
 
-# Step 4: Clone and setup Marveen
+# Step 4: Clone and setup
 Write-Host ""
-Write-Host "[4/5] Marveen telepítése WSL-ben..." -ForegroundColor White
+Write-Host "[4/5] $ProductName telepítése WSL-ben..." -ForegroundColor White
 
 $installPath = Read-Host "  Telepítési útvonal WSL-ben [~/marveen]"
 if ([string]::IsNullOrEmpty($installPath)) { $installPath = "~/marveen" }
@@ -177,14 +184,14 @@ set -e
 INSTALL_DIR="$installPath"
 
 # Clone repo
-if [ ! -d "\$INSTALL_DIR" ]; then
-    git clone --branch main https://github.com/Szotasz/marveen.git "\$INSTALL_DIR"
+if [ ! -d "`$INSTALL_DIR" ]; then
+    git clone $RepoUrl "`$INSTALL_DIR"
     echo '  ✓ Repó klónozva'
 else
-    echo '  ✓ Marveen mappa már létezik'
+    echo '  ✓ $ProductName mappa már létezik'
 fi
 
-cd "\$INSTALL_DIR"
+cd "`$INSTALL_DIR"
 
 # Install npm dependencies
 npm install --silent
@@ -201,7 +208,7 @@ if command -v ollama &>/dev/null; then
         nohup ollama serve &>/dev/null &
         # Fix sleep 3 nem garancia hidegindulasnal -- wait-probe (lasd install-macos.sh),
         # egy soron tartva hogy a fajl CRLF sorvegei ne torjek a do/done kulcsszavakat
-        for i in \$(seq 1 30); do curl -s http://localhost:11434/api/version &>/dev/null && break; sleep 1; done
+        for i in `$(seq 1 30); do curl -s http://localhost:11434/api/version &>/dev/null && break; sleep 1; done
         if ! curl -s http://localhost:11434/api/version &>/dev/null; then
             echo '  ⚠ Ollama nem valaszolt 30 mp utan -- folytatjuk, kesobb kezzel: ollama serve && ollama pull nomic-embed-text'
         fi
@@ -216,7 +223,7 @@ if command -v ollama &>/dev/null; then
 fi
 "@
 
-Write-Host "  ✓ Marveen telepítve" -ForegroundColor Green
+Write-Host "  ✓ $ProductName telepítve" -ForegroundColor Green
 
 # Step 5: Configuration
 Write-Host ""
@@ -274,16 +281,16 @@ mkdir -p store agents
 
 # Setup channel state
 CHANNEL_DIR=~/.claude/channels/$channelProvider
-mkdir -p "\$CHANNEL_DIR"
+mkdir -p "`$CHANNEL_DIR"
 if [ '$channelProvider' = 'telegram' ] && [ -n '$botToken' ]; then
-    (umask 077 && echo 'TELEGRAM_BOT_TOKEN=$botToken' > "\$CHANNEL_DIR/.env")
-    chmod 600 "\$CHANNEL_DIR/.env"
-    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "\$CHANNEL_DIR/access.json"
+    (umask 077 && echo 'TELEGRAM_BOT_TOKEN=$botToken' > "`$CHANNEL_DIR/.env")
+    chmod 600 "`$CHANNEL_DIR/.env"
+    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "`$CHANNEL_DIR/access.json"
     echo '  ✓ Telegram csatorna konfigurálva'
 elif [ '$channelProvider' = 'slack' ] && [ -n '$slackBotToken' ]; then
-    (umask 077 && printf 'SLACK_BOT_TOKEN=$slackBotToken\nSLACK_APP_TOKEN=$slackAppToken\n' > "\$CHANNEL_DIR/.env")
-    chmod 600 "\$CHANNEL_DIR/.env"
-    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "\$CHANNEL_DIR/access.json"
+    (umask 077 && printf 'SLACK_BOT_TOKEN=$slackBotToken\nSLACK_APP_TOKEN=$slackAppToken\n' > "`$CHANNEL_DIR/.env")
+    chmod 600 "`$CHANNEL_DIR/.env"
+    echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "`$CHANNEL_DIR/access.json"
     echo '  ✓ Slack csatorna konfigurálva'
 fi
 
@@ -331,7 +338,7 @@ try {
 Write-Host ""
 Write-Host "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" -ForegroundColor Green
 Write-Host ""
-Write-Host "  ✓ Marveen sikeresen telepítve!" -ForegroundColor Green -BackgroundColor Black
+Write-Host "  ✓ $ProductName sikeresen telepítve!" -ForegroundColor Green -BackgroundColor Black
 Write-Host ""
 Write-Host "  Indítás:" -ForegroundColor White
 Write-Host "    wsl bash -c 'cd $installPath && node dist/index.js &'" -ForegroundColor Cyan

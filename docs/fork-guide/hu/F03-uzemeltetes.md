@@ -2,7 +2,7 @@
 
 ## Szolgáltatások indítása és leállítása
 
-A Marveen két háttérszolgáltatásból áll: `dashboard` (API + webes felület) és `channels` (csatorna-kapcsolat + ágensek).
+A rendszer két háttérszolgáltatásból áll: `dashboard` (API + webes felület) és `channels` (csatorna-kapcsolat + ágensek).
 
 ### macOS (launchd)
 
@@ -53,9 +53,9 @@ systemctl --user restart marveen-channels
 systemctl --user status marveen-dashboard
 systemctl --user status marveen-channels
 
-# Naplók
-journalctl --user -u marveen-dashboard -f
-journalctl --user -u marveen-channels -f
+# Naplók (a unitok a store/ alá írnak; a journalban csak a szolgáltatáskezelő üzenetei vannak)
+tail -f store/dashboard.log store/dashboard.error.log
+tail -f store/channels.log store/channels.error.log
 ```
 
 ### Dashboard újraindítás az API-n keresztül
@@ -105,7 +105,7 @@ Engedélyezve, a seedelt `auto-update` ütemezett feladat minden szerdán 04:00-
 
 ## Claude Code frissítés
 
-Ez különbözik a fenti Marveen-frissítéstől: magát a `claude` binárist frissíti.
+Ez különbözik a fenti rendszerfrissítéstől: magát a `claude` binárist frissíti.
 
 A Claude Code beépített automatikus frissítője **minden sessionben ki van kapcsolva** (`DISABLE_AUTOUPDATER=1` minden indítási helyen és a tmux globális környezetében). Ha egyszerre indul újra sok session, korábban mindegyik ugyanabban a másodpercben indította a frissítőt az egyetlen közös telepítésre (az npm-global telepítések `ENOTEMPTY` hibával buktak a csomagkönyvtár átnevezésén), a binárist pedig egy futó session alatt cserélte ki valaki olyan pillanatban, amit senki sem választott.
 
@@ -354,7 +354,7 @@ Az archívum a `backups/` könyvtárba kerül (`claudeclaw-YYYYMMDD-HHMMSS.tar.g
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-Az éjszakai futtatáshoz ütemezd `type: command` feladatként (lásd F07, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
+A telepítő létrehozza a `nightly-backup` feladatot, amely minden nap 03:00-kor futtatja a szkriptet. Ez `type: command` feladat (lásd F07, "Command feladatok"): ágens-session nélkül fut, és `failThreshold: 1` mellett már az első hiba Telegram-riasztást küld.
 
 ### Az archívum tartalma
 
@@ -375,7 +375,7 @@ Az archívum két csoportból áll:
 - `.claude/channels/*/` -- csatorna-tokenek és párosítási állapot
 - `Library/LaunchAgents/com.<agent-id>.*.plist` -- launchd jobs (macOS)
 
-**Szándékosan NINCS az archívumban:** az ágensenkénti token-fájlok (`agents/<ágens>/.agent-token`), a fő ágens projekt-gyökérbeli `.agent-token` fájlja, a `store/.operator-token` és a közös dashboard-token fájl, a `store/.dashboard-token` (egy archivált közös token a már lecserélt tokent élesztené újra). Visszaállítás után újra ki kell adni vagy rotálni kell őket.
+**Szándékosan NINCS az archívumban:** az ágensenkénti token-fájlok (`agents/<ágens>/.agent-token`), a fő ágens projekt-gyökérbeli `.agent-token` fájlja, a `store/.operator-token` és a közös dashboard-token fájl, a `store/.dashboard-token` (egy archivált közös token a már lecserélt tokent élesztené újra). Visszaállítás után újra ki kell adni vagy rotálni kell őket. A `store/runtime-secrets` alatti, rövid életű szolgáltatói kulcsfájlok szintén soha nem kerülnek az archívumba.
 
 ### Vault mesterkulcs
 
@@ -474,26 +474,28 @@ sha256sum -c backups/claudeclaw-20260101-120000.sha256
 
 ## Naplók
 
-### macOS
+A telepítők által létrehozott launchd-ágensek (macOS) és systemd user unitok (Linux) ugyanabba a négy fájlba
+írnak a telepítési könyvtáron belül (régebbi macOS-telepítéseken a dashboard naplója helyette a
+`~/Library/Logs/com.<agent-id>.dashboard.{out,err}.log` fájlokban lehet):
+
+| fájl | tartalom |
+|---|---|
+| `store/dashboard.log`, `store/dashboard.error.log` | a dashboard stdout és stderr kimenete |
+| `store/channels.log`, `store/channels.error.log` | a channels szolgáltatás stdout és stderr kimenete |
+
+A telepítési könyvtárban futtasd:
 
 ```bash
-# Dashboard
-log stream --predicate 'subsystem contains "com.<agent-id>"' --level info
+tail -n 100 store/dashboard.log store/dashboard.error.log
+tail -n 100 store/channels.log store/channels.error.log
 
-# Vagy a launchd stdout/stderr fájlokból
-cat ~/Library/Logs/Marveen/dashboard.log
-cat ~/Library/Logs/Marveen/channels.log
+# Élő követés
+tail -f store/dashboard.log
 ```
 
-### Linux
-
-```bash
-journalctl --user -u marveen-dashboard --since "1 hour ago"
-journalctl --user -u marveen-channels --since "1 hour ago"
-
-# Folyamatos figyelés
-journalctl --user -u marveen-dashboard -f
-```
+Linuxon a `journalctl --user -u marveen-dashboard` (vagy `marveen-channels`) csak a szolgáltatáskezelő saját
+üzeneteit mutatja (indulás, leállás, újraindítás), a folyamat kimenetét nem. Méretkorlát és archívumok:
+`docs/log-rotation.md`.
 
 ### Titkok a folyamat-naplóban
 
@@ -574,7 +576,7 @@ A Vault titkait az adatbázis titkosítva tárolja -- a tényleges értékek nem
 
 ## Több gépen / multi-node
 
-Ha több gépen futtatod a Marveen-t, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd F06 Fleet), amely két Marveen-példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
+Ha több gépen futtatod a rendszert, minden gép önálló telepítés -- nincsen elosztott adatbázis. A gépenként különálló flottákat a **Föderáció** kötheti össze (lásd F06 Fleet), amely két példány között megbízható üzenetváltást biztosít anélkül, hogy az adatbázisuk közös lenne.
 
 ---
 

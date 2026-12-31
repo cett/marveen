@@ -9,6 +9,9 @@ __pycache__/
 
 # Secrets & personal data
 .env
+# Temp files of the .env merge: an interrupted install can leave one behind, with the tokens in it
+.env.merge.*
+.env.pgstep.*
 store/
 workspace/
 agents/

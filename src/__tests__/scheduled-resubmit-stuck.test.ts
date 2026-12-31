@@ -40,6 +40,72 @@ const OTHER_PARKED_PANE = `
   ⏵⏵ bypass permissions on (shift+tab to cycle)
 `
 
+// A long prompt as typed, and the box shapes the marker search alone cannot read.
+const SEP = '─'.repeat(80)
+const FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+const FILLER = Array.from({ length: 80 }, (_, i) => `filler${i}`).join(' ')
+const TYPED = `SCHEDULED TASK NOTICE -- wrapper words.\n${MARKER} <scheduled-task> ${FILLER} </scheduled-task>`
+const FLAT = TYPED.replace(/\n/g, ' ')
+
+function rowsOf(text: string, width = 70): string[] {
+  const rows: string[] = []
+  for (let i = 0; i < text.length; i += width) rows.push(text.slice(i, i + width))
+  return rows
+}
+/** A box that shows its start: the prompt sign on the first row. */
+function openBox(text: string): string {
+  const [first, ...rest] = rowsOf(text)
+  return ['', SEP, `❯ ${first}`, ...rest.map((r) => `  ${r}`), SEP, FOOTER].join('\n')
+}
+/** A box scrolled out of view: the top rule counts the hidden rows and no prompt sign is left. */
+function scrolledBox(rows: string[], footer = FOOTER): string {
+  return ['', `─── ↑ 12 more ${'─'.repeat(60)}`, ...rows.map((r) => `  ${r}`), SEP, footer].join('\n')
+}
+const TAIL_ROWS = rowsOf(FLAT.slice(-280))
+
+describe('isScheduledPromptStuck: a long prompt that wraps or scrolls the box', () => {
+  // The marker is cut in two by the wrap: the first row ends inside it.
+  const SPLIT = openBox(`SCHEDULED TASK NOTICE -- wrapper words. ${MARKER} <scheduled-task>`.slice(0, 200))
+    .replace(MARKER, `${MARKER.slice(0, 12)}\n  ${MARKER.slice(12)}`)
+
+  it('finds a marker the wrap split, but only with the typed prompt to compare', () => {
+    expect(SPLIT).not.toContain(MARKER)
+    expect(isScheduledPromptStuck(SPLIT, MARKER, TYPED)).toBe(true)
+    expect(isScheduledPromptStuck(SPLIT, MARKER)).toBe(false)
+  })
+
+  it('does not take a draft that quotes a split marker for its own prompt', () => {
+    const draft = SPLIT.replace('wrapper words.', 'why did this')
+    expect(isScheduledPromptStuck(draft, MARKER, TYPED)).toBe(false)
+  })
+
+  it('finds a scrolled box that shows the end of the typed prompt', () => {
+    expect(isScheduledPromptStuck(scrolledBox(TAIL_ROWS), MARKER, TYPED)).toBe(true)
+    expect(isScheduledPromptStuck(scrolledBox(TAIL_ROWS), MARKER)).toBe(false)
+  })
+
+  it('one character of somebody else in a scrolled box breaks the match', () => {
+    const typedInto = [...TAIL_ROWS.slice(0, -1), `${TAIL_ROWS.at(-1)}x`]
+    expect(isScheduledPromptStuck(scrolledBox(typedInto), MARKER, TYPED)).toBe(false)
+    expect(isScheduledPromptStuck(scrolledBox([`x${TAIL_ROWS[0]}`, ...TAIL_ROWS.slice(1)]), MARKER, TYPED)).toBe(false)
+  })
+
+  it('a short visible end is not enough', () => {
+    expect(isScheduledPromptStuck(scrolledBox([FLAT.slice(-60)]), MARKER, TYPED)).toBe(false)
+  })
+
+  it('never trusts a marker quoted in a scrolled box', () => {
+    const quoting = scrolledBox(['notes of my own', `❯ ${MARKER} pasted to ask about it`])
+    expect(isScheduledPromptStuck(quoting, MARKER, TYPED)).toBe(false)
+    expect(isScheduledPromptStuck(quoting, MARKER)).toBe(false)
+  })
+
+  it('a running turn is never stuck, scrolled box or not', () => {
+    const busy = scrolledBox(TAIL_ROWS, `${FOOTER} · esc to interrupt`)
+    expect(isScheduledPromptStuck(busy, MARKER, TYPED)).toBe(false)
+  })
+})
+
 describe('isScheduledPromptStuck (SCHEDDUP1 invariants)', () => {
   // INVARIANT 1: a busy pane is NEVER stuck. If this test starts failing
   // because the busy exclusion was "simplified" away, the recovery ladder is

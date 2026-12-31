@@ -1,6 +1,6 @@
 # F06 MCP connectorok
 
-Az MCP (Model Context Protocol) connectorok kiterjesztik az ágensek eszközkészletét: fájlrendszer-elérés, webes keresés, Google Workspace, GitHub, kommunikációs eszközök és más külső rendszerek. A Marveen beépített MCP katalógust tartalmaz, amelyet a dashboard Beállítások > MCP oldalán kezelhetsz.
+Az MCP (Model Context Protocol) connectorok kiterjesztik az ágensek eszközkészletét: fájlrendszer-elérés, webes keresés, Google Workspace, GitHub, kommunikációs eszközök és más külső rendszerek. A rendszer beépített MCP katalógust tartalmaz, amelyet a dashboard Beállítások > MCP oldalán kezelhetsz.
 
 ## MCP konfiguráció helye
 
@@ -47,7 +47,7 @@ Távoli (HTTP) MCP szerver esetén:
 
 ## Beépített katalógus
 
-A Marveen 14 előre konfigurált MCP connectort tartalmaz:
+A rendszer 14 előre konfigurált MCP connectort tartalmaz:
 
 ### Produktivitás
 
@@ -122,7 +122,7 @@ Példa Brave Search beállításra:
 
 ## Vault integráció
 
-Az MCP konfigurációkban a titkos értékek (API kulcsok, tokenek) `vault:<id>` hivatkozásokkal tárolhatók. A Marveen három wrapper szkriptet biztosít a Vault-értékek injektálásához (részletesen lásd [F02 Konfiguráció](F02-konfiguracio.md)):
+Az MCP konfigurációkban a titkos értékek (API kulcsok, tokenek) `vault:<id>` hivatkozásokkal tárolhatók. A rendszer három wrapper szkriptet biztosít a Vault-értékek injektálásához (részletesen lásd [F02 Konfiguráció](F02-konfiguracio.md)):
 
 | Szkript | Mikor használd |
 |---------|---------------|
@@ -167,7 +167,7 @@ Fordítva: ha egy connector mindenkinek szükséges, a projekt gyökerében `.mc
 
 ## Tenant-izoláció az MCP rétegben
 
-Ebben a repóban nincs saját hosztolt Marveen MCP szerver, a katalógus szerverei pedig külsők: egyiknek sincs
+Ebben a repóban nincs saját hosztolt MCP szerver, a katalógus szerverei pedig külsők: egyiknek sincs
 `tenant_id` fogalma, ezért náluk az MCP rétegben `WHERE tenant_id = ?` nem kényszeríthető ki. Ma a tenantet az
 MCP szerverek körüli réteg védi:
 
@@ -177,7 +177,7 @@ MCP szerverek körüli réteg védi:
   újraküldve fogadja el; a megerősítés auditált (`admin.agent_availability.risky_confirmed`).
 - **Ágensenkénti scope.** Az ágens csak a `mcpScope`-jában szereplő MCP eszközöket kapja, a többit név szerint tiltja a rendszer.
 
-Ha valaha épül Marveen-hosztolt MCP szerver (például az adatbázis fölé), a tenant-szűrés abban a rétegben
+Ha valaha épül saját hosztolt MCP szerver (például az adatbázis fölé), a tenant-szűrés abban a rétegben
 **kötelező**: minden lekérdezés a hitelesített kérésből veszi a hívó tenantjét, soha nem az eszköz paramétereiből, és
 csak egy admin-only eszköz juthat ezen túl. Akkor ezt a mintát kell alkalmazni; amíg ilyen szerver nincs, az MCP
 rétegben nincs mit szűrni.
