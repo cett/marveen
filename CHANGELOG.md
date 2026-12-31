@@ -19,7 +19,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### A replayed conversation quotes only the owner as the owner
 
 - The session-start replay quotes an inbound message as the owner's words only when it comes from the owner's chat (the one private-chat id on the channel's DM allowlist). Any other inbound message is shown as untrusted data in a block with a per-run id, with no instruction to answer it. When the allowlist does not name exactly one such id, every inbound message is shown that way.
-- The ledger records an inbound message only when the prompt is nothing but channel envelopes, as the channel delivers it. An envelope quoted inside an agent message, a scheduled task or pasted text is no longer recorded, and an envelope typed into somebody else's message stays part of that message.
+- The ledger records an inbound message only when the prompt is nothing but channel envelopes, as the channel delivers it. An envelope quoted inside an agent message, a scheduled task or pasted text is no longer recorded, and an envelope typed into somebody else's message stays part of that message. After the owner's envelope only another envelope of the owner is recorded and the rest of the prompt is left out; an owner message that spells out the closing channel tag is therefore stored only up to it.
 - Rows stored before this change carry no proof of where they came from; the replay judges them by their chat id only.
 
 ### SQLite remnants are removed from the database layer and the texts

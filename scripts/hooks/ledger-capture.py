@@ -26,6 +26,7 @@ CHANNEL_CLOSER = '</channel>'
 CHANNEL_ATTRS_MAX = 2000
 # Where one envelope may end and the next begin. Linear: the lookbehind fails at once everywhere else.
 CHANNEL_BOUNDARY_RX = re.compile(r'(?<=</channel>)\s*(?=' + CHANNEL_OPEN + ')')
+WHITESPACE_RX = re.compile(r'\s*')
 
 
 def _attr(attrs, name):
@@ -35,8 +36,10 @@ def _attr(attrs, name):
 
 
 def _opening(prompt, start):
-    """(attrs, index of the body) of the envelope opening at `start`, or None when it is not one: no '>' within
-    CHANNEL_ATTRS_MAX characters, or not exactly one chat_id and one message_id."""
+    """(attrs, index of the body) of the Telegram envelope opening at `start`, or None when it is not one: something
+    else stands there, no '>' within CHANNEL_ATTRS_MAX characters, or not exactly one chat_id and one message_id."""
+    if not prompt.startswith(CHANNEL_OPEN, start):
+        return None
     first = start + len(CHANNEL_OPEN)
     gt = prompt.find('>', first, first + CHANNEL_ATTRS_MAX + 1)
     if gt == -1:
@@ -50,21 +53,34 @@ def _opening(prompt, start):
 def channel_blocks(prompt, owner):
     """[(attrs, text)] of the delivered envelopes. `owner` is ledger_lib.owner_chat_id().
 
-    The first envelope is the delivery's own. A later one is taken as its own only while every envelope before it
-    is the owner's, or while all that follow a non-owner envelope are from that same chat: otherwise it may be
-    typed by that sender, so everything from that envelope on stays ONE message of that sender."""
+    The owner's envelope ends at its FIRST closer, and only another whole envelope of the owner may follow it:
+    whatever else comes next is dropped, so nobody else's words are written down as the owner's. An owner message
+    that spells the closer out is therefore stored only up to it.
+
+    Somebody else's message keeps everything: a later envelope is taken as its own only while all of them are from
+    that same chat, otherwise it may be typed by that sender and the whole prompt stays ONE message of that sender."""
     prompt = prompt.strip()
     if not (prompt.startswith(CHANNEL_OPEN) and prompt.endswith(CHANNEL_CLOSER)):
         return []
+    opening = _opening(prompt, 0)
+    if opening is None:
+        return []
+    chat = _attr(opening[0], "chat_id")
+    if chat == owner:
+        blocks = []
+        while opening is not None and _attr(opening[0], "chat_id") == owner:
+            attrs, body = opening
+            end = prompt.find(CHANNEL_CLOSER, body)
+            if end == -1:  # the final closer was part of the opening itself
+                break
+            blocks.append((attrs, prompt[body:end]))
+            opening = _opening(prompt, WHITESPACE_RX.match(prompt, end + len(CHANNEL_CLOSER)).end())
+        return blocks
     starts = [0] + [m.end() for m in CHANNEL_BOUNDARY_RX.finditer(prompt)]
     opened = [(start, _opening(prompt, start)) for start in starts]
-    if opened[0][1] is None:
-        return []
     opened = [(start, o) for start, o in opened if o is not None]
-    chats = [_attr(attrs, "chat_id") for _, (attrs, _body) in opened]
-    other = next((i for i, chat in enumerate(chats) if chat != owner), None)
-    if other is not None and any(chat != chats[other] for chat in chats[other + 1:]):
-        opened = opened[:other + 1]
+    if any(_attr(attrs, "chat_id") != chat for _, (attrs, _body) in opened):
+        del opened[1:]
     ends = [start for start, _ in opened[1:]] + [len(prompt)]
     return [(attrs, prompt[body:end].rstrip()[:-len(CHANNEL_CLOSER)]) for (_, (attrs, body)), end in zip(opened, ends)]
 
