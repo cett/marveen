@@ -153,7 +153,7 @@ describe('removeEnrolledKey (filesystem)', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('removes the marveen-remote line and preserves others', async () => {
+  it('removes the enrollment line of the id (either prefix) and preserves others', async () => {
     const authPath = join(sshDir, 'authorized_keys')
     writeFileSync(authPath, `ssh-rsa AAAA a@h\n${RESTRICTED}\n`, { mode: 0o600 })
     const res = await removeEnrolledKey({ sshDir, installId: UUID })
@@ -199,11 +199,34 @@ describe('enroll -> revoke regression (F0 security gap)', () => {
   it('enroll then removeBridgeSshAccess removes the authorized_keys entry', async () => {
     await enrollAuthorizedKey({ sshDir, restrictedLine: RESTRICTED, installId: UUID })
     const authPath = join(sshDir, 'authorized_keys')
-    expect(readFileSync(authPath, 'utf8')).toContain(`marveen-remote:${UUID}`)
+    expect(readFileSync(authPath, 'utf8')).toContain(`fleet-remote:${UUID}`)
 
     const removed = await removeBridgeSshAccess(UUID, { sshDir })
     expect(removed).toBe(true)
-    expect(readFileSync(authPath, 'utf8')).not.toContain(`marveen-remote:${UUID}`)
+    expect(readFileSync(authPath, 'utf8')).not.toContain(`fleet-remote:${UUID}`)
+  })
+
+  it('revokes a key enrolled BEFORE the rename (legacy marveen-remote: line)', async () => {
+    const authPath = join(sshDir, 'authorized_keys')
+    mkdirSync(sshDir, { mode: 0o700 })
+    const legacy = `restrict ssh-ed25519 ${B64} marveen-remote:${UUID}`
+    writeFileSync(authPath, `ssh-rsa AAAA keep@h\n${legacy}\n`, { mode: 0o600 })
+
+    const removed = await removeBridgeSshAccess(UUID, { sshDir })
+    expect(removed).toBe(true)
+    expect(readFileSync(authPath, 'utf8')).toBe('ssh-rsa AAAA keep@h\n')
+  })
+
+  it('re-enrolling over a legacy line leaves exactly one line for the id, under the new prefix', async () => {
+    const authPath = join(sshDir, 'authorized_keys')
+    mkdirSync(sshDir, { mode: 0o700 })
+    writeFileSync(authPath, `restrict ssh-ed25519 OLD marveen-remote:${UUID}\n`, { mode: 0o600 })
+
+    const res = await enrollAuthorizedKey({ sshDir, restrictedLine: RESTRICTED, installId: UUID })
+    expect(res.action).toBe('replaced')
+    const content = readFileSync(authPath, 'utf8')
+    expect(content).toBe(RESTRICTED + '\n')
+    expect(content.split(`:${UUID}`).length - 1).toBe(1)
   })
 
   it('removeBridgeSshAccess is idempotent on a second call', async () => {
